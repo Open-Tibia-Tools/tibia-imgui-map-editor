@@ -2,7 +2,7 @@
 
 #include "Brushes/Core/IBrush.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 
 namespace MapEditor::Domain {
 class ItemDefinition;

@@ -1,8 +1,11 @@
 #pragma once
 
-#include "../../Brushes/Core/IBrush.h"
 #include <string>
 #include <variant>
+
+namespace MapEditor::Brushes {
+class IBrush;
+}
 
 
 namespace MapEditor::Domain::Tileset {

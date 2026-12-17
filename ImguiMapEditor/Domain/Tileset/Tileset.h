@@ -87,31 +87,6 @@ public:
   /**
    * Insert a brush after a specific brush name.
    */
-  void insertBrushAfter(IBrush *brush, const std::string &afterBrushName) {
-    if (!brush)
-      return;
-
-    if (afterBrushName.empty()) {
-      entries_.emplace_back(brush);
-      dirty_ = true;
-      return;
-    }
-
-    auto it =
-        std::find_if(entries_.begin(), entries_.end(),
-                     [&afterBrushName](const TilesetEntry &entry) {
-                       return isBrush(entry) && getBrush(entry) &&
-                              getBrush(entry)->getName() == afterBrushName;
-                     });
-
-    if (it != entries_.end()) {
-      entries_.insert(++it, brush);
-    } else {
-      entries_.emplace_back(brush);
-    }
-    dirty_ = true;
-  }
-
   /**
    * Move an entry from one index to another.
    */

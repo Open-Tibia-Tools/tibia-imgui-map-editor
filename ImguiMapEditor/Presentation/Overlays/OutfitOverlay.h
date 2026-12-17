@@ -1,9 +1,9 @@
 #pragma once
 #include "../../Core/Config.h"
 #include "Domain/Outfit.h"
-#include "OverlaySpriteCache.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Utils/SpriteUtils.h"
 #include <glm/glm.hpp>
 #include <imgui.h>

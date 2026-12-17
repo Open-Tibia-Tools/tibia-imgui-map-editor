@@ -4,7 +4,7 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Visibility/FloorIterator.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>

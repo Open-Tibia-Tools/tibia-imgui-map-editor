@@ -1,6 +1,6 @@
 #include "Controllers/SearchController.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Widgets/SearchResultsWidget.h"
 #include "Domain/ChunkedMap.h"

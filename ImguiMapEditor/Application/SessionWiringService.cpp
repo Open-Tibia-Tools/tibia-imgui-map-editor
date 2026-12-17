@@ -6,7 +6,7 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <spdlog/spdlog.h>
 

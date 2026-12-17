@@ -9,7 +9,7 @@
 #include "Services/CreatureSimulator.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>

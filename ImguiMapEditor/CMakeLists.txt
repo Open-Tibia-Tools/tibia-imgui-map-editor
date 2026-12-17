@@ -117,6 +117,11 @@ set(RENDERING_SOURCES
     Rendering/Resources/TextureAtlas.cpp
     Rendering/Resources/AtlasManager.cpp
     Rendering/Resources/SpriteAtlasLUT.cpp
+    Rendering/Sprites/CreatureSpriteService.cpp
+    Rendering/Sprites/ItemCompositor.cpp
+    Rendering/Sprites/SpriteAsyncLoader.cpp
+    Rendering/Sprites/SpriteLoadQueue.cpp
+    Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
     Rendering/Backend/RingBuffer.cpp
     Rendering/Core/PixelBufferObject.cpp
@@ -129,12 +134,6 @@ set(RENDERING_SOURCES
     Rendering/Visibility/FloorVisibilityCalculator.cpp
     Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
-    Rendering/Overlays/OverlayRenderer.cpp
-    Rendering/Overlays/SpawnLabelOverlay.cpp
-    Rendering/Overlays/OutfitOverlay.cpp
-    Rendering/Overlays/WaypointOverlay.cpp
-    Rendering/Overlays/TooltipOverlay.cpp
-    Rendering/Overlays/TooltipBubbleRenderer.cpp
     Rendering/Overlays/OverlaySpriteCache.cpp
     # ItemPreviewRenderer.cpp removed - now using unified PreviewRenderer
     Rendering/Light/LightGatherer.cpp
@@ -153,14 +152,8 @@ set(RENDERING_SOURCES
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
     Rendering/Overlays/OverlayCollector.cpp
-    Rendering/Overlays/PreviewOverlay.cpp
-    Rendering/Overlays/GridOverlay.cpp
-    Rendering/Overlays/SelectionOverlay.cpp
-    Rendering/Overlays/StatusOverlay.cpp
-    Rendering/Overlays/OverlayManager.cpp
     Rendering/Passes/GhostFloorRenderer.cpp
     Rendering/Tile/CreatureSpriteHelper.cpp
-    Rendering/Passes/BackgroundRenderer.cpp
     Application/Frame/RenderOrchestrator.cpp
     Rendering/Frame/RenderingManager.cpp
     Rendering/Frame/FrameDataCollector.cpp
@@ -221,11 +214,6 @@ set(SERVICES_SOURCES
     Services/ClientAssetDetector.cpp
     Services/ClientDataService.cpp
     Services/ItemDefinitionResolver.cpp
-    Services/SpriteManager.cpp
-    Services/SpriteAsyncLoader.cpp
-    Services/SpriteLoadQueue.cpp
-    Services/ItemCompositor.cpp
-    Services/CreatureSpriteService.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/Autoborder/AutoborderEngine.cpp
@@ -248,7 +236,6 @@ set(SERVICES_SOURCES
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
     Services/Preview/MultiItemBrushPreviewProvider.cpp
-    Services/Map/MapLoadingService.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/MapSearchService.cpp
@@ -333,6 +320,8 @@ set(APPLICATION_SOURCES
     Application/CallbackMediator.cpp
     Application/ClientVersionManager.cpp
     Application/EditorSession.cpp
+    Application/MapLoadingService.cpp
+    Application/MapLoadingClientData.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
     Application/MapConversionHandler.cpp
@@ -361,6 +350,18 @@ set(CONTROLLER_SOURCES
 set(PRESENTATION_SOURCES
     Presentation/MenuBar.cpp
     Presentation/MainWindow.cpp
+    Presentation/BackgroundRenderer.cpp
+    Presentation/Overlays/OverlayRenderer.cpp
+    Presentation/Overlays/SpawnLabelOverlay.cpp
+    Presentation/Overlays/OutfitOverlay.cpp
+    Presentation/Overlays/WaypointOverlay.cpp
+    Presentation/Overlays/TooltipOverlay.cpp
+    Presentation/Overlays/TooltipBubbleRenderer.cpp
+    Presentation/Overlays/PreviewOverlay.cpp
+    Presentation/Overlays/GridOverlay.cpp
+    Presentation/Overlays/SelectionOverlay.cpp
+    Presentation/Overlays/StatusOverlay.cpp
+    Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/TownPickController.cpp

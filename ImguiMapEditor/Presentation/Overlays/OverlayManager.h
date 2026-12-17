@@ -5,9 +5,6 @@
 
 // Forward declarations
 namespace MapEditor {
-namespace UI {
-class MapViewCamera;
-} // namespace UI
 namespace AppLogic {
 class EditorSession;
 }
@@ -20,11 +17,12 @@ class StatusOverlay;
 class SelectionOverlay;
 class OverlayRenderer;
 class OverlaySpriteCache;
-class OverlayCollector;
+struct OverlayCollector;
 class PreviewOverlay;
 } // namespace Rendering
 namespace Domain {
 class ChunkedMap;
+class ICoordinateTransformer;
 }
 } // namespace MapEditor
 
@@ -51,7 +49,7 @@ public:
    * @param input_state Helper struct or arguments for input-dependent overlays
    * (optional, for now passing args directly)
    */
-  void render(ImDrawList *draw_list, const UI::MapViewCamera &camera,
+  void render(ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
               const AppLogic::EditorSession *session, bool is_hovered,
               float framerate);
 

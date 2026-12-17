@@ -3,7 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
-#include "Services/Map/MapLoadingService.h"
+#include "Application/MapLoadingService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"

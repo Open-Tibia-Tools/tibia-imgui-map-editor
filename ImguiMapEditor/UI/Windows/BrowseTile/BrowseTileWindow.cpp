@@ -10,7 +10,7 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Tile/CreatureSpriteHelper.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"

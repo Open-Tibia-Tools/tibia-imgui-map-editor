@@ -36,7 +36,7 @@ FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
     "IO": {"Services"},
     "Services": {"UI", "Rendering"},
-    "Rendering": {"UI"},
+    "Rendering": {"UI", "Presentation"},
 }
 
 
@@ -89,7 +89,14 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
             if not m:
                 continue
             inc = m.group(1).replace("\\", "/")
-            inc_layer = inc.split("/", 1)[0] if "/" in inc else ""
+            if inc.startswith("."):
+                try:
+                    resolved = (path.parent / inc).resolve().relative_to(SRC.resolve()).as_posix()
+                except ValueError:
+                    resolved = inc
+            else:
+                resolved = inc
+            inc_layer = resolved.split("/", 1)[0] if "/" in resolved else ""
 
             if inc == "glad/glad.h" and glad_line is None:
                 glad_line = idx
@@ -99,17 +106,17 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
             if layer == "Rendering" and (inc == "imgui.h" or inc.endswith("/imgui.h")):
                 rendering_imgui.append(rel)
 
-            if layer and inc in {"Application.h", "Application.cpp"}:
-                forbidden_includes.append(f"{rel} -> {inc}")
+            if layer and resolved in {"Application.h", "Application.cpp"}:
+                forbidden_includes.append(f"{rel} -> {resolved}")
                 continue
 
             if layer in FORBIDDEN_LAYER_EDGES and inc_layer in FORBIDDEN_LAYER_EDGES[layer]:
-                forbidden_includes.append(f"{rel} -> {inc}")
+                forbidden_includes.append(f"{rel} -> {resolved}")
                 continue
 
             if layer == "Controllers" and inc_layer == "Controllers":
-                if Path(inc).stem != path.stem:
-                    forbidden_includes.append(f"{rel} -> {inc}")
+                if Path(resolved).stem != path.stem:
+                    forbidden_includes.append(f"{rel} -> {resolved}")
 
         if glad_line is not None and glfw_line is not None and glfw_line < glad_line:
             glad_order.append(f"{rel} (GLFW line {glfw_line} before GLAD line {glad_line})")

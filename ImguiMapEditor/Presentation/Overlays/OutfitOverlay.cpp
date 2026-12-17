@@ -1,7 +1,7 @@
 #include "OutfitOverlay.h"
 #include "../../Core/OutfitColors.h"
 #include "Core/Config.h"
-#include "OverlaySpriteCache.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {

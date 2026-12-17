@@ -1,4 +1,4 @@
-#include "Rendering/Passes/BackgroundRenderer.h"
+#include "Presentation/BackgroundRenderer.h"
 // Note: stb_image may already be implemented elsewhere in the project.
 // If there are linker errors about duplicate symbols, remove this
 // implementation block.

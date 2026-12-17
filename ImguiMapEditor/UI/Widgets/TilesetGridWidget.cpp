@@ -19,7 +19,7 @@
 #include "../../Rendering/Core/Texture.h"
 #include "../../Services/AppSettings.h"
 #include "../../Services/ClientDataService.h"
-#include "../../Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "../../Domain/Tileset/Tileset.h"
 #include "../../Domain/Tileset/TilesetEntry.h"
 #include "../Utils/BrushPreviewRenderer.h"

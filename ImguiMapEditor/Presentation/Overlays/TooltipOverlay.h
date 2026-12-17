@@ -1,7 +1,7 @@
 #pragma once
 #include "../../Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "OverlayCollector.h"
+#include "Rendering/Overlays/OverlayCollector.h"
 #include "TooltipBubbleRenderer.h"
 #include <glm/glm.hpp>
 #include <imgui.h>

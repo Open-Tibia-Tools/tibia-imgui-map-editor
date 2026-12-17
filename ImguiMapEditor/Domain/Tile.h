@@ -3,7 +3,7 @@
 #include "Item.h"
 #include "Position.h"
 #include "Spawn.h"
-#include "../Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include <cstdint>
 #include <memory>
 #include <vector>

@@ -6,7 +6,7 @@
 #include "Domain/Creature.h"
 #include "Domain/Position.h"
 #include "Domain/ChunkedMap.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Core/Texture.h"
 #include "UI/Utils/PreviewUtils.hpp"
 #include "../../ext/fontawesome6/IconsFontAwesome6.h"

@@ -14,7 +14,7 @@
 #include "../../Brushes/Types/RawBrush.h"
 #include "../../Domain/Tileset/TilesetEntry.h"
 #include "../../Services/ClientDataService.h"
-#include "../../Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "../Utils/BrushPreviewRenderer.h"
 #include "../Utils/BrushPreviewResolver.h"
 #include "../Utils/UIUtils.hpp"

@@ -1,5 +1,5 @@
 #include "PreviewUtils.hpp"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Tile/CreatureSpriteHelper.h"
 #include "Rendering/Core/Texture.h"

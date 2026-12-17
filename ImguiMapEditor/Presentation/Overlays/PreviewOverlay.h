@@ -1,7 +1,7 @@
 #pragma once
 #include "../../Core/Config.h"
 #include "Domain/Position.h"
-#include "OverlaySpriteCache.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <glm/glm.hpp>

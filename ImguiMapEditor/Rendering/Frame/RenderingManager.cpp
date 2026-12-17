@@ -1,7 +1,7 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Rendering {

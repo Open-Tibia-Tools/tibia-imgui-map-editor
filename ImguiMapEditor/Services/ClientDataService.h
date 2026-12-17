@@ -20,7 +20,6 @@ namespace MapEditor {
 namespace Services {
 
 // Forward declaration
-class SpriteManager;
 
 /**
  * Result of client data loading
@@ -180,16 +179,6 @@ public:
      */
     const std::unordered_map<std::string, Domain::CreatureType*>& getCreatureMap() const { return creature_map_; }
     
-    /**
-     * PERFORMANCE: Optimize ItemType data structure by caching sprite region pointers.
-     * Eliminates frequent hash lookups for simple items.
-     *
-     * @param sprite_manager SpriteManager to load sprites from
-     * @param preload_sprites If true, forces loading of sprites to atlas
-     * @return Number of items optimized
-     */
-    size_t optimizeItemSprites(SpriteManager& sprite_manager, bool preload_sprites = true);
-
     /**
      * Clear all loaded data
      */

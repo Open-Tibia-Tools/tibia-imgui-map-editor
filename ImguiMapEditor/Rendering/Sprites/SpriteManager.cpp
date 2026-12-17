@@ -1,6 +1,5 @@
 #include "SpriteManager.h"
 #include "Core/OutfitColors.h"
-#include "Rendering/Overlays/OutfitOverlay.h"
 #include "Services/SecondaryClientConstants.h"
 #include <glad/glad.h>
 #include <spdlog/spdlog.h>
@@ -261,6 +260,38 @@ void SpriteManager::clearCache() {
 
 const Rendering::AtlasRegion *SpriteManager::getInvalidItemPlaceholder() {
   return atlas_manager_.getInvalidItemPlaceholder();
+}
+
+size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
+                                          bool preload_sprites) {
+  size_t cached_count = 0;
+  size_t simple_items = 0;
+  spdlog::info("Caching sprite regions for {} item types...", items.size());
+
+  for (auto &item_type : items) {
+    if (item_type.width == 1 && item_type.height == 1 &&
+        item_type.layers == 1 && item_type.frames == 1 &&
+        !item_type.sprite_ids.empty()) {
+      simple_items++;
+      const uint32_t sprite_id = item_type.sprite_ids[0];
+      if (sprite_id == 0) {
+        continue;
+      }
+      const Rendering::AtlasRegion *region = preload_sprites
+          ? preloadSprite(sprite_id)
+          : getSpriteRegion(sprite_id);
+      if (region) {
+        item_type.cached_sprite_region = region;
+        cached_count++;
+      }
+    }
+  }
+
+  spdlog::info(
+      "Sprite caching complete: {} of {} simple items cached ({:.1f}%)",
+      cached_count, simple_items,
+      simple_items > 0 ? (100.0 * cached_count / simple_items) : 0.0);
+  return cached_count;
 }
 
 } // namespace Services

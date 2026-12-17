@@ -5,9 +5,9 @@
 #include "MapPanelInput.h"
 #include "MapViewCamera.h"
 #include "Presentation/IUIComponent.h"
-#include "Rendering/Overlays/OverlayManager.h"
-#include "Rendering/Overlays/OverlayRenderer.h"
-#include "Rendering/Overlays/SelectionOverlay.h"
+#include "Presentation/Overlays/OverlayManager.h"
+#include "Presentation/Overlays/OverlayRenderer.h"
+#include "Presentation/Overlays/SelectionOverlay.h"
 #include "Services/CreatureSimulator.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>

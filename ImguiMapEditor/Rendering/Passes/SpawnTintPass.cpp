@@ -1,7 +1,7 @@
 #include "SpawnTintPass.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Utils/CoordUtils.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 
 namespace MapEditor {
 namespace Rendering {

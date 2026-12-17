@@ -1,7 +1,7 @@
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Core/Config.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <chrono>

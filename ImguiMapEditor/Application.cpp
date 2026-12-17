@@ -24,7 +24,7 @@
 #include "Rendering/Map/MapRenderer.h"
 // Services
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 // UI Components
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"

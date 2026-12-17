@@ -1,7 +1,7 @@
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <array>
 #include <cstring>
 #include <glad/glad.h>

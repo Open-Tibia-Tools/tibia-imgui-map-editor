@@ -3,7 +3,7 @@
 #include "Brushes/BrushController.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Widgets/TilesetWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"

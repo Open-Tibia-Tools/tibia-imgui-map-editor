@@ -6,7 +6,7 @@
 #include "Domain/Outfit.h"
 #include "Services/ViewSettings.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "../../Core/Config.h"
 #include <vector>
 #include <cstdint>

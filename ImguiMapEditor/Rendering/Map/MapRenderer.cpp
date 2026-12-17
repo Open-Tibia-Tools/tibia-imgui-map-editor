@@ -6,9 +6,8 @@
 // ... (Keep other includes)
 #include "Core/Config.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Overlays/WaypointOverlay.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <chrono>
 #include <cmath>
 #include <glad/glad.h>

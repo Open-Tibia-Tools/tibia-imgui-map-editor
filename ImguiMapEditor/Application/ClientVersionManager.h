@@ -1,7 +1,7 @@
 #pragma once
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientData.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <functional>
 #include <memory>
 #include <spdlog/spdlog.h>

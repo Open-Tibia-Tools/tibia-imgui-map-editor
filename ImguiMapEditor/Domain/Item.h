@@ -7,7 +7,7 @@
 #include <variant>
 #include <unordered_map>
 #include <optional>
-#include "../Brushes/Core/BrushId.h"
+#include "Core/BrushId.h"
 #include "Position.h"
 
 namespace MapEditor {

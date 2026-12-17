@@ -2,7 +2,7 @@
 #include "UI/Widgets/SearchResultsWidget.h"
 #include "Services/Map/MapSearchService.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Domain/ItemType.h"
 #include "Domain/CreatureType.h"
 #include "IO/Readers/DatReaderBase.h"

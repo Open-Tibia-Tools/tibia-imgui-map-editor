@@ -5,7 +5,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/OtbmSettings.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <filesystem>
 #include <functional>

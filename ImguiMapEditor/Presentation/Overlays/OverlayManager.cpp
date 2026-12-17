@@ -1,11 +1,11 @@
 #include "OverlayManager.h"
 #include "Application/EditorSession.h"
 #include "Core/Config.h"
-#include "Rendering/Overlays/GridOverlay.h"
-#include "Rendering/Overlays/OverlayRenderer.h"
-#include "Rendering/Overlays/PreviewOverlay.h"
-#include "Rendering/Overlays/SelectionOverlay.h"
-#include "Rendering/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/GridOverlay.h"
+#include "Presentation/Overlays/OverlayRenderer.h"
+#include "Presentation/Overlays/PreviewOverlay.h"
+#include "Presentation/Overlays/SelectionOverlay.h"
+#include "Presentation/Overlays/StatusOverlay.h"
 #include "Services/Selection/SelectionService.h"
 
 namespace MapEditor {
@@ -27,7 +27,7 @@ OverlayManager::~OverlayManager() {
 }
 
 void OverlayManager::render(ImDrawList *draw_list,
-                            const UI::MapViewCamera &camera,
+                            const Domain::ICoordinateTransformer &camera,
                             const AppLogic::EditorSession *session,
                             bool is_hovered, float framerate) {
   if (!draw_list)

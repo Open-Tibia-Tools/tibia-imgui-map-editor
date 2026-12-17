@@ -1,5 +1,5 @@
 #include "SpawnLabelOverlay.h"
-#include "../ColorFilter.h"
+#include "Rendering/ColorFilter.h"
 #include "Domain/Creature.h"
 #include "OutfitOverlay.h"
 #include "Rendering/Utils/CoordUtils.h"

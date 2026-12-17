@@ -214,6 +214,13 @@ public:
    */
   const Rendering::AtlasRegion *getInvalidItemPlaceholder();
 
+  /**
+   * Cache AtlasRegion pointers directly on simple 1x1x1x1 ItemType rows to
+   * avoid hash lookups during rendering.
+   */
+  size_t optimizeItemSprites(std::vector<Domain::ItemType> &items,
+                             bool preload_sprites = true);
+
 private:
   const Rendering::AtlasRegion *loadSpriteToAtlas(uint32_t sprite_id);
   std::vector<uint8_t> loadSpriteData(uint32_t sprite_id);

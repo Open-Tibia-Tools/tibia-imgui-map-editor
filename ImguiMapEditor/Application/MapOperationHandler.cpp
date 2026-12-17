@@ -6,7 +6,7 @@
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "Utils/ScopedFlag.h"
 #include <nfd.hpp>

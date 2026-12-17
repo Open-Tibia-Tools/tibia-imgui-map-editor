@@ -1,7 +1,6 @@
 #include "CreatureRenderer.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Overlays/OutfitOverlay.h"
 #include "Utils/SpriteUtils.h"
 #include <spdlog/spdlog.h>
 

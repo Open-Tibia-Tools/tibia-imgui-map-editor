@@ -4,7 +4,7 @@
 #include "Domain/Spawn.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Utils/PreviewUtils.hpp"
 namespace MapEditor::UI::BrowseTile {
 

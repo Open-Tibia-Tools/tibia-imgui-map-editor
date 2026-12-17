@@ -1,33 +1,7 @@
 {
   "_note": "Temporary legacy debt baseline. Do NOT add new entries; remove entries as Phase 4 resolves them, then delete this file.",
-  "forbidden_includes": [
-    "Services/CreatureSpriteService.h -> Rendering/Core/Texture.h",
-    "Services/CreatureSpriteService.h -> Rendering/Resources/AtlasManager.h",
-    "Services/ItemCompositor.h -> Rendering/Core/Texture.h",
-    "Services/SpriteAsyncLoader.h -> Rendering/Core/PixelBufferObject.h",
-    "Services/SpriteAsyncLoader.h -> Rendering/Resources/AtlasManager.h",
-    "Services/SpriteAsyncLoader.h -> Rendering/Resources/SpriteAtlasLUT.h",
-    "Services/SpriteManager.cpp -> Rendering/Overlays/OutfitOverlay.h",
-    "Services/SpriteManager.h -> Rendering/Core/Texture.h",
-    "Services/SpriteManager.h -> Rendering/Overlays/OverlaySpriteCache.h",
-    "Services/SpriteManager.h -> Rendering/Resources/AtlasManager.h",
-    "Services/SpriteManager.h -> Rendering/Resources/SpriteAtlasLUT.h"
-  ],
-  "rendering_imgui": [
-    "Rendering/Overlays/GridOverlay.h",
-    "Rendering/Overlays/IOverlayRenderer.h",
-    "Rendering/Overlays/OutfitOverlay.h",
-    "Rendering/Overlays/OverlayManager.h",
-    "Rendering/Overlays/OverlayRenderer.h",
-    "Rendering/Overlays/PreviewOverlay.h",
-    "Rendering/Overlays/SelectionOverlay.h",
-    "Rendering/Overlays/SpawnLabelOverlay.h",
-    "Rendering/Overlays/StatusOverlay.h",
-    "Rendering/Overlays/TooltipBubbleRenderer.cpp",
-    "Rendering/Overlays/TooltipOverlay.h",
-    "Rendering/Overlays/WaypointOverlay.h",
-    "Rendering/Passes/BackgroundRenderer.cpp"
-  ],
+  "forbidden_includes": [],
+  "rendering_imgui": [],
   "glad_order": [],
   "large_files": {
     "Application/CallbackMediator.cpp": 739,
@@ -42,7 +16,6 @@
     "IO/BrushXmlReader.cpp": 527,
     "IO/Otbm/OtbmWriter.cpp": 628,
     "Presentation/Dialogs/ClientConfigurationController.cpp": 533,
-    "Services/Map/MapLoadingService.cpp": 765,
     "Services/Selection/SelectionService.cpp": 553,
     "Tests/AutoborderSmoke.cpp": 659,
     "Tests/BrushSmoke.cpp": 2840,

@@ -1,11 +1,11 @@
 #pragma once
 #include "../../Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "OverlayCollector.h"
-#include "OverlaySpriteCache.h"
+#include "Rendering/Overlays/OverlayCollector.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
 #include "Services/CreatureSimulator.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>
 #include <imgui.h>

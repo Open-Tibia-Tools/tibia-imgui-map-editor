@@ -4,7 +4,7 @@
 
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Resources/AtlasManager.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include <algorithm>
 
 namespace {

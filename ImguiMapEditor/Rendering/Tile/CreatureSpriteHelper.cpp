@@ -1,7 +1,7 @@
 #include "Rendering/Tile/CreatureSpriteHelper.h"
 #include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Domain/CreatureType.h"
 #include "IO/Readers/DatReaderBase.h"
 namespace MapEditor::Rendering {

@@ -6,7 +6,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Utils/PreviewUtils.hpp"
 #include "../../ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>

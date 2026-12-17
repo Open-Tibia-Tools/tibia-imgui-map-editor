@@ -8,7 +8,7 @@
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
-#include "Services/SpriteManager.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <spdlog/spdlog.h>
 
