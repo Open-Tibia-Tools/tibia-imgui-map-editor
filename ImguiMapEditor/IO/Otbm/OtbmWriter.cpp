@@ -21,7 +21,7 @@ namespace MapEditor::IO {
 
 namespace OtbmWriterDetail {
 
-bool writeAttributeMap(NodeFileWriteHandle& writer, const Domain::Item& item) {
+bool writeAttributeMap(NodeFileWriteHandle& writer, const Domain::Item& item, uint32_t effective_server_id) {
     struct Entry { 
         std::string key; 
         std::string strValue;
@@ -34,6 +34,9 @@ bool writeAttributeMap(NodeFileWriteHandle& writer, const Domain::Item& item) {
     };
     std::vector<Entry> entries;
     
+    if (effective_server_id > 0xFFFF) {
+        entries.push_back({"serverId", {}, effective_server_id, 2});
+    }
     if (item.getActionId() > 0) {
         entries.push_back({"aid", {}, item.getActionId(), 2});
     }
@@ -58,9 +61,14 @@ bool writeAttributeMap(NodeFileWriteHandle& writer, const Domain::Item& item) {
     }
     
     for (const auto& [key, val] : item.getGenericAttributes()) {
+        if (key.size() > 0xFFFF) {
+            spdlog::warn("Generic attribute key exceeds 65535 bytes ({}), skipping", key.size());
+            continue;
+        }
         if (key.rfind("podium_", 0) == 0) continue;
         if (key == "aid" || key == "uid" || key == "text" || key == "desc" || 
             key == "tier" || key == "charges") continue;
+        if (effective_server_id > 0xFFFF && key == "serverId") continue;
         
         if (std::holds_alternative<std::string>(val)) {
             Entry e{key, std::get<std::string>(val), 0, 1};
@@ -109,7 +117,7 @@ bool writeAttributeMap(NodeFileWriteHandle& writer, const Domain::Item& item) {
 }
 
 // Helper to convert ID based on mode
-uint16_t convertItemId(uint16_t original_id, ConversionContext& ctx) {
+uint32_t convertItemId(uint32_t original_id, ConversionContext& ctx) {
     if (ctx.mode == OtbmConversionMode::None || !ctx.client_data) {
         return original_id;
     }
@@ -143,10 +151,10 @@ bool writeItem(NodeFileWriteHandle& writer, const Domain::Item* item, OtbmVersio
     if (!item) return false;
     
     // Convert ID at write time
-    uint16_t id_to_write = convertItemId(item->getServerId(), ctx);
+    uint32_t id_to_write = convertItemId(item->getServerId(), ctx);
     
     writer.startNode(static_cast<uint8_t>(OtbmNode::Item));
-    writer.writeU16(id_to_write);
+    writer.writeU16(id_to_write > 0xFFFF ? 0 : static_cast<uint16_t>(id_to_write));
     
     const auto* item_type = item->getType();
     uint16_t subtype = item->getCount();
@@ -171,17 +179,18 @@ bool writeItem(NodeFileWriteHandle& writer, const Domain::Item* item, OtbmVersio
         }
     }
     
-    if (version >= OtbmVersion::V4) {
-        bool hasGenericAttrs = (item->getActionId() > 0 || item->getUniqueId() > 0 ||
+    if (version == OtbmVersion::V4) {
+        bool hasGenericAttrs = (id_to_write > 0xFFFF ||
+                               item->getActionId() > 0 || item->getUniqueId() > 0 ||
                                !item->getText().empty() || !item->getDescription().empty() ||
                                item->getTier() > 0 || item->getCharges() > 0 ||
                                !item->getGenericAttributes().empty());
         if (hasGenericAttrs) {
             writer.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap));
-            writeAttributeMap(writer, *item);
+            writeAttributeMap(writer, *item, id_to_write);
         }
     } else {
-        // MAP_OTBM_<4: individual attributes
+        // MAP_OTBM_<4 and MAP_OTBM_5: individual attributes
         
         // Action ID
         if (item->getActionId() > 0) {
@@ -196,28 +205,40 @@ bool writeItem(NodeFileWriteHandle& writer, const Domain::Item* item, OtbmVersio
         }
         
         // Text
-        std::string text = item->getText();
+        const std::string& text = item->getText();
         if (!text.empty()) {
-            writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Text));
-            writer.writeString(text);
+            if (text.size() <= 0xFFFF) {
+                writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Text));
+                writer.writeString(text);
+            } else {
+                spdlog::warn("OTBM item {} text exceeds 65535 bytes ({}), omitting attribute",
+                             item->getServerId(), text.size());
+            }
         }
         
         // Desc (7)
-        std::string desc = item->getDescription();
+        const std::string& desc = item->getDescription();
         if (!desc.empty()) {
-            writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Desc));
-            writer.writeString(desc);
+            if (desc.size() <= 0xFFFF) {
+                writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Desc));
+                writer.writeString(desc);
+            } else {
+                spdlog::warn("OTBM item {} description exceeds 65535 bytes ({}), omitting attribute",
+                             item->getServerId(), desc.size());
+            }
         }
         
-        // Tier (41)
-        uint8_t tier = item->getTier();
-        if (tier > 0) {
-            writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Tier));
-            writer.writeU8(tier);
+        // Tier (41) — omitted on OTBM 5
+        if (version != OtbmVersion::V5) {
+            uint8_t tier = item->getTier();
+            if (tier > 0) {
+                writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Tier));
+                writer.writeU8(tier);
+            }
         }
         
-        // Charges (22)
-        uint8_t charges = item->getCharges();
+        // Charges (22) — u16
+        uint16_t charges = item->getCharges();
         if (charges > 0) {
             writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Charges));
             writer.writeU16(charges);
@@ -247,8 +268,8 @@ bool writeItem(NodeFileWriteHandle& writer, const Domain::Item* item, OtbmVersio
         writer.writeU16(static_cast<uint16_t>(depot_id));
     }
     
-    // Podium outfit (40) — always written for all versions
-    if (item->hasPodiumOutfit()) {
+    // Podium outfit (40) — omitted on OTBM 5
+    if (version != OtbmVersion::V5 && item->hasPodiumOutfit()) {
         const auto* flags_attr = item->getGenericAttribute("podium_flags");
         const auto* dir_attr = item->getGenericAttribute("podium_direction");
         const auto* lookType_attr = item->getGenericAttribute("podium_lookType");
@@ -367,19 +388,15 @@ bool writeTile(
     if (tile.hasGround()) {
         auto* ground = tile.getGround();
         if (ground) {
-            uint16_t ground_id = convertItemId(ground->getServerId(), ctx);
+            uint32_t ground_id = convertItemId(ground->getServerId(), ctx);
             
-            // DEBUG: Logging disabled to avoid spamming during save
-            // spdlog::info("[DEBUG WRITE] Tile ({},{},{}): Writing ground ID {} -> {}, isComplex={}", 
-            //             pos.x, pos.y, pos.z, ground->getServerId(), ground_id, ground->isComplex());
-            
-            if (ground->isComplex()) {
-                // Complex ground item - use full child node
+            if (ground->isComplex() || ground_id > 0xFFFF) {
+                // Complex or extended ground item - use full child node
                 writeItem(writer, ground, version, ctx);
             } else {
                 // Simple ground item - use compact inline format (saves ~2 bytes per item)
                 writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Item));
-                writer.writeU16(ground_id);
+                writer.writeU16(static_cast<uint16_t>(ground_id));
             }
             items_written++;
         }
@@ -402,6 +419,17 @@ bool writeTile(
             }
             writer.endNode();
         }
+    }
+
+    // OTBM 5 TileZone child node (node 19)
+    if (version == OtbmVersion::V5 && !tile.getZoneIds().empty()) {
+        writer.startNode(static_cast<uint8_t>(OtbmNode::TileZone));
+        const auto& zone_ids = tile.getZoneIds();
+        writer.writeU16(static_cast<uint16_t>(zone_ids.size()));
+        for (uint16_t zid : zone_ids) {
+            writer.writeU16(zid);
+        }
+        writer.endNode();
     }
     
     writer.endNode();

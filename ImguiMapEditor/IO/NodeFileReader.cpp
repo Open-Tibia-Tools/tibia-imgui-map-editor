@@ -420,46 +420,5 @@ BinaryNode* DiskNodeFileReadHandle::getRootNode() {
     }
 }
 
-//=============================================================================
-// MemoryNodeFileReadHandle Implementation
-//=============================================================================
-
-MemoryNodeFileReadHandle::MemoryNodeFileReadHandle(const uint8_t* data, size_t size) {
-    assign(data, size);
-}
-
-MemoryNodeFileReadHandle::~MemoryNodeFileReadHandle() {
-    freeNode(root_node_);
-}
-
-void MemoryNodeFileReadHandle::assign(const uint8_t* data, size_t size) {
-    freeNode(root_node_);
-    root_node_ = nullptr;
-    
-    // We don't own this memory, but we need to cast for the cache pointer
-    cache_ = const_cast<uint8_t*>(data);
-    cache_size_ = size;
-    cache_length_ = size;
-    local_read_index_ = 0;
-}
-
-void MemoryNodeFileReadHandle::close() {
-    assign(nullptr, 0);
-}
-
-bool MemoryNodeFileReadHandle::renewCache() {
-    // Memory buffer doesn't renew - if we've read it all, we're done
-    return false;
-}
-
-BinaryNode* MemoryNodeFileReadHandle::getRootNode() {
-    assert(root_node_ == nullptr);
-    
-    local_read_index_++;  // Skip first NODE_START
-    last_was_start_ = true;
-    root_node_ = getAndLoadNode(nullptr);
-    return root_node_;
-}
-
 } // namespace IO
 } // namespace MapEditor

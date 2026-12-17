@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <stack>
+#include <span>
 #include <vector>
 #include <iterator>
 #include "Core/Config.h"
@@ -256,16 +257,24 @@ public:
      * Create reader from memory buffer
      * Does NOT take ownership of the memory
      */
-    MemoryNodeFileReadHandle(const uint8_t* data, size_t size);
+    explicit MemoryNodeFileReadHandle(
+        std::span<const uint8_t> data,
+        const std::vector<std::string>& acceptable_identifiers = {});
+    MemoryNodeFileReadHandle(
+        const uint8_t* data, size_t size,
+        const std::vector<std::string>& acceptable_identifiers = {});
     ~MemoryNodeFileReadHandle() override;
     
-    void assign(const uint8_t* data, size_t size);
+    void assign(std::span<const uint8_t> data,
+                const std::vector<std::string>& acceptable_identifiers = {});
+    void assign(const uint8_t* data, size_t size,
+                const std::vector<std::string>& acceptable_identifiers = {});
     void close();
     
     BinaryNode* getRootNode() override;
     size_t size() const override { return cache_size_; }
     size_t tell() const override { return local_read_index_; }
-    bool isOk() const override { return true; }
+    bool isOk() const override { return error_code_ == NodeFileError::None && cache_ != nullptr; }
 
 protected:
     bool renewCache() override;

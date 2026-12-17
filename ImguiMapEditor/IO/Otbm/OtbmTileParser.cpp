@@ -3,6 +3,7 @@
 #include "OtbmReader.h"
 #include "OtbmOpaqueData.h"
 #include "Domain/Tile.h"
+#include <cstring>
 #include <spdlog/spdlog.h>
 #include <unordered_set>
 
@@ -153,6 +154,42 @@ bool OtbmTileParser::parseTile(BinaryNode* tileNode,
             continue;
         }
         
+        if (item_type == static_cast<uint8_t>(OtbmNode::TileZone)) {
+            const size_t remaining = itemNode.bytesRemaining();
+            std::vector<uint8_t> raw_payload(remaining);
+            if (remaining > 0 && !itemNode.getRAW(raw_payload.data(), remaining)) {
+                continue;
+            }
+
+            bool valid_zone_payload = false;
+            if (remaining >= sizeof(uint16_t)) {
+                uint16_t zone_count = 0;
+                std::memcpy(&zone_count, raw_payload.data(), sizeof(uint16_t));
+                if (remaining == sizeof(uint16_t) + static_cast<size_t>(zone_count) * sizeof(uint16_t)) {
+                    for (uint16_t i = 0; i < zone_count; ++i) {
+                        uint16_t zid = 0;
+                        std::memcpy(&zid, raw_payload.data() + sizeof(uint16_t) + i * sizeof(uint16_t), sizeof(uint16_t));
+                        tile->addZoneId(zid);
+                    }
+                    valid_zone_payload = true;
+                }
+            }
+
+            if (!valid_zone_payload) {
+                auto* opaque = tile->getOpaqueData();
+                if (!opaque) {
+                    auto newOpaque = std::make_unique<InvalidZoneState>();
+                    opaque = newOpaque.get();
+                    tile->setOpaqueData(std::move(newOpaque));
+                }
+                OpaqueChildNode ocn;
+                ocn.nodeType = item_type;
+                ocn.rawBytes = std::move(raw_payload);
+                opaque->opaqueChildNodes.push_back(std::move(ocn));
+            }
+            continue;
+        }
+
         if (item_type != static_cast<uint8_t>(OtbmNode::Item)) {
             // Unknown child node type - capture raw bytes for preservation
             size_t remaining = itemNode.bytesRemaining();
@@ -174,7 +211,7 @@ bool OtbmTileParser::parseTile(BinaryNode* tileNode,
         
         auto item = OtbmItemParser::parseItem(&itemNode, otbm_ver, client_data);
         if (item) {
-            OtbmItemParser::parseItemAttributes(&itemNode, *item);
+            OtbmItemParser::parseItemAttributes(&itemNode, *item, client_data);
             OtbmItemParser::parseItemChildren(&itemNode, *item, otbm_ver, client_data);
             
             result.item_count++;

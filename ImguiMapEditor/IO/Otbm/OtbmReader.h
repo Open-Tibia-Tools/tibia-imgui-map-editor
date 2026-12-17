@@ -31,7 +31,8 @@ enum class OtbmNode : uint8_t {
   Town = 13,
   HouseTile = 14,
   Waypoints = 15,
-  Waypoint = 16
+  Waypoint = 16,
+  TileZone = 19
 };
 
 /**
@@ -61,7 +62,8 @@ enum class OtbmAttribute : uint8_t {
   SleepStart = 21,
   Charges = 22,
   ExtSpawnNpcFile = 23,
-  // IDs 24-39 reserved
+  ExtZoneFile = 24,
+  // IDs 25-39 reserved
   PodiumOutfit = 40,
   Tier = 41,
   AttributeMap = 128
@@ -83,12 +85,13 @@ enum class OtbmTileFlag : uint32_t {
 /**
  * OTBM format versions
  */
-enum class OtbmVersion : uint32_t { V1 = 0, V2 = 1, V3 = 2, V4 = 3 };
+enum class OtbmVersion : uint32_t { V1 = 0, V2 = 1, V3 = 2, V4 = 3, V5 = 4 };
 
 /**
  * Version info from OTBM file header
  */
 struct OtbmVersionInfo {
+  uint32_t raw_version = 0;
   uint32_t otbm_version = 0;
   uint32_t client_version_major = 0;
   uint32_t client_version_minor = 0;
@@ -96,9 +99,17 @@ struct OtbmVersionInfo {
 
   uint16_t width = 0;
   uint16_t height = 0;
+  bool is_compressed = false;
   std::string description;
   std::string spawn_file;
+  std::string monster_file;
+  std::string npc_file;
   std::string house_file;
+  std::string zone_file;
+
+  [[nodiscard]] uint32_t displayVersion() const noexcept {
+    return otbm_version <= 4 ? otbm_version + 1 : otbm_version;
+  }
 };
 
 /**
@@ -109,8 +120,12 @@ struct OtbmResult {
   std::string error;
 
   OtbmVersionInfo version;
+  bool is_compressed = false;
   std::string spawn_file;
+  std::string monster_file;
+  std::string npc_file;
   std::string house_file;
+  std::string zone_file;
 
   size_t tile_count = 0;
   size_t item_count = 0;
@@ -128,8 +143,12 @@ struct OtbmReadResult {
   std::string error;
 
   OtbmVersionInfo version;
+  bool is_compressed = false;
   std::string spawn_file;
+  std::string monster_file;
+  std::string npc_file;
   std::string house_file;
+  std::string zone_file;
 
   size_t tile_count = 0;
   size_t item_count = 0;
@@ -175,7 +194,7 @@ private:
                             OtbmResult &result);
 
   static bool parseMapData(BinaryNode *mapDataNode, IMapBuilder &builder,
-                           OtbmResult &result, DiskNodeFileReadHandle &file,
+                           OtbmResult &result, NodeFileReadHandle &file,
                            const Domain::ItemDefinitionStore *client_data,
                            OtbmProgressCallback progress);
 };

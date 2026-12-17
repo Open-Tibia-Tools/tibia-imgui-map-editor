@@ -23,13 +23,16 @@ constexpr uint8_t NODE_ESCAPE = 0xFD;
 class NodeFileWriteHandle {
 public:
     NodeFileWriteHandle(const std::filesystem::path& path, const std::string& identifier);
+    explicit NodeFileWriteHandle(const std::string& identifier);
     ~NodeFileWriteHandle();
     
     // Non-copyable
     NodeFileWriteHandle(const NodeFileWriteHandle&) = delete;
     NodeFileWriteHandle& operator=(const NodeFileWriteHandle&) = delete;
     
-    bool isOk() const { return !error_ && (file_ != nullptr || closed_successfully_); }
+    bool isOk() const {
+        return !error_ && (buffered_ || file_ != nullptr || closed_successfully_);
+    }
     
     /**
      * Start a new node with the given type.
@@ -55,6 +58,12 @@ public:
      * Close and flush the file.
      */
     void close();
+
+    /**
+     * Extract the internal buffer in buffered (in-memory) mode.
+     */
+    std::vector<uint8_t> takeBuffer();
+    const std::vector<uint8_t>& getBuffer() const { return buffer_; }
     
 private:
     bool writeRawByte(uint8_t byte);
@@ -62,6 +71,7 @@ private:
     bool flush();
     
     FILE* file_ = nullptr;
+    bool buffered_ = false;
     bool error_ = false;
     bool closed_successfully_ = false;
     int node_depth_ = 0;

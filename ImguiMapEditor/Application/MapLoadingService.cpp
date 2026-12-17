@@ -25,7 +25,8 @@ MapLoadingService::MapLoadingService(ClientVersionRegistry &version_registry,
 MapLoadingResult
 MapLoadingService::loadMap(const std::filesystem::path &path,
                            uint32_t &current_client_index,
-                           const std::filesystem::path &pending_path) {
+                           const std::filesystem::path &pending_path,
+                           bool ignore_signatures) {
   MapLoadingResult result;
   spdlog::info("Loading map: {}", path.string());
 
@@ -44,6 +45,15 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   // If user already selected a client, use that; otherwise auto-detect
   if (current_client_index == 0) {
     auto *version = version_registry_.findBestMatch(otb_minor, header.version.client_version_major);
+    if (!version && header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5)) {
+      for (const auto *cv : version_registry_.getAllVersions()) {
+        if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf && cv->validateFiles()) {
+          if (!version || cv->isDefault()) {
+            version = cv;
+          }
+        }
+      }
+    }
     if (version) {
       current_client_index = version->getIndex();
       spdlog::info("Auto-detected client index {} (version {}) for OTB {}.{}",
@@ -68,7 +78,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   }
 
   // Load client data
-  if (!loadClientData(current_client_index, pending_path)) {
+  if (!loadClientData(current_client_index, pending_path, std::nullopt, ignore_signatures)) {
     result.error = "Failed to load client data";
     return result;
   }
@@ -102,18 +112,8 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   current_map_->setFilename(path.string());
   current_map_->setName(path.stem().string());
 
-  // Load Spawns (-spawn.xml)
-  std::filesystem::path spawn_path =
-      path.parent_path() / (path.stem().string() + "-spawn.xml");
-  IO::SpawnXmlReader::read(spawn_path, *current_map_);
-
-  // Load Houses (-house.xml)
-  std::filesystem::path house_path =
-      path.parent_path() / (path.stem().string() + "-house.xml");
-  IO::HouseXmlReader::read(house_path, *current_map_);
-
-  // Load Waypoints — conditional on OTBM preference
-  loadWaypoints(path, *current_map_);
+  // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
+  loadSidecars(path, *current_map_);
 
   // Cache sprites for performance
   if (client_data_service_ && sprite_manager_) {
@@ -205,18 +205,8 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   loaded_map->setVersion(map_version);
 
-  // Load Spawns (-spawn.xml)
-  std::filesystem::path spawn_path =
-      path.parent_path() / (path.stem().string() + "-spawn.xml");
-  IO::SpawnXmlReader::read(spawn_path, *loaded_map);
-
-  // Load Houses (-house.xml)
-  std::filesystem::path house_path =
-      path.parent_path() / (path.stem().string() + "-house.xml");
-  IO::HouseXmlReader::read(house_path, *loaded_map);
-
-  // Load Waypoints — conditional on OTBM preference
-  loadWaypoints(path, *loaded_map);
+  // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
+  loadSidecars(path, *loaded_map);
 
   spdlog::info("Map loaded: {} tiles, version {}", otbm_result.tile_count,
                otbm_result.version.client_version);

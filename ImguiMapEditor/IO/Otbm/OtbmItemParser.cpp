@@ -48,7 +48,8 @@ std::unique_ptr<Domain::Item> OtbmItemParser::parseItem(BinaryNode* node,
     return item;
 }
 
-bool OtbmItemParser::parseItemAttributes(BinaryNode* node, Domain::Item& item) {
+bool OtbmItemParser::parseItemAttributes(BinaryNode* node, Domain::Item& item,
+                                         const Domain::ItemDefinitionStore* client_data) {
     uint8_t attr;
     while (node->peekU8(attr)) {
         // First check if it's a known attribute for Items
@@ -87,7 +88,8 @@ bool OtbmItemParser::parseItemAttributes(BinaryNode* node, Domain::Item& item) {
             case OtbmAttribute::Charges: {
                 uint16_t charges;
                 if (node->getU16(charges)) {
-                    item.setCharges(static_cast<uint8_t>(charges));
+                    item.setCharges(charges);
+                    item.setSubtype(charges);
                 }
                 break;
             }
@@ -181,6 +183,50 @@ bool OtbmItemParser::parseItemAttributes(BinaryNode* node, Domain::Item& item) {
             case OtbmAttribute::AttributeMap: {
                 if (!parseAttributeMap(node, item)) {
                     spdlog::warn("Failed to parse attribute map");
+                } else {
+                    if (const auto* server_id_attr = item.getGenericAttribute("serverId")) {
+                        if (const auto* val = std::get_if<int64_t>(server_id_attr); val && *val > 0) {
+                            const uint32_t new_id = static_cast<uint32_t>(*val);
+                            item.setServerId(new_id);
+                            if (client_data) {
+                                if (const Domain::ItemType* type = client_data->getItemTypeByServerId(new_id)) {
+                                    item.setType(type);
+                                }
+                            }
+                        }
+                    }
+                    if (const auto* aid_attr = item.getGenericAttribute("aid")) {
+                        if (const auto* val = std::get_if<int64_t>(aid_attr); val && *val > 0) {
+                            item.setActionId(static_cast<uint16_t>(*val));
+                        }
+                    }
+                    if (const auto* uid_attr = item.getGenericAttribute("uid")) {
+                        if (const auto* val = std::get_if<int64_t>(uid_attr); val && *val > 0) {
+                            item.setUniqueId(static_cast<uint16_t>(*val));
+                        }
+                    }
+                    if (const auto* text_attr = item.getGenericAttribute("text")) {
+                        if (const auto* val = std::get_if<std::string>(text_attr)) {
+                            item.setText(*val);
+                        }
+                    }
+                    if (const auto* desc_attr = item.getGenericAttribute("desc")) {
+                        if (const auto* val = std::get_if<std::string>(desc_attr)) {
+                            item.setDescription(*val);
+                        }
+                    }
+                    if (const auto* tier_attr = item.getGenericAttribute("tier")) {
+                        if (const auto* val = std::get_if<int64_t>(tier_attr); val && *val > 0) {
+                            item.setTier(static_cast<uint8_t>(*val));
+                        }
+                    }
+                    if (const auto* charges_attr = item.getGenericAttribute("charges")) {
+                        if (const auto* val = std::get_if<int64_t>(charges_attr); val && *val > 0) {
+                            const uint16_t c = static_cast<uint16_t>(*val);
+                            item.setCharges(c);
+                            item.setSubtype(c);
+                        }
+                    }
                 }
                 break;
             }
@@ -266,7 +312,7 @@ bool OtbmItemParser::parseItemChildren(BinaryNode* node, Domain::Item& item,
         
         auto child_item = parseItem(&child, version, client_data);
         if (child_item) {
-            parseItemAttributes(&child, *child_item);
+            parseItemAttributes(&child, *child_item, client_data);
             if (parseItemChildren(&child, *child_item, version, client_data, depth + 1)) {
                 item.addContainerItem(std::move(child_item));
             }

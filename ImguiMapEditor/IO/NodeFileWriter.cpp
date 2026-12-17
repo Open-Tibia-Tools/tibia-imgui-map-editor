@@ -32,6 +32,18 @@ NodeFileWriteHandle::NodeFileWriteHandle(
     }
 }
 
+NodeFileWriteHandle::NodeFileWriteHandle(const std::string& identifier)
+    : buffered_(true) {
+    buffer_.reserve(BUFFER_SIZE);
+    char id[4] = {0};
+    const size_t copy_len = std::min<size_t>(identifier.size(), 4);
+    if (copy_len > 0) {
+        std::memcpy(id, identifier.data(), copy_len);
+    }
+    buffer_.insert(buffer_.end(), reinterpret_cast<const uint8_t*>(id),
+                   reinterpret_cast<const uint8_t*>(id) + 4);
+}
+
 NodeFileWriteHandle::~NodeFileWriteHandle() {
     close();
 }
@@ -99,7 +111,7 @@ bool NodeFileWriteHandle::writeRAW(const std::string& data) {
 
 bool NodeFileWriteHandle::writeRawByte(uint8_t byte) {
     buffer_.push_back(byte);
-    if (buffer_.size() >= BUFFER_SIZE) {
+    if (!buffered_ && buffer_.size() >= BUFFER_SIZE) {
         return flush();
     }
     return true;
@@ -114,6 +126,9 @@ bool NodeFileWriteHandle::writeEscaped(uint8_t byte) {
 }
 
 bool NodeFileWriteHandle::flush() {
+    if (buffered_) {
+        return !error_;
+    }
     if (!file_ || buffer_.empty()) return !error_;
     
     size_t written = fwrite(buffer_.data(), 1, buffer_.size(), file_);
@@ -127,6 +142,12 @@ bool NodeFileWriteHandle::flush() {
 }
 
 void NodeFileWriteHandle::close() {
+    if (buffered_) {
+        if (!error_) {
+            closed_successfully_ = true;
+        }
+        return;
+    }
     if (file_) {
         flush();
         fclose(file_);
@@ -135,6 +156,13 @@ void NodeFileWriteHandle::close() {
             closed_successfully_ = true;
         }
     }
+}
+
+std::vector<uint8_t> NodeFileWriteHandle::takeBuffer() {
+    if (buffered_ && !error_) {
+        closed_successfully_ = true;
+    }
+    return std::move(buffer_);
 }
 
 } // namespace MapEditor::IO

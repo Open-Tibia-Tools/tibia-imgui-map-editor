@@ -165,12 +165,14 @@ set(RENDERING_SOURCES
 set(IO_SOURCES
     IO/BinaryReader.cpp
     IO/NodeFileReader.cpp
+    IO/MemoryNodeFileReader.cpp
     IO/NodeFileWriter.cpp
     IO/OtbReader.cpp
     IO/ScriptReader.cpp
     IO/SrvReader.cpp
     IO/SprReader.cpp
     IO/Otbm/OtbmReader.cpp
+    IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
@@ -188,6 +190,8 @@ set(IO_SOURCES
     IO/HouseXmlWriter.cpp
     IO/WaypointXmlWriter.cpp
     IO/WaypointXmlReader.cpp
+    IO/ZonesXmlReader.cpp
+    IO/ZonesXmlWriter.cpp
     IO/XmlUtils.cpp
     IO/HotkeyJsonReader.cpp
     IO/Readers/DatReaderBase.cpp
@@ -198,6 +202,7 @@ set(IO_SOURCES
     IO/Readers/DatReaderV780.cpp
     IO/Readers/DatReaderV860.cpp
     IO/Readers/DatReaderV1010.cpp
+    IO/Compression/GzipCodec.cpp
     IO/SecReader.cpp
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
@@ -336,6 +341,7 @@ set(APPLICATION_SOURCES
     Application/ClientVersionManager.cpp
     Application/EditorSession.cpp
     Application/MapLoadingService.cpp
+    Application/MapLoadingSidecars.cpp
     Application/MapLoadingClientData.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
@@ -542,6 +548,7 @@ add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS 
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
+add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)

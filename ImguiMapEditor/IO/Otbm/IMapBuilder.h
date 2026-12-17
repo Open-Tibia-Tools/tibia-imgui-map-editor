@@ -25,10 +25,12 @@ class IMapBuilder {
 public:
     virtual ~IMapBuilder() = default;
 
-    // Map dimensions
+    // Map dimensions & sidecar files
     virtual void setSize(uint16_t width, uint16_t height) = 0;
     virtual void setSpawnFile(const std::string& filename) = 0;
+    virtual void setNpcFile(const std::string& filename) = 0;
     virtual void setHouseFile(const std::string& filename) = 0;
+    virtual void setZoneFile(const std::string& filename) = 0;
     virtual void setDescription(const std::string& description) = 0;
 
     // Tile operations

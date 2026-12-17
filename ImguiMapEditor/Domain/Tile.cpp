@@ -2,6 +2,7 @@
 #include "ChunkedMap.h" // Needed for Chunk definition
 #include "ItemType.h"
 #include "OpaqueTileData.h"
+#include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -186,6 +187,30 @@ void Tile::removeFlag(TileFlag flag) {
                                  ~static_cast<uint16_t>(flag));
 }
 
+void Tile::addZoneId(uint16_t zone_id) {
+  if (std::find(zone_ids_.begin(), zone_ids_.end(), zone_id) == zone_ids_.end()) {
+    zone_ids_.push_back(zone_id);
+    markDirty();
+  }
+}
+
+void Tile::removeZoneId(uint16_t zone_id) {
+  if (std::erase(zone_ids_, zone_id) > 0) {
+    markDirty();
+  }
+}
+
+bool Tile::hasZoneId(uint16_t zone_id) const {
+  return std::find(zone_ids_.begin(), zone_ids_.end(), zone_id) != zone_ids_.end();
+}
+
+void Tile::clearZoneIds() {
+  if (!zone_ids_.empty()) {
+    zone_ids_.clear();
+    markDirty();
+  }
+}
+
 void Tile::markDirty() {
   if (parent_chunk_) {
     // Dirty metadata is tracked on the chunk, which optimizes rendering
@@ -207,6 +232,7 @@ std::unique_ptr<Tile> Tile::clone() const {
 
   tile->flags_ = flags_;
   tile->house_id_ = house_id_;
+  tile->zone_ids_ = zone_ids_;
   tile->optional_border_ = optional_border_;
   tile->ground_brush_id_ = ground_brush_id_;
   tile->optional_border_brush_id_ = optional_border_brush_id_;
@@ -245,6 +271,7 @@ bool Tile::hasSameState(const Tile* other) const {
   if (position_ != other->position_ ||
       flags_ != other->flags_ ||
       house_id_ != other->house_id_ ||
+      zone_ids_ != other->zone_ids_ ||
       optional_border_ != other->optional_border_ ||
       ground_brush_id_ != other->ground_brush_id_ ||
       optional_border_brush_id_ != other->optional_border_brush_id_ ||
@@ -283,7 +310,24 @@ bool Tile::hasSameState(const Tile* other) const {
   // Creature comparison
   if (creature_ || other->creature_) {
     if (!creature_ || !other->creature_) return false;
-    if (creature_->name != other->creature_->name) return false;
+    if (creature_->name != other->creature_->name ||
+        creature_->spawn_time != other->creature_->spawn_time ||
+        creature_->direction != other->creature_->direction ||
+        creature_->is_npc != other->creature_->is_npc) {
+      return false;
+    }
+    const auto &o1 = creature_->outfit;
+    const auto &o2 = other->creature_->outfit;
+    if (o1.lookType != o2.lookType || o1.lookItem != o2.lookItem ||
+        o1.lookHead != o2.lookHead || o1.lookBody != o2.lookBody ||
+        o1.lookLegs != o2.lookLegs || o1.lookFeet != o2.lookFeet ||
+        o1.lookAddons != o2.lookAddons || o1.lookMount != o2.lookMount ||
+        o1.lookMountHead != o2.lookMountHead ||
+        o1.lookMountBody != o2.lookMountBody ||
+        o1.lookMountLegs != o2.lookMountLegs ||
+        o1.lookMountFeet != o2.lookMountFeet) {
+      return false;
+    }
   }
 
   return true;

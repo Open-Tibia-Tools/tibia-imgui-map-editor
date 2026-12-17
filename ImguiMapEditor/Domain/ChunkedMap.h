@@ -229,7 +229,10 @@ public:
   void setFilename(const std::string &filename);
   void setName(const std::string &name);
   void setSpawnFile(const std::string &file) { spawn_file_ = file; }
+  void setNpcFile(const std::string &file) { npc_file_ = file; }
   void setHouseFile(const std::string &file) { house_file_ = file; }
+  void setZoneFile(const std::string &file) { zone_file_ = file; }
+  void setCompressed(bool compressed) { is_compressed_ = compressed; }
 
   uint16_t getWidth() const { return width_; }
   uint16_t getHeight() const { return height_; }
@@ -237,7 +240,19 @@ public:
   const std::string &getFilename() const { return filename_; }
   const std::string &getName() const { return name_; }
   const std::string &getSpawnFile() const { return spawn_file_; }
+  const std::string &getNpcFile() const { return npc_file_; }
   const std::string &getHouseFile() const { return house_file_; }
+  const std::string &getZoneFile() const { return zone_file_; }
+  bool isCompressed() const { return is_compressed_; }
+
+  // ========== Zones (OTBM 5) ==========
+  void addZone(uint16_t id, const std::string &name);
+  void removeZone(uint16_t id);
+  [[nodiscard]] std::string getZoneName(uint16_t id) const;
+  [[nodiscard]] const std::unordered_map<uint16_t, std::string> &getZones() const {
+    return zones_;
+  }
+  void clearZones();
 
   // ========== Creation ==========
 
@@ -356,8 +371,14 @@ private:
   std::string filename_;
   std::string name_;
   std::string spawn_file_;
+  std::string npc_file_;
   std::string house_file_;
+  std::string zone_file_;
+  bool is_compressed_ = false;
   uint32_t client_version_ = 0;
+
+  // Zones (OTBM 5)
+  std::unordered_map<uint16_t, std::string> zones_;
 
   // Towns & Waypoints
   std::vector<Town> towns_;

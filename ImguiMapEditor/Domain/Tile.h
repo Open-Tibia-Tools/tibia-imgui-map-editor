@@ -140,6 +140,14 @@ public:
   void setHouseId(uint32_t id) { house_id_ = id; }
   bool isHouseTile() const { return house_id_ != 0; }
 
+  // OTBM 5 zone IDs
+  void addZoneId(uint16_t zone_id);
+  void removeZoneId(uint16_t zone_id);
+  [[nodiscard]] bool hasZoneId(uint16_t zone_id) const;
+  [[nodiscard]] bool hasZones() const { return !zone_ids_.empty(); }
+  [[nodiscard]] const std::vector<uint16_t> &getZoneIds() const { return zone_ids_; }
+  void clearZoneIds();
+
   bool hasOptionalBorder() const { return optional_border_; }
   void setOptionalBorder(bool enabled) { optional_border_ = enabled; }
 
@@ -229,6 +237,8 @@ private:
   Brushes::BrushId no_logout_brush_id_ = Brushes::InvalidBrushId;
   Brushes::BrushId pvp_zone_brush_id_ = Brushes::InvalidBrushId;
   Brushes::BrushId refresh_brush_id_ = Brushes::InvalidBrushId;
+
+  std::vector<uint16_t> zone_ids_;
 
   // Creature spawn attached to this tile (from OTBM_SPAWNS or RME spawns.xml)
   std::unique_ptr<Spawn> spawn_;

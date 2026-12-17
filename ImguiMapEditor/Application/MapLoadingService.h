@@ -89,7 +89,8 @@ public:
    */
   MapLoadingResult loadMap(const std::filesystem::path &path,
                            uint32_t &current_client_index,
-                           const std::filesystem::path &pending_path = {});
+                           const std::filesystem::path &pending_path = {},
+                           bool ignore_signatures = false);
 
   /**
    * Load an existing map from file using existing client data.
@@ -142,7 +143,8 @@ public:
    */
   bool loadClientData(uint32_t client_index,
                       const std::filesystem::path &pending_path,
-                      std::optional<Domain::ItemDataSource> source_override = std::nullopt);
+                      std::optional<Domain::ItemDataSource> source_override = std::nullopt,
+                      bool ignore_signatures = false);
 
   /**
    * Load SEC format map from directory.
@@ -165,6 +167,9 @@ private:
   bool tryLoadItems(const std::filesystem::path &map_dir,
                     const std::filesystem::path &client_path,
                     const std::filesystem::path &version_data_path);
+
+  void loadSidecars(const std::filesystem::path &otbm_path,
+                    Domain::ChunkedMap &map);
 
   void loadWaypoints(const std::filesystem::path &otbm_path,
                      Domain::ChunkedMap &map);

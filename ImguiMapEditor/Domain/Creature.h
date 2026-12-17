@@ -16,6 +16,7 @@ struct Creature {
   std::string name;
   int32_t spawn_time = 60; // Respawn time in seconds
   int32_t direction = 2;   // 0=North, 1=East, 2=South, 3=West (default: South)
+  bool is_npc = false;
   Outfit outfit;
 
   // Position is stored for standalone creature operations (e.g., brush
@@ -44,8 +45,8 @@ struct Creature {
   Creature() = default;
 
   explicit Creature(const std::string &creature_name, int32_t time = 60,
-                    int32_t dir = 2)
-      : name(creature_name), spawn_time(time), direction(dir) {}
+                    int32_t dir = 2, bool npc = false)
+      : name(creature_name), spawn_time(time), direction(dir), is_npc(npc) {}
 };
 
 } // namespace Domain

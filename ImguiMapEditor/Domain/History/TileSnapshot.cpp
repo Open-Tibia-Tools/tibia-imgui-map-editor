@@ -106,8 +106,8 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
 
 std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
     // Core IDs
-    uint16_t server_id = read<uint16_t>(ptr);
-    uint16_t client_id = read<uint16_t>(ptr);
+    uint32_t server_id = read<uint32_t>(ptr);
+    uint32_t client_id = read<uint32_t>(ptr);
     auto owner_brush_id = read<Brushes::BrushId>(ptr);
     auto item = std::make_unique<Item>(server_id);
     item->setClientId(client_id);
@@ -117,7 +117,7 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
     item->setActionId(read<uint16_t>(ptr));
     item->setUniqueId(read<uint16_t>(ptr));
     item->setCount(read<uint16_t>(ptr));
-    item->setCharges(read<uint8_t>(ptr));
+    item->setCharges(read<uint16_t>(ptr));
     item->setTier(read<uint8_t>(ptr));
     item->setDuration(read<uint16_t>(ptr));
     
@@ -211,6 +211,13 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         serializeItem(data_, item.get());
     }
     
+    // Zone IDs (OTBM 5)
+    const auto& zone_ids = tile->getZoneIds();
+    write(data_, static_cast<uint16_t>(zone_ids.size()));
+    for (uint16_t zid : zone_ids) {
+        write(data_, zid);
+    }
+
     // Spawn
     const Spawn* spawn = tile->getSpawn();
     write(data_, static_cast<uint8_t>(spawn ? 1 : 0));
@@ -223,6 +230,21 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     write(data_, static_cast<uint8_t>(creature ? 1 : 0));
     if (creature) {
         writeString(data_, creature->name);  // Use public member
+        write(data_, creature->spawn_time);
+        write(data_, creature->direction);
+        write(data_, static_cast<uint8_t>(creature->is_npc ? 1 : 0));
+        write(data_, creature->outfit.lookType);
+        write(data_, creature->outfit.lookItem);
+        write(data_, creature->outfit.lookHead);
+        write(data_, creature->outfit.lookBody);
+        write(data_, creature->outfit.lookLegs);
+        write(data_, creature->outfit.lookFeet);
+        write(data_, creature->outfit.lookAddons);
+        write(data_, creature->outfit.lookMount);
+        write(data_, creature->outfit.lookMountHead);
+        write(data_, creature->outfit.lookMountBody);
+        write(data_, creature->outfit.lookMountLegs);
+        write(data_, creature->outfit.lookMountFeet);
     }
 }
 
@@ -289,6 +311,12 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         tile->addItemDirect(std::move(item));  // Direct append, no sorting
     }
     
+    // Zone IDs (OTBM 5)
+    uint16_t zone_count = read<uint16_t>(ptr);
+    for (uint16_t i = 0; i < zone_count; ++i) {
+        tile->addZoneId(read<uint16_t>(ptr));
+    }
+
     // Spawn
     uint8_t has_spawn = read<uint8_t>(ptr);
     if (has_spawn) {
@@ -301,7 +329,23 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     uint8_t has_creature = read<uint8_t>(ptr);
     if (has_creature) {
         std::string name = readString(ptr);
-        auto creature = std::make_unique<Creature>(name);
+        int32_t spawn_time = read<int32_t>(ptr);
+        int32_t direction = read<int32_t>(ptr);
+        bool is_npc = read<uint8_t>(ptr) != 0;
+        auto creature = std::make_unique<Creature>(name, spawn_time, direction, is_npc);
+        creature->outfit.lookType = read<uint16_t>(ptr);
+        creature->outfit.lookItem = read<uint16_t>(ptr);
+        creature->outfit.lookHead = read<uint16_t>(ptr);
+        creature->outfit.lookBody = read<uint16_t>(ptr);
+        creature->outfit.lookLegs = read<uint16_t>(ptr);
+        creature->outfit.lookFeet = read<uint16_t>(ptr);
+        creature->outfit.lookAddons = read<uint16_t>(ptr);
+        creature->outfit.lookMount = read<uint16_t>(ptr);
+        creature->outfit.lookMountHead = read<uint16_t>(ptr);
+        creature->outfit.lookMountBody = read<uint16_t>(ptr);
+        creature->outfit.lookMountLegs = read<uint16_t>(ptr);
+        creature->outfit.lookMountFeet = read<uint16_t>(ptr);
+        creature->setPosition(pos);
         tile->setCreature(std::move(creature));
     }
     

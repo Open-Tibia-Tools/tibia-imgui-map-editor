@@ -37,7 +37,8 @@ public:
      * @param item Item to populate
      * @return true if successful
      */
-    static bool parseItemAttributes(BinaryNode* node, Domain::Item& item);
+    static bool parseItemAttributes(BinaryNode* node, Domain::Item& item,
+                                    const Domain::ItemDefinitionStore* client_data = nullptr);
 
     /**
      * Parse container child items recursively.

@@ -28,10 +28,22 @@ public:
         spdlog::info("ChunkedMapBuilder: Set spawn file on map: {}", filename);
     }
 
+    void setNpcFile(const std::string& filename) override {
+        npc_file_ = filename;
+        map_.setNpcFile(filename);
+        spdlog::info("ChunkedMapBuilder: Set NPC file on map: {}", filename);
+    }
+
     void setHouseFile(const std::string& filename) override {
         house_file_ = filename;
         map_.setHouseFile(filename);
         spdlog::info("ChunkedMapBuilder: Set house file on map: {}", filename);
+    }
+
+    void setZoneFile(const std::string& filename) override {
+        zone_file_ = filename;
+        map_.setZoneFile(filename);
+        spdlog::info("ChunkedMapBuilder: Set zone file on map: {}", filename);
     }
 
     void setDescription(const std::string& description) override {
@@ -88,12 +100,16 @@ public:
 
     // Accessors for external files
     const std::string& getSpawnFile() const { return spawn_file_; }
+    const std::string& getNpcFile() const { return npc_file_; }
     const std::string& getHouseFile() const { return house_file_; }
+    const std::string& getZoneFile() const { return zone_file_; }
 
 private:
     Domain::ChunkedMap& map_;
     std::string spawn_file_;
+    std::string npc_file_;
     std::string house_file_;
+    std::string zone_file_;
 };
 
 } // namespace IO

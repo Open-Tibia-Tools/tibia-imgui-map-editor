@@ -1,11 +1,18 @@
 #pragma once
 #include "Domain/Spawn.h"
 #include "Domain/ChunkedMap.h"
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
 namespace MapEditor {
 namespace IO {
+
+enum class SpawnKindFilter : uint8_t {
+    All = 0,
+    MonstersOnly = 1,
+    NpcsOnly = 2
+};
 
 class SpawnXmlReader {
 public:
@@ -18,11 +25,11 @@ public:
 
     /**
      * Reads spawns from XML and populates the map.
-     * @param path Path to the spawn.xml file
-     * @param map Target map to populate
-     * @return Result object
+     * Supports <spawns>/<spawn>, <monsters>/<monster>, and <npcs>/<npc>.
      */
-    static Result read(const std::filesystem::path& path, Domain::ChunkedMap& map);
+    static Result read(const std::filesystem::path& path,
+                       Domain::ChunkedMap& map,
+                       SpawnKindFilter filter = SpawnKindFilter::All);
 };
 
 } // namespace IO

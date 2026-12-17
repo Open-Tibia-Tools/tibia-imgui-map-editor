@@ -105,8 +105,12 @@ void ChunkedMap::clear() {
   filename_.clear();
   name_.clear();
   spawn_file_.clear();
+  npc_file_.clear();
   house_file_.clear();
+  zone_file_.clear();
+  is_compressed_ = false;
   client_version_ = 0;
+  zones_.clear();
   towns_.clear();
   waypoints_.clear();
   waypoint_lookup_.clear();
@@ -125,9 +129,13 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   cloned->filename_ = filename_;
   cloned->name_ = name_;
   cloned->spawn_file_ = spawn_file_;
+  cloned->npc_file_ = npc_file_;
   cloned->house_file_ = house_file_;
+  cloned->zone_file_ = zone_file_;
+  cloned->is_compressed_ = is_compressed_;
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
+  cloned->zones_ = zones_;
 
   // Deep copy all tiles using Tile::clone()
   for (int16_t z = FLOOR_MIN; z <= FLOOR_MAX; ++z) {
@@ -338,6 +346,32 @@ House *ChunkedMap::getHouse(uint32_t id) {
     return it->second.get();
   }
   return nullptr;
+}
+
+void ChunkedMap::addZone(uint16_t id, const std::string &name) {
+  if (id == 0 || name.empty()) {
+    return;
+  }
+  zones_[id] = name;
+  markChanged();
+}
+
+void ChunkedMap::removeZone(uint16_t id) {
+  if (zones_.erase(id) > 0) {
+    markChanged();
+  }
+}
+
+std::string ChunkedMap::getZoneName(uint16_t id) const {
+  auto it = zones_.find(id);
+  return (it != zones_.end()) ? it->second : std::string{};
+}
+
+void ChunkedMap::clearZones() {
+  if (!zones_.empty()) {
+    zones_.clear();
+    markChanged();
+  }
 }
 
 } // namespace Domain
