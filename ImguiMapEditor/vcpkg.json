@@ -1,7 +1,7 @@
 {
   "name": "imgui-viewport-app",
   "version-string": "1.0.0",
-  "builtin-baseline": "6bc1613f18f850c60d906575296f982c6dfcc9e0",
+  "builtin-baseline": "e2ed80c4ecc681bdce3db921466e766f11af053a",
   "dependencies": [
     "glfw3",
     "glad",
