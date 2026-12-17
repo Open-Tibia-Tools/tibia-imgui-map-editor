@@ -569,6 +569,7 @@ add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core
 add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
+add_tme_test(Gate2RegressionTests Tests/Gate2RegressionTests.cpp SOURCE_DIR_MACRO GATE2_TESTS_SOURCE_DIR LABELS core io services ui)
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE
@@ -606,7 +607,23 @@ if(TME_ENABLE_ARCH_OPTIMIZATIONS)
     endif()
 endif()
 
-# Copy data files
+# Copy version-specific data directory first (guarded — only if it exists)
+# so authoritative ImguiMapEditor assets (clients_templates.json, shaders, fonts)
+# copied below are never overwritten by stale copies in ../data.
+set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
+if(EXISTS "${TME_DATA_SOURCE}")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${TME_DATA_SOURCE}"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
+        COMMENT "Copying version data folders..."
+    )
+else()
+    message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
+endif()
+
+# Copy authoritative data files (clients_templates.json, shaders, fonts)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
@@ -625,19 +642,6 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts/fa-solid-900.ttf"
     COMMENT "Copying data files..."
 )
-
-# Copy version-specific data directory (guarded — only if it exists)
-set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
-if(EXISTS "${TME_DATA_SOURCE}")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${TME_DATA_SOURCE}"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
-        COMMENT "Copying version data folders..."
-    )
-else()
-    message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
-endif()
 
 # Installation
 install(TARGETS ${PROJECT_NAME}
