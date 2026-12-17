@@ -30,24 +30,17 @@ void OverlaySpriteCache::createPlaceholder() {
 }
 
 Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
-  if (!spr_reader_) {
+  if (!sprite_source_ || sprite_id == 0) {
     return nullptr;
   }
 
-  auto sprite = spr_reader_->loadSprite(sprite_id);
-  if (!sprite) {
+  auto sprite = sprite_source_->loadDecodedSprite(sprite_id);
+  if (!sprite || !sprite->valid()) {
     return nullptr;
   }
 
-  if (!sprite->is_decoded) {
-    sprite->decode();
-  }
-
-  if (sprite->rgba_data.empty()) {
-    return nullptr;
-  }
-
-  auto texture = std::make_unique<Texture>(32, 32, sprite->rgba_data.data());
+  auto texture = std::make_unique<Texture>(sprite->width, sprite->height,
+                                           sprite->rgba_data.data());
   Texture *ptr = texture.get();
   cache_[sprite_id] = std::move(texture);
 

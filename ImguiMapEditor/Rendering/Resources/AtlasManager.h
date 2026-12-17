@@ -34,11 +34,15 @@ public:
   /**
    * Add a sprite to the atlas.
    * @param sprite_id Unique sprite ID for later lookup
-   * @param rgba_data 32x32x4 bytes of RGBA pixel data
+   * @param rgba_data width*height*4 bytes of RGBA pixel data
+   * @param width Sprite width in pixels (default: 32)
+   * @param height Sprite height in pixels (default: 32)
    * @return Pointer to the region info (owned by this manager), or nullptr on
    * failure
    */
-  const AtlasRegion *addSprite(uint32_t sprite_id, const uint8_t *rgba_data);
+  const AtlasRegion *addSprite(uint32_t sprite_id, const uint8_t *rgba_data,
+                               int width = TextureAtlas::SPRITE_SIZE,
+                               int height = TextureAtlas::SPRITE_SIZE);
 
   /**
    * Get the atlas region for an already-added sprite.
@@ -68,9 +72,16 @@ public:
   void bind(uint32_t slot = 0) const;
 
   /**
-   * Get the number of layers in the texture array.
+   * Get the number of active layers in the texture array.
    */
   size_t getLayerCount() const;
+
+  /**
+   * Get the number of GPU layers currently allocated.
+   */
+  size_t getAllocatedLayerCount() const {
+    return static_cast<size_t>(atlas_.getAllocatedLayerCount());
+  }
 
   /**
    * Get a region containing a single white pixel.
@@ -108,7 +119,9 @@ public:
    * Add a sprite from a PBO (Pixel Buffer Object).
    */
   const AtlasRegion *addSpriteFromPBO(uint32_t sprite_id,
-                                      const uint8_t *pbo_offset);
+                                      const uint8_t *pbo_offset,
+                                      int width = TextureAtlas::SPRITE_SIZE,
+                                      int height = TextureAtlas::SPRITE_SIZE);
 
   /**
    * Get texture ID for direct access.

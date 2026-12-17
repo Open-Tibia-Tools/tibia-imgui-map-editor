@@ -1,4 +1,5 @@
 #include "Rendering/Resources/TextureAtlas.h"
+#include <algorithm>
 #include <cstring>
 #include <spdlog/spdlog.h>
 #include <vector>
@@ -6,42 +7,66 @@
 namespace MapEditor {
 namespace Rendering {
 
+namespace {
+
+// Temporarily unbinds GL_PIXEL_UNPACK_BUFFER so texture storage allocation
+// (glTexImage3D with nullptr) and CPU-pointer uploads (fallback layer copy)
+// are not misinterpreted as PBO offsets when called during PBO upload.
+class ScopedPixelUnpackBufferUnbind {
+public:
+  ScopedPixelUnpackBufferUnbind() {
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &prev_pbo_);
+    if (prev_pbo_ != 0) {
+      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+  }
+
+  ~ScopedPixelUnpackBufferUnbind() {
+    if (prev_pbo_ != 0) {
+      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, static_cast<GLuint>(prev_pbo_));
+    }
+  }
+
+  ScopedPixelUnpackBufferUnbind(const ScopedPixelUnpackBufferUnbind &) = delete;
+  ScopedPixelUnpackBufferUnbind &
+  operator=(const ScopedPixelUnpackBufferUnbind &) = delete;
+
+private:
+  GLint prev_pbo_ = 0;
+};
+
+} // namespace
+
 TextureAtlas::TextureAtlas() = default;
 
 TextureAtlas::~TextureAtlas() { release(); }
 
 TextureAtlas::TextureAtlas(TextureAtlas &&other) noexcept
-    : texture_id_(other.texture_id_), layer_count_(other.layer_count_),
+    : texture_id_(other.texture_id_),
       allocated_layers_(other.allocated_layers_),
-      total_sprite_count_(other.total_sprite_count_),
-      current_layer_(other.current_layer_), next_x_(other.next_x_),
-      next_y_(other.next_y_) {
+      max_layers_(other.max_layers_), version_(other.version_),
+      shelf_allocator_(std::move(other.shelf_allocator_)) {
   other.texture_id_ = 0;
-  other.layer_count_ = 0;
   other.allocated_layers_ = 0;
-  other.total_sprite_count_ = 0;
-  other.current_layer_ = 0;
-  other.next_x_ = 0;
-  other.next_y_ = 0;
+  other.max_layers_ = MAX_LAYERS;
+  other.version_ = 0;
+  other.shelf_allocator_.reset(other.max_layers_);
 }
 
 TextureAtlas &TextureAtlas::operator=(TextureAtlas &&other) noexcept {
   if (this != &other) {
     release();
     texture_id_ = other.texture_id_;
-    layer_count_ = other.layer_count_;
     allocated_layers_ = other.allocated_layers_;
-    total_sprite_count_ = other.total_sprite_count_;
-    current_layer_ = other.current_layer_;
-    next_x_ = other.next_x_;
-    next_y_ = other.next_y_;
+    max_layers_ = other.max_layers_;
+    version_ = other.version_;
+    shelf_allocator_ = std::move(other.shelf_allocator_);
+
     other.texture_id_ = 0;
-    other.layer_count_ = 0;
     other.allocated_layers_ = 0;
-    other.total_sprite_count_ = 0;
-    other.current_layer_ = 0;
-    other.next_x_ = 0;
-    other.next_y_ = 0;
+    other.max_layers_ = MAX_LAYERS;
+    other.version_ = 0;
+    other.shelf_allocator_.reset(other.max_layers_);
   }
   return *this;
 }
@@ -51,10 +76,15 @@ bool TextureAtlas::initialize(int initial_layers) {
     return true; // Already initialized
   }
 
-  if (initial_layers < 1)
-    initial_layers = 1;
-  if (initial_layers > MAX_LAYERS)
-    initial_layers = MAX_LAYERS;
+  GLint gl_max_layers = 0;
+  glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &gl_max_layers);
+  if (gl_max_layers > 0) {
+    max_layers_ = std::min(static_cast<int>(gl_max_layers), MAX_LAYERS);
+  } else {
+    max_layers_ = MAX_LAYERS;
+  }
+
+  initial_layers = std::clamp(initial_layers, 1, max_layers_);
 
   glGenTextures(1, &texture_id_);
   if (texture_id_ == 0) {
@@ -70,50 +100,56 @@ bool TextureAtlas::initialize(int initial_layers) {
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-  // Allocate texture array storage
-  glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, ATLAS_SIZE, ATLAS_SIZE,
-               initial_layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+  // Allocate texture array storage (ensure no PBO is bound for nullptr data)
+  {
+    ScopedPixelUnpackBufferUnbind pbo_guard;
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, ATLAS_SIZE, ATLAS_SIZE,
+                 initial_layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 
-  GLubyte clear_val[4] = {0, 0, 0, 0};
-  if (glClearTexSubImage) {
-    glClearTexSubImage(texture_id_, 0, 0, 0, 0, ATLAS_SIZE, ATLAS_SIZE,
-                       initial_layers, GL_RGBA, GL_UNSIGNED_BYTE, clear_val);
+    GLubyte clear_val[4] = {0, 0, 0, 0};
+    if (glClearTexSubImage) {
+      glClearTexSubImage(texture_id_, 0, 0, 0, 0, ATLAS_SIZE, ATLAS_SIZE,
+                         initial_layers, GL_RGBA, GL_UNSIGNED_BYTE, clear_val);
+    }
   }
 
   glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
   allocated_layers_ = initial_layers;
-  layer_count_ = 1; // Start with one active layer
-  current_layer_ = 0;
-  next_x_ = 0;
-  next_y_ = 0;
+  shelf_allocator_.reset(max_layers_);
 
-  spdlog::info("TextureAtlas created: {}x{} x {} layers, id={}", ATLAS_SIZE,
-               ATLAS_SIZE, initial_layers, texture_id_);
+  spdlog::info("TextureAtlas created: {}x{} x {} pre-allocated layers (max {}), id={}",
+               ATLAS_SIZE, ATLAS_SIZE, initial_layers, max_layers_, texture_id_);
   return true;
 }
 
-bool TextureAtlas::addLayer() {
-  spdlog::warn("TextureAtlas::addLayer called - state: layer_count={}, "
-               "allocated_layers={}, texture_id={}",
-               layer_count_, allocated_layers_, texture_id_);
-
-  if (layer_count_ >= MAX_LAYERS) {
-    spdlog::error("TextureAtlas: Max layers ({}) reached", MAX_LAYERS);
-    return false;
+int TextureAtlas::addLayer(AtlasShelfAllocator::LayerRole role) {
+  const int current_layers = shelf_allocator_.layerCount();
+  if (current_layers >= max_layers_) {
+    spdlog::error("TextureAtlas: Max layers ({}) reached", max_layers_);
+    return -1;
   }
 
-  // If we need more layers than allocated, reallocate
-  if (layer_count_ >= allocated_layers_) {
-    int new_allocated = std::min(allocated_layers_ * 2, MAX_LAYERS);
+  // Only reallocate GPU storage once active layers exhaust pre-allocated storage
+  if (current_layers >= allocated_layers_) {
+    int new_allocated = std::min(allocated_layers_ * 2, max_layers_);
+    if (new_allocated <= allocated_layers_) {
+      spdlog::error("TextureAtlas: Cannot expand beyond max layers ({})",
+                    max_layers_);
+      return -1;
+    }
 
     spdlog::warn(
         "TextureAtlas: EXPANSION TRIGGERED! {} -> {} layers (old_texture={})",
         allocated_layers_, new_allocated, texture_id_);
 
+    // Ensure GL_PIXEL_UNPACK_BUFFER is unbound for glTexImage3D(..., nullptr),
+    // fallback CPU-side glTexSubImage3D, and glClearTexSubImage, then restore.
+    ScopedPixelUnpackBufferUnbind pbo_guard;
+
     // Create new larger texture array
     GLuint old_texture = texture_id_;
-    GLuint new_texture;
+    GLuint new_texture = 0;
     glGenTextures(1, &new_texture);
     glBindTexture(GL_TEXTURE_2D_ARRAY, new_texture);
 
@@ -130,12 +166,12 @@ bool TextureAtlas::addLayer() {
       spdlog::error("TextureAtlas: glTexImage3D failed with GL error 0x{:04X}",
                     err);
       glDeleteTextures(1, &new_texture);
-      return false;
+      glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+      return -1;
     }
 
     // Copy existing layers to new texture using glCopyImageSubData (GL 4.3+)
     if (glCopyImageSubData) {
-      spdlog::debug("TextureAtlas: Using glCopyImageSubData for layer copy");
       glCopyImageSubData(texture_id_, GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0,
                          new_texture, GL_TEXTURE_2D_ARRAY, 0, 0, 0, 0,
                          ATLAS_SIZE, ATLAS_SIZE, allocated_layers_);
@@ -146,22 +182,16 @@ bool TextureAtlas::addLayer() {
             err);
       }
     } else {
-      spdlog::warn("TextureAtlas: glCopyImageSubData not available, using FBO "
-                   "fallback for layer-by-layer copy");
-      // FBO-based fallback: read each layer individually via glReadPixels
-      // This is required because glGetTexImage on GL_TEXTURE_2D_ARRAY only
-      // reads the first layer, not all layers.
       static constexpr int RGBA_CHANNELS = 4;
       size_t layer_size =
           static_cast<size_t>(ATLAS_SIZE) * ATLAS_SIZE * RGBA_CHANNELS;
       std::vector<uint8_t> buffer(layer_size);
 
-      GLuint fbo;
+      GLuint fbo = 0;
       glGenFramebuffers(1, &fbo);
       glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
 
       for (int layer = 0; layer < allocated_layers_; ++layer) {
-        // Attach old texture layer to FBO for reading
         glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                   texture_id_, 0, layer);
 
@@ -173,11 +203,9 @@ bool TextureAtlas::addLayer() {
           continue;
         }
 
-        // Read pixels from FBO
         glReadPixels(0, 0, ATLAS_SIZE, ATLAS_SIZE, GL_RGBA, GL_UNSIGNED_BYTE,
                      buffer.data());
 
-        // Upload to new texture
         glBindTexture(GL_TEXTURE_2D_ARRAY, new_texture);
         glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, ATLAS_SIZE,
                         ATLAS_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE,
@@ -190,7 +218,6 @@ bool TextureAtlas::addLayer() {
 
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
-    // Clear newly allocated layers to transparent black
     GLubyte clear_val[4] = {0, 0, 0, 0};
     if (glClearTexSubImage) {
       glClearTexSubImage(new_texture, 0, 0, 0, allocated_layers_,
@@ -199,130 +226,126 @@ bool TextureAtlas::addLayer() {
                          GL_RGBA, GL_UNSIGNED_BYTE, clear_val);
     }
 
-    // Synchronize GPU before deleting old texture
     glFinish();
 
-    // Delete old texture, use new one
     glDeleteTextures(1, &texture_id_);
     texture_id_ = new_texture;
     allocated_layers_ = new_allocated;
-    version_++; // Increment version so SpriteBatch knows to rebind
+    version_++;
 
     spdlog::warn("TextureAtlas: Expanded to {} layers (old_tex={}, new_tex={}, "
                  "version={})",
                  new_allocated, old_texture, new_texture, version_);
   }
 
-  layer_count_++;
-  current_layer_ = layer_count_ - 1;
-  next_x_ = 0;
-  next_y_ = 0;
+  const std::optional<int> new_layer = shelf_allocator_.addLayer(role);
+  if (!new_layer.has_value()) {
+    return -1;
+  }
 
   spdlog::debug(
-      "TextureAtlas::addLayer complete - layer_count={}, current_layer={}",
-      layer_count_, current_layer_);
-
-  return true;
+      "TextureAtlas::addLayer complete - layer={}, active_layers={}, allocated={}",
+      *new_layer, shelf_allocator_.layerCount(), allocated_layers_);
+  return *new_layer;
 }
 
-std::optional<AtlasRegion> TextureAtlas::addSprite(const uint8_t *rgba_data) {
-  if (!isValid()) {
-    spdlog::error("TextureAtlas::addSprite called on uninitialized atlas");
+std::optional<AtlasRegion>
+TextureAtlas::allocateAndUploadRegion(int pixel_width, int pixel_height,
+                                      const uint8_t *data_ptr) {
+  int slot_width = 0;
+  int slot_height = 0;
+  if (!AtlasShelfAllocator::validateDimensions(pixel_width, pixel_height,
+                                                 slot_width, slot_height)) {
+    spdlog::error("TextureAtlas: unsupported sprite dimensions {}x{}",
+                  pixel_width, pixel_height);
     return std::nullopt;
   }
 
-  if (!rgba_data) {
-    spdlog::error("TextureAtlas::addSprite called with null data");
-    return std::nullopt;
-  }
-
-  // Check if current layer is full
-  if (next_y_ >= SPRITES_PER_ROW) {
-    if (!addLayer()) {
-      return std::nullopt; // Can't add more layers
+  auto placement =
+      shelf_allocator_.tryAllocateExisting(slot_width, slot_height);
+  if (!placement) {
+    const auto role = (slot_width == 1 && slot_height == 1)
+                          ? AtlasShelfAllocator::LayerRole::Uniform1x1
+                          : AtlasShelfAllocator::LayerRole::MultiCellShelf;
+    const int new_layer = addLayer(role);
+    if (new_layer < 0) {
+      return std::nullopt;
+    }
+    placement =
+        shelf_allocator_.allocateInNewLayer(new_layer, slot_width, slot_height);
+    if (!placement) {
+      return std::nullopt;
     }
   }
 
-  // Calculate pixel position in current layer
-  int pixel_x = next_x_ * SPRITE_SIZE;
-  int pixel_y = next_y_ * SPRITE_SIZE;
+  const int pixel_x = placement->slot_x * AtlasShelfAllocator::BASE_SLOT_SIZE;
+  const int pixel_y = placement->slot_y * AtlasShelfAllocator::BASE_SLOT_SIZE;
+  const int layer = placement->layer;
 
-  // Upload sprite data to texture array
   glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
-  glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, pixel_x, pixel_y, current_layer_,
-                  SPRITE_SIZE, SPRITE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE,
-                  rgba_data);
+  glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, pixel_x, pixel_y, layer, pixel_width,
+                  pixel_height, 1, GL_RGBA, GL_UNSIGNED_BYTE, data_ptr);
   glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
 
-  // Calculate UV coordinates with half-texel inset
-  const float texel_size = 1.0f / static_cast<float>(ATLAS_SIZE);
-  const float half_texel = texel_size * 0.5f;
-
+  // Exact un-inset normalized UV bounds; half-texel clamping is applied in
+  // the fragment shaders via clampToSprite().
   AtlasRegion region;
-  region.atlas_index = static_cast<uint32_t>(current_layer_);
-  region.u_min = static_cast<float>(pixel_x) / ATLAS_SIZE + half_texel;
-  region.v_min = static_cast<float>(pixel_y) / ATLAS_SIZE + half_texel;
-  region.u_max =
-      static_cast<float>(pixel_x + SPRITE_SIZE) / ATLAS_SIZE - half_texel;
-  region.v_max =
-      static_cast<float>(pixel_y + SPRITE_SIZE) / ATLAS_SIZE - half_texel;
-
-  // Advance to next slot
-  next_x_++;
-  if (next_x_ >= SPRITES_PER_ROW) {
-    next_x_ = 0;
-    next_y_++;
-  }
-  total_sprite_count_++;
+  region.atlas_index = static_cast<uint32_t>(layer);
+  region.pixel_x = pixel_x;
+  region.pixel_y = pixel_y;
+  region.pixel_width = pixel_width;
+  region.pixel_height = pixel_height;
+  region.slot_width = slot_width;
+  region.slot_height = slot_height;
+  region.u_min = static_cast<float>(pixel_x) / static_cast<float>(ATLAS_SIZE);
+  region.v_min = static_cast<float>(pixel_y) / static_cast<float>(ATLAS_SIZE);
+  region.u_max = static_cast<float>(pixel_x + pixel_width) /
+                 static_cast<float>(ATLAS_SIZE);
+  region.v_max = static_cast<float>(pixel_y + pixel_height) /
+                 static_cast<float>(ATLAS_SIZE);
 
   return region;
 }
 
+std::optional<AtlasRegion> TextureAtlas::addSprite(const uint8_t *rgba_data,
+                                                   int pixel_width,
+                                                   int pixel_height) {
+  if (!isValid()) {
+    spdlog::error("TextureAtlas::addSprite called on uninitialized atlas");
+    return std::nullopt;
+  }
+  if (!rgba_data) {
+    spdlog::error("TextureAtlas::addSprite called with null data");
+    return std::nullopt;
+  }
+  return allocateAndUploadRegion(pixel_width, pixel_height, rgba_data);
+}
+
 std::optional<AtlasRegion>
-TextureAtlas::addSpriteFromPBO(const uint8_t *pbo_offset) {
+TextureAtlas::addSpriteFromPBO(const uint8_t *pbo_offset, int pixel_width,
+                               int pixel_height) {
   if (!isValid()) {
     spdlog::error(
         "TextureAtlas::addSpriteFromPBO called on uninitialized atlas");
     return std::nullopt;
   }
+  return allocateAndUploadRegion(pixel_width, pixel_height, pbo_offset);
+}
 
-  // Check if current layer is full
-  if (next_y_ >= SPRITES_PER_ROW) {
-    if (!addLayer()) {
-      return std::nullopt;
-    }
+void TextureAtlas::freeSlot(const AtlasRegion &region) {
+  if (region.atlas_index == AtlasRegion::INVALID_SENTINEL ||
+      region.pixel_x < 0 || region.pixel_y < 0 ||
+      region.pixel_x % AtlasShelfAllocator::BASE_SLOT_SIZE != 0 ||
+      region.pixel_y % AtlasShelfAllocator::BASE_SLOT_SIZE != 0) {
+    return;
   }
 
-  int pixel_x = next_x_ * SPRITE_SIZE;
-  int pixel_y = next_y_ * SPRITE_SIZE;
-
-  // Upload from PBO (GL_PIXEL_UNPACK_BUFFER must be bound!)
-  glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
-  glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, pixel_x, pixel_y, current_layer_,
-                  SPRITE_SIZE, SPRITE_SIZE, 1, GL_RGBA, GL_UNSIGNED_BYTE,
-                  pbo_offset);
-  glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
-
-  const float texel_size = 1.0f / static_cast<float>(ATLAS_SIZE);
-  const float half_texel = texel_size * 0.5f;
-
-  AtlasRegion region;
-  region.atlas_index = static_cast<uint32_t>(current_layer_);
-  region.u_min = static_cast<float>(pixel_x) / ATLAS_SIZE + half_texel;
-  region.v_min = static_cast<float>(pixel_y) / ATLAS_SIZE + half_texel;
-  region.u_max =
-      static_cast<float>(pixel_x + SPRITE_SIZE) / ATLAS_SIZE - half_texel;
-  region.v_max =
-      static_cast<float>(pixel_y + SPRITE_SIZE) / ATLAS_SIZE - half_texel;
-
-  next_x_++;
-  if (next_x_ >= SPRITES_PER_ROW) {
-    next_x_ = 0;
-    next_y_++;
-  }
-  total_sprite_count_++;
-
-  return region;
+  const int slot_x = region.pixel_x / AtlasShelfAllocator::BASE_SLOT_SIZE;
+  const int slot_y = region.pixel_y / AtlasShelfAllocator::BASE_SLOT_SIZE;
+  const int layer = static_cast<int>(region.atlas_index);
+  const int slot_width = std::max(1, region.slot_width);
+  const int slot_height = std::max(1, region.slot_height);
+  shelf_allocator_.free(layer, slot_x, slot_y, slot_width, slot_height);
 }
 
 void TextureAtlas::bind(uint32_t slot) const {
@@ -337,12 +360,9 @@ void TextureAtlas::release() {
     glDeleteTextures(1, &texture_id_);
     texture_id_ = 0;
   }
-  layer_count_ = 0;
   allocated_layers_ = 0;
-  total_sprite_count_ = 0;
-  current_layer_ = 0;
-  next_x_ = 0;
-  next_y_ = 0;
+  max_layers_ = MAX_LAYERS;
+  shelf_allocator_.reset(max_layers_);
 }
 
 } // namespace Rendering

@@ -56,28 +56,29 @@ uint32_t SpriteUtils::getSpriteIndex(const Domain::ItemType *item, int w,
   return index;
 }
 
+std::optional<IO::DecodedSprite>
+SpriteUtils::loadDecodedSprite(IO::ISpriteSource *sprite_source,
+                               uint32_t sprite_id) {
+  if (!sprite_source || sprite_id == 0) {
+    return std::nullopt;
+  }
+
+  auto decoded = sprite_source->loadDecodedSprite(sprite_id);
+  if (!decoded || !decoded->valid()) {
+    return std::nullopt;
+  }
+
+  return decoded;
+}
+
 std::vector<uint8_t>
 SpriteUtils::loadDecodedSprite(const std::shared_ptr<IO::SprReader> &spr_reader,
                                uint32_t sprite_id) {
-
-  if (!spr_reader || sprite_id == 0) {
+  auto decoded = loadDecodedSprite(spr_reader.get(), sprite_id);
+  if (!decoded) {
     return {};
   }
-
-  auto sprite = spr_reader->loadSprite(sprite_id);
-  if (!sprite) {
-    return {};
-  }
-
-  if (!sprite->is_decoded) {
-    sprite->decode();
-  }
-
-  if (sprite->rgba_data.empty()) {
-    return {};
-  }
-
-  return sprite->rgba_data;
+  return std::move(decoded->rgba_data);
 }
 
 } // namespace Utils

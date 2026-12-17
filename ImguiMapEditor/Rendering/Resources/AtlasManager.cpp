@@ -28,7 +28,8 @@ bool AtlasManager::ensureInitialized() {
 }
 
 const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
-                                           const uint8_t *rgba_data) {
+                                           const uint8_t *rgba_data, int width,
+                                           int height) {
   // Fast check via direct lookup for common sprites
   if (sprite_id < DIRECT_LOOKUP_SIZE && direct_lookup_[sprite_id] != nullptr) {
     return direct_lookup_[sprite_id];
@@ -51,9 +52,10 @@ const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
   }
 
   // Add to texture array
-  auto region = atlas_.addSprite(rgba_data);
+  auto region = atlas_.addSprite(rgba_data, width, height);
   if (!region.has_value()) {
-    spdlog::error("Failed to add sprite {} to texture array", sprite_id);
+    spdlog::error("Failed to add sprite {} ({}x{}) to texture array",
+                  sprite_id, width, height);
     return nullptr;
   }
 
@@ -77,7 +79,8 @@ const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
 }
 
 const AtlasRegion *AtlasManager::addSpriteFromPBO(uint32_t sprite_id,
-                                                  const uint8_t *pbo_offset) {
+                                                  const uint8_t *pbo_offset,
+                                                  int width, int height) {
   // Fast check via direct lookup
   if (sprite_id < DIRECT_LOOKUP_SIZE && direct_lookup_[sprite_id] != nullptr) {
     return direct_lookup_[sprite_id];
@@ -92,9 +95,10 @@ const AtlasRegion *AtlasManager::addSpriteFromPBO(uint32_t sprite_id,
     return nullptr;
   }
 
-  auto region = atlas_.addSpriteFromPBO(pbo_offset);
+  auto region = atlas_.addSpriteFromPBO(pbo_offset, width, height);
   if (!region.has_value()) {
-    spdlog::error("Failed to add sprite {} via PBO", sprite_id);
+    spdlog::error("Failed to add sprite {} ({}x{}) via PBO", sprite_id, width,
+                  height);
     return nullptr;
   }
 

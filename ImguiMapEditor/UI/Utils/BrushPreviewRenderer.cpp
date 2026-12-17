@@ -1,5 +1,6 @@
 #include "BrushPreviewRenderer.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <imgui.h>
@@ -55,9 +56,19 @@ void RenderBrushPreviewTile(ImDrawList *drawList, const ImVec2 &cursorPos,
   }
 
   if (preview.texture && preview.texture->isValid()) {
+    const float availW = std::max(1.0f, tileSize.x);
+    const float availH = std::max(1.0f, tileSize.y);
+    const float texW = static_cast<float>(std::max<uint32_t>(1, preview.texture->getWidth()));
+    const float texH = static_cast<float>(std::max<uint32_t>(1, preview.texture->getHeight()));
+    const float fit = std::min(availW / texW, availH / texH);
+    const float drawW = texW * fit;
+    const float drawH = texH * fit;
+    const ImVec2 imgMin(cursorPos.x + (availW - drawW) * 0.5f,
+                        cursorPos.y + (availH - drawH) * 0.5f);
+    const ImVec2 imgMax(imgMin.x + drawW, imgMin.y + drawH);
     drawList->AddImage(
         reinterpret_cast<void *>(static_cast<uintptr_t>(preview.texture->id())),
-        cursorPos, ImVec2(cursorPos.x + tileSize.x, cursorPos.y + tileSize.y));
+        imgMin, imgMax);
     return;
   }
 

@@ -7,18 +7,25 @@
 namespace MapEditor {
 namespace Services {
 
-SpriteManager::SpriteManager(std::shared_ptr<IO::SprReader> spr_reader,
+SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
                              bool use_transparency)
-    : spr_reader_(std::move(spr_reader)), use_transparency_(use_transparency) {
+    : sprite_source_(std::move(sprite_source)),
+      use_transparency_(use_transparency) {
   // Create ItemCompositor
-  item_compositor_ = std::make_unique<ItemCompositor>(spr_reader_);
+  item_compositor_ = std::make_unique<ItemCompositor>(sprite_source_);
   // Create CreatureSpriteService
   creature_sprite_service_ =
-      std::make_unique<CreatureSpriteService>(spr_reader_, atlas_manager_);
+      std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
   // Create OverlaySpriteCache for ImGui rendering
   overlay_sprite_cache_ =
-      std::make_unique<Rendering::OverlaySpriteCache>(spr_reader_);
+      std::make_unique<Rendering::OverlaySpriteCache>(sprite_source_);
 }
+
+SpriteManager::SpriteManager(std::shared_ptr<IO::SprReader> spr_reader,
+                             bool use_transparency)
+    : SpriteManager(std::static_pointer_cast<IO::ISpriteSource>(
+                        std::move(spr_reader)),
+                    use_transparency) {}
 
 SpriteManager::~SpriteManager() {
   // Load queue will shutdown its threads in its destructor
@@ -35,7 +42,8 @@ bool SpriteManager::initializeAsync(size_t worker_threads) {
   async_loader_ = std::make_unique<SpriteAsyncLoader>();
 
   // Set up loader callback (runs on worker threads)
-  auto loader = [this](uint32_t sprite_id) -> std::vector<uint8_t> {
+  auto loader =
+      [this](uint32_t sprite_id) -> std::optional<IO::DecodedSprite> {
     return loadSpriteData(sprite_id);
   };
 
@@ -54,45 +62,56 @@ bool SpriteManager::initializeAsync(size_t worker_threads) {
   return true;
 }
 
-std::vector<uint8_t> SpriteManager::loadSpriteData(uint32_t sprite_id) {
+std::optional<IO::DecodedSprite>
+SpriteManager::loadSpriteData(uint32_t sprite_id) {
   // This runs on worker threads - must be thread-safe!
 
-  // Check if this is a secondary client sprite (ID >= 1 million)
-  // Uses SECONDARY_SPRITE_OFFSET from namespace scope
-
-  IO::SprReader *reader = nullptr;
+  IO::ISpriteSource *source = nullptr;
   uint32_t base_id = sprite_id;
+  bool is_secondary = false;
 
   if (sprite_id >= SECONDARY_SPRITE_OFFSET) {
-    // Secondary client sprite - use offset reader via provider
-    IO::SprReader *secondary_reader = secondary_spr_reader_provider_
-                                          ? secondary_spr_reader_provider_()
-                                          : nullptr;
-    if (!secondary_reader) {
-      return {}; // No secondary client loaded
+    source = secondary_sprite_source_provider_
+                 ? secondary_sprite_source_provider_()
+                 : nullptr;
+    if (!source) {
+      return std::nullopt; // No secondary client loaded
     }
-    reader = secondary_reader;
     base_id = sprite_id - SECONDARY_SPRITE_OFFSET;
+    is_secondary = true;
   } else {
-    // Primary client sprite
-    if (!spr_reader_) {
-      return {};
+    if (!sprite_source_) {
+      return std::nullopt;
     }
-    reader = spr_reader_.get();
+    source = sprite_source_.get();
   }
 
-  // Load sprite data from the appropriate reader
-  auto sprite = reader->loadSprite(base_id);
-  if (!sprite) {
-    return {};
+  // Preserve explicit use_transparency_ override for primary legacy .spr
+  if (!is_secondary) {
+    if (auto *spr = dynamic_cast<IO::SprReader *>(source)) {
+      auto sprite = spr->loadSprite(base_id);
+      if (!sprite) {
+        return std::nullopt;
+      }
+      if (!sprite->is_decoded) {
+        sprite->decode(use_transparency_);
+      }
+      if (sprite->rgba_data.size() < IO::SpriteData::RGBA_SIZE) {
+        return std::nullopt;
+      }
+      IO::DecodedSprite decoded;
+      decoded.width = static_cast<uint16_t>(IO::SpriteData::SPRITE_SIZE);
+      decoded.height = static_cast<uint16_t>(IO::SpriteData::SPRITE_SIZE);
+      decoded.rgba_data = sprite->rgba_data;
+      return decoded;
+    }
   }
 
-  // Decode if compressed
-  if (!sprite->is_decoded) {
-    sprite->decode(use_transparency_);
+  auto decoded = source->loadDecodedSprite(base_id);
+  if (!decoded || !decoded->valid()) {
+    return std::nullopt;
   }
-
-  return sprite->rgba_data;
+  return decoded;
 }
 
 size_t SpriteManager::processAsyncLoads() {
@@ -200,30 +219,15 @@ SpriteManager::preloadSprite(uint32_t sprite_id) {
 
 const Rendering::AtlasRegion *
 SpriteManager::loadSpriteToAtlas(uint32_t sprite_id) {
-  if (!spr_reader_) {
-    return nullptr;
-  }
-
-  // Load sprite data
-  auto sprite = spr_reader_->loadSprite(sprite_id);
-  if (!sprite) {
+  auto decoded = loadSpriteData(sprite_id);
+  if (!decoded || !decoded->valid()) {
     spdlog::trace("Failed to load sprite {} for atlas", sprite_id);
     return nullptr;
   }
 
-  // Decode if compressed
-  if (!sprite->is_decoded) {
-    sprite->decode(use_transparency_);
-  }
-
-  if (sprite->rgba_data.empty()) {
-    spdlog::trace("Sprite {} has no decoded data", sprite_id);
-    return nullptr;
-  }
-
   // Add to atlas
-  const auto *region =
-      atlas_manager_.addSprite(sprite_id, sprite->rgba_data.data());
+  const auto *region = atlas_manager_.addSprite(
+      sprite_id, decoded->rgba_data.data(), decoded->width, decoded->height);
 
   // Update LUT for GPU lookup
   if (region && sprite_lut_.isInitialized()) {
@@ -234,10 +238,10 @@ SpriteManager::loadSpriteToAtlas(uint32_t sprite_id) {
 }
 
 bool SpriteManager::hasSprite(uint32_t sprite_id) const {
-  if (!spr_reader_ || sprite_id == 0) {
+  if (!sprite_source_ || sprite_id == 0) {
     return false;
   }
-  return sprite_id <= spr_reader_->getSpriteCount();
+  return sprite_id <= sprite_source_->getSpriteCount();
 }
 
 void SpriteManager::clearCache() {

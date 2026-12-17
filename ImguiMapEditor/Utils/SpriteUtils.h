@@ -1,9 +1,11 @@
 #pragma once
+#include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "IO/SprReader.h"
 #include "Domain/ItemType.h"
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -31,6 +33,13 @@ public:
   static uint32_t getSpriteIndex(const Domain::ItemType *item, int w, int h,
                                  int layer, int pattern_x, int pattern_y,
                                  int pattern_z, int frame);
+
+  /**
+   * Load and decode a sprite from an ISpriteSource.
+   * Returns decoded sprite with dimensions, or std::nullopt on failure.
+   */
+  static std::optional<IO::DecodedSprite>
+  loadDecodedSprite(IO::ISpriteSource *sprite_source, uint32_t sprite_id);
 
   /**
    * Load and decode a sprite from SprReader.

@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/Creature.h"
+#include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
 // INTENTIONAL LAYER EXCEPTION: CreatureSpriteService produces
 // Rendering::Texture and Rendering::AtlasRegion objects for creature/outfit
@@ -9,6 +10,7 @@
 #include "Rendering/Resources/AtlasManager.h"
 #include <list>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 
 namespace MapEditor {
@@ -30,9 +32,15 @@ namespace Services {
 class CreatureSpriteService {
 public:
   /**
-   * Create CreatureSpriteService with required dependencies.
-   * @param spr_reader SprReader for raw sprite data access
+   * Create CreatureSpriteService with unified sprite source.
+   * @param sprite_source Unified sprite source for raw sprite data access
    * @param atlas_manager AtlasManager for adding colorized sprites to atlas
+   */
+  CreatureSpriteService(std::shared_ptr<IO::ISpriteSource> sprite_source,
+                        Rendering::AtlasManager &atlas_manager);
+
+  /**
+   * Backward-compatible constructor accepting SprReader.
    */
   CreatureSpriteService(std::shared_ptr<IO::SprReader> spr_reader,
                         Rendering::AtlasManager &atlas_manager);
@@ -112,13 +120,14 @@ private:
 
   /**
    * Load and colorize a sprite.
-   * @return Colorized RGBA data, or empty vector on failure
+   * @return Colorized DecodedSprite with dimensions, or std::nullopt on failure
    */
-  std::vector<uint8_t> colorizeSprite(uint32_t base_sprite_id,
-                                      uint32_t template_sprite_id, uint8_t head,
-                                      uint8_t body, uint8_t legs, uint8_t feet);
+  std::optional<IO::DecodedSprite> colorizeSprite(uint32_t base_sprite_id,
+                                                  uint32_t template_sprite_id,
+                                                  uint8_t head, uint8_t body,
+                                                  uint8_t legs, uint8_t feet);
 
-  std::shared_ptr<IO::SprReader> spr_reader_;
+  std::shared_ptr<IO::ISpriteSource> sprite_source_;
   Rendering::AtlasManager &atlas_manager_;
 
   // Colorized outfit texture cache

@@ -2,7 +2,11 @@
 #include "../../Core/OutfitColors.h"
 #include "Core/Config.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <spdlog/spdlog.h>
+#include <vector>
 
 namespace MapEditor {
 namespace Rendering {
@@ -54,19 +58,46 @@ bool OutfitOverlay::render(ImDrawList *draw_list, const Domain::Outfit &outfit,
   // Check if outfit has template layer (layers >= 2)
   bool has_template = (layers >= 2);
 
-  bool any_rendered = false;
+  // Resolve all active addon/cell textures first so column widths & row heights
+  // handle >32x32 sprites and multi-tile strides identically to CreatureRenderer.
+  constexpr size_t STACK_SLOTS = 256;
+  constexpr size_t STACK_AXES = 16;
+  std::array<Rendering::Texture *, STACK_SLOTS> stack_textures{};
+  std::vector<Rendering::Texture *> heap_textures;
+  const size_t cell_stride = static_cast<size_t>(width) * height;
+  const size_t total_slots = static_cast<size_t>(pattern_y) * cell_stride;
+  Rendering::Texture **textures = stack_textures.data();
+  if (total_slots > STACK_SLOTS) {
+    heap_textures.assign(total_slots, nullptr);
+    textures = heap_textures.data();
+  }
 
-  // Render base outfit (addon pattern 0) and addons
+  std::array<int, STACK_AXES> stack_col_w{};
+  std::array<int, STACK_AXES> stack_row_h{};
+  std::vector<int> heap_col_w;
+  std::vector<int> heap_row_h;
+  int *col_widths = stack_col_w.data();
+  int *row_heights = stack_row_h.data();
+  if (width > static_cast<int>(STACK_AXES)) {
+    heap_col_w.assign(static_cast<size_t>(width), 32);
+    col_widths = heap_col_w.data();
+  } else {
+    std::fill(stack_col_w.begin(), stack_col_w.begin() + width, 32);
+  }
+  if (height > static_cast<int>(STACK_AXES)) {
+    heap_row_h.assign(static_cast<size_t>(height), 32);
+    row_heights = heap_row_h.data();
+  } else {
+    std::fill(stack_row_h.begin(), stack_row_h.begin() + height, 32);
+  }
+
   for (int addon_y = 0; addon_y < pattern_y; ++addon_y) {
-    // Skip addons we don't have (addon_y=0 is base, 1=addon1, 2=addon2)
     if (addon_y > 0 && !(outfit.lookAddons & (1 << (addon_y - 1)))) {
       continue;
     }
 
-    // Render all parts of this outfit layer (for multi-tile outfits)
     for (int h = 0; h < height; ++h) {
       for (int w = 0; w < width; ++w) {
-        // Get base sprite index (layer 0)
         uint32_t base_sprite_idx = Utils::SpriteUtils::getSpriteIndex(
             outfit_data, w, h, 0, dir, addon_y, mount_z, frame);
 
@@ -81,7 +112,6 @@ bool OutfitOverlay::render(ImDrawList *draw_list, const Domain::Outfit &outfit,
         Rendering::Texture *texture = nullptr;
 
         if (has_template) {
-          // Get template sprite index (layer 1)
           uint32_t template_sprite_idx = Utils::SpriteUtils::getSpriteIndex(
               outfit_data, w, h, 1, dir, addon_y, mount_z, frame);
           uint32_t template_sprite_id = 0;
@@ -89,7 +119,6 @@ bool OutfitOverlay::render(ImDrawList *draw_list, const Domain::Outfit &outfit,
             template_sprite_id = outfit_data->sprite_ids[template_sprite_idx];
           }
 
-          // Get colorized texture
           texture = sprite_manager->getCreatureSpriteService()
                         .getColorizedOutfitSprite(
                             base_sprite_id, template_sprite_id,
@@ -99,35 +128,60 @@ bool OutfitOverlay::render(ImDrawList *draw_list, const Domain::Outfit &outfit,
                             static_cast<uint8_t>(outfit.lookFeet));
         }
 
-        // Fall back to uncolored sprite if colorization failed or no template
-        if (!texture) {
+        if (!texture && overlay_cache) {
           texture = &overlay_cache->getTextureOrPlaceholder(base_sprite_id);
         }
 
         if (!texture)
           continue;
 
-        // Position: multi-tile sprites draw offset by (width-w-1) and
-        // (height-h-1) tiles Apply displacement offset from DAT to center
-        // creature properly
-        float draw_x = screen_pos.x - offset_x + (width - w - 1) * tile_size;
-        float draw_y = screen_pos.y - offset_y + (height - h - 1) * tile_size;
-
-        // Multi-tile: adjust base position so creature is centered
-        if (width > 1 || height > 1) {
-          draw_x -= (width - 1) * tile_size;
-          draw_y -= (height - 1) * tile_size;
-        }
-
-        draw_list->AddImage(
-            (ImTextureID)(intptr_t)texture->id(), ImVec2(draw_x, draw_y),
-            ImVec2(draw_x + tile_size, draw_y + tile_size), ImVec2(0, 0),
-            ImVec2(1, 1), // UV coords (full texture)
-            tint          // Apply lighting tint
-        );
-
-        any_rendered = true;
+        col_widths[w] =
+            std::max(col_widths[w], static_cast<int>(texture->getWidth()));
+        row_heights[h] =
+            std::max(row_heights[h], static_cast<int>(texture->getHeight()));
+        const size_t idx = static_cast<size_t>(addon_y) * cell_stride +
+                           static_cast<size_t>(h) * width + w;
+        textures[idx] = texture;
       }
+    }
+  }
+
+  const float se_x = screen_pos.x + tile_size - offset_x;
+  const float se_y = screen_pos.y + tile_size - offset_y;
+
+  bool any_rendered = false;
+
+  for (int addon_y = 0; addon_y < pattern_y; ++addon_y) {
+    if (addon_y > 0 && !(outfit.lookAddons & (1 << (addon_y - 1)))) {
+      continue;
+    }
+
+    float y_off = 0.0f;
+    for (int h = 0; h < height; ++h) {
+      const float cell_se_y = se_y - y_off;
+      float x_off = 0.0f;
+      for (int w = 0; w < width; ++w) {
+        const float cell_se_x = se_x - x_off;
+        const size_t idx = static_cast<size_t>(addon_y) * cell_stride +
+                           static_cast<size_t>(h) * width + w;
+        if (Rendering::Texture *texture = textures[idx]) {
+          const float tex_w = static_cast<float>(texture->getWidth()) * zoom;
+          const float tex_h = static_cast<float>(texture->getHeight()) * zoom;
+          const float draw_x = std::round(cell_se_x - tex_w);
+          const float draw_y = std::round(cell_se_y - tex_h);
+
+          draw_list->AddImage(
+              (ImTextureID)(intptr_t)texture->id(), ImVec2(draw_x, draw_y),
+              ImVec2(draw_x + tex_w, draw_y + tex_h), ImVec2(0, 0),
+              ImVec2(1, 1), // UV coords (full texture)
+              tint          // Apply lighting tint
+          );
+
+          any_rendered = true;
+        }
+        x_off += static_cast<float>(col_widths[w]) * zoom;
+      }
+      y_off += static_cast<float>(row_heights[h]) * zoom;
     }
   }
 

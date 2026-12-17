@@ -10,10 +10,14 @@
 // (the PBO fence-sync boundary) and receives AtlasManager/SpriteAtlasLUT
 // references to drive glTexSubImage* uploads. All GL calls happen inside
 // process() on the main thread via the frame-tick contract.
+#include "IO/ISpriteSource.h"
 #include "Rendering/Core/PixelBufferObject.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "SpriteLoadQueue.h"
+#include <concepts>
+#include <type_traits>
+#include <utility>
 
 namespace MapEditor {
 namespace Services {
@@ -28,7 +32,7 @@ namespace Services {
  */
 class SpriteAsyncLoader {
 public:
-  using DataLoader = std::function<std::vector<uint8_t>(uint32_t)>;
+  using DataLoader = SpriteLoadQueue::SpriteLoader;
 
   SpriteAsyncLoader() = default;
   ~SpriteAsyncLoader();
@@ -40,10 +44,42 @@ public:
   /**
    * Initialize the loader components (Queue, PBO).
    * @param worker_threads Number of background threads
-   * @param loader Callback to load raw sprite data
+   * @param loader Callback to load decoded sprite data
    * @return true if successful
    */
   bool initialize(size_t worker_threads, DataLoader loader);
+
+  /**
+   * Initialize using an ISpriteSource directly.
+   */
+  bool initialize(size_t worker_threads,
+                  std::shared_ptr<IO::ISpriteSource> sprite_source);
+
+  /**
+   * Adapter overload for legacy 32x32 RGBA loaders returning vector<uint8_t>.
+   */
+  template <typename F>
+    requires std::invocable<F, uint32_t> &&
+             (!std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
+                                     std::optional<IO::DecodedSprite>>) &&
+             std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
+                                   std::vector<uint8_t>>
+  bool initialize(size_t worker_threads, F &&legacy_loader) {
+    return initialize(
+        worker_threads,
+        DataLoader([fn = std::forward<F>(legacy_loader)](
+                       uint32_t id) -> std::optional<IO::DecodedSprite> {
+          auto rgba = fn(id);
+          if (rgba.empty()) {
+            return std::nullopt;
+          }
+          IO::DecodedSprite decoded;
+          decoded.width = 32;
+          decoded.height = 32;
+          decoded.rgba_data = std::move(rgba);
+          return decoded;
+        }));
+  }
 
   /**
    * Process completed loads from the queue and upload to atlas.

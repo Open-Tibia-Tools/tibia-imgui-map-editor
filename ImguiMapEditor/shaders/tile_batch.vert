@@ -30,6 +30,7 @@ uniform int uUseSSBO;
 
 out vec2 TexCoord;
 out vec4 Tint;
+flat out vec4 vUVBounds;
 flat out float Layer;
 flat out float Valid;
 
@@ -63,6 +64,7 @@ void main() {
     
     // Interpolate UV within the atlas region
     TexCoord = mix(uvData.xy, uvData.zw, aTexCoord);
+    vUVBounds = uvData;
     Tint = aTint;
     Layer = metaData.x;      // Texture array layer
     Valid = metaData.y;      // 1.0 if valid, 0.0 for placeholder

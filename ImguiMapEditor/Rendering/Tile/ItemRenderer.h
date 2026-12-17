@@ -101,6 +101,15 @@ public:
                                float alpha, float r, float g, float b);
 
 private:
+  void emitSingleQuad(float draw_x, float draw_y, float quad_w, float quad_h,
+                      uint32_t sprite_id, const AtlasRegion &region, float r,
+                      float g, float b, float alpha) const;
+  void emitMultiSpriteGrid(const Domain::ItemType *item_type, float adjusted_x,
+                           float adjusted_y, float scale, size_t pattern_offset,
+                           uint32_t sprite_id_offset,
+                           std::vector<uint32_t> &missing_sprites, float r,
+                           float g, float b, float alpha);
+
   SpriteEmitter &emitter_;
   Services::SpriteManager &sprite_manager_;
   const Services::ClientDataService *client_data_; // Non-owning, read-only

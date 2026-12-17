@@ -84,9 +84,21 @@ void PixelBufferObject::cleanup() {
 }
 
 bool PixelBufferObject::stageSprite(uint32_t sprite_id,
-                                    const uint8_t *rgba_data) {
-  if (!initialized_ || !rgba_data) {
+                                    const uint8_t *rgba_data, uint16_t width,
+                                    uint16_t height) {
+  if (!initialized_ || !rgba_data || width == 0 || height == 0) {
     return false;
+  }
+
+  const size_t byte_size =
+      static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+
+  if (staged_sprites_.size() >= MAX_SPRITES_PER_UPLOAD) {
+    return false; // Full, need to flush
+  }
+
+  if (byte_size > PBO_SIZE || write_offset_ + byte_size > PBO_SIZE) {
+    return false; // Doesn't fit in remaining PBO capacity
   }
 
   // If this is the first sprite in a new batch, ensure the PBO is not in use
@@ -122,14 +134,6 @@ bool PixelBufferObject::stageSprite(uint32_t sprite_id,
     }
   }
 
-  if (staged_sprites_.size() >= MAX_SPRITES_PER_UPLOAD) {
-    return false; // Full, need to flush
-  }
-
-  if (write_offset_ + SPRITE_BYTES > PBO_SIZE) {
-    return false; // Shouldn't happen if MAX_SPRITES is correct
-  }
-
   // Get write pointer
   uint8_t *write_ptr = nullptr;
 
@@ -140,7 +144,7 @@ bool PixelBufferObject::stageSprite(uint32_t sprite_id,
     // Fallback: map the buffer
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbos_[current_pbo_]);
     uint8_t *full_ptr = static_cast<uint8_t *>(
-        glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, write_offset_, SPRITE_BYTES,
+        glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, write_offset_, byte_size,
                          GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT));
     if (!full_ptr) {
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
@@ -150,7 +154,7 @@ bool PixelBufferObject::stageSprite(uint32_t sprite_id,
   }
 
   // Copy sprite data to PBO
-  memcpy(write_ptr, rgba_data, SPRITE_BYTES);
+  memcpy(write_ptr, rgba_data, byte_size);
 
   // If using non-persistent mapping, unmap
   if (!mapped_[current_pbo_]) {
@@ -159,13 +163,19 @@ bool PixelBufferObject::stageSprite(uint32_t sprite_id,
   }
 
   // Record this sprite
-  staged_sprites_.emplace_back(sprite_id, write_offset_);
-  write_offset_ += SPRITE_BYTES;
+  staged_sprites_.push_back(
+      StagedEntry{sprite_id, write_offset_, width, height});
+  write_offset_ += byte_size;
 
   return true;
 }
 
 size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager) {
+  return uploadToAtlas(atlas_manager, UploadCallback{});
+}
+
+size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager,
+                                        UploadCallback on_upload) {
   if (!initialized_ || staged_sprites_.empty()) {
     return 0;
   }
@@ -179,56 +189,20 @@ size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager) {
   size_t uploaded = 0;
 
   // Upload each staged sprite to atlas
-  for (const auto &[sprite_id, pbo_offset] : staged_sprites_) {
-    spdlog::trace("PBO: Uploading sprite {} from offset {}", sprite_id,
-                  pbo_offset);
+  for (const auto &entry : staged_sprites_) {
+    spdlog::trace("PBO: Uploading sprite {} ({}x{}) from offset {}",
+                  entry.sprite_id, entry.width, entry.height, entry.offset);
 
     // Add sprite to atlas, reading from PBO
     // The offset becomes the "data" pointer when PBO is bound
     const AtlasRegion *region = atlas_manager.addSpriteFromPBO(
-        sprite_id, reinterpret_cast<const uint8_t *>(pbo_offset));
+        entry.sprite_id, reinterpret_cast<const uint8_t *>(entry.offset),
+        entry.width, entry.height);
 
     if (region) {
       uploaded++;
-    }
-  }
-
-  spdlog::debug("PBO::uploadToAtlas: uploaded {} sprites", uploaded);
-
-  finalizeUpload();
-
-  return uploaded;
-}
-
-size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager,
-                                        UploadCallback on_upload) {
-  if (!initialized_ || staged_sprites_.empty()) {
-    return 0;
-  }
-
-  spdlog::debug(
-      "PBO::uploadToAtlas: uploading {} sprites from PBO {} (with callback)",
-      staged_sprites_.size(), current_pbo_);
-
-  // Bind the PBO we just wrote to
-  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbos_[current_pbo_]);
-
-  size_t uploaded = 0;
-
-  // Upload each staged sprite to atlas
-  for (const auto &[sprite_id, pbo_offset] : staged_sprites_) {
-    spdlog::trace("PBO: Uploading sprite {} from offset {}", sprite_id,
-                  pbo_offset);
-
-    // Add sprite to atlas, reading from PBO
-    const AtlasRegion *region = atlas_manager.addSpriteFromPBO(
-        sprite_id, reinterpret_cast<const uint8_t *>(pbo_offset));
-
-    if (region) {
-      uploaded++;
-      // Notify caller of successful upload for LUT update
       if (on_upload) {
-        on_upload(sprite_id, region);
+        on_upload(entry.sprite_id, region);
       }
     }
   }

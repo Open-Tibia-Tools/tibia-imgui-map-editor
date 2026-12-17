@@ -36,6 +36,13 @@ public:
   static constexpr size_t PBO_SIZE = Config::Performance::PBO_SIZE;
   static constexpr size_t PBO_COUNT = Config::Performance::PBO_COUNT;
 
+  struct StagedEntry {
+    uint32_t sprite_id = 0;
+    size_t offset = 0;
+    uint16_t width = 32;
+    uint16_t height = 32;
+  };
+
   PixelBufferObject() = default;
   ~PixelBufferObject();
 
@@ -58,10 +65,13 @@ public:
    * Stage a sprite for upload.
    * Must call uploadToAtlas() to complete the transfer.
    * @param sprite_id The sprite ID (for atlas lookup)
-   * @param rgba_data Pointer to 32x32 RGBA data (4096 bytes)
-   * @return true if staged, false if PBO is full
+   * @param rgba_data Pointer to width * height * 4 bytes of RGBA data
+   * @param width Sprite width in pixels (default: 32)
+   * @param height Sprite height in pixels (default: 32)
+   * @return true if staged, false if PBO is full or dimensions invalid
    */
-  bool stageSprite(uint32_t sprite_id, const uint8_t *rgba_data);
+  bool stageSprite(uint32_t sprite_id, const uint8_t *rgba_data,
+                   uint16_t width = 32, uint16_t height = 32);
 
   /**
    * Upload all staged sprites to the atlas.
@@ -96,7 +106,8 @@ public:
    * Check if PBO is full and needs flush.
    */
   bool isFull() const {
-    return staged_sprites_.size() >= MAX_SPRITES_PER_UPLOAD;
+    return staged_sprites_.size() >= MAX_SPRITES_PER_UPLOAD ||
+           write_offset_ >= PBO_SIZE;
   }
 
 private:
@@ -105,8 +116,8 @@ private:
   size_t current_pbo_ = 0;
   SyncHandle fences_[PBO_COUNT];
 
-  // Staged sprite IDs (paired with offset in PBO)
-  std::vector<std::pair<uint32_t, size_t>> staged_sprites_;
+  // Staged sprite entries (paired with offset & dimensions in PBO)
+  std::vector<StagedEntry> staged_sprites_;
 
   size_t write_offset_ = 0;
   bool initialized_ = false;

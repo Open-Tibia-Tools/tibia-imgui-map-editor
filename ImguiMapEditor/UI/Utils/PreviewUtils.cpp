@@ -3,6 +3,7 @@
 #include "Services/ClientDataService.h"
 #include "Rendering/Tile/CreatureSpriteHelper.h"
 #include "Rendering/Core/Texture.h"
+#include <algorithm>
 #include <imgui.h>
 
 namespace MapEditor::UI::Utils {
@@ -69,8 +70,17 @@ bool RenderPreviewCard(Rendering::Texture* texture, float size,
     dl->AddRect(min, max, border_col, rounding);
 
     if (texture) {
-        ImVec2 img_min(min.x + padding, min.y + padding);
-        ImVec2 img_max(max.x - padding, max.y - padding);
+        const float avail_w = std::max(1.0f, size - 2.0f * padding);
+        const float avail_h = std::max(1.0f, size - 2.0f * padding);
+        const float tex_w = static_cast<float>(std::max<uint32_t>(1, texture->getWidth()));
+        const float tex_h = static_cast<float>(std::max<uint32_t>(1, texture->getHeight()));
+        const float fit = std::min(avail_w / tex_w, avail_h / tex_h);
+        const float draw_w = tex_w * fit;
+        const float draw_h = tex_h * fit;
+        const float pad_x = (size - draw_w) * 0.5f;
+        const float pad_y = (size - draw_h) * 0.5f;
+        ImVec2 img_min(min.x + pad_x, min.y + pad_y);
+        ImVec2 img_max(img_min.x + draw_w, img_min.y + draw_h);
         dl->AddImageRounded(
             (void*)(intptr_t)texture->id(), img_min, img_max,
             ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);

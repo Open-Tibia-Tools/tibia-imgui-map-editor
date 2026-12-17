@@ -111,8 +111,13 @@ void SpriteLoadQueue::workerLoop() {
 
         if (loader_) {
             try {
-                result.rgba_data = loader_(sprite_id);
-                result.success = !result.rgba_data.empty();
+                auto decoded = loader_(sprite_id);
+                if (decoded && decoded->valid()) {
+                    result.width = decoded->width;
+                    result.height = decoded->height;
+                    result.rgba_data = std::move(decoded->rgba_data);
+                    result.success = true;
+                }
             } catch (const std::exception& e) {
                 spdlog::error("SpriteLoadQueue: Exception loading sprite {}: {}", 
                              sprite_id, e.what());

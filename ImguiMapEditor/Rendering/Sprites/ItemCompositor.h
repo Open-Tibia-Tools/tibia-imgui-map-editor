@@ -10,6 +10,7 @@
 namespace MapEditor {
 
 namespace IO {
+class ISpriteSource;
 class SprReader;
 }
 
@@ -17,8 +18,8 @@ namespace Services {
 
 /**
  * Composites multi-tile items into single textures for UI display.
- * 
- * For single-tile items (1x1): loads sprite directly from SprReader
+ *
+ * For single-tile items (1x1): loads sprite directly from ISpriteSource
  * For multi-tile items: composites all sprite parts into a single texture
  * Results are cached by client_id.
  */
@@ -26,7 +27,12 @@ class ItemCompositor {
 public:
     /**
      * Create ItemCompositor with required dependencies.
-     * @param spr_reader SprReader for raw sprite data access
+     * @param sprite_source Unified sprite source for raw sprite data access
+     */
+    explicit ItemCompositor(std::shared_ptr<IO::ISpriteSource> sprite_source);
+
+    /**
+     * Backward-compatible constructor accepting SprReader.
      */
     explicit ItemCompositor(std::shared_ptr<IO::SprReader> spr_reader);
     ~ItemCompositor() = default;
@@ -57,10 +63,10 @@ public:
     size_t getCacheSize() const { return cache_.size(); }
 
 private:
-    std::shared_ptr<IO::SprReader> spr_reader_;
-    
+    std::shared_ptr<IO::ISpriteSource> sprite_source_;
+
     // Composited item texture cache: client_id -> composited texture
-    std::unordered_map<uint16_t, std::unique_ptr<Rendering::Texture>> cache_;
+    std::unordered_map<uint32_t, std::unique_ptr<Rendering::Texture>> cache_;
 };
 
 } // namespace Services

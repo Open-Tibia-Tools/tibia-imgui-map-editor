@@ -116,6 +116,7 @@ set(RENDERING_SOURCES
     Rendering/Map/MapRenderer.cpp
     Rendering/Core/RenderPipeline.cpp
     Rendering/Core/Framebuffer.cpp
+    Rendering/Resources/AtlasShelfAllocator.cpp
     Rendering/Resources/TextureAtlas.cpp
     Rendering/Resources/AtlasManager.cpp
     Rendering/Resources/SpriteAtlasLUT.cpp
@@ -562,6 +563,9 @@ add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
 add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
+add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp LABELS core rendering)
+add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering)
+add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gl)
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE

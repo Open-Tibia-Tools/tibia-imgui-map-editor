@@ -93,8 +93,7 @@ inline constexpr int MAX_ATLASES = 64;
 
 // PBO upload
 inline constexpr int MAX_SPRITES_PER_UPLOAD = 256;
-inline constexpr size_t PBO_SIZE =
-    Rendering::SPRITE_BYTES * MAX_SPRITES_PER_UPLOAD;
+inline constexpr size_t PBO_SIZE = 4 * 1024 * 1024; // 4 MB
 inline constexpr int PBO_COUNT = 2;
 
 // Ring buffer

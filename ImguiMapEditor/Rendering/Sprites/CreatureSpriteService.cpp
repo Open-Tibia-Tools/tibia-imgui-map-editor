@@ -1,18 +1,27 @@
 #include "CreatureSpriteService.h"
 #include "Core/Config.h"
 #include "Core/OutfitColors.h"
+#include "IO/ISpriteSource.h"
 #include "IO/SprReader.h"
 #include "Utils/ImageBlending.h"
 #include "Utils/SpriteUtils.h"
 #include <algorithm>
+#include <numeric>
 
 namespace MapEditor {
 namespace Services {
 
 CreatureSpriteService::CreatureSpriteService(
+    std::shared_ptr<IO::ISpriteSource> sprite_source,
+    Rendering::AtlasManager &atlas_manager)
+    : sprite_source_(std::move(sprite_source)), atlas_manager_(atlas_manager) {}
+
+CreatureSpriteService::CreatureSpriteService(
     std::shared_ptr<IO::SprReader> spr_reader,
     Rendering::AtlasManager &atlas_manager)
-    : spr_reader_(std::move(spr_reader)), atlas_manager_(atlas_manager) {}
+    : CreatureSpriteService(
+          std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
+          atlas_manager) {}
 
 uint64_t CreatureSpriteService::makeOutfitCacheKey(uint32_t base_id,
                                                    uint32_t template_id,
@@ -28,52 +37,41 @@ uint64_t CreatureSpriteService::makeOutfitCacheKey(uint32_t base_id,
          (static_cast<uint64_t>(feet & 0x3F));
 }
 
-std::vector<uint8_t> CreatureSpriteService::colorizeSprite(
+std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
 
-  if (base_sprite_id == 0 || !spr_reader_) {
-    return {};
+  if (base_sprite_id == 0 || !sprite_source_) {
+    return std::nullopt;
   }
 
-  // Load base sprite
-  auto base_sprite = spr_reader_->loadSprite(base_sprite_id);
-  if (!base_sprite) {
-    return {};
+  auto base_sprite =
+      Utils::SpriteUtils::loadDecodedSprite(sprite_source_.get(), base_sprite_id);
+  if (!base_sprite || !base_sprite->valid()) {
+    return std::nullopt;
   }
-  if (!base_sprite->is_decoded) {
-    base_sprite->decode();
-  }
-  if (base_sprite->rgba_data.empty()) {
-    return {};
-  }
-
-  // Copy base sprite data
-  std::vector<uint8_t> colorized_data = base_sprite->rgba_data;
 
   // Load and apply template if present
   if (template_sprite_id != 0 && template_sprite_id != base_sprite_id) {
-    auto template_sprite = spr_reader_->loadSprite(template_sprite_id);
-    if (template_sprite) {
-      if (!template_sprite->is_decoded) {
-        template_sprite->decode();
-      }
-      if (!template_sprite->rgba_data.empty() &&
-          template_sprite->rgba_data.size() >= 32 * 32 * 4) {
-        Domain::Outfit outfit;
-        outfit.lookHead = head;
-        outfit.lookBody = body;
-        outfit.lookLegs = legs;
-        outfit.lookFeet = feet;
+    auto template_sprite = Utils::SpriteUtils::loadDecodedSprite(
+        sprite_source_.get(), template_sprite_id);
+    const size_t pixel_count = static_cast<size_t>(base_sprite->width) *
+                               static_cast<size_t>(base_sprite->height);
+    if (template_sprite && template_sprite->valid() &&
+        template_sprite->rgba_data.size() >= pixel_count * 4) {
+      Domain::Outfit outfit;
+      outfit.lookHead = head;
+      outfit.lookBody = body;
+      outfit.lookLegs = legs;
+      outfit.lookFeet = feet;
 
-        Rendering::OutfitColorizer::colorize(colorized_data.data(),
-                                             template_sprite->rgba_data.data(),
-                                             32 * 32, outfit);
-      }
+      Rendering::OutfitColorizer::colorize(base_sprite->rgba_data.data(),
+                                           template_sprite->rgba_data.data(),
+                                           pixel_count, outfit);
     }
   }
 
-  return colorized_data;
+  return base_sprite;
 }
 
 Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
@@ -88,14 +86,14 @@ Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
     return it->second.get();
   }
 
-  auto colorized_data = colorizeSprite(base_sprite_id, template_sprite_id, head,
-                                       body, legs, feet);
-  if (colorized_data.empty()) {
+  auto colorized = colorizeSprite(base_sprite_id, template_sprite_id, head,
+                                  body, legs, feet);
+  if (!colorized || !colorized->valid()) {
     return nullptr;
   }
 
-  auto texture =
-      std::make_unique<Rendering::Texture>(32, 32, colorized_data.data());
+  auto texture = std::make_unique<Rendering::Texture>(
+      colorized->width, colorized->height, colorized->rgba_data.data());
   Rendering::Texture *ptr = texture.get();
   colorized_outfit_cache_[cache_key] = std::move(texture);
 
@@ -114,17 +112,18 @@ const Rendering::AtlasRegion *CreatureSpriteService::getColorizedOutfitRegion(
     return it->second;
   }
 
-  auto colorized_data = colorizeSprite(base_sprite_id, template_sprite_id, head,
-                                       body, legs, feet);
-  if (colorized_data.empty()) {
+  auto colorized = colorizeSprite(base_sprite_id, template_sprite_id, head,
+                                  body, legs, feet);
+  if (!colorized || !colorized->valid()) {
     return nullptr;
   }
 
   uint32_t atlas_sprite_id =
       Config::Rendering::COLORIZED_OUTFIT_OFFSET + next_colorized_id_++;
 
-  const Rendering::AtlasRegion *region =
-      atlas_manager_.addSprite(atlas_sprite_id, colorized_data.data());
+  const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
+      atlas_sprite_id, colorized->rgba_data.data(), colorized->width,
+      colorized->height);
   if (region) {
     colorized_outfit_region_cache_[cache_key] = region;
   }
@@ -136,7 +135,7 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
     const IO::ClientItem *outfit_data, uint8_t head, uint8_t body, uint8_t legs,
     uint8_t feet) {
 
-  if (!outfit_data || outfit_data->sprite_ids.empty() || !spr_reader_) {
+  if (!outfit_data || outfit_data->sprite_ids.empty() || !sprite_source_) {
     return nullptr;
   }
 
@@ -161,8 +160,64 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
   const int layers = std::max<int>(1, outfit_data->layers);
   const int pattern_x = std::max<int>(1, outfit_data->pattern_x);
 
-  const int composite_size = std::max(width, height) * 32;
-  std::vector<uint8_t> composite_rgba(composite_size * composite_size * 4, 0);
+  // Direction 2 = south facing
+  const int dir = 2 % pattern_x;
+  const int addon = 0, mount = 0, frame = 0;
+
+  struct CreaturePart {
+    int w = 0;
+    int h = 0;
+    IO::DecodedSprite spr;
+  };
+  std::vector<CreaturePart> parts;
+  parts.reserve(static_cast<size_t>(width) * height);
+  std::vector<int> col_widths(static_cast<size_t>(width), 32);
+  std::vector<int> row_heights(static_cast<size_t>(height), 32);
+
+  for (int h = 0; h < height; ++h) {
+    for (int w = 0; w < width; ++w) {
+      const uint32_t base_idx = Utils::SpriteUtils::getSpriteIndex(
+          outfit_data, w, h, 0, dir, addon, mount, frame);
+      if (base_idx >= outfit_data->sprite_ids.size()) {
+        continue;
+      }
+
+      const uint32_t base_sprite_id = outfit_data->sprite_ids[base_idx];
+      if (base_sprite_id == 0) {
+        continue;
+      }
+
+      uint32_t template_sprite_id = 0;
+      if (layers >= 2) {
+        const uint32_t template_idx = Utils::SpriteUtils::getSpriteIndex(
+            outfit_data, w, h, 1, dir, addon, mount, frame);
+        if (template_idx < outfit_data->sprite_ids.size()) {
+          template_sprite_id = outfit_data->sprite_ids[template_idx];
+        }
+      }
+
+      auto tile = colorizeSprite(base_sprite_id, template_sprite_id, head,
+                                 body, legs, feet);
+      if (!tile || !tile->valid()) {
+        continue;
+      }
+
+      col_widths[static_cast<size_t>(w)] = std::max(
+          col_widths[static_cast<size_t>(w)], static_cast<int>(tile->width));
+      row_heights[static_cast<size_t>(h)] = std::max(
+          row_heights[static_cast<size_t>(h)], static_cast<int>(tile->height));
+      parts.push_back(CreaturePart{w, h, std::move(*tile)});
+    }
+  }
+
+  const int total_w = std::accumulate(col_widths.begin(), col_widths.end(), 0);
+  const int total_h = std::accumulate(row_heights.begin(), row_heights.end(), 0);
+  if (total_w <= 0 || total_h <= 0) {
+    return nullptr;
+  }
+
+  std::vector<uint8_t> composite_rgba(
+      static_cast<size_t>(total_w) * static_cast<size_t>(total_h) * 4, 0);
 
   // Gray background
   constexpr uint8_t BG_SHADE = 48;
@@ -173,54 +228,35 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
     composite_rgba[i + 3] = 255;
   }
 
-  // Direction 2 = south facing
-  int dir = 2 % pattern_x;
-  int addon = 0, mount = 0, frame = 0;
-
-  // Composite each tile
-  for (int h = 0; h < height; ++h) {
-    for (int w = 0; w < width; ++w) {
-      uint32_t base_idx = Utils::SpriteUtils::getSpriteIndex(
-          outfit_data, w, h, 0, dir, addon, mount, frame);
-      if (base_idx >= outfit_data->sprite_ids.size())
-        continue;
-
-      uint32_t base_sprite_id = outfit_data->sprite_ids[base_idx];
-      if (base_sprite_id == 0)
-        continue;
-
-      // Determine template sprite ID for colorization
-      uint32_t template_sprite_id = 0;
-      if (layers >= 2) {
-        uint32_t template_idx = Utils::SpriteUtils::getSpriteIndex(
-            outfit_data, w, h, 1, dir, addon, mount, frame);
-        if (template_idx < outfit_data->sprite_ids.size()) {
-          template_sprite_id = outfit_data->sprite_ids[template_idx];
-        }
-      }
-
-      // Get colorized sprite data using shared helper
-      std::vector<uint8_t> tile_data = colorizeSprite(
-          base_sprite_id, template_sprite_id, head, body, legs, feet);
-      if (tile_data.size() < 32 * 32 * 4) {
-        continue;
-      }
-
-      // Center creature in square canvas
-      int offset_x = (composite_size - width * 32) / 2;
-      int offset_y = (composite_size - height * 32) / 2;
-      int dest_x = offset_x + (width - w - 1) * 32;
-      int dest_y = offset_y + (height - h - 1) * 32;
-
-      // Blend tile onto composite using ImageBlending utility
-      Utils::ImageBlending::blendSpriteTile(tile_data.data(),
-                                            composite_rgba.data(),
-                                            composite_size, dest_x, dest_y);
-    }
+  std::vector<int> col_offsets(static_cast<size_t>(width), 0);
+  int accum_x = total_w;
+  for (int w = 0; w < width; ++w) {
+    accum_x -= col_widths[static_cast<size_t>(w)];
+    col_offsets[static_cast<size_t>(w)] = accum_x;
   }
 
-  auto texture = std::make_unique<Rendering::Texture>(
-      composite_size, composite_size, composite_rgba.data());
+  std::vector<int> row_offsets(static_cast<size_t>(height), 0);
+  int accum_y = total_h;
+  for (int h = 0; h < height; ++h) {
+    accum_y -= row_heights[static_cast<size_t>(h)];
+    row_offsets[static_cast<size_t>(h)] = accum_y;
+  }
+
+  for (const auto &part : parts) {
+    const int dest_x = col_offsets[static_cast<size_t>(part.w)] +
+                       (col_widths[static_cast<size_t>(part.w)] -
+                        static_cast<int>(part.spr.width));
+    const int dest_y = row_offsets[static_cast<size_t>(part.h)] +
+                       (row_heights[static_cast<size_t>(part.h)] -
+                        static_cast<int>(part.spr.height));
+
+    Utils::ImageBlending::blendSpriteTile(
+        part.spr.rgba_data.data(), part.spr.width, part.spr.height,
+        composite_rgba.data(), total_w, dest_x, dest_y, total_h);
+  }
+
+  auto texture = std::make_unique<Rendering::Texture>(total_w, total_h,
+                                                      composite_rgba.data());
   Rendering::Texture *result = texture.get();
   composited_creature_cache_[cache_key] = std::move(texture);
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "IO/ISpriteSource.h"
 #include "IO/SprReader.h"
 #include "Rendering/Core/Texture.h"
 #include <memory>
@@ -19,9 +20,14 @@ namespace Rendering {
  */
 class OverlaySpriteCache {
 public:
-  explicit OverlaySpriteCache(std::shared_ptr<IO::SprReader> spr_reader)
-      : spr_reader_(std::move(spr_reader)) {
+  explicit OverlaySpriteCache(std::shared_ptr<IO::ISpriteSource> sprite_source)
+      : sprite_source_(std::move(sprite_source)) {
     createPlaceholder();
+  }
+
+  explicit OverlaySpriteCache(std::shared_ptr<IO::SprReader> spr_reader)
+      : OverlaySpriteCache(
+            std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader))) {
   }
 
   ~OverlaySpriteCache() = default;
@@ -50,7 +56,7 @@ private:
   void createPlaceholder();
   Texture *loadSprite(uint32_t sprite_id);
 
-  std::shared_ptr<IO::SprReader> spr_reader_;
+  std::shared_ptr<IO::ISpriteSource> sprite_source_;
   std::unordered_map<uint32_t, std::unique_ptr<Texture>> cache_;
   std::unique_ptr<Texture> placeholder_;
 };

@@ -1,6 +1,7 @@
 #pragma once
 #include "CreatureSpriteService.h"
 #include "Domain/ItemType.h"
+#include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "IO/SprReader.h"
 #include "ItemCompositor.h"
@@ -46,7 +47,15 @@ namespace Services {
 class SpriteManager {
 public:
   /**
-   * Create sprite manager with sprite reader
+   * Create sprite manager with unified sprite source (.spr or Protobuf sheets).
+   * @param sprite_source Shared pointer to sprite source
+   * @param use_transparency Enable 4-byte RGBA decode for transparency-enabled SPRs
+   */
+  explicit SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
+                         bool use_transparency = false);
+
+  /**
+   * Create sprite manager with sprite reader (backward-compatible wrapper).
    * @param spr_reader Shared pointer to sprite reader
    * @param use_transparency Enable 4-byte RGBA decode for transparency-enabled SPRs
    */
@@ -108,9 +117,18 @@ public:
   }
 
   /**
-   * Get the underlying SprReader (for creating local sprite caches).
+   * Get the underlying SprReader if backed by SprReader (for legacy callers).
    */
-  std::shared_ptr<IO::SprReader> getSprReader() const { return spr_reader_; }
+  std::shared_ptr<IO::SprReader> getSprReader() const {
+    return std::dynamic_pointer_cast<IO::SprReader>(sprite_source_);
+  }
+
+  /**
+   * Get the underlying ISpriteSource.
+   */
+  std::shared_ptr<IO::ISpriteSource> getSpriteSource() const {
+    return sprite_source_;
+  }
 
   // ========== BATCHED RENDERING API ==========
 
@@ -182,7 +200,16 @@ public:
   void clearCache();
 
   /**
-   * Set secondary sprite reader provider for dual-client support.
+   * Set secondary sprite source provider for dual-client support.
+   * Secondary sprites use IDs: original_id + SECONDARY_SPRITE_OFFSET.
+   */
+  using SpriteSourceProvider = std::function<IO::ISpriteSource *()>;
+  void setSecondarySpriteSourceProvider(SpriteSourceProvider provider) {
+    secondary_sprite_source_provider_ = std::move(provider);
+  }
+
+  /**
+   * Set secondary sprite reader provider for dual-client support (legacy wrapper).
    * Secondary sprites use IDs: original_id + SECONDARY_SPRITE_OFFSET (1
    * billion).
    * @param provider Callback that returns current secondary SprReader (may be
@@ -190,16 +217,26 @@ public:
    */
   using SprReaderProvider = std::function<IO::SprReader *()>;
   void setSecondarySpriteReaderProvider(SprReaderProvider provider) {
-    secondary_spr_reader_provider_ = std::move(provider);
+    if (!provider) {
+      secondary_sprite_source_provider_ = nullptr;
+      return;
+    }
+    secondary_sprite_source_provider_ =
+        [p = std::move(provider)]() -> IO::ISpriteSource * { return p(); };
+  }
+
+  /**
+   * Check if secondary sprite source is available.
+   */
+  bool hasSecondarySpriteSource() const {
+    return secondary_sprite_source_provider_ &&
+           secondary_sprite_source_provider_() != nullptr;
   }
 
   /**
    * Check if secondary sprite reader is available.
    */
-  bool hasSecondarySpriteReader() const {
-    return secondary_spr_reader_provider_ &&
-           secondary_spr_reader_provider_() != nullptr;
-  }
+  bool hasSecondarySpriteReader() const { return hasSecondarySpriteSource(); }
 
   /**
    * Check if sprite exists
@@ -223,11 +260,11 @@ public:
 
 private:
   const Rendering::AtlasRegion *loadSpriteToAtlas(uint32_t sprite_id);
-  std::vector<uint8_t> loadSpriteData(uint32_t sprite_id);
+  std::optional<IO::DecodedSprite> loadSpriteData(uint32_t sprite_id);
 
-  std::shared_ptr<IO::SprReader> spr_reader_;
-  SprReaderProvider
-      secondary_spr_reader_provider_; // Safe provider for dual-client support
+  std::shared_ptr<IO::ISpriteSource> sprite_source_;
+  SpriteSourceProvider
+      secondary_sprite_source_provider_; // Safe provider for dual-client support
 
   // Atlas manager for batched rendering
   Rendering::AtlasManager atlas_manager_;

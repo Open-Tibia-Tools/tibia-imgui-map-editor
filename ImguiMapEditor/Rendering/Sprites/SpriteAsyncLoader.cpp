@@ -31,6 +31,18 @@ bool SpriteAsyncLoader::initialize(size_t worker_threads, DataLoader loader) {
   return true;
 }
 
+bool SpriteAsyncLoader::initialize(
+    size_t worker_threads, std::shared_ptr<IO::ISpriteSource> sprite_source) {
+  if (!sprite_source) {
+    return false;
+  }
+  return initialize(worker_threads,
+                    [src = std::move(sprite_source)](
+                        uint32_t sprite_id) -> std::optional<IO::DecodedSprite> {
+                      return src->loadDecodedSprite(sprite_id);
+                    });
+}
+
 size_t SpriteAsyncLoader::process(Rendering::AtlasManager &atlas_manager,
                                   Rendering::SpriteAtlasLUT *sprite_lut) {
   if (!initialized_ || !load_queue_ || !pbo_) {
@@ -56,19 +68,37 @@ size_t SpriteAsyncLoader::process(Rendering::AtlasManager &atlas_manager,
   // Logic Fix: Don't drop sprites if PBO is full
   for (auto &result : completed) {
     if (result.success && !result.rgba_data.empty()) {
+      const size_t expected_bytes = static_cast<size_t>(result.width) *
+                                    static_cast<size_t>(result.height) * 4;
+      if (result.rgba_data.size() < expected_bytes) {
+        pending_loads_.erase(result.sprite_id);
+        continue;
+      }
+
       // Try to stage the sprite
-      bool staged = pbo_->stageSprite(result.sprite_id, result.rgba_data.data());
+      bool staged = pbo_->stageSprite(result.sprite_id, result.rgba_data.data(),
+                                      result.width, result.height);
 
       if (!staged) {
         // PBO was full, so flush the existing batch.
         flush_pbo();
 
         // Retry staging the sprite into the now-empty PBO.
-        staged = pbo_->stageSprite(result.sprite_id, result.rgba_data.data());
+        staged = pbo_->stageSprite(result.sprite_id, result.rgba_data.data(),
+                                   result.width, result.height);
 
         if (!staged) {
-          // This should only happen if a single sprite is too large for the PBO.
-          spdlog::error("SpriteAsyncLoader: Failed to stage sprite {} after flush, dropping!", result.sprite_id);
+          // Single sprite exceeds PBO_SIZE or invalid dims: synchronous fallback
+          if (const auto *region = atlas_manager.addSprite(
+                  result.sprite_id, result.rgba_data.data(), result.width,
+                  result.height)) {
+            upload_callback(result.sprite_id, region);
+            uploaded++;
+          } else {
+            spdlog::error(
+                "SpriteAsyncLoader: Failed to stage or upload sprite {} ({}x{})",
+                result.sprite_id, result.width, result.height);
+          }
         }
       }
 

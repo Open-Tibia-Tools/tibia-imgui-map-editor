@@ -44,6 +44,44 @@ inline void blendPixel(const uint8_t *src, uint8_t *dst) {
 }
 
 /**
+ * Copy a variable-size sprite tile onto a larger canvas with alpha blending.
+ *
+ * @param src Source sprite RGBA data (src_w * src_h * 4 bytes)
+ * @param src_w Width of source sprite in pixels
+ * @param src_h Height of source sprite in pixels
+ * @param dst Destination canvas RGBA data
+ * @param dst_width Width of destination canvas in pixels
+ * @param dest_x X offset in destination canvas
+ * @param dest_y Y offset in destination canvas
+ * @param dst_height Height of destination canvas in pixels (defaults to
+ * dst_width for square)
+ */
+inline void blendSpriteTile(const uint8_t *src, int src_w, int src_h,
+                            uint8_t *dst, int dst_width, int dest_x, int dest_y,
+                            int dst_height = -1) {
+  if (!src || !dst || src_w <= 0 || src_h <= 0 || dst_width <= 0)
+    return;
+  if (dst_height < 0)
+    dst_height = dst_width; // Default to square canvas
+
+  for (int y = 0; y < src_h; ++y) {
+    // Bounds check: skip rows outside destination
+    if (dest_y + y < 0 || dest_y + y >= dst_height)
+      continue;
+
+    for (int x = 0; x < src_w; ++x) {
+      // Bounds check: skip columns outside destination
+      if (dest_x + x < 0 || dest_x + x >= dst_width)
+        continue;
+
+      const int src_idx = (y * src_w + x) * 4;
+      const int dst_idx = ((dest_y + y) * dst_width + (dest_x + x)) * 4;
+      blendPixel(src + src_idx, dst + dst_idx);
+    }
+  }
+}
+
+/**
  * Copy a 32x32 sprite tile onto a larger canvas with alpha blending.
  *
  * @param src Source sprite RGBA data (32x32 = 4096 bytes)
@@ -56,28 +94,7 @@ inline void blendPixel(const uint8_t *src, uint8_t *dst) {
  */
 inline void blendSpriteTile(const uint8_t *src, uint8_t *dst, int dst_width,
                             int dest_x, int dest_y, int dst_height = -1) {
-  if (!src || !dst)
-    return;
-  if (dst_height < 0)
-    dst_height = dst_width; // Default to square canvas
-
-  constexpr int TILE_SIZE = 32;
-
-  for (int y = 0; y < TILE_SIZE; ++y) {
-    // Bounds check: skip rows outside destination
-    if (dest_y + y < 0 || dest_y + y >= dst_height)
-      continue;
-
-    for (int x = 0; x < TILE_SIZE; ++x) {
-      // Bounds check: skip columns outside destination
-      if (dest_x + x < 0 || dest_x + x >= dst_width)
-        continue;
-
-      const int src_idx = (y * TILE_SIZE + x) * 4;
-      const int dst_idx = ((dest_y + y) * dst_width + (dest_x + x)) * 4;
-      blendPixel(src + src_idx, dst + dst_idx);
-    }
-  }
+  blendSpriteTile(src, 32, 32, dst, dst_width, dest_x, dest_y, dst_height);
 }
 
 } // namespace ImageBlending

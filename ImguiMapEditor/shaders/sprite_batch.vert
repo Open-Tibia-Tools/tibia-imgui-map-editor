@@ -12,6 +12,7 @@ layout (location = 5) in float aLayer;    // texture array layer
 
 out vec2 TexCoord;
 out vec4 Tint;
+flat out vec4 vUVBounds;
 flat out float Layer;
 
 uniform mat4 uMVP;
@@ -23,6 +24,7 @@ void main() {
     
     // Interpolate UV within the atlas region
     TexCoord = mix(aUV.xy, aUV.zw, aTexCoord);
+    vUVBounds = aUV;
     Tint = aTint;
     Layer = aLayer;
 }

@@ -1,13 +1,17 @@
 #pragma once
 
-#include <queue>
-#include <vector>
-#include <mutex>
-#include <condition_variable>
-#include <thread>
+#include "IO/ISpriteSource.h"
 #include <atomic>
-#include <functional>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace MapEditor {
 namespace Services {
@@ -33,15 +37,17 @@ public:
      */
     struct LoadResult {
         uint32_t sprite_id = 0;
-        std::vector<uint8_t> rgba_data;  // 32x32x4 = 4096 bytes
+        uint16_t width = 32;
+        uint16_t height = 32;
+        std::vector<uint8_t> rgba_data;
         bool success = false;
     };
 
     /**
      * Function signature for the sprite loader callback.
-     * Takes sprite_id, returns rgba_data or empty vector on failure.
+     * Takes sprite_id, returns DecodedSprite with dimensions or nullopt on failure.
      */
-    using SpriteLoader = std::function<std::vector<uint8_t>(uint32_t)>;
+    using SpriteLoader = std::function<std::optional<IO::DecodedSprite>(uint32_t)>;
 
     /**
      * Create load queue with specified thread count.
@@ -59,6 +65,30 @@ public:
      * Must be called before requestSprite().
      */
     void setLoader(SpriteLoader loader);
+
+    /**
+     * Adapter overload for legacy 32x32 RGBA loaders returning vector<uint8_t>.
+     */
+    template <typename F>
+      requires std::invocable<F, uint32_t> &&
+               (!std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
+                                       std::optional<IO::DecodedSprite>>) &&
+               std::is_convertible_v<std::invoke_result_t<F, uint32_t>,
+                                     std::vector<uint8_t>>
+    void setLoader(F&& legacy_loader) {
+        setLoader([fn = std::forward<F>(legacy_loader)](
+                      uint32_t id) -> std::optional<IO::DecodedSprite> {
+            auto rgba = fn(id);
+            if (rgba.empty()) {
+                return std::nullopt;
+            }
+            IO::DecodedSprite decoded;
+            decoded.width = 32;
+            decoded.height = 32;
+            decoded.rgba_data = std::move(rgba);
+            return decoded;
+        });
+    }
 
     /**
      * Request a sprite to be loaded asynchronously.
