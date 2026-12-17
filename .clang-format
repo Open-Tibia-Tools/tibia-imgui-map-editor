@@ -1,0 +1,36 @@
+# Gentle, AI-friendly C++20 formatting (apply to new/touched lines only).
+# Matches LLVM defaults (most common C++ style for LLMs and newest code here)
+# while avoiding aggressive rewraps that inflate diffs or break include order.
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++20
+
+# Indentation (2 spaces, no tabs — compact and predictable for edit tools)
+UseTab: Never
+TabWidth: 2
+IndentWidth: 2
+ContinuationIndentWidth: 4
+NamespaceIndentation: None
+
+# Non-aggressive: preserve intentional line breaks, comments, and include order
+# (SortIncludes: Never keeps <glad/glad.h> before <GLFW/glfw3.h> and test order)
+ColumnLimit: 0
+ReflowComments: false
+SortIncludes: Never
+SortUsingDeclarations: Never
+
+# Braces & alignment (compact to respect the 500-line file limit)
+BreakBeforeBraces: Attach
+PointerAlignment: Right
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
+AlignTrailingComments: Leave
+AlignEscapedNewlines: DontAlign
+
+# Short constructs (leave simple one-line guards/inlines alone)
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+FixNamespaceComments: true
