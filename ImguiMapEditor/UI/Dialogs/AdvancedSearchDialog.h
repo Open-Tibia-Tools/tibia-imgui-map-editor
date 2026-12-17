@@ -9,7 +9,7 @@ namespace MapEditor {
 namespace Domain { 
     class ItemDefinition;
     using ItemType = ItemDefinition;
-    class CreatureType;
+    struct CreatureType;
 }
 namespace Services { 
     class ClientDataService; 

@@ -9,7 +9,7 @@ namespace MapEditor {
 namespace Domain {
     class Tile;
     class Town;
-    class Spawn;
+    struct Spawn;
     struct Waypoint;
     struct Creature;
 }

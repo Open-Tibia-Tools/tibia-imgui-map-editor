@@ -86,12 +86,15 @@ def save_state(path: Path | None, data: dict) -> None:
         pass
 
 
-def handle_post_invocation(payload: dict) -> dict:
+def handle_stop(payload: dict) -> dict:
+    reason = str(payload.get("terminationReason") or "")
+    if reason and reason != "NO_TOOL_CALL":
+        return {"decision": "allow"}
     if not has_relevant_changes():
-        return {}
+        return {"decision": "allow"}
 
     res = subprocess.run(
-        [sys.executable, str(CHECK_ARCH)],
+        [sys.executable, "-B", str(CHECK_ARCH)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -105,7 +108,7 @@ def handle_post_invocation(payload: dict) -> dict:
         if conv_id in state:
             state.pop(conv_id, None)
             save_state(sfile, state)
-        return {}
+        return {"decision": "allow"}
 
     output = (res.stderr or res.stdout).strip()
     sig = hashlib.sha256(output.encode("utf-8", errors="replace")).hexdigest()[:12]
@@ -115,21 +118,15 @@ def handle_post_invocation(payload: dict) -> dict:
     save_state(sfile, state)
 
     if count > MAX_RETRIES_PER_SIGNATURE:
-        return {}
+        return {"decision": "allow"}
 
     return {
-        "injectSteps": [
-            {
-                "systemMessage": {
-                    "systemMessage": (
-                        "Automatic architecture check (`python tools/check_arch.py`) failed after your edits:\n\n"
-                        f"{output}\n\n"
-                        "Please fix these violations before finishing."
-                    )
-                }
-            }
-        ],
-        "terminationBehavior": "force_continue",
+        "decision": "continue",
+        "reason": (
+            "Architecture check (`python tools/check_arch.py`) failed before stopping:\n\n"
+            f"{output}\n\n"
+            "Fix these violations before finishing."
+        ),
     }
 
 
@@ -140,8 +137,8 @@ def main() -> int:
         event = payload.get("hookEventName")
         if event == "PreToolUse":
             result = handle_pre_tool_use(payload)
-        elif event == "PostInvocation":
-            result = handle_post_invocation(payload)
+        elif event == "Stop":
+            result = handle_stop(payload)
         else:
             result = {}
     except Exception:

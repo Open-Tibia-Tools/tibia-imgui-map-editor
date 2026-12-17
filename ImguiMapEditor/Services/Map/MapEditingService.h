@@ -8,7 +8,7 @@ namespace MapEditor::Domain {
 class ChunkedMap;
 class Item;
 class Creature;
-class Spawn;
+struct Spawn;
 namespace History {
 class HistoryManager;
 }

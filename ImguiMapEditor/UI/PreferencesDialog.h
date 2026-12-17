@@ -11,7 +11,7 @@ namespace MapEditor {
 namespace Services {
 class BrushSettingsService;
 class HotkeyRegistry;
-class OtbmSettings;
+struct OtbmSettings;
 class SecondaryClientData;
 } // namespace Services
 

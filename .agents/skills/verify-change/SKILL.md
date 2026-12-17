@@ -12,11 +12,13 @@ description: >-
    python tools/check_arch.py
    ```
    Fix any `NEW`, `GREW`, or `STALE` issue immediately (the repository enforces zero exceptions with no allowlist).
-2. **Incremental build** (only affected targets; `TibiaMapEditorCore` is shared):
+2. **Incremental build** (only affected targets; `TibiaMapEditorCore` is shared; `build.ps1` loads `vcvarsall.bat` automatically on Windows):
    ```powershell
-   cmake --build build-ninja --target TibiaMapEditor --parallel
+   .\tools\build.ps1 TibiaMapEditorCore
+   .\tools\build.ps1 <TestTarget> -Test
+   .\tools\build.ps1 -AllTests -Test
    ```
-   If `CMakeLists.txt` was changed or `build-ninja/` does not exist yet, run `cmd /c build_ninja.bat`.
+   If `CMakeLists.txt` was changed or `build-ninja/` does not exist yet, pass `-Configure` or run `cmd /c build_ninja.bat`.
 3. **Run relevant CTest targets**:
    ```powershell
    ctest --test-dir build-ninja -R "<pattern>" --output-on-failure

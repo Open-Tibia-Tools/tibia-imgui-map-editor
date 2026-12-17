@@ -31,6 +31,7 @@ IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "bu
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 LINE_COMMENT_RE = re.compile(r"//.*$")
 BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+TODO_RE = re.compile(r"\b(TODO|FIXME)\b(?!\s*\(#\d+\))")
 
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
@@ -63,6 +64,8 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
     glad_order: list[str] = []
     large_files: dict[str, int] = {}
     missing_cmake: list[str] = []
+    hpp_files: list[str] = []
+    untracked_todos: list[str] = []
     rule_size_errors: list[str] = []
     codegen_errors: list[str] = []
 
@@ -73,14 +76,23 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         parts = rel.split("/")
         layer = parts[0] if len(parts) > 1 else ""
         raw = path.read_text(encoding="utf-8", errors="replace")
-        line_count = len(raw.splitlines())
+        raw_lines = raw.splitlines()
+        line_count = len(raw_lines)
+
+        if path.suffix == ".hpp":
+            hpp_files.append(rel)
+
+        for idx, raw_line in enumerate(raw_lines, start=1):
+            if TODO_RE.search(raw_line):
+                untracked_todos.append(f"{rel}:{idx} (use TODO(#issue): or resolve it)")
 
         if line_count > MAX_FILE_LINES:
             large_files[rel] = line_count
 
-        if path.suffix == ".cpp" and layer not in {"", "Tests"}:
-            if rel not in cmake_text:
-                missing_cmake.append(rel)
+        if path.suffix == ".cpp" and layer != "":
+            if layer != "Tests" or path.name.endswith(("Tests.cpp", "Smoke.cpp", "Test.cpp")):
+                if rel not in cmake_text:
+                    missing_cmake.append(rel)
 
         glad_line: int | None = None
         glfw_line: int | None = None
@@ -143,6 +155,8 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         "glad_order": sorted(set(glad_order)),
         "large_files": dict(sorted(large_files.items())),
         "missing_cmake": sorted(set(missing_cmake)),
+        "hpp_files": sorted(set(hpp_files)),
+        "untracked_todos": sorted(set(untracked_todos)),
         "rule_size_errors": rule_size_errors,
         "codegen_errors": codegen_errors,
     }
@@ -186,7 +200,7 @@ def main() -> int:
         for item in found[key]:  # type: ignore[index]
             errors.append(f"[{key}] {item}")
 
-    for key in ("forbidden_includes", "rendering_imgui", "glad_order", "missing_cmake"):
+    for key in ("forbidden_includes", "rendering_imgui", "glad_order", "missing_cmake", "hpp_files", "untracked_todos"):
         current_set = set(found[key])  # type: ignore[arg-type]
         allowed_set = set(allow.get(key, []))  # type: ignore[arg-type]
         for item in sorted(current_set - allowed_set):

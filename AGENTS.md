@@ -23,10 +23,12 @@ C++20 / OpenGL / Dear ImGui (docking `v1.92.8`) Tibia map editor with **RME (Rem
 All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor/CMakeLists.txt` lists `.cpp` files **explicitly** (no `file(GLOB)`) — always add new `.cpp` files to the matching `*_SOURCES` list.
 
 - **Windows (default local build)**: run `build_ninja.bat` (x64 Release, Ninja, vcpkg). Outputs to `build-ninja/TibiaMapEditor.exe`, updates root `compile_commands.json`, and logs to `build_ninja.log`.
-- **Fast incremental build**: `TibiaMapEditorCore` (static lib) compiles the engine once; `TibiaMapEditor` and all 15 test binaries link against it. Build only what you need while iterating:
+- **Fast incremental build**: `TibiaMapEditorCore` (static lib) compiles the engine once; `TibiaMapEditor` and all 15 test binaries link against it. On Windows, use `.\tools\build.ps1` (loads `vcvarsall.bat` automatically and skips CMake reconfigure / running-exe conflicts):
   ```powershell
-  cmake --build build-ninja --target TibiaMapEditor --parallel
-  cmake --build build-ninja --target BrushSmoke --parallel
+  .\tools\build.ps1 TibiaMapEditorCore
+  .\tools\build.ps1 BrushSmoke -Test
+  .\tools\build.ps1 -AllTests -Test
+  .\tools\build.ps1 -App
   ```
 - **CMake presets / Linux / Conan**: see `ImguiMapEditor/CMakePresets.json` (`x64-Debug`, `x64-Release`, `x64-Release-Fast`) and `ImguiMapEditor/BUILD.md`.
 - **Tests**: standalone executables in `ImguiMapEditor/Tests/` using throw-on-failure `require(...)` (no GTest/Catch2), registered with **CTest** via `add_tme_test(...)`:
@@ -37,7 +39,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   - Targets: `BrushSmoke`, `BrushSettingsTests` (`gl`), `AutoborderSmoke`, `CarpetSmoke`, `WallBrushSmoke`, `DoodadPreviewSmoke`, `DoodadXmlSmoke`, `DoodadPlanningSmoke`, `DoodadBorderSmoke`, `DoodadContextSmoke`, `ItemDatabaseResolverTest`, `ChunkedMapTests`, `HistoryManagerTests`, `OtbmRoundTripTests`, `SelectionServiceTests`.
 - **Portability & build quirks**:
   - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py`, then builds and runs `ctest` on Linux (`ubuntu-24.04`, Ninja, `xvfb-run`) and Windows (`windows-2025`, VS 2022, `-LE gl`).
-  - Compiler warnings are enabled (`/W3 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra` on GCC/Clang; third-party `IMGUI_SOURCES` suppressed).
+  - Compiler warnings are enabled (`/W3 /we4715 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra -Werror=return-type` on GCC/Clang; `ext/` and `IMGUI_SOURCES` marked `SYSTEM` / suppressed).
   - `Pch.h` is attached to `TibiaMapEditorCore` (`PRIVATE`) — still keep every file self-contained with its own `#include`s.
   - `TME_UNITY_BUILD` is `OFF` by default; `POST_BUILD` copies `clients_templates.json`, `shaders/`, FontAwesome, and `../data/` into `<output>/data/`.
 

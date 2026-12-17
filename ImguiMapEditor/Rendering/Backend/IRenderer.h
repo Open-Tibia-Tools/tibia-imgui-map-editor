@@ -9,7 +9,7 @@ namespace Domain {
     class ChunkedMap;
 }
 namespace Services {
-    class ViewSettings;
+    struct ViewSettings;
 }
 
 namespace Rendering {

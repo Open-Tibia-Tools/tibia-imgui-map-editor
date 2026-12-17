@@ -18,6 +18,7 @@ jobs:
         run: python3 tools/check_arch.py
 
   build-linux:
+    needs: arch-check
     runs-on: ubuntu-24.04
 
     env:
@@ -118,6 +119,7 @@ jobs:
           retention-days: 30
 
   build-windows-x64:
+    needs: arch-check
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
     runs-on: windows-2025
 

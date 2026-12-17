@@ -125,6 +125,12 @@ if !ERRORLEVEL! neq 0 (
 echo OK - Configuration complete.
 
 echo [5/6] Building TibiaMapEditor...
+tasklist /FI "IMAGENAME eq TibiaMapEditor.exe" 2>nul | find /I "TibiaMapEditor.exe" >nul
+if !ERRORLEVEL! equ 0 (
+    echo ERROR: TibiaMapEditor.exe is currently running. Close it before running build_ninja.bat,
+    echo        or use `.\tools\build.ps1 -AllTests -Test` to build/test without relinking the exe.
+    exit /b 1
+)
 cmake --build "%BUILD_DIR%" --parallel >> "%LOG_FILE%" 2>&1
 if !ERRORLEVEL! neq 0 (
     echo.

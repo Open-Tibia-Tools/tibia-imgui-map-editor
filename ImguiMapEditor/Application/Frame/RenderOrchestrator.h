@@ -62,7 +62,7 @@ class BrushSettingsPanel;
 
 class AppStateManager;
 class ClientVersionManager;
-class DialogContainer;
+struct DialogContainer;
 
 /**
  * Orchestrates the render loop, delegating UI rendering to components.

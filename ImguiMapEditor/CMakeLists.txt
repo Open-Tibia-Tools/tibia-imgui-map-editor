@@ -445,9 +445,9 @@ set(CORE_SOURCES
 
 function(apply_tme_warnings target_name)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /FS /W3 /external:anglebrackets /external:W0)
+        target_compile_options(${target_name} PRIVATE /FS /W3 /we4715 /external:anglebrackets /external:W0)
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${target_name} PRIVATE -Wall -Wextra)
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror=return-type)
     endif()
 endfunction()
 
@@ -466,6 +466,8 @@ endif()
 target_include_directories(TibiaMapEditorCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+target_include_directories(TibiaMapEditorCore SYSTEM PUBLIC
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
     ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6

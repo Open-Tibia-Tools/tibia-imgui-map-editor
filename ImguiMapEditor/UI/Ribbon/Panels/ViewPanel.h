@@ -3,7 +3,7 @@
 
 namespace MapEditor {
 namespace Services {
-class ViewSettings;
+struct ViewSettings;
 }
 namespace UI {
 class MapPanel;

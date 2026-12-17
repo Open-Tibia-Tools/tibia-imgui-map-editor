@@ -7,12 +7,12 @@
 namespace MapEditor {
 class AppStateManager;
 namespace Services {
-class ViewSettings;
-class AppSettings;
+struct ViewSettings;
+struct AppSettings;
 class HotkeyRegistry;
 class ConfigService;
 class ClientVersionRegistry;
-class OtbmSettings;
+struct OtbmSettings;
 class RecentLocationsService;
 class TilesetService;
 } // namespace Services

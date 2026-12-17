@@ -20,7 +20,7 @@ class ChunkedMap;
 namespace Services {
 class ClientDataService;
 class SpriteManager;
-class ViewSettings;
+struct ViewSettings;
 } // namespace Services
 } // namespace MapEditor
 

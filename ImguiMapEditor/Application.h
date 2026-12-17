@@ -50,7 +50,7 @@ class ClipboardService;
 
 namespace Domain {
 class ChunkedMap;
-class Position;
+struct Position;
 } // namespace Domain
 
 namespace Presentation {

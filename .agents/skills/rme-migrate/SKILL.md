@@ -24,10 +24,7 @@ Follow these steps strictly to avoid architectural drift when porting RME code.
 - For item metadata, consume final `Domain::ItemType` rows from `Domain::ItemDefinitionStore` — never branch on OTB/SRV/DAT/XML origin outside `Services::ItemDefinitionResolver`.
 
 ## 3. Write or Update a Short Parity Contract
-- For any non-trivial feature, add/update `docs/<feature>-parity-report.md` covering:
-  - Exact RME reference files/functions consulted.
-  - Behavioral contract and edge cases (including intentional differences, if any).
-  - Stack ordering, modifiers (`Alt`/`Shift`/`Ctrl`), and undo/redo expectations.
+- For any non-trivial feature, add/update `docs/<feature>-parity-report.md` using [resources/parity-template.md](./resources/parity-template.md) and track progress in `docs/rme-migration-tracker.md`.
 
 ## 4. Design & Implement Cleanly
 - Respect strict layer boundaries (zero exceptions — no allowlist file).
@@ -41,8 +38,7 @@ Follow these steps strictly to avoid architectural drift when porting RME code.
 - Add or extend a headless test in `ImguiMapEditor/Tests/` (registered with `add_tme_test(...)`) covering RME edge cases and undo/redo.
 - Run:
   ```powershell
-  python tools/check_arch.py
-  cmake --build build-ninja --target TibiaMapEditor <TestTarget> --parallel
-  ctest --test-dir build-ninja -R <TestTarget> --output-on-failure
+  python -B tools/check_arch.py
+  .\tools\build.ps1 <TestTarget> -Test
   ```
 - If rendering changed, verify both `ChunkRenderingStrategy::renderCached()` and `renderDynamic()` stay pixel-identical.

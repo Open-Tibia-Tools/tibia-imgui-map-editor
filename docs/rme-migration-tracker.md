@@ -1,0 +1,21 @@
+# RME Redux Migration Tracker
+
+Tracks features ported from the read-only RME Redux reference tree (`$RME_REF_DIR` or `../remeres-map-editor-redux`).
+Follow `.agents/skills/rme-migrate/SKILL.md` for each item (1 feature = 1 small commit/PR).
+
+## Status Legend
+- `todo` — planned, not started
+- `in-progress` — actively being ported
+- `partial` — core works, follow-up gaps remain
+- `done` — implemented, parity report written, tests passing
+
+## Features
+
+| Feature | RME Redux Source | Status | Parity Doc | Test Target | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Ground brush & auto-border | `source/ground_brush.*` | `done` | `docs/ground-brush-architecture.md` | `BrushSmoke`, `AutoborderSmoke` | Plan-then-apply |
+| Wall brush & alignment | `source/wall_brush.*` | `done` | `docs/wall-brush-rme-parity-report.md` | `WallBrushSmoke` | Real-time drag + doors |
+| Doodad brush | `source/doodad_brush.*` | `done` | `docs/doodad-brush-rme-parity-report.md` | `Doodad*Smoke` | Variations & composites |
+| Wall hangables & hooks | `source/map_drawer.*` | `done` | `docs/hangables-parity-report.md` | `BrushSmoke` | Hook detection |
+| Right-click context menu | `source/map_popup_menu.*` | `done` | `docs/context-menu-parity-report.md` | `BrushSmoke` | Brush picking & actions |
+| *(Add next feature here)* | — | `todo` | — | — | — |
