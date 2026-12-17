@@ -117,7 +117,7 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
           }
 
           ImGui::PushStyleColor(ImGuiCol_Tab, tab_color);
-          ImGui::PushStyleColor(ImGuiCol_TabActive, tab_color);
+          ImGui::PushStyleColor(ImGuiCol_TabSelected, tab_color);
           ImGui::PushStyleColor(ImGuiCol_TabHovered, tab_color);
           pushed_colors = 3;
       }

@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus" alt="C++20">
   <img src="https://img.shields.io/badge/OpenGL-3.3%2B-5586A4?logo=opengl" alt="OpenGL">
-  <img src="https://img.shields.io/badge/Dear%20ImGui-1.92.8%20docking-2E8B57" alt="Dear ImGui">
+  <img src="https://img.shields.io/badge/Dear%20ImGui-1.93.1%20docking-2E8B57" alt="Dear ImGui">
 </p>
 
 <p align="center">

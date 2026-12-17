@@ -1,6 +1,6 @@
 # AGENTS.md — Tibia ImGui Map Editor
 
-C++20 / OpenGL / Dear ImGui (docking `v1.92.8`) Tibia map editor with **RME (Remere's Map Editor) parity** as the behavioral baseline.
+C++20 / OpenGL / Dear ImGui (docking `v1.93.1`) Tibia map editor with **RME (Remere's Map Editor) parity** as the behavioral baseline.
 
 ---
 

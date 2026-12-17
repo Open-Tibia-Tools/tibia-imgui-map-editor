@@ -74,9 +74,9 @@ void ApplyLightRoundedTheme() {
     colors[ImGuiCol_ResizeGripActive]      = ImVec4(0.26f, 0.59f, 0.98f, 0.95f);
     colors[ImGuiCol_Tab]                   = ImVec4(0.76f, 0.80f, 0.84f, 0.93f);
     colors[ImGuiCol_TabHovered]            = ImVec4(0.26f, 0.59f, 0.98f, 0.80f);
-    colors[ImGuiCol_TabActive]             = ImVec4(0.59f, 0.73f, 0.88f, 1.00f);
-    colors[ImGuiCol_TabUnfocused]          = ImVec4(0.92f, 0.93f, 0.93f, 0.99f);
-    colors[ImGuiCol_TabUnfocusedActive]    = ImVec4(0.74f, 0.82f, 0.91f, 1.00f);
+    colors[ImGuiCol_TabSelected]             = ImVec4(0.59f, 0.73f, 0.88f, 1.00f);
+    colors[ImGuiCol_TabDimmed]          = ImVec4(0.92f, 0.93f, 0.93f, 0.99f);
+    colors[ImGuiCol_TabDimmedSelected]    = ImVec4(0.74f, 0.82f, 0.91f, 1.00f);
     colors[ImGuiCol_PlotLines]             = ImVec4(0.39f, 0.39f, 0.39f, 1.00f);
     colors[ImGuiCol_PlotLinesHovered]      = ImVec4(1.00f, 0.43f, 0.35f, 1.00f);
     colors[ImGuiCol_PlotHistogram]         = ImVec4(0.90f, 0.70f, 0.00f, 1.00f);
@@ -160,9 +160,9 @@ void ApplyShadesOfGrayTheme() {
     colors[ImGuiCol_TitleBgCollapsed]  = ImVec4(0.07f, 0.10f, 0.15f, 0.97f);
     colors[ImGuiCol_Tab]               = ImVec4(0.78f, 0.79f, 0.81f, 0.86f);
     colors[ImGuiCol_TabHovered]        = ImVec4(0.66f, 0.73f, 0.81f, 0.80f);
-    colors[ImGuiCol_TabActive]         = ImVec4(0.59f, 0.70f, 0.84f, 1.00f);
-    colors[ImGuiCol_TabUnfocused]      = ImVec4(0.64f, 0.74f, 0.86f, 0.97f);
-    colors[ImGuiCol_TabUnfocusedActive]= ImVec4(0.70f, 0.80f, 0.93f, 1.00f);
+    colors[ImGuiCol_TabSelected]         = ImVec4(0.59f, 0.70f, 0.84f, 1.00f);
+    colors[ImGuiCol_TabDimmed]      = ImVec4(0.64f, 0.74f, 0.86f, 0.97f);
+    colors[ImGuiCol_TabDimmedSelected]= ImVec4(0.70f, 0.80f, 0.93f, 1.00f);
 
     ThemeHelpers::ApplySaturationMultiplier(style, 0.21f, style);
     ThemeHelpers::ApplyValueMultiplierBg(style, 1.0f, style);
