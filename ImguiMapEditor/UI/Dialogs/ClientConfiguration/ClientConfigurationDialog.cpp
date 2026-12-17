@@ -11,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <imgui.h>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -48,13 +49,15 @@ void ClientConfigurationDialog::open(
     Services::ConfigService& config) {
     controller_ = &controller;
     controller_->open(registry, config);
-    controller_->setChangeCallback([this]() { controller_->runAssetDetection(); });
     editor_->setRegistry(controller_->registry());
     editor_->setController(controller_);
     is_open_ = true;
 }
 
-void ClientConfigurationDialog::close() { is_open_ = false; }
+void ClientConfigurationDialog::close() {
+    is_open_ = false;
+    if (controller_) controller_->close();
+}
 
 bool ClientConfigurationDialog::render() {
     if (!is_open_ || !controller_) return false;
@@ -76,7 +79,7 @@ bool ClientConfigurationDialog::render() {
 
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         if (controller_->hasDirty()) ImGui::OpenPopup("Unsaved Changes");
-        else is_open_ = false;
+        else close();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_S) && io.KeyCtrl) {
         if (controller_->saveAll()) controller_->populateVersionData();
@@ -99,7 +102,7 @@ bool ClientConfigurationDialog::render() {
     ImGui::End();
     popCompactStyle();
 
-    if (!open) is_open_ = false;
+    if (!open) close();
     return is_open_;
 }
 
@@ -145,16 +148,19 @@ void ClientConfigurationDialog::renderBody() {
 }
 
 void ClientConfigurationDialog::renderLeftSidebar() {
-    ImGui::BeginChild("##leftbar", ImVec2(350, 0), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##leftbar", ImVec2(390, 0), ImGuiChildFlags_Borders);
 
     ImGui::Separator();
 
-    ImGui::Columns(4, "##ver_cols4", false);
-    ImGui::SetColumnWidth(0, 40); ImGui::SetColumnWidth(1, 150); ImGui::SetColumnWidth(2, 60); ImGui::SetColumnWidth(3, 60);
+    ImGui::Columns(5, "##ver_cols5", false);
+    ImGui::SetColumnWidth(0, 36); ImGui::SetColumnWidth(1, 134);
+    ImGui::SetColumnWidth(2, 54); ImGui::SetColumnWidth(3, 58);
+    ImGui::SetColumnWidth(4, 60);
     ImGui::TextColored(kTextMuted, "Index");   ImGui::NextColumn();
     ImGui::TextColored(kTextMuted, "Name");    ImGui::NextColumn();
     ImGui::TextColored(kTextMuted, "Version"); ImGui::NextColumn();
     ImGui::TextColored(kTextMuted, "Type");    ImGui::NextColumn();
+    ImGui::TextColored(kTextMuted, "Default"); ImGui::NextColumn();
     ImGui::Columns(1);
     ImGui::Separator();
 
@@ -172,7 +178,9 @@ void ClientConfigurationDialog::renderLeftSidebar() {
 
 void ClientConfigurationDialog::renderVersionList() {
     auto* reg = controller_->registry();
-    auto& filtered = controller_->filteredVersions();
+    const std::vector<uint32_t> filtered = controller_->filteredVersions();
+    std::optional<uint32_t> pending_duplicate;
+    std::optional<uint32_t> pending_delete;
 
     ImGui::BeginChild("##verlist", ImVec2(0, -34), ImGuiChildFlags_None);
     if (filtered.empty()) { ImGui::TextDisabled("  No matching clients"); }
@@ -192,8 +200,10 @@ void ClientConfigurationDialog::renderVersionList() {
         }
 
         ImGui::PushID(static_cast<int>(ver_num));
-        ImGui::Columns(4, "##verlist_cols4", false);
-        ImGui::SetColumnWidth(0, 40); ImGui::SetColumnWidth(1, 150); ImGui::SetColumnWidth(2, 60); ImGui::SetColumnWidth(3, 60);
+        ImGui::Columns(5, "##verlist_cols5", false);
+        ImGui::SetColumnWidth(0, 36); ImGui::SetColumnWidth(1, 134);
+        ImGui::SetColumnWidth(2, 54); ImGui::SetColumnWidth(3, 58);
+        ImGui::SetColumnWidth(4, 60);
 
         ImGui::TextColored(kTextMuted, "%u", cv->getIndex());
         ImGui::NextColumn();
@@ -207,8 +217,8 @@ void ClientConfigurationDialog::renderVersionList() {
         }
 
         if (ImGui::BeginPopupContextItem(std::format("ctx_{}", ver_num).c_str())) {
-            if (ImGui::MenuItem("Duplicate")) controller_->duplicateClient(ver_num);
-            if (ImGui::MenuItem("Delete")) controller_->deleteClient(ver_num);
+            if (ImGui::MenuItem("Duplicate")) pending_duplicate = ver_num;
+            if (ImGui::MenuItem("Delete")) pending_delete = ver_num;
             ImGui::EndPopup();
         }
 
@@ -221,8 +231,15 @@ void ClientConfigurationDialog::renderVersionList() {
             case Domain::ItemDataSource::OTB: type_str = "OTB"; break;
             case Domain::ItemDataSource::SRV: type_str = "SRV"; break;
             case Domain::ItemDataSource::DAT: type_str = "DAT"; break;
+            case Domain::ItemDataSource::Protobuf: type_str = "PROTO"; break;
         }
         ImGui::TextColored(kTextMuted, "%s", type_str);
+
+        ImGui::NextColumn();
+        bool is_def = (reg->getDefaultVersion() == ver_num) || cv->isDefault();
+        if (ImGui::Checkbox("##default", &is_def)) {
+            controller_->setDefaultClient(is_def ? ver_num : 0);
+        }
 
         ImGui::Columns(1);
         ImGui::PopID();
@@ -231,6 +248,9 @@ void ClientConfigurationDialog::renderVersionList() {
         else if (dirty) ImGui::PopStyleColor();
     }
     ImGui::EndChild();
+
+    if (pending_duplicate) controller_->duplicateClient(*pending_duplicate);
+    if (pending_delete) controller_->deleteClient(*pending_delete);
 }
 
 void ClientConfigurationDialog::renderRightPanel() {
@@ -271,7 +291,7 @@ void ClientConfigurationDialog::renderFooterStatus() {
     ImGui::PushStyleColor(ImGuiCol_Button, kBlueAccent);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlueHover);
     if (ImGui::Button(ICON_FA_CHECK " Save", ImVec2(90, 28))) {
-        if (controller_->saveAll()) { controller_->populateVersionData(); is_open_ = false; }
+        if (controller_->saveAll()) { controller_->populateVersionData(); close(); }
         else ImGui::OpenPopup("Validation Error");
     }
     ImGui::PopStyleColor(2);
@@ -281,7 +301,7 @@ void ClientConfigurationDialog::renderFooterStatus() {
         if (controller_->hasDirty()) {
             ImGui::OpenPopup("Unsaved Changes");
         } else {
-            is_open_ = false;
+            close();
         }
     }
 
@@ -290,7 +310,7 @@ void ClientConfigurationDialog::renderFooterStatus() {
         ImGui::TextUnformatted("Discard them and close?");
         ImGui::Spacing();
         if (ImGui::Button("Discard && Close", ImVec2(140, 0))) {
-            controller_->discardChanges(); is_open_ = false; ImGui::CloseCurrentPopup();
+            controller_->discardChanges(); close(); ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", ImVec2(80, 0))) ImGui::CloseCurrentPopup();

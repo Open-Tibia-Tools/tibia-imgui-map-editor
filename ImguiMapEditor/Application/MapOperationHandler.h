@@ -76,7 +76,8 @@ public:
   void handleSaveMap();     // Saves current map
   void handleSaveAsMap();   // Save as dialog
   void handleSaveAllMaps(); // Saves all open maps
-  void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index);
+  void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
+                           bool ignore_signatures = false);
 
   /**
    * Create a new map directly and load it into the editor.
@@ -146,12 +147,14 @@ public:
 
   // Deferred map loading (to avoid mid-frame state changes)
   void requestDeferredMapLoad(const std::filesystem::path &path,
-                               uint32_t index);
+                              uint32_t index,
+                              bool ignore_signatures = false);
   void processPendingMapLoad();
   bool hasPendingMapLoad() const { return deferred_load_pending_; }
 
 private:
-  void loadMapFromPath(const std::filesystem::path &path, uint32_t index);
+  void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
+                       bool ignore_signatures = false);
   void transferNewResources(Services::MapLoadingResult result);
   void performSave(EditorSession &session,
                    const std::filesystem::path &save_path, bool is_save_as);
@@ -189,6 +192,7 @@ private:
   bool deferred_load_pending_ = false;
   std::filesystem::path deferred_load_path_;
   uint32_t deferred_load_index_ = 0;
+  bool deferred_load_ignore_signatures_ = false;
 
   // Callbacks
   MapLoadedCallback on_map_loaded_;

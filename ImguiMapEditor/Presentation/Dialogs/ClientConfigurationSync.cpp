@@ -8,12 +8,39 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <cwctype>
 #include <format>
 #include <sstream>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace Presentation {
+
+namespace {
+
+std::filesystem::path normalizeWithoutTrailingSep(std::filesystem::path p) {
+    p = p.lexically_normal();
+    while (p.has_parent_path() && (p.filename().empty() || p.filename() == ".")) {
+        p = p.parent_path();
+    }
+    return p;
+}
+
+bool pathComponentEqual(const std::filesystem::path& a, const std::filesystem::path& b) {
+#ifdef _WIN32
+    auto sa = a.native();
+    auto sb = b.native();
+    if (sa.size() != sb.size()) return false;
+    for (size_t i = 0; i < sa.size(); ++i) {
+        if (std::towlower(sa[i]) != std::towlower(sb[i])) return false;
+    }
+    return true;
+#else
+    return a.native() == b.native();
+#endif
+}
+
+} // namespace
 
 void ClientConfigurationController::syncFromClient(const Domain::ClientVersion& cv) {
     version_int_ = static_cast<int>(cv.getVersion());
@@ -74,10 +101,17 @@ void ClientConfigurationController::syncToClient(Domain::ClientVersion& cv) {
     cv.setExtended(extended_bool_);
     cv.setFrameDurations(frame_durations_bool_);
     cv.setFrameGroups(frame_groups_bool_);
-    if (is_default_bool_) {
-        registry_->setDefaultVersion(cv.getIndex());
-    } else if (registry_ && registry_->getDefaultVersion() == cv.getIndex()) {
-        registry_->setDefaultVersion(0);
+    if (registry_) {
+        if (is_default_bool_) {
+            if (registry_->getDefaultVersion() != cv.getIndex()) {
+                if (auto* prev = registry_->getVersion(registry_->getDefaultVersion())) {
+                    prev->markDirty();
+                }
+                registry_->setDefaultVersion(cv.getIndex());
+            }
+        } else if (registry_->getDefaultVersion() == cv.getIndex()) {
+            registry_->setDefaultVersion(0);
+        }
     }
 
     uint32_t ds = 0, ss = 0;
@@ -87,7 +121,7 @@ void ClientConfigurationController::syncToClient(Domain::ClientVersion& cv) {
     cv.setSprSignature(ss);
     if (cv.getVersion() != new_version) cv.setVersion(new_version);
     cv.setDataSource(static_cast<Domain::ItemDataSource>(
-        std::clamp(data_source_idx_, 0, static_cast<int>(Domain::ItemDataSource::DAT))));
+        std::clamp(data_source_idx_, 0, static_cast<int>(Domain::ItemDataSource::Protobuf))));
     cv.setCustomItemsDbPath(items_db_buf_[0] != '\0' ? std::filesystem::path(items_db_buf_)
                                                       : std::filesystem::path());
     cv.markDirty();
@@ -131,6 +165,34 @@ void ClientConfigurationController::applyDetectionResult(
     apply("frameGroups", result.frame_groups.has_value());
 }
 
+void ClientConfigurationController::applyDetailedDetectionResult(
+    const Services::DetailedAssetDetection& detailed) {
+    applyDetectionResult(detailed.base);
+
+    if (detailed.detected_source) {
+        if (*detailed.detected_source == Domain::ItemDataSource::Protobuf) {
+            data_source_idx_ = static_cast<int>(Domain::ItemDataSource::Protobuf);
+            items_db_buf_[0] = '\0';
+            property_states_[active_client_index_]["dataSource"] =
+                Domain::PropertyVisualState::Pending;
+        } else if (*detailed.detected_source == Domain::ItemDataSource::DAT &&
+                   data_source_idx_ == static_cast<int>(Domain::ItemDataSource::Protobuf)) {
+            data_source_idx_ = static_cast<int>(Domain::ItemDataSource::DAT);
+            property_states_[active_client_index_]["dataSource"] =
+                Domain::PropertyVisualState::Pending;
+        }
+    }
+
+    if (auto* cv = registry_ ? registry_->getVersion(active_client_index_) : nullptr) {
+        if (detailed.base.dat_format) {
+            cv->setDatFormat(*detailed.base.dat_format);
+        } else if (detailed.detected_source == Domain::ItemDataSource::Protobuf &&
+                   cv->getDatFormat() == Domain::DatFormat::Unknown) {
+            cv->setDatFormat(Domain::DatFormat::Format1057);
+        }
+    }
+}
+
 // === Path dependency ===
 
 void ClientConfigurationController::autoDetectFromClientPath(
@@ -140,29 +202,66 @@ void ClientConfigurationController::autoDetectFromClientPath(
         std::strncpy(dst, src.c_str(), sz - 1); dst[sz - 1] = '\0';
     };
 
-    if (auto* cv = registry_->getVersion(active_client_index_)) {
-        auto dat_test = clientPath / "Tibia.dat";
-        auto spr_test = clientPath / "Tibia.spr";
-        if (std::filesystem::exists(dat_test) && std::filesystem::exists(spr_test)) {
-            cpy(metadata_buf_, sizeof(metadata_buf_), dat_test.string());
-            cpy(sprites_buf_, sizeof(sprites_buf_), spr_test.string());
-            cv->setMetadataFile(dat_test.string());
-            cv->setSpritesFile(spr_test.string());
+    if (auto* cv = registry_ ? registry_->getVersion(active_client_index_) : nullptr) {
+        cpy(client_path_buf_, sizeof(client_path_buf_), clientPath.string());
+        cv->setClientPath(clientPath);
+
+        const auto detailed = Services::ClientAssetDetector::detectDetailed(
+            clientPath, {}, {}, &registry_->getVersionsMap());
+        applyDetailedDetectionResult(detailed);
+
+        if (data_source_idx_ != static_cast<int>(Domain::ItemDataSource::Protobuf)) {
             items_db_buf_[0] = '\0';
             cv->setCustomItemsDbPath("");
             for (const auto& name : {"items.otb", "items.srv"}) {
+                std::error_code ec;
                 auto test_path = clientPath / name;
-                if (std::filesystem::exists(test_path)) {
-                    auto path_str = test_path.string();
-                    cpy(items_db_buf_, sizeof(items_db_buf_), path_str);
+                if (std::filesystem::exists(test_path, ec)) {
+                    cpy(items_db_buf_, sizeof(items_db_buf_), test_path.string());
                     cv->setCustomItemsDbPath(test_path);
+                    property_states_[active_client_index_]["itemsDb"] =
+                        Domain::PropertyVisualState::Pending;
                     break;
                 }
             }
-            cv->markDirty();
+        }
+
+        syncToClient(*cv);
+        for (const auto& w : detailed.base.warnings) {
+            spdlog::warn("Asset detection: {}", w);
         }
     }
     auto_filling_ = false;
+}
+
+bool ClientConfigurationController::isMetadataPathStale(
+    const std::filesystem::path& clientPath, const std::string& metadata) {
+    if (clientPath.empty() || metadata.empty()) {
+        return false;
+    }
+
+    const std::filesystem::path metaPath(metadata);
+    if (metaPath.is_relative()) {
+        const auto normRel = metaPath.lexically_normal();
+        return !normRel.empty() && *normRel.begin() == "..";
+    }
+
+    const auto normClient = normalizeWithoutTrailingSep(clientPath);
+    const auto normMeta = normalizeWithoutTrailingSep(metaPath);
+    if (normClient.empty() || normMeta.empty()) {
+        return false;
+    }
+
+    auto itClient = normClient.begin();
+    auto itMeta = normMeta.begin();
+    while (itClient != normClient.end() && itMeta != normMeta.end()) {
+        if (!pathComponentEqual(*itClient, *itMeta)) {
+            return true;
+        }
+        ++itClient;
+        ++itMeta;
+    }
+    return itClient != normClient.end() || itMeta == normMeta.end();
 }
 
 void ClientConfigurationController::invalidateClientPath() {

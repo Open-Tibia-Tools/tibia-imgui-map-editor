@@ -2,6 +2,7 @@
 #include "UI/Core/Theme.h"
 #include "Utils/FormatUtils.h"
 #include <IconsFontAwesome6.h>
+#include <algorithm>
 #include <imgui.h>
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
@@ -39,10 +40,26 @@ void StartupDialog::initialize(Services::ClientVersionRegistry *registry,
       });
 
   recent_maps_panel_.setDoubleClickCallback(
-      [this](int index, const RecentMapEntry &entry) {
-        if (load_enabled_) {
+      [this](int /*index*/, const RecentMapEntry &entry) {
+        if (entry.exists && canLoadNow()) {
           pending_result_.action = Action::LoadMap;
         }
+      });
+
+  recent_maps_panel_.setRemoveCallback(
+      [this](const std::filesystem::path &path) {
+        pending_result_.action = Action::RemoveRecentMap;
+        pending_result_.selected_path = path;
+      });
+
+  recent_maps_panel_.setClearMissingCallback([this]() {
+    pending_result_.action = Action::ClearMissingRecentMaps;
+  });
+
+  recent_maps_panel_.setOpenFolderCallback(
+      [this](const std::filesystem::path &path) {
+        pending_result_.action = Action::OpenRecentFolder;
+        pending_result_.selected_path = path;
       });
 
   spdlog::info("StartupDialog initialized");
@@ -66,6 +83,9 @@ void StartupDialog::setSignatureMismatch(bool mismatch,
                                          const std::string &message) {
   signature_mismatch_ = mismatch;
   signature_mismatch_message_ = message;
+  if (!mismatch) {
+    ignore_signatures_ = false;
+  }
 }
 
 void StartupDialog::setIgnoreSignatures(bool ignore) {
@@ -76,6 +96,23 @@ void StartupDialog::setLoadEnabled(bool enabled) { load_enabled_ = enabled; }
 
 void StartupDialog::setClientNotConfigured(bool not_configured) {
   client_not_configured_ = not_configured;
+}
+
+void StartupDialog::setManualClientOverride(bool manual) {
+  manual_client_override_ = manual;
+}
+
+void StartupDialog::setSelectedMapMissing(bool missing) {
+  selected_map_missing_ = missing;
+}
+
+void StartupDialog::setStatusMessage(const std::string &message) {
+  status_message_ = message;
+}
+
+bool StartupDialog::canLoadNow() const {
+  return selected_map_info_.valid && !selected_map_missing_ &&
+         !client_not_configured_ && (load_enabled_ || ignore_signatures_);
 }
 
 void StartupDialog::setSelectedIndex(int index) {
@@ -270,7 +307,7 @@ void StartupDialog::renderRecentMapsPanel(
     const std::vector<RecentMapEntry> &entries) {
   // Sync state to panel
   recent_maps_panel_.setSelectedIndex(selected_recent_index_);
-  recent_maps_panel_.setLoadEnabled(load_enabled_);
+  recent_maps_panel_.setLoadEnabled(canLoadNow());
 
   // Delegate rendering to extracted component
   recent_maps_panel_.render(entries);
@@ -298,80 +335,126 @@ void StartupDialog::renderClientInfoPanel() {
 void StartupDialog::renderRecentClientsPanel(
     uint32_t selected_client_index) {
   available_clients_panel_.setSelectedIndex(selected_client_index);
+  available_clients_panel_.setSelectedMapInfo(selected_map_info_);
   available_clients_panel_.render();
 }
 
 void StartupDialog::renderFooter() {
-  ImVec2 region = ImGui::GetContentRegionAvail();
-
-  // Uniform button size for all buttons in the UI
-  const ImVec2 kUniformButtonSize(150.0f, 36.0f);
+  const ImVec2 region = ImGui::GetContentRegionAvail();
+  const ImVec2 kExitLoadSize(130.0f, 36.0f);
   const float footer_height = 50.0f;
 
-  // Footer background
   ImGui::BeginChild("##Footer", ImVec2(0, footer_height), false,
                     ImGuiWindowFlags_NoScrollbar);
 
-  float button_y = (footer_height - kUniformButtonSize.y) / 2.0f;
+  const float button_y = (footer_height - kExitLoadSize.y) / 2.0f;
+  const float spacing = 8.0f;
 
   // Exit button (left)
   ImGui::SetCursorPosY(button_y);
-  if (ImGui::Button(ICON_FA_POWER_OFF " Exit", kUniformButtonSize)) {
+  if (ImGui::Button(ICON_FA_POWER_OFF " Exit", kExitLoadSize)) {
     pending_result_.action = Action::Exit;
   }
 
   ImGui::SameLine();
-  ImGui::SetCursorPosY(button_y + 8.0f);
-  ImGui::TextColored(SC::TextDim(), "Version 2.4.1");
+  ImGui::SetCursorPosY(button_y + 9.0f);
+  ImGui::TextColored(SC::TextDim(), "v2.4.1");
 
-  // Right side buttons: Ignore Signatures toggle + Load Map
-  float button_spacing = 8.0f;
-  float right_buttons_width = kUniformButtonSize.x * 2 + button_spacing;
-  float right_padding = 8.0f;
+  // Compute right-side controls width
+  const bool show_auto_match = manual_client_override_ && selected_map_info_.valid;
+  const float auto_match_w = show_auto_match ? 150.0f : 0.0f;
+  const float force_load_w = 110.0f;
+  const float right_padding = 8.0f;
+  const float right_width =
+      (show_auto_match ? (auto_match_w + spacing) : 0.0f) + force_load_w +
+      spacing + kExitLoadSize.x + right_padding;
 
-  ImGui::SameLine(region.x - right_buttons_width - right_padding);
+  // Compatibility / disabled-Load status badge
+  ImVec4 badge_col = SC::TextDim();
+  std::string badge_text = status_message_;
+  if (badge_text.empty()) {
+    if (selected_map_missing_) {
+      badge_text = "Selected map file is missing on disk";
+      badge_col = SC::DANGER;
+    } else if (!selected_map_info_.valid) {
+      badge_text = !selected_map_info_.description.empty()
+                       ? selected_map_info_.description
+                       : "Select a map to inspect compatibility";
+      badge_col = !selected_map_info_.description.empty() ? SC::DANGER : SC::TextDim();
+    } else if (client_not_configured_) {
+      badge_text = "Client not configured (open Client Config)";
+      badge_col = SC::DANGER;
+    } else if (ignore_signatures_) {
+      badge_text = "Mismatch ignored (Force Load enabled)";
+      badge_col = SC::WARNING;
+    } else if (signature_mismatch_) {
+      badge_text = "Items mismatch - enable Force Load";
+      badge_col = SC::WARNING;
+    } else if (load_enabled_) {
+      badge_text = "Compatible - ready to load";
+      badge_col = SC::SAVED;
+    }
+  } else {
+    if (selected_map_missing_ || !selected_map_info_.valid || client_not_configured_) {
+      badge_col = SC::DANGER;
+    } else if (signature_mismatch_ || ignore_signatures_) {
+      badge_col = SC::WARNING;
+    } else if (load_enabled_) {
+      badge_col = SC::SAVED;
+    }
+  }
+
+  ImGui::SameLine(0, 12.0f);
+  const float avail_badge = std::max(60.0f, region.x - right_width - ImGui::GetCursorPosX() - 8.0f);
+  ImGui::SetCursorPosY(button_y + 9.0f);
+  ImGui::PushItemWidth(avail_badge);
+  ImGui::TextColored(badge_col, "%s", badge_text.c_str());
+  ImGui::PopItemWidth();
+  if (ImGui::IsItemHovered() && !signature_mismatch_message_.empty()) {
+    ImGui::SetTooltip("%s", signature_mismatch_message_.c_str());
+  }
+
+  ImGui::SameLine(std::max(0.0f, region.x - right_width));
+
+  if (show_auto_match) {
+    ImGui::SetCursorPosY(button_y);
+    if (ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Auto-Match",
+                      ImVec2(auto_match_w, kExitLoadSize.y))) {
+      pending_result_.action = Action::AutoMatchClient;
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Resume automatic client matching for the selected map");
+    }
+    ImGui::SameLine(0, spacing);
+  }
+
+  // Force Load (Ignore Signatures) checkbox gated on mismatch
+  ImGui::SetCursorPosY(button_y + 7.0f);
+  ImGui::BeginDisabled(!signature_mismatch_);
+  ImGui::Checkbox("Force Load", &ignore_signatures_);
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip(
+        signature_mismatch_
+            ? "Bypass client/map items version check and force load"
+            : "Only available when client does not match map items version");
+  }
+
+  ImGui::SameLine(0, spacing);
   ImGui::SetCursorPosY(button_y);
 
-  // Ignore signatures toggle button
-  const bool pushed_color = ignore_signatures_;
-  if (pushed_color) {
-    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  }
-
-  const char *sig_label = ignore_signatures_ ? ICON_FA_CHECK " Ignore Sigs"
-                                             : ICON_FA_XMARK " Ignore Sigs";
-  if (ImGui::Button(sig_label, kUniformButtonSize)) {
-    ignore_signatures_ = !ignore_signatures_;
-  }
-
-  if (pushed_color) {
-    ImGui::PopStyleColor(3);
-  }
-
-  ImGui::SameLine(0, button_spacing);
-
-  // Load Map button (primary)
-  bool can_load = load_enabled_ || ignore_signatures_;
-
+  const bool can_load = canLoadNow();
   ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-
-  if (!can_load) {
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, SC::DISABLED_ALPHA);
-  }
-
-  if (ImGui::Button(ICON_FA_UPLOAD " Load Map", kUniformButtonSize) &&
-      can_load) {
+  ImGui::BeginDisabled(!can_load);
+  if (ImGui::Button(ICON_FA_UPLOAD " Load Map", kExitLoadSize) && can_load) {
     pending_result_.action = Action::LoadMap;
   }
-
-  if (!can_load) {
-    ImGui::PopStyleVar();
+  ImGui::EndDisabled();
+  if (!can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("%s", badge_text.c_str());
   }
-
   ImGui::PopStyleColor(3);
 
   ImGui::EndChild();

@@ -35,7 +35,8 @@ void ClientPropertyEditor::renderClientPathField() {
     auto eb = controller_->getEditableBuffers();
     const auto& states = controller_->getStates(active_version_);
 
-    bool pathStale = std::filesystem::path(eb.metadata).parent_path().string() != std::string(eb.clientPath);
+    bool pathStale = Presentation::ClientConfigurationController::isMetadataPathStale(
+        eb.clientPath, eb.metadata);
     bool path_empty = (eb.clientPath[0] == '\0');
     bool client_version_set = (cv->getVersion() > 0);
 
@@ -65,7 +66,7 @@ void ClientPropertyEditor::renderClientPathField() {
         else if (path_empty && client_version_set)
             ImGui::SetTooltip("Browse to your Tibia client folder");
         else
-            ImGui::SetTooltip("Folder containing Tibia.dat and Tibia.spr");
+            ImGui::SetTooltip("Folder containing Tibia.dat/Tibia.spr or assets/catalog-content.json");
     }
     ImGui::PopItemWidth();
     ImGui::SameLine();
@@ -84,9 +85,6 @@ void ClientPropertyEditor::renderClientPathField() {
             cv->markDirty();
             controller_->autoDetectFromClientPath(cp);
             controller_->setPropertyState(active_version_, "clientPath", Domain::PropertyVisualState::Pending);
-            controller_->setPropertyState(active_version_, "metadataFile", Domain::PropertyVisualState::Pending);
-            controller_->setPropertyState(active_version_, "spritesFile", Domain::PropertyVisualState::Pending);
-            controller_->setPropertyState(active_version_, "itemsDb", Domain::PropertyVisualState::Pending);
         }
     }
     if (path_empty) ImGui::PopStyleColor(2);
@@ -125,27 +123,38 @@ void ClientPropertyEditor::renderMetadataFileField() {
     auto eb = controller_->getEditableBuffers();
     const auto& states = controller_->getStates(active_version_);
 
+    const bool is_proto = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
     renderPathField("Metadata File:", "##metadata", "metadataFile",
                     eb.metadata, eb.metadataSize, states,
-                    "Full absolute path to the DAT (.dat) file",
+                    is_proto
+                        ? "Path to appearances-*.dat or assets/catalog-content.json"
+                        : "Path to the DAT (.dat) file",
                     false, false, ICON_FA_FOLDER_OPEN "##metabrowse",
                     [&]() {
                         NFD::UniquePath outPath;
-                        if (NFD::OpenDialog(outPath, nullptr, 0) == NFD_OKAY) {
+                        nfdfilteritem_t filters[1] = {{"Metadata / Catalog", "dat,json"}};
+                        if (NFD::OpenDialog(outPath, filters, 1) == NFD_OKAY) {
                             std::filesystem::path sp(outPath.get());
                             std::strncpy(eb.metadata, sp.string().c_str(), eb.metadataSize - 1);
                             eb.metadata[eb.metadataSize - 1] = '\0';
                             cv->setMetadataFile(sp.string());
                             cv->markDirty();
                             controller_->setPropertyState(active_version_, "metadataFile", Domain::PropertyVisualState::Pending);
-                            controller_->invalidateClientPath();
+                            if (Presentation::ClientConfigurationController::isMetadataPathStale(
+                                    eb.clientPath, eb.metadata)) {
+                                controller_->invalidateClientPath();
+                            }
                         }
                     },
                     [&]() {
                         cv->setMetadataFile(eb.metadata);
                         cv->markDirty();
                         controller_->setPropertyState(active_version_, "metadataFile", Domain::PropertyVisualState::Pending);
-                        if (!controller_->isAutoFilling()) controller_->invalidateClientPath();
+                        if (!controller_->isAutoFilling() &&
+                            Presentation::ClientConfigurationController::isMetadataPathStale(
+                                eb.clientPath, eb.metadata)) {
+                            controller_->invalidateClientPath();
+                        }
                     });
 }
 
@@ -155,27 +164,38 @@ void ClientPropertyEditor::renderSpritesFileField() {
     auto eb = controller_->getEditableBuffers();
     const auto& states = controller_->getStates(active_version_);
 
+    const bool is_proto = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
     renderPathField("Sprites File:", "##sprites", "spritesFile",
                     eb.sprites, eb.spritesSize, states,
-                    "Full absolute path to the SPR (.spr) file",
+                    is_proto
+                        ? "Path to catalog-content.json (e.g. assets/catalog-content.json)"
+                        : "Path to the SPR (.spr) file",
                     false, false, ICON_FA_FOLDER_OPEN "##sprbrowse",
                     [&]() {
                         NFD::UniquePath outPath;
-                        if (NFD::OpenDialog(outPath, nullptr, 0) == NFD_OKAY) {
+                        nfdfilteritem_t filters[1] = {{"Sprites / Catalog", "spr,json"}};
+                        if (NFD::OpenDialog(outPath, filters, 1) == NFD_OKAY) {
                             std::filesystem::path sp(outPath.get());
                             std::strncpy(eb.sprites, sp.string().c_str(), eb.spritesSize - 1);
                             eb.sprites[eb.spritesSize - 1] = '\0';
                             cv->setSpritesFile(sp.string());
                             cv->markDirty();
                             controller_->setPropertyState(active_version_, "spritesFile", Domain::PropertyVisualState::Pending);
-                            controller_->invalidateClientPath();
+                            if (Presentation::ClientConfigurationController::isMetadataPathStale(
+                                    eb.clientPath, eb.sprites)) {
+                                controller_->invalidateClientPath();
+                            }
                         }
                     },
                     [&]() {
                         cv->setSpritesFile(eb.sprites);
                         cv->markDirty();
                         controller_->setPropertyState(active_version_, "spritesFile", Domain::PropertyVisualState::Pending);
-                        if (!controller_->isAutoFilling()) controller_->invalidateClientPath();
+                        if (!controller_->isAutoFilling() &&
+                            Presentation::ClientConfigurationController::isMetadataPathStale(
+                                eb.clientPath, eb.sprites)) {
+                            controller_->invalidateClientPath();
+                        }
                     });
 }
 
@@ -184,14 +204,17 @@ void ClientPropertyEditor::renderItemsDatabaseField() {
     if (!cv) return;
     auto eb = controller_->getEditableBuffers();
     const auto& states = controller_->getStates(active_version_);
-    bool is_dat = (*eb.dataSourceIdx == 2);
+    bool no_items_db = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::DAT) ||
+                        *eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
 
     renderPathField("Items Database:", "##itemsdb", "itemsDb",
                     eb.itemsDb, eb.itemsDbSize, states,
-                    "Full absolute path to a custom items database (leave empty to use default)",
-                    is_dat, is_dat, ICON_FA_FOLDER_OPEN "##itemsdbbrowse",
+                    no_items_db
+                        ? "Items Database is not used for DAT or Protobuf sources"
+                        : "Path to a custom items database (leave empty to use default)",
+                    no_items_db, no_items_db, ICON_FA_FOLDER_OPEN "##itemsdbbrowse",
                     [&]() {
-                        if (is_dat) return;
+                        if (no_items_db) return;
                         NFD::UniquePath outPath;
                         if (NFD::OpenDialog(outPath, nullptr, 0) == NFD_OKAY) {
                             std::string sel(outPath.get());
@@ -264,13 +287,16 @@ void ClientPropertyEditor::renderCompatibilitySection() {
                 while (std::getline(iss, tok, ',')) {
                     try {
                         uint32_t v = static_cast<uint32_t>(std::stoul(tok));
-                        if (v >= 1 && v <= 4) otbm.push_back(v);
+                        if (v >= Domain::kOtbmVersionMin && v <= Domain::kOtbmVersionMax) otbm.push_back(v);
                     } catch (...) {}
                 }
                 cv->setMapVersionsSupported(otbm);
                 controller_->setPropertyState(active_version_, "otbmVersions", Domain::PropertyVisualState::Pending);
             }
         }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Comma-separated raw OTBM versions 0..4 (0=OTBM 1 .. 4=OTBM 5)");
     }
     ImGui::PopItemWidth();
 
@@ -358,6 +384,7 @@ void ClientPropertyEditor::renderFeaturesSection() {
                     registry_->setDefaultVersion(0);
                 }
                 cv->markDirty();
+                controller_->setPropertyState(active_version_, "default", Domain::PropertyVisualState::Pending);
             }
         }
     }

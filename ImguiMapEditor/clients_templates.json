@@ -350,6 +350,7 @@
       "otbmVersions": [
         3
       ],
+      "datFormat": 5,
       "dataDirectory": "855",
       "datSignature": "4B98FF53",
       "sprSignature": "4B913871",
@@ -1198,6 +1199,153 @@
       "frameGroups": true,
       "metadataFile": "Tibia.dat",
       "spritesFile": "Tibia.spr"
+    },
+    {
+      "version": 1330,
+      "name": "13.30",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1330",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 13.30 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1340,
+      "name": "13.40",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1340",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 13.40 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1400,
+      "name": "14.00",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1400",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 14.00 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1410,
+      "name": "14.10",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1410",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 14.10 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1500,
+      "name": "15.00",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1500",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 15.00 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1510,
+      "name": "15.10",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1510",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Tibia 15.10 Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
+    },
+    {
+      "version": 1525,
+      "name": "15.25",
+      "itemDataSource": "Protobuf",
+      "otbId": 4,
+      "otbMajor": 4,
+      "otbmVersions": [
+        4
+      ],
+      "datFormat": 6,
+      "dataDirectory": "1525",
+      "datSignature": "00000000",
+      "sprSignature": "00000000",
+      "description": "Crystal Server / Canary Protobuf assets",
+      "transparency": true,
+      "extended": true,
+      "frameDurations": true,
+      "frameGroups": true,
+      "metadataFile": "assets/catalog-content.json",
+      "spritesFile": "assets/catalog-content.json"
     }
   ]
 }

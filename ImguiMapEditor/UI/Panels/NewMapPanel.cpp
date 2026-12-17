@@ -81,7 +81,14 @@ bool NewMapPanel::render(State &state) {
   // Inputs
   ImGui::SetNextItemWidth(fw);
   int ov = (int)state.otbm_version;
-  if (ImGui::InputInt("##otbm", &ov, 0, 0)) { state.otbm_version = (uint32_t)std::clamp(ov,1,4); changed=true; }
+  if (ImGui::InputInt("##otbm", &ov, 0, 0)) {
+    state.otbm_version = clampOtbmVersion(ov);
+    changed = true;
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("OTBM %u (raw %u; valid range 0-4 = OTBM 1-5)",
+                      state.otbm_version + 1, state.otbm_version);
+  }
   ImGui::SameLine(0, 7);
   ImGui::SetNextItemWidth(fw);
   int ma = (int)state.items_major;
@@ -183,11 +190,7 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
       ImGui::PushID((int)i);
       std::string label = std::format("{} ({})", tpls[i].name, tpls[i].version);
       if (ImGui::Selectable(label.c_str(), state.selected_template_index == (int)i)) {
-        state.selected_template_index = (int)i;
-        state.otbm_version  = tpls[i].otbm_versions.empty()
-            ? 2 : *std::max_element(tpls[i].otbm_versions.begin(), tpls[i].otbm_versions.end());
-        state.items_major   = tpls[i].otb_major;
-        state.items_minor   = tpls[i].otb_id;
+        applyTemplate(state, static_cast<int>(i), tpls[i]);
         changed = true;
       }
       ImGui::PopID();
@@ -195,6 +198,23 @@ bool NewMapPanel::renderClientVersionCombo(State &state) {
     ImGui::EndCombo();
   }
   return changed;
+}
+
+uint32_t NewMapPanel::clampOtbmVersion(int raw) {
+  return static_cast<uint32_t>(std::clamp(
+      raw, static_cast<int>(Domain::kOtbmVersionMin),
+      static_cast<int>(Domain::kOtbmVersionMax)));
+}
+
+void NewMapPanel::applyTemplate(State &state, int template_index,
+                                  const Domain::ClientTemplate &tpl) {
+  state.selected_template_index = template_index;
+  const uint32_t raw_otbm = tpl.otbm_versions.empty()
+      ? 2u
+      : *std::max_element(tpl.otbm_versions.begin(), tpl.otbm_versions.end());
+  state.otbm_version = clampOtbmVersion(static_cast<int>(raw_otbm));
+  state.items_major = tpl.otb_major;
+  state.items_minor = tpl.otb_id;
 }
 
 } // namespace UI

@@ -76,16 +76,21 @@ void ClientPropertyEditor::renderIdentitySection() {
     auto dataSrcButton = [&](const char* name, int idx, Domain::ItemDataSource ds) {
         bool active = (*eb.dataSourceIdx == idx);
         if (active) { ImGui::PushStyleColor(ImGuiCol_Button, kBlueAccent); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlueHover); }
-        if (ImGui::Button(name, ImVec2(42, 0))) {
+        if (ImGui::Button(name, ImVec2(50, 0))) {
             *eb.dataSourceIdx = idx;
-            if (cv) { cv->setDataSource(ds); cv->markDirty(); }
+            if (cv) {
+                cv->setDataSource(ds);
+                cv->markDirty();
+                controller_->setPropertyState(active_version_, "dataSource", Domain::PropertyVisualState::Pending);
+            }
         }
         if (active) ImGui::PopStyleColor(2);
     };
 
     dataSrcButton("OTB", 0, Domain::ItemDataSource::OTB); ImGui::SameLine();
     dataSrcButton("SRV", 1, Domain::ItemDataSource::SRV); ImGui::SameLine();
-    dataSrcButton("DAT", 2, Domain::ItemDataSource::DAT);
+    dataSrcButton("DAT", 2, Domain::ItemDataSource::DAT); ImGui::SameLine();
+    dataSrcButton("PROTO", 3, Domain::ItemDataSource::Protobuf);
     ImGui::PopStyleVar();
 
     ImGui::TextUnformatted("Client Version:");
@@ -113,8 +118,10 @@ void ClientPropertyEditor::renderIdentitySection() {
             if (ImGui::Selectable(ver_labels[i].c_str(), ver_sel == static_cast<int>(i))) {
                 const auto& tpl = templates[i];
                 *eb.versionInt = static_cast<int>(tpl.version);
+                *eb.dataSourceIdx = static_cast<int>(tpl.data_source);
                 if (cv) {
                     cv->setVersion(tpl.version);
+                    cv->setDataSource(tpl.data_source);
                     cv->setOtbVersion(tpl.otb_id);
                     *eb.otbId = static_cast<int>(tpl.otb_id);
                     cv->setOtbMajor(tpl.otb_major);
@@ -139,9 +146,26 @@ void ClientPropertyEditor::renderIdentitySection() {
                     *eb.extended = tpl.extended;
                     *eb.frameDurations = tpl.frame_durations;
                     *eb.frameGroups = tpl.frame_groups;
-                    auto dd = (std::filesystem::path("data") / std::to_string(tpl.version)).string();
-                    cv->setDataDirectory(dd);
-                    std::strncpy(eb.dataDir, dd.c_str(), eb.dataDirSize - 1);
+                    if (tpl.data_source == Domain::ItemDataSource::Protobuf) {
+                        cv->setDatFormat(Domain::DatFormat::Format1057);
+                        if (eb.metadata[0] == '\0') {
+                            std::strncpy(eb.metadata, "assets/catalog-content.json", eb.metadataSize - 1);
+                            eb.metadata[eb.metadataSize - 1] = '\0';
+                            cv->setMetadataFile(eb.metadata);
+                        }
+                        if (eb.sprites[0] == '\0') {
+                            std::strncpy(eb.sprites, "assets/catalog-content.json", eb.spritesSize - 1);
+                            eb.sprites[eb.spritesSize - 1] = '\0';
+                            cv->setSpritesFile(eb.sprites);
+                        }
+                        eb.itemsDb[0] = '\0';
+                        cv->setCustomItemsDbPath({});
+                    }
+                    std::string dd_src = tpl.data_directory.empty()
+                        ? std::to_string(tpl.version)
+                        : tpl.data_directory;
+                    cv->setDataDirectory(dd_src);
+                    std::strncpy(eb.dataDir, cv->getDataDirectory().c_str(), eb.dataDirSize - 1);
                     eb.dataDir[eb.dataDirSize - 1] = '\0';
                     cv->markDirty();
                 }
@@ -203,7 +227,12 @@ void ClientPropertyEditor::renderIdentitySection() {
     ImGui::SameLine();
     ImGui::TextUnformatted("Parser:");
     ImGui::SameLine();
-    ImGui::TextColored(kGreenStatus, "%s", getParserName(static_cast<uint32_t>(*eb.versionInt)));
+    ImGui::TextColored(
+        kGreenStatus, "%s",
+        getParserName(static_cast<uint32_t>(*eb.versionInt),
+                      static_cast<Domain::ItemDataSource>(std::clamp(
+                          *eb.dataSourceIdx, 0,
+                          static_cast<int>(Domain::ItemDataSource::Protobuf)))));
 
     renderTextField("Name:", "##name", "name", eb.name, eb.nameSize, states, nullptr,
                     [&]() { cv->setName(eb.name); cv->markDirty(); controller_->setPropertyState(active_version_, "name", Domain::PropertyVisualState::Pending); });

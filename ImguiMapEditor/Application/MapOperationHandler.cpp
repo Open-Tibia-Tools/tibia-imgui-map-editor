@@ -215,7 +215,8 @@ void MapOperationHandler::handleSaveAllMaps() {
 }
 
 void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
-                                               uint32_t index) {
+                                              uint32_t index,
+                                              bool ignore_signatures) {
   pending_map_path_ = path;
 
   std::error_code ec;
@@ -232,7 +233,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   auto *client_version = versions_.getVersion(index);
   if (client_version && client_version->validateFiles()) {
     Utils::ScopedFlag loading(is_loading_);
-    loadMapFromPath(path, index);
+    loadMapFromPath(path, index, ignore_signatures);
   } else {
     std::string reason;
     if (!client_version) {
@@ -240,36 +241,77 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
     } else if (client_version->getClientPath().empty()) {
       reason = "No client path configured for version " +
                std::to_string(index) + ".";
-    } else if (!std::filesystem::exists(client_version->getClientPath())) {
+    } else if (!std::filesystem::exists(client_version->getClientPath(), ec)) {
       reason = "Client path does not exist:\n" +
                client_version->getClientPath().string();
+    } else if (client_version->getDataSource() == Domain::ItemDataSource::Protobuf) {
+      std::vector<std::string> missing_files;
+      const auto catalog = client_version->getCatalogPath();
+      const auto spr = client_version->getSprPath();
+      if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
+        missing_files.push_back(catalog.empty() ? "assets/catalog-content.json"
+                                                : catalog.filename().string());
+      } else {
+        if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
+          missing_files.push_back(spr.filename().string());
+        }
+        bool has_appearances = false;
+        const auto dir = catalog.parent_path();
+        if (!dir.empty() && std::filesystem::exists(dir, ec)) {
+          for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            for (char &ch : fn) {
+              ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            if ((fn.starts_with("appearances-") || fn == "appearances.dat") &&
+                fn.ends_with(".dat")) {
+              has_appearances = true;
+              break;
+            }
+          }
+        }
+        if (!has_appearances) {
+          missing_files.push_back("appearances-*.dat");
+        }
+      }
+      for (size_t i = 0; i < missing_files.size(); ++i) {
+        if (i > 0) reason += ", ";
+        reason += missing_files[i];
+      }
+      reason += " missing from:\n" + client_version->getClientPath().string() +
+                "\nPlease add missing Protobuf asset files or configure the correct client path.";
     } else {
-      auto missing = [](const std::filesystem::path &p) -> std::string {
-        return std::filesystem::exists(p) ? "" : p.filename().string();
+      auto missing = [&ec](const std::filesystem::path &p, const char *fallback_name) -> std::string {
+        if (!p.empty() && std::filesystem::exists(p, ec)) {
+          return "";
+        }
+        return p.empty() ? std::string(fallback_name) : p.filename().string();
       };
       std::vector<std::string> missing_files;
-      auto dat = missing(client_version->getDatPath());
-      auto spr = missing(client_version->getSprPath());
+      auto dat = missing(client_version->getDatPath(), "Tibia.dat");
+      auto spr = missing(client_version->getSprPath(), "Tibia.spr");
 
       if (!dat.empty()) missing_files.push_back(dat);
       if (!spr.empty()) missing_files.push_back(spr);
 
-      if (client_version->getDataSource() == Domain::ItemDataSource::OTB) {
-          auto metadata_path = client_version->getItemMetadataPath();
-          auto otb = missing(metadata_path);
-          if (!otb.empty()) {
-              auto fallback = std::filesystem::current_path() / "data" / metadata_path.filename();
-              otb = std::filesystem::exists(fallback) ? "" : otb;
+      if (client_version->getDataSource() == Domain::ItemDataSource::OTB ||
+          client_version->getDataSource() == Domain::ItemDataSource::SRV) {
+        const char *fb_name =
+            (client_version->getDataSource() == Domain::ItemDataSource::SRV)
+                ? "items.srv"
+                : "items.otb";
+        auto metadata_path = client_version->getItemMetadataPath();
+        auto db_missing = missing(metadata_path, fb_name);
+        if (!db_missing.empty()) {
+          auto fallback = std::filesystem::current_path() / "data" /
+                          (metadata_path.empty() ? std::filesystem::path(fb_name)
+                                                 : metadata_path.filename());
+          if (std::filesystem::exists(fallback, ec)) {
+            db_missing.clear();
           }
-          if (!otb.empty()) missing_files.push_back(otb);
-      } else if (client_version->getDataSource() == Domain::ItemDataSource::SRV) {
-          auto metadata_path = client_version->getItemMetadataPath();
-          auto srv = missing(metadata_path);
-          if (!srv.empty()) {
-              auto fallback = std::filesystem::current_path() / "data" / metadata_path.filename();
-              srv = std::filesystem::exists(fallback) ? "" : srv;
-          }
-          if (!srv.empty()) missing_files.push_back(srv);
+        }
+        if (!db_missing.empty()) missing_files.push_back(db_missing);
       }
       for (size_t i = 0; i < missing_files.size(); ++i) {
         if (i > 0) reason += ", ";

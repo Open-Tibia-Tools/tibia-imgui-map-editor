@@ -83,6 +83,22 @@ void StartupController::update() {
     handleLoadMap();
     break;
 
+  case UI::StartupDialog::Action::AutoMatchClient:
+    handleAutoMatchClient();
+    break;
+
+  case UI::StartupDialog::Action::RemoveRecentMap:
+    handleRemoveRecentMap(result.selected_path);
+    break;
+
+  case UI::StartupDialog::Action::ClearMissingRecentMaps:
+    handleClearMissingRecentMaps();
+    break;
+
+  case UI::StartupDialog::Action::OpenRecentFolder:
+    handleOpenRecentFolder(result.selected_path);
+    break;
+
   case UI::StartupDialog::Action::Exit:
     requestExit();
     break;
@@ -159,79 +175,123 @@ std::vector<uint32_t> StartupController::getRecentClients() const {
   return clients;
 }
 
+UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
+    const std::filesystem::path &path, const IO::OtbmResult &otbm_result,
+    const Services::ClientVersionRegistry &registry) {
+  UI::SelectedMapInfo map_info;
+  map_info.name = path.stem().string();
+  if (!otbm_result.success) {
+    map_info.valid = false;
+    map_info.description = otbm_result.error;
+    return map_info;
+  }
+
+  const auto &ver = otbm_result.version;
+  map_info.valid = true;
+  map_info.description = ver.description;
+  map_info.width = ver.width;
+  map_info.height = ver.height;
+
+  const uint32_t client_version_id = ver.client_version_minor;
+  if (auto *client_ver =
+          registry.findBestMatch(client_version_id, ver.client_version_major)) {
+    map_info.client_version = client_ver->getVersion();
+  } else if (client_version_id >= 700) {
+    map_info.client_version = client_version_id;
+  } else {
+    map_info.client_version = 0;
+  }
+
+  map_info.house_file = !otbm_result.house_file.empty() ? otbm_result.house_file
+                                                        : ver.house_file;
+  map_info.spawn_file = !otbm_result.spawn_file.empty() ? otbm_result.spawn_file
+                                                        : ver.spawn_file;
+  map_info.monster_file = !otbm_result.monster_file.empty()
+                              ? otbm_result.monster_file
+                              : ver.monster_file;
+  map_info.npc_file =
+      !otbm_result.npc_file.empty() ? otbm_result.npc_file : ver.npc_file;
+  map_info.zone_file =
+      !otbm_result.zone_file.empty() ? otbm_result.zone_file : ver.zone_file;
+  map_info.is_compressed = otbm_result.is_compressed || ver.is_compressed;
+  map_info.otbm_version = ver.otbm_version;
+  map_info.items_major_version = ver.client_version_major;
+  map_info.items_minor_version = ver.client_version_minor;
+  map_info.is_sec = false;
+  return map_info;
+}
+
+UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
+    const std::filesystem::path &path,
+    const Services::ClientVersionRegistry &registry) {
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) {
+    UI::SelectedMapInfo info;
+    info.name = path.filename().string();
+    info.description = "Selected map file is missing on disk.";
+    return info;
+  }
+  if (std::filesystem::is_directory(path, ec)) {
+    UI::SelectedMapInfo info;
+    info.name = std::format("..\\{}\\sec", path.filename().string());
+    info.description = ".SEC map file folder.";
+    info.is_sec = true;
+    info.valid = true;
+    return info;
+  }
+  return buildSelectedMapInfo(path, IO::OtbmReader::readHeader(path), registry);
+}
+
 void StartupController::handleMapSelection(const std::filesystem::path &path,
                                            int index) {
   spdlog::info("Map selected: {}", path.string());
 
   selected_map_path_ = path;
   dialog_.setSelectedIndex(index);
+  dialog_.setManualClientOverride(false);
+  dialog_.setIgnoreSignatures(false);
+  dialog_.setStatusMessage("");
 
-  // Set map info
-  UI::SelectedMapInfo map_info;
-  map_info.name = path.stem().string();
-  map_info.valid = true;
-
-  // Read OTBM header to get actual map metadata
-  if (std::filesystem::exists(path) && path.extension() == ".otbm") {
-    auto otbm_result = IO::OtbmReader::readHeader(path);
-    if (otbm_result.success) {
-      const auto &ver = otbm_result.version;
-      map_info.description = ver.description;
-      map_info.width = ver.width;
-      map_info.height = ver.height;
-
-      // Per RME analysis: OTB Minor Version = ClientVersionID = otbId
-      // This is the key for looking up the client configuration
-      uint32_t client_version_id = ver.client_version_minor; // otbId
-      auto *client_ver = registry_.findBestMatch(client_version_id, ver.client_version_major);
-      if (client_ver) {
-        map_info.client_version = client_ver->getVersion();
-        spdlog::info("OTBM header: OTB Minor (otbId) {} -> Client Version {}",
-                     client_version_id, client_ver->getVersion());
-      } else {
-        // Fallback: if OTB minor version looks like a direct version number (>=
-        // 700), use it directly (some maps may store actual version)
-        if (client_version_id >= 700) {
-          map_info.client_version = client_version_id;
-        } else {
-          map_info.client_version = 0;
-          spdlog::warn("No client version found for OTB Minor (otbId) {}",
-                       client_version_id);
-        }
-      }
-
-      map_info.house_file = ver.house_file;
-      map_info.spawn_file = ver.spawn_file;
-      map_info.otbm_version = ver.otbm_version;
-      map_info.items_major_version = ver.client_version_major;
-      map_info.items_minor_version =
-          ver.client_version_minor; // This IS the otbId
-      map_info.created = "";
-      spdlog::info("OTBM header: {}x{}, client ver {}, OTBM v{}, OTB major {}, "
-                   "OTB minor (otbId) {}",
-                   ver.width, ver.height, map_info.client_version,
-                   ver.otbm_version, ver.client_version_major,
-                   ver.client_version_minor);
-    } else {
-      spdlog::warn("Failed to read OTBM header: {}", otbm_result.error);
-    }
-  } else if (std::filesystem::is_directory(path)) {
-    // SEC folder - no OTBM metadata available
-    map_info.name = std::format("..\\{}\\sec", path.filename().string());
-    map_info.description = ".SEC map file folder.";
-    map_info.valid = true;
-    map_info.width = 0;
-    map_info.height = 0;
-    map_info.client_version = 0;
-    map_info.otbm_version = 0;
-    map_info.items_major_version = 0;
-    map_info.items_minor_version = 0;
-    spdlog::info("SEC map directory selected: {}", path.string());
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) {
+    UI::SelectedMapInfo missing_info;
+    missing_info.name = path.filename().string();
+    missing_info.valid = false;
+    missing_info.description = "Selected map file is missing on disk.";
+    dialog_.setSelectedMapMissing(true);
+    dialog_.setSelectedMapInfo(missing_info);
+    matched_client_index_ = 0;
+    dialog_.setClientInfo({});
+    dialog_.setSignatureMismatch(false, "");
+    dialog_.setClientNotConfigured(false);
+    dialog_.setLoadEnabled(false);
+    dialog_.setStatusMessage("Selected map file is missing on disk");
+    return;
   }
 
+  dialog_.setSelectedMapMissing(false);
+  UI::SelectedMapInfo map_info = peekSelectedMapInfo(path, registry_);
   dialog_.setSelectedMapInfo(map_info);
 
-  // Attempt client auto-match
+  if (!map_info.valid) {
+    matched_client_index_ = 0;
+    dialog_.setClientInfo({});
+    dialog_.setSignatureMismatch(false, "");
+    dialog_.setClientNotConfigured(false);
+    dialog_.setLoadEnabled(false);
+    dialog_.setStatusMessage("Failed to read OTBM header");
+    spdlog::warn("Failed to read map header: {}", map_info.description);
+    return;
+  }
+
+  if (!map_info.is_sec) {
+    spdlog::info("OTBM header: {}x{}, client ver {}, OTBM v{} (raw {}), OTB {}.{}, gz={}",
+                 map_info.width, map_info.height, map_info.client_version,
+                 map_info.displayOtbmVersion(), map_info.otbm_version,
+                 map_info.items_major_version, map_info.items_minor_version,
+                 map_info.is_compressed);
+  }
+
   handleClientAutoMatch(path);
 }
 
@@ -239,29 +299,20 @@ void StartupController::handleClientAutoMatch(
     const std::filesystem::path &map_path) {
   spdlog::info("Attempting client auto-match for: {}", map_path.string());
 
-  UI::ClientInfo client_info;
   const Domain::ClientVersion *matched_version = nullptr;
-
   matched_client_index_ = 0;
-  bool is_sec = std::filesystem::is_directory(map_path);
-
+  const bool is_sec = std::filesystem::is_directory(map_path);
   const auto &map_info = dialog_.getSelectedMapInfo();
 
-  if (map_info.valid && map_info.items_minor_version > 0 && !is_sec) {
-    uint32_t otb_minor = map_info.items_minor_version;
-    uint32_t items_major = map_info.items_major_version;
-    matched_version = registry_.findBestMatch(otb_minor, items_major);
-    if (matched_version) {
-      matched_client_index_ = matched_version->getIndex();
-      spdlog::info("Client matched via OTBM otbId {}.{}: index {}, version {}",
-                   otb_minor, items_major, matched_client_index_,
-                   matched_version->getVersion());
-    }
+  if (map_info.valid && !is_sec &&
+      (map_info.items_minor_version > 0 || map_info.items_major_version > 0)) {
+    matched_version = registry_.findBestMatch(map_info.items_minor_version,
+                                              map_info.items_major_version);
   }
 
   // SEC map: find best validated SRV client
   if (!matched_version && is_sec) {
-    for (const auto* cv : registry_.getAllVersions()) {
+    for (const auto *cv : registry_.getAllVersions()) {
       if (cv->getDataSource() == Domain::ItemDataSource::SRV &&
           !cv->getClientPath().empty() && cv->validateFiles()) {
         if (!matched_version || cv->getIndex() < matched_version->getIndex()) {
@@ -269,120 +320,21 @@ void StartupController::handleClientAutoMatch(
         }
       }
     }
-    if (matched_version) {
-      matched_client_index_ = matched_version->getIndex();
-      spdlog::info("SEC map matched SRV client index {}", matched_client_index_);
-    }
   }
 
   // Fallback: signature detection (skip for SEC — not applicable)
   if (!matched_version && !is_sec) {
-    auto parent_path = map_path.parent_path();
-    uint32_t detected_version =
-        Services::ClientSignatureDetector::detectFromFolder(
-            parent_path, registry_.getVersionsMap());
-    if (detected_version > 0) {
-      matched_version = registry_.findBestByVersion(detected_version);
-      if (matched_version) {
-        matched_client_index_ = matched_version->getIndex();
-        spdlog::info("Client matched via signatures: version {}",
-                     detected_version);
-      }
-    }
+    const auto parent_path = map_path.parent_path();
+    matched_version = Services::ClientSignatureDetector::detectBestProfile(
+        parent_path, registry_.getVersionsMap(), map_info.items_minor_version,
+        map_info.items_major_version, true);
   }
 
   if (matched_version) {
-    uint32_t version_num = matched_version->getVersion();
-    client_info.version = version_num;
-    client_info.version_string = "Tibia " + std::to_string(version_num / 100) +
-                                 "." + std::to_string(version_num % 100);
-
-    // Format signatures as hex strings
-    std::ostringstream dat_ss, spr_ss;
-    dat_ss << std::uppercase << std::hex << matched_version->getDatSignature();
-    spr_ss << std::uppercase << std::hex << matched_version->getSprSignature();
-    client_info.dat_signature = dat_ss.str();
-    client_info.spr_signature = spr_ss.str();
-
-    // Populate version comparison fields
-    client_info.otbm_version = matched_version->getOtbmVersion();
-    client_info.items_major_version = matched_version->getOtbMajor();
-    client_info.items_minor_version = matched_version->getOtbVersion(); // otbId
-
-    // Populate new fields
-    client_info.client_name = matched_version->getName();
-    client_info.data_directory = matched_version->getDataDirectory();
-    client_info.description = matched_version->getDescription();
-
-    // Determine match status by comparing with map info
-    // CRITICAL: Items Major and Minor MUST match. OTBM version mismatch is just
-    // a warning.
-    const auto &map_info = dialog_.getSelectedMapInfo();
-
-    // SEC maps don't use OTB — OTBM items-version compatibility is irrelevant
-    if (is_sec) {
-      client_info.status = "Compatible (SEC)";
-      dialog_.setClientInfo(client_info);
-      dialog_.setSignatureMismatch(false, "");
-      dialog_.setLoadEnabled(true);
-      spdlog::info("Client auto-matched for SEC: version {}, status: {}",
-                   version_num, client_info.status);
-    } else {
-    bool otbm_match = (client_info.otbm_version == map_info.otbm_version);
-    bool major_match =
-        (client_info.items_major_version == map_info.items_major_version);
-    bool minor_match =
-        (client_info.items_minor_version == map_info.items_minor_version);
-
-    // Items versions are critical - they determine item ID mapping
-    bool items_compatible = major_match && minor_match;
-
-    if (items_compatible) {
-      client_info.signatures_match = true;
-      if (otbm_match) {
-        client_info.status = "Compatible";
-      } else {
-        client_info.status = "Compatible (OTBM format differs)";
-      }
-      dialog_.setClientInfo(client_info);
-      dialog_.setSignatureMismatch(false, "");
-      dialog_.setLoadEnabled(true);
-    } else {
-      client_info.signatures_match = false;
-      client_info.status = "Items Version Mismatch";
-      dialog_.setClientInfo(client_info);
-      dialog_.setSignatureMismatch(
-          true, "Items version mismatch! Map requires Items " +
-                    std::to_string(map_info.items_major_version) + "." +
-                    std::to_string(map_info.items_minor_version) +
-                    " but client provides " +
-                    std::to_string(client_info.items_major_version) + "." +
-                    std::to_string(client_info.items_minor_version) +
-                    ". Toggle 'Ignore signatures' to force load.");
-      dialog_.setLoadEnabled(false); // Block loading until ignore toggled
-    }
-
-    spdlog::info(
-        "Client auto-matched: version {}, items compatible: {}, status: {}",
-        version_num, items_compatible, client_info.status);
-    }
-
-  } else {
-    // No match - show warning
-    client_info.version = 0;
-    client_info.version_string = "Unknown";
-    client_info.signatures_match = false;
-    client_info.status = "Not Found";
-
-    dialog_.setClientInfo(client_info);
-    dialog_.setSignatureMismatch(
-        true,
-        "Could not auto-detect client version. "
-        "Please configure a client manually or check 'Ignore signatures'.");
-    dialog_.setLoadEnabled(false);
-
-    spdlog::warn("Client auto-match failed for: {}", map_path.string());
+    matched_client_index_ = matched_version->getIndex();
   }
+
+  evaluateClientCompatibility(matched_version);
 }
 
 } // namespace AppLogic

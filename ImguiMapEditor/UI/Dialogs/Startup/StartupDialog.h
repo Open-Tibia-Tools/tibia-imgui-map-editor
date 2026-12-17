@@ -49,6 +49,10 @@ public:
     ClientConfiguration,
     Preferences,
     LoadMap,
+    AutoMatchClient,
+    RemoveRecentMap,
+    ClearMissingRecentMaps,
+    OpenRecentFolder,
     Exit
   };
 
@@ -79,6 +83,9 @@ public:
   void setIgnoreSignatures(bool ignore);
   void setLoadEnabled(bool enabled);
   void setClientNotConfigured(bool not_configured);
+  void setManualClientOverride(bool manual);
+  void setSelectedMapMissing(bool missing);
+  void setStatusMessage(const std::string &message);
   void setSelectedIndex(int index);
 
   // === Result getters ===
@@ -95,6 +102,8 @@ public:
 
   // === State queries ===
   bool isIgnoreSignatures() const { return ignore_signatures_; }
+  bool isManualClientOverride() const { return manual_client_override_; }
+  bool canLoadNow() const;
   int getSelectedIndex() const { return selected_recent_index_; }
   const SelectedMapInfo &getSelectedMapInfo() const {
     return selected_map_info_;
@@ -125,6 +134,9 @@ private:
   bool ignore_signatures_ = false;
   bool load_enabled_ = false;
   bool client_not_configured_ = false;
+  bool manual_client_override_ = false;
+  bool selected_map_missing_ = false;
+  std::string status_message_;
 
   // Modal trigger flags (dialogs manage their own state)
   bool show_new_map_modal_ = false;

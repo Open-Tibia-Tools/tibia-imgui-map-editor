@@ -15,6 +15,8 @@ void ClientInfoPanel::render() {
   ImGui::Separator();
   ImGui::Spacing();
 
+  ImGui::BeginChild("##ClientInfoBody", ImVec2(0, 0), false);
+
   if (client_info_.version > 0) {
     // Client Name
     ImGui::TextColored(SC::TextDim(), ICON_FA_TAG " Client Name");
@@ -43,11 +45,14 @@ void ClientInfoPanel::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    // OTBM Version (compare with map)
+    // OTBM Version (compare with map; display 1..5)
     bool otbm_match = (client_info_.otbm_version == map_info_.otbm_version);
+    uint32_t display_otbm = client_info_.otbm_version <= 4
+        ? client_info_.otbm_version + 1
+        : client_info_.otbm_version;
     ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_CODE " OTBM Version");
     ImGui::TextColored(otbm_match ? SC::SAVED : SC::DANGER, "%u",
-                       client_info_.otbm_version);
+                       display_otbm);
     ImGui::Spacing();
 
     // Items Major Version
@@ -130,6 +135,8 @@ void ClientInfoPanel::render() {
     ImGui::TextColored(SC::LABEL,
                        "Select a client to view info");
   }
+
+  ImGui::EndChild();
 }
 
 } // namespace UI

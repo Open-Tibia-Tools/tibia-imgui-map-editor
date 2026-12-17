@@ -146,7 +146,8 @@ void MapOperationHandler::handleOpenSecMapFromMenu(
 }
 
 void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
-                                          uint32_t index) {
+                                          uint32_t index,
+                                          bool ignore_signatures) {
   Services::MapLoadingResult result;
 
   if (index > 0) {
@@ -161,7 +162,8 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
   } else {
     // First map load - create new client data
     spdlog::info("[MapOperationHandler] Loading map with new client data");
-    result = loading_service_->loadMap(path, current_client_index_, path);
+    result = loading_service_->loadMap(path, current_client_index_, path,
+                                       ignore_signatures);
   }
 
   if (result.success) {
@@ -303,11 +305,13 @@ MapOperationHandler::checkMapCompatibility(uint32_t map_items_major,
 }
 
 void MapOperationHandler::requestDeferredMapLoad(
-    const std::filesystem::path &path, uint32_t index) {
+    const std::filesystem::path &path, uint32_t index,
+    bool ignore_signatures) {
   spdlog::info("Deferring map load to next frame: {}", path.string());
   deferred_load_pending_ = true;
   deferred_load_path_ = path;
   deferred_load_index_ = index;
+  deferred_load_ignore_signatures_ = ignore_signatures;
 }
 
 void MapOperationHandler::processPendingMapLoad() {
@@ -320,7 +324,8 @@ void MapOperationHandler::processPendingMapLoad() {
   deferred_load_pending_ = false;
 
   // Now safe to load - we're outside the render frame
-  handleOpenRecentMap(deferred_load_path_, deferred_load_index_);
+  handleOpenRecentMap(deferred_load_path_, deferred_load_index_,
+                      deferred_load_ignore_signatures_);
 }
 
 } // namespace AppLogic

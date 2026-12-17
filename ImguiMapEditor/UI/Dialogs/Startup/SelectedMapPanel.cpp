@@ -16,6 +16,8 @@ void SelectedMapPanel::render() {
   ImGui::Separator();
   ImGui::Spacing();
 
+  ImGui::BeginChild("##SelectedMapBody", ImVec2(0, 0), false);
+
   if (map_info_.valid) {
     // Map Name
     ImGui::TextColored(SC::TextDim(), ICON_FA_FILE " Map Name");
@@ -42,9 +44,13 @@ void SelectedMapPanel::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    // OTBM Version
+    // OTBM Version (display 1..5)
     ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_CODE " OTBM Version");
-    ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.otbm_version);
+    if (map_info_.is_sec) {
+      ImGui::TextColored(SC::TextDim(), "N/A (.sec)");
+    } else {
+      ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.displayOtbmVersion());
+    }
     ImGui::Spacing();
 
     // Items Major Version
@@ -68,14 +74,49 @@ void SelectedMapPanel::render() {
     }
     ImGui::Spacing();
 
-    // Spawn File
-    ImGui::TextColored(SC::TextDim(), ICON_FA_SKULL " Spawn File");
-    if (!map_info_.spawn_file.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.spawn_file.c_str());
+    if (map_info_.otbm_version == 4) {
+      const std::string &mon_file = !map_info_.monster_file.empty()
+                                        ? map_info_.monster_file
+                                        : map_info_.spawn_file;
+      ImGui::TextColored(SC::TextDim(), ICON_FA_SKULL " Monster Spawn");
+      if (!mon_file.empty()) {
+        ImGui::TextColored(SC::TextPrimary(), "%s", mon_file.c_str());
+      } else {
+        ImGui::TextColored(SC::TextDim(), "(Not set)");
+      }
+      ImGui::Spacing();
+
+      ImGui::TextColored(SC::TextDim(), ICON_FA_USER " NPC Spawn");
+      if (!map_info_.npc_file.empty()) {
+        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.npc_file.c_str());
+      } else {
+        ImGui::TextColored(SC::TextDim(), "(Not set)");
+      }
+      ImGui::Spacing();
+
+      ImGui::TextColored(SC::TextDim(), ICON_FA_LAYER_GROUP " Zone File");
+      if (!map_info_.zone_file.empty()) {
+        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.zone_file.c_str());
+      } else {
+        ImGui::TextColored(SC::TextDim(), "(Not set)");
+      }
+      ImGui::Spacing();
     } else {
-      ImGui::TextColored(SC::TextDim(), "(Not set)");
+      ImGui::TextColored(SC::TextDim(), ICON_FA_SKULL " Spawn File");
+      if (!map_info_.spawn_file.empty()) {
+        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.spawn_file.c_str());
+      } else {
+        ImGui::TextColored(SC::TextDim(), "(Not set)");
+      }
+      ImGui::Spacing();
     }
-    ImGui::Spacing();
+
+    if (!map_info_.is_sec) {
+      ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_ZIPPER " Compression");
+      ImGui::TextColored(map_info_.is_compressed ? SC::INFO : SC::TextPrimary(),
+                         "%s", map_info_.is_compressed ? "GZIP" : "None");
+      ImGui::Spacing();
+    }
 
     // Description
     ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_LINES " Description");
@@ -84,11 +125,19 @@ void SelectedMapPanel::render() {
     } else {
       ImGui::TextColored(SC::TextDim(), "(No description)");
     }
+  } else if (!map_info_.description.empty()) {
+    ImGui::TextColored(SC::TextDim(), ICON_FA_FILE " Map Name");
+    ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.name.c_str());
+    ImGui::Spacing();
+    ImGui::TextColored(SC::DANGER, ICON_FA_TRIANGLE_EXCLAMATION " Error");
+    ImGui::TextWrapped("%s", map_info_.description.c_str());
   } else {
     ImGui::Spacing();
     ImGui::TextColored(SC::TextDim(),
                        "Select a map to view details");
   }
+
+  ImGui::EndChild();
 }
 
 } // namespace UI

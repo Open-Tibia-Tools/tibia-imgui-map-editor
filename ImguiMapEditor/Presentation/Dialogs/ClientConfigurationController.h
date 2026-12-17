@@ -14,6 +14,7 @@ namespace MapEditor {
 namespace Services {
 class ConfigService;
 class ClientAssetDetector;
+struct DetailedAssetDetection;
 }
 
 namespace Presentation {
@@ -33,6 +34,7 @@ public:
     // === Selection ===
     uint32_t activeVersion() const { return active_client_index_; }
     void selectClient(uint32_t index);
+    void setDefaultClient(uint32_t version_index);
 
     // === CRUD ===
     void addClient();
@@ -71,11 +73,14 @@ public:
     void syncFromClient(const Domain::ClientVersion& cv);
     void syncToClient(Domain::ClientVersion& cv);
     void applyDetectionResult(const Domain::ClientAssetDetectionResult& result);
+    void applyDetailedDetectionResult(const Services::DetailedAssetDetection& detailed);
 
     // === Path dependency ===
     bool isAutoFilling() const { return auto_filling_; }
     void autoDetectFromClientPath(const std::filesystem::path& clientPath);
     void invalidateClientPath();
+    [[nodiscard]] static bool isMetadataPathStale(const std::filesystem::path& clientPath,
+                                                    const std::string& metadata);
 
     // === Render context (buffer access for views) ===
     struct Buffers {
@@ -118,6 +123,7 @@ private:
     bool is_open_ = false;
 
     uint32_t active_client_index_ = 0;
+    uint32_t original_default_index_ = 0;
     std::string search_filter_;
     char search_buf_[128] = {};
 
@@ -127,6 +133,7 @@ private:
     std::string validation_error_;
 
     ChangeCallback on_change_;
+    bool has_saved_changes_ = false;
 
     // === Editor buffers ===
     char name_buf_[64] = {};

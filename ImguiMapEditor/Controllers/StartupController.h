@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace MapEditor {
+namespace IO { struct OtbmResult; }
 namespace Presentation { class ClientConfigurationController; }
 namespace AppLogic {
 
@@ -64,11 +65,21 @@ public:
     on_open_preferences_ = std::move(callback);
   }
 
+  [[nodiscard]] static UI::SelectedMapInfo
+  buildSelectedMapInfo(const std::filesystem::path &path,
+                       const IO::OtbmResult &otbm_result,
+                       const Services::ClientVersionRegistry &registry);
+  [[nodiscard]] static UI::SelectedMapInfo
+  peekSelectedMapInfo(const std::filesystem::path &path,
+                      const Services::ClientVersionRegistry &registry);
+
 private:
   // === Flow handlers ===
   void handleMapSelection(const std::filesystem::path &path, int index);
   void handleClientAutoMatch(const std::filesystem::path &map_path);
+  void evaluateClientCompatibility(const Domain::ClientVersion *client);
   void handleClientSelection(uint32_t index);
+  void handleAutoMatchClient();
   void handleBrowseMap();
   void handleBrowseSecMap();
   void selectSECMapFolder(const std::filesystem::path &folder);
@@ -76,6 +87,10 @@ private:
   void handleNewMapConfirmed(const UI::NewMapPanel::State& config);
   void handleLoadMap();
   void handleClientConfiguration();
+  void refreshAfterClientConfigChange();
+  void handleRemoveRecentMap(const std::filesystem::path &path);
+  void handleClearMissingRecentMaps();
+  void handleOpenRecentFolder(const std::filesystem::path &path);
   void handlePreferences();
 
   // === Dependencies ===

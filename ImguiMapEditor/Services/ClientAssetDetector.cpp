@@ -1,25 +1,97 @@
 #include "ClientAssetDetector.h"
-#include "Core/Config.h"
+#include "ClientSignatureDetector.h"
+#include "IO/Protobuf/AppearancesCodec.h"
+#include "IO/Protobuf/CatalogContentCodec.h"
 
 #include <algorithm>
-#include <array>
-#include <cstdint>
+#include <cctype>
+#include <filesystem>
 #include <fstream>
-#include <span>
+#include <optional>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <spdlog/spdlog.h>
 
-#include "IO/Readers/DatReaderBase.h"
-#include "IO/Readers/DatReaderFactory.h"
+namespace MapEditor::Services {
 
-namespace MapEditor {
-namespace Services {
+namespace detail {
+struct SprProbeSummary {
+  bool header_valid = false;
+  bool extended = false;
+  bool extended_ambiguous = false;
+  bool monotonic = true;
+  uint32_t sprite_count = 0;
+  size_t non_empty_sprites = 0;
+  size_t sampled_pixel_sprites = 0;
+  size_t opaque_matches = 0;
+  size_t alpha_matches = 0;
+};
+
+SprProbeSummary probeSprFile(const std::filesystem::path &spr_path);
+void probeDatConsensus(const std::filesystem::path &dat_path,
+                       uint32_t dat_signature,
+                       const std::map<uint32_t, Domain::ClientVersion> *versions,
+                       Domain::ClientAssetDetectionResult &result);
+} // namespace detail
 
 namespace {
 
-constexpr size_t kSpritePixels = Config::Rendering::SPRITE_SIZE * Config::Rendering::SPRITE_SIZE;
-constexpr size_t kMaxSampleOffsets = 24;
+std::string toLowerCopy(std::string_view s) {
+  std::string out(s);
+  for (char &c : out) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return out;
+}
+
+bool isSafeRelative(std::string_view raw) {
+  if (raw.empty()) {
+    return false;
+  }
+  std::filesystem::path p(raw);
+  if (p.is_absolute()) {
+    return false;
+  }
+  for (const auto &part : p) {
+    if (part == "..") {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::filesystem::path resolveCandidate(const std::filesystem::path &base_dir,
+                                       std::initializer_list<std::string_view> candidates) {
+  std::error_code ec;
+  for (std::string_view cand : candidates) {
+    if (cand.empty()) {
+      continue;
+    }
+    std::filesystem::path p(cand);
+    std::filesystem::path full = p.is_absolute()
+        ? p.lexically_normal()
+        : (isSafeRelative(cand) ? (base_dir / p).lexically_normal() : std::filesystem::path{});
+    if (!full.empty() && std::filesystem::is_regular_file(full, ec)) {
+      return full;
+    }
+  }
+  return {};
+}
+
+std::string toRelativeOrString(const std::filesystem::path &file,
+                               const std::filesystem::path &base_dir) {
+  std::error_code ec;
+  auto rel = std::filesystem::relative(file, base_dir, ec);
+  if (!ec && !rel.empty()) {
+    std::string s = rel.generic_string();
+    if (!s.starts_with("..") && s != ".") {
+      return s;
+    }
+  }
+  return file.generic_string();
+}
 
 std::optional<uint32_t> readU32FromFile(const std::filesystem::path &path,
                                         std::vector<std::string> &warnings) {
@@ -28,294 +100,182 @@ std::optional<uint32_t> readU32FromFile(const std::filesystem::path &path,
     warnings.push_back("Could not open file: " + path.string());
     return std::nullopt;
   }
-
   uint32_t value = 0;
   file.read(reinterpret_cast<char *>(&value), 4);
   if (!file) {
     warnings.push_back("Could not read header from: " + path.string());
     return std::nullopt;
   }
-
   return value;
 }
 
-bool readSpriteCount(std::ifstream &file, bool extended, uint32_t &sprite_count) {
-  if (extended) {
-    file.read(reinterpret_cast<char *>(&sprite_count), 4);
-    return file.good();
-  }
-
-  uint16_t compact = 0;
-  file.read(reinterpret_cast<char *>(&compact), 2);
-  if (!file)
-    return false;
-  sprite_count = compact;
-  return true;
+bool looksLikeProtobufHint(std::string_view meta, std::string_view spr) {
+  const std::string m = toLowerCopy(meta);
+  const std::string s = toLowerCopy(spr);
+  return m.find("catalog-content") != std::string::npos ||
+         m.find("appearances") != std::string::npos ||
+         m.ends_with(".json") ||
+         s.find("catalog-content") != std::string::npos ||
+         s.ends_with(".json");
 }
 
-bool validateSpriteRleEncoding(std::span<const uint8_t> blob, uint8_t color_bpp) {
-  size_t read = 0;
-  size_t written_pixels = 0;
-
-  while (read + 4 <= blob.size() && written_pixels < kSpritePixels) {
-    uint16_t transparent = static_cast<uint16_t>(blob[read] | (blob[read + 1] << 8));
-    read += 2;
-    uint16_t colored = static_cast<uint16_t>(blob[read] | (blob[read + 1] << 8));
-    read += 2;
-
-    if (written_pixels + transparent + colored > kSpritePixels) {
-      return false;
+std::filesystem::path findAppearancesDat(const std::filesystem::path &catalog_dir,
+                                         const std::filesystem::path &client_path,
+                                         const IO::CatalogContentDocument &doc) {
+  std::error_code ec;
+  if (auto app_file = doc.appearancesFile()) {
+    for (const auto &cand : {catalog_dir / *app_file,
+                             client_path / *app_file,
+                             client_path / "assets" / *app_file}) {
+      if (std::filesystem::is_regular_file(cand, ec)) {
+        return cand;
+      }
     }
-
-    const size_t colored_bytes = static_cast<size_t>(colored) * color_bpp;
-    if (read + colored_bytes > blob.size()) {
-      return false;
-    }
-
-    read += colored_bytes;
-    written_pixels += transparent + colored;
   }
-
-  return written_pixels == kSpritePixels && read == blob.size();
-}
-
-std::optional<std::vector<uint32_t>>
-collectSpriteSamples(std::ifstream &file, bool extended, uint32_t &sprite_count) {
-  if (!readSpriteCount(file, extended, sprite_count)) {
-    return std::nullopt;
-  }
-  if (sprite_count == 0 || sprite_count > 3000000) {
-    return std::nullopt;
-  }
-
-  const size_t header_size = 4 + (extended ? sizeof(uint32_t) : sizeof(uint16_t)) +
-                             static_cast<size_t>(sprite_count) * sizeof(uint32_t);
-
-  file.seekg(0, std::ios::end);
-  const auto file_size = static_cast<size_t>(file.tellg());
-  if (header_size > file_size) {
-    return std::nullopt;
-  }
-
-  file.seekg(4 + (extended ? sizeof(uint32_t) : sizeof(uint16_t)), std::ios::beg);
-
-  std::vector<uint32_t> offsets(sprite_count);
-  file.read(reinterpret_cast<char *>(offsets.data()), sprite_count * sizeof(uint32_t));
-  if (!file)
-    return std::nullopt;
-
-  std::vector<uint32_t> sample_offsets;
-  sample_offsets.reserve(kMaxSampleOffsets);
-
-  uint32_t prev_nonzero = 0;
-  for (uint32_t offset : offsets) {
-    if (offset == 0)
+  for (const auto &entry : std::filesystem::directory_iterator(catalog_dir, ec)) {
+    if (!entry.is_regular_file(ec)) {
       continue;
-    if (offset < header_size || offset > file_size - 5)
-      return std::nullopt;
-    if (prev_nonzero != 0 && offset < prev_nonzero)
-      return std::nullopt;
-    prev_nonzero = offset;
-    if (sample_offsets.size() < kMaxSampleOffsets) {
-      sample_offsets.push_back(offset);
+    }
+    const std::string fn = toLowerCopy(entry.path().filename().string());
+    if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
+      return entry.path();
     }
   }
-
-  return sample_offsets;
+  return {};
 }
 
-struct SpriteProbeResult {
-  bool extended = false;
-  uint32_t sprite_count = 0;
-  int opaque_matches = 0;
-  int alpha_matches = 0;
-};
+void detectProtobuf(const std::filesystem::path &client_path,
+                    const std::filesystem::path &catalog_path,
+                    DetailedAssetDetection &out) {
+  out.detected_source = Domain::ItemDataSource::Protobuf;
+  out.catalog_path = catalog_path;
+  out.base.transparency = true;
+  out.base.extended = true;
+  out.base.frame_durations = true;
+  out.base.frame_groups = true;
+  out.base.dat_signature = 0;
+  out.base.spr_signature = 0;
 
-std::optional<SpriteProbeResult> probeSpriteStructure(const std::filesystem::path &spr_path,
-                                                      bool extended) {
-  std::ifstream file(spr_path, std::ios::binary);
-  if (!file)
-    return std::nullopt;
-
-  uint32_t signature = 0;
-  file.read(reinterpret_cast<char *>(&signature), 4);
-  if (!file)
-    return std::nullopt;
-
-  uint32_t sprite_count = 0;
-  auto offsets = collectSpriteSamples(file, extended, sprite_count);
-  if (!offsets)
-    return std::nullopt;
-
-  SpriteProbeResult result;
-  result.extended = extended;
-  result.sprite_count = sprite_count;
-
-  file.seekg(0, std::ios::end);
-  const auto spr_file_size = static_cast<size_t>(file.tellg());
-
-  for (uint32_t off : *offsets) {
-    file.seekg(off + 3, std::ios::beg); // skip RGB transparent color
-    if (!file)
-      return std::nullopt;
-
-    uint16_t compressed_size = 0;
-    file.read(reinterpret_cast<char *>(&compressed_size), 2);
-    if (!file)
-      return std::nullopt;
-
-    if (static_cast<size_t>(file.tellg()) + compressed_size > spr_file_size) {
-      return std::nullopt;
-    }
-    file.seekg(off + 3 + 2, std::ios::beg);
-
-    std::vector<uint8_t> blob(compressed_size);
-    file.read(reinterpret_cast<char *>(blob.data()), compressed_size);
-    if (!file)
-      return std::nullopt;
-
-    if (validateSpriteRleEncoding(blob, 3)) {
-      result.opaque_matches += 1;
-    }
-    if (validateSpriteRleEncoding(blob, 4)) {
-      result.alpha_matches += 1;
-    }
+  IO::CatalogContentDocument cat_doc;
+  std::string err;
+  if (!IO::CatalogContentCodec::loadFromFile(catalog_path, cat_doc, err)) {
+    out.base.warnings.push_back("Failed to read catalog-content.json: " + err);
+    return;
   }
 
-  spdlog::info("SPR probe (extended={}): opaque={} alpha={} of {} sprites sampled",
-               extended, result.opaque_matches, result.alpha_matches,
-               offsets->size());
+  out.sprite_sheet_count = cat_doc.spriteSheets().size();
+  out.base.sprites_file_name = toRelativeOrString(catalog_path, client_path);
 
-  return result;
+  const std::filesystem::path appearances_path =
+      findAppearancesDat(catalog_path.parent_path(), client_path, cat_doc);
+  if (appearances_path.empty()) {
+    out.base.warnings.push_back(
+        "Appearances DAT file from catalog-content.json was not found.");
+    return;
+  }
+
+  out.appearances_path = appearances_path;
+  out.base.metadata_file_name = toRelativeOrString(appearances_path, client_path);
+
+  IO::ProtobufAppearancesDocument app_doc;
+  if (!IO::AppearancesCodec::loadFromFile(appearances_path, app_doc, err)) {
+    out.base.warnings.push_back("Failed to parse appearances DAT: " + err);
+    return;
+  }
+
+  out.object_count = app_doc.objects.size();
+  out.outfit_count = app_doc.outfits.size();
+  out.effect_count = app_doc.effects.size();
+  out.missile_count = app_doc.missiles.size();
+
+  spdlog::info("Protobuf asset detection: {} sheets, {} objects, {} outfits",
+               out.sprite_sheet_count, out.object_count, out.outfit_count);
 }
 
 } // namespace
 
-Domain::ClientAssetDetectionResult
-ClientAssetDetector::detect(const std::filesystem::path &client_path,
-                            const std::string &metadata_file,
-                            const std::string &sprites_file,
-                            const std::map<uint32_t, Domain::ClientVersion> *versions) {
-  Domain::ClientAssetDetectionResult result;
-
-  auto dat_path = client_path / (metadata_file.empty() ? "Tibia.dat" : metadata_file);
-  auto spr_path = client_path / (sprites_file.empty() ? "Tibia.spr" : sprites_file);
-
-  bool dat_exists = std::filesystem::exists(dat_path);
-  bool spr_exists = std::filesystem::exists(spr_path);
-
-  if (!dat_exists && !spr_exists && !std::filesystem::exists(client_path)) {
-    result.warnings.push_back("Client path does not exist: " + client_path.string());
-  spdlog::info("Asset detection: extended={} transparency={} frameDurations={} frameGroups={}",
-               result.extended.has_value() ? (*result.extended ? "true" : "false") : "undetected",
-               result.transparency.has_value() ? (*result.transparency ? "true" : "false") : "undetected",
-               result.frame_durations.has_value() ? (*result.frame_durations ? "true" : "false") : "undetected",
-               result.frame_groups.has_value() ? (*result.frame_groups ? "true" : "false") : "undetected");
-
-  return result;
+DetailedAssetDetection ClientAssetDetector::detectDetailed(
+    const std::filesystem::path &client_path,
+    const std::string &metadata_file,
+    const std::string &sprites_file,
+    const std::map<uint32_t, Domain::ClientVersion> *versions) {
+  DetailedAssetDetection out;
+  std::error_code ec;
+  if (client_path.empty() || !std::filesystem::exists(client_path, ec)) {
+    out.base.warnings.push_back("Client path does not exist: " + client_path.string());
+    return out;
   }
 
-  if (std::filesystem::exists(dat_path)) {
-    result.metadata_file_name = dat_path.string();
-    result.dat_signature = readU32FromFile(dat_path, result.warnings);
+  const auto catalog_cand = resolveCandidate(
+      client_path, {sprites_file, metadata_file, "assets/catalog-content.json", "catalog-content.json"});
+  const auto dat_cand = resolveCandidate(
+      client_path, {metadata_file.empty() ? "Tibia.dat" : metadata_file, "Tibia.dat", "tibia.dat"});
+  const auto spr_cand = resolveCandidate(
+      client_path, {sprites_file.empty() ? "Tibia.spr" : sprites_file, "Tibia.spr", "tibia.spr"});
 
-    // DAT probing: try parsing with version readers (retry-toggling)
-    if (versions && result.dat_signature) {
-      for (const auto &[ver_num, cv] : *versions) {
-        try {
-          auto reader = IO::DatReaderFactory::create(ver_num);
-          auto dat_result = reader->read(dat_path, *result.dat_signature);
-          if (dat_result.success) {
-            result.extended = reader->usesExtendedSprites();
-            result.frame_durations = reader->hasFrameDurations();
-            result.frame_groups = reader->hasFrameGroups();
-            spdlog::info("DAT probe matched version {}: extended={} frameDurations={} frameGroups={}",
-                         ver_num, *result.extended, *result.frame_durations, *result.frame_groups);
-            break;
-          }
-        } catch (...) {
-          continue;
-        }
-      }
-      if (!result.extended)
-        result.warnings.push_back("DAT probing could not determine features.");
+  const bool prefer_proto =
+      !catalog_cand.empty() &&
+      (looksLikeProtobufHint(metadata_file, sprites_file) || (dat_cand.empty() && spr_cand.empty()));
+
+  if (prefer_proto) {
+    detectProtobuf(client_path, catalog_cand, out);
+    return out;
+  }
+
+  if (!dat_cand.empty()) {
+    out.base.metadata_file_name = toRelativeOrString(dat_cand, client_path);
+    out.base.dat_signature = readU32FromFile(dat_cand, out.base.warnings);
+    if (out.base.dat_signature) {
+      detail::probeDatConsensus(dat_cand, *out.base.dat_signature, versions, out.base);
     }
   } else {
-    result.warnings.push_back("DAT file not found: " + dat_path.string());
+    out.base.warnings.push_back("DAT file not found in: " + client_path.string());
   }
 
-  if (std::filesystem::exists(spr_path)) {
-    result.sprites_file_name = spr_path.string();
-    result.spr_signature = readU32FromFile(spr_path, result.warnings);
-
-    std::vector<SpriteProbeResult> candidates;
-    for (bool ext : {false, true}) {
-      if (auto c = probeSpriteStructure(spr_path, ext)) {
-        candidates.push_back(*c);
-      }
-    }
-
-    if (candidates.empty()) {
-      result.warnings.push_back("Could not derive SPR structure from binary.");
-      result.transparency = false;
+  if (!spr_cand.empty()) {
+    out.base.sprites_file_name = toRelativeOrString(spr_cand, client_path);
+    out.base.spr_signature = readU32FromFile(spr_cand, out.base.warnings);
+    const auto spr = detail::probeSprFile(spr_cand);
+    if (!spr.header_valid) {
+      out.base.warnings.push_back("Could not derive SPR structure from binary.");
+      out.base.transparency = false;
     } else {
-      auto best = std::max_element(
-          candidates.begin(), candidates.end(),
-          [](const SpriteProbeResult &a, const SpriteProbeResult &b) {
-            return (a.opaque_matches + a.alpha_matches) <
-                   (b.opaque_matches + b.alpha_matches);
-          });
-
-      if (best->opaque_matches > 0 || best->alpha_matches > 0) {
-        spdlog::info("SPR probe (extended={}): opaque={} alpha={}",
-                     best->extended, best->opaque_matches, best->alpha_matches);
-        if (result.extended && *result.extended != best->extended) {
-          result.warnings.push_back("DAT and SPR disagree on extended flag. DAT takes precedence.");
-        } else {
-          result.extended = best->extended;
+      if (!spr.extended_ambiguous || spr.sampled_pixel_sprites > 0) {
+        if (out.base.extended && *out.base.extended != spr.extended) {
+          out.base.warnings.push_back("DAT and SPR disagree on extended flag. DAT takes precedence.");
+        } else if (!out.base.extended) {
+          out.base.extended = spr.extended;
         }
       }
-
-      if (best->alpha_matches > best->opaque_matches) {
-        result.transparency = true;
+      if (spr.sampled_pixel_sprites > 0) {
+        out.base.transparency = (spr.alpha_matches > spr.opaque_matches);
       } else {
-        result.transparency = false;
+        out.base.transparency = false;
       }
     }
   } else {
-    result.warnings.push_back("SPR file not found: " + spr_path.string());
+    out.base.warnings.push_back("SPR file not found in: " + client_path.string());
   }
 
-  return result;
+  if (!dat_cand.empty() || !spr_cand.empty()) {
+    out.detected_source = Domain::ItemDataSource::DAT;
+  }
+
+  return out;
 }
 
-uint32_t
-ClientAssetDetector::detectVersion(const std::filesystem::path &folder,
-                                   const std::map<uint32_t, Domain::ClientVersion> &versions) {
-  std::vector<std::string> warnings;
-  auto dat_sig = readU32FromFile(folder / "Tibia.dat", warnings);
-  auto spr_sig = readU32FromFile(folder / "Tibia.spr", warnings);
-
-  if (!dat_sig || !spr_sig)
-    return 0;
-
-  for (const auto &[num, version] : versions) {
-    if (version.getDatSignature() == *dat_sig && version.getSprSignature() == *spr_sig) {
-      spdlog::info("Auto-detected client version {} from signatures", num);
-      return num;
-    }
-  }
-
-  for (const auto &[num, version] : versions) {
-    if (version.getDatSignature() == *dat_sig) {
-      spdlog::info("Auto-detected client version {} from DAT signature only", num);
-      return num;
-    }
-  }
-
-  spdlog::warn("No matching version for DAT: 0x{:08X}, SPR: 0x{:08X}", *dat_sig, *spr_sig);
-  return 0;
+Domain::ClientAssetDetectionResult ClientAssetDetector::detect(
+    const std::filesystem::path &client_path,
+    const std::string &metadata_file,
+    const std::string &sprites_file,
+    const std::map<uint32_t, Domain::ClientVersion> *versions) {
+  return detectDetailed(client_path, metadata_file, sprites_file, versions).base;
 }
 
-} // namespace Services
-} // namespace MapEditor
+uint32_t ClientAssetDetector::detectVersion(
+    const std::filesystem::path &folder,
+    const std::map<uint32_t, Domain::ClientVersion> &versions) {
+  return ClientSignatureDetector::detectFromFolder(folder, versions);
+}
+
+} // namespace MapEditor::Services

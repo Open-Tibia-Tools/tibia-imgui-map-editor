@@ -20,8 +20,17 @@ struct SelectedMapInfo {
   uint32_t items_minor_version = 0; // OTB items minor version (raw from file)
   std::string house_file;           // House XML filename
   std::string spawn_file;           // Spawn XML filename
+  std::string monster_file;         // OTBM 5 monster spawn XML filename
+  std::string npc_file;             // OTBM 5 NPC spawn XML filename
+  std::string zone_file;            // OTBM 5 zones XML filename
   std::string created;              // Creation/last modified date
+  bool is_compressed = false;       // GZIP compressed OTBM
+  bool is_sec = false;              // True when directory is a .sec map
   bool valid = false;
+
+  [[nodiscard]] uint32_t displayOtbmVersion() const noexcept {
+    return otbm_version <= 4 ? otbm_version + 1 : otbm_version;
+  }
 };
 
 } // namespace UI

@@ -1,0 +1,496 @@
+#include "Controllers/StartupController.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/ClientVersionTypes.h"
+#include "IO/Otbm/OtbmReader.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/ClientAssetDetector.h"
+#include "Services/ClientVersionPersistence.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/ConfigService.h"
+#include "UI/DTOs/RecentMapEntry.h"
+#include "UI/DTOs/SelectedMapInfo.h"
+#include "UI/Dialogs/Startup/AvailableClientsPanel.h"
+#include "UI/Dialogs/Startup/RecentMapsPanel.h"
+#include "UI/Dialogs/Startup/StartupDialog.h"
+#include "UI/Panels/NewMapPanel.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using MapEditor::AppLogic::StartupController;
+using namespace MapEditor::Domain;
+using namespace MapEditor::IO;
+using namespace MapEditor::Presentation;
+using namespace MapEditor::Services;
+using namespace MapEditor::UI;
+
+void require(bool cond, const std::string& msg) {
+    if (!cond) {
+        throw std::runtime_error(msg);
+    }
+}
+
+struct TempDirGuard {
+    fs::path path;
+    explicit TempDirGuard(const char* name) : path(fs::temp_directory_path() / name) {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+        fs::create_directories(path);
+    }
+    ~TempDirGuard() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+};
+
+void writeBytes(const fs::path& p, const std::vector<uint8_t>& bytes) {
+    fs::create_directories(p.parent_path());
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    require(f.is_open(), "Failed to create file: " + p.string());
+    if (!bytes.empty()) {
+        f.write(reinterpret_cast<const char*>(bytes.data()),
+                static_cast<std::streamsize>(bytes.size()));
+    }
+    require(f.good(), "Failed to write file: " + p.string());
+}
+
+void writeText(const fs::path& p, const std::string& text) {
+    writeBytes(p, std::vector<uint8_t>(text.begin(), text.end()));
+}
+
+struct PbEncoder {
+    std::vector<uint8_t> buf;
+    void varint(uint64_t v) {
+        while (v >= 0x80u) {
+            buf.push_back(static_cast<uint8_t>((v & 0x7Fu) | 0x80u));
+            v >>= 7u;
+        }
+        buf.push_back(static_cast<uint8_t>(v));
+    }
+    void tagVarint(uint32_t field, uint64_t v) {
+        varint((static_cast<uint64_t>(field) << 3u) | 0u);
+        varint(v);
+    }
+    void tagBytes(uint32_t field, const std::vector<uint8_t>& bytes) {
+        varint((static_cast<uint64_t>(field) << 3u) | 2u);
+        varint(bytes.size());
+        buf.insert(buf.end(), bytes.begin(), bytes.end());
+    }
+    void tagString(uint32_t field, const std::string& s) {
+        varint((static_cast<uint64_t>(field) << 3u) | 2u);
+        varint(s.size());
+        buf.insert(buf.end(), s.begin(), s.end());
+    }
+};
+
+void buildSyntheticProtobufFolder(const fs::path& root) {
+    const fs::path assets = root / "assets";
+    writeText(assets / "catalog-content.json", R"([
+        {"type":"appearances","file":"appearances-1525.dat"},
+        {"type":"sprite","file":"sheet0.bmp.lzma","spritetype":0,"firstspriteid":1,"lastspriteid":144,"area":1}
+    ])");
+    writeBytes(assets / "sheet0.bmp.lzma", {0x00, 0x70, 0x0A, 0xFA, 0x80, 0x24});
+
+    PbEncoder si, fg, bank, flags, obj, rootPb;
+    si.tagVarint(1, 1);
+    si.tagVarint(2, 1);
+    si.tagVarint(3, 1);
+    si.tagVarint(4, 1);
+    si.tagVarint(5, 1);
+    fg.tagVarint(1, 2);
+    fg.tagBytes(3, si.buf);
+    bank.tagVarint(1, 120);
+    flags.tagBytes(1, bank.buf);
+    obj.tagVarint(1, 100);
+    obj.tagBytes(2, fg.buf);
+    obj.tagBytes(3, flags.buf);
+    obj.tagString(4, "proto grass");
+    rootPb.tagBytes(1, obj.buf);
+    writeBytes(assets / "appearances-1525.dat", rootPb.buf);
+}
+
+void testClientConfigurationControllerAndSync(const fs::path& tmp) {
+    const fs::path cfgDir = tmp / "cc_test";
+    const fs::path protoDir = cfgDir / "tibia1525";
+    buildSyntheticProtobufFolder(protoDir);
+
+    ConfigService config;
+    config.setConfigPath(cfgDir / "config.json");
+
+    ClientVersionRegistry registry;
+    registry.setConfigPath(cfgDir / "clients_saved.json");
+
+    ClientVersion cv1(1, 1098, "10.98", 57);
+    cv1.setDataSource(ItemDataSource::OTB);
+    cv1.setMapVersionsSupported({1, 2, 3});
+    cv1.setDefault(true);
+
+    ClientVersion cv2(2, 1525, "15.25 Proto", 4);
+    cv2.setDataSource(ItemDataSource::Protobuf);
+    cv2.setDatFormat(DatFormat::Format1057);
+    cv2.setMapVersionsSupported({0, 1, 2, 3, 4});
+    cv2.setClientPath(protoDir);
+    cv2.setMetadataFile("assets/catalog-content.json");
+    cv2.setSpritesFile("assets/catalog-content.json");
+
+    require(registry.addClient(cv1) && registry.addClient(cv2), "addClient failed");
+    require(registry.getDefaultVersion() == 1, "Initial default version should be 1");
+    registry.setDefaultVersion(2);
+    require(registry.getDefaultVersion() == 2 && !registry.getVersion(1)->isDefault() &&
+                registry.getVersion(2)->isDefault(),
+            "setDefaultVersion should preserve single-default invariant");
+
+    ClientConfigurationController ctrl;
+    ctrl.open(registry, config);
+    require(ctrl.isOpen() && ctrl.activeVersion() == 2,
+            "Controller should open with default client 2 selected");
+
+    // PROTO (index 3) and OTBM 0..4 sync round-trip without clamping to DAT or OTBM 0..3
+    const auto bufs = ctrl.getBuffers();
+    require(bufs.dataSourceIdx == static_cast<int>(ItemDataSource::Protobuf),
+            "syncFromClient must preserve Protobuf index 3");
+    require(bufs.isDefault, "syncFromClient must reflect isDefault=true");
+    require(std::string(bufs.otbmVersions) == "0, 1, 2, 3, 4",
+            "syncFromClient OTBM versions mismatch");
+
+    auto ed = ctrl.getEditableBuffers();
+    std::snprintf(ed.otbmVersions, static_cast<size_t>(ed.otbmVersionsSize), "0, 2, 4, 99");
+    *ed.dataSourceIdx = static_cast<int>(ItemDataSource::Protobuf);
+    *ed.isDefault = false;
+    ctrl.syncToClient(*registry.getVersion(2));
+
+    const auto* synced2 = registry.getVersion(2);
+    require(synced2->getDataSource() == ItemDataSource::Protobuf,
+            "syncToClient must not clamp Protobuf to DAT");
+    require(synced2->getMapVersionsSupported() == std::vector<uint32_t>({0, 2, 4}),
+            "syncToClient must keep OTBM 0..4 and filter out-of-range");
+    require(registry.getDefaultVersion() == 0 && !synced2->isDefault(),
+            "Unchecking isDefault in syncToClient must clear default version");
+
+    // Re-enable isDefault via syncToClient
+    *ed.isDefault = true;
+    ctrl.syncToClient(*registry.getVersion(2));
+    require(registry.getDefaultVersion() == 2 && synced2->isDefault(),
+            "Checking isDefault in syncToClient must set default version");
+
+    // isMetadataPathStale with relative subpaths under clientPath
+    require(!ClientConfigurationController::isMetadataPathStale(protoDir, "assets/catalog-content.json"),
+            "Relative subpath assets/catalog-content.json must not be marked stale");
+    require(ClientConfigurationController::isMetadataPathStale(protoDir, "../outside/Tibia.dat"),
+            "Parent-escaping relative path must be marked stale");
+    require(!ClientConfigurationController::isMetadataPathStale(
+                protoDir, (protoDir / "assets" / "catalog-content.json").string()),
+            "Absolute path inside clientPath must not be stale");
+    require(ClientConfigurationController::isMetadataPathStale(
+                protoDir, (cfgDir / "other" / "Tibia.dat").string()),
+            "Absolute path outside clientPath must be stale");
+
+    // autoDetectFromClientPath + applyDetailedDetectionResult on synthetic Protobuf folder
+    ctrl.selectClient(1);
+    ctrl.autoDetectFromClientPath(protoDir);
+    const auto detBufs = ctrl.getBuffers();
+    require(detBufs.dataSourceIdx == static_cast<int>(ItemDataSource::Protobuf),
+            "autoDetectFromClientPath must switch dataSourceIdx to Protobuf");
+    require(std::string(detBufs.metadata) == "assets/appearances-1525.dat" &&
+                std::string(detBufs.sprites) == "assets/catalog-content.json",
+            "autoDetectFromClientPath should populate relative appearances and catalog paths");
+    require(!ClientConfigurationController::isMetadataPathStale(protoDir, detBufs.metadata),
+            "Detected relative appearances path must not be marked stale");
+    require(std::string(detBufs.itemsDb).empty(),
+            "Protobuf detection should clear itemsDb");
+
+    DetailedAssetDetection customDet;
+    customDet.detected_source = ItemDataSource::DAT;
+    customDet.base.metadata_file_name = "Tibia.dat";
+    customDet.base.sprites_file_name = "Tibia.spr";
+    customDet.base.dat_format = DatFormat::Format1057;
+    ctrl.applyDetailedDetectionResult(customDet);
+    require(ctrl.getBuffers().dataSourceIdx == static_cast<int>(ItemDataSource::DAT),
+            "applyDetailedDetectionResult should switch Protobuf back to DAT when DAT detected");
+
+    // Reset client 1 back to clean state and verify on_change_ emission on saveAll() and close()
+    ctrl.autoDetectFromClientPath(protoDir);
+    int changeCount = 0;
+    ctrl.setChangeCallback([&]() { ++changeCount; });
+    require(ctrl.saveAll(), "saveAll() failed: " + ctrl.validationError());
+    require(changeCount == 1, "saveAll() must emit on_change_");
+
+    ctrl.setChangeCallback(nullptr);
+    require(ctrl.saveAll(), "Second saveAll() failed");
+    ctrl.setChangeCallback([&]() { ++changeCount; });
+    ctrl.close();
+    require(!ctrl.isOpen() && changeCount == 2,
+            "close() must emit pending on_change_ when saved changes were not yet notified");
+}
+
+void testNewMapPanel(const fs::path& tmp) {
+    require(NewMapPanel::clampOtbmVersion(-5) == 0u, "clampOtbmVersion(-5) != 0");
+    for (int raw = 0; raw <= 4; ++raw) {
+        require(NewMapPanel::clampOtbmVersion(raw) == static_cast<uint32_t>(raw),
+                "clampOtbmVersion should preserve 0..4");
+    }
+    require(NewMapPanel::clampOtbmVersion(5) == 4u, "clampOtbmVersion(5) != 4");
+    require(NewMapPanel::clampOtbmVersion(99) == 4u, "clampOtbmVersion(99) != 4");
+
+    ClientTemplate tpl1525;
+    tpl1525.version = 1525;
+    tpl1525.name = "15.25";
+    tpl1525.data_source = ItemDataSource::Protobuf;
+    tpl1525.otb_id = 4;
+    tpl1525.otb_major = 4;
+    tpl1525.otbm_versions = {4};
+
+    NewMapPanel::State state;
+    NewMapPanel::applyTemplate(state, 42, tpl1525);
+    require(state.selected_template_index == 42, "applyTemplate index mismatch");
+    require(state.otbm_version == 4u, "applyTemplate 15.25 must set raw otbm_version=4 (OTBM 5)");
+    require(state.items_major == 4u && state.items_minor == 4u, "applyTemplate items version mismatch");
+
+#ifdef STARTUP_CONFIG_TESTS_SOURCE_DIR
+    const auto templates = ClientVersionPersistence::loadTemplatesFromJson(
+        fs::path(STARTUP_CONFIG_TESTS_SOURCE_DIR) / "clients_templates.json");
+    const auto it = std::find_if(templates.begin(), templates.end(),
+                                 [](const ClientTemplate& t) { return t.version == 1525; });
+    require(it != templates.end(), "15.25 template missing from clients_templates.json");
+    require(it->data_source == ItemDataSource::Protobuf, "15.25 JSON template must be Protobuf");
+    NewMapPanel::State jsonState;
+    NewMapPanel::applyTemplate(jsonState, static_cast<int>(it - templates.begin()), *it);
+    require(jsonState.otbm_version == 4u, "15.25 JSON template must select OTBM raw 4 (OTBM 5)");
+#endif
+    (void)tmp;
+}
+
+void testRecentMapsPanel(const fs::path& tmp) {
+    const fs::path existingA = tmp / "maps" / "very_long_subdirectory_name_for_testing" / "alpha.otbm";
+    const fs::path existingB = tmp / "maps" / "beta_world.otbm";
+    const fs::path missingC = tmp / "maps" / "ghost_missing.otbm";
+    writeText(existingA, "x");
+    writeText(existingB, "y");
+
+    std::vector<RecentMapEntry> entries{
+        {existingA, "alpha.otbm", "2026-12-17 10:00", 1098, fs::exists(existingA)},
+        {existingB, "beta_world.otbm", "2026-12-17 11:00", 1525, fs::exists(existingB)},
+        {missingC, "ghost_missing.otbm", "File not found", 0, fs::exists(missingC)},
+    };
+
+    require(RecentMapsPanel::countMissing(entries) == 1u, "countMissing should return 1");
+    require(RecentMapsPanel::matchesFilter(entries[0], ""), "Empty filter must match");
+    require(RecentMapsPanel::matchesFilter(entries[0], "ALPHA"), "Case-insensitive filename filter failed");
+    require(RecentMapsPanel::matchesFilter(entries[0], "very_long_subdirectory"), "Path filter failed");
+    require(!RecentMapsPanel::matchesFilter(entries[0], "beta"), "Non-matching filter should return false");
+
+    const auto filtered = RecentMapsPanel::filterIndices(entries, "world");
+    require(filtered.size() == 1u && filtered[0] == 1u, "filterIndices mismatch");
+
+    const std::string subA = RecentMapsPanel::formatParentSubtitle(entries[0]);
+    require(subA.find(".../very_long_subdirectory_name_for_testing") != std::string::npos &&
+                subA.find("2026-12-17 10:00") != std::string::npos,
+            "formatParentSubtitle existing/truncated mismatch: " + subA);
+
+    const std::string subMissing = RecentMapsPanel::formatParentSubtitle(entries[2]);
+    require(subMissing.find("| Missing") != std::string::npos,
+            "formatParentSubtitle missing badge mismatch: " + subMissing);
+}
+
+void testAvailableClientsPanel(const fs::path& tmp) {
+    require(std::string(AvailableClientsPanel::dataSourceBadge(ItemDataSource::OTB)) == "OTB", "OTB badge");
+    require(std::string(AvailableClientsPanel::dataSourceBadge(ItemDataSource::SRV)) == "SRV", "SRV badge");
+    require(std::string(AvailableClientsPanel::dataSourceBadge(ItemDataSource::DAT)) == "DAT", "DAT badge");
+    require(std::string(AvailableClientsPanel::dataSourceBadge(ItemDataSource::Protobuf)) == "PROTO",
+            "Protobuf badge must be PROTO");
+
+    const fs::path protoDir = tmp / "avail_proto";
+    buildSyntheticProtobufFolder(protoDir);
+
+    ClientVersion protoClient(10, 1525, "Tibia 15.25", 4);
+    protoClient.setDataSource(ItemDataSource::Protobuf);
+    protoClient.setOtbMajor(4);
+    protoClient.setClientPath(protoDir);
+    protoClient.setMetadataFile("assets/catalog-content.json");
+    protoClient.setSpritesFile("assets/catalog-content.json");
+    protoClient.setDefault(true);
+
+    ClientVersion unconfiguredClient(11, 1098, "Tibia 10.98", 57);
+    unconfiguredClient.setDataSource(ItemDataSource::OTB);
+    unconfiguredClient.setOtbMajor(3);
+
+    ClientVersion srvClient(12, 772, "Tibia 7.72 SRV", 0);
+    srvClient.setDataSource(ItemDataSource::SRV);
+
+    SelectedMapInfo otbmMap;
+    otbmMap.valid = true;
+    otbmMap.items_major_version = 4;
+    otbmMap.items_minor_version = 4;
+
+    SelectedMapInfo secMap;
+    secMap.valid = true;
+    secMap.is_sec = true;
+
+    require(AvailableClientsPanel::doesClientMatchMap(protoClient, &otbmMap),
+            "Protobuf client with matching major/minor should match OTBM map");
+    require(!AvailableClientsPanel::doesClientMatchMap(unconfiguredClient, &otbmMap),
+            "Mismatched client should not match OTBM map");
+    require(AvailableClientsPanel::doesClientMatchMap(srvClient, &secMap),
+            "SRV client should match SEC map");
+    require(!AvailableClientsPanel::doesClientMatchMap(protoClient, nullptr),
+            "Null map info should not match");
+
+    const auto rowDefMatch = AvailableClientsPanel::buildRowPresentation(protoClient, 10, &otbmMap);
+    require(rowDefMatch.badge_kind == ClientBadgeKind::DefaultAndMatch &&
+                rowDefMatch.badge_text == "Default | Match" &&
+                rowDefMatch.configured && rowDefMatch.files_valid,
+            "Protobuf Default|Match presentation mismatch");
+    require(rowDefMatch.subtitle.find("1525 | PROTO | avail_proto") != std::string::npos,
+            "Protobuf subtitle mismatch: " + rowDefMatch.subtitle);
+
+    const auto rowDefOnly = AvailableClientsPanel::buildRowPresentation(protoClient, 10, nullptr);
+    require(rowDefOnly.badge_kind == ClientBadgeKind::Default && rowDefOnly.badge_text == "Default",
+            "Default-only badge mismatch");
+
+    protoClient.setDefault(false);
+    const auto rowMatchOnly = AvailableClientsPanel::buildRowPresentation(protoClient, 99, &otbmMap);
+    require(rowMatchOnly.badge_kind == ClientBadgeKind::Match && rowMatchOnly.badge_text == "Match",
+            "Match-only badge mismatch");
+
+    const auto rowUnconfigured = AvailableClientsPanel::buildRowPresentation(unconfiguredClient, 10, &otbmMap);
+    require(!rowUnconfigured.configured && !rowUnconfigured.files_valid &&
+                rowUnconfigured.badge_kind == ClientBadgeKind::None &&
+                rowUnconfigured.subtitle == "1098 | OTB | (Not configured)",
+            "Unconfigured client row presentation mismatch: " + rowUnconfigured.subtitle);
+}
+
+void testStartupPeekAndCanLoadNow(const fs::path& tmp) {
+    ChunkedMap map;
+    map.createNew(512, 512, 1525, static_cast<uint32_t>(OtbmVersion::V5), 4, 4,
+                  "Synthetic GZIP OTBM 5");
+    map.setCompressed(true);
+    map.setSpawnFile("synth-monster.xml");
+    map.setNpcFile("synth-npc.xml");
+    map.setHouseFile("synth-house.xml");
+    map.setZoneFile("synth-zones.xml");
+
+    const fs::path gzPath = tmp / "synthetic_v5.otbm";
+    const auto writeRes = OtbmWriter::write(gzPath, map, OtbmVersion::V5);
+    require(writeRes.success, "Failed to write synthetic GZIP OTBM 5: " + writeRes.error);
+
+    ClientVersionRegistry registry;
+    ClientVersion cv(1, 1525, "15.25", 4);
+    cv.setOtbMajor(4);
+    cv.setDataSource(ItemDataSource::Protobuf);
+    registry.addClient(cv);
+
+    const SelectedMapInfo peeked = StartupController::peekSelectedMapInfo(gzPath, registry);
+    require(peeked.valid, "peekSelectedMapInfo failed: " + peeked.description);
+    require(peeked.is_compressed, "peekSelectedMapInfo is_compressed should be true");
+    require(peeked.displayOtbmVersion() == 5u, "peekSelectedMapInfo displayOtbmVersion should be 5");
+    require(peeked.width == 512u && peeked.height == 512u, "peekSelectedMapInfo dimensions mismatch");
+    require(peeked.monster_file == "synth-monster.xml" &&
+                peeked.npc_file == "synth-npc.xml" &&
+                peeked.zone_file == "synth-zones.xml" &&
+                peeked.house_file == "synth-house.xml",
+            "peekSelectedMapInfo sidecar filenames mismatch");
+
+    // Verify StartupDialog::canLoadNow() gating
+    StartupDialog dlg;
+    require(!dlg.canLoadNow(), "Empty StartupDialog must not allow load");
+
+    dlg.setSelectedMapInfo(peeked);
+    dlg.setLoadEnabled(true);
+    require(dlg.canLoadNow(), "Valid map + loadEnabled must allow load");
+
+    dlg.setSelectedMapMissing(true);
+    require(!dlg.canLoadNow(), "Missing map must block load");
+    dlg.setSelectedMapMissing(false);
+
+    dlg.setClientNotConfigured(true);
+    require(!dlg.canLoadNow(), "Unconfigured client must block load");
+    dlg.setClientNotConfigured(false);
+
+    dlg.setLoadEnabled(false);
+    dlg.setSignatureMismatch(true, "Items mismatch");
+    require(!dlg.canLoadNow(), "Mismatch without ignore_signatures must block load");
+
+    dlg.setIgnoreSignatures(true);
+    require(dlg.isIgnoreSignatures() && dlg.canLoadNow(),
+            "ignore_signatures=true must enable canLoadNow() on mismatch");
+
+    dlg.setSignatureMismatch(false, "");
+    require(!dlg.isIgnoreSignatures() && !dlg.canLoadNow(),
+            "Clearing signature mismatch must clear ignore_signatures");
+}
+
+fs::path resolveTestyDir() {
+    fs::path testyDir = "C:/Users/karol/OneDrive/Desktop/Testy";
+#ifdef _WIN32
+    char* raw = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&raw, &len, "TME_TESTY_DIR") == 0 && raw != nullptr) {
+        if (*raw != '\0') {
+            testyDir = raw;
+        }
+        std::free(raw);
+    }
+#else
+    if (const char* envDir = std::getenv("TME_TESTY_DIR")) {
+        if (*envDir != '\0') {
+            testyDir = envDir;
+        }
+    }
+#endif
+    return testyDir;
+}
+
+void testConditionalTesty() {
+    const fs::path worldOtbm = resolveTestyDir() / "tibia-client-15.25.0a00a0" / "world.otbm";
+    if (!fs::exists(worldOtbm)) {
+        std::cout << "[StartupClientConfigTests] Skipping Testy check (world.otbm not found)\n";
+        return;
+    }
+
+    ClientVersionRegistry registry;
+    const SelectedMapInfo info = StartupController::peekSelectedMapInfo(worldOtbm, registry);
+    require(info.valid, "Testy peekSelectedMapInfo failed: " + info.description);
+    require(info.is_compressed, "Testy world.otbm should report is_compressed == true");
+    require(info.displayOtbmVersion() == 5u, "Testy world.otbm displayOtbmVersion should be 5");
+    require(info.monster_file == "world-monster.xml",
+            "Testy monster_file mismatch: " + info.monster_file);
+    require(info.npc_file == "world-npc.xml",
+            "Testy npc_file mismatch: " + info.npc_file);
+    require(info.zone_file == "world-zones.xml",
+            "Testy zone_file mismatch: " + info.zone_file);
+
+    std::cout << "[Testy 15.25] peek world.otbm: " << info.width << "x" << info.height
+              << " otbm=v" << info.displayOtbmVersion()
+              << " gz=" << (info.is_compressed ? "true" : "false") << "\n";
+}
+
+} // namespace
+
+int main() {
+    try {
+        TempDirGuard tmp("tme-startup-client-config-tests");
+        testClientConfigurationControllerAndSync(tmp.path);
+        testNewMapPanel(tmp.path);
+        testRecentMapsPanel(tmp.path);
+        testAvailableClientsPanel(tmp.path);
+        testStartupPeekAndCanLoadNow(tmp.path);
+        testConditionalTesty();
+        std::cout << "StartupClientConfigTests PASSED\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "StartupClientConfigTests FAILED: " << e.what() << "\n";
+        return 1;
+    }
+}

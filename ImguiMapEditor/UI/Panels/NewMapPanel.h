@@ -30,6 +30,10 @@ public:
 
   bool render(State &state);
 
+  [[nodiscard]] static uint32_t clampOtbmVersion(int raw);
+  static void applyTemplate(State &state, int template_index,
+                            const Domain::ClientTemplate &tpl);
+
 private:
   bool renderClientVersionCombo(State &state);
 

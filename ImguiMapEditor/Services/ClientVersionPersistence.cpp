@@ -51,7 +51,7 @@ ClientVersionPersistence::loadFromJson(const std::filesystem::path &path) {
 
     uint32_t otb_id = client.value("otbId", 0u);
     uint32_t otb_major = client.value("otbMajor", 0u);
-    bool is_default = client.value("default", false);
+    bool is_default = client.value("isDefault", client.value("default", false));
 
     // Parse hex signatures
     uint32_t dat_sig = 0;
@@ -106,7 +106,12 @@ ClientVersionPersistence::loadFromJson(const std::filesystem::path &path) {
         !client["otbmVersions"].empty()) {
       std::vector<uint32_t> otbm_versions;
       for (const auto &ver : client["otbmVersions"]) {
-        otbm_versions.push_back(ver.get<uint32_t>());
+        if (!ver.is_number_unsigned() && !ver.is_number_integer()) continue;
+        const int64_t raw = ver.get<int64_t>();
+        if (raw >= static_cast<int64_t>(Domain::kOtbmVersionMin) &&
+            raw <= static_cast<int64_t>(Domain::kOtbmVersionMax)) {
+          otbm_versions.push_back(static_cast<uint32_t>(raw));
+        }
       }
       version.setMapVersionsSupported(otbm_versions);
     }
@@ -114,18 +119,27 @@ ClientVersionPersistence::loadFromJson(const std::filesystem::path &path) {
     std::string data_dir = client.value("dataDirectory", "");
     version.setDataDirectory(data_dir);
     version.setDescription(description);
-    version.setDefault(is_default);
+    if (is_default && default_index == 0) {
+      default_index = index;
+      version.setDefault(true);
+    } else {
+      version.setDefault(false);
+    }
 
     version.setClientPath(client.value("clientPath", ""));
     version.setMetadataFile(client.value("metadataFile", ""));
     version.setSpritesFile(client.value("spritesFile", ""));
     version.setCustomItemsDbPath(client.value("itemsDbPath", ""));
 
-    std::string source_str = client.value("itemDataSource", "OTB");
+    std::string source_str = client.contains("itemDataSource")
+        ? client.value("itemDataSource", "OTB")
+        : client.value("dataSource", "OTB");
     if (source_str == "SRV") {
       version.setDataSource(Domain::ItemDataSource::SRV);
     } else if (source_str == "DAT") {
       version.setDataSource(Domain::ItemDataSource::DAT);
+    } else if (source_str == "Protobuf") {
+      version.setDataSource(Domain::ItemDataSource::Protobuf);
     } else if (source_str == "OTB") {
       version.setDataSource(Domain::ItemDataSource::OTB);
     } else {
@@ -133,14 +147,16 @@ ClientVersionPersistence::loadFromJson(const std::filesystem::path &path) {
       version.setDataSource(Domain::ItemDataSource::OTB);
     }
 
+    if (client.contains("datFormat") && client["datFormat"].is_number_integer()) {
+      int fmt = std::clamp(client["datFormat"].get<int>(), 0,
+                           static_cast<int>(Domain::DatFormat::Format1057));
+      version.setDatFormat(static_cast<Domain::DatFormat>(fmt));
+    }
+
     version.setTransparent(client.value("transparency", false));
     version.setExtended(client.value("extended", false));
     version.setFrameDurations(client.value("frameDurations", false));
     version.setFrameGroups(client.value("frameGroups", false));
-
-    if (is_default) {
-      default_index = index;
-    }
 
     if (versions.find(index) == versions.end()) {
       versions[index] = version;
@@ -196,9 +212,16 @@ bool ClientVersionPersistence::saveToJson(
     case Domain::ItemDataSource::DAT:
       entry["itemDataSource"] = "DAT";
       break;
+    case Domain::ItemDataSource::Protobuf:
+      entry["itemDataSource"] = "Protobuf";
+      break;
     default:
       entry["itemDataSource"] = "OTB";
       break;
+    }
+
+    if (client.getDatFormat() != Domain::DatFormat::Unknown) {
+      entry["datFormat"] = static_cast<int>(client.getDatFormat());
     }
 
     entry["transparency"] = client.isTransparent();
@@ -206,8 +229,8 @@ bool ClientVersionPersistence::saveToJson(
     entry["frameDurations"] = client.hasFrameDurations();
     entry["frameGroups"] = client.hasFrameGroups();
 
-    if (index == default_index) {
-      entry["default"] = true;
+    if (default_index != 0 && index == default_index) {
+      entry["isDefault"] = true;
     }
 
     root["clients"].push_back(entry);
@@ -244,12 +267,23 @@ std::vector<Domain::ClientTemplate> ClientVersionPersistence::loadTemplatesFromJ
     tpl.otb_id = client.value("otbId", 0);
     tpl.otb_major = client.value("otbMajor", 0);
 
-    std::string source = client.value("itemDataSource", "OTB");
+    std::string source = client.contains("itemDataSource")
+        ? client.value("itemDataSource", "OTB")
+        : client.value("dataSource", "OTB");
     if (source == "SRV") tpl.data_source = Domain::ItemDataSource::SRV;
     else if (source == "DAT") tpl.data_source = Domain::ItemDataSource::DAT;
+    else if (source == "Protobuf") tpl.data_source = Domain::ItemDataSource::Protobuf;
 
-    if (client.contains("otbmVersions") && client["otbmVersions"].is_array())
-      for (const auto &v : client["otbmVersions"]) tpl.otbm_versions.push_back(v.get<uint32_t>());
+    if (client.contains("otbmVersions") && client["otbmVersions"].is_array()) {
+      for (const auto &v : client["otbmVersions"]) {
+        if (!v.is_number_unsigned() && !v.is_number_integer()) continue;
+        const int64_t raw = v.get<int64_t>();
+        if (raw >= static_cast<int64_t>(Domain::kOtbmVersionMin) &&
+            raw <= static_cast<int64_t>(Domain::kOtbmVersionMax)) {
+          tpl.otbm_versions.push_back(static_cast<uint32_t>(raw));
+        }
+      }
+    }
 
     std::string ds = client.value("datSignature", "0");
     std::string ss = client.value("sprSignature", "0");

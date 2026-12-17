@@ -34,6 +34,11 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
       if (!versions_.empty()) {
           setNextIndex(versions_.rbegin()->first);
       }
+      if (default_index_ != 0 && versions_.find(default_index_) != versions_.end()) {
+          setDefaultVersion(default_index_);
+      } else {
+          setDefaultVersion(0);
+      }
       spdlog::info("Loaded {} saved clients from: {}", versions_.size(), path.string());
 
       // Auto-detect data directories for versions without one set
@@ -70,22 +75,34 @@ ClientVersionRegistry::getVersion(uint32_t index) const {
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) const {
+  const Domain::ClientVersion *best = nullptr;
+  auto score = [](const Domain::ClientVersion &cv) {
+    return std::tuple<bool, bool, bool>(cv.validateFiles(), cv.hasValidPaths(), cv.isDefault());
+  };
   for (const auto &[index, cv] : versions_) {
     if (cv.getOtbVersion() == otb_minor && cv.getOtbMajor() == items_major) {
-      return &cv;
+      if (!best || score(cv) > score(*best)) {
+        best = &cv;
+      }
     }
   }
-  return nullptr;
+  return best;
 }
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestByVersion(uint32_t version) const {
+  const Domain::ClientVersion *best = nullptr;
+  auto score = [](const Domain::ClientVersion &cv) {
+    return std::tuple<bool, bool, bool>(cv.validateFiles(), cv.hasValidPaths(), cv.isDefault());
+  };
   for (const auto &[index, cv] : versions_) {
     if (cv.getVersion() == version) {
-      return &cv;
+      if (!best || score(cv) > score(*best)) {
+        best = &cv;
+      }
     }
   }
-  return nullptr;
+  return best;
 }
 
 std::vector<const Domain::ClientVersion *>
@@ -118,10 +135,14 @@ void ClientVersionRegistry::setDefaultVersion(uint32_t index) {
     version.setDefault(false);
   }
 
-  default_index_ = index;
-  if (auto *version = getVersion(index)) {
-    version->setDefault(true);
+  if (index != 0) {
+    if (auto *version = getVersion(index)) {
+      version->setDefault(true);
+      default_index_ = index;
+      return;
+    }
   }
+  default_index_ = 0;
 }
 
 bool ClientVersionRegistry::addClient(const Domain::ClientVersion &version) {
@@ -131,6 +152,11 @@ bool ClientVersionRegistry::addClient(const Domain::ClientVersion &version) {
     return false;
   }
   versions_[idx] = version;
+  if (version.isDefault()) {
+    setDefaultVersion(idx);
+  } else if (default_index_ == idx) {
+    default_index_ = 0;
+  }
   spdlog::info("Added client index {}", idx);
   return true;
 }
@@ -145,6 +171,13 @@ bool ClientVersionRegistry::updateClient(uint32_t index,
 
   it->second = updated;
   it->second.setIndex(index);
+
+  if (updated.isDefault()) {
+    setDefaultVersion(index);
+  } else if (default_index_ == index) {
+    it->second.setDefault(false);
+    default_index_ = 0;
+  }
 
   spdlog::info("Updated client with index {}", index);
   return true;

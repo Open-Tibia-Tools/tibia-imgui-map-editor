@@ -19,7 +19,9 @@
 namespace MapEditor::UI {
 
 
-inline const char* getParserName(uint32_t version) {
+inline const char* getParserName(uint32_t version,
+                                 Domain::ItemDataSource ds = Domain::ItemDataSource::OTB) {
+    if (ds == Domain::ItemDataSource::Protobuf || version >= 1330) return "Protobuf Appearances";
     if (version >= 1057) return "DAT Parser 10.57+";
     if (version >= 1050) return "DAT Parser 10.50+";
     if (version >= 1010) return "DAT Parser 10.10+";

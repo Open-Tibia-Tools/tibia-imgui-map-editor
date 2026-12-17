@@ -40,6 +40,7 @@ std::string dataSourceToString(Domain::ItemDataSource ds) {
         case Domain::ItemDataSource::OTB: return "OTB";
         case Domain::ItemDataSource::SRV: return "SRV";
         case Domain::ItemDataSource::DAT: return "DAT";
+        case Domain::ItemDataSource::Protobuf: return "Protobuf";
         default: return "Unknown";
     }
 }
@@ -53,22 +54,41 @@ void ClientConfigurationController::open(Services::ClientVersionRegistry& regist
     registry_ = &registry;
     config_ = &config;
     is_open_ = true;
+    has_saved_changes_ = false;
     active_client_index_ = 0;
     search_buf_[0] = '\0';
     search_filter_.clear();
     pending_deleted_.clear();
     pending_created_.clear();
+    original_default_index_ = registry_->getDefaultVersion();
 
-    auto config_path = std::filesystem::current_path() / "data" / "clients_saved.json";
-    registry_->setConfigPath(config_path);
-
-    auto [versions, default_ver] = Services::ClientVersionPersistence::loadFromJson(config_path);
-    for (auto& [index, cv] : versions) {
-        if (!registry_->getVersion(index))
-            registry_->addClient(cv);
+    auto config_path = registry_->getConfigPath();
+    if (config_path.empty()) {
+        config_path = std::filesystem::current_path() / "data" / "clients_saved.json";
+        registry_->setConfigPath(config_path);
     }
-    if (!versions.empty())
-        registry_->setNextIndex(versions.rbegin()->first);
+
+    if (std::filesystem::exists(config_path)) {
+        auto [versions, default_ver] = Services::ClientVersionPersistence::loadFromJson(config_path);
+        for (auto& [index, cv] : versions) {
+            if (!registry_->getVersion(index))
+                registry_->addClient(cv);
+        }
+        if (!versions.empty())
+            registry_->setNextIndex(versions.rbegin()->first);
+        if (default_ver != 0 && registry_->getDefaultVersion() == 0 &&
+            registry_->getVersion(default_ver)) {
+            registry_->setDefaultVersion(default_ver);
+        }
+    }
+
+    original_default_index_ = registry_->getDefaultVersion();
+
+    for (const auto& [num, _] : registry_->getVersionsMap()) {
+        if (auto* cv = registry_->getVersion(num)) {
+            cv->backup();
+        }
+    }
 
     if (registry_->getDefaultVersion() > 0)
         active_client_index_ = registry_->getDefaultVersion();
@@ -79,13 +99,18 @@ void ClientConfigurationController::open(Services::ClientVersionRegistry& regist
 
     if (active_client_index_ != 0) {
         if (auto* cv = registry_->getVersion(active_client_index_)) {
-            cv->backup();
             syncFromClient(*cv);
         }
     }
 }
 
-void ClientConfigurationController::close() { is_open_ = false; }
+void ClientConfigurationController::close() {
+    is_open_ = false;
+    if (has_saved_changes_ && on_change_) {
+        has_saved_changes_ = false;
+        on_change_();
+    }
+}
 
 // === Selection ===
 
@@ -94,8 +119,34 @@ void ClientConfigurationController::selectClient(uint32_t index) {
     active_client_index_ = index;
     if (index == 0) return;
     if (auto* cv = registry_->getVersion(index)) {
-        cv->backup();
+        if (!cv->isDirty()) cv->backup();
         syncFromClient(*cv);
+    }
+}
+
+void ClientConfigurationController::setDefaultClient(uint32_t version_index) {
+    if (!registry_) return;
+    if (version_index != 0 && !registry_->getVersion(version_index)) return;
+
+    const uint32_t prev_default = registry_->getDefaultVersion();
+    if (prev_default != version_index) {
+        if (prev_default != 0) {
+            if (auto* prev_cv = registry_->getVersion(prev_default)) {
+                prev_cv->markDirty();
+            }
+        }
+        registry_->setDefaultVersion(version_index);
+        if (version_index != 0) {
+            if (auto* next_cv = registry_->getVersion(version_index)) {
+                next_cv->markDirty();
+            }
+        }
+    }
+
+    if (active_client_index_ != 0) {
+        is_default_bool_ = (registry_->getDefaultVersion() == active_client_index_);
+    } else {
+        is_default_bool_ = false;
     }
 }
 
@@ -156,6 +207,7 @@ void ClientConfigurationController::duplicateClient(uint32_t from_index) {
     clone.setDataSource(src->getDataSource());
     clone.setDatFormat(src->getDatFormat());
     clone.setCustomItemsDbPath(src->getCustomItemsDbPath());
+    clone.setDefault(false);
     clone.markDirty();
 
     registry_->addClient(clone);
@@ -211,11 +263,18 @@ bool ClientConfigurationController::saveAll() {
 
     pending_deleted_.clear();
     pending_created_.clear();
+    original_default_index_ = registry_->getDefaultVersion();
 
     auto old_path = std::filesystem::current_path() / "data" / "configured_clients.json";
     if (std::filesystem::exists(old_path)) {
         std::error_code ec;
         std::filesystem::remove(old_path, ec);
+    }
+
+    has_saved_changes_ = true;
+    if (on_change_) {
+        on_change_();
+        has_saved_changes_ = false;
     }
 
     return true;
@@ -231,6 +290,7 @@ void ClientConfigurationController::discardChanges() {
             if (cv->isDirty()) { cv->restore(); cv->clearDirty(); }
         }
     }
+    registry_->setDefaultVersion(original_default_index_);
     pending_deleted_.clear();
     search_filter_.clear();
     search_buf_[0] = '\0';
@@ -238,7 +298,10 @@ void ClientConfigurationController::discardChanges() {
     if (active_client_index_ != 0) {
         if (auto* cv = registry_->getVersion(active_client_index_))
             syncFromClient(*cv);
-    } else if (!filtered_versions_.empty()) {
+        else
+            active_client_index_ = 0;
+    }
+    if (active_client_index_ == 0 && !filtered_versions_.empty()) {
         selectClient(filtered_versions_[0]);
     }
 }
@@ -277,13 +340,13 @@ void ClientConfigurationController::runAssetDetection() {
     if (!cv) return;
     syncToClient(*cv);
 
-    auto result = Services::ClientAssetDetector::detect(
+    auto detailed = Services::ClientAssetDetector::detectDetailed(
         cv->getClientPath(), cv->getMetadataFile(), cv->getSpritesFile(),
         &registry_->getVersionsMap());
 
-    applyDetectionResult(result);
+    applyDetailedDetectionResult(detailed);
     syncToClient(*cv);
-    for (const auto& w : result.warnings)
+    for (const auto& w : detailed.base.warnings)
         spdlog::warn("Asset detection: {}", w);
 }
 
@@ -309,7 +372,7 @@ void ClientConfigurationController::populateVersionData() {
 }
 
 void ClientConfigurationController::setSearchFilter(const std::string& filter) {
-    search_filter_ = filter;
+    search_filter_ = toLower(filter);
     populateVersionData();
 }
 

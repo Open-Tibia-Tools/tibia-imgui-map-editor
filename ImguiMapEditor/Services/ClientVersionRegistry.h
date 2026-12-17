@@ -29,6 +29,9 @@ public:
 
   void setDefaultVersion(uint32_t index);
   uint32_t getDefaultVersion() const { return default_index_; }
+  const Domain::ClientVersion *getDefaultClient() const {
+    return default_index_ != 0 ? getVersion(default_index_) : nullptr;
+  }
 
   uint32_t nextIndex() { return ++next_index_; }
   void setNextIndex(uint32_t index) { if (index >= next_index_) next_index_ = index; }

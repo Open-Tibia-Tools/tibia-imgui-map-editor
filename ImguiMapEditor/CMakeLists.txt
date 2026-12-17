@@ -229,6 +229,7 @@ set(SERVICES_SOURCES
     Services/ClientVersionPersistence.cpp
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
+    Services/ClientAssetDetectorOps.cpp
     Services/ClientDataService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
@@ -566,6 +567,8 @@ add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
 add_tme_test(AtlasShelfAllocatorTests Tests/AtlasShelfAllocatorTests.cpp LABELS core rendering)
 add_tme_test(LargeSpriteRenderTests Tests/LargeSpriteRenderTests.cpp LABELS core rendering)
 add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LARGE_SPRITE_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
+add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE
