@@ -8,6 +8,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  arch-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check architecture & repo invariants
+        run: python3 tools/check_arch.py
+
   build-linux:
     runs-on: ubuntu-24.04
 
@@ -51,7 +60,9 @@ jobs:
             curl \
             zip \
             unzip \
-            tar
+            tar \
+            xvfb \
+            libgl1-mesa-dri
 
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
@@ -88,6 +99,11 @@ jobs:
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build ImguiMapEditor/build --parallel
+
+      - name: Run tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a ctest --test-dir ImguiMapEditor/build --output-on-failure
 
       - name: Show ccache stats
         run: ccache --show-stats
@@ -135,6 +151,10 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
             -DVCPKG_TARGET_TRIPLET="$env:VCPKG_DEFAULT_TRIPLET"
           cmake --build ImguiMapEditor/build-windows --config Release --parallel
+
+      - name: Run headless tests
+        shell: pwsh
+        run: ctest --test-dir ImguiMapEditor/build-windows -C Release -LE gl --output-on-failure
 
       - name: Upload RME binary
         uses: actions/upload-artifact@v4

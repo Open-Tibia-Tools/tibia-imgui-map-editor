@@ -14,6 +14,8 @@
 *.log
 build*.txt
 compile_commands.json
+__pycache__/
+*.py[cod]
 
 # ============================================================
 # IDE & Editor Config

@@ -405,13 +405,7 @@ set(BRUSHES_SOURCES
     Brushes/Data/DoodadAlternative.cpp
 )
 
-set(APP_SOURCES
-    Application.cpp
-    main.cpp
-)
-
-# Create executable
-add_executable(${PROJECT_NAME}
+set(CORE_SOURCES
     ${DOMAIN_SOURCES}
     ${RENDERING_SOURCES}
     ${IO_SOURCES}
@@ -422,36 +416,31 @@ add_executable(${PROJECT_NAME}
     ${CONTROLLER_SOURCES}
     ${PRESENTATION_SOURCES}
     ${BRUSHES_SOURCES}
-    ${APP_SOURCES}
-    ${IMGUI_SOURCES}
-)
-
-set(COMMON_TEST_SOURCES
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
     Application.cpp
     ${IMGUI_SOURCES}
 )
 
-set(BRUSH_SMOKE_SOURCES
-    ${COMMON_TEST_SOURCES}
-    Tests/BrushSmoke.cpp
-)
+function(apply_tme_warnings target_name)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /FS /W3 /external:anglebrackets /external:W0)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
 
-set_target_properties(${PROJECT_NAME} PROPERTIES UNITY_BUILD ${TME_UNITY_BUILD})
-set_target_properties(${PROJECT_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
+# Shared static library so TibiaMapEditor and all tests compile the engine once
+add_library(TibiaMapEditorCore STATIC ${CORE_SOURCES})
+set_target_properties(TibiaMapEditorCore PROPERTIES UNITY_BUILD ${TME_UNITY_BUILD})
+apply_tme_warnings(TibiaMapEditorCore)
 
-# Include directories
-target_include_directories(${PROJECT_NAME} PRIVATE
+# Keep third-party ImGui translation units warning-free
+if(MSVC)
+    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/W0")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set_property(SOURCE ${IMGUI_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-w")
+endif()
+
+target_include_directories(TibiaMapEditorCore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${IMGUI_DIR}
@@ -462,256 +451,71 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${Stb_INCLUDE_DIR}
 )
 
-add_executable(BrushSmoke
-    ${BRUSH_SMOKE_SOURCES}
+target_link_libraries(TibiaMapEditorCore PUBLIC
+    glad::glad
+    glfw
+    glm::glm
+    spdlog::spdlog
+    nlohmann_json::nlohmann_json
+    pugixml::pugixml
+    lz4::lz4
+    Boost::boost
+    fmt::fmt
+    ZLIB::ZLIB
 )
 
-add_executable(BrushSettingsTests
-    ${COMMON_TEST_SOURCES}
-    Tests/BrushSettingsTests.cpp
-)
+if(NFD_LOCAL)
+    target_link_libraries(TibiaMapEditorCore PUBLIC nfd)
+else()
+    target_link_libraries(TibiaMapEditorCore PUBLIC nfd::nfd)
+endif()
 
-add_executable(AutoborderSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/AutoborderSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(DoodadPreviewSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/DoodadPreviewSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(CarpetSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/CarpetSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(WallBrushSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/WallBrushSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(DoodadXmlSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/DoodadXmlSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(DoodadPlanningSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/DoodadPlanningSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(DoodadBorderSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/DoodadBorderSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(DoodadContextSmoke
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/DoodadContextSmoke.cpp
-    ${IMGUI_SOURCES}
-)
-
-add_executable(ItemDatabaseResolverTest
-    ${DOMAIN_SOURCES}
-    ${RENDERING_SOURCES}
-    ${IO_SOURCES}
-    ${SERVICES_SOURCES}
-    ${UI_SOURCES}
-    ${PLATFORM_SOURCES}
-    ${APPLICATION_SOURCES}
-    ${CONTROLLER_SOURCES}
-    ${PRESENTATION_SOURCES}
-    ${RIBBON_SOURCES}
-    ${BRUSHES_SOURCES}
-    Application.cpp
-    Tests/ItemDatabaseResolverTest.cpp
-    ${IMGUI_SOURCES}
-)
-
-function(configure_tme_target target_name)
-    target_include_directories(${target_name} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/..
-        ${IMGUI_DIR}
-        ${IMGUI_DIR}/backends
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext/imguinotify
-        ${CMAKE_CURRENT_SOURCE_DIR}/ext/stb
-        ${Stb_INCLUDE_DIR}
+if(WIN32)
+    target_compile_definitions(TibiaMapEditorCore PUBLIC
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
     )
+endif()
 
-    target_link_libraries(${target_name} PRIVATE
-        glad::glad
-        glfw
-        glm::glm
-        spdlog::spdlog
-        nlohmann_json::nlohmann_json
-        pugixml::pugixml
-        lz4::lz4
-        Boost::boost
-        fmt::fmt
-        ZLIB::ZLIB
-    )
+# Main executable
+add_executable(${PROJECT_NAME} main.cpp)
+apply_tme_warnings(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} PRIVATE TibiaMapEditorCore)
+set_target_properties(${PROJECT_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
 
-    if(NFD_LOCAL)
-        target_link_libraries(${target_name} PRIVATE nfd)
-    else()
-        target_link_libraries(${target_name} PRIVATE nfd::nfd)
-    endif()
+# Tests (registered with CTest)
+enable_testing()
 
-    if(WIN32)
+function(add_tme_test target_name source_file)
+    cmake_parse_arguments(ARG "" "SOURCE_DIR_MACRO" "LABELS" ${ARGN})
+    add_executable(${target_name} ${source_file})
+    apply_tme_warnings(${target_name})
+    target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
+    if(ARG_SOURCE_DIR_MACRO)
         target_compile_definitions(${target_name} PRIVATE
-            NOMINMAX
-            WIN32_LEAN_AND_MEAN
+            ${ARG_SOURCE_DIR_MACRO}="${CMAKE_CURRENT_SOURCE_DIR}"
         )
     endif()
-
-    if(MSVC)
-        target_compile_options(${target_name} PRIVATE /FS /W0)
+    add_test(NAME ${target_name} COMMAND ${target_name})
+    if(ARG_LABELS)
+        set_tests_properties(${target_name} PROPERTIES LABELS "${ARG_LABELS}")
     endif()
 endfunction()
 
-configure_tme_target(${PROJECT_NAME})
-configure_tme_target(BrushSmoke)
-configure_tme_target(AutoborderSmoke)
-configure_tme_target(DoodadPreviewSmoke)
-configure_tme_target(DoodadXmlSmoke)
-configure_tme_target(DoodadPlanningSmoke)
-configure_tme_target(DoodadBorderSmoke)
-configure_tme_target(DoodadContextSmoke)
-configure_tme_target(CarpetSmoke)
-configure_tme_target(WallBrushSmoke)
-configure_tme_target(ItemDatabaseResolverTest)
-configure_tme_target(BrushSettingsTests)
-target_compile_definitions(BrushSmoke PRIVATE
-    BRUSH_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(BrushSettingsTests PRIVATE
-    BRUSH_SETTINGS_TESTS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(AutoborderSmoke PRIVATE
-    AUTOBORDER_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(DoodadPreviewSmoke PRIVATE
-    DOODAD_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(DoodadXmlSmoke PRIVATE
-    DOODAD_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(DoodadPlanningSmoke PRIVATE
-    DOODAD_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(DoodadBorderSmoke PRIVATE
-    DOODAD_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(DoodadContextSmoke PRIVATE
-    DOODAD_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(CarpetSmoke PRIVATE
-    CARPET_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
-target_compile_definitions(WallBrushSmoke PRIVATE
-    WALL_SMOKE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-)
+add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
+add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
+add_tme_test(DoodadPreviewSmoke Tests/DoodadPreviewSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadXmlSmoke Tests/DoodadXmlSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadPlanningSmoke Tests/DoodadPlanningSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadBorderSmoke Tests/DoodadBorderSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadContextSmoke Tests/DoodadContextSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(WallBrushSmoke Tests/WallBrushSmoke.cpp SOURCE_DIR_MACRO WALL_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 
 if(TME_ENABLE_PCH)
-    target_precompile_headers(${PROJECT_NAME} PRIVATE
+    target_precompile_headers(TibiaMapEditorCore PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Pch.h"
     )
 endif()
@@ -732,12 +536,12 @@ endif()
 
 if(TME_ENABLE_ARCH_OPTIMIZATIONS)
     if(MSVC)
-        target_compile_options(${PROJECT_NAME} PRIVATE
+        target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:/arch:AVX2>"
             "$<$<CONFIG:RelWithDebInfo>:/arch:AVX2>"
         )
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-        target_compile_options(${PROJECT_NAME} PRIVATE
+        target_compile_options(TibiaMapEditorCore PRIVATE
             "$<$<CONFIG:Release>:-march=native>"
             "$<$<CONFIG:RelWithDebInfo>:-march=native>"
         )
@@ -784,9 +588,12 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
 )
 
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../RME_Readonly/XML/"
-    DESTINATION bin/data
-    FILES_MATCHING PATTERN "*.xml"
-)
+set(TME_RME_XML_DIR "" CACHE PATH "Optional path to external RME XML directory to include on install.")
+if(TME_RME_XML_DIR AND EXISTS "${TME_RME_XML_DIR}")
+    install(DIRECTORY "${TME_RME_XML_DIR}/"
+        DESTINATION bin/data
+        FILES_MATCHING PATTERN "*.xml"
+    )
+endif()
 
 

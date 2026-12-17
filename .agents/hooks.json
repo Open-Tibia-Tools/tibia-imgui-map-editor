@@ -1,0 +1,25 @@
+{
+  "tme-generated-and-vendor-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ../tools/agy_hook.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "tme-architecture-check": {
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "python ../tools/agy_hook.py",
+        "timeout": 20
+      }
+    ]
+  }
+}
