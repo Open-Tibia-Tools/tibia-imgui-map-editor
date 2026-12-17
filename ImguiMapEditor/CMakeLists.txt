@@ -94,6 +94,7 @@ set(DOMAIN_SOURCES
     Domain/Tile.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
+    Domain/Chunk.cpp
     Domain/ChunkedMap.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
@@ -171,6 +172,7 @@ set(IO_SOURCES
     IO/SprReader.cpp
     IO/Otbm/OtbmReader.cpp
     IO/Otbm/OtbmWriter.cpp
+    IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
     IO/Otbm/OtbmTileParser.cpp
     IO/Otbm/OtbmItemParser.cpp
@@ -200,6 +202,7 @@ set(IO_SOURCES
     IO/Sec/SecItemParser.cpp
     # Phase 0: Brush XML Parser
     IO/BrushXmlReader.cpp
+    IO/BrushXmlReaderTypes.cpp
     IO/DoodadXmlHelper.cpp
     IO/DoodadXmlHelper.h
 )
@@ -245,6 +248,7 @@ set(SERVICES_SOURCES
     Services/SettingsRegistry.cpp
     Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
+    Services/Selection/SelectionServiceEntities.cpp
     Services/Map/MapEditingService.cpp
     # Phase 0: Lookup Table Services
     Services/Brushes/BorderLookupService.cpp
@@ -257,8 +261,10 @@ set(UI_SOURCES
     UI/Dialogs/AdvancedSearchDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
+    UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
     UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/EditTownsDialog.cpp
+    UI/Dialogs/EditTownsDialogState.cpp
     UI/Dialogs/Import/ImportMapDialog.cpp
     UI/Dialogs/Import/ImportMonstersDialog.cpp
     UI/Dialogs/Properties/CreaturePropertiesDialog.cpp
@@ -274,8 +280,10 @@ set(UI_SOURCES
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Map/MapContextMenu.cpp
+    UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
+    UI/Map/MapPanelSelectionInput.cpp
     UI/Map/MapViewCamera.cpp
     UI/Map/SelectionMenu.cpp
     UI/Panels/NewMapPanel.cpp
@@ -283,7 +291,11 @@ set(UI_SOURCES
     UI/Panels/BrushSettingsPanel.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
+    UI/Core/ThemeDark.cpp
+    UI/Core/ThemeDocument.cpp
+    UI/Core/ThemeLight.cpp
     UI/PreferencesDialog.cpp
+    UI/PreferencesDialogTabs.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
     UI/Ribbon/Panels/EditPanel.cpp
     UI/Ribbon/Panels/FilePanel.cpp
@@ -297,6 +309,7 @@ set(UI_SOURCES
     UI/Widgets/SearchResultsWidget.cpp
     UI/Widgets/TilesetWidget.cpp
     UI/Widgets/TilesetGridWidget.cpp
+    UI/Widgets/TilesetGridRender.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/ItemsListRenderer.cpp
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
@@ -318,12 +331,14 @@ set(PLATFORM_SOURCES
 set(APPLICATION_SOURCES
     Application/AppStateManager.cpp
     Application/CallbackMediator.cpp
+    Application/CallbackMediatorUi.cpp
     Application/ClientVersionManager.cpp
     Application/EditorSession.cpp
     Application/MapLoadingService.cpp
     Application/MapLoadingClientData.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
+    Application/MapOperationCreateAndSec.cpp
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
@@ -343,6 +358,7 @@ set(CONTROLLER_SOURCES
     Controllers/SearchController.cpp
     Controllers/SimulationController.cpp
     Controllers/StartupController.cpp
+    Controllers/StartupControllerActions.cpp
     Controllers/WindowController.cpp
     Controllers/WorkspaceController.cpp
 )
@@ -366,15 +382,19 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/TownPickController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
+    Presentation/Dialogs/ClientConfigurationSync.cpp
 )
 
 set(BRUSHES_SOURCES
     Brushes/BrushSystem.cpp
     Brushes/BrushRegistry.cpp
+    Brushes/BrushRegistryBorders.cpp
     Brushes/BrushController.cpp
     Brushes/BrushResolutionOps.cpp
+    Brushes/BrushResolutionDispatch.cpp
     Brushes/BrushDoorOps.cpp
     Brushes/BrushStroke.cpp
+    Brushes/BrushStrokeModes.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Types/RawBrush.cpp
@@ -385,6 +405,7 @@ set(BRUSHES_SOURCES
     Brushes/Types/DoodadPlacementPlanner.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
+    Brushes/Types/WallBrushRebuild.cpp
     Brushes/Types/WallBrushDoor.cpp
     Brushes/Types/WallBrushPreview.cpp
     Brushes/Types/WallDecorationBrush.cpp

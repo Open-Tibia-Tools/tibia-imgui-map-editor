@@ -1,0 +1,123 @@
+#include "BrushRegistry.h"
+#include "Domain/Creature.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
+#include "Types/PlaceholderBrush.h"
+#include "Types/RawBrush.h"
+#include <algorithm>
+#include <cctype>
+#include <limits>
+#include <spdlog/spdlog.h>
+
+namespace MapEditor::Brushes {
+
+uint16_t asUint16OrZero(uint32_t value);
+
+void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
+    if (id == 0) {
+        return;
+    }
+
+    registerBorderBlockMetadata(border);
+    border_templates_[id] = std::move(border);
+}
+
+void BrushRegistry::registerBorderBlockMetadata(const BorderBlock &border) {
+    const auto groundEquivalent = asUint16OrZero(border.getGroundEquivalent());
+    for (size_t index = 0; index < BorderBlock::kEdgeTypeCount; ++index) {
+        const auto edge = static_cast<EdgeType>(index);
+        if (!border.hasItemsFor(edge)) {
+            continue;
+        }
+
+        for (const auto &[itemId, _] : border.getItems(edge)) {
+            if (itemId == 0 || itemId > std::numeric_limits<uint16_t>::max()) {
+                continue;
+            }
+
+            registerBorderItemMetadata(
+                static_cast<uint16_t>(itemId),
+                BorderItemMetadata{
+                    .group = border.getGroup(),
+                    .alignment = edge,
+                    .groundEquivalent = groundEquivalent});
+        }
+    }
+}
+
+void BrushRegistry::registerBorderItemMetadata(uint16_t itemId,
+                                               BorderItemMetadata metadata) {
+    if (itemId == 0) {
+        return;
+    }
+
+    auto [it, inserted] =
+        border_item_metadata_.try_emplace(itemId, metadata);
+    if (inserted) {
+        return;
+    }
+
+    if (it->second.group == 0 && metadata.group != 0) {
+        it->second.group = metadata.group;
+    }
+    if (it->second.alignment == EdgeType::None &&
+        metadata.alignment != EdgeType::None) {
+        it->second.alignment = metadata.alignment;
+    }
+    if (it->second.groundEquivalent == 0 &&
+        metadata.groundEquivalent != 0) {
+        it->second.groundEquivalent = metadata.groundEquivalent;
+    }
+}
+
+const BorderBlock* BrushRegistry::getBorderTemplate(uint32_t id) const {
+    auto it = border_templates_.find(id);
+    return it != border_templates_.end() ? &it->second : nullptr;
+}
+
+const BrushRegistry::BorderItemMetadata *
+BrushRegistry::getBorderItemMetadata(uint16_t itemId) const {
+    if (const auto it = border_item_metadata_.find(itemId);
+        it != border_item_metadata_.end()) {
+        return &it->second;
+    }
+    return nullptr;
+}
+
+void BrushRegistry::clear() {
+    named_brushes_.clear();
+    raw_brushes_.clear();
+    placeholder_brushes_.clear();
+    external_brushes_.clear();
+    item_bindings_.clear();
+    item_bindings_all_.clear();
+    creature_bindings_.clear();
+    border_templates_.clear();
+    border_item_metadata_.clear();
+    brush_ids_.clear();
+    brushes_by_id_.clear();
+    brush_ids_by_name_.clear();
+    nextBrushId_ = 1;
+}
+
+std::vector<IBrush*> BrushRegistry::getAllBrushes() const {
+    std::vector<IBrush*> result;
+    result.reserve(named_brushes_.size() + raw_brushes_.size() + external_brushes_.size());
+
+    for (const auto& [_, brush] : named_brushes_) {
+        result.push_back(brush.get());
+    }
+    for (const auto& [_, brush] : raw_brushes_) {
+        result.push_back(brush.get());
+    }
+    for (auto *brush : external_brushes_) {
+        if (brush) {
+            result.push_back(brush);
+        }
+    }
+    return result;
+}
+
+} // namespace MapEditor::Brushes

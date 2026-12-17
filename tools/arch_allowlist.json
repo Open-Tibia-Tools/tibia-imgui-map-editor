@@ -1,32 +1,12 @@
 {
-  "_note": "Temporary legacy debt baseline. Do NOT add new entries; remove entries as Phase 4 resolves them, then delete this file.",
+  "_note": "Temporary legacy debt baseline. Do NOT add new entries; remove entries as Phase 5 splits the 3 large test files, then delete this file.",
   "forbidden_includes": [],
   "rendering_imgui": [],
   "glad_order": [],
   "large_files": {
-    "Application/CallbackMediator.cpp": 739,
-    "Application/MapOperationHandler.cpp": 599,
-    "Brushes/BrushRegistry.cpp": 509,
-    "Brushes/BrushResolutionOps.cpp": 725,
-    "Brushes/BrushStroke.cpp": 675,
-    "Brushes/Types/WallBrush.cpp": 580,
-    "Controllers/StartupController.cpp": 622,
-    "Domain/ChunkedMap.cpp": 664,
-    "Domain/ChunkedMap.h": 655,
-    "IO/BrushXmlReader.cpp": 527,
-    "IO/Otbm/OtbmWriter.cpp": 628,
-    "Presentation/Dialogs/ClientConfigurationController.cpp": 533,
-    "Services/Selection/SelectionService.cpp": 553,
     "Tests/AutoborderSmoke.cpp": 659,
     "Tests/BrushSmoke.cpp": 2840,
-    "Tests/CarpetSmoke.cpp": 690,
-    "UI/Core/Theme.h": 1164,
-    "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp": 664,
-    "UI/Dialogs/EditTownsDialog.cpp": 592,
-    "UI/Map/MapContextMenu.cpp": 566,
-    "UI/Map/MapPanelInput.cpp": 606,
-    "UI/PreferencesDialog.cpp": 709,
-    "UI/Widgets/TilesetGridWidget.cpp": 680
+    "Tests/CarpetSmoke.cpp": 690
   },
   "missing_cmake": []
 }
