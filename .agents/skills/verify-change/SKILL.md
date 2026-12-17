@@ -11,7 +11,7 @@ description: >-
    ```powershell
    python tools/check_arch.py
    ```
-   Fix any `NEW`, `GREW`, or `STALE` issue immediately (never add new entries to `tools/arch_allowlist.json`).
+   Fix any `NEW`, `GREW`, or `STALE` issue immediately (the repository enforces zero exceptions with no allowlist).
 2. **Incremental build** (only affected targets; `TibiaMapEditorCore` is shared):
    ```powershell
    cmake --build build-ninja --target TibiaMapEditor --parallel

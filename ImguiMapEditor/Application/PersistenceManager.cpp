@@ -1,6 +1,6 @@
-#include "PersistenceManager.hpp"
+#include "PersistenceManager.h"
 #include "Application/ClientVersionManager.h"
-#include "Application/PlatformManager.hpp"
+#include "Application/PlatformManager.h"
 #include "Services/SettingsRegistry.h"
 
 namespace MapEditor {

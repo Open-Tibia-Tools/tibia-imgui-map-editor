@@ -23,7 +23,7 @@ C++20 / OpenGL / Dear ImGui (docking `v1.92.8`) Tibia map editor with **RME (Rem
 All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor/CMakeLists.txt` lists `.cpp` files **explicitly** (no `file(GLOB)`) — always add new `.cpp` files to the matching `*_SOURCES` list.
 
 - **Windows (default local build)**: run `build_ninja.bat` (x64 Release, Ninja, vcpkg). Outputs to `build-ninja/TibiaMapEditor.exe`, updates root `compile_commands.json`, and logs to `build_ninja.log`.
-- **Fast incremental build**: `TibiaMapEditorCore` (static lib) compiles the engine once; `TibiaMapEditor` and all 11 test binaries link against it. Build only what you need while iterating:
+- **Fast incremental build**: `TibiaMapEditorCore` (static lib) compiles the engine once; `TibiaMapEditor` and all 15 test binaries link against it. Build only what you need while iterating:
   ```powershell
   cmake --build build-ninja --target TibiaMapEditor --parallel
   cmake --build build-ninja --target BrushSmoke --parallel
@@ -34,7 +34,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   ctest --test-dir build-ninja --output-on-failure        # all tests
   ctest --test-dir build-ninja -LE gl --output-on-failure # headless only (skips BrushSettingsTests)
   ```
-  - Targets: `BrushSmoke`, `BrushSettingsTests` (`gl`), `AutoborderSmoke`, `CarpetSmoke`, `WallBrushSmoke`, `DoodadPreviewSmoke`, `DoodadXmlSmoke`, `DoodadPlanningSmoke`, `DoodadBorderSmoke`, `DoodadContextSmoke`, `ItemDatabaseResolverTest`.
+  - Targets: `BrushSmoke`, `BrushSettingsTests` (`gl`), `AutoborderSmoke`, `CarpetSmoke`, `WallBrushSmoke`, `DoodadPreviewSmoke`, `DoodadXmlSmoke`, `DoodadPlanningSmoke`, `DoodadBorderSmoke`, `DoodadContextSmoke`, `ItemDatabaseResolverTest`, `ChunkedMapTests`, `HistoryManagerTests`, `OtbmRoundTripTests`, `SelectionServiceTests`.
 - **Portability & build quirks**:
   - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py`, then builds and runs `ctest` on Linux (`ubuntu-24.04`, Ninja, `xvfb-run`) and Windows (`windows-2025`, VS 2022, `-LE gl`).
   - Compiler warnings are enabled (`/W3 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra` on GCC/Clang; third-party `IMGUI_SOURCES` suppressed).
@@ -47,22 +47,21 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 | Directory (`ImguiMapEditor/`) | Responsibility |
 | --- | --- |
-| `Core/`, `Utils/` | Centralized constants (`Core/Config.h`), pure stateless helpers (`Utils/`). |
+| `Core/`, `Utils/` | Centralized constants (`Core/Config.h`, `BrushId.h`, `ThemeType.h`), pure stateless helpers (`Utils/`). |
 | `Platform/`, `Input/` | GLFW window, ImGui backend, callback router, low-level input. |
-| `Domain/` | Pure data models (`ChunkedMap`, `Tile`, `Item`, `Position`, `ItemDefinitionStore`, `MapInstance`, `ICoordinateTransformer`, `History/`, `Selection/`, `Search/`, `Tileset/`, `Palette/`). |
+| `Domain/` | Pure data models (`ChunkedMap`, `Chunk`, `Tile`, `Item`, `Position`, `ItemDefinitionStore`, `MapInstance`, `OpaqueTileData`, `ICoordinateTransformer`, `History/`, `Selection/`, `Search/`, `Tileset/`, `Palette/`). |
 | `IO/` | Readers/writers: OTBM (`Otbm/`), OTB, SRV, SPR, versioned DAT (`Readers/DatReaderV*`), SEC sector maps (`Sec/`), XML/JSON, `Loader/SourceFragments.h`. |
-| `Services/` | Business logic: `ClientDataService`, `ItemDefinitionResolver`, `SpriteManager` + async loader, `SettingsRegistry`, `Autoborder/`, `Brushes/` lookups, `Preview/`, `Map/`, `Selection/`, `MapMergeService` (at root). |
-| `Brushes/` | `BrushSystem`, `BrushRegistry`, `BrushController` (split into `BrushStroke`, `BrushResolutionOps`, `BrushDoorOps`, `BrushVariationOps`), `Core/IBrush`, `Types/`, `Behaviors/`, `Data/`. |
-| `Rendering/` | OpenGL pipeline: `Core/` (RAII), `Backend/` (`SpriteBatch`, `RingBuffer`, `MultiDrawIndirectRenderer`), `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Overlays/`, `Resources/`, `Visibility/`. |
+| `Services/` | Business logic: `ClientDataService`, `ItemDefinitionResolver`, `SettingsRegistry`, `Autoborder/`, `Brushes/` lookups, `Preview/`, `Map/`, `Selection/`, `MapMergeService` (at root). |
+| `Brushes/` | `BrushSystem`, `BrushRegistry`, `BrushController` (split into `*Ops.cpp` / `*Stroke*.cpp`), `Core/IBrush`, `Types/`, `Behaviors/`, `Data/`. |
+| `Rendering/` | OpenGL pipeline (100% ImGui-free): `Core/` (RAII), `Backend/` (`SpriteBatch`, `RingBuffer`, `MultiDrawIndirectRenderer`), `Sprites/` (`SpriteManager`, `SpriteAsyncLoader`, `CreatureSpriteService`, `ItemCompositor`), `Frame/`, `Camera/`, `Map/`, `Tile/`, `Passes/`, `Light/`, `Minimap/`, `Overlays/` (data/cache only: `OverlayCollector`, `OverlaySpriteCache`), `Resources/`, `Visibility/`. |
 | `Controllers/` | Input & UI-to-service coordination (`MapInput`, `Hotkey`, `Search`, `Simulation`, `Startup`, `Window`, `Workspace`). |
-| `Application/` | Lifecycle & wiring: `EditorSession`, `MapTabManager`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `AppStateManager`, `ClientVersionManager`, `Coordination/`, `Frame/RenderOrchestrator`, `Selection/`. |
-| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `NotificationHelper`, and `Dialogs/*Controller`. |
+| `Application/` | Lifecycle & wiring: `EditorSession`, `MapTabManager`, `MapLoadingService`, `SessionWiringService`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `AppStateManager`, `ClientVersionManager`, `Coordination/`, `Frame/RenderOrchestrator`, `Selection/`. |
+| `Presentation/` | Top-level `MainWindow`, `MenuBar`, `BackgroundRenderer`, `Overlays/` (ImGui `ImDrawList` overlays + `OverlayManager`), `NotificationHelper`, and `Dialogs/*Controller`. |
 | `UI/` | ImGui views only: `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`, `DTOs/`, `Helpers/`, `Utils/`, `Core/Theme.h`. |
 
-**Forbidden dependencies**: `Rendering → UI` (`#include "UI/"`), `Services → UI`, `Services → Rendering`, `I/O → Services`, `Controllers → Controllers`, `Domain → outer layers`, or any layer → `Application.cpp`.
+**Forbidden dependencies (zero exceptions)**: `Rendering → UI/Presentation` (or `<imgui.h>`), `Services → UI`, `Services → Rendering`, `I/O → Services`, `Controllers → Controllers`, `Domain → outer layers`, or any layer → `Application.h`/`.cpp`.
 
-**Temporary legacy debt (goal: zero exceptions — tracked in `tools/arch_allowlist.json`, do not expand)**:
-- Run `python tools/check_arch.py` after edits (also enforced by `.agents/hooks.json` and CI). It blocks any new violation, any growth of allowlisted files, any `.cpp` missing from `CMakeLists.txt`, and any stale allowlist entry.
+- Run `python tools/check_arch.py` after edits (also enforced by `.agents/hooks.json` and CI). It blocks any forbidden `#include` (including relative `../`), any `<imgui.h>` in `Rendering/`, any file > 500 lines, any `.cpp` missing from `CMakeLists.txt`, `GLFW` before `GLAD`, `AGENTS.md` > 22 KB, and stale `*LookupTable.inc` files.
 
 ---
 
@@ -70,7 +69,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 - **App-scoped vs Session-scoped**:
   - `Application` owns app-scoped state: `SettingsRegistry` (loaded in `initializePlatform()` — `initializeServices()` is unused), `ClientVersionManager`, `RenderingManager`, `MapTabManager`, `BrushSystem`, `UIComponentContainer`, `DialogContainer`, `SessionLifecycleManager`, `SessionWiringService`.
-  - `EditorSession` (one per open tab) owns `Domain::MapInstance` (`ChunkedMap`, `SelectionService`, `HistoryManager`, path/dirty state) plus per-tab `ViewState`, `MinimapState`, `IngamePreviewState`, `BrowseTileState`, `CreatureSimulator`, and `PreviewService`.
+  - `EditorSession` (one per open tab) owns `Domain::MapInstance` (`ChunkedMap`, `HistoryManager`, path/dirty state), `SelectionService`, plus per-tab `ViewState`, `MinimapState`, `IngamePreviewState`, `BrowseTileState`, `CreatureSimulator`, and `PreviewService`.
   - **GPU state is decoupled from `EditorSession`**: `RenderState` lives in `RenderingManager` keyed by `SessionID`. `MapRenderer` is shared across tabs.
 - **Smart pointers & RAII**: `std::unique_ptr` for sole ownership, `std::shared_ptr` only when truly shared, raw pointers/refs strictly non-owning. Never manage raw `GLuint` manually — reuse `Rendering/Core/GLHandle.h`, `SyncHandle.h`, `Texture`, `Shader`, `VertexArray`, `Framebuffer`, `PixelBufferObject`.
 - **Main loop (`Application::run()`)**:
@@ -119,10 +118,10 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 - **Namespaces**: `MapEditor::<Layer>` (`Application/` uses `MapEditor::` and `MapEditor::AppLogic::`).
 - **Naming**: `PascalCase` types/files/enums, `camelCase` functions, `snake_case_` member variables, `UPPER_SNAKE_CASE` constants.
-- **Headers & includes**: `#pragma once`, prefer `.h`/`.cpp` (a few legacy `.hpp` exist). Order: corresponding header → std → third-party → project. Always include `<glad/glad.h>` before `<GLFW/glfw3.h>` (with `#define GLFW_INCLUDE_NONE`).
+- **Headers & includes**: `#pragma once`, `.h`/`.cpp` (no `.hpp` outside `ext/`). Order: corresponding header → std → third-party → project. Always include `<glad/glad.h>` before `<GLFW/glfw3.h>` (with `#define GLFW_INCLUDE_NONE`).
 - **Modern C++20**: explicit integer widths (`int32_t`, `uint16_t`, `size_t`) in data structures, `nullptr`, `const`-correctness, `[[nodiscard]]` on pure queries/plans, `std::span` / `std::string_view`, `requires` over SFINAE.
 - **Errors & logging**: use `spdlog`; fail loudly at startup; return descriptive errors from I/O; avoid bare `catch(...)` and exceptions for control flow.
-- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.hpp`, `PreviewUtils.hpp`, `UI/Core/Theme.h`, and `Presentation/NotificationHelper.h`.
+- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.h`, `PreviewUtils.h`, `UI/Core/Theme.h`, and `Presentation/NotificationHelper.h`.
 
 ---
 
@@ -137,4 +136,4 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 | New brush / preview | `Brushes/Types/`, register in `BrushRegistry`, map preview in `Services/Preview/BrushPreviewFactory`, add tests in `Tests/`. |
 | New lookup table entry | Edit `tools/generate_lookup_tables.py` and regenerate `Services/Brushes/*.inc`. |
 | New hotkey | `Domain/HotkeyDefinitions.h` → `Services/HotkeyRegistry` → `Controllers/HotkeyController`. |
-| New overlay | `Rendering/Overlays/`, own & render in `OverlayManager`, gate visibility via `Services/ViewSettings`. |
+| New overlay | `Presentation/Overlays/`, own & render in `OverlayManager`, gate visibility via `Services/ViewSettings`. |

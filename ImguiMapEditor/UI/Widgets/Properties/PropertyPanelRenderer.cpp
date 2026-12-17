@@ -8,7 +8,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Core/Texture.h"
-#include "UI/Utils/PreviewUtils.hpp"
+#include "UI/Utils/PreviewUtils.h"
 #include "../../ext/fontawesome6/IconsFontAwesome6.h"
 #include <imgui.h>
 #include <cstring>

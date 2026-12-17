@@ -2,7 +2,7 @@
 #include "Core/Config.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
-#include "Rendering/Passes/ShadeRenderer.hpp"
+#include "Rendering/Passes/ShadeRenderer.h"
 #include "Rendering/Passes/SpawnTintPass.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"

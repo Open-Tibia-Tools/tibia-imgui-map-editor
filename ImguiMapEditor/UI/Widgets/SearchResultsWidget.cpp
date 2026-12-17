@@ -9,7 +9,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Core/Texture.h"
-#include "UI/Utils/PreviewUtils.hpp"
+#include "UI/Utils/PreviewUtils.h"
 
 namespace MapEditor::UI {
 

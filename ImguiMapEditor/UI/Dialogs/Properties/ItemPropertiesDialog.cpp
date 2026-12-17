@@ -1,4 +1,6 @@
 #include "ItemPropertiesDialog.h"
+#include <cstddef>
+#include <optional>
 #include "UI/Core/Theme.h"
 #include "Core/Config.h"
 #include "Domain/ItemType.h"
@@ -161,6 +163,7 @@ void ItemPropertiesDialog::renderContentsTab() {
               volume);
   ImGui::Separator();
 
+  std::optional<size_t> remove_index;
   for (size_t i = 0; i < volume; ++i) {
     if (i % cols != 0)
       ImGui::SameLine(0, PADDING);
@@ -178,11 +181,21 @@ void ItemPropertiesDialog::renderContentsTab() {
       ImGui::Text("Item #%u", slot_item->getServerId());
       ImGui::Separator();
       if (ImGui::MenuItem(ICON_FA_TRASH " Remove")) {
-        // TODO: Implement item removal
+        remove_index = i;
       }
       ImGui::EndPopup();
     }
     ImGui::PopID();
+  }
+
+  if (remove_index && *remove_index < current_item_->getContainerItems().size()) {
+    auto &mutable_items = current_item_->getContainerItems();
+    mutable_items.erase(mutable_items.begin() + static_cast<std::ptrdiff_t>(*remove_index));
+    if (selected_slot_ == static_cast<int>(*remove_index)) {
+      selected_slot_ = -1;
+    } else if (selected_slot_ > static_cast<int>(*remove_index)) {
+      --selected_slot_;
+    }
   }
 }
 

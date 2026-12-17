@@ -5,7 +5,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "UI/Utils/PreviewUtils.hpp"
+#include "UI/Utils/PreviewUtils.h"
 namespace MapEditor::UI::BrowseTile {
 
 namespace SC = SemanticColors;

@@ -10,7 +10,7 @@
 #include "Domain/Item.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
-#include "Services/Map/MapEditingService.hpp"
+#include "Services/Map/MapEditingService.h"
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
 

@@ -1,4 +1,4 @@
-#include "Application/PlatformManager.hpp"
+#include "Application/PlatformManager.h"
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
 

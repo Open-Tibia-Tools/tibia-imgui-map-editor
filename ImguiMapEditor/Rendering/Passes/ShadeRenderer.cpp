@@ -1,4 +1,4 @@
-#include "Rendering/Passes/ShadeRenderer.hpp"
+#include "Rendering/Passes/ShadeRenderer.h"
 #include "Core/Config.h"
 
 namespace MapEditor::Rendering {

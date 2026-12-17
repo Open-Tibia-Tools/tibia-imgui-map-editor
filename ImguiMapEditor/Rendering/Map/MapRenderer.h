@@ -15,7 +15,7 @@
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Passes/GhostFloorRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
-#include "Rendering/Passes/ShadeRenderer.hpp"
+#include "Rendering/Passes/ShadeRenderer.h"
 #include "Rendering/Passes/WallOutlineRenderer.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"

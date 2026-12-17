@@ -30,7 +30,7 @@ Follow these steps strictly to avoid architectural drift when porting RME code.
   - Stack ordering, modifiers (`Alt`/`Shift`/`Ctrl`), and undo/redo expectations.
 
 ## 4. Design & Implement Cleanly
-- Respect strict layer boundaries (no new entries in `tools/arch_allowlist.json`; goal is zero exceptions).
+- Respect strict layer boundaries (zero exceptions — no allowlist file).
 - Keep files `<= 500` lines and functions `<= ~150` lines (split via `*Ops.cpp` / `*Planner.cpp` / `*Updater.cpp`).
 - **Undo/redo**: wrap every map mutation in `HistoryManager` (`beginOperation` → `recordTileBefore` for every potentially mutated tile → mutate → `endOperation`), or prefer `applyPlannedIntentWithHistory()`.
 - **Preview/commit parity**: share `AutoborderEngine::plan()` between preview and commit; expose deterministic seeds via `PreviewService::getCurrentSeed()`.

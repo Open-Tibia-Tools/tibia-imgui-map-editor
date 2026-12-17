@@ -9,7 +9,7 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Rendering/Core/Texture.h"
 #include "Presentation/NotificationHelper.h"
-#include "UI/Utils/PreviewUtils.hpp"
+#include "UI/Utils/PreviewUtils.h"
 #include <algorithm>
 #include <cctype>
 #include <format>

@@ -1,7 +1,7 @@
 #include "MapPanelInput.h"
 #include "Application/EditorSession.h"
 #include "Application/Selection/FloorScopeHelper.h"
-#include "Application/Selection/LassoSelectionProcessor.hpp"
+#include "Application/Selection/LassoSelectionProcessor.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Domain/SelectionSettings.h"

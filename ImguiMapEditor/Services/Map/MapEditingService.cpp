@@ -1,4 +1,4 @@
-#include "MapEditingService.hpp"
+#include "MapEditingService.h"
 
 #include <algorithm>
 #include <unordered_map>

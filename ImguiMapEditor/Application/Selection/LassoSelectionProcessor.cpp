@@ -1,4 +1,4 @@
-#include "LassoSelectionProcessor.hpp"
+#include "LassoSelectionProcessor.h"
 #include "Application/EditorSession.h"
 #include "Application/Selection/FloorScopeHelper.h"
 #include "Core/Config.h"

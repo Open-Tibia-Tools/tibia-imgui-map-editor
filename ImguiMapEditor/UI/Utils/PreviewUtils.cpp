@@ -1,4 +1,4 @@
-#include "PreviewUtils.hpp"
+#include "PreviewUtils.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Tile/CreatureSpriteHelper.h"

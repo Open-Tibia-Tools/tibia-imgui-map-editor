@@ -6,7 +6,7 @@
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "PreviewUtils.hpp"
+#include "PreviewUtils.h"
 #include <optional>
 
 namespace MapEditor::UI::Utils {
