@@ -1,6 +1,35 @@
 #include "ClientVersion.h"
+#include <algorithm>
+#include <cctype>
 namespace MapEditor {
 namespace Domain {
+
+namespace {
+
+std::string toLowerCopy(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
+
+bool isCatalogJsonSubpath(const std::string &file_or_path) {
+    if (file_or_path.empty()) {
+        return false;
+    }
+    const std::filesystem::path p(file_or_path);
+    const std::string filename = toLowerCopy(p.filename().string());
+    const std::string ext = toLowerCopy(p.extension().string());
+    return filename == "catalog-content.json" || ext == ".json";
+}
+
+bool isAppearancesDatFilename(const std::filesystem::path &p) {
+    const std::string lower = toLowerCopy(p.filename().string());
+    return (lower.starts_with("appearances-") || lower == "appearances.dat") &&
+           lower.ends_with(".dat");
+}
+
+} // namespace
 
 ClientVersion::ClientVersion(uint32_t index, uint32_t version, const std::string &name,
                              uint32_t otb_version)
@@ -32,6 +61,7 @@ std::filesystem::path ClientVersion::getItemMetadataPath() const {
             break;
         }
         case ItemDataSource::DAT:
+        case ItemDataSource::Protobuf:
         default:
             break;
         }
@@ -41,13 +71,111 @@ std::filesystem::path ClientVersion::getItemMetadataPath() const {
     return {};
 }
 
+std::filesystem::path ClientVersion::resolveClientSubpath(const std::string &file_or_path) const {
+    if (file_or_path.empty()) {
+        return {};
+    }
+    std::filesystem::path p(file_or_path);
+    if (p.is_absolute() || client_path_.empty()) {
+        return p;
+    }
+    return client_path_ / p;
+}
+
+std::filesystem::path ClientVersion::getDatPath() const {
+    return resolveClientSubpath(metadata_file_);
+}
+
+std::filesystem::path ClientVersion::getSprPath() const {
+    return resolveClientSubpath(sprites_file_);
+}
+
+std::filesystem::path ClientVersion::getCatalogPath() const {
+    if (isCatalogJsonSubpath(sprites_file_)) {
+        return resolveClientSubpath(sprites_file_);
+    }
+    if (isCatalogJsonSubpath(metadata_file_)) {
+        return resolveClientSubpath(metadata_file_);
+    }
+    std::error_code ec;
+    if (!metadata_file_.empty()) {
+        const auto dat = getDatPath();
+        if (!dat.empty()) {
+            const auto sibling = dat.parent_path() / "catalog-content.json";
+            if (std::filesystem::exists(sibling, ec) &&
+                !std::filesystem::is_directory(sibling, ec)) {
+                return sibling;
+            }
+        }
+    }
+    if (!client_path_.empty()) {
+        auto assets_catalog = client_path_ / "assets" / "catalog-content.json";
+        if (std::filesystem::exists(assets_catalog, ec) &&
+            !std::filesystem::is_directory(assets_catalog, ec)) {
+            return assets_catalog;
+        }
+        auto root_catalog = client_path_ / "catalog-content.json";
+        if (std::filesystem::exists(root_catalog, ec) &&
+            !std::filesystem::is_directory(root_catalog, ec)) {
+            return root_catalog;
+        }
+    }
+    return {};
+}
+
 bool ClientVersion::hasValidPaths() const {
-    return !metadata_file_.empty() && std::filesystem::exists(metadata_file_);
+    std::error_code ec;
+    if (data_source_ == ItemDataSource::Protobuf) {
+        const auto catalog = getCatalogPath();
+        return !catalog.empty() && std::filesystem::exists(catalog, ec);
+    }
+    const auto dat = getDatPath();
+    return !dat.empty() && std::filesystem::exists(dat, ec);
 }
 
 bool ClientVersion::validateFiles() const {
-    if (metadata_file_.empty() || sprites_file_.empty() ||
-        !std::filesystem::exists(metadata_file_) || !std::filesystem::exists(sprites_file_)) {
+    std::error_code ec;
+    if (data_source_ == ItemDataSource::Protobuf) {
+        const auto catalog = getCatalogPath();
+        if (catalog.empty() || !isCatalogJsonSubpath(catalog.string()) ||
+            !std::filesystem::exists(catalog, ec) ||
+            std::filesystem::is_directory(catalog, ec)) {
+            return false;
+        }
+        if (!sprites_file_.empty()) {
+            const auto spr = getSprPath();
+            if (spr.empty() || !std::filesystem::exists(spr, ec) ||
+                std::filesystem::is_directory(spr, ec)) {
+                return false;
+            }
+        }
+        if (!metadata_file_.empty()) {
+            const auto meta = getDatPath();
+            if (!meta.empty() && toLowerCopy(meta.extension().string()) == ".dat" &&
+                std::filesystem::exists(meta, ec) &&
+                !std::filesystem::is_directory(meta, ec)) {
+                return true;
+            }
+        }
+        const auto dir = catalog.parent_path();
+        if (dir.empty() || !std::filesystem::exists(dir, ec)) {
+            return false;
+        }
+        for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) {
+                continue;
+            }
+            if (isAppearancesDatFilename(entry.path())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    const auto dat = getDatPath();
+    const auto spr = getSprPath();
+    if (dat.empty() || spr.empty() ||
+        !std::filesystem::exists(dat, ec) || !std::filesystem::exists(spr, ec)) {
         return false;
     }
 
@@ -55,13 +183,13 @@ bool ClientVersion::validateFiles() const {
     case ItemDataSource::OTB:
     case ItemDataSource::SRV: {
         auto path = getItemMetadataPath();
-        if (std::filesystem::exists(path)) {
+        if (!path.empty() && std::filesystem::exists(path, ec)) {
             return true;
         }
         auto filename = path.empty()
             ? ((data_source_ == ItemDataSource::SRV) ? "items.srv" : "items.otb")
             : path.filename().string();
-        return std::filesystem::exists(std::filesystem::current_path() / "data" / filename);
+        return std::filesystem::exists(std::filesystem::current_path() / "data" / filename, ec);
     }
     case ItemDataSource::DAT:
         return true;

@@ -1,65 +1,15 @@
 #include "DatReaderV710.h"
 #include "../Flags/CanonicalFlags.h"
-#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace IO {
 
-using namespace CanonicalFlags;
-
-/**
- * Transform V710 (7.10-7.30) raw flag to canonical flag.
- * Based on RME's loadSpriteMetadataFlags() for DAT_FORMAT_74.
- * 
- * In 7.10-7.30:
- * - "Ground Border" did not exist, attributes 1-15 need +1 adjustment
- * - Flags 16-28 map to different canonical positions
- * - MultiUse and ForceUse are swapped
- */
 uint8_t DatReaderV710::transformFlag(uint8_t raw) {
-    uint8_t flag = raw;
-    
-    // Shift flags 1-15 up by 1 (no GROUND_BORDER in 7.10)
-    if (flag > 0 && flag <= 15) {
-        flag += 1;
-    } else if (flag == 16) {
-        flag = HAS_LIGHT;
-    } else if (flag == 17) {
-        flag = FLOOR_CHANGE;
-    } else if (flag == 18) {
-        flag = FULL_GROUND;
-    } else if (flag == 19) {
-        flag = HAS_ELEVATION;
-    } else if (flag == 20) {
-        flag = HAS_OFFSET;
-    } else if (flag == 22) {
-        flag = MINI_MAP;
-    } else if (flag == 23) {
-        flag = ROTATABLE;
-    } else if (flag == 24) {
-        flag = LYING_OBJECT;
-    } else if (flag == 25) {
-        flag = HANGABLE;
-    } else if (flag == 26) {
-        flag = HOOK_SOUTH;
-    } else if (flag == 27) {
-        flag = HOOK_EAST;
-    } else if (flag == 28) {
-        flag = ANIMATE_ALWAYS;
-    }
-    
-    // MultiUse and ForceUse are SWAPPED in 7.10-7.54
-    if (flag == MULTI_USE) {
-        flag = FORCE_USE;
-    } else if (flag == FORCE_USE) {
-        flag = MULTI_USE;
-    }
-    
-    return flag;
+    return CanonicalFlags::FLAG_TABLE_GEN1[raw];
 }
 
-bool DatReaderV710::handleSpecificFlag(uint8_t flag, ClientItem& item, BinaryReader& reader) {
-    if (flag == HAS_OFFSET) {
+bool DatReaderV710::handleSpecificFlag(uint8_t flag, ClientItem& item, BinaryReader& /*reader*/) {
+    if (flag == CanonicalFlags::HAS_OFFSET) {
         item.has_offset = true;
         // V7.10-7.30: Fixed offset, NOT read from file
         item.offset_x = 8;

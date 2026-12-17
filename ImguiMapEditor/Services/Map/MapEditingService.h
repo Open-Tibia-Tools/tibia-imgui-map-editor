@@ -64,7 +64,7 @@ private:
     Domain::Position position;
     Domain::Selection::EntityType type;
     const Domain::Item *ptr;
-    uint16_t server_id;
+    uint32_t server_id;
   };
 
   struct MoveContext {

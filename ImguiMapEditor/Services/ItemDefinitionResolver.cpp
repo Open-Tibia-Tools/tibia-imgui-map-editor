@@ -58,7 +58,7 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
     Domain::ItemDataSource source,
     const std::vector<IO::ServerItemFragment> &server_items,
     const IO::DatResult &dat_result) {
-  std::unordered_map<uint16_t, const IO::ClientItem *> dat_by_client_id;
+  std::unordered_map<uint32_t, const IO::ClientItem *> dat_by_client_id;
   dat_by_client_id.reserve(dat_result.items.size());
   for (const auto &dat : dat_result.items) {
     dat_by_client_id[dat.id] = &dat;
@@ -66,7 +66,8 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
 
   std::vector<Domain::ItemType> resolved;
 
-  if (source == Domain::ItemDataSource::DAT) {
+  if (source == Domain::ItemDataSource::DAT ||
+      source == Domain::ItemDataSource::Protobuf) {
     resolved.reserve(dat_result.items.size());
     for (const auto &dat : dat_result.items) {
       resolved.push_back(createDatOnlyItem(dat));
@@ -141,7 +142,10 @@ ItemDefinitionResolver::createDatOnlyItem(const IO::ClientItem &dat) {
   Domain::ItemType item;
   item.server_id = dat.id;
   item.client_id = dat.id;
-  item.name = std::format("Item {}", dat.id);
+  item.name = dat.name.empty() ? std::format("Item {}", dat.id) : dat.name;
+  if (!dat.description.empty()) {
+    item.description = dat.description;
+  }
   applyDatFragment(item, dat, true);
   normalizeResolvedItemType(item);
   return item;
@@ -236,8 +240,9 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::FullTile, dat.full_ground);
   enableFlag(item, ItemFlag::Animation,
           dat.animate_always || dat.has_animation_data || dat.frames > 1);
-  enableFlag(item, ItemFlag::ClientCharges, dat.has_default_action || dat.default_action > 0);
-  enableFlag(item, ItemFlag::ForceUse, dat.usable);
+  enableFlag(item, ItemFlag::ClientCharges,
+          dat.has_charges || dat.has_default_action || dat.default_action > 0);
+  enableFlag(item, ItemFlag::ForceUse, dat.force_use);
   
   // Custom DAT flags
   enableFlag(item, ItemFlag::AlwaysOnBottom, dat.is_on_bottom);

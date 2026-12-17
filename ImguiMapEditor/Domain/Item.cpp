@@ -6,7 +6,7 @@ namespace Domain {
 
 // ExtendedAttributes destructor is now defaulted (unique_ptr handles cleanup)
 
-Item::Item(uint16_t server_id, uint16_t subtype)
+Item::Item(uint32_t server_id, uint16_t subtype)
     : server_id_(server_id)
 {
     data_.count = subtype;

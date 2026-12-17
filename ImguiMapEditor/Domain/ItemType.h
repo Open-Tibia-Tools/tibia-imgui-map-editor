@@ -183,8 +183,8 @@ enum class ItemTypeEnum : uint8_t {
 class ItemDefinition {
 public:
   // Identifiers
-  uint16_t server_id = 0; // From OTB/SRV - used in maps
-  uint16_t client_id = 0; // From DAT - used for rendering
+  uint32_t server_id = 0; // From OTB/SRV - used in maps
+  uint32_t client_id = 0; // From DAT - used for rendering
 
   ItemGroup group = ItemGroup::None;
   ItemFlag flags = ItemFlag::None;

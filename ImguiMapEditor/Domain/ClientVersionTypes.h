@@ -9,7 +9,7 @@ namespace MapEditor {
 namespace Domain {
 
 constexpr uint32_t kOtbmVersionMin = 0;
-constexpr uint32_t kOtbmVersionMax = 3;
+constexpr uint32_t kOtbmVersionMax = 4;
 
 enum class DatFormat : uint8_t {
   Unknown,
@@ -46,7 +46,8 @@ enum class PropertyVisualState {
 enum class ItemDataSource : uint8_t {
   OTB,
   SRV,
-  DAT
+  DAT,
+  Protobuf
 };
 
 struct ClientTemplate {

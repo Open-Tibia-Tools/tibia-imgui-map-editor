@@ -54,9 +54,9 @@ struct ItemData {
     uint16_t action_id = 0;     // Action ID for scripting
     uint16_t unique_id = 0;     // Unique ID for scripting
     uint16_t count = 1;         // Stack count (for stackables)
-    uint8_t charges = 0;        // Item charges (runes, etc.)
-    uint8_t tier = 0;           // Item tier/upgrade level
+    uint16_t charges = 0;       // Item charges (runes, etc.)
     uint16_t duration = 0;      // Duration (lights, decaying items)
+    uint8_t tier = 0;           // Item tier/upgrade level
     
     // Flags for extended attributes (avoids nullptr checks)
     uint8_t has_text : 1 = 0;
@@ -79,7 +79,7 @@ struct ItemData {
 class Item {
 public:
     Item() = default;
-    explicit Item(uint16_t server_id, uint16_t subtype = 1);
+    explicit Item(uint32_t server_id, uint16_t subtype = 1);
     ~Item() = default;
     
     // Move semantics
@@ -92,10 +92,10 @@ public:
     
     // ========== Identifiers ==========
     
-    uint16_t getServerId() const { return server_id_; }
-    uint16_t getClientId() const { return client_id_; }
-    void setServerId(uint16_t id) { server_id_ = id; }
-    void setClientId(uint16_t id) { client_id_ = id; }
+    uint32_t getServerId() const { return server_id_; }
+    uint32_t getClientId() const { return client_id_; }
+    void setServerId(uint32_t id) { server_id_ = id; }
+    void setClientId(uint32_t id) { client_id_ = id; }
     
     // ========== Common Attributes (Inline, Fast Access) ==========
     
@@ -108,8 +108,8 @@ public:
     uint16_t getCount() const { return data_.count; }
     void setCount(uint16_t count) { data_.count = count; }
     
-    uint8_t getCharges() const { return data_.charges; }
-    void setCharges(uint8_t charges) { data_.charges = charges; }
+    uint16_t getCharges() const { return data_.charges; }
+    void setCharges(uint16_t charges) { data_.charges = charges; }
     
     uint8_t getTier() const { return data_.tier; }
     void setTier(uint8_t tier) { data_.tier = tier; }
@@ -173,8 +173,9 @@ public:
      */
     bool isComplex() const {
         // Inline attributes that make item complex
+        if (server_id_ > 0xFFFF) return true;
         if (data_.action_id > 0 || data_.unique_id > 0) return true;
-        if (data_.count > 1) return true;  // Stackable with multiple items
+        if (data_.count > 1 || data_.charges > 0 || data_.tier > 0) return true;
         
         // Extended attributes
         if (extended_) return true;
@@ -191,8 +192,8 @@ public:
 private:
     void ensureExtended();  // Allocate extended attributes if needed
     
-    uint16_t server_id_ = 0;
-    uint16_t client_id_ = 0;
+    uint32_t server_id_ = 0;
+    uint32_t client_id_ = 0;
     
     const ItemType* type_ = nullptr;
     

@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Domain/ItemType.h"
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <optional>
+#include <utility>
 
 namespace MapEditor::IO {
 
@@ -15,8 +18,10 @@ enum class DatCategory : uint8_t {
 };
 
 struct DatItemFragment {
-    uint16_t id = 0;
+    uint32_t id = 0;
     DatCategory category = DatCategory::Item;
+    std::string name;
+    std::string description;
     
     // Sprite dimensions
     uint8_t width = 1;
@@ -39,12 +44,16 @@ struct DatItemFragment {
     // Properties from flags
     bool is_ground = false;
     uint16_t ground_speed = 0;
+    bool is_ground_border = false;
     bool is_on_bottom = false;
     bool is_on_top = false;
     bool is_container = false;
     bool is_stackable = false;
+    bool force_use = false;
     bool is_useable = false;
+    bool has_charges = false;
     bool is_writable = false;
+    bool writable_once = false;
     uint16_t max_text_length = 0;
     bool is_fluid_container = false;
     bool is_fluid = false;
@@ -91,7 +100,9 @@ struct DatItemFragment {
     bool top_effect = false;
     bool no_move_animation = false;
     bool usable = false;
-    
+    bool has_bones = false;
+    std::array<int16_t, 8> bones_offset{};
+
     // Animation data
     bool has_animation_data = false;
     uint8_t animation_mode = 0;
@@ -99,6 +110,13 @@ struct DatItemFragment {
     uint8_t start_frame = 0;
     std::vector<std::pair<uint32_t, uint32_t>> frame_durations;
     uint32_t total_duration = 0;
+
+    // Walking frame group animation data (10.57+ / Protobuf outfits)
+    uint8_t walk_animation_mode = 0;
+    int32_t walk_loop_count = 0;
+    uint8_t walk_start_frame = 0;
+    std::vector<std::pair<uint32_t, uint32_t>> walk_frame_durations;
+    uint32_t walk_total_duration = 0;
     
     uint32_t getTotalSprites() const {
         return static_cast<uint32_t>(width) * height * layers *
@@ -107,11 +125,12 @@ struct DatItemFragment {
 };
 
 struct ServerItemFragment {
-    uint16_t server_id = 0;
-    uint16_t client_id = 0;
+    uint32_t server_id = 0;
+    uint32_t client_id = 0;
     
     Domain::ItemGroup group = Domain::ItemGroup::None;
     Domain::ItemFlag flags = Domain::ItemFlag::None;
+    uint32_t otb_flags = 0;
     
     std::string name;
     std::string description;
@@ -123,6 +142,9 @@ struct ServerItemFragment {
     uint16_t wareId = 0;
     uint16_t maxTextLen = 0;
     uint16_t disguise_target = 0;
+    uint16_t minimap_color = 0;
+    uint8_t classification = 0;
+    std::optional<std::array<uint8_t, 16>> sprite_hash;
     
     // SRV-specific metadata attributes
     Domain::ItemTypeEnum item_type = Domain::ItemTypeEnum::None;
@@ -136,8 +158,8 @@ struct ServerItemFragment {
 };
 
 struct XmlItemFragment {
-    uint16_t server_id = 0;
-    std::optional<uint16_t> client_id;
+    uint32_t server_id = 0;
+    std::optional<uint32_t> client_id;
     std::optional<Domain::ItemGroup> group;
     std::optional<Domain::ItemTypeEnum> item_type;
     

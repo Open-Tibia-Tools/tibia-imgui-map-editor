@@ -62,12 +62,12 @@ struct EntityId {
 struct SelectionEntry {
   EntityId id;
   const void *entity_ptr = nullptr; // Non-owning, for validation only
-  uint16_t item_id = 0;             // For items: server ID for copy operations
+  uint32_t item_id = 0;             // For items: server ID for copy operations
 
   SelectionEntry() = default;
 
   SelectionEntry(const EntityId &entity_id, const void *ptr = nullptr,
-                 uint16_t server_id = 0)
+                 uint32_t server_id = 0)
       : id(entity_id), entity_ptr(ptr), item_id(server_id) {}
 
   bool operator==(const SelectionEntry &other) const { return id == other.id; }

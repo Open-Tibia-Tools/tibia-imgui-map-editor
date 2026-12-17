@@ -8,7 +8,7 @@ void ItemDefinitionStore::setItems(std::vector<ItemType> items) {
     rebuildIndexes();
 }
 
-const ItemType* ItemDefinitionStore::getItemTypeByServerId(uint16_t server_id) const {
+const ItemType* ItemDefinitionStore::getItemTypeByServerId(uint32_t server_id) const {
     auto it = server_id_index_.find(server_id);
     if (it != server_id_index_.end()) {
         return &items_[it->second];
@@ -16,7 +16,7 @@ const ItemType* ItemDefinitionStore::getItemTypeByServerId(uint16_t server_id) c
     return nullptr;
 }
 
-ItemType* ItemDefinitionStore::getItemTypeByServerId(uint16_t server_id) {
+ItemType* ItemDefinitionStore::getItemTypeByServerId(uint32_t server_id) {
     auto it = server_id_index_.find(server_id);
     if (it != server_id_index_.end()) {
         return &items_[it->second];
@@ -24,7 +24,7 @@ ItemType* ItemDefinitionStore::getItemTypeByServerId(uint16_t server_id) {
     return nullptr;
 }
 
-const ItemType* ItemDefinitionStore::getItemTypeByClientId(uint16_t client_id) const {
+const ItemType* ItemDefinitionStore::getItemTypeByClientId(uint32_t client_id) const {
     auto it = client_id_index_.find(client_id);
     if (it != client_id_index_.end()) {
         return &items_[it->second];
@@ -32,7 +32,7 @@ const ItemType* ItemDefinitionStore::getItemTypeByClientId(uint16_t client_id) c
     return nullptr;
 }
 
-ItemType* ItemDefinitionStore::getItemTypeByClientId(uint16_t client_id) {
+ItemType* ItemDefinitionStore::getItemTypeByClientId(uint32_t client_id) {
     auto it = client_id_index_.find(client_id);
     if (it != client_id_index_.end()) {
         return &items_[it->second];

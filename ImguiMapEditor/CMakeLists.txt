@@ -191,6 +191,7 @@ set(IO_SOURCES
     IO/XmlUtils.cpp
     IO/HotkeyJsonReader.cpp
     IO/Readers/DatReaderBase.cpp
+    IO/Readers/DatReaderBaseOps.cpp
     IO/Readers/DatReaderV710.cpp
     IO/Readers/DatReaderV740.cpp
     IO/Readers/DatReaderV755.cpp
@@ -542,6 +543,8 @@ add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)
 add_tme_test(OtbmRoundTripTests Tests/OtbmRoundTripTests.cpp LABELS core io)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
+add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
+add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE

@@ -98,9 +98,10 @@ public:
   }
   bool supportsFrameGroups() const { return frame_groups_ || version_ >= 1057; }
 
-  // Path helpers (return stored paths directly)
-  std::filesystem::path getDatPath() const { return metadata_file_; }
-  std::filesystem::path getSprPath() const { return sprites_file_; }
+  // Path helpers (resolves relative subpaths against client_path_)
+  std::filesystem::path getDatPath() const;
+  std::filesystem::path getSprPath() const;
+  std::filesystem::path getCatalogPath() const;
   std::filesystem::path getItemMetadataPath() const;
 
   // Validation
@@ -162,6 +163,8 @@ public:
   void restore();
 
 private:
+  std::filesystem::path resolveClientSubpath(const std::string &file_or_path) const;
+
   uint32_t index_ = 0;
   uint32_t version_ = 0;
   std::string name_;
