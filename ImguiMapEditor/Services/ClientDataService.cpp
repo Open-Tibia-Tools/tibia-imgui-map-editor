@@ -1,104 +1,110 @@
 #include "ClientDataService.h"
 #include "ItemDefinitionResolver.h"
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <spdlog/spdlog.h>
+#include <system_error>
 
 namespace MapEditor {
 namespace Services {
 
-ClientDataResult
-ClientDataService::load(const std::filesystem::path &client_path,
-                        const std::filesystem::path &item_metadata_path,
-                        const Domain::ClientVersion &client_version,
-                        ::MapEditor::Domain::ItemDataSource data_source,
-                        LoadProgressCallback progress) {
-  ClientDataResult result;
-  clear();
-  data_source_ = data_source;
+namespace {
 
-  uint32_t version_num = client_version.getVersion();
+std::string toLowerCopy(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return value;
+}
 
-  if (progress)
-    progress(0, "Loading item database...");
+bool isRegularFile(const std::filesystem::path &p) {
+  std::error_code ec;
+  return !p.empty() && std::filesystem::is_regular_file(p, ec);
+}
 
-  // 1. Load item definitions (OTB or SRV format)
-  std::vector<IO::ServerItemFragment> item_definitions;
-
-  if (data_source == ::MapEditor::Domain::ItemDataSource::DAT) {
-    spdlog::info("ClientDataService: Using DAT-only mode (Client IDs as Server IDs)");
-  } else if (data_source == ::MapEditor::Domain::ItemDataSource::SRV) {
-    // Load SRV format
-    std::filesystem::path srv_path = item_metadata_path;
-
-    IO::SrvResult srv_result = IO::SrvReader::read(srv_path);
-    if (!srv_result.success) {
-      result.error = "Failed to load SRV: " + srv_result.error;
-      return result;
+std::filesystem::path resolveLegacyFile(
+    const std::filesystem::path &client_path,
+    const std::filesystem::path &configured_path,
+    const std::string &configured_name,
+    std::initializer_list<const char *> fallbacks) {
+  if (isRegularFile(configured_path)) {
+    return configured_path;
+  }
+  if (!configured_name.empty() && !client_path.empty()) {
+    auto rel = client_path / configured_name;
+    if (isRegularFile(rel)) {
+      return rel;
     }
-
-    item_definitions = std::move(srv_result.items);
-
-    // SRV format is from 7.x era
-    result.otb_version.major_version = 0;
-    result.otb_version.minor_version = 0;
-    result.otb_version.build_number = 0;
-    result.otb_version.valid = false;
-
-    spdlog::info("SRV loaded: {} items (ancient 7.x format)",
-                 item_definitions.size());
-  } else {
-    // Load OTB format (default)
-    IO::OtbResult otb_result = IO::OtbReader::read(item_metadata_path);
-    if (!otb_result.success) {
-      result.error = "Failed to load OTB: " + otb_result.error;
-      return result;
+  }
+  for (const char *fb : fallbacks) {
+    auto cand = client_path / fb;
+    if (isRegularFile(cand)) {
+      return cand;
     }
+  }
+  return configured_path.empty() ? (client_path / *fallbacks.begin()) : configured_path;
+}
 
-    item_definitions = std::move(otb_result.items);
-    result.otb_version = otb_result.version;
+std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
+    const Domain::ClientVersion &cv) {
+  const uint32_t ver = cv.getVersion();
+  std::unique_ptr<IO::DatReaderBase> reader;
 
-    spdlog::info("OTB loaded: {} items, version {}.{}.{}",
-                 item_definitions.size(), otb_result.version.major_version,
-                 otb_result.version.minor_version,
-                 otb_result.version.build_number);
+  switch (cv.getDatFormat()) {
+  case Domain::DatFormat::Format74:
+    reader = (ver >= 710 && ver < 740)
+                 ? IO::DatReaderFactory::createForGeneration(1, ver)
+                 : IO::DatReaderFactory::createForGeneration(2, ver != 0 ? ver : 740u);
+    break;
+  case Domain::DatFormat::Format755:
+    reader = IO::DatReaderFactory::createForGeneration(3, ver != 0 ? ver : 755u);
+    break;
+  case Domain::DatFormat::Format78:
+    reader = IO::DatReaderFactory::createForGeneration(4, ver != 0 ? ver : 780u);
+    break;
+  case Domain::DatFormat::Format86:
+    reader = IO::DatReaderFactory::createForGeneration(5, 860u);
+    break;
+  case Domain::DatFormat::Format96:
+    reader = IO::DatReaderFactory::createForGeneration(5, 960u);
+    break;
+  case Domain::DatFormat::Format1010:
+    reader = IO::DatReaderFactory::createForGeneration(6, 1010u);
+    break;
+  case Domain::DatFormat::Format1050:
+    reader = IO::DatReaderFactory::createForGeneration(6, 1050u);
+    break;
+  case Domain::DatFormat::Format1057:
+    reader = IO::DatReaderFactory::createForGeneration(6, 1057u);
+    break;
+  case Domain::DatFormat::Unknown:
+  default:
+    reader = IO::DatReaderFactory::create(ver);
+    break;
   }
 
-  if (progress)
-    progress(20, "Loading DAT...");
-
-  // 2. Load DAT (client item appearances)
-  std::filesystem::path dat_path = client_path / "Tibia.dat";
-  auto dat_reader = IO::DatReaderFactory::create(version_num);
-
-  if (!dat_reader) {
-    result.error =
-        "Unsupported client version: " + std::to_string(version_num);
-    return result;
+  std::optional<bool> ext_override = cv.isExtended() ? std::optional<bool>(true) : std::nullopt;
+  std::optional<bool> dur_override = cv.hasFrameDurations() ? std::optional<bool>(true) : std::nullopt;
+  std::optional<bool> grp_override = cv.hasFrameGroups() ? std::optional<bool>(true) : std::nullopt;
+  if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
+    if (cv.supportsExtendedSprites()) ext_override = true;
+    if (cv.supportsFrameDurations()) dur_override = true;
+    if (cv.supportsFrameGroups()) grp_override = true;
   }
-
-  if (!std::filesystem::exists(dat_path)) {
-    dat_path = client_path / "tibia.dat";
+  if (reader) {
+    reader->setFeatureOverrides(ext_override, dur_override, grp_override);
   }
+  return reader;
+}
 
-  IO::DatResult dat_result = dat_reader->read(dat_path);
-  if (!dat_result.success) {
-    result.error = "Failed to read DAT file: " + dat_result.error;
-    return result;
-  }
+} // namespace
 
-  result.dat_signature = dat_result.signature;
-
-  result.item_count = dat_result.items.size();
-  result.outfit_count = dat_result.outfits.size();
-  result.effect_count = dat_result.effects.size();
-  result.missile_count = dat_result.missiles.size();
-
-  spdlog::info("DAT loaded: {} items, {} outfits, {} effects, {} missiles",
-               dat_result.items.size(), dat_result.outfits.size(),
-               dat_result.effects.size(), dat_result.missiles.size());
-
-  server_item_fragments_ = item_definitions;
+void ClientDataService::indexFragmentsAndStore(
+    const std::vector<IO::ServerItemFragment> &server_items,
+    const IO::DatResult &dat_result,
+    Domain::ItemDataSource data_source) {
+  server_item_fragments_ = server_items;
   server_item_fragment_index_.clear();
   server_item_fragment_index_.reserve(server_item_fragments_.size());
   for (size_t index = 0; index < server_item_fragments_.size(); ++index) {
@@ -116,57 +122,141 @@ ClientDataService::load(const std::filesystem::path &client_path,
     }
   }
 
-  if (progress)
-    progress(60, "Merging data...");
-
-  // 3. Resolve data into one final item definition table.
-  auto resolved_items = ItemDefinitionResolver::resolve(data_source, item_definitions,
-                                                       dat_result);
+  auto resolved_items =
+      ItemDefinitionResolver::resolve(data_source, server_items, dat_result);
   item_store_.setItems(std::move(resolved_items));
   max_server_id_ = item_store_.getMaxServerId();
   max_client_id_ = item_store_.getMaxClientId();
 
-  // 4. Store outfit data for creature sprite lookup
   outfits_ = dat_result.outfits;
   outfit_index_.clear();
+  outfit_index_.reserve(outfits_.size());
   for (size_t i = 0; i < outfits_.size(); ++i) {
     outfit_index_[outfits_[i].id] = i;
   }
-  spdlog::info("Stored {} outfits for creature rendering", outfits_.size());
+}
 
-  if (progress)
-    progress(80, "Initializing Sprites...");
+ClientDataResult ClientDataService::load(
+    const std::filesystem::path &client_path,
+    const std::filesystem::path &item_metadata_path,
+    const Domain::ClientVersion &client_version,
+    Domain::ItemDataSource data_source,
+    LoadProgressCallback progress,
+    bool ignore_signatures) {
+  ClientDataResult result;
+  clear();
+  data_source_ = data_source;
 
-  // 5. Initialize Sprite Reader (lazy)
-  std::filesystem::path spr_path = client_path / "Tibia.spr";
-  if (!std::filesystem::exists(spr_path)) {
-    spr_path = client_path / "tibia.spr";
+  if (data_source == Domain::ItemDataSource::Protobuf) {
+    return loadProtobuf(client_path, client_version, std::move(progress));
   }
+
+  const uint32_t version_num = client_version.getVersion();
+  if (progress) progress(0, "Loading item database...");
+
+  std::vector<IO::ServerItemFragment> item_definitions;
+  if (data_source == Domain::ItemDataSource::DAT) {
+    spdlog::info("ClientDataService: Using DAT-only mode (Client IDs as Server IDs)");
+  } else if (data_source == Domain::ItemDataSource::SRV) {
+    IO::SrvResult srv_result = IO::SrvReader::read(item_metadata_path);
+    if (!srv_result.success) {
+      result.error = "Failed to load SRV: " + srv_result.error;
+      return result;
+    }
+    item_definitions = std::move(srv_result.items);
+    result.otb_version.valid = false;
+    spdlog::info("SRV loaded: {} items", item_definitions.size());
+  } else {
+    IO::OtbResult otb_result = IO::OtbReader::read(item_metadata_path);
+    if (!otb_result.success) {
+      result.error = "Failed to load OTB: " + otb_result.error;
+      return result;
+    }
+    item_definitions = std::move(otb_result.items);
+    result.otb_version = otb_result.version;
+    spdlog::info("OTB loaded: {} items, version {}.{}.{}",
+                 item_definitions.size(), otb_result.version.major_version,
+                 otb_result.version.minor_version,
+                 otb_result.version.build_number);
+  }
+
+  if (progress) progress(20, "Loading DAT...");
+
+  const std::filesystem::path dat_path = resolveLegacyFile(
+      client_path, client_version.getDatPath(), client_version.getMetadataFile(),
+      {"Tibia.dat", "tibia.dat"});
+
+  std::unique_ptr<IO::DatReaderBase> dat_reader;
+  try {
+    dat_reader = createDatReaderForClient(client_version);
+  } catch (const std::exception &e) {
+    result.error = e.what();
+    return result;
+  }
+  if (!dat_reader) {
+    result.error = "Unsupported client version: " + std::to_string(version_num);
+    return result;
+  }
+
+  const uint32_t expected_dat_sig = ignore_signatures ? 0 : client_version.getDatSignature();
+  IO::DatResult dat_result = dat_reader->read(dat_path, expected_dat_sig);
+  if (!dat_result.success) {
+    result.error = "Failed to read DAT file: " + dat_result.error;
+    return result;
+  }
+  if (ignore_signatures && client_version.getDatSignature() != 0 &&
+      dat_result.signature != client_version.getDatSignature()) {
+    spdlog::warn("Ignoring DAT signature mismatch (expected 0x{:08X}, got 0x{:08X})",
+                 client_version.getDatSignature(), dat_result.signature);
+  }
+
+  result.dat_signature = dat_result.signature;
+  result.item_count = dat_result.items.size();
+  result.outfit_count = dat_result.outfits.size();
+  result.effect_count = dat_result.effects.size();
+  result.missile_count = dat_result.missiles.size();
+
+  if (progress) progress(60, "Merging data...");
+  indexFragmentsAndStore(item_definitions, dat_result, data_source);
+
+  if (progress) progress(80, "Initializing Sprites...");
+  const std::filesystem::path spr_path = resolveLegacyFile(
+      client_path, client_version.getSprPath(), client_version.getSpritesFile(),
+      {"Tibia.spr", "tibia.spr"});
 
   if (!spr_reader_) {
     spr_reader_ = std::make_shared<IO::SprReader>();
   }
+  protobuf_sprite_store_.reset();
+  sprite_source_ = spr_reader_;
 
-  bool extended = client_version.isExtended();
-  auto spr_result = spr_reader_->open(spr_path, 0, extended);
-
-  if (spr_result.success) {
-    result.spr_signature = spr_reader_->getSignature();
-    result.sprite_count = spr_reader_->getSpriteCount();
-    spdlog::info("SPR loaded: {} sprites", result.sprite_count);
-  } else {
+  const bool spr_extended =
+      (client_version.getDatFormat() != Domain::DatFormat::Unknown)
+          ? (client_version.isExtended() ||
+             static_cast<uint8_t>(client_version.getDatFormat()) >=
+                 static_cast<uint8_t>(Domain::DatFormat::Format96))
+          : client_version.supportsExtendedSprites();
+  const uint32_t expected_spr_sig = ignore_signatures ? 0 : client_version.getSprSignature();
+  auto spr_result = spr_reader_->open(spr_path, expected_spr_sig, spr_extended,
+                                      client_version.isTransparent());
+  if (!spr_result.success) {
     spdlog::warn("Failed to open SPR file: {}", spr_path.string());
     result.error = "Failed to open SPR file: " + spr_result.error;
     return result;
   }
+  if (ignore_signatures && client_version.getSprSignature() != 0 &&
+      spr_result.signature != client_version.getSprSignature()) {
+    spdlog::warn("Ignoring SPR signature mismatch (expected 0x{:08X}, got 0x{:08X})",
+                 client_version.getSprSignature(), spr_result.signature);
+  }
 
+  result.spr_signature = spr_reader_->getSignature();
+  result.sprite_count = spr_reader_->getSpriteCount();
   result.success = true;
   loaded_ = true;
   client_version_ = version_num;
 
-  if (progress)
-    progress(100, "Done");
-
+  if (progress) progress(100, "Done");
   return result;
 }
 
@@ -177,25 +267,18 @@ bool ClientDataService::loadCreatureData(
     spdlog::error("Failed to load creatures.xml: {}", result.error);
     return false;
   }
-
-  spdlog::info("Loaded {} creatures from XML", result.creatures.size());
-
   for (auto &creature : result.creatures) {
-    std::string lower_name = creature->name;
-    std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
-                   ::tolower);
-
-    creature_map_[lower_name] = creature.get();
+    creature_map_[toLowerCopy(creature->name)] = creature.get();
     creatures_.push_back(std::move(creature));
   }
-
+  spdlog::info("Loaded {} creatures from XML", result.creatures.size());
   return true;
 }
 
 bool ClientDataService::loadItemData(
     const std::filesystem::path &items_xml_path) {
   if (!loaded_) {
-    spdlog::warn("Cannot load items.xml before OTB/DAT data");
+    spdlog::warn("Cannot load items.xml before OTB/DAT/Protobuf data");
     return false;
   }
 
@@ -205,41 +288,34 @@ bool ClientDataService::loadItemData(
     return false;
   }
 
-  // Merge override fragments using the resolver
   size_t merged_count = 0;
-  auto& items = item_store_.getItemTypes();
+  auto &items = item_store_.getItemTypes();
 
   for (const auto &xml_fragment : xml_result.items) {
-      auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
-      if (item) {
-          if (xml_fragment.client_id.has_value()) {
-              const auto server_it =
-                  server_item_fragment_index_.find(xml_fragment.server_id);
-              const auto dat_it =
-                  client_item_fragment_index_.find(xml_fragment.client_id.value());
-              if (server_it != server_item_fragment_index_.end() &&
-                  dat_it != client_item_fragment_index_.end()) {
-                  auto server_fragment = server_item_fragments_[server_it->second];
-                  server_fragment.client_id = xml_fragment.client_id.value();
+    auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
+    if (!item) continue;
+    if (xml_fragment.client_id.has_value()) {
+      const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
+      const auto dat_it = client_item_fragment_index_.find(xml_fragment.client_id.value());
+      if (server_it != server_item_fragment_index_.end() &&
+          dat_it != client_item_fragment_index_.end()) {
+        auto server_fragment = server_item_fragments_[server_it->second];
+        server_fragment.client_id = xml_fragment.client_id.value();
 
-                  IO::DatResult remap_dat;
-                  remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
-                  auto remapped = ItemDefinitionResolver::resolve(
-                      data_source_, std::vector<IO::ServerItemFragment>{server_fragment},
-                      remap_dat);
-                  if (!remapped.empty()) {
-                      *item = std::move(remapped.front());
-                  }
-              }
-          }
-          ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment);
-          merged_count++;
+        IO::DatResult remap_dat;
+        remap_dat.items.push_back(client_item_fragments_[dat_it->second]);
+        auto remapped = ItemDefinitionResolver::resolve(
+            data_source_, std::vector<IO::ServerItemFragment>{server_fragment}, remap_dat);
+        if (!remapped.empty()) {
+          *item = std::move(remapped.front());
+        }
       }
+    }
+    ItemDefinitionResolver::mergeXmlOverride(*item, xml_fragment);
+    merged_count++;
   }
 
   ItemDefinitionResolver::normalizeResolvedItemTypes(items);
-
-  // Reindex the store after modifications
   item_store_.rebuildIndexes();
   max_server_id_ = item_store_.getMaxServerId();
   max_client_id_ = item_store_.getMaxClientId();
@@ -251,15 +327,8 @@ bool ClientDataService::loadItemData(
 
 const Domain::CreatureType *
 ClientDataService::getCreatureType(const std::string &name) const {
-  std::string lower_name = name;
-  std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
-                 ::tolower);
-
-  auto it = creature_map_.find(lower_name);
-  if (it != creature_map_.end()) {
-    return it->second;
-  }
-  return nullptr;
+  auto it = creature_map_.find(toLowerCopy(name));
+  return (it != creature_map_.end()) ? it->second : nullptr;
 }
 
 void ClientDataService::clear() {
@@ -274,30 +343,24 @@ void ClientDataService::clear() {
 
   creatures_.clear();
   creature_map_.clear();
-
   outfits_.clear();
   outfit_index_.clear();
+  sprite_source_.reset();
+  spr_reader_.reset();
+  protobuf_sprite_store_.reset();
 
   loaded_ = false;
   client_version_ = 0;
 }
 
-const IO::ClientItem *
-ClientDataService::getOutfitData(uint16_t lookType) const {
+const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const {
   auto it = outfit_index_.find(lookType);
-  if (it != outfit_index_.end()) {
-    return &outfits_[it->second];
-  }
-  return nullptr;
+  return (it != outfit_index_.end()) ? &outfits_[it->second] : nullptr;
 }
 
-std::vector<uint32_t>
-ClientDataService::getOutfitSpriteIds(uint16_t lookType) const {
+std::vector<uint32_t> ClientDataService::getOutfitSpriteIds(uint32_t lookType) const {
   auto it = outfit_index_.find(lookType);
-  if (it != outfit_index_.end()) {
-    return outfits_[it->second].sprite_ids;
-  }
-  return {};
+  return (it != outfit_index_.end()) ? outfits_[it->second].sprite_ids : std::vector<uint32_t>{};
 }
 
 } // namespace Services

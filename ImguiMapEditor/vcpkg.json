@@ -16,6 +16,7 @@
     "boost-iostreams",
     "boost-filesystem",
     "boost-circular-buffer",
-    "lz4"
+    "lz4",
+    "liblzma"
   ]
 }

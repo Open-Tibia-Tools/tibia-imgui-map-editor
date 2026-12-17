@@ -4,7 +4,9 @@
 #include "Domain/ItemType.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/CreatureType.h"
+#include "IO/ISpriteSource.h"
 #include "IO/OtbReader.h"
+#include "IO/Protobuf/ProtobufSpriteStore.h"
 #include "IO/SrvReader.h"
 #include "IO/SprReader.h"
 #include "IO/Readers/DatReaderFactory.h"
@@ -19,20 +21,18 @@
 namespace MapEditor {
 namespace Services {
 
-// Forward declaration
-
 /**
  * Result of client data loading
  */
 struct ClientDataResult {
     bool success = false;
     std::string error;
-    
+
     // Version info
     IO::OtbVersionInfo otb_version;
     uint32_t dat_signature = 0;
     uint32_t spr_signature = 0;
-    
+
     // Statistics
     size_t item_count = 0;
     size_t outfit_count = 0;
@@ -48,33 +48,35 @@ struct ClientDataResult {
 using LoadProgressCallback = std::function<void(int percent, const std::string& status)>;
 
 /**
- * Orchestrates loading of client data files (OTB, DAT, SPR, JSON).
- * Manages the item type database with server ID → client ID mapping.
+ * Orchestrates loading of client data files (OTB, SRV, DAT, SPR, Protobuf/JSON).
+ * Manages the item type database with server ID -> client ID mapping.
  */
 class ClientDataService {
 public:
     ClientDataService() = default;
     ~ClientDataService() = default;
-    
+
     // Non-copyable
     ClientDataService(const ClientDataService&) = delete;
     ClientDataService& operator=(const ClientDataService&) = delete;
-    
+
     /**
-     * Load all client data for a specific version
-     * @param client_path Path to Tibia client directory (containing Tibia.dat, Tibia.spr)
-     * @param item_metadata_path Path to items.otb or items.srv file
-     * @param client_version Client version with feature flags (transparency, extended, etc.)
-     * @param data_source The item configuration type (OTB, SRV, or DAT-only)
+     * Load all client data for a specific version.
+     * @param client_path Path to Tibia client directory
+     * @param item_metadata_path Path to items.otb or items.srv file (unused for DAT/Protobuf)
+     * @param client_version Client version with feature flags and configured paths
+     * @param data_source The item configuration type (OTB, SRV, DAT, or Protobuf)
      * @param progress Optional progress callback
+     * @param ignore_signatures If true, skip DAT/SPR signature validation checks
      * @return Result with load status and statistics
      */
     ClientDataResult load(const std::filesystem::path& client_path,
                           const std::filesystem::path& item_metadata_path,
                           const Domain::ClientVersion& client_version,
-                           Domain::ItemDataSource data_source = Domain::ItemDataSource::OTB,
-                          LoadProgressCallback progress = nullptr);
-    
+                          Domain::ItemDataSource data_source = Domain::ItemDataSource::OTB,
+                          LoadProgressCallback progress = nullptr,
+                          bool ignore_signatures = false);
+
     /**
      * Load creature data from creatures.xml.
      */
@@ -83,131 +85,85 @@ public:
     /**
      * Load item game attributes from items.xml.
      * Must be called after load() - augments existing ItemType data.
-     * @param items_xml_path Path to items.xml
-     * @return true if loaded successfully
      */
     bool loadItemData(const std::filesystem::path& items_xml_path);
 
-    /**
-     * Check if data is loaded
-     */
     bool isLoaded() const { return loaded_; }
-    
-    /**
-     * Get loaded client version
-     */
     uint32_t getClientVersion() const { return client_version_; }
-    
-    /**
-     * Check if server ID support is available (loaded from items.srv)
-     * Required for SEC map loading.
-     */
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
-    
-    /**
-     * Get item type by server ID
-     * @return nullptr if not found
-     */
+
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
 
-    const Domain::ItemType* getItemTypeByServerId(uint16_t server_id) const {
+    const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const {
         return item_store_.getItemTypeByServerId(server_id);
     }
-    
-    /**
-     * Get item type by client ID
-     * @return nullptr if not found
-     */
-    const Domain::ItemType* getItemTypeByClientId(uint16_t client_id) const {
+
+    const Domain::ItemType* getItemTypeByClientId(uint32_t client_id) const {
         return item_store_.getItemTypeByClientId(client_id);
     }
-    
-    /**
-     * Get creature type by name (case insensitive)
-     * @return nullptr if not found
-     */
+
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
 
-    /**
-     * Get outfit data by lookType for creature sprite rendering.
-     * Returns outfit/creature appearance data from DAT file.
-     * @param lookType Outfit lookType ID from creatures.xml
-     * @return ClientItem with sprite dimensions and IDs, or nullptr if not found
-     */
-    const IO::ClientItem* getOutfitData(uint16_t lookType) const;
-    
-    /**
-     * Get outfit sprite IDs by lookType.
-     * @param lookType Outfit lookType ID
-     * @return Vector of sprite IDs, empty if not found
-     */
-    std::vector<uint32_t> getOutfitSpriteIds(uint16_t lookType) const;
+    const IO::ClientItem* getOutfitData(uint32_t lookType) const;
+    std::vector<uint32_t> getOutfitSpriteIds(uint32_t lookType) const;
 
     /**
-     * Get sprite reader for texture loading
+     * Get legacy SPR reader (nullptr for Protobuf clients).
      */
     std::shared_ptr<IO::SprReader> getSpriteReader() { return spr_reader_; }
     const std::shared_ptr<IO::SprReader> getSpriteReader() const { return spr_reader_; }
-    
+
     /**
-     * Get all item types (const)
+     * Get unified sprite source (SprReader for legacy clients, ProtobufSpriteStore for Protobuf).
      */
+    std::shared_ptr<IO::ISpriteSource> getSpriteSource() { return sprite_source_; }
+    const std::shared_ptr<IO::ISpriteSource> getSpriteSource() const { return sprite_source_; }
+
     const std::vector<Domain::ItemType>& getItemTypes() const { return item_store_.getItemTypes(); }
-    
-    /**
-     * Get all item types (mutable - for sprite caching optimization)
-     */
     std::vector<Domain::ItemType>& getItemTypes() { return item_store_.getItemTypes(); }
-    
-    /**
-     * Get maximum server ID
-     */
-    uint16_t getMaxServerId() const { return max_server_id_; }
-    
-    /**
-     * Get maximum client ID
-     */
-    uint16_t getMaxClientId() const { return max_client_id_; }
-    
-    /**
-     * Get all creatures (for search functionality)
-     */
+
+    uint32_t getMaxServerId() const { return max_server_id_; }
+    uint32_t getMaxClientId() const { return max_client_id_; }
+
     const std::vector<std::unique_ptr<Domain::CreatureType>>& getCreatures() const { return creatures_; }
-    
-    /**
-     * Get creature lookup map (name → CreatureType*)
-     */
     const std::unordered_map<std::string, Domain::CreatureType*>& getCreatureMap() const { return creature_map_; }
-    
-    /**
-     * Clear all loaded data
-     */
+
     void clear();
 
 private:
+    ClientDataResult loadProtobuf(const std::filesystem::path& client_path,
+                                  const Domain::ClientVersion& client_version,
+                                  LoadProgressCallback progress);
+
+    void indexFragmentsAndStore(const std::vector<IO::ServerItemFragment>& server_items,
+                                const IO::DatResult& dat_result,
+                                Domain::ItemDataSource data_source);
+
     bool loaded_ = false;
     uint32_t client_version_ = 0;
-    uint16_t max_server_id_ = 0;
-    uint16_t max_client_id_ = 0;
+    uint32_t max_server_id_ = 0;
+    uint32_t max_client_id_ = 0;
     Domain::ItemDataSource data_source_ = Domain::ItemDataSource::OTB;
-    
+
     // Item type storage
     Domain::ItemDefinitionStore item_store_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
-    std::unordered_map<uint16_t, size_t> server_item_fragment_index_;
+    std::unordered_map<uint32_t, size_t> server_item_fragment_index_;
     std::vector<IO::ClientItem> client_item_fragments_;
-    std::unordered_map<uint16_t, size_t> client_item_fragment_index_;
-    
+    std::unordered_map<uint32_t, size_t> client_item_fragment_index_;
+
     // Creature storage
     std::vector<std::unique_ptr<Domain::CreatureType>> creatures_;
     std::unordered_map<std::string, Domain::CreatureType*> creature_map_;
-    
-    // Outfit storage (from DAT for creature sprite lookup)
-    std::vector<IO::ClientItem> outfits_;
-    std::unordered_map<uint16_t, size_t> outfit_index_;  // lookType → outfits_ index
 
-    // Sprite reader (for lazy sprite loading)
+    // Outfit storage (from DAT / Protobuf for creature sprite lookup)
+    std::vector<IO::ClientItem> outfits_;
+    std::unordered_map<uint32_t, size_t> outfit_index_;
+
+    // Sprite sources
+    std::shared_ptr<IO::ISpriteSource> sprite_source_;
     std::shared_ptr<IO::SprReader> spr_reader_;
+    std::shared_ptr<IO::ProtobufSpriteStore> protobuf_sprite_store_;
 };
 
 } // namespace Services

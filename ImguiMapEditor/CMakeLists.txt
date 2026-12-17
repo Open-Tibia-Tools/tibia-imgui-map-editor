@@ -27,6 +27,7 @@ find_package(lz4 CONFIG REQUIRED)
 find_package(Boost REQUIRED)
 find_package(fmt REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(LibLZMA REQUIRED)
 find_package(Stb REQUIRED)
 
 # nativefiledialog-extended: Try vcpkg first, fallback to local ext/ for Conan
@@ -203,6 +204,12 @@ set(IO_SOURCES
     IO/Readers/DatReaderV860.cpp
     IO/Readers/DatReaderV1010.cpp
     IO/Compression/GzipCodec.cpp
+    IO/Protobuf/CatalogContentCodec.cpp
+    IO/Protobuf/CipBmpLzma.cpp
+    IO/Protobuf/AppearancesCodec.cpp
+    IO/Protobuf/AppearancesFlagsCodec.cpp
+    IO/Protobuf/ProtobufSpriteStore.cpp
+    IO/Protobuf/ProtobufToDatConverter.cpp
     IO/SecReader.cpp
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
@@ -222,6 +229,7 @@ set(SERVICES_SOURCES
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
     Services/ClientDataService.cpp
+    Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
@@ -494,6 +502,7 @@ target_link_libraries(TibiaMapEditorCore PUBLIC
     Boost::boost
     fmt::fmt
     ZLIB::ZLIB
+    LibLZMA::LibLZMA
 )
 
 if(NFD_LOCAL)
@@ -552,6 +561,7 @@ add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
+add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE

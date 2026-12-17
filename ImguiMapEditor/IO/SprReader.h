@@ -1,14 +1,16 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <vector>
-#include <cstdint>
 #include <memory>
-#include <unordered_map>
 #include <mutex>
-#include <atomic>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 #include "Core/Config.h"
+#include "IO/ISpriteSource.h"
 
 namespace MapEditor {
 namespace IO {
@@ -22,20 +24,19 @@ struct SpriteData {
     uint16_t compressed_size = 0;
     std::vector<uint8_t> compressed_pixels;
     bool is_empty = true;
-    
+
     // Decoded RGBA data (populated lazily)
     std::vector<uint8_t> rgba_data;
 
-    // [UB FIX] Use atomic for thread-safe double-checked locking
     std::atomic<bool> is_decoded{false};
-    
+
     /**
      * Decode the sprite to RGBA format
-     * @param use_transparency If true, use magenta as transparent
+     * @param use_transparency If true, read 4 bytes per colored pixel (RGBA) else 3 (RGB)
      * @return true if decoding successful
      */
     bool decode(bool use_transparency = true);
-    
+
     static constexpr uint32_t SPRITE_SIZE = Config::Rendering::SPRITE_SIZE;
     static constexpr uint32_t SPRITE_PIXELS = SPRITE_SIZE * SPRITE_SIZE;
     static constexpr uint32_t RGBA_SIZE = SPRITE_PIXELS * 4;
@@ -56,72 +57,85 @@ struct SprResult {
 
 /**
  * Reads Tibia .spr sprite files
- * Provides lazy loading of individual sprites
+ * Provides lazy loading of individual 32x32 sprites
  */
-class SprReader {
+class SprReader : public ISpriteSource {
 public:
     SprReader() = default;
-    ~SprReader() = default;
-    
+    ~SprReader() override = default;
+
     // No copy (file handle)
     SprReader(const SprReader&) = delete;
     SprReader& operator=(const SprReader&) = delete;
-    
+
     // Move disabled: std::mutex makes the reader non-movable.
     SprReader(SprReader&&) = delete;
     SprReader& operator=(SprReader&&) = delete;
-    
+
     /**
      * Open a .spr file
      * @param path Path to Tibia.spr
      * @param expected_signature Expected signature for validation (0 to skip)
      * @param extended True for extended sprite IDs (Tibia 9.60+)
+     * @param transparency True for alpha channel per colored pixel
      * @return Result with sprite count and validation
      */
-    SprResult open(const std::filesystem::path& path, 
+    SprResult open(const std::filesystem::path& path,
                    uint32_t expected_signature = 0,
-                   bool extended = false);
-    
+                   bool extended = false,
+                   bool transparency = true);
+
+    void setTransparent(bool transparency) {
+        std::lock_guard lock(mutex_);
+        transparency_ = transparency;
+    }
+
     /**
      * Load a specific sprite
      * @param sprite_id Sprite ID (1-based, 0 is blank)
-     * @return Sprite data or nullptr if not found
+     * @return Sprite data or nullptr if not found/invalid
      */
     std::shared_ptr<SpriteData> loadSprite(uint32_t sprite_id);
-    
-    /**
-     * Get sprite count
-     */
-    uint32_t getSpriteCount() const {
+
+    // ISpriteSource interface
+    [[nodiscard]] uint32_t getSpriteCount() const override {
         std::lock_guard lock(mutex_);
         return sprite_count_;
     }
-    
-    /**
-     * Get file signature
-     */
-    uint32_t getSignature() const {
+
+    [[nodiscard]] uint32_t getSignature() const override {
         std::lock_guard lock(mutex_);
         return signature_;
     }
-    
-    /**
-     * Check if file is open
-     */
+
+    [[nodiscard]] bool isTransparent() const override {
+        std::lock_guard lock(mutex_);
+        return transparency_;
+    }
+
+    [[nodiscard]] std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t /*sprite_id*/) const override {
+        return {static_cast<uint16_t>(SpriteData::SPRITE_SIZE),
+                static_cast<uint16_t>(SpriteData::SPRITE_SIZE)};
+    }
+
+    [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
+
     bool isOpen() const {
         std::lock_guard lock(mutex_);
         return file_.is_open();
     }
 
 private:
-    mutable std::mutex mutex_;  // Protects file_ and cache_ for thread-safety
+    mutable std::mutex mutex_;
     std::ifstream file_;
+    size_t file_size_ = 0;
+    size_t min_valid_offset_ = 0;
     uint32_t signature_ = 0;
     uint32_t sprite_count_ = 0;
     bool extended_ = false;
+    bool transparency_ = true;
     std::vector<uint32_t> offsets_;
-    
-    // Cache of loaded sprites
+
     std::unordered_map<uint32_t, std::shared_ptr<SpriteData>> cache_;
 };
 

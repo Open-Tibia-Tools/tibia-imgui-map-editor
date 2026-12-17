@@ -28,6 +28,7 @@ class TibiaMapEditorConan(ConanFile):
         # Compression
         self.requires("lz4/1.10.0")
         self.requires("zlib/1.3.1")
+        self.requires("xz_utils/5.4.5")
         
         # Boost libraries
         self.requires("boost/1.90.0")
