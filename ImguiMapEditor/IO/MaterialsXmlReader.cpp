@@ -4,11 +4,11 @@
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/CreatureBrush.h"
+#include "Domain/CreatureType.h"
 #include "IO/BrushXmlReader.h"
 #include "IO/PaletteXmlReader.h"
 #include "IO/TilesetXmlReader.h"
 #include "IO/XmlUtils.h"
-#include "Services/ClientDataService.h"
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 
@@ -23,12 +23,11 @@ MaterialsXmlReader::MaterialsXmlReader(
     Services::Brushes::BorderLookupService *borderLookup,
     Services::Brushes::WallLookupService *wallLookup,
     Services::Brushes::TableLookupService *tableLookup,
-    Services::Brushes::CarpetLookupService *carpetLookup,
-    Services::ClientDataService *clientData)
+    Services::Brushes::CarpetLookupService *carpetLookup, DataHooks hooks)
     : brushRegistry_(brushRegistry), tilesetRegistry_(tilesetRegistry),
       paletteRegistry_(paletteRegistry), borderLookup_(borderLookup),
       wallLookup_(wallLookup), tableLookup_(tableLookup),
-      carpetLookup_(carpetLookup), clientData_(clientData) {}
+      carpetLookup_(carpetLookup), hooks_(std::move(hooks)) {}
 
 bool MaterialsXmlReader::load(const fs::path &path) {
   if (!fs::exists(path)) {
@@ -114,7 +113,7 @@ void MaterialsXmlReader::processBrushesNode(const pugi::xml_node &node,
                                             const fs::path &basePath) {
   spdlog::debug("[MaterialsXmlReader] Processing brushes section");
 
-  BrushXmlReader reader({&brushRegistry_, clientData_});
+  BrushXmlReader reader({&brushRegistry_, nullptr});
 
   processIncludes(node, basePath,
                   [&reader](const fs::path &file) { reader.loadFile(file); });
@@ -125,26 +124,21 @@ void MaterialsXmlReader::processCreaturesNode(const pugi::xml_node &node,
   spdlog::debug("[MaterialsXmlReader] Processing creatures section");
 
   processIncludes(node, basePath, [this](const fs::path &file) {
-    if (clientData_) {
-      if (clientData_->loadCreatureData(file)) {
-        for (const auto &creature : clientData_->getCreatures()) {
-          if (!creature) {
-            continue;
-          }
-
-          // Use creature-specific lookup to avoid name collisions with
-          // non-creature brushes (e.g. creature "Bones" vs doodad "bones")
-          auto *brush = brushRegistry_.getBrushForCreature(creature->name);
-          if (!brush) {
-            auto creatureBrush = std::make_unique<Brushes::CreatureBrush>(
-                creature->name, creature->outfit);
-            brush = creatureBrush.get();
-            brushRegistry_.addBrush(std::move(creatureBrush));
-          }
-          brushRegistry_.registerCreatureBinding(creature->name, brush);
-        }
-      }
+    if (!hooks_.load_creatures) {
+      return;
     }
+    hooks_.load_creatures(file, [this](const Domain::CreatureType &creature) {
+      // Use creature-specific lookup to avoid name collisions with
+      // non-creature brushes (e.g. creature "Bones" vs doodad "bones")
+      auto *brush = brushRegistry_.getBrushForCreature(creature.name);
+      if (!brush) {
+        auto creatureBrush = std::make_unique<Brushes::CreatureBrush>(
+            creature.name, creature.outfit);
+        brush = creatureBrush.get();
+        brushRegistry_.addBrush(std::move(creatureBrush));
+      }
+      brushRegistry_.registerCreatureBinding(creature.name, brush);
+    });
   });
 }
 
@@ -153,8 +147,8 @@ void MaterialsXmlReader::processItemsNode(const pugi::xml_node &node,
   spdlog::debug("[MaterialsXmlReader] Processing items section");
 
   processIncludes(node, basePath, [this](const fs::path &file) {
-    if (clientData_) {
-      clientData_->loadItemData(file);
+    if (hooks_.load_items) {
+      hooks_.load_items(file);
     }
   });
 }

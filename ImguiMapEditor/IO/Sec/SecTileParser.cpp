@@ -2,7 +2,7 @@
 #include "SecItemParser.h"
 #include "../SecReader.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <cctype>
@@ -26,7 +26,7 @@ bool SecTileParser::parseSector(
     ScriptReader& script,
     int sector_x, int sector_y, int sector_z,
     Domain::ChunkedMap& map,
-    Services::ClientDataService* client_data,
+    const Domain::ItemDefinitionStore* client_data,
     SecResult& result) {
     
     int current_offset_x = -1;

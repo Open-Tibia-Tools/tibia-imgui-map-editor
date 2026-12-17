@@ -77,7 +77,7 @@ void MapConversionHandler::executeConversion(
         input_path,
         output_path,
         direction,
-        client_data_
+        client_data_ ? &client_data_->getItemDefinitionStore() : nullptr
     );
     
     if (!result.success) {

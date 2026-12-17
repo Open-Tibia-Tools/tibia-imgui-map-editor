@@ -7,8 +7,8 @@
 #include <string>
 
 namespace MapEditor {
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 namespace IO {
 
@@ -61,7 +61,7 @@ public:
         const std::filesystem::path& path,
         const Domain::ChunkedMap& map,
         OtbmVersion version = OtbmVersion::V1,
-        Services::ClientDataService* client_data = nullptr,
+        const Domain::ItemDefinitionStore* client_data = nullptr,
         OtbmConversionMode conversion_mode = OtbmConversionMode::None,
         Domain::OtbmWriteTarget waypoint_target = Domain::OtbmWriteTarget::Otbm,
         OtbmWriteProgressCallback progress = nullptr

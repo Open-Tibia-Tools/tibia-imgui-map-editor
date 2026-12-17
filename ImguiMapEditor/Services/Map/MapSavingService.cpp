@@ -39,7 +39,7 @@ MapSaveResult MapSavingService::save(
         path,
         map,
         version,
-        client_data_,
+        client_data_ ? &client_data_->getItemDefinitionStore() : nullptr,
         IO::OtbmConversionMode::None,
         waypoint_target,
         [&progress](int percent, const std::string& status) {

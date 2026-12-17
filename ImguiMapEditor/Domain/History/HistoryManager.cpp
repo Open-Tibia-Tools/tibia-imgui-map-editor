@@ -1,5 +1,4 @@
 #include "HistoryManager.h"
-#include "Services/Selection/SelectionService.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Domain::History {
@@ -9,7 +8,7 @@ HistoryManager::HistoryManager(const HistoryConfig& config)
 }
 
 void HistoryManager::beginOperation(const std::string& description, ActionType type,
-                                     Services::Selection::SelectionService* selection) {
+                                     Selection::ISelectionSnapshotProvider* selection) {
     if (operation_active_) {
         spdlog::warn("[History] beginOperation called while operation already active, canceling previous");
         cancelOperation();
@@ -57,7 +56,7 @@ void HistoryManager::recordTileAndNeighborsBefore(ChunkedMap* map, const Positio
     }
 }
 
-void HistoryManager::endOperation(ChunkedMap* map, Services::Selection::SelectionService* selection) {
+void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection) {
     if (!operation_active_) {
         spdlog::warn("[History] endOperation called without active operation");
         return;
@@ -135,29 +134,29 @@ void HistoryManager::recordSingleTileChange(
     before_states_[pos] = std::move(before_snapshot);
 }
 
-std::string HistoryManager::undo(ChunkedMap* map, Services::ClientDataService* clientData,
-                                  Services::Selection::SelectionService* selection) {
+std::string HistoryManager::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
+                                  Selection::ISelectionSnapshotProvider* selection) {
     HistoryEntry* entry = buffer_.moveBack();
     if (!entry) {
         return "";
     }
     
     std::string desc = entry->getDescription();
-    entry->undo(map, clientData, selection);
+    entry->undo(map, itemStore, selection);
     
     spdlog::debug("[History] Undo: {}", desc);
     return desc;
 }
 
-std::string HistoryManager::redo(ChunkedMap* map, Services::ClientDataService* clientData,
-                                  Services::Selection::SelectionService* selection) {
+std::string HistoryManager::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
+                                  Selection::ISelectionSnapshotProvider* selection) {
     HistoryEntry* entry = buffer_.moveForward();
     if (!entry) {
         return "";
     }
     
     std::string desc = entry->getDescription();
-    entry->redo(map, clientData, selection);
+    entry->redo(map, itemStore, selection);
     
     spdlog::debug("[History] Redo: {}", desc);
     return desc;

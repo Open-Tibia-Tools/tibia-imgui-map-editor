@@ -474,8 +474,7 @@ void EditTownsDialog::refreshFromActiveMap() {
     map_ = session ? session->getMap() : nullptr;
     last_map_ = map_;
 
-    auto* client_data = (session && session->getDocument())
-        ? session->getDocument()->getClientData() : nullptr;
+    auto* client_data = session ? session->getClientData() : nullptr;
 
     if (map_) {
         if (client_data) {

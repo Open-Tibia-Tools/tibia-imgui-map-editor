@@ -6,8 +6,8 @@
 
 namespace MapEditor {
 
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 
 namespace IO {
@@ -39,7 +39,7 @@ public:
         ScriptReader& script,
         int sector_x, int sector_y, int sector_z,
         Domain::ChunkedMap& map,
-        Services::ClientDataService* client_data,
+        const Domain::ItemDefinitionStore* client_data,
         SecResult& result);
 
 private:

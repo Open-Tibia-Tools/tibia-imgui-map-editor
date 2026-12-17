@@ -5,8 +5,8 @@
 #include <cstdint>
 
 namespace MapEditor {
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 namespace IO {
 
@@ -29,7 +29,7 @@ public:
      */
     static std::unique_ptr<Domain::Item> parseItem(BinaryNode* node, 
                                                     OtbmVersion version,
-                                                    Services::ClientDataService* client_data);
+                                                    const Domain::ItemDefinitionStore* client_data);
 
     /**
      * Parse item attributes (action ID, unique ID, text, etc.)
@@ -49,7 +49,7 @@ public:
      */
     static bool parseItemChildren(BinaryNode* node, Domain::Item& item,
                                     OtbmVersion version,
-                                    Services::ClientDataService* client_data,
+                                    const Domain::ItemDefinitionStore* client_data,
                                     int depth = 0);
 
     /**

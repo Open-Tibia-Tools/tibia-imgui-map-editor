@@ -7,8 +7,8 @@
 
 namespace MapEditor {
 
-namespace Services {
-class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 
 namespace IO {
@@ -154,7 +154,7 @@ public:
    * New preferred API - returns ownership immediately in result.
    */
   static OtbmReadResult read(const std::filesystem::path &path,
-                             Services::ClientDataService *client_data = nullptr,
+                             const Domain::ItemDefinitionStore *client_data = nullptr,
                              OtbmProgressCallback progress = nullptr);
 
   /**
@@ -168,7 +168,7 @@ private:
   // Internal implementation using builder
   static OtbmResult readInternal(const std::filesystem::path &path,
                                  IMapBuilder &builder,
-                                 Services::ClientDataService *client_data,
+                                 const Domain::ItemDefinitionStore *client_data,
                                  OtbmProgressCallback progress);
 
   static bool parseRootNode(BinaryNode *root, IMapBuilder &builder,
@@ -176,7 +176,7 @@ private:
 
   static bool parseMapData(BinaryNode *mapDataNode, IMapBuilder &builder,
                            OtbmResult &result, DiskNodeFileReadHandle &file,
-                           Services::ClientDataService *client_data,
+                           const Domain::ItemDefinitionStore *client_data,
                            OtbmProgressCallback progress);
 };
 

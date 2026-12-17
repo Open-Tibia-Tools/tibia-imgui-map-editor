@@ -1,7 +1,7 @@
 #include "SecReader.h"
 #include "Sec/SecTileParser.h"
 #include "ScriptReader.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <vector>
@@ -22,7 +22,7 @@ struct SectorFile {
 SecResult SecReader::read(
     const std::filesystem::path& directory,
     Domain::ChunkedMap& map,
-    Services::ClientDataService* client_data,
+    const Domain::ItemDefinitionStore* client_data,
     SecProgressCallback progress) {
     
     SecResult result;
@@ -157,7 +157,7 @@ bool SecReader::readSector(
     const std::filesystem::path& file,
     int sector_x, int sector_y, int sector_z,
     Domain::ChunkedMap& map,
-    Services::ClientDataService* client_data,
+    const Domain::ItemDefinitionStore* client_data,
     SecResult& result) {
     
     ScriptReader script;

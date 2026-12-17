@@ -415,7 +415,7 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
   const auto *selected_item = selected_item_ ? selected_item_ : active_item;
   Domain::Item *mutable_selected_item =
       getMutableActiveItem(session, position_, selected_item);
-  const auto *client_data = (session && session->getDocument()) ? session->getDocument()->getClientData() : nullptr;
+  const auto *client_data = session ? session->getClientData() : nullptr;
   const auto *selected_type = selected_item ? (selected_item->getType() ? selected_item->getType() : (client_data ? client_data->getItemTypeByServerId(selected_item->getServerId()) : nullptr)) : nullptr;
   const bool can_rotate =
       selected_item &&

@@ -1,18 +1,6 @@
 {
   "_note": "Temporary legacy debt baseline. Do NOT add new entries; remove entries as Phase 4 resolves them, then delete this file.",
   "forbidden_includes": [
-    "Domain/History/HistoryEntry.cpp -> Services/ClientDataService.h",
-    "Domain/History/HistoryEntry.cpp -> Services/Selection/SelectionService.h",
-    "Domain/History/HistoryManager.cpp -> Services/Selection/SelectionService.h",
-    "Domain/MapInstance.h -> Services/Selection/SelectionService.h",
-    "IO/MaterialsXmlReader.cpp -> Services/ClientDataService.h",
-    "IO/Otbm/OtbmIdConverter.cpp -> Services/ClientDataService.h",
-    "IO/Otbm/OtbmItemParser.cpp -> Services/ClientDataService.h",
-    "IO/Otbm/OtbmReader.cpp -> Services/ClientDataService.h",
-    "IO/Otbm/OtbmWriter.cpp -> Services/ClientDataService.h",
-    "IO/Sec/SecItemParser.cpp -> Services/ClientDataService.h",
-    "IO/Sec/SecTileParser.cpp -> Services/ClientDataService.h",
-    "IO/SecReader.cpp -> Services/ClientDataService.h",
     "Services/CreatureSpriteService.h -> Rendering/Core/Texture.h",
     "Services/CreatureSpriteService.h -> Rendering/Resources/AtlasManager.h",
     "Services/ItemCompositor.h -> Rendering/Core/Texture.h",

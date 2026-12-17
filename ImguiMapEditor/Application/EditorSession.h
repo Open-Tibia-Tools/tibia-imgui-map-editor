@@ -5,6 +5,7 @@
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/CreatureSimulator.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionService.h"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -26,7 +27,8 @@ public:
   using SessionID = MapEditor::Rendering::RenderingManager::SessionID;
 
   explicit EditorSession(std::unique_ptr<Domain::MapInstance> document,
-                         SessionID session_id);
+                         SessionID session_id,
+                         Services::ClientDataService *client_data = nullptr);
   ~EditorSession();
 
   // Non-copyable, movable
@@ -46,12 +48,15 @@ public:
   Domain::ChunkedMap *getMap() { return document_->getMap(); }
   const Domain::ChunkedMap *getMap() const { return document_->getMap(); }
 
-  // Selection access (Delegated to SelectionService)
+  // Client data access (non-owning)
+  Services::ClientDataService *getClientData() const { return client_data_; }
+
+  // Selection access
   Services::Selection::SelectionService &getSelectionService() {
-    return document_->getSelectionService();
+    return *selection_service_;
   }
   const Services::Selection::SelectionService &getSelectionService() const {
-    return document_->getSelectionService();
+    return *selection_service_;
   }
 
   /**
@@ -63,19 +68,17 @@ public:
     return &selection_adapter_;
   }
 
-  // Selection operations (Delegated)
+  // Selection operations
   void selectRegion(int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y,
-                    int16_t z) {
-    document_->selectRegion(min_x, min_y, max_x, max_y, z);
-  }
-  void clearSelection() { document_->clearSelection(); }
-  void deleteSelection() { document_->deleteSelection(); }
+                    int16_t z);
+  void clearSelection();
+  void deleteSelection();
 
-  // Undo/Redo (Delegated)
+  // Undo/Redo (resolves ItemTypes via client_data_ and restores selection)
   bool canUndo() const { return document_->canUndo(); }
   bool canRedo() const { return document_->canRedo(); }
-  std::string undo() { return document_->undo(); }
-  std::string redo() { return document_->redo(); }
+  std::string undo();
+  std::string redo();
   Domain::History::HistoryManager &getHistoryManager() {
     return document_->getHistoryManager();
   }
@@ -179,6 +182,8 @@ public:
 
 private:
   std::unique_ptr<Domain::MapInstance> document_;
+  std::unique_ptr<Services::Selection::SelectionService> selection_service_;
+  Services::ClientDataService *client_data_ = nullptr;
   SessionID session_id_;
 
   // Paste Preview State

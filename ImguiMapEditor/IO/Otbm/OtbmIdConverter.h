@@ -4,8 +4,8 @@
 #include <string>
 
 namespace MapEditor {
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 namespace IO {
 
@@ -50,7 +50,7 @@ public:
         const std::filesystem::path& input_path,
         const std::filesystem::path& output_path,
         ConversionDirection direction,
-        Services::ClientDataService* client_data
+        const Domain::ItemDefinitionStore* client_data
     );
 };
 

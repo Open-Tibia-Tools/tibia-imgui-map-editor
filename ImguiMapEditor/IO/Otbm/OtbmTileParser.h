@@ -5,8 +5,8 @@
 #include <string>
 
 namespace MapEditor {
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 namespace IO {
 
@@ -26,7 +26,7 @@ public:
     static bool parseTileArea(BinaryNode* tileAreaNode, 
                                IMapBuilder& builder,
                                OtbmResult& result, 
-                               Services::ClientDataService* client_data);
+                               const Domain::ItemDefinitionStore* client_data);
     
     /**
      * Parse a single tile node.
@@ -35,7 +35,7 @@ public:
                           IMapBuilder& builder,
                           uint16_t base_x, uint16_t base_y, uint8_t base_z,
                           OtbmResult& result, 
-                          Services::ClientDataService* client_data);
+                          const Domain::ItemDefinitionStore* client_data);
     
     /**
      * Parse towns node.

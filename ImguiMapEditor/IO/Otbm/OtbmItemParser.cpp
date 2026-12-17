@@ -1,6 +1,6 @@
 #include "OtbmItemParser.h"
 #include "OtbmReader.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 #include <cstring>
 
@@ -9,7 +9,7 @@ namespace IO {
 
 std::unique_ptr<Domain::Item> OtbmItemParser::parseItem(BinaryNode* node, 
                                                          OtbmVersion version,
-                                                         Services::ClientDataService* client_data) {
+                                                         const Domain::ItemDefinitionStore* client_data) {
     uint16_t server_id;
     if (!node->getU16(server_id)) {
         return nullptr;
@@ -246,7 +246,7 @@ bool OtbmItemParser::parseAttributeMap(BinaryNode* node, Domain::Item& item) {
 
 bool OtbmItemParser::parseItemChildren(BinaryNode* node, Domain::Item& item,
                                         OtbmVersion version, 
-                                        Services::ClientDataService* client_data,
+                                        const Domain::ItemDefinitionStore* client_data,
                                         int depth) {
     static constexpr int MAX_CONTAINER_DEPTH = 256;
     if (depth >= MAX_CONTAINER_DEPTH) {

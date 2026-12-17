@@ -1,4 +1,5 @@
 #include "TilesetService.h"
+#include "Services/ClientDataService.h"
 
 #include "../Brushes/BrushRegistry.h"
 #include "../IO/MaterialsXmlReader.h"
@@ -88,10 +89,33 @@ bool TilesetService::loadMaterials(const std::filesystem::path &dataPath) {
   brushRegistry_.clear();
   brushRegistry_.setClientDataService(clientData_);
 
+  IO::MaterialsXmlReader::DataHooks hooks{
+      .load_creatures =
+          [cd = clientData_](
+              const std::filesystem::path &file,
+              const IO::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
+            if (!cd || !cd->loadCreatureData(file)) {
+              return false;
+            }
+            for (const auto &creature : cd->getCreatures()) {
+              if (creature) {
+                visit(*creature);
+              }
+            }
+            return true;
+          },
+      .load_items =
+          [cd = clientData_](const std::filesystem::path &file) {
+            if (cd) {
+              cd->loadItemData(file);
+            }
+          },
+  };
+
   IO::MaterialsXmlReader reader(brushRegistry_, tilesetRegistry_, paletteRegistry_,
                                 borderLookup_.get(), wallLookup_.get(),
                                 tableLookup_.get(), carpetLookup_.get(),
-                                clientData_);
+                                std::move(hooks));
   loaded_ = reader.load(materialsPath);
   return loaded_;
 }

@@ -2,7 +2,7 @@
 #include "OtbmReader.h"
 #include "../NodeFileReader.h"
 #include "../NodeFileWriter.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 #include <fstream>
 
@@ -12,7 +12,7 @@ namespace {
 
 // Helper to convert a single ID
 uint16_t convertId(uint16_t id, ConversionDirection direction, 
-                   Services::ClientDataService* client_data,
+                   const Domain::ItemDefinitionStore* client_data,
                    size_t& converted, size_t& skipped) {
     if (id == 0 || !client_data) {
         return id;
@@ -38,7 +38,7 @@ uint16_t convertId(uint16_t id, ConversionDirection direction,
 
 // Recursive node processor that copies nodes while converting item IDs
 void processNode(BinaryNode* node, NodeFileWriteHandle& writer, 
-                 ConversionDirection direction, Services::ClientDataService* client_data,
+                 ConversionDirection direction, const Domain::ItemDefinitionStore* client_data,
                  size_t& converted, size_t& skipped, uint8_t parent_type) {
     
     // Read the node type (first byte after node start)
@@ -243,7 +243,7 @@ OtbmConvertResult OtbmIdConverter::convert(
     const std::filesystem::path& input_path,
     const std::filesystem::path& output_path,
     ConversionDirection direction,
-    Services::ClientDataService* client_data
+    const Domain::ItemDefinitionStore* client_data
 ) {
     OtbmConvertResult result;
     

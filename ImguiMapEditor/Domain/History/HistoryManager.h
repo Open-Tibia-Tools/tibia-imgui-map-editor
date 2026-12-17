@@ -5,17 +5,14 @@
 #include "HistoryConfig.h"
 #include "../ChunkedMap.h"
 #include "../Position.h"
+#include "../Selection/ISelectionSnapshotProvider.h"
 #include "../Selection/SelectionSnapshot.h"
 #include <string>
 #include <unordered_map>
 #include <optional>
 
-namespace MapEditor::Services {
-    class ClientDataService;
-}
-
-namespace MapEditor::Services::Selection {
-    class SelectionService;
+namespace MapEditor::Domain {
+    class ItemDefinitionStore;
 }
 
 namespace MapEditor::Domain::History {
@@ -38,7 +35,7 @@ public:
      * @param selection Optional SelectionService to capture selection state
      */
     void beginOperation(const std::string& description, ActionType type = ActionType::Other,
-                        Services::Selection::SelectionService* selection = nullptr);
+                        Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
      * Record a tile's BEFORE state (call before modifying tile).
@@ -56,7 +53,7 @@ public:
      * @param map The map to capture AFTER states from
      * @param selection Optional SelectionService to capture selection state
      */
-    void endOperation(ChunkedMap* map, Services::Selection::SelectionService* selection = nullptr);
+    void endOperation(ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
      * Cancel current operation without pushing to history.
@@ -94,18 +91,18 @@ public:
      * @param selection Optional SelectionService to restore selection state
      * @return Description of undone operation, or empty if nothing to undo
      */
-    std::string undo(ChunkedMap* map, Services::ClientDataService* clientData = nullptr,
-                     Services::Selection::SelectionService* selection = nullptr);
+    std::string undo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
+                     Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
      * Redo last undone operation.
      * @param map The map to apply changes to
-     * @param clientData Optional ClientDataService for resolving ItemTypes
-     * @param selection Optional SelectionService to restore selection state
+     * @param itemStore Optional ItemDefinitionStore for resolving ItemTypes
+     * @param selection Optional snapshot provider to restore selection state
      * @return Description of redone operation, or empty if nothing to redo
      */
-    std::string redo(ChunkedMap* map, Services::ClientDataService* clientData = nullptr,
-                     Services::Selection::SelectionService* selection = nullptr);
+    std::string redo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
+                     Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     bool canUndo() const { return buffer_.canUndo(); }
     bool canRedo() const { return buffer_.canRedo(); }

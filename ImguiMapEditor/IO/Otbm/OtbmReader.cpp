@@ -5,7 +5,7 @@
 #include "Domain/Item.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include "IMapBuilder.h"
 #include "ChunkedMapBuilder.h"
 #include "OtbmItemParser.h"
@@ -14,7 +14,7 @@ namespace MapEditor {
 namespace IO {
 
 OtbmReadResult OtbmReader::read(const std::filesystem::path &path,
-                                Services::ClientDataService *client_data,
+                                const Domain::ItemDefinitionStore *client_data,
                                 OtbmProgressCallback progress) {
   OtbmReadResult read_result;
 
@@ -45,7 +45,7 @@ OtbmReadResult OtbmReader::read(const std::filesystem::path &path,
 
 OtbmResult OtbmReader::readInternal(const std::filesystem::path &path,
                                     IMapBuilder &builder,
-                                    Services::ClientDataService *client_data,
+                                    const Domain::ItemDefinitionStore *client_data,
                                     OtbmProgressCallback progress) {
   OtbmResult result;
 
@@ -277,7 +277,7 @@ bool OtbmReader::parseRootNode(BinaryNode *root, IMapBuilder &builder,
 
 bool OtbmReader::parseMapData(BinaryNode *mapDataNode, IMapBuilder &builder,
                               OtbmResult &result, DiskNodeFileReadHandle &file,
-                              Services::ClientDataService *client_data,
+                              const Domain::ItemDefinitionStore *client_data,
                               OtbmProgressCallback progress) {
   uint8_t type;
   if (!mapDataNode->getU8(type)) {

@@ -1,5 +1,5 @@
 #include "SecItemParser.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include <spdlog/spdlog.h>
@@ -22,7 +22,7 @@ std::string toLower(const std::string& str) {
 
 std::vector<std::unique_ptr<Domain::Item>> SecItemParser::parseItemList(
     ScriptReader& script,
-    Services::ClientDataService* client_data) {
+    const Domain::ItemDefinitionStore* client_data) {
     
     std::vector<std::unique_ptr<Domain::Item>> items;
     
@@ -64,7 +64,7 @@ std::vector<std::unique_ptr<Domain::Item>> SecItemParser::parseItemList(
 std::unique_ptr<Domain::Item> SecItemParser::parseItem(
     int server_id,
     ScriptReader& script,
-    Services::ClientDataService* client_data) {
+    const Domain::ItemDefinitionStore* client_data) {
     
     // The server_id has already been read from the Number token
     // We need to advance past attributes and containers even for invalid IDs
@@ -201,7 +201,7 @@ std::unique_ptr<Domain::Item> SecItemParser::parseItem(
 void SecItemParser::parseContainerContents(
     ScriptReader& script,
     Domain::Item& container,
-    Services::ClientDataService* client_data) {
+    const Domain::ItemDefinitionStore* client_data) {
     
     // We're positioned at the opening '{'
     // Parse items until we hit '}'

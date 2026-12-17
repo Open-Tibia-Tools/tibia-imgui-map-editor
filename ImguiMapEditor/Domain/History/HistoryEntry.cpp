@@ -1,7 +1,6 @@
 #include "HistoryEntry.h"
 #include "../Item.h"
-#include "Services/ClientDataService.h"
-#include "Services/Selection/SelectionService.h"
+#include "../ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Domain::History {
@@ -50,16 +49,16 @@ void HistoryEntry::compress(bool enable) {
 }
 
 namespace {
-void resolveItemTypesRecursive(Item* item, Services::ClientDataService* clientData) {
-    if (!item || !clientData) {
+void resolveItemTypesRecursive(Item* item, const ItemDefinitionStore* itemStore) {
+    if (!item || !itemStore) {
         return;
     }
     if (!item->getType()) {
-        const ItemType* type = clientData->getItemTypeByServerId(item->getServerId());
+        const ItemType* type = itemStore->getItemTypeByServerId(item->getServerId());
         item->setType(type);
     }
     for (auto& child : item->getContainerItems()) {
-        resolveItemTypesRecursive(child.get(), clientData);
+        resolveItemTypesRecursive(child.get(), itemStore);
     }
 }
 }
@@ -67,7 +66,7 @@ void resolveItemTypesRecursive(Item* item, Services::ClientDataService* clientDa
 void HistoryEntry::applySnapshots(ChunkedMap* map, 
                                    const std::vector<TileSnapshot>& snapshots,
                                    const std::vector<size_t>& originalSizes,
-                                   Services::ClientDataService* clientData) {
+                                   const ItemDefinitionStore* itemStore) {
     for (size_t i = 0; i < snapshots.size(); ++i) {
         TileSnapshot snapshot = snapshots[i];  // Copy for decompression
         
@@ -85,15 +84,15 @@ void HistoryEntry::applySnapshots(ChunkedMap* map,
         if (tile) {
             // CRITICAL: Resolve ItemTypes for all items in this tile
             // Without this, items won't render and ground detection fails
-            if (clientData) {
+            if (itemStore) {
                 // Resolve ground item type
                 if (tile->hasGround()) {
-                    resolveItemTypesRecursive(tile->getGround(), clientData);
+                    resolveItemTypesRecursive(tile->getGround(), itemStore);
                 }
                 
                 // Resolve stacked items types using getItem(index) for non-const access
                 for (size_t j = 0; j < tile->getItemCount(); ++j) {
-                    resolveItemTypesRecursive(tile->getItem(j), clientData);
+                    resolveItemTypesRecursive(tile->getItem(j), itemStore);
                 }
             }
             
@@ -106,10 +105,10 @@ void HistoryEntry::applySnapshots(ChunkedMap* map,
     }
 }
 
-void HistoryEntry::undo(ChunkedMap* map, Services::ClientDataService* clientData,
-                        Services::Selection::SelectionService* selection) {
+void HistoryEntry::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
+                        Selection::ISelectionSnapshotProvider* selection) {
     // Restore tile states
-    applySnapshots(map, beforeSnapshots_, beforeOriginalSizes_, clientData);
+    applySnapshots(map, beforeSnapshots_, beforeOriginalSizes_, itemStore);
     
     // Restore selection state if captured
     if (selection && selection_before_.has_value()) {
@@ -117,10 +116,10 @@ void HistoryEntry::undo(ChunkedMap* map, Services::ClientDataService* clientData
     }
 }
 
-void HistoryEntry::redo(ChunkedMap* map, Services::ClientDataService* clientData,
-                        Services::Selection::SelectionService* selection) {
+void HistoryEntry::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
+                        Selection::ISelectionSnapshotProvider* selection) {
     // Restore tile states
-    applySnapshots(map, afterSnapshots_, afterOriginalSizes_, clientData);
+    applySnapshots(map, afterSnapshots_, afterOriginalSizes_, itemStore);
     
     // Restore selection state if captured
     if (selection && selection_after_.has_value()) {

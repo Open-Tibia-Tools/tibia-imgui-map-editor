@@ -109,6 +109,8 @@ public:
      * Get item type by server ID
      * @return nullptr if not found
      */
+    const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
+
     const Domain::ItemType* getItemTypeByServerId(uint16_t server_id) const {
         return item_store_.getItemTypeByServerId(server_id);
     }

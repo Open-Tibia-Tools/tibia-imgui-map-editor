@@ -7,8 +7,8 @@
 
 namespace MapEditor {
 
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 
 namespace IO {
@@ -59,7 +59,7 @@ public:
     static SecResult read(
         const std::filesystem::path& directory,
         Domain::ChunkedMap& map,
-        Services::ClientDataService* client_data,
+        const Domain::ItemDefinitionStore* client_data,
         SecProgressCallback progress = nullptr);
 
     /**
@@ -80,7 +80,7 @@ private:
         const std::filesystem::path& file,
         int sector_x, int sector_y, int sector_z,
         Domain::ChunkedMap& map,
-        Services::ClientDataService* client_data,
+        const Domain::ItemDefinitionStore* client_data,
         SecResult& result);
         
     /**

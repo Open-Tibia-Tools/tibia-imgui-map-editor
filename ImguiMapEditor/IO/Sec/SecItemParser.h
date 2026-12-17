@@ -6,8 +6,8 @@
 
 namespace MapEditor {
 
-namespace Services {
-    class ClientDataService;
+namespace Domain {
+class ItemDefinitionStore;
 }
 
 namespace IO {
@@ -30,7 +30,7 @@ public:
      */
     static std::vector<std::unique_ptr<Domain::Item>> parseItemList(
         ScriptReader& script,
-        Services::ClientDataService* client_data);
+        const Domain::ItemDefinitionStore* client_data);
 
 private:
     SecItemParser() = delete;
@@ -45,7 +45,7 @@ private:
     static std::unique_ptr<Domain::Item> parseItem(
         int server_id,
         ScriptReader& script,
-        Services::ClientDataService* client_data);
+        const Domain::ItemDefinitionStore* client_data);
     
     /**
      * Parse nested container contents recursively.
@@ -53,7 +53,7 @@ private:
     static void parseContainerContents(
         ScriptReader& script,
         Domain::Item& container,
-        Services::ClientDataService* client_data);
+        const Domain::ItemDefinitionStore* client_data);
 };
 
 } // namespace IO

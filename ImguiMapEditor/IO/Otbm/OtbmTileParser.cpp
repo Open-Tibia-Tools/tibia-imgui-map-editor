@@ -12,7 +12,7 @@ namespace IO {
 bool OtbmTileParser::parseTileArea(BinaryNode* tileAreaNode, 
                                     IMapBuilder& builder,
                                     OtbmResult& result, 
-                                    Services::ClientDataService* client_data) {
+                                    const Domain::ItemDefinitionStore* client_data) {
     uint16_t base_x, base_y;
     uint8_t base_z;
     
@@ -36,7 +36,7 @@ bool OtbmTileParser::parseTile(BinaryNode* tileNode,
                                 IMapBuilder& builder,
                                 uint16_t base_x, uint16_t base_y, uint8_t base_z,
                                 OtbmResult& result, 
-                                Services::ClientDataService* client_data) {
+                                const Domain::ItemDefinitionStore* client_data) {
     uint8_t tile_type;
     if (!tileNode->getU8(tile_type)) {
         return false;

@@ -14,15 +14,16 @@ namespace MapEditor::Brushes {
 class BrushRegistry;
 }
 
-namespace MapEditor::Services {
-class ClientDataService;
-namespace Brushes {
+namespace MapEditor::Domain {
+struct CreatureType;
+}
+
+namespace MapEditor::Services::Brushes {
 class BorderLookupService;
 class WallLookupService;
 class TableLookupService;
 class CarpetLookupService;
-} // namespace Brushes
-} // namespace MapEditor::Services
+} // namespace MapEditor::Services::Brushes
 
 namespace MapEditor::Domain::Tileset {
 class TilesetRegistry;
@@ -54,6 +55,13 @@ namespace MapEditor::IO {
  */
 class MaterialsXmlReader {
 public:
+  struct DataHooks {
+    using CreatureVisitor = std::function<void(const Domain::CreatureType &)>;
+    std::function<bool(const std::filesystem::path &, const CreatureVisitor &)>
+        load_creatures;
+    std::function<void(const std::filesystem::path &)> load_items;
+  };
+
   MaterialsXmlReader(Brushes::BrushRegistry &brushRegistry,
                      Domain::Tileset::TilesetRegistry &tilesetRegistry,
                      Domain::Palette::PaletteRegistry &paletteRegistry,
@@ -61,7 +69,7 @@ public:
                      Services::Brushes::WallLookupService *wallLookup,
                      Services::Brushes::TableLookupService *tableLookup,
                      Services::Brushes::CarpetLookupService *carpetLookup,
-                     Services::ClientDataService *clientData);
+                     DataHooks hooks = {});
 
   /**
    * Load all materials from the given materials.xml file.
@@ -111,7 +119,7 @@ private:
   Services::Brushes::WallLookupService *wallLookup_;
   Services::Brushes::TableLookupService *tableLookup_;
   Services::Brushes::CarpetLookupService *carpetLookup_;
-  Services::ClientDataService *clientData_;
+  DataHooks hooks_;
   std::unordered_set<std::string> loadedFiles_; // Prevent circular includes
 };
 

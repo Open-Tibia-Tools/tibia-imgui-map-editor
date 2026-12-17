@@ -25,8 +25,7 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   }
 
   // 1. Create Document (Domain)
-  auto document =
-      std::make_unique<Domain::MapInstance>(std::move(map), client_data_);
+  auto document = std::make_unique<Domain::MapInstance>(std::move(map));
   if (!path.empty()) {
     document->setFilePath(path);
   }
@@ -40,8 +39,8 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   }
 
   // 4. Create Session (App Logic View)
-  auto session =
-      std::make_unique<EditorSession>(std::move(document), session_id);
+  auto session = std::make_unique<EditorSession>(std::move(document),
+                                                 session_id, client_data_);
 
   // Wire up modification callback for cache invalidation
   if (on_session_modified_) {

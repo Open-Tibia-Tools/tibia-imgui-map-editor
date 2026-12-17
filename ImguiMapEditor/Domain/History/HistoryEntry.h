@@ -4,18 +4,15 @@
 #include "HistoryConfig.h"
 #include "../ChunkedMap.h"
 #include "../Position.h"
+#include "../Selection/ISelectionSnapshotProvider.h"
 #include "../Selection/SelectionSnapshot.h"
 #include <string>
 #include <vector>
 #include <cstdint>
 #include <optional>
 
-namespace MapEditor::Services {
-    class ClientDataService;
-}
-
-namespace MapEditor::Services::Selection {
-    class SelectionService;
+namespace MapEditor::Domain {
+    class ItemDefinitionStore;
 }
 
 namespace MapEditor::Domain::History {
@@ -60,20 +57,20 @@ public:
     /**
      * Apply undo - restore BEFORE states.
      * @param map The map to apply changes to
-     * @param clientData Optional ClientDataService for resolving ItemTypes
-     * @param selection Optional SelectionService to restore selection state
+     * @param itemStore Optional ItemDefinitionStore for resolving ItemTypes
+     * @param selection Optional snapshot provider to restore selection state
      */
-    void undo(ChunkedMap* map, Services::ClientDataService* clientData = nullptr,
-              Services::Selection::SelectionService* selection = nullptr);
+    void undo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
+              Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
      * Apply redo - restore AFTER states.
      * @param map The map to apply changes to
-     * @param clientData Optional ClientDataService for resolving ItemTypes
-     * @param selection Optional SelectionService to restore selection state
+     * @param itemStore Optional ItemDefinitionStore for resolving ItemTypes
+     * @param selection Optional snapshot provider to restore selection state
      */
-    void redo(ChunkedMap* map, Services::ClientDataService* clientData = nullptr,
-              Services::Selection::SelectionService* selection = nullptr);
+    void redo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
+              Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
      * Get description.
@@ -137,7 +134,7 @@ private:
     // Helper to restore snapshots to map and resolve ItemTypes
     void applySnapshots(ChunkedMap* map, const std::vector<TileSnapshot>& snapshots,
                         const std::vector<size_t>& originalSizes,
-                        Services::ClientDataService* clientData);
+                        const ItemDefinitionStore* itemStore);
     
     // Selection state (optional - only set if selection changed during operation)
     std::optional<Domain::Selection::SelectionSnapshot> selection_before_;

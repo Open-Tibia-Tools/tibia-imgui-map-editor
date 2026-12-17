@@ -75,7 +75,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
 
   // Create map and load OTBM - map is now owned by result
   IO::OtbmReadResult otbm_result = IO::OtbmReader::read(
-      path, client_data_service_.get(),
+      path, client_data_service_ ? &client_data_service_->getItemDefinitionStore() : nullptr,
       [](int percent, const std::string &status) {
         spdlog::debug("Map load: {}% - {}", percent, status);
       });
@@ -180,7 +180,7 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   // Load OTBM using the EXISTING client data - items get correct ItemType
   // pointers
   IO::OtbmReadResult otbm_result = IO::OtbmReader::read(
-      path, existing_client_data, [](int percent, const std::string &status) {
+      path, existing_client_data ? &existing_client_data->getItemDefinitionStore() : nullptr, [](int percent, const std::string &status) {
         spdlog::debug("Map load: {}% - {}", percent, status);
       });
 
@@ -250,7 +250,7 @@ MapLoadingService::loadSecMapCore(const std::filesystem::path &directory,
   current_map_ = std::make_unique<Domain::ChunkedMap>();
 
   IO::SecResult sec_result = IO::SecReader::read(
-      directory, *current_map_, &client_data,
+      directory, *current_map_, &client_data.getItemDefinitionStore(),
       [](int percent, const std::string &status) {
         spdlog::debug("SEC load: {}% - {}", percent, status);
       });

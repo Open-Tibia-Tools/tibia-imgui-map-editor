@@ -1,8 +1,11 @@
 #include "EditorSession.h"
-#include "../Application.h" // For accessing RenderingManager singleton/service if needed, simplified here
+#include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Tile.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PastePreviewProvider.h"
+#include <algorithm>
+#include <unordered_set>
 
 namespace MapEditor::AppLogic {
 
@@ -14,13 +17,100 @@ namespace MapEditor::AppLogic {
 // to know its ID.
 
 EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
-                             SessionID session_id)
-    : document_(std::move(document)), session_id_(session_id) {
-  // Initialize selection adapter with reference to SelectionService
-  selection_adapter_.setService(&document_->getSelectionService());
+                             SessionID session_id,
+                             Services::ClientDataService *client_data)
+    : document_(std::move(document)),
+      selection_service_(
+          std::make_unique<Services::Selection::SelectionService>()),
+      client_data_(client_data), session_id_(session_id) {
+  selection_adapter_.setService(selection_service_.get());
 }
 
 EditorSession::~EditorSession() = default;
+
+void EditorSession::selectRegion(int32_t min_x, int32_t min_y, int32_t max_x,
+                                 int32_t max_y, int16_t z) {
+  if (auto *map = getMap()) {
+    selection_service_->selectRegion(map, min_x, min_y, max_x, max_y, z,
+                                     Domain::Selection::SelectionFilter::all());
+  }
+}
+
+void EditorSession::clearSelection() { selection_service_->clear(); }
+
+void EditorSession::deleteSelection() {
+  auto *map = getMap();
+  if (!map || selection_service_->isEmpty())
+    return;
+
+  auto entries = selection_service_->getAllEntries();
+  if (entries.empty())
+    return;
+
+  std::unordered_set<Domain::Position> affected_positions;
+  for (const auto &entry : entries) {
+    affected_positions.insert(entry.getPosition());
+  }
+
+  auto &history = getHistoryManager();
+  history.beginOperation("Delete selection", Domain::History::ActionType::Delete,
+                         selection_service_.get());
+
+  // Clear selection before deletion to avoid dangling entity pointers
+  selection_service_->clear();
+
+  for (const auto &pos : affected_positions) {
+    history.recordTileBefore(pos, map->getTile(pos));
+  }
+
+  using Domain::Selection::EntityType;
+  for (const auto &entry : entries) {
+    Domain::Tile *tile = map->getTile(entry.getPosition());
+    if (!tile)
+      continue;
+
+    switch (entry.getType()) {
+    case EntityType::Ground:
+      if (tile->hasGround()) tile->removeGround();
+      break;
+    case EntityType::Item:
+      if (const auto *item_ptr = static_cast<const Domain::Item *>(entry.entity_ptr)) {
+        if (tile->getGround() == item_ptr) {
+          tile->removeGround();
+        } else {
+          const auto &items = tile->getItems();
+          if (auto it = std::ranges::find_if(
+                  items, [item_ptr](const auto &ptr) { return ptr.get() == item_ptr; });
+              it != items.end()) {
+            tile->removeItem(static_cast<size_t>(std::distance(items.begin(), it)));
+          }
+        }
+      }
+      break;
+    case EntityType::Creature:
+      if (tile->hasCreature()) tile->removeCreature();
+      break;
+    case EntityType::Spawn:
+      if (tile->hasSpawn()) tile->removeSpawn();
+      break;
+    }
+  }
+
+  history.endOperation(map, selection_service_.get());
+  setModified(true);
+}
+
+std::string EditorSession::undo() {
+  const auto *store =
+      client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  return document_->undo(store, selection_service_.get());
+}
+
+std::string EditorSession::redo() {
+  const auto *store =
+      client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  return document_->redo(store, selection_service_.get());
+}
 
 // NOTE: Most methods are now inlined delegates in the header.
 // Only complex logic remains here.
@@ -65,7 +155,7 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
     return;
 
   auto &history_manager = document_->getHistoryManager();
-  auto &selection_service = document_->getSelectionService();
+  auto &selection_service = *selection_service_;
 
   // Start history operation for paste (with selection state)
   std::string op_name = replace_mode ? "Paste (Replace)" : "Paste tiles";

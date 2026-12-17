@@ -1,6 +1,7 @@
 #include "ImportMapController.h"
 #include "../NotificationHelper.h"
 #include "Rendering/Frame/RenderState.h"
+#include "Services/ClientDataService.h"
 
 namespace MapEditor::Presentation {
 
@@ -20,7 +21,9 @@ void ImportMapController::processResult(const Context &ctx) {
     return;
   }
 
-  auto read_result = IO::OtbmReader::read(options.source_path, ctx.client_data);
+  auto read_result = IO::OtbmReader::read(
+      options.source_path,
+      ctx.client_data ? &ctx.client_data->getItemDefinitionStore() : nullptr);
 
   if (!read_result.success) {
     showError(std::string("Failed to read source map: ") + read_result.error);

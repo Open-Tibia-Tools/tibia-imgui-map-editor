@@ -7,7 +7,7 @@
 #include "Domain/Tile.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Services/ClientDataService.h"
+#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <map>
@@ -23,7 +23,7 @@ namespace {
 // Conversion context passed through write functions
 struct ConversionContext {
     OtbmConversionMode mode = OtbmConversionMode::None;
-    Services::ClientDataService* client_data = nullptr;
+    const Domain::ItemDefinitionStore* client_data = nullptr;
     size_t items_converted = 0;
     size_t items_skipped = 0;
 };
@@ -421,7 +421,7 @@ OtbmWriteResult OtbmWriter::write(
     const std::filesystem::path& path,
     const Domain::ChunkedMap& map,
     OtbmVersion version,
-    Services::ClientDataService* client_data,
+    const Domain::ItemDefinitionStore* client_data,
     OtbmConversionMode conversion_mode,
     Domain::OtbmWriteTarget waypoint_target,
     OtbmWriteProgressCallback progress

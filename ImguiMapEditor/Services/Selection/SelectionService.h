@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/Selection/ISelectionSnapshotProvider.h"
 #include "Domain/Selection/SelectionBucket.h"
 #include "Domain/Selection/SelectionFilter.h"
 #include "Domain/Selection/SelectionSnapshot.h"
@@ -34,10 +35,10 @@ namespace MapEditor::Services::Selection {
  *
  * Thread safety: NOT thread-safe. Caller must synchronize.
  */
-class SelectionService {
+class SelectionService : public Domain::Selection::ISelectionSnapshotProvider {
 public:
   SelectionService() = default;
-  ~SelectionService() = default;
+  ~SelectionService() override = default;
 
   // Non-copyable (owns observers list)
   SelectionService(const SelectionService &) = delete;
@@ -136,13 +137,13 @@ public:
   /**
    * Create a snapshot of current selection state.
    */
-  Domain::Selection::SelectionSnapshot createSnapshot() const;
+  Domain::Selection::SelectionSnapshot createSnapshot() const override;
 
   /**
    * Restore selection from a snapshot.
    * Replaces current selection entirely.
    */
-  void restoreSnapshot(const Domain::Selection::SelectionSnapshot &snapshot);
+  void restoreSnapshot(const Domain::Selection::SelectionSnapshot &snapshot) override;
 
   // === Observer Pattern ===
 
