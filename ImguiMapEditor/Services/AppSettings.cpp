@@ -1,6 +1,6 @@
 #include "AppSettings.h"
 #include "ConfigService.h"
-#include "UI/Core/Theme.h" // needed for ThemeType enum values in constructor
+#include "Core/ThemeType.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {

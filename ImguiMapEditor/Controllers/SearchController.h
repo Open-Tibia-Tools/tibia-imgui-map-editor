@@ -1,9 +1,11 @@
 #pragma once
 #include "Services/Map/MapSearchService.h"
 #include "Services/ViewSettings.h"
-#include <future>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor {
@@ -31,19 +33,11 @@ namespace AppLogic {
 /**
  * Orchestrates search functionality, managing search services and UI widgets.
  *
- * ## Thread Safety — Known Limitation
- *
- * Async searches (searchUniqueAsync, searchTextAsync, etc.) run on background
- * threads via std::async. These read ChunkedMap tiles and items concurrently
- * with the main thread, which may modify tiles during editing (brush strokes,
- * property edits, undo/redo).
- *
- * ChunkedMap is NOT currently synchronized. A data race exists if the user
- * edits tiles while a search is in progress. In practice searches complete in
- * seconds, during which map edits are unlikely. No crashes have been observed.
- *
- * A proper fix would require a read-write lock on ChunkedMap or a snapshot
- * mechanism for searches (follow-up issue).
+ * Incremental searches ("Async" API) scan populated chunks incrementally on the
+ * main thread within a per-frame time budget inside processAsyncSearch().
+ * Because all ChunkedMap reads stay on the main thread, searches are completely
+ * free of data races against live edits, undo/redo, and tab closing, and can be
+ * cancelled instantaneously without blocking.
  */
 class SearchController {
 public:
@@ -90,7 +84,29 @@ public:
     UI::SearchResultsWidget* getSearchResultsWidget() const;
 
 private:
-    template<typename F> void launchAsync(F&& searchFn);
+    struct ChunkRef {
+        int32_t cx = 0;
+        int32_t cy = 0;
+        int16_t z = 0;
+    };
+
+    struct ActiveSearch {
+        const Domain::ChunkedMap* map = nullptr;
+        std::vector<ChunkRef> chunks;
+        size_t next_index = 0;
+        size_t limit = 100000;
+        std::vector<Domain::Search::MapSearchResult> results;
+        std::unordered_set<uint64_t> seen;
+        bool is_multi = false;
+        Services::MapSearchService::MultiQuery multi_query;
+        Services::MapSearchService::SearchCondition condition =
+            Services::MapSearchService::SearchCondition::Unique;
+    };
+
+    void startConditionSearch(Services::MapSearchService::SearchCondition cond,
+                              size_t limit = 100000);
+    std::vector<ChunkRef> collectChunks(const Domain::ChunkedMap& map) const;
+    void finishActiveSearch();
 
     // UI Components (unique_ptr to allow forward declarations in header)
     std::unique_ptr<UI::AdvancedSearchDialog> advanced_search_dialog_;
@@ -102,10 +118,8 @@ private:
     // State tracking
     Services::ClientDataService* current_client_data_ = nullptr;
 
-    // Async search
-    std::future<std::vector<Domain::Search::MapSearchResult>> async_search_future_;
-    bool async_search_active_ = false;
-    const Domain::ChunkedMap* async_search_map_ = nullptr;
+    // Active incremental search (main-thread time-sliced)
+    std::optional<ActiveSearch> active_search_;
 
     // Pending search queue (stored when a new query arrives while one is running)
     struct PendingTextSearch {

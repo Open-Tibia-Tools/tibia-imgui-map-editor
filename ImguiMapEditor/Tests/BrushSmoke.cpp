@@ -1202,27 +1202,27 @@ void requireGroundMultiTileBatchedPlacement(const fs::path &tempDir) {
   writeTextFile(
       brushPath,
       R"xml(<brushes>
-  <brush name="batch-grass" type="ground" lookid="66050" z-order="10">
-    <item id="66050" />
+  <brush name="batch-grass" type="ground" lookid="64050" z-order="10">
+    <item id="64050" />
     <border align="inner" to="batch-dirt">
-      <borderitem edge="n" id="66051" />
-      <borderitem edge="e" id="66052" />
-      <borderitem edge="s" id="66053" />
-      <borderitem edge="w" id="66054" />
+      <borderitem edge="n" id="64051" />
+      <borderitem edge="e" id="64052" />
+      <borderitem edge="s" id="64053" />
+      <borderitem edge="w" id="64054" />
     </border>
     <border align="inner" to="none" id="1" />
   </brush>
-  <brush name="batch-dirt" type="ground" lookid="66060" z-order="5">
-    <item id="66060" />
+  <brush name="batch-dirt" type="ground" lookid="64060" z-order="5">
+    <item id="64060" />
   </brush>
 </brushes>)xml");
 
   MapEditor::Brushes::BrushRegistry localRegistry;
   MapEditor::Brushes::BorderBlock zilchBlock;
-  zilchBlock.addItem(EdgeType::N, 66071, 1);
-  zilchBlock.addItem(EdgeType::E, 66072, 1);
-  zilchBlock.addItem(EdgeType::S, 66073, 1);
-  zilchBlock.addItem(EdgeType::W, 66074, 1);
+  zilchBlock.addItem(EdgeType::N, 64071, 1);
+  zilchBlock.addItem(EdgeType::E, 64072, 1);
+  zilchBlock.addItem(EdgeType::S, 64073, 1);
+  zilchBlock.addItem(EdgeType::W, 64074, 1);
   localRegistry.registerBorderTemplate(1, std::move(zilchBlock));
 
   MapEditor::IO::BrushXmlReader reader({&localRegistry});
@@ -1260,7 +1260,7 @@ void requireGroundMultiTileBatchedPlacement(const fs::path &tempDir) {
   require(grassEastTile != nullptr,
           "batch multitile grass tile missing at 9,8");
 
-  require(tileContainsItemId(*grassEastTile, 66052),
+  require(tileContainsItemId(*grassEastTile, 64052),
           "batch multitile: grass at 9,8 should have inner border to dirt at east");
 
   const auto *grassCornerTile = map.getTile(grass1);
@@ -1268,8 +1268,8 @@ void requireGroundMultiTileBatchedPlacement(const fs::path &tempDir) {
           "batch multitile grass corner tile missing at 8,8");
 
   const bool hasZilchBorder =
-      tileContainsItemId(*grassCornerTile, 66071) ||
-      tileContainsItemId(*grassCornerTile, 66074);
+      tileContainsItemId(*grassCornerTile, 64071) ||
+      tileContainsItemId(*grassCornerTile, 64074);
   require(hasZilchBorder,
           "batch multitile: grass corner should have zilch border against empty");
 }

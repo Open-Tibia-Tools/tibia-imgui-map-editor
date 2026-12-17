@@ -1,12 +1,15 @@
 #pragma once
 #include "Domain/Search/MapSearchResult.h"
 #include "Domain/Search/SearchFilterTypes.h"
+#include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor {
 
 namespace Domain { 
+    class Chunk;
     class ChunkedMap; 
     class Tile;
     class Item;
@@ -29,11 +32,9 @@ enum class MapSearchMode {
 
 /**
  * Service for searching items/creatures ON THE MAP.
- * Iterates map tiles to find matching entities.
- *
- * Methods are read-only (const) and may be called from background threads
- * by SearchController async searches. Callers are responsible for ensuring
- * ChunkedMap is not mutated concurrently. See SearchController for details.
+ * Iterates map tiles on the main thread (either synchronously or via
+ * chunk-by-chunk incremental scanning in SearchController) to stay free of
+ * data races against live ChunkedMap edits.
  */
 class MapSearchService {
 public:
@@ -115,14 +116,36 @@ public:
      */
     std::vector<Domain::Search::MapSearchResult> searchByContainer(size_t limit = 100000) const;
 
+    enum class SearchCondition { Unique, Action, Container, Writeable };
+
+    struct MultiQuery {
+        std::string query_lower;
+        uint16_t search_id = 0;
+        bool is_numeric = false;
+        bool search_items = true;
+        bool search_creatures = true;
+    };
+
+    [[nodiscard]] MultiQuery prepareMultiQuery(
+        const std::string& query, bool search_items, bool search_creatures) const;
+
+    void searchChunkMulti(
+        const Domain::Chunk& chunk, const MultiQuery& q,
+        std::unordered_set<uint64_t>& seen,
+        std::vector<Domain::Search::MapSearchResult>& results,
+        size_t limit) const;
+
+    void searchChunkByCondition(
+        const Domain::Chunk& chunk, SearchCondition cond,
+        std::vector<Domain::Search::MapSearchResult>& results,
+        size_t limit) const;
+
     /**
      * Find all writeable items on the map (non-empty text).
      */
     std::vector<Domain::Search::MapSearchResult> searchByWriteable(size_t limit = 100000) const;
     
 private:
-    enum class SearchCondition { Unique, Action, Container, Writeable };
-
     struct SearchMatch {
         bool matches = false;
         std::string displayName;

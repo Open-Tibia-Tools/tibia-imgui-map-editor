@@ -52,24 +52,7 @@ namespace SemanticColors {
 // ============================================================================
 // Theme selection
 // ============================================================================
-enum class ThemeType {
-    DocumentLight = 0,
-    DocumentDark,
-    DocumentMidnight,
-    MaterialFlat,
-    PhotoshopStyle,
-    Cherry,
-    Darcula,
-    DarculaDarker,
-    LightRounded,
-    SoDarkAccentBlue,
-    SoDarkAccentYellow,
-    SoDarkAccentRed,
-    ShadesOfGray,
-    MicrosoftStyle,
-    WhiteIsWhite,
-    BlackIsBlack
-};
+#include "Core/ThemeType.h"
 
 struct ThemeInfo {
     ThemeType type;

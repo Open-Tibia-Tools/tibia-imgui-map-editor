@@ -8,13 +8,10 @@
 #include <memory>
 #include <vector>
 
-namespace MapEditor::IO {
-    struct InvalidZoneState;
-}
-
 namespace MapEditor {
 namespace Domain {
 
+struct InvalidZoneState;
 class Chunk; // Forward declaration
 
 /**
@@ -203,9 +200,9 @@ public:
   bool hasHookEast() const;
 
   // Opaque OTBM data preservation for unknown attributes/nodes
-  const IO::InvalidZoneState* getOpaqueData() const { return opaque_data_.get(); }
-  IO::InvalidZoneState* getOpaqueData() { return opaque_data_.get(); }
-  void setOpaqueData(std::unique_ptr<IO::InvalidZoneState> data);
+  const InvalidZoneState* getOpaqueData() const { return opaque_data_.get(); }
+  InvalidZoneState* getOpaqueData() { return opaque_data_.get(); }
+  void setOpaqueData(std::unique_ptr<InvalidZoneState> data);
   bool hasOpaqueData() const { return opaque_data_ != nullptr; }
 
   // Parent Chunk (Performance optimization for dirty tracking)
@@ -240,7 +237,7 @@ private:
   std::unique_ptr<Creature> creature_;
 
   // Opaque OTBM data for preserving unknown attributes/nodes
-  std::unique_ptr<IO::InvalidZoneState> opaque_data_;
+  std::unique_ptr<InvalidZoneState> opaque_data_;
 
   // Parent chunk for dirty notification (not owned)
   Chunk *parent_chunk_ = nullptr;

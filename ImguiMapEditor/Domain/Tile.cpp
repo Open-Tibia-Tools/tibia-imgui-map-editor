@@ -1,7 +1,7 @@
 #include "Tile.h"
 #include "ChunkedMap.h" // Needed for Chunk definition
 #include "ItemType.h"
-#include "IO/Otbm/OtbmOpaqueData.h"
+#include "OpaqueTileData.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -51,7 +51,7 @@ void Tile::setZoneBrushId(TileFlag flag, Brushes::BrushId brushId) {
 
 Tile::~Tile() = default;
 
-void Tile::setOpaqueData(std::unique_ptr<IO::InvalidZoneState> data) {
+void Tile::setOpaqueData(std::unique_ptr<InvalidZoneState> data) {
     opaque_data_ = std::move(data);
 }
 
@@ -232,7 +232,7 @@ std::unique_ptr<Tile> Tile::clone() const {
   }
 
   if (opaque_data_) {
-    tile->opaque_data_ = std::make_unique<IO::InvalidZoneState>(*opaque_data_);
+    tile->opaque_data_ = std::make_unique<InvalidZoneState>(*opaque_data_);
   }
 
   return tile;

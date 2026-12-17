@@ -188,6 +188,7 @@ DoorBrush *BrushController::getDoorBrushForType(DoorType type) const {
     case DoorType::Undefined:
       return nullptr;
     }
+  return nullptr;
 }
 
 } // namespace MapEditor::Brushes

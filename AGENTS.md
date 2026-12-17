@@ -106,9 +106,8 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 ## 6. Rendering & Threading Contracts
 
 - **Main thread only**: ALL OpenGL calls, ALL ImGui calls, ALL `ChunkedMap` writes, ALL GPU uploads. Never pass `GLuint` handles to worker threads.
-- **Background threads**: file I/O and sprite decompression (`SpriteLoadQueue` → `SpriteAsyncLoader::process()` → double-buffered `PixelBufferObject` + `SyncHandle` fence → `TextureAtlas`), plus `SearchController` (`std::async`).
-  - *Known race*: `MapSearchService` reads `ChunkedMap` concurrently without a reader-writer lock. Do not add new background map readers without locking or snapshotting.
-  - Any new async system must expose a main-thread `process()` drain called every frame from `Application::update()`.
+- **Background threads**: file I/O and sprite decompression (`SpriteLoadQueue` → `SpriteAsyncLoader::process()` → double-buffered `PixelBufferObject` + `SyncHandle` fence → `TextureAtlas`). Map-wide searches in `SearchController` run as **time-sliced main-thread scans** (chunk-by-chunk, 4 ms frame budget) in `processAsyncSearch()`, avoiding background data races on `ChunkedMap`.
+  - Any new async system must expose a main-thread `process()` drain called every frame from `Application::update()`. Do not read `ChunkedMap` from worker threads without locking or snapshotting.
 - **Golden rendering rule**: `ChunkRenderingStrategy::renderCached()` (VBO / `tile_batch`) and `renderDynamic()` (`sprite_batch`) **must stay pixel-identical**. When changing tile/item rendering, update both paths.
 - **Render loop = no-allocation zone**: reuse pre-allocated vectors, `FrameDataCollector`, and `OverlayCollector`; batch sprites by atlas page via `SpriteBatch` / `SpriteEmitter`; avoid redundant GL state changes or per-frame GL object creation.
 - **Shaders** (`ImguiMapEditor/shaders/`): `tile_batch`, `sprite_batch`, `static_mesh`, `tooltip_bubble`, `color_overlay` (light compositing is inline in `Rendering/Light/LightOverlay.cpp`). Compilation/link failures are fatal.

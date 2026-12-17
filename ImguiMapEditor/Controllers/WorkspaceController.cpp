@@ -1,8 +1,6 @@
 #include "WorkspaceController.h"
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
-#include "Controllers/MapInputController.h"
-#include "Controllers/SearchController.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
 #include "Services/SpriteManager.h"
@@ -19,15 +17,11 @@ WorkspaceController::WorkspaceController(
     UI::MapPanel &map_panel, UI::MinimapWindow &minimap_window,
     UI::BrowseTileWindow &browse_tile_window, UI::TilesetWidget &tileset_widget,
     UI::PaletteWindowManager *palette_window_manager,
-    Brushes::BrushController &brush_controller,
-    AppLogic::SearchController &search_controller,
-    AppLogic::MapInputController &input_controller)
+    Brushes::BrushController &brush_controller, SessionHooks hooks)
     : map_panel_(map_panel), minimap_window_(minimap_window),
       browse_tile_window_(browse_tile_window), tileset_widget_(tileset_widget),
       palette_window_manager_(palette_window_manager),
-      brush_controller_(brush_controller),
-      search_controller_(search_controller),
-      input_controller_(input_controller) {}
+      brush_controller_(brush_controller), hooks_(std::move(hooks)) {}
 
 void WorkspaceController::bindSession(
     AppLogic::EditorSession *session, Services::ClientDataService *client_data,
@@ -48,12 +42,14 @@ void WorkspaceController::bindSession(
     map_panel_.setCameraCenter(*initial_camera_pos);
   }
 
-  // 2. Update InputController
-  input_controller_.setClientDataService(client_data);
-
-  // 3. Update SearchController
-  search_controller_.onMapLoaded(session ? session->getMap() : nullptr,
-                                 client_data, sprite_manager, view_settings);
+  // 2. Notify peer controllers via injected hooks
+  if (hooks_.on_client_data_changed) {
+    hooks_.on_client_data_changed(client_data);
+  }
+  if (hooks_.on_search_map_loaded) {
+    hooks_.on_search_map_loaded(session ? session->getMap() : nullptr,
+                                client_data, sprite_manager, view_settings);
+  }
 
   // 4. Update Minimap
   minimap_window_.setMap(session ? session->getMap() : nullptr, client_data);
@@ -101,18 +97,24 @@ void WorkspaceController::bindSession(
 }
 
 void WorkspaceController::unbindSession() {
-  // Cancel async search and clean up cached results for this session's map
-  if (current_map_) {
-    search_controller_.forgetSessionMap(current_map_);
+  // Cancel incremental search and clean up cached results for this session's map
+  if (current_map_ && hooks_.on_search_forget_map) {
+    hooks_.on_search_forget_map(current_map_);
   }
-  search_controller_.cancelAsyncSearch();
-  search_controller_.onMapLoaded(nullptr, nullptr, nullptr, nullptr);
+  if (hooks_.on_search_cancel) {
+    hooks_.on_search_cancel();
+  }
+  if (hooks_.on_search_map_loaded) {
+    hooks_.on_search_map_loaded(nullptr, nullptr, nullptr, nullptr);
+  }
   current_map_ = nullptr;
 
   map_panel_.setEditorSession(nullptr);
   map_panel_.setClientDataService(nullptr);
 
-  input_controller_.setClientDataService(nullptr);
+  if (hooks_.on_client_data_changed) {
+    hooks_.on_client_data_changed(nullptr);
+  }
 
   minimap_window_.setMap(nullptr, nullptr);
 

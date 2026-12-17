@@ -252,9 +252,9 @@ set(SERVICES_SOURCES
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/MapSearchService.cpp
+    Services/Map/MapSearchItemDb.cpp
     Services/ClipboardService.cpp
     Services/MapMergeService.cpp
-    Services/SessionWiringService.cpp
     Services/SettingsRegistry.cpp
     Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
@@ -343,6 +343,7 @@ set(APPLICATION_SOURCES
     Application/Selection/FloorScopeHelper.cpp
     Application/Selection/LassoSelectionProcessor.cpp
     Application/SessionLifecycleManager.cpp
+    Application/SessionWiringService.cpp
     Application/UIFactory.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
 )

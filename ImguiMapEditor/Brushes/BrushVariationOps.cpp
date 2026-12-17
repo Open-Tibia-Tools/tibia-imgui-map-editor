@@ -235,6 +235,7 @@ bool BrushController::usesPreciseMutationNotifications() const {
   case BrushType::Placeholder:
     return false;
   }
+  return false;
 }
 
 } // namespace MapEditor::Brushes

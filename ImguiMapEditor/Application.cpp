@@ -17,7 +17,7 @@
 #include "Controllers/SimulationController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "Services/SessionWiringService.h"
+#include "Application/SessionWiringService.h"
 
 // Domain & Rendering
 #include "Domain/ChunkedMap.h"

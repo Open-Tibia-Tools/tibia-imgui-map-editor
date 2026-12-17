@@ -393,8 +393,8 @@ void requireDragPaintsAllTiles(MapEditor::Domain::ChunkedMap &map,
 
   // Apply via history so we can also exercise undo/redo.
   std::vector<MapEditor::Domain::Position> changed;
-  MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(
-      engine, map, history, intent, &changed);
+  using PMR = MapEditor::Services::Autoborder::PlannedMutationResult;
+  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, &changed) == PMR::Applied, "drag paint did not apply");
   require(!changed.empty(), "drag paint did not produce any changed positions");
 
   for (const auto &pos : painted) {
@@ -605,8 +605,8 @@ void requireUndoRedoRoundTrip(
   intent.mode = MapEditor::Services::Autoborder::PlacementMode::Draw;
   intent.positions = {pos};
   history.beginOperation("carpet paint", MapEditor::Domain::History::ActionType::Draw);
-  MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(
-      engine, map, history, intent, nullptr);
+  using PMR = MapEditor::Services::Autoborder::PlannedMutationResult;
+  require(MapEditor::Services::Autoborder::applyPlannedIntentWithHistory(engine, map, history, intent, nullptr) == PMR::Applied, "carpet paint did not apply");
   history.endOperation(&map);
   require(history.canUndo(), "carpet paint did not record an undo entry");
   require(!history.undo(&map).empty(), "carpet undo failed");

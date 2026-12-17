@@ -147,12 +147,32 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       components.clipboard_service.get());
 
   // Initialize WorkspaceController (Extracted from Application.cpp)
+  auto *search_ctrl = components.search_controller.get();
+  auto *input_ctrl = components.input_controller.get();
+  Presentation::WorkspaceController::SessionHooks workspace_hooks{
+      .on_client_data_changed =
+          [input_ctrl](Services::ClientDataService *data) {
+            input_ctrl->setClientDataService(data);
+          },
+      .on_search_map_loaded =
+          [search_ctrl](Domain::ChunkedMap *map,
+                        Services::ClientDataService *data,
+                        Services::SpriteManager *sprites,
+                        Services::ViewSettings *view) {
+            search_ctrl->onMapLoaded(map, data, sprites, view);
+          },
+      .on_search_forget_map =
+          [search_ctrl](const Domain::ChunkedMap *map) {
+            search_ctrl->forgetSessionMap(map);
+          },
+      .on_search_cancel = [search_ctrl]() { search_ctrl->cancelAsyncSearch(); },
+  };
   components.workspace_controller =
       std::make_unique<Presentation::WorkspaceController>(
           *components.map_panel, *components.minimap_window,
           *components.browse_tile_window, *components.tileset_widget,
           components.palette_window_manager.get(), ctx.brush_controller,
-          *components.search_controller, *components.input_controller);
+          std::move(workspace_hooks));
 
   return components;
 }

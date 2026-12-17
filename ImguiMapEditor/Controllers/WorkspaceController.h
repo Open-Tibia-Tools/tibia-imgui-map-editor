@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 
 // Forward declarations
@@ -36,11 +37,6 @@ class TilesetWidget;
 class PaletteWindowManager;
 } // namespace MapEditor::UI
 
-namespace MapEditor::AppLogic {
-class SearchController;
-class MapInputController;
-} // namespace MapEditor::AppLogic
-
 namespace MapEditor::Brushes {
 class BrushController;
 }
@@ -54,14 +50,22 @@ namespace MapEditor::Presentation {
  */
 class WorkspaceController {
 public:
+  struct SessionHooks {
+    std::function<void(Services::ClientDataService *)> on_client_data_changed;
+    std::function<void(Domain::ChunkedMap *, Services::ClientDataService *,
+                       Services::SpriteManager *, Services::ViewSettings *)>
+        on_search_map_loaded;
+    std::function<void(const Domain::ChunkedMap *)> on_search_forget_map;
+    std::function<void()> on_search_cancel;
+  };
+
   WorkspaceController(UI::MapPanel &map_panel,
                       UI::MinimapWindow &minimap_window,
                       UI::BrowseTileWindow &browse_tile_window,
                       UI::TilesetWidget &tileset_widget,
                       UI::PaletteWindowManager *palette_window_manager,
                       Brushes::BrushController &brush_controller,
-                      AppLogic::SearchController &search_controller,
-                      AppLogic::MapInputController &input_controller);
+                      SessionHooks hooks);
 
   /**
    * Bind the workspace tools to a new active session.
@@ -89,8 +93,7 @@ private:
   UI::TilesetWidget &tileset_widget_;
   UI::PaletteWindowManager *palette_window_manager_ = nullptr;
   Brushes::BrushController &brush_controller_;
-  AppLogic::SearchController &search_controller_;
-  AppLogic::MapInputController &input_controller_;
+  SessionHooks hooks_;
   const Domain::ChunkedMap* current_map_ = nullptr;
 };
 

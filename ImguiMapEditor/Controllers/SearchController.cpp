@@ -5,7 +5,9 @@
 #include "UI/Widgets/SearchResultsWidget.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Search/MapSearchResult.h"
-#include <ranges>
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <spdlog/spdlog.h>
 namespace MapEditor {
 namespace AppLogic {
@@ -31,17 +33,33 @@ SearchController::~SearchController() = default;
 UI::AdvancedSearchDialog* SearchController::getAdvancedSearchDialog() const { return advanced_search_dialog_.get(); }
 UI::SearchResultsWidget* SearchController::getSearchResultsWidget() const { return search_results_widget_.get(); }
 
-template<typename F>
-void SearchController::launchAsync(F&& searchFn) {
-    if (!map_search_service_ || async_search_active_) return;
-    async_search_map_ = map_search_service_->getMapAddr();
-    async_search_future_ = std::async(std::launch::async,
-        [fn = std::forward<F>(searchFn)]() {
-            auto results = fn();
-            sortResultsByName(results);
-            return results;
+std::vector<SearchController::ChunkRef> SearchController::collectChunks(
+    const Domain::ChunkedMap& map) const {
+    std::vector<ChunkRef> chunks;
+    map.forEachChunk([&](const Domain::Chunk* chunk, int z) {
+        if (!chunk) return;
+        chunks.push_back(ChunkRef{
+            chunk->world_x >> 5,
+            chunk->world_y >> 5,
+            static_cast<int16_t>(z),
         });
-    async_search_active_ = true;
+    });
+    return chunks;
+}
+
+void SearchController::startConditionSearch(
+    Services::MapSearchService::SearchCondition cond, size_t limit) {
+    if (!map_search_service_ || active_search_.has_value()) return;
+    const auto* map = map_search_service_->getMapAddr();
+    if (!map) return;
+
+    ActiveSearch state;
+    state.map = map;
+    state.chunks = collectChunks(*map);
+    state.limit = limit;
+    state.is_multi = false;
+    state.condition = cond;
+    active_search_ = std::move(state);
 }
 
 void SearchController::onMapLoaded(
@@ -87,78 +105,102 @@ void SearchController::onMapLoaded(
 }
 
 void SearchController::searchUniqueAsync() {
-    launchAsync([s = map_search_service_.get()]() { return s->searchByUnique(); });
+    startConditionSearch(Services::MapSearchService::SearchCondition::Unique);
 }
 void SearchController::searchActionAsync() {
-    launchAsync([s = map_search_service_.get()]() { return s->searchByAction(); });
+    startConditionSearch(Services::MapSearchService::SearchCondition::Action);
 }
 void SearchController::searchContainerAsync() {
-    launchAsync([s = map_search_service_.get()]() { return s->searchByContainer(); });
+    startConditionSearch(Services::MapSearchService::SearchCondition::Container);
 }
 void SearchController::searchWriteableAsync() {
-    launchAsync([s = map_search_service_.get()]() { return s->searchByWriteable(); });
+    startConditionSearch(Services::MapSearchService::SearchCondition::Writeable);
 }
 
 void SearchController::searchTextAsync(const std::string& query, bool search_items, bool search_creatures) {
     if (!map_search_service_ || query.empty()) return;
 
-    if (async_search_active_) {
+    if (active_search_.has_value()) {
         pending_text_search_ = PendingTextSearch{query, search_items, search_creatures};
         return;
     }
 
-    launchAsync([service = map_search_service_.get(), query, search_items, search_creatures]() {
-        return service->searchMulti(query, search_items, search_creatures);
-    });
+    const auto* map = map_search_service_->getMapAddr();
+    if (!map) return;
+
+    ActiveSearch state;
+    state.map = map;
+    state.chunks = collectChunks(*map);
+    state.limit = 100000;
+    state.is_multi = true;
+    state.multi_query = map_search_service_->prepareMultiQuery(query, search_items, search_creatures);
+    active_search_ = std::move(state);
 }
 
 void SearchController::forgetSessionMap(const Domain::ChunkedMap* map) {
+    if (active_search_ && active_search_->map == map) {
+        cancelAsyncSearch();
+    }
     if (search_results_widget_) {
         search_results_widget_->forgetMap(map);
     }
 }
 
 void SearchController::cancelAsyncSearch() {
-    if (async_search_active_ && async_search_future_.valid()) {
-        async_search_future_.wait();
-        async_search_active_ = false;
-    }
+    active_search_.reset();
+    pending_text_search_.reset();
 }
 
-void SearchController::processAsyncSearch() {
-    if (!async_search_active_ || !async_search_future_.valid()) return;
+void SearchController::finishActiveSearch() {
+    auto state = std::move(*active_search_);
+    active_search_.reset();
 
-    auto status = async_search_future_.wait_for(std::chrono::seconds(0));
-    if (status != std::future_status::ready) return;
-
-    try {
-        auto results = async_search_future_.get();
-        // Drop stale results if the session map changed while search was running
-        const Domain::ChunkedMap* current_map = map_search_service_ ? map_search_service_->getMapAddr() : nullptr;
-        if (async_search_map_ && async_search_map_ != current_map) {
-            async_search_active_ = false;
-            async_search_map_ = nullptr;
-            return;
-        }
+    const Domain::ChunkedMap* current_map = map_search_service_ ? map_search_service_->getMapAddr() : nullptr;
+    if (state.map == current_map) {
+        sortResultsByName(state.results);
         if (search_results_widget_) {
-            search_results_widget_->setResults(results);
+            search_results_widget_->setResults(state.results);
         }
-    } catch (const std::exception& e) {
-        spdlog::error("Async search failed: {}", e.what());
-    } catch (...) {
-        // Catch-all safety net — prevents exceptions from the background
-        // thread escaping into the main loop's update() and crashing the app.
-        spdlog::error("Async search failed: unknown error");
     }
 
-    async_search_active_ = false;
-    async_search_map_ = nullptr;
-
-    // Launch pending search if queued
     if (pending_text_search_) {
         auto pending = std::move(*pending_text_search_);
         pending_text_search_.reset();
         searchTextAsync(pending.query, pending.search_items, pending.search_creatures);
+    }
+}
+
+void SearchController::processAsyncSearch() {
+    if (!active_search_ || !map_search_service_) return;
+
+    auto& state = *active_search_;
+    const Domain::ChunkedMap* current_map = map_search_service_->getMapAddr();
+    if (!current_map || state.map != current_map) {
+        cancelAsyncSearch();
+        return;
+    }
+
+    constexpr auto kFrameBudget = std::chrono::milliseconds(4);
+    const auto start = std::chrono::steady_clock::now();
+
+    while (state.next_index < state.chunks.size() && state.results.size() < state.limit) {
+        const auto& ref = state.chunks[state.next_index++];
+        if (const auto* chunk = current_map->getChunk(ref.cx, ref.cy, ref.z)) {
+            if (state.is_multi) {
+                map_search_service_->searchChunkMulti(
+                    *chunk, state.multi_query, state.seen, state.results, state.limit);
+            } else {
+                map_search_service_->searchChunkByCondition(
+                    *chunk, state.condition, state.results, state.limit);
+            }
+        }
+        if (std::chrono::steady_clock::now() - start >= kFrameBudget) {
+            break;
+        }
+    }
+
+    if (state.next_index >= state.chunks.size() || state.results.size() >= state.limit) {
+        finishActiveSearch();
     }
 }
 

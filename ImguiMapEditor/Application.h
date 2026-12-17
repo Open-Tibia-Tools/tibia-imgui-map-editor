@@ -24,7 +24,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Application/Frame/RenderOrchestrator.h"
 #include "Rendering/Frame/RenderingManager.h"
-#include "Services/SessionWiringService.h"
+#include "Application/SessionWiringService.h"
 #include "Services/SettingsRegistry.h"
 #include "UI/Widgets/TilesetWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
