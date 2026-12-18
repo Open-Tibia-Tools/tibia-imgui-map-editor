@@ -575,6 +575,17 @@ add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LA
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
 add_tme_test(Gate2RegressionTests Tests/Gate2RegressionTests.cpp SOURCE_DIR_MACRO GATE2_TESTS_SOURCE_DIR LABELS core io services ui)
+add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gl)
+add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gl)
+add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
+
+# Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
+add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+apply_tme_warnings(PerformanceBenchmark)
+target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
+if(WIN32)
+    target_link_libraries(PerformanceBenchmark PRIVATE psapi)
+endif()
 
 if(TME_ENABLE_PCH)
     target_precompile_headers(TibiaMapEditorCore PRIVATE
