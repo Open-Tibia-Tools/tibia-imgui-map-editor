@@ -36,13 +36,16 @@ void LightingPass::render(const RenderContext &context) {
   FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
       context.current_floor, show_all_floors);
 
-  // Invalidate if floor range changed (e.g., toggling show_all_floors)
-  if (floor_range.start_z != last_start_floor_ || 
-      floor_range.super_end_z != last_end_floor_) {
+  // LightCache keys grids by current_floor (which uniquely determines
+  // floor_range for a given show_all_floors setting), so only invalidate
+  // when show_all_floors itself toggles — never on routine floor switches.
+  // Tracked per-tab on RenderState (LightingPass is shared across tabs).
+  const int8_t show_all_flag = show_all_floors ? 1 : 0;
+  if (context.state.last_show_all_floors != -1 &&
+      show_all_flag != context.state.last_show_all_floors) {
     context.state.light_manager->invalidateAll();
-    last_start_floor_ = floor_range.start_z;
-    last_end_floor_ = floor_range.super_end_z;
   }
+  context.state.last_show_all_floors = show_all_flag;
 
   context.state.light_manager->render(
       context.map, context.viewport_width, context.viewport_height,

@@ -1,81 +1,107 @@
 #pragma once
-#include "LightCache.h"
-#include "LightTexture.h"
-#include "LightOverlay.h"
-#include "LightGatherer.h"
+
 #include "Domain/ChunkedMap.h"
 #include "Domain/LightTypes.h"
+#include "LightCache.h"
+#include "LightGatherer.h"
+#include "LightOverlay.h"
+#include "LightTexture.h"
+#include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace MapEditor {
 namespace Services {
-    class ClientDataService;
+class ClientDataService;
 }
 
 namespace Rendering {
 
 class LightManager {
 public:
-    LightManager(Services::ClientDataService* client_data);
-    ~LightManager();
+  explicit LightManager(Services::ClientDataService *client_data);
+  ~LightManager();
 
-    // Non-copyable
-    LightManager(const LightManager&) = delete;
-    LightManager& operator=(const LightManager&) = delete;
+  LightManager(const LightManager &) = delete;
+  LightManager &operator=(const LightManager &) = delete;
 
-    bool initialize();
+  bool initialize();
 
-    /**
-     * Render the light overlay for the current viewport.
-     * 
-     * @param start_floor First floor to gather lights from (highest Z)
-     * @param end_floor Last floor to gather lights from (lowest Z)
-     *                  When start_floor == end_floor, only that floor is used
-     */
-    void render(const MapEditor::Domain::ChunkedMap& map,
-                int viewport_width, int viewport_height,
-                float camera_x, float camera_y, 
-                float zoom, int current_floor,
-                int start_floor, int end_floor,
-                const MapEditor::Domain::LightConfig& config);
+  void render(const Domain::ChunkedMap &map, int viewport_width,
+              int viewport_height, float camera_x, float camera_y, float zoom,
+              int current_floor, int start_floor, int end_floor,
+              const Domain::LightConfig &config);
 
-    /**
-     * Invalidate light cache for a specific tile position.
-     * Should be called when tiles change.
-     */
-    void invalidateTile(int32_t x, int32_t y);
+  void invalidateTile(int32_t x, int32_t y);
+  void invalidateChunk(int32_t chunk_x, int32_t chunk_y, int16_t floor);
+  void invalidateAll();
 
-    /**
-     * Invalidate all light cache (e.g. ambient light change).
-     */
-    void invalidateAll();
+  const LightCache *getCache() const { return cache_.get(); }
 
 private:
-    void computeChunkLight(CachedLightGrid& grid, 
-                           const std::vector<MapEditor::Domain::LightSource>& lights,
-                           const MapEditor::Domain::LightConfig& config,
-                           int32_t chunk_x, int32_t chunk_y);
+  struct LightWorkerPool;
+  struct alignas(64) ColdGridJob {
+    int32_t cx = 0;
+    int32_t cy = 0;
+    CachedLightGrid grid{};
+    std::vector<Domain::LightSource> lights;
+  };
 
-    Services::ClientDataService* client_data_;
-    
-    std::unique_ptr<LightCache> cache_;
-    std::unique_ptr<LightTexture> texture_;
-    std::unique_ptr<LightOverlay> overlay_;
-    std::unique_ptr<LightGatherer> gatherer_;
+  static void computeChunkLight(CachedLightGrid &grid,
+                                const std::vector<Domain::LightSource> &lights,
+                                const Domain::LightConfig &config,
+                                int32_t chunk_x, int32_t chunk_y);
 
-    std::vector<uint8_t> viewport_buffer_;
+  void prepareSourcesAndComputeChunks(
+      const Domain::ChunkedMap &map,
+      const std::vector<std::pair<int32_t, int32_t>> &cold_coords,
+      int current_floor, int start_floor, int end_floor,
+      const Domain::LightConfig &config);
 
-    // State tracking for optimization
-    int last_start_x_ = 0;
-    int last_start_y_ = 0;
-    int last_width_tiles_ = 0;
-    int last_height_tiles_ = 0;
-    int last_floor_ = -1;
-    int last_start_floor_ = -1;
-    int last_end_floor_ = -1;
-    MapEditor::Domain::LightConfig last_config_;
-    bool force_update_ = true;
+  void copyChunkToBuffer(const CachedLightGrid &grid, int32_t cx, int32_t cy,
+                         int32_t base_cx, int32_t base_cy, int dst_width_tiles,
+                         std::vector<uint8_t> &dst) const;
+
+  void applyOverlay(int viewport_width, int viewport_height, float camera_x,
+                    float camera_y, float zoom);
+
+  void markDirtyChunkBox(int32_t cx, int32_t cy);
+
+  Services::ClientDataService *client_data_ = nullptr;
+
+  std::unique_ptr<LightCache> cache_;
+  std::unique_ptr<LightTexture> texture_;
+  std::unique_ptr<LightOverlay> overlay_;
+  std::unique_ptr<LightGatherer> gatherer_;
+  std::unique_ptr<LightWorkerPool> worker_pool_;
+
+  std::vector<uint8_t> viewport_buffer_;
+  std::vector<uint8_t> subrect_scratch_;
+  std::vector<std::pair<int32_t, int32_t>> cold_coords_scratch_;
+  std::vector<LightGatherer::ColdSourceJob> source_jobs_scratch_;
+  std::vector<ColdGridJob> grid_jobs_scratch_;
+
+  int32_t tex_chunk_start_x_ = 0;
+  int32_t tex_chunk_end_x_ = -1;
+  int32_t tex_chunk_start_y_ = 0;
+  int32_t tex_chunk_end_y_ = -1;
+  int32_t tex_start_x_ = 0;
+  int32_t tex_start_y_ = 0;
+  int tex_w_ = 0;
+  int tex_h_ = 0;
+  bool tex_valid_ = false;
+
+  bool has_dirty_chunks_ = false;
+  int32_t dirty_min_cx_ = 0;
+  int32_t dirty_max_cx_ = -1;
+  int32_t dirty_min_cy_ = 0;
+  int32_t dirty_max_cy_ = -1;
+
+  int last_floor_ = -1;
+  int last_start_floor_ = -1;
+  int last_end_floor_ = -1;
+  Domain::LightConfig last_config_{};
+  bool force_update_ = true;
 };
 
 } // namespace Rendering

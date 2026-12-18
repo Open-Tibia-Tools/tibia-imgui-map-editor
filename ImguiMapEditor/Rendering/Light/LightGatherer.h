@@ -1,79 +1,90 @@
 #pragma once
 
-#include <vector>
-#include <cstdint>
+#include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/LightTypes.h"
+#include <cstdint>
+#include <vector>
+
 namespace MapEditor {
 
 namespace Services {
-    class ClientDataService;
+class ClientDataService;
 }
 
 namespace Rendering {
 
 /**
- * Collects light sources from visible tiles.
- * 
- * Single responsibility: iterate chunks/tiles and extract
- * light data from items that have light properties.
+ * Collects light sources from visible chunks.
+ *
+ * Maintains a content_version_-tracked per-chunk source cache so each chunk is
+ * scanned at most once instead of 9x per floor across neighbor windows.
  */
 class LightGatherer {
 public:
-    /**
-     * Clear all collected lights for a new frame.
-     */
-    void clear();
-    
-    /**
-     * Gather all light sources relevant to a specific chunk.
-     * scans the target chunk AND its 8 neighbors (3x3 grid) to account for light spilling.
-     */
-    void gatherForChunk(
-        const MapEditor::Domain::ChunkedMap& map,
-        int32_t chunk_x, int32_t chunk_y,
-        Services::ClientDataService* client_data,
-        int16_t floor);
-    
-    /**
-     * Gather all light sources from multiple floors for a specific chunk.
-     * Applies isometric offset to light positions based on floor difference.
-     * 
-     * @param map The map to gather lights from
-     * @param chunk_x Chunk X coordinate
-     * @param chunk_y Chunk Y coordinate
-     * @param client_data Client data service for item type lookup
-     * @param start_floor First floor to gather from (highest Z)
-     * @param end_floor Last floor to gather from (lowest Z)
-     */
-    void gatherForChunkMultiFloor(
-        const MapEditor::Domain::ChunkedMap& map,
-        int32_t chunk_x, int32_t chunk_y,
-        Services::ClientDataService* client_data,
-        int16_t start_floor,
-        int16_t end_floor);
-    
-    /**
-     * Get the collected light sources.
-     */
-    const std::vector<MapEditor::Domain::LightSource>& getLights() const { return lights_; }
-    
-    /**
-     * Get number of light sources collected.
-     */
-    size_t getLightCount() const { return lights_.size(); }
+  static constexpr size_t MAX_SOURCE_CHUNKS = 32768u;
+
+  struct ColdSourceJob {
+    int32_t cx = 0;
+    int32_t cy = 0;
+    int16_t floor = 0;
+    const Domain::Chunk *chunk = nullptr;
+    std::vector<Domain::LightSource> sources;
+  };
+
+  static void extractChunkLights(const Domain::Chunk &chunk,
+                                 const Services::ClientDataService *client_data,
+                                 int16_t floor,
+                                 std::vector<Domain::LightSource> &out);
+
+  void collectColdSourceJobs(const Domain::ChunkedMap &map, int32_t min_cx,
+                             int32_t min_cy, int32_t max_cx, int32_t max_cy,
+                             int16_t start_floor, int16_t end_floor,
+                             std::vector<ColdSourceJob> &out_jobs);
+
+  void commitSourceJobs(std::vector<ColdSourceJob> &jobs);
+
+  void gatherForChunkFromCache(
+      int32_t cx, int32_t cy, int16_t start_floor, int16_t end_floor,
+      std::vector<Domain::LightSource> &out_lights) const;
+
+  void clearSourceCache() { source_cache_.clear(); }
+
+  void clear();
+
+  void gatherForChunk(const Domain::ChunkedMap &map, int32_t chunk_x,
+                      int32_t chunk_y, Services::ClientDataService *client_data,
+                      int16_t floor);
+
+  void gatherForChunkMultiFloor(const Domain::ChunkedMap &map, int32_t chunk_x,
+                                int32_t chunk_y,
+                                Services::ClientDataService *client_data,
+                                int16_t start_floor, int16_t end_floor);
+
+  const std::vector<Domain::LightSource> &getLights() const { return lights_; }
+  size_t getLightCount() const { return lights_.size(); }
 
 private:
-    /**
-     * Helper to gather lights from a single neighbor chunk on a specific floor.
-     */
-    void gatherLightsFromNeighborChunk(
-        const MapEditor::Domain::ChunkedMap& map,
-        int32_t target_cx, int32_t target_cy,
-        Services::ClientDataService* client_data,
-        int16_t floor, int32_t floor_offset);
+  struct CachedChunkSources {
+    uint32_t content_version = 0;
+    std::vector<Domain::LightSource> sources;
+  };
 
-    std::vector<MapEditor::Domain::LightSource> lights_;
+  static uint64_t chunkKey(int32_t x, int32_t y, int16_t z) {
+    uint64_t key = 0;
+    key |= (static_cast<uint64_t>(x + 0x800000) & 0xFFFFFFu) << 32;
+    key |= (static_cast<uint64_t>(y + 0x800000) & 0xFFFFFFu) << 8;
+    key |= static_cast<uint64_t>(static_cast<uint8_t>(z));
+    return key;
+  }
+
+  void gatherLightsFromNeighborChunk(const Domain::ChunkedMap &map,
+                                     int32_t target_cx, int32_t target_cy,
+                                     Services::ClientDataService *client_data,
+                                     int16_t floor, int32_t floor_offset);
+
+  Core::FlatHashMap<uint64_t, CachedChunkSources> source_cache_;
+  std::vector<Domain::LightSource> lights_;
 };
 
 } // namespace Rendering

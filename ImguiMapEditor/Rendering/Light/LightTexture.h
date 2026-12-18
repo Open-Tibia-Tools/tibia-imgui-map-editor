@@ -1,57 +1,67 @@
 #pragma once
 
-#include <vector>
 #include <cstdint>
+#include <glm/vec2.hpp>
+#include <vector>
 
 namespace MapEditor {
 namespace Rendering {
 
 /**
- * Manages the light map texture.
- * 
- * Computes per-tile light values on CPU and uploads to GPU.
- * The texture is then used for multiply-blend overlay.
+ * Manages the light map GPU texture with monotonic 256-aligned backing storage
+ * to avoid glTexImage2D reallocations during zoom changes and support dirty
+ * sub-rectangle uploads during brush edits.
  */
 class LightTexture {
 public:
-    LightTexture();
-    ~LightTexture();
-    
-    // Non-copyable
-    LightTexture(const LightTexture&) = delete;
-    LightTexture& operator=(const LightTexture&) = delete;
-    
-    /**
-     * Initialize OpenGL resources.
-     * @return true if initialization succeeded
-     */
-    bool initialize();
-    
-    /**
-     * Upload pre-computed light data to GPU texture.
-     * @param buffer RGBA pixel data
-     * @param width Width in pixels
-     * @param height Height in pixels
-     */
-    void upload(const std::vector<uint8_t>& buffer, int width, int height);
-    
-    /**
-     * Get the OpenGL texture ID.
-     */
-    uint32_t getTextureId() const { return texture_id_; }
-    
-    /**
-     * Get texture dimensions.
-     */
-    int getWidth() const { return width_; }
-    int getHeight() const { return height_; }
+  LightTexture();
+  ~LightTexture();
+
+  LightTexture(const LightTexture &) = delete;
+  LightTexture &operator=(const LightTexture &) = delete;
+
+  bool initialize();
+
+  void upload(const std::vector<uint8_t> &buffer, int width, int height);
+  void uploadSubRect(const uint8_t *rgba_data, int x, int y, int w, int h);
+
+  uint32_t getTextureId() const { return texture_id_; }
+  int getWidth() const { return width_; }
+  int getHeight() const { return height_; }
+  int getAllocWidth() const { return alloc_width_; }
+  int getAllocHeight() const { return alloc_height_; }
+
+  glm::vec2 getUvScale() const {
+    if (alloc_width_ <= 0 || alloc_height_ <= 0) {
+      return {1.0f, 1.0f};
+    }
+    return {static_cast<float>(width_) / static_cast<float>(alloc_width_),
+            static_cast<float>(height_) / static_cast<float>(alloc_height_)};
+  }
+
+  glm::vec2 getUvMin() const {
+    if (alloc_width_ <= 0 || alloc_height_ <= 0) {
+      return {0.0f, 0.0f};
+    }
+    return {0.5f / static_cast<float>(alloc_width_),
+            0.5f / static_cast<float>(alloc_height_)};
+  }
+
+  glm::vec2 getUvMax() const {
+    if (alloc_width_ <= 0 || alloc_height_ <= 0 || width_ <= 0 || height_ <= 0) {
+      return {1.0f, 1.0f};
+    }
+    return {(static_cast<float>(width_) - 0.5f) / static_cast<float>(alloc_width_),
+            (static_cast<float>(height_) - 0.5f) / static_cast<float>(alloc_height_)};
+  }
 
 private:
-    uint32_t texture_id_ = 0;
-    int width_ = 0;
-    int height_ = 0;
-    std::vector<uint8_t> buffer_;  // RGBA buffer
-    bool initialized_ = false;
+  uint32_t texture_id_ = 0;
+  int width_ = 0;
+  int height_ = 0;
+  int alloc_width_ = 0;
+  int alloc_height_ = 0;
+  bool initialized_ = false;
 };
 
 } // namespace Rendering

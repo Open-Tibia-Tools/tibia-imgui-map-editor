@@ -1,190 +1,196 @@
 #include "LightGatherer.h"
-#include "Services/ClientDataService.h"
-#include "Domain/Tile.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include <spdlog/spdlog.h>
+#include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
 
 namespace MapEditor {
 namespace Rendering {
 
-void LightGatherer::clear() {
-    lights_.clear();
+namespace {
+
+constexpr int GROUND_LAYER = 7;
+
+inline void collectLightsFromChunk(const Domain::Chunk *chunk,
+                                   const Services::ClientDataService *client_data,
+                                   int16_t floor, int32_t floor_offset,
+                                   std::vector<Domain::LightSource> &out) {
+  if (!chunk || chunk->isEmpty()) {
+    return;
+  }
+
+  chunk->forEachTile([&](const Domain::Tile *tile) {
+    if (!tile || tile->getZ() != floor) {
+      return;
+    }
+
+    const int32_t adj_x = tile->getX() - floor_offset;
+    const int32_t adj_y = tile->getY() - floor_offset;
+
+    auto checkItem = [&](const Domain::Item *item) {
+      if (!item) {
+        return;
+      }
+      const Domain::ItemType *t = item->getType();
+      if (!t && client_data) {
+        t = client_data->getItemTypeByServerId(item->getServerId());
+      }
+      if (t && t->light_level > 0) {
+        out.emplace_back(Domain::LightSource{
+            .x = adj_x,
+            .y = adj_y,
+            .color = t->light_color,
+            .intensity = t->light_level,
+        });
+      }
+    };
+
+    checkItem(tile->getGround());
+    for (const auto &item_ptr : tile->getItems()) {
+      checkItem(item_ptr.get());
+    }
+  });
 }
 
-void LightGatherer::gatherForChunk(
-    const Domain::ChunkedMap& map,
-    int32_t chunk_x, int32_t chunk_y,
-    Services::ClientDataService* client_data,
-    int16_t floor)
-{
-    if (!client_data) return;
-    
-    // We need to check the target chunk AND its 8 neighbors (3x3 grid)
-    // because a light in a neighbor might spill into this chunk.
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
-            // Get visible chunks directly from the map using exact chunk coordinates
-            // Note: ChunkedMap doesn't expose "getChunk(cx, cy)" publicly in the interface I saw earlier,
-            // but it has `getVisibleChunks` which takes pixel/tile coords.
-            // Let's use tile coordinates to find the chunks.
-            
-            int32_t target_cx = chunk_x + dx;
-            int32_t target_cy = chunk_y + dy;
-            
-            // Calculate world tile coordinates for this chunk
-            int32_t tile_start_x = target_cx * Domain::Chunk::SIZE;
-            int32_t tile_start_y = target_cy * Domain::Chunk::SIZE;
-            int32_t tile_end_x = tile_start_x + Domain::Chunk::SIZE;
-            int32_t tile_end_y = tile_start_y + Domain::Chunk::SIZE;
-            
-            // Efficiently get the single chunk for this region (or just iterate tiles if API limits)
-            // The existing `getVisibleChunks` returns a vector. Let's use that.
-            std::vector<Domain::Chunk*> chunks;
-            map.getVisibleChunks(tile_start_x, tile_start_y, tile_end_x - 1, tile_end_y - 1, floor, chunks);
-            
-            for (Domain::Chunk* chunk : chunks) {
-                // Ensure we are processing the correct chunk (getVisibleChunks might return overlaps if not careful, 
-                // but with exact coordinates it should be 1 chunk)
-                if (!chunk) continue;
-                
-                chunk->forEachTile([&](const Domain::Tile* tile) {
-                    if (!tile || tile->getZ() != floor) return;
-                    
-                    int32_t tile_x = tile->getX();
-                    int32_t tile_y = tile->getY();
-                    
-                    // Check ground item for light
-                    const Domain::Item* ground = tile->getGround();
-                    if (ground) {
-                        const Domain::ItemType* item_type = client_data->getItemTypeByServerId(ground->getServerId());
-                        if (item_type && item_type->light_level > 0) {
-                            Domain::LightSource light;
-                            light.x = tile_x;
-                            light.y = tile_y;
-                            light.color = item_type->light_color;
-                            light.intensity = item_type->light_level;
-                            lights_.push_back(light);
-                            
-                            // Check for invalid color
-                            if (light.color == 0) {
-                                // spdlog::warn("Light source with NO COLOR (Index 0) found at {},{}: ItemID {}, Level {}", tile_x, tile_y, ground->getServerId(), light.intensity);
-                            } else {
-                                // spdlog::debug("Light found at {},{}: ItemID {}, Level {}, Color {}", tile_x, tile_y, ground->getServerId(), light.intensity, light.color);
-                            }
-                        }
-                    }
-                    
-                    // Check all items on the tile
-                    for (const auto& item_ptr : tile->getItems()) {
-                        if (!item_ptr) continue;
-                        const Domain::ItemType* item_type = client_data->getItemTypeByServerId(item_ptr->getServerId());
-                        if (item_type && item_type->light_level > 0) {
-                            Domain::LightSource light;
-                            light.x = tile_x;
-                            light.y = tile_y;
-                            light.color = item_type->light_color;
-                            light.intensity = item_type->light_level;
-                            lights_.push_back(light);
-                            
-                            if (light.color == 0) {
-                                // spdlog::warn("Light source with NO COLOR (Index 0) found at {},{}: ItemID {}, Level {}", tile_x, tile_y, item_ptr->getServerId(), light.intensity);
-                            } else {
-                                // spdlog::debug("Light found at {},{}: ItemID {}, Level {}, Color {}", tile_x, tile_y, item_ptr->getServerId(), light.intensity, light.color);
-                            }
-                        }
-                    }
-                });
-            }
+} // namespace
+
+void LightGatherer::extractChunkLights(
+    const Domain::Chunk &chunk, const Services::ClientDataService *client_data,
+    int16_t floor, std::vector<Domain::LightSource> &out) {
+  out.clear();
+  if (!client_data) {
+    return;
+  }
+  collectLightsFromChunk(&chunk, client_data, floor, 0, out);
+}
+
+void LightGatherer::collectColdSourceJobs(
+    const Domain::ChunkedMap &map, int32_t min_cx, int32_t min_cy,
+    int32_t max_cx, int32_t max_cy, int16_t start_floor, int16_t end_floor,
+    std::vector<ColdSourceJob> &out_jobs) {
+  out_jobs.clear();
+  for (int16_t floor = start_floor; floor >= end_floor; --floor) {
+    for (int32_t cy = min_cy - 1; cy <= max_cy + 1; ++cy) {
+      for (int32_t cx = min_cx - 1; cx <= max_cx + 1; ++cx) {
+        const Domain::Chunk *chunk = map.getChunk(cx, cy, floor);
+        const uint64_t key = chunkKey(cx, cy, floor);
+        if (!chunk || chunk->isEmpty()) {
+          if (CachedChunkSources *entry = source_cache_.find(key)) {
+            entry->sources.clear();
+            entry->content_version = 0;
+          }
+          continue;
         }
+        const uint32_t ver = chunk->getContentVersion();
+        if (const CachedChunkSources *entry = source_cache_.find(key)) {
+          if (entry->content_version == ver) {
+            continue;
+          }
+        }
+        out_jobs.push_back(ColdSourceJob{cx, cy, floor, chunk, {}});
+      }
     }
+  }
+}
+
+void LightGatherer::commitSourceJobs(std::vector<ColdSourceJob> &jobs) {
+  if (jobs.empty()) {
+    return;
+  }
+  if (source_cache_.size() + jobs.size() > MAX_SOURCE_CHUNKS) {
+    source_cache_.clear();
+  }
+  for (auto &job : jobs) {
+    if (!job.chunk) {
+      continue;
+    }
+    CachedChunkSources &entry =
+        source_cache_[chunkKey(job.cx, job.cy, job.floor)];
+    entry.content_version = job.chunk->getContentVersion();
+    entry.sources.swap(job.sources);
+  }
+}
+
+void LightGatherer::gatherForChunkFromCache(
+    int32_t cx, int32_t cy, int16_t start_floor, int16_t end_floor,
+    std::vector<Domain::LightSource> &out_lights) const {
+  out_lights.clear();
+  const bool multi_floor = (start_floor != end_floor);
+  for (int16_t floor = start_floor; floor >= end_floor; --floor) {
+    const int32_t floor_offset =
+        (multi_floor && floor <= GROUND_LAYER) ? (GROUND_LAYER - floor) : 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        const CachedChunkSources *entry =
+            source_cache_.find(chunkKey(cx + dx, cy + dy, floor));
+        if (!entry || entry->sources.empty()) {
+          continue;
+        }
+        if (floor_offset == 0) {
+          out_lights.insert(out_lights.end(), entry->sources.begin(),
+                            entry->sources.end());
+        } else {
+          for (const auto &s : entry->sources) {
+            out_lights.emplace_back(Domain::LightSource{
+                .x = s.x - floor_offset,
+                .y = s.y - floor_offset,
+                .color = s.color,
+                .intensity = s.intensity,
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
+void LightGatherer::clear() { lights_.clear(); }
+
+void LightGatherer::gatherForChunk(const Domain::ChunkedMap &map,
+                                   int32_t chunk_x, int32_t chunk_y,
+                                   Services::ClientDataService *client_data,
+                                   int16_t floor) {
+  if (!client_data) {
+    return;
+  }
+
+  for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+      const Domain::Chunk *chunk =
+          map.getChunk(chunk_x + dx, chunk_y + dy, floor);
+      collectLightsFromChunk(chunk, client_data, floor, 0, lights_);
+    }
+  }
 }
 
 void LightGatherer::gatherForChunkMultiFloor(
-    const Domain::ChunkedMap& map,
-    int32_t chunk_x, int32_t chunk_y,
-    Services::ClientDataService* client_data,
-    int16_t start_floor,
-    int16_t end_floor)
-{
-    if (!client_data) return;
-    
-    constexpr int GROUND_LAYER = 7;
-    
-    // Iterate through all floors in range (from start_floor down to end_floor)
-    for (int16_t floor = start_floor; floor >= end_floor; --floor) {
-        
-        // Calculate isometric offset for this floor (RME-style)
-        // Lights from higher floors (lower Z) appear shifted in X and Y
-        int32_t floor_offset = 0;
-        if (floor <= GROUND_LAYER) {
-            // Above ground: offset based on distance from ground layer
-            floor_offset = GROUND_LAYER - floor;
-        }
-        // Underground floors don't get offset in RME's light system
-        
-        // We need to check the target chunk AND its 8 neighbors (3x3 grid)
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                gatherLightsFromNeighborChunk(
-                    map, chunk_x + dx, chunk_y + dy, 
-                    client_data, floor, floor_offset);
-            }
-        }
+    const Domain::ChunkedMap &map, int32_t chunk_x, int32_t chunk_y,
+    Services::ClientDataService *client_data, int16_t start_floor,
+    int16_t end_floor) {
+  if (!client_data) {
+    return;
+  }
+
+  for (int16_t floor = start_floor; floor >= end_floor; --floor) {
+    const int32_t floor_offset =
+        (floor <= GROUND_LAYER) ? (GROUND_LAYER - floor) : 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+      for (int dx = -1; dx <= 1; ++dx) {
+        const Domain::Chunk *chunk =
+            map.getChunk(chunk_x + dx, chunk_y + dy, floor);
+        collectLightsFromChunk(chunk, client_data, floor, floor_offset,
+                               lights_);
+      }
     }
+  }
 }
 
 void LightGatherer::gatherLightsFromNeighborChunk(
-    const Domain::ChunkedMap& map,
-    int32_t target_cx, int32_t target_cy,
-    Services::ClientDataService* client_data,
-    int16_t floor, int32_t floor_offset)
-{
-    int32_t tile_start_x = target_cx * Domain::Chunk::SIZE;
-    int32_t tile_start_y = target_cy * Domain::Chunk::SIZE;
-    int32_t tile_end_x = tile_start_x + Domain::Chunk::SIZE;
-    int32_t tile_end_y = tile_start_y + Domain::Chunk::SIZE;
-    
-    std::vector<Domain::Chunk*> chunks;
-    map.getVisibleChunks(tile_start_x, tile_start_y, tile_end_x - 1, tile_end_y - 1, floor, chunks);
-    
-    for (Domain::Chunk* chunk : chunks) {
-        if (!chunk) continue;
-        
-        chunk->forEachTile([&](const Domain::Tile* tile) {
-            if (!tile || tile->getZ() != floor) return;
-            
-            int32_t tile_x = tile->getX();
-            int32_t tile_y = tile->getY();
-            
-            // Apply isometric offset (RME-style: lights from higher floors
-            // are projected onto 2D with offset)
-            int32_t adjusted_x = tile_x - floor_offset;
-            int32_t adjusted_y = tile_y - floor_offset;
-            
-            // Helper lambda to add light
-            auto addLightFromItem = [&](const Domain::Item* item) {
-                if (!item) return;
-                const Domain::ItemType* item_type = client_data->getItemTypeByServerId(item->getServerId());
-                if (item_type && item_type->light_level > 0) {
-                    lights_.emplace_back(Domain::LightSource{
-                        .x = adjusted_x,
-                        .y = adjusted_y,
-                        .color = item_type->light_color,
-                        .intensity = item_type->light_level
-                    });
-                }
-            };
-            
-            // Check ground item
-            addLightFromItem(tile->getGround());
-            
-            // Check all items on the tile
-            for (const auto& item_ptr : tile->getItems()) {
-                addLightFromItem(item_ptr.get());
-            }
-        });
-    }
+    const Domain::ChunkedMap &map, int32_t target_cx, int32_t target_cy,
+    Services::ClientDataService *client_data, int16_t floor,
+    int32_t floor_offset) {
+  const Domain::Chunk *chunk = map.getChunk(target_cx, target_cy, floor);
+  collectLightsFromChunk(chunk, client_data, floor, floor_offset, lights_);
 }
 
 } // namespace Rendering

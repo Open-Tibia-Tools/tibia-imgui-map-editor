@@ -76,13 +76,14 @@ void RenderState::invalidateTiles(std::span<const Domain::Position> positions) {
         chunks.insert({.x = floorDiv(position.x, Domain::Chunk::SIZE),
                        .y = floorDiv(position.y, Domain::Chunk::SIZE),
                        .z = static_cast<int8_t>(position.z)});
-        invalidateLight(position.x, position.y);
     }
 
     for (const auto& chunk : chunks) {
         invalidateChunk(chunk.x, chunk.y, chunk.z);
+        if (light_manager) {
+            light_manager->invalidateChunk(chunk.x, chunk.y, chunk.z);
+        }
     }
-    overlay_collector.clear();
 }
 
 } // namespace MapEditor::Rendering

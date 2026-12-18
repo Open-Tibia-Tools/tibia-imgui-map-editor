@@ -50,6 +50,7 @@ public:
   // === State tracking for cache invalidation ===
   float last_zoom = 0.0f;
   uint8_t last_ambient_light = 255;
+  int8_t last_show_all_floors = -1;
 
   // === Invalidation methods ===
 

@@ -144,6 +144,7 @@ set(RENDERING_SOURCES
     Rendering/Light/LightTexture.cpp
     Rendering/Light/LightOverlay.cpp
     Rendering/Light/LightCache.cpp
+    Rendering/Light/LightCompute.cpp
     Rendering/Light/LightManager.cpp
     Rendering/Minimap/MinimapTexture.cpp
     Rendering/Minimap/MinimapRenderer.cpp
