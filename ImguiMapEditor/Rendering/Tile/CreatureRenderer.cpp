@@ -1,6 +1,7 @@
 #include "CreatureRenderer.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Animation/ItemAnimation.h"
+#include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Utils/SpriteUtils.h"
 #include <algorithm>
 #include <array>
@@ -53,16 +54,19 @@ void CreatureRenderer::queue(const Domain::Creature *creature, float screen_x,
   // Select sprite source and animation frame
   const std::vector<uint32_t> *sprites = &outfit_data->sprite_ids;
   int frame = 0;
+  int anim_frame_count = 1;
   if (outfit_data->has_frame_groups && animation_frame == 0) {
     if (!outfit_data->idle_sprite_ids.empty()) {
       sprites = &outfit_data->idle_sprite_ids;
+      anim_frame_count = std::max<int>(1, outfit_data->idle_frames);
       frame = ItemAnimation::getPhaseFromFrames(
-          static_cast<int>(outfit_data->idle_frames), anim_ticks.global_ms,
+          anim_frame_count, anim_ticks.global_ms,
           outfit_data->has_animation_data ? &outfit_data->frame_durations : nullptr,
           outfit_data->total_duration);
     } else {
+      anim_frame_count = std::max<int>(1, outfit_data->frames);
       frame = ItemAnimation::getPhaseFromFrames(
-          static_cast<int>(outfit_data->frames), anim_ticks.global_ms,
+          anim_frame_count, anim_ticks.global_ms,
           outfit_data->has_animation_data ? &outfit_data->frame_durations : nullptr,
           outfit_data->total_duration);
     }
@@ -84,8 +88,9 @@ void CreatureRenderer::queue(const Domain::Creature *creature, float screen_x,
 
   // Draw outfit + addons (yPattern iteration)
   const int pattern_y_count = std::max<int>(1, outfit_data->pattern_y);
-  emitOutfitGrid(outfit_data, sprites, dir, frame, z_pattern, pattern_y_count,
-                 outfit.lookAddons, static_cast<uint8_t>(outfit.lookHead),
+  emitOutfitGrid(outfit_data, sprites, dir, frame, anim_frame_count, z_pattern,
+                 pattern_y_count, outfit.lookAddons,
+                 static_cast<uint8_t>(outfit.lookHead),
                  static_cast<uint8_t>(outfit.lookBody),
                  static_cast<uint8_t>(outfit.lookLegs),
                  static_cast<uint8_t>(outfit.lookFeet), screen_x, screen_y,
@@ -94,9 +99,10 @@ void CreatureRenderer::queue(const Domain::Creature *creature, float screen_x,
 
 void CreatureRenderer::emitOutfitGrid(
     const IO::ClientItem *outfit_data, const std::vector<uint32_t> *sprites,
-    int dir, int frame, int z_pattern, int pattern_y_count, uint16_t addons,
-    uint8_t head, uint8_t body, uint8_t legs, uint8_t feet, float screen_x,
-    float screen_y, float size, const TileColor &color, float alpha,
+    int dir, int frame, int anim_frame_count, int z_pattern,
+    int pattern_y_count, uint16_t addons, uint8_t head, uint8_t body,
+    uint8_t legs, uint8_t feet, float screen_x, float screen_y, float size,
+    const TileColor &color, float alpha,
     std::vector<uint32_t> &missing_sprites) {
   const int width = std::max<int>(1, outfit_data->width);
   const int height = std::max<int>(1, outfit_data->height);
@@ -129,12 +135,14 @@ void CreatureRenderer::emitOutfitGrid(
           template_id = (*sprites)[t_idx];
       }
 
-      const AtlasRegion *region =
-          sprite_manager_.getCreatureSpriteService().getColorizedOutfitRegion(
-              base_id, template_id, head, body, legs, feet);
+      const auto [region, lut_id] =
+          sprite_manager_.getCreatureSpriteService()
+              .getColorizedOutfitRegionWithId(base_id, template_id, head, body,
+                                              legs, feet);
       if (!region) {
-        missing_sprites.push_back(base_id);
-        if (template_id != 0)
+        if (!sprite_manager_.isFailed(base_id))
+          missing_sprites.push_back(base_id);
+        if (template_id != 0 && !sprite_manager_.isFailed(template_id))
           missing_sprites.push_back(template_id);
         continue;
       }
@@ -148,21 +156,50 @@ void CreatureRenderer::emitOutfitGrid(
           adjusted_y -
           static_cast<float>(std::max(0, region->pixel_height - 32)) * scale);
 
-      emitter_.emit(dx, dy, quad_w, quad_h, *region, color.r, color.g, color.b,
-                    alpha);
+      if (emitter_.hasTileCache()) {
+        emitter_.emitById(dx, dy, quad_w, quad_h, lut_id, color.r, color.g,
+                          color.b, alpha);
+        if (anim_frame_count > 1) {
+          if (auto *cpatches = emitter_.getCreatureAnimatedPatches()) {
+            CreatureAnimatedPatch cp;
+            cp.local_instance_index = emitter_.getTileCacheCount() - 1u;
+            cp.outfit_data = outfit_data;
+            cp.sprites = sprites;
+            cp.frame_count = anim_frame_count;
+            cp.cx = 0;
+            cp.cy = 0;
+            cp.dir = static_cast<uint8_t>(dir);
+            cp.y_pattern = static_cast<uint8_t>(yPattern);
+            cp.z_pattern = static_cast<uint8_t>(z_pattern);
+            cp.head = head;
+            cp.body = body;
+            cp.legs = legs;
+            cp.feet = feet;
+            cp.current_lut_id = lut_id;
+            cpatches->push_back(cp);
+          }
+        }
+      } else {
+        emitter_.emit(dx, dy, quad_w, quad_h, *region, color.r, color.g,
+                      color.b, alpha);
+      }
     }
     return;
   }
 
+  struct ResolvedPart {
+    const AtlasRegion *region = nullptr;
+    uint32_t lut_id = 0;
+  };
   constexpr size_t STACK_SLOTS = 256;
   constexpr size_t STACK_AXES = 16;
-  std::array<const AtlasRegion *, STACK_SLOTS> stack_parts{};
-  std::vector<const AtlasRegion *> heap_parts;
+  std::array<ResolvedPart, STACK_SLOTS> stack_parts{};
+  std::vector<ResolvedPart> heap_parts;
   const size_t cell_stride = static_cast<size_t>(width) * height;
   const size_t total_parts = static_cast<size_t>(pattern_y_count) * cell_stride;
-  const AtlasRegion **parts = stack_parts.data();
+  ResolvedPart *parts = stack_parts.data();
   if (total_parts > STACK_SLOTS) {
-    heap_parts.assign(total_parts, nullptr);
+    heap_parts.assign(total_parts, ResolvedPart{});
     parts = heap_parts.data();
   }
 
@@ -208,12 +245,14 @@ void CreatureRenderer::emitOutfitGrid(
             template_id = (*sprites)[t_idx];
         }
 
-        const AtlasRegion *region =
-            sprite_manager_.getCreatureSpriteService().getColorizedOutfitRegion(
-                base_id, template_id, head, body, legs, feet);
+        const auto [region, lut_id] =
+            sprite_manager_.getCreatureSpriteService()
+                .getColorizedOutfitRegionWithId(base_id, template_id, head,
+                                                body, legs, feet);
         if (!region) {
-          missing_sprites.push_back(base_id);
-          if (template_id != 0)
+          if (!sprite_manager_.isFailed(base_id))
+            missing_sprites.push_back(base_id);
+          if (template_id != 0 && !sprite_manager_.isFailed(template_id))
             missing_sprites.push_back(template_id);
           continue;
         }
@@ -224,7 +263,7 @@ void CreatureRenderer::emitOutfitGrid(
             std::max(row_heights[cy], static_cast<int>(region->pixel_height));
         const size_t idx = static_cast<size_t>(yPattern) * cell_stride +
                            static_cast<size_t>(cy) * width + cx;
-        parts[idx] = region;
+        parts[idx] = ResolvedPart{region, lut_id};
       }
     }
   }
@@ -244,13 +283,38 @@ void CreatureRenderer::emitOutfitGrid(
         const float cell_se_x = se_x - x_off;
         const size_t idx = static_cast<size_t>(yPattern) * cell_stride +
                            static_cast<size_t>(cy) * width + cx;
-        if (const AtlasRegion *region = parts[idx]) {
+        if (const AtlasRegion *region = parts[idx].region) {
           const float quad_w = static_cast<float>(region->pixel_width) * scale;
           const float quad_h = static_cast<float>(region->pixel_height) * scale;
           const float dx = std::round(cell_se_x - quad_w);
           const float dy = std::round(cell_se_y - quad_h);
-          emitter_.emit(dx, dy, quad_w, quad_h, *region, color.r, color.g,
-                        color.b, alpha);
+          if (emitter_.hasTileCache()) {
+            emitter_.emitById(dx, dy, quad_w, quad_h, parts[idx].lut_id,
+                              color.r, color.g, color.b, alpha);
+            if (anim_frame_count > 1) {
+              if (auto *cpatches = emitter_.getCreatureAnimatedPatches()) {
+                CreatureAnimatedPatch cp;
+                cp.local_instance_index = emitter_.getTileCacheCount() - 1u;
+                cp.outfit_data = outfit_data;
+                cp.sprites = sprites;
+                cp.frame_count = anim_frame_count;
+                cp.cx = static_cast<uint16_t>(cx);
+                cp.cy = static_cast<uint16_t>(cy);
+                cp.dir = static_cast<uint8_t>(dir);
+                cp.y_pattern = static_cast<uint8_t>(yPattern);
+                cp.z_pattern = static_cast<uint8_t>(z_pattern);
+                cp.head = head;
+                cp.body = body;
+                cp.legs = legs;
+                cp.feet = feet;
+                cp.current_lut_id = parts[idx].lut_id;
+                cpatches->push_back(cp);
+              }
+            }
+          } else {
+            emitter_.emit(dx, dy, quad_w, quad_h, *region, color.r, color.g,
+                          color.b, alpha);
+          }
         }
         x_off += static_cast<float>(col_widths[cx]) * scale;
       }
@@ -273,17 +337,22 @@ void CreatureRenderer::drawMount(const Domain::Outfit &outfit, int dir,
   const std::vector<uint32_t> *mount_sprites = &mount_data->sprite_ids;
   int mount_dir = dir % std::max<int>(1, mount_data->pattern_x);
 
+  int mount_anim_frames = 1;
   if (animation_frame > 0 && !mount_data->walk_sprite_ids.empty()) {
     mount_sprites = &mount_data->walk_sprite_ids;
   } else if (mount_data->has_frame_groups &&
              !mount_data->idle_sprite_ids.empty()) {
     mount_sprites = &mount_data->idle_sprite_ids;
+    mount_anim_frames = std::max<int>(1, mount_data->idle_frames);
+  } else if (mount_data->frames > 1) {
+    mount_anim_frames = std::max<int>(1, mount_data->frames);
   }
 
   int mount_frame =
       selectMountFrame(mount_data, animation_frame, anim_ticks.global_ms);
 
-  emitOutfitGrid(mount_data, mount_sprites, mount_dir, mount_frame, 0, 1, 0,
+  emitOutfitGrid(mount_data, mount_sprites, mount_dir, mount_frame,
+                 mount_anim_frames, 0, 1, 0,
                  static_cast<uint8_t>(outfit.lookMountHead),
                  static_cast<uint8_t>(outfit.lookMountBody),
                  static_cast<uint8_t>(outfit.lookMountLegs),
@@ -315,10 +384,18 @@ void CreatureRenderer::emitPlaceholder(float screen_x, float screen_y,
                                         float size, float alpha) {
   const AtlasRegion *white = sprite_manager_.getAtlasManager().getWhitePixel();
   if (white) {
-    emitter_.emit(screen_x, screen_y, size, size, *white,
-                  Config::Colors::INVALID_CREATURE_R,
-                  Config::Colors::INVALID_CREATURE_G,
-                  Config::Colors::INVALID_CREATURE_B, alpha * 0.7f);
+    if (emitter_.hasTileCache()) {
+      emitter_.emitById(screen_x, screen_y, size, size,
+                        SpriteAtlasLUT::WHITE_PIXEL_LUT_ID,
+                        Config::Colors::INVALID_CREATURE_R,
+                        Config::Colors::INVALID_CREATURE_G,
+                        Config::Colors::INVALID_CREATURE_B, alpha * 0.7f);
+    } else {
+      emitter_.emit(screen_x, screen_y, size, size, *white,
+                    Config::Colors::INVALID_CREATURE_R,
+                    Config::Colors::INVALID_CREATURE_G,
+                    Config::Colors::INVALID_CREATURE_B, alpha * 0.7f);
+    }
   }
 }
 

@@ -87,19 +87,17 @@ public:
      */
     void execute();
 
-    /**
-     * Get number of pending commands.
-     */
     size_t getCommandCount() const { return commands_.size(); }
-
-    /**
-     * Check if MDI is available (GL 4.3+).
-     */
+    const std::vector<DrawElementsIndirectCommand>& getCommands() const { return commands_; }
     bool isAvailable() const { return available_; }
 
 private:
     std::vector<DrawElementsIndirectCommand> commands_;
     GLuint command_buffer_ = 0;
+    DrawElementsIndirectCommand* mapped_ptr_ = nullptr;
+    size_t gpu_capacity_ = 0;
+    size_t ring_cursor_ = 0;
+    size_t last_draw_offset_ = 0;
     bool available_ = false;
     bool initialized_ = false;
 };

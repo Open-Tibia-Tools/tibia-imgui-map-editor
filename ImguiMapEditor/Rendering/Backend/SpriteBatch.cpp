@@ -23,24 +23,44 @@ SpriteBatch::~SpriteBatch() {
 }
 
 SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
-    : shader_(std::move(other.shader_)), vao_(std::move(other.vao_)),
+    : shader_(std::move(other.shader_)),
+      tile_shader_(std::move(other.tile_shader_)), vao_(std::move(other.vao_)),
       quad_vbo_(std::move(other.quad_vbo_)),
       quad_ebo_(std::move(other.quad_ebo_)),
       ring_buffer_(std::move(other.ring_buffer_)),
       pending_sprites_(std::move(other.pending_sprites_)),
       projection_(other.projection_), in_batch_(other.in_batch_),
-      mdi_renderer_(std::move(other.mdi_renderer_)), use_mdi_(other.use_mdi_),
+      mode_(other.mode_), mdi_renderer_(std::move(other.mdi_renderer_)),
+      use_mdi_(other.use_mdi_), use_base_instance_(other.use_base_instance_),
+      last_bound_vao_(other.last_bound_vao_),
+      current_arena_vbo_(other.current_arena_vbo_),
+      queued_arena_instances_(other.queued_arena_instances_),
+      active_tile_atlas_(other.active_tile_atlas_),
+      tile_vao_(std::move(other.tile_vao_)),
+      tile_shader_initialized_(other.tile_shader_initialized_),
       draw_call_count_(other.draw_call_count_),
-      sprite_count_(other.sprite_count_) {
+      sprite_count_(other.sprite_count_),
+      frame_draw_call_count_(other.frame_draw_call_count_),
+      frame_sprite_count_(other.frame_sprite_count_) {
   other.in_batch_ = false;
+  other.mode_ = BatchMode::Sprites;
   other.use_mdi_ = false;
+  other.use_base_instance_ = true;
+  other.last_bound_vao_ = 0;
+  other.current_arena_vbo_ = 0;
+  other.queued_arena_instances_ = 0;
+  other.active_tile_atlas_ = nullptr;
+  other.tile_shader_initialized_ = false;
   other.draw_call_count_ = 0;
   other.sprite_count_ = 0;
+  other.frame_draw_call_count_ = 0;
+  other.frame_sprite_count_ = 0;
 }
 
 SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
   if (this != &other) {
     shader_ = std::move(other.shader_);
+    tile_shader_ = std::move(other.tile_shader_);
     vao_ = std::move(other.vao_);
     quad_vbo_ = std::move(other.quad_vbo_);
     quad_ebo_ = std::move(other.quad_ebo_);
@@ -48,15 +68,34 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
     pending_sprites_ = std::move(other.pending_sprites_);
     projection_ = other.projection_;
     in_batch_ = other.in_batch_;
+    mode_ = other.mode_;
     mdi_renderer_ = std::move(other.mdi_renderer_);
     use_mdi_ = other.use_mdi_;
+    use_base_instance_ = other.use_base_instance_;
+    last_bound_vao_ = other.last_bound_vao_;
+    current_arena_vbo_ = other.current_arena_vbo_;
+    queued_arena_instances_ = other.queued_arena_instances_;
+    active_tile_atlas_ = other.active_tile_atlas_;
+    tile_vao_ = std::move(other.tile_vao_);
+    tile_shader_initialized_ = other.tile_shader_initialized_;
     draw_call_count_ = other.draw_call_count_;
     sprite_count_ = other.sprite_count_;
+    frame_draw_call_count_ = other.frame_draw_call_count_;
+    frame_sprite_count_ = other.frame_sprite_count_;
 
     other.in_batch_ = false;
+    other.mode_ = BatchMode::Sprites;
     other.use_mdi_ = false;
+    other.use_base_instance_ = true;
+    other.last_bound_vao_ = 0;
+    other.current_arena_vbo_ = 0;
+    other.queued_arena_instances_ = 0;
+    other.active_tile_atlas_ = nullptr;
+    other.tile_shader_initialized_ = false;
     other.draw_call_count_ = 0;
     other.sprite_count_ = 0;
+    other.frame_draw_call_count_ = 0;
+    other.frame_sprite_count_ = 0;
   }
   return *this;
 }
@@ -194,9 +233,9 @@ void SpriteBatch::setGlobalTint(float r, float g, float b, float a) {
     }
     shader_->setVec4("uGlobalTint", glm::vec4(r, g, b, a));
   } else {
-    // Tile Mode: Apply to tile shader
-    // In Tile Mode, drawTileInstances executes immediately, so setting tint
-    // affects next draw call.
+    // Tile Mode: flush any queued MDI commands before changing global tint
+    // so previously queued chunks keep the previous tint.
+    flushArenaDraws();
     if (tile_shader_) {
       tile_shader_->setVec4("uGlobalTint", glm::vec4(r, g, b, a));
     }
@@ -287,10 +326,12 @@ void SpriteBatch::flush(const AtlasManager &atlas_manager) {
                             static_cast<GLsizei>(batch_size));
 
     draw_call_count_++;
+    frame_draw_call_count_++;
     ring_buffer_.signalFinished();
 
     processed_sprites += batch_size;
     sprite_count_ += static_cast<int>(batch_size);
+    frame_sprite_count_ += static_cast<int>(batch_size);
   }
 
   pending_sprites_.clear();
@@ -306,186 +347,6 @@ void SpriteBatch::end(const AtlasManager &atlas_manager) {
 
   // Flush remaining dynamic sprites
   flush(atlas_manager);
-
-  glBindVertexArray(0);
-  glDisable(GL_BLEND);
-}
-
-void SpriteBatch::drawTileInstances(GLuint vbo, size_t count,
-                                    const AtlasManager &atlas_manager,
-                                    SpriteAtlasLUT &lut) {
-  if (!in_batch_)
-    return;
-  if (vbo == 0 || count == 0)
-    return;
-
-  // Ensure tile shader is initialized
-  if (!ensureTileShaderInitialized())
-    return;
-
-  // Check if we're already in tile batch mode (beginTileBatch was called)
-  // If so, shader and textures are already bound - just draw
-  bool needs_full_setup = (mode_ != BatchMode::Tiles);
-
-  if (needs_full_setup) {
-    // STANDALONE MODE: Called without beginTileBatch (e.g., GhostFloorRenderer)
-    // Must do full setup here for backward compatibility
-
-    // Flush any pending UV-based sprites first
-    flush(atlas_manager);
-
-    // Switch to tile shader
-    tile_shader_->use();
-    tile_shader_->setMat4("uMVP", projection_);
-    tile_shader_->setInt("uTextureArray", 0);
-    tile_shader_->setInt("uUseSSBO", lut.usesSSBO() ? 1 : 0);
-    tile_shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
-    tile_shader_->setVec4("uPlaceholderColor",
-                          glm::vec4(1.0f, 0.0f, 1.0f, 0.5f));
-
-    // Bind atlas texture and LUT
-    atlas_manager.bind(0);
-    if (lut.usesSSBO()) {
-      lut.bind(0);
-    } else {
-      lut.bind(1);
-      tile_shader_->setInt("uSpriteLUT", 1);
-    }
-
-    // Bind tile VAO
-    glBindVertexArray(tile_vao_.get());
-    // [UB FIX] Update last_bound_vao_ to prevent subsequent flush() calls from assuming old VAO is still bound
-    last_bound_vao_ = tile_vao_.get();
-  }
-
-  // Bind instance VBO and set up vertex attributes
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
-
-  // TileInstance layout: x,y,w,h (16), sprite_id (4), flags (4), rgba (16), pad
-  // (8) = 48
-  glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                        (void *)0);
-  glVertexAttribIPointer(3, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                         (void *)(4 * sizeof(float)));
-  glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                         (void *)(4 * sizeof(float) + sizeof(uint32_t)));
-  glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                        (void *)(4 * sizeof(float) + 2 * sizeof(uint32_t)));
-
-  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0,
-                          static_cast<GLsizei>(count));
-
-  draw_call_count_++;
-  sprite_count_ += static_cast<int>(count);
-
-  if (needs_full_setup) {
-    // STANDALONE MODE: Restore original shader state
-    shader_->use();
-    shader_->setMat4("uMVP", projection_);
-    shader_->setInt("uTextureArray", 0);
-    shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
-
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
-    // Note: We don't restore VAO here, relying on next flush/draw to set it.
-    // However, last_bound_vao_ was updated above, so next flush will see mismatch and rebind correctly.
-    // If we rely on default VAO (0) being bound, we should ideally bind 0 here, but SpriteBatch
-    // usually manages specific VAOs. Setting last_bound_vao_ prevents the corruption.
-    // For extra safety, we can invalidate it to force rebind next time:
-    last_bound_vao_ = 0;
-  }
-}
-
-bool SpriteBatch::ensureTileShaderInitialized() {
-  if (tile_shader_initialized_)
-    return true;
-
-  tile_shader_ = ShaderLoader::load("tile_batch");
-  if (!tile_shader_ || !tile_shader_->isValid()) {
-    spdlog::error("SpriteBatch: Failed to load tile_batch shader: {}",
-                  tile_shader_ ? tile_shader_->getError() : "file not found");
-    return false;
-  }
-
-  // Create VAO for TileInstance layout
-  tile_vao_.create();
-  glBindVertexArray(tile_vao_.get());
-
-  // Bind quad VBO for vertex positions
-  glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
-
-  // Location 0: position (vec2)
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
-  glEnableVertexAttribArray(0);
-
-  // Location 1: texcoord (vec2)
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-
-  // Bind EBO
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quad_ebo_.get());
-
-  // Instance attributes will be set per-draw from the tile VBO
-  glEnableVertexAttribArray(2);
-  glVertexAttribDivisor(2, 1);
-  glEnableVertexAttribArray(3);
-  glVertexAttribDivisor(3, 1);
-  glEnableVertexAttribArray(4);
-  glVertexAttribDivisor(4, 1);
-  glEnableVertexAttribArray(5);
-  glVertexAttribDivisor(5, 1);
-
-  glBindVertexArray(0);
-  tile_shader_initialized_ = true;
-  spdlog::info("SpriteBatch: Tile shader and VAO initialized");
-  return true;
-}
-
-void SpriteBatch::beginTileBatch(const glm::mat4 &projection,
-                                 const AtlasManager &atlas_manager,
-                                 SpriteAtlasLUT &lut) {
-  projection_ = projection;
-  in_batch_ = true;
-  mode_ = BatchMode::Tiles;
-  draw_call_count_ = 0;
-  sprite_count_ = 0;
-
-  // Ensure shader and VAO are initialized
-  if (!ensureTileShaderInitialized())
-    return;
-
-  // Enable blending for tile rendering
-  glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-  // Set up tile shader (ONCE for entire batch)
-  tile_shader_->use();
-  tile_shader_->setMat4("uMVP", projection_);
-  tile_shader_->setInt("uTextureArray", 0);
-  tile_shader_->setInt("uUseSSBO", lut.usesSSBO() ? 1 : 0);
-  tile_shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
-  tile_shader_->setVec4("uPlaceholderColor", glm::vec4(1.0f, 0.0f, 1.0f, 0.5f));
-
-  // Bind atlas texture and LUT (ONCE for entire batch)
-  atlas_manager.bind(0);
-  if (lut.usesSSBO()) {
-    lut.bind(0);
-  } else {
-    lut.bind(1);
-    tile_shader_->setInt("uSpriteLUT", 1);
-  }
-
-  // Bind tile VAO (ONCE for entire batch)
-  glBindVertexArray(tile_vao_.get());
-}
-
-void SpriteBatch::endTileBatch() {
-  if (!in_batch_ || mode_ != BatchMode::Tiles) {
-    return;
-  }
-
-  in_batch_ = false;
-  mode_ = BatchMode::Sprites;
 
   glBindVertexArray(0);
   glDisable(GL_BLEND);

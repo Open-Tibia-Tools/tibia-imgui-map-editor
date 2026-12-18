@@ -107,6 +107,7 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
   // Begin frame - clear buffers
   frame_data_collector_.beginFrame();
   state.overlay_collector.clear();
+  sprite_batch_->resetFrameStats();
 
   // Calculate MVP matrix
   const glm::mat4 &view_matrix = camera_.getViewMatrix();
@@ -140,7 +141,7 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
 
   // Note: sprite_batch_->end() called by individual passes if they used it.
 
-  last_draw_calls_ = sprite_batch_->getDrawCallCount();
+  last_draw_calls_ = sprite_batch_->getFrameDrawCallCount();
   render_target_.unbind();
 }
 

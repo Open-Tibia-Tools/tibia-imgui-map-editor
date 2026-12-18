@@ -109,7 +109,8 @@ public:
    * @param lut Sprite lookup table for ID → UV resolution
    */
   void beginTileBatch(const glm::mat4 &projection,
-                      const AtlasManager &atlas_manager, SpriteAtlasLUT &lut);
+                      const AtlasManager &atlas_manager, SpriteAtlasLUT &lut,
+                      const glm::vec2 &floor_offset = {0.0f, 0.0f});
 
   /**
    * Queue a sprite for rendering with default white tint.
@@ -148,6 +149,30 @@ public:
   void drawTileInstances(GLuint vbo, size_t count,
                          const AtlasManager &atlas_manager,
                          SpriteAtlasLUT &lut);
+
+  /**
+   * Queue a cached chunk residing inside a GPU mega-buffer slab for
+   * Multi-Draw Indirect execution. Must be called between beginTileBatch()
+   * and endTileBatch(). Preserves strict submission order across slab switches.
+   */
+  void queueArenaChunk(GLuint slab_vbo, uint32_t base_instance,
+                       uint32_t instance_count);
+
+  /**
+   * Flush all queued arena chunk draw commands for the currently bound slab.
+   */
+  void flushArenaDraws();
+
+  void setUseMDI(bool enabled) { use_mdi_ = enabled; }
+  void setUseBaseInstance(bool enabled) { use_base_instance_ = enabled; }
+
+  void resetFrameStats() {
+    frame_draw_call_count_ = 0;
+    frame_sprite_count_ = 0;
+  }
+
+  int getFrameDrawCallCount() const { return frame_draw_call_count_; }
+  int getFrameSpriteCount() const { return frame_sprite_count_; }
 
   /**
    * Render all queued sprites.
@@ -219,10 +244,14 @@ private:
 
   // Multi-draw indirect renderer (GL 4.3+)
   MultiDrawIndirectRenderer mdi_renderer_;
-  bool use_mdi_ = false; // Set to true if GL 4.3+ available
+  bool use_mdi_ = false;           // Set to true if GL 4.3+ available
+  bool use_base_instance_ = true;  // False forces GL 3.3 attrib-offset fallback
 
   // State caching to avoid redundant GL calls
   GLuint last_bound_vao_ = 0;
+  GLuint current_arena_vbo_ = 0;
+  uint32_t queued_arena_instances_ = 0;
+  const AtlasManager *active_tile_atlas_ = nullptr;
 
   // VAO for TileInstance rendering (different vertex layout)
   DeferredVAOHandle tile_vao_;
@@ -231,6 +260,8 @@ private:
   // Stats
   int draw_call_count_ = 0;
   int sprite_count_ = 0;
+  int frame_draw_call_count_ = 0;
+  int frame_sprite_count_ = 0;
 };
 
 } // namespace Rendering

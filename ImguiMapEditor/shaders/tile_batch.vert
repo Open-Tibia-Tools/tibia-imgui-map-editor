@@ -35,10 +35,11 @@ flat out float Layer;
 flat out float Valid;
 
 uniform mat4 uMVP;
+uniform vec2 uFloorOffset;
 
 void main() {
-    // Transform unit quad to screen position
-    vec2 pos = aRect.xy + aPos * aRect.zw;
+    // Transform unit quad to screen position (matches dynamic CPU subtraction order)
+    vec2 pos = (aRect.xy - uFloorOffset) + aPos * aRect.zw;
     gl_Position = uMVP * vec4(pos, 0.0, 1.0);
 
     // Lookup UV from sprite LUT

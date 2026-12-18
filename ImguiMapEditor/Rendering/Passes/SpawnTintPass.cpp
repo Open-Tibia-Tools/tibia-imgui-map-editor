@@ -62,34 +62,27 @@ void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
                                         float alpha) {
   // Use constant TILE_SIZE (32.0f) because the MVP matrix handles Zoom.
   constexpr float tile_size = Config::Rendering::TILE_SIZE;
+  const AtlasRegion *white_pixel =
+      sprite_manager_.getAtlasManager().getWhitePixel();
+  if (!white_pixel)
+    return;
 
-  // 1. Render Cyan Radius Tints
+  // 1. Render Radius Tints
+  const float overlay_alpha = Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;
   for (const auto &entry : collector.spawn_radii) {
     if (entry.floor != floor_z)
       continue;
 
-    // Calculate World Coordinates (Un-zoomed, but with parallax offset)
-    // Same logic as ChunkRenderingStrategy
-    float center_world_x = entry.center_x * tile_size - floor_offset;
-    float center_world_y = entry.center_y * tile_size - floor_offset;
+    const float center_world_x = entry.center_x * tile_size - floor_offset;
+    const float center_world_y = entry.center_y * tile_size - floor_offset;
+    const float radius_px = (entry.radius * 2 + 1) * tile_size;
+    const float top_left_x = center_world_x - entry.radius * tile_size;
+    const float top_left_y = center_world_y - entry.radius * tile_size;
 
-    // Radius is square (Chebyshev)
-    // Full width = (radius * 2 + 1) tiles
-    float radius_px = (entry.radius * 2 + 1) * tile_size;
-
-    // Top-left corner
-    float top_left_x = center_world_x - entry.radius * tile_size;
-    float top_left_y = center_world_y - entry.radius * tile_size;
-
-    const AtlasRegion *white_pixel =
-        sprite_manager_.getAtlasManager().getWhitePixel();
-    if (white_pixel) {
-      float overlay_alpha = Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;
-      sprite_batch_.draw(top_left_x, top_left_y, radius_px, radius_px,
-                         *white_pixel, Config::Colors::SPAWN_RADIUS_TINT_R,
-                         Config::Colors::SPAWN_RADIUS_TINT_G,
-                         Config::Colors::SPAWN_RADIUS_TINT_B, overlay_alpha);
-    }
+    sprite_batch_.draw(top_left_x, top_left_y, radius_px, radius_px,
+                       *white_pixel, Config::Colors::SPAWN_RADIUS_TINT_R,
+                       Config::Colors::SPAWN_RADIUS_TINT_G,
+                       Config::Colors::SPAWN_RADIUS_TINT_B, overlay_alpha);
   }
 
   // 2. Render Center Indicators

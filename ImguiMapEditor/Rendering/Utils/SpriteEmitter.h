@@ -3,6 +3,7 @@
 #include "../Backend/SpriteBatch.h"
 #include "../Backend/TileInstance.h"
 #include "../Resources/AtlasManager.h"
+#include "../Tile/AnimatedPatch.h"
 #include <vector>
 
 namespace MapEditor {
@@ -19,9 +20,24 @@ public:
 
   void setCache(std::vector<SpriteInstance> *cache) { cache_ = cache; }
   void setTileCache(std::vector<TileInstance> *cache) { tile_cache_ = cache; }
+  void setAnimatedPatches(std::vector<AnimatedPatch> *patches) {
+    anim_patches_ = patches;
+  }
+  void setCreatureAnimatedPatches(std::vector<CreatureAnimatedPatch> *patches) {
+    creature_anim_patches_ = patches;
+  }
 
   bool hasTileCache() const { return tile_cache_ != nullptr; }
   bool hasCache() const { return cache_ != nullptr; }
+  std::vector<AnimatedPatch> *getAnimatedPatches() const {
+    return anim_patches_;
+  }
+  std::vector<CreatureAnimatedPatch> *getCreatureAnimatedPatches() const {
+    return creature_anim_patches_;
+  }
+  uint32_t getTileCacheCount() const {
+    return tile_cache_ ? static_cast<uint32_t>(tile_cache_->size()) : 0u;
+  }
 
   // Emit sprite using UV coordinates (AtlasRegion)
   // Used for immediate rendering or legacy caching
@@ -72,6 +88,8 @@ private:
   SpriteBatch &batch_;
   std::vector<SpriteInstance> *cache_ = nullptr;
   std::vector<TileInstance> *tile_cache_ = nullptr;
+  std::vector<AnimatedPatch> *anim_patches_ = nullptr;
+  std::vector<CreatureAnimatedPatch> *creature_anim_patches_ = nullptr;
 };
 
 } // namespace Rendering

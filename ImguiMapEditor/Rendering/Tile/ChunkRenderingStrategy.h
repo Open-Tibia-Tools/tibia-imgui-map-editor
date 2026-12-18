@@ -7,12 +7,14 @@
 #include "Rendering/Tile/ChunkSpriteCache.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace MapEditor {
 
 namespace Services {
 class SpriteManager;
+struct ViewSettings;
 }
 
 namespace Rendering {
@@ -21,17 +23,12 @@ class SpriteBatch;
 class AtlasManager;
 
 /**
- * Strategy pattern for rendering a map chunk.
- * Encapsulates the logic for traversing a chunk and generating rendering
- * commands. Supports different rendering paths (Cached/VBO vs
- * Dynamic/Immediate) based on zoom level and interactivity requirements.
+ * Strategy for rendering a map chunk via either the unified GPU mega-buffer
+ * arena (cached + MDI + in-place animated sprite patching) or immediate
+ * dynamic sprite batching.
  */
 class ChunkRenderingStrategy {
 public:
-  /**
-   * Rendering context passed down through the traversal.
-   * Holds references to shared resources and per-frame state.
-   */
   struct Context {
     RenderState &state;
     const AnimationTicks &anim_ticks;
@@ -43,39 +40,54 @@ public:
     int32_t chunk_wy;
     float chunk_screen_x;
     float chunk_screen_y;
+    uint64_t view_key = 0;
+    bool animate_items = false;
 
     Context(RenderState &s, const AnimationTicks &ticks,
             std::vector<uint32_t> &missing, int &rendered, int z, float offset,
-            const Domain::Chunk &chunk);
+            const Domain::Chunk &chunk, uint64_t vkey = 0,
+            bool animate = false);
   };
 
   ChunkRenderingStrategy(TileRenderer &tile_renderer, SpriteBatch &batch,
                          Services::SpriteManager &sprites);
+  ~ChunkRenderingStrategy();
+
+  static uint64_t computeViewKey(const Services::ViewSettings &settings,
+                                 bool secondary_active = false) noexcept;
 
   /**
-   * Render a chunk using the cached VBO path (Zoomed Out / Static).
-   * Generates cache if invalid.
-   * Assumes SpriteBatch is in Tile mode (beginTileBatch called).
+   * Build cold creature-free chunks in parallel (fork-join on immutable map
+   * snapshots, then main-thread upload into the persistently mapped GPU arena)
+   * when many chunks miss cache in a single frame (e.g. cold 10% zoom or rapid
+   * floor jumps). Strictly preserves diagonal Painter's Algorithm order.
    */
-  void renderCached(const Domain::Chunk &chunk, const Context &ctx);
+  void prewarmColdChunks(const std::vector<VisibleChunk> &visible_chunks,
+                         RenderState &state, const AnimationTicks &anim_ticks,
+                         std::vector<uint32_t> &missing_sprites, int floor_z,
+                         uint64_t view_key, bool animate_items = true);
 
   /**
-   * Render a previously generated cached chunk VBO.
-   * Assumes SpriteBatch is in Tile mode.
+   * Render a chunk using the cached GPU arena + MDI path.
+   * Assumes SpriteBatch is in Tile mode (beginTileBatch called with
+   * floor_offset already translated into uMVP).
+   * Returns pointer to the CachedChunk (for tooltip metadata access).
    */
-  void renderFromCache(ChunkSpriteCache::CachedChunk *cached);
+  ChunkSpriteCache::CachedChunk *renderCached(const Domain::Chunk &chunk,
+                                              const Context &ctx);
 
   /**
-   * Render a chunk using the dynamic immediate path (Zoomed In / Animated).
-   * Iterates tiles and queues sprites to the batch.
+   * Queue a previously generated cached chunk for MDI execution.
+   */
+  void renderFromCache(ChunkSpriteCache::CachedChunk *cached,
+                       const ChunkSpriteCache &cache);
+
+  /**
+   * Render a chunk using the dynamic immediate path.
    * Assumes SpriteBatch is in Sprite mode (begin called).
    */
   void renderDynamic(const Domain::Chunk &chunk, const Context &ctx);
 
-  /**
-   * DEPRECATED: Render only the edge of a chunk.
-   * Replaced by uniform rendering strategy.
-   */
   void renderEdge(const Domain::Chunk &chunk, const Context &ctx,
                   const VisibleBounds &bounds);
 
@@ -83,9 +95,15 @@ private:
   void generateCachedChunk(const Domain::Chunk &chunk, const Context &ctx,
                            ChunkSpriteCache::CachedChunk *cached);
 
+  void updateAnimatedPatches(ChunkSpriteCache::CachedChunk *cached,
+                             const Context &ctx);
+
   TileRenderer &tile_renderer_;
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
+
+  struct ParallelBuildPool;
+  std::unique_ptr<ParallelBuildPool> build_pool_;
 };
 
 } // namespace Rendering

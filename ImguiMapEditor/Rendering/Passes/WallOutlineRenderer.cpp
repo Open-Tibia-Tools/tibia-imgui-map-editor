@@ -74,15 +74,15 @@ bool WallOutlineRenderer::isWallItem(const Domain::ItemType &type) const {
 
 bool WallOutlineRenderer::tileHasWall(const Domain::ChunkedMap &map, int x,
                                       int y, int z) const {
-  Domain::Position pos(x, y, static_cast<int16_t>(z));
-  const Domain::Tile *tile = map.getTile(pos);
+  const Domain::Tile *tile = map.getTile(x, y, static_cast<int16_t>(z));
   if (!tile)
     return false;
 
   for (const auto &item : tile->getItems()) {
-    const Domain::ItemType *type =
-        client_data_ ? client_data_->getItemTypeByServerId(item->getServerId())
-                     : nullptr;
+    const Domain::ItemType *type = item->getType();
+    if (!type && client_data_) {
+      type = client_data_->getItemTypeByServerId(item->getServerId());
+    }
     if (type && isWallItem(*type)) {
       return true;
     }
@@ -168,48 +168,60 @@ void WallOutlineRenderer::collectData(const Domain::ChunkedMap &map,
   // Reserve some space
   line_vertices_.reserve(Config::Performance::WALL_VERTICES_RESERVE);
 
-  // Scan all visible tiles for wall items
-  for (int y = start_y; y < end_y; ++y) {
-    for (int x = start_x; x < end_x; ++x) {
-      Domain::Position pos(x, y, static_cast<int16_t>(floor_z));
-      const Domain::Tile *tile = map.getTile(pos);
-      if (!tile)
-        continue;
+  // Chunk-based iteration skips empty regions and avoids O(W*H) tile lookups
+  std::vector<Domain::Chunk *> visible_chunks;
+  map.getVisibleChunks(start_x, start_y, end_x - 1, end_y - 1,
+                       static_cast<int16_t>(floor_z), visible_chunks);
 
-      float screen_x = x * TILE_SIZE - floor_offset;
-      float screen_y = y * TILE_SIZE - floor_offset;
-
-      bool has_wall = false;
-
-      // Check all stacked items on this tile for walls
-      for (const auto &item : tile->getItems()) {
-        const Domain::ItemType *type =
-            client_data_->getItemTypeByServerId(item->getServerId());
-        if (type && isWallItem(*type)) {
-          has_wall = true;
-          break;
-        }
+  auto checkWall = [&](const Domain::Tile *tile) -> bool {
+    if (!tile)
+      return false;
+    for (const auto &item : tile->getItems()) {
+      const Domain::ItemType *type = item->getType();
+      if (!type && client_data_) {
+        type = client_data_->getItemTypeByServerId(item->getServerId());
       }
+      if (type && isWallItem(*type)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
-      // Add yellow lines for wall connections
-      // Only check +X and +Y to avoid duplicates
-      if (has_wall) {
-        float center_x = screen_x + TILE_SIZE / 2.0f;
-        float center_y = screen_y + TILE_SIZE / 2.0f;
+  for (const Domain::Chunk *chunk : visible_chunks) {
+    const int min_lx = std::max(0, start_x - chunk->world_x);
+    const int max_lx = std::min(Domain::Chunk::SIZE, end_x - chunk->world_x);
+    const int min_ly = std::max(0, start_y - chunk->world_y);
+    const int max_ly = std::min(Domain::Chunk::SIZE, end_y - chunk->world_y);
 
-        // Check neighbor at (x+1, y)
-        if (tileHasWall(map, x + 1, y, floor_z)) {
-          float neighbor_center_x =
-              (x + 1) * TILE_SIZE - floor_offset + TILE_SIZE / 2.0f;
-          addLine(center_x, center_y, neighbor_center_x, center_y, YELLOW_R,
+    for (int ly = min_ly; ly < max_ly; ++ly) {
+      for (int lx = min_lx; lx < max_lx; ++lx) {
+        const Domain::Tile *tile = chunk->getTileUnsafe(lx, ly);
+        if (!checkWall(tile))
+          continue;
+
+        const int x = chunk->world_x + lx;
+        const int y = chunk->world_y + ly;
+        const float center_x = x * TILE_SIZE - floor_offset + TILE_SIZE * 0.5f;
+        const float center_y = y * TILE_SIZE - floor_offset + TILE_SIZE * 0.5f;
+
+        // East neighbor (fast intra-chunk lookup when lx + 1 < 32)
+        const bool east_wall =
+            (lx + 1 < Domain::Chunk::SIZE)
+                ? checkWall(chunk->getTileUnsafe(lx + 1, ly))
+                : tileHasWall(map, x + 1, y, floor_z);
+        if (east_wall) {
+          addLine(center_x, center_y, center_x + TILE_SIZE, center_y, YELLOW_R,
                   YELLOW_G, YELLOW_B, YELLOW_A);
         }
 
-        // Check neighbor at (x, y+1)
-        if (tileHasWall(map, x, y + 1, floor_z)) {
-          float neighbor_center_y =
-              (y + 1) * TILE_SIZE - floor_offset + TILE_SIZE / 2.0f;
-          addLine(center_x, center_y, center_x, neighbor_center_y, YELLOW_R,
+        // South neighbor (fast intra-chunk lookup when ly + 1 < 32)
+        const bool south_wall =
+            (ly + 1 < Domain::Chunk::SIZE)
+                ? checkWall(chunk->getTileUnsafe(lx, ly + 1))
+                : tileHasWall(map, x, y + 1, floor_z);
+        if (south_wall) {
+          addLine(center_x, center_y, center_x, center_y + TILE_SIZE, YELLOW_R,
                   YELLOW_G, YELLOW_B, YELLOW_A);
         }
       }

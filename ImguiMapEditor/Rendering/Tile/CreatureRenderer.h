@@ -66,11 +66,12 @@ private:
 
     void emitOutfitGrid(const IO::ClientItem *outfit_data,
                         const std::vector<uint32_t> *sprites, int dir,
-                        int frame, int z_pattern, int pattern_y_count,
-                        uint16_t addons, uint8_t head, uint8_t body,
-                        uint8_t legs, uint8_t feet, float screen_x,
-                        float screen_y, float size, const TileColor &color,
-                        float alpha, std::vector<uint32_t> &missing_sprites);
+                        int frame, int anim_frame_count, int z_pattern,
+                        int pattern_y_count, uint16_t addons, uint8_t head,
+                        uint8_t body, uint8_t legs, uint8_t feet,
+                        float screen_x, float screen_y, float size,
+                        const TileColor &color, float alpha,
+                        std::vector<uint32_t> &missing_sprites);
 
     void drawMount(const Domain::Outfit &outfit, int dir, int animation_frame,
                    float screen_x, float screen_y, float size,

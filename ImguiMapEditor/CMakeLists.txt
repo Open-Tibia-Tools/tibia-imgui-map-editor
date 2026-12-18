@@ -126,6 +126,7 @@ set(RENDERING_SOURCES
     Rendering/Sprites/SpriteLoadQueue.cpp
     Rendering/Sprites/SpriteManager.cpp
     Rendering/Backend/SpriteBatch.cpp
+    Rendering/Backend/SpriteBatchTileOps.cpp
     Rendering/Backend/RingBuffer.cpp
     Rendering/Core/PixelBufferObject.cpp
     Rendering/Backend/MultiDrawIndirectRenderer.cpp

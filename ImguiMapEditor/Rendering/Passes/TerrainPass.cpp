@@ -4,13 +4,12 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Passes/ShadeRenderer.h"
 #include "Rendering/Passes/SpawnTintPass.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
-#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
-#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace Rendering {
@@ -22,15 +21,11 @@ TerrainPass::TerrainPass(TileRenderer &tile_renderer,
     : tile_renderer_(tile_renderer), chunk_visibility_(visibility),
       sprite_batch_(batch), sprite_manager_(sprite_manager),
       frame_data_collector_(frame_data_collector) {
-
-  // Initialize owned components
   shade_renderer_ = std::make_unique<ShadeRenderer>();
   spawn_renderer_ =
       std::make_unique<SpawnTintPass>(sprite_batch_, sprite_manager_);
   chunk_strategy_ = std::make_unique<ChunkRenderingStrategy>(
       tile_renderer_, sprite_batch_, sprite_manager);
-
-  // Initialize state
   was_lod_active_ = false;
 }
 
@@ -45,172 +40,166 @@ void TerrainPass::render(const RenderContext &context) {
   if (!context.view_settings)
     return;
 
-  // Calculate floor range
-  bool show_all_floors = context.view_settings->show_all_floors;
-  FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
+  // Advance chunk arena frame ring for safe deferred block recycling
+  context.state.chunk_cache.advanceFrame();
+
+  const bool show_all_floors = context.view_settings->show_all_floors;
+  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
       context.current_floor, show_all_floors);
 
-  // SMART EVICTION:
-  // If floor or visibility settings changed, prune the cache to keep memory
-  // usage low. We only keep cached chunks that are within the currently visible
-  // floor range.
-  if (context.current_floor != last_floor_ ||
-      show_all_floors != was_show_all_floors_) {
+  last_floor_ = context.current_floor;
+  was_show_all_floors_ = show_all_floors;
 
-    spdlog::info(
-        "[TerrainPass] Floor changed to {} (Range: {} to {}). Pruning cache...",
-        context.current_floor, floor_range.start_z, floor_range.super_end_z);
-
-    // Prune everything outside the current visible range
-    context.state.chunk_cache.prune(
-        static_cast<int8_t>(floor_range.super_end_z),
-        static_cast<int8_t>(floor_range.start_z));
-
-    last_floor_ = context.current_floor;
-    was_show_all_floors_ = show_all_floors;
-  }
-
-  // Get white pixel for shade rendering
   const AtlasRegion *white_pixel =
       sprite_manager_.getAtlasManager().getWhitePixel();
 
-  // Begin sprite batch for this pass (Default to Sprite Mode for
-  // Shade/Creatures)
   sprite_batch_.begin(context.mvp_matrix);
 
-  // RME-style multi-floor rendering: back to front
+  // RME-style multi-floor rendering: back to front (strict Painter's Algorithm)
   for (int map_z = floor_range.start_z; map_z >= floor_range.super_end_z;
        map_z--) {
-    // Draw shade overlay at floor boundary
-    bool show_shade = context.view_settings->show_shade;
+    const bool show_shade = context.view_settings->show_shade;
     if (white_pixel && shade_renderer_ &&
         FloorIterator::shouldDrawShade(map_z, floor_range, show_shade)) {
-      // Note: Viewport width/height used for full-screen shade
       shade_renderer_->render(*context.sprite_batch, context.camera,
                               context.viewport_width, context.viewport_height,
                               *white_pixel);
     }
 
-    // Only render tiles if this floor is within visible range
     if (FloorIterator::shouldRenderFloor(map_z, floor_range)) {
-      // Render this floor's terrain (creatures and OnTop are rendered per-tile)
-      // Note: Visibility update is handled inside renderMainFloor
       renderMainFloor(context, map_z);
-      // NOTE: Creatures and OnTop items are now rendered IMMEDIATELY per-tile
-      // inside queueTile() to maintain correct isometric depth with diagonal
-      // iteration. Per-floor deferred rendering is no longer used.
     }
   }
 
-  // End sprite batch - flushes to GPU
   sprite_batch_.end(sprite_manager_.getAtlasManager());
 }
 
 void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
-  // MEMORY OPTIMIZATION:
-  // If we just switched from LOD Mode (Cache) to Dynamic Mode (No Cache),
-  // we should clear the VBOs to free up RAM (approx 8GB for full map).
-  if (was_lod_active_ && !is_lod_active_) {
-    // Zoomed IN: Clear cache
-    context.state.chunk_cache.clear();
-  }
   was_lod_active_ = is_lod_active_;
 
-  // Expand viewport bounds per floor (RME parallax effect)
-  int floor_diff =
-      FloorIterator::calculateRangeWithToggle(
-          context.current_floor, context.view_settings->show_all_floors)
-          .start_z -
-      floor;
-
-  FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
+  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
       context.current_floor, context.view_settings->show_all_floors);
-  int floor_diff_val = floor_range.start_z - floor;
+  const int floor_diff_val = floor_range.start_z - floor;
 
-  VisibleBounds floor_bounds =
+  const VisibleBounds floor_bounds =
       context.visible_bounds.withFloorOffset(floor_diff_val);
 
-  // Calculate floor offset for parallax
-  float floor_offset =
+  const float floor_offset =
       FloorIterator::getFloorOffset(context.current_floor, floor);
 
-  float zoom = context.camera.getZoom();
-
-  // Configure tile renderer for current zoom
+  const float zoom = context.camera.getZoom();
   tile_renderer_.setZoom(zoom);
-
-  // Update cache policy
   context.state.last_zoom = zoom;
 
-  // Query visibility for THIS floor specifically
   chunk_visibility_.update(context.map, floor_bounds,
                            static_cast<int8_t>(floor), floor_offset);
 
-  // PRE-PASS: Collect all spawns before tile rendering
-  frame_data_collector_.collectSpawns(context.map, floor, floor_bounds,
-                                      context.state.overlay_collector,
-                                      *context.view_settings);
+  const bool show_spawn_overlays =
+      !is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS;
+  if (show_spawn_overlays && context.view_settings->show_spawns) {
+    frame_data_collector_.collectSpawns(context.map, floor, floor_bounds,
+                                        context.state.overlay_collector,
+                                        *context.view_settings);
+  }
+
+  const auto &visible_chunks = chunk_visibility_.getVisibleChunks();
+  const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
+      *context.view_settings, !tile_renderer_.canParallelPrewarm());
+  const bool animate_items =
+      !is_lod_active_ && zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+  const bool sim_active =
+      !is_lod_active_ && tile_renderer_.hasActiveCreatureSimulation();
+  const bool is_main_floor = (floor == context.current_floor);
+  const bool collect_tooltips =
+      is_main_floor && !is_lod_active_ && context.view_settings->show_tooltips;
+
+  // Apply floor_offset via uFloorOffset uniform before uMVP so cached chunk
+  // geometry is independent of current_floor AND matches dynamic CPU float math.
+  const glm::vec2 floor_offset_vec(floor_offset, floor_offset);
 
   int tiles_rendered = 0;
 
-  // Render Strategy Selection: Cached vs Dynamic
-  if (is_lod_active_) {
-    // === CACHED / TILE BATCH MODE ===
-    // 1. Flush and end the current Sprite Batch (used for shade/overlays)
-    sprite_batch_.end(sprite_manager_.getAtlasManager());
+  if (!visible_chunks.empty()) {
+    chunk_strategy_->prewarmColdChunks(
+        visible_chunks, context.state, context.anim_ticks,
+        context.missing_sprites_buffer, floor, view_key, animate_items);
 
-    // 2. Begin Tile Batch Mode (sets shader, binds Atlas/LUT/VAO ONCE)
+    // Flush any pending shade/overlay sprites before entering Tile Batch mode
+    sprite_batch_.end(sprite_manager_.getAtlasManager());
     sprite_batch_.beginTileBatch(context.mvp_matrix,
                                  sprite_manager_.getAtlasManager(),
-                                 sprite_manager_.getSpriteLUT());
+                                 sprite_manager_.getSpriteLUT(),
+                                 floor_offset_vec);
 
-    for (const VisibleChunk &vc : chunk_visibility_.getVisibleChunks()) {
+    for (const VisibleChunk &vc : visible_chunks) {
       Domain::Chunk *chunk = vc.chunk;
+      const bool needs_dynamic =
+          tile_renderer_.hasSelectionOverlap(chunk->world_x, chunk->world_y,
+                                             floor) ||
+          (sim_active && chunk->getCreatureCount() > 0);
+
       ChunkRenderingStrategy::Context chunk_ctx(
           context.state, context.anim_ticks, context.missing_sprites_buffer,
-          tiles_rendered, floor, floor_offset, *chunk);
+          tiles_rendered, floor, floor_offset, *chunk, view_key, animate_items);
 
-      // Render using cached VBOs
-      chunk_strategy_->renderCached(*chunk, chunk_ctx);
+      if (needs_dynamic) {
+        // Flush cached MDI run, render this chunk dynamically in exact
+        // Painter's Algorithm slot, then resume cached Tile Batch mode.
+        sprite_batch_.endTileBatch();
+        sprite_batch_.begin(context.mvp_matrix);
+        chunk_strategy_->renderDynamic(*chunk, chunk_ctx);
+        sprite_batch_.end(sprite_manager_.getAtlasManager());
+        sprite_batch_.beginTileBatch(context.mvp_matrix,
+                                     sprite_manager_.getAtlasManager(),
+                                     sprite_manager_.getSpriteLUT(),
+                                     floor_offset_vec);
+      } else {
+        auto *cached = chunk_strategy_->renderCached(*chunk, chunk_ctx);
+
+        // Lightweight O(spawns + tooltips) overlay collection for current floor
+        if (is_main_floor) {
+          if (chunk->hasSpawns()) {
+            for (const Domain::Tile *st : chunk->getSpawnTiles()) {
+              if (!st)
+                continue;
+              const float sx =
+                  static_cast<float>(st->getX()) * Config::Rendering::TILE_SIZE -
+                  floor_offset;
+              const float sy =
+                  static_cast<float>(st->getY()) * Config::Rendering::TILE_SIZE -
+                  floor_offset;
+              context.state.overlay_collector.addSpawn(st, sx, sy);
+            }
+          }
+          if (collect_tooltips && cached && !cached->tooltip_tiles.empty()) {
+            for (const Domain::Tile *tt : cached->tooltip_tiles) {
+              const float sx =
+                  static_cast<float>(tt->getX()) * Config::Rendering::TILE_SIZE -
+                  floor_offset;
+              const float sy =
+                  static_cast<float>(tt->getY()) * Config::Rendering::TILE_SIZE -
+                  floor_offset;
+              context.state.overlay_collector.addTooltip(tt, sx, sy);
+            }
+          }
+        }
+      }
     }
 
-    // 3. End Tile Batch Mode
     sprite_batch_.endTileBatch();
-
-    // 4. Restart Sprite Batch Mode for subsequent rendering (Creatures, etc.)
     sprite_batch_.begin(context.mvp_matrix);
-
-  } else {
-    // === DYNAMIC / SPRITE MODE ===
-    // Proceed using the existing Sprite Batch session
-    for (const VisibleChunk &vc : chunk_visibility_.getVisibleChunks()) {
-      Domain::Chunk *chunk = vc.chunk;
-      ChunkRenderingStrategy::Context chunk_ctx(
-          context.state, context.anim_ticks, context.missing_sprites_buffer,
-          tiles_rendered, floor, floor_offset, *chunk);
-
-      // Render using dynamic sprite queuing (CPU heavy, GPU batched)
-      chunk_strategy_->renderDynamic(*chunk, chunk_ctx);
-    }
   }
 
-  // Process Waypoints
   frame_data_collector_.collectWaypoints(context.map, floor, floor_bounds,
                                          context.state.overlay_collector,
                                          *context.view_settings, floor_offset);
 
-  // Render Spawn Overlays (Radius Tints & Indicators)
-  // Check LOD Policy: Should we show detailed spawn tints?
-  // Re-using SHOW_SPAWN_LABELS policy for consistency (if labels are hidden,
-  // tints should be too)
-  bool show_spawn_overlays = !is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS;
-
   if (show_spawn_overlays && context.view_settings->show_spawns &&
       context.view_settings->show_spawn_radius && spawn_renderer_) {
-
     spawn_renderer_->renderFromCollector(context.state.overlay_collector, floor,
                                          floor_offset, 1.0f);
   }
 }
+
 } // namespace Rendering
 } // namespace MapEditor

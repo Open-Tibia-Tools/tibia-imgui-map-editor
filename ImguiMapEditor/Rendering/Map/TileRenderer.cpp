@@ -3,6 +3,7 @@
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 
+#include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Resources/TextureAtlas.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
@@ -166,38 +167,42 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       }
   }
 
-  // Iterate all items once
+  // Iterate all items once (skip completely on ground-only tiles — ~75% of map)
   const auto &items = tile.getItems();
-  render_cache_.reserve(items.size()); // Pre-allocate to avoid reallocations
+  if (!items.empty()) {
+    on_top_item_cache_.clear();
+    render_cache_.clear();
+    if (render_cache_.capacity() < items.size()) {
+      render_cache_.reserve(items.size());
+    }
 
-  for (const auto &item : items) {
+    for (const auto &item : items) {
       const auto *type = item->getType();
       if (!type && client_data_) {
-          type = client_data_->getItemTypeByServerId(item->getServerId());
+        type = client_data_->getItemTypeByServerId(item->getServerId());
       }
 
-      // Store in render cache for ItemRenderer
       render_cache_.push_back({item.get(), type});
 
       if (type) {
-        // Conciseness fix: logical OR assignment
         tile_has_hook_south |= type->hookSouth();
         tile_has_hook_east |= type->hookEast();
 
-        // Collect OnTop items for deferred rendering
-        // Optimization: Cache the type with the item to avoid re-lookup
         if (type->isOnTop()) {
           on_top_item_cache_.push_back({item.get(), type});
         }
       }
-  }
+    }
 
-  // Queue all items
-  item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
-                          tile_y, tile_z, anim_ticks, ground_color, item_alpha,
-                          isItemSelected, view_settings_, missing_sprites,
-                          &accumulated_elevation, tile_has_hook_south,
-                          tile_has_hook_east, check_tooltips, &tile_needs_tooltip);
+    item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
+                            tile_y, tile_z, anim_ticks, ground_color,
+                            item_alpha, isItemSelected, view_settings_,
+                            missing_sprites, &accumulated_elevation,
+                            tile_has_hook_south, tile_has_hook_east,
+                            check_tooltips, &tile_needs_tooltip);
+  } else {
+    on_top_item_cache_.clear();
+  }
 
   // Creature rendering (per-tile for correct isometric depth)
   // With diagonal tile iteration, creatures must be rendered PER-TILE to
@@ -307,16 +312,19 @@ void TileRenderer::queueItem(const Domain::ItemType *item_type, float screen_x,
 void TileRenderer::queueInvalidItemPlaceholder(float screen_x, float screen_y,
                                                float size, float alpha, float r,
                                                float g, float b) {
-  // Use the white pixel from the atlas (same layer as regular sprites)
-  // This ensures correct Z-order since all sprites are in the same batch
   const auto *region = sprite_manager_.getAtlasManager().getWhitePixel();
   if (!region) {
-    return; // Failed to get white pixel
+    return;
   }
 
-  // Tint the white pixel with the given color
-  emitter_.emit(std::round(screen_x), std::round(screen_y), size, size, *region,
-                r, g, b, alpha * 0.7f); // 70% opacity for better visibility
+  if (emitter_.hasTileCache()) {
+    emitter_.emitById(std::round(screen_x), std::round(screen_y), size, size,
+                      SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, r, g, b,
+                      alpha * 0.7f);
+  } else {
+    emitter_.emit(std::round(screen_x), std::round(screen_y), size, size,
+                  *region, r, g, b, alpha * 0.7f);
+  }
 }
 
 void TileRenderer::queueTileToCache(const Domain::Tile &tile, float screen_x,
@@ -361,22 +369,69 @@ void TileRenderer::queueTileToTileCache(const Domain::Tile &tile,
                        alpha);
 }
 
-void TileRenderer::queueTileToTileCache(const Domain::Tile &tile, int tile_x,
-                                        int tile_y, int tile_z, float screen_x,
-                                        float screen_y,
-                                        const AnimationTicks &anim_ticks,
-                                        std::vector<uint32_t> &missing_sprites,
-                                        std::vector<TileInstance> &output_tiles,
-                                        float alpha) {
-  // Set output redirection to TileInstance vectors
+void TileRenderer::queueTileToTileCache(
+    const Domain::Tile &tile, int tile_x, int tile_y, int tile_z,
+    float screen_x, float screen_y, const AnimationTicks &anim_ticks,
+    std::vector<uint32_t> &missing_sprites,
+    std::vector<TileInstance> &output_tiles, float alpha,
+    std::vector<AnimatedPatch> *anim_patches,
+    std::vector<const Domain::Tile *> *tooltip_tiles,
+    std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
   emitter_.setTileCache(&output_tiles);
+  emitter_.setAnimatedPatches(anim_patches);
+  emitter_.setCreatureAnimatedPatches(creature_anim_patches);
 
-  // Always use full rendering (no LOD - caching replaces LOD)
   queueTile(tile, tile_x, tile_y, tile_z, screen_x, screen_y, 1.0f, anim_ticks,
             missing_sprites, nullptr, alpha);
 
-  // Clear redirect
+  if (tooltip_tiles) {
+    bool needs_tt = OverlayCollector::needsTooltip(&tile);
+    if (!needs_tt) {
+      for (const auto &item : tile.getItems()) {
+        if (OverlayCollector::needsTooltip(item.get())) {
+          needs_tt = true;
+          break;
+        }
+      }
+    }
+    if (needs_tt) {
+      tooltip_tiles->push_back(&tile);
+    }
+  }
+
+  emitter_.setCreatureAnimatedPatches(nullptr);
+  emitter_.setAnimatedPatches(nullptr);
   emitter_.setTileCache(nullptr);
+}
+
+bool TileRenderer::hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
+                                       int floor_z) const {
+  if (!has_selection_ || !selection_provider_) {
+    return false;
+  }
+  const int32_t max_wx = chunk_wx + Config::Performance::CHUNK_SIZE - 1;
+  const int32_t max_wy = chunk_wy + Config::Performance::CHUNK_SIZE - 1;
+  return floor_z >= sel_min_z_ && floor_z <= sel_max_z_ &&
+         max_wx >= sel_min_x_ && chunk_wx <= sel_max_x_ &&
+         max_wy >= sel_min_y_ && chunk_wy <= sel_max_y_;
+}
+
+bool TileRenderer::hasActiveCreatureSimulation() const {
+  return creature_simulator_ != nullptr && creature_simulator_->isEnabled();
+}
+
+bool TileRenderer::canParallelPrewarm() const {
+  auto *sec = secondary_client_.get();
+  return !(sec && sec->isActive());
+}
+
+TileRenderer TileRenderer::createWorkerClone() const {
+  TileRenderer worker(sprite_batch_, sprite_manager_, client_data_,
+                      view_settings_);
+  worker.setZoom(current_zoom_);
+  worker.setLODMode(is_lod_active_);
+  worker.item_renderer_.setReadOnlyLookup(true);
+  return worker;
 }
 
 void TileRenderer::setSelectionProvider(

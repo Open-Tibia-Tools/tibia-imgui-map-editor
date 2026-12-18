@@ -137,12 +137,20 @@ public:
                             std::vector<TileInstance> &output_tiles,
                             float alpha = 1.0f);
 
-  void queueTileToTileCache(const Domain::Tile &tile, int tile_x, int tile_y,
-                            int tile_z, float screen_x, float screen_y,
-                            const AnimationTicks &anim_ticks,
-                            std::vector<uint32_t> &missing_sprites,
-                            std::vector<TileInstance> &output_tiles,
-                            float alpha = 1.0f);
+  void queueTileToTileCache(
+      const Domain::Tile &tile, int tile_x, int tile_y, int tile_z,
+      float screen_x, float screen_y, const AnimationTicks &anim_ticks,
+      std::vector<uint32_t> &missing_sprites,
+      std::vector<TileInstance> &output_tiles, float alpha = 1.0f,
+      std::vector<AnimatedPatch> *anim_patches = nullptr,
+      std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
+      std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr);
+
+  bool hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
+                           int floor_z) const;
+  bool hasActiveCreatureSimulation() const;
+  bool canParallelPrewarm() const;
+  TileRenderer createWorkerClone() const;
 
   /**
    * Update view settings pointer.

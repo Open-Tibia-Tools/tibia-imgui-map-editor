@@ -7,7 +7,6 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <glad/glad.h>
-#include <glm/gtc/matrix_transform.hpp>
 
 namespace MapEditor {
 namespace Rendering {
@@ -32,6 +31,9 @@ void GhostFloorRenderer::render(const RenderContext &context) {
   // Delegate blending to pipeline/pass manager (usually enabled by default or
   // MapRenderer)
 
+  const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
+      *context.view_settings, !tile_renderer_.canParallelPrewarm());
+
   // Ghost higher floor
   int ghost_higher = FloorIterator::getGhostHigherFloor(
       context.current_floor, context.view_settings->ghost_higher_floors);
@@ -43,7 +45,7 @@ void GhostFloorRenderer::render(const RenderContext &context) {
         FloorIterator::GHOST_ALPHA,
         glm::vec2(context.viewport_width, context.viewport_height),
         context.camera.getPosition(), context.mvp_matrix, context.anim_ticks,
-        context.missing_sprites_buffer);
+        context.missing_sprites_buffer, view_key);
   }
 
   // Ghost lower floor
@@ -57,7 +59,7 @@ void GhostFloorRenderer::render(const RenderContext &context) {
         FloorIterator::GHOST_ALPHA,
         glm::vec2(context.viewport_width, context.viewport_height),
         context.camera.getPosition(), context.mvp_matrix, context.anim_ticks,
-        context.missing_sprites_buffer);
+        context.missing_sprites_buffer, view_key);
   }
 }
 
@@ -66,7 +68,7 @@ void GhostFloorRenderer::renderSingleFloor(
     const VisibleBounds &bounds, int current_floor, int ghost_floor, float zoom,
     float alpha, const glm::vec2 &viewport_size, const glm::vec2 &camera_pos,
     const glm::mat4 &mvp, const AnimationTicks &anim_ticks,
-    std::vector<uint32_t> &missing_sprites) {
+    std::vector<uint32_t> &missing_sprites, uint64_t view_key) {
   // Calculate floor offset for ghost floor (parallax effect)
   float floor_offset =
       FloorIterator::getFloorOffset(current_floor, ghost_floor);
@@ -86,9 +88,10 @@ void GhostFloorRenderer::renderSingleFloor(
 
   int tiles_rendered = 0;
 
-  // Begin Tile Batch (Cached)
+  // Begin Tile Batch (Cached GPU Arena + MDI)
   sprite_batch_.beginTileBatch(mvp, sprite_manager_.getAtlasManager(),
-                               sprite_manager_.getSpriteLUT());
+                               sprite_manager_.getSpriteLUT(),
+                               glm::vec2(floor_offset, floor_offset));
   sprite_batch_.setGlobalTint(1.0f, 1.0f, 1.0f, alpha);
 
   for (const VisibleChunk &vc : chunk_visibility_.getVisibleChunks()) {
@@ -96,9 +99,9 @@ void GhostFloorRenderer::renderSingleFloor(
 
     ChunkRenderingStrategy::Context chunk_ctx(
         state, anim_ticks, missing_sprites, tiles_rendered, ghost_floor,
-        floor_offset, *chunk);
+        floor_offset, *chunk, view_key, false);
 
-    // Render using cached VBOs (generates if missing)
+    // Render using cached GPU arena (generates if missing)
     chunk_strategy_->renderCached(*chunk, chunk_ctx);
   }
 

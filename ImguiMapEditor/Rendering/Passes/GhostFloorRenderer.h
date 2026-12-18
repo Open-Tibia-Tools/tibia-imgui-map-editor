@@ -54,7 +54,8 @@ private:
                          const glm::vec2 &viewport_size,
                          const glm::vec2 &camera_pos, const glm::mat4 &mvp,
                          const AnimationTicks &anim_ticks,
-                         std::vector<uint32_t> &missing_sprites);
+                         std::vector<uint32_t> &missing_sprites,
+                         uint64_t view_key);
 
 private:
   TileRenderer &tile_renderer_;
