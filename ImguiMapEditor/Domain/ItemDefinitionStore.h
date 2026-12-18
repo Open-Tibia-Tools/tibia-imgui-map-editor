@@ -1,47 +1,87 @@
 #pragma once
 
+#include "Core/FlatHashMap.h"
 #include "Domain/ItemType.h"
+#include <cstdint>
+#include <limits>
 #include <vector>
-#include <unordered_map>
 
 namespace MapEditor::Domain {
 
 class ItemDefinitionStore {
 public:
-    ItemDefinitionStore() = default;
-    ~ItemDefinitionStore() = default;
+  static constexpr uint32_t kFlatLookupLimit = 262144u;
+  static constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
 
-    // Non-copyable
-    ItemDefinitionStore(const ItemDefinitionStore&) = delete;
-    ItemDefinitionStore& operator=(const ItemDefinitionStore&) = delete;
+  ItemDefinitionStore() = default;
+  ~ItemDefinitionStore() = default;
 
-    // Moveable
-    ItemDefinitionStore(ItemDefinitionStore&&) noexcept = default;
-    ItemDefinitionStore& operator=(ItemDefinitionStore&&) noexcept = default;
+  // Non-copyable
+  ItemDefinitionStore(const ItemDefinitionStore &) = delete;
+  ItemDefinitionStore &operator=(const ItemDefinitionStore &) = delete;
 
-    void setItems(std::vector<ItemType> items);
+  // Moveable
+  ItemDefinitionStore(ItemDefinitionStore &&) noexcept = default;
+  ItemDefinitionStore &operator=(ItemDefinitionStore &&) noexcept = default;
 
-    const std::vector<ItemType>& getItemTypes() const { return items_; }
-    std::vector<ItemType>& getItemTypes() { return items_; }
+  void setItems(std::vector<ItemType> items);
 
-    const ItemType* getItemTypeByServerId(uint32_t server_id) const;
-    ItemType* getItemTypeByServerId(uint32_t server_id);
-    const ItemType* getItemTypeByClientId(uint32_t client_id) const;
-    ItemType* getItemTypeByClientId(uint32_t client_id);
+  const std::vector<ItemType> &getItemTypes() const { return items_; }
+  std::vector<ItemType> &getItemTypes() { return items_; }
 
-    void clear();
+  inline const ItemType *getItemTypeByServerId(uint32_t server_id) const {
+    if (server_id < server_id_flat_.size()) {
+      const uint32_t idx = server_id_flat_[server_id];
+      return (idx != kInvalidIndex) ? &items_[idx] : nullptr;
+    }
+    if (!server_id_overflow_.empty()) {
+      if (const uint32_t *idx = server_id_overflow_.find(server_id)) {
+        return &items_[*idx];
+      }
+    }
+    return nullptr;
+  }
 
-    uint32_t getMaxServerId() const { return max_server_id_; }
-    uint32_t getMaxClientId() const { return max_client_id_; }
+  inline ItemType *getItemTypeByServerId(uint32_t server_id) {
+    return const_cast<ItemType *>(
+        static_cast<const ItemDefinitionStore *>(this)->getItemTypeByServerId(
+            server_id));
+  }
 
-    void rebuildIndexes();
+  inline const ItemType *getItemTypeByClientId(uint32_t client_id) const {
+    if (client_id < client_id_flat_.size()) {
+      const uint32_t idx = client_id_flat_[client_id];
+      return (idx != kInvalidIndex) ? &items_[idx] : nullptr;
+    }
+    if (!client_id_overflow_.empty()) {
+      if (const uint32_t *idx = client_id_overflow_.find(client_id)) {
+        return &items_[*idx];
+      }
+    }
+    return nullptr;
+  }
+
+  inline ItemType *getItemTypeByClientId(uint32_t client_id) {
+    return const_cast<ItemType *>(
+        static_cast<const ItemDefinitionStore *>(this)->getItemTypeByClientId(
+            client_id));
+  }
+
+  void clear();
+
+  uint32_t getMaxServerId() const { return max_server_id_; }
+  uint32_t getMaxClientId() const { return max_client_id_; }
+
+  void rebuildIndexes();
 
 private:
-    std::vector<ItemType> items_;
-    std::unordered_map<uint32_t, size_t> server_id_index_;
-    std::unordered_map<uint32_t, size_t> client_id_index_;
-    uint32_t max_server_id_ = 0;
-    uint32_t max_client_id_ = 0;
+  std::vector<ItemType> items_;
+  std::vector<uint32_t> server_id_flat_;
+  std::vector<uint32_t> client_id_flat_;
+  Core::FlatHashMap<uint32_t, uint32_t> server_id_overflow_;
+  Core::FlatHashMap<uint32_t, uint32_t> client_id_overflow_;
+  uint32_t max_server_id_ = 0;
+  uint32_t max_client_id_ = 0;
 };
 
 } // namespace MapEditor::Domain

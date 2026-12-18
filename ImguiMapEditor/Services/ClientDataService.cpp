@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <limits>
 #include <spdlog/spdlog.h>
 #include <system_error>
 
@@ -130,9 +131,23 @@ void ClientDataService::indexFragmentsAndStore(
 
   outfits_ = dat_result.outfits;
   outfit_index_.clear();
+  outfit_flat_index_.clear();
+  uint32_t max_outfit_id = 0;
+  for (const auto &o : outfits_) {
+    if (o.id < 65536u) {
+      max_outfit_id = std::max(max_outfit_id, o.id);
+    }
+  }
+  outfit_flat_index_.assign(static_cast<size_t>(max_outfit_id) + 1u,
+                            std::numeric_limits<uint32_t>::max());
   outfit_index_.reserve(outfits_.size());
   for (size_t i = 0; i < outfits_.size(); ++i) {
-    outfit_index_[outfits_[i].id] = i;
+    const uint32_t id = outfits_[i].id;
+    if (id < outfit_flat_index_.size()) {
+      outfit_flat_index_[id] = static_cast<uint32_t>(i);
+    } else {
+      outfit_index_[id] = i;
+    }
   }
 }
 
@@ -344,6 +359,7 @@ void ClientDataService::clear() {
   creatures_.clear();
   creature_map_.clear();
   outfits_.clear();
+  outfit_flat_index_.clear();
   outfit_index_.clear();
   sprite_source_.reset();
   spr_reader_.reset();
@@ -354,13 +370,17 @@ void ClientDataService::clear() {
 }
 
 const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const {
+  if (lookType < outfit_flat_index_.size()) {
+    const uint32_t idx = outfit_flat_index_[lookType];
+    return (idx != std::numeric_limits<uint32_t>::max()) ? &outfits_[idx] : nullptr;
+  }
   auto it = outfit_index_.find(lookType);
   return (it != outfit_index_.end()) ? &outfits_[it->second] : nullptr;
 }
 
 std::vector<uint32_t> ClientDataService::getOutfitSpriteIds(uint32_t lookType) const {
-  auto it = outfit_index_.find(lookType);
-  return (it != outfit_index_.end()) ? outfits_[it->second].sprite_ids : std::vector<uint32_t>{};
+  const IO::ClientItem *data = getOutfitData(lookType);
+  return data ? data->sprite_ids : std::vector<uint32_t>{};
 }
 
 } // namespace Services

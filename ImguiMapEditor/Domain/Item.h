@@ -13,9 +13,10 @@
 namespace MapEditor {
 namespace Domain {
 
-// Forward declaration
+// Forward declarations
 class ItemDefinition;
 using ItemType = ItemDefinition;
+class Item;
 
 // Position struct is now included directly
 
@@ -37,8 +38,12 @@ struct ExtendedAttributes {
     // Generic attributes from OTBM_ATTR_ATTRIBUTE_MAP
     using AttributeValue = std::variant<std::string, int64_t, double, bool>;
     std::unordered_map<std::string, AttributeValue> generic_attributes;
+
+    // Container items (allocated lazily only for containers with contents)
+    std::vector<std::unique_ptr<Item>> container_items;
     
-    ~ExtendedAttributes() = default;
+    ExtendedAttributes();
+    ~ExtendedAttributes();
 };
 
 /**
@@ -160,9 +165,9 @@ public:
     // ========== Container Support ==========
     
     void addContainerItem(std::unique_ptr<Item> item);
-    const std::vector<std::unique_ptr<Item>>& getContainerItems() const { return container_items_; }
-    std::vector<std::unique_ptr<Item>>& getContainerItems() { return container_items_; }
-    bool isContainer() const { return !container_items_.empty(); }
+    const std::vector<std::unique_ptr<Item>>& getContainerItems() const;
+    std::vector<std::unique_ptr<Item>>& getContainerItems();
+    bool isContainer() const { return extended_ && !extended_->container_items.empty(); }
     
     // ========== Utility ==========
     
@@ -177,11 +182,8 @@ public:
         if (data_.action_id > 0 || data_.unique_id > 0) return true;
         if (data_.count > 1 || data_.charges > 0 || data_.tier > 0) return true;
         
-        // Extended attributes
+        // Extended attributes (includes container items)
         if (extended_) return true;
-        
-        // Container with items
-        if (!container_items_.empty()) return true;
         
         return false;
     }
@@ -197,15 +199,12 @@ private:
     
     const ItemType* type_ = nullptr;
     
-    // Flat inline data (16 bytes) - common case
+    // Flat inline data (12 bytes) - common case
     ItemData data_;
-    
-    // Extended attributes (heap-allocated only when needed) - rare case
-    std::unique_ptr<ExtendedAttributes> extended_;
-    
-    // Container items
-    std::vector<std::unique_ptr<Item>> container_items_;
     Brushes::BrushId owner_brush_id_ = Brushes::InvalidBrushId;
+    
+    // Extended attributes & container items (heap-allocated only when needed)
+    std::unique_ptr<ExtendedAttributes> extended_;
 };
 
 } // namespace Domain

@@ -1,10 +1,12 @@
 #pragma once
-#include "Core/Config.h"
 #include "Chunk.h"
+#include "Core/Config.h"
+#include "Core/FlatHashMap.h"
 #include "House.h"
 #include "Tile.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
@@ -14,86 +16,140 @@ namespace MapEditor {
 namespace Domain {
 
 /**
- * Spatial index for a single floor level using chunk-based storage.
+ * Spatial index for a single floor level using a 2-level flat superchunk page
+ * table for standard coordinates [0..65535] (zero-hash O(1) lookup and
+ * deterministic NW->SE region scan) plus a flat hash-map overflow for negative
+ * or out-of-range coordinates.
  */
 class ChunkedFloor {
 public:
-  /**
-   * Get tile at world coordinates.
-   */
+  // Covers chunk coordinates [0..2047] = world tiles [0..65535]
+  static constexpr int32_t PAGE_BITS = 6;       // 64x64 superchunks
+  static constexpr int32_t SUPERCHUNK_BITS = 5; // 32x32 chunks per superchunk
+  static constexpr int32_t PAGE_DIM = 1 << PAGE_BITS;             // 64
+  static constexpr int32_t SUPERCHUNK_DIM = 1 << SUPERCHUNK_BITS; // 32
+  static constexpr int32_t FLAT_CHUNK_LIMIT = PAGE_DIM * SUPERCHUNK_DIM; // 2048
+
+  struct Superchunk {
+    std::array<std::unique_ptr<Chunk>, SUPERCHUNK_DIM * SUPERCHUNK_DIM> chunks;
+    std::array<uint32_t, SUPERCHUNK_DIM> col_masks{};
+    uint32_t row_mask = 0;
+    uint16_t occupied_count = 0;
+  };
+
   Tile *getTile(int32_t x, int32_t y) const;
-
-  /**
-   * Get or create tile at world coordinates.
-   */
   Tile *getOrCreateTile(int32_t x, int32_t y);
-
-  /**
-   * Set tile at world coordinates.
-   */
   void setTile(int32_t x, int32_t y, std::unique_ptr<Tile> tile);
-
-  /**
-   * Remove tile at world coordinates.
-   */
   std::unique_ptr<Tile> removeTile(int32_t x, int32_t y);
 
-  /**
-   * Get chunk at chunk coordinates (not world coordinates).
-   */
-  Chunk *getChunk(int32_t chunk_x, int32_t chunk_y) const;
+  inline Chunk *getChunk(int32_t chunk_x, int32_t chunk_y) const {
+    if ((static_cast<uint32_t>(chunk_x) | static_cast<uint32_t>(chunk_y)) <
+        static_cast<uint32_t>(FLAT_CHUNK_LIMIT)) {
+      if (!pages_) {
+        return nullptr;
+      }
+      const size_t page_idx =
+          (static_cast<size_t>(chunk_y >> SUPERCHUNK_BITS) << PAGE_BITS) |
+          static_cast<size_t>(chunk_x >> SUPERCHUNK_BITS);
+      const Superchunk *sc = (*pages_)[page_idx].get();
+      if (!sc) {
+        return nullptr;
+      }
+      const size_t local_idx =
+          (static_cast<size_t>(chunk_y & (SUPERCHUNK_DIM - 1))
+           << SUPERCHUNK_BITS) |
+          static_cast<size_t>(chunk_x & (SUPERCHUNK_DIM - 1));
+      return sc->chunks[local_idx].get();
+    }
+    if (!overflow_chunks_.empty()) {
+      if (const auto *ptr = overflow_chunks_.find(chunkKey(chunk_x, chunk_y))) {
+        return ptr->get();
+      }
+    }
+    return nullptr;
+  }
 
-  /**
-   * Get or create chunk at chunk coordinates.
-   */
   Chunk *getOrCreateChunk(int32_t chunk_x, int32_t chunk_y);
 
   /**
-   * Get all chunks that intersect a world-coordinate bounding box.
-   * Appends non-null chunks to the output vector.
+   * Insert or merge a pre-built Chunk into this floor (used by parallel OTBM
+   * loader). Transfers ownership directly when slot is empty; merges non-null
+   * tiles if a chunk already exists at (chunk_x, chunk_y).
    */
+  void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
+                          std::unique_ptr<Chunk> chunk);
+
   void getChunksInRegion(int32_t min_x, int32_t min_y, int32_t max_x,
                          int32_t max_y, std::vector<Chunk *> &out_result) const;
 
-  /**
-   * Iterate over all tiles on this floor (const version).
-   */
   template <typename Func> void forEachTile(Func &&callback) const {
-    for (const auto &[key, chunk] : chunks_) {
-      chunk->forEachTile(callback);
-    }
+    forEachChunk([&](const Chunk *chunk) { chunk->forEachTile(callback); });
   }
 
-  /**
-   * Iterate over all chunks on this floor.
-   * Callback receives (const Chunk*).
-   */
   template <typename Func> void forEachChunk(Func &&callback) const {
-    for (const auto &[key, chunk] : chunks_) {
-      callback(chunk.get());
+    if (pages_) {
+      for (const auto &sc : *pages_) {
+        if (!sc || sc->occupied_count == 0)
+          continue;
+        uint32_t rm = sc->row_mask;
+        while (rm != 0) {
+          const int ry = std::countr_zero(rm);
+          rm &= (rm - 1);
+          uint32_t cm = sc->col_masks[ry];
+          const size_t row_base = static_cast<size_t>(ry) << SUPERCHUNK_BITS;
+          while (cm != 0) {
+            const int rx = std::countr_zero(cm);
+            cm &= (cm - 1);
+            callback(sc->chunks[row_base | static_cast<size_t>(rx)].get());
+          }
+        }
+      }
     }
+    overflow_chunks_.forEach(
+        [&](uint64_t, const std::unique_ptr<Chunk> &chunk) {
+          callback(chunk.get());
+        });
   }
 
-  /**
-   * Iterate over all tiles on this floor (mutable version).
-   */
   template <typename Func> void forEachTileMutable(Func &&callback) {
-    for (auto &[key, chunk] : chunks_) {
-      chunk->forEachTileMutable(callback);
+    if (pages_) {
+      for (auto &sc : *pages_) {
+        if (!sc || sc->occupied_count == 0)
+          continue;
+        uint32_t rm = sc->row_mask;
+        while (rm != 0) {
+          const int ry = std::countr_zero(rm);
+          rm &= (rm - 1);
+          uint32_t cm = sc->col_masks[ry];
+          const size_t row_base = static_cast<size_t>(ry) << SUPERCHUNK_BITS;
+          while (cm != 0) {
+            const int rx = std::countr_zero(cm);
+            cm &= (cm - 1);
+            sc->chunks[row_base | static_cast<size_t>(rx)]->forEachTileMutable(
+                callback);
+          }
+        }
+      }
     }
+    overflow_chunks_.forEachMutable(
+        [&](uint64_t, std::unique_ptr<Chunk> &chunk) {
+          chunk->forEachTileMutable(callback);
+        });
   }
 
-  /**
-   * Get total tile count.
-   */
   size_t getTileCount() const;
-
-  /**
-   * Clear all chunks and tiles.
-   */
   void clear();
 
 private:
+  struct ChunkKeyHash {
+    size_t operator()(uint64_t k) const noexcept {
+      k += 0x9e3779b97f4a7c15ULL;
+      k = (k ^ (k >> 30)) * 0xbf58476d1ce4e5b9ULL;
+      k = (k ^ (k >> 27)) * 0x94d049bb133111ebULL;
+      return static_cast<size_t>(k ^ (k >> 31));
+    }
+  };
+
   static uint64_t chunkKey(int32_t chunk_x, int32_t chunk_y) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(chunk_x)) << 32) |
            static_cast<uint64_t>(static_cast<uint32_t>(chunk_y));
@@ -101,26 +157,19 @@ private:
 
   static void worldToChunk(int32_t world_x, int32_t world_y, int32_t &chunk_x,
                            int32_t &chunk_y, int &local_x, int &local_y) {
-    // Bitwise operations handle negative 2's complement numbers correctly
-    // (floor division semantics for shift, modulo semantics for mask)
-    chunk_x = world_x >> 5; // Divide by 32 (floored)
+    chunk_x = world_x >> 5;
     chunk_y = world_y >> 5;
-    local_x = world_x & 0x1F; // Mod 32 (always positive 0-31)
+    local_x = world_x & 0x1F;
     local_y = world_y & 0x1F;
   }
 
-  // Sparse chunk storage - most of 60k x 60k map is empty
-  std::unordered_map<uint64_t, std::unique_ptr<Chunk>> chunks_;
+  std::unique_ptr<std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>
+      pages_;
+  Core::FlatHashMap<uint64_t, std::unique_ptr<Chunk>> overflow_chunks_;
 };
 
 /**
  * Chunked map with spatial indexing for all 16 floor levels.
- *
- * PERFORMANCE vs std::unordered_map:
- * - O(1) chunk lookup instead of O(1) tile lookup
- * - Chunk contains 1024 tiles in contiguous memory
- * - Visible tile iteration is cache-friendly
- * - getChunksInRegion() enables viewport culling at chunk level
  */
 class ChunkedMap {
 public:
@@ -144,27 +193,17 @@ public:
 
   bool hasTile(const Position &pos) const;
 
-  // ========== Chunk Access (for rendering) ==========
+  // ========== Chunk Access (for rendering & fast bulk load) ==========
 
-  /**
-   * Get all chunks visible in a viewport region on a floor.
-   * Appends non-null chunks to the output vector.
-   * Use this in MapRenderer for cache-friendly tile iteration.
-   */
   void getVisibleChunks(int32_t min_x, int32_t min_y, int32_t max_x,
                         int32_t max_y, int16_t floor,
                         std::vector<Chunk *> &out_result) const;
 
-  /**
-   * Get chunk directly from chunk coordinates.
-   * PERFORMANCE: O(1) access to chunk for hot paths.
-   */
   const Chunk *getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const;
 
-  /**
-   * Notify map that a spawn was added or removed at position.
-   * Updates the corresponding chunk's spawn count.
-   */
+  void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
+                          std::unique_ptr<Chunk> chunk);
+
   void notifySpawnChange(const Position &pos, bool added);
 
   // ========== Iteration ==========
@@ -175,10 +214,6 @@ public:
     }
   }
 
-  /**
-   * Iterate over all chunks in the map.
-   * Callback receives (const Chunk* chunk, int16_t z).
-   */
   template <typename Func> void forEachChunk(Func &&callback) const {
     for (int16_t z = FLOOR_MIN; z <= FLOOR_MAX; ++z) {
       floors_[z].forEachChunk([&](const Chunk *chunk) { callback(chunk, z); });
@@ -213,13 +248,6 @@ public:
   // ========== Management ==========
 
   void clear();
-
-  /**
-   * Create a deep copy of this map.
-   * Used for operations that need to modify map data without affecting the
-   * original (e.g., ID conversion for "Save As" operations).
-   * @return New ChunkedMap with cloned tiles, towns, waypoints, and metadata
-   */
   std::unique_ptr<ChunkedMap> clone() const;
 
   // ========== Metadata ==========
@@ -249,7 +277,8 @@ public:
   void addZone(uint16_t id, const std::string &name);
   void removeZone(uint16_t id);
   [[nodiscard]] std::string getZoneName(uint16_t id) const;
-  [[nodiscard]] const std::unordered_map<uint16_t, std::string> &getZones() const {
+  [[nodiscard]] const std::unordered_map<uint16_t, std::string> &
+  getZones() const {
     return zones_;
   }
   void clearZones();
@@ -263,7 +292,6 @@ public:
 
   // ========== Towns & Waypoints ==========
 
-  // Town and Waypoint data structures
   struct Town {
     uint32_t id;
     std::string name;
@@ -282,7 +310,6 @@ public:
   bool removeWaypointAt(const Position &pos);
   bool removeWaypointByName(const std::string &name);
 
-  // Town CRUD operations
   void removeTown(uint32_t id);
   void updateTown(uint32_t id, const std::string &name, const Position &temple);
   Town *getTown(uint32_t id);
@@ -302,8 +329,8 @@ public:
   struct MapVersion {
     uint32_t otbm_version = 0;
     uint32_t client_version = 0;
-    uint32_t items_major_version = 0; // OTB major version from OTBM header
-    uint32_t items_minor_version = 0; // OTB minor version from OTBM header
+    uint32_t items_major_version = 0;
+    uint32_t items_minor_version = 0;
   };
 
   const MapVersion &getVersion() const { return version_; }
@@ -319,15 +346,10 @@ public:
     revision_++;
   }
   void clearChanges() { has_changes_ = false; }
-
-  /**
-   * Get revision counter. Incremented on every modification.
-   * Used by renderers to detect if cached geometry is stale.
-   */
   uint32_t getRevision() const { return revision_; }
 
   const std::vector<Town> &getTowns() const { return towns_; }
-  std::vector<Town> &getTowns() { return towns_; } // Mutable for dialog editing
+  std::vector<Town> &getTowns() { return towns_; }
   const std::vector<Waypoint> &getWaypoints() const { return waypoints_; }
   Waypoint *getWaypointAtMutable(const Position &pos) {
     uint64_t key = positionToKey(pos);
@@ -344,11 +366,6 @@ public:
     markChanged();
   }
 
-  /**
-   * O(1) lookup of waypoint at a specific position.
-   * @return Pointer to waypoint if one exists at this position, nullptr
-   * otherwise.
-   */
   const Waypoint *getWaypointAt(const Position &pos) const {
     uint64_t key = positionToKey(pos);
     auto it = waypoint_lookup_.find(key);
@@ -364,7 +381,6 @@ public:
 private:
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
 
-  // Metadata
   uint16_t width_ = 0;
   uint16_t height_ = 0;
   std::string description_;
@@ -377,27 +393,17 @@ private:
   bool is_compressed_ = false;
   uint32_t client_version_ = 0;
 
-  // Zones (OTBM 5)
   std::unordered_map<uint16_t, std::string> zones_;
-
-  // Towns & Waypoints
   std::vector<Town> towns_;
   std::vector<Waypoint> waypoints_;
-  // O(1) position lookup. Stores an index into `waypoints_` to avoid pointer
-  // invalidation when the vector reallocates.
   std::unordered_map<uint64_t, size_t> waypoint_lookup_;
   std::unordered_map<uint32_t, std::unique_ptr<House>> houses_;
 
-  // Version and state
   MapVersion version_;
   bool has_changes_ = false;
   uint32_t revision_ = 0;
 
-  static uint64_t positionToKey(const Position &pos) {
-    // Use the safe 64-bit packing logic from Position
-    // Supports negative coordinates and large maps (up to +/- 134 million)
-    return pos.pack();
-  }
+  static uint64_t positionToKey(const Position &pos) { return pos.pack(); }
 };
 
 } // namespace Domain

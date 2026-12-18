@@ -7,6 +7,40 @@
 namespace MapEditor {
 namespace Domain {
 
+Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
+  if (z < FLOOR_MIN || z > FLOOR_MAX) {
+    return nullptr;
+  }
+  return floors_[z].getTile(x, y);
+}
+
+Tile *ChunkedMap::getTile(const Position &pos) const {
+  return getTile(pos.x, pos.y, pos.z);
+}
+
+Tile *ChunkedMap::getOrCreateTile(int32_t x, int32_t y, int16_t z) {
+  if (z < FLOOR_MIN || z > FLOOR_MAX) {
+    return nullptr;
+  }
+  Tile *tile = floors_[z].getOrCreateTile(x, y);
+  if (tile) {
+    tile->setPosition(Position(x, y, z));
+  }
+  return tile;
+}
+
+Tile *ChunkedMap::getOrCreateTile(const Position &pos) {
+  return getOrCreateTile(pos.x, pos.y, pos.z);
+}
+
+void ChunkedMap::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
+                                    std::unique_ptr<Chunk> chunk) {
+  if (z < FLOOR_MIN || z > FLOOR_MAX) {
+    return;
+  }
+  floors_[z].insertOrMergeChunk(chunk_x, chunk_y, std::move(chunk));
+}
+
 void ChunkedMap::setTile(int32_t x, int32_t y, int16_t z,
                          std::unique_ptr<Tile> tile) {
   if (z < FLOOR_MIN || z > FLOOR_MAX) {

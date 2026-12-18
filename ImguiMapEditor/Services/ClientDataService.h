@@ -158,6 +158,7 @@ private:
 
     // Outfit storage (from DAT / Protobuf for creature sprite lookup)
     std::vector<IO::ClientItem> outfits_;
+    std::vector<uint32_t> outfit_flat_index_;
     std::unordered_map<uint32_t, size_t> outfit_index_;
 
     // Sprite sources

@@ -367,6 +367,12 @@ bool AppearancesCodec::loadFromBytes(std::span<const uint8_t> bytes,
                                      std::string& error) {
     out = {};
     error.clear();
+    if (bytes.size() > 65536u) {
+        out.objects.reserve(bytes.size() / 96u);
+        out.outfits.reserve(2048u);
+        out.effects.reserve(512u);
+        out.missiles.reserve(256u);
+    }
 
     ProtobufWireReader reader(bytes);
     while (!reader.eof()) {

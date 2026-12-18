@@ -132,11 +132,8 @@ ClientDataResult ClientDataService::loadProtobuf(
   }
 
   if (progress) progress(75, "Initializing Protobuf sprite store...");
-  protobuf_sprite_store_ = IO::ProtobufSpriteStore::createFromCatalogFile(catalog_path, err);
-  if (!protobuf_sprite_store_) {
-    result.error = "Failed to open Protobuf sprite store: " + err;
-    return result;
-  }
+  protobuf_sprite_store_ = std::make_shared<IO::ProtobufSpriteStore>(
+      catalog_path.parent_path(), std::move(catalog_doc));
   spr_reader_.reset();
   sprite_source_ = protobuf_sprite_store_;
 

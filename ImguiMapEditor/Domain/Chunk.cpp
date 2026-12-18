@@ -1,7 +1,7 @@
 #include "ChunkedMap.h"
-#include <limits>
 #include <algorithm>
-#include <ranges>
+#include <bit>
+#include <limits>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -13,49 +13,78 @@ Tile *Chunk::getTile(int local_x, int local_y) const {
   if (local_x < 0 || local_x >= SIZE || local_y < 0 || local_y >= SIZE) {
     return nullptr;
   }
-  return tiles_[toIndex(local_x, local_y)].get();
+  return getTileUnsafe(local_x, local_y);
+}
+
+uint16_t Chunk::allocSlot() {
+  if (!free_slots_.empty()) {
+    const uint16_t s = free_slots_.back();
+    free_slots_.pop_back();
+    return s;
+  }
+  const uint16_t s = next_slot_++;
+  const size_t page_idx = static_cast<size_t>(s >> PAGE_SHIFT);
+  if (page_idx >= pages_.size()) {
+    pages_.push_back(std::make_unique<TilePage>());
+  }
+  return s;
+}
+
+Tile *Chunk::emplaceTile(int local_x, int local_y, const Position &pos,
+                         bool mark_dirty) {
+  if (local_x < 0 || local_x >= SIZE || local_y < 0 || local_y >= SIZE) {
+    return nullptr;
+  }
+  const int idx = toIndex(local_x, local_y);
+  uint16_t slot = tile_indices_[idx];
+  Tile *t = nullptr;
+  if (slot != EMPTY_SLOT) {
+    t = getTileBySlot(slot);
+    if (t->hasSpawn()) spawn_count_--;
+    if (t->hasCreature()) creature_count_--;
+    *t = Tile(pos);
+  } else {
+    slot = allocSlot();
+    tile_indices_[idx] = slot;
+    occupancy_mask_[idx >> 6] |= (1ULL << (idx & 63));
+    non_empty_count_++;
+    t = getTileBySlot(slot);
+    t->setPosition(pos);
+  }
+  t->setParentChunk(this);
+  if (mark_dirty) {
+    invalidateSpawns();
+    setDirty(true);
+  }
+  return t;
 }
 
 void Chunk::setTile(int local_x, int local_y, std::unique_ptr<Tile> tile) {
   if (local_x < 0 || local_x >= SIZE || local_y < 0 || local_y >= SIZE) {
     return;
   }
-
-  int idx = toIndex(local_x, local_y);
-
-  // Update count
-  const bool had_tile = tiles_[idx] != nullptr;
-  const bool has_tile = tile != nullptr;
-
-  if (had_tile != has_tile) {
-    non_empty_count_ += has_tile ? 1 : -1;
+  if (!tile) {
+    (void)removeTile(local_x, local_y);
+    return;
   }
-
-  // Update spawn_count_
-  // 1. Remove old tile spawn contribution
-  if (tiles_[idx] && tiles_[idx]->hasSpawn()) {
-    spawn_count_--;
+  const int idx = toIndex(local_x, local_y);
+  uint16_t slot = tile_indices_[idx];
+  Tile *t = nullptr;
+  if (slot != EMPTY_SLOT) {
+    t = getTileBySlot(slot);
+    if (t->hasSpawn()) spawn_count_--;
+    if (t->hasCreature()) creature_count_--;
+  } else {
+    slot = allocSlot();
+    tile_indices_[idx] = slot;
+    occupancy_mask_[idx >> 6] |= (1ULL << (idx & 63));
+    non_empty_count_++;
+    t = getTileBySlot(slot);
   }
-  // 2. Add new tile spawn contribution
-  if (tile && tile->hasSpawn()) {
-    spawn_count_++;
-  }
-
-  // Update creature_count_
-  // 1. Remove old tile creature contribution
-  if (tiles_[idx] && tiles_[idx]->hasCreature()) {
-    creature_count_--;
-  }
-  // 2. Add new tile creature contribution
-  if (tile && tile->hasCreature()) {
-    creature_count_++;
-  }
-
-  if (tile) {
-    tile->setParentChunk(this);
-  }
-
-  tiles_[idx] = std::move(tile);
+  if (tile->hasSpawn()) spawn_count_++;
+  if (tile->hasCreature()) creature_count_++;
+  *t = std::move(*tile);
+  t->setParentChunk(this);
   invalidateSpawns();
   setDirty(true);
 }
@@ -64,47 +93,102 @@ std::unique_ptr<Tile> Chunk::removeTile(int local_x, int local_y) {
   if (local_x < 0 || local_x >= SIZE || local_y < 0 || local_y >= SIZE) {
     return nullptr;
   }
-
-  int idx = toIndex(local_x, local_y);
-
-  if (tiles_[idx]) {
-    non_empty_count_--;
-    invalidateSpawns();
-    if (tiles_[idx]->hasSpawn())
-      spawn_count_--;
-    if (tiles_[idx]->hasCreature())
-      creature_count_--;
-    setDirty(true);
-    return std::move(tiles_[idx]);
+  const int idx = toIndex(local_x, local_y);
+  const uint16_t slot = tile_indices_[idx];
+  if (slot == EMPTY_SLOT) {
+    return nullptr;
   }
-  return nullptr;
+  Tile *t = getTileBySlot(slot);
+  non_empty_count_--;
+  tile_indices_[idx] = EMPTY_SLOT;
+  occupancy_mask_[idx >> 6] &= ~(1ULL << (idx & 63));
+  if (t->hasSpawn()) spawn_count_--;
+  if (t->hasCreature()) creature_count_--;
+  auto out = std::make_unique<Tile>(std::move(*t));
+  out->setParentChunk(nullptr);
+  if (non_empty_count_ == 0) {
+    pages_.clear();
+    free_slots_.clear();
+    next_slot_ = 0;
+  } else {
+    *t = Tile();
+    free_slots_.push_back(slot);
+  }
+  invalidateSpawns();
+  setDirty(true);
+  return out;
+}
+
+void Chunk::mergeFrom(Chunk &src) {
+  for (int w = 0; w < MASK_WORDS; ++w) {
+    uint64_t smask = src.occupancy_mask_[w];
+    while (smask != 0) {
+      const int b = std::countr_zero(smask);
+      smask &= (smask - 1);
+      const int idx = (w << 6) | b;
+      Tile *src_tile = src.getTileBySlot(src.tile_indices_[idx]);
+      uint16_t dst_slot = tile_indices_[idx];
+      Tile *dst_tile = nullptr;
+      if (dst_slot != EMPTY_SLOT) {
+        dst_tile = getTileBySlot(dst_slot);
+        if (dst_tile->hasSpawn()) spawn_count_--;
+        if (dst_tile->hasCreature()) creature_count_--;
+      } else {
+        dst_slot = allocSlot();
+        tile_indices_[idx] = dst_slot;
+        occupancy_mask_[w] |= (1ULL << b);
+        non_empty_count_++;
+        dst_tile = getTileBySlot(dst_slot);
+      }
+      if (src_tile->hasSpawn()) spawn_count_++;
+      if (src_tile->hasCreature()) creature_count_++;
+      *dst_tile = std::move(*src_tile);
+      dst_tile->setParentChunk(this);
+      src.tile_indices_[idx] = EMPTY_SLOT;
+    }
+    src.occupancy_mask_[w] = 0;
+  }
+  src.pages_.clear();
+  src.free_slots_.clear();
+  src.next_slot_ = 0;
+  src.non_empty_count_ = 0;
+  src.spawn_count_ = 0;
+  src.creature_count_ = 0;
+  invalidateSpawns();
+  setDirty(true);
 }
 
 std::vector<Tile *> Chunk::getNonEmptyTiles() const {
   std::vector<Tile *> result;
   result.reserve(non_empty_count_);
-
-  for (const auto &tile : tiles_) {
-    if (tile) {
-      result.push_back(tile.get());
+  for (int w = 0; w < MASK_WORDS; ++w) {
+    uint64_t mask = occupancy_mask_[w];
+    while (mask != 0) {
+      const int bit = std::countr_zero(mask);
+      mask &= (mask - 1);
+      result.push_back(getTileBySlot(tile_indices_[(w << 6) | bit]));
     }
   }
-
   return result;
 }
 
 const std::vector<Tile *> &Chunk::getSpawnTiles() const {
-  if (spawns_dirty_) {
-    updateSpawnCache();
-  }
+  if (spawns_dirty_) updateSpawnCache();
   return spawn_tiles_;
 }
 
 void Chunk::updateSpawnCache() const {
   spawn_tiles_.clear();
-  for (const auto &tile : tiles_) {
-    if (tile && tile->hasSpawn()) {
-      spawn_tiles_.push_back(tile.get());
+  if (spawn_count_ > 0) {
+    spawn_tiles_.reserve(static_cast<size_t>(spawn_count_));
+    for (int w = 0; w < MASK_WORDS; ++w) {
+      uint64_t mask = occupancy_mask_[w];
+      while (mask != 0) {
+        const int bit = std::countr_zero(mask);
+        mask &= (mask - 1);
+        Tile *t = getTileBySlot(tile_indices_[(w << 6) | bit]);
+        if (t->hasSpawn()) spawn_tiles_.push_back(t);
+      }
     }
   }
   spawns_dirty_ = false;
@@ -121,8 +205,7 @@ Tile *ChunkedFloor::getTile(int32_t x, int32_t y) const {
   if (!chunk) {
     return nullptr;
   }
-
-  return chunk->getTile(local_x, local_y);
+  return chunk->getTileUnsafe(local_x, local_y);
 }
 
 Tile *ChunkedFloor::getOrCreateTile(int32_t x, int32_t y) {
@@ -135,20 +218,11 @@ Tile *ChunkedFloor::getOrCreateTile(int32_t x, int32_t y) {
     return nullptr;
   }
 
-  Tile *tile = chunk->getTile(local_x, local_y);
+  Tile *tile = chunk->getTileUnsafe(local_x, local_y);
   if (tile) {
     return tile;
   }
-
-  // Create new tile
-  // Use constructor instead of designated initializer as Position is not an aggregate
-  Position pos(x, y, 0);
-
-  auto new_tile = std::make_unique<Tile>(pos);
-  Tile *ptr = new_tile.get();
-  chunk->setTile(local_x, local_y, std::move(new_tile));
-
-  return ptr;
+  return chunk->emplaceTile(local_x, local_y, Position(x, y, 0));
 }
 
 void ChunkedFloor::setTile(int32_t x, int32_t y, std::unique_ptr<Tile> tile) {
@@ -162,7 +236,6 @@ void ChunkedFloor::setTile(int32_t x, int32_t y, std::unique_ptr<Tile> tile) {
       chunk->setTile(local_x, local_y, std::move(tile));
     }
   } else {
-    // Removing tile
     Chunk *chunk = getChunk(chunk_x, chunk_y);
     if (chunk) {
       chunk->setTile(local_x, local_y, nullptr);
@@ -179,152 +252,245 @@ std::unique_ptr<Tile> ChunkedFloor::removeTile(int32_t x, int32_t y) {
   if (!chunk) {
     return nullptr;
   }
-
   return chunk->removeTile(local_x, local_y);
 }
 
-Chunk *ChunkedFloor::getChunk(int32_t chunk_x, int32_t chunk_y) const {
-  uint64_t key = chunkKey(chunk_x, chunk_y);
-  auto it = chunks_.find(key);
-  if (it != chunks_.end()) {
-    return it->second.get();
+Chunk *ChunkedFloor::getOrCreateChunk(int32_t chunk_x, int32_t chunk_y) {
+  if ((static_cast<uint32_t>(chunk_x) | static_cast<uint32_t>(chunk_y)) <
+      static_cast<uint32_t>(FLAT_CHUNK_LIMIT)) {
+    if (!pages_) {
+      pages_ = std::make_unique<
+          std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>();
+    }
+    const size_t page_idx =
+        (static_cast<size_t>(chunk_y >> SUPERCHUNK_BITS) << PAGE_BITS) |
+        static_cast<size_t>(chunk_x >> SUPERCHUNK_BITS);
+    auto &sc = (*pages_)[page_idx];
+    if (!sc) {
+      sc = std::make_unique<Superchunk>();
+    }
+    const int lx = chunk_x & (SUPERCHUNK_DIM - 1);
+    const int ly = chunk_y & (SUPERCHUNK_DIM - 1);
+    const size_t local_idx =
+        (static_cast<size_t>(ly) << SUPERCHUNK_BITS) | static_cast<size_t>(lx);
+    auto &slot = sc->chunks[local_idx];
+    if (!slot) {
+      slot = std::make_unique<Chunk>();
+      slot->world_x = chunk_x * Chunk::SIZE;
+      slot->world_y = chunk_y * Chunk::SIZE;
+      sc->col_masks[ly] |= (1u << lx);
+      sc->row_mask |= (1u << ly);
+      sc->occupied_count++;
+    }
+    return slot.get();
   }
-  return nullptr;
+
+  const uint64_t key = chunkKey(chunk_x, chunk_y);
+  auto [slot_ptr, inserted] = overflow_chunks_.tryEmplace(key, nullptr);
+  if (inserted) {
+    auto chunk = std::make_unique<Chunk>();
+    chunk->world_x = chunk_x * Chunk::SIZE;
+    chunk->world_y = chunk_y * Chunk::SIZE;
+    *slot_ptr = std::move(chunk);
+  }
+  return slot_ptr->get();
 }
 
-Chunk *ChunkedFloor::getOrCreateChunk(int32_t chunk_x, int32_t chunk_y) {
-  uint64_t key = chunkKey(chunk_x, chunk_y);
-  auto it = chunks_.find(key);
-  if (it != chunks_.end()) {
-    return it->second.get();
+void ChunkedFloor::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y,
+                                      std::unique_ptr<Chunk> chunk) {
+  if (!chunk || chunk->isEmpty()) {
+    return;
   }
 
-  // Create new chunk
-  auto chunk = std::make_unique<Chunk>();
-  chunk->world_x = chunk_x * Chunk::SIZE;
-  chunk->world_y = chunk_y * Chunk::SIZE;
+  auto mergeInto = [](Chunk *dst, Chunk *src) { dst->mergeFrom(*src); };
 
-  Chunk *ptr = chunk.get();
-  chunks_[key] = std::move(chunk);
+  if ((static_cast<uint32_t>(chunk_x) | static_cast<uint32_t>(chunk_y)) <
+      static_cast<uint32_t>(FLAT_CHUNK_LIMIT)) {
+    if (!pages_) {
+      pages_ = std::make_unique<
+          std::array<std::unique_ptr<Superchunk>, PAGE_DIM * PAGE_DIM>>();
+    }
+    const size_t page_idx =
+        (static_cast<size_t>(chunk_y >> SUPERCHUNK_BITS) << PAGE_BITS) |
+        static_cast<size_t>(chunk_x >> SUPERCHUNK_BITS);
+    auto &sc = (*pages_)[page_idx];
+    if (!sc) {
+      sc = std::make_unique<Superchunk>();
+    }
+    const int lx = chunk_x & (SUPERCHUNK_DIM - 1);
+    const int ly = chunk_y & (SUPERCHUNK_DIM - 1);
+    const size_t local_idx =
+        (static_cast<size_t>(ly) << SUPERCHUNK_BITS) | static_cast<size_t>(lx);
+    auto &slot = sc->chunks[local_idx];
+    if (!slot) {
+      slot = std::move(chunk);
+      sc->col_masks[ly] |= (1u << lx);
+      sc->row_mask |= (1u << ly);
+      sc->occupied_count++;
+    } else {
+      mergeInto(slot.get(), chunk.get());
+    }
+    return;
+  }
 
-  return ptr;
+  const uint64_t key = chunkKey(chunk_x, chunk_y);
+  auto [slot_ptr, inserted] = overflow_chunks_.tryEmplace(key, nullptr);
+  if (inserted) {
+    *slot_ptr = std::move(chunk);
+  } else {
+    mergeInto(slot_ptr->get(), chunk.get());
+  }
 }
 
 void ChunkedFloor::getChunksInRegion(int32_t min_x, int32_t min_y,
                                      int32_t max_x, int32_t max_y,
                                      std::vector<Chunk *> &out_result) const {
-  // Convert to chunk coordinates
-  int32_t min_chunk_x = min_x >> 5; // floor(min_x / 32)
-  int32_t min_chunk_y = min_y >> 5;
-  int32_t max_chunk_x = max_x >> 5;
-  int32_t max_chunk_y = max_y >> 5;
+  const int32_t min_chunk_x = min_x >> 5;
+  const int32_t min_chunk_y = min_y >> 5;
+  const int32_t max_chunk_x = max_x >> 5;
+  const int32_t max_chunk_y = max_y >> 5;
 
-  // Validate bounds to prevent logic errors (inverted bounds)
-  // If min > max, the region is empty.
   if (min_chunk_x > max_chunk_x || min_chunk_y > max_chunk_y) {
     return;
   }
 
-  // Reserve approximate capacity
-  // Note: bounds validation above ensures (max - min + 1) is always positive
-  // (>= 1) Cast to size_t BEFORE multiplication to prevent signed integer
-  // overflow with large coordinate ranges.
-  size_t width = static_cast<size_t>(max_chunk_x - min_chunk_x + 1);
-  size_t height = static_cast<size_t>(max_chunk_y - min_chunk_y + 1);
+  const size_t start_size = out_result.size();
 
-  // Check for potential overflow in multiplication (width * height)
-  // If width * height would overflow size_t, we skip reservation to avoid
-  // bad_alloc. This is extremely unlikely with realistic map sizes but robust
-  // against edge cases.
-  if (width > 0 && height > std::numeric_limits<size_t>::max() / width) {
-    // Overflow would occur: skip reserve, vector will grow automatically if
-    // needed
-  } else {
-    size_t region_area = width * height;
-    size_t total_chunks = chunks_.size();
+  // Fast path: 2-level flat page directory for [0..2047]x[0..2047] chunks.
+  // Traverses in strict row-major (cy ascending, cx ascending) NW->SE order.
+  if (pages_) {
+    const int32_t flat_min_x = std::max<int32_t>(0, min_chunk_x);
+    const int32_t flat_max_x = std::min<int32_t>(FLAT_CHUNK_LIMIT - 1, max_chunk_x);
+    const int32_t flat_min_y = std::max<int32_t>(0, min_chunk_y);
+    const int32_t flat_max_y = std::min<int32_t>(FLAT_CHUNK_LIMIT - 1, max_chunk_y);
 
-    // Optimization: Don't reserve more than the total number of existing chunks
-    size_t reserve_count = std::min(region_area, total_chunks);
+    if (flat_min_x <= flat_max_x && flat_min_y <= flat_max_y) {
+      const int32_t p_min_x = flat_min_x >> SUPERCHUNK_BITS;
+      const int32_t p_max_x = flat_max_x >> SUPERCHUNK_BITS;
+      const int32_t p_min_y = flat_min_y >> SUPERCHUNK_BITS;
+      const int32_t p_max_y = flat_max_y >> SUPERCHUNK_BITS;
 
-    if (out_result.capacity() < out_result.size() + reserve_count) {
-      out_result.reserve(out_result.size() + reserve_count);
+      for (int32_t py = p_min_y; py <= p_max_y; ++py) {
+        const int32_t ly_min =
+            (py == p_min_y) ? (flat_min_y & (SUPERCHUNK_DIM - 1)) : 0;
+        const int32_t ly_max = (py == p_max_y)
+                                   ? (flat_max_y & (SUPERCHUNK_DIM - 1))
+                                   : (SUPERCHUNK_DIM - 1);
+        const uint32_t row_window =
+            (ly_max == 31 ? ~0u : ((1u << (ly_max + 1)) - 1u)) &
+            ~((1u << ly_min) - 1u);
+
+        if (p_min_x == p_max_x) {
+          // Single superchunk column: directly emit in row-major order
+          const Superchunk *sc =
+              (*pages_)[(static_cast<size_t>(py) << PAGE_BITS) |
+                        static_cast<size_t>(p_min_x)]
+                  .get();
+          if (!sc || sc->occupied_count == 0)
+            continue;
+          const int32_t lx_min = flat_min_x & (SUPERCHUNK_DIM - 1);
+          const int32_t lx_max = flat_max_x & (SUPERCHUNK_DIM - 1);
+          const uint32_t col_window =
+              (lx_max == 31 ? ~0u : ((1u << (lx_max + 1)) - 1u)) &
+              ~((1u << lx_min) - 1u);
+          uint32_t rm = sc->row_mask & row_window;
+          while (rm != 0) {
+            const int ry = std::countr_zero(rm);
+            rm &= (rm - 1);
+            uint32_t cm = sc->col_masks[ry] & col_window;
+            const size_t row_base = static_cast<size_t>(ry) << SUPERCHUNK_BITS;
+            while (cm != 0) {
+              const int rx = std::countr_zero(cm);
+              cm &= (cm - 1);
+              Chunk *c = sc->chunks[row_base | static_cast<size_t>(rx)].get();
+              if (c && !c->isEmpty()) {
+                out_result.push_back(c);
+              }
+            }
+          }
+        } else {
+          // Multiple superchunk columns: iterate rows across intersecting
+          // superchunks to preserve strict (cy ascending, cx ascending) order.
+          uint32_t combined_rows = 0;
+          for (int32_t px = p_min_x; px <= p_max_x; ++px) {
+            const Superchunk *sc =
+                (*pages_)[(static_cast<size_t>(py) << PAGE_BITS) |
+                          static_cast<size_t>(px)]
+                    .get();
+            if (sc && sc->occupied_count > 0) {
+              combined_rows |= sc->row_mask;
+            }
+          }
+          uint32_t rm = combined_rows & row_window;
+          while (rm != 0) {
+            const int ry = std::countr_zero(rm);
+            rm &= (rm - 1);
+            const size_t row_base = static_cast<size_t>(ry) << SUPERCHUNK_BITS;
+            for (int32_t px = p_min_x; px <= p_max_x; ++px) {
+              const Superchunk *sc =
+                  (*pages_)[(static_cast<size_t>(py) << PAGE_BITS) |
+                            static_cast<size_t>(px)]
+                      .get();
+              if (!sc || sc->occupied_count == 0)
+                continue;
+              const int32_t lx_min =
+                  (px == p_min_x) ? (flat_min_x & (SUPERCHUNK_DIM - 1)) : 0;
+              const int32_t lx_max = (px == p_max_x)
+                                         ? (flat_max_x & (SUPERCHUNK_DIM - 1))
+                                         : (SUPERCHUNK_DIM - 1);
+              const uint32_t col_window =
+                  (lx_max == 31 ? ~0u : ((1u << (lx_max + 1)) - 1u)) &
+                  ~((1u << lx_min) - 1u);
+              uint32_t cm = sc->col_masks[ry] & col_window;
+              while (cm != 0) {
+                const int rx = std::countr_zero(cm);
+                cm &= (cm - 1);
+                Chunk *c = sc->chunks[row_base | static_cast<size_t>(rx)].get();
+                if (c && !c->isEmpty()) {
+                  out_result.push_back(c);
+                }
+              }
+            }
+          }
+        }
+      }
     }
+  }
 
-    // BOLT OPTIMIZATION: Hybrid Iteration Strategy
-    // If the query region (viewport) is significantly larger than the number of
-    // populated chunks, it's faster to iterate the sparse map of existing
-    // chunks than to check every coordinate in the dense grid. Factor 2
-    // accounts for unordered_map iteration overhead vs hash lookup.
-    if (total_chunks * 2 < region_area) {
-      // Sparse Iteration: O(TotalChunks)
-      // C++20: Iterate over values (chunks) directly using ranges
-      for (const auto &chunk : chunks_ | std::views::values) {
-        int32_t cx = chunk->world_x >> 5;
-        int32_t cy = chunk->world_y >> 5;
-
-        // Simple bounds check
-        if (cx >= min_chunk_x && cx <= max_chunk_x && cy >= min_chunk_y &&
-            cy <= max_chunk_y) {
-          if (!chunk->isEmpty()) {
+  // Overflow chunks (negative or >= 2048 chunk coords)
+  if (!overflow_chunks_.empty()) {
+    const size_t before_overflow = out_result.size();
+    overflow_chunks_.forEach(
+        [&](uint64_t, const std::unique_ptr<Chunk> &chunk) {
+          const int32_t cx = chunk->world_x >> 5;
+          const int32_t cy = chunk->world_y >> 5;
+          if (cx >= min_chunk_x && cx <= max_chunk_x && cy >= min_chunk_y &&
+              cy <= max_chunk_y && !chunk->isEmpty()) {
             out_result.push_back(chunk.get());
           }
-        }
-      }
-    } else {
-      // Dense Iteration: O(RegionArea)
-      // C++20: Use iota views for coordinate ranges
-      auto y_range = std::views::iota(min_chunk_y, max_chunk_y + 1);
-      auto x_range = std::views::iota(min_chunk_x, max_chunk_x + 1);
-
-      for (int32_t cy : y_range) {
-        for (int32_t cx : x_range) {
-          Chunk *chunk = getChunk(cx, cy);
-          if (chunk && !chunk->isEmpty()) {
-            out_result.push_back(chunk);
-          }
-        }
-      }
+        });
+    if (out_result.size() > before_overflow) {
+      std::sort(out_result.begin() + static_cast<ptrdiff_t>(start_size),
+                out_result.end(), [](const Chunk *a, const Chunk *b) {
+                  if (a->world_y != b->world_y)
+                    return a->world_y < b->world_y;
+                  return a->world_x < b->world_x;
+                });
     }
   }
 }
 
 size_t ChunkedFloor::getTileCount() const {
   size_t count = 0;
-  for (const auto &[key, chunk] : chunks_) {
-    count += chunk->getNonEmptyCount();
-  }
+  forEachChunk([&](const Chunk *chunk) {
+    count += static_cast<size_t>(chunk->getNonEmptyCount());
+  });
   return count;
 }
 
-void ChunkedFloor::clear() { chunks_.clear(); }
-
-// ========== ChunkedMap Implementation ==========
-
-Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
-  }
-  return floors_[z].getTile(x, y);
-}
-
-Tile *ChunkedMap::getTile(const Position &pos) const {
-  return getTile(pos.x, pos.y, pos.z);
-}
-
-Tile *ChunkedMap::getOrCreateTile(int32_t x, int32_t y, int16_t z) {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
-  }
-
-  Tile *tile = floors_[z].getOrCreateTile(x, y);
-  if (tile) {
-    tile->setPosition(Position(x, y, z));
-  }
-  return tile;
-}
-
-Tile *ChunkedMap::getOrCreateTile(const Position &pos) {
-  return getOrCreateTile(pos.x, pos.y, pos.z);
+void ChunkedFloor::clear() {
+  pages_.reset();
+  overflow_chunks_.clear();
 }
 
 } // namespace Domain

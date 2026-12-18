@@ -4,7 +4,8 @@
 namespace MapEditor {
 namespace Domain {
 
-// ExtendedAttributes destructor is now defaulted (unique_ptr handles cleanup)
+ExtendedAttributes::ExtendedAttributes() = default;
+ExtendedAttributes::~ExtendedAttributes() = default;
 
 Item::Item(uint32_t server_id, uint16_t subtype)
     : server_id_(server_id)
@@ -19,7 +20,7 @@ Item::Item(const Item& other)
     , data_(other.data_)
     , owner_brush_id_(other.owner_brush_id_)
 {
-    // Deep copy extended attributes if they exist
+    // Deep copy extended attributes & container items if they exist
     if (other.extended_) {
         extended_ = std::make_unique<ExtendedAttributes>();
         extended_->text = other.extended_->text;
@@ -27,16 +28,12 @@ Item::Item(const Item& other)
         extended_->depot_id = other.extended_->depot_id;
         extended_->door_id = other.extended_->door_id;
         extended_->generic_attributes = other.extended_->generic_attributes;
-        
-        // Value copy is handled by std::optional value semantics
         extended_->teleport_dest = other.extended_->teleport_dest;
-    }
-    
-    // Deep copy container items
-    container_items_.reserve(other.container_items_.size());
-    for (const auto& item : other.container_items_) {
-        if (item) {
-            container_items_.push_back(item->clone());
+        extended_->container_items.reserve(other.extended_->container_items.size());
+        for (const auto& item : other.extended_->container_items) {
+            if (item) {
+                extended_->container_items.push_back(item->clone());
+            }
         }
     }
 }
@@ -49,7 +46,7 @@ Item& Item::operator=(const Item& other) {
         data_ = other.data_;
         owner_brush_id_ = other.owner_brush_id_;
         
-        // Deep copy extended attributes
+        // Deep copy extended attributes & container items
         if (other.extended_) {
             extended_ = std::make_unique<ExtendedAttributes>();
             extended_->text = other.extended_->text;
@@ -57,20 +54,15 @@ Item& Item::operator=(const Item& other) {
             extended_->depot_id = other.extended_->depot_id;
             extended_->door_id = other.extended_->door_id;
             extended_->generic_attributes = other.extended_->generic_attributes;
-            
-            // Value copy is handled by std::optional value semantics
             extended_->teleport_dest = other.extended_->teleport_dest;
+            extended_->container_items.reserve(other.extended_->container_items.size());
+            for (const auto& item : other.extended_->container_items) {
+                if (item) {
+                    extended_->container_items.push_back(item->clone());
+                }
+            }
         } else {
             extended_.reset();
-        }
-        
-        // Deep copy container items
-        container_items_.clear();
-        container_items_.reserve(other.container_items_.size());
-        for (const auto& item : other.container_items_) {
-            if (item) {
-                container_items_.push_back(item->clone());
-            }
         }
     }
     return *this;
@@ -183,8 +175,19 @@ const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>& Item:
 
 void Item::addContainerItem(std::unique_ptr<Item> item) {
     if (item) {
-        container_items_.push_back(std::move(item));
+        ensureExtended();
+        extended_->container_items.push_back(std::move(item));
     }
+}
+
+const std::vector<std::unique_ptr<Item>>& Item::getContainerItems() const {
+    static const std::vector<std::unique_ptr<Item>> empty;
+    return extended_ ? extended_->container_items : empty;
+}
+
+std::vector<std::unique_ptr<Item>>& Item::getContainerItems() {
+    ensureExtended();
+    return extended_->container_items;
 }
 
 // ========== Utility ==========
@@ -231,14 +234,15 @@ bool Item::hasSameState(const Item* other) const {
             extended_->generic_attributes != other->extended_->generic_attributes) {
             return false;
         }
-    }
-
-    if (container_items_.size() != other->container_items_.size()) {
-        return false;
-    }
-    for (size_t i = 0; i < container_items_.size(); ++i) {
-        if (!container_items_[i]->hasSameState(other->container_items_[i].get())) {
+        const auto& c1 = extended_->container_items;
+        const auto& c2 = other->extended_->container_items;
+        if (c1.size() != c2.size()) {
             return false;
+        }
+        for (size_t i = 0; i < c1.size(); ++i) {
+            if (!c1[i]->hasSameState(c2[i].get())) {
+                return false;
+            }
         }
     }
 
