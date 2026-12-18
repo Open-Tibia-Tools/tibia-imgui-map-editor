@@ -46,6 +46,9 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   if (on_session_modified_) {
     session->setOnModifiedCallback(on_session_modified_);
   }
+  if (on_session_tiles_mutated_) {
+    session->setOnTilesMutatedCallback(on_session_tiles_mutated_);
+  }
 
   sessions_.push_back(std::move(session));
   int new_index = static_cast<int>(sessions_.size()) - 1;

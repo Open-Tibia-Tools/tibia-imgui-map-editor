@@ -97,6 +97,7 @@ bool BrushController::switchDoorAt(const Domain::Position &pos,
   }
 
   historyManager_->endOperation(map_, nullptr);
+  notifyTilesMutated({pos});
   return true;
 }
 
@@ -163,6 +164,7 @@ bool BrushController::rotateItemAt(const Domain::Position &pos,
 
   tile->markDirty();
   historyManager_->endOperation(map_, nullptr);
+  notifyTilesMutated({pos});
   return true;
 }
 

@@ -85,6 +85,11 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
     } else if (mutable_selected_item && selected_type &&
                selected_type->rotateTo != 0) {
       mutable_selected_item->setServerId(selected_type->rotateTo);
+      if (session && session->getMap()) {
+        if (auto *tile = session->getMap()->getTile(position_)) {
+          tile->markDirty();
+        }
+      }
       if (session) {
         session->setModified(true);
       }

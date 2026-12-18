@@ -190,6 +190,7 @@ void PropertyPanelRenderer::applyChangesToContext() {
         creature_->direction = edit_.direction;
     }
     
+    just_applied_ = true;
     apply_flash_frames_ = 15;  // Flash for ~0.25s at 60fps
 }
 

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 
 namespace MapEditor::Domain {
@@ -51,12 +52,18 @@ public:
     on_modified_callback_ = std::move(cb);
   }
 
+  using TilesMutatedCallback = std::function<void(std::span<const Position>)>;
+  void setOnTilesMutatedCallback(TilesMutatedCallback cb) {
+    on_tiles_mutated_callback_ = std::move(cb);
+  }
+
 private:
   std::unique_ptr<ChunkedMap> map_;
   History::HistoryManager history_manager_;
   std::filesystem::path file_path_;
   bool modified_ = false;
   ModifiedCallback on_modified_callback_;
+  TilesMutatedCallback on_tiles_mutated_callback_;
 };
 
 } // namespace MapEditor::Domain

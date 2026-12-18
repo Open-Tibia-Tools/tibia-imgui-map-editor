@@ -306,6 +306,17 @@ void BrowseTileWindow::render(bool *p_visible) {
       }
 
       property_renderer_.render();
+      if (property_renderer_.consumeApplied()) {
+        if (map_) {
+          if (Domain::Tile *mutable_tile = map_->getTile(current_pos_)) {
+            mutable_tile->markDirty();
+          }
+          map_->markChanged();
+        }
+        if (session_) {
+          session_->setModified(true);
+        }
+      }
     }
 
     ImGui::EndTable();

@@ -436,6 +436,7 @@ private:
   bool paintRecordedPositions(std::span<const Domain::Position> positions,
                               uint32_t modifiers, bool specialAction = false);
   void eraseRecordedPosition(const Domain::Position &pos);
+  bool eraseRecordedPositions(std::span<const Domain::Position> positions);
   [[nodiscard]] std::vector<Domain::Position>
   getBrushPositionsForCenter(const Domain::Position &center) const;
   [[nodiscard]] std::vector<Domain::Position> getPaintedStrokePositions() const;

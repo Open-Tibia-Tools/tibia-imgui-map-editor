@@ -71,6 +71,16 @@ public:
   bool hasChanges() const { return dirty_; }
 
   /**
+   * Returns true once after applyChangesToContext() commits an edit,
+   * allowing callers (e.g. BrowseTileWindow) to mark the owning tile dirty.
+   */
+  bool consumeApplied() {
+    const bool applied = just_applied_;
+    just_applied_ = false;
+    return applied;
+  }
+
+  /**
    * Get current panel type.
    */
   PanelType getCurrentPanelType() const { return panel_type_; }

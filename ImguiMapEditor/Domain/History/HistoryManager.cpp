@@ -135,13 +135,17 @@ void HistoryManager::recordSingleTileChange(
 }
 
 std::string HistoryManager::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
-                                  Selection::ISelectionSnapshotProvider* selection) {
+                                  Selection::ISelectionSnapshotProvider* selection,
+                                  std::vector<Position>* affectedPositions) {
     HistoryEntry* entry = buffer_.moveBack();
     if (!entry) {
         return "";
     }
     
     std::string desc = entry->getDescription();
+    if (affectedPositions) {
+        *affectedPositions = entry->getAffectedPositions();
+    }
     entry->undo(map, itemStore, selection);
     
     spdlog::debug("[History] Undo: {}", desc);
@@ -149,13 +153,17 @@ std::string HistoryManager::undo(ChunkedMap* map, const ItemDefinitionStore* ite
 }
 
 std::string HistoryManager::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
-                                  Selection::ISelectionSnapshotProvider* selection) {
+                                  Selection::ISelectionSnapshotProvider* selection,
+                                  std::vector<Position>* affectedPositions) {
     HistoryEntry* entry = buffer_.moveForward();
     if (!entry) {
         return "";
     }
     
     std::string desc = entry->getDescription();
+    if (affectedPositions) {
+        *affectedPositions = entry->getAffectedPositions();
+    }
     entry->redo(map, itemStore, selection);
     
     spdlog::debug("[History] Redo: {}", desc);

@@ -238,6 +238,7 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
   paintedPositions_.insert(key);
   historyManager_->recordTileAndNeighborsBefore(map_, pos);
   paintTileDirect(pos, modifiers, specialAction);
+  notifyTilesMutated({pos});
   return true;
 }
 
@@ -279,6 +280,7 @@ bool BrushController::paintRecordedPositions(
       historyManager_->recordTileAndNeighborsBefore(map_, pos);
       paintTileDirect(pos, modifiers, specialAction);
     }
+    notifyTilesMutated(intent.positions);
     return true;
   }
 
@@ -320,6 +322,7 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   paintedPositions_.insert(key);
   historyManager_->recordTileAndNeighborsBefore(map_, pos);
   currentBrush_->undraw(*map_, tile);
+  notifyTilesMutated({pos});
 }
 
 void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,

@@ -39,18 +39,32 @@ void MapInstance::setModified(bool modified) {
 
 std::string MapInstance::undo(const ItemDefinitionStore *item_store,
                               Selection::ISelectionSnapshotProvider *selection) {
-  std::string desc = history_manager_.undo(map_.get(), item_store, selection);
+  std::vector<Position> affected;
+  std::string desc =
+      history_manager_.undo(map_.get(), item_store, selection, &affected);
   if (!desc.empty()) {
-    setModified(true);
+    if (on_tiles_mutated_callback_ && !affected.empty()) {
+      modified_ = true;
+      on_tiles_mutated_callback_(affected);
+    } else {
+      setModified(true);
+    }
   }
   return desc;
 }
 
 std::string MapInstance::redo(const ItemDefinitionStore *item_store,
                               Selection::ISelectionSnapshotProvider *selection) {
-  std::string desc = history_manager_.redo(map_.get(), item_store, selection);
+  std::vector<Position> affected;
+  std::string desc =
+      history_manager_.redo(map_.get(), item_store, selection, &affected);
   if (!desc.empty()) {
-    setModified(true);
+    if (on_tiles_mutated_callback_ && !affected.empty()) {
+      modified_ = true;
+      on_tiles_mutated_callback_(affected);
+    } else {
+      setModified(true);
+    }
   }
   return desc;
 }

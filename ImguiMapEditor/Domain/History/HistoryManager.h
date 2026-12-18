@@ -10,6 +10,7 @@
 #include <string>
 #include <unordered_map>
 #include <optional>
+#include <vector>
 
 namespace MapEditor::Domain {
     class ItemDefinitionStore;
@@ -92,17 +93,20 @@ public:
      * @return Description of undone operation, or empty if nothing to undo
      */
     std::string undo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
-                     Selection::ISelectionSnapshotProvider* selection = nullptr);
+                     Selection::ISelectionSnapshotProvider* selection = nullptr,
+                     std::vector<Position>* affectedPositions = nullptr);
     
     /**
      * Redo last undone operation.
      * @param map The map to apply changes to
      * @param itemStore Optional ItemDefinitionStore for resolving ItemTypes
      * @param selection Optional snapshot provider to restore selection state
+     * @param affectedPositions Optional output vector populated with modified tile positions
      * @return Description of redone operation, or empty if nothing to redo
      */
     std::string redo(ChunkedMap* map, const ItemDefinitionStore* itemStore = nullptr,
-                     Selection::ISelectionSnapshotProvider* selection = nullptr);
+                     Selection::ISelectionSnapshotProvider* selection = nullptr,
+                     std::vector<Position>* affectedPositions = nullptr);
     
     bool canUndo() const { return buffer_.canUndo(); }
     bool canRedo() const { return buffer_.canRedo(); }

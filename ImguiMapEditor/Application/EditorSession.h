@@ -103,6 +103,10 @@ public:
   void setOnModifiedCallback(ModifiedCallback cb) {
     document_->setOnModifiedCallback(std::move(cb));
   }
+  using TilesMutatedCallback = Domain::MapInstance::TilesMutatedCallback;
+  void setOnTilesMutatedCallback(TilesMutatedCallback cb) {
+    document_->setOnTilesMutatedCallback(std::move(cb));
+  }
 
   // RME-style Paste Preview Mode
   bool isPasting() const { return is_pasting_; }

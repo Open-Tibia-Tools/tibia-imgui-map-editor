@@ -444,6 +444,16 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
     }
   });
 
+  ctx.tab_manager->setSessionTilesMutatedCallback(
+      [ctx](std::span<const Domain::Position> positions) {
+        if (positions.empty() || !ctx.rendering_manager) {
+          return;
+        }
+        if (auto *session = ctx.tab_manager->getActiveSession()) {
+          ctx.rendering_manager->invalidateTiles(session->getID(), positions);
+        }
+      });
+
   // Session modification callback
   ctx.tab_manager->setSessionModifiedCallback(
       [ctx, suppressModifiedInvalidation](bool modified) {

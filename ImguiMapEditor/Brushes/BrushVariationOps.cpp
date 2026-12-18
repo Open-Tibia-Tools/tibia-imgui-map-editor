@@ -210,32 +210,7 @@ bool BrushController::recallBrushSlot(size_t slot) {
 }
 
 bool BrushController::usesPreciseMutationNotifications() const {
-  if (!currentBrush_ || !onTilesMutated_) {
-    return false;
-  }
-
-  switch (currentBrush_->getType()) {
-  case BrushType::Ground:
-  case BrushType::Wall:
-  case BrushType::WallDecoration:
-  case BrushType::Table:
-  case BrushType::Carpet:
-  case BrushType::Doodad:
-    return true;
-  case BrushType::OptionalBorder:
-  case BrushType::Flag:
-  case BrushType::Eraser:
-  case BrushType::Door:
-  case BrushType::Raw:
-  case BrushType::Creature:
-  case BrushType::Spawn:
-  case BrushType::House:
-  case BrushType::HouseExit:
-  case BrushType::Waypoint:
-  case BrushType::Placeholder:
-    return false;
-  }
-  return false;
+  return currentBrush_ != nullptr && static_cast<bool>(onTilesMutated_);
 }
 
 } // namespace MapEditor::Brushes

@@ -96,6 +96,7 @@ public:
      * Get number of affected tiles.
      */
     size_t tileCount() const { return beforeSnapshots_.size(); }
+    std::vector<Position> getAffectedPositions() const;
     
     // === Selection State ===
     

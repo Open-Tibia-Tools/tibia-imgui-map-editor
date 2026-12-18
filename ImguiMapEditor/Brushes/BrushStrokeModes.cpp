@@ -17,28 +17,84 @@ void BrushController::paintExpandedCenter(const Domain::Position &center,
   paintRecordedPositions(expanded, modifiers);
 }
 
-void BrushController::eraseExpandedCenter(const Domain::Position &center) {
-  for (const auto &pos : getBrushPositionsForCenter(center)) {
-    eraseRecordedPosition(pos);
+bool BrushController::eraseRecordedPositions(
+    std::span<const Domain::Position> positions) {
+  if (positions.empty() || !map_ || !historyManager_ || !currentBrush_) {
+    return false;
   }
+
+  std::vector<Domain::Position> deduped;
+  deduped.reserve(positions.size());
+  for (const auto &pos : positions) {
+    if (paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z)).second) {
+      deduped.push_back(pos);
+    }
+  }
+  if (deduped.empty()) {
+    return false;
+  }
+
+  Services::Autoborder::PlacementIntent intent;
+  intent.brush = currentBrush_;
+  intent.context = createDrawContext(strokeModifiers_);
+  intent.mode = Services::Autoborder::PlacementMode::Erase;
+  intent.positions = std::move(deduped);
+  std::vector<Domain::Position> changedPositions;
+  const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
+      autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
+  if (plannedResult == Services::Autoborder::PlannedMutationResult::Applied) {
+    notifyTilesMutated(changedPositions);
+    return true;
+  }
+
+  if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
+    std::vector<Domain::Position> mutated;
+    mutated.reserve(intent.positions.size());
+    for (const auto &pos : intent.positions) {
+      auto *tile = map_->getTile(pos);
+      if (!tile) {
+        continue;
+      }
+      historyManager_->recordTileAndNeighborsBefore(map_, pos);
+      currentBrush_->undraw(*map_, tile);
+      mutated.push_back(pos);
+    }
+    if (!mutated.empty()) {
+      notifyTilesMutated(mutated);
+      return true;
+    }
+  }
+
+  return false;
+}
+
+void BrushController::eraseExpandedCenter(const Domain::Position &center) {
+  const auto expanded = getBrushPositionsForCenter(center);
+  eraseRecordedPositions(expanded);
 }
 
 void BrushController::continueGroundLikeStroke(const Domain::Position &pos) {
-  if (!lastStrokePos_.has_value()) {
-    if (strokeEraseMode_) {
-      eraseExpandedCenter(pos);
-    } else {
-      paintExpandedCenter(pos, strokeModifiers_);
+  auto linePositions = !lastStrokePos_.has_value()
+                           ? std::vector<Domain::Position>{pos}
+                           : getLinePositions(lastStrokePos_.value(), pos);
+
+  std::vector<Domain::Position> uniquePositions;
+  std::unordered_set<std::tuple<int32_t, int32_t, int16_t>, PositionHash>
+      localSeen;
+  for (const auto &linePos : linePositions) {
+    for (const auto &p : getBrushPositionsForCenter(linePos)) {
+      const auto key = std::make_tuple(p.x, p.y, p.z);
+      if (!paintedPositions_.contains(key) && localSeen.insert(key).second) {
+        uniquePositions.push_back(p);
+      }
     }
-    lastStrokePos_ = pos;
-    return;
   }
 
-  for (const auto &linePos : getLinePositions(lastStrokePos_.value(), pos)) {
+  if (!uniquePositions.empty()) {
     if (strokeEraseMode_) {
-      eraseExpandedCenter(linePos);
+      eraseRecordedPositions(uniquePositions);
     } else {
-      paintExpandedCenter(linePos, strokeModifiers_);
+      paintRecordedPositions(uniquePositions, strokeModifiers_);
     }
   }
 
@@ -127,6 +183,7 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
         }
       }
     }
+    notifyTilesMutated(intent.positions);
   }
 
   lastStrokePos_ = pos;

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace MapEditor::Services {
@@ -110,6 +111,11 @@ public:
   void setSessionModifiedCallback(SessionModifiedCallback cb) {
     on_session_modified_ = std::move(cb);
   }
+  using SessionTilesMutatedCallback =
+      std::function<void(std::span<const Domain::Position>)>;
+  void setSessionTilesMutatedCallback(SessionTilesMutatedCallback cb) {
+    on_session_tiles_mutated_ = std::move(cb);
+  }
 
 private:
   std::vector<std::unique_ptr<EditorSession>> sessions_;
@@ -119,6 +125,7 @@ private:
   ClipboardService clipboard_;
   TabChangedCallback on_tab_changed_;
   SessionModifiedCallback on_session_modified_;
+  SessionTilesMutatedCallback on_session_tiles_mutated_;
   Services::ClientDataService *client_data_ = nullptr;
   Rendering::RenderingManager *rendering_manager_ = nullptr;
   uint32_t next_unnamed_number_ = 1;

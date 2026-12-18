@@ -127,6 +127,15 @@ void HistoryEntry::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
     }
 }
 
+std::vector<Position> HistoryEntry::getAffectedPositions() const {
+    std::vector<Position> positions;
+    positions.reserve(beforeSnapshots_.size());
+    for (const auto& s : beforeSnapshots_) {
+        positions.push_back(s.getPosition());
+    }
+    return positions;
+}
+
 size_t HistoryEntry::memsize() const {
     size_t size = sizeof(*this);
     size += description_.capacity();
