@@ -174,6 +174,9 @@ set(IO_SOURCES
     IO/SrvReader.cpp
     IO/SprReader.cpp
     IO/Otbm/OtbmReader.cpp
+    IO/Otbm/OtbmFastReader.cpp
+    IO/Otbm/OtbmFastTileParser.cpp
+    IO/Otbm/OtbmFastItemParser.cpp
     IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
     IO/Otbm/OtbmWriterEntry.cpp

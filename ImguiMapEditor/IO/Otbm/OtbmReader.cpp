@@ -1,4 +1,5 @@
 #include "OtbmReader.h"
+#include "OtbmFastReader.h"
 #include "../Compression/GzipCodec.h"
 #include <algorithm>
 #include <filesystem>
@@ -31,36 +32,7 @@ bool isSafeSidecarPath(const std::string &path_str) {
 OtbmReadResult OtbmReader::read(const std::filesystem::path &path,
                                 const Domain::ItemDefinitionStore *client_data,
                                 OtbmProgressCallback progress) {
-  OtbmReadResult read_result;
-
-  // Create map - ownership will be transferred to caller
-  read_result.map = std::make_unique<Domain::ChunkedMap>();
-
-  ChunkedMapBuilder builder(*read_result.map);
-  OtbmResult result = readInternal(path, builder, client_data, progress);
-
-  // Copy result fields
-  read_result.success = result.success;
-  read_result.error = result.error;
-  read_result.version = result.version;
-  read_result.is_compressed = result.is_compressed;
-  read_result.spawn_file = builder.getSpawnFile();
-  read_result.monster_file = result.monster_file;
-  read_result.npc_file = builder.getNpcFile();
-  read_result.house_file = builder.getHouseFile();
-  read_result.zone_file = builder.getZoneFile();
-  read_result.tile_count = result.tile_count;
-  read_result.item_count = result.item_count;
-  read_result.town_count = result.town_count;
-  read_result.waypoint_count = result.waypoint_count;
-
-  if (read_result.success) {
-    read_result.map->setCompressed(result.is_compressed);
-  } else {
-    read_result.map.reset();
-  }
-
-  return read_result;
+  return OtbmFastReader::read(path, client_data, std::move(progress));
 }
 
 OtbmResult OtbmReader::readInternal(const std::filesystem::path &path,

@@ -1,0 +1,177 @@
+#pragma once
+
+#include "Core/FlatHashMap.h"
+#include "Domain/ChunkedMap.h"
+#include "IO/Otbm/OtbmReader.h"
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace MapEditor::IO {
+
+/**
+ * Lightweight cursor over an unescaped OTBM node payload (zero-copy when no
+ * 0xFD escape byte appears in the raw stream).
+ */
+struct FastPayload {
+  const uint8_t *data = nullptr;
+  size_t size = 0;
+  size_t pos = 0;
+
+  [[nodiscard]] size_t remaining() const noexcept {
+    return pos < size ? (size - pos) : 0;
+  }
+
+  bool peekU8(uint8_t &out) const noexcept {
+    if (pos >= size)
+      return false;
+    out = data[pos];
+    return true;
+  }
+
+  template <typename T> bool read(T &out) noexcept {
+    if (sizeof(T) > remaining()) {
+      pos = size;
+      return false;
+    }
+    std::memcpy(&out, data + pos, sizeof(T));
+    pos += sizeof(T);
+    return true;
+  }
+
+  bool readU8(uint8_t &v) noexcept { return read(v); }
+  bool readU16(uint16_t &v) noexcept { return read(v); }
+  bool readU32(uint32_t &v) noexcept { return read(v); }
+  bool readU64(uint64_t &v) noexcept { return read(v); }
+
+  bool readRaw(uint8_t *dst, size_t n) noexcept {
+    if (n > remaining()) {
+      pos = size;
+      return false;
+    }
+    if (n > 0) {
+      std::memcpy(dst, data + pos, n);
+    }
+    pos += n;
+    return true;
+  }
+
+  bool readString(std::string &out) {
+    uint16_t len = 0;
+    if (!readU16(len))
+      return false;
+    if (len > remaining()) {
+      pos = size;
+      return false;
+    }
+    out.assign(reinterpret_cast<const char *>(data + pos), len);
+    pos += len;
+    return true;
+  }
+
+  bool readLongString(std::string &out) {
+    uint32_t len = 0;
+    if (!readU32(len))
+      return false;
+    if (len > remaining()) {
+      pos = size;
+      return false;
+    }
+    out.assign(reinterpret_cast<const char *>(data + pos), len);
+    pos += len;
+    return true;
+  }
+};
+
+struct OtbmWorkerBatch {
+  std::array<Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Chunk>>,
+             Domain::ChunkedMap::FLOOR_COUNT>
+      floor_chunks;
+  std::vector<std::pair<uint32_t, Domain::Position>> house_tiles;
+  size_t tile_count = 0;
+  size_t item_count = 0;
+
+  // Single-entry chunk lookup cache (hits >95% within a TileArea)
+  int32_t last_cx = INT32_MIN;
+  int32_t last_cy = INT32_MIN;
+  int16_t last_z = -1;
+  Domain::Chunk *last_chunk = nullptr;
+
+  std::vector<uint8_t> scratch;
+
+  static uint64_t chunkKey(int32_t cx, int32_t cy) noexcept {
+    return (static_cast<uint64_t>(static_cast<uint32_t>(cx)) << 32) |
+           static_cast<uint64_t>(static_cast<uint32_t>(cy));
+  }
+
+  Domain::Chunk *getOrCreateChunk(int32_t cx, int32_t cy, int16_t z) {
+    if (cx == last_cx && cy == last_cy && z == last_z && last_chunk) {
+      return last_chunk;
+    }
+    const uint64_t key = chunkKey(cx, cy);
+    auto [slot, inserted] = floor_chunks[z].tryEmplace(key, nullptr);
+    if (inserted) {
+      auto c = std::make_unique<Domain::Chunk>();
+      c->world_x = cx * Domain::Chunk::SIZE;
+      c->world_y = cy * Domain::Chunk::SIZE;
+      *slot = std::move(c);
+    }
+    last_cx = cx;
+    last_cy = cy;
+    last_z = z;
+    last_chunk = slot->get();
+    return last_chunk;
+  }
+};
+
+namespace OtbmFastDetail {
+
+/**
+ * Scan payload bytes starting right after 0xFE up to the next unescaped 0xFE
+ * or 0xFF. Updates cur to point to that delimiter. Uses scratch only if 0xFD
+ * escapes are present; otherwise returns a zero-copy view.
+ */
+FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
+                            std::vector<uint8_t> &scratch);
+
+/**
+ * Skip the remainder of the current node (all remaining children and its
+ * closing 0xFF). Assumes cur points to either 0xFE (child) or 0xFF (end).
+ */
+bool skipRestOfNode(const uint8_t *&cur, const uint8_t *end);
+
+/**
+ * Parse a complete OTBM_TILE_AREA node slice [start, end) (starting right
+ * after the TileArea's opening 0xFE and node-type byte, or starting at the
+ * opening 0xFE).
+ */
+bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
+                        OtbmVersion otbm_ver,
+                        const Domain::ItemDefinitionStore *client_data,
+                        OtbmWorkerBatch &batch);
+
+std::unique_ptr<Domain::Item>
+parseItemHeader(FastPayload &p, OtbmVersion version,
+                const Domain::ItemDefinitionStore *client_data);
+
+bool parseItemAttributes(FastPayload &p, Domain::Item &item,
+                         const Domain::ItemDefinitionStore *client_data);
+
+void parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
+                            Domain::Item &parent_item, OtbmVersion otbm_ver,
+                            const Domain::ItemDefinitionStore *client_data,
+                            std::vector<uint8_t> &scratch, int depth);
+
+} // namespace OtbmFastDetail
+
+class OtbmFastReader {
+public:
+  static OtbmReadResult read(const std::filesystem::path &path,
+                             const Domain::ItemDefinitionStore *client_data,
+                             OtbmProgressCallback progress);
+};
+
+} // namespace MapEditor::IO

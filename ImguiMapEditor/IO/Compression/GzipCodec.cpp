@@ -9,7 +9,7 @@
 namespace MapEditor::IO {
 namespace {
 
-constexpr size_t kIoChunkBytes = 64 * 1024;
+constexpr size_t kIoChunkBytes = 256 * 1024;
 constexpr size_t kGzipMinFileSize = 18;
 constexpr size_t kMaxInitialReserve = 512ULL * 1024ULL * 1024ULL;
 
@@ -101,9 +101,9 @@ bool inflateFileInternal(const std::filesystem::path& path,
         return true;
     }
 
-    std::array<uint8_t, kIoChunkBytes> in_buf{};
-    std::array<uint8_t, kIoChunkBytes> out_buf{};
+    std::vector<uint8_t> in_buf(kIoChunkBytes);
     bool saw_stream_end = false;
+    size_t out_written = 0;
 
     while (true) {
         if (guard.zs.avail_in == 0) {
@@ -128,8 +128,9 @@ bool inflateFileInternal(const std::filesystem::path& path,
         }
 
         while (guard.zs.avail_in > 0) {
-            if (out.size() >= max_bytes) {
+            if (out_written >= max_bytes) {
                 if (stop_at_limit) {
+                    out.resize(out_written);
                     return true;
                 }
                 error = "Decompressed GZIP output exceeds safety limit";
@@ -137,20 +138,23 @@ bool inflateFileInternal(const std::filesystem::path& path,
                 return false;
             }
 
-            const size_t remaining_budget = max_bytes - out.size();
-            const size_t wanted = std::min(out_buf.size(), remaining_budget);
-            guard.zs.next_out = out_buf.data();
+            const size_t remaining_budget = max_bytes - out_written;
+            const size_t step = std::min<size_t>(kIoChunkBytes, remaining_budget);
+            if (out.size() < out_written + step) {
+                out.resize(out_written + step);
+            }
+            const size_t wanted = std::min<size_t>(out.size() - out_written, remaining_budget);
+            guard.zs.next_out = out.data() + out_written;
             guard.zs.avail_out = static_cast<uInt>(wanted);
 
             const int ret = inflate(&guard.zs, Z_NO_FLUSH);
             const size_t produced = wanted - guard.zs.avail_out;
-            if (produced > 0) {
-                out.insert(out.end(), out_buf.data(), out_buf.data() + produced);
-            }
+            out_written += produced;
 
             if (ret == Z_STREAM_END) {
                 saw_stream_end = true;
-                if (stop_at_limit && out.size() >= max_bytes) {
+                if (stop_at_limit && out_written >= max_bytes) {
+                    out.resize(out_written);
                     return true;
                 }
                 if (guard.zs.avail_in > 0 || in.peek() != std::ifstream::traits_type::eof()) {
@@ -161,6 +165,7 @@ bool inflateFileInternal(const std::filesystem::path& path,
                     }
                     continue;
                 }
+                out.resize(out_written);
                 return true;
             }
 
@@ -170,7 +175,8 @@ bool inflateFileInternal(const std::filesystem::path& path,
                 return false;
             }
 
-            if (stop_at_limit && out.size() >= max_bytes) {
+            if (stop_at_limit && out_written >= max_bytes) {
+                out.resize(out_written);
                 return true;
             }
 
@@ -182,6 +188,7 @@ bool inflateFileInternal(const std::filesystem::path& path,
         }
     }
 
+    out.resize(out_written);
     return true;
 }
 
