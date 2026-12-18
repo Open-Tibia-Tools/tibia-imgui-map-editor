@@ -10,6 +10,7 @@
 // (the PBO fence-sync boundary) and receives AtlasManager/SpriteAtlasLUT
 // references to drive glTexSubImage* uploads. All GL calls happen inside
 // process() on the main thread via the frame-tick contract.
+#include "Core/FlatHashMap.h"
 #include "IO/ISpriteSource.h"
 #include "Rendering/Core/PixelBufferObject.h"
 #include "Rendering/Resources/AtlasManager.h"
@@ -104,14 +105,9 @@ public:
    */
   void request(uint32_t sprite_id);
 
-  /**
-   * Check if a sprite is currently pending (queued or loading).
-   */
   bool isPending(uint32_t sprite_id) const;
+  bool isFailed(uint32_t sprite_id) const;
 
-  /**
-   * Get number of currently pending loads.
-   */
   size_t getPendingCount() const;
 
   /**
@@ -127,7 +123,8 @@ public:
 private:
   std::unique_ptr<SpriteLoadQueue> load_queue_;
   std::unique_ptr<Rendering::PixelBufferObject> pbo_;
-  std::unordered_set<uint32_t> pending_loads_;
+  Core::FlatHashSet<uint32_t> pending_loads_;
+  Core::FlatHashSet<uint32_t> failed_loads_;
   bool initialized_ = false;
 };
 

@@ -1,139 +1,104 @@
 #pragma once
 #include <cstdint>
 #include <glad/glad.h>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
 namespace Rendering {
 
-// Forward declaration
 struct AtlasRegion;
 
 /**
- * GPU Lookup Table for sprite ID → UV/layer resolution.
+ * GPU Lookup Table for sprite ID -> UV/layer resolution.
  *
- * Allows caching sprite IDs without baking async-dependent UV data.
- * The shader uses this LUT to resolve sprite IDs to texture coordinates
- * at draw time, eliminating cache invalidation on sprite loads.
- *
- * Uses SSBO (GL 4.3+) or TBO (GL 3.3+ fallback) for O(1) lookup in shader.
- *
- * ARCHITECTURE:
- * - CPU caches TileInstance with sprite_id (stable)
- * - GPU shader looks up UV/layer from this LUT (dynamic)
- * - Sprite loading updates LUT only, no VBO rebuilds
+ * Uses persistently-mapped coherent SSBO (GL 4.4+) for zero-GL-call updates,
+ * with automatic fallback to batched glBufferSubData (GL 4.3 SSBO / GL 3.3 TBO).
  */
 class SpriteAtlasLUT {
 public:
-  /**
-   * LUT entry for a single sprite.
-   * Aligned to 32 bytes for GPU efficiency.
-   */
   struct Entry {
     float u_min = 0.0f;
     float v_min = 0.0f;
     float u_max = 0.0f;
     float v_max = 0.0f;
     float layer = 0.0f;
-    float valid = 0.0f;     // 1.0 if sprite is loaded, 0.0 for placeholder
-    float _pad[2] = {0, 0}; // Alignment to 32 bytes
+    float valid = 0.0f;
+    float _pad[2] = {0, 0};
   };
   static_assert(sizeof(Entry) == 32,
                 "Entry must be 32 bytes for GPU alignment");
 
-  // Maximum sprite ID supported (Primary 0-1M, Secondary 1M-2M)
-  // Covers primary + secondary client sprites
-  static constexpr uint32_t MAX_SPRITES = 2000000;
+  // 2,097,152 entries (64 MB):
+  //   [0 .. 1,000,000)       : Primary client sprites
+  //   [1,000,000 .. 1,500,000): Secondary client sprites (mapped via offset)
+  //   [1,500,000 .. 2,097,150): Colorized outfit atlas slots
+  //   2,097,150              : White pixel sentinel
+  //   2,097,151              : Invalid placeholder sentinel
+  static constexpr uint32_t MAX_SPRITES = 2097152u;
+  static constexpr uint32_t COLORIZED_OUTFIT_LUT_BASE = 1500000u;
+  static constexpr uint32_t COLORIZED_OUTFIT_LUT_LIMIT = 2097140u;
+  static constexpr uint32_t WHITE_PIXEL_LUT_ID = MAX_SPRITES - 2u;
+  static constexpr uint32_t INVALID_PLACEHOLDER_LUT_ID = MAX_SPRITES - 1u;
 
   SpriteAtlasLUT();
   ~SpriteAtlasLUT();
 
-  // Non-copyable
   SpriteAtlasLUT(const SpriteAtlasLUT &) = delete;
   SpriteAtlasLUT &operator=(const SpriteAtlasLUT &) = delete;
-
-  // Moveable
   SpriteAtlasLUT(SpriteAtlasLUT &&other) noexcept;
   SpriteAtlasLUT &operator=(SpriteAtlasLUT &&other) noexcept;
 
-  /**
-   * Initialize GPU resources.
-   * @return true if successful, false on GPU error
-   */
   bool initialize();
+  void setForceTBO(bool enabled) { force_tbo_ = enabled; }
 
   /**
-   * Update a single sprite entry in the LUT.
-   * Called when a sprite finishes loading.
-   * @param sprite_id Sprite ID (index into LUT)
-   * @param region Atlas region containing UV and layer data
+   * Update a single sprite entry immediately (zero GL calls when persistently
+   * mapped; uploads immediately on fallback path).
    */
   void update(uint32_t sprite_id, const AtlasRegion &region);
 
   /**
-   * Update multiple sprite entries in batch.
-   * More efficient than multiple single updates.
-   * @param sprite_id Starting sprite ID
-   * @param regions Vector of AtlasRegion pointers
+   * Stage an update without issuing an immediate GL call on fallback paths.
+   * Call flushDirty() once at the end of a PBO upload batch.
+   * When persistently mapped, writes directly into GPU-coherent memory.
    */
+  void stageUpdate(uint32_t sprite_id, const AtlasRegion &region);
+
+  /**
+   * Flush all staged dirty entries to the GPU (no-op when persistently mapped).
+   */
+  void flushDirty();
+
   void updateBatch(
       const std::vector<std::pair<uint32_t, const AtlasRegion *>> &entries);
 
-  /**
-   * Mark a sprite as placeholder (not yet loaded).
-   * Shader will use fallback texture.
-   */
   void markPlaceholder(uint32_t sprite_id);
 
-  /**
-   * Bind LUT for shader access.
-   * For SSBO: binds to binding point
-   * For TBO: binds texture to slot
-   * @param binding_point SSBO binding point or texture slot
-   */
   void bind(uint32_t binding_point = 0) const;
 
-  /**
-   * Get GPU buffer ID for direct access.
-   */
   GLuint getBufferId() const { return buffer_id_; }
-
-  /**
-   * Get texture ID (TBO path only).
-   */
   GLuint getTextureId() const { return texture_id_; }
-
-  /**
-   * Check if using SSBO (GL 4.3+) or TBO fallback.
-   */
   bool usesSSBO() const { return use_ssbo_; }
-
-  /**
-   * Check if LUT is initialized and ready.
-   */
+  bool isPersistentlyMapped() const { return mapped_entries_ != nullptr; }
   bool isValid() const { return buffer_id_ != 0; }
-
-  /**
-   * Check if initialization was completed successfully.
-   */
   bool isInitialized() const { return initialized_; }
 
-  /**
-   * Clear all entries (mark as invalid/placeholder).
-   */
   void clear();
 
 private:
   void uploadEntry(uint32_t sprite_id);
   void uploadRange(uint32_t start_id, uint32_t count);
+  void releaseResources();
 
   GLuint buffer_id_ = 0;
-  GLuint texture_id_ = 0; // For TBO fallback only
+  GLuint texture_id_ = 0;
   std::vector<Entry> cpu_data_;
+  Entry *mapped_entries_ = nullptr;
   bool use_ssbo_ = false;
+  bool force_tbo_ = false;
   bool initialized_ = false;
 
-  // Dirty tracking for batch uploads
   uint32_t dirty_start_ = UINT32_MAX;
   uint32_t dirty_end_ = 0;
 };

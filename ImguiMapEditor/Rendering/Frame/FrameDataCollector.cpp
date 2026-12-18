@@ -6,6 +6,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include "Services/ViewSettings.h"
+#include <algorithm>
 
 
 namespace MapEditor {
@@ -48,6 +49,10 @@ void FrameDataCollector::collectWaypoints(
 
 void FrameDataCollector::endFrame(Services::SpriteManager *sprites) {
   if (sprites && !missing_sprites_.empty()) {
+    std::sort(missing_sprites_.begin(), missing_sprites_.end());
+    missing_sprites_.erase(
+        std::unique(missing_sprites_.begin(), missing_sprites_.end()),
+        missing_sprites_.end());
     sprites->requestSpritesAsync(missing_sprites_);
   }
 }

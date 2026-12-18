@@ -92,15 +92,15 @@ inline constexpr size_t MAX_SPRITES_PER_BATCH = 1400000;
 inline constexpr int MAX_ATLASES = 64;
 
 // PBO upload
-inline constexpr int MAX_SPRITES_PER_UPLOAD = 256;
+inline constexpr int MAX_SPRITES_PER_UPLOAD = 1024;
 inline constexpr size_t PBO_SIZE = 4 * 1024 * 1024; // 4 MB
-inline constexpr int PBO_COUNT = 2;
+inline constexpr int PBO_COUNT = 3;
 
 // Ring buffer
 inline constexpr size_t RING_BUFFER_COUNT = 3;
 
 // Multi-draw indirect
-inline constexpr int MAX_DRAW_COMMANDS = 16;
+inline constexpr int MAX_DRAW_COMMANDS = 8192;
 
 // Chunk/cache sizing
 inline constexpr int CHUNK_SIZE = 32;
@@ -119,7 +119,7 @@ inline constexpr size_t MISSING_SPRITES_RESERVE = 64;
 inline constexpr size_t DEFAULT_VISIBLE_CHUNK_ESTIMATE = 100;
 
 // Async sprite loading
-inline constexpr size_t SPRITE_LOADER_THREADS = 4;
+inline constexpr size_t SPRITE_LOADER_THREADS = 8;
 
 // Fence synchronization
 inline constexpr int32_t MAX_FENCE_WAIT_RETRIES = 1000;

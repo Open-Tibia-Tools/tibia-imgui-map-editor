@@ -16,6 +16,7 @@ SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
   // Create CreatureSpriteService
   creature_sprite_service_ =
       std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
+  creature_sprite_service_->setSpriteLUT(&sprite_lut_);
   // Create OverlaySpriteCache for ImGui rendering
   overlay_sprite_cache_ =
       std::make_unique<Rendering::OverlaySpriteCache>(sprite_source_);
@@ -51,10 +52,18 @@ bool SpriteManager::initializeAsync(size_t worker_threads) {
     return false;
   }
 
-  // Initialize sprite atlas LUT for GPU-side ID→UV lookup
+  // Initialize sprite atlas LUT for GPU-side ID->UV lookup
   if (!sprite_lut_.initialize()) {
     spdlog::warn("SpriteManager: Failed to initialize SpriteAtlasLUT, GPU "
                  "lookup disabled");
+  } else {
+    if (const auto *white = atlas_manager_.getWhitePixel()) {
+      sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, *white);
+    }
+    if (const auto *invalid = atlas_manager_.getInvalidItemPlaceholder()) {
+      sprite_lut_.update(Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID,
+                         *invalid);
+    }
   }
 
   spdlog::info("SpriteManager: Async loading enabled with {} threads",
@@ -142,15 +151,27 @@ void SpriteManager::syncLUTWithAtlas() {
   size_t count = 0;
   atlas_manager_.forEachSprite(
       [this, &count](uint32_t sprite_id, const Rendering::AtlasRegion &region) {
-        // Skip special IDs that might be out of LUT bounds (MAX_SPRITES)
-        // e.g. white pixel or invalid item placeholder
+        if (sprite_id == Rendering::AtlasManager::WHITE_PIXEL_ID) {
+          sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID,
+                             region);
+          return;
+        }
+        if (sprite_id == Rendering::AtlasManager::INVALID_PLACEHOLDER_ID) {
+          sprite_lut_.update(
+              Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID, region);
+          return;
+        }
         if (sprite_id >= Rendering::SpriteAtlasLUT::MAX_SPRITES) {
           return;
         }
-
-        sprite_lut_.update(sprite_id, region);
+        if (sprite_id >= Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE) {
+          sprite_lut_.update(sprite_id, region);
+        } else {
+          sprite_lut_.stageUpdate(sprite_id, region);
+        }
         count++;
       });
+  sprite_lut_.flushDirty();
 
   spdlog::info("SpriteManager: Synchronized {} existing sprites to LUT", count);
 }
@@ -182,6 +203,33 @@ void SpriteManager::requestSpritesAsync(
 
 bool SpriteManager::isLoading(uint32_t sprite_id) const {
   return async_loader_ && async_loader_->isPending(sprite_id);
+}
+
+bool SpriteManager::isFailed(uint32_t sprite_id) const {
+  return async_loader_ && async_loader_->isFailed(sprite_id);
+}
+
+std::pair<uint16_t, uint16_t>
+SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
+  if (sprite_id == 0) {
+    return {32u, 32u};
+  }
+  if (const auto *region = atlas_manager_.getRegion(sprite_id)) {
+    return {static_cast<uint16_t>(region->pixel_width),
+            static_cast<uint16_t>(region->pixel_height)};
+  }
+  if (sprite_id >= SECONDARY_SPRITE_OFFSET) {
+    if (auto *sec = secondary_sprite_source_provider_
+                        ? secondary_sprite_source_provider_()
+                        : nullptr) {
+      return sec->getSpriteDimensions(sprite_id - SECONDARY_SPRITE_OFFSET);
+    }
+    return {32u, 32u};
+  }
+  if (sprite_source_) {
+    return sprite_source_->getSpriteDimensions(sprite_id);
+  }
+  return {32u, 32u};
 }
 
 size_t SpriteManager::getPendingLoadCount() const {
@@ -246,6 +294,16 @@ bool SpriteManager::hasSprite(uint32_t sprite_id) const {
 
 void SpriteManager::clearCache() {
   atlas_manager_.clear();
+  if (sprite_lut_.isInitialized()) {
+    sprite_lut_.clear();
+    if (const auto *white = atlas_manager_.getWhitePixel()) {
+      sprite_lut_.update(Rendering::SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, *white);
+    }
+    if (const auto *invalid = atlas_manager_.getInvalidItemPlaceholder()) {
+      sprite_lut_.update(Rendering::SpriteAtlasLUT::INVALID_PLACEHOLDER_LUT_ID,
+                         *invalid);
+    }
+  }
   if (async_loader_) {
     async_loader_->clear();
   }

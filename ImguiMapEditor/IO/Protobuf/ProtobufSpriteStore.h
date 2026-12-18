@@ -26,7 +26,7 @@ namespace MapEditor::IO {
  */
 class ProtobufSpriteStore final : public ISpriteSource {
 public:
-    static constexpr size_t kDecodedSheetCacheLimit = 128;
+    static constexpr size_t kDecodedSheetCacheLimit = 256;
 
     struct SheetDescriptor {
         uint32_t firstSpriteId = 0;

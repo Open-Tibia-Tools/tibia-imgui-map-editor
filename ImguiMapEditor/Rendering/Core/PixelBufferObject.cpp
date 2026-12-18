@@ -180,21 +180,13 @@ size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager,
     return 0;
   }
 
-  spdlog::debug("PBO::uploadToAtlas: uploading {} sprites from PBO {}",
-                staged_sprites_.size(), current_pbo_);
-
-  // Bind the PBO we just wrote to
+  // Bind the PBO and texture array ONCE for the entire staged batch
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbos_[current_pbo_]);
+  atlas_manager.beginBatchUpload();
 
   size_t uploaded = 0;
 
-  // Upload each staged sprite to atlas
   for (const auto &entry : staged_sprites_) {
-    spdlog::trace("PBO: Uploading sprite {} ({}x{}) from offset {}",
-                  entry.sprite_id, entry.width, entry.height, entry.offset);
-
-    // Add sprite to atlas, reading from PBO
-    // The offset becomes the "data" pointer when PBO is bound
     const AtlasRegion *region = atlas_manager.addSpriteFromPBO(
         entry.sprite_id, reinterpret_cast<const uint8_t *>(entry.offset),
         entry.width, entry.height);
@@ -207,8 +199,7 @@ size_t PixelBufferObject::uploadToAtlas(AtlasManager &atlas_manager,
     }
   }
 
-  spdlog::debug("PBO::uploadToAtlas: uploaded {} sprites", uploaded);
-
+  atlas_manager.endBatchUpload();
   finalizeUpload();
 
   return uploaded;

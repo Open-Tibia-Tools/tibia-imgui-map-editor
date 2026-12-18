@@ -8,6 +8,7 @@
 // but delegates all GL uploads to the Rendering layer via AtlasManager.
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Resources/AtlasManager.h"
+#include "Rendering/Resources/SpriteAtlasLUT.h"
 #include <list>
 #include <memory>
 #include <optional>
@@ -85,6 +86,17 @@ public:
                            uint8_t feet);
 
   /**
+   * Get both the AtlasRegion and its SpriteAtlasLUT-compatible sprite ID for
+   * unified ID-based cached chunk rendering.
+   */
+  std::pair<const Rendering::AtlasRegion *, uint32_t>
+  getColorizedOutfitRegionWithId(uint32_t base_sprite_id,
+                                 uint32_t template_sprite_id, uint8_t head,
+                                 uint8_t body, uint8_t legs, uint8_t feet);
+
+  void setSpriteLUT(Rendering::SpriteAtlasLUT *lut) { sprite_lut_ = lut; }
+
+  /**
    * Get composited, colorized creature texture for multi-tile outfits.
    * Handles creatures that span multiple tiles (1x1 to 4x4).
    * Results are cached by creature name hash + outfit colors.
@@ -134,9 +146,14 @@ private:
   std::unordered_map<uint64_t, std::unique_ptr<Rendering::Texture>>
       colorized_outfit_cache_;
 
-  // Colorized outfit region cache (for GPU batch rendering)
-  std::unordered_map<uint64_t, const Rendering::AtlasRegion *>
+  // Colorized outfit region cache (for GPU batch & TileInstance LUT rendering)
+  struct CachedOutfitRegion {
+    const Rendering::AtlasRegion *region = nullptr;
+    uint32_t lut_sprite_id = 0;
+  };
+  std::unordered_map<uint64_t, CachedOutfitRegion>
       colorized_outfit_region_cache_;
+  Rendering::SpriteAtlasLUT *sprite_lut_ = nullptr;
 
   // Composited creature texture cache with LRU eviction
   static constexpr size_t MAX_COMPOSITED_CACHE_SIZE = 1024;

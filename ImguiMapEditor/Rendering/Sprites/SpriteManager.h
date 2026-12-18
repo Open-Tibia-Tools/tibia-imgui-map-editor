@@ -75,7 +75,7 @@ public:
    * @param worker_threads Number of background load threads (default: 4)
    * @return true if successful
    */
-  bool initializeAsync(size_t worker_threads = 4);
+  bool initializeAsync(size_t worker_threads = Config::Performance::SPRITE_LOADER_THREADS);
 
   /**
    * Process completed async loads.
@@ -98,14 +98,10 @@ public:
    */
   void requestSpritesAsync(const std::vector<uint32_t> &sprite_ids);
 
-  /**
-   * Check if a sprite is currently being loaded.
-   */
   bool isLoading(uint32_t sprite_id) const;
+  bool isFailed(uint32_t sprite_id) const;
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const;
 
-  /**
-   * Get number of sprites currently queued for async load.
-   */
   size_t getPendingLoadCount() const;
 
   /**
@@ -141,6 +137,18 @@ public:
    * @return Pointer to AtlasRegion, or nullptr if not yet loaded
    */
   const Rendering::AtlasRegion *getSpriteRegion(uint32_t sprite_id);
+
+  /**
+   * Thread-safe, pure read-only lookup of an already-loaded sprite region
+   * (never queues async loads or performs GL uploads).
+   */
+  const Rendering::AtlasRegion *getLoadedRegion(uint32_t sprite_id) const {
+    return (sprite_id == 0) ? nullptr : atlas_manager_.getRegion(sprite_id);
+  }
+
+  bool isAsyncEnabled() const {
+    return async_loader_ && async_loader_->isInitialized();
+  }
 
   /**
    * Preload a sprite to the atlas immediately.

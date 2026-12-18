@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -167,21 +168,29 @@ struct ChannelMaskExtractor {
     guard.stream.next_in = raw_stream.empty() ? nullptr : raw_stream.data();
     guard.stream.avail_in = raw_stream.size();
 
-    out_bmp.clear();
-    out_bmp.reserve(122u + CipBmpLzma::kSheetRgbaBytes);
-    std::array<uint8_t, 65536> chunk{};
+    // Standard 384x384 32-bit BMP is 122 + 589824 = 589946 bytes.
+    // Decompress directly into out_bmp with zero intermediate chunk copies.
+    constexpr size_t kInitialOut = 122u + CipBmpLzma::kSheetRgbaBytes + 64u;
+    out_bmp.resize(kInitialOut);
+    size_t written = 0u;
 
     while (true) {
-        guard.stream.next_out = chunk.data();
-        guard.stream.avail_out = chunk.size();
-        const lzma_ret ret = lzma_code(&guard.stream, LZMA_FINISH);
-        const size_t produced = chunk.size() - guard.stream.avail_out;
-        if (out_bmp.size() + produced > kMaxDecompressedBmpBytes) {
-            error = std::format("Decompressed BMP exceeds {} byte safety cap", kMaxDecompressedBmpBytes);
-            return false;
+        if (written == out_bmp.size()) {
+            const size_t next_size = std::min(out_bmp.size() * 2u, kMaxDecompressedBmpBytes);
+            if (next_size <= out_bmp.size()) {
+                error = std::format("Decompressed BMP exceeds {} byte safety cap", kMaxDecompressedBmpBytes);
+                return false;
+            }
+            out_bmp.resize(next_size);
         }
-        out_bmp.insert(out_bmp.end(), chunk.data(), chunk.data() + static_cast<std::ptrdiff_t>(produced));
+        const size_t avail = out_bmp.size() - written;
+        guard.stream.next_out = out_bmp.data() + written;
+        guard.stream.avail_out = avail;
+        const lzma_ret ret = lzma_code(&guard.stream, LZMA_FINISH);
+        const size_t produced = avail - guard.stream.avail_out;
+        written += produced;
         if (ret == LZMA_STREAM_END) {
+            out_bmp.resize(written);
             return true;
         }
         if (ret != LZMA_OK) {
@@ -216,23 +225,18 @@ void convertBmpRow24(const uint8_t* src, uint8_t* dst) noexcept {
 }
 
 void convertBmpRow32Standard(const uint8_t* src, uint8_t* dst) noexcept {
+    // Branchless packed 32-bit BGRA -> RGBA conversion (zeros transparent pixels)
     for (int col = 0; col < CipBmpLzma::kSheetDimension; ++col) {
         const size_t idx = static_cast<size_t>(col) * 4u;
-        const uint8_t b = src[idx + 0u];
-        const uint8_t g = src[idx + 1u];
-        const uint8_t r = src[idx + 2u];
-        const uint8_t a = src[idx + 3u];
-        if (a == 0u) {
-            dst[idx + 0u] = 0u;
-            dst[idx + 1u] = 0u;
-            dst[idx + 2u] = 0u;
-            dst[idx + 3u] = 0u;
-        } else {
-            dst[idx + 0u] = r;
-            dst[idx + 1u] = g;
-            dst[idx + 2u] = b;
-            dst[idx + 3u] = a;
-        }
+        uint32_t px = 0;
+        std::memcpy(&px, src + idx, 4u);
+        const uint32_t alpha = px & 0xFF000000u;
+        const uint32_t keep_mask = (alpha != 0u) ? 0xFFFFFFFFu : 0u;
+        // Little-endian BGRA (B=0..7, G=8..15, R=16..23, A=24..31) -> RGBA
+        const uint32_t rgba =
+            ((px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16u) | ((px & 0x000000FFu) << 16u)) &
+            keep_mask;
+        std::memcpy(dst + idx, &rgba, 4u);
     }
 }
 
@@ -389,7 +393,7 @@ bool CipBmpLzma::decode(std::span<const uint8_t> compressed,
         return false;
     }
 
-    std::vector<uint8_t> bmp;
+    thread_local std::vector<uint8_t> bmp;
     if (!decompressLzmaRaw(compressed.subspan(stream_offset), options, bmp, error)) {
         return false;
     }
@@ -407,27 +411,37 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     error.clear();
     out_rgba.clear();
 
-    std::ifstream file(path, std::ios::binary | std::ios::in);
-    if (!file.is_open()) {
+#ifdef _WIN32
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"rb") != 0) file = nullptr;
+#else
+    FILE* file = std::fopen(path.c_str(), "rb");
+#endif
+    if (!file) {
         error = std::format("Failed to open CipSoft sprite sheet '{}'", path.string());
         return false;
     }
 
-    file.seekg(0, std::ios::end);
-    const std::streamoff size = file.tellg();
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
     if (size <= 0) {
+        std::fclose(file);
         error = std::format("CipSoft sprite sheet '{}' is empty", path.string());
         return false;
     }
     if (static_cast<uint64_t>(size) > kMaxCompressedFileBytes) {
+        std::fclose(file);
         error = std::format("CipSoft sprite sheet '{}' exceeds {} byte limit",
                             path.string(), kMaxCompressedFileBytes);
         return false;
     }
 
-    file.seekg(0, std::ios::beg);
-    std::vector<uint8_t> buffer(static_cast<size_t>(size));
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
+    std::fseek(file, 0, SEEK_SET);
+    thread_local std::vector<uint8_t> buffer;
+    buffer.resize(static_cast<size_t>(size));
+    const size_t got = std::fread(buffer.data(), 1u, buffer.size(), file);
+    std::fclose(file);
+    if (got != buffer.size()) {
         error = std::format("Failed to read CipSoft sprite sheet '{}'", path.string());
         return false;
     }

@@ -1,5 +1,6 @@
 #include "Rendering/Resources/AtlasManager.h"
 #include <algorithm>
+#include <bit>
 #include <spdlog/spdlog.h>
 #include <vector>
 
@@ -11,11 +12,7 @@ bool AtlasManager::ensureInitialized() {
     return true;
   }
 
-  // Pre-allocate 32 layers to prevent runtime expansion which causes black
-  // tiles. 32 layers = 524,288 sprites capacity (16,384 sprites per layer).
-  // This eliminates the texture object recreation that causes stale references.
   static constexpr int INITIAL_LAYERS = 32;
-
   if (!atlas_.initialize(INITIAL_LAYERS)) {
     spdlog::error("AtlasManager: Failed to initialize texture array");
     return false;
@@ -27,18 +24,32 @@ bool AtlasManager::ensureInitialized() {
   return true;
 }
 
+void AtlasManager::storeDirect(uint32_t sprite_id, const AtlasRegion *ptr) {
+  if (sprite_id >= MAX_DIRECT_LOOKUP_SIZE) {
+    return;
+  }
+  if (sprite_id >= direct_lookup_.size()) {
+    const size_t new_size = std::min<size_t>(
+        MAX_DIRECT_LOOKUP_SIZE,
+        std::bit_ceil(static_cast<size_t>(sprite_id) + 1u));
+    direct_lookup_.resize(new_size, nullptr);
+  }
+  direct_lookup_[sprite_id] = ptr;
+}
+
+void AtlasManager::beginBatchUpload() {
+  if (ensureInitialized()) {
+    atlas_.beginBatchUpload();
+  }
+}
+
+void AtlasManager::endBatchUpload() { atlas_.endBatchUpload(); }
+
 const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
                                            const uint8_t *rgba_data, int width,
                                            int height) {
-  // Fast check via direct lookup for common sprites
-  if (sprite_id < DIRECT_LOOKUP_SIZE && direct_lookup_[sprite_id] != nullptr) {
-    return direct_lookup_[sprite_id];
-  }
-
-  // Check hash map for already-added sprites
-  auto it = sprite_regions_.find(sprite_id);
-  if (it != sprite_regions_.end()) {
-    return it->second;
+  if (const AtlasRegion *existing = getRegion(sprite_id)) {
+    return existing;
   }
 
   if (!rgba_data) {
@@ -51,7 +62,6 @@ const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
     return nullptr;
   }
 
-  // Add to texture array
   auto region = atlas_.addSprite(rgba_data, width, height);
   if (!region.has_value()) {
     spdlog::error("Failed to add sprite {} ({}x{}) to texture array",
@@ -59,36 +69,18 @@ const AtlasRegion *AtlasManager::addSprite(uint32_t sprite_id,
     return nullptr;
   }
 
-  // Store in stable deque
   region_storage_.push_back(*region);
   AtlasRegion *ptr = &region_storage_.back();
-
-  // Store pointer in hash map
-  auto [inserted_it, success] = sprite_regions_.emplace(sprite_id, ptr);
-  if (!success) {
-    spdlog::error("Failed to store region for sprite {}", sprite_id);
-    return nullptr;
-  }
-
-  // Also store in direct lookup for O(1) access
-  if (sprite_id < DIRECT_LOOKUP_SIZE) {
-    direct_lookup_[sprite_id] = ptr;
-  }
-
+  sprite_regions_[sprite_id] = ptr;
+  storeDirect(sprite_id, ptr);
   return ptr;
 }
 
 const AtlasRegion *AtlasManager::addSpriteFromPBO(uint32_t sprite_id,
                                                   const uint8_t *pbo_offset,
                                                   int width, int height) {
-  // Fast check via direct lookup
-  if (sprite_id < DIRECT_LOOKUP_SIZE && direct_lookup_[sprite_id] != nullptr) {
-    return direct_lookup_[sprite_id];
-  }
-
-  auto it = sprite_regions_.find(sprite_id);
-  if (it != sprite_regions_.end()) {
-    return it->second;
+  if (const AtlasRegion *existing = getRegion(sprite_id)) {
+    return existing;
   }
 
   if (!ensureInitialized()) {
@@ -102,67 +94,43 @@ const AtlasRegion *AtlasManager::addSpriteFromPBO(uint32_t sprite_id,
     return nullptr;
   }
 
-  // Store in stable deque
   region_storage_.push_back(*region);
   AtlasRegion *ptr = &region_storage_.back();
-
-  auto [inserted_it, success] = sprite_regions_.emplace(sprite_id, ptr);
-  if (!success) {
-    spdlog::error("Failed to store region for sprite {}", sprite_id);
-    return nullptr;
-  }
-
-  if (sprite_id < DIRECT_LOOKUP_SIZE) {
-    direct_lookup_[sprite_id] = ptr;
-  }
-
+  sprite_regions_[sprite_id] = ptr;
+  storeDirect(sprite_id, ptr);
   return ptr;
 }
 
 const AtlasRegion *AtlasManager::getWhitePixel() {
-  if (sprite_regions_.count(WHITE_PIXEL_ID)) {
-    return sprite_regions_.at(WHITE_PIXEL_ID);
+  if (white_pixel_) {
+    return white_pixel_;
   }
-
-  // Create 32x32 white texture
   std::vector<uint8_t> white_data(32 * 32 * 4, 255);
-  return addSprite(WHITE_PIXEL_ID, white_data.data());
+  white_pixel_ = addSprite(WHITE_PIXEL_ID, white_data.data());
+  return white_pixel_;
 }
 
 const AtlasRegion *AtlasManager::getInvalidItemPlaceholder() {
-  auto it = sprite_regions_.find(INVALID_PLACEHOLDER_ID);
-  if (it != sprite_regions_.end()) {
-    return it->second;
+  if (invalid_placeholder_) {
+    return invalid_placeholder_;
   }
 
-  // Create 32x32 RGBA red square with some transparency
   constexpr size_t SIZE = TextureAtlas::SPRITE_SIZE;
   constexpr size_t PIXELS = SIZE * SIZE;
   std::vector<uint8_t> rgba(PIXELS * 4);
-
   for (size_t i = 0; i < PIXELS; ++i) {
-    rgba[i * 4 + 0] = 255; // R - full red
-    rgba[i * 4 + 1] = 64;  // G - slight tint for visibility
-    rgba[i * 4 + 2] = 64;  // B - slight tint for visibility
-    rgba[i * 4 + 3] = 200; // A - mostly opaque
+    rgba[i * 4 + 0] = 255;
+    rgba[i * 4 + 1] = 64;
+    rgba[i * 4 + 2] = 64;
+    rgba[i * 4 + 3] = 200;
   }
 
-  const auto *region = addSprite(INVALID_PLACEHOLDER_ID, rgba.data());
-
-  if (region) {
-    spdlog::debug("AtlasManager: Created invalid item placeholder sprite");
-  } else {
-    spdlog::warn("AtlasManager: Failed to create invalid item placeholder sprite");
-  }
-
-  return region;
+  invalid_placeholder_ = addSprite(INVALID_PLACEHOLDER_ID, rgba.data());
+  return invalid_placeholder_;
 }
 
 bool AtlasManager::hasSprite(uint32_t sprite_id) const {
-  if (sprite_id < DIRECT_LOOKUP_SIZE) {
-    return direct_lookup_[sprite_id] != nullptr;
-  }
-  return sprite_regions_.find(sprite_id) != sprite_regions_.end();
+  return getRegion(sprite_id) != nullptr;
 }
 
 void AtlasManager::bind(uint32_t slot) const { atlas_.bind(slot); }
@@ -177,11 +145,11 @@ void AtlasManager::forEachSprite(
     std::function<void(uint32_t, const AtlasRegion &)> callback) const {
   if (!callback)
     return;
-  for (const auto &[id, region] : sprite_regions_) {
+  sprite_regions_.forEach([&](uint32_t id, AtlasRegion *region) {
     if (region) {
       callback(id, *region);
     }
-  }
+  });
 }
 
 void AtlasManager::clear() {
@@ -189,6 +157,8 @@ void AtlasManager::clear() {
   region_storage_.clear();
   sprite_regions_.clear();
   std::fill(direct_lookup_.begin(), direct_lookup_.end(), nullptr);
+  white_pixel_ = nullptr;
+  invalid_placeholder_ = nullptr;
   spdlog::debug("AtlasManager cleared");
 }
 

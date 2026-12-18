@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -126,8 +127,9 @@ private:
 
     SpriteLoader loader_;
 
-    // Request queue (main thread -> workers)
-    std::queue<uint32_t> request_queue_;
+    // Request queue (main thread -> workers), batched by contiguous sprite ID
+    // ranges so workers decode distinct .bmp.lzma sheets in parallel.
+    std::deque<std::vector<uint32_t>> request_batches_;
     mutable std::mutex request_mutex_;
     std::condition_variable request_cv_;
 

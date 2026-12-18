@@ -103,32 +103,50 @@ Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
 const Rendering::AtlasRegion *CreatureSpriteService::getColorizedOutfitRegion(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
+  return getColorizedOutfitRegionWithId(base_sprite_id, template_sprite_id,
+                                        head, body, legs, feet)
+      .first;
+}
+
+std::pair<const Rendering::AtlasRegion *, uint32_t>
+CreatureSpriteService::getColorizedOutfitRegionWithId(
+    uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
+    uint8_t body, uint8_t legs, uint8_t feet) {
 
   uint64_t cache_key = makeOutfitCacheKey(base_sprite_id, template_sprite_id,
                                           head, body, legs, feet);
 
   auto it = colorized_outfit_region_cache_.find(cache_key);
   if (it != colorized_outfit_region_cache_.end()) {
-    return it->second;
+    return {it->second.region, it->second.lut_sprite_id};
   }
 
   auto colorized = colorizeSprite(base_sprite_id, template_sprite_id, head,
                                   body, legs, feet);
   if (!colorized || !colorized->valid()) {
-    return nullptr;
+    return {nullptr, 0u};
   }
 
+  constexpr uint32_t kMaxSlots =
+      Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_LIMIT -
+      Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE;
   uint32_t atlas_sprite_id =
-      Config::Rendering::COLORIZED_OUTFIT_OFFSET + next_colorized_id_++;
+      Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE +
+      (next_colorized_id_++ % kMaxSlots);
 
   const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
       atlas_sprite_id, colorized->rgba_data.data(), colorized->width,
       colorized->height);
   if (region) {
-    colorized_outfit_region_cache_[cache_key] = region;
+    if (sprite_lut_ && sprite_lut_->isInitialized()) {
+      sprite_lut_->update(atlas_sprite_id, *region);
+    }
+    colorized_outfit_region_cache_[cache_key] =
+        CachedOutfitRegion{region, atlas_sprite_id};
+    return {region, atlas_sprite_id};
   }
 
-  return region;
+  return {nullptr, 0u};
 }
 
 Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(

@@ -232,6 +232,9 @@ int TextureAtlas::addLayer(AtlasShelfAllocator::LayerRole role) {
     texture_id_ = new_texture;
     allocated_layers_ = new_allocated;
     version_++;
+    if (batch_upload_bound_) {
+      glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
+    }
 
     spdlog::warn("TextureAtlas: Expanded to {} layers (old_tex={}, new_tex={}, "
                  "version={})",
@@ -282,10 +285,14 @@ TextureAtlas::allocateAndUploadRegion(int pixel_width, int pixel_height,
   const int pixel_y = placement->slot_y * AtlasShelfAllocator::BASE_SLOT_SIZE;
   const int layer = placement->layer;
 
-  glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
+  if (!batch_upload_bound_) {
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
+  }
   glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, pixel_x, pixel_y, layer, pixel_width,
                   pixel_height, 1, GL_RGBA, GL_UNSIGNED_BYTE, data_ptr);
-  glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  if (!batch_upload_bound_) {
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+  }
 
   // Exact un-inset normalized UV bounds; half-texel clamping is applied in
   // the fragment shaders via clampToSprite().
@@ -348,6 +355,20 @@ void TextureAtlas::freeSlot(const AtlasRegion &region) {
   shelf_allocator_.free(layer, slot_x, slot_y, slot_width, slot_height);
 }
 
+void TextureAtlas::beginBatchUpload() {
+  if (texture_id_ != 0 && !batch_upload_bound_) {
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
+    batch_upload_bound_ = true;
+  }
+}
+
+void TextureAtlas::endBatchUpload() {
+  if (batch_upload_bound_) {
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    batch_upload_bound_ = false;
+  }
+}
+
 void TextureAtlas::bind(uint32_t slot) const {
   glActiveTexture(GL_TEXTURE0 + slot);
   glBindTexture(GL_TEXTURE_2D_ARRAY, texture_id_);
@@ -362,6 +383,7 @@ void TextureAtlas::release() {
   }
   allocated_layers_ = 0;
   max_layers_ = MAX_LAYERS;
+  batch_upload_bound_ = false;
   shelf_allocator_.reset(max_layers_);
 }
 
