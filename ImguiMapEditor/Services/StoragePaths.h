@@ -16,6 +16,7 @@ public:
     static std::filesystem::path getBundledDataDir();
     static std::filesystem::path findBundledTemplatesToml();
     static std::filesystem::path findBundledHotkeysToml();
+    static std::filesystem::path findBundledMenuBarToml();
     static std::filesystem::path resolveVersionDataDir(const std::filesystem::path& data_dir);
 };
 

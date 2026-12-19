@@ -274,6 +274,26 @@ std::filesystem::path StoragePaths::findBundledHotkeysToml() {
     return findFirstExistingFile(candidates);
 }
 
+std::filesystem::path StoragePaths::findBundledMenuBarToml() {
+    const auto exe_dir = getExecutableDir();
+    const auto cwd = safeCurrentPath();
+
+    std::vector<std::filesystem::path> candidates;
+    if (!exe_dir.empty()) {
+        candidates.push_back(exe_dir / "data" / "menubar.toml");
+        candidates.push_back(exe_dir / "menubar.toml");
+        candidates.push_back(exe_dir / ".." / "data" / "menubar.toml");
+        candidates.push_back(exe_dir / ".." / ".." / "data" / "menubar.toml");
+    }
+    if (!cwd.empty()) {
+        candidates.push_back(cwd / "data" / "menubar.toml");
+        candidates.push_back(cwd / ".." / "data" / "menubar.toml");
+        candidates.push_back(cwd / "menubar.toml");
+    }
+
+    return findFirstExistingFile(candidates);
+}
+
 std::filesystem::path StoragePaths::resolveVersionDataDir(
     const std::filesystem::path& data_dir) {
     if (data_dir.empty()) {

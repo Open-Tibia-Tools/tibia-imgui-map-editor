@@ -1,20 +1,32 @@
 #pragma once
-#include "Services/ViewSettings.h"
+
+#include "Domain/MenuBarDefinition.h"
 #include "Domain/SelectionSettings.h"
+#include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
-#include <functional>
+
 #include <filesystem>
+#include <functional>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 // Forward declarations
 namespace MapEditor {
+namespace Domain::Palette {
+class PaletteRegistry;
+}
 namespace UI {
 class MapPanel;
-class SelectionMenu;
+class PaletteWindowManager;
 }
 namespace AppLogic {
 class MapTabManager;
 }
 namespace Services {
+struct AppSettings;
+class BrushSettingsService;
+class HotkeyRegistry;
 class RecentLocationsService;
 }
 }
@@ -23,25 +35,28 @@ namespace MapEditor {
 namespace Presentation {
 
 /**
- * Main menu bar for the editor.
- * 
- * Extracted from Application::render() to separate
- * UI presentation from application orchestration.
+ * Main menu bar rendered from the bundled data/menubar.toml definition.
+ * Any action without a registered handler automatically renders as a disabled "(redux)" item.
  */
 class MenuBar {
 public:
     using ActionCallback = std::function<void()>;
     using OpenRecentCallback = std::function<void(const std::filesystem::path&, uint32_t)>;
-    
-    MenuBar(Services::ViewSettings& view_settings, Domain::SelectionSettings& selection_settings, UI::MapPanel* map_panel,
+
+    MenuBar(Services::ViewSettings& view_settings,
+            Domain::SelectionSettings& selection_settings,
+            UI::MapPanel* map_panel,
             AppLogic::MapTabManager* tab_manager = nullptr);
-    
-    /**
-     * Render the complete menu bar.
-     * Call within ImGui::BeginMainMenuBar/EndMainMenuBar.
-     */
+
+    /** Load and activate the single bundled data/menubar.toml layout. */
+    bool loadBundledMenuBar();
+
+    /** Install a parsed menu bar definition and rebuild the display cache. */
+    void setDefinition(Domain::MenuBarDefinition definition);
+
+    /** Render the complete menu bar inside ImGui::BeginMainMenuBar/EndMainMenuBar. */
     void render();
-    
+
     // Action callbacks - set by Application orchestrator
     void setNewMapCallback(ActionCallback cb) { on_new_map_ = std::move(cb); }
     void setOpenMapCallback(ActionCallback cb) { on_open_map_ = std::move(cb); }
@@ -57,20 +72,16 @@ public:
     void setSwitchClientCallback(ActionCallback cb) { on_switch_client_ = std::move(cb); }
     void setQuitCallback(ActionCallback cb) { on_quit_ = std::move(cb); }
     void setCloseAllMapsCallback(ActionCallback cb) { on_close_all_ = std::move(cb); }
-    
-    // Recent files - callback receives the path to open
+
+    // Recent files
     void setOpenRecentCallback(OpenRecentCallback cb) { on_open_recent_ = std::move(cb); }
     void setRecentFilesService(Services::RecentLocationsService* service) { recent_service_ = service; }
-    
+
     // Map menu callbacks
     void setEditTownsCallback(ActionCallback cb) { on_edit_towns_ = std::move(cb); }
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
-    
-    // Cleanup operations (each separate, all non-undoable)
     void setCleanInvalidItemsCallback(ActionCallback cb) { on_clean_invalid_items_ = std::move(cb); }
     void setCleanHouseItemsCallback(ActionCallback cb) { on_clean_house_items_ = std::move(cb); }
-    
-    // ID conversion operations
     void setConvertToServerIdCallback(ActionCallback cb) { on_convert_to_server_id_ = std::move(cb); }
     void setConvertToClientIdCallback(ActionCallback cb) { on_convert_to_client_id_ = std::move(cb); }
 
@@ -80,29 +91,78 @@ public:
     void setFindActionCallback(ActionCallback cb) { on_find_action_ = std::move(cb); }
     void setFindContainerCallback(ActionCallback cb) { on_find_container_ = std::move(cb); }
     void setFindWriteableCallback(ActionCallback cb) { on_find_writeable_ = std::move(cb); }
-    
-    // Theme persistence
+
+    // Theme persistence & injected dependencies
     void setThemePtr(ThemeType* theme_ptr) { current_theme_ = theme_ptr; }
-    
-    // Selection settings access
+    void setAppSettings(Services::AppSettings* app_settings) { app_settings_ = app_settings; }
+    void setBrushSettingsService(Services::BrushSettingsService* brush_settings) { brush_settings_ = brush_settings; }
+    void setHotkeyRegistry(const Services::HotkeyRegistry* hotkey_registry) { hotkey_registry_ = hotkey_registry; }
+    void setPaletteDependencies(UI::PaletteWindowManager* manager,
+                                const Domain::Palette::PaletteRegistry* registry) {
+        palette_window_manager_ = manager;
+        palette_registry_ = registry;
+    }
+
     Domain::SelectionSettings& getSelectionSettings() { return selection_settings_; }
-    
+
 private:
-    void renderFileMenu();
-    void renderRecentFilesSubmenu();
-    void renderEditMenu();
-    void renderSearchMenu();
-    void renderViewMenu();
-    void renderMapMenu();
-    void renderThemeMenu();
-    void renderSelectionMenu();
-    
+    struct MenuActionBinding {
+        std::function<void()> execute;
+        std::function<bool()> is_enabled;
+        std::function<bool()> is_checked;
+        const char* hotkey_action_id = nullptr;
+    };
+
+    struct RenderedEntry {
+        Domain::MenuItemKind kind = Domain::MenuItemKind::Action;
+        std::string label;
+        std::string action;
+        std::string special;
+        std::string hotkey;
+        std::string tooltip;
+        bool requires_session = false;
+        bool implemented = false;
+        std::vector<RenderedEntry> children;
+    };
+
+    struct RenderedTopMenu {
+        std::string name;
+        std::string special;
+        std::vector<RenderedEntry> items;
+    };
+
+    // Implemented in MenuBarActions.cpp
+    void registerActions();
+
+    // Implemented in MenuBar.cpp
+    void rebuildDisplayCache();
+    RenderedEntry buildRenderedEntry(const Domain::MenuEntry& entry) const;
+    void renderEntries(const std::vector<RenderedEntry>& entries, bool has_session);
+    void renderFallbackMenu();
+    void renderRecentFilesSubmenu(const char* label);
+    void renderPaletteSubmenu(const char* label);
+    void renderThemeMenu(const char* label);
+    static void renderReduxStub(const char* label, const char* shortcut, const char* help);
+    static void setMenuTooltip(const char* text);
+    [[nodiscard]] bool hasActiveSession() const noexcept;
+    [[nodiscard]] std::string formatActionShortcut(const char* action_id,
+                                                   const char* fallback = nullptr) const;
+
     Services::ViewSettings& view_settings_;
     Domain::SelectionSettings& selection_settings_;
     UI::MapPanel* map_panel_;
     AppLogic::MapTabManager* tab_manager_;
     Services::RecentLocationsService* recent_service_ = nullptr;
-    
+    Services::AppSettings* app_settings_ = nullptr;
+    Services::BrushSettingsService* brush_settings_ = nullptr;
+    const Services::HotkeyRegistry* hotkey_registry_ = nullptr;
+    UI::PaletteWindowManager* palette_window_manager_ = nullptr;
+    const Domain::Palette::PaletteRegistry* palette_registry_ = nullptr;
+
+    Domain::MenuBarDefinition definition_;
+    std::vector<RenderedTopMenu> rendered_menus_;
+    std::unordered_map<std::string, MenuActionBinding> actions_;
+
     ActionCallback on_new_map_;
     ActionCallback on_open_map_;
     ActionCallback on_open_sec_map_;
@@ -118,8 +178,7 @@ private:
     ActionCallback on_quit_;
     OpenRecentCallback on_open_recent_;
     ActionCallback on_close_all_;
-    
-    // Map menu callbacks
+
     ActionCallback on_edit_towns_;
     ActionCallback on_map_properties_;
     ActionCallback on_clean_invalid_items_;
@@ -132,10 +191,9 @@ private:
     ActionCallback on_find_action_;
     ActionCallback on_find_container_;
     ActionCallback on_find_writeable_;
-    
+
     ThemeType* current_theme_ = nullptr;
 };
 
 } // namespace Presentation
 } // namespace MapEditor
-

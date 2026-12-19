@@ -1,386 +1,366 @@
-#include "MenuBar.h"
+#include "Presentation/MenuBar.h"
 
+#include <format>
 #include <ranges>
+#include <string>
+#include <string_view>
 
-#include <glad/glad.h>
 #include <imgui.h>
+#include <spdlog/spdlog.h>
 
 #include "Application/MapTabManager.h"
-#include "Input/Hotkeys.h"
+#include "Domain/Palette/Palette.h"
+#include "IO/MenuBarTomlReader.h"
+#include "Presentation/MenuBarIcons.h"
+#include "Services/AppSettings.h"
+#include "Services/HotkeyRegistry.h"
 #include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
-#include "UI/Map/MapPanel.h"
-#include "UI/Map/SelectionMenu.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor {
 namespace Presentation {
+namespace {
 
-MenuBar::MenuBar(Services::ViewSettings &view_settings,
-                 Domain::SelectionSettings &selection_settings,
-                 UI::MapPanel *map_panel, AppLogic::MapTabManager *tab_manager)
-    : view_settings_(view_settings), selection_settings_(selection_settings),
-      map_panel_(map_panel), tab_manager_(tab_manager) {}
+constexpr std::string_view kReduxSuffix = " (redux)";
+constexpr std::string_view kReduxNote = "(Redux - not implemented yet)";
+
+[[nodiscard]] bool hasReduxSuffix(std::string_view text) noexcept {
+    return text.ends_with(kReduxSuffix);
+}
+
+} // namespace
+
+MenuBar::MenuBar(Services::ViewSettings& view_settings,
+                 Domain::SelectionSettings& selection_settings,
+                 UI::MapPanel* map_panel,
+                 AppLogic::MapTabManager* tab_manager)
+    : view_settings_(view_settings),
+      selection_settings_(selection_settings),
+      map_panel_(map_panel),
+      tab_manager_(tab_manager) {
+    registerActions();
+}
+
+bool MenuBar::loadBundledMenuBar() {
+    const auto path = Services::StoragePaths::findBundledMenuBarToml();
+    if (path.empty()) {
+        spdlog::error("[MenuBar] Bundled data/menubar.toml not found; using fallback menu.");
+        return false;
+    }
+
+    auto result = IO::MenuBarTomlReader::loadFromFile(path);
+    for (const auto& warning : result.warnings) {
+        spdlog::warn("[MenuBar] {}", warning);
+    }
+    if (!result.success) {
+        spdlog::error("[MenuBar] Failed to load '{}': {}; using fallback menu.",
+                      path.string(), result.error);
+        return false;
+    }
+
+    spdlog::info("[MenuBar] Loaded {} top-level menus from '{}'.",
+                 result.definition.menus.size(), path.string());
+    setDefinition(std::move(result.definition));
+    return true;
+}
+
+void MenuBar::setDefinition(Domain::MenuBarDefinition definition) {
+    definition_ = std::move(definition);
+    rebuildDisplayCache();
+}
+
+void MenuBar::rebuildDisplayCache() {
+    rendered_menus_.clear();
+    rendered_menus_.reserve(definition_.menus.size());
+
+    for (const auto& menu : definition_.menus) {
+        RenderedTopMenu out;
+        out.name = menu.name;
+        out.special = menu.special;
+        out.items.reserve(menu.items.size());
+        for (const auto& entry : menu.items) {
+            out.items.push_back(buildRenderedEntry(entry));
+        }
+        rendered_menus_.push_back(std::move(out));
+    }
+}
+
+MenuBar::RenderedEntry MenuBar::buildRenderedEntry(const Domain::MenuEntry& entry) const {
+    RenderedEntry out;
+    out.kind = entry.kind;
+    out.action = entry.action;
+    out.special = entry.special;
+    out.hotkey = entry.hotkey;
+    out.requires_session = entry.requires_session;
+
+    const std::string_view glyph = resolveMenuBarIcon(entry.icon);
+    std::string prefix;
+    if (!glyph.empty()) {
+        prefix.reserve(glyph.size() + 1);
+        prefix.append(glyph);
+        prefix.push_back(' ');
+    }
+
+    if (entry.kind == Domain::MenuItemKind::Action) {
+        out.implemented = actions_.contains(entry.action);
+        out.label = prefix + entry.name;
+        if (!out.implemented) {
+            if (!hasReduxSuffix(out.label)) {
+                out.label.append(kReduxSuffix);
+            }
+            if (entry.help.empty()) {
+                out.tooltip = kReduxNote;
+            } else {
+                out.tooltip = entry.help;
+                out.tooltip.push_back('\n');
+                out.tooltip.append(kReduxNote);
+            }
+        } else {
+            out.tooltip = entry.help;
+        }
+    } else if (entry.kind == Domain::MenuItemKind::Submenu ||
+               entry.kind == Domain::MenuItemKind::Special) {
+        out.label = prefix + entry.name;
+        out.tooltip = entry.help;
+        out.children.reserve(entry.children.size());
+        for (const auto& child : entry.children) {
+            out.children.push_back(buildRenderedEntry(child));
+        }
+    }
+
+    return out;
+}
+
+bool MenuBar::hasActiveSession() const noexcept {
+    return tab_manager_ && tab_manager_->getActiveSession() != nullptr;
+}
+
+std::string MenuBar::formatActionShortcut(const char* action_id,
+                                          const char* fallback) const {
+    if (hotkey_registry_ && action_id) {
+        if (const auto* binding = hotkey_registry_->findByAction(action_id)) {
+            return Services::HotkeyRegistry::formatShortcut(*binding);
+        }
+    }
+    return fallback ? fallback : "";
+}
+
+void MenuBar::setMenuTooltip(const char* text) {
+    if (text && *text && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", text);
+    }
+}
+
+void MenuBar::renderReduxStub(const char* label, const char* shortcut,
+                              const char* help) {
+    ImGui::MenuItem(label, shortcut, false, false);
+    if (help && *help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s\n(Redux - not implemented yet)", help);
+    }
+}
 
 void MenuBar::render() {
-  renderFileMenu();
-  renderEditMenu();
-  renderSearchMenu();
-  renderViewMenu();
-  renderMapMenu();
-  renderThemeMenu();
-  renderSelectionMenu();
-}
-
-void MenuBar::renderFileMenu() {
-  if (ImGui::BeginMenu("File")) {
-    if (ImGui::MenuItem(ICON_FA_FILE " New Map", "Ctrl+N")) {
-      if (on_new_map_)
-        on_new_map_();
-    }
-    if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open Map", "Ctrl+O")) {
-      if (on_open_map_)
-        on_open_map_();
-    }
-    if (ImGui::MenuItem(ICON_FA_FOLDER_TREE " Open SEC Map (7.x)...")) {
-      if (on_open_sec_map_)
-        on_open_sec_map_();
+    if (rendered_menus_.empty()) {
+        renderFallbackMenu();
+        return;
     }
 
-    bool has_session = tab_manager_ && tab_manager_->getActiveSession();
-    if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK " Save", "Ctrl+S", false,
-                        has_session)) {
-      if (on_save_map_)
-        on_save_map_();
-    }
-    if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK " Save As...", "Ctrl+Shift+S",
-                        false, has_session)) {
-      if (on_save_as_map_)
-        on_save_as_map_();
-    }
-    if (ImGui::MenuItem(ICON_FA_XMARK " Close", "Ctrl+W", false, has_session)) {
-      if (on_close_map_)
-        on_close_map_();
-    }
-
-    bool has_any_tabs = tab_manager_ && tab_manager_->getTabCount() > 0;
-    if (ImGui::MenuItem(ICON_FA_FOLDER_CLOSED " Close All", nullptr, false,
-                        has_any_tabs)) {
-      if (on_close_all_) on_close_all_();
-    }
-    if (ImGui::MenuItem(ICON_FA_RIGHT_LEFT " Switch Client / Welcome Screen...")) {
-      if (on_switch_client_) on_switch_client_();
-      else if (on_close_all_) on_close_all_();
-    }
-
-    ImGui::Separator();
-
-    // Import & Export submenus
-    if (ImGui::BeginMenu(ICON_FA_FILE_IMPORT " Import", has_session)) {
-      if (ImGui::MenuItem(ICON_FA_MAP " Import Map...")) {
-        if (on_import_map_) on_import_map_();
-      }
-      if (ImGui::MenuItem(ICON_FA_GHOST " Import Monsters/NPC...")) {
-        if (on_import_monsters_) on_import_monsters_();
-      }
-      ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu(ICON_FA_FILE_EXPORT " Export", has_session)) {
-      if (ImGui::MenuItem(ICON_FA_MAP " Export Minimap...") && on_export_minimap_) on_export_minimap_();
-      ImGui::EndMenu();
-    }
-
-    ImGui::Separator();
-
-    // Recent Files submenu
-    renderRecentFilesSubmenu();
-
-    ImGui::Separator();
-
-    if (ImGui::MenuItem(ICON_FA_SLIDERS " Client Configuration...")) {
-      if (on_client_config_) on_client_config_();
-    }
-    if (ImGui::MenuItem(ICON_FA_GEAR " Preferences...")) {
-      if (on_preferences_) on_preferences_();
-    }
-
-    ImGui::Separator();
-
-    if (ImGui::MenuItem(ICON_FA_DOOR_OPEN " Exit")) {
-      if (on_quit_)
-        on_quit_();
-    }
-    ImGui::EndMenu();
-  }
-}
-
-void MenuBar::renderRecentFilesSubmenu() {
-  bool has_recent =
-      recent_service_ && !recent_service_->getRecentMaps().empty();
-
-  if (ImGui::BeginMenu(ICON_FA_CLOCK_ROTATE_LEFT " Recent Files", has_recent)) {
-    if (!recent_service_) {
-      ImGui::EndMenu();
-      return;
-    }
-
-    const auto &recent_maps = recent_service_->getRecentMaps();
-
-    int i = 0;
-    for (const auto &entry : recent_maps | std::views::take(10)) {
-      std::string filename = entry.path.filename().string();
-      std::string full_path = entry.path.string();
-
-      // Show filename with full path as tooltip
-      ImGui::PushID(i++);
-      if (ImGui::MenuItem(filename.c_str())) {
-        if (on_open_recent_)
-          on_open_recent_(entry.path, entry.client_index);
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", full_path.c_str());
-      }
-      ImGui::PopID();
-    }
-
-    if (!recent_maps.empty()) {
-      ImGui::Separator();
-      if (ImGui::MenuItem(ICON_FA_TRASH " Clear Recent Files")) {
-        recent_service_->clearRecentMaps();
-      }
-    }
-
-    ImGui::EndMenu();
-  }
-}
-
-void MenuBar::renderEditMenu() {
-  if (ImGui::BeginMenu("Edit")) {
-    // Check if we have an active session with selection
-    bool has_session = tab_manager_ && tab_manager_->getActiveSession();
-    bool has_selection =
-        has_session &&
-        !tab_manager_->getActiveSession()->getSelectionService().isEmpty();
-    bool can_paste = tab_manager_ && tab_manager_->getClipboard().canPaste();
-    bool can_undo = has_session && tab_manager_->getActiveSession()->canUndo();
-    bool can_redo = has_session && tab_manager_->getActiveSession()->canRedo();
-
-    if (ImGui::MenuItem(ICON_FA_ROTATE_LEFT " Undo", "Ctrl+Z", false,
-                        can_undo)) {
-      if (tab_manager_) {
-        tab_manager_->getActiveSession()->undo();
-      }
-    }
-    if (ImGui::MenuItem(ICON_FA_ROTATE_RIGHT " Redo", "Ctrl+Y", false,
-                        can_redo)) {
-      if (tab_manager_) {
-        tab_manager_->getActiveSession()->redo();
-      }
-    }
-
-    ImGui::Separator();
-
-    if (ImGui::MenuItem(ICON_FA_SCISSORS " Cut", "Ctrl+X", false,
-                        has_selection)) {
-      if (tab_manager_) {
-        tab_manager_->getClipboard().cut(*tab_manager_->getActiveSession());
-      }
-    }
-    if (ImGui::MenuItem(ICON_FA_COPY " Copy", "Ctrl+C", false, has_selection)) {
-      if (tab_manager_) {
-        tab_manager_->getClipboard().copy(*tab_manager_->getActiveSession());
-      }
-    }
-    if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, can_paste)) {
-      if (tab_manager_) {
-        auto *session = tab_manager_->getActiveSession();
-        if (session) {
-          auto &view = session->getViewState();
-          Domain::Position target_pos{static_cast<int>(view.camera_x / 32.0f),
-                                      static_cast<int>(view.camera_y / 32.0f),
-                                      static_cast<int16_t>(view.current_floor)};
-          tab_manager_->getClipboard().paste(*session, target_pos);
+    const bool has_session = hasActiveSession();
+    int menu_idx = 0;
+    for (const auto& menu : rendered_menus_) {
+        ImGui::PushID(menu_idx++);
+        if (menu.special == "THEME") {
+            renderThemeMenu(menu.name.c_str());
+        } else if (ImGui::BeginMenu(menu.name.c_str())) {
+            renderEntries(menu.items, has_session);
+            ImGui::EndMenu();
         }
-      }
+        ImGui::PopID();
     }
-
-    ImGui::Separator();
-
-    // Note: Select All menu item removed - not needed per user feedback
-    if (ImGui::MenuItem(ICON_FA_XMARK " Clear Selection", "Escape", false,
-                        has_selection)) {
-      if (tab_manager_) {
-        tab_manager_->getActiveSession()->clearSelection();
-      }
-    }
-    if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Delete", false,
-                        has_selection)) {
-      if (tab_manager_) {
-        tab_manager_->getActiveSession()->deleteSelection();
-      }
-    }
-
-    ImGui::EndMenu();
-  }
 }
 
-void MenuBar::renderSearchMenu() {
-  using namespace Input::Hotkeys;
+void MenuBar::renderEntries(const std::vector<RenderedEntry>& entries,
+                            bool has_session) {
+    int idx = 0;
+    for (const auto& entry : entries) {
+        ImGui::PushID(idx++);
+        switch (entry.kind) {
+            case Domain::MenuItemKind::Separator:
+                ImGui::Separator();
+                break;
 
-  if (ImGui::BeginMenu("Search")) {
-    bool has_session = tab_manager_ && tab_manager_->getActiveSession();
+            case Domain::MenuItemKind::Submenu:
+                if (ImGui::BeginMenu(entry.label.c_str(),
+                                     !entry.requires_session || has_session)) {
+                    renderEntries(entry.children, has_session);
+                    ImGui::EndMenu();
+                }
+                break;
 
-    if (ImGui::MenuItem(ICON_FA_MAGNIFYING_GLASS_PLUS " Find Items...", formatShortcut(QUICK_SEARCH).c_str())) {
-      if (on_find_items_)
-        on_find_items_();
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Search for items and creatures with filters");
+            case Domain::MenuItemKind::Special:
+                if (entry.special == "RECENT_FILES") {
+                    renderRecentFilesSubmenu(entry.label.c_str());
+                } else if (entry.special == "PALETTE") {
+                    renderPaletteSubmenu(entry.label.c_str());
+                }
+                break;
 
-    ImGui::Separator();
-
-    if (ImGui::MenuItem(ICON_FA_FINGERPRINT " Find Unique", nullptr, false, has_session)) {
-      if (on_find_unique_)
-        on_find_unique_();
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Find all items with unique ID assigned");
-
-    if (ImGui::MenuItem(ICON_FA_BOLT " Find Action", nullptr, false, has_session)) {
-      if (on_find_action_)
-        on_find_action_();
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Find all items with action ID assigned");
-
-    if (ImGui::MenuItem(ICON_FA_BOX " Find Container", nullptr, false, has_session)) {
-      if (on_find_container_)
-        on_find_container_();
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Find all containers and items with contents");
-
-    if (ImGui::MenuItem(ICON_FA_PEN_TO_SQUARE " Find Writeable", nullptr, false, has_session)) {
-      if (on_find_writeable_)
-        on_find_writeable_();
-    }
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Find all items with text (signs, books, letters)");
-
-    ImGui::EndMenu();
-  }
-}
-
-void MenuBar::renderThemeMenu() {
-  if (ImGui::BeginMenu("Theme")) {
-    for (const auto &theme : AVAILABLE_THEMES) {
-      bool is_current = current_theme_ && (*current_theme_ == theme.type);
-      if (ImGui::MenuItem(theme.name, nullptr, is_current, true)) {
-        ApplyTheme(theme.type);
-        // Update persistent theme setting
-        if (current_theme_) {
-          *current_theme_ = theme.type;
+            case Domain::MenuItemKind::Action:
+                if (!entry.implemented) {
+                    const char* sc = entry.hotkey.empty() ? nullptr : entry.hotkey.c_str();
+                    ImGui::MenuItem(entry.label.c_str(), sc, false, false);
+                    setMenuTooltip(entry.tooltip.c_str());
+                } else {
+                    const auto it = actions_.find(entry.action);
+                    if (it == actions_.end()) {
+                        break;
+                    }
+                    const auto& binding = it->second;
+                    const bool enabled = binding.is_enabled ? binding.is_enabled() : true;
+                    const bool checked = binding.is_checked ? binding.is_checked() : false;
+                    std::string shortcut;
+                    if (binding.hotkey_action_id) {
+                        shortcut = formatActionShortcut(
+                            binding.hotkey_action_id,
+                            entry.hotkey.empty() ? nullptr : entry.hotkey.c_str());
+                    }
+                    const char* sc = shortcut.empty() ? nullptr : shortcut.c_str();
+                    if (ImGui::MenuItem(entry.label.c_str(), sc, checked, enabled) &&
+                        binding.execute) {
+                        binding.execute();
+                    }
+                    setMenuTooltip(entry.tooltip.c_str());
+                }
+                break;
         }
-      }
-      if (ImGui::IsItemHovered() && theme.description) {
-        ImGui::SetTooltip("%s", theme.description);
-      }
+        ImGui::PopID();
     }
-    ImGui::EndMenu();
-  }
 }
 
-void MenuBar::renderSelectionMenu() {
-  // Delegate to SelectionMenu to avoid duplicate code
-  // SelectionMenu provides: Selection Type, Floor Scope, Select All, Deselect
-  UI::SelectionMenu selection_menu(selection_settings_);
-  selection_menu.render(tab_manager_ ? tab_manager_->getActiveSession()
-                                     : nullptr);
+void MenuBar::renderFallbackMenu() {
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN " Open...") && on_open_map_) {
+            on_open_map_();
+        }
+        if (ImGui::MenuItem(ICON_FA_GEAR " Preferences...") && on_preferences_) {
+            on_preferences_();
+        }
+        if (ImGui::MenuItem(ICON_FA_SERVER " Client Configuration...") && on_client_config_) {
+            on_client_config_();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(ICON_FA_POWER_OFF " Exit") && on_quit_) {
+            on_quit_();
+        }
+        ImGui::EndMenu();
+    }
 }
 
-void MenuBar::renderMapMenu() {
-  bool has_session = tab_manager_ && tab_manager_->getActiveSession();
+void MenuBar::renderRecentFilesSubmenu(const char* label) {
+    const bool has_recent = recent_service_ && !recent_service_->getRecentMaps().empty();
 
-  if (ImGui::BeginMenu("Map")) {
-    // Edit Towns
-    if (ImGui::MenuItem(ICON_FA_BUILDING " Edit Towns...", nullptr, false,
-                        has_session)) {
-      if (on_edit_towns_)
-        on_edit_towns_();
+    if (ImGui::BeginMenu(label, has_recent)) {
+        if (!recent_service_) {
+            ImGui::EndMenu();
+            return;
+        }
+
+        const auto& recent_maps = recent_service_->getRecentMaps();
+        int i = 0;
+        for (const auto& entry : recent_maps | std::views::take(10)) {
+            const std::string filename = entry.path.filename().string();
+            const std::string full_path = entry.path.string();
+
+            ImGui::PushID(i++);
+            if (ImGui::MenuItem(filename.c_str()) && on_open_recent_) {
+                on_open_recent_(entry.path, entry.client_index);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", full_path.c_str());
+            }
+            ImGui::PopID();
+        }
+
+        if (!recent_maps.empty()) {
+            ImGui::Separator();
+            if (ImGui::MenuItem(ICON_FA_TRASH " Clear Recent Files (imgui)")) {
+                recent_service_->clearRecentMaps();
+            }
+            setMenuTooltip("Clear all entries from the recent files list.");
+        }
+
+        ImGui::EndMenu();
     }
+}
 
-    ImGui::Separator();
+void MenuBar::renderPaletteSubmenu(const char* label) {
+    if (ImGui::BeginMenu(label)) {
+        renderReduxStub(ICON_FA_PALETTE " Show Palettes (redux)", nullptr,
+                        "Displays the primary palette window.");
 
-    // Cleanup submenu - each operation separate
-    if (ImGui::BeginMenu(ICON_FA_BROOM " Clean Up", has_session)) {
-      // Invalid items
-      if (ImGui::MenuItem(ICON_FA_TRASH " Remove Invalid Items...")) {
-        if (on_clean_invalid_items_)
-          on_clean_invalid_items_();
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Remove items with IDs not in client data.\n"
-                          "WARNING: This action CANNOT be undone!");
-      }
+        if (palette_registry_ && palette_window_manager_) {
+            const auto& palette_names = palette_registry_->getPaletteNames();
+            if (!palette_names.empty()) {
+                ImGui::Separator();
+                int idx = 0;
+                for (const auto& name : palette_names) {
+                    ImGui::PushID(idx++);
+                    const bool visible = palette_window_manager_->isPaletteWindowVisible(name);
+                    const std::string item_label = std::string(ICON_FA_PALETTE " ") + name;
+                    if (ImGui::MenuItem(item_label.c_str(), nullptr, visible)) {
+                        palette_window_manager_->togglePaletteWindow(name);
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        const std::string tip = std::format("Toggle the {} palette window.", name);
+                        ImGui::SetTooltip("%s", tip.c_str());
+                    }
+                    ImGui::PopID();
+                }
+            }
+        }
 
-      // House items
-      if (ImGui::MenuItem(ICON_FA_HOUSE " Remove House Items...")) {
-        if (on_clean_house_items_)
-          on_clean_house_items_();
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Remove moveable items from house tiles.\n"
-                          "WARNING: This action CANNOT be undone!");
-      }
+        ImGui::Separator();
 
-      ImGui::EndMenu();
+        renderReduxStub(ICON_FA_BOXES_STACKED " All items (redux)", nullptr,
+                        "Select the All items palette.");
+        renderReduxStub(ICON_FA_HOUSE " House (redux)", "H",
+                        "Select the House palette.");
+        renderReduxStub(ICON_FA_FLAG " Waypoint (redux)", "W",
+                        "Select the Waypoint palette.");
+        renderReduxStub(ICON_FA_VECTOR_SQUARE " Zone (redux)", nullptr,
+                        "Select the Zone palette.");
+        renderReduxStub(ICON_FA_CITY " Town (redux)", "T",
+                        "Select the Town palette.");
+
+        ImGui::EndMenu();
     }
+}
 
-    // Convert Map ID submenu
-    if (ImGui::BeginMenu(ICON_FA_RIGHT_LEFT " Convert Map ID", has_session)) {
-      if (ImGui::MenuItem(ICON_FA_SERVER " To Server ID...")) {
-        if (on_convert_to_server_id_)
-          on_convert_to_server_id_();
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Convert all item IDs in the map to Server "
-                          "IDs.\nWill prompt to save as a new file.");
-      }
-
-      if (ImGui::MenuItem(ICON_FA_DESKTOP " To Client ID...")) {
-        if (on_convert_to_client_id_)
-          on_convert_to_client_id_();
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Convert all item IDs in the map to Client "
-                          "IDs.\nWill prompt to save as a new file.");
-      }
-
-      ImGui::EndMenu();
+void MenuBar::renderThemeMenu(const char* label) {
+    if (ImGui::BeginMenu(label)) {
+        ThemeType* theme_target = app_settings_ ? &app_settings_->theme : current_theme_;
+        for (const auto& theme : AVAILABLE_THEMES) {
+            ImGui::PushID(static_cast<int>(theme.type));
+            const bool is_current = theme_target && (*theme_target == theme.type);
+            if (ImGui::MenuItem(theme.name, nullptr, is_current, true)) {
+                ApplyTheme(theme.type);
+                if (theme_target) {
+                    *theme_target = theme.type;
+                }
+                if (current_theme_ && current_theme_ != theme_target) {
+                    *current_theme_ = theme.type;
+                }
+            }
+            if (ImGui::IsItemHovered() && theme.description) {
+                ImGui::SetTooltip("%s", theme.description);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndMenu();
     }
-
-    ImGui::Separator();
-
-    // Highlight invalid items (view-only, non-destructive)
-    if (ImGui::MenuItem(ICON_FA_EYE " Highlight Invalid Items", nullptr,
-                        view_settings_.show_invalid_items, has_session)) {
-      view_settings_.show_invalid_items = !view_settings_.show_invalid_items;
-    }
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("Show items with invalid IDs in red overlay");
-    }
-
-    ImGui::Separator();
-
-    // Properties
-    if (ImGui::MenuItem(ICON_FA_SLIDERS " Properties...", nullptr, false,
-                        has_session)) {
-      if (on_map_properties_)
-        on_map_properties_();
-    }
-
-    ImGui::EndMenu();
-  }
 }
 
 } // namespace Presentation

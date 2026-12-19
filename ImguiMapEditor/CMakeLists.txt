@@ -217,6 +217,7 @@ set(IO_SOURCES
     IO/XmlUtils.cpp
     IO/AtomicFile.cpp
     IO/HotkeyTomlReader.cpp
+    IO/MenuBarTomlReader.cpp
     IO/OtfiReader.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
@@ -335,7 +336,6 @@ set(UI_SOURCES
     UI/Map/MapPanelInput.cpp
     UI/Map/MapPanelSelectionInput.cpp
     UI/Map/MapViewCamera.cpp
-    UI/Map/SelectionMenu.cpp
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
@@ -419,7 +419,8 @@ set(CONTROLLER_SOURCES
 
 set(PRESENTATION_SOURCES
     Presentation/MenuBar.cpp
-    Presentation/MenuBarViewMenu.cpp
+    Presentation/MenuBarActions.cpp
+    Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp
@@ -626,6 +627,7 @@ add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core servi
 add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
 add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
+add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

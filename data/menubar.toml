@@ -1,0 +1,339 @@
+# Single authoritative main menu bar layout (1:1 RME Redux parity).
+# Actions without a registered C++ handler automatically render as disabled "(redux)" items.
+# ImGui-unique entries include "(imgui)" directly in their display name.
+version = "1.0"
+
+[[menu]]
+name = "File"
+items = [
+  { action = "NEW", name = "New...", hotkey = "Ctrl+N", icon = "file", help = "Create a new map." },
+  { action = "OPEN", name = "Open...", hotkey = "Ctrl+O", icon = "folder-open", help = "Open another map." },
+  { action = "OPEN_SEC_MAP", name = "Open SEC Map (7.x)... (imgui)", icon = "folder-tree", help = "Open a legacy 7.x sector map folder." },
+  { action = "SAVE", name = "Save", hotkey = "Ctrl+S", icon = "floppy-disk", help = "Save the current map." },
+  { action = "SAVE_AS", name = "Save As...", hotkey = "Ctrl+Alt+S", icon = "floppy-disk", help = "Save the current map as a new file." },
+  { action = "SAVE_AS_GZIP", name = "Save as GZIP...", icon = "file-zipper", help = "Save the current map as a GZIP-compressed OTBM file." },
+  { action = "GENERATE_MAP", name = "Generate Map", icon = "wand-magic", help = "Generate a new map." },
+  { action = "CLOSE", name = "Close", hotkey = "Ctrl+Q", icon = "xmark", help = "Closes the currently open map." },
+  { action = "CLOSE_ALL", name = "Close All (imgui)", icon = "folder-closed", help = "Close all open maps." },
+  { action = "SWITCH_CLIENT", name = "Switch Client / Welcome Screen... (imgui)", icon = "right-left", help = "Return to the startup screen or switch client version." },
+  { separator = true },
+  { submenu = "file.import", name = "Import", icon = "file-import", requires_session = true },
+  { submenu = "file.export", name = "Export", icon = "file-export", requires_session = true },
+  { submenu = "file.reload", name = "Reload", icon = "arrows-rotate" },
+  { action = "MISSING_ITEMS_REPORT", name = "Missing Items Report...", icon = "list", help = "View missing item definitions between data files." },
+  { separator = true },
+  { special = "RECENT_FILES", name = "Recent Files", icon = "clock-rotate-left" },
+  { action = "PREFERENCES", name = "Preferences...", icon = "gear", help = "Configure the map editor." },
+  { action = "CLIENT_CONFIG", name = "Client Configuration...", icon = "server", help = "Configure Tibia client versions and asset paths." },
+  { action = "EXIT", name = "Exit", icon = "power-off", help = "Close the editor." },
+]
+
+[[submenu]]
+id = "file.import"
+items = [
+  { action = "IMPORT_MAP", name = "Import Map...", icon = "map", help = "Import map data from another map file." },
+  { action = "IMPORT_MONSTERS", name = "Import Monsters/NPC...", icon = "dragon", help = "Import either a monsters.xml file or a specific monster/NPC." },
+]
+
+[[submenu]]
+id = "file.export"
+items = [
+  { action = "EXPORT_MINIMAP", name = "Export Minimap...", icon = "map", help = "Export minimap to an image file." },
+]
+
+[[submenu]]
+id = "file.reload"
+items = [
+  { action = "RELOAD_DATA", name = "Reload Data Files", hotkey = "F5", icon = "arrows-rotate", help = "Reloads all data files." },
+]
+
+[[menu]]
+name = "Edit"
+items = [
+  { action = "UNDO", name = "Undo", hotkey = "Ctrl+Z", icon = "rotate-left", help = "Undo last action." },
+  { action = "REDO", name = "Redo", hotkey = "Ctrl+Shift+Z", icon = "rotate-right", help = "Redo last undid action." },
+  { separator = true },
+  { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Replaces all occurrences of one item with another." },
+  { separator = true },
+  { submenu = "edit.border_options", name = "Border Options", icon = "border-all" },
+  { submenu = "edit.other_options", name = "Other Options", icon = "wrench" },
+  { separator = true },
+  { action = "CUT", name = "Cut", hotkey = "Ctrl+X", icon = "scissors", help = "Cut a part of the map." },
+  { action = "COPY", name = "Copy", hotkey = "Ctrl+C", icon = "copy", help = "Copy a part of the map." },
+  { action = "PASTE", name = "Paste", hotkey = "Ctrl+V", icon = "paste", help = "Paste a part of the map." },
+  { separator = true },
+  { action = "CLEAR_SELECTION", name = "Clear Selection (imgui)", hotkey = "Esc", icon = "xmark", help = "Clear current selection." },
+  { action = "DELETE_SELECTION", name = "Delete (imgui)", hotkey = "Del", icon = "trash", help = "Delete selected items and creatures." },
+]
+
+[[submenu]]
+id = "edit.border_options"
+items = [
+  { action = "AUTOMAGIC", name = "Autoborder", hotkey = "A", icon = "wand-magic-sparkles", help = "Turns on all automatic border functions." },
+  { separator = true },
+  { action = "BORDERIZE_SELECTION", name = "Borderize Selection", hotkey = "Ctrl+B", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
+  { action = "BORDERIZE_MAP", name = "Borderize Map", icon = "border-all", help = "Reborders the entire map." },
+  { action = "RANDOMIZE_SELECTION", name = "Randomize Selection", icon = "shuffle", help = "Randomizes the ground tiles of the selected area." },
+  { action = "RANDOMIZE_MAP", name = "Randomize Map", icon = "shuffle", help = "Randomizes all tiles of the entire map." },
+]
+
+[[submenu]]
+id = "edit.other_options"
+items = [
+  { action = "MAP_REMOVE_ITEMS", name = "Remove Items by ID...", hotkey = "Ctrl+Shift+R", icon = "trash-can", help = "Removes all items with the selected ID from the map." },
+  { action = "CLEAR_INVALID_HOUSES", name = "Clear Invalid Houses", icon = "house-crack", help = "Clears house tiles not belonging to any house." },
+  { action = "CLEAR_MODIFIED_STATE", name = "Clear Modified State", icon = "eraser", help = "Clears the modified state from all tiles." },
+]
+
+[[menu]]
+name = "Editor"
+items = [
+  { action = "NEW_VIEW", name = "New View", hotkey = "Ctrl+Shift+N", icon = "window-maximize", help = "Creates a new view of the current map." },
+  { action = "TOGGLE_FULLSCREEN", name = "Enter Fullscreen", hotkey = "F11", icon = "expand", help = "Changes between fullscreen mode and windowed mode." },
+  { action = "TAKE_SCREENSHOT", name = "Take Screenshot", hotkey = "F10", icon = "camera", help = "Saves the current view to the disk." },
+  { separator = true },
+  { submenu = "editor.zoom", name = "Zoom", icon = "magnifying-glass" },
+]
+
+[[submenu]]
+id = "editor.zoom"
+items = [
+  { action = "ZOOM_IN", name = "Zoom In", hotkey = "Ctrl++", icon = "magnifying-glass-plus", help = "Increase the zoom." },
+  { action = "ZOOM_OUT", name = "Zoom Out", hotkey = "Ctrl+-", icon = "magnifying-glass-minus", help = "Decrease the zoom." },
+  { action = "ZOOM_NORMAL", name = "Zoom Normal", hotkey = "Ctrl+0", icon = "magnifying-glass", help = "Normal zoom (100%)." },
+]
+
+[[menu]]
+name = "Search"
+items = [
+  { action = "FIND_ITEM", name = "Find Item...", hotkey = "Ctrl+F", icon = "magnifying-glass", help = "Find all instances of an item type on the map." },
+  { separator = true },
+  { action = "SEARCH_ON_MAP_UNIQUE", name = "Find Unique", icon = "fingerprint", help = "Find all items with a unique ID on map." },
+  { action = "SEARCH_ON_MAP_ACTION", name = "Find Action", icon = "bolt", help = "Find all items with an action ID on map." },
+  { action = "SEARCH_ON_MAP_CONTAINER", name = "Find Container", icon = "box", help = "Find all containers on map." },
+  { action = "SEARCH_ON_MAP_WRITEABLE", name = "Find Writeable", icon = "pen-to-square", help = "Find all writeable items on map." },
+  { action = "SEARCH_ON_MAP_TELEPORT", name = "Find Teleports", icon = "magnifying-glass", help = "Find all teleporters on map." },
+  { action = "SEARCH_ON_MAP_CREATURE", name = "Find Creatures", icon = "magnifying-glass", help = "Find all creatures on map." },
+  { action = "SEARCH_ON_MAP_PICKUPABLE", name = "Find Pickupable Items", icon = "magnifying-glass", help = "Find all pickupable items on map." },
+  { action = "SEARCH_ON_MAP_MISSING_GROUND", name = "Find Missing Grounds", icon = "magnifying-glass", help = "Find tiles without ground enclosed by grounded neighbours on map." },
+  { separator = true },
+  { action = "SEARCH_ON_MAP_EVERYTHING", name = "Find Everything", icon = "magnifying-glass", help = "Find all items with unique ID, action ID, containers, writeables, or teleports on map." },
+]
+
+[[menu]]
+name = "Map"
+items = [
+  { action = "EDIT_TOWNS", name = "Edit Towns...", hotkey = "Ctrl+T", icon = "city", help = "Open towns dialog." },
+  { separator = true },
+  { action = "MAP_CLEANUP", name = "Cleanup invalid tiles...", icon = "broom", help = "Removes all invalid or unresolved items from the map.\nWARNING: This action CANNOT be undone!" },
+  { action = "MAP_CLEAN_INVALID_ZONES", name = "Cleanup invalid zones...", icon = "broom", help = "Removes preserved invalid tile flags and opaque OTBM tile fragments from the map." },
+  { action = "MAP_REMOVE_UNREACHABLE_TILES", name = "Remove unreachable tiles...", icon = "ban", help = "Removes unreachable and invisible tiles from the map." },
+  { action = "MAP_PROPERTIES", name = "Properties...", hotkey = "Ctrl+P", icon = "gear", help = "Show and change the map properties." },
+  { action = "MAP_STATISTICS", name = "Statistics", hotkey = "F8", icon = "chart-bar", help = "Show map statistics." },
+  { action = "MAP_VALIDATE_SPAWNS", name = "Validate Spawns...", icon = "triangle-exclamation", help = "Validate spawns for invalid times, unknown creatures, and wall/unwalkable collisions." },
+  { separator = true },
+  { action = "CLEAN_HOUSE_ITEMS", name = "Remove House Items... (imgui)", icon = "house", help = "Remove moveable items from house tiles.\nWARNING: This action CANNOT be undone!" },
+  { submenu = "map.convert_id", name = "Convert Map ID (imgui)", icon = "right-left", requires_session = true },
+  { action = "HIGHLIGHT_INVALID_ITEMS", name = "Highlight Invalid Items (imgui)", icon = "eye", help = "Show items with invalid IDs in red overlay (and enable secondary client fallback)." },
+]
+
+[[submenu]]
+id = "map.convert_id"
+items = [
+  { action = "CONVERT_TO_SERVER_ID", name = "To Server ID...", icon = "server", help = "Convert all item IDs in the map to Server IDs.\nWill prompt to save as a new file." },
+  { action = "CONVERT_TO_CLIENT_ID", name = "To Client ID...", icon = "desktop", help = "Convert all item IDs in the map to Client IDs.\nWill prompt to save as a new file." },
+]
+
+[[menu]]
+name = "Selection"
+items = [
+  { action = "REPLACE_ON_SELECTION_ITEMS", name = "Replace Items on Selection", icon = "arrows-rotate", help = "Replace items on selected area." },
+  { action = "SEARCH_ON_SELECTION_ITEM", name = "Find Item on Selection", icon = "magnifying-glass", help = "Find items on selected area." },
+  { action = "REMOVE_ON_SELECTION_ITEM", name = "Remove Item on Selection", icon = "trash-can", help = "Remove item on selected area." },
+  { separator = true },
+  { submenu = "selection.find_on_selection", name = "Find on Selection", icon = "magnifying-glass" },
+  { separator = true },
+  { submenu = "selection.mode", name = "Selection Mode", icon = "layer-group" },
+  { submenu = "selection.method", name = "Selection Method", icon = "wand-magic-sparkles" },
+  { submenu = "selection.magic_wand", name = "Magic Wand Selection (Tab)", icon = "wand-magic" },
+  { separator = true },
+  { action = "BORDERIZE_SELECTION", name = "Borderize Selection", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
+  { action = "RANDOMIZE_SELECTION", name = "Randomize Selection", icon = "shuffle", help = "Randomizes the ground tiles of the selected area." },
+  { separator = true },
+  { action = "DESELECT", name = "Deselect (imgui)", hotkey = "Esc", icon = "xmark", help = "Clear current selection." },
+]
+
+[[submenu]]
+id = "selection.find_on_selection"
+items = [
+  { action = "SEARCH_ON_SELECTION_EVERYTHING", name = "Find Everything", icon = "magnifying-glass", help = "Find all items with unique ID, action ID, containers, writeables, or teleports on selected area." },
+  { separator = true },
+  { action = "SEARCH_ON_SELECTION_UNIQUE", name = "Find Unique", icon = "magnifying-glass", help = "Find all items with an unique ID on selected area." },
+  { action = "SEARCH_ON_SELECTION_ACTION", name = "Find Action", icon = "magnifying-glass", help = "Find all items with an action ID on selected area." },
+  { action = "SEARCH_ON_SELECTION_CONTAINER", name = "Find Container", icon = "magnifying-glass", help = "Find all containers on selected area." },
+  { action = "SEARCH_ON_SELECTION_WRITEABLE", name = "Find Writeable", icon = "magnifying-glass", help = "Find all writeable items on selected area." },
+  { action = "SEARCH_ON_SELECTION_TELEPORT", name = "Find Teleports", icon = "magnifying-glass", help = "Find all teleporters on selected area." },
+  { action = "SEARCH_ON_SELECTION_CREATURE", name = "Find Creatures", icon = "magnifying-glass", help = "Find all creatures on selected area." },
+  { action = "SEARCH_ON_SELECTION_PICKUPABLE", name = "Find Pickupable Items", icon = "magnifying-glass", help = "Find all pickupable items on selected area." },
+]
+
+[[submenu]]
+id = "selection.mode"
+items = [
+  { action = "SELECT_MODE_COMPENSATE", name = "Compensate Selection", icon = "arrow-pointer", help = "Compensate for floor difference when selecting." },
+  { separator = true },
+  { action = "SELECT_MODE_CURRENT", name = "Current Floor", icon = "crosshairs", help = "Select only current floor." },
+  { action = "SELECT_MODE_LOWER", name = "Floors Below", icon = "arrow-down", help = "Select current floor and all floors below." },
+  { action = "SELECT_MODE_VISIBLE", name = "Visible Floors", icon = "eye", help = "Select only visible floors." },
+]
+
+[[submenu]]
+id = "selection.method"
+items = [
+  { action = "SELECT_METHOD_STANDARD", name = "Standard Selection", icon = "wand-magic-sparkles", help = "Select the top entity on the clicked tile." },
+  { action = "SELECT_METHOD_PIXEL_PERFECT", name = "Pixel Perfect Selection", icon = "bullseye", help = "Use sprite hit testing to select the exact item visible under the cursor." },
+]
+
+[[submenu]]
+id = "selection.magic_wand"
+items = [
+  { action = "SELECT_MAGIC_WAND_VIEWPORT", name = "Magic Wand (Viewport)", icon = "expand", help = "Hold Tab and click an entity to select everything that belongs to it in the visible area." },
+  { action = "SELECT_MAGIC_WAND_NEIGHBOUR", name = "Magic Wand (Neighbour)", icon = "link", help = "Hold Tab and click an entity to select only the part connected to it." },
+]
+
+[[menu]]
+name = "View"
+items = [
+  { submenu = "view.show_all_floors", name = "Show all Floors", icon = "layer-group" },
+  { action = "SHOW_AS_MINIMAP", name = "Show as Minimap", hotkey = "Shift+E", icon = "map", help = "Show only the tile minimap colors." },
+  { action = "SHOW_ONLY_COLORS", name = "Only show Colors", hotkey = "Ctrl+E", icon = "palette", help = "Show only the special tiles on the map." },
+  { action = "SHOW_ONLY_MODIFIED", name = "Only show Modified", hotkey = "Ctrl+M", icon = "eraser", help = "Show only the tiles that have been modified since the map was opened." },
+  { action = "ALWAYS_SHOW_ZONES", name = "Always show zones", icon = "ban", help = "Zones will be visible even on empty tiles." },
+  { action = "EXT_HOUSE_SHADER", name = "Extended house shader", icon = "house", help = "Draw house brush on walls and items." },
+  { action = "EXT_PATHING_SHADER", name = "Extended pathing shader", icon = "route", help = "Draw pathing/blocking shader on walls and items." },
+  { separator = true },
+  { action = "SHOW_TOOLTIPS", name = "Show tooltips", hotkey = "Y", icon = "comment-dots", help = "Show tooltips." },
+  { action = "SHOW_GRID", name = "Show grid", hotkey = "Shift+G", icon = "border-all", help = "Shows a grid over all items." },
+  { action = "SHOW_INGAME_BOX", name = "Show client box", hotkey = "Shift+I", icon = "square", help = "Shadows out areas not visible ingame (from the center of the screen)." },
+  { separator = true },
+  { action = "GHOST_ITEMS", name = "Ghost loose items", hotkey = "G", icon = "ghost", help = "Ghost items (except ground)." },
+  { action = "GHOST_HIGHER_FLOORS", name = "Shade higher floors", hotkey = "Ctrl+L", icon = "ghost", help = "Shade higher floors." },
+  { action = "SHOW_SHADE", name = "Show shade", hotkey = "Q", icon = "cloud", help = "Shade lower floors." },
+  { separator = true },
+  { action = "GHOST_LOWER_FLOORS", name = "Ghost Lower Floors (imgui)", hotkey = "Ctrl+Shift+L", icon = "ghost", help = "Render lower floors at reduced alpha." },
+  { action = "SHOW_WALL_OUTLINES", name = "Show Wall Outlines (imgui)", icon = "border-none", help = "Draw orange blocking ground overlay and yellow wall lines." },
+]
+
+[[submenu]]
+id = "view.show_all_floors"
+items = [
+  { action = "SHOW_ALL_FLOORS", name = "Show all Floors", hotkey = "Ctrl+W", icon = "layer-group", help = "If not checked other floors are hidden." },
+  { separator = true },
+  { action = "SHOW_ALL_FLOORS_CLIENT", name = "Client visible", help = "Show floors according to client visibility rules." },
+  { action = "SHOW_ALL_FLOORS_ALL", name = "All visible", help = "Show all visited floors." },
+]
+
+[[menu]]
+name = "Show"
+items = [
+  { action = "SHOW_PREVIEW", name = "Show Tile Animation", hotkey = "L", icon = "eye", help = "Animate ground and items on the map (water, fire, torches)." },
+  { action = "SHOW_CREATURE_ANIMATION", name = "Show Creature Animation", icon = "dragon", help = "Animate creatures on the map and in the In-Game Preview." },
+  { submenu = "show.ui_tile_animation", name = "UI Tile Animation", icon = "film" },
+  { action = "SHOW_LIGHTS", name = "Show Light", hotkey = "Shift+L", icon = "lightbulb", help = "Show lights." },
+  { action = "SHOW_LIGHT_STR", name = "Show Light Strength", hotkey = "Shift+K", icon = "lightbulb", help = "Show indicators of light strength." },
+  { action = "SHOW_TECHNICAL_ITEMS", name = "Show Technical Items", hotkey = "Shift+T", icon = "gear", help = "Shows some of special items that are not visible in game." },
+  { action = "SHOW_INVALID_TILES", name = "Show Invalid Tiles", icon = "triangle-exclamation", help = "Show preserved invalid OTBM content as tile overlays." },
+  { action = "SHOW_INVALID_ZONES", name = "Show Invalid Zones", icon = "triangle-exclamation", help = "Show invalid tile flags and opaque OTBM tile fragments as magenta overlays." },
+  { action = "SHOW_MISSING_GROUND", name = "Show Missing Ground", icon = "square-minus", help = "Highlight hidden or structural missing-ground tiles." },
+  { separator = true },
+  { action = "SHOW_CREATURES", name = "Show creatures", hotkey = "F", icon = "dragon", help = "Show creatures on the map." },
+  { action = "SHOW_CREATURE_NAMES", name = "Show Creature Names", icon = "tag", help = "Show creature names and health bars on the map." },
+  { action = "SHOW_CREATURE_TIMERS", name = "Show Spawn Timers", icon = "clock", help = "Show monster spawn timers on the map." },
+  { action = "SHOW_SPAWNS", name = "Show spawns", hotkey = "S", icon = "fire", help = "Show spawns on the map." },
+  { action = "SHOW_SPECIAL", name = "Show special", hotkey = "E", icon = "star", help = "Show special tiles on the map, like PZ." },
+  { action = "SHOW_HOUSES", name = "Show houses", hotkey = "Ctrl+H", icon = "house", help = "Show houses on the map." },
+  { action = "SHOW_ZONES", name = "Show zones", hotkey = "Shift+Z", icon = "vector-square", help = "Show OTBM 5 zones (Canary / Crystal Server) as colored areas." },
+  { action = "SHOW_PATHING", name = "Show pathing", hotkey = "O", icon = "route", help = "Show blocking tiles." },
+  { action = "SHOW_TOWNS", name = "Show towns", icon = "city", help = "Show temple positions." },
+  { action = "SHOW_WAYPOINTS", name = "Show waypoints", hotkey = "Shift+W", icon = "flag", help = "Show waypoints." },
+  { separator = true },
+  { action = "HIGHLIGHT_ITEMS", name = "Highlight Items", hotkey = "V", icon = "highlighter", help = "Highlight tiles with items on them." },
+  { action = "HIGHLIGHT_LOCKED_DOORS", name = "Highlight Locked Doors", hotkey = "U", icon = "lock", help = "Highlight doors that require key to open." },
+  { action = "SHOW_WALL_HOOKS", name = "Show Wall Hooks", hotkey = "K", icon = "anchor", help = "Show indicators for wall hooks." },
+]
+
+[[submenu]]
+id = "show.ui_tile_animation"
+items = [
+  { action = "UI_TILE_ANIMATION_ALWAYS", name = "Always", icon = "film", help = "Animate every item and creature in palettes, item lists, properties and other windows." },
+  { action = "UI_TILE_ANIMATION_ON_HOVER", name = "On Hover", icon = "hand-pointer", help = "Animate only the item or creature under the mouse pointer in palettes, item lists and other windows." },
+  { action = "UI_TILE_ANIMATION_OFF", name = "Off", icon = "circle-pause", help = "Show items and creatures in palettes, item lists and other windows on their first frame." },
+]
+
+[[menu]]
+name = "Navigate"
+items = [
+  { action = "GOTO_PREVIOUS_POSITION", name = "Go to Previous Position", hotkey = "P", icon = "arrow-left", help = "Go to the previous screen center position." },
+  { action = "GOTO_POSITION", name = "Go to Position...", hotkey = "Ctrl+G", icon = "location-dot", help = "Go to a specific XYZ position." },
+  { action = "JUMP_TO_BRUSH", name = "Jump to Brush...", hotkey = "J", icon = "paintbrush", help = "Jump to a brush." },
+  { action = "JUMP_TO_ITEM_BRUSH", name = "Jump to Item...", hotkey = "Ctrl+J", icon = "paintbrush", help = "Jump to an item brush (RAW palette)." },
+  { separator = true },
+  { submenu = "navigate.floor", name = "Floor", icon = "layer-group" },
+]
+
+[[submenu]]
+id = "navigate.floor"
+items = [
+  { action = "FLOOR_0", name = "Floor 0", help = "Switch to floor 0." },
+  { action = "FLOOR_1", name = "Floor 1", help = "Switch to floor 1." },
+  { action = "FLOOR_2", name = "Floor 2", help = "Switch to floor 2." },
+  { action = "FLOOR_3", name = "Floor 3", help = "Switch to floor 3." },
+  { action = "FLOOR_4", name = "Floor 4", help = "Switch to floor 4." },
+  { action = "FLOOR_5", name = "Floor 5", help = "Switch to floor 5." },
+  { action = "FLOOR_6", name = "Floor 6", help = "Switch to floor 6." },
+  { action = "FLOOR_7", name = "Floor 7", help = "Switch to floor 7." },
+  { action = "FLOOR_8", name = "Floor 8", help = "Switch to floor 8." },
+  { action = "FLOOR_9", name = "Floor 9", help = "Switch to floor 9." },
+  { action = "FLOOR_10", name = "Floor 10", help = "Switch to floor 10." },
+  { action = "FLOOR_11", name = "Floor 11", help = "Switch to floor 11." },
+  { action = "FLOOR_12", name = "Floor 12", help = "Switch to floor 12." },
+  { action = "FLOOR_13", name = "Floor 13", help = "Switch to floor 13." },
+  { action = "FLOOR_14", name = "Floor 14", help = "Switch to floor 14." },
+  { action = "FLOOR_15", name = "Floor 15", help = "Switch to floor 15." },
+]
+
+[[menu]]
+name = "Window"
+items = [
+  { action = "WIN_MINIMAP", name = "Minimap", hotkey = "M", icon = "map", help = "Displays the minimap window." },
+  { action = "WIN_TOOL_OPTIONS", name = "Brush Options", icon = "sliders", help = "Displays the brush options window." },
+  { action = "WIN_BRUSH_ITEMS", name = "Brush Items", icon = "boxes-stacked", help = "Displays the brush items window." },
+  { action = "WIN_TILE_PROPERTIES", name = "Tile Properties", icon = "list", help = "Displays the tile properties panel." },
+  { action = "WIN_SEARCH_RESULTS", name = "Search Results", icon = "magnifying-glass", help = "Displays the search results window." },
+  { action = "WIN_INGAME_PREVIEW", name = "In-game Preview", icon = "gamepad", help = "Displays the in-game preview window." },
+  { action = "NEW_PALETTE", name = "New Palette", icon = "plus", help = "Creates a new palette." },
+  { special = "PALETTE", name = "Palette", icon = "palette" },
+  { submenu = "window.toolbars", name = "Toolbars", icon = "bars" },
+]
+
+[[submenu]]
+id = "window.toolbars"
+items = [
+  { action = "VIEW_TOOLBARS_BRUSHES", name = "Brushes", icon = "paintbrush", help = "Show or hide the Brushes toolbar." },
+  { action = "VIEW_TOOLBARS_POSITION", name = "Position", icon = "location-dot", help = "Show or hide the Position toolbar." },
+  { action = "VIEW_TOOLBARS_SIZES", name = "Sizes", icon = "up-right-and-down-left-from-center", help = "Show or hide the Sizes toolbar." },
+  { action = "VIEW_TOOLBARS_STANDARD", name = "Standard", icon = "table", help = "Show or hide the Standard toolbar." },
+  { action = "VIEW_TOOLBARS_LIGHT", name = "Lighting", icon = "sun", help = "Show or hide the Lighting toolbar." },
+]
+
+[[menu]]
+name = "About"
+items = [
+  { action = "EXTENSIONS", name = "Extensions...", hotkey = "F2", icon = "puzzle-piece", help = "Manage extensions." },
+  { action = "GOTO_WEBSITE", name = "Goto Website", hotkey = "F3", icon = "globe", help = "Visit the official website." },
+  { action = "ABOUT", name = "About...", hotkey = "F1", icon = "circle-info", help = "Show information about the application." },
+]
+
+[[menu]]
+name = "Theme (imgui)"
+special = "THEME"

@@ -75,6 +75,10 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.menu_bar = std::make_unique<Presentation::MenuBar>(
       ctx.view_settings, ctx.selection_settings, components.map_panel.get(),
       &ctx.tab_manager);
+  components.menu_bar->setAppSettings(&ctx.app_settings);
+  components.menu_bar->setBrushSettingsService(
+      &ctx.brush_system.getSettingsService());
+  components.menu_bar->setHotkeyRegistry(&ctx.hotkey_registry);
   components.menu_bar->setThemePtr(&ctx.app_settings.theme);
 
   components.input_controller = std::make_unique<AppLogic::MapInputController>(
@@ -125,6 +129,10 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.palette_window_manager =
       std::make_unique<UI::PaletteWindowManager>();
   components.palette_window_manager->setAppSettings(&ctx.app_settings);
+  components.menu_bar->setPaletteDependencies(
+      components.palette_window_manager.get(),
+      &ctx.tileset_service.getPaletteRegistry());
+  components.menu_bar->loadBundledMenuBar();
 
   // Create PalettesPanel with window manager and app settings
   auto palettes_panel = std::make_unique<UI::Ribbon::PalettesPanel>(
