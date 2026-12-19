@@ -341,6 +341,8 @@ set(UI_SOURCES
     UI/Panels/BrushSettingsPanel.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
+    UI/Helpers/PaletteGridModel.cpp
+    UI/Helpers/PaletteGridFilter.cpp
     UI/Core/ThemeDark.cpp
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
@@ -359,6 +361,8 @@ set(UI_SOURCES
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
     UI/Widgets/SearchResultsWidget.cpp
+    UI/Widgets/PaletteSlotRenderer.cpp
+    UI/Widgets/PaletteToolbar.cpp
     UI/Widgets/TilesetGridWidget.cpp
     UI/Widgets/TilesetGridRender.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
