@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/CopyBuffer.h"
+#include "Domain/GamePreviewState.h"
 #include "Domain/MapInstance.h"
 #include "Domain/MinimapViewState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
@@ -125,7 +126,10 @@ public:
     int current_floor = 7;
     // Per-map lighting settings
     bool lighting_enabled = false;
-    int ambient_light = 128;
+    int server_light_intensity = 40;
+    int server_light_color = 215;
+    int client_ambient_percent = 0;
+    int ambient_light = 128; // Legacy compat
     // Per-map window visibility
     bool show_ingame_box = false;
   };
@@ -140,14 +144,16 @@ public:
 
   // Ingame preview state (preserved when switching tabs)
   struct IngamePreviewState {
+    bool initialized = false;
     bool is_open = false;
-    bool follow_cursor = true;
+    bool follow_cursor = false;
     int32_t locked_x = 0;
     int32_t locked_y = 0;
     int16_t locked_z = 7;
     // Configurable preview dimensions
     int width_tiles = 15;
     int height_tiles = 11;
+    Domain::GamePreviewState game_state;
   };
   IngamePreviewState &getIngamePreviewState() { return ingame_preview_state_; }
   const IngamePreviewState &getIngamePreviewState() const {

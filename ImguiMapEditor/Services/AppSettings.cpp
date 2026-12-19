@@ -27,6 +27,22 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<std::string>("app.uiAnimationMode", "on_hover"));
   minimapExportDir = config.get<std::string>("minimap.exportDir", "");
   setUiFontSize(config.get<float>("app.uiFontSize", DEFAULT_UI_FONT_SIZE));
+  auto clampCol = [](int v) { return static_cast<uint16_t>(std::clamp(v, 0, 132)); };
+  const int lt = config.get<int>("preview.outfit_look_type", 128);
+  previewOutfit.lookType = (lt > 0 && lt <= 65535) ? static_cast<uint16_t>(lt) : 128;
+  previewOutfit.lookItem = 0;
+  previewOutfit.lookHead = clampCol(config.get<int>("preview.outfit_look_head", 78));
+  previewOutfit.lookBody = clampCol(config.get<int>("preview.outfit_look_body", 116));
+  previewOutfit.lookLegs = clampCol(config.get<int>("preview.outfit_look_legs", 95));
+  previewOutfit.lookFeet = clampCol(config.get<int>("preview.outfit_look_feet", 76));
+  previewOutfit.lookAddons = static_cast<uint16_t>(std::clamp(config.get<int>("preview.outfit_look_addons", 0), 0, 3));
+  previewOutfit.lookMount = static_cast<uint16_t>(std::clamp(config.get<int>("preview.outfit_look_mount", 0), 0, 65535));
+  previewOutfit.lookMountHead = clampCol(config.get<int>("preview.outfit_mount_head", 0));
+  previewOutfit.lookMountBody = clampCol(config.get<int>("preview.outfit_mount_body", 0));
+  previewOutfit.lookMountLegs = clampCol(config.get<int>("preview.outfit_mount_legs", 0));
+  previewOutfit.lookMountFeet = clampCol(config.get<int>("preview.outfit_mount_feet", 0));
+  previewNickname = config.get<std::string>("preview.player_nickname", "Explorer");
+  previewSpeed = std::clamp(config.get<int>("preview.player_speed", 220), 10, 1500);
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
       static_cast<int>(theme), paletteIconSize, ui_font_size_, openPaletteNames);
@@ -43,6 +59,19 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              std::string(uiAnimationModeToString(uiAnimationMode)));
   config.set("minimap.exportDir", minimapExportDir);
   config.set("app.uiFontSize", ui_font_size_);
+  config.set("preview.outfit_look_type", static_cast<int>(previewOutfit.lookType));
+  config.set("preview.outfit_look_head", static_cast<int>(previewOutfit.lookHead));
+  config.set("preview.outfit_look_body", static_cast<int>(previewOutfit.lookBody));
+  config.set("preview.outfit_look_legs", static_cast<int>(previewOutfit.lookLegs));
+  config.set("preview.outfit_look_feet", static_cast<int>(previewOutfit.lookFeet));
+  config.set("preview.outfit_look_addons", static_cast<int>(previewOutfit.lookAddons));
+  config.set("preview.outfit_look_mount", static_cast<int>(previewOutfit.lookMount));
+  config.set("preview.outfit_mount_head", static_cast<int>(previewOutfit.lookMountHead));
+  config.set("preview.outfit_mount_body", static_cast<int>(previewOutfit.lookMountBody));
+  config.set("preview.outfit_mount_legs", static_cast<int>(previewOutfit.lookMountLegs));
+  config.set("preview.outfit_mount_feet", static_cast<int>(previewOutfit.lookMountFeet));
+  config.set("preview.player_nickname", previewNickname);
+  config.set("preview.player_speed", std::clamp(previewSpeed, 10, 1500));
 }
 
 // apply() removed - theme and typography application belong in the UI/Application layer.

@@ -208,6 +208,7 @@ void Application::wireCallbacks() {
       .preferences = &dialogs_.preferences,
       .edit_towns = &dialogs_.edit_towns,
       .map_properties = &dialogs_.map_properties,
+      .set_outfit = &dialogs_.set_outfit,
       // Search components
       .advanced_search = ui_.search_controller->getAdvancedSearchDialog(),
       .search_results = ui_.search_controller->getSearchResultsWidget(),

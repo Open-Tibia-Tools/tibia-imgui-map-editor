@@ -214,6 +214,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
       {&dialogs.edit_towns, ctx.map_panel});
 
   dialogs.map_properties.render();
+  dialogs.set_outfit.render();
 
   // Cleanup confirmation
   dialogs.cleanup_controller.processResult(

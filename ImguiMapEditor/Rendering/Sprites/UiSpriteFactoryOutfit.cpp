@@ -229,20 +229,31 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
     return mount_img;
   }
 
-  const int out_w = std::max(body_frame_img.width, mount_img.width);
-  const int out_h = std::max(body_frame_img.height, mount_img.height);
+  const int mx = mount_data->has_offset ? static_cast<int>(mount_data->offset_x) : 0;
+  const int my = mount_data->has_offset ? static_cast<int>(mount_data->offset_y) : 0;
+  const int bw = body_frame_img.width;
+  const int bh = body_frame_img.height;
+  const int mw = mount_img.width;
+  const int mh = mount_img.height;
+  const int min_x = std::min(-bw, -mx - mw);
+  const int max_x = std::max(0, -mx);
+  const int min_y = std::min(-bh, -my - mh);
+  const int max_y = std::max(0, -my);
+  const int out_w = max_x - min_x;
+  const int out_h = max_y - min_y;
+  if (out_w <= 0 || out_h <= 0) {
+    return {};
+  }
   SpriteFrame combined;
   combined.width = out_w;
   combined.height = out_h;
   combined.rgba.assign(static_cast<size_t>(out_w) * out_h * 4u, 0);
   Utils::ImageBlending::blendSpriteTile(
-      mount_img.rgba.data(), mount_img.width, mount_img.height,
-      combined.rgba.data(), out_w, out_w - mount_img.width,
-      out_h - mount_img.height, out_h);
+      mount_img.rgba.data(), mw, mh, combined.rgba.data(), out_w,
+      -mx - mw - min_x, -my - mh - min_y, out_h);
   Utils::ImageBlending::blendSpriteTile(
-      body_frame_img.rgba.data(), body_frame_img.width, body_frame_img.height,
-      combined.rgba.data(), out_w, out_w - body_frame_img.width,
-      out_h - body_frame_img.height, out_h);
+      body_frame_img.rgba.data(), bw, bh, combined.rgba.data(), out_w,
+      -bw - min_x, -bh - min_y, out_h);
   return combined;
 }
 

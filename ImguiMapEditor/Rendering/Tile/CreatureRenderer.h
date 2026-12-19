@@ -1,6 +1,7 @@
 #pragma once
 #include "Rendering/Utils/SpriteEmitter.h"
 #include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Tile/TileColor.h"
 #include "Domain/Creature.h"
 #include "Domain/Outfit.h"
@@ -51,7 +52,34 @@ public:
                float elevation_offset,
                std::vector<uint32_t>& missing_sprites);
 
+    /**
+     * Queue an arbitrary outfit using an already resolved animation frame.
+     */
+    void queueOutfit(const Domain::Outfit& outfit, uint8_t direction,
+                     const ResolvedCreatureFrame& frame,
+                     float screen_x, float screen_y, float size,
+                     const TileColor& color, float alpha,
+                     float elevation_offset,
+                     const AnimationTicks& anim_ticks,
+                     bool is_walking, int client_version,
+                     int64_t step_duration_ms, int64_t walk_elapsed_ms,
+                     std::vector<uint32_t>& missing_sprites,
+                     bool snap_coords = true);
+
 private:
+    void queueResolvedOutfit(const Domain::Outfit& outfit,
+                             const IO::ClientItem* outfit_data,
+                             const ResolvedCreatureFrame& frame,
+                             uint8_t direction, float shifted_x,
+                             float shifted_y, float size,
+                             const TileColor& color, float alpha,
+                             const AnimationTicks& anim_ticks,
+                             bool animate_creatures, bool is_walking,
+                             int client_version, int64_t step_duration_ms,
+                             int64_t walk_elapsed_ms, bool is_ingame_player,
+                             std::vector<uint32_t>& missing_sprites,
+                             bool snap_coords = true);
+
     void emitOutfitGrid(const IO::ClientItem *outfit_data,
                         const std::vector<uint32_t> *sprites,
                         bool use_walking_group, int dir, int frame,
@@ -60,13 +88,19 @@ private:
                         uint8_t body, uint8_t legs, uint8_t feet,
                         float screen_x, float screen_y, float size,
                         const TileColor &color, float alpha,
-                        std::vector<uint32_t> &missing_sprites);
+                        std::vector<uint32_t> &missing_sprites,
+                        bool snap_coords = true);
 
-    void drawMount(const Domain::Outfit &outfit, int dir, bool animate_creatures,
+    void drawMount(const Domain::Outfit &outfit,
+                   const IO::ClientItem *mount_data, int dir,
+                   bool animate_creatures, bool is_ingame_player,
                    float screen_x, float screen_y, float size,
                    const TileColor &color, float alpha,
                    const AnimationTicks &anim_ticks,
-                   std::vector<uint32_t> &missing_sprites);
+                   std::vector<uint32_t> &missing_sprites,
+                   bool is_walking = false, int client_version = 0,
+                   int64_t step_duration_ms = 0, int64_t walk_elapsed_ms = 0,
+                   bool snap_coords = true);
     void emitPlaceholder(float screen_x, float screen_y, float size, float alpha);
 
     SpriteEmitter& emitter_;

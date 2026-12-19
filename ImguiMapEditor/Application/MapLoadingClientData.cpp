@@ -1,6 +1,7 @@
 #include "MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
@@ -188,6 +189,16 @@ bool MapLoadingService::loadClientData(
                     version_info->getCustomItemsXmlPath())) {
     spdlog::warn("No items.xml loaded. Item names may be missing.");
   }
+  for (const std::filesystem::path &cand : {
+           map_dir.empty() ? std::filesystem::path() : (map_dir / "mounts.xml"),
+           version_data_path.empty() ? std::filesystem::path() : (version_data_path / "mounts.xml"),
+           data_root.empty() ? std::filesystem::path() : (data_root / "mounts.xml"),
+           std::filesystem::current_path() / "data" / "mounts.xml"}) {
+    if (isFilePresent(cand)) {
+      client_data_service_->loadMountData(cand);
+      break;
+    }
+  }
 
   brush_registry_.setClientDataService(client_data_service_.get());
   tileset_service_.setClientDataService(client_data_service_.get());
@@ -212,6 +223,13 @@ bool MapLoadingService::loadClientData(
   }
 
   if (client_data_service_) {
+    for (const auto *brush : brush_registry_.getAllBrushes()) {
+      if (const auto *wall_brush = dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush)) {
+        wall_brush->forEachDoorTogglePair([&](uint16_t a, uint16_t b) {
+          client_data_service_->registerDoorTogglePair(a, b);
+        });
+      }
+    }
     for (const auto &creature : client_data_service_->getCreatures()) {
       if (!creature) continue;
       auto *existingBrush = brush_registry_.getBrushForCreature(creature->name);

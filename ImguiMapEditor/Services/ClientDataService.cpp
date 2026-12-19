@@ -1,4 +1,5 @@
 #include "ClientDataService.h"
+#include "IO/MountXmlReader.h"
 #include "ItemDefinitionResolver.h"
 #include <algorithm>
 #include <cctype>
@@ -126,6 +127,8 @@ void ClientDataService::indexFragmentsAndStore(
   max_client_id_ = item_store_.getMaxClientId();
 
   outfits_ = dat_result.outfits;
+  outfits_by_id_cache_.clear();
+  outfits_cache_dirty_ = true;
   outfit_index_.clear();
   outfit_flat_index_.clear();
   uint32_t max_outfit_id = 0;
@@ -339,6 +342,7 @@ ClientDataService::getCreatureType(const std::string &name) const {
 
 void ClientDataService::clear() {
   item_store_.clear();
+  door_toggle_map_.clear();
   server_item_fragments_.clear();
   server_item_fragment_index_.clear();
   client_item_fragments_.clear();
@@ -349,7 +353,11 @@ void ClientDataService::clear() {
 
   creatures_.clear();
   creature_map_.clear();
+  mounts_.clear();
+  mount_by_client_id_.clear();
   outfits_.clear();
+  outfits_by_id_cache_.clear();
+  outfits_cache_dirty_ = true;
   outfit_flat_index_.clear();
   outfit_index_.clear();
   sprite_source_.reset();
@@ -372,6 +380,119 @@ const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const 
 std::vector<uint32_t> ClientDataService::getOutfitSpriteIds(uint32_t lookType) const {
   const IO::ClientItem *data = getOutfitData(lookType);
   return data ? data->sprite_ids : std::vector<uint32_t>{};
+}
+
+const std::unordered_map<uint16_t, IO::ClientItem> &
+ClientDataService::getOutfits() const {
+  if (outfits_cache_dirty_) {
+    outfits_by_id_cache_.clear();
+    outfits_by_id_cache_.reserve(outfits_.size());
+    for (const auto &outfit : outfits_) {
+      if (outfit.id <= std::numeric_limits<uint16_t>::max()) {
+        outfits_by_id_cache_[static_cast<uint16_t>(outfit.id)] = outfit;
+      }
+    }
+    outfits_cache_dirty_ = false;
+  }
+  return outfits_by_id_cache_;
+}
+
+void ClientDataService::registerDoorTogglePair(uint16_t id_a, uint16_t id_b) {
+  if (id_a == 0 || id_b == 0 || id_a == id_b) {
+    return;
+  }
+  door_toggle_map_.try_emplace(id_a, id_b);
+  door_toggle_map_.try_emplace(id_b, id_a);
+}
+
+uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
+  if (server_id == 0) {
+    return 0;
+  }
+  if (const auto it = door_toggle_map_.find(server_id);
+      it != door_toggle_map_.end()) {
+    return it->second;
+  }
+
+  const Domain::ItemType *cur = getItemTypeByServerId(server_id);
+  if (!cur || (!cur->isDoor() && cur->group != Domain::ItemGroup::Door)) {
+    return 0;
+  }
+
+  const bool is_closed = cur->isBlocking();
+  if (is_closed) {
+    for (uint16_t delta : {uint16_t{1}, uint16_t{2}}) {
+      const uint32_t cand_id = static_cast<uint32_t>(server_id) + delta;
+      const Domain::ItemType *cand = getItemTypeByServerId(cand_id);
+      if (cand && (cand->isDoor() || cand->group == Domain::ItemGroup::Door) &&
+          !cand->isBlocking()) {
+        return static_cast<uint16_t>(cand_id);
+      }
+    }
+  } else {
+    for (uint16_t delta : {uint16_t{1}, uint16_t{2}}) {
+      if (server_id <= delta) {
+        continue;
+      }
+      const uint32_t cand_id = static_cast<uint32_t>(server_id - delta);
+      const Domain::ItemType *cand = getItemTypeByServerId(cand_id);
+      if (cand && (cand->isDoor() || cand->group == Domain::ItemGroup::Door) &&
+          cand->isBlocking()) {
+        return static_cast<uint16_t>(cand_id);
+      }
+    }
+  }
+  return 0;
+}
+
+uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) noexcept {
+  switch (server_id) {
+  case 293: return 294;
+  case 461: return 462;
+  case 468: return 469;
+  case 481: return 482;
+  case 483: return 484;
+  case 7932: return 7933;
+  case 23712: return 23713;
+  default: return 0;
+  }
+}
+
+bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_path) {
+  auto result = IO::MountXmlReader::read(mounts_xml_path);
+  if (!result.success) {
+    spdlog::error("Failed to load mounts.xml: {}", result.error);
+    return false;
+  }
+  mounts_ = std::move(result.mounts);
+  mount_by_client_id_.clear();
+  mount_by_client_id_.reserve(mounts_.size());
+  for (size_t i = 0; i < mounts_.size(); ++i) {
+    mount_by_client_id_.emplace(mounts_[i].client_id, i);
+  }
+  spdlog::info("Loaded {} mounts from {}", mounts_.size(), mounts_xml_path.string());
+  return true;
+}
+
+const Domain::MountDefinition *ClientDataService::getMountByClientId(uint16_t client_id) const {
+  const auto it = mount_by_client_id_.find(client_id);
+  return (it != mount_by_client_id_.end()) ? &mounts_[it->second] : nullptr;
+}
+
+void ClientDataService::registerOutfitData(IO::ClientItem outfit) {
+  const uint32_t id = outfit.id;
+  if (auto it = outfit_index_.find(id); it != outfit_index_.end()) {
+    outfits_[it->second] = std::move(outfit);
+  } else {
+    const size_t idx = outfits_.size();
+    outfits_.push_back(std::move(outfit));
+    outfit_index_[id] = idx;
+    if (id <= 65535u) {
+      if (id >= outfit_flat_index_.size()) outfit_flat_index_.resize(id + 1u, std::numeric_limits<uint32_t>::max());
+      outfit_flat_index_[id] = static_cast<uint32_t>(idx);
+    }
+  }
+  outfits_cache_dirty_ = true;
 }
 
 } // namespace Services

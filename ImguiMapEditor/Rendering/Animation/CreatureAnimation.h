@@ -24,5 +24,11 @@ inline constexpr int64_t kWalkStepMultiMs = 80;
 resolveStandingFrame(const IO::DatItemFragment &outfit_data, bool animate,
                      int64_t elapsed_ms) noexcept;
 
+[[nodiscard]] ResolvedCreatureFrame
+resolveWalkingFrame(const IO::DatItemFragment &outfit_data, bool is_walking,
+                    bool is_diagonal_pause, int client_version,
+                    int64_t step_duration_ms, int64_t walk_elapsed_ms,
+                    int64_t global_elapsed_ms) noexcept;
+
 } // namespace CreatureAnimation
 } // namespace MapEditor::Rendering

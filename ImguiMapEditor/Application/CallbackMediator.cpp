@@ -31,6 +31,7 @@
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
+#include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/PreferencesDialog.h"
@@ -52,44 +53,25 @@ namespace {
 
 Brushes::BrushPickMode toBrushPickMode(UI::BrushPickMode mode) {
   switch (mode) {
-  case UI::BrushPickMode::Smart:
-    return Brushes::BrushPickMode::Smart;
-  case UI::BrushPickMode::Raw:
-    return Brushes::BrushPickMode::Raw;
-  case UI::BrushPickMode::Ground:
-    return Brushes::BrushPickMode::Ground;
-  case UI::BrushPickMode::Doodad:
-    return Brushes::BrushPickMode::Doodad;
-  case UI::BrushPickMode::Collection:
-    return Brushes::BrushPickMode::Collection;
-  case UI::BrushPickMode::Door:
-    return Brushes::BrushPickMode::Door;
-  case UI::BrushPickMode::Wall:
-    return Brushes::BrushPickMode::Wall;
-  case UI::BrushPickMode::Carpet:
-    return Brushes::BrushPickMode::Carpet;
-  case UI::BrushPickMode::Table:
-    return Brushes::BrushPickMode::Table;
-  case UI::BrushPickMode::Creature:
-    return Brushes::BrushPickMode::Creature;
-  case UI::BrushPickMode::Spawn:
-    return Brushes::BrushPickMode::Spawn;
-  case UI::BrushPickMode::House:
-    return Brushes::BrushPickMode::House;
-  case UI::BrushPickMode::HouseExit:
-    return Brushes::BrushPickMode::HouseExit;
-  case UI::BrushPickMode::Waypoint:
-    return Brushes::BrushPickMode::Waypoint;
-  case UI::BrushPickMode::OptionalBorder:
-    return Brushes::BrushPickMode::OptionalBorder;
-  case UI::BrushPickMode::ProtectionZone:
-    return Brushes::BrushPickMode::ProtectionZone;
-  case UI::BrushPickMode::NoPvp:
-    return Brushes::BrushPickMode::NoPvp;
-  case UI::BrushPickMode::NoLogout:
-    return Brushes::BrushPickMode::NoLogout;
-  case UI::BrushPickMode::PvpZone:
-    return Brushes::BrushPickMode::PvpZone;
+  case UI::BrushPickMode::Smart: return Brushes::BrushPickMode::Smart;
+  case UI::BrushPickMode::Raw: return Brushes::BrushPickMode::Raw;
+  case UI::BrushPickMode::Ground: return Brushes::BrushPickMode::Ground;
+  case UI::BrushPickMode::Doodad: return Brushes::BrushPickMode::Doodad;
+  case UI::BrushPickMode::Collection: return Brushes::BrushPickMode::Collection;
+  case UI::BrushPickMode::Door: return Brushes::BrushPickMode::Door;
+  case UI::BrushPickMode::Wall: return Brushes::BrushPickMode::Wall;
+  case UI::BrushPickMode::Carpet: return Brushes::BrushPickMode::Carpet;
+  case UI::BrushPickMode::Table: return Brushes::BrushPickMode::Table;
+  case UI::BrushPickMode::Creature: return Brushes::BrushPickMode::Creature;
+  case UI::BrushPickMode::Spawn: return Brushes::BrushPickMode::Spawn;
+  case UI::BrushPickMode::House: return Brushes::BrushPickMode::House;
+  case UI::BrushPickMode::HouseExit: return Brushes::BrushPickMode::HouseExit;
+  case UI::BrushPickMode::Waypoint: return Brushes::BrushPickMode::Waypoint;
+  case UI::BrushPickMode::OptionalBorder: return Brushes::BrushPickMode::OptionalBorder;
+  case UI::BrushPickMode::ProtectionZone: return Brushes::BrushPickMode::ProtectionZone;
+  case UI::BrushPickMode::NoPvp: return Brushes::BrushPickMode::NoPvp;
+  case UI::BrushPickMode::NoLogout: return Brushes::BrushPickMode::NoLogout;
+  case UI::BrushPickMode::PvpZone: return Brushes::BrushPickMode::PvpZone;
   }
 
   return Brushes::BrushPickMode::Smart;
@@ -143,9 +125,17 @@ void CallbackMediator::wireAll(Context &ctx) {
     });
   }
 
-  // === Map Properties dialog — inject version registry once ===
+  // === Map Properties dialog - inject version registry once ===
   if (ctx.map_properties && ctx.versions) {
     ctx.map_properties->initialize(ctx.versions);
+  }
+  if (ctx.ingame_box && ctx.set_outfit) {
+    ctx.ingame_box->setOpenSetOutfitCallback(
+        [d = ctx.set_outfit](const Domain::Outfit &cur, Services::ClientDataService *cd,
+                             Services::SpriteManager *sm,
+                             std::function<void(const Domain::Outfit &)> on_apply) {
+          d->open(cur, cd, sm, std::move(on_apply));
+        });
   }
 
   wirePlatformCallbacks(ctx);
@@ -406,6 +396,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
         state.zoom = ctx.map_panel->getZoom();
         state.current_floor = ctx.map_panel->getCurrentFloor();
         state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
+        state.server_light_intensity = ctx.view_settings->map_server_light_intensity;
+        state.server_light_color = ctx.view_settings->map_server_light_color;
+        state.client_ambient_percent = ctx.view_settings->map_client_ambient_percent;
         state.ambient_light = ctx.view_settings->map_ambient_light;
         state.show_ingame_box = ctx.view_settings->show_ingame_box;
         ctx.minimap->saveState(old_session->getMinimapState());
@@ -429,6 +422,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
       ctx.map_panel->setZoom(state.zoom);
       ctx.map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
       ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
+      ctx.view_settings->map_server_light_intensity = state.server_light_intensity;
+      ctx.view_settings->map_server_light_color = state.server_light_color;
+      ctx.view_settings->map_client_ambient_percent = state.client_ambient_percent;
       ctx.view_settings->map_ambient_light = state.ambient_light;
       ctx.view_settings->show_ingame_box = state.show_ingame_box;
       ctx.minimap->setMap(session->getMap(),

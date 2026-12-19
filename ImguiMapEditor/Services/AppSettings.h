@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/UiAnimationMode.h"
+#include "Domain/Outfit.h"
 #include <cstdint>
 #include <string>
 
@@ -35,6 +36,13 @@ struct AppSettings {
 
   // Last directory used for minimap export
   std::string minimapExportDir;
+
+  // Persisted Ingame Preview player profile
+  Domain::Outfit previewOutfit{
+      .lookType = 128, .lookItem = 0, .lookHead = 78, .lookBody = 116,
+      .lookLegs = 95, .lookFeet = 76, .lookAddons = 0, .lookMount = 0};
+  std::string previewNickname = "Explorer";
+  int32_t previewSpeed = 220;
 
   // Constructor with default theme
   AppSettings();

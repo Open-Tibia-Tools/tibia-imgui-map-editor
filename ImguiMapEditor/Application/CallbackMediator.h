@@ -64,6 +64,7 @@ class ImportMonstersDialog;
 class PreferencesDialog;
 class EditTownsDialog;
 class MapPropertiesDialog;
+class SetOutfitDialog;
 class ConfirmationDialog;
 class AdvancedSearchDialog;
 class SearchResultsWidget;
@@ -134,6 +135,7 @@ public:
     UI::PreferencesDialog *preferences = nullptr;
     UI::EditTownsDialog *edit_towns = nullptr;
     UI::MapPropertiesDialog *map_properties = nullptr;
+    UI::SetOutfitDialog *set_outfit = nullptr;
 
     // Search components
     UI::AdvancedSearchDialog *advanced_search = nullptr;

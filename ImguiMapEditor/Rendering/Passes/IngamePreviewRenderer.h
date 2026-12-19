@@ -1,88 +1,245 @@
 #pragma once
-#include "Core/Config.h"
+
 #include "Domain/ChunkedMap.h"
+#include "Domain/GamePreviewState.h"
+#include "Domain/Position.h"
+#include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Light/LightManager.h"
-#include "Rendering/Map/TileRenderer.h"
+#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/Shader.h"
+#include "Rendering/Light/LightOverlay.h"
+#include "Rendering/Light/PreviewLightMap.h"
+#include "Rendering/Passes/IngameFloorFade.h"
+#include "Rendering/Tile/CreatureRenderer.h"
+#include "Rendering/Tile/GroundRenderer.h"
+#include "Rendering/Tile/ItemRenderer.h"
+#include "Rendering/Utils/SpriteEmitter.h"
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
+#include "Services/ViewSettings.h"
 #include <chrono>
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
-#include <unordered_map>
+#include <vector>
 
 namespace MapEditor {
 
 namespace Services {
 class SpriteManager;
 class ClientDataService;
-struct ViewSettings;
 } // namespace Services
 
 namespace Rendering {
 
+class TileRenderer;
+
+struct FramebufferCrop {
+  int fbo_width_px = 0;
+  int fbo_height_px = 0;
+  float src_x_px = 0.0f;
+  float src_y_px = 0.0f;
+  float src_w_px = 0.0f;
+  float src_h_px = 0.0f;
+  int visible_w_tiles = 15;
+  int visible_h_tiles = 11;
+  int draw_w_tiles = 18;
+  int draw_h_tiles = 14;
+  int virtual_center_x = 8;
+  int virtual_center_y = 6;
+  // Normalized OpenGL UV rect for ImGui::Image (top-down ortho FBO oriented).
+  float uv0_x = 0.0f;
+  float uv0_y = 1.0f;
+  float uv1_x = 1.0f;
+  float uv1_y = 0.0f;
+};
+
 /**
- * Renderer for in-game preview windows (IngameBox).
+ * Isolated OTClient v8 parity renderer for the Ingame Preview window.
  *
- * Renders to an external FBO without managing the framebuffer itself.
- * Designed for the 15x11 tile preview window that shows what a player
- * would see in-game.
- *
- * Uses FloorVisibilityCalculator for accurate OTClient-style floor rendering.
+ * Uses its own clean ViewSettings and sub-renderers (no editor overlays,
+ * selection highlights, or LOD), two-pass ground-first tile rendering,
+ * OTClient viewport geometry, uniform FBO floor fading, walkingTile player
+ * injection, real door/hole substitution, and PreviewLightMap shading.
  */
 class IngamePreviewRenderer {
 public:
-  IngamePreviewRenderer(TileRenderer &tile_renderer, SpriteBatch &sprite_batch,
+  IngamePreviewRenderer(SpriteBatch &sprite_batch,
                         Services::SpriteManager &sprite_manager,
                         Services::ClientDataService *client_data);
 
-  /**
-   * Render preview to currently bound framebuffer.
-   *
-   * Caller is responsible for:
-   * - Binding their own FBO before calling
-   * - Unbinding their FBO after calling
-   *
-   * @param map Map to render
-   * @param viewport_width Preview viewport width
-   * @param viewport_height Preview viewport height
-   * @param camera_x Camera X position in tiles
-   * @param camera_y Camera Y position in tiles
-   * @param floor Floor to render
-   * @param zoom Zoom level
-   */
+  // Backwards-compatible constructor; main editor TileRenderer is intentionally
+  // ignored so preview state stays strictly isolated.
+  IngamePreviewRenderer(TileRenderer &unused_tile_renderer,
+                        SpriteBatch &sprite_batch,
+                        Services::SpriteManager &sprite_manager,
+                        Services::ClientDataService *client_data);
+
+  [[nodiscard]] FramebufferCrop
+  computeGeometry(const Domain::ViewportConfig &vp, int widget_w, int widget_h,
+                  float walk_offset_x = 0.0f,
+                  float walk_offset_y = 0.0f) const noexcept;
+
+  FramebufferCrop renderGamePreview(const Domain::ChunkedMap &map,
+                                    const Domain::GamePreviewState &state,
+                                    const Services::ViewSettings &view_settings,
+                                    int widget_w, int widget_h,
+                                    const AnimationTicks &anim_ticks,
+                                    bool show_player);
+
+  // Renders directly into a display-resolution FBO (widget_w x widget_h) using
+  // cropped ortho MVP so sprites stay crisp during smooth sub-tile walking.
+  FramebufferCrop renderGamePreviewToViewport(
+      const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+      const Services::ViewSettings &view_settings, int widget_w, int widget_h,
+      const AnimationTicks &anim_ticks, bool show_player);
+
+  // Legacy overload kept for backwards compatibility.
   void render(const Domain::ChunkedMap &map, int viewport_width,
               int viewport_height, float camera_x, float camera_y, int floor,
               float zoom, Services::ViewSettings *view_settings = nullptr);
 
-private:
-  void updateProjection(int width, int height);
+  [[nodiscard]] Domain::Position
+  screenToTile(float norm_u, float norm_v, const Domain::Position &cam_pos,
+               const FramebufferCrop &crop) const noexcept;
 
-  TileRenderer &tile_renderer_;
+  [[nodiscard]] bool getPlayerHudAnchor(const Domain::PreviewPlayerState &player,
+                                        const Domain::Position &cam_pos,
+                                        const FramebufferCrop &crop,
+                                        float widget_w, float widget_h,
+                                        float &out_x, float &out_y,
+                                        bool &out_covered,
+                                        const Domain::ChunkedMap &map) const;
+
+  void resetFloorFade() noexcept { floor_fade_.reset(); }
+
+private:
+  struct QueuedLight {
+    float px = 0.0f;
+    float py = 0.0f;
+    uint8_t intensity = 0;
+    uint8_t color = 0;
+  };
+
+  struct FloorRenderContext {
+    int z = 7;
+    int cam_x = 0;
+    int cam_y = 0;
+    int cam_z = 7;
+    int min_gx = 0;
+    int min_gy = 0;
+    int max_gx = 0;
+    int max_gy = 0;
+    int min_diag = 0;
+    int max_diag = 0;
+    float draw_alpha = 1.0f;
+    bool transparent_mode = false;
+    bool fading_out = false;
+    bool collect_lighting = false;
+    bool show_player = false;
+    Domain::Position walking_tile{};
+  };
+
+  struct DiagTileSlot {
+    const Domain::Tile *tile = nullptr;
+    const Domain::Item *ground = nullptr;
+    const Domain::ItemType *gtype = nullptr;
+    int tx = 0;
+    int ty = 0;
+    float px = 0.0f;
+    float py = 0.0f;
+    float tile_alpha = 1.0f;
+    float elevation = 0.0f;
+    bool tile_opened = false;
+    bool hook_south = false;
+    bool hook_east = false;
+    bool draw_player_here = false;
+    bool defer_common_after_creatures = false;
+    bool tile_ground_is_flat = true;
+    size_t bottom_begin = 0;
+    size_t bottom_count = 0;
+    size_t common_begin = 0;
+    size_t common_count = 0;
+    size_t on_top_begin = 0;
+    size_t on_top_count = 0;
+  };
+
+  FramebufferCrop renderInternal(const Domain::ChunkedMap &map,
+                                 const Domain::GamePreviewState &state,
+                                 const Services::ViewSettings &view_settings,
+                                 int widget_w, int widget_h,
+                                 const AnimationTicks &anim_ticks,
+                                 bool show_player, int target_vp_w,
+                                 int target_vp_h, bool crop_to_viewport);
+
+  // Implemented in IngamePreviewTilePass.cpp
+  [[nodiscard]] Domain::Position
+  computeWalkingTile(const Domain::PreviewPlayerState &player) const noexcept;
+
+  void renderFloorTiles(const Domain::ChunkedMap &map,
+                        const Domain::GamePreviewState &state,
+                        const FramebufferCrop &crop,
+                        const FloorRenderContext &fc,
+                        const AnimationTicks &anim_ticks,
+                        bool anim_creatures);
+
+  void drawTileGround(const Domain::Tile &tile, int tx, int ty, int z, float px,
+                      float py, float tile_alpha, bool tile_opened,
+                      const AnimationTicks &anim_ticks, bool collect_lighting);
+
+  void emitPreviewItem(const ItemRenderer::RenderItem &entry, int tx, int ty,
+                       int z, float px, float py, float tile_alpha,
+                       bool hook_south, bool hook_east,
+                       const AnimationTicks &anim_ticks, bool collect_lighting,
+                       float *elev_out);
+
+  void drawPlayer(const Domain::PreviewPlayerState &player, float px, float py,
+                  float alpha, const AnimationTicks &anim_ticks,
+                  bool collect_lighting, const Domain::WorldLight &server_light);
+
+  void recordItemLight(const Domain::ItemType *type, float px, float py,
+                       float elevation);
+  bool ensureLightOverlayInitialized();
+  bool ensureFadeCompositorInitialized();
+  void compositeFadeTexture(uint32_t texture_id, float alpha);
+
+  static Services::ViewSettings makeCleanPreviewSettings() noexcept;
+
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
   Services::ClientDataService *client_data_;
 
-  // Floor visibility calculator (OTClient algorithm)
+  // Isolated preview-only rendering stack (zero editor overlays/selection/LOD).
+  Services::ViewSettings preview_clean_settings_;
+  SpriteEmitter preview_emitter_;
+  ItemRenderer preview_item_renderer_;
+  GroundRenderer preview_ground_renderer_;
+  CreatureRenderer preview_creature_renderer_;
+
   std::unique_ptr<FloorVisibilityCalculator> floor_calculator_;
+  IngameFloorFade floor_fade_;
 
-  // Light system (independent from MapRenderer)
-  std::unique_ptr<LightManager> light_manager_;
-  uint8_t last_ambient_light_ = 255;
+  PreviewLightMap preview_light_map_;
+  LightOverlay light_overlay_;
+  bool light_overlay_init_failed_ = false;
 
-  // Fading state
-  int last_player_z_ = -1;
-  int last_camera_x_ = -1;
-  int last_camera_y_ = -1;
-  int cached_first_visible_floor_ = 7;
+  // Offscreen FBO for artifact-free uniform per-floor alpha compositing.
+  Framebuffer floor_fade_fbo_;
+  std::unique_ptr<Shader> fade_shader_;
+  DeferredVAOHandle fade_vao_;
+  DeferredVBOHandle fade_vbo_;
+  bool fade_init_failed_ = false;
 
-  // Timers for each floor's opacity (0.0 to 1.0)
-  std::unordered_map<int, double> fading_floor_progress_;
+  // Pre-allocated per-frame scratch buffers (zero allocations in render()).
+  std::vector<uint32_t> missing_sprites_;
+  std::vector<ItemRenderer::RenderItem> border_items_;
+  std::vector<ItemRenderer::RenderItem> bottom_items_;
+  std::vector<ItemRenderer::RenderItem> common_items_;
+  std::vector<ItemRenderer::RenderItem> on_top_items_;
+  std::vector<DiagTileSlot> diag_slots_;
+  std::vector<QueuedLight> floor_lights_;
 
-  // Timer management
-  std::chrono::time_point<std::chrono::steady_clock> last_frame_time_;
-
-  glm::mat4 projection_{1.0f};
-  glm::mat4 view_{1.0f};
+  std::chrono::steady_clock::time_point start_time_;
 };
 
 } // namespace Rendering

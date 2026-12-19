@@ -6,6 +6,7 @@
 #include "UI/PreferencesDialog.h"
 #include "UI/Dialogs/EditTownsDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
+#include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
@@ -31,6 +32,7 @@ struct DialogContainer {
     // Map menu dialogs
     UI::EditTownsDialog edit_towns;
     UI::MapPropertiesDialog map_properties;
+    UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
     
     // Dialog controllers (Phase 3)

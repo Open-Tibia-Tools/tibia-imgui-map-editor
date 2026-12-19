@@ -133,13 +133,45 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
 
         // Only render map content for active map (to save resources)
         if (tab_manager_->getActiveTabIndex() == i) {
-          // Lighting controls toolbar (per-map)
+          // Lighting controls toolbar (per-map, independent of Ingame Preview)
           ImGui::Checkbox("Enable Lighting",
                           &view_settings_.map_lighting_enabled);
           ImGui::SameLine();
-          ImGui::SetNextItemWidth(120);
-          ImGui::SliderInt("Ambient", &view_settings_.map_ambient_light, 0,
-                           255);
+          ImGui::SetNextItemWidth(105.0f);
+          if (UI::renderWorldLightPresetCombo(
+                  "##map_light_preset",
+                  view_settings_.map_server_light_intensity,
+                  view_settings_.map_server_light_color)) {
+            view_settings_.map_ambient_light =
+                view_settings_.map_server_light_intensity;
+          }
+          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Server World Light Preset");
+          }
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(90.0f);
+          if (ImGui::SliderInt("##srv_int",
+                               &view_settings_.map_server_light_intensity,
+                               0, 255)) {
+            view_settings_.map_ambient_light =
+                view_settings_.map_server_light_intensity;
+          }
+          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Server World Light Intensity (0-255)");
+          }
+          ImGui::SameLine();
+          UI::renderLightColorSwatchButton(
+              "##map_light_color", "##map_light_color_popup",
+              view_settings_.map_server_light_color, ImGui::GetFrameHeight());
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(80.0f);
+          ImGui::SliderInt("##cli_amb",
+                           &view_settings_.map_client_ambient_percent,
+                           0, 100, "%d%%");
+          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(
+                "Client Ambient Floor (%%): underground ignores server light; slider raises minimum ambient.");
+          }
           ImGui::Separator();
 
           // Render the map panel with explicit animation ticks
@@ -217,7 +249,11 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
 
   // Always render Ingame Box Preview Window when in editor
   if (current_map) {
-    Domain::Position cursor_pos = map_panel_.getCameraCenter();
+    // Project viewport center through screenToTile to compensate upper-floor (z < 7) parallax.
+    const glm::vec2 vp_size = map_panel_.getViewportSize();
+    Domain::Position cursor_pos = (vp_size.x > 0.0f && vp_size.y > 0.0f)
+        ? map_panel_.screenToTile(map_panel_.getViewportPos() + vp_size * 0.5f)
+        : map_panel_.getCameraCenter();
 
     if (tab_manager_ && tab_manager_->getActiveSession()) {
       auto &selection = tab_manager_->getActiveSession()->getSelectionService();
@@ -230,7 +266,8 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
     }
 
     ingame_box_window_.render(current_map, map_renderer, view_settings_,
-                              cursor_pos, &view_settings_.show_ingame_box);
+                              cursor_pos, &view_settings_.show_ingame_box,
+                              anim_ticks);
   }
 }
 

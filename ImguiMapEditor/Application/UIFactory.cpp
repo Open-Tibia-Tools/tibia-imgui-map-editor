@@ -51,6 +51,12 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
 
   // Phase 7: Create Windows inside Factory
   components.ingame_box_window = std::make_unique<UI::IngameBoxWindow>();
+  components.ingame_box_window->setAppSettings(
+      &ctx.app_settings,
+      [app = &ctx.app_settings, cfg = &ctx.config]() {
+        app->saveToConfig(*cfg);
+        cfg->save();
+      });
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
   components.browse_tile_window = std::make_unique<UI::BrowseTileWindow>();
 

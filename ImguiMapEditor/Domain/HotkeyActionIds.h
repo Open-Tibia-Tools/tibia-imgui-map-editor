@@ -28,6 +28,7 @@ inline constexpr const char* GHOST_HIGHER    = "GHOST_HIGHER_FLOORS";
 inline constexpr const char* GHOST_LOWER     = "GHOST_LOWER_FLOORS";
 inline constexpr const char* SHOW_ALL_FLOORS = "SHOW_ALL_FLOORS";
 inline constexpr const char* SHOW_SHADE      = "SHOW_SHADE";
+inline constexpr const char* SHOW_LIGHTING   = "SHOW_LIGHTING";
 
 // Overlays
 inline constexpr const char* SHOW_SPAWNS      = "SHOW_SPAWNS";

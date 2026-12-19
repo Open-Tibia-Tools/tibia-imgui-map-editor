@@ -4,6 +4,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/CreatureType.h"
+#include "Domain/MountDefinition.h"
 #include "IO/ISpriteSource.h"
 #include "IO/OtbReader.h"
 #include "IO/Protobuf/ProtobufSpriteStore.h"
@@ -83,6 +84,11 @@ public:
     bool loadCreatureData(const std::filesystem::path& creatures_xml_path);
 
     /**
+     * Load mount catalog from mounts.xml.
+     */
+    bool loadMountData(const std::filesystem::path& mounts_xml_path);
+
+    /**
      * Load item game attributes from items.xml.
      * Must be called after load() - augments existing ItemType data.
      */
@@ -90,9 +96,11 @@ public:
 
     bool isLoaded() const { return loaded_; }
     uint32_t getClientVersion() const { return client_version_; }
+    int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
 
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
+    Domain::ItemDefinitionStore& getMutableItemDefinitionStore() { return item_store_; }
 
     const Domain::ItemType* getItemTypeByServerId(uint32_t server_id) const {
         return item_store_.getItemTypeByServerId(server_id);
@@ -102,10 +110,19 @@ public:
         return item_store_.getItemTypeByClientId(client_id);
     }
 
+    void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
+    [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
+    [[nodiscard]] static uint16_t resolveOpenedHoleId(uint16_t server_id) noexcept;
+
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
+    const std::vector<Domain::MountDefinition>& getMounts() const { return mounts_; }
+    const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const;
+    void registerOutfitData(IO::ClientItem outfit);
 
     const IO::ClientItem* getOutfitData(uint32_t lookType) const;
     std::vector<uint32_t> getOutfitSpriteIds(uint32_t lookType) const;
+    const std::unordered_map<uint16_t, IO::ClientItem>& getOutfits() const;
+    size_t getOutfitCount() const { return outfits_.size(); }
 
     /**
      * Get legacy SPR reader (nullptr for Protobuf clients).
@@ -121,6 +138,7 @@ public:
 
     const std::vector<Domain::ItemType>& getItemTypes() const { return item_store_.getItemTypes(); }
     std::vector<Domain::ItemType>& getItemTypes() { return item_store_.getItemTypes(); }
+    void rebuildItemIndexes() { item_store_.rebuildIndexes(); }
 
     uint32_t getMaxServerId() const { return max_server_id_; }
     uint32_t getMaxClientId() const { return max_client_id_; }
@@ -147,6 +165,7 @@ private:
 
     // Item type storage
     Domain::ItemDefinitionStore item_store_;
+    std::unordered_map<uint16_t, uint16_t> door_toggle_map_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
     std::unordered_map<uint32_t, size_t> server_item_fragment_index_;
     std::vector<IO::ClientItem> client_item_fragments_;
@@ -155,11 +174,15 @@ private:
     // Creature storage
     std::vector<std::unique_ptr<Domain::CreatureType>> creatures_;
     std::unordered_map<std::string, Domain::CreatureType*> creature_map_;
+    std::vector<Domain::MountDefinition> mounts_;
+    std::unordered_map<uint16_t, size_t> mount_by_client_id_;
 
     // Outfit storage (from DAT / Protobuf for creature sprite lookup)
     std::vector<IO::ClientItem> outfits_;
     std::vector<uint32_t> outfit_flat_index_;
     std::unordered_map<uint32_t, size_t> outfit_index_;
+    mutable std::unordered_map<uint16_t, IO::ClientItem> outfits_by_id_cache_;
+    mutable bool outfits_cache_dirty_ = true;
 
     // Sprite sources
     std::shared_ptr<IO::ISpriteSource> sprite_source_;

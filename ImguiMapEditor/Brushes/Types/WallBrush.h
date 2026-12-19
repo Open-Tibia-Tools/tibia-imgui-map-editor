@@ -72,6 +72,24 @@ public:
                                               bool open,
                                               bool preferLocked) const;
   std::optional<DoorNode> findDoorForItem(uint16_t itemId) const;
+  template <typename Fn>
+  void forEachDoorTogglePair(Fn &&fn) const {
+    for (size_t align_idx = 0; align_idx < kWallAlignCount; ++align_idx) {
+      const auto align = static_cast<WallAlign>(align_idx);
+      for (const auto &door : doorNodes_[align_idx]) {
+        const auto target = selectDoorItem(align, door.type, !door.isOpen, door.isLocked);
+        if (!target || target->getItem() == 0) {
+          continue;
+        }
+        const uint16_t target_id = static_cast<uint16_t>(target->getItem());
+        for (const uint32_t item_id : door.items) {
+          if (item_id > 0 && item_id <= 0xFFFFu && item_id != target_id) {
+            std::invoke(fn, static_cast<uint16_t>(item_id), target_id);
+          }
+        }
+      }
+    }
+  }
   const std::vector<const WallBrush *> &getRedirectBrushes() const;
   BrushRegistry &getBrushRegistry() const { return registry_; }
   static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,

@@ -45,6 +45,16 @@ public:
     int calcFirstVisibleFloor(
         const Domain::ChunkedMap& map,
         int camera_x, int camera_y, int camera_z) const;
+
+    /**
+     * Calculate first (topmost) visible floor with optional view limiting and
+     * locked floor override matching OTClient MapView::calcFirstVisibleFloor.
+     */
+    int calcFirstVisibleFloor(
+        const Domain::ChunkedMap& map,
+        int camera_x, int camera_y, int camera_z,
+        bool check_limits_floors_view,
+        int locked_floor = -1) const;
     
     /**
      * Calculate last (deepest) visible floor from camera position.
@@ -53,6 +63,11 @@ public:
      * @return Last visible floor (0-15)
      */
     int calcLastVisibleFloor(int camera_z) const;
+
+    /**
+     * Calculate last visible floor clamping against an optional locked floor.
+     */
+    int calcLastVisibleFloor(int camera_z, int locked_floor) const;
     
     /**
      * Check if a tile limits the view of floors above it.
@@ -67,17 +82,38 @@ public:
      * Check if a tile allows looking through (windows, doors).
      * 
      * @param tile Tile to check
-     * @return True if tile is transparent to view
+     * @return True if tile exists and does not block projectiles
      */
     bool isLookPossible(const Domain::Tile* tile) const;
+
+    /**
+     * Check if map position exists and allows looking through.
+     */
+    bool isLookPossible(const Domain::ChunkedMap& map, int x, int y, int z) const;
+
+    /**
+     * Check if a tile is covered by an opaque/full-ground tile along (+1, +1, -1)
+     * up to first_visible_floor.
+     */
+    bool isTileCovered(const Domain::ChunkedMap& map, int x, int y, int z,
+                       int first_visible_floor) const;
+
+    /**
+     * Check if a tile can reset shading for lighting (full ground or opaque ground item).
+     */
+    bool tileCanShade(const Domain::Tile* tile,
+                      const Services::ClientDataService* client_data) const;
 
 private:
     Services::ClientDataService* client_data_;
     
     /**
-     * Get ItemType for an item's client ID.
+     * Get ItemType for an item's server ID.
      */
     const Domain::ItemType* getItemType(const Domain::Item* item) const;
+    const Domain::ItemType* getItemType(const Domain::Item* item,
+                                        const Services::ClientDataService* client_data) const;
+    bool isTileFullyOpaque(const Domain::Tile* tile) const;
 };
 
 } // namespace Rendering

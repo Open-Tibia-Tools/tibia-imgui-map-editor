@@ -140,7 +140,9 @@ set(RENDERING_SOURCES
     Rendering/Map/TileRendererDiagonal.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
     Rendering/Frame/RenderState.cpp
+    Rendering/Passes/IngameFloorFade.cpp
     Rendering/Passes/IngamePreviewRenderer.cpp
+    Rendering/Passes/IngamePreviewTilePass.cpp
     Rendering/Visibility/FloorVisibilityCalculator.cpp
     Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
@@ -196,6 +198,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmTileParser.cpp
     IO/Otbm/OtbmItemParser.cpp
     IO/CreatureXmlReader.cpp
+    IO/MountXmlReader.cpp
     IO/ItemXmlReader.cpp
     IO/TilesetXmlReader.cpp
     IO/TilesetXmlWriter.cpp
@@ -256,6 +259,10 @@ set(SERVICES_SOURCES
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
+    Services/GamePreview/TileTraversalRules.cpp
+    Services/GamePreview/TileRmbActions.cpp
+    Services/GamePreview/PreviewPathfinder.cpp
+    Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
@@ -317,6 +324,7 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupDialog.cpp
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
+    UI/Dialogs/SetOutfitDialog.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Map/MapContextMenu.cpp
@@ -353,6 +361,7 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/ItemsListRenderer.cpp
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
+    UI/Windows/IngameBoxToolbar.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/MinimapWindow.cpp
     UI/Windows/MinimapWindowToolbar.cpp

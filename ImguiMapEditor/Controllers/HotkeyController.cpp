@@ -293,6 +293,8 @@ void HotkeyController::handleAction(const std::string& action) {
         view_settings_.show_all_floors = !view_settings_.show_all_floors;
     } else if (action == SHOW_SHADE) {
         view_settings_.show_shade = !view_settings_.show_shade;
+    } else if (action == SHOW_LIGHTING) {
+        view_settings_.map_lighting_enabled = !view_settings_.map_lighting_enabled;
     }
     // Overlay toggles
     else if (action == SHOW_SPAWNS) {

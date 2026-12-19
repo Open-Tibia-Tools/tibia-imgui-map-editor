@@ -132,6 +132,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({GHOST_LOWER, GLFW_KEY_L, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "view"});
     registry.registerBinding({SHOW_ALL_FLOORS, GLFW_KEY_W, GLFW_MOD_CONTROL, "view"});
     registry.registerBinding({SHOW_SHADE, GLFW_KEY_Q, 0, "view"});
+    registry.registerBinding({SHOW_LIGHTING, GLFW_KEY_L, GLFW_MOD_SHIFT, "view"});
 
     // Overlay toggles
     registry.registerBinding({SHOW_SPAWNS, GLFW_KEY_S, 0, "overlay"});

@@ -132,10 +132,11 @@ void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragm
             else if (value == "south") item.floor_change_south = true;
             else if (value == "east") item.floor_change_east = true;
             else if (value == "west") item.floor_change_west = true;
-            else if (value == "northex") item.floor_change_north_ex = true;
-            else if (value == "southex") item.floor_change_south_ex = true;
-            else if (value == "eastex") item.floor_change_east_ex = true;
-            else if (value == "westex") item.floor_change_west_ex = true;
+            else if (value == "northex" || value == "northalt") item.floor_change_north_ex = true;
+            else if (value == "southex" || value == "southalt") item.floor_change_south_ex = true;
+            else if (value == "eastex" || value == "eastalt") item.floor_change_east_ex = true;
+            else if (value == "westex" || value == "westalt") item.floor_change_west_ex = true;
+            else if (value == "up") item.floor_change = true;
         }
         else if (key == "slottype") {
             std::transform(value.begin(), value.end(), value.begin(), ::tolower);
@@ -208,7 +209,7 @@ void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragm
         else if (key == "pickupable") {
             item.is_pickupable = (value == "1" || value == "true");
         }
-        else if (key == "unpassable") {
+        else if (key == "unpassable" || key == "blocking") {
             item.is_unpassable = (value == "1" || value == "true");
         }
         else if (key == "blockprojectile") {
