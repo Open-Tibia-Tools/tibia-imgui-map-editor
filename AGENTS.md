@@ -59,7 +59,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 | `Controllers/` | Input & UI-to-service coordination (`MapInput`, `Hotkey`, `Search`, `Simulation`, `Startup`, `Window`, `Workspace`). |
 | `Application/` | Lifecycle & wiring: `EditorSession`, `MapTabManager`, `MapLoadingService`, `SessionWiringService`, `SessionLifecycleManager`, `UIFactory`, `CallbackMediator`, `DialogContainer`, `AppStateManager`, `ClientVersionManager`, `Coordination/`, `Frame/RenderOrchestrator`, `Selection/`. |
 | `Presentation/` | Top-level `MainWindow`, `MenuBar`, `BackgroundRenderer`, `Overlays/` (ImGui `ImDrawList` overlays + `OverlayManager`), `NotificationHelper`, and `Dialogs/*Controller`. |
-| `UI/` | ImGui views only: `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`, `DTOs/`, `Helpers/`, `Utils/`, `Core/Theme.h`. |
+| `UI/` | ImGui views only: `Map/`, `Panels/`, `Ribbon/`, `Widgets/`, `Windows/`, `Dialogs/`, `DTOs/`, `Helpers/`, `Utils/`, `Core/Theme.h`, `Core/Typography.h`. |
 
 **Forbidden dependencies (zero exceptions)**: `Rendering → UI/Presentation` (or `<imgui.h>`), `Services → UI`, `Services → Rendering`, `I/O → Services`, `Controllers → Controllers`, `Domain → outer layers`, or any layer → `Application.h`/`.cpp`.
 
@@ -123,7 +123,11 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 - **Headers & includes**: `#pragma once`, `.h`/`.cpp` (no `.hpp` outside `ext/`). Order: corresponding header → std → third-party → project. Always include `<glad/glad.h>` before `<GLFW/glfw3.h>` (with `#define GLFW_INCLUDE_NONE`).
 - **Modern C++20**: explicit integer widths (`int32_t`, `uint16_t`, `size_t`) in data structures, `nullptr`, `const`-correctness, `[[nodiscard]]` on pure queries/plans, `std::span` / `std::string_view`, `requires` over SFINAE.
 - **Errors & logging**: use `spdlog`; fail loudly at startup; return descriptive errors from I/O; avoid bare `catch(...)` and exceptions for control flow.
-- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.h`, `PreviewUtils.h`, `UI/Core/Theme.h`, and `Presentation/NotificationHelper.h`.
+- **ImGui**: always wrap loops in `ImGui::PushID`/`PopID`; use `const char*` literals or `std::format`/`fmt` with `ImGui::TextUnformatted`; reuse `UI/Utils/UIUtils.h`, `PreviewUtils.h`, `UI/Core/Theme.h`, `UI/Core/Typography.h`, and `Presentation/NotificationHelper.h`.
+  - **CTA-First button ordering & uniform sizing**: always order dialog, modal, footer, and confirmation action buttons left-to-right with progressive positive actions first and `Cancel`/`Close`/`Dismiss` **always last on the right** — multi-save footers use **`[Apply] [Save] [Close/Cancel]`** or **`[Save] [Save & Close] [Close/Cancel]`** (not `[Save & Close] [Save] [Cancel]`), while single-CTA dialogs stay `[OK] [Cancel]`, `[Create] [Cancel]`, `[Delete] [Cancel]`, `[Apply] [Defaults] [Close]`. Sibling footer buttons MUST share identical width and height (`max(calcW...)`). Never place `Cancel`/`Close` first on the left.
+  - **Icon-only header/toolbar buttons**: compact panel header toolbars and inline field action buttons MUST use uniform square icon-only buttons (`ICON_FA_*`, size `ImVec2(frame_h, frame_h)`) with descriptive hover tooltips (`ImGuiHoveredFlags_AllowWhenDisabled`) — never verbose text labels cluttering headers.
+  - **Global editor typography standard**: single font family everywhere — **`Verdana`** (never mix font families; fallback to ImGui default only in headless CI if `verdana.ttf` is absent). Maximum **3 font sizes** across the entire editor, differing by at most 2 pt from default: `Small = Base - 2`, `Body = Base` (default for readable text, menus, toolbars, buttons, tables, inputs), `Title = Base + 2` (rare primary titles only). Use the single global base size control via `UI/Core/Typography.h` (`Typography::ScopedFont`) — **never** use ad-hoc `ImGui::SetWindowFontScale(...)`.
+  - **ImGui ASCII-safe UI strings**: avoid typographic Unicode glyphs (`—`, `–`, `·`, `…`, `•`) that render as `?` under fallback ImGui fonts; use ASCII `-`, `|`, `...` or `ICON_FA_*` icons so `?` never appears.
 
 ---
 
