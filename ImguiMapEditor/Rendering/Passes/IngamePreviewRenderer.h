@@ -133,7 +133,6 @@ private:
     int min_diag = 0;
     int max_diag = 0;
     float draw_alpha = 1.0f;
-    bool transparent_mode = false;
     bool fading_out = false;
     bool collect_lighting = false;
     bool show_player = false;

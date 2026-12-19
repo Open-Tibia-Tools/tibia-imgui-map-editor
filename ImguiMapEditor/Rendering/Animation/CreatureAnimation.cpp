@@ -118,8 +118,9 @@ resolveWalkingFrame(const IO::DatItemFragment &outfit_data, bool is_walking,
     // When actively walking with a known step duration, match OTClient v8
     // continuous foot-delay cadence across tiles instead of resetting per step.
     if (safe_step_ms > 0) {
+      const int64_t max_delay = (wf > 2) ? int64_t{120} : kWalkStepSlowMs;
       const int64_t foot_delay =
-          std::clamp((safe_step_ms + 20) / wf, int64_t{20}, int64_t{120});
+          std::clamp((safe_step_ms + 20) / wf, int64_t{20}, max_delay);
       const int frame = static_cast<int>(
           ItemAnimation::euclideanModulo(safe_walk_ms / foot_delay, wf));
       return {true, frame, wf};

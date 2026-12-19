@@ -21,7 +21,6 @@ namespace {
 
 constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr float kMaxElevation = Config::Rendering::MAX_TILE_ELEVATION;
-constexpr int kTransparentNearRadius = 2;
 
 const Domain::ItemType *resolvePreviewItemType(
     const Domain::Item *item, bool tile_opened,
@@ -134,8 +133,6 @@ void IngamePreviewRenderer::renderFloorTiles(
     const FramebufferCrop &crop, const FloorRenderContext &fc,
     const AnimationTicks &anim_ticks, bool anim_creatures) {
   const int z_shift = fc.cam_z - fc.z;
-  const int cover_x = fc.cam_x + z_shift;
-  const int cover_y = fc.cam_y + z_shift;
   const bool check_opened = !state.player.opened_preview_tiles.empty();
   const TileColor white(1.0f, 1.0f, 1.0f);
 
@@ -160,15 +157,9 @@ void IngamePreviewRenderer::renderFloorTiles(
       const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(fc.z));
       if (!tile) continue;
 
-      const bool is_near_cam = fc.transparent_mode &&
-                               std::abs(tx - cover_x) <= kTransparentNearRadius &&
-                               std::abs(ty - cover_y) <= kTransparentNearRadius;
-      const float tile_alpha = fc.transparent_mode
-          ? (is_near_cam ? IngameFloorFade::TRANSPARENT_NEAR_ALPHA
-                         : IngameFloorFade::TRANSPARENT_FAR_ALPHA)
-          : fc.draw_alpha;
+      const float tile_alpha = fc.draw_alpha;
 
-      if (fc.collect_lighting && !fc.fading_out && !is_near_cam &&
+      if (fc.collect_lighting && !fc.fading_out &&
           floor_calculator_->tileCanShade(tile, client_data_)) {
         preview_light_map_.resetShade(gx, gy);
       }
@@ -217,13 +208,7 @@ void IngamePreviewRenderer::renderFloorTiles(
       const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(fc.z));
       if (!tile && !draw_player_here) continue;
 
-      const bool is_near_cam = fc.transparent_mode &&
-                               std::abs(tx - cover_x) <= kTransparentNearRadius &&
-                               std::abs(ty - cover_y) <= kTransparentNearRadius;
-      const float tile_alpha = fc.transparent_mode
-          ? (is_near_cam ? IngameFloorFade::TRANSPARENT_NEAR_ALPHA
-                         : IngameFloorFade::TRANSPARENT_FAR_ALPHA)
-          : fc.draw_alpha;
+      const float tile_alpha = fc.draw_alpha;
 
       DiagTileSlot slot;
       slot.tile = tile;

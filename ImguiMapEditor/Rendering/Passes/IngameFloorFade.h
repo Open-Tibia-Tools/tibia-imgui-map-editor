@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Domain/GamePreviewState.h"
 #include <array>
 #include <cstdint>
 
@@ -21,21 +20,18 @@ struct FloorFadeUpdate {
 class IngameFloorFade {
 public:
   static constexpr int MAX_Z = 15;
-  static constexpr float TRANSPARENT_NEAR_ALPHA = 0.16f;
-  static constexpr float TRANSPARENT_FAR_ALPHA = 0.70f;
 
   IngameFloorFade();
 
   void reset() noexcept;
 
-  FloorFadeUpdate update(Domain::FloorViewMode mode, int fade_duration_ms,
+  FloorFadeUpdate update(int fade_duration_ms,
                          int first_visible_floor, int last_visible_floor,
                          int cam_x, int cam_y, int cam_z, int64_t now_ms,
                          int unclipped_first_floor) noexcept;
 
   [[nodiscard]] float getFloorAlpha(int z) const noexcept;
   [[nodiscard]] bool isFloorFadingOut(int z) const noexcept;
-  [[nodiscard]] bool isFloorTransparentMode(int z) const noexcept;
   [[nodiscard]] int getCachedFirstVisibleFloor() const noexcept {
     return cached_first_visible_;
   }
@@ -49,12 +45,8 @@ private:
   static constexpr float ALPHA_EPSILON = 0.001f;
 
   void snapTo(int first_visible, int last_visible, int64_t now_ms) noexcept;
-  void setTransparentModeAlphas(int first_visible, int last_visible,
-                                int unclipped_first_floor,
-                                int64_t now_ms) noexcept;
 
   bool initialized_ = false;
-  Domain::FloorViewMode last_mode_ = Domain::FloorViewMode::Fade;
   int last_cam_x_ = 0;
   int last_cam_y_ = 0;
   int last_cam_z_ = -1;

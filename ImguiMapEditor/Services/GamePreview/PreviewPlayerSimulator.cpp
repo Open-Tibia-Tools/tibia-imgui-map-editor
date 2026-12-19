@@ -41,12 +41,7 @@ void applyStepOffset(Domain::PreviewPlayerState& player) noexcept {
     const float remaining_px = Config::Rendering::TILE_SIZE * (1.0f - t);
     player.walk_offset_x = -static_cast<float>(dx) * remaining_px;
     player.walk_offset_y = -static_cast<float>(dy) * remaining_px;
-
-    if (player.smooth_elevation) {
-        player.current_elevation = player.from_elevation + (player.to_elevation - player.from_elevation) * t;
-    } else {
-        player.current_elevation = player.to_elevation;
-    }
+    player.current_elevation = player.to_elevation;
 }
 
 void moveWithTrigger(
@@ -66,7 +61,6 @@ void moveWithTrigger(
         player.direction = trig.new_direction;
     }
     const float elev = static_cast<float>(getTileDrawElevation(map.getTile(trig.dest), client_data));
-    player.from_elevation = elev;
     player.to_elevation = elev;
     player.current_elevation = elev;
     clearWalkState(player);
@@ -210,7 +204,6 @@ void PreviewPlayerSimulator::update(
         player.last_cardinal_duration_ms = player.cardinal_duration_ms;
         clearWalkState(player);
         player.current_elevation = player.to_elevation;
-        player.from_elevation = player.to_elevation;
         player.idle_grace_ms = kIdleGraceMs;
 
         if (!startNextStepIfReady()) {
@@ -276,11 +269,8 @@ bool PreviewPlayerSimulator::requestStep(
     player.idle_grace_ms = 0;
     player.walk_offset_x = -static_cast<float>(dx) * Config::Rendering::TILE_SIZE;
     player.walk_offset_y = -static_cast<float>(dy) * Config::Rendering::TILE_SIZE;
-    player.from_elevation = player.current_elevation;
     player.to_elevation = static_cast<float>(getTileDrawElevation(next_tile, client_data));
-    if (!player.smooth_elevation) {
-        player.current_elevation = player.to_elevation;
-    }
+    player.current_elevation = player.to_elevation;
 
     if (player.cardinal_duration_ms <= 0) {
         player.walk_offset_x = 0.0f;

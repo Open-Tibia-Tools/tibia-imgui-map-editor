@@ -50,6 +50,7 @@ struct ViewSettings {
   int map_ambient_light = 255;           // Legacy compat (0 = dark, 255 = full bright)
 
   bool preview_lighting_enabled = true;    // Enable lighting in ingame preview
+  bool preview_light_sync_with_map = true; // Mirror preview lighting sliders with main map
   int preview_server_light_intensity = 250;// 0..255 preview world light intensity
   int preview_server_light_color = 215;    // 1..215 6x6x6 light color index
   int preview_client_ambient_percent = 0;  // 0..100 preview ambient floor percent

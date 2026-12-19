@@ -11,7 +11,6 @@ IngameFloorFade::IngameFloorFade() { reset(); }
 
 void IngameFloorFade::reset() noexcept {
   initialized_ = false;
-  last_mode_ = Domain::FloorViewMode::Fade;
   last_cam_x_ = 0;
   last_cam_y_ = 0;
   last_cam_z_ = -1;
@@ -34,26 +33,7 @@ void IngameFloorFade::snapTo(int first_visible, int last_visible,
   }
 }
 
-void IngameFloorFade::setTransparentModeAlphas(int first_visible,
-                                               int last_visible,
-                                               int unclipped_first_floor,
-                                               int64_t now_ms) noexcept {
-  for (int z = 0; z < NUM_FLOORS; ++z) {
-    float alpha = 0.0f;
-    if (z >= unclipped_first_floor && z < first_visible) {
-      alpha = TRANSPARENT_FAR_ALPHA;
-    } else if (z >= first_visible && z <= last_visible) {
-      alpha = 1.0f;
-    }
-    floor_alphas_[z] = alpha;
-    floor_targets_[z] = alpha;
-    floor_fade_start_ms_[z] = now_ms;
-    floor_fade_duration_ms_[z] = 0;
-  }
-}
-
-FloorFadeUpdate IngameFloorFade::update(Domain::FloorViewMode mode,
-                                        int fade_duration_ms,
+FloorFadeUpdate IngameFloorFade::update(int fade_duration_ms,
                                         int first_visible_floor,
                                         int last_visible_floor, int cam_x,
                                         int cam_y, int cam_z, int64_t now_ms,
@@ -67,26 +47,11 @@ FloorFadeUpdate IngameFloorFade::update(Domain::FloorViewMode mode,
   const int dy = std::abs(cam_y - last_cam_y_);
   const bool teleported = !initialized_ || cam_z != last_cam_z_ ||
                           std::max(dx, dy) >= TELEPORT_SNAP_THRESHOLD;
-  const bool mode_changed = (last_mode_ != mode);
 
-  if (mode == Domain::FloorViewMode::AlwaysTransparent) {
-    setTransparentModeAlphas(first_vis, last_vis, unclipped_first, now_ms);
-    cached_first_visible_ = first_vis;
-    cached_last_visible_ = last_vis;
-    last_mode_ = mode;
-    last_cam_x_ = cam_x;
-    last_cam_y_ = cam_y;
-    last_cam_z_ = cam_z;
-    initialized_ = true;
-    return FloorFadeUpdate{first_vis, last_vis, last_vis, unclipped_first};
-  }
-
-  if (mode != Domain::FloorViewMode::Fade || clamped_dur == 0 || teleported ||
-      mode_changed) {
+  if (clamped_dur == 0 || teleported) {
     snapTo(first_vis, last_vis, now_ms);
     cached_first_visible_ = first_vis;
     cached_last_visible_ = last_vis;
-    last_mode_ = mode;
     last_cam_x_ = cam_x;
     last_cam_y_ = cam_y;
     last_cam_z_ = cam_z;
@@ -146,7 +111,6 @@ FloorFadeUpdate IngameFloorFade::update(Domain::FloorViewMode mode,
 
   cached_first_visible_ = first_vis;
   cached_last_visible_ = last_vis;
-  last_mode_ = mode;
   last_cam_x_ = cam_x;
   last_cam_y_ = cam_y;
   last_cam_z_ = cam_z;
@@ -166,19 +130,8 @@ bool IngameFloorFade::isFloorFadingOut(int z) const noexcept {
   if (z < 0 || z > MAX_Z) {
     return false;
   }
-  if (last_mode_ != Domain::FloorViewMode::Fade) {
-    return false;
-  }
   const float alpha = floor_alphas_[z];
   return z < cached_first_visible_ && alpha > 0.0f && alpha < 1.0f;
-}
-
-bool IngameFloorFade::isFloorTransparentMode(int z) const noexcept {
-  if (z < 0 || z > MAX_Z) {
-    return false;
-  }
-  return last_mode_ == Domain::FloorViewMode::AlwaysTransparent &&
-         z < cached_first_visible_;
 }
 
 } // namespace Rendering

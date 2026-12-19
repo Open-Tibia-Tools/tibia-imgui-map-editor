@@ -43,6 +43,10 @@ struct AppSettings {
       .lookLegs = 95, .lookFeet = 76, .lookAddons = 0, .lookMount = 0};
   std::string previewNickname = "Explorer";
   int32_t previewSpeed = 220;
+  bool previewShowNameplate = true;
+  bool previewShowBars = true;
+  int previewFloorFadeMs = 500;
+  int previewUndergroundShadePercent = 50;
 
   // Constructor with default theme
   AppSettings();

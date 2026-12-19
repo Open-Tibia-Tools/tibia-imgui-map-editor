@@ -11,15 +11,6 @@ struct WorldLight {
     bool operator==(const WorldLight&) const = default;
 };
 
-enum class WorldLightPreset : uint8_t {
-    FullDay,
-    Morning,
-    Sunset,
-    Night,
-    PitchBlack,
-    Custom
-};
-
 struct PlayerLightConfig {
     enum class Preset : uint8_t {
         Off,
@@ -30,24 +21,12 @@ struct PlayerLightConfig {
         Custom
     };
 
-    Preset preset = Preset::Off;
+    Preset preset = Preset::Torch;
     uint8_t custom_intensity = 6;
     uint8_t custom_color = 215;
 
     bool operator==(const PlayerLightConfig&) const = default;
 };
-
-[[nodiscard]] constexpr WorldLight worldLightForPreset(WorldLightPreset preset) noexcept {
-    switch (preset) {
-        case WorldLightPreset::FullDay:    return WorldLight{250, 215};
-        case WorldLightPreset::Morning:    return WorldLight{200, 208};
-        case WorldLightPreset::Sunset:     return WorldLight{140, 206};
-        case WorldLightPreset::Night:      return WorldLight{40, 215};
-        case WorldLightPreset::PitchBlack: return WorldLight{0, 215};
-        case WorldLightPreset::Custom:     return WorldLight{250, 215};
-    }
-    return WorldLight{250, 215};
-}
 
 [[nodiscard]] constexpr WorldLight playerLightForConfig(const PlayerLightConfig& cfg) noexcept {
     switch (cfg.preset) {

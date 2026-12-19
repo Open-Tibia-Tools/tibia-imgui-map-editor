@@ -43,6 +43,11 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   previewOutfit.lookMountFeet = clampCol(config.get<int>("preview.outfit_mount_feet", 0));
   previewNickname = config.get<std::string>("preview.player_nickname", "Explorer");
   previewSpeed = std::clamp(config.get<int>("preview.player_speed", 220), 10, 1500);
+  previewShowNameplate = config.get<bool>("preview.show_nameplate", true);
+  previewShowBars = config.get<bool>("preview.show_bars", true);
+  previewFloorFadeMs = std::clamp(config.get<int>("preview.floor_fade_ms", 500), 0, 1000);
+  previewUndergroundShadePercent =
+      std::clamp(config.get<int>("preview.underground_shade_percent", 50), 0, 100);
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
       static_cast<int>(theme), paletteIconSize, ui_font_size_, openPaletteNames);
@@ -72,6 +77,11 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("preview.outfit_mount_feet", static_cast<int>(previewOutfit.lookMountFeet));
   config.set("preview.player_nickname", previewNickname);
   config.set("preview.player_speed", std::clamp(previewSpeed, 10, 1500));
+  config.set("preview.show_nameplate", previewShowNameplate);
+  config.set("preview.show_bars", previewShowBars);
+  config.set("preview.floor_fade_ms", std::clamp(previewFloorFadeMs, 0, 1000));
+  config.set("preview.underground_shade_percent",
+             std::clamp(previewUndergroundShadePercent, 0, 100));
 }
 
 // apply() removed - theme and typography application belong in the UI/Application layer.

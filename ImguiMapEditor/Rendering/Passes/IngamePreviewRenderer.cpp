@@ -84,20 +84,12 @@ IngamePreviewRenderer::IngamePreviewRenderer(
     : IngamePreviewRenderer(sprite_batch, sprite_manager, client_data) {}
 
 FramebufferCrop IngamePreviewRenderer::computeGeometry(
-    const Domain::ViewportConfig &vp, int widget_w, int widget_h,
+    const Domain::ViewportConfig &vp, int /*widget_w*/, int /*widget_h*/,
     float walk_offset_x, float walk_offset_y) const noexcept {
   FramebufferCrop crop;
   const Domain::ViewportConfig clean = Domain::sanitizeViewportConfig(vp);
-  int visible_w = clean.visible_width;
+  const int visible_w = clean.visible_width;
   const int visible_h = clean.visible_height;
-
-  if (clean.aspect_mode == Domain::ViewportAspectMode::Widescreen &&
-      widget_w > 0 && widget_h > 0) {
-    const float raw_w = static_cast<float>(visible_h) *
-                        (static_cast<float>(widget_w) / static_cast<float>(widget_h));
-    const int nearest_odd = 2 * static_cast<int>(std::lround((raw_w - 1.0f) * 0.5f)) + 1;
-    visible_w = std::clamp(nearest_odd, 3, 31);
-  }
 
   const int draw_w = visible_w + 3;
   const int draw_h = visible_h + 3;
@@ -115,27 +107,14 @@ FramebufferCrop IngamePreviewRenderer::computeGeometry(
 
   const float src_visible_w = static_cast<float>(visible_w) * kTileSizeF;
   const float src_visible_h = static_cast<float>(visible_h) * kTileSizeF;
-  const float base_src_x = std::clamp(
+  const float src_x = std::clamp(
       kTileSizeF + walk_offset_x, 0.0f,
       std::max(0.0f, static_cast<float>(fbo_w) - src_visible_w));
-  const float base_src_y = std::clamp(
+  const float src_y = std::clamp(
       kTileSizeF + walk_offset_y, 0.0f,
       std::max(0.0f, static_cast<float>(fbo_h) - src_visible_h));
-
-  float src_x = base_src_x, src_y = base_src_y;
-  float src_w = src_visible_w, src_h = src_visible_h;
-  if (clean.aspect_mode == Domain::ViewportAspectMode::FillCrop &&
-      widget_w > 0 && widget_h > 0) {
-    const float src_aspect = src_visible_w / src_visible_h;
-    const float dst_aspect = static_cast<float>(widget_w) / static_cast<float>(widget_h);
-    if (dst_aspect > src_aspect) {
-      src_h = src_visible_w / dst_aspect;
-      src_y = base_src_y + (src_visible_h - src_h) * 0.5f;
-    } else {
-      src_w = src_visible_h * dst_aspect;
-      src_x = base_src_x + (src_visible_w - src_w) * 0.5f;
-    }
-  }
+  const float src_w = src_visible_w;
+  const float src_h = src_visible_h;
 
   crop.src_x_px = src_x;
   crop.src_y_px = src_y;
@@ -183,14 +162,12 @@ void IngamePreviewRenderer::render(const Domain::ChunkedMap &map,
   const int vis_h = static_cast<int>(std::lround(viewport_height / (kTileSizeF * safe_zoom)));
 
   Domain::GamePreviewState state;
-  state.control_mode = Domain::PreviewControlMode::FollowCursor;
   state.locked_pos = Domain::Position{
       static_cast<int32_t>(std::floor(camera_x)),
       static_cast<int32_t>(std::floor(camera_y)),
       static_cast<int16_t>(std::clamp(floor, 0, FloorConstants::MAX_Z))};
-  state.viewport = Domain::sanitizeViewportConfig(
-      {vis_w, vis_h, Domain::ViewportAspectMode::Classic});
-  state.floor_fade = {Domain::FloorViewMode::Fade, static_cast<int>(kDefaultFadeDurationMs), 50};
+  state.viewport = Domain::sanitizeViewportConfig({vis_w, vis_h});
+  state.floor_fade = {static_cast<int>(kDefaultFadeDurationMs), 50};
   state.lighting_enabled = view_settings && view_settings->preview_lighting_enabled;
   state.server_light = {
       static_cast<uint8_t>(view_settings ? std::clamp(view_settings->preview_ambient_light, 0, 255) : 250),
@@ -235,11 +212,9 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
 
   const int cam_x = cam_pos.x, cam_y = cam_pos.y;
   const int cam_z = std::clamp(static_cast<int>(cam_pos.z), 0, FloorConstants::MAX_Z);
-  const bool check_limits = (state.floor_fade.mode != Domain::FloorViewMode::Always);
-  const int locked_floor = (state.floor_fade.mode == Domain::FloorViewMode::Locked) ? cam_z : -1;
   const int first_vis = floor_calculator_->calcFirstVisibleFloor(
-      map, cam_x, cam_y, cam_z, check_limits, locked_floor);
-  const int last_vis = floor_calculator_->calcLastVisibleFloor(cam_z, locked_floor);
+      map, cam_x, cam_y, cam_z, true, -1);
+  const int last_vis = floor_calculator_->calcLastVisibleFloor(cam_z, -1);
   // Match OTClient v8 (mapview.cpp:595): underground unclipped floor stays within range.
   const int unclipped_first =
       (cam_z > FloorConstants::SEA_FLOOR)
@@ -250,7 +225,7 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
   const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                              std::chrono::steady_clock::now() - start_time_).count();
   const FloorFadeUpdate fade = floor_fade_.update(
-      state.floor_fade.mode, state.floor_fade.fade_duration_ms, first_vis,
+      state.floor_fade.fade_duration_ms, first_vis,
       last_vis, cam_x, cam_y, cam_z, now_ms, unclipped_first);
 
   const Services::EffectiveAmbient effective = Services::computeEffectiveAmbient(
@@ -287,10 +262,9 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
       continue;
     }
 
-    const bool transparent_mode = floor_fade_.isFloorTransparentMode(z);
     const bool fading_out = floor_fade_.isFloorFadingOut(z);
     const bool use_fade_fbo =
-        !transparent_mode && floor_alpha < 0.99f &&
+        floor_alpha < 0.99f &&
         floor_fade_fbo_.resize(vp_w, vp_h) && ensureFadeCompositorInitialized();
 
     // Underground floor shadow (OTClient v8 mapview.cpp:146-150 & Redux parity).
@@ -316,7 +290,7 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
         z, cam_x, cam_y, cam_z, min_gx, min_gy, max_gx, max_gy,
         min_gx + min_gy, max_gx + max_gy,
         use_fade_fbo ? 1.0f : floor_alpha,
-        transparent_mode, fading_out, collect_lighting, show_player, walking_tile};
+        fading_out, collect_lighting, show_player, walking_tile};
     renderFloorTiles(map, state, crop, fc, anim_ticks, view_settings.animate_creatures);
     sprite_batch_.end(sprite_manager_.getAtlasManager());
 

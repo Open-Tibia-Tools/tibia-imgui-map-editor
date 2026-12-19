@@ -45,6 +45,8 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
 
   preview_lighting_enabled =
       config.get<bool>("view.preview_lighting_enabled", true);
+  preview_light_sync_with_map =
+      config.get<bool>("view.preview_light_sync_with_map", true);
   preview_server_light_intensity = std::clamp(
       config.get<int>("view.preview_server_light_intensity", 250), 0, 255);
   preview_server_light_color = std::clamp(
@@ -107,6 +109,7 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.map_ambient_light", std::clamp(map_ambient_light, 0, 255));
 
   config.set("view.preview_lighting_enabled", preview_lighting_enabled);
+  config.set("view.preview_light_sync_with_map", preview_light_sync_with_map);
   config.set("view.preview_server_light_intensity",
              std::clamp(preview_server_light_intensity, 0, 255));
   config.set("view.preview_server_light_color",
