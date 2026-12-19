@@ -160,8 +160,8 @@ void testGen4V780(const fs::path& dir) {
             it.bones_offset[4] == 30 && it.bones_offset[5] == 40 &&
             it.bones_offset[2] == 50 && it.bones_offset[3] == 60 &&
             it.bones_offset[6] == 70 && it.bones_offset[7] == 80, "Gen4 HAS_BONES mismatch");
-    require(it.has_animation_data && it.frame_durations.size() == 4 &&
-            it.frame_durations[0].first == 250 && it.total_duration == 1000, "Gen4 animation durations mismatch");
+    require(it.frames == 4 && !it.has_animation_data && it.frame_durations.empty() &&
+            it.total_duration == 0 && it.animation_mode == 1, "Gen4 legacy animation contract mismatch");
 }
 
 void testGen5V860(const fs::path& dir) {

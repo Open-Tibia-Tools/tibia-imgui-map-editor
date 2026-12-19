@@ -146,7 +146,7 @@ void testAnimatedItemsFlagsGhostClearAndTabs() {
   ground_t.group = Domain::ItemGroup::Ground;
   ground_t.sprite_ids = {120001};
 
-  anim_t.server_id = 200; anim_t.client_id = 200; anim_t.frames = 3;
+  anim_t.server_id = 200; anim_t.client_id = 200; anim_t.frames = 3; anim_t.has_animation_data = true;
   anim_t.frame_durations = {{300, 300}, {300, 300}, {300, 300}};
   anim_t.total_duration = 900;
   anim_t.sprite_ids = {120010, 120011, 120012};
@@ -448,12 +448,12 @@ void testReal1525IdleAnimatedCreatureParity() {
   std::vector<std::vector<uint8_t>> frames;
   for (int64_t ms : {int64_t(0), int64_t(450), int64_t(900)}) {
     Rendering::AnimationTicks ticks{};
-    ticks.global_ms = ms;
+    ticks.global_ms = ms; ticks.creature_ms = ms;
 
     fbo_c.bindAndClear();
     batch.beginTileBatch(mvp, sm.getAtlasManager(), sm.getSpriteLUT());
     Rendering::ChunkRenderingStrategy::Context ctx_c(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true);
+        state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true, true);
     auto *cached = strategy.renderCached(*chunk, ctx_c);
     batch.endTileBatch();
     glFinish();
@@ -465,7 +465,7 @@ void testReal1525IdleAnimatedCreatureParity() {
     fbo_d.bindAndClear();
     batch.begin(mvp);
     Rendering::ChunkRenderingStrategy::Context ctx_d(
-        state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true);
+        state, ticks, missing, rendered, 7, 0.0f, *chunk, vkey, true, true);
     strategy.renderDynamic(*chunk, ctx_d);
     batch.end(sm.getAtlasManager());
     glFinish();

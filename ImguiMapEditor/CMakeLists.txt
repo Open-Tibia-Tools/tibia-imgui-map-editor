@@ -109,6 +109,7 @@ set(DOMAIN_SOURCES
 )
 
 set(RENDERING_SOURCES
+    Rendering/Animation/CreatureAnimation.cpp
     Rendering/Animation/ItemAnimation.cpp
     Rendering/Core/Texture.cpp
     Rendering/Core/Shader.cpp
@@ -123,6 +124,9 @@ set(RENDERING_SOURCES
     Rendering/Resources/SpriteAtlasLUT.cpp
     Rendering/Sprites/CreatureSpriteService.cpp
     Rendering/Sprites/ItemCompositor.cpp
+    Rendering/Sprites/SpriteFrameCache.cpp
+    Rendering/Sprites/UiSpriteFactory.cpp
+    Rendering/Sprites/UiSpriteFactoryOutfit.cpp
     Rendering/Sprites/SpriteAsyncLoader.cpp
     Rendering/Sprites/SpriteLoadQueue.cpp
     Rendering/Sprites/SpriteManager.cpp
@@ -155,6 +159,7 @@ set(RENDERING_SOURCES
     Rendering/Tile/ItemRenderer.cpp
     Rendering/Tile/GroundRenderer.cpp
     Rendering/Tile/CreatureRenderer.cpp
+    Rendering/Tile/ChunkAnimationPatcher.cpp
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
     Rendering/Overlays/OverlayCollector.cpp
@@ -243,13 +248,13 @@ set(SERVICES_SOURCES
     Services/ClientDataService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
+    Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
     Services/SecondaryClientData.cpp
-    Services/CreatureSimulator.cpp
     Services/AppSettings.cpp
     Services/TilesetService.cpp
     Services/HotkeyRegistry.cpp
@@ -384,7 +389,6 @@ set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
     Controllers/SearchController.cpp
-    Controllers/SimulationController.cpp
     Controllers/StartupController.cpp
     Controllers/StartupControllerActions.cpp
     Controllers/WindowController.cpp
@@ -585,6 +589,9 @@ add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_
 add_tme_test(Gate2RegressionTests Tests/Gate2RegressionTests.cpp SOURCE_DIR_MACRO GATE2_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(ClientConfigRemediationTests Tests/ClientConfigRemediationTests.cpp SOURCE_DIR_MACRO REMEDIATION_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gl)
+add_tme_test(AnimationParityTests Tests/AnimationParityTests.cpp LABELS core io rendering)
+add_tme_test(UiSpriteFactoryTests Tests/UiSpriteFactoryTests.cpp LABELS core io services rendering)
+add_tme_test(AnimationRenderParityTests Tests/AnimationRenderParityTests.cpp LABELS rendering gl)
 add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gl)
 add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
 

@@ -387,7 +387,7 @@ void testCreatureRendererAnchoring() {
 
   Domain::Creature boss("BigBoss");
   renderer.queue(&boss, 100.0f, 100.0f, 32.0f, 10, 10, 7, ticks, color, 1.0f,
-                 2, 0, missing);
+                 2, false, 0.0f, missing);
   require(missing.empty() && emitted.size() == 1, "BigBoss should emit 1 quad");
   requireNear(emitted[0].x, 68.0f, "BigBoss x");
   requireNear(emitted[0].y, 68.0f, "BigBoss y");
@@ -397,7 +397,7 @@ void testCreatureRendererAnchoring() {
   emitted.clear();
   Domain::Creature titan("Titan");
   renderer.queue(&titan, 200.0f, 200.0f, 32.0f, 10, 10, 7, ticks, color, 1.0f,
-                 2, 0, missing);
+                 2, false, 0.0f, missing);
   require(missing.empty() && emitted.size() == 4, "Titan should emit 4 quads");
   requireNear(emitted[0].x, 200.0f, "Titan (0,0) x"); requireNear(emitted[0].y, 168.0f, "Titan (0,0) y");
   requireNear(emitted[0].w, 32.0f, "Titan (0,0) w");  requireNear(emitted[0].h, 64.0f, "Titan (0,0) h");
@@ -409,8 +409,8 @@ void testCreatureRendererAnchoring() {
   requireNear(emitted[3].w, 64.0f, "Titan (1,1) w");  requireNear(emitted[3].h, 32.0f, "Titan (1,1) h");
 
   Domain::Creature ghost("Ghost");
-  renderer.queue(&ghost, 0.0f, 0.0f, 32.0f, 0, 0, 7, ticks, color, 1.0f, 2, 0,
-                 missing);
+  renderer.queue(&ghost, 0.0f, 0.0f, 32.0f, 0, 0, 7, ticks, color, 1.0f, 2,
+                 false, 0.0f, missing);
   require(missing == std::vector<uint32_t>{777},
           "Missing outfit sprite 777 must be reported");
 

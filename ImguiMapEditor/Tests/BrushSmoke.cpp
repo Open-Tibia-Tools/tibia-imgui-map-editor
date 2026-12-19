@@ -293,9 +293,9 @@ int main() {
     require(earthHardBrush != nullptr, "earth (hard) brush lookup failed");
 
     const auto cavePreview = groundBrush->getPreviewDescriptor();
-    require(cavePreview.kind == MapEditor::Brushes::BrushPreviewKind::ServerItem &&
+    require(cavePreview.kind == MapEditor::Brushes::BrushPreviewKind::ClientItem &&
                 cavePreview.numericId == 351,
-            "cave preview descriptor should use server item lookid");
+            "cave preview descriptor should use client item lookid");
     const auto mossyWallPreview = mossyWallBrush->getPreviewDescriptor();
     require(mossyWallPreview.kind ==
                     MapEditor::Brushes::BrushPreviewKind::ServerItem &&

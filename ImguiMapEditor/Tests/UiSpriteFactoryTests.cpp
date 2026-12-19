@@ -1,0 +1,291 @@
+#include "Domain/FluidColorMap.h"
+#include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
+#include "Domain/SubtypePattern.h"
+#include "IO/ISpriteSource.h"
+#include "Rendering/Sprites/SpriteFrameCache.h"
+#include "Rendering/Sprites/UiSpriteFactory.h"
+#include "Services/ItemFactory.h"
+#include "UI/Utils/PreviewUtils.h"
+#include "Utils/ImageBlending.h"
+#include "Utils/PatternCalculator.h"
+
+#include <cmath>
+#include <cstdint>
+#include <imgui.h>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using namespace MapEditor;
+
+void require(bool cond, const std::string &msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+class MemorySpriteSource final : public IO::ISpriteSource {
+public:
+  void addSolid(uint32_t id, uint16_t w, uint16_t h, uint8_t r, uint8_t g,
+                uint8_t b, uint8_t a) {
+    IO::DecodedSprite s;
+    s.width = w;
+    s.height = h;
+    s.rgba_data.resize(static_cast<size_t>(w) * h * 4u);
+    for (size_t i = 0; i < s.rgba_data.size(); i += 4u) {
+      s.rgba_data[i + 0] = r;
+      s.rgba_data[i + 1] = g;
+      s.rgba_data[i + 2] = b;
+      s.rgba_data[i + 3] = a;
+    }
+    sprites_[id] = std::move(s);
+    if (id > max_id_) {
+      max_id_ = id;
+    }
+  }
+
+  uint32_t getSpriteCount() const override { return max_id_; }
+  uint32_t getSignature() const override { return 0xCAFEBABEu; }
+  bool isTransparent() const override { return true; }
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
+    auto it = sprites_.find(id);
+    if (it == sprites_.end()) {
+      return {32, 32};
+    }
+    return {it->second.width, it->second.height};
+  }
+  std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
+    auto it = sprites_.find(id);
+    if (it == sprites_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  }
+
+private:
+  std::unordered_map<uint32_t, IO::DecodedSprite> sprites_;
+  uint32_t max_id_ = 0;
+};
+
+void testFluidAndPatterns() {
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_NONE) == 0, "NONE->0");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_WATER) == 1, "WATER->1");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BLOOD) == 2, "BLOOD->2");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_BEER) == 3, "BEER->3");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_SLIME) == 4, "SLIME->4");
+  require(Domain::serverFluidToSpritePattern(Domain::LIQUID_MANAFLUID) == 7, "MANA->7");
+
+  Domain::ItemType hang;
+  hang.flags = Domain::ItemFlag::IsHangable;
+  hang.pattern_x = 3;
+  Utils::MapPatternContext hctx;
+  hctx.hook_east = true;
+  require(Utils::calculateMapPattern(hang, hctx).x == 2, "Hangable east hook");
+  hang.pattern_x = 2; // east hook (2) >= pat_x -> clamp to 0
+  require(Utils::calculateMapPattern(hang, hctx).x == 0, "Hangable clamp");
+  require(Utils::calculateUiPattern(hang).x == 1, "UI hangable default px=1");
+
+  Domain::ItemType fluid;
+  fluid.group = Domain::ItemGroup::Fluid;
+  fluid.pattern_x = 4;
+  fluid.pattern_y = 2;
+  Utils::MapPatternContext fctx;
+  fctx.has_subtype = true;
+  fctx.subtype = Domain::LIQUID_MANAFLUID; // idx 7 -> (3, 1)
+  auto fp = Utils::calculateMapPattern(fluid, fctx);
+  require(fp.x == 3 && fp.y == 1 && fp.z == 0, "Fluid mana map pattern");
+  auto ui_fp = Utils::calculateUiPattern(fluid); // default WATER -> idx 1 -> (1,0)
+  require(ui_fp.x == 1 && ui_fp.y == 0, "Fluid UI default water");
+
+  Domain::ItemType stack;
+  stack.flags = Domain::ItemFlag::Stackable;
+  stack.pattern_x = 4;
+  stack.pattern_y = 2;
+  Utils::MapPatternContext sctx;
+  sctx.has_subtype = true;
+  sctx.subtype = 50; // idx 7 -> (3, 1)
+  auto sp = Utils::calculateMapPattern(stack, sctx);
+  require(sp.x == 3 && sp.y == 1, "Stackable 50 map pattern");
+  auto ui_sp = Utils::calculateUiPattern(stack); // representative idx 2 -> (2, 0)
+  require(ui_sp.x == 2 && ui_sp.y == 0, "Stackable UI representative");
+
+  Domain::ItemType ground;
+  ground.pattern_x = 4;
+  ground.pattern_y = 4;
+  Utils::MapPatternContext gctx;
+  gctx.tile_x = -1;
+  gctx.tile_y = -2;
+  auto gp = Utils::calculateMapPattern(ground, gctx);
+  require(gp.x == 3 && gp.y == 2, "Negative coord euclidean mod");
+
+  std::cout << "[PASS] FluidColorMap & PatternCalculator\n";
+}
+
+void testItemFactoryAndBlending() {
+  Domain::ItemType stack;
+  stack.flags = Domain::ItemFlag::Stackable;
+  auto s_item = Services::ItemFactory::create(2148, &stack);
+  require(s_item && s_item->getCount() == 1, "Stackable default count==1");
+
+  Domain::ItemType fluid;
+  fluid.group = Domain::ItemGroup::Fluid;
+  auto f_item = Services::ItemFactory::create(2006, &fluid);
+  require(f_item && f_item->getSubtype() == 0, "Fluid default subtype==0");
+
+  auto c_item = Services::ItemFactory::create(2160, &stack, 65535);
+  require(c_item && c_item->getSubtype() == 65535,
+          "ItemFactory must preserve uint16_t subtype up to 65535");
+
+  // Straight-alpha Porter-Duff src-over transparent
+  uint8_t src[4] = {200, 100, 50, 128};
+  uint8_t dst[4] = {0, 0, 0, 0};
+  Utils::ImageBlending::blendPixel(src, dst);
+  require(dst[3] == 128, "Straight-alpha blend must keep dst alpha == 128");
+  require(dst[0] == 200 && dst[1] == 100 && dst[2] == 50,
+          "Straight-alpha blend over transparent must preserve RGB");
+
+  std::cout << "[PASS] ItemFactory & Straight-Alpha Blending\n";
+}
+
+void testSpriteFrameCache() {
+  Services::SpriteFrameCache cache(16u);
+  Services::SpriteFrame f1{1, 1, std::vector<uint8_t>(8, 1)};
+  Services::SpriteFrame f2{1, 1, std::vector<uint8_t>(8, 2)};
+  Services::SpriteFrame f3{1, 1, std::vector<uint8_t>(8, 3)};
+
+  (void)cache.insert(1, f1);
+  (void)cache.insert(2, f2);
+  require(cache.find(1) != nullptr, "Key 1 should be cached and promoted");
+  (void)cache.insert(3, f3); // evicts key 2 (LRU)
+  require(cache.find(1) != nullptr && cache.find(2) == nullptr &&
+              cache.find(3) != nullptr,
+          "SpriteFrameCache LRU eviction failed");
+
+  // Negative caching
+  (void)cache.insert(99, Services::SpriteFrame{});
+  const auto *neg = cache.find(99);
+  require(neg != nullptr && neg->empty(), "Negative cache entry missing");
+
+  // Generation invalidation
+  cache.ensureGeneration(2);
+  require(cache.size() == 0 && cache.generation() == 2,
+          "ensureGeneration must clear stale entries");
+
+  std::cout << "[PASS] SpriteFrameCache LRU, negative cache & generation\n";
+}
+
+void testUiSpriteFactoryAndFit() {
+  using Services::UiSpriteFactory;
+
+  // 8-bit outfit color keys must stay distinct (0 vs 64 vs 128)
+  Domain::Outfit o0, o64, o128;
+  o0.lookHead = 0;
+  o64.lookHead = 64;
+  o128.lookHead = 128;
+  const uint64_t k0 = UiSpriteFactory::makeOutfitKey(128, o0, 2, 0, 0, false, false, 0);
+  const uint64_t k64 = UiSpriteFactory::makeOutfitKey(128, o64, 2, 0, 0, false, false, 0);
+  const uint64_t k128 = UiSpriteFactory::makeOutfitKey(128, o128, 2, 0, 0, false, false, 0);
+  require(k0 != k64 && k64 != k128 && k0 != k128,
+          "Outfit cache keys collided for 8-bit head colors 0/64/128");
+
+  // Item key differs by subtype pattern & frame
+  const uint64_t ik0 = UiSpriteFactory::makeItemKey(100, 0, 0, 0, 0);
+  const uint64_t ik1 = UiSpriteFactory::makeItemKey(100, 1, 0, 0, 0);
+  const uint64_t ikf = UiSpriteFactory::makeItemKey(100, 0, 0, 0, 1);
+  require(ik0 != ik1 && ik0 != ikf, "Item cache keys collided");
+
+  MemorySpriteSource src;
+  src.addSolid(1, 32, 32, 255, 0, 0, 255); // opaque red
+  src.addSolid(2, 32, 32, 0, 255, 0, 255); // opaque green
+  src.addSolid(3, 32, 32, 0, 0, 0, 0);     // fully transparent
+
+  // 2x2 item where only (cx=0, cy=0) is occupied -> crops to 32x32
+  Domain::ItemType multi;
+  multi.width = 2;
+  multi.height = 2;
+  multi.layers = 1;
+  multi.sprite_ids = {1, 0, 0, 0};
+  auto cropped = UiSpriteFactory::composeItemFrame(&src, &multi, std::nullopt, 0);
+  require(cropped.width == 32 && cropped.height == 32,
+          "2x2 item with only one occupied cell should crop to 32x32");
+
+  // 1x1 sprite stays uncropped
+  Domain::ItemType single;
+  single.width = 1;
+  single.height = 1;
+  single.sprite_ids = {1};
+  auto uncropped = UiSpriteFactory::composeItemFrame(&src, &single, std::nullopt, 0);
+  require(uncropped.width == 32 && uncropped.height == 32,
+          "1x1 item must remain uncropped");
+
+  // Animated 2x1 item unions cell occupancy across frames so icon does not jump
+  Domain::ItemType anim_multi;
+  anim_multi.width = 2;
+  anim_multi.height = 1;
+  anim_multi.frames = 2;
+  anim_multi.sprite_ids = {1, 0, 0, 2}; // f0 occupies cx=0, f1 occupies cx=1
+  auto af0 = UiSpriteFactory::composeItemFrame(&src, &anim_multi, std::nullopt, 0);
+  auto af1 = UiSpriteFactory::composeItemFrame(&src, &anim_multi, std::nullopt, 1);
+  require(af0.width == 64 && af1.width == 64,
+          "Animated multi-tile icon must union cell occupancy across frames");
+
+  // Fallback to (0,0,0) when requested pattern is empty, and non-zero frame
+  Domain::ItemType fb;
+  fb.pattern_x = 2;
+  fb.frames = 2;
+  fb.sprite_ids = {3, 0, 2, 0}; // frame 0 empty, frame 1 px=0 has sprite 2
+  auto fbi = UiSpriteFactory::composeItemFrame(&src, &fb, std::nullopt, 0);
+  require(!fbi.empty() && fbi.rgba[1] == 255,
+          "composeItemFrame should fall back to non-zero frame");
+
+  // Transparent outfit background (alpha == 0, never #303030)
+  IO::DatItemFragment outfit_data;
+  outfit_data.id = 128;
+  outfit_data.width = 2;
+  outfit_data.height = 1;
+  outfit_data.layers = 1;
+  outfit_data.pattern_x = 1;
+  outfit_data.sprite_ids = {1, 3};
+  auto outfit_2x1 =
+      UiSpriteFactory::composeOutfitFrame(&src, &outfit_data, o0, 0, 0, false);
+  require(outfit_2x1.width == 64 && outfit_2x1.height == 32 &&
+              outfit_2x1.rgba[3] == 0,
+          "Empty outfit background pixels must be transparent (alpha==0)");
+
+  // FitSpriteInSlot aspect ratio preservation (2:1 and 1:2)
+  const auto fit_wide =
+      UI::Utils::FitSpriteInSlot(ImVec2(0, 0), ImVec2(48, 48), 64.0f, 32.0f);
+  require(std::abs((fit_wide.max_x - fit_wide.min_x) - 48.0f) < 0.01f &&
+              std::abs((fit_wide.max_y - fit_wide.min_y) - 24.0f) < 0.01f,
+          "2:1 FitSpriteInSlot must preserve aspect ratio (48x24)");
+  const auto fit_tall =
+      UI::Utils::FitSpriteInSlot(ImVec2(0, 0), ImVec2(48, 48), 32.0f, 64.0f);
+  require(std::abs((fit_tall.max_x - fit_tall.min_x) - 24.0f) < 0.01f &&
+              std::abs((fit_tall.max_y - fit_tall.min_y) - 48.0f) < 0.01f,
+          "1:2 FitSpriteInSlot must preserve aspect ratio (24x48)");
+
+  std::cout << "[PASS] UiSpriteFactory & FitSpriteInSlot\n";
+}
+
+} // namespace
+
+int main() {
+  try {
+    testFluidAndPatterns();
+    testItemFactoryAndBlending();
+    testSpriteFrameCache();
+    testUiSpriteFactoryAndFit();
+    std::cout << "ALL UiSpriteFactoryTests PASSED\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "TEST FAILED: " << e.what() << "\n";
+    return 1;
+  }
+}
