@@ -242,10 +242,9 @@ void runAllTests() {
 
   auto makePlayerState = []() {
     Domain::GamePreviewState st;
-    st.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
-    st.floor_fade = {Domain::FloorViewMode::Normal, 0, 50};
+    st.viewport = {15, 11};
+    st.floor_fade = {0, 50};
     st.lighting_enabled = false;
-    st.control_mode = Domain::PreviewControlMode::PlayerWalk;
     st.player.spawned = true;
     st.player.outfit.lookType = 128;
     st.player.outfit.lookMount = 901;

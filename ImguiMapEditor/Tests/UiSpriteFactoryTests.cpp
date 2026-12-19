@@ -347,6 +347,10 @@ void testMountOffsetXmlAndAppSettingsPersistence() {
                          .lookMountHead = 5, .lookMountBody = 6, .lookMountLegs = 7, .lookMountFeet = 8};
     app.previewNickname = "Knight Tester";
     app.previewSpeed = 418;
+    app.previewShowNameplate = false;
+    app.previewShowBars = false;
+    app.previewFloorFadeMs = 320;
+    app.previewUndergroundShadePercent = 75;
     app.saveToConfig(cfg);
     require(cfg.save(), "ConfigService::save failed");
   }
@@ -362,7 +366,9 @@ void testMountOffsetXmlAndAppSettingsPersistence() {
                 loaded.previewOutfit.lookMount == 370 && loaded.previewOutfit.lookMountHead == 5 &&
                 loaded.previewOutfit.lookMountBody == 6 && loaded.previewOutfit.lookMountLegs == 7 &&
                 loaded.previewOutfit.lookMountFeet == 8 &&
-                loaded.previewNickname == "Knight Tester" && loaded.previewSpeed == 418,
+                loaded.previewNickname == "Knight Tester" && loaded.previewSpeed == 418 &&
+                !loaded.previewShowNameplate && !loaded.previewShowBars &&
+                loaded.previewFloorFadeMs == 320 && loaded.previewUndergroundShadePercent == 75,
             "AppSettings preview profile TOML round-trip mismatch");
   }
   std::filesystem::remove(tmp_toml);

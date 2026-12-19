@@ -110,8 +110,12 @@ void testLightingPolicy() {
   require(!full_slider.is_dark && full_slider.intensity == 255,
           "100% client ambient underground must set is_dark=false");
 
-  // Player light presets + dark aura fallback
+  // Player light default (Torch) + presets + dark aura fallback
   Domain::PlayerLightConfig cfg;
+  require(cfg.preset == Domain::PlayerLightConfig::Preset::Torch,
+          "Default PlayerLightConfig preset must be Torch");
+  require(computeEffectivePlayerLight(7, {250, 215}, cfg) == Domain::WorldLight{7, 206},
+          "Default Torch player light mismatch");
   cfg.preset = Domain::PlayerLightConfig::Preset::Off;
   require(computeEffectivePlayerLight(7, {250, 215}, cfg) == Domain::WorldLight{0, 215},
           "Off in bright surface must return {0, 215}");
@@ -308,42 +312,41 @@ void testFloorVisibilityCalculator() {
 void testIngameFloorFade() {
   Rendering::IngameFloorFade fade;
   // Initial snap
-  auto u0 = fade.update(Domain::FloorViewMode::Fade, 500, 0, 7, 10, 10, 7, 0, 0);
+  auto u0 = fade.update(500, 0, 7, 10, 10, 7, 0, 0);
   require(u0.render_end_z == 0 && fade.getFloorAlpha(5) == 1.0f,
           "Initial update must snap immediately");
 
   // Walk 1 tile under roof -> first_vis 0 -> 6; floor 5 fades out over 500ms
-  (void)fade.update(Domain::FloorViewMode::Fade, 500, 6, 7, 11, 10, 7, 100, 0);
-  auto u_mid = fade.update(Domain::FloorViewMode::Fade, 500, 6, 7, 11, 10, 7, 300, 0);
+  (void)fade.update(500, 6, 7, 11, 10, 7, 100, 0);
+  auto u_mid = fade.update(500, 6, 7, 11, 10, 7, 300, 0);
   require(std::fabs(fade.getFloorAlpha(5) - 0.6f) < 0.02f,
           "Floor 5 alpha should be ~0.6 after 200/500ms fade out");
   require(fade.isFloorFadingOut(5), "Floor 5 must report isFloorFadingOut=true mid-fade");
   require(u_mid.render_end_z == 0, "render_end_z must extend while roofs are still fading");
 
   // Mid-fade reversal back to open sky (first_vis 6 -> 0) stays continuous at ~0.6
-  (void)fade.update(Domain::FloorViewMode::Fade, 500, 0, 7, 10, 10, 7, 300, 0);
+  (void)fade.update(500, 0, 7, 10, 10, 7, 300, 0);
   require(std::fabs(fade.getFloorAlpha(5) - 0.6f) < 0.02f,
           "Mid-fade reversal must preserve continuous alpha (~0.6)");
-  (void)fade.update(Domain::FloorViewMode::Fade, 500, 0, 7, 10, 10, 7, 500, 0);
+  (void)fade.update(500, 0, 7, 10, 10, 7, 500, 0);
   require(std::fabs(fade.getFloorAlpha(5) - 1.0f) < 0.01f,
           "Reversed fade should reach 1.0 after remaining 200ms");
 
   // Instant snap on teleport (dist >= 3)
-  (void)fade.update(Domain::FloorViewMode::Fade, 500, 6, 7, 20, 10, 7, 600, 0);
+  (void)fade.update(500, 6, 7, 20, 10, 7, 600, 0);
   require(fade.getFloorAlpha(5) == 0.0f && !fade.isFloorFadingOut(5),
           "Teleport dist >= 3 must snap instantly");
 
   // Instant snap on z change
-  (void)fade.update(Domain::FloorViewMode::Fade, 500, 8, 10, 20, 10, 8, 700, 8);
+  (void)fade.update(500, 8, 10, 20, 10, 8, 700, 8);
   require(fade.getFloorAlpha(8) == 1.0f && fade.getFloorAlpha(7) == 0.0f,
           "Floor z change must snap instantly");
 
-  // AlwaysTransparent mode
-  auto ut = fade.update(Domain::FloorViewMode::AlwaysTransparent, 500, 6, 7, 20, 10, 7, 800, 0);
-  require(ut.render_end_z == 0 && fade.isFloorTransparentMode(5) &&
-              std::fabs(fade.getFloorAlpha(5) - Rendering::IngameFloorFade::TRANSPARENT_FAR_ALPHA) < 0.01f,
-          "AlwaysTransparent must render upper floors at TRANSPARENT_FAR_ALPHA");
-  std::cout << "[PASS] IngameFloorFade (reversal, snaps, isFloorFadingOut, AlwaysTransparent)\n";
+  // Instant snap when duration == 0
+  (void)fade.update(0, 0, 7, 20, 10, 8, 800, 0);
+  require(fade.getFloorAlpha(5) == 1.0f && !fade.isFloorFadingOut(5),
+          "fade_duration_ms=0 must snap instantly");
+  std::cout << "[PASS] IngameFloorFade (reversal, snaps, isFloorFadingOut, duration=0)\n";
 }
 
 } // namespace

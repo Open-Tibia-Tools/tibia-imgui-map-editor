@@ -42,14 +42,10 @@ std::unique_ptr<Domain::Item> makeItem(const Domain::ItemType &type,
   return item;
 }
 
-void fillFlatGround(Domain::ChunkedMap &map, int x0, int y0, int x1, int y1,
-                    int16_t z, const Domain::ItemType &ground_type) {
-  for (int y = y0; y <= y1; ++y) {
-    for (int x = x0; x <= x1; ++x) {
-      map.getOrCreateTile(x, y, z)->emplaceGround(
-          static_cast<uint16_t>(ground_type.server_id), &ground_type);
-    }
-  }
+void fillFlatGround(Domain::ChunkedMap &map, int x0, int y0, int x1, int y1, int16_t z, const Domain::ItemType &gt) {
+  for (int y = y0; y <= y1; ++y)
+    for (int x = x0; x <= x1; ++x)
+      map.getOrCreateTile(x, y, z)->emplaceGround(static_cast<uint16_t>(gt.server_id), &gt);
 }
 
 void testItemXmlAndResolver() {
@@ -90,9 +86,8 @@ void testItemXmlAndResolver() {
           "ItemXmlReader failed to load 7 test items: " + res.error);
 
   auto findFrag = [&](uint16_t id) -> const IO::XmlItemFragment & {
-    for (const auto &f : res.items) {
+    for (const auto &f : res.items)
       if (f.server_id == id) return f;
-    }
     throw std::runtime_error("Missing XML fragment id=" + std::to_string(id));
   };
 
@@ -184,7 +179,22 @@ void testOutfitColorsAndSpeedLawAndAnimation() {
   require(!rf_d_idle.use_walking_group && rf_d_idle.frame == 1, "Dual idle duration mismatch");
   require(rf_d_walk.use_walking_group && rf_d_walk.frame == 1, "Dual walk duration mismatch");
   require(!rf_d_pause.use_walking_group && rf_d_pause.frame == 1, "Dual diagonal pause must use idle");
-  std::cout << "[PASS] OutfitColors, StepDuration speed laws & CreatureAnimation\n";
+
+  IO::DatItemFragment dual2;
+  dual2.has_frame_groups = true; dual2.idle_frames = 1;
+  dual2.walk_frames = 2; dual2.walk_sprite_ids = {1, 2};
+  const int64_t step_220 = PreviewPlayerSimulator::computeStepDurationMs(220, 150, 1098, false);
+  auto rf_d2_early = Rendering::CreatureAnimation::resolveWalkingFrame(dual2, true, false, 1098, step_220, 100, 0);
+  auto rf_d2_next = Rendering::CreatureAnimation::resolveWalkingFrame(dual2, true, false, 1098, step_220, 250, 0);
+  require(rf_d2_early.use_walking_group && rf_d2_early.frame == 0 &&
+              rf_d2_next.use_walking_group && rf_d2_next.frame == 1,
+          "2-frame dual-group outfit must cap foot delay at 205ms");
+  const auto vp_min = Domain::sanitizeViewportConfig({3, 3});
+  const auto vp_max = Domain::sanitizeViewportConfig({50, 50});
+  require(vp_min.visible_width == 15 && vp_min.visible_height == 11 &&
+              vp_max.visible_width == 33 && vp_max.visible_height == 33,
+          "sanitizeViewportConfig bounds mismatch (15x11..33x33)");
+  std::cout << "[PASS] OutfitColors, StepDuration speed laws, CreatureAnimation & Viewport bounds\n";
 }
 
 void testPathfinder() {
@@ -404,31 +414,31 @@ void testTraversalAndRmbAndSimulator() {
       state, map, nullptr, 860, state.player.step_duration_ms);
 
   // Auto-walk RMB to closed door 4 tiles away -> opens on arrival within dist <= 1
-  state.player.opened_preview_tiles.clear();
-  state.player.pos = {6, 14, 7};
-  require(PreviewPlayerSimulator::requestRmbInteract(state, {2, 14, 7}, map, nullptr, 860),
-          "requestRmbInteract auto-walk failed");
-  for (int i = 0; i < 40 && !state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})); ++i) {
+  state.player.opened_preview_tiles.clear(); state.player.pos = {6, 14, 7};
+  require(PreviewPlayerSimulator::requestRmbInteract(state, {2, 14, 7}, map, nullptr, 860), "requestRmbInteract auto-walk failed");
+  for (int i = 0; i < 40 && !state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})); ++i)
     PreviewPlayerSimulator::update(state, map, nullptr, 860, 200);
-  }
-  require(state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})),
-          "requestRmbInteract did not auto-walk and execute door toggle");
+  require(state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})), "requestRmbInteract did not execute door toggle");
 
   // no_clip bypasses collisions/triggers and clamps changeFloorNoClip to [0..15]
-  state.player.no_clip = true;
-  state.player.pos = {20, 10, 7}; // stair_down tile
-  require(PreviewPlayerSimulator::requestStep(state, DIR_EAST, map, nullptr, 860),
-          "no_clip step failed");
+  state.player.no_clip = true; state.player.pos = {20, 10, 7};
+  require(PreviewPlayerSimulator::requestStep(state, DIR_EAST, map, nullptr, 860), "no_clip step failed");
   PreviewPlayerSimulator::changeFloorNoClip(state, -100);
   require(state.player.pos.z == 0, "changeFloorNoClip must clamp to 0");
   PreviewPlayerSimulator::changeFloorNoClip(state, 100);
   require(state.player.pos.z == 15, "changeFloorNoClip must clamp to 15");
 
+  // Direct elevation snap (no smooth interpolation mid-step)
+  map.getOrCreateTile(5, 13, 7)->addItem(makeItem(parcel));
   Domain::GamePreviewState smooth_state;
   smooth_state.player.pos = {5, 14, 7}; smooth_state.player.spawned = true; smooth_state.player.speed = 220;
   require(PreviewPlayerSimulator::requestStep(smooth_state, DIR_NORTH, map, nullptr, 860), "Smooth step north failed");
+  require(std::fabs(smooth_state.player.current_elevation - 10.0f) < 0.01f,
+          "Elevation must snap immediately to target tile elevation");
   const int64_t card_ms = smooth_state.player.cardinal_duration_ms;
   PreviewPlayerSimulator::update(smooth_state, map, nullptr, 860, card_ms / 3, DIR_NORTH);
+  require(std::fabs(smooth_state.player.current_elevation - 10.0f) < 0.01f,
+          "Elevation must remain snapped mid-step");
   const float expected_rem = 32.0f * (1.0f - static_cast<float>(card_ms / 3) / static_cast<float>(card_ms));
   require(std::fabs(smooth_state.player.walk_offset_y - expected_rem) < 0.05f &&
               std::fabs(smooth_state.player.walk_offset_y - std::round(smooth_state.player.walk_offset_y)) > 0.01f,

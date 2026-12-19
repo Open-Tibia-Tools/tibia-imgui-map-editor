@@ -181,13 +181,22 @@ void testIsolationUndergroundLightingAndPresets() {
   Rendering::Framebuffer fbo;
   Rendering::AnimationTicks ticks{};
 
-  // 1. Viewport presets: exact odd visible_w x visible_h and draw = visible + (3,3)
+  // 1. Viewport bounds [15..33] x [11..33] odd snapping & Classic geometry (draw = visible + (3,3))
+  const auto vp_min = Domain::sanitizeViewportConfig({3, 3});
+  require(vp_min.visible_width == 15 && vp_min.visible_height == 11,
+          "Viewport min must clamp to 15x11");
+  const auto vp_even = Domain::sanitizeViewportConfig({16, 12});
+  require(vp_even.visible_width == 17 && vp_even.visible_height == 13,
+          "Even viewport dims must round up to odd");
+  const auto vp_max = Domain::sanitizeViewportConfig({50, 50});
+  require(vp_max.visible_width == 33 && vp_max.visible_height == 33,
+          "Viewport max must clamp to 33x33");
   for (const auto &cfg : std::vector<Domain::ViewportConfig>{
-           {15, 11, Domain::ViewportAspectMode::Classic},
-           {19, 15, Domain::ViewportAspectMode::Classic},
-           {15, 11, Domain::ViewportAspectMode::FillCrop},
-           {15, 11, Domain::ViewportAspectMode::Widescreen}}) {
+           {15, 11}, {19, 15}, {33, 33}}) {
     const auto crop = preview.computeGeometry(cfg, 800, 450);
+    require(crop.visible_w_tiles == cfg.visible_width &&
+                crop.visible_h_tiles == cfg.visible_height,
+            "Classic viewport must keep exact configured visible dims");
     require((crop.visible_w_tiles % 2) == 1 && (crop.visible_h_tiles % 2) == 1,
             "Viewport visible dims must be odd");
     require(crop.draw_w_tiles == crop.visible_w_tiles + 3 &&
@@ -197,17 +206,16 @@ void testIsolationUndergroundLightingAndPresets() {
                 crop.fbo_height_px == crop.draw_h_tiles * 32,
             "Viewport FBO pixel dimensions mismatch");
   }
-  require(preview.computeGeometry({15, 11, Domain::ViewportAspectMode::Widescreen}, 800, 450)
-              .visible_w_tiles == 19,
-          "Widescreen 16:9 with h=11 should produce odd width 19");
-  std::cout << "[PASS] Viewport presets (15x11, 19x15, Classic/FillCrop/Widescreen)\n";
+  require(Domain::GamePreviewState{}.player.light.preset ==
+              Domain::PlayerLightConfig::Preset::Torch,
+          "Default player light preset must be Torch");
+  std::cout << "[PASS] Viewport bounds (15x11..33x33 Classic) & default Torch light\n";
 
   // 2. Editor ViewSettings isolation (bit-exact OFF vs all editor overlays ON)
   Domain::GamePreviewState pstate;
-  pstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
-  pstate.floor_fade = {Domain::FloorViewMode::Normal, 0};
+  pstate.viewport = {15, 11};
+  pstate.floor_fade = {0, 50};
   pstate.lighting_enabled = false;
-  pstate.control_mode = Domain::PreviewControlMode::FollowCursor;
   pstate.locked_pos = {100, 100, 7};
 
   const auto c_iso = preview.computeGeometry(pstate.viewport, 480, 352);
@@ -280,12 +288,11 @@ void testIsolationUndergroundLightingAndPresets() {
   light_map.getTile(98, 98, 7)->addItem(std::move(torch));
 
   Domain::GamePreviewState lstate;
-  lstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
-  lstate.floor_fade = {Domain::FloorViewMode::Normal, 0};
+  lstate.viewport = {15, 11};
+  lstate.floor_fade = {0, 50};
   lstate.lighting_enabled = true;
   lstate.server_light = {0, 215};
   lstate.client_ambient_percent = 0;
-  lstate.control_mode = Domain::PreviewControlMode::PlayerWalk;
   lstate.player.pos = {100, 100, 6};
   lstate.player.spawned = true;
   lstate.player.light.preset = Domain::PlayerLightConfig::Preset::Off;
@@ -406,10 +413,9 @@ void testIsolationUndergroundLightingAndPresets() {
 
   Rendering::IngamePreviewRenderer preview_cd(batch, sm, &p_cd);
   Domain::GamePreviewState wstate;
-  wstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
-  wstate.floor_fade = {Domain::FloorViewMode::Normal, 0, 50};
+  wstate.viewport = {15, 11};
+  wstate.floor_fade = {0, 50};
   wstate.lighting_enabled = false;
-  wstate.control_mode = Domain::PreviewControlMode::PlayerWalk;
   wstate.player.pos = {100, 99, 7}; wstate.player.spawned = true;
   wstate.player.walking = true; wstate.player.walk_offset_y = 24.0f;
   wstate.player.outfit.lookType = 0; wstate.player.outfit.lookItem = 105;
@@ -439,7 +445,7 @@ void testIsolationUndergroundLightingAndPresets() {
   std::cout << "[PASS] Opened door renders real opaque open-door sprite\n";
 
   walk_map.removeTile(102, 100, 8);
-  wstate.control_mode = Domain::PreviewControlMode::FollowCursor; wstate.locked_pos = {100, 100, 8};
+  wstate.locked_pos = {100, 100, 8};
   preview_cd.resetFloorFade();
   fbo.bind();
   const auto c_ug50 = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
