@@ -345,6 +345,7 @@ set(UI_SOURCES
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
     UI/PreferencesDialog.cpp
+    UI/PreferencesDialogEditorSections.cpp
     UI/PreferencesDialogTabs.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
     UI/Ribbon/Panels/EditPanel.cpp

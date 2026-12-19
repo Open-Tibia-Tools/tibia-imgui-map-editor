@@ -292,6 +292,8 @@ void PreferencesDialog::renderEditorTab() {
       ImGui::SetTooltip("Debounce interval for refreshing dirty minimap chunks while editing.");
     ImGui::Spacing();
   }
+
+  renderIngamePreviewSection();
 }
 
 void PreferencesDialog::renderSecondaryClientTab() {
