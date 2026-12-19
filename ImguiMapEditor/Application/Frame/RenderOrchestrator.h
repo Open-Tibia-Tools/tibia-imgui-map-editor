@@ -12,6 +12,7 @@ class GlfwWindow;
 } // namespace Platform
 
 namespace Services {
+struct AppSettings;
 class ConfigService;
 struct ViewSettings;
 } // namespace Services
@@ -85,6 +86,7 @@ public:
     ClientVersionManager *version_manager = nullptr;
 
     // Services
+    Services::AppSettings *app_settings = nullptr;
     Services::ConfigService *config = nullptr;
     Services::ViewSettings *view_settings = nullptr;
 

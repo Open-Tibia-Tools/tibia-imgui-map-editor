@@ -38,6 +38,7 @@
 #include "UI/Widgets/TilesetWidget.h"
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Windows/MinimapWindow.h"
 // Utilities
 #include "Presentation/NotificationHelper.h"
 namespace MapEditor {
@@ -62,6 +63,7 @@ bool Application::initialize() {
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
   dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
   dialogs_.preferences.setAppSettings(&settings_registry_->getAppSettings());
+  dialogs_.preferences.setViewSettings(&settings_registry_->getViewSettings());
   dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
   dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
@@ -178,6 +180,7 @@ void Application::wireCallbacks() {
       .version_manager = &version_manager_,
       .tab_manager = &tab_manager_,
       // Services
+      .app_settings = &settings_registry_->getAppSettings(),
       .config = &settings_registry_->getConfig(),
       .versions = &settings_registry_->getVersionRegistry(),
       .recent = &settings_registry_->getRecentLocations(),
@@ -199,6 +202,7 @@ void Application::wireCallbacks() {
       .brush_controller = &brush_system_->getController(),
       // Dialogs (via container)
       .unsaved_modal = &dialogs_.unsaved_changes,
+      .export_minimap = &dialogs_.export_minimap,
       .import_map = &dialogs_.import_map,
       .import_monsters = &dialogs_.import_monsters,
       .preferences = &dialogs_.preferences,
@@ -241,12 +245,14 @@ void Application::wireCallbacks() {
             Presentation::showNotification(type, message);
           }};
 
-  // Wire session-destroy callback to evict cached search results
-  if (session_lifecycle_ && ui_.search_controller) {
+  // Wire session-destroy callback to evict cached search and minimap results
+  if (session_lifecycle_) {
     session_lifecycle_->setSessionDestroyCallback(
-        [sc = ui_.search_controller.get()](const AppLogic::EditorSession& session) {
-          if (auto* map = session.getMap()) {
-            sc->forgetSessionMap(map);
+        [sc = ui_.search_controller.get(), mm = ui_.minimap_window.get()](
+            const AppLogic::EditorSession &session) {
+          if (auto *map = session.getMap()) {
+            if (sc) sc->forgetSessionMap(map);
+            if (mm) mm->forgetMap(map);
           }
         });
   }
@@ -304,6 +310,8 @@ void Application::shutdown() {
         *settings_registry_, platform_manager_, version_manager_);
   }
 
+  if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
+  dialogs_.edit_towns.releaseGpuResources();
   platform_manager_.shutdown();
   spdlog::info("Application shutdown complete");
 }
@@ -421,6 +429,7 @@ void Application::render() {
       .tab_manager = &tab_manager_,
       .version_manager = &version_manager_,
       // Services
+      .app_settings = &settings_registry_->getAppSettings(),
       .config = &settings_registry_->getConfig(),
       .view_settings = &settings_registry_->getViewSettings(),
       // Rendering

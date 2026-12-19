@@ -1,111 +1,107 @@
 #pragma once
-#include "Rendering/Minimap/MinimapRenderer.h"
+
+#include "Domain/MinimapViewState.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
-#include "Domain/Position.h"
+#include "Rendering/Minimap/MinimapRenderer.h"
+#include <cstdint>
+#include <functional>
 #include <imgui.h>
 #include <memory>
-#include <functional>
 
 namespace MapEditor {
 
 namespace Domain {
-    class ChunkedMap;
+class ChunkedMap;
 }
 
 namespace Services {
-    class ClientDataService;
-}
-
-namespace AppLogic {
-    class EditorSession;  // Forward declaration
-}
+class ClientDataService;
+struct ViewSettings;
+} // namespace Services
 
 namespace UI {
 
-/**
- * Callback for viewport sync when user clicks on minimap
- */
-using ViewportSyncCallback = std::function<void(int32_t x, int32_t y, int16_t z)>;
+using ViewportSyncCallback =
+    std::function<void(int32_t x, int32_t y, int16_t z)>;
 
 /**
- * ImGui-based minimap window with RME-style controls.
- * Features:
- * - Zoom buttons (1:1, 1:2, 1:4, 1:8, 1:16)
- * - Floor up/down buttons
- * - Click-to-center main viewport
+ * Floating/dockable ImGui minimap window matching main map canvas controls:
+ * - LMB click: jump main camera to tile on minimap floor
+ * - MMB drag: pan minimap (detaches main-camera tracking)
+ * - Scroll wheel: cursor-anchored zoom across 16 steps
+ * - Ctrl+Scroll wheel: step minimap floor independently (+wheel deeper)
+ * - RMB click: lightweight context menu
+ * - Focused Arrow keys / PageUp / PageDown: pan / step floor
+ * Renders only the map bounds border and main-camera viewport rectangle (no markers).
  */
 class MinimapWindow {
 public:
-    MinimapWindow();
-    ~MinimapWindow();
-    
-    /**
-     * Set map and client data sources
-     */
-    void setMap(Domain::ChunkedMap* map, Services::ClientDataService* clientData);
-    
-    /**
-     * Set callback for syncing main viewport on click
-     */
-    void setViewportSyncCallback(ViewportSyncCallback callback);
-    
-    /**
-     * Sync minimap view with main camera position
-     */
-    void syncWithCamera(int32_t x, int32_t y, int16_t floor);
-    
-    /**
-     * Render the minimap window
-     * @param p_visible Optional visibility flag for ImGui to manage
-     */
-    void render(bool* p_visible = nullptr);
-    
-    /**
-     * Window visibility
-     */
-    bool isVisible() const { return visible_; }
-    void setVisible(bool visible) { visible_ = visible; }
-    void toggleVisible() { visible_ = !visible_; }
-    
-    /**
-     * Get current floor (independent from main view)
-     */
-    int16_t getCurrentFloor() const { return renderer_.getFloor(); }
-    
-    /**
-     * Save current minimap state to session for tab switching
-     */
-    void saveState(AppLogic::EditorSession& session);
-    
-    /**
-     * Restore minimap state from session after tab switch
-     */
-    void restoreState(const AppLogic::EditorSession& session);
+  MinimapWindow() = default;
+  ~MinimapWindow() = default;
+
+  void setMap(Domain::ChunkedMap *map, Services::ClientDataService *client_data);
+  void forgetMap(const Domain::ChunkedMap *map);
+  void releaseGpuResources();
+
+  void setViewSettings(Services::ViewSettings *settings) {
+    view_settings_ = settings;
+  }
+  void setViewportSyncCallback(ViewportSyncCallback callback) {
+    viewport_sync_callback_ = std::move(callback);
+  }
+  void setExportMinimapCallback(std::function<void()> callback) {
+    on_export_minimap_ = std::move(callback);
+  }
+
+  void syncWithCamera(float vis_center_x, float vis_center_y, int16_t cam_floor,
+                      float vis_tiles_w, float vis_tiles_h);
+
+  void render(bool *p_visible = nullptr);
+
+  void saveState(Domain::MinimapViewState &state) const;
+  void restoreState(const Domain::MinimapViewState &state);
 
 private:
-    void renderToolbar();
-    void renderMinimapImage();
-    void handleMouseClick();
-    
-    Rendering::MinimapRenderer renderer_;
-    std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
-    
-    ViewportSyncCallback viewport_sync_callback_;
-    
-    bool visible_ = true;
-    
-    // Cached viewport info for overlay
-    int32_t main_camera_x_ = 0;
-    int32_t main_camera_y_ = 0;
-    int16_t last_synced_floor_ = 7;  // Track last floor to detect main map floor changes
-    int main_viewport_width_ = 0;
-    int main_viewport_height_ = 0;
-    
-    // Drag state for panning
-    bool is_dragging_ = false;
-    ImVec2 drag_start_screen_{0, 0};
-    int32_t drag_start_center_x_ = 0;
-    int32_t drag_start_center_y_ = 0;
+  void renderToolbar();
+  void renderCanvasAndOverlays();
+  void renderContextMenu();
+  void renderFooter(bool hovered, int32_t hover_x, int32_t hover_y);
+  void savePngSnapshot();
+  void centerOnCamera();
+
+  Rendering::MinimapRenderer renderer_;
+  std::unique_ptr<Rendering::ChunkedMapMinimapSource> data_source_;
+  Domain::ChunkedMap *current_map_ = nullptr;
+  Services::ClientDataService *current_client_data_ = nullptr;
+  Services::ViewSettings *view_settings_ = nullptr;
+
+  ViewportSyncCallback viewport_sync_callback_;
+  std::function<void()> on_export_minimap_;
+
+  // Main camera state (parallax-adjusted visible center & span in tiles)
+  float main_vis_center_x_ = 0.0f;
+  float main_vis_center_y_ = 0.0f;
+  float main_vis_tiles_w_ = 0.0f;
+  float main_vis_tiles_h_ = 0.0f;
+  int16_t main_camera_floor_ = 7;
+
+  float last_synced_cam_x_ = 0.0f;
+  float last_synced_cam_y_ = 0.0f;
+  int16_t last_synced_floor_ = -1;
+  bool has_synced_once_ = false;
+  bool just_restored_ = false;
+  bool tracking_main_camera_ = true;
+  bool sync_camera_zoom_ = false;
+
+  // Canvas & interaction state
+  int last_canvas_w_ = 256;
+  int last_canvas_h_ = 256;
+  bool mmb_panning_ = false;
+
+  // Context menu target tile
+  int32_t rmb_world_x_ = 0;
+  int32_t rmb_world_y_ = 0;
+  int16_t rmb_floor_ = 7;
 };
 
 } // namespace UI

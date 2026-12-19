@@ -100,6 +100,7 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
     item.armor = server_item.armor;
     item.charges = server_item.charges;
     item.rotateTo = server_item.rotateTo;
+    item.minimap_color = server_item.minimap_color;
     
     // Copy flags
     item.flags = server_item.flags;

@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/CopyBuffer.h"
 #include "Domain/MapInstance.h"
+#include "Domain/MinimapViewState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
@@ -127,20 +128,15 @@ public:
     int ambient_light = 128;
     // Per-map window visibility
     bool show_ingame_box = false;
-    bool show_minimap = false;
   };
   ViewState &getViewState() { return view_state_; }
   const ViewState &getViewState() const { return view_state_; }
 
   // Minimap state (preserved when switching tabs)
-  struct MinimapState {
-    int32_t center_x = 0;
-    int32_t center_y = 0;
-    int16_t floor = 7;
-    int zoom_level = 2; // 1:1=0, 1:2=1, 1:4=2, 1:8=3, 1:16=4
-  };
-  MinimapState &getMinimapState() { return minimap_state_; }
-  const MinimapState &getMinimapState() const { return minimap_state_; }
+  Domain::MinimapViewState &getMinimapState() { return minimap_state_; }
+  const Domain::MinimapViewState &getMinimapState() const {
+    return minimap_state_;
+  }
 
   // Ingame preview state (preserved when switching tabs)
   struct IngamePreviewState {
@@ -190,7 +186,7 @@ private:
   std::vector<Domain::CopyBuffer::CopiedTile> paste_preview_;
 
   ViewState view_state_;
-  MinimapState minimap_state_;
+  Domain::MinimapViewState minimap_state_;
   IngamePreviewState ingame_preview_state_;
   BrowseTileState browse_tile_state_;
 

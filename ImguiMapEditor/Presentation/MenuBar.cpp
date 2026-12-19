@@ -76,7 +76,7 @@ void MenuBar::renderFileMenu() {
 
     ImGui::Separator();
 
-    // Import submenu
+    // Import & Export submenus
     if (ImGui::BeginMenu(ICON_FA_FILE_IMPORT " Import", has_session)) {
       if (ImGui::MenuItem(ICON_FA_MAP " Import Map...")) {
         if (on_import_map_) on_import_map_();
@@ -84,6 +84,10 @@ void MenuBar::renderFileMenu() {
       if (ImGui::MenuItem(ICON_FA_GHOST " Import Monsters/NPC...")) {
         if (on_import_monsters_) on_import_monsters_();
       }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(ICON_FA_FILE_EXPORT " Export", has_session)) {
+      if (ImGui::MenuItem(ICON_FA_MAP " Export Minimap...") && on_export_minimap_) on_export_minimap_();
       ImGui::EndMenu();
     }
 
@@ -318,6 +322,8 @@ void MenuBar::renderViewMenu() {
                     &view_settings_.show_ingame_box);
     ImGui::MenuItem("Show Minimap", formatShortcut(SHOW_MINIMAP).c_str(),
                     &view_settings_.show_minimap_window);
+    ImGui::MenuItem("Show as Minimap", formatShortcut(SHOW_AS_MINIMAP).c_str(),
+                    &view_settings_.show_as_minimap);
     ImGui::MenuItem("Show Browse Tile", formatShortcut(SHOW_BROWSE_TILE).c_str(),
                     &view_settings_.show_browse_tile);
     ImGui::MenuItem(ICON_FA_PAINTBRUSH " Brush Settings", nullptr,

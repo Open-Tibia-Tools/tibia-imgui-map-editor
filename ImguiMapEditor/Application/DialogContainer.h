@@ -1,5 +1,6 @@
 #pragma once
 #include "UI/Dialogs/UnsavedChangesModal.h"
+#include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/PreferencesDialog.h"
@@ -8,6 +9,7 @@
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/TownPickController.h"
@@ -20,6 +22,7 @@ namespace MapEditor {
 struct DialogContainer {
     // File menu dialogs
     UI::UnsavedChangesModal unsaved_changes;
+    UI::ExportMinimapDialog export_minimap;
     UI::ImportMapDialog import_map;
     UI::ImportMonstersDialog import_monsters;
     UI::PreferencesDialog preferences;
@@ -32,6 +35,7 @@ struct DialogContainer {
     
     // Dialog controllers (Phase 3)
     Presentation::ClientConfigurationController client_config_controller;
+    Presentation::ExportMinimapController export_minimap_controller;
     Presentation::ImportMapController import_controller;
     Presentation::CleanupController cleanup_controller;
     Presentation::TownPickController town_pick_controller;

@@ -1,287 +1,414 @@
 #include "MinimapWindow.h"
-#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Services/ClientDataService.h"
-#include "Application/EditorSession.h"
-#include "Input/Hotkeys.h"
+#include "Presentation/NotificationHelper.h"
+#include "Services/Map/MinimapExportService.h"
+#include "Services/ViewSettings.h"
+#include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <imgui.h>
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <nfd.hpp>
+#include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace UI {
 
-MinimapWindow::MinimapWindow() = default;
+void MinimapWindow::setMap(Domain::ChunkedMap *map,
+                           Services::ClientDataService *client_data) {
+  if (current_map_ == map && current_client_data_ == client_data) {
+    return;
+  }
+  current_map_ = map;
+  current_client_data_ = client_data;
 
-void MinimapWindow::setMap(Domain::ChunkedMap* map, Services::ClientDataService* clientData) {
-    if (map && clientData) {
-        data_source_ = std::make_unique<Rendering::ChunkedMapMinimapSource>(map, clientData);
-        renderer_.setDataSource(data_source_.get());
-    } else {
-        data_source_.reset();
-        renderer_.setDataSource(nullptr);
-    }
+  if (map) {
+    data_source_ =
+        std::make_unique<Rendering::ChunkedMapMinimapSource>(map, client_data);
+    renderer_.setDataSource(data_source_.get());
+    renderer_.forceRefresh();
+    has_synced_once_ = false;
+  } else {
+    data_source_.reset();
+    renderer_.setDataSource(nullptr);
+    has_synced_once_ = false;
+  }
 }
 
-void MinimapWindow::setViewportSyncCallback(ViewportSyncCallback callback) {
-    viewport_sync_callback_ = std::move(callback);
+void MinimapWindow::forgetMap(const Domain::ChunkedMap *map) {
+  if (!map) {
+    return;
+  }
+  renderer_.forgetMap(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(map)));
+  if (current_map_ == map) {
+    current_map_ = nullptr;
+    current_client_data_ = nullptr;
+    data_source_.reset();
+    renderer_.setDataSource(nullptr);
+    has_synced_once_ = false;
+  }
 }
 
-void MinimapWindow::syncWithCamera(int32_t x, int32_t y, int16_t floor) {
-    // Only sync when main camera position/floor actually changes
-    bool position_changed = (x != main_camera_x_) || (y != main_camera_y_);
-    bool floor_changed = (floor != last_synced_floor_);
-    
-    main_camera_x_ = x;
-    main_camera_y_ = y;
-    
-    // Sync minimap when main map changes (not every frame)
-    if (position_changed) {
-        renderer_.setViewCenter(x, y);
-    }
-    if (floor_changed) {
-        renderer_.setFloor(floor);
-        last_synced_floor_ = floor;
-    }
+void MinimapWindow::releaseGpuResources() { renderer_.releaseGpuResources(); }
+
+void MinimapWindow::centerOnCamera() {
+  renderer_.setViewCenter(main_vis_center_x_, main_vis_center_y_);
+  renderer_.setFloor(main_camera_floor_);
+  tracking_main_camera_ = true;
 }
 
-void MinimapWindow::render(bool* p_visible) {
-    // Use external visibility flag if provided, otherwise use internal one
-    bool* vis_ptr = p_visible ? p_visible : &visible_;
-    
-    if (p_visible && !*p_visible) return;
+void MinimapWindow::syncWithCamera(float vis_center_x, float vis_center_y,
+                                   int16_t cam_floor, float vis_tiles_w,
+                                   float vis_tiles_h) {
+  main_vis_center_x_ = vis_center_x;
+  main_vis_center_y_ = vis_center_y;
+  main_vis_tiles_w_ = vis_tiles_w;
+  main_vis_tiles_h_ = vis_tiles_h;
+  main_camera_floor_ = cam_floor;
 
-    ImGui::SetNextWindowSize(ImVec2(Config::UI::MINIMAP_WINDOW_W, Config::UI::MINIMAP_WINDOW_H), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Minimap", vis_ptr)) {
-        ImGui::End();
-        return;
+  if (just_restored_) {
+    last_synced_cam_x_ = vis_center_x;
+    last_synced_cam_y_ = vis_center_y;
+    last_synced_floor_ = cam_floor;
+    has_synced_once_ = true;
+    just_restored_ = false;
+    return;
+  }
+
+  const bool moved =
+      !has_synced_once_ ||
+      std::abs(vis_center_x - last_synced_cam_x_) > 0.01f ||
+      std::abs(vis_center_y - last_synced_cam_y_) > 0.01f ||
+      cam_floor != last_synced_floor_;
+
+  if (moved) {
+    last_synced_cam_x_ = vis_center_x;
+    last_synced_cam_y_ = vis_center_y;
+    last_synced_floor_ = cam_floor;
+    has_synced_once_ = true;
+    if (tracking_main_camera_) {
+      renderer_.setViewCenter(vis_center_x, vis_center_y);
+      renderer_.setFloor(cam_floor);
     }
-    
+  }
+}
+
+void MinimapWindow::saveState(Domain::MinimapViewState &state) const {
+  state.center_x = renderer_.getCenterX();
+  state.center_y = renderer_.getCenterY();
+  state.floor = renderer_.getFloor();
+  state.zoom_step = renderer_.getZoomStep();
+  state.show_all_floors = renderer_.isShowAllFloors();
+  state.tracking_main_camera = tracking_main_camera_;
+  state.sync_camera_zoom = sync_camera_zoom_;
+  state.initialized = true;
+}
+
+void MinimapWindow::restoreState(const Domain::MinimapViewState &state) {
+  if (!state.initialized) {
+    tracking_main_camera_ = true;
+    sync_camera_zoom_ = false;
+    has_synced_once_ = false;
+    just_restored_ = false;
+    return;
+  }
+  renderer_.setViewCenter(state.center_x, state.center_y);
+  renderer_.setFloor(state.floor);
+  renderer_.setZoomStep(state.zoom_step);
+  renderer_.setShowAllFloors(state.show_all_floors);
+  tracking_main_camera_ = state.tracking_main_camera;
+  sync_camera_zoom_ = state.sync_camera_zoom;
+  just_restored_ = true;
+}
+
+void MinimapWindow::render(bool *p_visible) {
+  if (p_visible && !*p_visible) {
+    return;
+  }
+
+  if (view_settings_) {
+    renderer_.setUpdateDelayMs(view_settings_->minimap_update_delay_ms);
+  }
+
+  ImGui::SetNextWindowSize(ImVec2(300, 320), ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(220, 200),
+                                      ImVec2(FLT_MAX, FLT_MAX));
+
+  const ImGuiWindowFlags flags =
+      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+  if (ImGui::Begin(ICON_FA_MAP " Minimap###MinimapWindow", p_visible, flags)) {
     renderToolbar();
-    renderMinimapImage();
-    
-    ImGui::End();
-}
-
-void MinimapWindow::renderToolbar() {
-    // Zoom controls with +/- buttons
-    if (ImGui::SmallButton(ICON_FA_MAGNIFYING_GLASS_MINUS)) {
-        renderer_.zoomOut();
-    }
-    ImGui::SameLine();
-    ImGui::Text("%s", renderer_.getZoomString().c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton(ICON_FA_MAGNIFYING_GLASS_PLUS)) {
-        renderer_.zoomIn();
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled(ICON_FA_CIRCLE_QUESTION);
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Zoom: + = closer view, - = wider view\nx2/x4 = magnified (multiple pixels per tile)\n1:2/1:4 = overview (multiple tiles per pixel)");
-    }
-    
-    // Separator between zoom and floor controls
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    
-    // Floor controls (inline with zoom)
-    int16_t floor = renderer_.getFloor();
-    ImGui::Text("F:%d", floor);
-    ImGui::SameLine();
-    
-    // Floor Up (PageUp)
-    ImGui::BeginDisabled(floor <= 0);
-    if (ImGui::SmallButton(ICON_FA_ARROW_UP "##floor")) {
-        renderer_.setFloor(floor - 1);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Go up a floor (%s)", Input::Hotkeys::formatShortcut(Input::Hotkeys::FLOOR_UP).c_str());
-    }
-
-    ImGui::SameLine();
-
-    // Floor Down (PageDown)
-    ImGui::BeginDisabled(floor >= 15);
-    if (ImGui::SmallButton(ICON_FA_ARROW_DOWN "##floor")) {
-        renderer_.setFloor(floor + 1);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("Go down a floor (%s)", Input::Hotkeys::formatShortcut(Input::Hotkeys::FLOOR_DOWN).c_str());
-    }
-
-    // Sync button (only if desynced)
-    // Desync logic: if minimap center is significantly different from main camera
-    bool is_desynced = (renderer_.getCenterX() != main_camera_x_ || renderer_.getCenterY() != main_camera_y_);
-
-    if (is_desynced) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-
-        if (ImGui::SmallButton(ICON_FA_LOCATION_CROSSHAIRS "##Sync")) {
-            renderer_.setViewCenter(main_camera_x_, main_camera_y_);
-            renderer_.setFloor(last_synced_floor_);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Center minimap on camera");
-        }
-    }
-    
     ImGui::Separator();
+    renderCanvasAndOverlays();
+  }
+  ImGui::End();
 }
 
-void MinimapWindow::renderMinimapImage() {
-    // Get available space for minimap
-    ImVec2 content_region = ImGui::GetContentRegionAvail();
-    int width = static_cast<int>(content_region.x);
-    int height = static_cast<int>(content_region.y);
-    
-    if (width <= 0 || height <= 0) return;
-    
-    // Update renderer with current size
-    renderer_.update(width, height);
-    
-    // Render the minimap texture
-    auto tex_id = renderer_.getTextureId();
-    if (tex_id != 0) {
-        ImVec2 cursor_pos = ImGui::GetCursorScreenPos();
-        
-        // Draw minimap with dark background
-        ImGui::Image(
-            (void*)(intptr_t)tex_id,
-            content_region,
-            ImVec2(0, 0), ImVec2(1, 1)
-        );
-        
-        ImGuiIO& io = ImGui::GetIO();
-        bool is_hovered = ImGui::IsItemHovered();
-        
-        // Scroll handling (when hovered)
-        if (is_hovered && io.MouseWheel != 0) {
-            if (io.KeyCtrl) {
-                // Ctrl+scroll: floor change (inverted: scroll down = floor up, scroll up = floor down)
-                int16_t floor = renderer_.getFloor();
-                if (io.MouseWheel > 0 && floor < 15) {
-                    renderer_.setFloor(floor + 1);
-                } else if (io.MouseWheel < 0 && floor > 0) {
-                    renderer_.setFloor(floor - 1);
-                }
-            } else {
-                // Scroll without modifier: zoom
-                if (io.MouseWheel > 0) {
-                    renderer_.zoomIn();
-                } else {
-                    renderer_.zoomOut();
-                }
-            }
-        }
-        
-        // Mouse interaction: Ctrl+click to jump main viewport, regular click/drag for pan
-        if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (io.KeyCtrl) {
-                // Ctrl+click: jump main viewport to this position
-                handleMouseClick();
-            } else {
-                // Start drag for panning
-                is_dragging_ = true;
-                drag_start_screen_ = io.MousePos;
-                Rendering::MinimapBounds bounds = renderer_.getViewBounds();
-                drag_start_center_x_ = (bounds.min_x + bounds.max_x) / 2;
-                drag_start_center_y_ = (bounds.min_y + bounds.max_y) / 2;
-            }
-        }
-        
-        // Handle dragging
-        if (is_dragging_) {
-            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                Rendering::MinimapBounds bounds = renderer_.getViewBounds();
-                float world_width = static_cast<float>(bounds.max_x - bounds.min_x);
-                float world_height = static_cast<float>(bounds.max_y - bounds.min_y);
-                
-                if (world_width > 0 && world_height > 0) {
-                    ImVec2 delta = ImVec2(drag_start_screen_.x - io.MousePos.x, 
-                                          drag_start_screen_.y - io.MousePos.y);
-                    int32_t dx = static_cast<int32_t>(delta.x / width * world_width);
-                    int32_t dy = static_cast<int32_t>(delta.y / height * world_height);
-                    
-                    renderer_.setViewCenter(drag_start_center_x_ + dx, drag_start_center_y_ + dy);
-                }
-            } else {
-                is_dragging_ = false;
-            }
-        }
-        
-        // Draw viewport rectangle overlay
-        ImDrawList* draw_list = ImGui::GetWindowDrawList();
-        Rendering::MinimapBounds bounds = renderer_.getViewBounds();
-        
-        // Calculate main viewport position on minimap using view bounds
-        // Map world coordinates to screen coordinates
-        float world_width = static_cast<float>(bounds.max_x - bounds.min_x);
-        float world_height = static_cast<float>(bounds.max_y - bounds.min_y);
-        
-        if (world_width > 0 && world_height > 0) {
-            float cx = cursor_pos.x + (main_camera_x_ - bounds.min_x) / world_width * width;
-            float cy = cursor_pos.y + (main_camera_y_ - bounds.min_y) / world_height * height;
-            
-            // Clamp to visible area
-            if (cx >= cursor_pos.x && cx <= cursor_pos.x + width &&
-                cy >= cursor_pos.y && cy <= cursor_pos.y + height) {
-                const ImU32 white = Config::Colors::MINIMAP_VIEWPORT;
-                draw_list->AddLine(ImVec2(cx - 5, cy), ImVec2(cx + 5, cy), white, 1.0f);
-                draw_list->AddLine(ImVec2(cx, cy - 5), ImVec2(cx, cy + 5), white, 1.0f);
-            }
-        }
-    } else {
-        // No texture - show placeholder
-        ImGui::TextColored(ImVec4(0.5f, 0.5f, 0.5f, 1.0f), "No map loaded");
+void MinimapWindow::renderCanvasAndOverlays() {
+  const float footer_h = ImGui::GetTextLineHeight() + 6.0f;
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  const int canvas_w = std::max(1, static_cast<int>(avail.x));
+  const int canvas_h = std::max(1, static_cast<int>(avail.y - footer_h));
+  last_canvas_w_ = canvas_w;
+  last_canvas_h_ = canvas_h;
+
+  const ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
+  const ImVec2 canvas_size(static_cast<float>(canvas_w),
+                           static_cast<float>(canvas_h));
+  const ImVec2 canvas_max(canvas_pos.x + canvas_size.x,
+                          canvas_pos.y + canvas_size.y);
+
+  // InvisibleButton owns mouse drag so floating ImGui windows never drag along.
+  ImGui::InvisibleButton("##MinimapCanvas", canvas_size,
+                         ImGuiButtonFlags_MouseButtonLeft |
+                             ImGuiButtonFlags_MouseButtonMiddle |
+                             ImGuiButtonFlags_MouseButtonRight);
+  const bool hovered = ImGui::IsItemHovered();
+  ImGuiIO &io = ImGui::GetIO();
+
+  // Render minimap image into canvas rect (Y-up FBO uses default UV 0..1).
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(canvas_pos, canvas_max, true);
+
+  if (data_source_) {
+    if (sync_camera_zoom_ && main_vis_tiles_w_ > 0.0f &&
+        main_vis_tiles_h_ > 0.0f) {
+      renderer_.syncZoomToViewport(main_vis_tiles_w_, main_vis_tiles_h_,
+                                   canvas_w, canvas_h);
     }
+    renderer_.update(canvas_w, canvas_h);
+    const uint32_t tex_id = renderer_.getTextureId();
+    if (tex_id != 0) {
+      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
+                   canvas_pos, canvas_max, ImVec2(0.0f, 0.0f),
+                   ImVec2(1.0f, 1.0f));
+    }
+
+    // 1. Subtle gray map bounds border [0..W, 0..H]
+    int32_t map_w = 0;
+    int32_t map_h = 0;
+    data_source_->getNominalMapDimensions(map_w, map_h);
+    if (map_w > 0 && map_h > 0) {
+      float bx0 = 0.0f, by0 = 0.0f, bx1 = 0.0f, by1 = 0.0f;
+      renderer_.worldToScreen(0.0, 0.0, bx0, by0);
+      renderer_.worldToScreen(static_cast<double>(map_w),
+                              static_cast<double>(map_h), bx1, by1);
+      dl->AddRect(ImVec2(canvas_pos.x + bx0, canvas_pos.y + by0),
+                  ImVec2(canvas_pos.x + bx1, canvas_pos.y + by1),
+                  IM_COL32(115, 115, 115, 150), 0.0f, 0, 1.0f);
+    }
+
+    // 2. Hollow white main-camera viewport rectangle (no markers)
+    const bool show_box = !view_settings_ || view_settings_->show_minimap_view_box;
+    if (show_box && main_vis_tiles_w_ > 0.0f && main_vis_tiles_h_ > 0.0f) {
+      float vx0 = 0.0f, vy0 = 0.0f, vx1 = 0.0f, vy1 = 0.0f;
+      renderer_.worldToScreen(main_vis_center_x_ - main_vis_tiles_w_ * 0.5,
+                              main_vis_center_y_ - main_vis_tiles_h_ * 0.5, vx0,
+                              vy0);
+      renderer_.worldToScreen(main_vis_center_x_ + main_vis_tiles_w_ * 0.5,
+                              main_vis_center_y_ + main_vis_tiles_h_ * 0.5, vx1,
+                              vy1);
+      float rw = vx1 - vx0;
+      float rh = vy1 - vy0;
+      const float cx = (vx0 + vx1) * 0.5f;
+      const float cy = (vy0 + vy1) * 0.5f;
+      if (rw < 4.0f) {
+        rw = 4.0f;
+      }
+      if (rh < 4.0f) {
+        rh = 4.0f;
+      }
+      const ImVec2 p0(canvas_pos.x + cx - rw * 0.5f,
+                      canvas_pos.y + cy - rh * 0.5f);
+      const ImVec2 p1(canvas_pos.x + cx + rw * 0.5f,
+                      canvas_pos.y + cy + rh * 0.5f);
+      dl->AddRect(ImVec2(p0.x - 1.0f, p0.y - 1.0f),
+                  ImVec2(p1.x + 1.0f, p1.y + 1.0f), IM_COL32(0, 0, 0, 170),
+                  0.0f, 0, 1.0f);
+      dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 235), 0.0f, 0, 1.5f);
+    }
+  } else {
+    dl->AddRectFilled(canvas_pos, canvas_max, IM_COL32(0, 0, 0, 255));
+  }
+  dl->PopClipRect();
+
+  // Map-canvas-matching controls: MMB drag pan, LMB click jump, Wheel zoom, Ctrl+Wheel floor.
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+    mmb_panning_ = true;
+  }
+  if (mmb_panning_) {
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+      if (std::abs(io.MouseDelta.x) > 0.0f || std::abs(io.MouseDelta.y) > 0.0f) {
+        renderer_.panByPixels(io.MouseDelta.x, io.MouseDelta.y);
+        tracking_main_camera_ = false;
+      }
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    } else {
+      mmb_panning_ = false;
+    }
+  }
+
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+      viewport_sync_callback_) {
+    int32_t wx = 0, wy = 0;
+    renderer_.screenToWorld(io.MousePos.x - canvas_pos.x,
+                            io.MousePos.y - canvas_pos.y, wx, wy);
+    viewport_sync_callback_(wx, wy, renderer_.getFloor());
+  }
+
+  if (ImGui::IsWindowFocused()) {
+    constexpr double kKeyPanPx = 32.0;
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) {
+      renderer_.panByPixels(kKeyPanPx, 0.0);
+      tracking_main_camera_ = false;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) {
+      renderer_.panByPixels(-kKeyPanPx, 0.0);
+      tracking_main_camera_ = false;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) {
+      renderer_.panByPixels(0.0, kKeyPanPx);
+      tracking_main_camera_ = false;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) {
+      renderer_.panByPixels(0.0, -kKeyPanPx);
+      tracking_main_camera_ = false;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) {
+      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() - 1));
+      tracking_main_camera_ = false;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) {
+      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() + 1));
+      tracking_main_camera_ = false;
+    }
+  }
+
+  if (hovered && io.MouseWheel != 0.0f) {
+    if (io.KeyCtrl) {
+      // Redux convention: +wheel steps deeper (toward 15), -wheel higher (toward 0).
+      const int step = (io.MouseWheel > 0.0f) ? 1 : -1;
+      renderer_.setFloor(static_cast<int16_t>(renderer_.getFloor() + step));
+      tracking_main_camera_ = false;
+    } else {
+      const int delta = (io.MouseWheel > 0.0f) ? 1 : -1;
+      renderer_.zoomAtScreenPoint(delta, io.MousePos.x - canvas_pos.x,
+                                  io.MousePos.y - canvas_pos.y);
+      tracking_main_camera_ = false;
+      sync_camera_zoom_ = false;
+    }
+  }
+
+  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    renderer_.screenToWorld(io.MousePos.x - canvas_pos.x,
+                            io.MousePos.y - canvas_pos.y, rmb_world_x_,
+                            rmb_world_y_);
+    rmb_floor_ = renderer_.getFloor();
+  }
+
+  renderContextMenu();
+
+  int32_t hover_x = 0;
+  int32_t hover_y = 0;
+  if (hovered) {
+    renderer_.screenToWorld(io.MousePos.x - canvas_pos.x,
+                            io.MousePos.y - canvas_pos.y, hover_x, hover_y);
+  }
+  renderFooter(hovered, hover_x, hover_y);
 }
 
-void MinimapWindow::handleMouseClick() {
-    if (!viewport_sync_callback_ || !data_source_) return;
-    
-    // Get click position relative to minimap
-    ImVec2 mouse_pos = ImGui::GetMousePos();
-    ImVec2 item_min = ImGui::GetItemRectMin();
-    
-    int screen_x = static_cast<int>(mouse_pos.x - item_min.x);
-    int screen_y = static_cast<int>(mouse_pos.y - item_min.y);
-    
-    // Convert to world coordinates
-    int32_t world_x, world_y;
-    renderer_.screenToWorld(screen_x, screen_y, world_x, world_y);
-    
-    // Clamp to valid map bounds to prevent sending invalid coordinates
-    auto bounds = data_source_->getMapBounds();
-    world_x = std::clamp(world_x, bounds.min_x, bounds.max_x);
-    world_y = std::clamp(world_y, bounds.min_y, bounds.max_y);
-    
-    // Call sync callback with valid coordinates
-    viewport_sync_callback_(world_x, world_y, renderer_.getFloor());
-    
-    // Also update our center
-    renderer_.setViewCenter(world_x, world_y);
+void MinimapWindow::renderContextMenu() {
+  if (!ImGui::BeginPopupContextItem("##MinimapContextMenu")) {
+    return;
+  }
+  if (ImGui::MenuItem(ICON_FA_LOCATION_DOT " Jump Here", nullptr, false,
+                      static_cast<bool>(viewport_sync_callback_))) {
+    viewport_sync_callback_(rmb_world_x_, rmb_world_y_, rmb_floor_);
+  }
+  if (ImGui::MenuItem(ICON_FA_COPY " Copy Position")) {
+    const std::string text =
+        std::format("{}, {}, {}", rmb_world_x_, rmb_world_y_, rmb_floor_);
+    ImGui::SetClipboardText(text.c_str());
+    Presentation::showInfo("Copied position: " + text, 1500);
+  }
+  ImGui::Separator();
+  if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera")) {
+    centerOnCamera();
+  }
+  ImGui::Separator();
+  ImGui::MenuItem("Follow Camera", nullptr, &tracking_main_camera_);
+  ImGui::MenuItem("Sync Camera Zoom", nullptr, &sync_camera_zoom_);
+  if (view_settings_) {
+    ImGui::MenuItem("Show Viewport Box", nullptr,
+                    &view_settings_->show_minimap_view_box);
+  }
+  ImGui::Separator();
+  if (ImGui::MenuItem(ICON_FA_CAMERA " Save PNG Snapshot...", nullptr, false,
+                      data_source_ != nullptr)) {
+    savePngSnapshot();
+  }
+  if (ImGui::MenuItem(ICON_FA_FILE_EXPORT " Export Minimap...", nullptr, false,
+                      static_cast<bool>(on_export_minimap_))) {
+    on_export_minimap_();
+  }
+  ImGui::EndPopup();
 }
 
-void MinimapWindow::saveState(AppLogic::EditorSession& session) {
-    auto& state = session.getMinimapState();
-    state.center_x = renderer_.getCenterX();
-    state.center_y = renderer_.getCenterY();
-    state.floor = renderer_.getFloor();
-    state.zoom_level = renderer_.getZoomLevel();
+void MinimapWindow::renderFooter(bool hovered, int32_t hover_x,
+                                 int32_t hover_y) {
+  Typography::ScopedFont small_font(Typography::Role::Small);
+  ImGui::Spacing();
+  if (hovered) {
+    ImGui::Text("X: %d  Y: %d  Z: %d", hover_x, hover_y, renderer_.getFloor());
+  } else {
+    ImGui::TextColored(SemanticColors::MutedText(), "Center: %d, %d, %d",
+                       static_cast<int32_t>(std::lround(renderer_.getCenterX())),
+                       static_cast<int32_t>(std::lround(renderer_.getCenterY())),
+                       renderer_.getFloor());
+  }
+  const std::string ratio = renderer_.getZoomRatioString();
+  const float rw = ImGui::CalcTextSize(ratio.c_str()).x;
+  ImGui::SameLine(0.0f, 0.0f);
+  const float avail_x = ImGui::GetContentRegionAvail().x;
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(8.0f, avail_x - rw));
+  ImGui::TextColored(SemanticColors::MutedText(), "%s", ratio.c_str());
 }
 
-void MinimapWindow::restoreState(const AppLogic::EditorSession& session) {
-    const auto& state = session.getMinimapState();
-    renderer_.setViewCenter(state.center_x, state.center_y);
-    renderer_.setFloor(state.floor);
-    renderer_.setZoomLevel(state.zoom_level);
-}
+void MinimapWindow::savePngSnapshot() {
+  std::vector<uint8_t> rgba;
+  int w = 0;
+  int h = 0;
+  if (!renderer_.captureCleanRgba(rgba, w, h)) {
+    Presentation::showError("Failed to capture clean minimap snapshot.");
+    return;
+  }
 
-MinimapWindow::~MinimapWindow() = default;
+  NFD::UniquePath out_path;
+  const nfdfilteritem_t filters[] = {{"PNG Image", "png"}};
+  const std::string default_name =
+      std::format("minimap_z{}.png", renderer_.getFloor());
+  if (NFD::SaveDialog(out_path, filters, 1, nullptr, default_name.c_str()) !=
+      NFD_OKAY) {
+    return;
+  }
+
+  std::filesystem::path target(out_path.get());
+  if (target.extension().empty()) {
+    target.replace_extension(".png");
+  }
+  std::string err;
+  if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w, h,
+                                                   &err)) {
+    Presentation::showSuccess("Saved minimap snapshot: " +
+                              target.filename().string());
+  } else {
+    Presentation::showError(err);
+  }
+}
 
 } // namespace UI
 } // namespace MapEditor

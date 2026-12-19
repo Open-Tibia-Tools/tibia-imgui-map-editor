@@ -270,8 +270,6 @@ inline constexpr unsigned int WAYPOINT_FLAME_TIP =
     MakeColor(150, 150, 255, 255);
 
 // Spawn renderer ("Option B - Static" - Gray/Purple theme)
-inline constexpr unsigned int SPAWN_CIRCLE =
-    MakeColor(255, 0, 255, 180); // Deprecated circular marker
 inline constexpr unsigned int SPAWN_TEXT =
     MakeColor(255, 255, 255, 255); // White text
 

@@ -50,6 +50,8 @@ inline constexpr Binding SHOW_INGAME_BOX{GLFW_KEY_I, GLFW_MOD_SHIFT,
                                          "Show Ingame Box"};
 inline constexpr Binding SHOW_MINIMAP{GLFW_KEY_M, GLFW_MOD_CONTROL,
                                        "Show Minimap"};
+inline constexpr Binding SHOW_AS_MINIMAP{GLFW_KEY_E, GLFW_MOD_SHIFT,
+                                          "Show as Minimap"};
 inline constexpr Binding SHOW_BROWSE_TILE{GLFW_KEY_B, GLFW_MOD_CONTROL,
                                            "Show Browse Tile"};
 inline constexpr Binding SHOW_TOOLTIPS{GLFW_KEY_Y, 0, "Show Tooltips"};

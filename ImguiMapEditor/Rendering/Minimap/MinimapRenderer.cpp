@@ -1,36 +1,39 @@
 #include "MinimapRenderer.h"
-#include "../../Core/Config.h"
+#include "Core/Config.h"
+#include "MinimapGlStateGuard.h"
+#include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Visibility/FloorIterator.h"
 #include <algorithm>
 #include <cmath>
-#include <spdlog/spdlog.h>
 #include <format>
-#include <string>
-
+#include <glm/gtc/matrix_transform.hpp>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace Rendering {
 
-MinimapRenderer::MinimapRenderer() {
-  display_buffer_.reserve(Config::Performance::MINIMAP_BUFFER_SIZE);
-}
+namespace {
+constexpr float kMinimapShadeAlpha = 0.45f;
+} // namespace
 
 void MinimapRenderer::setDataSource(IMinimapDataSource *source) {
   if (data_source_ != source) {
     data_source_ = source;
-    // Invalidate all floor caches
-    for (auto &cache : floor_caches_) {
-      cache.valid = false;
-    }
     view_dirty_ = true;
   }
 }
 
-void MinimapRenderer::setViewCenter(int32_t x, int32_t y) {
-  if (center_x_ != x || center_y_ != y) {
+void MinimapRenderer::setViewCenter(double x, double y) {
+  if (std::abs(center_x_ - x) > 1e-6 || std::abs(center_y_ - y) > 1e-6) {
     center_x_ = x;
     center_y_ = y;
-    view_dirty_ = true; // Just view changed, cache still valid
+    view_dirty_ = true;
   }
+}
+
+void MinimapRenderer::panByPixels(double dx, double dy) {
+  const double tpp = getTilesPerPixel();
+  setViewCenter(center_x_ - dx * tpp, center_y_ - dy * tpp);
 }
 
 void MinimapRenderer::setFloor(int16_t floor) {
@@ -38,286 +41,394 @@ void MinimapRenderer::setFloor(int16_t floor) {
                               Config::Map::MAX_FLOOR);
   if (floor_ != floor) {
     floor_ = floor;
-    view_dirty_ = true; // Just view changed, cache still valid
-
-    // Prune other floors to save memory
-    pruneCache(floor_);
-  }
-}
-
-void MinimapRenderer::zoomIn() {
-  if (zoom_level_ > MIN_ZOOM_IN) {
-    zoom_level_--;
     view_dirty_ = true;
   }
 }
 
-void MinimapRenderer::zoomOut() {
-  if (zoom_level_ < MAX_ZOOM_OUT) {
-    zoom_level_++;
+void MinimapRenderer::setShowAllFloors(bool show_all) {
+  if (show_all_floors_ != show_all) {
+    show_all_floors_ = show_all;
     view_dirty_ = true;
   }
 }
 
-void MinimapRenderer::setZoomLevel(int level) {
-  level = std::clamp(level, MIN_ZOOM_IN, MAX_ZOOM_OUT);
-  if (zoom_level_ != level) {
-    zoom_level_ = level;
+void MinimapRenderer::setUpdateDelayMs(int delay_ms) {
+  update_delay_ms_ = std::clamp(delay_ms, 50, 5000);
+}
+
+void MinimapRenderer::zoomIn() { setZoomStep(zoom_step_ + 1); }
+
+void MinimapRenderer::zoomOut() { setZoomStep(zoom_step_ - 1); }
+
+void MinimapRenderer::setZoomStep(int step) {
+  step = std::clamp(step, 0, NUM_ZOOM_STEPS - 1);
+  if (zoom_step_ != step) {
+    zoom_step_ = step;
     view_dirty_ = true;
   }
 }
 
-std::string MinimapRenderer::getZoomString() const {
-  if (zoom_level_ <= 0) {
-    int magnification = 1 << (-zoom_level_);
-    return std::format("x{}", magnification);
-  } else {
-    int scale = 1 << zoom_level_;
-    return std::format("1:{}", scale);
-  }
-}
-
-float MinimapRenderer::getTilesPerPixel() const {
-  if (zoom_level_ <= 0) {
-    return std::pow(2.0f, static_cast<float>(zoom_level_));
-  } else {
-    return static_cast<float>(1 << zoom_level_);
-  }
-}
-
-void MinimapRenderer::invalidateTile(int32_t x, int32_t y, int16_t z) {
-  if (z < 0 || z >= NUM_FLOORS)
+void MinimapRenderer::zoomAtScreenPoint(int delta_steps, double local_x,
+                                        double local_y) {
+  const int new_step =
+      std::clamp(zoom_step_ + delta_steps, 0, NUM_ZOOM_STEPS - 1);
+  if (new_step == zoom_step_) {
     return;
-
-  auto &cache = floor_caches_[z];
-  if (!cache.valid)
-    return;
-
-  // Update single pixel in cache
-  int px = x - cache.origin_x;
-  int py = y - cache.origin_y;
-
-  if (px >= 0 && px < cache.width && py >= 0 && py < cache.height) {
-    uint8_t color = data_source_ ? data_source_->getTileColor(x, y, z) : 0;
-    cache.pixels[py * cache.width + px] =
-        color > 0 ? MinimapColorTable::getColor(color) : 0xFF1A1A1A;
-    view_dirty_ = true;
   }
-}
+  const double old_tpp = kZoomFactors[zoom_step_];
+  const double new_tpp = kZoomFactors[new_step];
+  const double off_x = local_x - static_cast<double>(view_width_) * 0.5;
+  const double off_y = local_y - static_cast<double>(view_height_) * 0.5;
+  const double world_x = center_x_ + off_x * old_tpp;
+  const double world_y = center_y_ + off_y * old_tpp;
 
-void MinimapRenderer::rebuildCache() {
-  for (auto &cache : floor_caches_) {
-    cache.valid = false;
-  }
+  zoom_step_ = new_step;
+  center_x_ = world_x - off_x * new_tpp;
+  center_y_ = world_y - off_y * new_tpp;
   view_dirty_ = true;
 }
 
-void MinimapRenderer::buildFloorCache(int16_t floor) {
-  if (!data_source_ || floor < 0 || floor >= NUM_FLOORS)
-    return;
-
-  auto &cache = floor_caches_[floor];
-
-  // Get map bounds
-  MinimapBounds map_bounds = data_source_->getMapBounds();
-  int map_width = map_bounds.getWidth();
-  int map_height = map_bounds.getHeight();
-
-  // Limit cache size to prevent memory explosion
-  constexpr int MAX_CACHE_SIZE = Config::Rendering::ATLAS_SIZE;
-  int cache_width = std::min(map_width, MAX_CACHE_SIZE);
-  int cache_height = std::min(map_height, MAX_CACHE_SIZE);
-
-  if (cache_width <= 0 || cache_height <= 0) {
-    spdlog::warn("Minimap: Invalid cache size {}x{}", cache_width,
-                 cache_height);
-    cache.valid = false;
-    return;
-  }
-
-  // For large maps, CENTER the cache around current view position
-  int32_t cache_origin_x, cache_origin_y;
-  if (map_width <= MAX_CACHE_SIZE && map_height <= MAX_CACHE_SIZE) {
-    // Small map - cache entire map
-    cache_origin_x = map_bounds.min_x;
-    cache_origin_y = map_bounds.min_y;
-  } else {
-    // Large map - center cache around current view
-    cache_origin_x = center_x_ - cache_width / 2;
-    cache_origin_y = center_y_ - cache_height / 2;
-
-    // Clamp to map bounds
-    cache_origin_x = std::clamp(cache_origin_x, map_bounds.min_x,
-                                map_bounds.max_x - cache_width + 1);
-    cache_origin_y = std::clamp(cache_origin_y, map_bounds.min_y,
-                                map_bounds.max_y - cache_height + 1);
-  }
-
-  spdlog::info("Minimap buildFloorCache: floor={}, cache origin=({},{}), "
-               "size={}x{}, center=({},{})",
-               floor, cache_origin_x, cache_origin_y, cache_width, cache_height,
-               center_x_, center_y_);
-
-  cache.width = cache_width;
-  cache.height = cache_height;
-  cache.origin_x = cache_origin_x;
-  cache.origin_y = cache_origin_y;
-  cache.pixels.resize(cache_width * cache_height);
-
-  // Fill cache with tile colors - ONE TIME COST
-  const uint32_t bg_color =
-      Config::Colors::MAP_BACKGROUND; // Dark gray background
-
-  for (int y = 0; y < cache_height; ++y) {
-    for (int x = 0; x < cache_width; ++x) {
-      int32_t world_x = cache_origin_x + x;
-      int32_t world_y = cache_origin_y + y;
-
-      uint8_t color = data_source_->getTileColor(world_x, world_y, floor);
-      cache.pixels[y * cache_width + x] =
-          color > 0 ? MinimapColorTable::getColor(color) : bg_color;
-    }
-  }
-
-  cache.valid = true;
-  spdlog::info("Minimap: Floor {} cache built at ({},{}) size {}x{}", floor,
-               cache_origin_x, cache_origin_y, cache_width, cache_height);
-  cache.valid = true;
-  spdlog::info("Minimap: Floor {} cache built at ({},{}) size {}x{}", floor,
-               cache_origin_x, cache_origin_y, cache_width, cache_height);
+void MinimapRenderer::setZoomLevel(int legacy_level) {
+  setZoomStep(DEFAULT_ZOOM_STEP - legacy_level * 2);
 }
 
-void MinimapRenderer::pruneCache(int16_t keep_floor) {
-  size_t bytes_freed = 0;
-  int floors_cleared = 0;
-
-  for (int z = 0; z < NUM_FLOORS; ++z) {
-    if (z == keep_floor)
-      continue;
-
-    auto &cache = floor_caches_[z];
-    if (cache.valid || !cache.pixels.empty()) {
-      size_t size = cache.pixels.capacity() * sizeof(uint32_t);
-      bytes_freed += size;
-
-      // Force memory release
-      std::vector<uint32_t>().swap(cache.pixels);
-      cache.valid = false;
-      floors_cleared++;
+void MinimapRenderer::syncZoomToViewport(double vis_tiles_w,
+                                         double vis_tiles_h, int view_width,
+                                         int view_height) {
+  if (vis_tiles_w <= 0.0 || vis_tiles_h <= 0.0 || view_width <= 0 ||
+      view_height <= 0) {
+    return;
+  }
+  const double base_tpp = std::max(vis_tiles_w / static_cast<double>(view_width),
+                                   vis_tiles_h / static_cast<double>(view_height));
+  const double target_tpp = base_tpp * 1.15;
+  int best_step = 0;
+  for (int i = NUM_ZOOM_STEPS - 1; i >= 0; --i) {
+    if (kZoomFactors[i] >= target_tpp) {
+      best_step = i;
+      break;
     }
   }
+  setZoomStep(best_step);
+}
 
-  if (floors_cleared > 0) {
-    spdlog::info(
-        "[MinimapRenderer] Pruned {} floors. Freed {:.2f} MB. Keeping floor {}",
-        floors_cleared, bytes_freed / (1024.0 * 1024.0), keep_floor);
+std::string MinimapRenderer::getZoomLabel() const {
+  return std::to_string(zoom_step_ + 1);
+}
+
+std::string MinimapRenderer::getZoomRatioString() const {
+  const double tpp = getTilesPerPixel();
+  if (tpp >= 1.0) {
+    const int ratio = static_cast<int>(std::lround(tpp));
+    return (std::abs(tpp - ratio) < 0.01) ? std::format("1:{}", ratio)
+                                          : std::format("1:{:.1f}", tpp);
+  }
+  const double ppt = 1.0 / tpp;
+  const int mag = static_cast<int>(std::lround(ppt));
+  return (std::abs(ppt - mag) < 0.01) ? std::format("x{}", mag)
+                                      : std::format("x{:.1f}", ppt);
+}
+
+MinimapRenderer::VisibleWorldRect
+MinimapRenderer::getVisibleWorldRect() const noexcept {
+  const double tpp = getTilesPerPixel();
+  const double half_w = static_cast<double>(view_width_) * 0.5 * tpp;
+  const double half_h = static_cast<double>(view_height_) * 0.5 * tpp;
+  return {center_x_ - half_w, center_y_ - half_h, center_x_ + half_w,
+          center_y_ + half_h};
+}
+
+void MinimapRenderer::screenToWorld(double sx, double sy, int32_t &world_x,
+                                    int32_t &world_y) const {
+  const VisibleWorldRect vis = getVisibleWorldRect();
+  const double tpp = getTilesPerPixel();
+  world_x = static_cast<int32_t>(std::floor(vis.min_x + sx * tpp));
+  world_y = static_cast<int32_t>(std::floor(vis.min_y + sy * tpp));
+}
+
+void MinimapRenderer::worldToScreen(double world_x, double world_y, float &sx,
+                                    float &sy) const {
+  const VisibleWorldRect vis = getVisibleWorldRect();
+  const double tpp = getTilesPerPixel();
+  sx = static_cast<float>((world_x - vis.min_x) / tpp);
+  sy = static_cast<float>((world_y - vis.min_y) / tpp);
+}
+
+void MinimapRenderer::worldToScreen(int32_t world_x, int32_t world_y, int &sx,
+                                    int &sy) const {
+  float fx = 0.0f;
+  float fy = 0.0f;
+  worldToScreen(static_cast<double>(world_x), static_cast<double>(world_y), fx,
+                fy);
+  sx = static_cast<int>(std::lround(fx));
+  sy = static_cast<int>(std::lround(fy));
+}
+
+uint32_t MinimapRenderer::getTextureId() const {
+  return render_target_.isValid() ? render_target_.getTextureId() : 0;
+}
+
+bool MinimapRenderer::ensureGpuResources() {
+  if (!shader_) {
+    shader_ = ShaderLoader::load("minimap");
+    if (!shader_ || !shader_->isValid()) {
+      spdlog::error("MinimapRenderer: failed to load minimap shader");
+      shader_.reset();
+      return false;
+    }
+    loc_proj_ = glGetUniformLocation(shader_->id(), "uProjection");
+    loc_index_tex_ = glGetUniformLocation(shader_->id(), "uIndexTex");
+    loc_palette_tex_ = glGetUniformLocation(shader_->id(), "uPaletteTex");
+    loc_mode_ = glGetUniformLocation(shader_->id(), "uMode");
+    loc_solid_color_ = glGetUniformLocation(shader_->id(), "uSolidColor");
+  }
+
+  if (!palette_tex_.isValid()) {
+    palette_tex_.create();
+    glBindTexture(GL_TEXTURE_1D, palette_tex_.get());
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexImage1D(GL_TEXTURE_1D, 0, GL_RGBA8, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 Domain::MinimapColorTable::getPalette().data());
+  }
+
+  if (!quad_vao_.isValid()) {
+    quad_vao_.create();
+    quad_vbo_.create();
+    glBindVertexArray(quad_vao_.get());
+    glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
+    glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 24, nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
+                          reinterpret_cast<void *>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
+                          reinterpret_cast<void *>(sizeof(float) * 2));
+  }
+  return true;
+}
+
+void MinimapRenderer::drawQuad(float x0, float y0, float x1, float y1, float u0,
+                               float v0, float u1, float v1) {
+  const float verts[24] = {
+      x0, y0, u0, v0, x1, y0, u1, v0, x1, y1, u1, v1,
+      x0, y0, u0, v0, x1, y1, u1, v1, x0, y1, u0, v1,
+  };
+  glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts);
+  glDrawArrays(GL_TRIANGLES, 0, 6);
+}
+
+void MinimapRenderer::drawShadeOverlay() {
+  glUniform1i(loc_mode_, 1);
+  glUniform4f(loc_solid_color_, 0.0f, 0.0f, 0.0f, kMinimapShadeAlpha);
+  drawQuad(0.0f, 0.0f, static_cast<float>(view_width_),
+           static_cast<float>(view_height_), 0.0f, 0.0f, 1.0f, 1.0f);
+  glUniform1i(loc_mode_, 0);
+}
+
+void MinimapRenderer::renderFloorChunked(
+    const Domain::ChunkedMap &map,
+    const Services::ClientDataService *client_data, uint64_t map_key,
+    int16_t floor, const VisibleWorldRect &vis, bool use_overview,
+    bool allow_dirty_refresh) {
+  const int32_t page_span = use_overview
+                                ? MinimapOverviewCache::WORLD_PAGE_SIZE
+                                : MinimapPageCache::PAGE_SIZE;
+  const int32_t min_tile_x = static_cast<int32_t>(std::floor(vis.min_x));
+  const int32_t min_tile_y = static_cast<int32_t>(std::floor(vis.min_y));
+  const int32_t max_tile_x = static_cast<int32_t>(std::ceil(vis.max_x));
+  const int32_t max_tile_y = static_cast<int32_t>(std::ceil(vis.max_y));
+
+  const int32_t px_min = MinimapPageCache::floorDiv(min_tile_x, page_span);
+  const int32_t py_min = MinimapPageCache::floorDiv(min_tile_y, page_span);
+  const int32_t px_max = MinimapPageCache::floorDiv(max_tile_x, page_span);
+  const int32_t py_max = MinimapPageCache::floorDiv(max_tile_y, page_span);
+
+  const double tpp = getTilesPerPixel();
+  glActiveTexture(GL_TEXTURE0);
+  for (int32_t py = py_min; py <= py_max; ++py) {
+    for (int32_t px = px_min; px <= px_max; ++px) {
+      const GLuint tex =
+          use_overview
+              ? overview_cache_.syncAndGetPage(map, client_data, map_key, floor,
+                                               px, py, allow_dirty_refresh)
+              : page_cache_.syncAndGetPage(map, client_data, map_key, floor, px,
+                                           py, allow_dirty_refresh);
+      if (tex == 0) {
+        continue;
+      }
+      const double wx0 = static_cast<double>(px) * page_span;
+      const double wy0 = static_cast<double>(py) * page_span;
+      const float sx0 = static_cast<float>((wx0 - vis.min_x) / tpp);
+      const float sy0 = static_cast<float>((wy0 - vis.min_y) / tpp);
+      const float sx1 = static_cast<float>((wx0 + page_span - vis.min_x) / tpp);
+      const float sy1 = static_cast<float>((wy0 + page_span - vis.min_y) / tpp);
+      glBindTexture(GL_TEXTURE_2D, tex);
+      drawQuad(sx0, sy0, sx1, sy1, 0.0f, 0.0f, 1.0f, 1.0f);
+    }
   }
 }
 
-void MinimapRenderer::update(int view_width, int view_height) {
-  if (!data_source_)
-    return;
-
-  // Resize display texture if needed
-  bool size_changed =
-      (view_width != view_width_ || view_height != view_height_);
-  if (size_changed) {
-    view_width_ = view_width;
-    view_height_ = view_height;
-
-    if (!display_texture_.isValid() ||
-        display_texture_.getWidth() != view_width ||
-        display_texture_.getHeight() != view_height) {
-      display_texture_.create(view_width, view_height);
+void MinimapRenderer::renderFloorFallback(int16_t floor,
+                                          const VisibleWorldRect &vis) {
+  const size_t count = static_cast<size_t>(view_width_) * view_height_;
+  fallback_buf_.resize(count);
+  const double tpp = getTilesPerPixel();
+  for (int y = 0; y < view_height_; ++y) {
+    const int32_t wy =
+        static_cast<int32_t>(std::floor(vis.min_y + (y + 0.5) * tpp));
+    for (int x = 0; x < view_width_; ++x) {
+      const int32_t wx =
+          static_cast<int32_t>(std::floor(vis.min_x + (x + 0.5) * tpp));
+      fallback_buf_[static_cast<size_t>(y) * view_width_ + x] =
+          data_source_->getTileColor(wx, wy, floor);
     }
-    display_buffer_.resize(view_width * view_height);
-    view_dirty_ = true;
   }
-
-  // Ensure current floor cache is built
-  if (!floor_caches_[floor_].valid) {
-    buildFloorCache(floor_);
-  }
-
-  if (!view_dirty_)
-    return;
-
-  // Calculate view bounds
-  float tiles_per_pixel = getTilesPerPixel();
-  float tiles_visible_x = view_width * tiles_per_pixel;
-  float tiles_visible_y = view_height * tiles_per_pixel;
-
-  view_bounds_.min_x = center_x_ - static_cast<int32_t>(tiles_visible_x / 2);
-  view_bounds_.min_y = center_y_ - static_cast<int32_t>(tiles_visible_y / 2);
-  view_bounds_.max_x =
-      view_bounds_.min_x + static_cast<int32_t>(tiles_visible_x);
-  view_bounds_.max_y =
-      view_bounds_.min_y + static_cast<int32_t>(tiles_visible_y);
-
-  // Render view from cache - FAST, just sampling cached pixels
-  renderViewFromCache();
-
-  display_texture_.updateFull(display_buffer_.data());
-  view_dirty_ = false;
+  fallback_tex_.create();
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, fallback_tex_.get());
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8UI, view_width_, view_height_, 0,
+               GL_RED_INTEGER, GL_UNSIGNED_BYTE, fallback_buf_.data());
+  drawQuad(0.0f, 0.0f, static_cast<float>(view_width_),
+           static_cast<float>(view_height_), 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-void MinimapRenderer::renderViewFromCache() {
-  const auto &cache = floor_caches_[floor_];
-  const uint32_t bg_color =
-      Config::Colors::MAP_BACKGROUND; // Dark gray background
-
-  if (!cache.valid) {
-    std::fill(display_buffer_.begin(), display_buffer_.end(), bg_color);
+void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
+  MinimapGlStateGuard state;
+  if (!ensureGpuResources() || !render_target_.resize(view_width_, view_height_)) {
     return;
   }
 
-  float tiles_per_pixel = getTilesPerPixel();
+  glDisable(GL_CULL_FACE);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_SCISSOR_TEST);
+  glEnable(GL_BLEND);
+  // Keep FBO alpha strictly 1.0 so semi-transparent floor shading never bleeds window background through ImGui.
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
-  for (int py = 0; py < view_height_; ++py) {
-    for (int px = 0; px < view_width_; ++px) {
-      // Map display pixel to world coordinate
-      float world_x_f =
-          view_bounds_.min_x + px * tiles_per_pixel + tiles_per_pixel * 0.5f;
-      float world_y_f =
-          view_bounds_.min_y + py * tiles_per_pixel + tiles_per_pixel * 0.5f;
+  render_target_.beginPass(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
 
-      // Map world coordinate to cache pixel
-      int cache_x = static_cast<int>(world_x_f) - cache.origin_x;
-      int cache_y = static_cast<int>(world_y_f) - cache.origin_y;
+  // Y-up ortho maps sy=0 (North) to FBO row 0 / tex v=0 so ImGui::Image(0,0..1,1)
+  // and glReadPixels PNG readback are both right-side-up with zero row flips.
+  const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(view_width_), 0.0f,
+                                    static_cast<float>(view_height_), -1.0f, 1.0f);
+  shader_->use();
+  glUniformMatrix4fv(loc_proj_, 1, GL_FALSE, &proj[0][0]);
+  glUniform1i(loc_index_tex_, 0);
+  glUniform1i(loc_palette_tex_, 1);
+  glUniform1i(loc_mode_, 0);
 
-      if (cache_x >= 0 && cache_x < cache.width && cache_y >= 0 &&
-          cache_y < cache.height) {
-        display_buffer_[py * view_width_ + px] =
-            cache.pixels[cache_y * cache.width + cache_x];
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_1D, palette_tex_.get());
+  glBindVertexArray(quad_vao_.get());
+  glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
+
+  if (data_source_) {
+    const VisibleWorldRect vis = getVisibleWorldRect();
+    const FloorRange range =
+        FloorIterator::calculateRangeWithToggle(floor_, show_all_floors_);
+    const bool use_overview = getTilesPerPixel() >= OVERVIEW_THRESHOLD_TPP;
+    const Domain::ChunkedMap *chunked_map = data_source_->getChunkedMap();
+    const Services::ClientDataService *client_data =
+        data_source_->getClientData();
+    const uint64_t map_key = data_source_->getMapKey();
+
+    for (int z = range.start_z; z >= floor_; --z) {
+      if (z == floor_ && show_all_floors_ && floor_ < range.start_z) {
+        drawShadeOverlay();
+      }
+      if (chunked_map) {
+        renderFloorChunked(*chunked_map, client_data, map_key,
+                           static_cast<int16_t>(z), vis, use_overview,
+                           allow_dirty_refresh);
       } else {
-        // Outside cache bounds - show background
-        display_buffer_[py * view_width_ + px] = bg_color;
+        renderFloorFallback(static_cast<int16_t>(z), vis);
       }
     }
   }
 }
 
-void MinimapRenderer::screenToWorld(int screen_x, int screen_y,
-                                    int32_t &world_x, int32_t &world_y) const {
-  float tiles_per_pixel = getTilesPerPixel();
-  world_x =
-      view_bounds_.min_x +
-      static_cast<int32_t>(screen_x * tiles_per_pixel + tiles_per_pixel * 0.5f);
-  world_y =
-      view_bounds_.min_y +
-      static_cast<int32_t>(screen_y * tiles_per_pixel + tiles_per_pixel * 0.5f);
-}
-
-void MinimapRenderer::worldToScreen(int32_t world_x, int32_t world_y,
-                                    int &screen_x, int &screen_y) const {
-  float tiles_per_pixel = getTilesPerPixel();
-  if (tiles_per_pixel <= 0.0f) {
-    screen_x = 0;
-    screen_y = 0;
+void MinimapRenderer::update(int view_width, int view_height) {
+  if (view_width <= 0 || view_height <= 0) {
     return;
   }
-  screen_x = static_cast<int>((world_x - view_bounds_.min_x - tiles_per_pixel * 0.5f) / tiles_per_pixel);
-  screen_y = static_cast<int>((world_y - view_bounds_.min_y - tiles_per_pixel * 0.5f) / tiles_per_pixel);
+  const bool size_changed =
+      (view_width != view_width_ || view_height != view_height_);
+  if (size_changed) {
+    view_width_ = view_width;
+    view_height_ = view_height;
+    view_dirty_ = true;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              now - last_dirty_sync_)
+                              .count();
+  const bool dirty_tick =
+      (last_dirty_sync_.time_since_epoch().count() == 0) ||
+      (elapsed_ms >= update_delay_ms_);
+
+  if (!view_dirty_ && !dirty_tick) {
+    return;
+  }
+  if (dirty_tick) {
+    last_dirty_sync_ = now;
+  }
+  renderFrame(dirty_tick);
+  view_dirty_ = false;
+}
+
+bool MinimapRenderer::captureCleanRgba(std::vector<uint8_t> &out_rgba,
+                                       int &out_w, int &out_h) {
+  if (view_width_ <= 0 || view_height_ <= 0) {
+    return false;
+  }
+  last_dirty_sync_ = std::chrono::steady_clock::now();
+  renderFrame(true);
+  view_dirty_ = false;
+  if (!render_target_.isValid()) {
+    return false;
+  }
+
+  out_w = view_width_;
+  out_h = view_height_;
+  out_rgba.resize(static_cast<size_t>(out_w) * out_h * 4u);
+
+  GLint prev_fbo = 0;
+  GLint prev_align = 4;
+  glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+  glGetIntegerv(GL_PACK_ALIGNMENT, &prev_align);
+  render_target_.bind();
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadPixels(0, 0, out_w, out_h, GL_RGBA, GL_UNSIGNED_BYTE, out_rgba.data());
+  glPixelStorei(GL_PACK_ALIGNMENT, prev_align);
+  glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fbo));
+  return true;
+}
+
+void MinimapRenderer::forgetMap(uint64_t map_key) {
+  page_cache_.evictMap(map_key);
+  overview_cache_.evictMap(map_key);
+}
+
+void MinimapRenderer::releaseGpuResources() {
+  page_cache_.clear();
+  overview_cache_.clear();
+  fallback_tex_.reset();
+  palette_tex_.reset();
+  quad_vao_.reset();
+  quad_vbo_.reset();
+  shader_.reset();
+  render_target_ = RenderTarget{};
+  view_width_ = 0;
+  view_height_ = 0;
+  view_dirty_ = true;
 }
 
 } // namespace Rendering

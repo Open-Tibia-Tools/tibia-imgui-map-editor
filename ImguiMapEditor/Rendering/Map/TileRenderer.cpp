@@ -1,7 +1,9 @@
 #include "Rendering/Map/TileRenderer.h"
+#include "Domain/MinimapColorTable.h"
 #include "Rendering/Backend/TileInstance.h"
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
+#include "Services/Map/MinimapTileColor.h"
 
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Resources/TextureAtlas.h"
@@ -97,6 +99,36 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       selection_provider_ && has_selection_ &&
       (tile_x >= sel_min_x_ && tile_x <= sel_max_x_ && tile_y >= sel_min_y_ &&
        tile_y <= sel_max_y_ && tile_z >= sel_min_z_ && tile_z <= sel_max_z_);
+
+  if (view_settings_ && view_settings_->show_as_minimap) {
+    const uint8_t color_idx =
+        Services::resolveTileMinimapColor(tile, client_data_);
+    if (Domain::MinimapColorTable::isVisible(color_idx)) {
+      uint8_t r8 = 0, g8 = 0, b8 = 0;
+      Domain::MinimapColorTable::getRGB(color_idx, r8, g8, b8);
+      float r = static_cast<float>(r8) / 255.0f;
+      float g = static_cast<float>(g8) / 255.0f;
+      float b = static_cast<float>(b8) / 255.0f;
+      if (is_tile_in_selection_bounds && selection_provider_ &&
+          selection_provider_->hasSelectionAt(tile_pos)) {
+        r *= 0.5f;
+        g *= 0.5f;
+        b *= 0.5f;
+      }
+      const auto *region = sprite_manager_.getAtlasManager().getWhitePixel();
+      if (region) {
+        if (emitter_.hasTileCache()) {
+          emitter_.emitById(std::round(screen_x), std::round(screen_y), size,
+                            size, SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, r, g, b,
+                            alpha);
+        } else {
+          emitter_.emit(std::round(screen_x), std::round(screen_y), size, size,
+                        *region, r, g, b, alpha);
+        }
+      }
+    }
+    return;
+  }
 
   // Helper to check selection status via interface
   // Optimization: Bounds check is now hoisted out of the lambda

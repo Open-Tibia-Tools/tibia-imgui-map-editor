@@ -1,134 +1,152 @@
 #pragma once
+
 #include "IMinimapDataSource.h"
 #include "MinimapColorTable.h"
-#include "MinimapTexture.h"
+#include "MinimapOverviewCache.h"
+#include "MinimapPageCache.h"
+#include "Rendering/Core/GLHandle.h"
+#include "Rendering/Core/RenderTarget.h"
+#include "Rendering/Core/Shader.h"
 #include <array>
+#include <chrono>
+#include <cstdint>
 #include <memory>
-#include <vector>
 #include <string>
-
+#include <vector>
 
 namespace MapEditor {
 namespace Rendering {
 
 /**
- * Optimized minimap renderer with floor-level texture caching.
- *
- * PERFORMANCE STRATEGY:
- * - Pre-renders entire map for each floor into cached textures (one-time cost)
- * - Viewing just samples from cached textures (O(1) per frame)
- * - Only re-renders individual tiles when map is edited
- * - Camera movement = zero recalculation
+ * GPU-paged minimap renderer (OpenGL 3.3 Core).
+ * - Sparse 512x512 GL_R8UI pages (16x16 chunks) with Chunk::getContentVersion() sync
+ * - Coarse 1:8 overview LOD layer for zoomed-out / Fit Map views on massive maps
+ * - Exact 16 RME Redux zoom steps (16.0 .. 0.0625 tiles/pixel)
+ * - Continuous double camera coordinates + cursor-anchored zoom
+ * - Multi-floor compositing with 0.45 lower-floor dimming shade
+ * - Y-up FBO orientation so ImGui::Image (0,0)->(1,1) and glReadPixels are both top-down
  */
 class MinimapRenderer {
 public:
-  static constexpr int NUM_FLOORS = 16;
-  static constexpr int MIN_ZOOM_IN = -3; // x8 magnification
-  static constexpr int MAX_ZOOM_OUT = 4; // 1:16 overview
+  static constexpr int NUM_ZOOM_STEPS = 16;
+  static constexpr int DEFAULT_ZOOM_STEP = 8; // 1:1 (1.0 tile/pixel)
+  static constexpr double OVERVIEW_THRESHOLD_TPP = 6.0;
 
-  MinimapRenderer();
+  static constexpr std::array<double, NUM_ZOOM_STEPS> kZoomFactors = {
+      16.0, 12.0, 8.0,   6.0,  4.0,   3.0,    2.0,   1.5,
+      1.0,  0.75, 0.5,   0.375, 0.25, 0.1875, 0.125, 0.0625};
+
+  struct VisibleWorldRect {
+    double min_x = 0.0;
+    double min_y = 0.0;
+    double max_x = 0.0;
+    double max_y = 0.0;
+  };
+
+  MinimapRenderer() = default;
   ~MinimapRenderer() = default;
 
-  /**
-   * Set the data source and trigger full cache rebuild
-   */
+  MinimapRenderer(const MinimapRenderer &) = delete;
+  MinimapRenderer &operator=(const MinimapRenderer &) = delete;
+
   void setDataSource(IMinimapDataSource *source);
+  IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
 
-  /**
-   * Set view center - CHEAP, just updates view position
-   */
-  void setViewCenter(int32_t x, int32_t y);
-
-  /**
-   * Set current floor - CHEAP, just switches which cache to use
-   */
+  void setViewCenter(double x, double y);
+  void panByPixels(double dx, double dy);
   void setFloor(int16_t floor);
-  int16_t getFloor() const { return floor_; }
+  void setShowAllFloors(bool show_all);
+  void setUpdateDelayMs(int delay_ms);
 
-  /**
-   * Zoom controls
-   */
   void zoomIn();
   void zoomOut();
-  int getZoomLevel() const { return zoom_level_; }
-  void setZoomLevel(int level); // For state restoration
-  std::string getZoomString() const;
+  void setZoomStep(int step);
+  void zoomAtScreenPoint(int delta_steps, double local_x, double local_y);
+  // Adapter for legacy callers (EditTownsDialog: -1 -> closer than 1:1).
+  void setZoomLevel(int legacy_level);
 
-  // Center position accessors for state save/restore
-  int32_t getCenterX() const { return center_x_; }
-  int32_t getCenterY() const { return center_y_; }
+  void syncZoomToViewport(double vis_tiles_w, double vis_tiles_h,
+                          int view_width, int view_height);
+  void forceRefresh() noexcept { view_dirty_ = true; }
 
-  /**
-   * Update single tile in cache (for map editing)
-   */
-  void invalidateTile(int32_t x, int32_t y, int16_t z);
-
-  /**
-   * Force rebuild of all floor caches
-   */
-  void rebuildCache();
-
-  /**
-   * Release memory for floors other than the active one.
-   * Reduces RAM usage by ~1GB for large maps.
-   */
-  void pruneCache(int16_t keep_floor);
-
-  /**
-   * Render current view to display texture
-   * Only blits from cache - very fast
-   */
   void update(int view_width, int view_height);
+  bool captureCleanRgba(std::vector<uint8_t> &out_rgba, int &out_w, int &out_h);
 
-  /**
-   * Get the OpenGL texture for rendering
-   */
-  uint32_t getTextureId() const { return display_texture_.getTextureId(); }
+  void forgetMap(uint64_t map_key);
+  void releaseGpuResources();
 
-  int getTextureWidth() const { return display_texture_.getWidth(); }
-  int getTextureHeight() const { return display_texture_.getHeight(); }
+  [[nodiscard]] uint32_t getTextureId() const;
+  [[nodiscard]] double getCenterX() const noexcept { return center_x_; }
+  [[nodiscard]] double getCenterY() const noexcept { return center_y_; }
+  [[nodiscard]] int16_t getFloor() const noexcept { return floor_; }
+  [[nodiscard]] bool isShowAllFloors() const noexcept {
+    return show_all_floors_;
+  }
+  [[nodiscard]] int getZoomStep() const noexcept { return zoom_step_; }
+  [[nodiscard]] double getTilesPerPixel() const noexcept {
+    return kZoomFactors[zoom_step_];
+  }
+  [[nodiscard]] std::string getZoomLabel() const;
+  [[nodiscard]] std::string getZoomRatioString() const;
+  [[nodiscard]] std::string getZoomString() const { return getZoomRatioString(); }
+  [[nodiscard]] VisibleWorldRect getVisibleWorldRect() const noexcept;
 
-  MinimapBounds getViewBounds() const { return view_bounds_; }
-
-  void screenToWorld(int screen_x, int screen_y, int32_t &world_x,
+  void screenToWorld(double sx, double sy, int32_t &world_x,
                      int32_t &world_y) const;
-  void worldToScreen(int32_t world_x, int32_t world_y, int &screen_x,
-                     int &screen_y) const;
+  void worldToScreen(double world_x, double world_y, float &sx,
+                     float &sy) const;
+  void worldToScreen(int32_t world_x, int32_t world_y, int &sx, int &sy) const;
+
+  [[nodiscard]] size_t getCachedPageCount() const noexcept {
+    return page_cache_.getCachedPageCount();
+  }
+  [[nodiscard]] size_t getCachedOverviewPageCount() const noexcept {
+    return overview_cache_.getCachedPageCount();
+  }
 
 private:
-  void buildFloorCache(int16_t floor);
-  void renderViewFromCache();
-  float getTilesPerPixel() const;
+  bool ensureGpuResources();
+  void renderFrame(bool allow_dirty_refresh);
+  void renderFloorChunked(const Domain::ChunkedMap &map,
+                          const Services::ClientDataService *client_data,
+                          uint64_t map_key, int16_t floor,
+                          const VisibleWorldRect &vis, bool use_overview,
+                          bool allow_dirty_refresh);
+  void renderFloorFallback(int16_t floor, const VisibleWorldRect &vis);
+  void drawQuad(float x0, float y0, float x1, float y1, float u0, float v0,
+                float u1, float v1);
+  void drawShadeOverlay();
 
   IMinimapDataSource *data_source_ = nullptr;
 
-  // Cached floor textures - one per floor, covering entire map bounds
-  struct FloorCache {
-    std::vector<uint32_t> pixels;
-    int width = 0;
-    int height = 0;
-    int32_t origin_x = 0;
-    int32_t origin_y = 0;
-    bool valid = false;
-  };
-  std::array<FloorCache, NUM_FLOORS> floor_caches_;
-
-  // Display texture - what gets shown in ImGui
-  MinimapTexture display_texture_;
-  std::vector<uint32_t> display_buffer_;
-
-  // View state
-  int32_t center_x_ = 0;
-  int32_t center_y_ = 0;
+  double center_x_ = 0.0;
+  double center_y_ = 0.0;
   int16_t floor_ = 7;
-  int zoom_level_ = 0;
+  int zoom_step_ = DEFAULT_ZOOM_STEP;
+  bool show_all_floors_ = true;
+  int update_delay_ms_ = 200;
 
-  // Display dimensions
   int view_width_ = 0;
   int view_height_ = 0;
-  MinimapBounds view_bounds_;
+  bool view_dirty_ = true;
+  std::chrono::steady_clock::time_point last_dirty_sync_{};
 
-  bool view_dirty_ = true; // Only for view changes, not cache rebuilds
+  RenderTarget render_target_;
+  std::unique_ptr<Shader> shader_;
+  DeferredTextureHandle palette_tex_;
+  DeferredTextureHandle fallback_tex_;
+  DeferredVAOHandle quad_vao_;
+  DeferredVBOHandle quad_vbo_;
+
+  GLint loc_proj_ = -1;
+  GLint loc_index_tex_ = -1;
+  GLint loc_palette_tex_ = -1;
+  GLint loc_mode_ = -1;
+  GLint loc_solid_color_ = -1;
+
+  MinimapPageCache page_cache_;
+  MinimapOverviewCache overview_cache_;
+  std::vector<uint8_t> fallback_buf_;
 };
 
 } // namespace Rendering

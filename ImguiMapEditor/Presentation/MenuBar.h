@@ -51,6 +51,7 @@ public:
     void setCloseMapCallback(ActionCallback cb) { on_close_map_ = std::move(cb); }
     void setImportMapCallback(ActionCallback cb) { on_import_map_ = std::move(cb); }
     void setImportMonstersCallback(ActionCallback cb) { on_import_monsters_ = std::move(cb); }
+    void setExportMinimapCallback(ActionCallback cb) { on_export_minimap_ = std::move(cb); }
     void setPreferencesCallback(ActionCallback cb) { on_preferences_ = std::move(cb); }
     void setClientConfigurationCallback(ActionCallback cb) { on_client_config_ = std::move(cb); }
     void setSwitchClientCallback(ActionCallback cb) { on_switch_client_ = std::move(cb); }
@@ -110,6 +111,7 @@ private:
     ActionCallback on_close_map_;
     ActionCallback on_import_map_;
     ActionCallback on_import_monsters_;
+    ActionCallback on_export_minimap_;
     ActionCallback on_preferences_;
     ActionCallback on_client_config_;
     ActionCallback on_switch_client_;

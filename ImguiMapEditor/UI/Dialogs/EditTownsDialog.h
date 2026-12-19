@@ -42,6 +42,8 @@ public:
 
     bool isPickingPosition() const { return is_picking_position_; }
 
+    void releaseGpuResources() { minimap_renderer_.releaseGpuResources(); }
+
 private:
     struct TownEntry {
         uint32_t id = 0;

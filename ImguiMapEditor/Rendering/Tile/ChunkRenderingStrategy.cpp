@@ -172,6 +172,7 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   key |= (static_cast<uint64_t>(secondary_active) << 9);
   key |= (static_cast<uint64_t>(s.animate_items) << 10);
   key |= (static_cast<uint64_t>(s.animate_creatures) << 11);
+  key |= (static_cast<uint64_t>(s.show_as_minimap) << 12);
   return key;
 }
 

@@ -34,6 +34,7 @@ class BrushController;
 }
 
 namespace Services {
+struct AppSettings;
 class ConfigService;
 class ClientVersionRegistry;
 class RecentLocationsService;
@@ -57,6 +58,7 @@ class MinimapWindow;
 class IngameBoxWindow;
 class BrowseTileWindow;
 class UnsavedChangesModal;
+class ExportMinimapDialog;
 class ImportMapDialog;
 class ImportMonstersDialog;
 class PreferencesDialog;
@@ -100,6 +102,7 @@ public:
     AppLogic::MapTabManager *tab_manager = nullptr;
 
     // Services
+    Services::AppSettings *app_settings = nullptr;
     Services::ConfigService *config = nullptr;
     Services::ClientVersionRegistry *versions = nullptr;
     Services::RecentLocationsService *recent = nullptr;
@@ -125,6 +128,7 @@ public:
 
     // Dialogs
     UI::UnsavedChangesModal *unsaved_modal = nullptr;
+    UI::ExportMinimapDialog *export_minimap = nullptr;
     UI::ImportMapDialog *import_map = nullptr;
     UI::ImportMonstersDialog *import_monsters = nullptr;
     UI::PreferencesDialog *preferences = nullptr;

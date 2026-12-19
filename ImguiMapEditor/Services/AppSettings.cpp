@@ -25,6 +25,7 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   openPaletteNames = config.get<std::string>("app.openPaletteNames", "");
   uiAnimationMode = uiAnimationModeFromString(
       config.get<std::string>("app.uiAnimationMode", "on_hover"));
+  minimapExportDir = config.get<std::string>("minimap.exportDir", "");
   setUiFontSize(config.get<float>("app.uiFontSize", DEFAULT_UI_FONT_SIZE));
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
@@ -40,6 +41,7 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("app.openPaletteNames", openPaletteNames);
   config.set("app.uiAnimationMode",
              std::string(uiAnimationModeToString(uiAnimationMode)));
+  config.set("minimap.exportDir", minimapExportDir);
   config.set("app.uiFontSize", ui_font_size_);
 }
 

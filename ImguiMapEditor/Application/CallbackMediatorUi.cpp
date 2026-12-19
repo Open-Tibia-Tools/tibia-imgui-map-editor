@@ -37,7 +37,6 @@
 #include <vector>
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
-#include "UI/Windows/MinimapWindow.h"
 #include <optional>
 #include <nfd.hpp>
 #include <format>
@@ -47,6 +46,7 @@
 namespace MapEditor {
 
 void createInstantUnnamedMap(const CallbackMediator::Context &ctx);
+void openExportMinimapDialog(const CallbackMediator::Context &ctx);
 
 void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
   if (!ctx.map_operations)
@@ -93,6 +93,8 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
   ctx.menu_bar->setImportMapCallback([ctx]() { ctx.import_map->show(); });
   ctx.menu_bar->setImportMonstersCallback(
       [ctx]() { ctx.import_monsters->show(); });
+  ctx.menu_bar->setExportMinimapCallback(
+      [ctx]() { openExportMinimapDialog(ctx); });
   ctx.menu_bar->setClientConfigurationCallback([ctx]() {
     if (ctx.open_client_config_callback) {
       ctx.open_client_config_callback();

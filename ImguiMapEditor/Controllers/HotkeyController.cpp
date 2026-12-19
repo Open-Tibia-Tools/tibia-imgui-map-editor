@@ -316,6 +316,8 @@ void HotkeyController::handleAction(const std::string& action) {
         ingame_box_.setOpen(view_settings_.show_ingame_box);
     } else if (action == SHOW_MINIMAP) {
         view_settings_.show_minimap_window = !view_settings_.show_minimap_window;
+    } else if (action == SHOW_AS_MINIMAP) {
+        view_settings_.show_as_minimap = !view_settings_.show_as_minimap;
     } else if (action == SHOW_BROWSE_TILE) {
         view_settings_.show_browse_tile = !view_settings_.show_browse_tile;
     } else if (action == SHOW_TOOLTIPS) {

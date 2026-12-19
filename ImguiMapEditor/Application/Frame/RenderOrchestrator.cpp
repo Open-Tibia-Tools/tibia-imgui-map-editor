@@ -7,13 +7,17 @@
 #include "Controllers/StartupController.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/ImGuiBackend.h"
+#include "Core/Config.h"
 #include "Presentation/Dialogs/CleanupController.h"
+#include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/TownPickController.h"
 #include "Presentation/MainWindow.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Visibility/FloorIterator.h"
+#include "Services/AppSettings.h"
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/AdvancedSearchDialog.h"
@@ -111,11 +115,19 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
   auto *current_map = session ? session->getMap() : nullptr;
 
   if (current_map) {
-    // Sync minimap with camera
-    auto cam_pos = ctx.map_panel->getCameraPosition();
-    ctx.minimap->syncWithCamera(static_cast<int32_t>(cam_pos.x),
-                                static_cast<int32_t>(cam_pos.y),
-                                ctx.map_panel->getCurrentFloor());
+    // Sync minimap with parallax-adjusted main camera visible rect
+    const auto cam_pos = ctx.map_panel->getCameraPosition();
+    const auto vp_size = ctx.map_panel->getViewportSize();
+    const float zoom = std::max(0.01f, ctx.map_panel->getZoom());
+    const int16_t cam_floor = ctx.map_panel->getCurrentFloor();
+    const float offset_tiles =
+        Rendering::FloorIterator::getFloorOffset(cam_floor, cam_floor) /
+        Config::Rendering::TILE_SIZE;
+    ctx.minimap->syncWithCamera(
+        cam_pos.x + offset_tiles, cam_pos.y + offset_tiles, cam_floor,
+        vp_size.x / (Config::Rendering::TILE_SIZE * zoom),
+        vp_size.y / (Config::Rendering::TILE_SIZE * zoom));
+    ctx.minimap->setViewSettings(ctx.view_settings);
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
     // Browse tile window
@@ -187,6 +199,13 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
        &dialogs.import_map});
 
   dialogs.import_monsters.render();
+  {
+    auto *active = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    dialogs.export_minimap_controller.processResult(
+        {active ? active->getMap() : nullptr,
+         ctx.version_manager ? ctx.version_manager->getClientData() : nullptr,
+         ctx.app_settings, ctx.config, &dialogs.export_minimap});
+  }
   dialogs.preferences.render();
 
   // Edit towns dialog

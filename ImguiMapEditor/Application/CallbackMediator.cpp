@@ -17,6 +17,8 @@
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Visibility/FloorIterator.h"
+#include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/RecentLocationsService.h"
@@ -25,6 +27,7 @@
 #include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/EditTownsDialog.h"
+#include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -185,15 +188,28 @@ void CallbackMediator::wireInputCallbacks(Context &ctx) {
   }
 }
 
+void openExportMinimapDialog(const CallbackMediator::Context &ctx) {
+  if (!ctx.export_minimap) return;
+  auto *session = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+  std::string base = "minimap";
+  if (session && !session->getFilePath().empty()) base = session->getFilePath().stem().string();
+  const std::string dir = ctx.app_settings ? ctx.app_settings->minimapExportDir : "";
+  const int16_t floor = ctx.map_panel ? ctx.map_panel->getCurrentFloor() : 7;
+  ctx.export_minimap->show(dir, base, floor);
+}
+
 void CallbackMediator::wireMinimapCallbacks(Context &ctx) {
-  if (ctx.minimap) {
-    ctx.minimap->setViewportSyncCallback(
-        [map_panel = ctx.map_panel](int32_t x, int32_t y, int16_t z) {
-          if (map_panel) {
-            map_panel->setCameraCenter(x, y, z);
-          }
-        });
-  }
+  if (!ctx.minimap) return;
+  ctx.minimap->setViewportSyncCallback(
+      [map_panel = ctx.map_panel](int32_t x, int32_t y, int16_t z) {
+        if (!map_panel) return;
+        const float off =
+            Rendering::FloorIterator::getFloorOffset(z, z) / Config::Rendering::TILE_SIZE;
+        map_panel->setCurrentFloor(z);
+        map_panel->setCameraPosition(static_cast<float>(x) + 0.5f - off,
+                                     static_cast<float>(y) + 0.5f - off);
+      });
+  ctx.minimap->setExportMinimapCallback([ctx]() { openExportMinimapDialog(ctx); });
 }
 
 void CallbackMediator::wirePlatformCallbacks(Context &ctx) {
@@ -392,9 +408,7 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
         state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
         state.ambient_light = ctx.view_settings->map_ambient_light;
         state.show_ingame_box = ctx.view_settings->show_ingame_box;
-        state.show_minimap = ctx.view_settings->show_minimap_window;
-
-        ctx.minimap->saveState(*old_session);
+        ctx.minimap->saveState(old_session->getMinimapState());
         ctx.ingame_box->saveState(*old_session);
         ctx.browse_tile->saveState(*old_session);
       }
@@ -417,11 +431,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
       ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
       ctx.view_settings->map_ambient_light = state.ambient_light;
       ctx.view_settings->show_ingame_box = state.show_ingame_box;
-      ctx.view_settings->show_minimap_window = state.show_minimap;
       ctx.minimap->setMap(session->getMap(),
                           ctx.version_manager->getClientData());
-
-      ctx.minimap->restoreState(*session);
+      ctx.minimap->restoreState(session->getMinimapState());
       ctx.ingame_box->restoreState(*session);
       ctx.browse_tile->restoreState(*session);
 

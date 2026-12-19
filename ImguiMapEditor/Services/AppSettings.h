@@ -33,6 +33,9 @@ struct AppSettings {
   // Palette/tileset icon animation mode (Off / OnHover / Always)
   UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;
 
+  // Last directory used for minimap export
+  std::string minimapExportDir;
+
   // Constructor with default theme
   AppSettings();
 

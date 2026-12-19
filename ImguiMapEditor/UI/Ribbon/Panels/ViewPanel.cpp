@@ -179,6 +179,24 @@ void ViewPanel::Render() {
 
   ImGui::SameLine();
   Utils::RenderSeparator();
+  ImGui::SameLine();
+
+  Utils::RenderToggleButton(ICON_FA_MAP, view_settings_.show_minimap_window,
+                            "Show Minimap (Ctrl+M)", [this]() {
+                              view_settings_.show_minimap_window =
+                                  !view_settings_.show_minimap_window;
+                            });
+
+  ImGui::SameLine();
+
+  Utils::RenderToggleButton(ICON_FA_CHESS_BOARD, view_settings_.show_as_minimap,
+                            "Show as Minimap (Shift+E)", [this]() {
+                              view_settings_.show_as_minimap =
+                                  !view_settings_.show_as_minimap;
+                            });
+
+  ImGui::SameLine();
+  Utils::RenderSeparator();
 }
 
 } // namespace Ribbon

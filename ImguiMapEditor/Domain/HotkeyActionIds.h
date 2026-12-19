@@ -41,6 +41,7 @@ inline constexpr const char* HIGHLIGHT_LOCKED = "HIGHLIGHT_LOCKED_DOORS";
 // Preview
 inline constexpr const char* SHOW_INGAME_BOX  = "SHOW_INGAME_BOX";
 inline constexpr const char* SHOW_MINIMAP     = "SHOW_MINIMAP";
+inline constexpr const char* SHOW_AS_MINIMAP  = "SHOW_AS_MINIMAP";
 inline constexpr const char* SHOW_BROWSE_TILE = "SHOW_BROWSE_TILE";
 inline constexpr const char* SHOW_TOOLTIPS    = "SHOW_TOOLTIPS";
 inline constexpr const char* SHOW_PREVIEW     = "SHOW_PREVIEW";

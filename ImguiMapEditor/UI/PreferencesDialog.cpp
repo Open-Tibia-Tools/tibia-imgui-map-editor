@@ -11,6 +11,7 @@
 #include "Services/OtbmSettings.h"
 #include "Services/SecondaryClientData.h"
 #include "Services/StoragePaths.h"
+#include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -275,6 +276,20 @@ void PreferencesDialog::renderEditorTab() {
       }
     }
 
+    ImGui::Spacing();
+  }
+
+  if (view_settings_ && ImGui::CollapsingHeader(ICON_FA_MAP " Minimap",
+                                                ImGuiTreeNodeFlags_DefaultOpen)) {
+    ImGui::Spacing();
+    int delay = std::clamp(view_settings_->minimap_update_delay_ms, 50, 5000);
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::SliderInt("Minimap Update Delay", &delay, 50, 5000, "%d ms")) {
+      view_settings_->minimap_update_delay_ms = delay;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit() && on_apply_settings_) on_apply_settings_();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Debounce interval for refreshing dirty minimap chunks while editing.");
     ImGui::Spacing();
   }
 }

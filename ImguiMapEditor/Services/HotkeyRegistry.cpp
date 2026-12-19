@@ -145,6 +145,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     // Preview
     registry.registerBinding({SHOW_INGAME_BOX, GLFW_KEY_I, GLFW_MOD_SHIFT, "preview"});
     registry.registerBinding({SHOW_MINIMAP, GLFW_KEY_M, GLFW_MOD_CONTROL, "preview"});
+    registry.registerBinding({SHOW_AS_MINIMAP, GLFW_KEY_E, GLFW_MOD_SHIFT, "view"});
     registry.registerBinding({SHOW_BROWSE_TILE, GLFW_KEY_B, GLFW_MOD_CONTROL, "preview"});
     registry.registerBinding({SHOW_TOOLTIPS, GLFW_KEY_Y, 0, "preview"});
     registry.registerBinding({SHOW_PREVIEW, GLFW_KEY_L, 0, "preview"});

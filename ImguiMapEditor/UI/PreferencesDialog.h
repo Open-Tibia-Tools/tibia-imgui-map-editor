@@ -17,6 +17,7 @@ class ClientVersionRegistry;
 class HotkeyRegistry;
 struct OtbmSettings;
 class SecondaryClientData;
+struct ViewSettings;
 } // namespace Services
 
 namespace UI {
@@ -91,6 +92,10 @@ public:
     app_settings_ = settings;
   }
 
+  void setViewSettings(Services::ViewSettings *settings) {
+    view_settings_ = settings;
+  }
+
   void setThemePtr(ThemeType* theme_ptr) {
     theme_ptr_ = theme_ptr;
   }
@@ -139,6 +144,7 @@ private:
 
   // App settings & theme
   Services::AppSettings *app_settings_ = nullptr;
+  Services::ViewSettings *view_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
 
   // Callbacks

@@ -151,7 +151,8 @@ set(RENDERING_SOURCES
     Rendering/Light/LightCache.cpp
     Rendering/Light/LightCompute.cpp
     Rendering/Light/LightManager.cpp
-    Rendering/Minimap/MinimapTexture.cpp
+    Rendering/Minimap/MinimapPageCache.cpp
+    Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
     Rendering/Minimap/ChunkedMapMinimapSource.cpp
     Rendering/Core/RenderTarget.cpp
@@ -273,6 +274,8 @@ set(SERVICES_SOURCES
     Services/Map/MapCleanupService.cpp
     Services/Map/MapSearchService.cpp
     Services/Map/MapSearchItemDb.cpp
+    Services/Map/MinimapExportService.cpp
+    Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
@@ -296,6 +299,7 @@ set(UI_SOURCES
     UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/EditTownsDialog.cpp
     UI/Dialogs/EditTownsDialogState.cpp
+    UI/Dialogs/ExportMinimapDialog.cpp
     UI/Dialogs/Import/ImportMapDialog.cpp
     UI/Dialogs/Import/ImportMonstersDialog.cpp
     UI/Dialogs/Properties/CreaturePropertiesDialog.cpp
@@ -347,6 +351,7 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/MinimapWindow.cpp
+    UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
     UI/Windows/PaletteWindowManager.cpp
     UI/Utils/BrushPreviewRenderer.cpp
@@ -411,6 +416,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/StatusOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
+    Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/TownPickController.cpp
     Presentation/Dialogs/ClientConfigurationAsync.cpp

@@ -211,6 +211,7 @@ private:
 
 using DeferredVAOHandle = DeferredGLHandle<VAOTraits>;
 using DeferredVBOHandle = DeferredGLHandle<BufferTraits>;
+using DeferredTextureHandle = DeferredGLHandle<TextureTraits>;
 
 } // namespace Rendering
 } // namespace MapEditor

@@ -40,6 +40,10 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   preview_ambient_light = config.get<int>("view.preview_ambient_light", 255);
 
   show_minimap_window = config.get<bool>("view.show_minimap_window", false);
+  show_minimap_view_box = config.get<bool>("view.show_minimap_view_box", true);
+  show_as_minimap = config.get<bool>("view.show_as_minimap", false);
+  minimap_update_delay_ms = std::clamp(
+      config.get<int>("view.minimap_update_delay_ms", 200), 50, 5000);
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
   show_waypoints = config.get<bool>("view.show_waypoints", false);
   show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
@@ -84,6 +88,10 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.preview_ambient_light", preview_ambient_light);
 
   config.set("view.show_minimap_window", show_minimap_window);
+  config.set("view.show_minimap_view_box", show_minimap_view_box);
+  config.set("view.show_as_minimap", show_as_minimap);
+  config.set("view.minimap_update_delay_ms",
+             std::clamp(minimap_update_delay_ms, 50, 5000));
   config.set("view.show_browse_tile", show_browse_tile);
   config.set("view.show_waypoints", show_waypoints);
   config.set("view.show_wall_hooks", show_wall_hooks);
