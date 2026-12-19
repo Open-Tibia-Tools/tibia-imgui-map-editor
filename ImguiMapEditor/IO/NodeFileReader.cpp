@@ -6,6 +6,26 @@
 namespace MapEditor {
 namespace IO {
 
+namespace {
+
+int seekFile64(FILE* fp, int64_t offset, int origin) noexcept {
+#ifdef _WIN32
+    return _fseeki64(fp, offset, origin);
+#else
+    return fseeko(fp, static_cast<off_t>(offset), origin);
+#endif
+}
+
+int64_t tellFile64(FILE* fp) noexcept {
+#ifdef _WIN32
+    return _ftelli64(fp);
+#else
+    return static_cast<int64_t>(ftello(fp));
+#endif
+}
+
+} // namespace
+
 //=============================================================================
 // BinaryNode Implementation
 //=============================================================================
@@ -256,6 +276,26 @@ std::string NodeFileReadHandle::getErrorMessage() const {
     return "Unknown error";
 }
 
+bool NodeFileReadHandle::isAcceptableIdentifier(
+    const uint8_t header[4],
+    const std::vector<std::string>& acceptable_identifiers) {
+    // Four zero bytes (0x00000000) are always accepted as the legacy wildcard magic.
+    // Note: callers passing a C-string literal "\0\0\0\0" construct an empty std::string;
+    // prefer {"OTBM", std::string(4, '\0')} to represent the explicit 4-byte wildcard.
+    if (header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] == 0) {
+        return true;
+    }
+    if (acceptable_identifiers.empty()) {
+        return true;
+    }
+    for (const auto& valid_id : acceptable_identifiers) {
+        if (valid_id.size() == 4 && std::memcmp(header, valid_id.data(), 4) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 BinaryNode* NodeFileReadHandle::getNode(BinaryNode* parent) {
     void* mem;
     if (unused_.empty()) {
@@ -309,7 +349,9 @@ DiskNodeFileReadHandle::DiskNodeFileReadHandle(
     const std::vector<std::string>& acceptable_identifiers) {
     
     #ifdef _WIN32
-    file_ = _wfopen(path.c_str(), L"rb");
+    if (_wfopen_s(&file_, path.c_str(), L"rb") != 0) {
+        file_ = nullptr;
+    }
     #else
     file_ = std::fopen(path.c_str(), "rb");
     #endif
@@ -320,38 +362,36 @@ DiskNodeFileReadHandle::DiskNodeFileReadHandle(
     }
     
     // Read identifier (first 4 bytes)
-    char identifier[4];
+    uint8_t identifier[4]{};
     if (std::fread(identifier, 1, 4, file_) != 4) {
         std::fclose(file_);
         file_ = nullptr;
         error_code_ = NodeFileError::SyntaxError;
         return;
     }
-    
-    // Check if identifier is valid (0x00000000 is wildcard)
-    if (identifier[0] != 0 || identifier[1] != 0 || 
-        identifier[2] != 0 || identifier[3] != 0) {
-        
-        bool accepted = acceptable_identifiers.empty();
-        for (const auto& valid_id : acceptable_identifiers) {
-            if (valid_id.size() == 4 && std::memcmp(identifier, valid_id.c_str(), 4) == 0) {
-                accepted = true;
-                break;
-            }
-        }
-        
-        if (!accepted) {
-            std::fclose(file_);
-            file_ = nullptr;
-            error_code_ = NodeFileError::InvalidIdentifier;
-            return;
-        }
+
+    if (!isAcceptableIdentifier(identifier, acceptable_identifiers)) {
+        std::fclose(file_);
+        file_ = nullptr;
+        error_code_ = NodeFileError::InvalidIdentifier;
+        return;
     }
-    
-    // Get file size
-    std::fseek(file_, 0, SEEK_END);
-    file_size_ = std::ftell(file_);
-    std::fseek(file_, 4, SEEK_SET);  // Position after identifier
+
+    // Get file size using 64-bit positioning to support files > 2 GiB
+    if (seekFile64(file_, 0, SEEK_END) != 0) {
+        std::fclose(file_);
+        file_ = nullptr;
+        error_code_ = NodeFileError::ReadError;
+        return;
+    }
+    const int64_t end_pos = tellFile64(file_);
+    if (end_pos < 0 || seekFile64(file_, 4, SEEK_SET) != 0) {
+        std::fclose(file_);
+        file_ = nullptr;
+        error_code_ = NodeFileError::ReadError;
+        return;
+    }
+    file_size_ = static_cast<size_t>(end_pos);
 }
 
 DiskNodeFileReadHandle::~DiskNodeFileReadHandle() {
@@ -374,7 +414,8 @@ void DiskNodeFileReadHandle::close() {
 
 size_t DiskNodeFileReadHandle::tell() const {
     if (file_) {
-        return std::ftell(file_);
+        const int64_t pos = tellFile64(file_);
+        return pos > 0 ? static_cast<size_t>(pos) : 0u;
     }
     return 0;
 }
@@ -404,15 +445,24 @@ bool DiskNodeFileReadHandle::renewCache() {
 
 BinaryNode* DiskNodeFileReadHandle::getRootNode() {
     assert(root_node_ == nullptr);  // Should only be called once
-    
-    uint8_t first;
-    if (std::fread(&first, 1, 1, file_) != 1) {
-        error_code_ = NodeFileError::ReadError;
+    if (!file_) {
+        error_code_ = NodeFileError::CouldNotOpen;
         return nullptr;
     }
-    
+
+    uint8_t first = 0;
+    if (std::fread(&first, 1, 1, file_) != 1) {
+        error_code_ = std::feof(file_) ? NodeFileError::PrematureEnd : NodeFileError::ReadError;
+        return nullptr;
+    }
+
     if (first == static_cast<uint8_t>(NodeMarker::Start)) {
         root_node_ = getAndLoadNode(nullptr);
+        if (error_code_ != NodeFileError::None) {
+            freeNode(root_node_);
+            root_node_ = nullptr;
+            return nullptr;
+        }
         return root_node_;
     } else {
         error_code_ = NodeFileError::SyntaxError;

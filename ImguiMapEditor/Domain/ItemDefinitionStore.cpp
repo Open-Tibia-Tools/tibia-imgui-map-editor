@@ -18,6 +18,14 @@ void ItemDefinitionStore::clear() {
   max_client_id_ = 0;
 }
 
+void ItemDefinitionStore::setBorderBaseGroundId(uint32_t server_id,
+                                                uint16_t base_ground_id) {
+  ItemType *type = getItemTypeByServerId(server_id);
+  if (type != nullptr && type->isGround()) {
+    type->border_base_ground_id = base_ground_id;
+  }
+}
+
 void ItemDefinitionStore::rebuildIndexes() {
   server_id_flat_.clear();
   client_id_flat_.clear();
@@ -64,9 +72,11 @@ void ItemDefinitionStore::rebuildIndexes() {
     }
     if (item.client_id > 0) {
       if (item.client_id < client_id_flat_.size()) {
-        client_id_flat_[item.client_id] = idx;
+        if (client_id_flat_[item.client_id] == kInvalidIndex) {
+          client_id_flat_[item.client_id] = idx;
+        }
       } else {
-        client_id_overflow_[item.client_id] = idx;
+        client_id_overflow_.tryEmplace(item.client_id, idx);
       }
     }
   }

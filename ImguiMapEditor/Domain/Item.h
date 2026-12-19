@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <optional>
 #include "Core/BrushId.h"
+#include "OpaqueTileData.h"
 #include "Position.h"
 
 namespace MapEditor {
@@ -38,6 +39,12 @@ struct ExtendedAttributes {
     // Generic attributes from OTBM_ATTR_ATTRIBUTE_MAP
     using AttributeValue = std::variant<std::string, int64_t, double, bool>;
     std::unordered_map<std::string, AttributeValue> generic_attributes;
+
+    // Preserved invalid OTBM item payload (missing/malformed item recovery)
+    std::optional<InvalidOtbmItemData> invalid_otbm_data;
+
+    // Preserved unknown OTBM item attributes
+    std::vector<OpaqueTileAttribute> opaque_attributes;
 
     // Container items (allocated lazily only for containers with contents)
     std::vector<std::unique_ptr<Item>> container_items;
@@ -150,7 +157,21 @@ public:
     
     // Podium outfit helpers
     bool hasPodiumOutfit() const;
-    
+
+    // Invalid OTBM item preservation
+    [[nodiscard]] bool isInvalidOtbmItem() const noexcept {
+        return extended_ && extended_->invalid_otbm_data.has_value();
+    }
+    [[nodiscard]] const InvalidOtbmItemData* getInvalidOtbmData() const noexcept;
+    void setInvalidOtbmData(std::optional<InvalidOtbmItemData> data);
+
+    // Unknown OTBM item attribute preservation
+    [[nodiscard]] const std::vector<OpaqueTileAttribute>& getOpaqueAttributes() const;
+    void addOpaqueAttribute(OpaqueTileAttribute attr);
+    [[nodiscard]] bool hasOpaqueAttributes() const noexcept {
+        return extended_ && !extended_->opaque_attributes.empty();
+    }
+
     // Check if extended attributes exist
     bool hasExtendedAttributes() const { return extended_ != nullptr; }
     
@@ -180,9 +201,9 @@ public:
         // Inline attributes that make item complex
         if (server_id_ > 0xFFFF) return true;
         if (data_.action_id > 0 || data_.unique_id > 0) return true;
-        if (data_.count > 1 || data_.charges > 0 || data_.tier > 0) return true;
+        if (data_.count != 1 || data_.charges > 0 || data_.duration > 0 || data_.tier > 0) return true;
         
-        // Extended attributes (includes container items)
+        // Extended attributes (includes container items, generic/opaque attrs, invalid OTBM data)
         if (extended_) return true;
         
         return false;
@@ -193,6 +214,7 @@ public:
 
 private:
     void ensureExtended();  // Allocate extended attributes if needed
+    void copyExtendedFrom(const Item& other);
     
     uint32_t server_id_ = 0;
     uint32_t client_id_ = 0;

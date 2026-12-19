@@ -20,22 +20,7 @@ Item::Item(const Item& other)
     , data_(other.data_)
     , owner_brush_id_(other.owner_brush_id_)
 {
-    // Deep copy extended attributes & container items if they exist
-    if (other.extended_) {
-        extended_ = std::make_unique<ExtendedAttributes>();
-        extended_->text = other.extended_->text;
-        extended_->description = other.extended_->description;
-        extended_->depot_id = other.extended_->depot_id;
-        extended_->door_id = other.extended_->door_id;
-        extended_->generic_attributes = other.extended_->generic_attributes;
-        extended_->teleport_dest = other.extended_->teleport_dest;
-        extended_->container_items.reserve(other.extended_->container_items.size());
-        for (const auto& item : other.extended_->container_items) {
-            if (item) {
-                extended_->container_items.push_back(item->clone());
-            }
-        }
-    }
+    copyExtendedFrom(other);
 }
 
 Item& Item::operator=(const Item& other) {
@@ -45,27 +30,32 @@ Item& Item::operator=(const Item& other) {
         type_ = other.type_;
         data_ = other.data_;
         owner_brush_id_ = other.owner_brush_id_;
-        
-        // Deep copy extended attributes & container items
-        if (other.extended_) {
-            extended_ = std::make_unique<ExtendedAttributes>();
-            extended_->text = other.extended_->text;
-            extended_->description = other.extended_->description;
-            extended_->depot_id = other.extended_->depot_id;
-            extended_->door_id = other.extended_->door_id;
-            extended_->generic_attributes = other.extended_->generic_attributes;
-            extended_->teleport_dest = other.extended_->teleport_dest;
-            extended_->container_items.reserve(other.extended_->container_items.size());
-            for (const auto& item : other.extended_->container_items) {
-                if (item) {
-                    extended_->container_items.push_back(item->clone());
-                }
-            }
-        } else {
-            extended_.reset();
-        }
+        copyExtendedFrom(other);
     }
     return *this;
+}
+
+void Item::copyExtendedFrom(const Item& other) {
+    if (!other.extended_) {
+        extended_.reset();
+        return;
+    }
+    auto copy = std::make_unique<ExtendedAttributes>();
+    copy->text = other.extended_->text;
+    copy->description = other.extended_->description;
+    copy->depot_id = other.extended_->depot_id;
+    copy->door_id = other.extended_->door_id;
+    copy->generic_attributes = other.extended_->generic_attributes;
+    copy->invalid_otbm_data = other.extended_->invalid_otbm_data;
+    copy->opaque_attributes = other.extended_->opaque_attributes;
+    copy->teleport_dest = other.extended_->teleport_dest;
+    copy->container_items.reserve(other.extended_->container_items.size());
+    for (const auto& item : other.extended_->container_items) {
+        if (item) {
+            copy->container_items.push_back(item->clone());
+        }
+    }
+    extended_ = std::move(copy);
 }
 
 void Item::ensureExtended() {
@@ -171,6 +161,31 @@ const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>& Item:
     return extended_ ? extended_->generic_attributes : empty;
 }
 
+const InvalidOtbmItemData* Item::getInvalidOtbmData() const noexcept {
+    return (extended_ && extended_->invalid_otbm_data.has_value())
+               ? &(*extended_->invalid_otbm_data)
+               : nullptr;
+}
+
+void Item::setInvalidOtbmData(std::optional<InvalidOtbmItemData> data) {
+    if (data.has_value()) {
+        ensureExtended();
+        extended_->invalid_otbm_data = std::move(data);
+    } else if (extended_) {
+        extended_->invalid_otbm_data.reset();
+    }
+}
+
+const std::vector<OpaqueTileAttribute>& Item::getOpaqueAttributes() const {
+    static const std::vector<OpaqueTileAttribute> empty;
+    return extended_ ? extended_->opaque_attributes : empty;
+}
+
+void Item::addOpaqueAttribute(OpaqueTileAttribute attr) {
+    ensureExtended();
+    extended_->opaque_attributes.push_back(std::move(attr));
+}
+
 // ========== Container Support ==========
 
 void Item::addContainerItem(std::unique_ptr<Item> item) {
@@ -231,7 +246,9 @@ bool Item::hasSameState(const Item* other) const {
             extended_->depot_id != other->extended_->depot_id ||
             extended_->door_id != other->extended_->door_id ||
             extended_->teleport_dest != other->extended_->teleport_dest ||
-            extended_->generic_attributes != other->extended_->generic_attributes) {
+            extended_->generic_attributes != other->extended_->generic_attributes ||
+            extended_->invalid_otbm_data != other->extended_->invalid_otbm_data ||
+            extended_->opaque_attributes != other->extended_->opaque_attributes) {
             return false;
         }
         const auto& c1 = extended_->container_items;

@@ -1,4 +1,5 @@
 #include "GzipCodec.h"
+#include "IO/SidecarPathUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -65,17 +66,17 @@ bool inflateFileInternal(const std::filesystem::path& path,
     std::error_code ec;
     const uintmax_t file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        error = "Failed to stat GZIP file '" + path.string() + "': " + ec.message();
+        error = "Failed to stat GZIP file '" + fromUtf8Path(path) + "': " + ec.message();
         return false;
     }
     if (file_size < kGzipMinFileSize) {
-        error = "File is too small to be a valid GZIP stream: " + path.string();
+        error = "File is too small to be a valid GZIP stream: " + fromUtf8Path(path);
         return false;
     }
 
     std::ifstream in(path, std::ios::binary);
     if (!in.is_open()) {
-        error = "Failed to open GZIP file: " + path.string();
+        error = "Failed to open GZIP file: " + fromUtf8Path(path);
         return false;
     }
 
@@ -110,13 +111,13 @@ bool inflateFileInternal(const std::filesystem::path& path,
             in.read(reinterpret_cast<char*>(in_buf.data()), static_cast<std::streamsize>(in_buf.size()));
             const std::streamsize got = in.gcount();
             if (in.bad()) {
-                error = "Read error while reading GZIP file: " + path.string();
+                error = "Read error while reading GZIP file: " + fromUtf8Path(path);
                 out.clear();
                 return false;
             }
             if (got <= 0) {
                 if (!saw_stream_end) {
-                    error = "Truncated GZIP stream: " + path.string();
+                    error = "Truncated GZIP stream: " + fromUtf8Path(path);
                     out.clear();
                     return false;
                 }
@@ -230,7 +231,7 @@ bool GzipCodec::compressBufferToFile(const std::filesystem::path& path,
 
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
-        error = "Failed to open output file for GZIP compression: " + path.string();
+        error = "Failed to open output file for GZIP compression: " + fromUtf8Path(path);
         return false;
     }
 
@@ -269,7 +270,7 @@ bool GzipCodec::compressBufferToFile(const std::filesystem::path& path,
             if (produced > 0) {
                 out.write(reinterpret_cast<const char*>(out_buf.data()), static_cast<std::streamsize>(produced));
                 if (!out.good()) {
-                    error = "Failed writing compressed GZIP data to: " + path.string();
+                    error = "Failed writing compressed GZIP data to: " + fromUtf8Path(path);
                     return false;
                 }
             }
@@ -278,7 +279,12 @@ bool GzipCodec::compressBufferToFile(const std::filesystem::path& path,
                 if (ret == Z_STREAM_END) {
                     out.flush();
                     if (!out.good()) {
-                        error = "Failed flushing GZIP file: " + path.string();
+                        error = "Failed flushing GZIP file: " + fromUtf8Path(path);
+                        return false;
+                    }
+                    out.close();
+                    if (out.fail()) {
+                        error = "Failed closing GZIP file: " + fromUtf8Path(path);
                         return false;
                     }
                     return true;

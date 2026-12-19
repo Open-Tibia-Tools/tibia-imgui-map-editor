@@ -1,47 +1,69 @@
 #include "WaypointXmlWriter.h"
-#include <fstream>
+#include "IO/SidecarPathUtils.h"
+#include <pugixml.hpp>
+#include <system_error>
 
 namespace MapEditor::IO {
 
 bool WaypointXmlWriter::write(
     const std::filesystem::path& path,
-    const Domain::ChunkedMap& map
+    const Domain::ChunkedMap& map,
+    std::string* error_out
 ) {
-    std::ofstream file(path);
-    if (!file.is_open()) {
+    if (path.empty()) {
+        if (error_out) {
+            *error_out = "Waypoint XML output path is empty";
+        }
         return false;
     }
-    
-    file << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
-    file << "<waypoints>\n";
 
-    auto escapeXml = [](const std::string& s) {
-        std::string out;
-        out.reserve(s.size());
-        for (char ch : s) {
-            switch (ch) {
-                case '&': out += "&amp;"; break;
-                case '"': out += "&quot;"; break;
-                case '<': out += "&lt;"; break;
-                case '>': out += "&gt;"; break;
-                default: out += ch; break;
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            if (error_out) {
+                *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                             "': " + ec.message();
             }
+            return false;
         }
-        return out;
-    };
-
-    const auto& waypoints = map.getWaypoints();
-    for (const auto& wp : waypoints) {
-        file << "\t<waypoint name=\"" << escapeXml(wp.name) << "\"";
-        file << " x=\"" << wp.position.x << "\"";
-        file << " y=\"" << wp.position.y << "\"";
-        file << " z=\"" << static_cast<int>(wp.position.z) << "\"/>\n";
     }
-    
-    file << "</waypoints>\n";
-    file.close();
-    
-    return !file.fail();
+
+    pugi::xml_document doc;
+    pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
+    if (!decl) {
+        if (error_out) {
+            *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+        }
+        return false;
+    }
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "UTF-8";
+
+    pugi::xml_node root = doc.append_child("waypoints");
+    if (!root) {
+        if (error_out) {
+            *error_out = "Failed to create <waypoints> root node for '" + fromUtf8Path(path) + "'";
+        }
+        return false;
+    }
+
+    for (const auto& wp : map.getWaypoints()) {
+        pugi::xml_node wpNode = root.append_child("waypoint");
+        wpNode.append_attribute("name") = wp.name.c_str();
+        wpNode.append_attribute("x") = wp.position.x;
+        wpNode.append_attribute("y") = wp.position.y;
+        wpNode.append_attribute("z") = static_cast<int>(wp.position.z);
+    }
+
+    if (!doc.save_file(path.c_str(), "\t", pugi::format_default, pugi::encoding_utf8)) {
+        if (error_out) {
+            *error_out = "Failed to write waypoints XML to '" + fromUtf8Path(path) + "'";
+        }
+        return false;
+    }
+    return true;
 }
 
 } // namespace MapEditor::IO

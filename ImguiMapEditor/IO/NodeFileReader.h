@@ -198,6 +198,8 @@ public:
     std::string getErrorMessage() const;
 
 protected:
+    static bool isAcceptableIdentifier(const uint8_t header[4],
+                                       const std::vector<std::string>& acceptable_identifiers);
     BinaryNode* getNode(BinaryNode* parent);
     BinaryNode* getAndLoadNode(BinaryNode* parent);
     void freeNode(BinaryNode* node);

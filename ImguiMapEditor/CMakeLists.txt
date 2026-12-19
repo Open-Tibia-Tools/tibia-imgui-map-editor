@@ -94,6 +94,7 @@ set_source_files_properties(
 set(DOMAIN_SOURCES
     Domain/Item.cpp
     Domain/Tile.cpp
+    Domain/TileOps.cpp
     Domain/ClientVersion.cpp
     Domain/MapInstance.cpp
     Domain/Chunk.cpp

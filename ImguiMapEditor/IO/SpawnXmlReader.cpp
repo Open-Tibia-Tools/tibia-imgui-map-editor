@@ -1,20 +1,50 @@
 #include "SpawnXmlReader.h"
 #include "Domain/Creature.h"
+#include "IO/SidecarPathUtils.h"
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <system_error>
 
 namespace MapEditor {
 namespace IO {
+
+namespace {
+
+std::string toAsciiLower(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    for (unsigned char c : input) {
+        if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+bool fitsInt32(int64_t v) noexcept {
+    return v >= std::numeric_limits<int32_t>::min() &&
+           v <= std::numeric_limits<int32_t>::max();
+}
+
+} // namespace
 
 SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                                             Domain::ChunkedMap& map,
                                             SpawnKindFilter filter) {
     Result result;
+    const std::string path_utf8 = fromUtf8Path(path);
 
-    if (!std::filesystem::exists(path)) {
-        result.error = "File not found: " + path.string();
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        result.error = ec ? ("Failed to access file '" + path_utf8 + "': " + ec.message())
+                          : ("File not found: " + path_utf8);
         return result;
     }
 
@@ -41,19 +71,30 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
     }
 
     for (pugi::xml_node spawnNode : root.children(spawnTag)) {
-        Domain::Position spawnPos;
-        spawnPos.x = spawnNode.attribute("centerx").as_int();
-        spawnPos.y = spawnNode.attribute("centery").as_int();
-        spawnPos.z = spawnNode.attribute("centerz").as_int();
+        const int center_x = spawnNode.attribute("centerx").as_int(0);
+        const int center_y = spawnNode.attribute("centery").as_int(0);
+        const int center_z = spawnNode.attribute("centerz").as_int(0);
 
-        int radius = spawnNode.attribute("radius").as_int();
-        if (radius < 1) {
-            radius = 5;
+        if (center_x <= 0 || center_y <= 0 || center_z < 0 || center_z > 15) {
+            spdlog::warn("SpawnXmlReader: Invalid spawn center ({},{},{}) in '{}', skipping",
+                         center_x, center_y, center_z, path_utf8);
+            continue;
         }
 
-        auto* centerTile = map.getOrCreateTile(spawnPos);
+        const int radius = spawnNode.attribute("radius").as_int(0);
+        if (radius < 1) {
+            spdlog::warn("SpawnXmlReader: Invalid spawn radius ({}) at {},{},{} in '{}', skipping",
+                         radius, center_x, center_y, center_z, path_utf8);
+            continue;
+        }
+
+        const Domain::Position spawnPos(center_x, center_y, static_cast<int16_t>(center_z));
+        auto* centerTile = map.getTile(spawnPos);
         if (!centerTile) {
-            spdlog::warn("Could not create tile for spawn at {},{},{}",
+            centerTile = map.getOrCreateTile(spawnPos);
+        }
+        if (!centerTile) {
+            spdlog::warn("SpawnXmlReader: Could not access tile for spawn at {},{},{}",
                          spawnPos.x, spawnPos.y, spawnPos.z);
             continue;
         }
@@ -66,7 +107,7 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
         }
 
         for (pugi::xml_node creatureNode : spawnNode.children()) {
-            const std::string_view tagName = creatureNode.name();
+            const std::string tagName = toAsciiLower(creatureNode.name());
             if (tagName != "monster" && tagName != "npc") {
                 continue;
             }
@@ -79,26 +120,63 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                 continue;
             }
 
-            std::string name = creatureNode.attribute("name").as_string();
-            int spawn_time = creatureNode.attribute("spawntime").as_int();
-            int offset_x = creatureNode.attribute("x").as_int();
-            int offset_y = creatureNode.attribute("y").as_int();
-            int creature_z = creatureNode.attribute("z").as_int(spawnPos.z);
-            int direction = creatureNode.attribute("direction").as_int(2);
+            const std::string name = creatureNode.attribute("name").as_string();
+            if (name.empty()) {
+                spdlog::warn("SpawnXmlReader: Creature missing name at spawn {},{},{}",
+                             spawnPos.x, spawnPos.y, spawnPos.z);
+                continue;
+            }
 
-            Domain::Position creaturePos;
-            creaturePos.x = spawnPos.x + offset_x;
-            creaturePos.y = spawnPos.y + offset_y;
-            creaturePos.z = static_cast<int16_t>(creature_z);
+            const auto xAttr = creatureNode.attribute("x");
+            const auto yAttr = creatureNode.attribute("y");
+            if (!xAttr || !yAttr) {
+                spdlog::warn("SpawnXmlReader: Creature '{}' missing x/y offset at spawn {},{},{}",
+                             name, spawnPos.x, spawnPos.y, spawnPos.z);
+                continue;
+            }
 
-            auto* creatureTile = map.getOrCreateTile(creaturePos);
+            const int spawn_time = creatureNode.attribute("spawntime").as_int(0);
+            if (spawn_time <= 0) {
+                spdlog::warn("SpawnXmlReader: Creature '{}' has invalid spawntime ({}) at spawn {},{},{}",
+                             name, spawn_time, spawnPos.x, spawnPos.y, spawnPos.z);
+                continue;
+            }
+
+            int direction = 2;
+            if (const auto dirAttr = creatureNode.attribute("direction")) {
+                direction = dirAttr.as_int(-1);
+                if (direction < 0 || direction > 3) {
+                    spdlog::warn("SpawnXmlReader: Creature '{}' has invalid direction ({}) at spawn {},{},{}",
+                                 name, direction, spawnPos.x, spawnPos.y, spawnPos.z);
+                    continue;
+                }
+            }
+
+            const int64_t cx = static_cast<int64_t>(spawnPos.x) + xAttr.as_llong(0);
+            const int64_t cy = static_cast<int64_t>(spawnPos.y) + yAttr.as_llong(0);
+            const int cz = creatureNode.attribute("z")
+                               ? creatureNode.attribute("z").as_int(-1)
+                               : center_z;
+
+            if (!fitsInt32(cx) || !fitsInt32(cy) || cx <= 0 || cy <= 0 || cz < 0 || cz > 15) {
+                spdlog::warn("SpawnXmlReader: Creature '{}' has invalid position ({},{},{})",
+                             name, cx, cy, cz);
+                continue;
+            }
+
+            const Domain::Position creaturePos(
+                static_cast<int32_t>(cx), static_cast<int32_t>(cy), static_cast<int16_t>(cz));
+
+            auto* creatureTile = (creaturePos == spawnPos) ? centerTile : map.getTile(creaturePos);
             if (!creatureTile) {
-                spdlog::warn("Could not create tile for creature {} at {},{},{}",
+                spdlog::warn("SpawnXmlReader: Creature '{}' references missing tile at {},{},{}",
                              name, creaturePos.x, creaturePos.y, creaturePos.z);
                 continue;
             }
 
             if (creatureTile->hasCreature()) {
+                spdlog::warn("SpawnXmlReader: Duplicate creature '{}' at {},{},{} (weighted alternatives unsupported by Domain::Creature)",
+                             name, creaturePos.x, creaturePos.y, creaturePos.z);
                 continue;
             }
 

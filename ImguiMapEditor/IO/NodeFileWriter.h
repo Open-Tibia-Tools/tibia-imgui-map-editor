@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <vector>
 #include "Core/Config.h"
 
@@ -22,7 +23,9 @@ constexpr uint8_t NODE_ESCAPE = 0xFD;
  */
 class NodeFileWriteHandle {
 public:
-    NodeFileWriteHandle(const std::filesystem::path& path, const std::string& identifier);
+    NodeFileWriteHandle(const std::filesystem::path& path,
+                        const std::string& identifier,
+                        bool gzip_compress = false);
     explicit NodeFileWriteHandle(const std::string& identifier);
     ~NodeFileWriteHandle();
     
@@ -33,6 +36,8 @@ public:
     bool isOk() const {
         return !error_ && (buffered_ || file_ != nullptr || closed_successfully_);
     }
+
+    std::string getError() const { return error_message_; }
     
     /**
      * Start a new node with the given type.
@@ -68,12 +73,18 @@ public:
 private:
     bool writeRawByte(uint8_t byte);
     bool writeEscaped(uint8_t byte);
+    bool deflateBytes(const uint8_t* data, size_t size, int flush_mode);
+    void setError(std::string message);
     bool flush();
-    
+
+    struct GzipState;
+
     FILE* file_ = nullptr;
+    std::unique_ptr<GzipState> gzip_state_;
     bool buffered_ = false;
     bool error_ = false;
     bool closed_successfully_ = false;
+    std::string error_message_;
     int node_depth_ = 0;
     
     // Write buffer for performance

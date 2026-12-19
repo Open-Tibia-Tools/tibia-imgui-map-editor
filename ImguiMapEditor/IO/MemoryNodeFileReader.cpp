@@ -43,6 +43,7 @@ void MemoryNodeFileReadHandle::assign(
     local_read_index_ = 0;
 
     if (data == nullptr || size == 0) {
+        error_code_ = NodeFileError::PrematureEnd;
         return;
     }
 
@@ -51,21 +52,9 @@ void MemoryNodeFileReadHandle::assign(
             error_code_ = NodeFileError::SyntaxError;
             return;
         }
-        const bool is_wildcard =
-            (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0);
-        if (!is_wildcard) {
-            bool accepted = false;
-            for (const auto& valid_id : acceptable_identifiers) {
-                if (valid_id.size() == 4 &&
-                    std::memcmp(data, valid_id.data(), 4) == 0) {
-                    accepted = true;
-                    break;
-                }
-            }
-            if (!accepted) {
-                error_code_ = NodeFileError::InvalidIdentifier;
-                return;
-            }
+        if (!isAcceptableIdentifier(data, acceptable_identifiers)) {
+            error_code_ = NodeFileError::InvalidIdentifier;
+            return;
         }
         local_read_index_ = 4;
     }
@@ -77,7 +66,14 @@ void MemoryNodeFileReadHandle::assign(
 }
 
 void MemoryNodeFileReadHandle::close() {
-    assign(nullptr, 0);
+    freeNode(root_node_);
+    root_node_ = nullptr;
+    last_was_start_ = false;
+    error_code_ = NodeFileError::None;
+    cache_ = nullptr;
+    cache_size_ = 0;
+    cache_length_ = 0;
+    local_read_index_ = 0;
 }
 
 bool MemoryNodeFileReadHandle::renewCache() {

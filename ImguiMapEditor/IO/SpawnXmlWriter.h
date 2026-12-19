@@ -2,6 +2,7 @@
 #include "Domain/ChunkedMap.h"
 #include "IO/SpawnXmlReader.h"
 #include <filesystem>
+#include <string>
 
 namespace MapEditor::IO {
 
@@ -15,12 +16,14 @@ public:
      * @param path Output file path
      * @param map Map containing spawn data
      * @param filter Which spawn kind/format to write
+     * @param error_out Optional output error message on failure
      * @return true on success
      */
     static bool write(
         const std::filesystem::path& path,
         const Domain::ChunkedMap& map,
-        SpawnKindFilter filter = SpawnKindFilter::All
+        SpawnKindFilter filter = SpawnKindFilter::All,
+        std::string* error_out = nullptr
     );
 
 private:

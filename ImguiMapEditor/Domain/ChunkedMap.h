@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -254,23 +255,32 @@ public:
 
   void setSize(uint16_t width, uint16_t height);
   void setDescription(const std::string &description);
+  void addDescription(const std::string &description);
+  void setDescriptions(std::vector<std::string> descriptions);
   void setFilename(const std::string &filename);
   void setName(const std::string &name);
   void setSpawnFile(const std::string &file) { spawn_file_ = file; }
+  void setMonsterFile(const std::string &file) { monster_file_ = file; }
   void setNpcFile(const std::string &file) { npc_file_ = file; }
   void setHouseFile(const std::string &file) { house_file_ = file; }
   void setZoneFile(const std::string &file) { zone_file_ = file; }
+  void setWaypointFile(const std::string &file) { waypoint_file_ = file; }
   void setCompressed(bool compressed) { is_compressed_ = compressed; }
 
   uint16_t getWidth() const { return width_; }
   uint16_t getHeight() const { return height_; }
-  const std::string &getDescription() const { return description_; }
+  const std::string &getDescription() const;
+  const std::vector<std::string> &getDescriptions() const {
+    return descriptions_;
+  }
   const std::string &getFilename() const { return filename_; }
   const std::string &getName() const { return name_; }
   const std::string &getSpawnFile() const { return spawn_file_; }
+  const std::string &getMonsterFile() const { return monster_file_; }
   const std::string &getNpcFile() const { return npc_file_; }
   const std::string &getHouseFile() const { return house_file_; }
   const std::string &getZoneFile() const { return zone_file_; }
+  const std::string &getWaypointFile() const { return waypoint_file_; }
   bool isCompressed() const { return is_compressed_; }
 
   // ========== Zones (OTBM 5) ==========
@@ -320,6 +330,8 @@ public:
   // ========== Houses ==========
   void addHouse(std::unique_ptr<House> house);
   House *getHouse(uint32_t id);
+  bool addHouseTile(uint32_t house_id, const Position &pos);
+  bool removeHouseTile(uint32_t house_id, const Position &pos);
   const std::unordered_map<uint32_t, std::unique_ptr<House>> &
   getHouses() const {
     return houses_;
@@ -352,58 +364,53 @@ public:
   std::vector<Town> &getTowns() { return towns_; }
   const std::vector<Waypoint> &getWaypoints() const { return waypoints_; }
   Waypoint *getWaypointAtMutable(const Position &pos) {
-    uint64_t key = positionToKey(pos);
-    auto it = waypoint_lookup_.find(key);
-    if (it == waypoint_lookup_.end() || it->second >= waypoints_.size()) {
-      return nullptr;
-    }
-    return &waypoints_[it->second];
+    auto it = std::find_if(waypoints_.begin(), waypoints_.end(),
+                           [&pos](const Waypoint &wp) { return wp.position == pos; });
+    return (it != waypoints_.end()) ? &(*it) : nullptr;
   }
 
   void clearWaypoints() {
     waypoints_.clear();
-    waypoint_lookup_.clear();
+    waypoint_name_lookup_.clear();
     markChanged();
   }
 
   const Waypoint *getWaypointAt(const Position &pos) const {
-    uint64_t key = positionToKey(pos);
-    auto it = waypoint_lookup_.find(key);
-    if (it != waypoint_lookup_.end()) {
-      size_t idx = it->second;
-      if (idx < waypoints_.size()) {
-        return &waypoints_[idx];
-      }
-    }
-    return nullptr;
+    auto it = std::find_if(waypoints_.begin(), waypoints_.end(),
+                           [&pos](const Waypoint &wp) { return wp.position == pos; });
+    return (it != waypoints_.end()) ? &(*it) : nullptr;
   }
 
+  const Waypoint *getWaypointByName(const std::string &name) const;
+
 private:
+  void rebuildWaypointLookup();
+
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
 
   uint16_t width_ = 0;
   uint16_t height_ = 0;
-  std::string description_;
+  std::vector<std::string> descriptions_;
   std::string filename_;
   std::string name_;
   std::string spawn_file_;
+  std::string monster_file_;
   std::string npc_file_;
   std::string house_file_;
   std::string zone_file_;
+  std::string waypoint_file_;
   bool is_compressed_ = false;
   uint32_t client_version_ = 0;
 
   std::unordered_map<uint16_t, std::string> zones_;
   std::vector<Town> towns_;
   std::vector<Waypoint> waypoints_;
-  std::unordered_map<uint64_t, size_t> waypoint_lookup_;
+  std::unordered_map<std::string, size_t> waypoint_name_lookup_;
   std::unordered_map<uint32_t, std::unique_ptr<House>> houses_;
 
   MapVersion version_;
   bool has_changes_ = false;
   uint32_t revision_ = 0;
-
-  static uint64_t positionToKey(const Position &pos) { return pos.pack(); }
 };
 
 } // namespace Domain

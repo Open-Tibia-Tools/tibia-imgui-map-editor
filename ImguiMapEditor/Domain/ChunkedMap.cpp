@@ -1,17 +1,30 @@
 #include "ChunkedMap.h"
-#include <limits>
 #include <algorithm>
+#include <cctype>
+#include <limits>
 #include <ranges>
 #include <spdlog/spdlog.h>
+#include <string_view>
 
 namespace MapEditor {
 namespace Domain {
 
-Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
+namespace {
+
+std::string toLowerAscii(std::string_view value) {
+  std::string out;
+  out.reserve(value.size());
+  for (char ch : value) {
+    out.push_back(
+        static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
   }
-  return floors_[z].getTile(x, y);
+  return out;
+}
+
+} // namespace
+
+Tile *ChunkedMap::getTile(int32_t x, int32_t y, int16_t z) const {
+  return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getTile(x, y);
 }
 
 Tile *ChunkedMap::getTile(const Position &pos) const {
@@ -19,13 +32,9 @@ Tile *ChunkedMap::getTile(const Position &pos) const {
 }
 
 Tile *ChunkedMap::getOrCreateTile(int32_t x, int32_t y, int16_t z) {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
-  }
+  if (z < FLOOR_MIN || z > FLOOR_MAX) return nullptr;
   Tile *tile = floors_[z].getOrCreateTile(x, y);
-  if (tile) {
-    tile->setPosition(Position(x, y, z));
-  }
+  if (tile) tile->setPosition(Position(x, y, z));
   return tile;
 }
 
@@ -35,22 +44,14 @@ Tile *ChunkedMap::getOrCreateTile(const Position &pos) {
 
 void ChunkedMap::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                                     std::unique_ptr<Chunk> chunk) {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return;
-  }
+  if (z < FLOOR_MIN || z > FLOOR_MAX) return;
   floors_[z].insertOrMergeChunk(chunk_x, chunk_y, std::move(chunk));
 }
 
 void ChunkedMap::setTile(int32_t x, int32_t y, int16_t z,
                          std::unique_ptr<Tile> tile) {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return;
-  }
-
-  if (tile) {
-    tile->setPosition(Position(x, y, z));
-  }
-
+  if (z < FLOOR_MIN || z > FLOOR_MAX) return;
+  if (tile) tile->setPosition(Position(x, y, z));
   floors_[z].setTile(x, y, std::move(tile));
 }
 
@@ -59,10 +60,7 @@ void ChunkedMap::setTile(const Position &pos, std::unique_ptr<Tile> tile) {
 }
 
 std::unique_ptr<Tile> ChunkedMap::removeTile(int32_t x, int32_t y, int16_t z) {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
-  }
-  return floors_[z].removeTile(x, y);
+  return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].removeTile(x, y);
 }
 
 std::unique_ptr<Tile> ChunkedMap::removeTile(const Position &pos) {
@@ -76,17 +74,12 @@ bool ChunkedMap::hasTile(const Position &pos) const {
 void ChunkedMap::getVisibleChunks(int32_t min_x, int32_t min_y, int32_t max_x,
                                   int32_t max_y, int16_t floor,
                                   std::vector<Chunk *> &out_result) const {
-  if (floor < FLOOR_MIN || floor > FLOOR_MAX) {
-    return;
-  }
+  if (floor < FLOOR_MIN || floor > FLOOR_MAX) return;
   floors_[floor].getChunksInRegion(min_x, min_y, max_x, max_y, out_result);
 }
 
 const Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const {
-  if (z < FLOOR_MIN || z > FLOOR_MAX) {
-    return nullptr;
-  }
-  return floors_[z].getChunk(chunk_x, chunk_y);
+  return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getChunk(chunk_x, chunk_y);
 }
 
 void ChunkedMap::notifySpawnChange(const Position &pos, bool added) {
@@ -135,19 +128,21 @@ void ChunkedMap::clear() {
 
   width_ = 0;
   height_ = 0;
-  description_.clear();
+  descriptions_.clear();
   filename_.clear();
   name_.clear();
   spawn_file_.clear();
+  monster_file_.clear();
   npc_file_.clear();
   house_file_.clear();
   zone_file_.clear();
+  waypoint_file_.clear();
   is_compressed_ = false;
   client_version_ = 0;
   zones_.clear();
   towns_.clear();
   waypoints_.clear();
-  waypoint_lookup_.clear();
+  waypoint_name_lookup_.clear();
   houses_.clear();
   version_ = {};
   has_changes_ = false;
@@ -159,13 +154,15 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   // Copy metadata
   cloned->width_ = width_;
   cloned->height_ = height_;
-  cloned->description_ = description_;
+  cloned->descriptions_ = descriptions_;
   cloned->filename_ = filename_;
   cloned->name_ = name_;
   cloned->spawn_file_ = spawn_file_;
+  cloned->monster_file_ = monster_file_;
   cloned->npc_file_ = npc_file_;
   cloned->house_file_ = house_file_;
   cloned->zone_file_ = zone_file_;
+  cloned->waypoint_file_ = waypoint_file_;
   cloned->is_compressed_ = is_compressed_;
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
@@ -186,7 +183,7 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
 
   // Copy waypoints
   cloned->waypoints_ = waypoints_;
-  cloned->waypoint_lookup_ = waypoint_lookup_;
+  cloned->waypoint_name_lookup_ = waypoint_name_lookup_;
 
   // Deep copy houses
   for (const auto &[id, house] : houses_) {
@@ -197,6 +194,9 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
       cloned_house->rent = house->rent;
       cloned_house->entry_position = house->entry_position;
       cloned_house->is_guildhall = house->is_guildhall;
+      cloned_house->client_id = house->client_id;
+      cloned_house->beds = house->beds;
+      cloned_house->tiles = house->tiles;
       cloned->houses_[id] = std::move(cloned_house);
     }
   }
@@ -214,8 +214,28 @@ void ChunkedMap::setSize(uint16_t width, uint16_t height) {
   markChanged();
 }
 
+const std::string &ChunkedMap::getDescription() const {
+  static const std::string empty;
+  return descriptions_.empty() ? empty : descriptions_.back();
+}
+
 void ChunkedMap::setDescription(const std::string &description) {
-  description_ = description;
+  descriptions_.clear();
+  if (!description.empty()) {
+    descriptions_.push_back(description);
+  }
+  markChanged();
+}
+
+void ChunkedMap::addDescription(const std::string &description) {
+  if (!description.empty()) {
+    descriptions_.push_back(description);
+    markChanged();
+  }
+}
+
+void ChunkedMap::setDescriptions(std::vector<std::string> descriptions) {
+  descriptions_ = std::move(descriptions);
   markChanged();
 }
 
@@ -247,7 +267,10 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.otbm_version = otbm_version;
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
-  description_ = description;
+  descriptions_.clear();
+  if (!description.empty()) {
+    descriptions_.push_back(description);
+  }
   name_ = "New Map";
   has_changes_ = true;
 }
@@ -305,66 +328,75 @@ bool ChunkedMap::hasTownWithHouses(uint32_t town_id) const {
                              });
 }
 
+void ChunkedMap::rebuildWaypointLookup() {
+  waypoint_name_lookup_.clear();
+  for (size_t i = 0; i < waypoints_.size(); ++i) {
+    waypoint_name_lookup_[toLowerAscii(waypoints_[i].name)] = i;
+  }
+}
+
+const ChunkedMap::Waypoint *
+ChunkedMap::getWaypointByName(const std::string &name) const {
+  if (name.empty()) {
+    return nullptr;
+  }
+  auto it = waypoint_name_lookup_.find(toLowerAscii(name));
+  if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
+    return nullptr;
+  }
+  return &waypoints_[it->second];
+}
+
 void ChunkedMap::addWaypoint(const std::string &name, const Position &pos) {
   upsertWaypoint(name, pos);
 }
 
 bool ChunkedMap::upsertWaypoint(const std::string &name, const Position &pos) {
-  if (name.empty()) {
+  if (name.empty() || pos.x == 0 || pos.y == 0) {
     return false;
   }
 
-  auto same_name =
-      std::ranges::find(waypoints_, name, &Waypoint::name);
-  if (same_name != waypoints_.end()) {
-    waypoint_lookup_.erase(positionToKey(same_name->position));
-    same_name->position = pos;
-    waypoint_lookup_[positionToKey(pos)] =
-        static_cast<size_t>(std::distance(waypoints_.begin(), same_name));
+  const std::string key = toLowerAscii(name);
+  auto it = waypoint_name_lookup_.find(key);
+  if (it != waypoint_name_lookup_.end() && it->second < waypoints_.size()) {
+    Waypoint &wp = waypoints_[it->second];
+    wp.name = name;
+    wp.position = pos;
     markChanged();
     return true;
   }
 
-  if (auto *existing = getWaypointAtMutable(pos)) {
-    existing->name = name;
-    markChanged();
-    return true;
-  }
-
+  waypoint_name_lookup_[key] = waypoints_.size();
   waypoints_.push_back({name, pos});
-  waypoint_lookup_[positionToKey(pos)] = waypoints_.size() - 1;
   markChanged();
   return true;
 }
 
 bool ChunkedMap::removeWaypointAt(const Position &pos) {
-  auto it = waypoint_lookup_.find(positionToKey(pos));
-  if (it == waypoint_lookup_.end()) {
+  auto it = std::ranges::find(waypoints_, pos, &Waypoint::position);
+  if (it == waypoints_.end()) {
     return false;
   }
 
-  const size_t index = it->second;
-  if (index >= waypoints_.size()) {
-    waypoint_lookup_.erase(it);
-    return false;
-  }
-
-  waypoints_.erase(waypoints_.begin() + static_cast<ptrdiff_t>(index));
-  waypoint_lookup_.clear();
-  for (size_t i = 0; i < waypoints_.size(); ++i) {
-    waypoint_lookup_[positionToKey(waypoints_[i].position)] = i;
-  }
+  waypoints_.erase(it);
+  rebuildWaypointLookup();
   markChanged();
   return true;
 }
 
 bool ChunkedMap::removeWaypointByName(const std::string &name) {
-  auto it = std::ranges::find(waypoints_, name, &Waypoint::name);
-  if (it == waypoints_.end()) {
+  if (name.empty()) {
+    return false;
+  }
+  auto it = waypoint_name_lookup_.find(toLowerAscii(name));
+  if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return false;
   }
 
-  return removeWaypointAt(it->position);
+  waypoints_.erase(waypoints_.begin() + static_cast<ptrdiff_t>(it->second));
+  rebuildWaypointLookup();
+  markChanged();
+  return true;
 }
 
 void ChunkedMap::addHouse(std::unique_ptr<House> house) {
@@ -376,10 +408,34 @@ void ChunkedMap::addHouse(std::unique_ptr<House> house) {
 
 House *ChunkedMap::getHouse(uint32_t id) {
   auto it = houses_.find(id);
-  if (it != houses_.end()) {
-    return it->second.get();
+  return (it != houses_.end()) ? it->second.get() : nullptr;
+}
+
+bool ChunkedMap::addHouseTile(uint32_t house_id, const Position &pos) {
+  if (house_id == 0) return false;
+  if (Tile *tile = getTile(pos);
+      tile && tile->getHouseId() != 0 && tile->getHouseId() != house_id) {
+    removeHouseTile(tile->getHouseId(), pos);
   }
-  return nullptr;
+  auto it = houses_.find(house_id);
+  if (it == houses_.end() || !it->second) {
+    it = houses_.emplace(house_id, std::make_unique<House>(house_id)).first;
+  }
+  if (it->second->addTile(pos)) {
+    markChanged();
+    return true;
+  }
+  return false;
+}
+
+bool ChunkedMap::removeHouseTile(uint32_t house_id, const Position &pos) {
+  if (house_id == 0) return false;
+  auto it = houses_.find(house_id);
+  if (it == houses_.end() || !it->second || !it->second->removeTile(pos)) {
+    return false;
+  }
+  markChanged();
+  return true;
 }
 
 void ChunkedMap::addZone(uint16_t id, const std::string &name) {

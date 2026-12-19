@@ -1,4 +1,5 @@
 #include "ZonesXmlWriter.h"
+#include "IO/SidecarPathUtils.h"
 #include <algorithm>
 #include <pugixml.hpp>
 #include <system_error>
@@ -8,21 +9,46 @@
 namespace MapEditor::IO {
 
 bool ZonesXmlWriter::write(const std::filesystem::path &path,
-                           const Domain::ChunkedMap &map) {
-  std::error_code ec;
-  if (!path.parent_path().empty()) {
-    std::filesystem::create_directories(path.parent_path(), ec);
+                           const Domain::ChunkedMap &map,
+                           std::string *error_out) {
+  if (path.empty()) {
+    if (error_out) {
+      *error_out = "Zones XML output path is empty";
+    }
+    return false;
+  }
+
+  const auto parent = path.parent_path();
+  if (!parent.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec) {
+      if (error_out) {
+        *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                     "': " + ec.message();
+      }
+      return false;
+    }
   }
 
   pugi::xml_document doc;
   pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
   if (!decl) {
+    if (error_out) {
+      *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+    }
     return false;
   }
   decl.append_attribute("version") = "1.0";
   decl.append_attribute("encoding") = "UTF-8";
 
   pugi::xml_node root = doc.append_child("zones");
+  if (!root) {
+    if (error_out) {
+      *error_out = "Failed to create <zones> root node for '" + fromUtf8Path(path) + "'";
+    }
+    return false;
+  }
 
   std::vector<std::pair<uint16_t, std::string>> sorted;
   const auto &zones = map.getZones();
@@ -39,8 +65,14 @@ bool ZonesXmlWriter::write(const std::filesystem::path &path,
     zoneNode.append_attribute("zoneid") = id;
   }
 
-  return doc.save_file(path.c_str(), "\t", pugi::format_default,
-                       pugi::encoding_utf8);
+  if (!doc.save_file(path.c_str(), "\t", pugi::format_default,
+                     pugi::encoding_utf8)) {
+    if (error_out) {
+      *error_out = "Failed to write zones XML to '" + fromUtf8Path(path) + "'";
+    }
+    return false;
+  }
+  return true;
 }
 
 } // namespace MapEditor::IO

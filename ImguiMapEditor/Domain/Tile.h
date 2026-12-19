@@ -149,6 +149,7 @@ public:
   }
 
   bool isEmpty() const { return !has_ground_ && items_.empty(); }
+  [[nodiscard]] bool hasSerializableContent() const noexcept;
 
   // Flags
   TileFlag getFlags() const { return flags_; }
@@ -156,6 +157,8 @@ public:
     if (flags_ != flags) { flags_ = flags; markDirty(); }
   }
   void setFlags(uint32_t flags) { setFlags(static_cast<TileFlag>(flags)); }
+  void orMapFlags(uint32_t raw_flags);
+  void orUnknownMapFlags(uint32_t bits);
   bool hasFlag(TileFlag flag) const { return Domain::hasFlag(flags_, flag); }
   void addFlag(TileFlag flag) {
     const TileFlag next = flags_ | flag;

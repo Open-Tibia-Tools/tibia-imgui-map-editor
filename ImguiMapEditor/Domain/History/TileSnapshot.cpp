@@ -1,8 +1,9 @@
 #include "TileSnapshot.h"
+#include "TileSnapshotOpaque.h"
 #include "../Item.h"
+#include "../OpaqueTileData.h"
 #include "../Spawn.h"
 #include "../Creature.h"
-#include <cstring>
 
 namespace MapEditor::Domain::History {
 
@@ -21,35 +22,31 @@ namespace MapEditor::Domain::History {
 // [spawn_data: variable] (if has_spawn)
 // [has_creature: 1 byte]
 // [creature_data: variable] (if has_creature)
+// [has_opaque: 1 byte]
+// [opaque_data: variable] (if has_opaque)
 
 namespace {
-// Helper to write primitive types
+using Detail::readString16;
+using Detail::readValue;
+using Detail::writeString16;
+using Detail::writeValue;
+
 template<typename T>
 void write(std::vector<uint8_t>& buf, const T& value) {
-    const uint8_t* ptr = reinterpret_cast<const uint8_t*>(&value);
-    buf.insert(buf.end(), ptr, ptr + sizeof(T));
+    writeValue(buf, value);
 }
 
-// Helper to read primitive types
 template<typename T>
 T read(const uint8_t*& ptr) {
-    T value;
-    std::memcpy(&value, ptr, sizeof(T));
-    ptr += sizeof(T);
-    return value;
+    return readValue<T>(ptr);
 }
 
 void writeString(std::vector<uint8_t>& buf, const std::string& str) {
-    uint16_t len = static_cast<uint16_t>(str.length());
-    write(buf, len);
-    buf.insert(buf.end(), str.begin(), str.end());
+    writeString16(buf, str);
 }
 
 std::string readString(const uint8_t*& ptr) {
-    uint16_t len = read<uint16_t>(ptr);
-    std::string str(reinterpret_cast<const char*>(ptr), len);
-    ptr += len;
-    return str;
+    return readString16(ptr);
 }
 
 void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
@@ -80,6 +77,9 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
     if (depotId != 0) flags |= 0x08;
     if (doorId != 0) flags |= 0x10;
     if (item->isContainer() && !item->getContainerItems().empty()) flags |= 0x20;
+    const auto& genericAttrs = item->getGenericAttributes();
+    if (!genericAttrs.empty()) flags |= 0x40;
+    if (item->hasOpaqueAttributes() || item->isInvalidOtbmItem()) flags |= 0x80;
     
     write(buf, flags);
     
@@ -101,6 +101,16 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
         for (const auto& child : containerItems) {
             serializeItem(buf, child.get());
         }
+    }
+
+    // Generic attributes (podium_*, V4 custom attributes)
+    if (flags & 0x40) {
+        Detail::writeGenericAttributes(buf, genericAttrs);
+    }
+
+    // Unknown item attributes & invalid OTBM payload
+    if (flags & 0x80) {
+        Detail::writeItemOpaqueAndInvalid(buf, item);
     }
 }
 
@@ -143,6 +153,16 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
         for (uint16_t i = 0; i < count; ++i) {
             item->addContainerItem(deserializeItem(ptr));
         }
+    }
+
+    // Generic attributes (podium_*, V4 custom attributes)
+    if (flags & 0x40) {
+        Detail::readGenericAttributes(ptr, *item);
+    }
+
+    // Unknown item attributes & invalid OTBM payload
+    if (flags & 0x80) {
+        Detail::readItemOpaqueAndInvalid(ptr, *item);
     }
     
     return item;
@@ -246,6 +266,14 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         write(data_, creature->outfit.lookMountLegs);
         write(data_, creature->outfit.lookMountFeet);
     }
+
+    // Opaque OTBM tile state
+    const InvalidZoneState* opaque = tile->getOpaqueData();
+    const bool has_opaque = opaque && opaque->hasContent();
+    write(data_, static_cast<uint8_t>(has_opaque ? 1 : 0));
+    if (has_opaque) {
+        Detail::writeInvalidZoneState(data_, *opaque);
+    }
 }
 
 std::unique_ptr<Tile> TileSnapshot::restore() const {
@@ -347,6 +375,12 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         creature->outfit.lookMountFeet = read<uint16_t>(ptr);
         creature->setPosition(pos);
         tile->setCreature(std::move(creature));
+    }
+
+    // Opaque OTBM tile state
+    uint8_t has_opaque = read<uint8_t>(ptr);
+    if (has_opaque) {
+        tile->setOpaqueData(Detail::readInvalidZoneState(ptr));
     }
     
     return tile;

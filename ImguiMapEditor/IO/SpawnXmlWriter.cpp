@@ -2,6 +2,8 @@
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "IO/SidecarPathUtils.h"
+#include <algorithm>
 #include <map>
 #include <pugixml.hpp>
 #include <set>
@@ -11,15 +13,34 @@ namespace MapEditor::IO {
 
 bool SpawnXmlWriter::write(const std::filesystem::path& path,
                            const Domain::ChunkedMap& map,
-                           SpawnKindFilter filter) {
-    std::error_code ec;
-    if (!path.parent_path().empty()) {
-        std::filesystem::create_directories(path.parent_path(), ec);
+                           SpawnKindFilter filter,
+                           std::string* error_out) {
+    if (path.empty()) {
+        if (error_out) {
+            *error_out = "Spawn XML output path is empty";
+        }
+        return false;
+    }
+
+    const auto parent = path.parent_path();
+    if (!parent.empty()) {
+        std::error_code ec;
+        std::filesystem::create_directories(parent, ec);
+        if (ec) {
+            if (error_out) {
+                *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                             "': " + ec.message();
+            }
+            return false;
+        }
     }
 
     pugi::xml_document doc;
     pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
     if (!decl) {
+        if (error_out) {
+            *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+        }
         return false;
     }
     decl.append_attribute("version") = "1.0";
@@ -37,6 +58,12 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
     }
 
     pugi::xml_node rootNode = doc.append_child(rootTag);
+    if (!rootNode) {
+        if (error_out) {
+            *error_out = "Failed to create root node for '" + fromUtf8Path(path) + "'";
+        }
+        return false;
+    }
 
     std::map<Domain::Position, const Domain::Spawn*> spawn_map;
     map.forEachTile([&spawn_map](const Domain::Tile* tile) {
@@ -65,7 +92,12 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
 
         for (int dx = -spawn->radius; dx <= spawn->radius; dx++) {
             for (int dy = -spawn->radius; dy <= spawn->radius; dy++) {
-                const Domain::Position checkPos(pos.x + dx, pos.y + dy, pos.z);
+                const int32_t tx = pos.x + dx;
+                const int32_t ty = pos.y + dy;
+                if (tx < 0 || ty < 0) {
+                    continue;
+                }
+                const Domain::Position checkPos(tx, ty, pos.z);
                 const Domain::Tile* tile = map.getTile(checkPos);
                 if (!tile || !tile->hasCreature()) {
                     continue;
@@ -93,7 +125,8 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
                 if (is_otbm5) {
                     creatureNode.append_attribute("z") = static_cast<int>(pos.z);
                 }
-                creatureNode.append_attribute("spawntime") = creature->spawn_time;
+                creatureNode.append_attribute("spawntime") =
+                    std::max<int32_t>(1, creature->spawn_time);
                 creatureNode.append_attribute("direction") = creature->direction;
 
                 saved_creatures.insert(checkPos);
@@ -106,8 +139,13 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
         }
     }
 
-    return doc.save_file(path.c_str(), "\t", pugi::format_default,
-                         pugi::encoding_utf8);
+    if (!doc.save_file(path.c_str(), "\t", pugi::format_default, pugi::encoding_utf8)) {
+        if (error_out) {
+            *error_out = "Failed to write spawns XML to '" + fromUtf8Path(path) + "'";
+        }
+        return false;
+    }
+    return true;
 }
 
 } // namespace MapEditor::IO

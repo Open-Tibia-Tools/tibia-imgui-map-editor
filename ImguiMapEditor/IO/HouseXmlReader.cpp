@@ -1,5 +1,7 @@
 #include "HouseXmlReader.h"
+#include "Domain/Tile.h"
 #include "XmlUtils.h"
+#include <format>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -15,13 +17,15 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
     }
 
     for (pugi::xml_node houseNode : root.children("house")) {
-        uint32_t id = houseNode.attribute("houseid").as_uint();
+        const uint32_t id = houseNode.attribute("houseid").as_uint();
         if (id == 0) continue;
 
-        uint32_t town_id = houseNode.attribute("townid").as_uint();
-        if (town_id == 0) {
-            spdlog::warn("House {} has no townid, skipping XML entry", id);
-            continue;
+        const pugi::xml_attribute town_attr = houseNode.attribute("townid");
+        const uint32_t town_id = town_attr ? town_attr.as_uint() : 0u;
+        if (!town_attr || town_id == 0) {
+            // Preserve valid houses with missing/zero townid (e.g., 1098-house.xml)
+            // instead of silently dropping them.
+            spdlog::warn("House {} has missing or zero townid; preserving XML entry", id);
         }
 
         auto* house = map.getHouse(id);
@@ -31,13 +35,33 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
             map.addHouse(std::move(new_house));
         }
 
-        house->name = houseNode.attribute("name").as_string();
+        if (const pugi::xml_attribute name_attr = houseNode.attribute("name")) {
+            house->name = name_attr.as_string();
+        } else if (house->name.empty()) {
+            house->name = std::format("House #{}", id);
+        }
+
         house->rent = houseNode.attribute("rent").as_uint();
         house->town_id = town_id;
         house->is_guildhall = houseNode.attribute("guildhall").as_bool();
-        house->entry_position.x = houseNode.attribute("entryx").as_int();
-        house->entry_position.y = houseNode.attribute("entryy").as_int();
-        house->entry_position.z = houseNode.attribute("entryz").as_int();
+        house->client_id = houseNode.attribute("clientid").as_uint();
+
+        const int raw_beds = houseNode.attribute("beds").as_int(0);
+        house->beds = raw_beds > 0 ? static_cast<uint32_t>(raw_beds) : 0u;
+
+        const int entry_x = houseNode.attribute("entryx").as_int();
+        const int entry_y = houseNode.attribute("entryy").as_int();
+        const int entry_z = houseNode.attribute("entryz").as_int();
+        if (entry_x > 0 && entry_y > 0 && entry_z >= 0 && entry_z <= 15) {
+            house->entry_position = Domain::Position{
+                static_cast<int32_t>(entry_x),
+                static_cast<int32_t>(entry_y),
+                static_cast<int16_t>(entry_z)
+            };
+            if (Domain::Tile* entry_tile = map.getTile(house->entry_position)) {
+                entry_tile->setHouseExitHouseId(house->id);
+            }
+        }
 
         result.houses_loaded++;
     }
