@@ -15,6 +15,8 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkAnimationPatcher.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
+#include "Rendering/Tile/CreatureRenderer.h"
+#include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 
 #include <glm/glm.hpp>
@@ -405,6 +407,54 @@ void runParityTests() {
   require(cached->creature_animated_patches[0].current_lut_id !=
               Rendering::SpriteAtlasLUT::TRANSPARENT_LUT_ID,
           "Creature frame 3 must restore non-transparent LUT ID");
+
+  // Mounted outfit offset parity (+8,+8) and static standing mount (no walk-in-place)
+  source->add(60, 32, 32, 20, 220, 20, 255);  // mount idle green
+  source->add(61, 32, 32, 220, 20, 20, 255);  // mount walk red
+  source->add(62, 32, 32, 255, 0, 255, 255);  // rider magenta
+  require(sprite_mgr.preloadSprite(60) && sprite_mgr.preloadSprite(61) && sprite_mgr.preloadSprite(62),
+          "Mount sprite preload failed");
+  sprite_mgr.syncLUTWithAtlas();
+
+  IO::ClientItem m_data;
+  m_data.id = 370; m_data.has_offset = true; m_data.offset_x = 8; m_data.offset_y = 8;
+  m_data.has_frame_groups = true; m_data.idle_frames = 1; m_data.idle_sprite_ids = {60};
+  m_data.sprite_ids = {60}; m_data.walk_frames = 3; m_data.walk_sprite_ids = {61, 61, 61};
+  IO::ClientItem r_data;
+  r_data.id = 128; r_data.pattern_z = 2; r_data.has_offset = true; r_data.offset_x = 8; r_data.offset_y = 8;
+  r_data.sprite_ids = {0, 62};
+  Services::ClientDataService m_cd;
+  m_cd.registerOutfitData(m_data);
+  m_cd.registerOutfitData(r_data);
+
+  Rendering::SpriteEmitter m_emitter(batch);
+  Rendering::CreatureRenderer m_renderer(m_emitter, sprite_mgr, &m_cd, nullptr);
+  Domain::Outfit m_outfit{.lookType = 128, .lookMount = 370};
+  auto drawMountTest = [&](bool walking, int64_t step_ms, int64_t walk_ms, int64_t g_ms) {
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
+    glViewport(0, 0, W, H);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    batch.begin(mvp);
+    m_renderer.queueOutfit(m_outfit, 2, {false, 0, 1}, 64.0f, 64.0f, 32.0f,
+                           Rendering::TileColor(1.0f, 1.0f, 1.0f), 1.0f, 0.0f,
+                           Rendering::AnimationTicks::calculate(0, g_ms), walking,
+                           1098, step_ms, walk_ms, missing, false);
+    batch.end(sprite_mgr.getAtlasManager());
+    glFinish();
+    return fbo_dynamic.readPixels();
+  };
+  const auto px_idle = drawMountTest(false, 0, 0, 500);
+  const auto m_idle_px = pixelAt(px_idle, 50, 50);
+  const auto r_idle_px = pixelAt(px_idle, 70, 70);
+  require(m_idle_px[0] == 20 && m_idle_px[1] == 220 && m_idle_px[2] == 20,
+          "Standing mount must stay on idle frame at (50,50) with OTClient offset");
+  require(r_idle_px[0] == 255 && r_idle_px[1] == 0 && r_idle_px[2] == 255,
+          "Mounted rider must render shifted (+8,+8) at (70,70)");
+  const auto px_walk = drawMountTest(true, 400, 250, 500);
+  const auto m_walk_px = pixelAt(px_walk, 50, 50);
+  require(m_walk_px[0] == 220 && m_walk_px[1] == 20 && m_walk_px[2] == 20,
+          "Walking mount must switch to walking frame");
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   require(glGetError() == GL_NO_ERROR, "Unexpected OpenGL error");

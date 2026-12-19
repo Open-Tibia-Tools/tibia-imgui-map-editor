@@ -307,7 +307,8 @@ void testLighting10PercentAccuracySubRectZoomAndLru() {
   settings.show_all_floors = false; settings.show_shade = false;
   settings.show_creatures = false; settings.show_spawns = false;
   settings.show_tooltips = false; settings.map_lighting_enabled = true;
-  settings.map_ambient_light = 96; settings.show_wall_outline = false;
+  settings.map_server_light_intensity = 96; settings.map_server_light_color = 215;
+  settings.map_client_ambient_percent = 0; settings.show_wall_outline = false;
   renderer.setViewSettings(&settings);
   Rendering::RenderState state(&cd);
   Rendering::AnimationTicks ticks{};
@@ -346,41 +347,42 @@ void testLighting10PercentAccuracySubRectZoomAndLru() {
   require(std::abs(int(sample(after_remove, 33, 31, 48.0f, 48.0f, 0.10f)[0]) - exp_amb_r) <= 1,
           "Dirty sub-rect light update failed after removing torch");
 
-  settings.map_ambient_light = 200;
+  settings.map_server_light_intensity = 200;
   const auto bright = renderAt(48.0f, 48.0f, 0.10f, 7);
   require(sample(bright, 80, 80, 48.0f, 48.0f, 0.10f)[0] > exp_amb_r + 50, "Ambient toggle did not update");
 
-  // Multi-floor reference check: torch at (35,35,6) projects with offset=1 to (34,34) on floor 5
+  // Multi-floor OTClient resetShade occlusion check:
+  // Torch at (35,35,6) has offset=1 -> dest (34,34).
+  // Floor-5 tile (36,36,5) has offset=2 -> dest (34,34).
+  // Leaving (36,36,5) empty creates an opening letting the floor-6 torch shine through,
+  // while opaque floor-5 tile (37,36,5) at dest (35,34) blocks the torch via resetShade.
   for (int y = 0; y < 96; ++y)
     for (int x = 0; x < 96; ++x)
-      map.getOrCreateTile(x, y, 5)->emplaceGround(101, &types.gwhite);
+      if (x != 36 || y != 36)
+        map.getOrCreateTile(x, y, 5)->emplaceGround(101, &types.gwhite);
   map.getOrCreateTile(35, 35, 6)->addItem(makeItem(types.torch));
   settings.show_all_floors = true;
-  settings.map_ambient_light = 96;
+  settings.map_server_light_intensity = 96;
+  settings.map_server_light_color = 215;
+  settings.map_client_ambient_percent = 0;
   state.light_manager->invalidateAll();
-  Rendering::LightGatherer ref_g;
-  ref_g.gatherForChunkMultiFloor(map, 1, 1, &cd, 7, 0);
-  int ref_r = exp_amb_r, ref_g_ch = static_cast<int>(ag * (96.0f / 255.0f) * 255.0f),
-      ref_b = static_cast<int>(ab * (96.0f / 255.0f) * 255.0f);
-  for (const auto &ls : ref_g.getLights()) {
-    const float dx = 34.0f - float(ls.x), dy = 34.0f - float(ls.y);
-    const float d2 = dx * dx + dy * dy, r2 = float(ls.intensity) * float(ls.intensity);
-    if (d2 > r2) continue;
-    const float inten = std::clamp((-std::sqrt(d2) + float(ls.intensity)) * 0.2f, 0.0f, 1.0f);
-    if (inten < 0.01f) continue;
-    float lr = 0, lg = 0, lb = 0;
-    Rendering::LightColorPalette::from8bitFloat(ls.color, lr, lg, lb);
-    ref_r = std::max(ref_r, std::min(255, int(lr * inten * 255.0f)));
-    ref_g_ch = std::max(ref_g_ch, std::min(255, int(lg * inten * 255.0f)));
-    ref_b = std::max(ref_b, std::min(255, int(lb * inten * 255.0f)));
-  }
   const auto lit_mf = renderAt(48.0f, 48.0f, 0.10f, 5);
-  const auto p_mf = sample(lit_mf, 34, 34, 48.0f, 48.0f, 0.10f);
-  require(std::abs(int(p_mf[0]) - ref_r) <= 1 && std::abs(int(p_mf[1]) - ref_g_ch) <= 1 &&
-              std::abs(int(p_mf[2]) - ref_b) <= 1,
-          "Multi-floor 10% lighting projection mismatch at (34,34) floor 5");
+  const auto p_open = sample(lit_mf, 34, 34, 48.0f, 48.0f, 0.10f);
+  const auto p_occluded = sample(lit_mf, 35, 34, 48.0f, 48.0f, 0.10f);
+  require(p_open[0] > exp_amb_r + 60,
+          "Uncovered opening at (36,36,5) -> dest (34,34) should receive floor-6 torch light");
+  require(std::abs(int(p_occluded[0]) - exp_amb_r) <= 1 &&
+              std::abs(int(p_occluded[2]) - static_cast<int>(ab * (96.0f / 255.0f) * 255.0f)) <= 1,
+          "Opaque roof tile at (37,36,5) -> dest (35,34) must block floor-6 torch via resetShade");
+  // Now cover (36,36,5) with opaque ground as well and verify torch is blocked there too.
+  map.getOrCreateTile(36, 36, 5)->emplaceGround(101, &types.gwhite);
+  state.invalidateTiles(std::array<Domain::Position, 1>{Domain::Position(36, 36, 5)});
+  const auto lit_mf_covered = renderAt(48.0f, 48.0f, 0.10f, 5);
+  const auto p_covered = sample(lit_mf_covered, 34, 34, 48.0f, 48.0f, 0.10f);
+  require(std::abs(int(p_covered[0]) - exp_amb_r) <= 1,
+          "Covered roof tile at (36,36,5) must occlude floor-6 torch underneath");
   require(glGetError() == GL_NO_ERROR, "GL error during 10% lighting tests");
-  std::cout << "[PASS] 10% zoom lighting accuracy, multi-floor projection, overscan pan, zoom wheel & sub-rect edit\n";
+  std::cout << "[PASS] 10% zoom lighting accuracy, multi-floor resetShade occlusion, overscan pan, zoom wheel & sub-rect edit\n";
 }
 
 void testBrushesPreciseBatchedStrokeAndUndoRedo() {

@@ -1,0 +1,493 @@
+#include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+
+#include "Domain/ChunkedMap.h"
+#include "Domain/GamePreviewState.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "IO/ISpriteSource.h"
+#include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/Framebuffer.h"
+#include "Rendering/Frame/RenderState.h"
+#include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Passes/IngamePreviewRenderer.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include "Services/GamePreview/TileTraversalRules.h"
+#include "Services/ViewSettings.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+using namespace MapEditor;
+
+void require(bool cond, const std::string &msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+struct GlContextGuard {
+  GLFWwindow *window = nullptr;
+  GlContextGuard() {
+    if (!glfwInit()) throw std::runtime_error("glfwInit failed");
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
+    if (!window) {
+      glfwDefaultWindowHints();
+      glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+      window = glfwCreateWindow(64, 64, "IngamePreviewGlTests", nullptr, nullptr);
+    }
+    if (!window) {
+      glfwTerminate();
+      throw std::runtime_error("glfwCreateWindow failed");
+    }
+    glfwMakeContextCurrent(window);
+    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) {
+      glfwDestroyWindow(window);
+      glfwTerminate();
+      throw std::runtime_error("gladLoadGLLoader failed");
+    }
+  }
+  ~GlContextGuard() {
+    if (window) glfwDestroyWindow(window);
+    glfwTerminate();
+  }
+};
+
+class SyntheticSpriteSource final : public IO::ISpriteSource {
+public:
+  struct Entry {
+    uint8_t r = 255, g = 255, b = 255, a = 255;
+  };
+  void add(uint32_t id, uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+    entries_[id] = Entry{r, g, b, a};
+    max_id_ = std::max(max_id_, id);
+  }
+  uint32_t getSpriteCount() const override { return max_id_; }
+  uint32_t getSignature() const override { return 0xBEEF1234u; }
+  bool isTransparent() const override { return true; }
+  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t) const override {
+    return {32, 32};
+  }
+  std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
+    auto it = entries_.find(id);
+    if (it == entries_.end()) return std::nullopt;
+    IO::DecodedSprite s;
+    s.width = 32;
+    s.height = 32;
+    s.rgba_data.resize(32u * 32u * 4u);
+    for (size_t i = 0; i < 32u * 32u; ++i) {
+      s.rgba_data[i * 4 + 0] = it->second.r;
+      s.rgba_data[i * 4 + 1] = it->second.g;
+      s.rgba_data[i * 4 + 2] = it->second.b;
+      s.rgba_data[i * 4 + 3] = it->second.a;
+    }
+    return s;
+  }
+
+private:
+  std::unordered_map<uint32_t, Entry> entries_;
+  uint32_t max_id_ = 0;
+};
+
+std::vector<uint8_t> readFbo(Rendering::Framebuffer &fbo) {
+  std::vector<uint8_t> out(static_cast<size_t>(fbo.getWidth()) *
+                           fbo.getHeight() * 4u);
+  fbo.bind();
+  glReadPixels(0, 0, fbo.getWidth(), fbo.getHeight(), GL_RGBA, GL_UNSIGNED_BYTE,
+               out.data());
+  fbo.unbind();
+  return out;
+}
+
+std::array<uint8_t, 3> sampleTopDown(const std::vector<uint8_t> &rgba, int w,
+                                     int h, int px, int py) {
+  const int gl_y = h - 1 - py;
+  const size_t idx = (static_cast<size_t>(gl_y) * w + px) * 4u;
+  return {rgba[idx + 0], rgba[idx + 1], rgba[idx + 2]};
+}
+
+size_t countDiffs(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+  require(a.size() == b.size(), "FBO size mismatch");
+  size_t diffs = 0;
+  for (size_t i = 0; i < a.size(); i += 4) {
+    if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2] ||
+        a[i + 3] != b[i + 3]) {
+      ++diffs;
+    }
+  }
+  return diffs;
+}
+
+void testIsolationUndergroundLightingAndPresets() {
+  auto src = std::make_shared<SyntheticSpriteSource>();
+  src->add(10, 220, 220, 220); // white ground
+  src->add(11, 255, 40, 40);   // red marker
+  src->add(12, 40, 220, 40);   // green marker
+  src->add(13, 255, 180, 40);  // torch sprite
+
+  Services::SpriteManager sm(src, true);
+  require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
+  for (uint32_t id : {10u, 11u, 12u, 13u}) {
+    require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
+  }
+  sm.syncLUTWithAtlas();
+
+  Domain::ItemType white_g, red_g, green_g, torch_t, blocking_item;
+  white_g.server_id = 100; white_g.client_id = 100; white_g.group = Domain::ItemGroup::Ground; white_g.flags = Domain::ItemFlag::FullTile; white_g.sprite_ids = {10};
+  red_g.server_id = 101; red_g.client_id = 101; red_g.group = Domain::ItemGroup::Ground; red_g.flags = Domain::ItemFlag::FullTile; red_g.sprite_ids = {11};
+  green_g.server_id = 102; green_g.client_id = 102; green_g.group = Domain::ItemGroup::Ground; green_g.flags = Domain::ItemFlag::FullTile; green_g.sprite_ids = {12};
+  torch_t.server_id = 103; torch_t.client_id = 103; torch_t.light_level = 8; torch_t.light_color = 215; torch_t.sprite_ids = {13};
+  blocking_item.server_id = 104; blocking_item.client_id = 104; blocking_item.flags = Domain::ItemFlag::Unpassable; blocking_item.sprite_ids = {11};
+
+  Domain::ChunkedMap map;
+  for (int y = 90; y <= 112; ++y) {
+    for (int x = 90; x <= 112; ++x) {
+      auto *t7 = map.getOrCreateTile(x, y, 7);
+      t7->emplaceGround(100, &white_g);
+      auto *t8 = map.getOrCreateTile(x, y, 8);
+      t8->emplaceGround(100, &white_g);
+    }
+  }
+  // Editor-overlay triggers on (100,100,7)
+  auto *t_ov = map.getTile(100, 100, 7);
+  t_ov->setHouseId(42);
+  auto blk = std::make_unique<Domain::Item>(104);
+  blk->setType(&blocking_item);
+  t_ov->addItem(std::move(blk));
+  map.getTile(101, 100, 8)->emplaceGround(101, &red_g, 1, true);
+  map.getTile(102, 100, 8)->emplaceGround(102, &green_g, 1, true);
+
+  Rendering::SpriteBatch batch;
+  require(batch.initialize(), "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(batch, sm, nullptr);
+  Rendering::Framebuffer fbo;
+  Rendering::AnimationTicks ticks{};
+
+  // 1. Viewport presets: exact odd visible_w x visible_h and draw = visible + (3,3)
+  for (const auto &cfg : std::vector<Domain::ViewportConfig>{
+           {15, 11, Domain::ViewportAspectMode::Classic},
+           {19, 15, Domain::ViewportAspectMode::Classic},
+           {15, 11, Domain::ViewportAspectMode::FillCrop},
+           {15, 11, Domain::ViewportAspectMode::Widescreen}}) {
+    const auto crop = preview.computeGeometry(cfg, 800, 450);
+    require((crop.visible_w_tiles % 2) == 1 && (crop.visible_h_tiles % 2) == 1,
+            "Viewport visible dims must be odd");
+    require(crop.draw_w_tiles == crop.visible_w_tiles + 3 &&
+                crop.draw_h_tiles == crop.visible_h_tiles + 3,
+            "Viewport draw dims must equal visible + (3,3)");
+    require(crop.fbo_width_px == crop.draw_w_tiles * 32 &&
+                crop.fbo_height_px == crop.draw_h_tiles * 32,
+            "Viewport FBO pixel dimensions mismatch");
+  }
+  require(preview.computeGeometry({15, 11, Domain::ViewportAspectMode::Widescreen}, 800, 450)
+              .visible_w_tiles == 19,
+          "Widescreen 16:9 with h=11 should produce odd width 19");
+  std::cout << "[PASS] Viewport presets (15x11, 19x15, Classic/FillCrop/Widescreen)\n";
+
+  // 2. Editor ViewSettings isolation (bit-exact OFF vs all editor overlays ON)
+  Domain::GamePreviewState pstate;
+  pstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
+  pstate.floor_fade = {Domain::FloorViewMode::Normal, 0};
+  pstate.lighting_enabled = false;
+  pstate.control_mode = Domain::PreviewControlMode::FollowCursor;
+  pstate.locked_pos = {100, 100, 7};
+
+  const auto c_iso = preview.computeGeometry(pstate.viewport, 480, 352);
+  require(fbo.resize(c_iso.fbo_width_px, c_iso.fbo_height_px), "FBO resize failed");
+
+  Services::ViewSettings clean_vs;
+  fbo.bind();
+  preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto px_clean = readFbo(fbo);
+
+  Services::ViewSettings dirty_vs;
+  dirty_vs.show_blocking = true;
+  dirty_vs.show_as_minimap = true;
+  dirty_vs.ghost_items = true;
+  dirty_vs.show_houses = true;
+  dirty_vs.highlight_items = true;
+  fbo.bind();
+  preview.renderGamePreview(map, pstate, dirty_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto px_dirty = readFbo(fbo);
+  require(countDiffs(px_clean, px_dirty) == 0,
+          "IngamePreviewRenderer leaked editor ViewSettings flags!");
+  std::cout << "[PASS] IngamePreviewRenderer isolates editor ViewSettings\n";
+
+  // 3. Underground z=8 has NO cam_x % 2 jump between x=100 and x=101
+  pstate.locked_pos = {100, 100, 8};
+  fbo.bind();
+  const auto c_u100 = preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto px_u100 = readFbo(fbo);
+  const auto col_red_at_100 = sampleTopDown(
+      px_u100, fbo.getWidth(), fbo.getHeight(),
+      (c_u100.virtual_center_x + 1) * 32 + 16,
+      c_u100.virtual_center_y * 32 + 16);
+
+  pstate.locked_pos = {101, 100, 8};
+  fbo.bind();
+  const auto c_u101 = preview.renderGamePreview(map, pstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto px_u101 = readFbo(fbo);
+  const auto col_red_at_101 = sampleTopDown(
+      px_u101, fbo.getWidth(), fbo.getHeight(),
+      c_u101.virtual_center_x * 32 + 16,
+      c_u101.virtual_center_y * 32 + 16);
+  const auto col_green_at_101 = sampleTopDown(
+      px_u101, fbo.getWidth(), fbo.getHeight(),
+      (c_u101.virtual_center_x + 1) * 32 + 16,
+      c_u101.virtual_center_y * 32 + 16);
+  require(col_red_at_100[0] > 200 && col_red_at_100[1] < 80,
+          "Expected red tile at (101,100,8) when cam_x=100");
+  require(col_red_at_101[0] > 200 && col_red_at_101[1] < 80,
+          "Underground cam_x=101 must center red tile (no %2 jump)");
+  require(col_green_at_101[1] > 180 && col_green_at_101[0] < 80,
+          "Expected green tile immediately east at cam_x=101");
+  std::cout << "[PASS] Underground z=8 has no cam_x % 2 jitter\n";
+
+  // 4. PreviewLightMap + player utevo lux + resetShade occlusion of lower torch
+  Domain::ChunkedMap light_map;
+  for (int y = 90; y <= 110; ++y) {
+    for (int x = 90; x <= 110; ++x) {
+      light_map.getOrCreateTile(x, y, 7)->emplaceGround(100, &white_g);
+      if (x != 97 || y != 97) {
+        light_map.getOrCreateTile(x, y, 6)->emplaceGround(100, &white_g);
+      }
+    }
+  }
+  auto torch = std::make_unique<Domain::Item>(103);
+  torch->setType(&torch_t);
+  light_map.getTile(98, 98, 7)->addItem(std::move(torch));
+
+  Domain::GamePreviewState lstate;
+  lstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
+  lstate.floor_fade = {Domain::FloorViewMode::Normal, 0};
+  lstate.lighting_enabled = true;
+  lstate.server_light = {0, 215};
+  lstate.client_ambient_percent = 0;
+  lstate.control_mode = Domain::PreviewControlMode::PlayerWalk;
+  lstate.player.pos = {100, 100, 6};
+  lstate.player.spawned = true;
+  lstate.player.light.preset = Domain::PlayerLightConfig::Preset::Off;
+  preview.resetFloorFade();
+
+  fbo.bind();
+  const auto c_dark = preview.renderGamePreview(light_map, lstate, clean_vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_dark = readFbo(fbo);
+  const auto p_player_dark = sampleTopDown(
+      px_dark, fbo.getWidth(), fbo.getHeight(),
+      c_dark.virtual_center_x * 32 + 16, c_dark.virtual_center_y * 32 + 16);
+  // Roof tile (99,98,6) covers floor-7 torch (98,98,7)? Wait: in z_shift = cam_z - z:
+  // cam_z=6 -> torch at z=7 has z_shift = -1 -> screen (98 - 1 - 100 + cx, ...) = (cx - 3, cy - 3).
+  // Floor 6 tile (97,97,6) has z_shift = 0 -> screen (cx - 3, cy - 3) (OPENING -> lit!).
+  // Floor 6 tile (98,97,6) has z_shift = 0 -> screen (cx - 2, cy - 3) (COVERED -> dark!).
+  const auto p_hole = sampleTopDown(
+      px_dark, fbo.getWidth(), fbo.getHeight(),
+      (c_dark.virtual_center_x - 3) * 32 + 16,
+      (c_dark.virtual_center_y - 3) * 32 + 16);
+  const auto p_covered_roof = sampleTopDown(
+      px_dark, fbo.getWidth(), fbo.getHeight(),
+      (c_dark.virtual_center_x - 2) * 32 + 16,
+      (c_dark.virtual_center_y - 3) * 32 + 16);
+  require(p_hole[0] > 150,
+          "Opening (97,97,6) should show floor-7 torch light, got r=" +
+              std::to_string(p_hole[0]) + " g=" + std::to_string(p_hole[1]) +
+              " b=" + std::to_string(p_hole[2]));
+  require(p_covered_roof[0] < 30,
+          "Covered roof (98,97,6) must block lower torch via resetShade, got r=" +
+              std::to_string(p_covered_roof[0]) + " g=" + std::to_string(p_covered_roof[1]) +
+              " b=" + std::to_string(p_covered_roof[2]) +
+              " (hole r=" + std::to_string(p_hole[0]) +
+              ", player_dark r=" + std::to_string(p_player_dark[0]) + ")");
+
+  lstate.player.light.preset = Domain::PlayerLightConfig::Preset::UtevoLux;
+  fbo.bind();
+  preview.renderGamePreview(light_map, lstate, clean_vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_lux = readFbo(fbo);
+  const auto p_player_lux = sampleTopDown(
+      px_lux, fbo.getWidth(), fbo.getHeight(),
+      c_dark.virtual_center_x * 32 + 16, c_dark.virtual_center_y * 32 + 16);
+  require(p_player_lux[0] > p_player_dark[0] + 100,
+          "Player utevo lux must brighten pixels around player");
+  std::cout << "[PASS] PreviewLightMap utevo lux & inter-floor resetShade occlusion\n";
+
+  // 5. Main-map LightingPass does not bleed upper-floor lights (super_end_z -> end_z fix)
+  Domain::ChunkedMap bleed_map;
+  for (int y = 0; y < 32; ++y) {
+    for (int x = 0; x < 32; ++x) {
+      bleed_map.getOrCreateTile(x, y, 7)->emplaceGround(100, &white_g);
+    }
+  }
+  auto upper_torch = std::make_unique<Domain::Item>(103);
+  upper_torch->setType(&torch_t);
+  bleed_map.getOrCreateTile(16, 16, 6)->addItem(std::move(upper_torch));
+
+  Rendering::MapRenderer map_renderer(nullptr, &sm);
+  require(map_renderer.initialize(), "MapRenderer::initialize failed");
+  Services::ViewSettings map_vs;
+  map_vs.show_all_floors = true;
+  map_vs.map_lighting_enabled = true;
+  map_vs.map_server_light_intensity = 0;
+  map_vs.map_server_light_color = 215;
+  map_vs.map_client_ambient_percent = 0;
+  map_vs.show_shade = false;
+  map_vs.show_wall_outline = false;
+  map_vs.show_spawns = false;
+  map_vs.show_creatures = false;
+  map_vs.show_tooltips = false;
+  map_renderer.setViewSettings(&map_vs);
+  map_renderer.setCameraPosition(16.0f, 16.0f);
+  map_renderer.setZoom(1.0f);
+  map_renderer.setFloor(7);
+
+  Rendering::RenderState rstate(nullptr);
+  map_renderer.render(bleed_map, rstate, 256, 256, ticks);
+  glFinish();
+  std::vector<uint8_t> map_rgba(256u * 256u * 4u);
+  glBindTexture(GL_TEXTURE_2D, map_renderer.getTextureId());
+  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, map_rgba.data());
+  // Check floor-7 tile (15,15,7) which corresponds to upper-floor torch (16,16,6)
+  // shifted by floor_offset=1; with end_z=7 (not super_end_z=0), floor 6 must NOT bleed.
+  const auto p_bleed = sampleTopDown(map_rgba, 256, 256, 128 - 16, 128 - 16);
+  require(p_bleed[0] < 10 && p_bleed[1] < 10 && p_bleed[2] < 10,
+          "Upper-floor torch on z=6 bled onto active floor z=7!");
+  require(glGetError() == GL_NO_ERROR, "GL error during IngamePreviewGlTests");
+  std::cout << "[PASS] Main-map LightingPass does not bleed upper-floor lights\n";
+
+  // 6-8: 2-pass walk-north visibility, real open-door swap, underground shadow quad.
+  src->add(14, 255, 0, 255);
+  require(sm.preloadSprite(14) != nullptr, "preloadSprite(14) failed");
+  sm.syncLUTWithAtlas();
+
+  Services::ClientDataService p_cd;
+  Domain::ItemType disguise_t, d_closed_t, d_open_t;
+  disguise_t.server_id = 105; disguise_t.client_id = 105; disguise_t.sprite_ids = {14};
+  d_closed_t.server_id = 1209; d_closed_t.client_id = 1209; d_closed_t.group = Domain::ItemGroup::Door;
+  d_closed_t.item_type = Domain::ItemTypeEnum::Door; d_closed_t.flags = Domain::ItemFlag::Unpassable; d_closed_t.sprite_ids = {11};
+  d_open_t.server_id = 1211; d_open_t.client_id = 1211; d_open_t.group = Domain::ItemGroup::Door;
+  d_open_t.item_type = Domain::ItemTypeEnum::Door; d_open_t.sprite_ids = {12};
+  p_cd.getItemTypes() = {white_g, disguise_t, d_closed_t, d_open_t};
+  p_cd.rebuildItemIndexes();
+  p_cd.registerDoorTogglePair(1209, 1211);
+
+  Domain::ChunkedMap walk_map;
+  for (int y = 90; y <= 112; ++y) {
+    for (int x = 90; x <= 112; ++x) {
+      walk_map.getOrCreateTile(x, y, 7)->emplaceGround(100, p_cd.getItemTypeByServerId(100));
+      walk_map.getOrCreateTile(x, y, 8)->emplaceGround(100, p_cd.getItemTypeByServerId(100));
+      walk_map.getOrCreateTile(x, y, 9)->emplaceGround(100, p_cd.getItemTypeByServerId(100));
+    }
+  }
+  auto d_item = std::make_unique<Domain::Item>(1209);
+  d_item->setType(p_cd.getItemTypeByServerId(1209));
+  walk_map.getTile(102, 100, 7)->addItem(std::move(d_item));
+
+  Rendering::IngamePreviewRenderer preview_cd(batch, sm, &p_cd);
+  Domain::GamePreviewState wstate;
+  wstate.viewport = {15, 11, Domain::ViewportAspectMode::Classic};
+  wstate.floor_fade = {Domain::FloorViewMode::Normal, 0, 50};
+  wstate.lighting_enabled = false;
+  wstate.control_mode = Domain::PreviewControlMode::PlayerWalk;
+  wstate.player.pos = {100, 99, 7}; wstate.player.spawned = true;
+  wstate.player.walking = true; wstate.player.walk_offset_y = 24.0f;
+  wstate.player.outfit.lookType = 0; wstate.player.outfit.lookItem = 105;
+
+  const auto c_walk = preview_cd.computeGeometry(wstate.viewport, 480, 352, 0.0f, 24.0f);
+  require(fbo.resize(c_walk.fbo_width_px, c_walk.fbo_height_px), "FBO resize failed");
+  fbo.bind();
+  preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto p_on_south_ground = sampleTopDown(
+      readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+      c_walk.virtual_center_x * 32 + 16, (c_walk.virtual_center_y + 1) * 32 + 12);
+  require(p_on_south_ground[0] > 200 && p_on_south_ground[1] < 40 && p_on_south_ground[2] > 200,
+          "Player walking North covered by (100,100) ground");
+  std::cout << "[PASS] Ground-first 2-pass keeps player walking North visible\n";
+
+  wstate.player.walking = false; wstate.player.walk_offset_y = 0.0f; wstate.player.pos = {100, 100, 7};
+  wstate.locked_pos = {100, 100, 7};
+  wstate.player.opened_preview_tiles.insert(Services::GamePreview::packTilePos({102, 100, 7}));
+  fbo.bind();
+  const auto c_door = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto p_door = sampleTopDown(
+      readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+      (c_door.virtual_center_x + 2) * 32 + 16, c_door.virtual_center_y * 32 + 16);
+  require(p_door[1] > 180 && p_door[0] < 80, "Opened door did not render opaque open-door sprite");
+  std::cout << "[PASS] Opened door renders real opaque open-door sprite\n";
+
+  walk_map.removeTile(102, 100, 8);
+  wstate.control_mode = Domain::PreviewControlMode::FollowCursor; wstate.locked_pos = {100, 100, 8};
+  preview_cd.resetFloorFade();
+  fbo.bind();
+  const auto c_ug50 = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto px_ug50 = readFbo(fbo);
+  const auto p_lower_shaded = sampleTopDown(px_ug50, fbo.getWidth(), fbo.getHeight(),
+                                            (c_ug50.virtual_center_x + 2) * 32 + 16, c_ug50.virtual_center_y * 32 + 16);
+  const auto p_cur_floor = sampleTopDown(px_ug50, fbo.getWidth(), fbo.getHeight(),
+                                         c_ug50.virtual_center_x * 32 + 16, c_ug50.virtual_center_y * 32 + 16);
+  require(p_lower_shaded[0] < 140 && p_cur_floor[0] > 190,
+          "Underground z=8 must darken z=9 while keeping z=8 bright");
+
+  // 9. 64x64 mountain ground south of wall must cover the wall (Pass 2 diagonal order).
+  src->add(15, 130, 90, 40); src->add(16, 230, 200, 40);
+  require(sm.preloadSprite(15) && sm.preloadSprite(16), "preloadSprite(15/16) failed");
+  sm.syncLUTWithAtlas();
+  Domain::ItemType mtn_t, wall_t;
+  mtn_t.server_id = 919; mtn_t.client_id = 919; mtn_t.group = Domain::ItemGroup::Ground;
+  mtn_t.width = 2; mtn_t.height = 2; mtn_t.sprite_ids = {15, 15, 15, 15};
+  wall_t.server_id = 1050; wall_t.client_id = 1050; wall_t.flags = Domain::ItemFlag::AlwaysOnBottom;
+  wall_t.sprite_ids = {16};
+  p_cd.getItemTypes().push_back(mtn_t); p_cd.getItemTypes().push_back(wall_t);
+  p_cd.rebuildItemIndexes();
+  auto w_item = std::make_unique<Domain::Item>(1050); w_item->setType(p_cd.getItemTypeByServerId(1050));
+  walk_map.getTile(100, 100, 7)->addItem(std::move(w_item));
+  walk_map.getTile(100, 101, 7)->emplaceGround(919, p_cd.getItemTypeByServerId(919));
+  wstate.locked_pos = {100, 100, 7};
+  fbo.bind();
+  const auto c_mtn = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
+  fbo.unbind();
+  const auto p_mtn_over_wall = sampleTopDown(readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+                                             c_mtn.virtual_center_x * 32 + 16, c_mtn.virtual_center_y * 32 + 16);
+  require(p_mtn_over_wall[0] == 130 && p_mtn_over_wall[1] == 90 && p_mtn_over_wall[2] == 40,
+          "64x64 mountain ground south of wall must occlude north wall in Pass 2");
+  require(glGetError() == GL_NO_ERROR, "GL error during new IngamePreviewGlTests");
+  std::cout << "[PASS] Underground z=8 shadow & 64x64 mountain-over-wall draw order\n";
+}
+
+} // namespace
+
+int main() {
+  try {
+    GlContextGuard gl;
+    testIsolationUndergroundLightingAndPresets();
+    std::cout << "All IngamePreviewGlTests passed.\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "[FAIL] " << e.what() << "\n";
+    return 1;
+  }
+}

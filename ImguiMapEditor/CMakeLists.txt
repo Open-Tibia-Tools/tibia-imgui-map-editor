@@ -619,6 +619,10 @@ add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS 
 add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
 add_tme_test(MinimapTests Tests/MinimapTests.cpp LABELS core io services rendering)
 add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gl)
+add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core services rendering)
+add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
+add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
+add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

@@ -3,8 +3,12 @@
 #include "Domain/Outfit.h"
 #include "Domain/SubtypePattern.h"
 #include "IO/ISpriteSource.h"
+#include "IO/MountXmlReader.h"
 #include "Rendering/Sprites/SpriteFrameCache.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
+#include "Services/AppSettings.h"
+#include "Services/ClientDataService.h"
+#include "Services/ConfigService.h"
 #include "Services/ItemFactory.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "Utils/ImageBlending.h"
@@ -12,11 +16,14 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <imgui.h>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -274,6 +281,94 @@ void testUiSpriteFactoryAndFit() {
   std::cout << "[PASS] UiSpriteFactory & FitSpriteInSlot\n";
 }
 
+void testMountOffsetXmlAndAppSettingsPersistence() {
+  using Services::UiSpriteFactory;
+  // 1. UiSpriteFactory::composeOutfitFrame applies OTClient mount offset (+8,+8 relative rider shift)
+  MemorySpriteSource src;
+  src.addSolid(10, 32, 32, 0, 220, 0, 255);   // mount green
+  src.addSolid(11, 32, 32, 255, 0, 255, 255); // rider magenta
+  IO::DatItemFragment rider, mount;
+  rider.id = 128; rider.pattern_z = 2; rider.has_offset = true; rider.offset_x = 8; rider.offset_y = 8;
+  rider.sprite_ids = {0, 11};
+  mount.id = 370; mount.pattern_z = 1; mount.has_offset = true; mount.offset_x = 8; mount.offset_y = 8;
+  mount.sprite_ids = {10};
+  Domain::Outfit mo{.lookType = 128, .lookMount = 370};
+  auto comp = UiSpriteFactory::composeOutfitFrame(&src, &rider, mo, 0, 0, false, &mount, 0, false);
+  require(comp.width == 40 && comp.height == 40,
+          "Mounted 32x32+offset(8,8) composite must expand to 40x40");
+  auto px = [&](int x, int y) {
+    const size_t i = (static_cast<size_t>(y) * comp.width + x) * 4u;
+    return std::tuple<uint8_t, uint8_t, uint8_t>{comp.rgba[i], comp.rgba[i + 1], comp.rgba[i + 2]};
+  };
+  const auto [mr, mg, mb] = px(2, 2);
+  const auto [rr, rg, rb] = px(38, 38);
+  require(mr == 0 && mg == 220 && mb == 0, "Mount corner (2,2) must be green");
+  require(rr == 255 && rg == 0 && rb == 255, "Rider corner (38,38) must be shifted (+8,+8) magenta");
+
+  // 2. MountXmlReader deduplication, sorting, bundled catalog & ClientDataService lookup
+  const auto tmp_dir = std::filesystem::temp_directory_path();
+  const auto tmp_xml = tmp_dir / "tme_mounts_test.xml";
+  {
+    std::ofstream out(tmp_xml);
+    out << R"(<?xml version="1.0" encoding="UTF-8"?>
+<mounts>
+  <mount id="2" clientid="370" name="War Bear"/>
+  <mount id="1" clientid="368" name="Widow Queen"/>
+  <mount id="3" clientid="370" name="Duplicate Bear"/>
+</mounts>
+)";
+  }
+  Services::ClientDataService cd;
+  require(cd.loadMountData(tmp_xml), "ClientDataService::loadMountData failed");
+  std::filesystem::remove(tmp_xml);
+  require(cd.getMounts().size() == 2 && cd.getMounts()[0].client_id == 368 &&
+              cd.getMounts()[1].client_id == 370 && cd.getMountByClientId(370)->name == "War Bear",
+          "MountXmlReader must deduplicate keeping first and sort by clientid");
+  for (const auto &cand : {std::filesystem::path("../data/mounts.xml"),
+                           std::filesystem::path("data/mounts.xml")}) {
+    if (std::filesystem::exists(cand)) {
+      const auto bundled = IO::MountXmlReader::read(cand);
+      require(bundled.success && bundled.mounts.size() >= 100 &&
+                  bundled.mounts.front().client_id == 368,
+              "Bundled data/mounts.xml failed validation");
+      break;
+    }
+  }
+
+  // 3. AppSettings TOML round-trip persistence for preview outfit/nickname/speed
+  const auto tmp_toml = tmp_dir / "tme_preview_profile_test.toml";
+  std::filesystem::remove(tmp_toml);
+  {
+    Services::ConfigService cfg;
+    cfg.setConfigPath(tmp_toml);
+    Services::AppSettings app;
+    app.previewOutfit = {.lookType = 146, .lookItem = 0, .lookHead = 11, .lookBody = 22,
+                         .lookLegs = 33, .lookFeet = 44, .lookAddons = 3, .lookMount = 370,
+                         .lookMountHead = 5, .lookMountBody = 6, .lookMountLegs = 7, .lookMountFeet = 8};
+    app.previewNickname = "Knight Tester";
+    app.previewSpeed = 418;
+    app.saveToConfig(cfg);
+    require(cfg.save(), "ConfigService::save failed");
+  }
+  {
+    Services::ConfigService cfg2;
+    cfg2.setConfigPath(tmp_toml);
+    require(cfg2.load(), "ConfigService::load failed");
+    Services::AppSettings loaded;
+    loaded.loadFromConfig(cfg2);
+    require(loaded.previewOutfit.lookType == 146 && loaded.previewOutfit.lookHead == 11 &&
+                loaded.previewOutfit.lookBody == 22 && loaded.previewOutfit.lookLegs == 33 &&
+                loaded.previewOutfit.lookFeet == 44 && loaded.previewOutfit.lookAddons == 3 &&
+                loaded.previewOutfit.lookMount == 370 && loaded.previewOutfit.lookMountHead == 5 &&
+                loaded.previewOutfit.lookMountBody == 6 && loaded.previewOutfit.lookMountLegs == 7 &&
+                loaded.previewOutfit.lookMountFeet == 8 &&
+                loaded.previewNickname == "Knight Tester" && loaded.previewSpeed == 418,
+            "AppSettings preview profile TOML round-trip mismatch");
+  }
+  std::filesystem::remove(tmp_toml);
+  std::cout << "[PASS] Mount offset composite, MountXmlReader & AppSettings persistence\n";
+}
+
 } // namespace
 
 int main() {
@@ -282,6 +377,7 @@ int main() {
     testItemFactoryAndBlending();
     testSpriteFrameCache();
     testUiSpriteFactoryAndFit();
+    testMountOffsetXmlAndAppSettingsPersistence();
     std::cout << "ALL UiSpriteFactoryTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {
