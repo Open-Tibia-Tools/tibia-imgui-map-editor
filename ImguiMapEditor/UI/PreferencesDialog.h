@@ -157,6 +157,7 @@ private:
   // Tab renderers
   void renderEditorTab();
   void renderTypographySection();
+  void renderPaletteTooltipSection();
   void renderIngamePreviewSection();
   void renderOtbmTab();
   void renderOtbmSettingsPanel();

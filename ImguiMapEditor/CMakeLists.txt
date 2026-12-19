@@ -341,6 +341,10 @@ set(UI_SOURCES
     UI/Panels/BrushSettingsPanel.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
+    UI/Helpers/BrushTooltipModel.cpp
+    UI/Helpers/BrushTooltipGrids.cpp
+    UI/Helpers/BrushTooltipCollector.cpp
+    UI/Helpers/BrushTooltipLayout.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
     UI/Core/ThemeDark.cpp
@@ -363,6 +367,8 @@ set(UI_SOURCES
     UI/Widgets/SearchResultsWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteToolbar.cpp
+    UI/Widgets/PaletteTooltipCard.cpp
+    UI/Widgets/PaletteTooltipPainter.cpp
     UI/Widgets/TilesetGridWidget.cpp
     UI/Widgets/TilesetGridRender.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp

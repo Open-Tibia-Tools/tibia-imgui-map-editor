@@ -279,6 +279,8 @@ void PreferencesDialog::renderEditorTab() {
     ImGui::Spacing();
   }
 
+  renderPaletteTooltipSection();
+
   if (view_settings_ && ImGui::CollapsingHeader(ICON_FA_MAP " Minimap",
                                                 ImGuiTreeNodeFlags_DefaultOpen)) {
     ImGui::Spacing();

@@ -1,0 +1,146 @@
+#pragma once
+
+#include "Core/UiAnimationMode.h"
+#include "Services/AppSettings.h"
+#include "UI/Helpers/BrushTooltipLayout.h"
+#include "UI/Helpers/BrushTooltipModel.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace MapEditor::Brushes {
+class BrushRegistry;
+class IBrush;
+} // namespace MapEditor::Brushes
+
+namespace MapEditor::Services {
+class ClientDataService;
+class SpriteManager;
+class UiSpriteFactory;
+} // namespace MapEditor::Services
+
+namespace MapEditor::UI {
+
+/**
+ * Parameters for rendering a 1:1 REDUX-WX brush preview tooltip card.
+ * Populate `sourcePalette` / `sourceTileset` in search or Filter-all mode to
+ * display the full-width origin and double-click jump footer.
+ */
+struct PaletteTooltipRenderParams {
+  const Brushes::IBrush *brush = nullptr;
+  const Brushes::BrushRegistry *brushRegistry = nullptr;
+  Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;
+  int tileSize = Services::AppSettings::DEFAULT_PALETTE_TOOLTIP_TILE_SIZE;
+  int64_t elapsedMs = 0;
+  double nowSeconds = 0.0;
+  std::optional<bool> isLightTheme{};
+  std::string_view sourcePalette{};
+  std::string_view sourceTileset{};
+  bool showJumpHint = false;
+};
+
+/**
+ * REDUX-WX HoverDelay state machine and zero-allocation steady-hover cache for
+ * the palette brush preview tooltip card.
+ */
+class PaletteTooltipCard {
+public:
+  /**
+   * Updates hover tracking for the currently hovered brush.
+   * Returns true once `hoveredBrush != nullptr` has been hovered for at least
+   * `delayMs` milliseconds (immediately when `delayMs <= 0`), unless suppressed
+   * by a click until the cursor moves to a different brush or leaves.
+   */
+  [[nodiscard]] bool updateHover(const Brushes::IBrush *hoveredBrush,
+                                 double nowSeconds, int delayMs) noexcept;
+
+  /**
+   * Hides the active tooltip and suppresses re-showing until the cursor leaves
+   * the clicked brush or moves onto a different brush.
+   */
+  void onClick(const Brushes::IBrush *clickedBrush = nullptr) noexcept;
+
+  /**
+   * Dismisses the tooltip on mouse wheel scroll and invalidates cached data.
+   */
+  void onWheel() noexcept;
+
+  /**
+   * Dismisses the tooltip and invalidates cached data when the grid list
+   * rebuilds (tileset switch, filter/sort change, or drag reorder).
+   */
+  void onListRebuilt() noexcept;
+
+  /**
+   * Clears hover tracking state and invalidates cached card/layout data.
+   */
+  void reset() noexcept;
+
+  [[nodiscard]] const Brushes::IBrush *getHoveredBrush() const noexcept {
+    return hoveredBrush_;
+  }
+
+  [[nodiscard]] bool isShown() const noexcept { return shown_; }
+
+  [[nodiscard]] bool isSuppressed() const noexcept {
+    return suppressedUntilLeave_;
+  }
+
+  [[nodiscard]] double shownElapsedMs(double nowSeconds) const noexcept;
+
+  /**
+   * Renders the cached tooltip card via ImGui::BeginTooltip() and
+   * renderTooltipLayout() with zero heap allocations on steady hover frames.
+   */
+  void renderTooltip(const PaletteTooltipRenderParams &params);
+
+private:
+  struct CacheKey {
+    const Brushes::IBrush *brush = nullptr;
+    const Brushes::BrushRegistry *brushRegistry = nullptr;
+    const Services::ClientDataService *clientData = nullptr;
+    size_t clientItemCount = 0;
+    const Services::UiSpriteFactory *spriteFactory = nullptr;
+    std::string sourcePalette;
+    std::string sourceTileset;
+    bool showJumpHint = false;
+    int tileSize = Services::AppSettings::DEFAULT_PALETTE_TOOLTIP_TILE_SIZE;
+    float dpiScale = 1.0f;
+    float fontSize = 15.0f;
+    bool isLightTheme = false;
+
+    [[nodiscard]] bool matches(const Brushes::IBrush *inBrush,
+                               const Brushes::BrushRegistry *inRegistry,
+                               const Services::ClientDataService *inClientData,
+                               size_t inClientItemCount,
+                               const Services::UiSpriteFactory *inSpriteFactory,
+                               std::string_view inSourcePalette,
+                               std::string_view inSourceTileset,
+                               bool inShowJumpHint, int inTileSize,
+                               float inDpiScale, float inFontSize,
+                               bool inIsLightTheme) const noexcept;
+  };
+
+  void invalidateCache() noexcept;
+  void ensureCardAndLayoutCache(const PaletteTooltipRenderParams &params,
+                                float dpiScale, float fontSize,
+                                bool isLightTheme);
+
+  const Brushes::IBrush *hoveredBrush_ = nullptr;
+  double hoverStartTime_ = 0.0;
+  bool shown_ = false;
+  double shownStartTime_ = 0.0;
+  bool suppressedUntilLeave_ = false;
+
+  bool cacheValid_ = false;
+  CacheKey cachedKey_{};
+  TooltipCardData cachedCard_{};
+  TooltipCardLayout cachedLayout_{};
+};
+
+} // namespace MapEditor::UI

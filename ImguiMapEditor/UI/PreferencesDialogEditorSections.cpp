@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <imgui.h>
+#include <iterator>
 
 namespace MapEditor {
 namespace UI {
@@ -93,6 +94,85 @@ void PreferencesDialog::renderTypographySection() {
     }
   }
   ImGui::EndChild();
+  ImGui::Spacing();
+}
+
+void PreferencesDialog::renderPaletteTooltipSection() {
+  if (!app_settings_) {
+    return;
+  }
+  if (!ImGui::CollapsingHeader(ICON_FA_COMMENT_DOTS " Palette Tooltips",
+                               ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+
+  ImGui::Spacing();
+  if (ImGui::Checkbox("Show grid and palette tooltips",
+                      &app_settings_->paletteTooltipEnabled)) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  Utils::SetTooltipOnHover(
+      "Show detailed brush and item preview cards when hovering palette tiles.");
+
+  ImGui::BeginDisabled(!app_settings_->paletteTooltipEnabled);
+
+  int delay_steps =
+      std::clamp((app_settings_->paletteTooltipDelayMs + 50) / 100, 1, 50);
+  float delay_sec = static_cast<float>(delay_steps) * 0.1f;
+  ImGui::SetNextItemWidth(220.0f);
+  if (ImGui::SliderFloat("Tooltip Hover Delay##PaletteTooltipDelay", &delay_sec,
+                         0.1f, 5.0f, "%.1f s")) {
+    const int snapped_steps =
+        std::clamp(static_cast<int>(std::lround(delay_sec * 10.0f)), 1, 50);
+    app_settings_->paletteTooltipDelayMs = snapped_steps * 100;
+  }
+  if (ImGui::IsItemDeactivatedAfterEdit() && on_apply_settings_) {
+    on_apply_settings_();
+  }
+  Utils::SetTooltipOnHover(
+      "Delay before a palette hover tooltip appears (0.1 to 5.0 seconds).",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+
+  static constexpr const char *kTileSizeLabels[] = {
+      "24x24 px (Compact)",
+      "32x32 px (Default)",
+      "48x48 px (Large)",
+      "64x64 px (Extra Large)",
+      "96x96 px (Huge)",
+  };
+  static_assert(std::size(kTileSizeLabels) ==
+                Services::AppSettings::PALETTE_TOOLTIP_TILE_SIZES.size());
+
+  const int normalized_size = Services::normalizePaletteTooltipTileSize(
+      app_settings_->paletteTooltipTileSize);
+  int size_idx = 1;
+  for (size_t i = 0; i < Services::AppSettings::PALETTE_TOOLTIP_TILE_SIZES.size();
+       ++i) {
+    if (Services::AppSettings::PALETTE_TOOLTIP_TILE_SIZES[i] ==
+        normalized_size) {
+      size_idx = static_cast<int>(i);
+      break;
+    }
+  }
+
+  ImGui::SetNextItemWidth(220.0f);
+  if (ImGui::Combo("Tooltip Tile Size##PaletteTooltipTileSize", &size_idx,
+                   kTileSizeLabels,
+                   static_cast<int>(std::size(kTileSizeLabels)))) {
+    app_settings_->paletteTooltipTileSize =
+        Services::AppSettings::PALETTE_TOOLTIP_TILE_SIZES[static_cast<size_t>(
+            size_idx)];
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  Utils::SetTooltipOnHover(
+      "Sprite tile size used inside palette hover tooltip preview grids.",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+
+  ImGui::EndDisabled();
   ImGui::Spacing();
 }
 
