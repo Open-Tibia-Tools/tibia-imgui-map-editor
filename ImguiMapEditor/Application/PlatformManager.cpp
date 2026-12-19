@@ -12,7 +12,7 @@ bool PlatformManager::initialize(Services::ConfigService &config) {
   if (!window_controller_.initialize(config))
     return false;
 
-  // Pass ImGui ini path to store layout in same folder as config.json
+  // Pass ImGui ini path to store layout in same folder as config.toml
   if (!imgui_backend_.initialize(window_controller_.getWindow(),
                                  config.getImGuiIniPath().c_str()))
     return false;

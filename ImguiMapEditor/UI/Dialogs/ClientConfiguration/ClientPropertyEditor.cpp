@@ -1,248 +1,368 @@
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
-#include "UI/Core/Theme.h"
+#include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
-#include "Services/ClientVersionRegistry.h"
+#include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <format>
 #include <imgui.h>
-#include <nfd.hpp>
-#include <sstream>
-#include <vector>
-
-#include "ClientPropertyEditorInternal.h"
+#include <string>
+#include <utility>
 
 namespace MapEditor {
 namespace UI {
 
+namespace {
 
-void ClientPropertyEditor::render() {
-    if (active_version_ == 0 || !registry_ || !controller_) return;
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
+constexpr std::array<std::pair<Domain::DatFormat, const char*>, 10> kDatFormatOptions = {{
+    {Domain::DatFormat::Unknown,    "Auto (from version)"},
+    {Domain::DatFormat::Format710,  "7.10"},
+    {Domain::DatFormat::Format74,   "7.40"},
+    {Domain::DatFormat::Format755,  "7.55"},
+    {Domain::DatFormat::Format78,   "7.80"},
+    {Domain::DatFormat::Format86,   "8.60 (8.55+)"},
+    {Domain::DatFormat::Format96,   "9.60+"},
+    {Domain::DatFormat::Format1010, "10.10+"},
+    {Domain::DatFormat::Format1050, "10.50+"},
+    {Domain::DatFormat::Format1057, "10.57+"},
+}};
 
-    renderIdentitySection();
-    if (cv->getVersion() > 0) {
-        renderFilesSection();
-        renderCompatibilitySection();
-        renderSignaturesSection();
-        renderFeaturesSection();
+const char* datFormatLabel(Domain::DatFormat fmt) {
+    for (const auto& [val, lbl] : kDatFormatOptions) {
+        if (val == fmt) return lbl;
+    }
+    return "Auto (from version)";
+}
+
+const char* datFormatShortLabel(Domain::DatFormat fmt) {
+    if (fmt == Domain::DatFormat::Format86) return "8.60";
+    return datFormatLabel(fmt);
+}
+
+std::string buildDatFormatPreview(const Presentation::ClientConfigDraft& draft) {
+    const auto& cv = draft.client;
+    if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+        return "Protobuf (Appearances)";
+    }
+    if (cv.getDatFormat() != Domain::DatFormat::Unknown) {
+        return datFormatLabel(cv.getDatFormat());
+    }
+    Domain::DatFormat effective = Domain::DatFormat::Unknown;
+    if (draft.last_detection && draft.last_detection->base.dat_format.has_value()) {
+        effective = *draft.last_detection->base.dat_format;
+    } else {
+        effective = Domain::datFormatForVersion(cv.getVersion());
+    }
+    if (effective != Domain::DatFormat::Unknown) {
+        return std::format("{} (Auto)", datFormatShortLabel(effective));
+    }
+    return "Auto (from version)";
+}
+
+const char* dataSourceTooltip(Domain::ItemDataSource ds) {
+    switch (ds) {
+    case Domain::ItemDataSource::OTB:
+        return "Legacy DAT/SPR client with OpenTibia items.otb mapping";
+    case Domain::ItemDataSource::SRV:
+        return "Legacy DAT/SPR client with CipSoft items.srv mapping";
+    case Domain::ItemDataSource::DAT:
+        return "Load item definitions directly from .dat (no items.otb / items.srv)";
+    case Domain::ItemDataSource::Protobuf:
+        return "Modern Tibia 12+ client using assets/catalog-content.json & appearances";
+    default:
+        return "";
     }
 }
 
-void ClientPropertyEditor::renderStatusBar() {
-    if (!registry_ || !controller_) return;
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
+} // namespace
 
+void ClientPropertyEditor::render(Presentation::ClientConfigurationController& controller,
+                                  PropertyEditorRequests& requests) {
+    const auto* draft = controller.getSelectedDraft();
+    if (!draft) {
+        const float avail_y = ImGui::GetContentRegionAvail().y;
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(24.0f, avail_y * 0.30f));
+        ImGui::Indent(20.0f);
+        ImGui::TextColored(SemanticColors::HeaderText(), ICON_FA_SLIDERS "  Client Inspector");
+        ImGui::Spacing();
+        ImGui::TextColored(SemanticColors::MutedText(),
+                           "Select a client profile on the left to inspect and edit its "
+                           "identity, asset paths, compatibility settings, and feature flags.");
+        ImGui::Unindent(20.0f);
+        return;
+    }
+
+    if (focus_inspector_once_) {
+        focus_inspector_once_ = false;
+        ImGui::SetScrollY(0.0f);
+        ImGui::SetWindowFocus();
+    }
+
+    ImGui::PushID(static_cast<int>(controller.selectedIndex()));
+
+    if (renderFatalAndWarnings(*draft)) {
+        ImGui::Spacing();
+    }
+
+    renderIdentitySection(controller, *draft, requests);
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::SetCursorPosX(12);
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3);
+    renderFilesSection(controller, *draft);
+    ImGui::Spacing();
+    renderCompatibilitySection(controller, *draft);
+    ImGui::Spacing();
+    renderFeaturesSection(controller, *draft);
+    ImGui::Spacing();
+    renderDefaultClientSection(controller, *draft);
 
-    bool dirty = cv->isDirty();
-    ImU32 dot = dirty ? IM_COL32(231, 209, 46, 255) : IM_COL32(110, 209, 110, 255);
-    ImGui::GetWindowDrawList()->AddCircleFilled(
-        ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + 7), 5, dot);
-
-    ImGui::SetCursorPosX(24);
-    ImGui::TextColored(kTextMuted, "Status: ");
-    ImGui::SameLine(0, 0);
-    ImVec4 col = dirty ? ImVec4(0.9f, 0.7f, 0.2f, 1.0f) : kGreenStatus;
-    ImGui::TextColored(col, "%s", cv->getName().c_str());
-    ImGui::SameLine(0, 0);
-    ImGui::TextColored(kTextMuted, "  |  ");
-    ImGui::SameLine(0, 0);
-    ImGui::TextColored(col, "%s", dirty ? "Modified" : "Saved");
+    ImGui::PopID();
 }
 
-void ClientPropertyEditor::renderIdentitySection() {
-    if (!ImGui::TreeNodeEx("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
+bool ClientPropertyEditor::renderFatalAndWarnings(const Presentation::ClientConfigDraft& draft) {
+    const bool has_fatal = draft.last_detection && !draft.last_detection->fatal_error.empty();
+    const bool has_warnings = draft.last_detection && !draft.last_detection->base.warnings.empty();
+    if (!has_fatal && !has_warnings) return false;
 
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) { ImGui::TreePop(); return; }
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
-
-    ImGui::TextUnformatted("Item Data Source:");
-    ImGui::SameLine(labelColumn());
-
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6, 4));
-
-    auto dataSrcButton = [&](const char* name, int idx, Domain::ItemDataSource ds) {
-        bool active = (*eb.dataSourceIdx == idx);
-        if (active) { ImGui::PushStyleColor(ImGuiCol_Button, kBlueAccent); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlueHover); }
-        if (ImGui::Button(name, ImVec2(50, 0))) {
-            *eb.dataSourceIdx = idx;
-            if (cv) {
-                cv->setDataSource(ds);
-                cv->markDirty();
-                controller_->setPropertyState(active_version_, "dataSource", Domain::PropertyVisualState::Pending);
-            }
+    if (has_fatal) {
+        ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::DangerText());
+        const bool open = ImGui::CollapsingHeader(
+            ICON_FA_CIRCLE_XMARK " Detection Error###fatal_error",
+            ImGuiTreeNodeFlags_DefaultOpen);
+        ImGui::PopStyleColor(1);
+        if (open) {
+            ImGui::Indent(10.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::DangerText());
+            ImGui::TextWrapped("%s", draft.last_detection->fatal_error.c_str());
+            ImGui::PopStyleColor(1);
+            ImGui::Unindent(10.0f);
         }
-        if (active) ImGui::PopStyleColor(2);
+    }
+
+    if (has_warnings) {
+        const auto& warnings = draft.last_detection->base.warnings;
+        const std::string header = std::format(
+            "{} Detector Warnings ({})###detector_warnings",
+            ICON_FA_TRIANGLE_EXCLAMATION, warnings.size());
+        if (has_fatal) ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::WarningText());
+        const bool open = ImGui::CollapsingHeader(header.c_str());
+        ImGui::PopStyleColor(1);
+        if (open) {
+            ImGui::Indent(10.0f);
+            for (size_t i = 0; i < warnings.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::Bullet();
+                ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::WarningText());
+                ImGui::TextWrapped("%s", warnings[i].c_str());
+                ImGui::PopStyleColor(1);
+                ImGui::PopID();
+            }
+            ImGui::Unindent(10.0f);
+        }
+    }
+    return true;
+}
+
+void ClientPropertyEditor::renderIdentitySection(
+    Presentation::ClientConfigurationController& controller,
+    const Presentation::ClientConfigDraft& draft,
+    PropertyEditorRequests& requests) {
+    if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const auto& cv = draft.client;
+    const uint32_t idx = controller.selectedIndex();
+    auto eb = controller.getEditableBuffers();
+    const auto& states = controller.getStates(idx);
+    const float label_w = labelColumnWidth();
+    const bool locked_active = controller.isClientLockedActive(idx);
+
+    ImGui::Indent(6.0f);
+
+    // 1. Item Data Source segmented buttons (OTB, DAT, PROTO, SRV)
+    const float frame_h = ImGui::GetFrameHeight();
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Item Data Source:");
+    ImGui::SameLine(label_w);
+    const float seg_w = std::max(58.0f, ImGui::GetFontSize() * 4.0f);
+    const Domain::ItemDataSource current_ds = cv.getDataSource();
+
+    auto renderSourceBtn = [&](const char* label, Domain::ItemDataSource ds, bool same_line) {
+        if (same_line) ImGui::SameLine();
+        const bool active = (current_ds == ds);
+        if (active) {
+            ImGui::PushStyleColor(ImGuiCol_Button, SemanticColors::INFO);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(SemanticColors::INFO));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(SemanticColors::INFO));
+            ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(SemanticColors::INFO));
+        }
+        if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
+            controller.setSelectedDataSource(ds);
+        }
+        if (active) {
+            ImGui::PopStyleColor(4);
+        }
+        Utils::SetTooltipOnHover(dataSourceTooltip(ds));
     };
 
-    dataSrcButton("OTB", 0, Domain::ItemDataSource::OTB); ImGui::SameLine();
-    dataSrcButton("SRV", 1, Domain::ItemDataSource::SRV); ImGui::SameLine();
-    dataSrcButton("DAT", 2, Domain::ItemDataSource::DAT); ImGui::SameLine();
-    dataSrcButton("PROTO", 3, Domain::ItemDataSource::Protobuf);
-    ImGui::PopStyleVar();
+    renderSourceBtn("OTB##ds_otb", Domain::ItemDataSource::OTB, false);
+    renderSourceBtn("DAT##ds_dat", Domain::ItemDataSource::DAT, true);
+    renderSourceBtn("PROTO##ds_proto", Domain::ItemDataSource::Protobuf, true);
+    renderSourceBtn("SRV##ds_srv", Domain::ItemDataSource::SRV, true);
 
+    // 2. Client Version dropdown + icon-only Apply Template Defaults + inline DAT Format dropdown
+    const auto& templates = controller.templates();
+    const Domain::ClientTemplate* matched_tpl = controller.findMatchingTemplate(cv);
+    std::string version_preview;
+    if (matched_tpl != nullptr) {
+        version_preview = std::format("{} ({})", matched_tpl->name, matched_tpl->version);
+    } else if (cv.getVersion() > 0u) {
+        version_preview = std::format("Custom ({})", cv.getVersion());
+    } else {
+        version_preview = "Select version...";
+    }
+
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Client Version:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(140);
-    // Show templates from clients.json (read-only reference)
-    const auto& templates = registry_->getTemplates();
-    std::vector<std::string> ver_labels;
-    for (const auto& tpl : templates) {
-        ver_labels.push_back(std::format("{} ({})", tpl.name, tpl.version));
+    ImGui::SameLine(label_w);
+
+    const float avail_x = ImGui::GetContentRegionAvail().x;
+    const float apply_btn_w = frame_h + 6.0f;
+    const float dat_lbl_w = ImGui::CalcTextSize("DAT Format:").x;
+    const float combos_total = std::max(180.0f, avail_x - apply_btn_w - dat_lbl_w - sp * 4.0f);
+    const float ver_combo_w = std::floor(combos_total * 0.56f);
+    const float dat_combo_w = std::max(90.0f, combos_total - ver_combo_w);
+
+    ImGui::SetNextItemWidth(ver_combo_w);
+    const bool version_zero = (cv.getVersion() == 0u);
+    if (version_zero) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                              SemanticColors::FieldTint(SemanticColors::WARNING, 0.28f));
     }
-    int ver_sel = -1;
-    for (size_t i = 0; i < templates.size(); ++i)
-        if (static_cast<int>(templates[i].version) == *eb.versionInt) { ver_sel = static_cast<int>(i); break; }
-    static bool open_custom_popup = false;
-    bool version_empty = (cv->getVersion() == 0);
-    if (version_empty) {
-        float pulse = (std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f) + 1.0f) * 0.5f;
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.6f, 0.5f, 0.0f, 0.3f + pulse * 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.6f, 0.5f, 0.0f, 0.5f + pulse * 0.5f));
-    }
-    if (ImGui::BeginCombo("##versioncombo", ver_sel >= 0 ? ver_labels[ver_sel].c_str() : version_empty ? "Select version..." : "")) {
+    if (ImGui::BeginCombo("##version_combo", version_preview.c_str())) {
         for (size_t i = 0; i < templates.size(); ++i) {
+            const auto& tpl = templates[i];
+            const bool is_sel = (matched_tpl == &tpl);
             ImGui::PushID(static_cast<int>(i));
-            if (ImGui::Selectable(ver_labels[i].c_str(), ver_sel == static_cast<int>(i))) {
-                const auto& tpl = templates[i];
-                *eb.versionInt = static_cast<int>(tpl.version);
-                *eb.dataSourceIdx = static_cast<int>(tpl.data_source);
-                if (cv) {
-                    cv->setVersion(tpl.version);
-                    cv->setDataSource(tpl.data_source);
-                    cv->setOtbVersion(tpl.otb_id);
-                    *eb.otbId = static_cast<int>(tpl.otb_id);
-                    cv->setOtbMajor(tpl.otb_major);
-                    *eb.otbMajor = static_cast<int>(tpl.otb_major);
-                    cv->setMapVersionsSupported(tpl.otbm_versions);
-                    std::string otbm_str;
-                    for (size_t j = 0; j < tpl.otbm_versions.size(); ++j) {
-                        if (j > 0) otbm_str += ", ";
-                        otbm_str += std::to_string(tpl.otbm_versions[j]);
-                    }
-                    std::strncpy(eb.otbmVersions, otbm_str.c_str(), eb.otbmVersionsSize - 1);
-                    eb.otbmVersions[eb.otbmVersionsSize - 1] = '\0';
-                    cv->setDatSignature(tpl.dat_signature);
-                    std::snprintf(eb.datSig, eb.datSigSize, "%08X", tpl.dat_signature);
-                    cv->setSprSignature(tpl.spr_signature);
-                    std::snprintf(eb.sprSig, eb.sprSigSize, "%08X", tpl.spr_signature);
-                    cv->setTransparent(tpl.transparency);
-                    cv->setExtended(tpl.extended);
-                    cv->setFrameDurations(tpl.frame_durations);
-                    cv->setFrameGroups(tpl.frame_groups);
-                    *eb.transparent = tpl.transparency;
-                    *eb.extended = tpl.extended;
-                    *eb.frameDurations = tpl.frame_durations;
-                    *eb.frameGroups = tpl.frame_groups;
-                    if (tpl.data_source == Domain::ItemDataSource::Protobuf) {
-                        cv->setDatFormat(Domain::DatFormat::Format1057);
-                        if (eb.metadata[0] == '\0') {
-                            std::strncpy(eb.metadata, "assets/catalog-content.json", eb.metadataSize - 1);
-                            eb.metadata[eb.metadataSize - 1] = '\0';
-                            cv->setMetadataFile(eb.metadata);
-                        }
-                        if (eb.sprites[0] == '\0') {
-                            std::strncpy(eb.sprites, "assets/catalog-content.json", eb.spritesSize - 1);
-                            eb.sprites[eb.spritesSize - 1] = '\0';
-                            cv->setSpritesFile(eb.sprites);
-                        }
-                        eb.itemsDb[0] = '\0';
-                        cv->setCustomItemsDbPath({});
-                    }
-                    std::string dd_src = tpl.data_directory.empty()
-                        ? std::to_string(tpl.version)
-                        : tpl.data_directory;
-                    cv->setDataDirectory(dd_src);
-                    std::strncpy(eb.dataDir, cv->getDataDirectory().c_str(), eb.dataDirSize - 1);
-                    eb.dataDir[eb.dataDirSize - 1] = '\0';
-                    cv->markDirty();
-                }
+            const std::string item_lbl = std::format(
+                "{} ({}) [{}]", tpl.name, tpl.version,
+                Presentation::formatDataSourceShort(tpl.data_source));
+            if (ImGui::Selectable(item_lbl.c_str(), is_sel)) {
+                controller.applyTemplateToSelected(tpl);
             }
-            if (ver_sel == static_cast<int>(i)) ImGui::SetItemDefaultFocus();
+            if (is_sel) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
         }
         ImGui::Separator();
-        if (ImGui::Selectable("<custom>"))
-            open_custom_popup = true;
+        if (ImGui::Selectable(ICON_FA_WRENCH " <Custom Version...>")) {
+            requests.open_custom_version_modal = true;
+        }
         ImGui::EndCombo();
     }
-    if (version_empty) ImGui::PopStyleColor(2);
-    ImGui::PopItemWidth();
-
-    if (open_custom_popup) {
-        open_custom_popup = false;
-        ImGui::OpenPopup("Custom Version");
+    if (version_zero) {
+        ImGui::PopStyleColor(1);
     }
 
-    // Custom version modal
-    ImGui::SetNextWindowSize(ImVec2(300, 0), ImGuiCond_Always);
-    if (ImGui::BeginPopupModal("Custom Version", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        static char new_name_buf[64] = {};
-        static char new_ver_buf[16] = {};
-        ImGui::TextUnformatted("Name:");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputText("##customname", new_name_buf, sizeof(new_name_buf));
-        ImGui::TextUnformatted("Version:");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputText("##customver", new_ver_buf, sizeof(new_ver_buf),
-                         ImGuiInputTextFlags_CharsDecimal);
-        ImGui::Spacing();
-        if (ImGui::Button("OK", ImVec2(100, 0))) {
-            int v = std::atoi(new_ver_buf);
-            if (v > 0 && new_name_buf[0]) {
-                controller_->addClient();
-                auto eb = controller_->getEditableBuffers();
-                std::strncpy(eb.name, new_name_buf, eb.nameSize - 1);
-                eb.name[eb.nameSize - 1] = '\0';
-                *eb.versionInt = v;
-                if (auto* cv = controller_->registry()->getVersion(controller_->activeVersion())) {
-                    controller_->syncToClient(*cv);
+    ImGui::SameLine();
+    if (renderIconButton(ICON_FA_ROTATE "##apply_tpl",
+                         matched_tpl != nullptr
+                             ? "Apply template defaults (preserves Name and Client Folder)"
+                             : "No built-in template matches this custom version",
+                         matched_tpl != nullptr,
+                         nullptr,
+                         apply_btn_w)) {
+        controller.applyMatchedTemplateDefaults();
+    }
+
+    const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
+    const std::string dat_fmt_preview = buildDatFormatPreview(draft);
+    ImGui::SameLine(0.0f, sp * 2.0f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("DAT Format:");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(dat_combo_w);
+    ImGui::BeginDisabled(is_proto);
+    {
+        ScopedPropertyColor sc("datFormat", is_proto ? nullptr : &states);
+        if (ImGui::BeginCombo("##dat_format", dat_fmt_preview.c_str())) {
+            for (size_t i = 0; i < kDatFormatOptions.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const bool sel = (cv.getDatFormat() == kDatFormatOptions[i].first);
+                if (ImGui::Selectable(kDatFormatOptions[i].second, sel)) {
+                    controller.setSelectedDatFormat(kDatFormatOptions[i].first);
                 }
-                new_name_buf[0] = '\0';
-                new_ver_buf[0] = '\0';
-                ImGui::CloseCurrentPopup();
+                if (sel) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
             }
+            ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            new_name_buf[0] = '\0';
-            new_ver_buf[0] = '\0';
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+    }
+    ImGui::EndDisabled();
+    if (is_proto) {
+        Utils::SetTooltipOnHover("DAT format is not used for Protobuf clients (uses appearances-*.dat)",
+                                 ImGuiHoveredFlags_AllowWhenDisabled);
+    } else {
+        Utils::SetTooltipOnHover("Binary Tibia.dat parser format (Auto derives format from Client Version)");
     }
 
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Parser:");
-    ImGui::SameLine();
-    ImGui::TextColored(
-        kGreenStatus, "%s",
-        getParserName(static_cast<uint32_t>(*eb.versionInt),
-                      static_cast<Domain::ItemDataSource>(std::clamp(
-                          *eb.dataSourceIdx, 0,
-                          static_cast<int>(Domain::ItemDataSource::Protobuf)))));
+    // 3. Name (syncs even when empty; locked if active loaded client)
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name:");
+    ImGui::SameLine(label_w);
+    const float lock_badge_w = locked_active ? (frame_h + 6.0f) : 0.0f;
+    ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - lock_badge_w));
+    {
+        const bool is_empty = (eb.name[0] == '\0');
+        const bool is_dup = !is_empty && controller.isNameDuplicate(eb.name, idx);
+        const bool invalid_name = is_empty || is_dup;
 
-    renderTextField("Name:", "##name", "name", eb.name, eb.nameSize, states, nullptr,
-                    [&]() { cv->setName(eb.name); cv->markDirty(); controller_->setPropertyState(active_version_, "name", Domain::PropertyVisualState::Pending); });
-    renderTextField("Description:", "##desc", "desc", eb.desc, eb.descSize, states, nullptr,
-                    [&]() { cv->setDescription(eb.desc); cv->markDirty(); controller_->setPropertyState(active_version_, "desc", Domain::PropertyVisualState::Pending); });
+        ImGui::BeginDisabled(locked_active);
+        if (invalid_name) {
+            ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                                  SemanticColors::FieldTint(SemanticColors::DANGER, 0.25f));
+        }
+        ScopedPropertyColor sc("name", invalid_name ? nullptr : &states);
+        if (ImGui::InputText("##client_name", eb.name, eb.nameSize)) {
+            controller.setSelectedName(eb.name);
+        }
+        if (invalid_name) {
+            ImGui::PopStyleColor(1);
+        }
+        ImGui::EndDisabled();
 
-    ImGui::TreePop();
+        if (locked_active) {
+            Utils::SetTooltipOnHover("Cannot rename the currently loaded client",
+                                     ImGuiHoveredFlags_AllowWhenDisabled);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(SemanticColors::WarningText(), "%s", ICON_FA_LOCK);
+            Utils::SetTooltipOnHover("Currently loaded in editor");
+        } else if (is_empty) {
+            ImGui::SetCursorPosX(label_w);
+            ImGui::TextColored(SemanticColors::DangerText(), "Client name is required.");
+        } else if (is_dup) {
+            ImGui::SetCursorPosX(label_w);
+            ImGui::TextColored(SemanticColors::DangerText(), "Another client already uses this name.");
+        }
+    }
+
+    // 4. Description (syncs even when empty)
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Description:");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(-1.0f);
+    {
+        ScopedPropertyColor sc("desc", &states);
+        if (ImGui::InputTextWithHint("##client_desc", "Sample description...", eb.desc, eb.descSize)) {
+            controller.setSelectedDescription(eb.desc);
+        }
+    }
+
+    ImGui::Unindent(6.0f);
 }
-
-// --- Files Section (split into sub-functions) ---
 
 } // namespace UI
 } // namespace MapEditor

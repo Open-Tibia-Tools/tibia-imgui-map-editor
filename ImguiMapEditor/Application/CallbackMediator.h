@@ -140,6 +140,7 @@ public:
     // Callbacks back to Application (simple types only)
     std::function<void()> quit_callback;
     std::function<void()> change_version_callback;
+    std::function<void()> open_client_config_callback;
     std::function<void(int)> request_close_tab;
     std::function<void()> trigger_invalid_items_cleanup;
     std::function<void()> trigger_house_items_cleanup;

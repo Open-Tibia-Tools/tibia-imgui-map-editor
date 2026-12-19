@@ -2,6 +2,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include <algorithm>
 #include <cctype>
@@ -89,6 +90,8 @@ bool MapLoadingService::loadClientData(
 
   spdlog::info("Checking client files (source mode: {}):", dataSourceLabel(effective_source));
 
+  const auto data_root = StoragePaths::getBundledDataDir();
+
   if (effective_source == Domain::ItemDataSource::Protobuf) {
     const auto catalog_path = resolveProtobufCatalog(*version_info, client_path);
     spdlog::info("  Catalog: {} -> {}", catalog_path.string(),
@@ -99,19 +102,23 @@ bool MapLoadingService::loadClientData(
       return false;
     }
   } else {
-    const auto metadata_path = version_info->getItemMetadataPath();
-    const auto metadata_filename = metadata_path.filename().string();
-    const auto metadata_fallback_path = std::filesystem::current_path() / "data" / metadata_filename;
+    const auto metadata_path =
+        version_info->getItemMetadataPath(effective_source, data_root);
+    const std::string default_meta_name =
+        (effective_source == Domain::ItemDataSource::SRV) ? "items.srv" : "items.otb";
+    const std::string metadata_filename =
+        metadata_path.empty() ? default_meta_name : metadata_path.filename().string();
+    const auto metadata_fallback_path =
+        data_root.empty() ? (std::filesystem::current_path() / "data" / metadata_filename)
+                          : (data_root / metadata_filename);
 
-    auto dat_path = version_info->getDatPath();
-    if (!isFilePresent(dat_path) && !client_path.empty()) {
-      if (isFilePresent(client_path / "Tibia.dat")) dat_path = client_path / "Tibia.dat";
-      else if (isFilePresent(client_path / "tibia.dat")) dat_path = client_path / "tibia.dat";
+    auto dat_path = version_info->getResolvedDatPath();
+    if (dat_path.empty()) {
+      dat_path = version_info->getDatPath();
     }
-    auto spr_path = version_info->getSprPath();
-    if (!isFilePresent(spr_path) && !client_path.empty()) {
-      if (isFilePresent(client_path / "Tibia.spr")) spr_path = client_path / "Tibia.spr";
-      else if (isFilePresent(client_path / "tibia.spr")) spr_path = client_path / "tibia.spr";
+    auto spr_path = version_info->getResolvedSprPath();
+    if (spr_path.empty()) {
+      spr_path = version_info->getSprPath();
     }
 
     spdlog::info("  DAT: {} -> {}", dat_path.string(),
@@ -135,7 +142,7 @@ bool MapLoadingService::loadClientData(
       if (!isFilePresent(dat_path)) missing_list += " Tibia.dat";
       if (!isFilePresent(spr_path)) missing_list += " Tibia.spr";
       if (effective_source != Domain::ItemDataSource::DAT && final_metadata_path.empty()) {
-        missing_list += " " + (metadata_filename.empty() ? std::string("items.otb") : metadata_filename);
+        missing_list += " " + metadata_filename;
       }
       spdlog::error("Client files not found for index {} in path '{}'. Missing:{}",
                     client_index, client_path.string(), missing_list);
@@ -166,12 +173,19 @@ bool MapLoadingService::loadClientData(
                                  ? pending_path
                                  : pending_path.parent_path();
 
-  const std::filesystem::path version_data_path = version_info->resolveDataPath();
+  std::filesystem::path version_data_path;
+  if (!version_info->getDataDirectory().empty()) {
+    version_data_path = StoragePaths::resolveVersionDataDir(version_info->getDataDirectory());
+  }
+  if (version_data_path.empty()) {
+    version_data_path = version_info->resolveDataPath(data_root);
+  }
 
   if (!tryLoadCreatures(map_dir, client_path, version_data_path)) {
     spdlog::warn("No creature data loaded. Spawns may look incorrect.");
   }
-  if (!tryLoadItems(map_dir, client_path, version_data_path)) {
+  if (!tryLoadItems(map_dir, client_path, version_data_path,
+                    version_info->getCustomItemsXmlPath())) {
     spdlog::warn("No items.xml loaded. Item names may be missing.");
   }
 

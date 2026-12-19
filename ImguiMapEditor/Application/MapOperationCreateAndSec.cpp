@@ -6,6 +6,7 @@
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
+#include "Services/StoragePaths.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "Utils/ScopedFlag.h"
@@ -100,14 +101,15 @@ void MapOperationHandler::handleOpenSecMapDirect(
   } else {
     current_client_index_ = index;
     // SEC maps require SRV client data — validate and auto-match if needed
+    const auto data_root = Services::StoragePaths::getBundledDataDir();
     const auto* cv = versions_.getVersion(current_client_index_);
     if (current_client_index_ == 0 || !cv
         || cv->getDataSource() != Domain::ItemDataSource::SRV
-        || !cv->validateFiles()) {
+        || !cv->validateFiles(data_root)) {
       current_client_index_ = 0;
       for (const auto* cv2 : versions_.getAllVersions()) {
         if (cv2->getDataSource() == Domain::ItemDataSource::SRV
-            && cv2->validateFiles()) {
+            && cv2->validateFiles(data_root)) {
           current_client_index_ = cv2->getIndex();
           break;
         }
@@ -128,11 +130,12 @@ void MapOperationHandler::handleOpenSecMapDirect(
 void MapOperationHandler::handleOpenSecMapFromMenu(
     const std::filesystem::path &folder) {
   // SEC maps require SRV client data — always auto-match regardless of current state
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
   uint32_t index = 0;
   for (const auto* cv : versions_.getAllVersions()) {
     if (cv->getDataSource() != Domain::ItemDataSource::SRV)
       continue;
-    if (cv->validateFiles()) {
+    if (cv->validateFiles(data_root)) {
       index = cv->getIndex();
       break;
     }
@@ -238,7 +241,7 @@ void MapOperationHandler::handleSecondMapOpen(
   spdlog::info("Map requires Items {}.{}", map_items_major, map_items_minor);
 
   // Check compatibility with current client
-  auto compat = checkMapCompatibility(map_items_major, map_items_minor);
+  auto compat = checkMapCompatibility(map_items_major, map_items_minor, ver.otbm_version);
 
   if (compat.compatible) {
     // Compatible -> load directly using current version
@@ -259,7 +262,8 @@ void MapOperationHandler::handleSecondMapOpen(
 
 UI::MapCompatibilityResult
 MapOperationHandler::checkMapCompatibility(uint32_t map_items_major,
-                                           uint32_t map_items_minor) {
+                                           uint32_t map_items_minor,
+                                           uint32_t map_otbm_version) {
   UI::MapCompatibilityResult result;
 
   if (!existing_client_data_) {
@@ -285,11 +289,19 @@ MapOperationHandler::checkMapCompatibility(uint32_t map_items_major,
   result.client_items_minor = client_items_minor;
   result.client_version = current_client_index_;
 
-  // Check compatibility - items major and minor must match
-  bool major_match = (client_items_major == map_items_major);
-  bool minor_match = (client_items_minor == map_items_minor);
+  // Check compatibility - items major and minor must match, except OTBM V5
+  // Protobuf maps which may omit OTB versions (0.0) or use Canary/Crystal 4.4.
+  const bool major_match = (client_items_major == map_items_major);
+  const bool minor_match = (client_items_minor == map_items_minor);
+  const bool is_otbm_v5 =
+      (map_otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+  const bool protobuf_v5_compat =
+      is_otbm_v5 &&
+      client_version->getDataSource() == Domain::ItemDataSource::Protobuf &&
+      ((map_items_major == 0 && map_items_minor == 0) ||
+       (map_items_major == 4 && map_items_minor == 4));
 
-  if (major_match && minor_match) {
+  if ((major_match && minor_match) || protobuf_v5_compat) {
     result.compatible = true;
   } else {
     result.compatible = false;

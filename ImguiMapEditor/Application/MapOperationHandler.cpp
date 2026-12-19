@@ -6,10 +6,12 @@
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
+#include "Services/StoragePaths.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "Utils/ScopedFlag.h"
 #include <nfd.hpp>
+#include <optional>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -225,23 +227,54 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
     return;
   }
 
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+
   if (index == 0) {
     index = current_client_index_;
+  }
+  if (index == 0 && !existing_client_data_) {
+    const auto header = IO::OtbmReader::readHeader(path);
+    if (header.success) {
+      const bool is_otbm_v5 =
+          (header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+      const Domain::ClientVersion *matched = nullptr;
+      if (!is_otbm_v5 || header.version.client_version_minor != 0 ||
+          header.version.client_version_major != 0) {
+        matched = versions_.findBestMatch(header.version.client_version_minor,
+                                          header.version.client_version_major);
+      }
+      if (!matched && is_otbm_v5) {
+        for (const auto *cv : versions_.getAllVersions()) {
+          if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
+              cv->validateFiles(data_root)) {
+            if (!matched || cv->isDefault()) {
+              matched = cv;
+            }
+          }
+        }
+      }
+      if (matched) {
+        index = matched->getIndex();
+        spdlog::info("Auto-detected client index {} for recent map '{}'",
+                     index, path.filename().string());
+      }
+    }
   }
   current_client_index_ = index;
 
   auto *client_version = versions_.getVersion(index);
-  if (client_version && client_version->validateFiles()) {
+  if (client_version && client_version->validateFiles(data_root)) {
     Utils::ScopedFlag loading(is_loading_);
     loadMapFromPath(path, index, ignore_signatures);
   } else {
     std::string reason;
     if (!client_version) {
       reason = "Client version " + std::to_string(index) + " not found.";
-    } else if (client_version->getClientPath().empty()) {
+    } else if (!client_version->isConfigured()) {
       reason = "No client path configured for version " +
                std::to_string(index) + ".";
-    } else if (!std::filesystem::exists(client_version->getClientPath(), ec)) {
+    } else if (!client_version->getClientPath().empty() &&
+               !std::filesystem::exists(client_version->getClientPath(), ec)) {
       reason = "Client path does not exist:\n" +
                client_version->getClientPath().string();
     } else if (client_version->getDataSource() == Domain::ItemDataSource::Protobuf) {
@@ -255,23 +288,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
         if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
           missing_files.push_back(spr.filename().string());
         }
-        bool has_appearances = false;
-        const auto dir = catalog.parent_path();
-        if (!dir.empty() && std::filesystem::exists(dir, ec)) {
-          for (const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            std::string fn = entry.path().filename().string();
-            for (char &ch : fn) {
-              ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            }
-            if ((fn.starts_with("appearances-") || fn == "appearances.dat") &&
-                fn.ends_with(".dat")) {
-              has_appearances = true;
-              break;
-            }
-          }
-        }
-        if (!has_appearances) {
+        if (client_version->getAppearancesPath().empty()) {
           missing_files.push_back("appearances-*.dat");
         }
       }
@@ -289,8 +306,14 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
         return p.empty() ? std::string(fallback_name) : p.filename().string();
       };
       std::vector<std::string> missing_files;
-      auto dat = missing(client_version->getDatPath(), "Tibia.dat");
-      auto spr = missing(client_version->getSprPath(), "Tibia.spr");
+      auto dat_resolved = client_version->getResolvedDatPath();
+      auto spr_resolved = client_version->getResolvedSprPath();
+      auto dat = dat_resolved.empty()
+          ? missing(client_version->getDatPath(), "Tibia.dat")
+          : std::string();
+      auto spr = spr_resolved.empty()
+          ? missing(client_version->getSprPath(), "Tibia.spr")
+          : std::string();
 
       if (!dat.empty()) missing_files.push_back(dat);
       if (!spr.empty()) missing_files.push_back(spr);
@@ -301,10 +324,13 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
             (client_version->getDataSource() == Domain::ItemDataSource::SRV)
                 ? "items.srv"
                 : "items.otb";
-        auto metadata_path = client_version->getItemMetadataPath();
+        auto metadata_path = client_version->getItemMetadataPath(std::nullopt, data_root);
         auto db_missing = missing(metadata_path, fb_name);
         if (!db_missing.empty()) {
-          auto fallback = std::filesystem::current_path() / "data" /
+          const auto base = data_root.empty()
+              ? (std::filesystem::current_path(ec) / "data")
+              : data_root;
+          auto fallback = base /
                           (metadata_path.empty() ? std::filesystem::path(fb_name)
                                                  : metadata_path.filename());
           if (std::filesystem::exists(fallback, ec)) {

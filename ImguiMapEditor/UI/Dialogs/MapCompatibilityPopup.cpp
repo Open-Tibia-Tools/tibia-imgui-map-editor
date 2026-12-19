@@ -1,8 +1,8 @@
 #include "MapCompatibilityPopup.h"
 #include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <algorithm>
 #include <imgui.h>
-
 
 namespace MapEditor {
 namespace UI {
@@ -31,18 +31,18 @@ void MapCompatibilityPopup::render() {
 
   ImVec2 center = ImGui::GetMainViewport()->GetCenter();
   ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(450, 0), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(540, 0), ImGuiCond_Always);
 
   if (ImGui::BeginPopupModal("Map Compatibility Warning", &is_open_,
                              ImGuiWindowFlags_AlwaysAutoResize)) {
     // Warning icon and title
-    ImGui::TextColored(SC::WARNING,
+    ImGui::TextColored(SC::WarningText(),
                        ICON_FA_TRIANGLE_EXCLAMATION " Version Mismatch");
     ImGui::Separator();
     ImGui::Spacing();
 
     // Map info
-    ImGui::Text("Map: %s", map_path_.filename().string().c_str());
+    ImGui::TextWrapped("Map: %s", map_path_.filename().string().c_str());
     ImGui::Text("Map requires: Items %u.%u", compat_info_.map_items_major,
                 compat_info_.map_items_minor);
 
@@ -66,42 +66,71 @@ void MapCompatibilityPopup::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    // Buttons
-    float button_width = 130.0f;
-    float spacing = ImGui::GetStyle().ItemSpacing.x;
-    float total_width = button_width * 3 + spacing * 2;
-    float offset = (ImGui::GetWindowWidth() - total_width) * 0.5f;
+    // Responsive button widths derived from text + padding (CTA-first order)
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
+    const char *switch_label = ICON_FA_SLIDERS " Configure / Switch Client";
+    const char *force_label = ICON_FA_BOLT " Force Load";
+    const char *cancel_label = ICON_FA_XMARK " Cancel";
 
-    ImGui::SetCursorPosX(offset);
+    const float switch_w =
+        std::max(180.0f, ImGui::CalcTextSize(switch_label).x + pad_x);
+    const float force_w =
+        std::max(120.0f, ImGui::CalcTextSize(force_label).x + pad_x);
+    const float cancel_w =
+        std::max(100.0f, ImGui::CalcTextSize(cancel_label).x + pad_x);
+    const float spacing = style.ItemSpacing.x;
+    const float total_width = switch_w + force_w + cancel_w + spacing * 2.0f;
+    const float offset =
+        std::max(0.0f, (ImGui::GetContentRegionAvail().x - total_width) * 0.5f);
 
-    if (ImGui::Button(ICON_FA_XMARK " Cancel", ImVec2(button_width, 0))) {
-      result_ = Result::Cancel;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset);
+
+    // Configure / Switch Client button - primary CTA first
+    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+    if (ImGui::Button(switch_label, ImVec2(switch_w, 0))) {
+      result_ = Result::LoadWithNewClient;
       is_open_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::PopStyleColor(4);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "Open Client Configuration to configure or switch to a matching client");
     }
 
     ImGui::SameLine();
 
-    // Force load button - warning color
+    // Force load button - secondary warning accent with WCAG-adaptive text
     ImGui::PushStyleColor(ImGuiCol_Button, SC::WARNING);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::WARNING));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::WARNING));
-    if (ImGui::Button(ICON_FA_BOLT " Force Load", ImVec2(button_width, 0))) {
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::WARNING));
+    if (ImGui::Button(force_label, ImVec2(force_w, 0))) {
       result_ = Result::ForceLoad;
       is_open_ = false;
+      ImGui::CloseCurrentPopup();
     }
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
 
     ImGui::SameLine();
 
-    // Load with new client button - disabled/grayed out as placeholder
-    ImGui::BeginDisabled(true);
-    if (ImGui::Button(ICON_FA_ROTATE " New Client", ImVec2(button_width, 0))) {
-      result_ = Result::LoadWithNewClient;
+    // Cancel button - neutral dismissal last
+    if (ImGui::Button(cancel_label, ImVec2(cancel_w, 0))) {
+      result_ = Result::Cancel;
       is_open_ = false;
+      ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      ImGui::SetTooltip("Load with matching client (coming soon)");
+
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        !ImGui::IsAnyItemActive() &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      result_ = Result::Cancel;
+      is_open_ = false;
+      ImGui::CloseCurrentPopup();
     }
 
     ImGui::EndPopup();

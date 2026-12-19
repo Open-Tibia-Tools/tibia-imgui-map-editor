@@ -1,7 +1,7 @@
 #include "StartupController.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientSignatureDetector.h"
+#include "Services/StoragePaths.h"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -70,7 +70,8 @@ void StartupController::evaluateClientCompatibility(
   client_info.data_directory = client->getDataDirectory();
   client_info.description = client->getDescription();
 
-  const bool configured = !client->getClientPath().empty() && client->validateFiles();
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  const bool configured = client->isConfigured() && client->validateFiles(data_root);
   dialog_.setClientNotConfigured(!configured);
   dialog_.setStatusMessage("");
 
@@ -99,9 +100,23 @@ void StartupController::evaluateClientCompatibility(
       (client_info.otbm_version == map_info.otbm_version) ||
       (std::find(supported.begin(), supported.end(), map_info.otbm_version) !=
        supported.end());
+  if (otbm_match) {
+    client_info.otbm_version = map_info.otbm_version;
+  }
+
+  const bool is_otbm_v5 =
+      (map_info.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+  const bool protobuf_v5_compat =
+      is_otbm_v5 &&
+      client->getDataSource() == Domain::ItemDataSource::Protobuf &&
+      ((map_info.items_major_version == 0u &&
+        map_info.items_minor_version == 0u) ||
+       (map_info.items_major_version == 4u &&
+        map_info.items_minor_version == 4u));
   const bool items_compatible =
-      (client_info.items_major_version == map_info.items_major_version) &&
-      (client_info.items_minor_version == map_info.items_minor_version);
+      protobuf_v5_compat ||
+      ((client_info.items_major_version == map_info.items_major_version) &&
+       (client_info.items_minor_version == map_info.items_minor_version));
 
   if (items_compatible) {
     client_info.signatures_match = true;
@@ -158,6 +173,7 @@ void StartupController::handleBrowseMap() {
 
     // Add to recent files
     config_.addRecentFile(path.string());
+    refreshRecentMapsCache();
 
     // Select the map
     handleMapSelection(path, 0);
@@ -197,6 +213,7 @@ void StartupController::handleBrowseSecMap() {
     } else if (has_sec_files) {
       // Add to recent files
       config_.addRecentFile(path.string());
+      refreshRecentMapsCache();
 
       // Select and set SEC-specific info
       selectSECMapFolder(path);
@@ -279,6 +296,7 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
 
   // Create and save the map to disk
   if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
+    refreshRecentMapsCache();
     handleMapSelection(save_path, 0);
   }
 }
@@ -294,14 +312,25 @@ void StartupController::handleLoadMap() {
 void StartupController::handleClientConfiguration() {
   spdlog::info("Opening client configuration dialog");
 
-  client_config_ctrl_ = std::make_unique<Presentation::ClientConfigurationController>();
-  dialog_.getClientConfigDialog().open(*client_config_ctrl_, registry_, config_);
-  client_config_ctrl_->setChangeCallback([this]() {
-    refreshAfterClientConfigChange();
-  });
+  if (on_open_client_config_) {
+    on_open_client_config_();
+  } else {
+    spdlog::warn("Client configuration callback not set");
+  }
+}
+
+void StartupController::selectClientForSwitch(uint32_t client_index) {
+  if (client_index == 0) {
+    return;
+  }
+  if (registry_.getVersion(client_index) != nullptr) {
+    handleClientSelection(client_index);
+  }
 }
 
 void StartupController::refreshAfterClientConfigChange() {
+  refreshClientRowsCache();
+
   if (!selected_map_path_.empty()) {
     if (dialog_.isManualClientOverride() &&
         registry_.getVersion(matched_client_index_) != nullptr) {
@@ -331,6 +360,7 @@ void StartupController::handleRemoveRecentMap(const std::filesystem::path &path)
   });
   config_.set("recent_files", files);
   config_.save();
+  refreshRecentMapsCache();
 
   if (!selected_map_path_.empty() && pathsEqual(selected_map_path_, path)) {
     selected_map_path_.clear();
@@ -356,6 +386,7 @@ void StartupController::handleClearMissingRecentMaps() {
   });
   config_.set("recent_files", files);
   config_.save();
+  refreshRecentMapsCache();
 
   if (!selected_map_path_.empty()) {
     std::error_code ec;

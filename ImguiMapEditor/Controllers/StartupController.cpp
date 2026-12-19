@@ -1,14 +1,16 @@
 #include "StartupController.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientSignatureDetector.h"
+#include "Services/StoragePaths.h"
 #include <algorithm>
-#include <chrono>
 #include <cctype>
+#include <chrono>
+#include <format>
 #include <iomanip>
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <system_error>
 
 namespace MapEditor {
 namespace AppLogic {
@@ -25,6 +27,47 @@ std::tm toLocalTime(std::time_t value) {
   return localTime;
 }
 
+bool isOtbmV5ProtobufItems(uint32_t otbm_version, uint32_t items_major,
+                           uint32_t items_minor) noexcept {
+  return otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5) &&
+         ((items_major == 0u && items_minor == 0u) ||
+          (items_major == 4u && items_minor == 4u));
+}
+
+const Domain::ClientVersion *
+findBestProtobufClient(const Services::ClientVersionRegistry &registry,
+                       const std::filesystem::path &data_root) {
+  const Domain::ClientVersion *best_valid = nullptr;
+  const Domain::ClientVersion *best_any = nullptr;
+
+  auto isBetter = [](const Domain::ClientVersion *candidate,
+                     const Domain::ClientVersion *current) {
+    if (!current) return true;
+    if (candidate->isDefault() != current->isDefault()) {
+      return candidate->isDefault();
+    }
+    if (candidate->getVersion() != current->getVersion()) {
+      return candidate->getVersion() > current->getVersion();
+    }
+    return candidate->getIndex() < current->getIndex();
+  };
+
+  for (const auto *cv : registry.getAllVersions()) {
+    if (!cv || cv->getDataSource() != Domain::ItemDataSource::Protobuf) {
+      continue;
+    }
+    if (isBetter(cv, best_any)) {
+      best_any = cv;
+    }
+    if (cv->isConfigured() && cv->validateFiles(data_root) &&
+        isBetter(cv, best_valid)) {
+      best_valid = cv;
+    }
+  }
+
+  return best_valid ? best_valid : best_any;
+}
+
 } // namespace
 
 StartupController::~StartupController() = default;
@@ -36,6 +79,8 @@ StartupController::StartupController(
     AppStateManager &state_manager)
     : dialog_(dialog), map_ops_(map_ops), config_(config), registry_(registry),
       recent_locations_(recent_locations), state_manager_(state_manager) {
+  refreshClientRowsCache();
+  refreshRecentMapsCache();
   spdlog::info("StartupController initialized");
 }
 
@@ -99,6 +144,10 @@ void StartupController::update() {
     handleOpenRecentFolder(result.selected_path);
     break;
 
+  case UI::StartupDialog::Action::RefreshClients:
+    refreshCaches();
+    break;
+
   case UI::StartupDialog::Action::Exit:
     requestExit();
     break;
@@ -108,10 +157,27 @@ void StartupController::update() {
   }
 }
 
-std::vector<UI::RecentMapEntry> StartupController::getRecentMaps() const {
-  std::vector<UI::RecentMapEntry> entries;
+void StartupController::refreshClientRowsCache() {
+  cached_client_rows_.clear();
+  const auto all_versions = registry_.getAllVersions();
+  const uint32_t default_index = registry_.getDefaultVersion();
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
 
-  auto recent_files = config_.getRecentFiles();
+  cached_client_rows_.reserve(all_versions.size());
+  for (const auto *client : all_versions) {
+    if (!client) {
+      continue;
+    }
+    cached_client_rows_.push_back(UI::AvailableClientsPanel::buildRowCache(
+        *client, default_index, data_root));
+  }
+  dialog_.setCachedClients(cached_client_rows_);
+}
+
+void StartupController::refreshRecentMapsCache() {
+  cached_recent_maps_.clear();
+  const auto recent_files = config_.getRecentFiles();
+  cached_recent_maps_.reserve(recent_files.size());
 
   for (const auto &file_path : recent_files) {
     std::filesystem::path path(file_path);
@@ -121,18 +187,17 @@ std::vector<UI::RecentMapEntry> StartupController::getRecentMaps() const {
 
     std::error_code ec;
     auto status = std::filesystem::status(path, ec);
-    bool is_directory = std::filesystem::is_directory(status);
+    const bool is_directory = !ec && std::filesystem::is_directory(status);
     if (is_directory) {
       entry.filename = std::format("..\\{}\\sec", path.filename().string());
     } else {
       entry.filename = path.filename().string();
     }
-    entry.exists = std::filesystem::exists(status);
+    entry.exists = !ec && std::filesystem::exists(status);
 
-    // Get last modified time
     if (entry.exists) {
-      try {
-        auto ftime = std::filesystem::last_write_time(path);
+      auto ftime = std::filesystem::last_write_time(path, ec);
+      if (!ec) {
         auto sctp =
             std::chrono::time_point_cast<std::chrono::system_clock::duration>(
                 ftime - std::filesystem::file_time_type::clock::now() +
@@ -143,31 +208,32 @@ std::vector<UI::RecentMapEntry> StartupController::getRecentMaps() const {
         std::stringstream ss;
         ss << std::put_time(&localTime, "%Y-%m-%d %H:%M");
         entry.last_modified = ss.str();
-      } catch (...) {
+      } else {
         entry.last_modified = "Unknown";
       }
     } else {
       entry.last_modified = "File not found";
     }
 
-    entries.push_back(entry);
+    cached_recent_maps_.push_back(std::move(entry));
   }
+}
 
-  return entries;
+void StartupController::refreshCaches() {
+  refreshRecentMapsCache();
+  refreshAfterClientConfigChange();
 }
 
 std::vector<uint32_t> StartupController::getRecentClients() const {
   std::vector<uint32_t> clients;
 
-  // Get configured client versions
   auto all_versions = registry_.getAllVersions();
   for (const auto *version : all_versions) {
-    if (!version->getClientPath().empty()) {
+    if (version && version->isConfigured()) {
       clients.push_back(version->getVersion());
     }
   }
 
-  // Limit to recent/commonly used (first 5)
   if (clients.size() > 5) {
     clients.resize(5);
   }
@@ -196,6 +262,11 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
   if (auto *client_ver =
           registry.findBestMatch(client_version_id, ver.client_version_major)) {
     map_info.client_version = client_ver->getVersion();
+  } else if (isOtbmV5ProtobufItems(ver.otbm_version, ver.client_version_major,
+                                   ver.client_version_minor)) {
+    const auto *proto = findBestProtobufClient(
+        registry, Services::StoragePaths::getBundledDataDir());
+    map_info.client_version = proto ? proto->getVersion() : 0;
   } else if (client_version_id >= 700) {
     map_info.client_version = client_version_id;
   } else {
@@ -301,8 +372,15 @@ void StartupController::handleClientAutoMatch(
 
   const Domain::ClientVersion *matched_version = nullptr;
   matched_client_index_ = 0;
-  const bool is_sec = std::filesystem::is_directory(map_path);
+  std::error_code ec;
+  const bool is_sec = std::filesystem::is_directory(map_path, ec);
   const auto &map_info = dialog_.getSelectedMapInfo();
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+
+  const bool is_v5_proto =
+      map_info.valid && !is_sec &&
+      isOtbmV5ProtobufItems(map_info.otbm_version, map_info.items_major_version,
+                            map_info.items_minor_version);
 
   if (map_info.valid && !is_sec &&
       (map_info.items_minor_version > 0 || map_info.items_major_version > 0)) {
@@ -310,11 +388,21 @@ void StartupController::handleClientAutoMatch(
                                               map_info.items_major_version);
   }
 
+  // OTBM V5 maps (items 0.0 or 4.4) prefer validated Protobuf clients
+  if (is_v5_proto &&
+      (!matched_version ||
+       matched_version->getDataSource() != Domain::ItemDataSource::Protobuf ||
+       !matched_version->validateFiles(data_root))) {
+    if (const auto *proto = findBestProtobufClient(registry_, data_root)) {
+      matched_version = proto;
+    }
+  }
+
   // SEC map: find best validated SRV client
   if (!matched_version && is_sec) {
     for (const auto *cv : registry_.getAllVersions()) {
-      if (cv->getDataSource() == Domain::ItemDataSource::SRV &&
-          !cv->getClientPath().empty() && cv->validateFiles()) {
+      if (cv && cv->getDataSource() == Domain::ItemDataSource::SRV &&
+          cv->isConfigured() && cv->validateFiles(data_root)) {
         if (!matched_version || cv->getIndex() < matched_version->getIndex()) {
           matched_version = cv;
         }

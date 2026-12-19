@@ -138,7 +138,8 @@ public:
   // Second map loading with compatibility check
   void handleSecondMapOpen(const std::filesystem::path &path);
   UI::MapCompatibilityResult checkMapCompatibility(uint32_t map_items_major,
-                                                   uint32_t map_items_minor);
+                                                   uint32_t map_items_minor,
+                                                   uint32_t map_otbm_version = 0);
 
   // Compatibility popup for incompatible maps
   UI::MapCompatibilityPopup &getCompatibilityPopup() {

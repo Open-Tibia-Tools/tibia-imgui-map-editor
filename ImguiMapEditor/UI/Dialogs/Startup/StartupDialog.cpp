@@ -1,5 +1,7 @@
 #include "StartupDialog.h"
+#include "Core/Config.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "Utils/FormatUtils.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
@@ -29,6 +31,9 @@ void StartupDialog::initialize(Services::ClientVersionRegistry *registry,
   available_clients_panel_.setSelectionCallback([this](uint32_t index) {
     pending_result_.action = Action::SelectClient;
     pending_result_.selected_client_index = index;
+  });
+  available_clients_panel_.setRefreshCallback([this]() {
+    pending_result_.action = Action::RefreshClients;
   });
 
   recent_maps_panel_.setSelectionCallback(
@@ -119,6 +124,10 @@ void StartupDialog::setSelectedIndex(int index) {
   selected_recent_index_ = index;
 }
 
+void StartupDialog::setCachedClients(std::vector<ClientRowCache> rows) {
+  available_clients_panel_.setCachedRows(std::move(rows));
+}
+
 void StartupDialog::render(const std::vector<RecentMapEntry> &recent_maps,
                            uint32_t matched_client_index) {
   ImGuiIO &io = ImGui::GetIO();
@@ -131,7 +140,7 @@ void StartupDialog::render(const std::vector<RecentMapEntry> &recent_maps,
   ImGui::SetNextWindowSizeConstraints(ImVec2(900, 550),
                                       ImVec2(FLT_MAX, FLT_MAX));
 
-  // Theme-aware styling — dark overlay removed, uses active theme
+  // Theme-aware styling - dark overlay removed, uses active theme
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
@@ -213,11 +222,6 @@ void StartupDialog::render(const std::vector<RecentMapEntry> &recent_maps,
   
   // Render dialogs (handles their own popup modals)
   new_map_dialog_.render();
-
-  // Render sub-dialogs if open
-  if (client_config_dialog_.isOpen()) {
-    client_config_dialog_.render();
-  }
 }
 
 void StartupDialog::renderHeader() {
@@ -231,17 +235,18 @@ void StartupDialog::renderHeader() {
                     ImGuiWindowFlags_NoScrollbar |
                         ImGuiWindowFlags_NoScrollWithMouse);
 
-  // Title with larger text
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::TextPrimary());
-  ImGui::SetWindowFontScale(1.4f);
-  ImGui::Text("Tibia Map Editor");
-  ImGui::SetWindowFontScale(1.0f);
-  ImGui::PopStyleColor();
-
-  // Subtitle
-  ImGui::TextColored(
-      SC::TextDim(),
-      "Welcome! Start a new project or continue where you left off.");
+  // Primary title (Title role: Default + 2 pt)
+  {
+    Typography::ScopedFont title_font(Typography::Role::Title);
+    ImGui::TextColored(SC::HeaderText(), "Tibia Map Editor");
+  }
+  // Subtitle (Small role: Default - 2 pt)
+  {
+    Typography::ScopedFont subtitle_font(Typography::Role::Small);
+    ImGui::TextColored(
+        SC::MutedText(),
+        "Welcome! Start a new project or continue where you left off.");
+  }
 
   // Header buttons on the right (Preferences + Client Configuration)
   float button_spacing = 8.0f;
@@ -280,10 +285,11 @@ void StartupDialog::renderSidebar() {
   ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
   if (ImGui::Button(ICON_FA_FILE " New map", kUniformButtonSize)) {
     pending_result_.action = Action::NewMap;
   }
-  ImGui::PopStyleColor(3);
+  ImGui::PopStyleColor(4);
 
   ImGui::Spacing();
   ImGui::Spacing();
@@ -341,97 +347,133 @@ void StartupDialog::renderRecentClientsPanel(
 
 void StartupDialog::renderFooter() {
   const ImVec2 region = ImGui::GetContentRegionAvail();
-  const ImVec2 kExitLoadSize(130.0f, 36.0f);
+  const ImGuiStyle &style = ImGui::GetStyle();
+  const ImVec2 kLoadBtnSize(130.0f, 36.0f);
   const float footer_height = 50.0f;
 
   ImGui::BeginChild("##Footer", ImVec2(0, footer_height), false,
                     ImGuiWindowFlags_NoScrollbar);
 
-  const float button_y = (footer_height - kExitLoadSize.y) / 2.0f;
+  const float button_y = (footer_height - kLoadBtnSize.y) * 0.5f;
+  const float text_y = (footer_height - ImGui::GetTextLineHeight()) * 0.5f;
+  const float checkbox_y = (footer_height - ImGui::GetFrameHeight()) * 0.5f;
   const float spacing = 8.0f;
+  const float exit_gap = 18.0f;
+  const float right_padding = 8.0f;
 
-  // Exit button (left)
-  ImGui::SetCursorPosY(button_y);
-  if (ImGui::Button(ICON_FA_POWER_OFF " Exit", kExitLoadSize)) {
-    pending_result_.action = Action::Exit;
-  }
+  // Version label (left)
+  ImGui::SetCursorPosY(text_y);
+  ImGui::TextColored(SC::MutedText(), "v%s", Config::APP_VERSION);
 
-  ImGui::SameLine();
-  ImGui::SetCursorPosY(button_y + 9.0f);
-  ImGui::TextColored(SC::TextDim(), "v2.4.1");
-
-  // Compute right-side controls width
+  // Right-side controls (CTA-first: Load Map -> Auto-Match -> Force Load | Exit)
   const bool show_auto_match = manual_client_override_ && selected_map_info_.valid;
   const float auto_match_w = show_auto_match ? 150.0f : 0.0f;
-  const float force_load_w = 110.0f;
-  const float right_padding = 8.0f;
+  const char *force_label = "Force Load";
+  const float force_load_w = ImGui::GetFrameHeight() +
+                             style.ItemInnerSpacing.x +
+                             ImGui::CalcTextSize(force_label).x;
+  const char *exit_label = ICON_FA_POWER_OFF " Exit";
+  const float exit_w =
+      std::max(110.0f, ImGui::CalcTextSize(exit_label).x +
+                           style.FramePadding.x * 2.0f + 16.0f);
   const float right_width =
+      kLoadBtnSize.x + spacing +
       (show_auto_match ? (auto_match_w + spacing) : 0.0f) + force_load_w +
-      spacing + kExitLoadSize.x + right_padding;
+      exit_gap + exit_w + right_padding;
 
   // Compatibility / disabled-Load status badge
-  ImVec4 badge_col = SC::TextDim();
+  ImVec4 badge_col = SC::MutedText();
   std::string badge_text = status_message_;
   if (badge_text.empty()) {
     if (selected_map_missing_) {
       badge_text = "Selected map file is missing on disk";
-      badge_col = SC::DANGER;
+      badge_col = SC::DangerText();
     } else if (!selected_map_info_.valid) {
       badge_text = !selected_map_info_.description.empty()
                        ? selected_map_info_.description
                        : "Select a map to inspect compatibility";
-      badge_col = !selected_map_info_.description.empty() ? SC::DANGER : SC::TextDim();
+      badge_col = !selected_map_info_.description.empty() ? SC::DangerText()
+                                                          : SC::MutedText();
     } else if (client_not_configured_) {
       badge_text = "Client not configured (open Client Config)";
-      badge_col = SC::DANGER;
+      badge_col = SC::DangerText();
     } else if (ignore_signatures_) {
       badge_text = "Mismatch ignored (Force Load enabled)";
-      badge_col = SC::WARNING;
+      badge_col = SC::WarningText();
     } else if (signature_mismatch_) {
       badge_text = "Items mismatch - enable Force Load";
-      badge_col = SC::WARNING;
+      badge_col = SC::WarningText();
     } else if (load_enabled_) {
       badge_text = "Compatible - ready to load";
-      badge_col = SC::SAVED;
+      badge_col = SC::SuccessText();
     }
   } else {
     if (selected_map_missing_ || !selected_map_info_.valid || client_not_configured_) {
-      badge_col = SC::DANGER;
+      badge_col = SC::DangerText();
     } else if (signature_mismatch_ || ignore_signatures_) {
-      badge_col = SC::WARNING;
+      badge_col = SC::WarningText();
     } else if (load_enabled_) {
-      badge_col = SC::SAVED;
+      badge_col = SC::SuccessText();
     }
   }
 
-  ImGui::SameLine(0, 12.0f);
-  const float avail_badge = std::max(60.0f, region.x - right_width - ImGui::GetCursorPosX() - 8.0f);
-  ImGui::SetCursorPosY(button_y + 9.0f);
-  ImGui::PushItemWidth(avail_badge);
-  ImGui::TextColored(badge_col, "%s", badge_text.c_str());
-  ImGui::PopItemWidth();
-  if (ImGui::IsItemHovered() && !signature_mismatch_message_.empty()) {
-    ImGui::SetTooltip("%s", signature_mismatch_message_.c_str());
+  ImGui::SameLine(0.0f, 12.0f);
+  const float status_x = ImGui::GetCursorPosX();
+  const float right_x = std::max(status_x + 60.0f, region.x - right_width);
+  const float avail_badge = std::max(60.0f, right_x - status_x - 8.0f);
+  ImGui::SetCursorPosY(0.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+  if (ImGui::BeginChild("##FooterStatus", ImVec2(avail_badge, footer_height),
+                        false, ImGuiWindowFlags_NoScrollbar)) {
+    ImGui::SetCursorPosY(text_y);
+    ImGui::TextColored(badge_col, "%s", badge_text.c_str());
+    if (ImGui::IsItemHovered()) {
+      if (!signature_mismatch_message_.empty()) {
+        ImGui::SetTooltip("%s", signature_mismatch_message_.c_str());
+      } else if (ImGui::CalcTextSize(badge_text.c_str()).x > avail_badge) {
+        ImGui::SetTooltip("%s", badge_text.c_str());
+      }
+    }
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+
+  // Primary CTA first on left of action cluster: Load Map
+  ImGui::SameLine(right_x);
+  ImGui::SetCursorPosY(button_y);
+  const bool can_load = canLoadNow();
+  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+  ImGui::BeginDisabled(!can_load);
+  if (ImGui::Button(ICON_FA_UPLOAD " Load Map", kLoadBtnSize) && can_load) {
+    pending_result_.action = Action::LoadMap;
+  }
+  ImGui::EndDisabled();
+  ImGui::PopStyleColor(4);
+  if (!can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("%s", badge_text.c_str());
   }
 
-  ImGui::SameLine(std::max(0.0f, region.x - right_width));
-
+  // Secondary action: Auto-Match (when manually overridden)
   if (show_auto_match) {
+    ImGui::SameLine(0.0f, spacing);
     ImGui::SetCursorPosY(button_y);
     if (ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Auto-Match",
-                      ImVec2(auto_match_w, kExitLoadSize.y))) {
+                      ImVec2(auto_match_w, kLoadBtnSize.y))) {
       pending_result_.action = Action::AutoMatchClient;
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Resume automatic client matching for the selected map");
     }
-    ImGui::SameLine(0, spacing);
   }
 
-  // Force Load (Ignore Signatures) checkbox gated on mismatch
-  ImGui::SetCursorPosY(button_y + 7.0f);
+  // Secondary toggle: Force Load (Ignore Signatures) gated on mismatch
+  ImGui::SameLine(0.0f, spacing);
+  ImGui::SetCursorPosY(checkbox_y);
   ImGui::BeginDisabled(!signature_mismatch_);
-  ImGui::Checkbox("Force Load", &ignore_signatures_);
+  ImGui::Checkbox(force_label, &ignore_signatures_);
   ImGui::EndDisabled();
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
     ImGui::SetTooltip(
@@ -440,22 +482,12 @@ void StartupDialog::renderFooter() {
             : "Only available when client does not match map items version");
   }
 
-  ImGui::SameLine(0, spacing);
+  // Neutral dismissal clearly separated on far right: Exit
+  ImGui::SameLine(0.0f, exit_gap);
   ImGui::SetCursorPosY(button_y);
-
-  const bool can_load = canLoadNow();
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::BeginDisabled(!can_load);
-  if (ImGui::Button(ICON_FA_UPLOAD " Load Map", kExitLoadSize) && can_load) {
-    pending_result_.action = Action::LoadMap;
+  if (ImGui::Button(exit_label, ImVec2(exit_w, kLoadBtnSize.y))) {
+    pending_result_.action = Action::Exit;
   }
-  ImGui::EndDisabled();
-  if (!can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("%s", badge_text.c_str());
-  }
-  ImGui::PopStyleColor(3);
 
   ImGui::EndChild();
 }

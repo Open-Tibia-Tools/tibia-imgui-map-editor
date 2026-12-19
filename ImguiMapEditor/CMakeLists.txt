@@ -22,6 +22,7 @@ find_package(glfw3 CONFIG REQUIRED)
 find_package(glm CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(tomlplusplus CONFIG REQUIRED)
 find_package(pugixml CONFIG REQUIRED)
 find_package(lz4 CONFIG REQUIRED)
 find_package(Boost REQUIRED)
@@ -200,7 +201,9 @@ set(IO_SOURCES
     IO/ZonesXmlReader.cpp
     IO/ZonesXmlWriter.cpp
     IO/XmlUtils.cpp
-    IO/HotkeyJsonReader.cpp
+    IO/AtomicFile.cpp
+    IO/HotkeyTomlReader.cpp
+    IO/OtfiReader.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
     IO/Readers/DatReaderV710.cpp
@@ -228,6 +231,7 @@ set(IO_SOURCES
 
 set(SERVICES_SOURCES
     Utils/SpriteUtils.cpp
+    Services/StoragePaths.cpp
     Services/ConfigService.cpp
     Services/BrushSettingsService.cpp
     Services/ClientVersionRegistry.cpp
@@ -235,6 +239,7 @@ set(SERVICES_SOURCES
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
     Services/ClientAssetDetectorOps.cpp
+    Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
@@ -243,7 +248,6 @@ set(SERVICES_SOURCES
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
-    Services/ClientVersionValidator.cpp
     Services/SecondaryClientData.cpp
     Services/CreatureSimulator.cpp
     Services/AppSettings.cpp
@@ -281,6 +285,7 @@ set(SERVICES_SOURCES
 set(UI_SOURCES
     UI/Dialogs/AdvancedSearchDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp
+    UI/Dialogs/ClientConfiguration/ClientListPanel.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
     UI/Dialogs/ConfirmationDialog.cpp
@@ -403,6 +408,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/TownPickController.cpp
+    Presentation/Dialogs/ClientConfigurationAsync.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
     Presentation/Dialogs/ClientConfigurationSync.cpp
 )
@@ -504,6 +510,7 @@ target_link_libraries(TibiaMapEditorCore PUBLIC
     glm::glm
     spdlog::spdlog
     nlohmann_json::nlohmann_json
+    tomlplusplus::tomlplusplus
     pugixml::pugixml
     lz4::lz4
     Boost::boost
@@ -575,6 +582,7 @@ add_tme_test(LargeSpriteGlTests Tests/LargeSpriteGlTests.cpp SOURCE_DIR_MACRO LA
 add_tme_test(ClientAssetDetectorTests Tests/ClientAssetDetectorTests.cpp SOURCE_DIR_MACRO CLIENT_DETECTOR_SOURCE_DIR LABELS core services)
 add_tme_test(StartupClientConfigTests Tests/StartupClientConfigTests.cpp SOURCE_DIR_MACRO STARTUP_CONFIG_TESTS_SOURCE_DIR LABELS core ui)
 add_tme_test(Gate2RegressionTests Tests/Gate2RegressionTests.cpp SOURCE_DIR_MACRO GATE2_TESTS_SOURCE_DIR LABELS core io services ui)
+add_tme_test(ClientConfigRemediationTests Tests/ClientConfigRemediationTests.cpp SOURCE_DIR_MACRO REMEDIATION_TESTS_SOURCE_DIR LABELS core io services ui)
 add_tme_test(RenderCacheParityTests Tests/RenderCacheParityTests.cpp LABELS rendering gl)
 add_tme_test(RenderCacheEdgeCaseTests Tests/RenderCacheEdgeCaseTests.cpp LABELS rendering gl)
 add_tme_test(LargeViewportLightStrokeTests Tests/LargeViewportLightStrokeTests.cpp LABELS rendering gl)
@@ -624,30 +632,41 @@ if(TME_ENABLE_ARCH_OPTIMIZATIONS)
 endif()
 
 # Copy version-specific data directory first (guarded — only if it exists)
-# so authoritative ImguiMapEditor assets (clients_templates.json, shaders, fonts)
+# so authoritative ImguiMapEditor assets (clients_templates.toml, shaders, fonts)
 # copied below are never overwritten by stale copies in ../data.
+# Never copy or overwrite user-writable clients_saved.* or legacy JSON config files.
 set(TME_DATA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../data")
 if(EXISTS "${TME_DATA_SOURCE}")
+    set(TME_COPY_DATA_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/copy_bundled_data.cmake")
+    file(WRITE "${TME_COPY_DATA_SCRIPT}" [=[
+file(MAKE_DIRECTORY "${DST}")
+file(COPY "${SRC}/"
+    DESTINATION "${DST}"
+    PATTERN "clients_saved.*" EXCLUDE
+    PATTERN "clients_templates.json" EXCLUDE
+    PATTERN "hotkeys.json" EXCLUDE
+)
+]=])
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${TME_DATA_SOURCE}"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
+        COMMAND ${CMAKE_COMMAND}
+            "-DSRC=${TME_DATA_SOURCE}"
+            "-DDST=$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
+            -P "${TME_COPY_DATA_SCRIPT}"
         COMMENT "Copying version data folders..."
     )
 else()
     message(WARNING "Data directory not found at ${TME_DATA_SOURCE} — version-specific data will not be copied to build output")
 endif()
 
-# Copy authoritative data files (clients_templates.json, shaders, fonts)
+# Copy authoritative data files (clients_templates.toml, shaders, fonts)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/shaders"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/fonts"
-    # Copy clients_templates.json
+    # Copy clients_templates.toml
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.json"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/clients_templates.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.toml"
+        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/data/clients_templates.toml"
     # Copy shaders
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders"

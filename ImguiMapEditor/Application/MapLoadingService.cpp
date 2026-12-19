@@ -6,6 +6,7 @@
 #include "IO/SecReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
+#include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include <climits>
 #include <spdlog/spdlog.h>
@@ -44,10 +45,18 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
 
   // If user already selected a client, use that; otherwise auto-detect
   if (current_client_index == 0) {
-    auto *version = version_registry_.findBestMatch(otb_minor, header.version.client_version_major);
-    if (!version && header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5)) {
+    const Domain::ClientVersion *version = nullptr;
+    const bool is_otbm_v5 =
+        (header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+    const auto data_root = StoragePaths::getBundledDataDir();
+
+    if (!is_otbm_v5 || otb_minor != 0 || header.version.client_version_major != 0) {
+      version = version_registry_.findBestMatch(otb_minor, header.version.client_version_major);
+    }
+    if (!version && is_otbm_v5) {
       for (const auto *cv : version_registry_.getAllVersions()) {
-        if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf && cv->validateFiles()) {
+        if (cv && cv->getDataSource() == Domain::ItemDataSource::Protobuf &&
+            cv->validateFiles(data_root)) {
           if (!version || cv->isDefault()) {
             version = cv;
           }

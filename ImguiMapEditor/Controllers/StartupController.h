@@ -7,21 +7,17 @@
 #include "Application/MapOperationHandler.h"
 #include <filesystem>
 #include <functional>
-#include <memory>
 #include <vector>
 
 namespace MapEditor {
 namespace IO { struct OtbmResult; }
-namespace Presentation { class ClientConfigurationController; }
 namespace AppLogic {
 
 /**
  * Controller for StartupDialog - handles business logic using reactive pattern.
  *
- * Matches WelcomeController architecture:
- * - Consumes dialog results via update()
- * - Dispatches to appropriate handler
- * - Calls services and updates dialog state
+ * Maintains cached client rows and recent-map entries so StartupDialog renders
+ * with zero per-frame filesystem I/O.
  */
 class StartupController {
 public:
@@ -34,15 +30,24 @@ public:
   ~StartupController();
 
   /**
-   * Called each frame when in WelcomeScreen state.
+   * Called each frame when in Startup state.
    * Consumes dialog result and dispatches to handler.
    */
   void update();
 
   /**
-   * Prepare recent maps list for dialog rendering.
+   * Cached recent maps list (zero per-frame filesystem I/O).
    */
-  std::vector<UI::RecentMapEntry> getRecentMaps() const;
+  const std::vector<UI::RecentMapEntry> &getRecentMaps() const {
+    return cached_recent_maps_;
+  }
+
+  /**
+   * Cached available client rows (zero per-frame filesystem I/O).
+   */
+  const std::vector<UI::ClientRowCache> &getCachedClientRows() const {
+    return cached_client_rows_;
+  }
 
   /**
    * Prepare recent clients list for dialog rendering.
@@ -52,17 +57,32 @@ public:
   uint32_t getMatchedClientIndex() const { return matched_client_index_; }
 
   /**
+   * Refresh cached client rows, cached recent maps, and compatibility state.
+   * Call on Startup entry, after ClientConfig changes, or on user Refresh.
+   */
+  void refreshCaches();
+  void refreshAfterClientConfigChange();
+
+  /**
+   * Auto-select a target client profile after a two-phase client switch.
+   */
+  void selectClientForSwitch(uint32_t client_index);
+
+  /**
    * Request application exit.
    */
   void requestExit();
   bool shouldExit() const { return exit_requested_; }
 
   /**
-   * Set callback for opening preferences dialog.
+   * Set callbacks for opening global dialogs.
    * Must be set by Application after construction.
    */
   void setPreferencesCallback(std::function<void()> callback) {
     on_open_preferences_ = std::move(callback);
+  }
+  void setClientConfigCallback(std::function<void()> callback) {
+    on_open_client_config_ = std::move(callback);
   }
 
   [[nodiscard]] static UI::SelectedMapInfo
@@ -74,6 +94,10 @@ public:
                       const Services::ClientVersionRegistry &registry);
 
 private:
+  // === Cache rebuilds (explicit FS I/O points only) ===
+  void refreshClientRowsCache();
+  void refreshRecentMapsCache();
+
   // === Flow handlers ===
   void handleMapSelection(const std::filesystem::path &path, int index);
   void handleClientAutoMatch(const std::filesystem::path &map_path);
@@ -87,7 +111,6 @@ private:
   void handleNewMapConfirmed(const UI::NewMapPanel::State& config);
   void handleLoadMap();
   void handleClientConfiguration();
-  void refreshAfterClientConfigChange();
   void handleRemoveRecentMap(const std::filesystem::path &path);
   void handleClearMissingRecentMaps();
   void handleOpenRecentFolder(const std::filesystem::path &path);
@@ -101,6 +124,10 @@ private:
   Services::RecentLocationsService &recent_locations_;
   AppStateManager &state_manager_;
 
+  // === Cached view data (zero per-frame FS I/O) ===
+  std::vector<UI::ClientRowCache> cached_client_rows_;
+  std::vector<UI::RecentMapEntry> cached_recent_maps_;
+
   // === State ===
   std::filesystem::path selected_map_path_;
   uint32_t matched_client_index_ = 0;
@@ -108,9 +135,7 @@ private:
 
   // === Callbacks ===
   std::function<void()> on_open_preferences_;
-
-  // === Client configuration controller ===
-  std::unique_ptr<Presentation::ClientConfigurationController> client_config_ctrl_;
+  std::function<void()> on_open_client_config_;
 };
 
 } // namespace AppLogic

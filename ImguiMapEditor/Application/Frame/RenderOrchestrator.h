@@ -117,6 +117,7 @@ public:
 
     // Callbacks for actions that require Application state
     std::function<void()> on_perform_version_switch;
+    std::function<void()> on_open_client_config;
     std::function<void(int)> on_request_close_tab;
     std::function<int()> get_active_tab_index;
 

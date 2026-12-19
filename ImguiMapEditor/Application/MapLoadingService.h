@@ -5,6 +5,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/OtbmSettings.h"
+#include "Services/StoragePaths.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <filesystem>
@@ -166,7 +167,8 @@ private:
                         const std::filesystem::path &version_data_path);
   bool tryLoadItems(const std::filesystem::path &map_dir,
                     const std::filesystem::path &client_path,
-                    const std::filesystem::path &version_data_path);
+                    const std::filesystem::path &version_data_path,
+                    const std::filesystem::path &custom_items_xml_path = {});
 
   void loadSidecars(const std::filesystem::path &otbm_path,
                     Domain::ChunkedMap &map);
@@ -193,8 +195,14 @@ private:
       search_locations.push_back(
           {client_path / filename, "Loaded {} from client directory"});
     }
-    search_locations.push_back(
-        {std::filesystem::path("data") / filename, "Loaded bundled {}"});
+    const auto bundled_root = StoragePaths::getBundledDataDir();
+    if (!bundled_root.empty()) {
+      search_locations.push_back(
+          {bundled_root / filename, "Loaded bundled {}"});
+    } else {
+      search_locations.push_back(
+          {std::filesystem::path("data") / filename, "Loaded bundled {}"});
+    }
 
     for (const auto &loc : search_locations) {
       if (std::filesystem::exists(loc.path) && loader(loc.path)) {

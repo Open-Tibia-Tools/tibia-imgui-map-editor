@@ -2,14 +2,18 @@
 #include "Domain/OtbmDataTypes.h"
 #include "Services/SecondaryClientConstants.h"
 #include "UI/Core/Theme.h"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 
 namespace Services {
+struct AppSettings;
 class BrushSettingsService;
+class ClientVersionRegistry;
 class HotkeyRegistry;
 struct OtbmSettings;
 class SecondaryClientData;
@@ -64,6 +68,10 @@ public:
     secondary_client_.setProvider(std::move(provider));
   }
 
+  void setVersionRegistry(Services::ClientVersionRegistry *registry) {
+    version_registry_ = registry;
+  }
+
   /**
    * Set hotkey registry for editing.
    */
@@ -79,6 +87,10 @@ public:
     brush_settings_ = settings;
   }
 
+  void setAppSettings(Services::AppSettings *settings) {
+    app_settings_ = settings;
+  }
+
   void setThemePtr(ThemeType* theme_ptr) {
     theme_ptr_ = theme_ptr;
   }
@@ -88,12 +100,29 @@ public:
     on_apply_settings_ = std::move(callback);
   }
 
+  using ClientConfigCallback = std::function<void()>;
+  void setClientConfigCallback(ClientConfigCallback callback) {
+    on_open_client_config_ = std::move(callback);
+  }
+
 private:
+  struct SecondaryClientPreset {
+    uint32_t index = 0;
+    std::string label;
+    std::filesystem::path folder_path;
+    bool files_valid = false;
+  };
+
+  void refreshSecondaryPresets();
+
   bool is_open_ = false;
   bool should_open_ = false;
 
   // Secondary client state
   Services::SecondaryClientHandle secondary_client_;
+  Services::ClientVersionRegistry *version_registry_ = nullptr;
+  std::vector<SecondaryClientPreset> secondary_presets_;
+  int selected_secondary_preset_ = -1; // -1 = Custom Folder...
   char secondary_folder_path_[512] = "";
   std::string secondary_error_;
 
@@ -108,7 +137,8 @@ private:
   int selected_otbm_type_ = 0;
   bool otbm_tab_active_ = false;
 
-  // Theme
+  // App settings & theme
+  Services::AppSettings *app_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
 
   // Callbacks
@@ -116,9 +146,11 @@ private:
   UnloadSecondaryCallback on_unload_secondary_;
   ToggleSecondaryCallback on_toggle_secondary_;
   ApplySettingsCallback on_apply_settings_;
+  ClientConfigCallback on_open_client_config_;
 
   // Tab renderers
   void renderEditorTab();
+  void renderTypographySection();
   void renderOtbmTab();
   void renderOtbmSettingsPanel();
   void renderSecondaryClientTab();

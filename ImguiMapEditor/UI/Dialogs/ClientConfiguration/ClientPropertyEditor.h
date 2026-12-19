@@ -1,41 +1,40 @@
 #pragma once
 
-#include "Domain/ClientVersion.h"
-#include "Domain/ClientVersionTypes.h"
-#include <functional>
-#include <string>
-#include <unordered_map>
+#include <cstdint>
 
 namespace MapEditor {
-namespace Services { class ClientVersionRegistry; }
-namespace Presentation { class ClientConfigurationController; }
+namespace Presentation {
+class ClientConfigurationController;
+struct ClientConfigDraft;
+} // namespace Presentation
 
 namespace UI {
 
+struct PropertyEditorRequests {
+    bool open_custom_version_modal = false;
+};
+
 class ClientPropertyEditor {
 public:
-    void setRegistry(Services::ClientVersionRegistry* registry) { registry_ = registry; }
-    void setActiveVersion(uint32_t version) { active_version_ = version; }
-    void setController(Presentation::ClientConfigurationController* ctrl) { controller_ = ctrl; }
-
-    void render();
-    void renderStatusBar();
+    void requestFocusInspector() { focus_inspector_once_ = true; }
+    void render(Presentation::ClientConfigurationController& controller,
+                PropertyEditorRequests& requests);
 
 private:
-    void renderIdentitySection();
-    void renderFilesSection();
-    void renderClientPathField();
-    void renderDataDirectoryField();
-    void renderMetadataFileField();
-    void renderSpritesFileField();
-    void renderItemsDatabaseField();
-    void renderCompatibilitySection();
-    void renderSignaturesSection();
-    void renderFeaturesSection();
+    bool renderFatalAndWarnings(const Presentation::ClientConfigDraft& draft);
+    void renderIdentitySection(Presentation::ClientConfigurationController& controller,
+                               const Presentation::ClientConfigDraft& draft,
+                               PropertyEditorRequests& requests);
+    void renderFilesSection(Presentation::ClientConfigurationController& controller,
+                            const Presentation::ClientConfigDraft& draft);
+    void renderCompatibilitySection(Presentation::ClientConfigurationController& controller,
+                                    const Presentation::ClientConfigDraft& draft);
+    void renderFeaturesSection(Presentation::ClientConfigurationController& controller,
+                               const Presentation::ClientConfigDraft& draft);
+    void renderDefaultClientSection(Presentation::ClientConfigurationController& controller,
+                                    const Presentation::ClientConfigDraft& draft);
 
-    Services::ClientVersionRegistry* registry_ = nullptr;
-    Presentation::ClientConfigurationController* controller_ = nullptr;
-    uint32_t active_version_ = 0;
+    bool focus_inspector_once_ = false;
 };
 
 } // namespace UI

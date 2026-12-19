@@ -52,7 +52,7 @@ void RenderOrchestrator::render(Context &ctx) {
   // Render StartupDialog during Startup state
   if (ctx.state_manager->isInState(AppStateManager::State::Startup) &&
       ctx.startup_dialog && ctx.startup_controller) {
-    auto recent_maps = ctx.startup_controller->getRecentMaps();
+    const auto &recent_maps = ctx.startup_controller->getRecentMaps();
     auto matched_index = ctx.startup_controller->getMatchedClientIndex();
     ctx.startup_dialog->render(recent_maps, matched_index);
   }
@@ -167,6 +167,9 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
     break;
   case UI::UnsavedChangesModal::Result::Cancel:
     *ctx.pending_close_all = false;
+    if (ctx.version_manager) {
+      ctx.version_manager->clearPendingSwitchTarget();
+    }
     break;
   case UI::UnsavedChangesModal::Result::None:
     break;
@@ -222,7 +225,10 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
             map_path, ctx.map_operations->getCurrentVersion());
         break;
       case UI::MapCompatibilityPopup::Result::LoadWithNewClient:
-        spdlog::info("Load with new client requested (not implemented)");
+        spdlog::info("Opening Client Configuration from MapCompatibilityPopup");
+        if (ctx.on_open_client_config) {
+          ctx.on_open_client_config();
+        }
         break;
       case UI::MapCompatibilityPopup::Result::Cancel:
       case UI::MapCompatibilityPopup::Result::None:
@@ -230,6 +236,9 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
       }
     }
   }
+
+  // Global Client Configuration dialog (available in both Startup and Editor states)
+  dialogs.client_config.render(dialogs.client_config_controller);
 }
 
 void RenderOrchestrator::renderNotifications() {

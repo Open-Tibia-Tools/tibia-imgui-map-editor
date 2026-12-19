@@ -5,7 +5,9 @@
 #include "UI/PreferencesDialog.h"
 #include "UI/Dialogs/EditTownsDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
+#include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/TownPickController.h"
@@ -21,6 +23,7 @@ struct DialogContainer {
     UI::ImportMapDialog import_map;
     UI::ImportMonstersDialog import_monsters;
     UI::PreferencesDialog preferences;
+    UI::ClientConfigurationDialog client_config;
     
     // Map menu dialogs
     UI::EditTownsDialog edit_towns;
@@ -28,6 +31,7 @@ struct DialogContainer {
     UI::ConfirmationDialog cleanup_confirm;
     
     // Dialog controllers (Phase 3)
+    Presentation::ClientConfigurationController client_config_controller;
     Presentation::ImportMapController import_controller;
     Presentation::CleanupController cleanup_controller;
     Presentation::TownPickController town_pick_controller;

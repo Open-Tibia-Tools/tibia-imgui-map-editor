@@ -32,7 +32,7 @@ struct MapCompatibilityResult {
  * Provides 3 options:
  * - Cancel: Don't load the map
  * - Force Load: Load with current client (may display incorrectly)
- * - Load with New Client: Placeholder for future implementation
+ * - Configure / Switch Client: Open Client Configuration to configure or switch clients
  */
 class MapCompatibilityPopup {
 public:

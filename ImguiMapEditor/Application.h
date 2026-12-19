@@ -155,8 +155,11 @@ private:
   std::unique_ptr<AppLogic::SessionLifecycleManager> session_lifecycle_;
   std::unique_ptr<SessionWiringService> session_wiring_;
 
-  // Close All flow tracking (for unsaved changes modal)
+  // Close All / deferred version switch tracking
   bool pending_close_all_ = false;
+  bool pending_version_switch_ = false;
+
+  void openClientConfiguration();
 
   /**
    * Process deferred actions (session destruction) at end of frame.

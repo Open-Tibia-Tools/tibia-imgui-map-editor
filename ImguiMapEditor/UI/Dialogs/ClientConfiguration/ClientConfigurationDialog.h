@@ -1,52 +1,54 @@
 #pragma once
 
-#include "Domain/ClientVersion.h"
+#include "UI/Dialogs/ClientConfiguration/ClientListPanel.h"
+#include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
 #include <cstdint>
-#include <memory>
+#include <optional>
 #include <string>
-#include <unordered_set>
-#include <vector>
 
 namespace MapEditor {
-namespace Services {
-class ClientVersionRegistry;
-class ConfigService;
-} // namespace Services
-
 namespace Presentation {
 class ClientConfigurationController;
 } // namespace Presentation
 
 namespace UI {
 
-class ClientPropertyEditor;
-
 class ClientConfigurationDialog {
 public:
-    ClientConfigurationDialog();
-    ~ClientConfigurationDialog();
+    ClientConfigurationDialog() = default;
+    ~ClientConfigurationDialog() = default;
 
-    void open(Presentation::ClientConfigurationController& controller,
-              Services::ClientVersionRegistry& registry,
-              Services::ConfigService& config);
-    bool render();
-    void close();
-    bool isOpen() const { return is_open_; }
+    // Public contract with RenderOrchestrator / DialogContainer
+    void render(Presentation::ClientConfigurationController& controller);
 
 private:
-    void renderTitleBar();
-    void renderToolbar();
-    void renderBody();
-    void renderLeftSidebar();
-    void renderVersionList();
-    void renderRightPanel();
-    void renderFooterStatus();
+    void renderReloadBanner(Presentation::ClientConfigurationController& controller);
+    void renderFooter(Presentation::ClientConfigurationController& controller);
+    void renderRootSubModals(Presentation::ClientConfigurationController& controller);
 
-    bool is_open_ = false;
+    ClientListPanel list_panel_;
+    ClientPropertyEditor property_editor_;
 
-    Presentation::ClientConfigurationController* controller_ = nullptr;
-    std::unique_ptr<ClientPropertyEditor> editor_;
-    char search_buf_[128] = {};
+    // Root-scoped modal request flags (hoisted out of BeginChild scopes - fixes C1)
+    bool pending_validation_error_ = false;
+    bool pending_unsaved_changes_ = false;
+    bool reopen_unsaved_next_frame_ = false;
+    bool pending_confirm_delete_ = false;
+    bool pending_custom_version_ = false;
+    bool pending_export_modal_ = false;
+    std::optional<uint32_t> pending_delete_index_;
+    std::string pending_delete_name_;
+
+    // Custom Version modal member state (no static buffers - fixes C2)
+    int custom_version_input_ = 860;
+    bool custom_version_focus_ = false;
+
+    // Export modal member state
+    bool export_strip_local_paths_ = true;
+
+    // Transient feedback message shown in footer
+    std::string status_notice_;
+    bool status_notice_is_error_ = false;
 };
 
 } // namespace UI

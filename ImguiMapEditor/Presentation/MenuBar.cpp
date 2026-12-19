@@ -67,8 +67,11 @@ void MenuBar::renderFileMenu() {
     bool has_any_tabs = tab_manager_ && tab_manager_->getTabCount() > 0;
     if (ImGui::MenuItem(ICON_FA_FOLDER_CLOSED " Close All", nullptr, false,
                         has_any_tabs)) {
-      if (on_close_all_)
-        on_close_all_();
+      if (on_close_all_) on_close_all_();
+    }
+    if (ImGui::MenuItem(ICON_FA_RIGHT_LEFT " Switch Client / Welcome Screen...")) {
+      if (on_switch_client_) on_switch_client_();
+      else if (on_close_all_) on_close_all_();
     }
 
     ImGui::Separator();
@@ -76,12 +79,10 @@ void MenuBar::renderFileMenu() {
     // Import submenu
     if (ImGui::BeginMenu(ICON_FA_FILE_IMPORT " Import", has_session)) {
       if (ImGui::MenuItem(ICON_FA_MAP " Import Map...")) {
-        if (on_import_map_)
-          on_import_map_();
+        if (on_import_map_) on_import_map_();
       }
       if (ImGui::MenuItem(ICON_FA_GHOST " Import Monsters/NPC...")) {
-        if (on_import_monsters_)
-          on_import_monsters_();
+        if (on_import_monsters_) on_import_monsters_();
       }
       ImGui::EndMenu();
     }
@@ -93,9 +94,11 @@ void MenuBar::renderFileMenu() {
 
     ImGui::Separator();
 
+    if (ImGui::MenuItem(ICON_FA_SLIDERS " Client Configuration...")) {
+      if (on_client_config_) on_client_config_();
+    }
     if (ImGui::MenuItem(ICON_FA_GEAR " Preferences...")) {
-      if (on_preferences_)
-        on_preferences_();
+      if (on_preferences_) on_preferences_();
     }
 
     ImGui::Separator();

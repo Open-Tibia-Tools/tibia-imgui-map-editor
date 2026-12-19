@@ -2,6 +2,7 @@
 #include "Core/Config.h"
 #include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <algorithm>
 #include <imgui.h>
 
 namespace MapEditor {
@@ -72,33 +73,35 @@ void NewMapDialog::render() {
 
     ImGui::EndChild();
 
-    // === FOOTER: always visible at the bottom ===
+    // === FOOTER: always visible at the bottom (CTA-first: Create Map -> Cancel) ===
     ImGui::Separator();
 
-    float button_width = Config::UI::MODAL_BUTTON_W;
-    float total_width = button_width * 2 + 10.0f;
-    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - total_width) / 2.0f);
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
+    const char *create_label = ICON_FA_CHECK " Create Map";
+    const char *cancel_label = ICON_FA_XMARK " Cancel";
+    const float button_width = std::max(
+        Config::UI::MODAL_BUTTON_W,
+        std::max(ImGui::CalcTextSize(create_label).x,
+                 ImGui::CalcTextSize(cancel_label).x) +
+            pad_x);
+    const float spacing = 10.0f;
+    const float total_width = button_width * 2.0f + spacing;
+    const float start_x =
+        std::max(0.0f, (ImGui::GetContentRegionAvail().x - total_width) * 0.5f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
 
-    if (ImGui::Button("Cancel", ImVec2(button_width, 0))) {
-      visible_ = false;
-      state_ = {};
-      ImGui::CloseCurrentPopup();
-    }
+    const bool can_create =
+        !state_.map_name.empty() &&
+        (state_.selected_client_index != 0 || state_.selected_template_index >= 0);
 
-    ImGui::SameLine(0, 10.0f);
-
-    bool can_create =
-        !state_.map_name.empty() && state_.selected_template_index >= 0;
-
-    if (!can_create) {
-      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, SC::DISABLED_ALPHA);
-    }
-
+    // Primary CTA first on left: Create Map
     ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-
-    if (ImGui::Button(ICON_FA_CHECK " Create Map", ImVec2(button_width, 0)) &&
-        can_create) {
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+    ImGui::BeginDisabled(!can_create);
+    if (ImGui::Button(create_label, ImVec2(button_width, 0)) && can_create) {
       visible_ = false;
       if (on_confirm_) {
         on_confirm_(state_);
@@ -106,21 +109,30 @@ void NewMapDialog::render() {
       state_ = {};
       ImGui::CloseCurrentPopup();
     }
+    ImGui::EndDisabled();
+    ImGui::PopStyleColor(4);
 
-    ImGui::PopStyleColor(2);
-
-    if (!can_create) {
-      ImGui::PopStyleVar();
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (state_.map_name.empty()) {
-          ImGui::SetTooltip("Enter a map name");
-        } else {
-          ImGui::SetTooltip("Select a client version first");
-        }
+    if (!can_create &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      if (state_.map_name.empty()) {
+        ImGui::SetTooltip("Enter a map name");
+      } else {
+        ImGui::SetTooltip("Select a client version first");
       }
     }
 
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    ImGui::SameLine(0, spacing);
+
+    // Neutral dismissal last on right: Cancel
+    if (ImGui::Button(cancel_label, ImVec2(button_width, 0))) {
+      visible_ = false;
+      state_ = {};
+      ImGui::CloseCurrentPopup();
+    }
+
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        !ImGui::IsAnyItemActive() &&
+        ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       visible_ = false;
       state_ = {};
       ImGui::CloseCurrentPopup();

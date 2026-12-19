@@ -10,7 +10,6 @@ namespace MapEditor::Services {
 class ClientVersionRegistry;
 class ConfigService;
 } // namespace MapEditor::Services
-#include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/NewMapDialog.h"
 #include "UI/DTOs/ClientInfo.h"
 #include "UI/DTOs/RecentMapEntry.h"
@@ -53,6 +52,7 @@ public:
     RemoveRecentMap,
     ClearMissingRecentMaps,
     OpenRecentFolder,
+    RefreshClients,
     Exit
   };
 
@@ -87,15 +87,11 @@ public:
   void setSelectedMapMissing(bool missing);
   void setStatusMessage(const std::string &message);
   void setSelectedIndex(int index);
+  void setCachedClients(std::vector<ClientRowCache> rows);
 
   // === Result getters ===
   bool hasResult() const { return pending_result_.action != Action::None; }
   Result consumeResult();
-
-  // === Sub-dialog access ===
-  ClientConfigurationDialog &getClientConfigDialog() {
-    return client_config_dialog_;
-  }
 
   // === Modal control ===
   void showNewMapModal() { show_new_map_modal_ = true; }
@@ -145,7 +141,6 @@ private:
 
   // === Sub-components (using standalone dialogs for DRY) ===
   NewMapDialog new_map_dialog_;
-  ClientConfigurationDialog client_config_dialog_;
 
   // === Extracted Panel Components ===
   RecentMapsPanel recent_maps_panel_;

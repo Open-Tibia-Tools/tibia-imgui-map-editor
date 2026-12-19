@@ -1,395 +1,459 @@
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
-#include "UI/Core/Theme.h"
+#include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
-#include "Services/ClientVersionRegistry.h"
+#include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
-#include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <imgui.h>
 #include <nfd.hpp>
-#include <sstream>
-#include <vector>
-
-#include "ClientPropertyEditorInternal.h"
+#include <string>
 
 namespace MapEditor {
 namespace UI {
 
-void ClientPropertyEditor::renderFilesSection() {
-    if (!ImGui::TreeNodeEx("Files && Paths", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    renderClientPathField();
-    renderDataDirectoryField();
-    renderMetadataFileField();
-    renderSpritesFileField();
-    renderItemsDatabaseField();
-    ImGui::TreePop();
-}
+namespace {
 
-void ClientPropertyEditor::renderClientPathField() {
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
+struct AssetPathRowSpec {
+    const char* label = "";
+    const char* input_id = "";
+    const char* hint = "";
+    const char* browse_id = "";
+    const char* reset_id = "";
+    const char* prop_key = "";
+    char* buf = nullptr;
+    size_t buf_size = 0;
+    bool found = false;
+    bool optional_field = false;
+    std::string resolved_path;
+    Services::AssetSourceOrigin origin = Services::AssetSourceOrigin::None;
+    bool can_reset = false;
+    const char* reset_tooltip = nullptr;
+    const char* role_desc = nullptr;
+    const char* missing_hint = nullptr;
+    bool disabled = false;
+    const char* disabled_reason = nullptr;
+};
 
-    bool pathStale = Presentation::ClientConfigurationController::isMetadataPathStale(
-        eb.clientPath, eb.metadata);
-    bool path_empty = (eb.clientPath[0] == '\0');
-    bool client_version_set = (cv->getVersion() > 0);
+template <typename OnEdit, typename OnCommit, typename OnBrowse, typename OnReset>
+void renderAssetPathRow(const AssetPathRowSpec& s,
+                        const std::unordered_map<std::string, Domain::PropertyVisualState>& states,
+                        OnEdit&& on_edit,
+                        OnCommit&& on_commit,
+                        OnBrowse&& on_browse,
+                        OnReset&& on_reset) {
+    const float label_w = labelColumnWidth();
+    const float frame_h = ImGui::GetFrameHeight();
+    const float spacing_x = ImGui::GetStyle().ItemSpacing.x;
+    const float status_slot_w = std::max(ImGui::CalcTextSize(ICON_FA_CHECK).x,
+                                         ImGui::CalcTextSize(ICON_FA_XMARK).x) + 2.0f;
+    const float icon_btn_w = frame_h + 6.0f;
 
-    ImGui::TextUnformatted("Client Path:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x - 36);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(s.label);
+    ImGui::SameLine(label_w);
+
+    float right_controls_w = (spacing_x + status_slot_w) + (spacing_x + icon_btn_w);
+    if (!s.disabled && s.can_reset) right_controls_w += (spacing_x + icon_btn_w);
+
+    const float input_w = std::max(80.0f, ImGui::GetContentRegionAvail().x - right_controls_w);
+    ImGui::SetNextItemWidth(input_w);
+    ImGui::BeginDisabled(s.disabled);
     {
-        if (pathStale) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
-        } else if (path_empty && client_version_set) {
-            float pulse = (std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f) + 1.0f) * 0.5f;
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.6f, 0.5f, 0.0f, 0.3f + pulse * 0.5f));
-        }
-        ScopedPropertyColor sc("clientPath", &states);
-        if (ImGui::InputText("##clientpath", eb.clientPath, eb.clientPathSize)) {
-            cv->setClientPath(eb.clientPath);
-            cv->markDirty();
-            controller_->setPropertyState(active_version_, "clientPath", Domain::PropertyVisualState::Pending);
-        }
-        if (pathStale) ImGui::PopStyleColor(2);
-        else if (path_empty && client_version_set) ImGui::PopStyleColor();
+        ScopedPropertyColor sc(s.prop_key, s.disabled ? nullptr : &states);
+        if (ImGui::InputTextWithHint(s.input_id, s.hint ? s.hint : "", s.buf, s.buf_size)) on_edit();
+        if (ImGui::IsItemDeactivatedAfterEdit()) on_commit();
     }
-    if (ImGui::IsItemHovered()) {
-        if (pathStale)
-            ImGui::SetTooltip("File path diverged from client folder.");
-        else if (path_empty && client_version_set)
-            ImGui::SetTooltip("Browse to your Tibia client folder");
-        else
-            ImGui::SetTooltip("Folder containing Tibia.dat/Tibia.spr or assets/catalog-content.json");
-    }
-    ImGui::PopItemWidth();
+    ImGui::EndDisabled();
+    renderPathTooltip(s.role_desc, s.resolved_path, s.origin, s.disabled, s.disabled_reason);
+
     ImGui::SameLine();
-    if (path_empty) {
-        float pulse = (std::sin(static_cast<float>(ImGui::GetTime()) * 3.0f) + 1.0f) * 0.5f;
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 0.8f, 0.2f, 0.5f + pulse * 0.5f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 0.9f, 0.3f, 1.0f));
-    }
-    if (ImGui::Button(ICON_FA_FOLDER_OPEN "##browse", ImVec2(28, 0))) {
-        NFD::UniquePath outPath;
-        if (NFD::PickFolder(outPath) == NFD_OKAY) {
-            std::filesystem::path cp(outPath.get());
-            std::strncpy(eb.clientPath, cp.string().c_str(), eb.clientPathSize - 1);
-            eb.clientPath[eb.clientPathSize - 1] = '\0';
-            cv->setClientPath(cp);
-            cv->markDirty();
-            controller_->autoDetectFromClientPath(cp);
-            controller_->setPropertyState(active_version_, "clientPath", Domain::PropertyVisualState::Pending);
+    const float status_x = ImGui::GetCursorPosX();
+    if (!s.disabled) renderFileStatusIcon(s.found, s.optional_field, s.resolved_path, s.missing_hint);
+    else { ImGui::AlignTextToFramePadding(); ImGui::TextColored(SemanticColors::MutedText(), "-"); }
+
+    float next_x = status_x + status_slot_w + spacing_x;
+    if (!s.disabled && s.can_reset) {
+        ImGui::SameLine(next_x);
+        if (renderIconButton(s.reset_id,
+                             s.reset_tooltip ? s.reset_tooltip : "Reset override to default",
+                             true, nullptr, icon_btn_w)) {
+            on_reset();
         }
+        next_x += icon_btn_w + spacing_x;
     }
-    if (path_empty) ImGui::PopStyleColor(2);
+    ImGui::SameLine(next_x);
+    if (renderIconButton(s.browse_id,
+                         (s.disabled && s.disabled_reason) ? s.disabled_reason : "Browse...",
+                         !s.disabled, nullptr, icon_btn_w)) {
+        on_browse();
+    }
 }
 
-void ClientPropertyEditor::renderDataDirectoryField() {
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
+} // namespace
 
-    renderPathField("Data Directory:", "##datadir", "dataDir",
-                    eb.dataDir, eb.dataDirSize, states,
-                    "Editor data subdirectory for this client version. Defaults to data/<version>",
-                    false, false, ICON_FA_FOLDER_OPEN "##ddbrowse",
-                    [&]() {
-                        NFD::UniquePath outPath;
-                        if (NFD::PickFolder(outPath) == NFD_OKAY) {
-                            std::strncpy(eb.dataDir, outPath.get(), eb.dataDirSize - 1);
-                            eb.dataDir[eb.dataDirSize - 1] = '\0';
-                            cv->setDataDirectory(outPath.get());
-                            cv->markDirty();
-                            controller_->setPropertyState(active_version_, "dataDir", Domain::PropertyVisualState::Pending);
-                        }
-                    },
-                    [&]() {
-                        cv->setDataDirectory(eb.dataDir);
-                        cv->markDirty();
-                        controller_->setPropertyState(active_version_, "dataDir", Domain::PropertyVisualState::Pending);
-                    });
+void ClientPropertyEditor::renderFilesSection(
+    Presentation::ClientConfigurationController& controller,
+    const Presentation::ClientConfigDraft& draft) {
+    if (!ImGui::CollapsingHeader("Files & Paths", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const auto& cv = draft.client;
+    const auto& r = draft.readiness;
+    const uint32_t idx = controller.selectedIndex();
+    auto eb = controller.getEditableBuffers();
+    const auto& states = controller.getStates(idx);
+    const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
+    const bool no_items_db = (cv.getDataSource() == Domain::ItemDataSource::DAT || is_proto);
+
+    ImGui::Indent(6.0f);
+
+    auto noReset = []() {};
+    auto snapBuffers = [&]() { controller.syncBuffersFromSelected(); };
+
+    // 1. Client Folder
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Client Folder:", "##client_folder", "Browse or enter folder containing client files...",
+            ICON_FA_FOLDER_OPEN "##browse_folder", "", "clientPath", eb.clientPath, eb.clientPathSize,
+            r.has_client_folder, false, Presentation::formatNativePath(cv.getClientPath()),
+            r.has_client_folder ? Services::AssetSourceOrigin::ClientFolder : Services::AssetSourceOrigin::None,
+            false, nullptr,
+            "Folder containing Tibia.dat/Tibia.spr or assets/catalog-content.json",
+            "Client folder path is empty or does not exist."},
+        states,
+        [&]() { controller.setSelectedClientPath(std::filesystem::path(eb.clientPath), false, false); },
+        [&]() {
+            controller.setSelectedClientPath(
+                Presentation::normalizeNativePath(std::filesystem::path(eb.clientPath)), false, true);
+        },
+        [&]() {
+            NFD::UniquePath out_path;
+            if (NFD::PickFolder(out_path) == NFD_OKAY) {
+                controller.applyClientFolderAndDetect(std::filesystem::path(out_path.get()));
+            }
+        },
+        noReset);
+
+    if (cv.getVersion() == 0u && cv.getClientPath().empty()) {
+        ImGui::SetCursorPosX(labelColumnWidth());
+        ImGui::TextColored(SemanticColors::MutedText(),
+                           ICON_FA_WAND_MAGIC_SPARKLES
+                           " Browse a Client Folder to auto-detect version, files, and flags.");
+    }
+
+    // 2. Metadata File
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Metadata File:", "##metadata_file", is_proto ? "assets/appearances-*.dat" : "Tibia.dat",
+            ICON_FA_FOLDER_OPEN "##browse_meta", "", "metadataFile", eb.metadata, eb.metadataSize,
+            r.has_metadata, false, r.resolved_metadata_path, r.metadata_origin, false, nullptr,
+            is_proto ? "Appearances DAT or assets/catalog-content.json"
+                     : "Full resolved path to Tibia.dat (stored relative when inside Client Folder)",
+            is_proto ? "Appearances file not found." : "Metadata (.dat) file not found."},
+        states,
+        [&]() { controller.setSelectedMetadataFile(eb.metadata, Services::AssetSourceOrigin::UserOverride, false); },
+        snapBuffers,
+        [&]() {
+            NFD::UniquePath out_path;
+            nfdfilteritem_t filters[1] = {{"Metadata / Catalog", "dat,json"}};
+            if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
+                controller.setSelectedMetadataFile(
+                    Presentation::formatNativePath(std::filesystem::path(out_path.get())),
+                    Services::AssetSourceOrigin::UserOverride, true);
+            }
+        },
+        noReset);
+
+    // 3. Sprites File
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Sprites File:", "##sprites_file", is_proto ? "assets/catalog-content.json" : "Tibia.spr",
+            ICON_FA_FOLDER_OPEN "##browse_spr", "", "spritesFile", eb.sprites, eb.spritesSize,
+            r.has_sprites, false, r.resolved_sprites_path, r.sprites_origin, false, nullptr,
+            is_proto ? "Path to catalog-content.json (e.g. assets/catalog-content.json)"
+                     : "Full resolved path to Tibia.spr (stored relative when inside Client Folder)",
+            is_proto ? "catalog-content.json not found." : "Sprites (.spr) file not found."},
+        states,
+        [&]() { controller.setSelectedSpritesFile(eb.sprites, Services::AssetSourceOrigin::UserOverride, false); },
+        snapBuffers,
+        [&]() {
+            NFD::UniquePath out_path;
+            nfdfilteritem_t filters[1] = {{"Sprites / Catalog", "spr,json"}};
+            if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
+                controller.setSelectedSpritesFile(
+                    Presentation::formatNativePath(std::filesystem::path(out_path.get())),
+                    Services::AssetSourceOrigin::UserOverride, true);
+            }
+        },
+        noReset);
+
+    // 4. Items Database (OTB / SRV) - NEVER clears Client Folder
+    const bool items_db_override = (r.items_db_origin == Services::AssetSourceOrigin::UserOverride);
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Items Database:", "##items_db", r.items_db_hint.c_str(),
+            ICON_FA_FOLDER_OPEN "##browse_items_db", ICON_FA_XMARK "##reset_items_db", "itemsDb",
+            eb.itemsDb, eb.itemsDbSize, r.has_items_db, false, r.resolved_items_db_path, r.items_db_origin,
+            items_db_override, "Reset override back to Auto / Bundled",
+            "Full resolved path to items.otb or items.srv (clear or click X to restore Auto / Bundled)",
+            "items.otb / items.srv was not found in client folder or bundled data.",
+            no_items_db, "Items Database is not used for DAT or Protobuf sources"},
+        states,
+        [&]() { controller.setSelectedItemsDbPath(std::filesystem::path(eb.itemsDb), Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() {
+            if (eb.itemsDb[0] == '\0') controller.resetSelectedItemsDbOverride();
+            else controller.syncBuffersFromSelected();
+        },
+        [&]() {
+            NFD::UniquePath out_path;
+            nfdfilteritem_t filters[1] = {{"Items Database (OTB / SRV)", "otb,srv"}};
+            if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
+                controller.setSelectedItemsDbPath(
+                    Presentation::normalizeNativePath(std::filesystem::path(out_path.get())),
+                    Services::AssetSourceOrigin::UserOverride, true);
+            }
+        },
+        [&]() { controller.resetSelectedItemsDbOverride(); });
+
+    // 5. Items XML - Bundled from Data Directory unless explicitly overridden by user
+    const bool items_xml_override = (r.items_xml_origin == Services::AssetSourceOrigin::UserOverride);
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Items XML:", "##items_xml", r.items_xml_hint.c_str(),
+            ICON_FA_FOLDER_OPEN "##browse_items_xml", ICON_FA_XMARK "##reset_items_xml", "itemsXml",
+            eb.itemsXml, eb.itemsXmlSize, r.has_items_xml, true, r.resolved_items_xml_path, r.items_xml_origin,
+            items_xml_override, "Revert to bundled items.xml from Data Directory",
+            "Always resolved from Data Directory (Bundled) unless you explicitly edit or browse an override",
+            "Optional: bundled items.xml not found in Data Directory."},
+        states,
+        [&]() { controller.setSelectedItemsXmlPath(std::filesystem::path(eb.itemsXml), Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() {
+            if (eb.itemsXml[0] == '\0') controller.resetSelectedItemsXmlOverride();
+            else controller.syncBuffersFromSelected();
+        },
+        [&]() {
+            NFD::UniquePath out_path;
+            nfdfilteritem_t filters[1] = {{"Items XML", "xml"}};
+            if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
+                controller.setSelectedItemsXmlPath(
+                    Presentation::normalizeNativePath(std::filesystem::path(out_path.get())),
+                    Services::AssetSourceOrigin::UserOverride, true);
+            }
+        },
+        [&]() { controller.resetSelectedItemsXmlOverride(); });
+
+    // 6. Data Directory
+    renderAssetPathRow(
+        AssetPathRowSpec{
+            "Data Directory:", "##data_dir", "e.g. 1098, 860, 1330",
+            ICON_FA_FOLDER_OPEN "##browse_data_dir", "", "dataDir", eb.dataDir, eb.dataDirSize,
+            r.has_data_dir, true, r.resolved_data_dir_path, r.data_dir_origin, false, nullptr,
+            "Full resolved path to bundled version data folder (stored portably when inside data/) or custom folder",
+            "Version data directory not found (materials/brushes may fall back to defaults)."},
+        states,
+        [&]() { controller.setSelectedDataDirectory(eb.dataDir, false); },
+        snapBuffers,
+        [&]() {
+            NFD::UniquePath out_path;
+            if (NFD::PickFolder(out_path) == NFD_OKAY) {
+                controller.setSelectedDataDirectory(
+                    Presentation::formatNativePath(std::filesystem::path(out_path.get())), true);
+            }
+        },
+        noReset);
+
+    ImGui::Unindent(6.0f);
 }
 
-void ClientPropertyEditor::renderMetadataFileField() {
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
+void ClientPropertyEditor::renderCompatibilitySection(
+    Presentation::ClientConfigurationController& controller,
+    const Presentation::ClientConfigDraft& draft) {
+    const auto& cv = draft.client;
+    auto eb = controller.getEditableBuffers();
+    const bool has_valid_template = (controller.findMatchingTemplate(cv) != nullptr);
+    const bool sig_issue = (!eb.datSigValid || !eb.sprSigValid);
+    const bool default_open = (!has_valid_template || cv.getVersion() == 0u || sig_issue);
 
-    const bool is_proto = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
-    renderPathField("Metadata File:", "##metadata", "metadataFile",
-                    eb.metadata, eb.metadataSize, states,
-                    is_proto
-                        ? "Path to appearances-*.dat or assets/catalog-content.json"
-                        : "Path to the DAT (.dat) file",
-                    false, false, ICON_FA_FOLDER_OPEN "##metabrowse",
-                    [&]() {
-                        NFD::UniquePath outPath;
-                        nfdfilteritem_t filters[1] = {{"Metadata / Catalog", "dat,json"}};
-                        if (NFD::OpenDialog(outPath, filters, 1) == NFD_OKAY) {
-                            std::filesystem::path sp(outPath.get());
-                            std::strncpy(eb.metadata, sp.string().c_str(), eb.metadataSize - 1);
-                            eb.metadata[eb.metadataSize - 1] = '\0';
-                            cv->setMetadataFile(sp.string());
-                            cv->markDirty();
-                            controller_->setPropertyState(active_version_, "metadataFile", Domain::PropertyVisualState::Pending);
-                            if (Presentation::ClientConfigurationController::isMetadataPathStale(
-                                    eb.clientPath, eb.metadata)) {
-                                controller_->invalidateClientPath();
-                            }
-                        }
-                    },
-                    [&]() {
-                        cv->setMetadataFile(eb.metadata);
-                        cv->markDirty();
-                        controller_->setPropertyState(active_version_, "metadataFile", Domain::PropertyVisualState::Pending);
-                        if (!controller_->isAutoFilling() &&
-                            Presentation::ClientConfigurationController::isMetadataPathStale(
-                                eb.clientPath, eb.metadata)) {
-                            controller_->invalidateClientPath();
-                        }
-                    });
-}
+    ImGui::SetNextItemOpen(default_open, ImGuiCond_Once);
+    if (!ImGui::CollapsingHeader("Compatibility & Signatures")) return;
 
-void ClientPropertyEditor::renderSpritesFileField() {
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
+    const uint32_t idx = controller.selectedIndex();
+    const auto& states = controller.getStates(idx);
+    const float label_w = labelColumnWidth();
 
-    const bool is_proto = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
-    renderPathField("Sprites File:", "##sprites", "spritesFile",
-                    eb.sprites, eb.spritesSize, states,
-                    is_proto
-                        ? "Path to catalog-content.json (e.g. assets/catalog-content.json)"
-                        : "Path to the SPR (.spr) file",
-                    false, false, ICON_FA_FOLDER_OPEN "##sprbrowse",
-                    [&]() {
-                        NFD::UniquePath outPath;
-                        nfdfilteritem_t filters[1] = {{"Sprites / Catalog", "spr,json"}};
-                        if (NFD::OpenDialog(outPath, filters, 1) == NFD_OKAY) {
-                            std::filesystem::path sp(outPath.get());
-                            std::strncpy(eb.sprites, sp.string().c_str(), eb.spritesSize - 1);
-                            eb.sprites[eb.spritesSize - 1] = '\0';
-                            cv->setSpritesFile(sp.string());
-                            cv->markDirty();
-                            controller_->setPropertyState(active_version_, "spritesFile", Domain::PropertyVisualState::Pending);
-                            if (Presentation::ClientConfigurationController::isMetadataPathStale(
-                                    eb.clientPath, eb.sprites)) {
-                                controller_->invalidateClientPath();
-                            }
-                        }
-                    },
-                    [&]() {
-                        cv->setSpritesFile(eb.sprites);
-                        cv->markDirty();
-                        controller_->setPropertyState(active_version_, "spritesFile", Domain::PropertyVisualState::Pending);
-                        if (!controller_->isAutoFilling() &&
-                            Presentation::ClientConfigurationController::isMetadataPathStale(
-                                eb.clientPath, eb.sprites)) {
-                            controller_->invalidateClientPath();
-                        }
-                    });
-}
+    ImGui::Indent(6.0f);
 
-void ClientPropertyEditor::renderItemsDatabaseField() {
-    auto* cv = registry_->getVersion(active_version_);
-    if (!cv) return;
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
-    bool no_items_db = (*eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::DAT) ||
-                        *eb.dataSourceIdx == static_cast<int>(Domain::ItemDataSource::Protobuf));
-
-    renderPathField("Items Database:", "##itemsdb", "itemsDb",
-                    eb.itemsDb, eb.itemsDbSize, states,
-                    no_items_db
-                        ? "Items Database is not used for DAT or Protobuf sources"
-                        : "Path to a custom items database (leave empty to use default)",
-                    no_items_db, no_items_db, ICON_FA_FOLDER_OPEN "##itemsdbbrowse",
-                    [&]() {
-                        if (no_items_db) return;
-                        NFD::UniquePath outPath;
-                        if (NFD::OpenDialog(outPath, nullptr, 0) == NFD_OKAY) {
-                            std::string sel(outPath.get());
-                            std::strncpy(eb.itemsDb, sel.c_str(), eb.itemsDbSize - 1);
-                            eb.itemsDb[eb.itemsDbSize - 1] = '\0';
-                            cv->setCustomItemsDbPath(std::filesystem::path(sel));
-                            cv->markDirty();
-                            controller_->setPropertyState(active_version_, "itemsDb", Domain::PropertyVisualState::Pending);
-                            controller_->invalidateClientPath();
-                        }
-                    },
-                    [&]() {
-                        cv->setCustomItemsDbPath(std::filesystem::path(eb.itemsDb));
-                        cv->markDirty();
-                        controller_->setPropertyState(active_version_, "itemsDb", Domain::PropertyVisualState::Pending);
-                        if (!controller_->isAutoFilling()) controller_->invalidateClientPath();
-                    });
-}
-
-void ClientPropertyEditor::renderCompatibilitySection() {
-    if (!ImGui::TreeNodeEx("Compatibility", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
-
-    char otb_id_buf[16], otb_major_buf[16];
-    std::snprintf(otb_id_buf, sizeof(otb_id_buf), "%d", *eb.otbId);
-    std::snprintf(otb_major_buf, sizeof(otb_major_buf), "%d", *eb.otbMajor);
-
+    // OTB ID & OTB Major via plain InputInt (no +/- step buttons)
+    const float int_w = std::max(64.0f, ImGui::GetFontSize() * 4.5f);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("OTB ID:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(80);
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(int_w);
     {
         ScopedPropertyColor sc("otbId", &states);
-        if (ImGui::InputText("##otbid", otb_id_buf, sizeof(otb_id_buf), ImGuiInputTextFlags_CharsDecimal)) {
-            *eb.otbId = std::max(0, std::atoi(otb_id_buf));
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                cv->markDirty(); cv->setOtbVersion(static_cast<uint32_t>(*eb.otbId));
-                controller_->setPropertyState(active_version_, "otbId", Domain::PropertyVisualState::Pending);
-            }
+        if (ImGui::InputInt("##otb_id", eb.otbId, 0, 0)) {
+            *eb.otbId = std::max(0, *eb.otbId);
+            controller.setSelectedOtbVersion(static_cast<uint32_t>(*eb.otbId));
         }
     }
-    ImGui::PopItemWidth();
+    Utils::SetTooltipOnHover("OTB minor/client ID (e.g. 20 for 8.60, 57 for 10.98)");
 
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Major:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(80);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(int_w);
     {
         ScopedPropertyColor sc("otbMajor", &states);
-        if (ImGui::InputText("##otbmajor", otb_major_buf, sizeof(otb_major_buf), ImGuiInputTextFlags_CharsDecimal)) {
-            *eb.otbMajor = std::max(0, std::atoi(otb_major_buf));
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                cv->markDirty(); cv->setOtbMajor(static_cast<uint32_t>(*eb.otbMajor));
-                controller_->setPropertyState(active_version_, "otbMajor", Domain::PropertyVisualState::Pending);
-            }
+        if (ImGui::InputInt("##otb_major", eb.otbMajor, 0, 0)) {
+            *eb.otbMajor = std::max(0, *eb.otbMajor);
+            controller.setSelectedOtbMajor(static_cast<uint32_t>(*eb.otbMajor));
         }
     }
-    ImGui::PopItemWidth();
+    Utils::SetTooltipOnHover("OTB major items format version (typically 3)");
 
-    ImGui::TextUnformatted("OTBM:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(80);
-    {
-        ScopedPropertyColor sc("otbmVersions", &states);
-        if (ImGui::InputText("##otbmver", eb.otbmVersions, eb.otbmVersionsSize)) {
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                cv->markDirty();
-                std::vector<uint32_t> otbm;
-                std::istringstream iss(eb.otbmVersions); std::string tok;
-                while (std::getline(iss, tok, ',')) {
-                    try {
-                        uint32_t v = static_cast<uint32_t>(std::stoul(tok));
-                        if (v >= Domain::kOtbmVersionMin && v <= Domain::kOtbmVersionMax) otbm.push_back(v);
-                    } catch (...) {}
-                }
-                cv->setMapVersionsSupported(otbm);
-                controller_->setPropertyState(active_version_, "otbmVersions", Domain::PropertyVisualState::Pending);
-            }
+    // Supported OTBM 1..5 checkboxes
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("OTBM Versions:");
+    ImGui::SameLine(label_w);
+    for (size_t i = 0; i < 5; ++i) {
+        if (i > 0) ImGui::SameLine();
+        ImGui::PushID(static_cast<int>(i));
+        const std::string cb_label = std::format("OTBM {}", i + 1);
+        if (ImGui::Checkbox(cb_label.c_str(), &eb.otbmFlags[i])) {
+            controller.setSelectedOtbmFlag(i, eb.otbmFlags[i]);
         }
+        ImGui::PopID();
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Comma-separated raw OTBM versions 0..4 (0=OTBM 1 .. 4=OTBM 5)");
-    }
-    ImGui::PopItemWidth();
 
-    ImGui::TreePop();
-}
-
-void ClientPropertyEditor::renderSignaturesSection() {
-    if (!ImGui::TreeNodeEx("Signatures", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
-
+    // DAT & SPR Signatures (hex with validation)
+    const float sig_w = std::max(120.0f, ImGui::GetFontSize() * 8.5f);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("DAT Signature:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(-1);
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(sig_w);
+    if (!eb.datSigValid) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                              SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
+    }
     {
-        ScopedPropertyColor sc("datSignature", &states);
-        if (ImGui::InputText("##datsig", eb.datSig, eb.datSigSize, ImGuiInputTextFlags_CharsHexadecimal)) {
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                uint32_t sig = 0; std::istringstream(eb.datSig) >> std::hex >> sig;
-                cv->setDatSignature(sig); cv->markDirty();
-                controller_->setPropertyState(active_version_, "datSignature", Domain::PropertyVisualState::Pending);
-            }
+        ScopedPropertyColor sc("datSignature", eb.datSigValid ? &states : nullptr);
+        if (ImGui::InputText("##dat_sig", eb.datSig, eb.datSigSize,
+                             ImGuiInputTextFlags_CharsHexadecimal |
+                                 ImGuiInputTextFlags_CharsUppercase)) {
+            controller.setSelectedDatSignatureHex(eb.datSig);
         }
     }
-    ImGui::PopItemWidth();
+    if (!eb.datSigValid) {
+        ImGui::PopStyleColor(1);
+        ImGui::SameLine();
+        ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
+    }
 
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("SPR Signature:");
-    ImGui::SameLine(labelColumn());
-    ImGui::PushItemWidth(-1);
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(sig_w);
+    if (!eb.sprSigValid) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                              SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
+    }
     {
-        ScopedPropertyColor sc("sprSignature", &states);
-        if (ImGui::InputText("##sprsig", eb.sprSig, eb.sprSigSize, ImGuiInputTextFlags_CharsHexadecimal)) {
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                uint32_t sig = 0; std::istringstream(eb.sprSig) >> std::hex >> sig;
-                cv->setSprSignature(sig); cv->markDirty();
-                controller_->setPropertyState(active_version_, "sprSignature", Domain::PropertyVisualState::Pending);
-            }
+        ScopedPropertyColor sc("sprSignature", eb.sprSigValid ? &states : nullptr);
+        if (ImGui::InputText("##spr_sig", eb.sprSig, eb.sprSigSize,
+                             ImGuiInputTextFlags_CharsHexadecimal |
+                                 ImGuiInputTextFlags_CharsUppercase)) {
+            controller.setSelectedSprSignatureHex(eb.sprSig);
         }
     }
-    ImGui::PopItemWidth();
+    if (!eb.sprSigValid) {
+        ImGui::PopStyleColor(1);
+        ImGui::SameLine();
+        ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
+    }
 
-    ImGui::TreePop();
+    ImGui::Unindent(6.0f);
 }
 
-void ClientPropertyEditor::renderFeaturesSection() {
-    if (!ImGui::TreeNodeEx("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
+void ClientPropertyEditor::renderFeaturesSection(
+    Presentation::ClientConfigurationController& controller,
+    const Presentation::ClientConfigDraft& draft) {
+    (void)draft;
+    if (!ImGui::CollapsingHeader("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    auto eb = controller_->getEditableBuffers();
-    const auto& states = controller_->getStates(active_version_);
-    float half = ImGui::GetContentRegionAvail().x * 0.48f;
+    const uint32_t idx = controller.selectedIndex();
+    auto eb = controller.getEditableBuffers();
+    const auto& states = controller.getStates(idx);
 
-    auto boolBox = [&](const char* label, const char* prop, bool* val, auto setter) {
-        ScopedPropertyColor sc(prop, &states);
-        if (ImGui::Checkbox(label, val)) {
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                setter(cv, *val); cv->markDirty();
-                controller_->setPropertyState(active_version_, prop, Domain::PropertyVisualState::Pending);
+    ImGui::Indent(6.0f);
+
+    if (ImGui::BeginTable("##features_grid", 2, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        {
+            ScopedPropertyColor sc("transparency", &states);
+            if (ImGui::Checkbox("Transparency", eb.transparent)) {
+                controller.setSelectedTransparent(*eb.transparent);
             }
         }
-    };
+        Utils::SetTooltipOnHover("Enable 32-bit RGBA alpha transparency in SPR files");
 
-    boolBox("Transparency", "transparency", eb.transparent,
-            [](auto* c, bool v) { c->setTransparent(v); });
-    ImGui::SameLine(0, 20);
-    ImGui::SetCursorPosX(labelColumn() + half);
-    boolBox("Extended", "extended", eb.extended,
-            [](auto* c, bool v) { c->setExtended(v); });
+        ImGui::TableSetColumnIndex(1);
+        {
+            ScopedPropertyColor sc("extended", &states);
+            if (ImGui::Checkbox("Extended (U32 Sprites)", eb.extended)) {
+                controller.setSelectedExtended(*eb.extended);
+            }
+        }
+        Utils::SetTooltipOnHover("Use 32-bit sprite IDs (required for > 65,535 sprites)");
 
-    boolBox("Frame Durations", "frameDurations", eb.frameDurations,
-            [](auto* c, bool v) { c->setFrameDurations(v); });
-    ImGui::SameLine(0, 20);
-    ImGui::SetCursorPosX(labelColumn() + half);
-    boolBox("Frame Groups", "frameGroups", eb.frameGroups,
-            [](auto* c, bool v) { c->setFrameGroups(v); });
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        {
+            ScopedPropertyColor sc("frameDurations", &states);
+            if (ImGui::Checkbox("Frame Durations", eb.frameDurations)) {
+                controller.setSelectedFrameDurations(*eb.frameDurations);
+            }
+        }
+        Utils::SetTooltipOnHover("DAT stores per-frame animation durations (10.50+)");
 
+        ImGui::TableSetColumnIndex(1);
+        {
+            ScopedPropertyColor sc("frameGroups", &states);
+            if (ImGui::Checkbox("Frame Groups", eb.frameGroups)) {
+                controller.setSelectedFrameGroups(*eb.frameGroups);
+            }
+        }
+        Utils::SetTooltipOnHover("DAT stores separate idle/walking outfit frame groups (10.57+)");
+
+        ImGui::EndTable();
+    }
+
+    ImGui::Unindent(6.0f);
+}
+
+void ClientPropertyEditor::renderDefaultClientSection(
+    Presentation::ClientConfigurationController& controller,
+    const Presentation::ClientConfigDraft& draft) {
+    (void)draft;
+    if (!ImGui::CollapsingHeader("Default Client", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const uint32_t idx = controller.selectedIndex();
+    auto eb = controller.getEditableBuffers();
+    const auto& states = controller.getStates(idx);
+
+    ImGui::Indent(6.0f);
     {
         ScopedPropertyColor sc("default", &states);
-        if (ImGui::Checkbox("Set as Default", eb.isDefault)) {
-            if (auto* cv = registry_->getVersion(active_version_)) {
-                cv->setDefault(*eb.isDefault);
-                if (*eb.isDefault && registry_) {
-                    registry_->setDefaultVersion(cv->getIndex());
-                } else if (registry_ && registry_->getDefaultVersion() == cv->getIndex()) {
-                    registry_->setDefaultVersion(0);
-                }
-                cv->markDirty();
-                controller_->setPropertyState(active_version_, "default", Domain::PropertyVisualState::Pending);
-            }
+        if (ImGui::Checkbox("Set as Default Client", eb.isDefault)) {
+            controller.setDefaultClient(*eb.isDefault ? idx : 0u);
         }
     }
-
-    ImGui::TreePop();
+    Utils::SetTooltipOnHover("Automatically pre-select this client on startup and when creating new maps");
+    ImGui::Unindent(6.0f);
 }
 
 } // namespace UI

@@ -3,8 +3,8 @@
 #include "PreferencesDialog.h"
 #include "../Utils/StringCopy.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "../ext/imhotkey/imHotKey.h"
-#include "IO/HotkeyJsonReader.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
@@ -13,6 +13,7 @@
 #include "Services/SecondaryClientData.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <glad/glad.h>
 #include <imgui.h>
@@ -24,6 +25,87 @@ namespace UI {
 
 namespace SC = SemanticColors;
 bool saveHotkeysToFile(const Domain::HotkeyBindingMap& bindings);
+
+void PreferencesDialog::renderTypographySection() {
+  if (!ImGui::CollapsingHeader(ICON_FA_FONT " Typography",
+                               ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+
+  ImGui::Spacing();
+  ImGui::TextUnformatted("UI Font Size (Verdana)");
+
+  const int min_pt = static_cast<int>(Typography::MIN_BASE_SIZE);
+  const int max_pt = static_cast<int>(Typography::MAX_BASE_SIZE);
+  const int default_pt = static_cast<int>(Typography::DEFAULT_BASE_SIZE);
+  const float current_size =
+      app_settings_ ? app_settings_->getUiFontSize() : Typography::getBaseSize();
+  int font_pt = std::clamp(static_cast<int>(std::lround(current_size)),
+                           min_pt, max_pt);
+
+  ImGui::SetNextItemWidth(220.0f);
+  if (ImGui::SliderInt("##UiFontSize", &font_pt, min_pt, max_pt, "%d pt")) {
+    const float next_size = static_cast<float>(font_pt);
+    if (app_settings_) {
+      app_settings_->setUiFontSize(next_size);
+    }
+    Typography::setBaseSize(next_size);
+  }
+  if (ImGui::IsItemDeactivatedAfterEdit() && on_apply_settings_) {
+    on_apply_settings_();
+  }
+
+  ImGui::SameLine();
+  ImGui::BeginDisabled(font_pt == default_pt);
+  if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset##UiFontSizeReset")) {
+    if (app_settings_) {
+      app_settings_->setUiFontSize(Typography::DEFAULT_BASE_SIZE);
+    }
+    Typography::setBaseSize(Typography::DEFAULT_BASE_SIZE);
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("Reset UI font size to default (%d pt)", default_pt);
+  }
+
+  const int small_pt = static_cast<int>(
+      std::lround(Typography::getSize(Typography::Role::Small)));
+  const int body_pt = static_cast<int>(
+      std::lround(Typography::getSize(Typography::Role::Body)));
+  const int title_pt = static_cast<int>(
+      std::lround(Typography::getSize(Typography::Role::Title)));
+
+  {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    ImGui::TextColored(SC::MutedText(),
+                       "Verdana | Small %d pt | Default %d pt | Title %d pt",
+                       small_pt, body_pt, title_pt);
+  }
+
+  ImGui::Spacing();
+  if (ImGui::BeginChild("##TypographyPreview", ImVec2(0.0f, 0.0f),
+                        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+    {
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      ImGui::TextColored(SC::MutedText(),
+                         "Small (%d pt) - secondary metadata and hints",
+                         small_pt);
+    }
+    ImGui::Text("Default (%d pt) - body text, menus, buttons, inputs, tables",
+                body_pt);
+    {
+      Typography::ScopedFont title_font(Typography::Role::Title);
+      ImGui::TextColored(SC::HeaderText(),
+                         "Title (%d pt) - primary headings",
+                         title_pt);
+    }
+  }
+  ImGui::EndChild();
+  ImGui::Spacing();
+}
 
 void PreferencesDialog::renderHotkeysTab() {
   ImGui::Spacing();
@@ -212,7 +294,7 @@ void PreferencesDialog::renderOtbmTab() {
   }
 
   ImGui::Spacing();
-  ImGui::Checkbox("I understand — enable OTBM preferences", &otbm_destructive_ack_);
+  ImGui::Checkbox("I understand - enable OTBM preferences", &otbm_destructive_ack_);
   ImGui::Spacing();
   ImGui::Spacing();
 
@@ -278,9 +360,18 @@ void PreferencesDialog::renderOtbmTab() {
     ImGui::PopStyleVar();
   }
 
-  // ---- Footer ----
-  float btn_width = 120.0f;
-  float btn_area_width = btn_width * 3 + style.ItemSpacing.x * 2;
+  // ---- Footer (CTA-first: Apply -> Defaults -> Close) ----
+  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
+  const char* apply_label = ICON_FA_CHECK " Apply";
+  const char* defaults_label = ICON_FA_ROTATE_LEFT " Defaults";
+  const char* close_label = ICON_FA_XMARK " Close";
+  const float btn_width = std::max(
+      96.0f,
+      std::max(ImGui::CalcTextSize(apply_label).x,
+               std::max(ImGui::CalcTextSize(defaults_label).x,
+                        ImGui::CalcTextSize(close_label).x)) +
+          pad_x);
+  const float btn_area_width = btn_width * 3.0f + style.ItemSpacing.x * 2.0f;
 
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 8));
   ImGui::BeginChild("##otbm_footer", ImVec2(0, 0),
@@ -288,13 +379,30 @@ void PreferencesDialog::renderOtbmTab() {
   ImGui::PopStyleVar();
 
   ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(style.Colors[ImGuiCol_TextDisabled],
+  ImGui::TextColored(SC::MutedText(),
                      "%s  Changes take effect after restart.",
                      ICON_FA_CIRCLE_INFO);
   ImGui::SameLine();
-  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - btn_area_width);
+  ImGui::SetCursorPosX(
+      ImGui::GetCursorPosX() +
+      std::max(0.0f, ImGui::GetContentRegionAvail().x - btn_area_width));
 
-  if (ImGui::Button("Defaults", ImVec2(btn_width, 0))) {
+  // Primary CTA first: Apply
+  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+  if (ImGui::Button(apply_label, ImVec2(btn_width, 0))) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+      Presentation::showSuccess("OTBM settings saved", 2000);
+    }
+  }
+  ImGui::PopStyleColor(4);
+  ImGui::SameLine();
+
+  // Secondary action: Defaults
+  if (ImGui::Button(defaults_label, ImVec2(btn_width, 0))) {
     otbm_settings_->waypoint_read = Domain::OtbmReadSource::Otbm;
     otbm_settings_->waypoint_write = Domain::OtbmWriteTarget::Otbm;
     if (on_apply_settings_) {
@@ -303,14 +411,9 @@ void PreferencesDialog::renderOtbmTab() {
     Presentation::showSuccess("OTBM settings restored to defaults", 2000);
   }
   ImGui::SameLine();
-  if (ImGui::Button("Apply", ImVec2(btn_width, 0))) {
-    if (on_apply_settings_) {
-      on_apply_settings_();
-      Presentation::showSuccess("OTBM settings saved", 2000);
-    }
-  }
-  ImGui::SameLine();
-  if (ImGui::Button("Close", ImVec2(btn_width, 0))) {
+
+  // Neutral dismissal last: Close
+  if (ImGui::Button(close_label, ImVec2(btn_width, 0))) {
     ImGui::CloseCurrentPopup();
     is_open_ = false;
   }

@@ -134,11 +134,17 @@ bool MapLoadingService::tryLoadCreatures(
 bool MapLoadingService::tryLoadItems(
     const std::filesystem::path &map_dir,
     const std::filesystem::path &client_path,
-    const std::filesystem::path &version_data_path) {
+    const std::filesystem::path &version_data_path,
+    const std::filesystem::path &custom_items_xml_path) {
   const auto load = [this](const std::filesystem::path &path) {
     return client_data_service_->loadItemData(path);
   };
 
+  if (!custom_items_xml_path.empty() && fileExists(custom_items_xml_path) &&
+      load(custom_items_xml_path)) {
+    spdlog::info("Loaded custom items.xml from: {}", custom_items_xml_path.string());
+    return true;
+  }
   if (tryLoadResource("items.xml", map_dir, client_path, load)) {
     return true;
   }
@@ -147,9 +153,14 @@ bool MapLoadingService::tryLoadItems(
     return true;
   }
   if (!version_data_path.empty()) {
-    auto version_file = version_data_path / "items" / "items.xml";
-    if (std::filesystem::exists(version_file) && load(version_file)) {
+    const auto version_items_file = version_data_path / "items" / "items.xml";
+    if (fileExists(version_items_file) && load(version_items_file)) {
       spdlog::info("Loaded items.xml from version data folder");
+      return true;
+    }
+    const auto version_root_file = version_data_path / "items.xml";
+    if (fileExists(version_root_file) && load(version_root_file)) {
+      spdlog::info("Loaded items.xml from version data root");
       return true;
     }
   }

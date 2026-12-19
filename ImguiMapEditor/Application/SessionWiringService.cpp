@@ -6,6 +6,7 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
+#include "Services/SecondaryClientData.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <spdlog/spdlog.h>
@@ -70,6 +71,27 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
         std::move(renderer),
         ctx_.version_manager->getSpriteManager() // Wires callback internally
     );
+
+    // Re-attach an already-loaded secondary client (e.g. configured from Preferences on Startup)
+    if (ctx_.version_manager->hasSecondaryClient()) {
+      auto *vm = ctx_.version_manager;
+      if (auto *sm = vm->getSpriteManager()) {
+        sm->setSecondarySpriteSourceProvider([vm]() -> IO::ISpriteSource * {
+          auto *sec = vm->getSecondaryClient();
+          return sec ? sec->getSpriteSource() : nullptr;
+        });
+      }
+      if (ctx_.rendering_manager && ctx_.rendering_manager->getRenderer()) {
+        ctx_.rendering_manager->getRenderer()
+            ->getTileRenderer()
+            .setSecondaryClientProvider([vm]() -> Services::SecondaryClientData * {
+              return vm->getSecondaryClient();
+            });
+        ctx_.rendering_manager->invalidateCache();
+      }
+      spdlog::info("[SessionWiringService] Re-attached existing secondary client "
+                   "to SpriteManager and TileRenderer");
+    }
 
     // Step 6: Update MapOperationHandler resources
     if (map_operations) {

@@ -3,6 +3,7 @@
 #include "Services/ClientVersionRegistry.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace UI {
@@ -17,11 +18,20 @@ public:
     uint16_t map_width = Config::Map::DEFAULT_MAP_SIZE;
     uint16_t map_height = Config::Map::DEFAULT_MAP_SIZE;
     int selected_template_index = -1;
+    uint32_t selected_client_index = 0;
     uint32_t otbm_version = 2;
     uint32_t items_major = 1;
     uint32_t items_minor = 1;
     std::string description = "Made with Tibia Imgui Map Editor!";
     int size_preset_index = 6;
+  };
+
+  struct ConfiguredClientOption {
+    uint32_t index = 0;
+    uint32_t version = 0;
+    std::string name;
+    bool files_valid = false;
+    bool is_default = false;
   };
 
   void initialize(Services::ClientVersionRegistry *registry);
@@ -33,11 +43,14 @@ public:
   [[nodiscard]] static uint32_t clampOtbmVersion(int raw);
   static void applyTemplate(State &state, int template_index,
                             const Domain::ClientTemplate &tpl);
+  static void applyClientVersion(State &state, const Domain::ClientVersion &cv);
 
 private:
+  void refreshCachedClients();
   bool renderClientVersionCombo(State &state);
 
   Services::ClientVersionRegistry *registry_ = nullptr;
+  std::vector<ConfiguredClientOption> cached_clients_;
   std::string name_buffer_{"Untitled"};
   bool size_touched_ = false;
 };

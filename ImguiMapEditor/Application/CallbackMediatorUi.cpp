@@ -42,6 +42,7 @@
 #include <nfd.hpp>
 #include <format>
 #include <spdlog/spdlog.h>
+#include <system_error>
 
 namespace MapEditor {
 
@@ -92,7 +93,14 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
   ctx.menu_bar->setImportMapCallback([ctx]() { ctx.import_map->show(); });
   ctx.menu_bar->setImportMonstersCallback(
       [ctx]() { ctx.import_monsters->show(); });
+  ctx.menu_bar->setClientConfigurationCallback([ctx]() {
+    if (ctx.open_client_config_callback) {
+      ctx.open_client_config_callback();
+    }
+  });
   ctx.menu_bar->setPreferencesCallback([ctx]() { ctx.preferences->show(); });
+  ctx.menu_bar->setSwitchClientCallback(
+      [ctx]() { ctx.change_version_callback(); });
   ctx.menu_bar->setCloseAllMapsCallback(
       [ctx]() { ctx.change_version_callback(); });
 
@@ -101,7 +109,15 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
   // Recent files
   ctx.menu_bar->setRecentFilesService(ctx.recent);
   ctx.menu_bar->setOpenRecentCallback([ctx](const std::filesystem::path &path, uint32_t index) {
-    ctx.map_operations->handleOpenRecentMap(path.string(), index);
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) {
+      ctx.map_operations->handleOpenSecMapFromMenu(path);
+    } else if (ctx.state_manager &&
+               ctx.state_manager->isInState(AppStateManager::State::Editor)) {
+      ctx.map_operations->handleSecondMapOpen(path);
+    } else {
+      ctx.map_operations->handleOpenRecentMap(path, index);
+    }
   });
 
   // Map menu
@@ -174,6 +190,9 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
           ctx.preferences->setSecondaryClientProvider(nullptr);
           return false;
         }
+        if (ctx.config) {
+          secondary->loadSettingsFromConfig(*ctx.config);
+        }
 
         ctx.version_manager->setSecondaryClient(std::move(secondary));
 
@@ -185,12 +204,12 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
         ctx.preferences->setSecondaryClientProvider(secondary_provider);
 
         if (ctx.version_manager->getSpriteManager()) {
-          auto spr_reader_provider = [ctx]() -> IO::SprReader * {
+          auto sprite_source_provider = [ctx]() -> IO::ISpriteSource * {
             auto *sec = ctx.version_manager->getSecondaryClient();
-            return sec ? sec->getSpriteReader() : nullptr;
+            return sec ? sec->getSpriteSource() : nullptr;
           };
           ctx.version_manager->getSpriteManager()
-              ->setSecondarySpriteReaderProvider(spr_reader_provider);
+              ->setSecondarySpriteSourceProvider(sprite_source_provider);
         }
 
         if (ctx.rendering_manager && ctx.rendering_manager->getRenderer()) {
@@ -219,7 +238,7 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
 
       if (ctx.version_manager->getSpriteManager()) {
         ctx.version_manager->getSpriteManager()
-            ->setSecondarySpriteReaderProvider(nullptr);
+            ->setSecondarySpriteSourceProvider(nullptr);
       }
       if (ctx.rendering_manager && ctx.rendering_manager->getRenderer()) {
         ctx.rendering_manager->getRenderer()

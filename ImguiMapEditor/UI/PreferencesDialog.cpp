@@ -2,15 +2,16 @@
 #define GLFW_INCLUDE_NONE
 #include "PreferencesDialog.h"
 #include "../Utils/StringCopy.h"
-#include "UI/Core/Theme.h"
 #include "../ext/imhotkey/imHotKey.h"
-#include "IO/HotkeyJsonReader.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientVersionRegistry.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/OtbmSettings.h"
 #include "Services/SecondaryClientData.h"
+#include "Services/StoragePaths.h"
+#include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <format>
@@ -24,19 +25,43 @@ namespace UI {
 
 namespace SC = SemanticColors;
 
-bool saveHotkeysToFile(const Domain::HotkeyBindingMap& bindings) {
-    std::vector<std::filesystem::path> save_paths = {"data/hotkeys.json",
-                                                      "../data/hotkeys.json"};
-    for (const auto& path : save_paths) {
-        if (std::filesystem::exists(path.parent_path()) ||
-            path.parent_path().empty()) {
-            return IO::HotkeyJsonReader::save(path, bindings);
-        }
-    }
-    return false;
+bool saveHotkeysToFile(const Domain::HotkeyBindingMap &bindings) {
+  return Services::HotkeyRegistry::saveToUserConfig(bindings);
 }
 
-void PreferencesDialog::show() { should_open_ = true; }
+void PreferencesDialog::show() {
+  should_open_ = true;
+  refreshSecondaryPresets();
+}
+
+void PreferencesDialog::refreshSecondaryPresets() {
+  secondary_presets_.clear();
+  selected_secondary_preset_ = -1;
+  if (!version_registry_) {
+    return;
+  }
+
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
+  for (const auto *cv : version_registry_->getAllVersions()) {
+    if (!cv || cv->getClientPath().empty()) {
+      continue;
+    }
+    SecondaryClientPreset preset;
+    preset.index = cv->getIndex();
+    preset.folder_path = cv->getClientPath();
+    preset.files_valid = cv->validateFiles(data_root);
+    const char *badge = preset.files_valid ? "Ready" : "Missing files";
+    preset.label = cv->getVersion() > 0
+                       ? std::format("{} ({}) [{}]", cv->getName(),
+                                     cv->getVersion(), badge)
+                       : std::format("{} [{}]", cv->getName(), badge);
+    if (secondary_folder_path_[0] != '\0' &&
+        preset.folder_path == std::filesystem::path(secondary_folder_path_)) {
+      selected_secondary_preset_ = static_cast<int>(secondary_presets_.size());
+    }
+    secondary_presets_.push_back(std::move(preset));
+  }
+}
 
 PreferencesDialog::Result PreferencesDialog::render() {
   Result result = Result::None;
@@ -49,33 +74,62 @@ PreferencesDialog::Result PreferencesDialog::render() {
 
   ImVec2 center = ImGui::GetMainViewport()->GetCenter();
   ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(550, 450), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize(ImVec2(640, 500), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(540, 420),
+                                      ImVec2(FLT_MAX, FLT_MAX));
 
-  if (ImGui::BeginPopupModal("Preferences###PreferencesDialog", nullptr, 0)) {
-    // Tab bar for different categories
+  if (ImGui::BeginPopupModal("Preferences###PreferencesDialog", &is_open_, 0)) {
+    const ImGuiStyle &style = ImGui::GetStyle();
+    bool opened_client_config = false;
+
+    // Header bar with quick "Manage Clients..." trigger
+    {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(SC::HeaderText(), ICON_FA_GEAR " Preferences");
+
+      const char *manage_label = ICON_FA_SLIDERS " Manage Clients...";
+      const float manage_w =
+          ImGui::CalcTextSize(manage_label).x + style.FramePadding.x * 2.0f + 8.0f;
+      ImGui::SameLine(std::max(
+          0.0f, ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - manage_w));
+      ImGui::BeginDisabled(!on_open_client_config_);
+      if (ImGui::Button(manage_label, ImVec2(manage_w, 0))) {
+        opened_client_config = true;
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(
+            on_open_client_config_
+                ? "Open Client Configuration to add, edit, or test client profiles"
+                : "Client Configuration is unavailable");
+      }
+      ImGui::Separator();
+      ImGui::Spacing();
+    }
+
+    const float footer_height =
+        ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
+
+    // Tab bar for active preference categories
     if (ImGui::BeginTabBar("PreferencesTabs")) {
-      if (ImGui::BeginTabItem(ICON_FA_GEAR " General")) {
-        ImGui::Spacing();
-        ImGui::TextDisabled(ICON_FA_HAMMER " Coming Soon");
-        ImGui::Spacing();
-        ImGui::Text(
-            "General preferences will be available in a future update.");
-        ImGui::EndTabItem();
-      }
       if (ImGui::BeginTabItem(ICON_FA_PEN " Editor")) {
-        renderEditorTab();
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem(ICON_FA_DISPLAY " Graphics")) {
-        ImGui::Spacing();
-        ImGui::TextDisabled(ICON_FA_HAMMER " Coming Soon");
-        ImGui::Spacing();
-        ImGui::Text(
-            "Graphics preferences will be available in a future update.");
+        const float body_h =
+            std::max(100.0f, ImGui::GetContentRegionAvail().y - footer_height);
+        if (ImGui::BeginChild("##PrefsEditorBody", ImVec2(0, body_h),
+                              ImGuiChildFlags_None)) {
+          renderEditorTab();
+        }
+        ImGui::EndChild();
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(ICON_FA_KEYBOARD " Hotkeys")) {
-        renderHotkeysTab();
+        const float body_h =
+            std::max(100.0f, ImGui::GetContentRegionAvail().y - footer_height);
+        if (ImGui::BeginChild("##PrefsHotkeysBody", ImVec2(0, body_h),
+                              ImGuiChildFlags_None)) {
+          renderHotkeysTab();
+        }
+        ImGui::EndChild();
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(ICON_FA_FILE " OTBM")) {
@@ -83,26 +137,41 @@ PreferencesDialog::Result PreferencesDialog::render() {
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem(ICON_FA_CLONE " Secondary Client")) {
-        renderSecondaryClientTab();
+        const float body_h =
+            std::max(100.0f, ImGui::GetContentRegionAvail().y - footer_height);
+        if (ImGui::BeginChild("##PrefsSecondaryBody", ImVec2(0, body_h),
+                              ImGuiChildFlags_None)) {
+          renderSecondaryClientTab();
+        }
+        ImGui::EndChild();
         ImGui::EndTabItem();
       }
       ImGui::EndTabBar();
     }
 
-    // Close button at bottom (hidden when OTBM tab has its own footer)
+    // Pinned footer (rendered cleanly below scrollable tab body; OTBM draws its own)
     if (!otbm_tab_active_) {
-    float button_width = 100.0f;
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 40);
-    ImGui::Separator();
-    ImGui::SetCursorPosX((ImGui::GetWindowWidth() - button_width) * 0.5f);
-    if (ImGui::Button(ICON_FA_CHECK " Close", ImVec2(button_width, 0))) {
+      ImGui::Separator();
+      ImGui::Spacing();
+      const float button_width = 110.0f;
+      ImGui::SetCursorPosX(
+          ImGui::GetCursorPosX() +
+          std::max(0.0f, (ImGui::GetContentRegionAvail().x - button_width) * 0.5f));
+      if (ImGui::Button(ICON_FA_CHECK " Close", ImVec2(button_width, 0))) {
+        result = Result::Closed;
+        ImGui::CloseCurrentPopup();
+        is_open_ = false;
+      }
+    }
+
+    if (opened_client_config) {
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
       is_open_ = false;
-    }
-    }
-
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    } else if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+               !ImGui::IsAnyItemActive() &&
+               !ImGui::IsPopupOpen("HotKeys Editor") &&
+               ImGui::IsKeyPressed(ImGuiKey_Escape)) {
       result = Result::Closed;
       ImGui::CloseCurrentPopup();
       is_open_ = false;
@@ -111,6 +180,10 @@ PreferencesDialog::Result PreferencesDialog::render() {
     otbm_tab_active_ = false;
 
     ImGui::EndPopup();
+
+    if (opened_client_config && on_open_client_config_) {
+      on_open_client_config_();
+    }
   } else if (is_open_) {
     is_open_ = false;
     result = Result::Closed;
@@ -123,27 +196,37 @@ void PreferencesDialog::renderEditorTab() {
   ImGui::Spacing();
 
   // === Theme ===
-  if (ImGui::CollapsingHeader(ICON_FA_PALETTE " Theme", ImGuiTreeNodeFlags_DefaultOpen)) {
+  if (ImGui::CollapsingHeader(ICON_FA_PALETTE " Theme",
+                              ImGuiTreeNodeFlags_DefaultOpen)) {
     ImGui::Spacing();
 
     float combo_width = 220.0f;
     ImGui::TextUnformatted("Select Theme");
 
-    const char* current_name = "Select Theme";
+    const char *current_name = "Select Theme";
     if (theme_ptr_) {
       current_name = GetThemeName(*theme_ptr_);
     }
 
     ImGui::SetNextItemWidth(combo_width);
     if (ImGui::BeginCombo("##ThemeCombo", current_name)) {
-      for (const auto& theme : AVAILABLE_THEMES) {
+      for (const auto &theme : AVAILABLE_THEMES) {
+        ImGui::PushID(static_cast<int>(theme.type));
         bool is_selected = theme_ptr_ && (*theme_ptr_ == theme.type);
 
-        const char* theme_icon = ICON_FA_CIRCLE;
+        const char *theme_icon = ICON_FA_CIRCLE;
         switch (theme.type) {
-          case ThemeType::DocumentDark:   theme_icon = ICON_FA_MOON; break;
-          case ThemeType::DocumentMidnight: theme_icon = ICON_FA_MOON; break;
-          case ThemeType::DocumentLight:  theme_icon = ICON_FA_SUN; break;
+        case ThemeType::DocumentDark:
+          theme_icon = ICON_FA_MOON;
+          break;
+        case ThemeType::DocumentMidnight:
+          theme_icon = ICON_FA_MOON;
+          break;
+        case ThemeType::DocumentLight:
+          theme_icon = ICON_FA_SUN;
+          break;
+        default:
+          break;
         }
 
         ImGui::PushStyleColor(ImGuiCol_Text, theme.preview_color);
@@ -165,14 +248,16 @@ void PreferencesDialog::renderEditorTab() {
         if (ImGui::IsItemHovered() && theme.description) {
           ImGui::SetTooltip("%s", theme.description);
         }
+        ImGui::PopID();
       }
       ImGui::EndCombo();
     }
 
     if (theme_ptr_) {
       ImGui::SameLine();
-      auto it = std::ranges::find_if(
-          AVAILABLE_THEMES, [this](const ThemeInfo& ti) { return ti.type == *theme_ptr_; });
+      auto it = std::ranges::find_if(AVAILABLE_THEMES, [this](const ThemeInfo &ti) {
+        return ti.type == *theme_ptr_;
+      });
       if (it != std::end(AVAILABLE_THEMES)) {
         ImGui::TextUnformatted(it->description);
       }
@@ -180,6 +265,8 @@ void PreferencesDialog::renderEditorTab() {
 
     ImGui::Spacing();
   }
+
+  renderTypographySection();
 
   if (ImGui::CollapsingHeader(ICON_FA_PAINTBRUSH " Brushes",
                               ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -189,8 +276,7 @@ void PreferencesDialog::renderEditorTab() {
       ImGui::TextDisabled("Brush settings are unavailable.");
     } else {
       bool eraserLeaveUnique = brush_settings_->getEraserLeaveUniqueItems();
-      if (ImGui::Checkbox("Eraser leaves unique items",
-                          &eraserLeaveUnique)) {
+      if (ImGui::Checkbox("Eraser leaves unique items", &eraserLeaveUnique)) {
         brush_settings_->setEraserLeaveUniqueItems(eraserLeaveUnique);
         if (on_apply_settings_) {
           on_apply_settings_();
@@ -213,8 +299,7 @@ void PreferencesDialog::renderSecondaryClientTab() {
   // Description
   ImGui::TextWrapped(
       "Load a secondary client to visualize items missing from your primary "
-      "client. "
-      "Items from the secondary client will render with a red tint.");
+      "client. Items from the secondary client will render with a red tint.");
 
   ImGui::Spacing();
   ImGui::Separator();
@@ -225,21 +310,20 @@ void PreferencesDialog::renderSecondaryClientTab() {
   bool is_loaded = sec_client && sec_client->isLoaded();
 
   if (is_loaded) {
-    // Show loaded status with green indicator
     bool is_active = sec_client->isActive();
 
     if (is_active) {
-      ImGui::TextColored(SC::SAVED,
+      ImGui::TextColored(SC::SuccessText(),
                          ICON_FA_CHECK " Secondary Client Active");
     } else {
-      ImGui::TextColored(SC::WARNING,
+      ImGui::TextColored(SC::WarningText(),
                          ICON_FA_PAUSE " Secondary Client Loaded (Inactive)");
     }
 
     ImGui::Spacing();
 
-    // Show folder path
-    ImGui::Text("Folder: %s", sec_client->getFolderPath().string().c_str());
+    // Wrap long folder paths safely
+    ImGui::TextWrapped("Folder: %s", sec_client->getFolderPath().string().c_str());
     ImGui::Text("Version: %u.%02u", sec_client->getClientVersion() / 100,
                 sec_client->getClientVersion() % 100);
     ImGui::Text("Items: %zu", sec_client->getItemCount());
@@ -262,9 +346,8 @@ void PreferencesDialog::renderSecondaryClientTab() {
 
     // Visual settings (only when active)
     if (is_active) {
-      ImGui::Text("Visual Settings:");
+      ImGui::TextUnformatted("Visual Settings:");
 
-      // Tint Intensity slider
       float tint = sec_client->getTintIntensity();
       ImGui::SetNextItemWidth(200);
       if (ImGui::SliderFloat("Tint Intensity", &tint, 0.0f, 1.0f, "%.2f")) {
@@ -273,7 +356,6 @@ void PreferencesDialog::renderSecondaryClientTab() {
       ImGui::SameLine();
       ImGui::TextDisabled("(Red overlay strength)");
 
-      // Alpha/Transparency slider
       float alpha = sec_client->getAlphaMultiplier();
       ImGui::SetNextItemWidth(200);
       if (ImGui::SliderFloat("Opacity", &alpha, 0.3f, 1.0f, "%.2f")) {
@@ -294,34 +376,91 @@ void PreferencesDialog::renderSecondaryClientTab() {
       }
     }
   } else {
-    // Input field for folder
-    ImGui::Text("Client Folder (containing Tibia.dat, Tibia.spr, items.otb):");
-    ImGui::SetNextItemWidth(-50);
-    ImGui::InputText("##FolderPath", secondary_folder_path_,
-                     sizeof(secondary_folder_path_));
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseFolder")) {
-      NFD::UniquePath outPath;
-      if (NFD::PickFolder(outPath) == NFD_OKAY) {
-        ::MapEditor::Utils::copyTruncate(secondary_folder_path_, outPath.get());
+    // Configured client selector alongside Custom Folder...
+    if (!secondary_presets_.empty()) {
+      ImGui::TextUnformatted("Configured Client Profile:");
+      const char *combo_preview =
+          (selected_secondary_preset_ >= 0 &&
+           selected_secondary_preset_ <
+               static_cast<int>(secondary_presets_.size()))
+              ? secondary_presets_[selected_secondary_preset_].label.c_str()
+              : "Custom Folder...";
+
+      ImGui::SetNextItemWidth(-1.0f);
+      if (ImGui::BeginCombo("##SecondaryClientPreset", combo_preview)) {
+        for (size_t i = 0; i < secondary_presets_.size(); ++i) {
+          ImGui::PushID(static_cast<int>(secondary_presets_[i].index));
+          const bool is_sel =
+              (selected_secondary_preset_ == static_cast<int>(i));
+          const ImVec4 item_col = secondary_presets_[i].files_valid
+                                      ? SC::SuccessText()
+                                      : SC::WarningText();
+          ImGui::PushStyleColor(ImGuiCol_Text, item_col);
+          if (ImGui::Selectable(secondary_presets_[i].label.c_str(), is_sel)) {
+            selected_secondary_preset_ = static_cast<int>(i);
+            ::MapEditor::Utils::copyTruncate(
+                secondary_folder_path_,
+                secondary_presets_[i].folder_path.string().c_str());
+            secondary_error_.clear();
+          }
+          ImGui::PopStyleColor();
+          ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::Selectable("Custom Folder...",
+                              selected_secondary_preset_ < 0)) {
+          selected_secondary_preset_ = -1;
+        }
+        ImGui::EndCombo();
       }
-    }
-
-    ImGui::TextDisabled(
-        "Client version will be auto-detected from DAT/SPR signatures.");
-
-    ImGui::Spacing();
-
-    // Error display
-    if (!secondary_error_.empty()) {
-      ImGui::TextColored(SC::DANGER,
-                         ICON_FA_TRIANGLE_EXCLAMATION " %s",
-                         secondary_error_.c_str());
       ImGui::Spacing();
     }
 
-    // Load button
-    bool can_load = secondary_folder_path_[0] != '\0';
+    // Input field for folder
+    ImGui::TextWrapped(
+        "Client Folder (containing Tibia.dat/Tibia.spr or Protobuf assets):");
+    const float browse_w = ImGui::GetFrameHeight() + 12.0f;
+    ImGui::SetNextItemWidth(
+        std::max(120.0f, ImGui::GetContentRegionAvail().x - browse_w -
+                             ImGui::GetStyle().ItemSpacing.x));
+    if (ImGui::InputText("##FolderPath", secondary_folder_path_,
+                         sizeof(secondary_folder_path_))) {
+      selected_secondary_preset_ = -1;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseFolder",
+                      ImVec2(browse_w, 0))) {
+      NFD::UniquePath outPath;
+      if (NFD::PickFolder(outPath) == NFD_OKAY) {
+        ::MapEditor::Utils::copyTruncate(secondary_folder_path_, outPath.get());
+        selected_secondary_preset_ = -1;
+        secondary_error_.clear();
+      }
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Browse for custom client folder");
+    }
+
+    ImGui::TextWrapped(
+        "Client version will be auto-detected from client files/signatures.");
+
+    ImGui::Spacing();
+
+    // Error display (wrapped for long paths/messages)
+    if (!secondary_error_.empty()) {
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
+      ImGui::TextWrapped(ICON_FA_TRIANGLE_EXCLAMATION " %s",
+                         secondary_error_.c_str());
+      ImGui::PopStyleColor();
+      ImGui::Spacing();
+    }
+
+    // Load button (Primary CTA)
+    const bool can_load = secondary_folder_path_[0] != '\0';
+    ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
     ImGui::BeginDisabled(!can_load);
     if (ImGui::Button(ICON_FA_DOWNLOAD " Load Secondary Client",
                       ImVec2(-1, 30))) {
@@ -331,12 +470,18 @@ void PreferencesDialog::renderSecondaryClientTab() {
             on_load_secondary_(std::filesystem::path(secondary_folder_path_));
 
         if (!success) {
-          secondary_error_ = "Failed to load. Check folder contains Tibia.dat, "
-                             "Tibia.spr, items.otb";
+          secondary_error_ =
+              "Failed to load secondary client. Verify the folder contains valid "
+              "client assets (Tibia.dat/Tibia.spr or assets/catalog-content.json).";
         }
       }
     }
     ImGui::EndDisabled();
+    ImGui::PopStyleColor(4);
+    if (!can_load && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip(
+          "Select a configured client or enter a client folder path first");
+    }
   }
 }
 

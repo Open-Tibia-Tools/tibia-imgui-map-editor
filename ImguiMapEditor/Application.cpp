@@ -29,6 +29,7 @@
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Ribbon/RibbonController.h"
@@ -49,36 +50,48 @@ Application::~Application() { shutdown(); }
 bool Application::initialize() {
   spdlog::info("Initializing Tibia Map Editor...");
 
-  // === Platform & Configuration ===
   if (!initializePlatform())
     return false;
 
-  // === Services & Settings ===
-  // Services are now initialized within initializePlatform() via
-  // SettingsRegistry
-
-  // === Lifecycle Managers ===
   initializeLifecycleManagers();
-
-  // === UI Components & Callbacks ===
   initializeUIComponents();
   wireCallbacks();
 
   // === Final Wiring ===
-  dialogs_.preferences.setHotkeyRegistry(
-      &settings_registry_->getHotkeyRegistry());
-  dialogs_.preferences.setOtbmSettings(
-      &settings_registry_->getOtbmSettings());
-  dialogs_.preferences.setBrushSettings(
-      &brush_system_->getSettingsService());
-  dialogs_.preferences.setThemePtr(
-      &settings_registry_->getAppSettings().theme);
+  dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
+  dialogs_.preferences.setOtbmSettings(&settings_registry_->getOtbmSettings());
+  dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
+  dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
+  dialogs_.preferences.setAppSettings(&settings_registry_->getAppSettings());
+  dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
+  dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
-    if (brush_system_) {
-      brush_system_->saveSettings();
+    if (brush_system_) brush_system_->saveSettings();
+    if (version_manager_.hasSecondaryClient()) {
+      version_manager_.getSecondaryClient()->saveSettingsToConfig(
+          settings_registry_->getConfig());
     }
     settings_registry_->save();
   });
+  dialogs_.client_config_controller.init(
+      &settings_registry_->getVersionRegistry(),
+      [this]() {
+        if (ui_.startup_controller) {
+          ui_.startup_controller->refreshAfterClientConfigChange();
+        }
+      },
+      [this](uint32_t target_client_index) {
+        bool preflight_ok = false;
+        pending_close_all_ = createVersionCoordinator().initiateSwitchToClient(
+            target_client_index, &preflight_ok);
+        if (preflight_ok) {
+          dialogs_.client_config_controller.close();
+        }
+      });
+  if (version_manager_.hasSecondaryClient()) {
+    version_manager_.getSecondaryClient()->loadSettingsFromConfig(
+        settings_registry_->getConfig());
+  }
 
   // === State Handlers ===
   state_manager_.setStartupUpdater([this]() { onUpdateStartup(); });
@@ -91,14 +104,23 @@ bool Application::initialize() {
 bool Application::initializePlatform() {
   settings_registry_ = std::make_unique<Services::SettingsRegistry>();
 
+  static_assert(Services::AppSettings::DEFAULT_UI_FONT_SIZE == UI::Typography::DEFAULT_BASE_SIZE &&
+                Services::AppSettings::MIN_UI_FONT_SIZE == UI::Typography::MIN_BASE_SIZE &&
+                Services::AppSettings::MAX_UI_FONT_SIZE == UI::Typography::MAX_BASE_SIZE,
+                "AppSettings UI font size bounds must match UI::Typography.");
+
   if (!settings_registry_->load())
     return false;
+
+  // Apply persisted base font size before ImGuiBackend initializes fonts/style.
+  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
 
   if (!platform_manager_.initialize(settings_registry_->getConfig()))
     return false;
 
-  // Load app settings AFTER ImGui is initialized (theme needs ImGui context)
+  // Apply theme and typography AFTER ImGui context exists.
   ApplyTheme(settings_registry_->getAppSettings().theme);
+  UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
 
   return true;
 }
@@ -143,6 +165,8 @@ void Application::wireCallbacks() {
   if (ui_.startup_controller) {
     ui_.startup_controller->setPreferencesCallback(
         [this]() { dialogs_.preferences.show(); });
+    ui_.startup_controller->setClientConfigCallback(
+        [this]() { openClientConfiguration(); });
   }
 
   // Build context and wire all callbacks via mediator
@@ -192,6 +216,7 @@ void Application::wireCallbacks() {
           [this]() {
             pending_close_all_ = createVersionCoordinator().initiateSwitch();
           },
+      .open_client_config_callback = [this]() { openClientConfiguration(); },
       .request_close_tab = [this](int index) { requestCloseTab(index); },
       .trigger_invalid_items_cleanup =
           [this]() {
@@ -235,10 +260,21 @@ void Application::onMapLoaded(
     std::unique_ptr<Services::ClientDataService> client_data,
     std::unique_ptr<Services::SpriteManager> sprite_manager,
     const Domain::Position &camera_center) {
+  const bool loaded_new_client = (client_data != nullptr);
+
   // Delegate resource wiring to SessionWiringService
   auto *session = session_wiring_->wireResources(
       std::move(map), std::move(client_data), std::move(sprite_manager),
       ui_.map_operations->getPendingMapPath(), ui_.map_operations.get());
+
+  if ((loaded_new_client || !version_manager_.hasLoadedClientSnapshot()) &&
+      ui_.map_operations && settings_registry_) {
+    const uint32_t loaded_index = ui_.map_operations->getCurrentVersion();
+    if (const auto *cv =
+            settings_registry_->getVersionRegistry().getVersion(loaded_index)) {
+      version_manager_.setLoadedClientSnapshot(loaded_index, *cv);
+    }
+  }
 
   // Delegate UI synchronization to WorkspaceController
   if (ui_.workspace_controller) {
@@ -284,7 +320,23 @@ Coordination::VersionSwitchCoordinator Application::createVersionCoordinator() {
       .state_manager = state_manager_,
       .preferences = dialogs_.preferences,
       .unsaved_changes = dialogs_.unsaved_changes,
+      .version_registry =
+          settings_registry_ ? &settings_registry_->getVersionRegistry()
+                             : nullptr,
+      .startup_controller = ui_.startup_controller.get(),
+      .pending_switch_execution = &pending_version_switch_,
   });
+}
+
+void Application::openClientConfiguration() {
+  if (state_manager_.isInState(AppStateManager::State::Editor) &&
+      version_manager_.hasLoadedClientSnapshot()) {
+    dialogs_.client_config_controller.open(
+        version_manager_.getLoadedClientIndex(),
+        version_manager_.getLoadedClientSnapshot());
+  } else {
+    dialogs_.client_config_controller.open(0, nullptr);
+  }
 }
 
 int Application::run() {
@@ -312,6 +364,11 @@ int Application::run() {
 }
 
 void Application::processDeferredActions() {
+  if (pending_version_switch_) {
+    pending_version_switch_ = false;
+    createVersionCoordinator().performSwitch();
+  }
+
   if (!session_lifecycle_)
     return;
 
@@ -328,6 +385,10 @@ void Application::processDeferredActions() {
         }
         // Clear secondary client provider in preferences
         dialogs_.preferences.setSecondaryClientProvider(nullptr);
+        // Refresh Startup caches before showing Startup state
+        if (ui_.startup_controller) {
+          ui_.startup_controller->refreshCaches();
+        }
       });
 }
 
@@ -339,20 +400,14 @@ void Application::requestCloseTab(int index) {
 
 void Application::quit() { should_quit_ = true; }
 
-void Application::processEvents() {
-  // Deprecated: events are polled in platform_manager_.update() called from
-  // run()
-}
+void Application::processEvents() {}
 
 void Application::update() {
-  // Update version manager resources (e.g. async sprite loading)
   version_manager_.update();
-
-  // Drain completed async search results on the main thread
+  dialogs_.client_config_controller.processAsync();
   if (ui_.search_controller) {
     ui_.search_controller->processAsyncSearch();
   }
-
   state_manager_.update();
 }
 
@@ -394,7 +449,8 @@ void Application::render() {
       .map_operations = ui_.map_operations.get(),
       // Callbacks
       .on_perform_version_switch =
-          [this]() { createVersionCoordinator().performSwitch(); },
+          [this]() { pending_version_switch_ = true; },
+      .on_open_client_config = [this]() { openClientConfiguration(); },
       .on_request_close_tab = [this](int index) { requestCloseTab(index); },
       .get_active_tab_index =
           [this]() { return tab_manager_.getActiveTabIndex(); },
