@@ -636,6 +636,8 @@ add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LAB
 add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
+add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
+add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

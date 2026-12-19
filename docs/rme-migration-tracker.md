@@ -18,4 +18,5 @@ Follow `.agents/skills/rme-migrate/SKILL.md` for each item (1 feature = 1 small 
 | Doodad brush | `source/doodad_brush.*` | `done` | `docs/doodad-brush-rme-parity-report.md` | `Doodad*Smoke` | Variations & composites |
 | Wall hangables & hooks | `source/map_drawer.*` | `done` | `docs/hangables-parity-report.md` | `BrushSmoke` | Hook detection |
 | Right-click context menu | `source/map_popup_menu.*` | `done` | `docs/context-menu-parity-report.md` | `BrushSmoke` | Brush picking & actions |
+| Palette & tileset UI | `REDUX-WX` palette/tileset UI | `done` | `docs/palette-tileset-parity-report.md` | `PaletteGridModelTests` | Sunken slots, dog-ear, decay, toolbar, list/grid, filter-all, tooltip card |
 | *(Add next feature here)* | — | `todo` | — | — | — |
