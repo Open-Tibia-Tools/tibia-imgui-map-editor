@@ -3,6 +3,7 @@
 #include "Brushes/Types/CreatureBrush.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/SidecarPathUtils.h"
 #include "IO/SecReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
@@ -29,7 +30,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
                            const std::filesystem::path &pending_path,
                            bool ignore_signatures) {
   MapLoadingResult result;
-  spdlog::info("Loading map: {}", path.string());
+  spdlog::info("Loading map: {}", IO::fromUtf8Path(path));
 
   // First, read OTBM header to get version info
   auto header = IO::OtbmReader::readHeader(path);
@@ -99,6 +100,10 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
         spdlog::debug("Map load: {}% - {}", percent, status);
       });
 
+  result.warnings.insert(result.warnings.end(),
+                         otbm_result.warnings.begin(),
+                         otbm_result.warnings.end());
+
   if (!otbm_result.success) {
     result.error = otbm_result.error;
     spdlog::error("Failed to load map: {}", otbm_result.error);
@@ -118,11 +123,11 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   current_map_->setVersion(map_version);
 
-  current_map_->setFilename(path.string());
-  current_map_->setName(path.stem().string());
+  current_map_->setFilename(IO::fromUtf8Path(path));
+  current_map_->setName(IO::fromUtf8Path(path.stem()));
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
-  loadSidecars(path, *current_map_);
+  loadSidecars(path, *current_map_, result.warnings);
 
   // Cache sprites for performance
   if (client_data_service_ && sprite_manager_) {
@@ -132,7 +137,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   }
 
   spdlog::info("Map loaded: {} tiles, version {}", otbm_result.tile_count,
-               otbm_result.version.client_version);
+               map_version.client_version);
 
   // Find camera center before transferring ownership
   result.camera_center = findCameraCenter();
@@ -171,7 +176,8 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
     return result;
   }
 
-  spdlog::info("Loading map with existing client data: {}", path.string());
+  spdlog::info("Loading map with existing client data: {}",
+               IO::fromUtf8Path(path));
 
   // Read OTBM header to get version info (for logging)
   auto header = IO::OtbmReader::readHeader(path);
@@ -193,6 +199,10 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
         spdlog::debug("Map load: {}% - {}", percent, status);
       });
 
+  result.warnings.insert(result.warnings.end(),
+                         otbm_result.warnings.begin(),
+                         otbm_result.warnings.end());
+
   if (!otbm_result.success) {
     result.error = otbm_result.error;
     spdlog::error("Failed to load map: {}", otbm_result.error);
@@ -203,22 +213,22 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   auto loaded_map = std::move(otbm_result.map);
 
   // Set map metadata
-  loaded_map->setFilename(path.string());
-  loaded_map->setName(path.stem().string());
+  loaded_map->setFilename(IO::fromUtf8Path(path));
+  loaded_map->setName(IO::fromUtf8Path(path.stem()));
 
   // Copy version info from OTBM result to map for saving
   Domain::ChunkedMap::MapVersion map_version;
   map_version.otbm_version = otbm_result.version.otbm_version;
-  map_version.client_version = otbm_result.version.client_version;
+  map_version.client_version = existing_client_data->getClientVersion();
   map_version.items_major_version = otbm_result.version.client_version_major;
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   loaded_map->setVersion(map_version);
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
-  loadSidecars(path, *loaded_map);
+  loadSidecars(path, *loaded_map, result.warnings);
 
   spdlog::info("Map loaded: {} tiles, version {}", otbm_result.tile_count,
-               otbm_result.version.client_version);
+               map_version.client_version);
 
   // Find camera center
   current_map_ = std::move(loaded_map);

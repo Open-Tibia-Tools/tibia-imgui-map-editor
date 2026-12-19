@@ -1,49 +1,71 @@
 #include "OtbmWriterInternal.h"
 #include "OtbmWriter.h"
-#include "../Compression/GzipCodec.h"
-#include "../NodeFileWriter.h"
 #include "../HouseXmlWriter.h"
+#include "../NodeFileWriter.h"
+#include "../SidecarPathUtils.h"
 #include "../SpawnXmlWriter.h"
 #include "../WaypointXmlWriter.h"
-#include "OtbmOpaqueData.h"
 #include "Domain/Tile.h"
-#include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/ItemDefinitionStore.h"
 #include <spdlog/spdlog.h>
-#include <sstream>
-#include <map>
-#include <tuple>
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
+#include <map>
+#include <string>
+#include <tuple>
+#include <vector>
 
 namespace MapEditor::IO {
 using OtbmWriterDetail::ConversionContext;
+using OtbmWriterDetail::emitSummaryWarnings;
+using OtbmWriterDetail::isValidOtbmPosition;
 using OtbmWriterDetail::writeTile;
 
 namespace {
 
-std::string serializeExtFilename(const std::string& raw) {
-    auto fname = std::filesystem::path(raw).filename().string();
-    return fname.empty() ? raw : fname;
+bool isCancelled(const OtbmWriteOptions& options) {
+    return options.is_cancelled && options.is_cancelled();
 }
 
 void writeStringAttrIfValid(
     NodeFileWriteHandle& writer,
     OtbmAttribute attr,
     const std::string& value,
-    const char* attr_name
+    const char* attr_name,
+    std::vector<std::string>& warnings
 ) {
     if (value.empty()) {
         return;
     }
     if (value.size() > 0xFFFF) {
-        spdlog::warn("OTBM {} exceeds 65535 bytes ({}), omitting attribute", attr_name, value.size());
+        const std::string msg = std::string("OTBM ") + attr_name +
+            " exceeds 65535 bytes (" + std::to_string(value.size()) + "), omitting attribute";
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
         return;
     }
     writer.writeU8(static_cast<uint8_t>(attr));
     writer.writeString(value);
+}
+
+void writeSidecarAttr(
+    NodeFileWriteHandle& writer,
+    OtbmAttribute attr,
+    const std::string& raw,
+    const char* attr_name,
+    std::vector<std::string>& warnings
+) {
+    if (raw.empty()) {
+        return;
+    }
+    const std::string safe_rel = serializeSafeRelativeSidecar(raw);
+    if (safe_rel.empty()) {
+        const std::string msg = std::string("OTBM ") + attr_name +
+            " path '" + raw + "' is not a safe relative path, omitting attribute";
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+        return;
+    }
+    writeStringAttrIfValid(writer, attr, safe_rel, attr_name, warnings);
 }
 
 void writeMapTree(
@@ -54,161 +76,233 @@ void writeMapTree(
     ConversionContext& ctx,
     Domain::OtbmWriteTarget waypoint_target,
     OtbmWriteResult& result,
+    const OtbmWriteOptions& options,
     OtbmWriteProgressCallback progress
 ) {
     // Root node
-    writer.startNode(0);  // Root node type is 0
-    
-    // Header
+    writer.startNode(static_cast<uint8_t>(OtbmNode::RootHeader));
     writer.writeU32(static_cast<uint32_t>(version));
-    
-    uint16_t map_width = static_cast<uint16_t>(map.getWidth());
-    uint16_t map_height = static_cast<uint16_t>(map.getHeight());
-    writer.writeU16(map_width);
-    writer.writeU16(map_height);
-    
-    // OTB version info - use values from map (preserved from load)
+
+    writer.writeU16(static_cast<uint16_t>(map.getWidth()));
+    writer.writeU16(static_cast<uint16_t>(map.getHeight()));
+
     const auto& map_version = map.getVersion();
     writer.writeU32(map_version.items_major_version);
     writer.writeU32(map_version.items_minor_version);
-    
+
     // Map data node
     writer.startNode(static_cast<uint8_t>(OtbmNode::MapData));
-    
-    // Map description
-    writeStringAttrIfValid(writer, OtbmAttribute::Description, map.getDescription(), "description");
-    
-    // External files
-    std::string spawn_file = map.getSpawnFile();
-    if (!spawn_file.empty()) {
-        writeStringAttrIfValid(writer, OtbmAttribute::ExtSpawnFile, serializeExtFilename(spawn_file), "spawn file");
+
+    // Preserve ALL description attributes (no synthetic editor banner)
+    for (const auto& desc : map.getDescriptions()) {
+        writeStringAttrIfValid(writer, OtbmAttribute::Description, desc, "description", result.warnings);
     }
 
+    // External sidecar files (preserve safe relative subdirectories)
+    const std::string& primary_spawn_file =
+        (version == OtbmVersion::V5 && !map.getMonsterFile().empty())
+            ? map.getMonsterFile()
+            : map.getSpawnFile();
+    writeSidecarAttr(writer, OtbmAttribute::ExtSpawnFile, primary_spawn_file,
+                     version == OtbmVersion::V5 ? "monster file" : "spawn file", result.warnings);
+
     if (version == OtbmVersion::V5) {
-        std::string npc_file = map.getNpcFile();
-        if (!npc_file.empty()) {
-            writeStringAttrIfValid(writer, OtbmAttribute::ExtSpawnNpcFile, serializeExtFilename(npc_file), "npc file");
-        }
+        writeSidecarAttr(writer, OtbmAttribute::ExtSpawnNpcFile, map.getNpcFile(),
+                         "npc file", result.warnings);
+    } else if (!map.getNpcFile().empty()) {
+        result.warnings.push_back("Omitted NPC spawn file reference '" + map.getNpcFile() +
+                                  "' because the target OTBM version is < V5.");
     }
-    
-    std::string house_file = map.getHouseFile();
-    if (!house_file.empty()) {
-        writeStringAttrIfValid(writer, OtbmAttribute::ExtHouseFile, serializeExtFilename(house_file), "house file");
-    }
+
+    writeSidecarAttr(writer, OtbmAttribute::ExtHouseFile, map.getHouseFile(),
+                     "house file", result.warnings);
 
     if (version == OtbmVersion::V5) {
         std::string zone_file = map.getZoneFile();
         if (zone_file.empty() && !map.getZones().empty()) {
-            zone_file = path.stem().string() + "-zones.xml";
+            zone_file = fromUtf8Path(path.stem()) + "-zones.xml";
         }
-        if (!zone_file.empty()) {
-            writeStringAttrIfValid(writer, OtbmAttribute::ExtZoneFile, serializeExtFilename(zone_file), "zone file");
-        }
+        writeSidecarAttr(writer, OtbmAttribute::ExtZoneFile, zone_file,
+                         "zone file", result.warnings);
+    } else if (!map.getZoneFile().empty()) {
+        result.warnings.push_back("Omitted zone file reference '" + map.getZoneFile() +
+                                  "' because the target OTBM version is < V5.");
     }
-    
+
     if (progress) {
         progress(10, "Writing tile areas...");
     }
-    
+
     // Group chunks by 256x256 areas (Area = 8x8 chunks)
     std::map<std::tuple<int, int, int>, std::vector<const Domain::Chunk*>> area_chunks;
-
-    map.forEachChunk([&area_chunks](const Domain::Chunk* chunk, int16_t z) {
-        if (!chunk || chunk->isEmpty()) return;
-
-        int area_x = chunk->world_x >> 8;
-        int area_y = chunk->world_y >> 8;
-
-        auto key = std::make_tuple(area_x, area_y, static_cast<int>(z));
-        area_chunks[key].push_back(chunk);
+    map.forEachChunk([&](const Domain::Chunk* chunk, int16_t z) {
+        if (!chunk || chunk->isEmpty()) {
+            return;
+        }
+        const int area_x = chunk->world_x >> 8;
+        const int area_y = chunk->world_y >> 8;
+        area_chunks[std::make_tuple(area_x, area_y, static_cast<int>(z))].push_back(chunk);
     });
-    
-    size_t total_areas = area_chunks.size();
+
+    const size_t total_areas = area_chunks.size();
     size_t current_area = 0;
-    
+
     for (const auto& [key, chunks] : area_chunks) {
-        auto [area_x, area_y, area_z] = key;
-        
-        writer.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
-        writer.writeU16(static_cast<uint16_t>(area_x * 256));
-        writer.writeU16(static_cast<uint16_t>(area_y * 256));
-        writer.writeU8(static_cast<uint8_t>(area_z));
-        
+        if (isCancelled(options)) {
+            result.error = "Cancelled";
+            return;
+        }
+        if (!writer.isOk()) {
+            return;
+        }
+
+        const auto [area_x, area_y, area_z] = key;
+        if (area_x < 0 || area_x > 255 || area_y < 0 || area_y > 255 ||
+            area_z < 0 || area_z > 15) {
+            for (const auto* chunk : chunks) {
+                chunk->forEachTile([&ctx](const Domain::Tile* tile) {
+                    if (tile && tile->hasSerializableContent()) {
+                        ctx.skipped_out_of_range_tiles++;
+                    }
+                });
+            }
+            current_area++;
+            continue;
+        }
+
         std::vector<const Domain::Chunk*> sorted_chunks = chunks;
         std::sort(sorted_chunks.begin(), sorted_chunks.end(),
             [](const Domain::Chunk* a, const Domain::Chunk* b) {
                 return std::tie(a->world_y, a->world_x) < std::tie(b->world_y, b->world_x);
             });
 
+        bool area_opened = false;
         for (const auto* chunk : sorted_chunks) {
+            if (isCancelled(options)) {
+                if (area_opened) {
+                    writer.endNode();
+                }
+                result.error = "Cancelled";
+                return;
+            }
             chunk->forEachTile([&](const Domain::Tile* tile) {
-                writeTile(writer, tile->getPosition(), *tile, result.items_written, version, ctx);
-                result.tiles_written++;
+                if (!tile || !tile->hasSerializableContent()) {
+                    return;
+                }
+                if (!isValidOtbmPosition(tile->getPosition())) {
+                    ctx.skipped_out_of_range_tiles++;
+                    return;
+                }
+                if (!area_opened) {
+                    writer.startNode(static_cast<uint8_t>(OtbmNode::TileArea));
+                    writer.writeU16(static_cast<uint16_t>(area_x * 256));
+                    writer.writeU16(static_cast<uint16_t>(area_y * 256));
+                    writer.writeU8(static_cast<uint8_t>(area_z));
+                    area_opened = true;
+                }
+                if (writeTile(writer, tile->getPosition(), *tile, result.items_written,
+                              version, map_version.items_minor_version,
+                              map_version.client_version, ctx)) {
+                    result.tiles_written++;
+                }
             });
         }
-        
-        writer.endNode();
-        
+
+        if (area_opened) {
+            writer.endNode();
+        }
+
         current_area++;
         if (progress && total_areas > 0) {
-            int percent = 10 + static_cast<int>(80.0 * current_area / total_areas);
+            const int percent = 10 + static_cast<int>(80.0 * current_area / total_areas);
             progress(percent, "Writing tiles...");
         }
     }
-    
-    // Towns
-    const auto& towns = map.getTowns();
-    if (!towns.empty()) {
-        writer.startNode(static_cast<uint8_t>(OtbmNode::Towns));
-        
-        for (const auto& town : towns) {
-            std::string town_name = town.name;
-            if (town_name.size() > 0xFFFF) {
-                spdlog::warn("OTBM town {} name exceeds 65535 bytes ({}), truncating", town.id, town_name.size());
-                town_name.resize(0xFFFF);
-            }
-            writer.startNode(static_cast<uint8_t>(OtbmNode::Town));
-            writer.writeU32(town.id);
-            writer.writeString(town_name);
-            writer.writeU16(static_cast<uint16_t>(town.temple_position.x));
-            writer.writeU16(static_cast<uint16_t>(town.temple_position.y));
-            writer.writeU8(static_cast<uint8_t>(town.temple_position.z));
-            writer.endNode();
+
+    if (isCancelled(options)) {
+        result.error = "Cancelled";
+        return;
+    }
+
+    // Towns — ALWAYS emit OTBM_TOWNS node even if empty (RME Redux parity)
+    writer.startNode(static_cast<uint8_t>(OtbmNode::Towns));
+    for (const auto& town : map.getTowns()) {
+        if (!isValidOtbmPosition(town.temple_position)) {
+            result.warnings.push_back("Skipped town " + std::to_string(town.id) +
+                                      " ('" + town.name + "') with out-of-range temple position.");
+            continue;
         }
-        
+        std::string town_name = town.name;
+        if (town_name.size() > 0xFFFF) {
+            const std::string msg = "OTBM town " + std::to_string(town.id) +
+                " name exceeds 65535 bytes (" + std::to_string(town_name.size()) + "), truncating";
+            spdlog::warn("{}", msg);
+            result.warnings.push_back(msg);
+            town_name.resize(0xFFFF);
+        }
+        writer.startNode(static_cast<uint8_t>(OtbmNode::Town));
+        writer.writeU32(town.id);
+        writer.writeString(town_name);
+        writer.writeU16(static_cast<uint16_t>(town.temple_position.x));
+        writer.writeU16(static_cast<uint16_t>(town.temple_position.y));
+        writer.writeU8(static_cast<uint8_t>(town.temple_position.z));
         writer.endNode();
     }
-    
-    // Waypoints — skip inline when writing to XML target
-    if (waypoint_target == Domain::OtbmWriteTarget::Otbm) {
-        const auto& waypoints = map.getWaypoints();
-        if (!waypoints.empty()) {
-            writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoints));
-            
-            for (const auto& wp : waypoints) {
-                std::string wp_name = wp.name;
-                if (wp_name.size() > 0xFFFF) {
-                    spdlog::warn("OTBM waypoint name exceeds 65535 bytes ({}), truncating", wp_name.size());
-                    wp_name.resize(0xFFFF);
-                }
-                writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoint));
-                writer.writeString(wp_name);
-                writer.writeU16(static_cast<uint16_t>(wp.position.x));
-                writer.writeU16(static_cast<uint16_t>(wp.position.y));
-                writer.writeU8(static_cast<uint8_t>(wp.position.z));
-                writer.endNode();
+    writer.endNode();
+
+    // Waypoints — inline only on V3+; V5 ALWAYS emits OTBM_WAYPOINTS even if empty.
+    const bool wants_inline_waypoints =
+        (waypoint_target == Domain::OtbmWriteTarget::Otbm ||
+         waypoint_target == Domain::OtbmWriteTarget::Both);
+    const auto& waypoints = map.getWaypoints();
+
+    auto writeWaypointChildren = [&]() {
+        for (const auto& wp : waypoints) {
+            if (!isValidOtbmPosition(wp.position)) {
+                result.warnings.push_back("Skipped waypoint '" + wp.name +
+                                          "' with out-of-range position.");
+                continue;
             }
-            
+            std::string wp_name = wp.name;
+            if (wp_name.size() > 0xFFFF) {
+                const std::string msg = "OTBM waypoint name exceeds 65535 bytes (" +
+                    std::to_string(wp_name.size()) + "), truncating";
+                spdlog::warn("{}", msg);
+                result.warnings.push_back(msg);
+                wp_name.resize(0xFFFF);
+            }
+            writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoint));
+            writer.writeString(wp_name);
+            writer.writeU16(static_cast<uint16_t>(wp.position.x));
+            writer.writeU16(static_cast<uint16_t>(wp.position.y));
+            writer.writeU8(static_cast<uint8_t>(wp.position.z));
             writer.endNode();
         }
-    } else if (version == OtbmVersion::V5) {
-        // OTBM 5 loaders expect OTBM_WAYPOINTS node even if empty
+    };
+
+    if (version == OtbmVersion::V5) {
         writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoints));
+        if (wants_inline_waypoints) {
+            writeWaypointChildren();
+        }
         writer.endNode();
+    } else if (version >= OtbmVersion::V3) {
+        if (wants_inline_waypoints && !waypoints.empty()) {
+            writer.startNode(static_cast<uint8_t>(OtbmNode::Waypoints));
+            writeWaypointChildren();
+            writer.endNode();
+        }
+    } else if (wants_inline_waypoints && !waypoints.empty()) {
+        result.unsupported_version_warning = true;
+        result.warnings.push_back(
+            "OTBM V1/V2 does not support inline waypoints; omitted " +
+            std::to_string(waypoints.size()) + " waypoint(s) from the OTBM file.");
     }
-    
-    writer.endNode();  // End map data
-    writer.endNode();  // End root
+
+    writer.endNode();  // End MapData
+    writer.endNode();  // End RootHeader
+
+    emitSummaryWarnings(ctx, result.warnings);
 }
 
 } // namespace
@@ -222,62 +316,68 @@ OtbmWriteResult OtbmWriter::write(
     Domain::OtbmWriteTarget waypoint_target,
     OtbmWriteProgressCallback progress
 ) {
+    OtbmWriteOptions options;
+    options.use_otb_magic = false;
+    options.compress_gzip = map.isCompressed();
+    return write(path, map, version, client_data, conversion_mode,
+                 waypoint_target, std::move(progress), options);
+}
+
+OtbmWriteResult OtbmWriter::write(
+    const std::filesystem::path& path,
+    const Domain::ChunkedMap& map,
+    OtbmVersion version,
+    const Domain::ItemDefinitionStore* client_data,
+    OtbmConversionMode conversion_mode,
+    Domain::OtbmWriteTarget waypoint_target,
+    OtbmWriteProgressCallback progress,
+    const OtbmWriteOptions& options
+) {
     OtbmWriteResult result;
-    
+
     ConversionContext ctx;
     ctx.mode = conversion_mode;
     ctx.client_data = client_data;
-    
+
     if (conversion_mode != OtbmConversionMode::None && !client_data) {
         result.error = "Client data required for ID conversion";
         return result;
     }
-    
+
     if (progress) {
         progress(0, "Opening file...");
     }
 
-    if (map.isCompressed()) {
-        NodeFileWriteHandle writer("OTBM");
-        if (!writer.isOk()) {
-            result.error = "Failed to initialize buffered OTBM writer";
-            return result;
-        }
-        writeMapTree(writer, path, map, version, ctx, waypoint_target, result, progress);
-        writer.close();
-        if (!writer.isOk()) {
-            result.error = "Write error occurred";
-            return result;
-        }
-
-        const auto buffer = writer.takeBuffer();
-        std::string gz_err;
-        if (!GzipCodec::compressBufferToFile(path, buffer, gz_err)) {
-            result.error = gz_err;
-            return result;
-        }
-        result.success = true;
-    } else {
-        NodeFileWriteHandle writer(path, "OTBM");
-        if (!writer.isOk()) {
-            result.error = "Failed to open file for writing";
-            return result;
-        }
-        writeMapTree(writer, path, map, version, ctx, waypoint_target, result, progress);
-        writer.close();
-        result.success = writer.isOk();
-        if (!result.success) {
-            result.error = "Write error occurred";
-        }
+    const std::string magic = options.use_otb_magic ? std::string(4, '\0') : std::string("OTBM");
+    NodeFileWriteHandle writer(path, magic, options.compress_gzip);
+    if (!writer.isOk()) {
+        result.error = writer.getError().empty()
+            ? (options.compress_gzip ? "Failed to open compressed OTBM file for writing"
+                                     : "Failed to open file for writing")
+            : writer.getError();
+        return result;
     }
-    
+
+    writeMapTree(writer, path, map, version, ctx, waypoint_target, result, options, progress);
+    writer.close();
+
+    result.items_converted = ctx.items_converted;
+    result.items_skipped = ctx.items_skipped;
+
+    if (result.error == "Cancelled") {
+        result.success = false;
+        return result;
+    }
+    if (!writer.isOk()) {
+        result.success = false;
+        result.error = writer.getError().empty() ? "Write error occurred" : writer.getError();
+        return result;
+    }
+
+    result.success = true;
     if (progress) {
         progress(100, "Complete");
     }
-    
-    result.items_converted = ctx.items_converted;
-    result.items_skipped = ctx.items_skipped;
-    
     return result;
 }
 

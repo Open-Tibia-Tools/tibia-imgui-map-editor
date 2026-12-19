@@ -14,6 +14,7 @@
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string_view>
+#include <vector>
 
 namespace MapEditor {
 
@@ -47,6 +48,7 @@ struct NewMapConfig {
 struct MapLoadingResult {
   bool success = false;
   std::string error;
+  std::vector<std::string> warnings;
   Domain::Position camera_center{0, 0, 7};
 
   // Resources - ownership transferred to caller
@@ -171,10 +173,12 @@ private:
                     const std::filesystem::path &custom_items_xml_path = {});
 
   void loadSidecars(const std::filesystem::path &otbm_path,
-                    Domain::ChunkedMap &map);
+                    Domain::ChunkedMap &map,
+                    std::vector<std::string> &warnings);
 
   void loadWaypoints(const std::filesystem::path &otbm_path,
-                     Domain::ChunkedMap &map);
+                     Domain::ChunkedMap &map,
+                     std::vector<std::string> &warnings);
 
   template <typename LoaderFunc>
   bool tryLoadResource(const std::filesystem::path &filename,

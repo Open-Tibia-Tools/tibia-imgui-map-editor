@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace Domain {
@@ -23,23 +24,23 @@ enum class ConversionDirection {
 struct OtbmConvertResult {
     bool success = false;
     std::string error;
-    
+    std::vector<std::string> warnings;
+
     size_t items_converted = 0;
     size_t items_skipped = 0;
 };
 
 /**
  * Binary-level OTBM ID converter.
- * 
+ *
  * Reads an OTBM file, swaps item IDs in-place, writes to output.
  * Does NOT load items into domain objects - just swaps the raw bytes.
- * Similar to the JavaScript OTBM2JSON converter approach.
  */
 class OtbmIdConverter {
 public:
     /**
      * Convert item IDs in an OTBM file.
-     * 
+     *
      * @param input_path Source OTBM file
      * @param output_path Destination OTBM file
      * @param direction Conversion direction (server->client or client->server)

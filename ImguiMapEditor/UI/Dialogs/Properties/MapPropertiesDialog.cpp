@@ -3,6 +3,7 @@
 #include "Presentation/NotificationHelper.h"
 #include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <algorithm>
 #include <filesystem>
 #include <imgui.h>
 
@@ -76,32 +77,40 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
       panel_.render(state_);
       ImGui::EndChild();
 
-      // Footer: always visible at the bottom
+      // Footer: always visible at the bottom (Pattern A: [OK] [Cancel])
       ImGui::Separator();
-      float button_width = Config::UI::MODAL_BUTTON_W;
-      float total_width = button_width * 2 + 10.0f;
-      ImGui::SetCursorPosX((ImGui::GetWindowWidth() - total_width) / 2.0f);
-
-      if (ImGui::Button("Cancel", ImVec2(button_width, 0))) {
-        result = Result::Cancelled;
-        ImGui::CloseCurrentPopup();
-        is_open_ = false;
-      }
-
-      ImGui::SameLine(0, 10.0f);
+      const char *ok_label = ICON_FA_CHECK " OK";
+      const char *cancel_label = "Cancel";
+      const float button_width = std::max(
+          Config::UI::MODAL_BUTTON_W,
+          std::max(ImGui::CalcTextSize(ok_label).x,
+                   ImGui::CalcTextSize(cancel_label).x) +
+              ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f);
+      const float spacing = 10.0f;
+      const float total_width = button_width * 2.0f + spacing;
+      ImGui::SetCursorPosX(std::max(0.0f, ImGui::GetWindowWidth() - total_width -
+                                              ImGui::GetStyle().WindowPadding.x));
 
       ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-
-      if (ImGui::Button(ICON_FA_CHECK " OK", ImVec2(button_width, 0))) {
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+      if (ImGui::Button(ok_label, ImVec2(button_width, 0))) {
         applyToMap();
         result = Result::Applied;
         Presentation::showSuccess("Map properties updated!");
         ImGui::CloseCurrentPopup();
         is_open_ = false;
       }
+      ImGui::PopStyleColor(4);
 
-      ImGui::PopStyleColor(2);
+      ImGui::SameLine(0, spacing);
+
+      if (ImGui::Button(cancel_label, ImVec2(button_width, 0))) {
+        result = Result::Cancelled;
+        ImGui::CloseCurrentPopup();
+        is_open_ = false;
+      }
     }
 
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -129,6 +138,10 @@ void MapPropertiesDialog::applyToMap() {
   map_->setDescription(state_.description);
   map_->setHouseFile(state_.house_file);
   map_->setSpawnFile(state_.spawn_file);
+  map_->setMonsterFile(state_.monster_file);
+  map_->setNpcFile(state_.npc_file);
+  map_->setZoneFile(state_.zone_file);
+  map_->setWaypointFile(state_.waypoint_file);
 }
 
 } // namespace UI

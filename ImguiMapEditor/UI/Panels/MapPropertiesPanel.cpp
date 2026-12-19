@@ -28,6 +28,10 @@ MapPropertiesPanel::loadFromMap(Domain::ChunkedMap *map) {
   s.map_height = map->getHeight();
   s.house_file = map->getHouseFile();
   s.spawn_file = map->getSpawnFile();
+  s.monster_file = map->getMonsterFile();
+  s.npc_file = map->getNpcFile();
+  s.zone_file = map->getZoneFile();
+  s.waypoint_file = map->getWaypointFile();
 
   const auto &ver = map->getVersion();
   s.otbm_version = ver.otbm_version;
@@ -129,30 +133,38 @@ bool MapPropertiesPanel::render(State &state) {
   // ---- External Files (editable) ----
   ImGui::TextColored(label, ICON_FA_LINK " External Files");
 
-  ImGui::Text("House File:");
-  ImGui::SameLine(100);
-  ImGui::SetNextItemWidth(-1);
-  if (ImGui::InputText("##housefile", &state.house_file))
-    changed = true;
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("External XML file for house data (e.g., map-houses.xml)");
-  }
+  auto renderSidecarField = [&](const char *field_label, const char *id,
+                                std::string &value, const char *tooltip) {
+    ImGui::TextUnformatted(field_label);
+    ImGui::SameLine(112.0f);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::InputText(id, &value)) {
+      changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s", tooltip);
+    }
+  };
 
-  ImGui::Text("Spawn File:");
-  ImGui::SameLine(100);
-  ImGui::SetNextItemWidth(-1);
-  if (ImGui::InputText("##spawnfile", &state.spawn_file))
-    changed = true;
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("External XML file for spawn data (e.g., map-spawns.xml)");
-  }
+  renderSidecarField("House File:", "##housefile", state.house_file,
+                     "External XML file for house data (e.g., map-house.xml)");
+  renderSidecarField("Spawn File:", "##spawnfile", state.spawn_file,
+                     "External XML file for OTBM v1-v4 spawns (e.g., map-spawn.xml)");
+  renderSidecarField("Monster File:", "##monsterfile", state.monster_file,
+                     "External XML file for OTBM v5 monster spawns (e.g., map-monster.xml)");
+  renderSidecarField("NPC File:", "##npcfile", state.npc_file,
+                     "External XML file for OTBM v5 NPC spawns (e.g., map-npc.xml)");
+  renderSidecarField("Zone File:", "##zonefile", state.zone_file,
+                     "External XML file for OTBM v5 zones (e.g., map-zones.xml)");
+  renderSidecarField("Waypoint File:", "##waypointfile", state.waypoint_file,
+                     "External XML file for waypoints (e.g., map-waypoint.xml)");
 
   ImGui::EndChild();
 
   ImGui::SameLine();
 
   // =========================================================
-  //  RIGHT COLUMN — Description
+  //  RIGHT COLUMN - Description
   // =========================================================
   ImGui::BeginChild("##right", ImVec2(right_w, avail.y), ImGuiChildFlags_Borders);
   ImGui::TextColored(label, ICON_FA_FILE_LINES " Description");

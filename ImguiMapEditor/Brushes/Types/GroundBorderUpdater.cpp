@@ -53,64 +53,78 @@ constexpr std::array<std::tuple<int, int, TileNeighbor>, 8> kNeighborOffsets{{
 
 void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
                                     Domain::Tile &tile) const {
+  const auto pos = tile.getPosition();
+  const auto *borderBrush = GroundBrush::resolveGroundBrush(registry_, tile);
+  if (tile.hasGround() && !borderBrush) {
+    return;
+  }
+
+  const auto resolveTypeById = [this](uint16_t itemId) -> const Domain::ItemType * {
+    const auto *cd = registry_.getClientDataService();
+    return cd ? cd->getItemTypeByServerId(itemId) : nullptr;
+  };
+  const auto resolveItemType = [&](const Domain::Item *item) -> const Domain::ItemType * {
+    if (!item) return nullptr;
+    if (const auto *t = item->getType()) return t;
+    return resolveTypeById(item->getServerId());
+  };
+  const auto getBorderBaseGroundId = [&](const Domain::Item *item) -> uint16_t {
+    const auto *t = resolveItemType(item);
+    return (t && t->isGround()) ? t->border_base_ground_id : uint16_t{0};
+  };
+  const auto setItemIdPreservingOwner = [&](Domain::Item *item, uint16_t itemId) {
+    if (!item || itemId == 0) return;
+    item->setServerId(itemId);
+    if (const auto *t = resolveTypeById(itemId)) {
+      item->setType(t);
+      item->setClientId(t->client_id);
+    }
+  };
+  const auto makeBorderCtx = [&](const GroundBrush *ownerBrush) {
+    DrawContext borderCtx;
+    borderCtx.clientData = registry_.getClientDataService();
+    borderCtx.brushRegistry = &registry_;
+    borderCtx.ownerBrushId = registry_.getBrushId(ownerBrush);
+    return borderCtx;
+  };
 
   tile.removeItemsIf([this](const Domain::Item *item) {
-    if (!item) {
-      return false;
-    }
-    const GroundBrush *groundBrush = nullptr;
+    if (!item) return false;
     for (auto *b : registry_.getBrushesForItem(item->getServerId())) {
       if (auto *gb = dynamic_cast<const GroundBrush *>(b)) {
-        groundBrush = gb;
-        break;
+        return gb->isBorderItem(item->getServerId());
       }
     }
-    return groundBrush && groundBrush->isBorderItem(item->getServerId());
+    return false;
   });
 
+  // Reset ground-equivalent border variants (e.g. 364 -> 101) before recalculating.
+  if (auto *ground = tile.getGround(); ground && !ground->isInvalidOtbmItem()) {
+    if (const uint16_t baseId = getBorderBaseGroundId(ground); baseId != 0) {
+      setItemIdPreservingOwner(ground, baseId);
+    }
+  }
+
   const auto hasBorderRule = [](const GroundBrush *brush, bool outerRule) {
-    return brush &&
-           std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &rule) {
-             return rule.outer == outerRule;
-           });
+    return brush && std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &r) { return r.outer == outerRule; });
   };
-
   const auto hasZilchBorderRule = [](const GroundBrush *brush, bool outerRule) {
-    return brush &&
-           std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &rule) {
-             return rule.outer == outerRule && rule.targetNone;
-           });
+    return brush && std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &r) { return r.outer == outerRule && r.targetNone; });
   };
-
   const auto findRule = [](const GroundBrush *brush, bool outerRule,
                            const GroundBrush *other) -> const BorderRule * {
-    if (!brush) {
-      return nullptr;
-    }
-
+    if (!brush) return nullptr;
     const auto otherName = other ? GroundBrush::normalizeName(other->getName()) : std::string{};
     for (const auto &rule : brush->borderRules_) {
-      if (rule.outer != outerRule) {
-        continue;
-      }
-
+      if (rule.outer != outerRule) continue;
       if (!other) {
-        if (rule.targetNone) {
-          return &rule;
-        }
+        if (rule.targetNone) return &rule;
         continue;
       }
-
-      if (rule.targetNone) {
-        continue;
-      }
-
+      if (rule.targetNone) continue;
       const auto targetName = GroundBrush::normalizeName(rule.targetName);
-      if (targetName.empty() || targetName == otherName || targetName == "all") {
-        return &rule;
-      }
+      if (targetName.empty() || targetName == otherName || targetName == "all") return &rule;
     }
-
     return nullptr;
   };
 
@@ -207,64 +221,43 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
 
   const auto addEdgeItems = [&](const BorderBlock &block, EdgeType edge,
                                 const GroundBrush *ownerBrush) {
-    if (!block.hasItemsFor(edge)) {
-      return false;
-    }
-
+    if (!block.hasItemsFor(edge)) return false;
     const auto itemId = static_cast<uint16_t>(block.getRandomItem(edge, registry_.getRng()));
-    if (itemId == 0) {
-      return false;
+    if (itemId == 0) return false;
+
+    // Ground-equivalent border variants replace tile->ground instead of stacking.
+    if (auto *ground = tile.getGround(); ground && !ground->isInvalidOtbmItem()) {
+      const auto *borderType = resolveTypeById(itemId);
+      const uint16_t borderBaseId =
+          (borderType && borderType->isGround()) ? borderType->border_base_ground_id : uint16_t{0};
+      if (borderBaseId != 0 &&
+          (ground->getServerId() == borderBaseId || getBorderBaseGroundId(ground) == borderBaseId)) {
+        setItemIdPreservingOwner(ground, itemId);
+        return true;
+      }
     }
 
-    DrawContext borderCtx;
-    borderCtx.clientData = registry_.getClientDataService();
-    borderCtx.brushRegistry = &registry_;
-    borderCtx.ownerBrushId = registry_.getBrushId(ownerBrush);
-    tile.insertItem(0, Types::createTypedItem(borderCtx, itemId));
+    tile.insertItem(0, Types::createTypedItem(makeBorderCtx(ownerBrush), itemId));
     return true;
   };
 
   const auto addEdgeWithFallback = [&](const BorderBlock &block, EdgeType edge,
                                        const GroundBrush *ownerBrush) {
-    if (addEdgeItems(block, edge, ownerBrush)) {
-      return;
-    }
-
-    switch (edge) {
-    case EdgeType::DNW:
-      if (block.hasItemsFor(EdgeType::W) && block.hasItemsFor(EdgeType::N)) {
-        addEdgeItems(block, EdgeType::W, ownerBrush);
-        addEdgeItems(block, EdgeType::N, ownerBrush);
+    if (addEdgeItems(block, edge, ownerBrush)) return;
+    static constexpr std::array<std::tuple<EdgeType, EdgeType, EdgeType>, 4> kFallbacks{{
+        {EdgeType::DNW, EdgeType::W, EdgeType::N},
+        {EdgeType::DNE, EdgeType::E, EdgeType::N},
+        {EdgeType::DSW, EdgeType::S, EdgeType::W},
+        {EdgeType::DSE, EdgeType::S, EdgeType::E},
+    }};
+    for (const auto &[diag, h1, h2] : kFallbacks) {
+      if (edge == diag && block.hasItemsFor(h1) && block.hasItemsFor(h2)) {
+        addEdgeItems(block, h1, ownerBrush);
+        addEdgeItems(block, h2, ownerBrush);
+        return;
       }
-      break;
-    case EdgeType::DNE:
-      if (block.hasItemsFor(EdgeType::E) && block.hasItemsFor(EdgeType::N)) {
-        addEdgeItems(block, EdgeType::E, ownerBrush);
-        addEdgeItems(block, EdgeType::N, ownerBrush);
-      }
-      break;
-    case EdgeType::DSW:
-      if (block.hasItemsFor(EdgeType::S) && block.hasItemsFor(EdgeType::W)) {
-        addEdgeItems(block, EdgeType::S, ownerBrush);
-        addEdgeItems(block, EdgeType::W, ownerBrush);
-      }
-      break;
-    case EdgeType::DSE:
-      if (block.hasItemsFor(EdgeType::S) && block.hasItemsFor(EdgeType::E)) {
-        addEdgeItems(block, EdgeType::S, ownerBrush);
-        addEdgeItems(block, EdgeType::E, ownerBrush);
-      }
-      break;
-    default:
-      break;
     }
   };
-
-  const auto pos = tile.getPosition();
-  const auto *borderBrush = GroundBrush::resolveGroundBrush(registry_, tile);
-  if (tile.hasGround() && !borderBrush) {
-    return;
-  }
 
   std::array<NeighborState, kNeighborOffsets.size()> neighbors {};
   for (size_t index = 0; index < kNeighborOffsets.size(); ++index) {
@@ -368,110 +361,112 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
     }
   }
 
-  auto updateItemType = [this](Domain::Item *item, uint16_t itemId,
-                               const GroundBrush *ownerBrush) {
-    if (!item) {
-      return;
-    }
-
-    item->setServerId(itemId);
+  auto updateItemType = [&](Domain::Item *item, uint16_t itemId,
+                            const GroundBrush *ownerBrush) {
+    if (!item) return;
+    setItemIdPreservingOwner(item, itemId);
     item->setOwnerBrushId(registry_.getBrushId(ownerBrush));
-    if (const auto *clientData = registry_.getClientDataService()) {
-      if (const auto *itemType = clientData->getItemTypeByServerId(itemId)) {
-        item->setType(itemType);
-        item->setClientId(itemType->client_id);
-      }
-    }
   };
 
   const auto isBorderLikeItem = [this](const Domain::Item *item) {
-    if (!item) {
-      return false;
-    }
-
-    if (registry_.getBorderItemMetadata(item->getServerId()) != nullptr) {
-      return true;
-    }
-
-    const GroundBrush *groundBrush = nullptr;
+    if (!item) return false;
+    if (registry_.getBorderItemMetadata(item->getServerId()) != nullptr) return true;
     for (auto *b : registry_.getBrushesForItem(item->getServerId())) {
       if (auto *gb = dynamic_cast<const GroundBrush *>(b)) {
-        groundBrush = gb;
-        break;
+        return gb->isBorderItem(item->getServerId());
       }
     }
-    return groundBrush && groundBrush->isBorderItem(item->getServerId());
+    return false;
+  };
+  const auto matchesSpecific = [&](const Domain::Item *item,
+                                   const SpecificCaseBlock &sc) {
+    const auto &itemsToMatch = sc.getItemsToMatch();
+    if (sc.getMatchGroup() != 0) {
+      if (const auto *md = registry_.getBorderItemMetadata(item->getServerId());
+          md && md->group == sc.getMatchGroup() &&
+          md->alignment == sc.getGroupMatchAlignment()) {
+        return true;
+      }
+    }
+    return std::ranges::find(itemsToMatch, item->getServerId()) != itemsToMatch.end();
   };
 
   for (const auto &specificCaseWorkItem : specificCases) {
-    const auto *specificCase = specificCaseWorkItem.specificCase;
-    if (!specificCase) {
-      continue;
-    }
-
-    const auto &itemsToMatch = specificCase->getItemsToMatch();
-    if (itemsToMatch.empty()) {
-      continue;
-    }
+    const auto *sc = specificCaseWorkItem.specificCase;
+    if (!sc || sc->getItemsToMatch().empty()) continue;
+    const auto &itemsToMatch = sc->getItemsToMatch();
 
     size_t matches = 0;
+    if (const auto *ground = tile.getGround();
+        ground && !ground->isInvalidOtbmItem() && isBorderLikeItem(ground) &&
+        matchesSpecific(ground, *sc)) {
+      ++matches;
+    }
     for (size_t index = 0; index < tile.getItemCount(); ++index) {
       const auto *item = tile.getItem(index);
-      if (!isBorderLikeItem(item)) {
-        continue;
-      }
+      if (isBorderLikeItem(item) && matchesSpecific(item, *sc)) ++matches;
+    }
+    if (matches < sc->getRequiredMatchCount()) continue;
 
-      if (specificCase->getMatchGroup() != 0) {
-        if (const auto *metadata =
-                registry_.getBorderItemMetadata(item->getServerId());
-            metadata && metadata->group == specificCase->getMatchGroup() &&
-            metadata->alignment == specificCase->getGroupMatchAlignment()) {
-          ++matches;
-          continue;
+    bool replaced = sc->isDeleteAll();
+    uint16_t pendingOverlayBorder = 0;
+    if (auto *ground = tile.getGround();
+        ground && !ground->isInvalidOtbmItem() && isBorderLikeItem(ground) &&
+        matchesSpecific(ground, *sc)) {
+      const uint16_t groundBaseId = getBorderBaseGroundId(ground);
+      if (!replaced && sc->getToReplaceId() != 0 &&
+          ground->getServerId() == sc->getToReplaceId() && sc->getWithId() != 0) {
+        const auto withId = static_cast<uint16_t>(sc->getWithId());
+        const auto *withType = resolveTypeById(withId);
+        if (withType && withType->isGround()) {
+          setItemIdPreservingOwner(ground, withId);
+        } else {
+          if (groundBaseId != 0) setItemIdPreservingOwner(ground, groundBaseId);
+          pendingOverlayBorder = withId;
         }
-      }
-
-      if (std::ranges::find(itemsToMatch, item->getServerId()) !=
-          itemsToMatch.end()) {
-        ++matches;
+        replaced = true;
+      } else if ((sc->isDeleteAll() || !sc->keepBorder()) && groundBaseId != 0) {
+        setItemIdPreservingOwner(ground, groundBaseId);
       }
     }
 
-    if (matches < specificCase->getRequiredMatchCount()) {
-      continue;
-    }
-
-    bool replaced = specificCase->isDeleteAll();
     size_t index = 0;
     while (index < tile.getItemCount()) {
       auto *item = tile.getItem(index);
-      if (!isBorderLikeItem(item)) {
+      if (!isBorderLikeItem(item) ||
+          std::ranges::find(itemsToMatch, item->getServerId()) == itemsToMatch.end()) {
         ++index;
         continue;
       }
-
-      if (std::ranges::find(itemsToMatch, item->getServerId()) ==
-          itemsToMatch.end()) {
-        ++index;
-        continue;
-      }
-
-      if (!replaced && specificCase->getToReplaceId() != 0 &&
-          item->getServerId() == specificCase->getToReplaceId() &&
-          specificCase->getWithId() != 0) {
-        updateItemType(item, static_cast<uint16_t>(specificCase->getWithId()),
+      if (!replaced && sc->getToReplaceId() != 0 &&
+          item->getServerId() == sc->getToReplaceId() && sc->getWithId() != 0) {
+        updateItemType(item, static_cast<uint16_t>(sc->getWithId()),
                        specificCaseWorkItem.ownerBrush);
         replaced = true;
         ++index;
         continue;
       }
-
-      if (specificCase->isDeleteAll() || !specificCase->keepBorder()) {
+      if (sc->isDeleteAll() || !sc->keepBorder()) {
         tile.removeItem(index);
         continue;
       }
-
       ++index;
+    }
+
+    if (pendingOverlayBorder != 0) {
+      bool exists = false;
+      for (size_t i = 0; i < tile.getItemCount(); ++i) {
+        if (const auto *existing = tile.getItem(i);
+            existing && existing->getServerId() == pendingOverlayBorder) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) {
+        tile.insertItem(0, Types::createTypedItem(
+                               makeBorderCtx(specificCaseWorkItem.ownerBrush),
+                               pendingOverlayBorder));
+      }
     }
   }
 }

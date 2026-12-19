@@ -81,10 +81,36 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
     }
   }
 
-  for (auto *brush : registry.getBrushesForItem(ground->getServerId())) {
+  const uint16_t groundId = ground->getServerId();
+  for (auto *brush : registry.getBrushesForItem(groundId)) {
     if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
-        groundBrush && groundBrush->hasDrawableGroundItem(ground->getServerId())) {
+        groundBrush && groundBrush->hasDrawableGroundItem(groundId)) {
       return groundBrush;
+    }
+  }
+
+  // Ground-equivalent border variants (e.g. 364 -> 101) live directly in
+  // tile->ground when loaded from OTBM without brush IDs.
+  if (!ground->isInvalidOtbmItem()) {
+    const auto *groundType = ground->getType();
+    if (!groundType && registry.getClientDataService()) {
+      groundType = registry.getClientDataService()->getItemTypeByServerId(groundId);
+    }
+    if (groundType && groundType->isGround()) {
+      uint16_t baseGroundId = groundType->border_base_ground_id;
+      if (baseGroundId == 0) {
+        if (const auto *metadata = registry.getBorderItemMetadata(groundId)) {
+          baseGroundId = metadata->groundEquivalent;
+        }
+      }
+      if (baseGroundId != 0) {
+        for (auto *brush : registry.getBrushesForItem(baseGroundId)) {
+          if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
+              groundBrush && groundBrush->hasDrawableGroundItem(baseGroundId)) {
+            return groundBrush;
+          }
+        }
+      }
     }
   }
 

@@ -3,43 +3,33 @@
 #include "../Compression/GzipCodec.h"
 #include "../NodeFileReader.h"
 #include "../NodeFileWriter.h"
+#include "../SidecarPathUtils.h"
 #include "Domain/ItemDefinitionStore.h"
-#include <spdlog/spdlog.h>
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <spdlog/spdlog.h>
 #include <string_view>
 #include <vector>
 
 namespace MapEditor::IO {
-
 namespace {
 
-// Helper to convert a single ID
-uint32_t convertId(uint32_t id, ConversionDirection direction, 
-                   const Domain::ItemDefinitionStore* client_data,
-                   size_t& converted, size_t& skipped) {
-    if (id == 0 || !client_data) {
-        return id;
-    }
-    
-    if (direction == ConversionDirection::ServerToClient) {
-        const auto* type = client_data->getItemTypeByServerId(id);
-        if (type && type->client_id > 0) {
-            converted++;
-            return type->client_id;
-        }
-    } else {
-        const auto* type = client_data->getItemTypeByClientId(id);
-        if (type && type->server_id > 0) {
-            converted++;
-            return type->server_id;
-        }
-    }
-    
-    skipped++;
-    return id;
-}
+constexpr int kMaxConvertDepth = 512;
+
+enum class AttrMapWireType : uint8_t { String = 1, Integer = 2, Float = 3, Boolean = 4, Double = 5 };
+
+struct ConvertContext {
+    ConversionDirection direction = ConversionDirection::ServerToClient;
+    const Domain::ItemDefinitionStore* client_data = nullptr;
+    uint32_t otbm_version = 0;
+    bool root_version_parsed = false;
+    size_t items_converted = 0;
+    size_t items_skipped = 0;
+    std::string error;
+    std::vector<std::string> warnings;
+    [[nodiscard]] bool isV4() const noexcept { return otbm_version == static_cast<uint32_t>(OtbmVersion::V4); }
+};
 
 struct AttrMapEntry {
     std::string key;
@@ -48,99 +38,121 @@ struct AttrMapEntry {
 };
 
 struct ParsedItemAttrs {
-    std::string_view prefix;
-    std::string_view suffix;
+    std::string_view prefix, suffix;
     std::vector<AttrMapEntry> entries;
     bool has_attr_map = false;
 };
 
+const Domain::ItemType* lookupInputItemType(uint32_t id, const ConvertContext& ctx) {
+    if (id == 0 || !ctx.client_data) return nullptr;
+    return ctx.direction == ConversionDirection::ServerToClient
+               ? ctx.client_data->getItemTypeByServerId(id)
+               : ctx.client_data->getItemTypeByClientId(id);
+}
+
+uint32_t convertId(uint32_t id, ConvertContext& ctx) {
+    if (id == 0 || !ctx.client_data) return id;
+    if (ctx.direction == ConversionDirection::ServerToClient) {
+        if (const auto* t = ctx.client_data->getItemTypeByServerId(id); t && t->client_id > 0) {
+            ctx.items_converted++;
+            return t->client_id;
+        }
+    } else if (const auto* t = ctx.client_data->getItemTypeByClientId(id); t && t->server_id > 0) {
+        ctx.items_converted++;
+        return t->server_id;
+    }
+    ctx.items_skipped++;
+    return id;
+}
+
+bool needsV1InlineCount(uint32_t id, const ConvertContext& ctx) {
+    if (ctx.otbm_version != static_cast<uint32_t>(OtbmVersion::V1)) return false;
+    const auto* t = lookupInputItemType(id, ctx);
+    return t && (t->isStackable() || t->isSplash() || t->isFluidContainer());
+}
+
 template <typename T>
-bool readPod(std::string_view buf, size_t& offset, T& out) {
-    if (offset > buf.size() || sizeof(T) > buf.size() - offset) return false;
-    std::memcpy(&out, buf.data() + offset, sizeof(T));
-    offset += sizeof(T);
+bool readPod(std::string_view buf, size_t& off, T& out) {
+    if (off > buf.size() || sizeof(T) > buf.size() - off) return false;
+    std::memcpy(&out, buf.data() + off, sizeof(T));
+    off += sizeof(T);
     return true;
 }
 
-bool readStr16(std::string_view buf, size_t& offset, std::string* out) {
+bool readStr16(std::string_view buf, size_t& off, std::string* out) {
     uint16_t len = 0;
-    if (!readPod(buf, offset, len) || len > buf.size() - offset) return false;
-    if (out) out->assign(buf.data() + offset, len);
-    offset += len;
+    if (!readPod(buf, off, len) || len > buf.size() - off) return false;
+    if (out) out->assign(buf.data() + off, len);
+    off += len;
     return true;
 }
 
-size_t fixedAttrBytes(OtbmAttribute attr) {
+// Item attributes ONLY (never called inside Tile attribute loop!)
+size_t fixedItemAttrBytes(OtbmAttribute attr) {
     switch (attr) {
-        case OtbmAttribute::Count:
-        case OtbmAttribute::RuneCharges:
-        case OtbmAttribute::HouseDoorId:
-        case OtbmAttribute::Tier:
-            return 1;
-        case OtbmAttribute::Charges:
-        case OtbmAttribute::ActionId:
-        case OtbmAttribute::UniqueId:
-        case OtbmAttribute::DepotId:
-            return 2;
-        case OtbmAttribute::Duration:
-        case OtbmAttribute::DecayingState:
-        case OtbmAttribute::WrittenDate:
-        case OtbmAttribute::SleeperGuid:
-        case OtbmAttribute::SleepStart:
-            return 4;
-        case OtbmAttribute::TeleportDest:
-            return 5;
-        case OtbmAttribute::PodiumOutfit:
-            return 15;
-        default:
-            return 0;
+        case OtbmAttribute::Count: case OtbmAttribute::RuneCharges:
+        case OtbmAttribute::HouseDoorId: case OtbmAttribute::Tier:
+        case OtbmAttribute::DecayingState: return 1;
+        case OtbmAttribute::Charges: case OtbmAttribute::ActionId:
+        case OtbmAttribute::UniqueId: case OtbmAttribute::DepotId: return 2;
+        case OtbmAttribute::Duration: case OtbmAttribute::WrittenDate:
+        case OtbmAttribute::SleeperGuid: case OtbmAttribute::SleepStart: return 4;
+        case OtbmAttribute::TeleportDest: return 5;
+        case OtbmAttribute::PodiumOutfit: return 15;
+        default: return 0;
     }
 }
 
-bool parseAttrMapRaw(std::string_view buf, size_t& offset, std::vector<AttrMapEntry>& entries) {
+bool parseAttrMapRaw(std::string_view buf, size_t& off, std::vector<AttrMapEntry>& entries) {
     uint16_t count = 0;
-    if (!readPod(buf, offset, count)) return false;
+    if (!readPod(buf, off, count)) return false;
     entries.clear();
     entries.reserve(count);
     for (uint16_t i = 0; i < count; ++i) {
-        AttrMapEntry entry;
-        if (!readStr16(buf, offset, &entry.key) || !readPod(buf, offset, entry.type)) return false;
-        const size_t val_start = offset;
-        if (entry.type == 1) {
+        AttrMapEntry e;
+        if (!readStr16(buf, off, &e.key) || !readPod(buf, off, e.type)) return false;
+        const size_t val_start = off;
+        if (e.type == static_cast<uint8_t>(AttrMapWireType::String)) {
             uint32_t len = 0;
-            if (!readPod(buf, offset, len) || len > buf.size() - offset) return false;
-            offset += len;
+            if (!readPod(buf, off, len) || len > buf.size() - off) return false;
+            off += len;
         } else {
-            const size_t sz = (entry.type == 2 || entry.type == 3) ? 4 : (entry.type == 4 ? 8 : (entry.type == 5 ? 1 : 0));
-            if (sz == 0 || sz > buf.size() - offset) return false;
-            offset += sz;
+            const auto wt = static_cast<AttrMapWireType>(e.type);
+            const size_t sz = (wt == AttrMapWireType::Integer || wt == AttrMapWireType::Float) ? 4
+                            : (wt == AttrMapWireType::Boolean ? 1 : (wt == AttrMapWireType::Double ? 8 : 0));
+            if (sz == 0 || sz > buf.size() - off) return false;
+            off += sz;
         }
-        entry.raw_value.assign(buf.data() + val_start, offset - val_start);
-        entries.push_back(std::move(entry));
+        e.raw_value.assign(buf.data() + val_start, off - val_start);
+        entries.push_back(std::move(e));
     }
     return true;
 }
 
 bool scanItemAttributes(std::string_view raw, ParsedItemAttrs& out) {
-    size_t offset = 0;
-    while (offset < raw.size()) {
-        const size_t attr_start = offset;
+    out = {};
+    size_t off = 0;
+    while (off < raw.size()) {
+        const size_t attr_start = off;
         uint8_t raw_attr = 0;
-        if (!readPod(raw, offset, raw_attr)) return false;
+        if (!readPod(raw, off, raw_attr)) return false;
         const auto attr = static_cast<OtbmAttribute>(raw_attr);
-        if (const size_t fixed = fixedAttrBytes(attr); fixed > 0) {
-            if (fixed > raw.size() - offset) return false;
-            offset += fixed;
-        } else if (attr == OtbmAttribute::Text || attr == OtbmAttribute::Desc || attr == OtbmAttribute::WrittenBy) {
-            if (!readStr16(raw, offset, nullptr)) return false;
+        if (const size_t fixed = fixedItemAttrBytes(attr); fixed > 0) {
+            if (fixed > raw.size() - off) return false;
+            off += fixed;
+        } else if (attr == OtbmAttribute::Text || attr == OtbmAttribute::Desc ||
+                   attr == OtbmAttribute::WrittenBy) {
+            if (!readStr16(raw, off, nullptr)) return false;
         } else if (attr == OtbmAttribute::AttributeMap) {
-            if (!parseAttrMapRaw(raw, offset, out.entries)) return false;
+            if (!parseAttrMapRaw(raw, off, out.entries)) return false;
             out.prefix = raw.substr(0, attr_start);
-            out.suffix = raw.substr(offset);
+            out.suffix = raw.substr(off);
             out.has_attr_map = true;
             return true;
         } else {
-            out.prefix = raw;
+            // Stop before the unknown attribute so AttributeMap is never appended after it.
+            out.prefix = raw.substr(0, attr_start);
+            out.suffix = raw.substr(attr_start);
             return true;
         }
     }
@@ -151,27 +163,32 @@ bool scanItemAttributes(std::string_view raw, ParsedItemAttrs& out) {
 void setServerIdEntry(std::vector<AttrMapEntry>& entries, uint32_t id) {
     std::string raw(sizeof(id), '\0');
     std::memcpy(raw.data(), &id, sizeof(id));
-    for (auto& entry : entries) {
-        if (entry.key == "serverId") {
-            entry.type = 2;
-            entry.raw_value = std::move(raw);
+    for (auto& e : entries) {
+        if (e.key == "serverId") {
+            e.type = static_cast<uint8_t>(AttrMapWireType::Integer);
+            e.raw_value = std::move(raw);
             return;
         }
     }
-    entries.insert(entries.begin(), AttrMapEntry{"serverId", 2, std::move(raw)});
+    entries.insert(entries.begin(),
+                   AttrMapEntry{"serverId", static_cast<uint8_t>(AttrMapWireType::Integer), std::move(raw)});
 }
 
-void writeParsedItemAttrs(NodeFileWriteHandle& writer, const ParsedItemAttrs& parsed) {
+void writeParsedItemAttrs(NodeFileWriteHandle& writer, const ParsedItemAttrs& parsed, ConvertContext& ctx) {
+    if (parsed.entries.size() > 0xFFFF) {
+        ctx.error = "AttributeMap entry count exceeds 65535 during OTBM ID conversion";
+        return;
+    }
     if (!parsed.prefix.empty()) {
         writer.writeRAW(reinterpret_cast<const uint8_t*>(parsed.prefix.data()), parsed.prefix.size());
     }
     if (!parsed.entries.empty()) {
         writer.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap));
         writer.writeU16(static_cast<uint16_t>(parsed.entries.size()));
-        for (const auto& entry : parsed.entries) {
-            writer.writeString(entry.key);
-            writer.writeU8(entry.type);
-            writer.writeRAW(entry.raw_value);
+        for (const auto& e : parsed.entries) {
+            writer.writeString(e.key);
+            writer.writeU8(e.type);
+            if (!e.raw_value.empty()) writer.writeRAW(e.raw_value);
         }
     }
     if (!parsed.suffix.empty()) {
@@ -179,32 +196,46 @@ void writeParsedItemAttrs(NodeFileWriteHandle& writer, const ParsedItemAttrs& pa
     }
 }
 
-void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer,
-                     ConversionDirection direction, const Domain::ItemDefinitionStore* client_data,
-                     size_t& converted, size_t& skipped) {
+void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertContext& ctx) {
     uint16_t item_id = 0;
     if (!node->getU16(item_id)) return;
 
     std::string remaining_data;
-    if (const size_t remaining = node->bytesRemaining(); remaining > 0) {
-        node->getRAW(remaining_data, remaining);
-    }
+    if (const size_t rem = node->bytesRemaining(); rem > 0) node->getRAW(remaining_data, rem);
 
     if (item_id != 0) {
-        const uint32_t new_id = convertId(item_id, direction, client_data, converted, skipped);
+        const uint32_t new_id = convertId(item_id, ctx);
         if (new_id <= 0xFFFF) {
             writer.writeU16(static_cast<uint16_t>(new_id));
             if (!remaining_data.empty()) writer.writeRAW(remaining_data);
             return;
         }
-        writer.writeU16(0);
-        ParsedItemAttrs parsed;
-        if (scanItemAttributes(remaining_data, parsed)) {
-            setServerIdEntry(parsed.entries, new_id);
-            writeParsedItemAttrs(writer, parsed);
-        } else if (!remaining_data.empty()) {
-            writer.writeRAW(remaining_data);
+        if (!ctx.isV4()) {
+            ctx.error = "Converted item ID " + std::to_string(new_id) +
+                        " exceeds 65535 on a non-V4 OTBM file (cannot emit V4 AttributeMap)";
+            return;
         }
+        // Validate attributes BEFORE emitting u16(0).
+        ParsedItemAttrs parsed;
+        if (!scanItemAttributes(remaining_data, parsed)) {
+            ctx.error = "Cannot promote item ID " + std::to_string(item_id) + " -> " +
+                        std::to_string(new_id) + ": malformed item attributes";
+            return;
+        }
+        setServerIdEntry(parsed.entries, new_id);
+        if (parsed.entries.size() > 0xFFFF) {
+            ctx.error = "AttributeMap entry count exceeds 65535 while promoting item ID " + std::to_string(new_id);
+            return;
+        }
+        writer.writeU16(0);
+        writeParsedItemAttrs(writer, parsed, ctx);
+        return;
+    }
+
+    if (!ctx.isV4()) {
+        ctx.items_skipped++;
+        writer.writeU16(0);
+        if (!remaining_data.empty()) writer.writeRAW(remaining_data);
         return;
     }
 
@@ -212,160 +243,174 @@ void processItemNode(BinaryNode* node, NodeFileWriteHandle& writer,
     uint32_t ext_id = 0;
     bool found_ext_id = false;
     if (scanItemAttributes(remaining_data, parsed) && parsed.has_attr_map) {
-        for (const auto& entry : parsed.entries) {
-            if (entry.key == "serverId" && entry.type == 2 && entry.raw_value.size() == 4) {
-                std::memcpy(&ext_id, entry.raw_value.data(), sizeof(ext_id));
+        for (const auto& e : parsed.entries) {
+            if (e.key == "serverId" && e.type == static_cast<uint8_t>(AttrMapWireType::Integer) &&
+                e.raw_value.size() == 4) {
+                std::memcpy(&ext_id, e.raw_value.data(), sizeof(ext_id));
                 found_ext_id = (ext_id > 0);
                 break;
             }
         }
     }
-
     if (!found_ext_id) {
         writer.writeU16(0);
         if (!remaining_data.empty()) writer.writeRAW(remaining_data);
         return;
     }
 
-    const uint32_t new_id = convertId(ext_id, direction, client_data, converted, skipped);
+    const uint32_t new_id = convertId(ext_id, ctx);
     if (new_id <= 0xFFFF) {
-        writer.writeU16(static_cast<uint16_t>(new_id));
         std::erase_if(parsed.entries, [](const AttrMapEntry& e) { return e.key == "serverId"; });
+        writer.writeU16(static_cast<uint16_t>(new_id));
     } else {
-        writer.writeU16(0);
         setServerIdEntry(parsed.entries, new_id);
-    }
-    writeParsedItemAttrs(writer, parsed);
-}
-
-// Recursive node processor that copies nodes while converting item IDs
-void processNode(BinaryNode* node, NodeFileWriteHandle& writer, 
-                 ConversionDirection direction, const Domain::ItemDefinitionStore* client_data,
-                 size_t& converted, size_t& skipped, uint8_t parent_type) {
-    
-    // Read the node type (first byte after node start)
-    uint8_t node_type;
-    if (!node->getU8(node_type)) {
-        return;
-    }
-    
-    writer.startNode(node_type);
-    
-    // Handle different node types
-    if (node_type == static_cast<uint8_t>(OtbmNode::Item)) {
-        processItemNode(node, writer, direction, client_data, converted, skipped);
-    } 
-    else if (node_type == static_cast<uint8_t>(OtbmNode::Tile) ||
-             node_type == static_cast<uint8_t>(OtbmNode::HouseTile)) {
-        // Tile nodes have: x_offset, y_offset, [house_id for HouseTile], then attributes
-        // We need to parse attributes to find inline items (OtbmAttribute::Item)
-        
-        uint8_t x_offset, y_offset;
-        if (!node->getU8(x_offset) || !node->getU8(y_offset)) {
-            writer.endNode();
+        if (parsed.entries.size() > 0xFFFF) {
+            ctx.error = "AttributeMap entry count exceeds 65535 while converting item ID " + std::to_string(new_id);
             return;
         }
-        writer.writeU8(x_offset);
-        writer.writeU8(y_offset);
-        
-        if (node_type == static_cast<uint8_t>(OtbmNode::HouseTile)) {
-            uint32_t house_id;
-            if (node->getU32(house_id)) {
-                writer.writeU32(house_id);
+        writer.writeU16(0);
+    }
+    writeParsedItemAttrs(writer, parsed, ctx);
+}
+
+void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& writer, ConvertContext& ctx) {
+    uint8_t x_off = 0, y_off = 0;
+    if (!node->getU8(x_off) || !node->getU8(y_off)) return;
+    writer.writeU8(x_off);
+    writer.writeU8(y_off);
+
+    if (node_type == static_cast<uint8_t>(OtbmNode::HouseTile)) {
+        uint32_t house_id = 0;
+        if (!node->getU32(house_id)) return;
+        writer.writeU32(house_id);
+    }
+
+    std::vector<uint32_t> extended_inline_items;
+    uint8_t raw_attr = 0;
+    // Strict tile-only attribute loop (never invokes item attribute helpers).
+    while (node->bytesRemaining() > 0 && node->getU8(raw_attr)) {
+        const auto attr = static_cast<OtbmAttribute>(raw_attr);
+        if (attr == OtbmAttribute::TileFlags) {
+            uint32_t flags = 0;
+            if (!node->getU32(flags)) {
+                ctx.error = "Truncated TileFlags attribute in tile node";
+                return;
             }
-        }
-        
-        std::vector<uint32_t> extended_inline_items;
-        uint8_t raw_attr = 0;
-        while (node->bytesRemaining() > 0 && node->getU8(raw_attr)) {
-            const auto attr = static_cast<OtbmAttribute>(raw_attr);
-            if (attr == OtbmAttribute::Item) {
-                uint16_t item_id = 0;
-                if (node->getU16(item_id)) {
-                    const uint32_t new_id = convertId(item_id, direction, client_data, converted, skipped);
-                    if (new_id > 0xFFFF) {
-                        extended_inline_items.push_back(new_id);
-                    } else {
-                        writer.writeU8(raw_attr);
-                        writer.writeU16(static_cast<uint16_t>(new_id));
-                    }
+            writer.writeU8(raw_attr);
+            writer.writeU32(flags);
+        } else if (attr == OtbmAttribute::Item) {
+            uint16_t item_id = 0;
+            if (!node->getU16(item_id)) {
+                ctx.error = "Truncated inline Item attribute in tile node";
+                return;
+            }
+            uint8_t v1_count = 0;
+            const bool has_v1_count = needsV1InlineCount(item_id, ctx);
+            if (has_v1_count && !node->getU8(v1_count)) {
+                ctx.error = "Truncated V1 inline item count in tile node";
+                return;
+            }
+            const uint32_t new_id = convertId(item_id, ctx);
+            if (new_id > 0xFFFF) {
+                if (!ctx.isV4()) {
+                    ctx.error = "Converted inline item ID " + std::to_string(new_id) +
+                                " exceeds 65535 on a non-V4 OTBM file (cannot emit V4 AttributeMap)";
+                    return;
                 }
-            } else if (attr == OtbmAttribute::TileFlags) {
-                writer.writeU8(raw_attr);
-                uint32_t flags = 0;
-                if (node->getU32(flags)) writer.writeU32(flags);
-            } else if (const size_t fixed = fixedAttrBytes(attr); fixed > 0) {
-                writer.writeU8(raw_attr);
-                std::string data;
-                if (node->getRAW(data, fixed)) writer.writeRAW(data);
-            } else if (attr == OtbmAttribute::Text || attr == OtbmAttribute::Desc ||
-                       attr == OtbmAttribute::Description || attr == OtbmAttribute::ExtFile ||
-                       attr == OtbmAttribute::ExtSpawnFile || attr == OtbmAttribute::ExtHouseFile ||
-                       attr == OtbmAttribute::ExtSpawnNpcFile || attr == OtbmAttribute::ExtZoneFile ||
-                       attr == OtbmAttribute::WrittenBy) {
-                writer.writeU8(raw_attr);
-                std::string str;
-                if (node->getString(str)) writer.writeString(str);
+                extended_inline_items.push_back(new_id);
             } else {
-                if (attr != OtbmAttribute::AttributeMap) {
-                    spdlog::trace("OtbmIdConverter: Unknown tile attribute {} at position, stopping", raw_attr);
-                }
                 writer.writeU8(raw_attr);
-                if (const size_t remaining = node->bytesRemaining(); remaining > 0) {
-                    std::string data;
-                    if (node->getRAW(data, remaining)) writer.writeRAW(data);
-                }
-                break;
+                writer.writeU16(static_cast<uint16_t>(new_id));
+                if (has_v1_count) writer.writeU8(v1_count);
             }
-        }
-        for (uint32_t ext_id : extended_inline_items) {
-            writer.startNode(static_cast<uint8_t>(OtbmNode::Item));
-            writer.writeU16(0);
-            writer.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap));
-            writer.writeU16(1);
-            writer.writeString("serverId");
-            writer.writeU8(2);
-            writer.writeU32(ext_id);
-            writer.endNode();
-        }
-    }
-    else {
-        // All other nodes: copy data as-is
-        size_t remaining = node->bytesRemaining();
-        if (remaining > 0) {
-            std::string data;
-            if (node->getRAW(data, remaining)) {
-                writer.writeRAW(data);
+        } else {
+            writer.writeU8(raw_attr);
+            if (const size_t rem = node->bytesRemaining(); rem > 0) {
+                std::string data;
+                if (node->getRAW(data, rem)) writer.writeRAW(data);
             }
+            break;
         }
     }
-    
-    // Process children recursively
-    for (auto& child : node->children()) {
-        processNode(&child, writer, direction, client_data, converted, skipped, node_type);
+
+    for (uint32_t ext_id : extended_inline_items) {
+        writer.startNode(static_cast<uint8_t>(OtbmNode::Item));
+        writer.writeU16(0);
+        writer.writeU8(static_cast<uint8_t>(OtbmAttribute::AttributeMap));
+        writer.writeU16(1);
+        writer.writeString("serverId");
+        writer.writeU8(static_cast<uint8_t>(AttrMapWireType::Integer));
+        writer.writeU32(ext_id);
+        writer.endNode();
     }
-    
+}
+
+void copyRemaining(BinaryNode* node, NodeFileWriteHandle& writer) {
+    if (const size_t rem = node->bytesRemaining(); rem > 0) {
+        std::string data;
+        if (node->getRAW(data, rem)) writer.writeRAW(data);
+    }
+}
+
+void processNode(BinaryNode* node, NodeFileWriteHandle& writer, ConvertContext& ctx, int depth) {
+    if (!ctx.error.empty()) return;
+    if (depth >= kMaxConvertDepth) {
+        ctx.error = "OTBM node nesting depth exceeded maximum (512)";
+        return;
+    }
+    uint8_t node_type = 0;
+    if (!node->getU8(node_type)) return;
+
+    writer.startNode(node_type);
+    if (depth == 0 && node_type == static_cast<uint8_t>(OtbmNode::RootHeader) && !ctx.root_version_parsed) {
+        uint32_t raw_version = 0;
+        if (node->getU32(raw_version)) {
+            ctx.otbm_version = (raw_version == 4 || raw_version == 5)
+                                   ? static_cast<uint32_t>(OtbmVersion::V5)
+                                   : raw_version;
+            ctx.root_version_parsed = true;
+            writer.writeU32(raw_version);
+        }
+        copyRemaining(node, writer);
+    } else if (node_type == static_cast<uint8_t>(OtbmNode::Item)) {
+        processItemNode(node, writer, ctx);
+    } else if (node_type == static_cast<uint8_t>(OtbmNode::Tile) ||
+               node_type == static_cast<uint8_t>(OtbmNode::HouseTile)) {
+        processTileNode(node, node_type, writer, ctx);
+    } else {
+        copyRemaining(node, writer);
+    }
+
+    if (ctx.error.empty()) {
+        for (auto& child : node->children()) {
+            processNode(&child, writer, ctx, depth + 1);
+            if (!ctx.error.empty()) break;
+        }
+    }
     writer.endNode();
+}
+
+bool isValidOtbmMagic(std::string_view magic) noexcept {
+    constexpr char kZero[4] = {0, 0, 0, 0};
+    return magic.size() == 4 && (magic == "OTBM" || std::memcmp(magic.data(), kZero, 4) == 0);
 }
 
 } // anonymous namespace
 
 OtbmConvertResult OtbmIdConverter::convert(
-    const std::filesystem::path& input_path,
-    const std::filesystem::path& output_path,
-    ConversionDirection direction,
-    const Domain::ItemDefinitionStore* client_data
-) {
+    const std::filesystem::path& input_path, const std::filesystem::path& output_path,
+    ConversionDirection direction, const Domain::ItemDefinitionStore* client_data) {
     OtbmConvertResult result;
-    
     if (!client_data) {
         result.error = "Client data required for conversion";
         return result;
     }
-    
+
     const bool is_gzip = GzipCodec::isGzipFile(input_path);
     std::vector<uint8_t> decompressed_input;
     std::unique_ptr<NodeFileReadHandle> reader;
+    std::string magic(4, '\0');
+    const std::vector<std::string> accepted{"OTBM", std::string(4, '\0')};
 
     if (is_gzip) {
         std::string gz_err;
@@ -373,16 +418,29 @@ OtbmConvertResult OtbmIdConverter::convert(
             result.error = gz_err;
             return result;
         }
-        auto mem = std::make_unique<MemoryNodeFileReadHandle>(
-            decompressed_input, std::vector<std::string>{"OTBM", std::string(4, '\0')});
+        if (decompressed_input.size() < 4) {
+            result.error = "Compressed OTBM input is shorter than 4-byte header";
+            return result;
+        }
+        std::memcpy(magic.data(), decompressed_input.data(), 4);
+        if (!isValidOtbmMagic(magic)) {
+            result.error = "Unrecognized OTBM file magic header";
+            return result;
+        }
+        auto mem = std::make_unique<MemoryNodeFileReadHandle>(decompressed_input, accepted);
         if (!mem->isOk()) {
             result.error = "Failed to open decompressed input: " + mem->getErrorMessage();
             return result;
         }
         reader = std::move(mem);
     } else {
-        auto disk = std::make_unique<DiskNodeFileReadHandle>(
-            input_path, std::vector<std::string>{"OTBM", std::string(4, '\0')});
+        std::ifstream magic_in(input_path, std::ios::binary);
+        if (!magic_in.is_open() || !magic_in.read(magic.data(), 4) || !isValidOtbmMagic(magic)) {
+            result.error = "Failed to read valid OTBM magic header from '" + fromUtf8Path(input_path) + "'";
+            return result;
+        }
+        magic_in.close();
+        auto disk = std::make_unique<DiskNodeFileReadHandle>(input_path, accepted);
         if (!disk->isOk()) {
             result.error = "Failed to open input file: " + disk->getErrorMessage();
             return result;
@@ -396,45 +454,34 @@ OtbmConvertResult OtbmIdConverter::convert(
         return result;
     }
 
-    if (is_gzip) {
-        NodeFileWriteHandle writer("OTBM");
-        if (!writer.isOk()) {
-            result.error = "Failed to initialize buffered writer";
-            return result;
-        }
-        processNode(root, writer, direction, client_data,
-                    result.items_converted, result.items_skipped, 0);
-        writer.close();
-        if (!writer.isOk()) {
-            result.error = "Error writing converted OTBM data";
-            return result;
-        }
-        const auto buffer = writer.takeBuffer();
-        std::string gz_err;
-        if (!GzipCodec::compressBufferToFile(output_path, buffer, gz_err)) {
-            result.error = gz_err;
-            return result;
-        }
-    } else {
-        NodeFileWriteHandle writer(output_path, "OTBM");
-        if (!writer.isOk()) {
-            result.error = "Failed to open output file for writing";
-            return result;
-        }
-        processNode(root, writer, direction, client_data,
-                    result.items_converted, result.items_skipped, 0);
-        writer.close();
-        if (!writer.isOk()) {
-            result.error = "Error writing output file";
-            return result;
-        }
+    NodeFileWriteHandle writer(output_path, magic, is_gzip);
+    if (!writer.isOk()) {
+        result.error = writer.getError().empty() ? "Failed to open output file for writing" : writer.getError();
+        return result;
     }
-    
+
+    ConvertContext ctx;
+    ctx.direction = direction;
+    ctx.client_data = client_data;
+    processNode(root, writer, ctx, 0);
+    writer.close();
+
+    result.items_converted = ctx.items_converted;
+    result.items_skipped = ctx.items_skipped;
+    result.warnings = std::move(ctx.warnings);
+
+    if (!ctx.error.empty()) {
+        result.error = std::move(ctx.error);
+        return result;
+    }
+    if (!writer.isOk()) {
+        result.error = writer.getError().empty() ? "Error writing output file" : writer.getError();
+        return result;
+    }
+
     result.success = true;
-    
     spdlog::info("OTBM ID conversion complete: {} items converted, {} skipped",
-                result.items_converted, result.items_skipped);
-    
+                 result.items_converted, result.items_skipped);
     return result;
 }
 

@@ -117,6 +117,10 @@ bool TilesetService::loadMaterials(const std::filesystem::path &dataPath) {
                                 tableLookup_.get(), carpetLookup_.get(),
                                 std::move(hooks));
   loaded_ = reader.load(materialsPath);
+  if (loaded_ && clientData_) {
+    brushRegistry_.bindGroundEquivalentIds(
+        clientData_->getMutableItemDefinitionStore());
+  }
   return loaded_;
 }
 

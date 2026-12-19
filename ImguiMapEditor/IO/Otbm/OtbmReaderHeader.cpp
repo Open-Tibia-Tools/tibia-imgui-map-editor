@@ -1,8 +1,9 @@
 #include "OtbmReader.h"
 #include "../Compression/GzipCodec.h"
-#include <filesystem>
+#include "../SidecarPathUtils.h"
+#include "OtbmFastOpaqueParser.h"
 #include <spdlog/spdlog.h>
-#include <string_view>
+#include <string>
 #include <vector>
 
 namespace MapEditor::IO {
@@ -11,25 +12,24 @@ namespace {
 constexpr size_t kHeaderPeekInitialBytes = 64 * 1024;
 constexpr size_t kHeaderPeekMaxBytes = 16 * 1024 * 1024;
 
-bool isSafeHeaderSidecarPath(const std::string &path_str) {
-  if (path_str.empty() || path_str.find("..") != std::string::npos) {
-    return false;
-  }
-  const std::filesystem::path p(std::u8string_view(
-      reinterpret_cast<const char8_t *>(path_str.data()), path_str.size()));
-  return !p.is_absolute() && !p.has_root_directory();
-}
-
-bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result) {
+bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
+                           bool &out_truncated) {
+  out_truncated = false;
   BinaryNode *root = file.getRootNode();
   if (!root) {
-    result.error = "Failed to read root node";
+    const std::string detail = file.getErrorMessage();
+    result.error = detail.empty() ? "Failed to read root node"
+                                  : ("Failed to read root node: " + detail);
+    if (file.getErrorCode() == NodeFileError::PrematureEnd) {
+      out_truncated = true;
+    }
     return false;
   }
 
   uint8_t type = 0;
   if (!root->getU8(type)) {
     result.error = "Failed to read root node type byte";
+    out_truncated = true;
     return false;
   }
 
@@ -42,6 +42,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result) {
   uint32_t raw_version = 0;
   if (!root->getU32(raw_version)) {
     result.error = "Failed to read OTBM version";
+    out_truncated = true;
     return false;
   }
   result.version.raw_version = raw_version;
@@ -50,11 +51,18 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result) {
           ? static_cast<uint32_t>(OtbmVersion::V5)
           : raw_version;
   result.version.otbm_version = version;
+  if (raw_version > 5u) {
+    OtbmFastDetail::appendOtbmWarning(
+        result.warnings, "Unsupported OTBM version " +
+                             std::to_string(raw_version) +
+                             ", attempting to read header anyway");
+  }
 
   uint16_t width = 0;
   uint16_t height = 0;
   if (!root->getU16(width) || !root->getU16(height)) {
     result.error = "Failed to read map dimensions";
+    out_truncated = true;
     return false;
   }
   result.version.width = width;
@@ -64,6 +72,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result) {
   uint32_t minor = 0;
   if (!root->getU32(major) || !root->getU32(minor)) {
     result.error = "Failed to read client version";
+    out_truncated = true;
     return false;
   }
 
@@ -74,64 +83,100 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result) {
   BinaryNode *mapDataNode = root->getChild();
   if (file.getErrorCode() == NodeFileError::PrematureEnd) {
     result.error = "Truncated map data header";
+    out_truncated = true;
     return false;
   }
 
   if (mapDataNode) {
     uint8_t mapDataType = 0;
-    if (mapDataNode->getU8(mapDataType) &&
-        mapDataType == static_cast<uint8_t>(OtbmNode::MapData)) {
-      bool done = false;
-      uint8_t attr = 0;
-      while (!done && mapDataNode->getU8(attr)) {
-        switch (attr) {
-        case static_cast<uint8_t>(OtbmAttribute::Description): {
-          std::string desc;
-          if (mapDataNode->getString(desc)) {
-            result.version.description = desc;
-          }
-          break;
+    if (!mapDataNode->getU8(mapDataType)) {
+      result.error = "Failed to read map data node type";
+      out_truncated = true;
+      return false;
+    }
+    if (mapDataType != static_cast<uint8_t>(OtbmNode::MapData)) {
+      result.error = "Expected MapData node, got: " + std::to_string(mapDataType);
+      return false;
+    }
+
+    auto readSidecar = [&](const char *label, std::string &res_field,
+                           std::string &ver_field,
+                           std::string *extra_res = nullptr,
+                           std::string *extra_ver = nullptr) -> bool {
+      std::string value;
+      if (!mapDataNode->getString(value)) {
+        result.error = std::string("Truncated ") + label + " attribute string";
+        out_truncated = true;
+        return false;
+      }
+      if (!isSafeSidecarPath(value)) {
+        OtbmFastDetail::appendOtbmWarning(
+            result.warnings,
+            std::string("Ignoring unsafe ") + label + " path '" + value + "'");
+        return true;
+      }
+      res_field = value;
+      ver_field = value;
+      if (extra_res && extra_ver) {
+        *extra_res = value;
+        *extra_ver = value;
+      }
+      return true;
+    };
+
+    bool done = false;
+    uint8_t attr = 0;
+    while (!done && mapDataNode->getU8(attr)) {
+      switch (attr) {
+      case static_cast<uint8_t>(OtbmAttribute::Description): {
+        std::string desc;
+        if (!mapDataNode->getString(desc)) {
+          result.error = "Truncated OTBM_ATTR_DESCRIPTION string";
+          out_truncated = true;
+          return false;
         }
-        case static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile): {
-          std::string spawn;
-          if (mapDataNode->getString(spawn) && isSafeHeaderSidecarPath(spawn)) {
-            result.version.spawn_file = spawn;
-            result.spawn_file = spawn;
-            if (version == static_cast<uint32_t>(OtbmVersion::V5)) {
-              result.version.monster_file = spawn;
-              result.monster_file = spawn;
-            }
-          }
-          break;
+        result.version.descriptions.push_back(desc);
+        result.version.description = std::move(desc);
+        break;
+      }
+      case static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile): {
+        const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
+        if (!readSidecar("spawn file", result.spawn_file,
+                         result.version.spawn_file,
+                         is_v5 ? &result.monster_file : nullptr,
+                         is_v5 ? &result.version.monster_file : nullptr)) {
+          return false;
         }
-        case static_cast<uint8_t>(OtbmAttribute::ExtHouseFile): {
-          std::string house;
-          if (mapDataNode->getString(house) && isSafeHeaderSidecarPath(house)) {
-            result.version.house_file = house;
-            result.house_file = house;
-          }
-          break;
+        break;
+      }
+      case static_cast<uint8_t>(OtbmAttribute::ExtHouseFile): {
+        if (!readSidecar("house file", result.house_file,
+                         result.version.house_file)) {
+          return false;
         }
-        case static_cast<uint8_t>(OtbmAttribute::ExtSpawnNpcFile): {
-          std::string npc;
-          if (mapDataNode->getString(npc) && isSafeHeaderSidecarPath(npc)) {
-            result.version.npc_file = npc;
-            result.npc_file = npc;
-          }
-          break;
+        break;
+      }
+      case static_cast<uint8_t>(OtbmAttribute::ExtSpawnNpcFile): {
+        if (!readSidecar("NPC spawn file", result.npc_file,
+                         result.version.npc_file)) {
+          return false;
         }
-        case static_cast<uint8_t>(OtbmAttribute::ExtZoneFile): {
-          std::string zone;
-          if (mapDataNode->getString(zone) && isSafeHeaderSidecarPath(zone)) {
-            result.version.zone_file = zone;
-            result.zone_file = zone;
-          }
-          break;
+        break;
+      }
+      case static_cast<uint8_t>(OtbmAttribute::ExtZoneFile): {
+        if (!readSidecar("zone file", result.zone_file,
+                         result.version.zone_file)) {
+          return false;
         }
-        default:
-          done = true;
-          break;
-        }
+        break;
+      }
+      default:
+        OtbmFastDetail::appendOtbmWarning(
+            result.warnings,
+            "Unknown MapData header attribute " + std::to_string(attr) +
+                "; stopping header attribute parsing");
+        done = true;
+        break;
       }
     }
   }
@@ -157,23 +202,26 @@ OtbmResult OtbmReader::readHeader(const std::filesystem::path &path) {
 
       MemoryNodeFileReadHandle mem(prefix, {"OTBM", std::string(4, '\0')});
       if (!mem.isOk()) {
-        result.error = "Failed to open compressed file: " + mem.getErrorMessage();
+        result.error =
+            "Failed to open compressed file: " + mem.getErrorMessage();
         return result;
       }
 
       OtbmResult attempt;
       attempt.is_compressed = true;
       attempt.version.is_compressed = true;
-      if (parseHeaderFromHandle(mem, attempt)) {
+      bool truncated = false;
+      if (parseHeaderFromHandle(mem, attempt, truncated)) {
         spdlog::info("OtbmReader: Compressed header read. Version: {}, Size: "
                      "{}x{}, Client: {}.{}",
                      attempt.version.otbm_version, attempt.version.width,
-                     attempt.version.height, attempt.version.client_version_major,
+                     attempt.version.height,
+                     attempt.version.client_version_major,
                      attempt.version.client_version_minor);
         return attempt;
       }
 
-      if (mem.getErrorCode() == NodeFileError::PrematureEnd &&
+      if ((truncated || mem.getErrorCode() == NodeFileError::PrematureEnd) &&
           prefix.size() >= limit) {
         continue;
       }
@@ -186,13 +234,16 @@ OtbmResult OtbmReader::readHeader(const std::filesystem::path &path) {
     return result;
   }
 
-  DiskNodeFileReadHandle file(path, {"OTBM", "\0\0\0\0"});
+  DiskNodeFileReadHandle file(path, {"OTBM", std::string(4, '\0')});
   if (!file.isOk()) {
-    result.error = "Failed to open file";
+    const std::string detail = file.getErrorMessage();
+    result.error = detail.empty() ? "Failed to open file"
+                                  : ("Failed to open file: " + detail);
     return result;
   }
 
-  if (!parseHeaderFromHandle(file, result)) {
+  bool truncated = false;
+  if (!parseHeaderFromHandle(file, result, truncated)) {
     spdlog::error("OtbmReader: {}", result.error);
     return result;
   }

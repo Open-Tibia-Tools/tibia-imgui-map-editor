@@ -192,12 +192,13 @@ set(IO_SOURCES
     IO/Otbm/OtbmFastReader.cpp
     IO/Otbm/OtbmFastTileParser.cpp
     IO/Otbm/OtbmFastItemParser.cpp
+    IO/Otbm/OtbmFastOpaqueParser.cpp
+    IO/Otbm/OtbmFastMetaParser.cpp
     IO/Otbm/OtbmReaderHeader.cpp
     IO/Otbm/OtbmWriter.cpp
+    IO/Otbm/OtbmWriterItems.cpp
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
-    IO/Otbm/OtbmTileParser.cpp
-    IO/Otbm/OtbmItemParser.cpp
     IO/CreatureXmlReader.cpp
     IO/MountXmlReader.cpp
     IO/ItemXmlReader.cpp
@@ -354,6 +355,7 @@ set(UI_SOURCES
     UI/Ribbon/Panels/ViewPanel.cpp
     UI/Ribbon/RibbonController.cpp
     UI/Widgets/Properties/PropertyPanelRenderer.cpp
+    UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
     UI/Widgets/SearchResultsWidget.cpp
     UI/Widgets/TilesetWidget.cpp

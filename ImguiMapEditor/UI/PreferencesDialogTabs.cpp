@@ -254,18 +254,19 @@ void PreferencesDialog::renderHotkeysTab() {
 // ========== OTBM Tab ==========
 
 namespace {
-const char* kOtbmTypeNames[] = { "Waypoints", "Spawns", "Houses", "Towns", "Zones" };
+const char* kOtbmTypeNames[] = { "Waypoints", "Spawns", "Houses", "Towns", "Zones", "Save Options" };
 const char* kOtbmTypeDescs[] = {
     "Read source and write target for waypoint data",
     "Coming soon",
     "Coming soon",
     "Coming soon",
-    "Coming soon"
+    "Coming soon",
+    "OTBM binary header and format options"
 };
 const char* kOtbmReadSourceItems[] = { "OTBM", "XML" };
 const char* kOtbmReadSourceIcons[] = { ICON_FA_FLOPPY_DISK " ", ICON_FA_FILE " " };
-const char* kOtbmWriteTargetItems[] = { "OTBM", "XML" };
-const char* kOtbmWriteTargetIcons[] = { ICON_FA_FLOPPY_DISK " ", ICON_FA_FILE " " };
+const char* kOtbmWriteTargetItems[] = { "OTBM", "XML", "Both" };
+const char* kOtbmWriteTargetIcons[] = { ICON_FA_FLOPPY_DISK " ", ICON_FA_FILE " ", ICON_FA_COPY " " };
 } // namespace
 
 void PreferencesDialog::renderOtbmTab() {
@@ -405,6 +406,7 @@ void PreferencesDialog::renderOtbmTab() {
   if (ImGui::Button(defaults_label, ImVec2(btn_width, 0))) {
     otbm_settings_->waypoint_read = Domain::OtbmReadSource::Otbm;
     otbm_settings_->waypoint_write = Domain::OtbmWriteTarget::Otbm;
+    otbm_settings_->use_otb_magic = false;
     if (on_apply_settings_) {
       on_apply_settings_();
     }
@@ -429,6 +431,7 @@ void PreferencesDialog::renderOtbmSettingsPanel() {
 
   auto renderCombo = [](const char* label, int* val, const char* const items[],
                         const char* const icons[], int count) -> bool {
+    if (*val < 0 || *val >= count) *val = 0;
     const char* preview = (items[*val]);
     const char* preview_icon = (icons[*val]);
     bool changed = false;
@@ -437,53 +440,42 @@ void PreferencesDialog::renderOtbmSettingsPanel() {
       for (int i = 0; i < count; i++) {
         ImGui::PushID(i);
         bool sel = (*val == i);
-        if (ImGui::Selectable(std::format("{}{}", icons[i], items[i]).c_str(), sel)) {
-          *val = i;
-          changed = true;
-        }
-        if (sel) {
-          ImGui::SetItemDefaultFocus();
-        }
+        if (ImGui::Selectable(std::format("{}{}", icons[i], items[i]).c_str(), sel)) { *val = i; changed = true; }
+        if (sel) ImGui::SetItemDefaultFocus();
         ImGui::PopID();
       }
       ImGui::EndCombo();
     }
     return changed;
   };
-
   switch (selected_otbm_type_) {
   case 0: { // Waypoints
     ImGui::SetNextItemWidth(combo_width);
     ImGui::TextUnformatted("Read source");
-    ImGui::Spacing();
     int read_val = static_cast<int>(otbm_settings_->waypoint_read);
-    if (renderCombo("##ws_read", &read_val, kOtbmReadSourceItems, kOtbmReadSourceIcons, 2)) {
+    if (renderCombo("##ws_read", &read_val, kOtbmReadSourceItems, kOtbmReadSourceIcons, 2))
       otbm_settings_->waypoint_read = static_cast<Domain::OtbmReadSource>(read_val);
-    }
-    ImGui::Spacing();
     ImGui::TextDisabled("Select the format used as source for reading.");
-
-    ImGui::Spacing();
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::Spacing();
-
+    ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     ImGui::TextUnformatted("Write target");
-    ImGui::Spacing();
     int write_val = static_cast<int>(otbm_settings_->waypoint_write);
-    if (renderCombo("##ws_write", &write_val, kOtbmWriteTargetItems, kOtbmWriteTargetIcons, 2)) {
+    if (renderCombo("##ws_write", &write_val, kOtbmWriteTargetItems, kOtbmWriteTargetIcons, 3))
       otbm_settings_->waypoint_write = static_cast<Domain::OtbmWriteTarget>(write_val);
-    }
-    ImGui::Spacing();
-    ImGui::TextDisabled("Select the format used as target for writing.");
-
+    ImGui::TextDisabled("Select OTBM, XML, or Both for writing waypoints.");
     break;
   }
-  case 1: // Spawns
-  case 2: // Houses
-  case 3: // Towns
-  case 4: // Zones
+  case 5: { // Save Options
+    ImGui::Checkbox("Use legacy zero (OTB) magic header",
+                    &otbm_settings_->use_otb_magic);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip(
+          "When checked, writes 0x00000000 (legacy OTB wildcard magic) "
+          "instead of 'OTBM' when saving.");
+    }
+    ImGui::TextDisabled("Write legacy zero magic (\\0\\0\\0\\0) instead of 'OTBM' when saving.");
+    break;
+  }
+  default:
     ImGui::TextDisabled("No settings available yet.");
     break;
   }

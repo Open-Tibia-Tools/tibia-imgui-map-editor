@@ -2,6 +2,7 @@
 #include <ranges>
 
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/SidecarPathUtils.h"
 #include "ImGuiNotify.hpp"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
@@ -107,7 +108,7 @@ void MapOperationHandler::handleSaveMap() {
   }
 
   auto *map = session->getMap();
-  std::filesystem::path save_path = map->getFilename();
+  std::filesystem::path save_path = IO::toUtf8Path(map->getFilename());
 
   if (save_path.empty()) {
     NFD::UniquePath outPath;
@@ -121,8 +122,6 @@ void MapOperationHandler::handleSaveMap() {
       return;
     }
     save_path = outPath.get();
-    map->setFilename(save_path.string());
-    session->setFilePath(save_path);
   }
 
   performSave(*session, save_path, false);
@@ -143,9 +142,9 @@ void MapOperationHandler::handleSaveAsMap() {
 
   // Suggest current filename if it exists
   std::string default_name = "untitled.otbm";
-  std::filesystem::path current_path = map->getFilename();
+  std::filesystem::path current_path = IO::toUtf8Path(map->getFilename());
   if (!current_path.empty()) {
-    default_name = current_path.filename().string();
+    default_name = IO::fromUtf8Path(current_path.filename());
   }
 
   nfdresult_t result =
@@ -156,9 +155,6 @@ void MapOperationHandler::handleSaveAsMap() {
   }
 
   std::filesystem::path save_path = outPath.get();
-  map->setFilename(save_path.string());
-  session->setFilePath(save_path);
-
   performSave(*session, save_path, true);
 }
 
@@ -172,7 +168,9 @@ void MapOperationHandler::performSave(EditorSession &session,
   Utils::ScopedFlag loading(
       is_loading_); // Saving is also a "loading" operation for UI blocking
 
-  spdlog::info("Saving map to: {}", save_path.string());
+  const std::string prev_filename = map->getFilename();
+  const std::filesystem::path prev_session_path = session.getFilePath();
+  spdlog::info("Saving map to: {}", IO::fromUtf8Path(save_path));
 
   Services::MapSavingService saving_service(existing_client_data_,
                                              &otbm_settings_);
@@ -185,19 +183,32 @@ void MapOperationHandler::performSave(EditorSession &session,
       });
 
   if (save_result.success) {
+    map->setFilename(IO::fromUtf8Path(save_path));
+    session.setFilePath(save_path);
     spdlog::info("Map saved successfully. {} tiles, {} items",
                  save_result.tiles_saved, save_result.items_saved);
     session.setModified(false);
 
-    std::string success_message =
-        is_save_as ? "Map saved as " + save_path.filename().string()
-                   : "Map saved successfully!";
-    notify(NotificationType::Success, success_message);
+    if (!save_result.warnings.empty()) {
+      for (const auto &w : save_result.warnings) {
+        spdlog::warn("Map save warning: {}", w);
+      }
+      notify(NotificationType::Warning,
+             "Map saved with " + std::to_string(save_result.warnings.size()) +
+                 " warning(s). Check log for details.");
+    } else {
+      std::string success_message =
+          is_save_as ? "Map saved as " + IO::fromUtf8Path(save_path.filename())
+                     : "Map saved successfully!";
+      notify(NotificationType::Success, success_message);
+    }
 
     if (on_map_saved_ && !is_save_as) {
       on_map_saved_(true);
     }
   } else {
+    map->setFilename(prev_filename);
+    session.setFilePath(prev_session_path);
     spdlog::error("Failed to save map: {}", save_result.error);
     notify(NotificationType::Error, "Failed to save map: " + save_result.error);
     if (on_map_saved_ && !is_save_as) {

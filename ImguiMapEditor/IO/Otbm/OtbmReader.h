@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 
@@ -12,8 +13,6 @@ class ItemDefinitionStore;
 }
 
 namespace IO {
-
-class IMapBuilder;
 
 /**
  * OTBM node types
@@ -101,6 +100,7 @@ struct OtbmVersionInfo {
   uint16_t height = 0;
   bool is_compressed = false;
   std::string description;
+  std::vector<std::string> descriptions;
   std::string spawn_file;
   std::string monster_file;
   std::string npc_file;
@@ -113,11 +113,12 @@ struct OtbmVersionInfo {
 };
 
 /**
- * Result of OTBM parsing
+ * Result of OTBM header parsing
  */
 struct OtbmResult {
   bool success = false;
   std::string error;
+  std::vector<std::string> warnings;
 
   OtbmVersionInfo version;
   bool is_compressed = false;
@@ -134,13 +135,14 @@ struct OtbmResult {
 };
 
 /**
- * Extended result of OTBM parsing with map ownership.
+ * Result of full OTBM parsing with map ownership.
  * Transfers ownership immediately - caller receives the map directly.
  */
 struct OtbmReadResult {
   std::unique_ptr<Domain::ChunkedMap> map; // Ownership transferred to caller
   bool success = false;
   std::string error;
+  std::vector<std::string> warnings;
 
   OtbmVersionInfo version;
   bool is_compressed = false;
@@ -163,40 +165,24 @@ using OtbmProgressCallback =
     std::function<void(int percent, const std::string &status)>;
 
 /**
- * OTBM map file reader.
- * Uses polymorphic IMapBuilder instead of templates for better separation.
+ * OTBM map file reader (delegates full reads to OtbmFastReader).
  */
 class OtbmReader {
 public:
   /**
    * Read complete OTBM file and return map with ownership.
-   * New preferred API - returns ownership immediately in result.
    */
   static OtbmReadResult read(const std::filesystem::path &path,
                              const Domain::ItemDefinitionStore *client_data = nullptr,
                              OtbmProgressCallback progress = nullptr);
 
   /**
-   * Read only the header for version detection
+   * Read only the header for version detection.
    */
   static OtbmResult readHeader(const std::filesystem::path &path);
 
 private:
   OtbmReader() = delete;
-
-  // Internal implementation using builder
-  static OtbmResult readInternal(const std::filesystem::path &path,
-                                 IMapBuilder &builder,
-                                 const Domain::ItemDefinitionStore *client_data,
-                                 OtbmProgressCallback progress);
-
-  static bool parseRootNode(BinaryNode *root, IMapBuilder &builder,
-                            OtbmResult &result);
-
-  static bool parseMapData(BinaryNode *mapDataNode, IMapBuilder &builder,
-                           OtbmResult &result, NodeFileReadHandle &file,
-                           const Domain::ItemDefinitionStore *client_data,
-                           OtbmProgressCallback progress);
 };
 
 } // namespace IO

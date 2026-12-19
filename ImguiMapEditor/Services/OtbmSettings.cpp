@@ -12,15 +12,18 @@ void OtbmSettings::loadFromConfig(const ConfigService& config) {
     waypoint_read = static_cast<Domain::OtbmReadSource>(read_val);
 
     int write_val = config.get<int>("otbm.waypoint_write", static_cast<int>(Domain::OtbmWriteTarget::Otbm));
-    if (write_val < 0 || write_val > static_cast<int>(Domain::OtbmWriteTarget::Xml)) {
+    if (write_val < 0 || write_val > static_cast<int>(Domain::OtbmWriteTarget::Both)) {
         write_val = static_cast<int>(Domain::OtbmWriteTarget::Otbm);
     }
     waypoint_write = static_cast<Domain::OtbmWriteTarget>(write_val);
+
+    use_otb_magic = config.get<bool>("otbm.use_otb_magic", false);
 }
 
 void OtbmSettings::saveToConfig(ConfigService& config) const {
     config.set("otbm.waypoint_read", static_cast<int>(waypoint_read));
     config.set("otbm.waypoint_write", static_cast<int>(waypoint_write));
+    config.set("otbm.use_otb_magic", use_otb_magic);
 }
 
 } // namespace Services

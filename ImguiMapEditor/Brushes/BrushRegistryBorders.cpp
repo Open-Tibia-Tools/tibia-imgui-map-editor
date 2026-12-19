@@ -1,6 +1,7 @@
 #include "BrushRegistry.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -69,6 +70,37 @@ void BrushRegistry::registerBorderItemMetadata(uint16_t itemId,
     if (it->second.groundEquivalent == 0 &&
         metadata.groundEquivalent != 0) {
         it->second.groundEquivalent = metadata.groundEquivalent;
+    } else if (it->second.groundEquivalent != 0 &&
+               metadata.groundEquivalent != 0 &&
+               it->second.groundEquivalent != metadata.groundEquivalent) {
+        spdlog::warn(
+            "[BrushRegistry] Border item {} has conflicting ground_equivalent metadata (existing base={}, new base={})",
+            itemId, it->second.groundEquivalent, metadata.groundEquivalent);
+    }
+}
+
+void BrushRegistry::bindGroundEquivalentIds(
+    Domain::ItemDefinitionStore &store) const {
+    for (const auto &[itemId, metadata] : border_item_metadata_) {
+        if (itemId == 0 || metadata.groundEquivalent == 0) {
+            continue;
+        }
+        const auto *itemType = store.getItemTypeByServerId(itemId);
+        if (!itemType || !itemType->isGround()) {
+            continue;
+        }
+        if (itemType->border_base_ground_id != 0 &&
+            itemType->border_base_ground_id != metadata.groundEquivalent) {
+            spdlog::warn(
+                "[BrushRegistry] Border item {} has conflicting ground_equivalent binding (existing base={}, new base={})",
+                itemId, itemType->border_base_ground_id,
+                metadata.groundEquivalent);
+            continue;
+        }
+        if (itemType->border_base_ground_id == metadata.groundEquivalent) {
+            continue;
+        }
+        store.setBorderBaseGroundId(itemId, metadata.groundEquivalent);
     }
 }
 

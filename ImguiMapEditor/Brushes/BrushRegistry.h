@@ -11,6 +11,7 @@
 
 namespace MapEditor::Domain {
 class Item;
+class ItemDefinitionStore;
 class Tile;
 class ChunkedMap;
 }
@@ -89,6 +90,7 @@ public:
                                   BorderItemMetadata metadata);
   const BorderBlock *getBorderTemplate(uint32_t id) const;
   const BorderItemMetadata *getBorderItemMetadata(uint16_t itemId) const;
+  void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const;
 
   /**
    * Clear all brushes from the registry.

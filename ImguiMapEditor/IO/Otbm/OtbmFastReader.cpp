@@ -1,12 +1,16 @@
 #include "OtbmFastReader.h"
 #include "IO/Compression/GzipCodec.h"
+#include "IO/Otbm/OtbmFastMetaParser.h"
+#include "IO/Otbm/OtbmFastOpaqueParser.h"
+#include "IO/SidecarPathUtils.h"
 #include <algorithm>
 #include <cstdio>
 #include <spdlog/spdlog.h>
-#include <string_view>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <unordered_set>
+#include <vector>
 
 namespace MapEditor::IO {
 namespace {
@@ -15,13 +19,11 @@ constexpr uint8_t kNodeStart = 0xFE;
 constexpr uint8_t kNodeEnd = 0xFF;
 constexpr uint8_t kNodeEscape = 0xFD;
 
-bool isSafeSidecarPath(const std::string &path_str) {
-  if (path_str.empty() || path_str.find("..") != std::string::npos) {
-    return false;
-  }
-  const std::filesystem::path p(std::u8string_view(
-      reinterpret_cast<const char8_t *>(path_str.data()), path_str.size()));
-  return !p.is_absolute() && !p.has_root_directory();
+OtbmReadResult failRead(OtbmReadResult &result, std::string error) {
+  result.success = false;
+  result.error = std::move(error);
+  result.map.reset();
+  return std::move(result);
 }
 
 bool readFileToVector(const std::filesystem::path &path,
@@ -38,12 +40,13 @@ bool readFileToVector(const std::filesystem::path &path,
   }
 #ifdef _WIN32
   FILE *f = nullptr;
-  if (_wfopen_s(&f, path.c_str(), L"rb") != 0) f = nullptr;
+  if (_wfopen_s(&f, path.c_str(), L"rb") != 0)
+    f = nullptr;
 #else
   FILE *f = std::fopen(path.c_str(), "rb");
 #endif
   if (!f) {
-    error = "Failed to open file: " + path.string();
+    error = "Failed to open file: " + fromUtf8Path(path);
     return false;
   }
   out.resize(static_cast<size_t>(fsize));
@@ -63,53 +66,6 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
     return cur[1];
   }
   return *cur;
-}
-
-void parseTownsNode(const uint8_t *&cur, const uint8_t *end,
-                    Domain::ChunkedMap &map, OtbmReadResult &result,
-                    std::vector<uint8_t> &scratch) {
-  while (cur < end && *cur == kNodeStart) {
-    ++cur;
-    FastPayload tp = OtbmFastDetail::readNodePayload(cur, end, scratch);
-    uint8_t type = 0;
-    uint32_t town_id = 0;
-    std::string name;
-    uint16_t x = 0, y = 0;
-    uint8_t z = 0;
-    if (tp.readU8(type) && type == static_cast<uint8_t>(OtbmNode::Town) &&
-        tp.readU32(town_id) && map.getTown(town_id) == nullptr &&
-        tp.readString(name) && tp.readU16(x) && tp.readU16(y) && tp.readU8(z)) {
-      if (x != 0 || y != 0) {
-        map.addTown(town_id, name, Domain::Position(x, y, z));
-        result.town_count++;
-      }
-    }
-    if (!OtbmFastDetail::skipRestOfNode(cur, end))
-      return;
-  }
-}
-
-void parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
-                        Domain::ChunkedMap &map, OtbmReadResult &result,
-                        std::vector<uint8_t> &scratch) {
-  std::unordered_set<std::string> seen;
-  while (cur < end && *cur == kNodeStart) {
-    ++cur;
-    FastPayload wp = OtbmFastDetail::readNodePayload(cur, end, scratch);
-    uint8_t type = 0;
-    std::string name;
-    uint16_t x = 0, y = 0;
-    uint8_t z = 0;
-    if (wp.readU8(type) && type == static_cast<uint8_t>(OtbmNode::Waypoint) &&
-        wp.readString(name) && wp.readU16(x) && wp.readU16(y) && wp.readU8(z)) {
-      if ((x != 0 || y != 0) && seen.insert(name).second) {
-        map.addWaypoint(name, Domain::Position(x, y, z));
-        result.waypoint_count++;
-      }
-    }
-    if (!OtbmFastDetail::skipRestOfNode(cur, end))
-      return;
-  }
 }
 
 } // namespace
@@ -133,35 +89,26 @@ OtbmReadResult OtbmFastReader::read(
       progress(2, "Decompressing GZIP OTBM...");
     std::string gz_err;
     if (!GzipCodec::decompressFile(path, raw_bytes, gz_err)) {
-      result.error = gz_err;
-      result.map.reset();
-      return result;
+      return failRead(result, gz_err);
     }
   } else {
     std::string io_err;
     if (!readFileToVector(path, raw_bytes, io_err)) {
-      result.error = io_err;
-      result.map.reset();
-      return result;
+      return failRead(result, io_err);
     }
   }
 
   if (raw_bytes.size() < 6) {
-    result.error = "File too small to be a valid OTBM map";
-    result.map.reset();
-    return result;
+    return failRead(result, "File too small to be a valid OTBM map");
   }
 
-  // Validate 4-byte magic identifier ("OTBM" or wildcard "\0\0\0\0")
   const uint8_t *data = raw_bytes.data();
   const bool is_wildcard =
       (data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] == 0);
   const bool is_otbm =
       (data[0] == 'O' && data[1] == 'T' && data[2] == 'B' && data[3] == 'M');
   if (!is_wildcard && !is_otbm) {
-    result.error = "Invalid OTBM file magic identifier";
-    result.map.reset();
-    return result;
+    return failRead(result, "Invalid OTBM file magic identifier");
   }
 
   const uint8_t *cur = data + 4;
@@ -170,16 +117,13 @@ OtbmReadResult OtbmFastReader::read(
   scratch.reserve(512);
 
   if (cur >= end || *cur != kNodeStart) {
-    result.error = "Failed to read root node";
-    result.map.reset();
-    return result;
+    return failRead(result, "Failed to read root node");
   }
   ++cur;
 
   if (progress)
     progress(5, "Parsing header...");
 
-  // 1. Root header node
   FastPayload root = OtbmFastDetail::readNodePayload(cur, end, scratch);
   uint8_t root_type = 0;
   uint32_t raw_version = 0;
@@ -190,9 +134,7 @@ OtbmReadResult OtbmFastReader::read(
       !root.readU32(raw_version) || !root.readU16(width) ||
       !root.readU16(height) || !root.readU32(otb_major) ||
       !root.readU32(otb_minor)) {
-    result.error = "Failed to parse OTBM root header";
-    result.map.reset();
-    return result;
+    return failRead(result, "Failed to parse OTBM root header");
   }
 
   const uint32_t version =
@@ -201,6 +143,12 @@ OtbmReadResult OtbmFastReader::read(
           : raw_version;
   result.version.raw_version = raw_version;
   result.version.otbm_version = version;
+  if (raw_version > 5u) {
+    OtbmFastDetail::appendOtbmWarning(
+        result.warnings, "Unsupported OTBM version " +
+                             std::to_string(raw_version) +
+                             ", attempting to load anyway");
+  }
   result.version.width = width;
   result.version.height = height;
   result.version.client_version_major = otb_major;
@@ -209,90 +157,31 @@ OtbmReadResult OtbmFastReader::read(
   map.setSize(width, height);
 
   if (cur >= end || *cur != kNodeStart) {
-    result.error = "No map data node found";
-    result.map.reset();
-    return result;
+    return failRead(result, "No map data node found");
   }
   ++cur;
 
-  // 2. MapData node & attributes
   FastPayload map_data = OtbmFastDetail::readNodePayload(cur, end, scratch);
   uint8_t md_type = 0;
   if (!map_data.readU8(md_type) ||
       md_type != static_cast<uint8_t>(OtbmNode::MapData)) {
-    result.error = "Expected MapData node";
-    result.map.reset();
-    return result;
+    return failRead(result, "Expected MapData node");
   }
 
-  uint8_t attr = 0;
-  bool done_attrs = false;
-  while (!done_attrs && map_data.readU8(attr)) {
-    switch (attr) {
-    case static_cast<uint8_t>(OtbmAttribute::Description): {
-      std::string desc;
-      if (map_data.readString(desc)) {
-        map.setDescription(desc);
-        result.version.description = desc;
-      }
-      break;
-    }
-    case static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile): {
-      std::string spawn;
-      if (map_data.readString(spawn) && isSafeSidecarPath(spawn)) {
-        map.setSpawnFile(spawn);
-        result.spawn_file = spawn;
-        result.version.spawn_file = spawn;
-        if (version == static_cast<uint32_t>(OtbmVersion::V5)) {
-          result.monster_file = spawn;
-          result.version.monster_file = spawn;
-        }
-      }
-      break;
-    }
-    case static_cast<uint8_t>(OtbmAttribute::ExtHouseFile): {
-      std::string house;
-      if (map_data.readString(house) && isSafeSidecarPath(house)) {
-        map.setHouseFile(house);
-        result.house_file = house;
-        result.version.house_file = house;
-      }
-      break;
-    }
-    case static_cast<uint8_t>(OtbmAttribute::ExtSpawnNpcFile): {
-      std::string npc;
-      if (map_data.readString(npc) && isSafeSidecarPath(npc)) {
-        map.setNpcFile(npc);
-        result.npc_file = npc;
-        result.version.npc_file = npc;
-      }
-      break;
-    }
-    case static_cast<uint8_t>(OtbmAttribute::ExtZoneFile): {
-      std::string zone;
-      if (map_data.readString(zone) && isSafeSidecarPath(zone)) {
-        map.setZoneFile(zone);
-        result.zone_file = zone;
-        result.version.zone_file = zone;
-      }
-      break;
-    }
-    default:
-      done_attrs = true;
-      break;
-    }
+  if (!OtbmFastDetail::parseMapDataAttributes(map_data, version, map, result)) {
+    return failRead(result, result.error);
   }
 
   if (progress)
     progress(12, "Indexing tile areas...");
 
-  // 3. Scan top-level MapData children to slice TileAreas for parallel decode
   struct AreaSlice {
     const uint8_t *start;
     const uint8_t *end;
   };
   std::vector<AreaSlice> areas;
   areas.reserve(2048);
+  std::unordered_set<std::string> seen_waypoints_lower;
 
   while (cur < end && *cur == kNodeStart) {
     const uint8_t *node_start = cur;
@@ -300,32 +189,47 @@ OtbmReadResult OtbmFastReader::read(
     const uint8_t child_type = peekFirstUnescapedByte(cur, end);
     if (child_type == static_cast<uint8_t>(OtbmNode::TileArea)) {
       if (!OtbmFastDetail::skipRestOfNode(cur, end)) {
-        result.error = "Truncated TileArea node";
-        result.map.reset();
-        return result;
+        return failRead(result, "Truncated TileArea node");
       }
       areas.push_back(AreaSlice{node_start, cur});
     } else if (child_type == static_cast<uint8_t>(OtbmNode::Towns)) {
       (void)OtbmFastDetail::readNodePayload(cur, end, scratch);
-      parseTownsNode(cur, end, map, result, scratch);
-      if (!OtbmFastDetail::skipRestOfNode(cur, end))
-        break;
+      std::string err;
+      if (!OtbmFastDetail::parseTownsNode(cur, end, map, result, scratch,
+                                          err)) {
+        return failRead(result, err);
+      }
     } else if (child_type == static_cast<uint8_t>(OtbmNode::Waypoints)) {
       (void)OtbmFastDetail::readNodePayload(cur, end, scratch);
-      parseWaypointsNode(cur, end, map, result, scratch);
-      if (!OtbmFastDetail::skipRestOfNode(cur, end))
-        break;
+      std::string err;
+      if (!OtbmFastDetail::parseWaypointsNode(cur, end, map, result, scratch,
+                                              seen_waypoints_lower, err)) {
+        return failRead(result, err);
+      }
     } else {
-      if (!OtbmFastDetail::skipRestOfNode(cur, end))
-        break;
+      if (!OtbmFastDetail::skipRestOfNode(cur, end)) {
+        return failRead(result, "Truncated unknown MapData child node");
+      }
     }
   }
+
+  if (cur >= end || *cur != kNodeEnd) {
+    return failRead(
+        result,
+        "Missing closing byte (0xFF) or unexpected stray byte in MapData node");
+  }
+  ++cur;
+
+  if (cur >= end || *cur != kNodeEnd) {
+    return failRead(
+        result,
+        "Missing closing byte (0xFF) or unexpected stray byte in root node");
+  }
+  ++cur;
 
   if (progress)
     progress(20, "Loading tiles...");
 
-  // 4. Parse TileArea slices using byte-size-balanced contiguous ranges so
-  // merging batches[0..num_workers-1] strictly preserves source-file order.
   const OtbmVersion otbm_ver = static_cast<OtbmVersion>(version);
   const size_t hw = std::max<size_t>(1u, std::thread::hardware_concurrency());
   const size_t num_workers =
@@ -345,7 +249,6 @@ OtbmReadResult OtbmFastReader::read(
     for (const auto &a : areas) {
       total_bytes += static_cast<uint64_t>(a.end - a.start);
     }
-
     size_t cur_idx = 0;
     uint64_t accum_bytes = 0;
     for (size_t w = 0; w < num_workers; ++w) {
@@ -373,8 +276,14 @@ OtbmReadResult OtbmFastReader::read(
       return;
     batch.scratch.reserve(512);
     for (size_t i = begin_idx; i < stop_idx; ++i) {
-      OtbmFastDetail::parseTileAreaSlice(areas[i].start, areas[i].end,
-                                         otbm_ver, client_data, batch);
+      if (!OtbmFastDetail::parseTileAreaSlice(areas[i].start, areas[i].end,
+                                              otbm_ver, client_data, batch)) {
+        batch.failed = true;
+        if (batch.error.empty()) {
+          batch.error = "Failed to parse OTBM_TILE_AREA slice";
+        }
+        return;
+      }
     }
   };
 
@@ -392,42 +301,23 @@ OtbmReadResult OtbmFastReader::read(
     }
   }
 
-  // Release uncompressed OTBM buffer (~1.5 GB for v5 gzip maps) before merging
   areas.clear();
   areas.shrink_to_fit();
   raw_bytes.clear();
   raw_bytes.shrink_to_fit();
 
+  for (const auto &batch : batches) {
+    if (batch.failed) {
+      OtbmFastDetail::mergeOtbmWarnings(result.warnings, batch.warnings);
+      return failRead(result, batch.error);
+    }
+  }
+
   if (progress)
     progress(85, "Assembling map chunks...");
 
-  // 5. Merge worker chunks and house tile associations into ChunkedMap
   for (auto &batch : batches) {
-    result.tile_count += batch.tile_count;
-    result.item_count += batch.item_count;
-
-    for (int16_t z = Domain::ChunkedMap::FLOOR_MIN;
-         z <= Domain::ChunkedMap::FLOOR_MAX; ++z) {
-      batch.floor_chunks[z].forEachMutable(
-          [&](uint64_t key, std::unique_ptr<Domain::Chunk> &chunk) {
-            if (!chunk)
-              return;
-            const int32_t cx = static_cast<int32_t>(static_cast<uint32_t>(key >> 32));
-            const int32_t cy = static_cast<int32_t>(static_cast<uint32_t>(key & 0xFFFFFFFFu));
-            map.insertOrMergeChunk(cx, cy, z, std::move(chunk));
-          });
-      batch.floor_chunks[z].clear();
-    }
-
-    for (const auto &[house_id, pos] : batch.house_tiles) {
-      Domain::House *house = map.getHouse(house_id);
-      if (!house) {
-        auto h = std::make_unique<Domain::House>(house_id);
-        house = h.get();
-        map.addHouse(std::move(h));
-      }
-      house->tiles.push_back(pos);
-    }
+    OtbmFastDetail::mergeBatchIntoMap(batch, map, result);
   }
 
   map.setCompressed(result.is_compressed);
@@ -435,9 +325,10 @@ OtbmReadResult OtbmFastReader::read(
   if (progress)
     progress(100, "Map loading complete");
 
-  spdlog::info("OTBM fast-loaded ({} threads): {} tiles, {} items, {} towns, {} waypoints",
-               num_workers, result.tile_count, result.item_count,
-               result.town_count, result.waypoint_count);
+  spdlog::info(
+      "OTBM fast-loaded ({} threads): {} tiles, {} items, {} towns, {} waypoints, {} warnings",
+      num_workers, result.tile_count, result.item_count, result.town_count,
+      result.waypoint_count, result.warnings.size());
   return result;
 }
 

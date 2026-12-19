@@ -26,6 +26,10 @@ public:
     std::string description;
     std::string house_file;
     std::string spawn_file;
+    std::string monster_file;
+    std::string npc_file;
+    std::string zone_file;
+    std::string waypoint_file;
   };
 
   void initialize(Services::ClientVersionRegistry *registry);

@@ -3,10 +3,12 @@
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "IO/Otbm/OtbmReader.h"
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -91,6 +93,9 @@ struct OtbmWorkerBatch {
              Domain::ChunkedMap::FLOOR_COUNT>
       floor_chunks;
   std::vector<std::pair<uint32_t, Domain::Position>> house_tiles;
+  std::vector<std::string> warnings;
+  bool failed = false;
+  std::string error;
   size_t tile_count = 0;
   size_t item_count = 0;
 
@@ -144,9 +149,8 @@ FastPayload readNodePayload(const uint8_t *&cur, const uint8_t *end,
 bool skipRestOfNode(const uint8_t *&cur, const uint8_t *end);
 
 /**
- * Parse a complete OTBM_TILE_AREA node slice [start, end) (starting right
- * after the TileArea's opening 0xFE and node-type byte, or starting at the
- * opening 0xFE).
+ * Parse a complete OTBM_TILE_AREA node slice [start, end) starting at its
+ * opening 0xFE byte. Sets batch.error on failure.
  */
 bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,
@@ -158,12 +162,14 @@ parseItemHeader(FastPayload &p, OtbmVersion version,
                 const Domain::ItemDefinitionStore *client_data);
 
 bool parseItemAttributes(FastPayload &p, Domain::Item &item,
-                         const Domain::ItemDefinitionStore *client_data);
+                         const Domain::ItemDefinitionStore *client_data,
+                         std::vector<std::string> &warnings);
 
-void parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
+bool parseContainerChildren(const uint8_t *&cur, const uint8_t *end,
                             Domain::Item &parent_item, OtbmVersion otbm_ver,
                             const Domain::ItemDefinitionStore *client_data,
-                            std::vector<uint8_t> &scratch, int depth);
+                            std::vector<uint8_t> &scratch,
+                            std::vector<std::string> &warnings, int depth);
 
 } // namespace OtbmFastDetail
 

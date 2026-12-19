@@ -170,6 +170,14 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
   }
 
   if (result.success) {
+    if (!result.warnings.empty()) {
+      for (const auto &w : result.warnings) {
+        spdlog::warn("Map load warning: {}", w);
+      }
+      notify(NotificationType::Warning,
+             "Map loaded with " + std::to_string(result.warnings.size()) +
+                 " warning(s). Check log for details.");
+    }
     config_.addRecentFile(path.string());
     recent_locations_.addRecentMap(path, current_client_index_);
     transferNewResources(std::move(result));

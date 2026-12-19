@@ -4,6 +4,8 @@
 #include "Services/OtbmSettings.h"
 #include <filesystem>
 #include <functional>
+#include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace Domain {
@@ -26,45 +28,58 @@ using SaveProgressCallback = std::function<void(int percent, const std::string& 
 struct MapSaveResult {
     bool success = false;
     std::string error;
-    
+    std::vector<std::string> warnings;
+
     size_t tiles_saved = 0;
     size_t items_saved = 0;
 };
 
 /**
- * Service for saving maps and associated files.
- * Orchestrates OTBM, house, spawn, and waypoint writing.
+ * Service for saving maps and associated files atomically.
+ * Orchestrates OTBM, house, spawn/monster/NPC, zone, and waypoint writing.
  */
 class MapSavingService {
 public:
     explicit MapSavingService(ClientDataService* client_data = nullptr,
-                             const OtbmSettings* otbm_settings = nullptr);
-    
+                              const OtbmSettings* otbm_settings = nullptr);
+
     /**
-     * Save map to file.
-     * Automatically saves associated house/spawn files if configured.
-     * @param path Output .otbm path
-     * @param map Map to save
-     * @param progress Progress callback (optional)
-     * @return Save result
+     * Save map to file, auto-populating empty sidecar filenames on @p map before
+     * writing OTBM so EXT_* headers match files written on disk. Restores previous
+     * sidecar filenames if the save fails.
+     */
+    MapSaveResult save(
+        const std::filesystem::path& path,
+        Domain::ChunkedMap& map,
+        SaveProgressCallback progress = nullptr
+    );
+
+    /**
+     * Const overload for callers holding a read-only map reference.
      */
     MapSaveResult save(
         const std::filesystem::path& path,
         const Domain::ChunkedMap& map,
         SaveProgressCallback progress = nullptr
     );
-    
+
     /**
      * Set whether to save house file.
      */
     void setSaveHouses(bool save) { save_houses_ = save; }
-    
+
     /**
      * Set whether to save spawn file.
      */
     void setSaveSpawns(bool save) { save_spawns_ = save; }
-    
+
 private:
+    MapSaveResult saveImpl(
+        const std::filesystem::path& path,
+        const Domain::ChunkedMap& map,
+        SaveProgressCallback progress
+    );
+
     ClientDataService* client_data_;
     const OtbmSettings* otbm_settings_;
     bool save_houses_ = true;

@@ -1,4 +1,5 @@
 #include "PropertyPanelRenderer.h"
+#include "PodiumPropertySection.h"
 #include "../../../Utils/StringCopy.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -20,10 +21,8 @@ namespace MapEditor::UI::Properties {
 void PropertyPanelRenderer::setContext(
     Domain::Item* item, Domain::Spawn* spawn, Domain::Creature* creature,
     uint32_t otbm_version, Services::SpriteManager* sprite_manager,
-    uint16_t map_width, uint16_t map_height, Domain::ChunkedMap* map) 
-{
+    uint16_t map_width, uint16_t map_height, Domain::ChunkedMap* map) {
     bool context_changed = (item_ != item || spawn_ != spawn || creature_ != creature);
-    
     item_ = item;
     spawn_ = spawn;
     creature_ = creature;
@@ -32,15 +31,8 @@ void PropertyPanelRenderer::setContext(
     map_width_ = map_width;
     map_height_ = map_height;
     map_ = map;
-    
-    if (item_) {
-        item_type_ = item_->getType();
-    } else {
-        item_type_ = nullptr;
-    }
-    
+    item_type_ = item_ ? item_->getType() : nullptr;
     panel_type_ = detectPanelType();
-    
     if (context_changed) {
         dirty_ = false;
         loadValuesFromContext();
@@ -51,38 +43,19 @@ void PropertyPanelRenderer::setContext(
 }
 
 PanelType PropertyPanelRenderer::detectPanelType() const {
-    // Priority: Spawn > Creature > Item types
     if (spawn_ && !item_ && !creature_) return PanelType::Spawn;
     if (creature_ && !item_) return PanelType::Creature;
     if (!item_ || !item_type_) return PanelType::None;
-    
-    // Depot check FIRST - check if item has depot_id set (depots are also containers)
-    // Note: Depot type is typically set via items.xml, not OTB group
     if (item_->getDepotId() > 0) return PanelType::Depot;
-    
-    // Container check - uses group from OTB
     if (item_type_->isContainer() || item_->isContainer()) return PanelType::Container;
-    
-    // Writeable check - uses group from OTB, also check maxTextLen, Readable flag, or if text is set
-    if (item_type_->isWriteable() || 
-        item_type_->maxTextLen > 0 || 
-        item_type_->hasFlag(Domain::ItemFlag::CanReadText) ||
-        !item_->getText().empty()) {
+    if (item_type_->isWriteable() || item_type_->maxTextLen > 0 ||
+        item_type_->hasFlag(Domain::ItemFlag::CanReadText) || !item_->getText().empty()) {
         return PanelType::Writeable;
     }
-    
-    // Fluid/Splash check - uses group from OTB  
     if (item_type_->isSplash() || item_type_->isFluidContainer()) return PanelType::Splash;
-    
-    // Door check - uses group from OTB
     if (item_type_->isDoor()) return PanelType::Door;
-    
-    // Teleport check - uses group from OTB
     if (item_type_->isTeleport()) return PanelType::Teleport;
-    
-    // Podium check - uses group from OTB
     if (item_type_->isPodium()) return PanelType::Podium;
-    
     return PanelType::NormalItem;
 }
 
@@ -138,6 +111,12 @@ void PropertyPanelRenderer::loadValuesFromContext() {
         if (!text.empty()) {
             ::MapEditor::Utils::copyTruncate(edit_.text, text);
         }
+
+        // Podium outfit generic attributes
+        if (panel_type_ == PanelType::Podium) {
+            loadPodiumState(*item_, edit_.direction, edit_.show_outfit,
+                            edit_.show_mount, edit_.show_platform, edit_.outfit);
+        }
     }
     
     if (spawn_) {
@@ -156,7 +135,9 @@ void PropertyPanelRenderer::applyChangesToContext() {
         item_->setUniqueId(static_cast<uint16_t>(edit_.unique_id));
         item_->setCount(static_cast<uint16_t>(edit_.count));
         
-        if (otbm_version_ >= 4) {
+        // Tier and AttributeMap are OTBM v4 (enum value 3) only, not v5 (4).
+        constexpr uint32_t kOtbmVersionV4 = 3u;
+        if (otbm_version_ == kOtbmVersionV4) {
             item_->setTier(static_cast<uint8_t>(edit_.tier));
         }
         
@@ -178,6 +159,12 @@ void PropertyPanelRenderer::applyChangesToContext() {
         // Text - save only for writeable items
         if (panel_type_ == PanelType::Writeable) {
             item_->setText(edit_.text);
+        }
+
+        // Podium outfit - save only for podium items
+        if (panel_type_ == PanelType::Podium) {
+            applyPodiumState(*item_, edit_.direction, edit_.show_outfit,
+                             edit_.show_mount, edit_.show_platform, edit_.outfit);
         }
     }
     
@@ -264,8 +251,9 @@ void PropertyPanelRenderer::renderCommonItemFields() {
         dirty_ |= PropertyWidgets::inputCharges(edit_.charges);
     }
     
-    // Tier for OTBM v4+
-    if (otbm_version_ >= 4) {
+    // Tier is OTBM v4 (enum value 3) only, not v5 (4).
+    constexpr uint32_t kOtbmVersionV4 = 3u;
+    if (otbm_version_ == kOtbmVersionV4) {
         dirty_ |= PropertyWidgets::inputTier(edit_.tier);
     }
 }
@@ -449,19 +437,13 @@ void PropertyPanelRenderer::renderTeleportSection() {
 
 void PropertyPanelRenderer::renderPodiumSection() {
     renderCommonItemFields();
-    
+
     ImGui::Separator();
-    dirty_ |= PropertyWidgets::inputDirection(edit_.direction);
-    
-    dirty_ |= ImGui::Checkbox("Show Outfit", &edit_.show_outfit);
-    ImGui::SameLine();
-    dirty_ |= ImGui::Checkbox("Show Mount", &edit_.show_mount);
-    dirty_ |= ImGui::Checkbox("Show Platform", &edit_.show_platform);
-    
-    if (edit_.show_outfit) {
-        ImGui::Separator();
-        dirty_ |= PropertyWidgets::inputOutfit(edit_.outfit);
-    }
+    constexpr uint32_t kOtbmVersionV5 = 4u;
+    dirty_ |= renderPodiumControls(edit_.direction, edit_.show_outfit,
+                                   edit_.show_mount, edit_.show_platform,
+                                   edit_.outfit,
+                                   otbm_version_ == kOtbmVersionV5);
 }
 
 void PropertyPanelRenderer::renderSpawnSection() {

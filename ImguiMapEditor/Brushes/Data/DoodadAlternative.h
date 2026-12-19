@@ -17,7 +17,7 @@ namespace MapEditor::Brushes {
 struct SingleItem {
   uint32_t itemId = 0;
   uint32_t chance = 1;
-  uint32_t subtype = 0; // For stackables or items with subtypes
+  uint32_t subtype = 1; // For stackables or items with subtypes
 };
 
 /**
