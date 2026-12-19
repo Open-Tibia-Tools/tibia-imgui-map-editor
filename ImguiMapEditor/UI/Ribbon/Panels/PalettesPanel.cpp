@@ -1,5 +1,7 @@
 #include "PalettesPanel.h"
 
+#include <algorithm>
+#include <cmath>
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -55,8 +57,22 @@ void PalettesPanel::Render() {
   // Icon size slider
   if (appSettings_) {
     ImGui::SetNextItemWidth(100.0f);
-    ImGui::SliderFloat("##PaletteIconSize", &appSettings_->paletteIconSize,
-                       32.0f, 128.0f, "%.0f px");
+    if (ImGui::SliderFloat("##PaletteIconSize", &appSettings_->paletteIconSize,
+                           Services::AppSettings::MIN_PALETTE_ICON_SIZE,
+                           Services::AppSettings::MAX_PALETTE_ICON_SIZE,
+                           "%.0f px")) {
+      appSettings_->paletteIconSize = std::round(std::clamp(
+          appSettings_->paletteIconSize,
+          Services::AppSettings::MIN_PALETTE_ICON_SIZE,
+          Services::AppSettings::MAX_PALETTE_ICON_SIZE));
+      if (appSettings_->paletteViewMode == Services::PaletteViewMode::List) {
+        appSettings_->paletteViewMode = Services::PaletteViewMode::Grid;
+        windowManager_->persistSettings();
+      }
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+      windowManager_->persistSettings();
+    }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Palette icon size");
     }

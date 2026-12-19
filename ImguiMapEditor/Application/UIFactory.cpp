@@ -126,7 +126,13 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   // Create PaletteWindowManager (initialized later when services available)
   components.palette_window_manager =
       std::make_unique<UI::PaletteWindowManager>();
-  components.palette_window_manager->setAppSettings(&ctx.app_settings);
+  components.palette_window_manager->setAppSettings(
+      &ctx.app_settings,
+      [app = &ctx.app_settings, cfg = &ctx.config]() {
+        app->saveToConfig(*cfg);
+        cfg->save();
+      });
+  components.palette_window_manager->setBrushRegistry(&ctx.brush_registry);
   components.menu_bar->setPaletteDependencies(
       components.palette_window_manager.get(),
       &ctx.tileset_service.getPaletteRegistry());

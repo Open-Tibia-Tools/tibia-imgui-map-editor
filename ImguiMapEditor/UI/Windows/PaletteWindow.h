@@ -1,10 +1,14 @@
 #pragma once
 
-#include "../../Domain/Palette/Palette.h"
-#include "../../Domain/Tileset/TilesetRegistry.h"
-#include "../Widgets/TilesetGridWidget.h"
+#include "Domain/Palette/Palette.h"
+#include "Domain/Tileset/TilesetRegistry.h"
+#include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Widgets/TilesetGridWidget.h"
+
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -18,6 +22,8 @@ struct AppSettings;
 
 namespace Brushes {
 class BrushController;
+class BrushRegistry;
+class IBrush;
 } // namespace Brushes
 
 namespace UI {
@@ -26,25 +32,32 @@ namespace UI {
  * Dockable window showing tilesets for a specific palette.
  *
  * The palette name is shown as the window title.
- * Contains a dropdown to select tileset and a TilesetGridWidget
- * to display the entries for the selected tileset.
- *
- * Example: "Boss Encounters" palette with "Bosses" and "Magic" tilesets.
+ * Contains a tileset selector and a TilesetGridWidget with PaletteToolbar,
+ * sunken Tibia-client slots, List/Grid modes, and rich brush tooltips.
  */
 class PaletteWindow {
 public:
   explicit PaletteWindow(const std::string &paletteName);
   ~PaletteWindow();
 
-  /**
-   * Initialize with required services.
-   */
   void initialize(Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
                   Domain::Palette::PaletteRegistry &paletteRegistry,
-                  Services::AppSettings *appSettings = nullptr);
+                  Services::AppSettings *appSettings = nullptr,
+                  const Brushes::BrushRegistry *brushRegistry = nullptr);
+
+  void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setOnSettingsChanged(std::function<void()> callback);
+  void setOnJumpToBrush(BrushJumpCallback callback);
+  void setCrossPaletteBrushes(std::span<const PaletteCrossBrushEntry> brushes,
+                              uint64_t version);
+  void clearSessionPointers();
+
+  void jumpToBrush(const std::string &tilesetName,
+                   const Brushes::IBrush *brush);
+  void requestFocus() noexcept { focusRequested_ = true; }
 
   /**
    * Render the window. Returns false if window was closed.
@@ -66,13 +79,14 @@ private:
   void syncActiveBrushSelection();
   [[nodiscard]] Domain::Tileset::Tileset *getTilesetAt(size_t index) const;
   [[nodiscard]] std::string getTilesetDisplayLabel(size_t index) const;
-  std::optional<size_t> findTilesetIndexForBrush(
-      const Brushes::IBrush *brush) const;
+  [[nodiscard]] std::optional<size_t>
+  findTilesetIndexForBrush(const Brushes::IBrush *brush) const;
 
   std::string paletteName_;
   Domain::Palette::Palette *palette_ = nullptr;
   bool visible_ = false;
   bool initialized_ = false;
+  bool focusRequested_ = false;
 
   // Tileset list for this palette
   std::vector<std::string> tilesetNames_;
@@ -85,6 +99,7 @@ private:
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
+  const Brushes::BrushRegistry *brushRegistry_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Palette::PaletteRegistry *paletteRegistry_ = nullptr;

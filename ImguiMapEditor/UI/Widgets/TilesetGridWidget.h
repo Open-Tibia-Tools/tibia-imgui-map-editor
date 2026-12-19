@@ -1,25 +1,24 @@
 #pragma once
-#include "../../Brushes/BrushRegistry.h"
-#include "../../Domain/Tileset/Tileset.h"
-#include "../../Domain/Tileset/TilesetRegistry.h"
-#include <imgui.h>
+
+#include "Domain/Tileset/Tileset.h"
+#include "Domain/Tileset/TilesetRegistry.h"
+#include "Services/AppSettings.h"
+#include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Widgets/PaletteSlotRenderer.h"
+#include "UI/Widgets/PaletteToolbar.h"
+#include "UI/Widgets/PaletteTooltipCard.h"
+
 #include <cstdint>
 #include <functional>
+#include <imgui.h>
 #include <set>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
-#include <vector>
-
-namespace MapEditor::Services {
-struct AppSettings;
-}
 
 namespace MapEditor {
-
-namespace Rendering {
-class Texture;
-}
 
 namespace Services {
 class ClientDataService;
@@ -28,6 +27,8 @@ class SpriteManager;
 
 namespace Brushes {
 class BrushController;
+class BrushRegistry;
+class IBrush;
 } // namespace Brushes
 
 namespace UI::Utils {
@@ -36,244 +37,155 @@ struct ResolvedBrushPreview;
 
 namespace UI {
 
-/**
- * Callback when a brush is selected from the grid.
- * @param itemId Server ID of selected item (for RAW brush)
- * @param brushName Name of selected brush (empty for RAW)
- */
 using BrushSelectedCallback =
     std::function<void(uint32_t itemId, const std::string &brushName)>;
 
-/**
- * Callback when a brush is double-clicked (for jump-to-tileset).
- * @param tilesetName Name of tileset containing the brush
- * @param brushName Name of the brush
- */
 using BrushDoubleClickCallback = std::function<void(
     const std::string &tilesetName, const std::string &brushName)>;
 
-/**
- * Brush entry with source tileset info for cross-search results.
- */
-struct BrushWithSource {
-  const Brushes::IBrush *brush;
-  std::string sourceTileset;
-};
+using BrushJumpCallback = std::function<void(
+    const std::string &paletteName, const std::string &tilesetName,
+    const Brushes::IBrush *brush)>;
+
+using TilesetModifiedCallback =
+    std::function<void(const Domain::Tileset::Tileset &tileset)>;
 
 /**
- * Reusable widget to display a tileset's brush/item grid.
- *
- * This is a pure rendering component that can be embedded in:
- * - PaletteWindow (palette-based container)
- * - TilesetWindow (standalone detached window)
- *
- * Features:
- * - Filter input for searching brushes
- * - Icon size slider
- * - Responsive tile grid with selection/hover overlays
- * - Drag-drop reordering
- * - Section separators (collapsible)
+ * Reusable widget displaying a tileset's brush/item grid or list with
+ * PaletteToolbar, Tibia-client-style sunken slots, dog-ear/decay indicators,
+ * drag-drop XML reordering, cross-palette search, and rich hover tooltips.
  */
 class TilesetGridWidget {
 public:
   TilesetGridWidget();
   ~TilesetGridWidget();
 
-  /**
-   * Initialize with required services.
-   */
   void initialize(Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
-                  Services::AppSettings *appSettings = nullptr);
+                  Services::AppSettings *appSettings = nullptr,
+                  const Brushes::BrushRegistry *brushRegistry = nullptr);
 
-  /**
-   * Set the tileset to display (directly from Tileset entries).
-   */
-  void setTileset(Domain::Tileset::Tileset *tileset);
-
-  /**
-   * Set callback for brush selection.
-   */
+  void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setCurrentPaletteName(std::string paletteName);
+  void setCrossPaletteBrushes(std::span<const PaletteCrossBrushEntry> brushes,
+                              uint64_t version);
+  void setOnSettingsChanged(std::function<void()> callback) {
+    onSettingsChanged_ = std::move(callback);
+  }
+  void setOnJumpToBrush(BrushJumpCallback callback) {
+    onJumpToBrush_ = std::move(callback);
+  }
   void setOnBrushSelected(BrushSelectedCallback callback) {
-    onBrushSelected_ = callback;
+    onBrushSelected_ = std::move(callback);
   }
-
-  /**
-   * Set callback for double-click (jump to tileset).
-   */
   void setOnBrushDoubleClicked(BrushDoubleClickCallback callback) {
-    onBrushDoubleClicked_ = callback;
+    onBrushDoubleClicked_ = std::move(callback);
   }
-
-  /**
-   * Set all brushes for cross-tileset search.
-   * When filter is active and this is set, search across all provided brushes.
-   */
-  void setAllBrushes(std::vector<BrushWithSource> brushes) {
-    allBrushes_ = std::move(brushes);
-    filterDirty_ = true;
-  }
-
-  /**
-   * Render the full widget (filter + size slider + grid).
-   * Call this inside an ImGui window or tab.
-   */
-  void render();
-
-  /**
-   * Render just the controls (dropdown, filter, size slider).
-   * Use with renderGridOnly() for custom layouts.
-   * @param vertical If true, render vertically stacked. If false, more compact.
-   */
-  void renderControlsOnly(bool vertical = true);
-
-  /**
-   * Render just the brush grid.
-   * Use with renderControlsOnly() for custom layouts.
-   */
-  void renderGridOnly();
-
-  // Icon size - uses global setting if appSettings available, else fallback
-  float getIconSize() const;
-
-  // Get current tileset info
-  const std::string &getTilesetName() const { return tilesetName_; }
-
-  /**
-   * Clear the filter text.
-   */
-  void clearFilter() {
-    filterBuffer_[0] = '\0';
-    filterDirty_ = true;
-  }
-
-  /**
-   * Select a brush by name and optionally scroll to it.
-   * Selection is deferred until render to find the correct index-suffixed key.
-   * @param pulse If true, starts a pulse animation on the brush.
-   */
-  void selectBrush(const std::string &brushName, bool scrollTo = true,
-                   bool pulse = false) {
-    pendingSelectBrushName_ = brushName;
-    pendingSelectBrush_ = nullptr;
-    if (scrollTo) {
-      scrollToBrushName_ = brushName;
-      scrollToBrush_ = nullptr;
-    }
-    if (pulse) {
-      pulseBrushName_ = brushName;
-      pulseBrush_ = nullptr;
-      pulseStartTime_ = -1.0f; // Will be set on first render
-    }
-  }
-
-  void selectBrush(const Brushes::IBrush *brush, bool scrollTo = true,
-                   bool pulse = false) {
-    pendingSelectBrush_ = brush;
-    pendingSelectBrushName_ = brush ? brush->getName() : std::string{};
-    if (scrollTo) {
-      scrollToBrush_ = brush;
-      scrollToBrushName_ = brush ? brush->getName() : std::string{};
-    }
-    if (pulse) {
-      pulseBrush_ = brush;
-      pulseBrushName_ = brush ? brush->getName() : std::string{};
-      pulseStartTime_ = -1.0f;
-    }
-  }
-
-  /**
-   * Callback for tileset modifications (triggers save).
-   */
-  using TilesetModifiedCallback =
-      std::function<void(const Domain::Tileset::Tileset &tileset)>;
-
   void setOnTilesetModified(TilesetModifiedCallback cb) {
     onTilesetModified_ = std::move(cb);
   }
 
+  void setTileset(Domain::Tileset::Tileset *tileset);
+  void clearSessionPointers();
+
+  void render();
+  void renderControlsOnly(bool vertical = true);
+  void renderGridOnly();
+
+  [[nodiscard]] float getIconSize() const;
+  [[nodiscard]] const std::string &getTilesetName() const {
+    return tilesetName_;
+  }
+  [[nodiscard]] bool hasActiveFilter() const noexcept;
+  [[nodiscard]] bool isGlobalFilterActive() const noexcept;
+
+  void clearFilter();
+  void focusSearch() noexcept { toolbar_.requestFocusSearch(); }
+
+  void selectBrush(const std::string &brushName, bool scrollTo = true,
+                   bool pulse = false);
+  void selectBrush(const Brushes::IBrush *brush, bool scrollTo = true,
+                   bool pulse = false);
+
 private:
-  void renderFilterInput();
+  Services::AppSettings &effectiveSettings() noexcept;
+  const Services::AppSettings &effectiveSettings() const noexcept;
+  PaletteGridInputs buildModelInputs() const noexcept;
   void renderBrushGrid();
-  void applyFilter();
+  void renderGridRun(const PaletteDisplayRun &run, size_t runIdx,
+                     size_t flatOffset, const PaletteSlotColors &slotColors,
+                     const Services::AppSettings &settings,
+                     const PaletteDisplayEntry *&hoveredEntryOut);
+  void renderListRun(const PaletteDisplayRun &run, size_t runIdx,
+                     size_t flatOffset, const PaletteSlotColors &slotColors,
+                     const Services::AppSettings &settings,
+                     const PaletteDisplayEntry *&hoveredEntryOut);
+  void handleEntryInteractions(const PaletteDisplayEntry &entry, int flatIndex,
+                               bool allowDragDrop, bool isSelected,
+                               bool isHovered, bool isClicked);
+  void activateBrush(const Brushes::IBrush *brush);
+  void jumpToEntry(const PaletteDisplayEntry &entry);
   void syncActiveBrushSelection();
+  void resolvePendingSelection();
+  void handleScrollToTarget(const PaletteDisplayRun &run, int columns,
+                            float rowStride);
 
   [[nodiscard]] Utils::ResolvedBrushPreview
   getBrushPreview(const Brushes::IBrush *brush, bool isHovered = false) const;
 
-  void renderBrushCard(ImVec2 cursorPos, ImVec2 size,
-                       const Utils::ResolvedBrushPreview &preview,
-                       bool isSelected, bool isHovered,
-                       bool isPulsing = false, float pulseElapsed = 0.0f,
-                       Brushes::BrushType brushType = Brushes::BrushType::Raw);
-
-  // Returns {isPulsing, pulseElapsed}. Clears stale pulse state when duration expires.
+  // Returns {isPulsing, pulseAlpha in [0..1]}. Clears pulse when expired.
   std::pair<bool, float> computePulseState(const Brushes::IBrush *brush);
+
   // Services (non-owning)
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
+  const Brushes::BrushRegistry *brushRegistry_ = nullptr;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Tileset::Tileset *currentTileset_ = nullptr;
-
-  // Current tileset name
-  std::string tilesetName_;
-
-  // State
-  float iconSizeFallback_ = 48.0f; // Used only if no AppSettings provided
-  char filterBuffer_[128] = "";
-  bool filterDirty_ = true;
-
-  // Filtered entries with original index tracking (for separators + brushes)
-  struct FilteredEntry {
-    size_t originalIndex; // Index in tileset->getEntries()
-    Domain::Tileset::TilesetEntry entry;
-  };
-  std::vector<FilteredEntry> filteredEntries_;
-
-  // App settings (for global icon size)
   Services::AppSettings *appSettings_ = nullptr;
+  Services::AppSettings fallbackSettings_{};
 
-  // Selection
+  std::string currentPaletteName_;
+  std::string tilesetName_;
+  char filterBuffer_[128] = "";
+  uint64_t tilesetRevision_ = 0;
+
+  // Cross-palette shared view (non-owning view into PaletteWindowManager)
+  std::span<const PaletteCrossBrushEntry> crossPaletteBrushes_{};
+  uint64_t crossPaletteVersion_ = 0;
+
+  // View model, toolbar & tooltip card
+  PaletteGridModel model_;
+  PaletteToolbar toolbar_;
+  PaletteTooltipCard tooltipCard_;
+
+  // Selection & jump-pulse state
   const Brushes::IBrush *selectedBrush_ = nullptr;
   const Brushes::IBrush *pendingSelectBrush_ = nullptr;
   const Brushes::IBrush *scrollToBrush_ = nullptr;
   const Brushes::IBrush *pulseBrush_ = nullptr;
-  std::string pendingSelectBrushName_; // Fallback for name-driven jumps
-  std::string scrollToBrushName_;      // Fallback for name-driven scrolling
+  std::string pendingSelectBrushName_;
+  std::string scrollToBrushName_;
+  std::string pulseBrushName_;
+  float pulseStartTime_ = -1.0f;
+  static constexpr float PULSE_DURATION = 2.0f;
 
-  // All brushes for cross-tileset search
-  std::vector<BrushWithSource> allBrushes_;
-  // Cross-search results (when filter active and allBrushes_ populated)
-  std::vector<BrushWithSource> crossFilteredBrushes_;
-
-  // Callbacks
-  BrushSelectedCallback onBrushSelected_;
-  BrushDoubleClickCallback onBrushDoubleClicked_;
-  TilesetModifiedCallback onTilesetModified_;
-
-  // Drag-drop state
-  struct DragState {
-    bool isDragging = false;
-    int dragSourceIndex = -1; // Index of entry being dragged
-    int dropTargetIndex = -1; // Current drop target index
-    bool isSwapMode = false;  // True = swap, False = insert
-  };
-  DragState dragState_;
-
-  // Multi-selection state
+  // Multi-selection state (single-tileset mode)
   std::set<int> selectedIndices_;
-  int lastClickedIndex_ = -1; // For shift-click range select
+  int lastClickedIndex_ = -1;
 
   // Collapsed sections state (key = original entry index of separator)
   std::unordered_map<size_t, bool> collapsedSections_;
 
-  // Pulse animation state for jump-to-selection highlight
-  std::string pulseBrushName_;   // Brush name fallback for pulse animation
-  float pulseStartTime_ = -1.0f; // When pulse started (-1 = not set)
-  static constexpr float PULSE_DURATION = 2.0f; // Seconds to pulse
+  // Callbacks
+  std::function<void()> onSettingsChanged_;
+  BrushJumpCallback onJumpToBrush_;
+  BrushSelectedCallback onBrushSelected_;
+  BrushDoubleClickCallback onBrushDoubleClicked_;
+  TilesetModifiedCallback onTilesetModified_;
 
   const Brushes::IBrush *syncedActiveBrush_ = nullptr;
   mutable const Brushes::IBrush *lastHoveredBrush_ = nullptr;

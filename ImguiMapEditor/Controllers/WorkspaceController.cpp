@@ -119,6 +119,9 @@ void WorkspaceController::unbindSession() {
   brush_controller_.initialize(nullptr, nullptr, nullptr);
   brush_controller_.refreshPreviewProvider();
   brush_controller_.setPreviewService(nullptr);
+  if (palette_window_manager_) {
+    palette_window_manager_->unbindSession();
+  }
 }
 
 } // namespace MapEditor::Presentation

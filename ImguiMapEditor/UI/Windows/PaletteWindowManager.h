@@ -1,7 +1,12 @@
 #pragma once
 
+#include "UI/Helpers/PaletteGridModel.h"
+
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +29,8 @@ struct AppSettings;
 
 namespace Brushes {
 class BrushController;
+class BrushRegistry;
+class IBrush;
 } // namespace Brushes
 
 namespace UI {
@@ -31,73 +38,71 @@ namespace UI {
 class PaletteWindow;
 
 /**
- * Manages all palette windows.
- *
- * Responsibilities:
- * - Tracks open palette windows (one per palette, created on demand)
- * - Renders all managed windows
- * - Palette names come from PaletteRegistry
+ * Manages all palette windows, shared cross-palette search index, global
+ * settings persistence, and cross-palette jump-to-brush navigation.
  */
 class PaletteWindowManager {
 public:
   PaletteWindowManager();
   ~PaletteWindowManager();
 
-  /**
-   * Initialize with required services.
-   */
   void initialize(Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   Brushes::BrushController *brushController,
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
                   Domain::Palette::PaletteRegistry &paletteRegistry,
-                  Services::AppSettings *appSettings = nullptr);
+                  Services::AppSettings *appSettings = nullptr,
+                  const Brushes::BrushRegistry *brushRegistry = nullptr);
 
-  /**
-   * Set app settings (can be called before or after initialize).
-   */
-  void setAppSettings(Services::AppSettings *appSettings);
+  void setAppSettings(Services::AppSettings *appSettings,
+                      std::function<void()> onSettingsChanged = {});
+  void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void persistSettings() const;
+  void unbindSession();
 
-  /**
-   * Open/show a palette window. Creates it if first time.
-   */
   void openPaletteWindow(const std::string &paletteName);
-
-  /**
-   * Toggle visibility of a palette window.
-   */
   void togglePaletteWindow(const std::string &paletteName);
-
-  /**
-   * Check if a palette window is visible.
-   */
   bool isPaletteWindowVisible(const std::string &paletteName) const;
 
-  /**
-   * Render all managed windows. Call from main render loop.
-   */
+  void jumpToBrush(const std::string &paletteName,
+                   const std::string &tilesetName,
+                   const Brushes::IBrush *brush);
+
   void renderAllWindows();
 
-  /**
-   * Save visibility state to AppSettings (call before shutdown).
-   */
   void saveState();
-
-  /**
-   * Restore visibility state from AppSettings (call after initialize).
-   */
   void restoreState();
 
 private:
+  struct PendingJump {
+    std::string paletteName;
+    std::string tilesetName;
+    const Brushes::IBrush *brush = nullptr;
+  };
+
   void createPaletteWindow(const std::string &paletteName);
+  void configureWindow(PaletteWindow &window);
+  void rebuildCrossPaletteIndex();
+  void executeJumpToBrush(const std::string &paletteName,
+                          const std::string &tilesetName,
+                          const Brushes::IBrush *brush);
 
   // Services (non-owning)
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
+  const Brushes::BrushRegistry *brushRegistry_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
+  std::function<void()> onSettingsChanged_;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Palette::PaletteRegistry *paletteRegistry_ = nullptr;
+
+  // Shared cross-palette brush index for "Filter all" mode
+  std::vector<PaletteCrossBrushEntry> crossPaletteBrushes_;
+  uint64_t crossPaletteVersion_ = 0;
+
+  bool renderingWindows_ = false;
+  std::optional<PendingJump> pendingJump_;
 
   // Palette windows (one per palette, created on demand)
   std::map<std::string, std::unique_ptr<PaletteWindow>> paletteWindows_;
