@@ -251,6 +251,7 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::OnTop, dat.is_on_top);
   enableFlag(item, ItemFlag::DontHide, dat.dont_hide);
   enableFlag(item, ItemFlag::Translucent, dat.is_translucent);
+  enableFlag(item, ItemFlag::LyingObject, dat.is_lying_object);
   enableFlag(item, ItemFlag::NoMoveAnimation, dat.no_move_animation);
   enableFlag(item, ItemFlag::Wrappable, dat.wrappable);
   enableFlag(item, ItemFlag::Unwrappable, dat.unwrappable);
@@ -366,9 +367,8 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     if (xml.blocks_projectile.has_value()) {
         setFlag(item, ItemFlag::BlockMissiles, xml.blocks_projectile.value());
     }
-    if (xml.is_walkstack.has_value()) {
-        setFlag(item, ItemFlag::BlockPathfinder, xml.is_walkstack.value());
-    }
+    // Note: XML walkstack controls creature stacking, not DAT/OTB BlockPathfinder.
+    // Preserve the resolved BlockPathfinder flag here.
     if (xml.is_alwaysontop.has_value()) {
         setFlag(item, ItemFlag::AlwaysOnBottom, xml.is_alwaysontop.value());
     }
@@ -430,11 +430,25 @@ void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
     item.flags = item.flags | ItemFlag::ClientCharges;
   }
   
+  // Bidirectional sync between ItemFlag::FloorChange* bits and bool fields
+  if (item.hasFlag(ItemFlag::FloorChangeDown)) item.floor_change_down = true;
+  if (item.hasFlag(ItemFlag::FloorChangeNorth)) item.floor_change_north = true;
+  if (item.hasFlag(ItemFlag::FloorChangeEast)) item.floor_change_east = true;
+  if (item.hasFlag(ItemFlag::FloorChangeSouth)) item.floor_change_south = true;
+  if (item.hasFlag(ItemFlag::FloorChangeWest)) item.floor_change_west = true;
+
+  if (item.floor_change_down) item.flags = item.flags | ItemFlag::FloorChangeDown;
+  if (item.floor_change_north) item.flags = item.flags | ItemFlag::FloorChangeNorth;
+  if (item.floor_change_east) item.flags = item.flags | ItemFlag::FloorChangeEast;
+  if (item.floor_change_south) item.flags = item.flags | ItemFlag::FloorChangeSouth;
+  if (item.floor_change_west) item.flags = item.flags | ItemFlag::FloorChangeWest;
+
   // Floor change flag consistency
   if (item.floor_change || item.floor_change_down || item.floor_change_north ||
       item.floor_change_south || item.floor_change_east || item.floor_change_west ||
       item.floor_change_north_ex || item.floor_change_south_ex ||
-      item.floor_change_east_ex || item.floor_change_west_ex) {
+      item.floor_change_east_ex || item.floor_change_west_ex ||
+      item.hasFlag(ItemFlag::FloorChange)) {
       item.floor_change = true;
       item.flags = item.flags | ItemFlag::FloorChange;
   }

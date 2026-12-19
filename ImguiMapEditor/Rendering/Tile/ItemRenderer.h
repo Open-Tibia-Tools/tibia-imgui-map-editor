@@ -70,6 +70,20 @@ public:
    */
   template <typename SelectFunc>
   void
+  queueResolvedItem(const RenderItem &entry, float screen_x, float screen_y,
+                    float size, int tile_x, int tile_y, int tile_z,
+                    const AnimationTicks &anim_ticks,
+                    const TileColor &ground_color, float alpha,
+                    SelectFunc &&isSelected,
+                    const Services::ViewSettings *view_settings,
+                    std::vector<uint32_t> &missing_sprites,
+                    float *accumulated_elevation,
+                    bool tile_has_hook_south = false,
+                    bool tile_has_hook_east = false,
+                    bool check_tooltips = false, bool *out_has_tooltip = nullptr);
+
+  template <typename SelectFunc>
+  void
   queueAll(std::span<const RenderItem> items,
            float screen_x, float screen_y, float size, int tile_x, int tile_y,
            int tile_z, const AnimationTicks &anim_ticks,
@@ -124,6 +138,85 @@ private:
 
 // Template implementation must be in header
 template <typename SelectFunc>
+void ItemRenderer::queueResolvedItem(
+    const RenderItem &entry, float screen_x, float screen_y, float size,
+    int tile_x, int tile_y, int tile_z, const AnimationTicks &anim_ticks,
+    const TileColor &ground_color, float alpha, SelectFunc &&isSelected,
+    const Services::ViewSettings *view_settings,
+    std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
+    bool tile_has_hook_south, bool tile_has_hook_east,
+    bool check_tooltips, bool *out_has_tooltip) {
+  bool show_invalid = view_settings && view_settings->show_invalid_items;
+  bool highlight_locked_doors =
+      view_settings && view_settings->highlight_locked_doors;
+  const auto *item = entry.item;
+  const auto *item_type = entry.type;
+
+  // Secondary client fallback
+  bool is_from_secondary = false;
+  auto *sec_client = secondary_client_.get();
+  if (!item_type && show_invalid && sec_client && sec_client->isActive()) {
+    item_type = sec_client->getItemTypeByServerId(item->getServerId());
+    is_from_secondary = (item_type != nullptr);
+  }
+
+  // Integrated Tooltip Check (Bolt Optimization)
+  if (check_tooltips && out_has_tooltip && !(*out_has_tooltip)) {
+    if (OverlayCollector::needsTooltip(item)) {
+      *out_has_tooltip = true;
+    }
+  }
+
+  // Item is invalid if:
+  // 1. item_type is null (ID not in items.otb at all), OR
+  // 2. item_type exists but has no client_id (gap entry in items.otb)
+  bool is_invalid =
+      (item_type == nullptr) || !item_type->isValidForRendering();
+
+  if (item_type && !item_type->sprite_ids.empty()) {
+    // Calculate item color (borders inherit ground color)
+    bool is_border = item_type->isBorder();
+    TileColor item_color =
+        ColorFilter::calculateItemColor(item_type, ground_color, is_border);
+
+    // Locked door highlighting
+    if (highlight_locked_doors && item_type->isDoor() &&
+        item_type->isLocked()) {
+      item_color.g *= 0.5f;
+      item_color.b *= 0.5f;
+    }
+
+    // Selection tinting
+    if (isSelected(item)) {
+      item_color.r *= 0.5f;
+      item_color.g *= 0.5f;
+      item_color.b *= 0.5f;
+    }
+
+    float use_alpha = alpha;
+    uint32_t sprite_offset = 0;
+
+    // Secondary client tinting (yellow for stacked items)
+    if (is_from_secondary && sec_client) {
+      float tint = sec_client->getTintIntensity();
+      item_color.b *= (1.0f - tint);
+      use_alpha *= sec_client->getAlphaMultiplier();
+      sprite_offset = Services::SECONDARY_SPRITE_OFFSET;
+    }
+
+    queueWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,
+                   tile_z, anim_ticks, missing_sprites, item_color.r,
+                   item_color.g, item_color.b, use_alpha,
+                   accumulated_elevation, item, sprite_offset,
+                   tile_has_hook_south, tile_has_hook_east);
+  } else if (is_invalid && show_invalid) {
+    queueInvalidPlaceholder(
+        screen_x, screen_y, size, alpha, Config::Colors::INVALID_STACKED_R,
+        Config::Colors::INVALID_STACKED_G, Config::Colors::INVALID_STACKED_B);
+  }
+}
+
+template <typename SelectFunc>
 void ItemRenderer::queueAll(
     std::span<const RenderItem> items, float screen_x,
     float screen_y, float size, int tile_x, int tile_y, int tile_z,
@@ -133,92 +226,14 @@ void ItemRenderer::queueAll(
     std::vector<uint32_t> &missing_sprites, float *accumulated_elevation,
     bool tile_has_hook_south, bool tile_has_hook_east,
     bool check_tooltips, bool *out_has_tooltip) {
-  bool show_invalid = view_settings && view_settings->show_invalid_items;
-  bool highlight_locked_doors =
-      view_settings && view_settings->highlight_locked_doors;
-
-  // Helper lambda to render a single item (DRY - avoids code duplication)
-  // OPTIMIZATION: Accept resolved type to avoid redundant lookup
-  auto renderItem = [&](const RenderItem &entry) {
-    const auto *item = entry.item;
-    const auto *item_type = entry.type;
-    // Note: item_type is already resolved by caller
-
-    // Secondary client fallback
-    bool is_from_secondary = false;
-    auto *sec_client = secondary_client_.get();
-    if (!item_type && show_invalid && sec_client && sec_client->isActive()) {
-      item_type = sec_client->getItemTypeByServerId(item->getServerId());
-      is_from_secondary = (item_type != nullptr);
-    }
-
-    // Integrated Tooltip Check (Bolt Optimization)
-    if (check_tooltips && out_has_tooltip && !(*out_has_tooltip)) {
-        if (OverlayCollector::needsTooltip(item)) {
-            *out_has_tooltip = true;
-        }
-    }
-
-    // Item is invalid if:
-    // 1. item_type is null (ID not in items.otb at all), OR
-    // 2. item_type exists but has no client_id (gap entry in items.otb)
-    bool is_invalid =
-        (item_type == nullptr) || !item_type->isValidForRendering();
-
-    if (item_type && !item_type->sprite_ids.empty()) {
-      // Calculate item color (borders inherit ground color)
-      bool is_border = item_type->isBorder();
-      TileColor item_color =
-          ColorFilter::calculateItemColor(item_type, ground_color, is_border);
-
-      // Locked door highlighting
-      if (highlight_locked_doors && item_type->isDoor() &&
-          item_type->isLocked()) {
-        item_color.g *= 0.5f;
-        item_color.b *= 0.5f;
-      }
-
-      // Selection tinting
-      if (isSelected(item)) {
-        item_color.r *= 0.5f;
-        item_color.g *= 0.5f;
-        item_color.b *= 0.5f;
-      }
-
-      float use_alpha = alpha;
-      uint32_t sprite_offset = 0;
-
-      // Secondary client tinting (yellow for stacked items)
-      if (is_from_secondary && sec_client) {
-        float tint = sec_client->getTintIntensity();
-        item_color.b *= (1.0f - tint);
-        use_alpha *= sec_client->getAlphaMultiplier();
-        sprite_offset = Services::SECONDARY_SPRITE_OFFSET;
-      }
-
-      queueWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,
-                     tile_z, anim_ticks, missing_sprites, item_color.r,
-                     item_color.g, item_color.b, use_alpha,
-                     accumulated_elevation, item, sprite_offset,
-                     tile_has_hook_south, tile_has_hook_east);
-    } else if (is_invalid && show_invalid) {
-      queueInvalidPlaceholder(
-          screen_x, screen_y, size, alpha, Config::Colors::INVALID_STACKED_R,
-          Config::Colors::INVALID_STACKED_G, Config::Colors::INVALID_STACKED_B);
-    }
-  };
-
-  // ============================================================
-  // MULTI-PASS RENDERING (OTClient Painter Algorithm)
-  // Pass 1: OnBottom (walls, pillars) — forward
-  // Pass 2: Common items — forward (bottom-to-top, painter's algorithm)
-  // OnTop items rendered after creatures in TileRenderer
-  // ============================================================
-
   // PASS 1: OnBottom items — forward
   for (const auto &entry : items) {
     if (entry.type && entry.type->isOnBottom()) {
-      renderItem(entry);
+      queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+                        anim_ticks, ground_color, alpha, isSelected,
+                        view_settings, missing_sprites, accumulated_elevation,
+                        tile_has_hook_south, tile_has_hook_east,
+                        check_tooltips, out_has_tooltip);
     }
   }
 
@@ -226,7 +241,11 @@ void ItemRenderer::queueAll(
   for (const auto &entry : items) {
     if (entry.type && entry.type->isOnBottom()) continue;
     if (entry.type && entry.type->isOnTop()) continue;
-    renderItem(entry);
+    queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+                      anim_ticks, ground_color, alpha, isSelected,
+                      view_settings, missing_sprites, accumulated_elevation,
+                      tile_has_hook_south, tile_has_hook_east,
+                      check_tooltips, out_has_tooltip);
   }
 
   // NOTE: OnTop items rendered per-tile in TileRenderer::queueTile()

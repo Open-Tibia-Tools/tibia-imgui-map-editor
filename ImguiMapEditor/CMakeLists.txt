@@ -137,6 +137,7 @@ set(RENDERING_SOURCES
     Rendering/Backend/MultiDrawIndirectRenderer.cpp
     Rendering/Resources/ShaderLoader.cpp
     Rendering/Map/TileRenderer.cpp
+    Rendering/Map/TileRendererDiagonal.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
     Rendering/Frame/RenderState.cpp
     Rendering/Passes/IngamePreviewRenderer.cpp

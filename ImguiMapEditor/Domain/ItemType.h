@@ -81,7 +81,8 @@ enum class ItemFlag : uint64_t {
   MarketItem = 1ULL << 35,
   LensHelp = 1ULL << 36,
   Decays = 1ULL << 37,
-  FloorChange = 1ULL << 38
+  FloorChange = 1ULL << 38,
+  LyingObject = 1ULL << 39
 };
 
 inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
@@ -283,6 +284,9 @@ public:
   // Disguise target
   uint16_t disguise_target = 0;
 
+  // Base ground server ID for ground-equivalent border items
+  uint16_t border_base_ground_id = 0;
+
   // Track if XML was merged
   bool xml_loaded = false;
   bool locked_door = false;
@@ -359,6 +363,7 @@ public:
   bool isOnBottom() const { return hasFlag(ItemFlag::AlwaysOnBottom); }
   bool isOnTop() const { return hasFlag(ItemFlag::OnTop); }
   bool isDontHide() const { return hasFlag(ItemFlag::DontHide); }
+  bool isLyingObject() const { return hasFlag(ItemFlag::LyingObject); }
   bool blocksProjectile() const { return hasFlag(ItemFlag::BlockMissiles); }
   bool canReadText() const { return hasFlag(ItemFlag::CanReadText); }
   bool canWriteText() const { return hasFlag(ItemFlag::CanWriteText); }

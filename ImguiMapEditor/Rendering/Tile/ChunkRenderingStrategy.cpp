@@ -361,19 +361,12 @@ void ChunkRenderingStrategy::generateCachedChunk(
   const float base_world_px_x = static_cast<float>(ctx.chunk_wx) * TILE_SIZE;
   const float base_world_px_y = static_cast<float>(ctx.chunk_wy) * TILE_SIZE;
 
-  // ISOMETRIC DIAGONAL ITERATION (OTClient Painter's Algorithm parity)
-  chunk.forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
-    const int tile_x = ctx.chunk_wx + lx;
-    const int tile_y = ctx.chunk_wy + ly;
-    const float world_x = base_world_px_x + static_cast<float>(lx) * TILE_SIZE;
-    const float world_y = base_world_px_y + static_cast<float>(ly) * TILE_SIZE;
-
-    tile_renderer_.queueTileToTileCache(
-        *tile, tile_x, tile_y, ctx.floor_z, world_x, world_y, effective_ticks,
-        ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
-        &cached->tooltip_tiles, &cached->creature_animated_patches);
-    ctx.tiles_rendered++;
-  });
+  // ISOMETRIC DIAGONAL ITERATION (4-stage per-diagonal occlusion order)
+  tile_renderer_.queueChunkToTileCache(
+      chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
+      ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
+      &cached->tooltip_tiles, &cached->creature_animated_patches);
+  ctx.tiles_rendered += chunk.getNonEmptyCount();
 
   const bool uploaded = cache.uploadTiles(cached, scratch);
 
@@ -403,19 +396,11 @@ void ChunkRenderingStrategy::renderDynamic(const Domain::Chunk &chunk,
   const AnimationTicks effective_ticks = AnimationTicks::calculate(
       ctx.animate_items ? ctx.anim_ticks.global_ms : 0,
       ctx.animate_creatures ? ctx.anim_ticks.creature_ms : 0);
-  chunk.forEachTileDiagonal([&](const Domain::Tile *tile, int lx, int ly) {
-    const int tile_x = ctx.chunk_wx + lx;
-    const int tile_y = ctx.chunk_wy + ly;
-    const float screen_x =
-        ctx.chunk_screen_x + static_cast<float>(lx) * TILE_SIZE;
-    const float screen_y =
-        ctx.chunk_screen_y + static_cast<float>(ly) * TILE_SIZE;
-
-    tile_renderer_.queueTile(*tile, tile_x, tile_y, ctx.floor_z, screen_x,
-                             screen_y, 1.0f, effective_ticks,
-                             ctx.missing_sprites, &ctx.state.overlay_collector);
-    ctx.tiles_rendered++;
-  });
+  tile_renderer_.queueChunk(chunk, ctx.floor_z, ctx.chunk_screen_x,
+                            ctx.chunk_screen_y, 1.0f, effective_ticks,
+                            ctx.missing_sprites, &ctx.state.overlay_collector,
+                            1.0f);
+  ctx.tiles_rendered += chunk.getNonEmptyCount();
 }
 
 void ChunkRenderingStrategy::renderEdge(const Domain::Chunk & /*chunk*/,

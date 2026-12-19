@@ -22,6 +22,10 @@
 
 namespace MapEditor {
 
+namespace Domain {
+class Chunk;
+} // namespace Domain
+
 namespace Services {
 class ClientDataService;
 class SpriteManager;
@@ -145,6 +149,25 @@ public:
       std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
       std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr);
 
+  // Implemented in TileRendererDiagonal.cpp (4-stage per-diagonal ordering
+  // shared by cached MDI chunk builds and dynamic immediate rendering).
+  void queueChunk(const Domain::Chunk &chunk, int floor_z,
+                  float chunk_screen_x, float chunk_screen_y, float zoom,
+                  const AnimationTicks &anim_ticks,
+                  std::vector<uint32_t> &missing_sprites,
+                  OverlayCollector *overlay_collector = nullptr,
+                  float alpha = 1.0f,
+                  std::vector<const Domain::Tile *> *tooltip_tiles = nullptr);
+
+  void queueChunkToTileCache(
+      const Domain::Chunk &chunk, int floor_z, float chunk_world_x,
+      float chunk_world_y, const AnimationTicks &anim_ticks,
+      std::vector<uint32_t> &missing_sprites,
+      std::vector<TileInstance> &output_tiles, float alpha = 1.0f,
+      std::vector<AnimatedPatch> *anim_patches = nullptr,
+      std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
+      std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr);
+
   bool hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
                            int floor_z) const;
   bool canParallelPrewarm() const;
@@ -223,6 +246,33 @@ private:
 
   // Stores all items with resolved types for efficient rendering
   std::vector<ItemRenderer::RenderItem> render_cache_;
+
+  struct ChunkDiagSlot {
+    const Domain::Tile *tile = nullptr;
+    int tile_x = 0;
+    int tile_y = 0;
+    float screen_x = 0.0f;
+    float screen_y = 0.0f;
+    TileColor ground_color{1.0f, 1.0f, 1.0f};
+    float item_alpha = 1.0f;
+    float elevation = 0.0f;
+    bool in_selection_bounds = false;
+    bool hook_south = false;
+    bool hook_east = false;
+    bool check_tooltips = false;
+    bool tile_needs_tooltip = false;
+    bool defer_common_after_creatures = false;
+    size_t bottom_begin = 0;
+    size_t bottom_count = 0;
+    size_t common_begin = 0;
+    size_t common_count = 0;
+    size_t on_top_begin = 0;
+    size_t on_top_count = 0;
+  };
+  std::vector<ChunkDiagSlot> diag_slots_;
+  std::vector<ItemRenderer::RenderItem> diag_bottom_cache_;
+  std::vector<ItemRenderer::RenderItem> diag_common_cache_;
+  std::vector<ItemRenderer::RenderItem> diag_on_top_cache_;
 };
 
 } // namespace Rendering
