@@ -124,6 +124,16 @@ CachedLightGrid *LightCache::getOrCreateGrid(int32_t chunk_x, int32_t chunk_y,
   return &pool_[idx];
 }
 
+bool LightCache::ensureConfig(const LightCacheConfig &config) {
+  if (has_config_ && config_ == config) {
+    return false;
+  }
+  clear();
+  config_ = config;
+  has_config_ = true;
+  return true;
+}
+
 void LightCache::invalidate(int32_t chunk_x, int32_t chunk_y, int16_t chunk_z) {
   if (uint32_t *idx = index_map_.find(chunkKey(chunk_x, chunk_y, chunk_z))) {
     pool_[*idx].is_valid = false;
@@ -147,6 +157,7 @@ void LightCache::clear() {
   index_map_.clear();
   lru_head_ = INVALID_SLOT;
   lru_tail_ = INVALID_SLOT;
+  has_config_ = false;
 }
 
 } // namespace Rendering

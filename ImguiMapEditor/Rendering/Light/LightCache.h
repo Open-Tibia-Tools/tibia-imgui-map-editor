@@ -8,6 +8,17 @@
 namespace MapEditor {
 namespace Rendering {
 
+struct LightCacheConfig {
+  uint8_t ambient_color = 215;
+  uint8_t ambient_level = 255;
+  int16_t start_floor = -1;
+  int16_t end_floor = -1;
+  int16_t current_floor = -1;
+  bool show_all_floors = false;
+
+  bool operator==(const LightCacheConfig &) const = default;
+};
+
 struct CachedLightGrid {
   static constexpr int SIZE = 32;
   std::array<uint32_t, SIZE * SIZE> pixels{};
@@ -35,6 +46,7 @@ public:
   CachedLightGrid *getOrCreateGrid(int32_t chunk_x, int32_t chunk_y,
                                    int16_t chunk_z);
 
+  bool ensureConfig(const LightCacheConfig &config);
   void invalidate(int32_t chunk_x, int32_t chunk_y, int16_t chunk_z);
   void invalidateRegion(int32_t min_chunk_x, int32_t min_chunk_y,
                         int32_t max_chunk_x, int32_t max_chunk_y,
@@ -57,6 +69,8 @@ private:
 
   uint32_t lru_head_ = INVALID_SLOT; // Most recently used
   uint32_t lru_tail_ = INVALID_SLOT; // Least recently used
+  LightCacheConfig config_{};
+  bool has_config_ = false;
 };
 
 } // namespace Rendering

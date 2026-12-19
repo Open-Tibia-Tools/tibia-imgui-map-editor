@@ -1,10 +1,12 @@
 #include "Rendering/Passes/LightingPass.h"
+#include "Domain/LightingSettings.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Light/LightManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
+#include "Services/LightingPolicy.h"
 #include "Services/ViewSettings.h"
-#include <memory>
-
+#include <algorithm>
+#include <cstdint>
 
 namespace MapEditor {
 namespace Rendering {
@@ -18,41 +20,57 @@ void LightingPass::render(const RenderContext &context) {
     return;
   }
 
-  Domain::LightConfig config;
-  config.enabled = true;
-  config.ambient_level =
-      static_cast<uint8_t>(context.view_settings->map_ambient_light);
-  config.ambient_color = 215; // Default white-ish (from MapRenderer.cpp)
-
-  // Auto-invalidate if ambient light changes
-  // Note: RenderState tracking logic moved here
-  if (config.ambient_level != context.state.last_ambient_light) {
-    context.state.light_manager->invalidateAll();
-    context.state.last_ambient_light = config.ambient_level;
+  const Domain::WorldLight server_light{
+      static_cast<uint8_t>(
+          std::clamp(context.view_settings->map_server_light_intensity, 0, 255)),
+      static_cast<uint8_t>(
+          std::clamp(context.view_settings->map_server_light_color, 0, 215)),
+  };
+  const Services::EffectiveAmbient effective = Services::computeEffectiveAmbient(
+      context.current_floor, server_light,
+      context.view_settings->map_client_ambient_percent);
+  if (!effective.is_dark) {
+    return;
   }
 
-  // Calculate floor range based on show_all_floors setting
-  bool show_all_floors = context.view_settings->show_all_floors;
-  FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
+  const bool show_all_floors = context.view_settings->show_all_floors;
+  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
       context.current_floor, show_all_floors);
 
-  // LightCache keys grids by current_floor (which uniquely determines
-  // floor_range for a given show_all_floors setting), so only invalidate
-  // when show_all_floors itself toggles — never on routine floor switches.
-  // Tracked per-tab on RenderState (LightingPass is shared across tabs).
   const int8_t show_all_flag = show_all_floors ? 1 : 0;
-  if (context.state.last_show_all_floors != -1 &&
-      show_all_flag != context.state.last_show_all_floors) {
+  const bool ambient_changed =
+      effective.intensity != context.state.last_effective_ambient_level ||
+      effective.color != context.state.last_effective_ambient_color;
+  const bool show_all_changed =
+      context.state.last_show_all_floors != -1 &&
+      show_all_flag != context.state.last_show_all_floors;
+  const bool floor_changed =
+      context.state.last_lighting_floor != -1 &&
+      context.current_floor != context.state.last_lighting_floor;
+
+  if (ambient_changed || show_all_changed ||
+      (show_all_floors && floor_changed)) {
     context.state.light_manager->invalidateAll();
   }
+  context.state.last_effective_ambient_level = effective.intensity;
+  context.state.last_effective_ambient_color = effective.color;
+  context.state.last_ambient_light = effective.intensity;
   context.state.last_show_all_floors = show_all_flag;
+  context.state.last_lighting_floor = context.current_floor;
 
+  Domain::LightConfig config;
+  config.enabled = true;
+  config.ambient_level = effective.intensity;
+  config.ambient_color = effective.color;
+
+  context.state.light_manager->setConfig(show_all_floors);
+  // Pass floor_range.end_z (not super_end_z) so upper hidden roofs/floors
+  // never pollute lighting on the active floor.
   context.state.light_manager->render(
       context.map, context.viewport_width, context.viewport_height,
       context.camera.getX(), context.camera.getY(), context.camera.getZoom(),
       static_cast<int>(context.current_floor),
-      floor_range.start_z, floor_range.super_end_z,
-      config);
+      floor_range.start_z, floor_range.end_z, config);
 }
 
 } // namespace Rendering

@@ -10,6 +10,8 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ViewSettings.h"
+#include <cmath>
+#include <cstdlib>
 
 namespace MapEditor {
 namespace Rendering {
@@ -77,15 +79,13 @@ void TerrainPass::render(const RenderContext &context) {
 void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   was_lod_active_ = is_lod_active_;
 
-  const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
-      context.current_floor, context.view_settings->show_all_floors);
-  const int floor_diff_val = floor_range.start_z - floor;
+  const float floor_offset =
+      FloorIterator::getFloorOffset(context.current_floor, floor);
+  const int floor_diff_val = std::abs(
+      static_cast<int>(std::lround(floor_offset / Config::Rendering::TILE_SIZE)));
 
   const VisibleBounds floor_bounds =
       context.visible_bounds.withFloorOffset(floor_diff_val);
-
-  const float floor_offset =
-      FloorIterator::getFloorOffset(context.current_floor, floor);
 
   const float zoom = context.camera.getZoom();
   tile_renderer_.setZoom(zoom);
@@ -194,12 +194,6 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   frame_data_collector_.collectWaypoints(context.map, floor, floor_bounds,
                                          context.state.overlay_collector,
                                          *context.view_settings, floor_offset);
-
-  if (show_spawn_overlays && context.view_settings->show_spawns &&
-      context.view_settings->show_spawn_radius && spawn_renderer_) {
-    spawn_renderer_->renderFromCollector(context.state.overlay_collector, floor,
-                                         floor_offset, 1.0f);
-  }
 }
 
 } // namespace Rendering

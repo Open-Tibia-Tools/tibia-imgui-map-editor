@@ -1,7 +1,9 @@
-#include "LightColorPalette.h"
-#include "LightManager.h"
+#include "Rendering/Light/LightCompute.h"
+#include "Rendering/Light/LightColorPalette.h"
+#include "Rendering/Light/LightManager.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -62,14 +64,9 @@ uint32_t computeAmbientPacked(const Domain::LightConfig &config) {
          (static_cast<uint32_t>(base_b) << 16) | (255u << 24);
 }
 
-} // namespace
-
-void LightManager::computeChunkLight(
-    CachedLightGrid &grid, const std::vector<Domain::LightSource> &lights,
-    const Domain::LightConfig &config, int32_t chunk_x, int32_t chunk_y) {
-  const uint32_t ambient_packed = computeAmbientPacked(config);
-  grid.pixels.fill(ambient_packed);
-  grid.uniform_ambient = lights.empty();
+void accumulateLights(CachedLightGrid &grid,
+                      const std::vector<Domain::LightSource> &lights,
+                      int32_t chunk_x, int32_t chunk_y) {
   if (lights.empty()) {
     return;
   }
@@ -93,8 +90,8 @@ void LightManager::computeChunkLight(
     const float radius_sq = static_cast<float>(radius * radius);
 
     for (int y = min_y; y <= max_y; ++y) {
-      const int ady = std::abs((chunk_start_y + y) - light.y);
       const int dy = (chunk_start_y + y) - light.y;
+      const int ady = std::abs(dy);
       for (int x = min_x; x <= max_x; ++x) {
         const int dx = (chunk_start_x + x) - light.x;
         float intensity = 0.0f;
@@ -123,6 +120,64 @@ void LightManager::computeChunkLight(
       }
     }
   }
+}
+
+} // namespace
+
+void computeChunkLightSingle(CachedLightGrid &grid,
+                             const std::vector<Domain::LightSource> &lights,
+                             const Domain::LightConfig &config,
+                             int32_t chunk_x, int32_t chunk_y) {
+  const uint32_t ambient_packed = computeAmbientPacked(config);
+  grid.pixels.fill(ambient_packed);
+  grid.uniform_ambient = lights.empty();
+  if (lights.empty()) {
+    return;
+  }
+  accumulateLights(grid, lights, chunk_x, chunk_y);
+}
+
+void computeChunkLightLayers(CachedLightGrid &grid,
+                             const std::vector<FloorLightLayer> &layers,
+                             const Domain::LightConfig &config,
+                             int32_t chunk_x, int32_t chunk_y) {
+  const uint32_t ambient_packed = computeAmbientPacked(config);
+  grid.pixels.fill(ambient_packed);
+
+  bool any_lights = false;
+  for (const auto &layer : layers) {
+    if (!layer.lights.empty()) {
+      any_lights = true;
+      break;
+    }
+  }
+  grid.uniform_ambient = !any_lights;
+  if (!any_lights) {
+    return;
+  }
+
+  for (size_t li = 0; li < layers.size(); ++li) {
+    const FloorLightLayer &layer = layers[li];
+    // Reset texels occluded by opaque/full-ground tiles on upper floors back
+    // to ambient before adding this floor's own lights (matches OTClient).
+    if (li > 0 && layer.has_any_shade) {
+      for (int y = 0; y < 32; ++y) {
+        uint32_t bits = layer.shade_mask[y];
+        while (bits != 0u) {
+          const int x = std::countr_zero(bits);
+          grid.pixels[y * 32 + x] = ambient_packed;
+          bits &= (bits - 1u);
+        }
+      }
+    }
+    accumulateLights(grid, layer.lights, chunk_x, chunk_y);
+  }
+}
+
+void LightManager::computeChunkLight(
+    CachedLightGrid &grid, const std::vector<Domain::LightSource> &lights,
+    const Domain::LightConfig &config, int32_t chunk_x, int32_t chunk_y) {
+  computeChunkLightSingle(grid, lights, config, chunk_x, chunk_y);
 }
 
 } // namespace Rendering

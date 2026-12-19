@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Rendering/Core/GLHandle.h"
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <vector>
@@ -25,7 +26,7 @@ public:
   void upload(const std::vector<uint8_t> &buffer, int width, int height);
   void uploadSubRect(const uint8_t *rgba_data, int x, int y, int w, int h);
 
-  uint32_t getTextureId() const { return texture_id_; }
+  uint32_t getTextureId() const { return texture_.get(); }
   int getWidth() const { return width_; }
   int getHeight() const { return height_; }
   int getAllocWidth() const { return alloc_width_; }
@@ -56,7 +57,7 @@ public:
   }
 
 private:
-  uint32_t texture_id_ = 0;
+  DeferredTextureHandle texture_;
   int width_ = 0;
   int height_ = 0;
   int alloc_width_ = 0;

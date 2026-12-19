@@ -151,6 +151,8 @@ set(RENDERING_SOURCES
     Rendering/Light/LightCache.cpp
     Rendering/Light/LightCompute.cpp
     Rendering/Light/LightManager.cpp
+    Rendering/Light/LightManagerOps.cpp
+    Rendering/Light/PreviewLightMap.cpp
     Rendering/Minimap/MinimapPageCache.cpp
     Rendering/Minimap/MinimapOverviewCache.cpp
     Rendering/Minimap/MinimapRenderer.cpp
@@ -252,6 +254,7 @@ set(SERVICES_SOURCES
     Services/ItemFactory.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
+    Services/LightingPolicy.cpp
     Services/Autoborder/AutoborderEngine.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
@@ -402,6 +405,7 @@ set(CONTROLLER_SOURCES
 
 set(PRESENTATION_SOURCES
     Presentation/MenuBar.cpp
+    Presentation/MenuBarViewMenu.cpp
     Presentation/MainWindow.cpp
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp

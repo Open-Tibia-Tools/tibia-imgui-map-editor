@@ -6,6 +6,8 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
+#include <cmath>
+#include <cstdlib>
 #include <glad/glad.h>
 
 namespace MapEditor {
@@ -72,9 +74,12 @@ void GhostFloorRenderer::renderSingleFloor(
   // Calculate floor offset for ghost floor (parallax effect)
   float floor_offset =
       FloorIterator::getFloorOffset(current_floor, ghost_floor);
+  const int floor_diff_val =
+      std::abs(static_cast<int>(std::lround(floor_offset / TILE_SIZE)));
+  const VisibleBounds floor_bounds = bounds.withFloorOffset(floor_diff_val);
 
   // Update chunk visibility for ghost floor
-  chunk_visibility_.update(map, bounds, static_cast<int8_t>(ghost_floor),
+  chunk_visibility_.update(map, floor_bounds, static_cast<int8_t>(ghost_floor),
                            floor_offset);
 
   // OPTIMIZATION: Use ChunkRenderingStrategy's Cached Mode.

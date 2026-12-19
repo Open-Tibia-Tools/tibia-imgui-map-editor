@@ -1,13 +1,16 @@
 #include "LightOverlay.h"
+#include "Rendering/Resources/ShaderLoader.h"
+#include <filesystem>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace Rendering {
 
-static const char *VERTEX_SHADER = R"(
+namespace {
+
+constexpr const char *kFallbackVertexShader = R"(
 #version 330 core
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aTexCoord;
@@ -22,7 +25,7 @@ void main() {
 }
 )";
 
-static const char *FRAGMENT_SHADER = R"(
+constexpr const char *kFallbackFragmentShader = R"(
 #version 330 core
 in vec2 TexCoord;
 out vec4 FragColor;
@@ -38,19 +41,11 @@ void main() {
 }
 )";
 
+} // namespace
+
 LightOverlay::LightOverlay() = default;
 
-LightOverlay::~LightOverlay() {
-  if (shader_program_ != 0) {
-    glDeleteProgram(shader_program_);
-  }
-  if (vao_ != 0) {
-    glDeleteVertexArrays(1, &vao_);
-  }
-  if (vbo_ != 0) {
-    glDeleteBuffers(1, &vbo_);
-  }
-}
+LightOverlay::~LightOverlay() = default;
 
 bool LightOverlay::initialize() {
   if (initialized_) {
@@ -72,65 +67,37 @@ bool LightOverlay::initialize() {
 }
 
 bool LightOverlay::createShader() {
-  GLuint vertex_shader = glCreateShader(GL_VERTEX_SHADER);
-  glShaderSource(vertex_shader, 1, &VERTEX_SHADER, nullptr);
-  glCompileShader(vertex_shader);
+  const auto &shader_dir = ShaderLoader::getShaderDirectory();
+  const auto vert_path = shader_dir / "light_overlay.vert";
+  const auto frag_path = shader_dir / "light_overlay.frag";
 
-  GLint success = 0;
-  glGetShaderiv(vertex_shader, GL_COMPILE_STATUS, &success);
-  if (!success) {
-    char info_log[512];
-    glGetShaderInfoLog(vertex_shader, 512, nullptr, info_log);
-    spdlog::error("LightOverlay vertex shader error: {}", info_log);
-    glDeleteShader(vertex_shader);
+  std::error_code ec;
+  if (std::filesystem::exists(vert_path, ec) &&
+      std::filesystem::exists(frag_path, ec)) {
+    if (auto loaded = ShaderLoader::load("light_overlay");
+        loaded && loaded->isValid()) {
+      shader_ = std::move(loaded);
+      return true;
+    }
+  }
+
+  spdlog::warn(
+      "LightOverlay: shader files unavailable in '{}', using inline GLSL fallback",
+      shader_dir.string());
+  auto fallback =
+      std::make_unique<Shader>(kFallbackVertexShader, kFallbackFragmentShader);
+  if (!fallback->isValid()) {
+    spdlog::error("LightOverlay fallback shader error: {}",
+                  fallback->getError());
     return false;
   }
 
-  GLuint fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-  glShaderSource(fragment_shader, 1, &FRAGMENT_SHADER, nullptr);
-  glCompileShader(fragment_shader);
-
-  glGetShaderiv(fragment_shader, GL_COMPILE_STATUS, &success);
-  if (!success) {
-    char info_log[512];
-    glGetShaderInfoLog(fragment_shader, 512, nullptr, info_log);
-    spdlog::error("LightOverlay fragment shader error: {}", info_log);
-    glDeleteShader(vertex_shader);
-    glDeleteShader(fragment_shader);
-    return false;
-  }
-
-  shader_program_ = glCreateProgram();
-  glAttachShader(shader_program_, vertex_shader);
-  glAttachShader(shader_program_, fragment_shader);
-  glLinkProgram(shader_program_);
-
-  glGetProgramiv(shader_program_, GL_LINK_STATUS, &success);
-  if (!success) {
-    char info_log[512];
-    glGetProgramInfoLog(shader_program_, 512, nullptr, info_log);
-    spdlog::error("LightOverlay shader link error: {}", info_log);
-    glDeleteShader(vertex_shader);
-    glDeleteShader(fragment_shader);
-    glDeleteProgram(shader_program_);
-    shader_program_ = 0;
-    return false;
-  }
-
-  glDeleteShader(vertex_shader);
-  glDeleteShader(fragment_shader);
-
-  uniform_texture_ = glGetUniformLocation(shader_program_, "uLightTexture");
-  uniform_mvp_ = glGetUniformLocation(shader_program_, "uMVP");
-  uniform_uv_scale_ = glGetUniformLocation(shader_program_, "uUvScale");
-  uniform_uv_min_ = glGetUniformLocation(shader_program_, "uUvMin");
-  uniform_uv_max_ = glGetUniformLocation(shader_program_, "uUvMax");
-
+  shader_ = std::move(fallback);
   return true;
 }
 
 bool LightOverlay::createQuad() {
-  float vertices[] = {
+  constexpr float vertices[] = {
       0.0f, 0.0f, 0.0f, 0.0f,
       1.0f, 0.0f, 1.0f, 0.0f,
       1.0f, 1.0f, 1.0f, 1.0f,
@@ -139,12 +106,15 @@ bool LightOverlay::createQuad() {
       0.0f, 1.0f, 0.0f, 1.0f,
   };
 
-  glGenVertexArrays(1, &vao_);
-  glGenBuffers(1, &vbo_);
+  vao_.create();
+  vbo_.create();
+  if (!vao_.isValid() || !vbo_.isValid()) {
+    return false;
+  }
 
-  glBindVertexArray(vao_);
+  glBindVertexArray(vao_.get());
 
-  glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+  glBindBuffer(GL_ARRAY_BUFFER, vbo_.get());
   glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
 
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
@@ -157,54 +127,61 @@ bool LightOverlay::createQuad() {
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glBindVertexArray(0);
 
-  return vao_ != 0 && vbo_ != 0;
+  return true;
 }
 
 void LightOverlay::apply(uint32_t light_texture_id, const glm::vec4 &dest_rect,
                          const glm::vec2 &viewport_size,
                          const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
                          const glm::vec2 &uv_max) {
-  if (!initialized_ || shader_program_ == 0 || light_texture_id == 0) {
+  if (viewport_size.x <= 0.0f || viewport_size.y <= 0.0f ||
+      dest_rect.z <= 0.0f || dest_rect.w <= 0.0f) {
+    return;
+  }
+
+  const glm::mat4 projection =
+      glm::ortho(0.0f, viewport_size.x, viewport_size.y, 0.0f);
+  glm::mat4 model(1.0f);
+  model = glm::translate(model, glm::vec3(dest_rect.x, dest_rect.y, 0.0f));
+  model = glm::scale(model, glm::vec3(dest_rect.z, dest_rect.w, 1.0f));
+  applyWithMvp(light_texture_id, projection * model, uv_scale, uv_min, uv_max);
+}
+
+void LightOverlay::applyNdc(uint32_t light_texture_id,
+                            const glm::vec2 &uv_scale, const glm::vec2 &uv_min,
+                            const glm::vec2 &uv_max) {
+  const glm::mat4 mvp = glm::ortho(0.0f, 1.0f, 1.0f, 0.0f);
+  applyWithMvp(light_texture_id, mvp, uv_scale, uv_min, uv_max);
+}
+
+void LightOverlay::applyWithMvp(uint32_t light_texture_id, const glm::mat4 &mvp,
+                                const glm::vec2 &uv_scale,
+                                const glm::vec2 &uv_min,
+                                const glm::vec2 &uv_max) {
+  if (!initialized_ || !shader_ || !shader_->isValid() ||
+      light_texture_id == 0) {
     return;
   }
 
   glEnable(GL_BLEND);
   glBlendFunc(GL_DST_COLOR, GL_ZERO);
 
-  glUseProgram(shader_program_);
-
-  glm::mat4 projection =
-      glm::ortho(0.0f, viewport_size.x, viewport_size.y, 0.0f);
-  glm::mat4 model = glm::mat4(1.0f);
-  model = glm::translate(model, glm::vec3(dest_rect.x, dest_rect.y, 0.0f));
-  model = glm::scale(model, glm::vec3(dest_rect.z, dest_rect.w, 1.0f));
-  glm::mat4 mvp = projection * model;
-
-  if (uniform_mvp_ >= 0) {
-    glUniformMatrix4fv(uniform_mvp_, 1, GL_FALSE, glm::value_ptr(mvp));
-  }
-  if (uniform_uv_scale_ >= 0) {
-    glUniform2f(uniform_uv_scale_, uv_scale.x, uv_scale.y);
-  }
-  if (uniform_uv_min_ >= 0) {
-    glUniform2f(uniform_uv_min_, uv_min.x, uv_min.y);
-  }
-  if (uniform_uv_max_ >= 0) {
-    glUniform2f(uniform_uv_max_, uv_max.x, uv_max.y);
-  }
+  shader_->use();
+  shader_->setMat4("uMVP", mvp);
+  shader_->setVec2("uUvScale", uv_scale);
+  shader_->setVec2("uUvMin", uv_min);
+  shader_->setVec2("uUvMax", uv_max);
 
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, light_texture_id);
-  if (uniform_texture_ >= 0) {
-    glUniform1i(uniform_texture_, 0);
-  }
+  shader_->setInt("uLightTexture", 0);
 
-  glBindVertexArray(vao_);
+  glBindVertexArray(vao_.get());
   glDrawArrays(GL_TRIANGLES, 0, 6);
   glBindVertexArray(0);
 
   glBindTexture(GL_TEXTURE_2D, 0);
-  glUseProgram(0);
+  shader_->unbind();
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 

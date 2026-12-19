@@ -2,12 +2,13 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/LightTypes.h"
-#include "LightCache.h"
-#include "LightGatherer.h"
-#include "LightOverlay.h"
-#include "LightTexture.h"
+#include "Rendering/Light/LightCache.h"
+#include "Rendering/Light/LightGatherer.h"
+#include "Rendering/Light/LightOverlay.h"
+#include "Rendering/Light/LightTexture.h"
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -27,10 +28,17 @@ public:
 
   bool initialize();
 
+  void setConfig(bool show_all_floors);
+
   void render(const Domain::ChunkedMap &map, int viewport_width,
               int viewport_height, float camera_x, float camera_y, float zoom,
               int current_floor, int start_floor, int end_floor,
               const Domain::LightConfig &config);
+
+  void render(const Domain::ChunkedMap &map, int viewport_width,
+              int viewport_height, float camera_x, float camera_y, float zoom,
+              int start_floor, int end_floor, int current_floor,
+              uint8_t ambient_level, uint8_t ambient_color);
 
   void invalidateTile(int32_t x, int32_t y);
   void invalidateChunk(int32_t chunk_x, int32_t chunk_y, int16_t floor);
@@ -44,13 +52,15 @@ private:
     int32_t cx = 0;
     int32_t cy = 0;
     CachedLightGrid grid{};
-    std::vector<Domain::LightSource> lights;
+    std::vector<FloorLightLayer> layers;
   };
 
   static void computeChunkLight(CachedLightGrid &grid,
                                 const std::vector<Domain::LightSource> &lights,
                                 const Domain::LightConfig &config,
                                 int32_t chunk_x, int32_t chunk_y);
+
+  void ensureWorkerPool();
 
   void prepareSourcesAndComputeChunks(
       const Domain::ChunkedMap &map,
@@ -65,7 +75,8 @@ private:
   void applyOverlay(int viewport_width, int viewport_height, float camera_x,
                     float camera_y, float zoom);
 
-  void markDirtyChunkBox(int32_t cx, int32_t cy);
+  void markDirtyChunkBox(int32_t cx, int32_t cy, int32_t pad);
+  void resetDirtyBox();
 
   Services::ClientDataService *client_data_ = nullptr;
 
@@ -90,6 +101,8 @@ private:
   int tex_w_ = 0;
   int tex_h_ = 0;
   bool tex_valid_ = false;
+  bool tex_clamped_x_ = false;
+  bool tex_clamped_y_ = false;
 
   bool has_dirty_chunks_ = false;
   int32_t dirty_min_cx_ = 0;
@@ -97,9 +110,10 @@ private:
   int32_t dirty_min_cy_ = 0;
   int32_t dirty_max_cy_ = -1;
 
-  int last_floor_ = -1;
-  int last_start_floor_ = -1;
-  int last_end_floor_ = -1;
+  int32_t last_chunk_pad_ = 1;
+  int8_t show_all_floors_override_ = -1;
+  bool has_last_sig_ = false;
+  LightCacheConfig last_sig_{};
   Domain::LightConfig last_config_{};
   bool force_update_ = true;
 };
