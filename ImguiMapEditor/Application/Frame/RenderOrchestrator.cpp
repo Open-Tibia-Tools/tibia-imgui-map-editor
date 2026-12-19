@@ -28,7 +28,6 @@
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
 #include "UI/Widgets/SearchResultsWidget.h"
-#include "UI/Widgets/TilesetWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"

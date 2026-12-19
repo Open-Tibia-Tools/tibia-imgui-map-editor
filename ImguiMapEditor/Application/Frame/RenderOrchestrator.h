@@ -33,7 +33,6 @@ namespace UI {
 class MapPanel;
 class MinimapWindow;
 class BrowseTileWindow;
-class TilesetWidget;
 class AdvancedSearchDialog;
 class SearchResultsWidget;
 class StartupDialog;
@@ -102,7 +101,6 @@ public:
     Presentation::MainWindow *main_window = nullptr;
     UI::AdvancedSearchDialog *advanced_search_dialog = nullptr;
     UI::SearchResultsWidget *search_results_widget = nullptr;
-    UI::TilesetWidget *tileset_widget = nullptr;
     UI::PaletteWindowManager *palette_window_manager = nullptr;
     UI::StartupDialog *startup_dialog = nullptr;
     AppLogic::StartupController *startup_controller = nullptr;

@@ -33,7 +33,6 @@ namespace MapEditor::UI {
 class MapPanel;
 class MinimapWindow;
 class BrowseTileWindow;
-class TilesetWidget;
 class PaletteWindowManager;
 } // namespace MapEditor::UI
 
@@ -62,7 +61,6 @@ public:
   WorkspaceController(UI::MapPanel &map_panel,
                       UI::MinimapWindow &minimap_window,
                       UI::BrowseTileWindow &browse_tile_window,
-                      UI::TilesetWidget &tileset_widget,
                       UI::PaletteWindowManager *palette_window_manager,
                       Brushes::BrushController &brush_controller,
                       SessionHooks hooks);
@@ -90,7 +88,6 @@ private:
   UI::MapPanel &map_panel_;
   UI::MinimapWindow &minimap_window_;
   UI::BrowseTileWindow &browse_tile_window_;
-  UI::TilesetWidget &tileset_widget_;
   UI::PaletteWindowManager *palette_window_manager_ = nullptr;
   Brushes::BrushController &brush_controller_;
   SessionHooks hooks_;

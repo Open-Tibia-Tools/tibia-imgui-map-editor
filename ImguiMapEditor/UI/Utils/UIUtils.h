@@ -56,44 +56,4 @@ inline bool RenderPasteButton(char *buffer, size_t buffer_size,
   return false;
 }
 
-/**
- * @brief Renders a flat image grid item with selection/hover highlights.
- *
- * Standardized rendering for palette/tileset grid items. Uses:
- * - Gold border for selection (professional editor standard)
- * - Semi-transparent white overlay for hover
- *
- * @param textureId OpenGL texture ID (cast to void*)
- * @param size Size of the grid item in pixels
- * @param isSelected Whether this item is currently selected
- * @return True if the item was clicked, false otherwise
- */
-inline bool RenderGridItem(void *textureId, float size, bool isSelected) {
-  ImVec2 cursorPos = ImGui::GetCursorScreenPos();
-
-  // Draw flat image (no button frame)
-  ImGui::Image(textureId, ImVec2(size, size));
-
-  // Track interaction manually
-  bool hovered = ImGui::IsItemHovered();
-  bool clicked = ImGui::IsItemClicked();
-
-  ImDrawList *drawList = ImGui::GetWindowDrawList();
-  ImVec2 rectMax = ImVec2(cursorPos.x + size, cursorPos.y + size);
-
-  // Selection highlight: gold border (professional editor standard)
-  if (isSelected) {
-    ImU32 selectColor = IM_COL32(255, 200, 0, 255); // Gold
-    drawList->AddRect(cursorPos, rectMax, selectColor, 0.0f, 0, 2.0f);
-  }
-
-  // Hover highlight: semi-transparent overlay
-  if (hovered && !isSelected) {
-    ImU32 hoverColor = IM_COL32(255, 255, 255, 60); // Subtle white
-    drawList->AddRectFilled(cursorPos, rectMax, hoverColor);
-  }
-
-  return clicked;
-}
-
 } // namespace MapEditor::UI::Utils

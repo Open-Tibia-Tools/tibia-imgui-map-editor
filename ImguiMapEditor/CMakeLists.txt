@@ -359,7 +359,6 @@ set(UI_SOURCES
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
     UI/Widgets/SearchResultsWidget.cpp
-    UI/Widgets/TilesetWidget.cpp
     UI/Widgets/TilesetGridWidget.cpp
     UI/Widgets/TilesetGridRender.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
@@ -371,7 +370,6 @@ set(UI_SOURCES
     UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
     UI/Windows/PaletteWindowManager.cpp
-    UI/Utils/BrushPreviewRenderer.cpp
     UI/Utils/BrushPreviewResolver.cpp
     UI/Utils/PreviewUtils.cpp
 )

@@ -25,7 +25,6 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Application/SessionWiringService.h"
 #include "Services/SettingsRegistry.h"
-#include "UI/Widgets/TilesetWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"

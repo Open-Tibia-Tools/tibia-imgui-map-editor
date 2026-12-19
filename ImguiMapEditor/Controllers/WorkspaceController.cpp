@@ -5,7 +5,6 @@
 #include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
-#include "UI/Widgets/TilesetWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
@@ -15,11 +14,11 @@ namespace MapEditor::Presentation {
 
 WorkspaceController::WorkspaceController(
     UI::MapPanel &map_panel, UI::MinimapWindow &minimap_window,
-    UI::BrowseTileWindow &browse_tile_window, UI::TilesetWidget &tileset_widget,
+    UI::BrowseTileWindow &browse_tile_window,
     UI::PaletteWindowManager *palette_window_manager,
     Brushes::BrushController &brush_controller, SessionHooks hooks)
     : map_panel_(map_panel), minimap_window_(minimap_window),
-      browse_tile_window_(browse_tile_window), tileset_widget_(tileset_widget),
+      browse_tile_window_(browse_tile_window),
       palette_window_manager_(palette_window_manager),
       brush_controller_(brush_controller), hooks_(std::move(hooks)) {}
 
@@ -62,13 +61,7 @@ void WorkspaceController::bindSession(
     browse_tile_window_.setSession(session);
   }
 
-  // 6. Update TilesetWidget (now requires TilesetRegistry)
-  if (tileset_registry) {
-    tileset_widget_.initialize(client_data, sprite_manager, &brush_controller_,
-                               *tileset_registry);
-  }
-
-  // 6b. Initialize PaletteWindowManager (now requires both registries)
+  // 6. Initialize PaletteWindowManager (now requires both registries)
   if (palette_window_manager_ && tileset_registry && palette_registry) {
     palette_window_manager_->initialize(client_data, sprite_manager,
                                         &brush_controller_, *tileset_registry,
@@ -126,8 +119,6 @@ void WorkspaceController::unbindSession() {
   brush_controller_.initialize(nullptr, nullptr, nullptr);
   brush_controller_.refreshPreviewProvider();
   brush_controller_.setPreviewService(nullptr);
-  // Note: tileset_widget_ keeps its registry reference; it just doesn't have
-  // session-specific data to clear
 }
 
 } // namespace MapEditor::Presentation

@@ -19,7 +19,6 @@ class IngameBoxWindow;
 class MinimapWindow;
 class BrowseTileWindow;
 class PaletteWindowManager;
-class TilesetWidget;
 class IconTextureCache;
 namespace Panels {
 class BrushSettingsPanel;
@@ -62,7 +61,6 @@ struct UIComponentContainer {
   std::unique_ptr<UI::MinimapWindow> minimap_window;
   std::unique_ptr<UI::BrowseTileWindow> browse_tile_window;
   std::unique_ptr<UI::PaletteWindowManager> palette_window_manager;
-  std::unique_ptr<UI::TilesetWidget> tileset_widget;
   std::unique_ptr<UI::Panels::BrushSettingsPanel> brush_settings_panel;
   std::unique_ptr<UI::IconTextureCache> icon_texture_cache;
 

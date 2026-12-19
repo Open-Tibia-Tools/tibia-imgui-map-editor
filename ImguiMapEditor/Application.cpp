@@ -35,7 +35,6 @@
 
 // UI Factory
 #include "Application/UIFactory.h"
-#include "UI/Widgets/TilesetWidget.h"
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -445,7 +444,6 @@ void Application::render() {
       .advanced_search_dialog =
           ui_.search_controller->getAdvancedSearchDialog(),
       .search_results_widget = ui_.search_controller->getSearchResultsWidget(),
-      .tileset_widget = ui_.tileset_widget.get(),
       .palette_window_manager = ui_.palette_window_manager.get(),
       .startup_dialog = ui_.startup_dialog.get(),
       .startup_controller = ui_.startup_controller.get(),
