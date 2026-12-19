@@ -203,51 +203,27 @@ void PreferencesDialog::renderEditorTab() {
     float combo_width = 220.0f;
     ImGui::TextUnformatted("Select Theme");
 
-    const char *current_name = "Select Theme";
-    if (theme_ptr_) {
-      current_name = GetThemeName(*theme_ptr_);
-    }
-
+    const char *current_name = theme_ptr_ ? GetThemeName(*theme_ptr_) : "Select Theme";
     ImGui::SetNextItemWidth(combo_width);
     if (ImGui::BeginCombo("##ThemeCombo", current_name)) {
       for (const auto &theme : AVAILABLE_THEMES) {
         ImGui::PushID(static_cast<int>(theme.type));
         bool is_selected = theme_ptr_ && (*theme_ptr_ == theme.type);
-
-        const char *theme_icon = ICON_FA_CIRCLE;
-        switch (theme.type) {
-        case ThemeType::DocumentDark:
-          theme_icon = ICON_FA_MOON;
-          break;
-        case ThemeType::DocumentMidnight:
-          theme_icon = ICON_FA_MOON;
-          break;
-        case ThemeType::DocumentLight:
-          theme_icon = ICON_FA_SUN;
-          break;
-        default:
-          break;
-        }
-
+        const char *theme_icon =
+            (theme.type == ThemeType::DocumentDark || theme.type == ThemeType::DocumentMidnight)
+                ? ICON_FA_MOON
+                : (theme.type == ThemeType::DocumentLight ? ICON_FA_SUN : ICON_FA_CIRCLE);
         ImGui::PushStyleColor(ImGuiCol_Text, theme.preview_color);
-        ImGui::Text("%s", ICON_FA_SQUARE);
+        ImGui::TextUnformatted(ICON_FA_SQUARE);
         ImGui::PopStyleColor();
         ImGui::SameLine();
-
         std::string label = std::string(theme_icon) + " " + theme.name;
-
         if (ImGui::Selectable(label.c_str(), is_selected)) {
           ApplyTheme(theme.type);
-          if (theme_ptr_) {
-            *theme_ptr_ = theme.type;
-          }
-          if (on_apply_settings_) {
-            on_apply_settings_();
-          }
+          if (theme_ptr_) *theme_ptr_ = theme.type;
+          if (on_apply_settings_) on_apply_settings_();
         }
-        if (ImGui::IsItemHovered() && theme.description) {
-          ImGui::SetTooltip("%s", theme.description);
-        }
+        if (ImGui::IsItemHovered() && theme.description) ImGui::SetTooltip("%s", theme.description);
         ImGui::PopID();
       }
       ImGui::EndCombo();
@@ -271,6 +247,16 @@ void PreferencesDialog::renderEditorTab() {
   if (ImGui::CollapsingHeader(ICON_FA_PAINTBRUSH " Brushes",
                               ImGuiTreeNodeFlags_DefaultOpen)) {
     ImGui::Spacing();
+    if (app_settings_) {
+      static constexpr const char *kAnimModes[] = {"Off", "On Hover", "Always"};
+      int mode_idx = std::clamp(static_cast<int>(app_settings_->uiAnimationMode), 0, 2);
+      ImGui::SetNextItemWidth(220.0f);
+      if (ImGui::Combo("Palette Icon Animation", &mode_idx, kAnimModes, 3)) {
+        app_settings_->uiAnimationMode = static_cast<UiAnimationMode>(mode_idx);
+        if (on_apply_settings_) on_apply_settings_();
+      }
+      ImGui::Spacing();
+    }
 
     if (!brush_settings_) {
       ImGui::TextDisabled("Brush settings are unavailable.");

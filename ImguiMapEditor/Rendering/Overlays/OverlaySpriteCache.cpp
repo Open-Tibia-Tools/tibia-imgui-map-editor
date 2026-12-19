@@ -42,7 +42,15 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
   auto texture = std::make_unique<Texture>(sprite->width, sprite->height,
                                            sprite->rgba_data.data());
   Texture *ptr = texture.get();
+  lru_order_.push_front(sprite_id);
+  lru_map_[sprite_id] = lru_order_.begin();
   cache_[sprite_id] = std::move(texture);
+  while (cache_.size() > MAX_CACHE_SIZE && !lru_order_.empty()) {
+    const uint32_t oldest = lru_order_.back();
+    lru_order_.pop_back();
+    lru_map_.erase(oldest);
+    cache_.erase(oldest);
+  }
 
   return ptr;
 }
@@ -55,6 +63,9 @@ Texture &OverlaySpriteCache::getTextureOrPlaceholder(uint32_t sprite_id) {
   // Check cache
   auto it = cache_.find(sprite_id);
   if (it != cache_.end()) {
+    if (auto lru_it = lru_map_.find(sprite_id); lru_it != lru_map_.end()) {
+      lru_order_.splice(lru_order_.begin(), lru_order_, lru_it->second);
+    }
     return *it->second;
   }
 

@@ -353,22 +353,36 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
     float sprite_size = 32.0f;
     float text_x = cursor.x + sprite_size + 4;
 
-    // Draw sprite
-    ImGui::SetCursorPos(ImVec2(cursor.x, cursor.y + 2));
+    // Draw sprite (aspect-preserving)
+    const ImVec2 icon_min = ImGui::GetCursorScreenPos();
     GLuint tex_id = 0;
+    float tex_w = 32.0f;
+    float tex_h = 32.0f;
     if (result.isItem() && sprite_manager_ && client_data_) {
         auto* item_type = client_data_->getItemTypeByServerId(result.item_id);
         if (item_type) {
             if (auto* tex = Utils::GetItemPreview(*sprite_manager_, item_type)) {
                 tex_id = tex->id();
+                tex_w = static_cast<float>(tex->getWidth());
+                tex_h = static_cast<float>(tex->getHeight());
             }
         }
     } else if (result.isCreature() && sprite_manager_ && client_data_) {
         auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature_name);
-        if (preview.texture) tex_id = preview.texture->id();
+        if (preview.texture) {
+            tex_id = preview.texture->id();
+            tex_w = preview.width;
+            tex_h = preview.height;
+        }
     }
     if (tex_id) {
-        ImGui::Image((void*)(intptr_t)tex_id, ImVec2(sprite_size, sprite_size));
+        const auto fit = Utils::FitSpriteInSlot(
+            ImVec2(icon_min.x, icon_min.y + 2.0f),
+            ImVec2(icon_min.x + sprite_size, icon_min.y + 2.0f + sprite_size),
+            tex_w, tex_h);
+        ImGui::GetWindowDrawList()->AddImage(
+            (void*)(intptr_t)tex_id,
+            ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y));
     }
 
     // Draw text rows overlaid on the selectable
@@ -395,27 +409,38 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
 }
 
 void SearchResultsWidget::renderPreview(const Domain::Search::MapSearchResult& result) {
-    bool rendered = false;
+    GLuint tex_id = 0;
+    float tex_w = 0.0f;
+    float tex_h = 0.0f;
 
     if (result.isItem() && sprite_manager_ && client_data_) {
         auto* item_type = client_data_->getItemTypeByServerId(result.item_id);
         if (item_type) {
             if (auto* texture = Utils::GetItemPreview(*sprite_manager_, item_type)) {
-                float preview_size = static_cast<float>(std::max(item_type->width, item_type->height) * 32);
-                ImGui::Image((void*)(intptr_t)texture->id(), ImVec2(preview_size, preview_size));
-                rendered = true;
+                tex_id = texture->id();
+                tex_w = static_cast<float>(texture->getWidth());
+                tex_h = static_cast<float>(texture->getHeight());
             }
         }
     } else if (result.isCreature() && sprite_manager_ && client_data_) {
         auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature_name);
         if (preview && preview.texture) {
-            float preview_size = preview.size;
-            ImGui::Image((void*)(intptr_t)preview.texture->id(), ImVec2(preview_size, preview_size));
-            rendered = true;
+            tex_id = preview.texture->id();
+            tex_w = preview.width;
+            tex_h = preview.height;
         }
     }
 
-    if (!rendered) {
+    if (tex_id != 0 && tex_w > 0.0f && tex_h > 0.0f) {
+        const float box_size = std::clamp(std::max(tex_w, tex_h), 32.0f, 96.0f);
+        const ImVec2 pmin = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(box_size, box_size));
+        const auto fit = Utils::FitSpriteInSlot(
+            pmin, ImVec2(pmin.x + box_size, pmin.y + box_size), tex_w, tex_h);
+        ImGui::GetWindowDrawList()->AddImage(
+            (void*)(intptr_t)tex_id,
+            ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y));
+    } else {
         ImGui::Dummy(ImVec2(32, 32));
     }
 }

@@ -123,12 +123,30 @@ public:
   size_t getCacheSize() const;
 
 private:
-  /**
-   * Generate cache key for outfit coloring.
-   */
-  static uint64_t makeOutfitCacheKey(uint32_t base_id, uint32_t template_id,
-                                     uint8_t head, uint8_t body, uint8_t legs,
-                                     uint8_t feet);
+  struct OutfitColorKey {
+    uint32_t base_id = 0;
+    uint32_t template_id = 0;
+    uint32_t color_hash = 0; // (head<<24)|(body<<16)|(legs<<8)|feet (full 8-bit 0..132)
+    bool operator==(const OutfitColorKey &) const = default;
+  };
+  struct OutfitColorKeyHash {
+    size_t operator()(const OutfitColorKey &k) const noexcept {
+      uint64_t h = 14695981039346656037ULL;
+      auto mix = [&](uint32_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+      };
+      mix(k.base_id);
+      mix(k.template_id);
+      mix(k.color_hash);
+      return static_cast<size_t>(h);
+    }
+  };
+
+  static OutfitColorKey makeOutfitCacheKey(uint32_t base_id,
+                                           uint32_t template_id, uint8_t head,
+                                           uint8_t body, uint8_t legs,
+                                           uint8_t feet) noexcept;
 
   /**
    * Load and colorize a sprite.
@@ -142,17 +160,28 @@ private:
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
   Rendering::AtlasManager &atlas_manager_;
 
-  // Colorized outfit texture cache
-  std::unordered_map<uint64_t, std::unique_ptr<Rendering::Texture>>
+  // Colorized outfit texture cache (bounded LRU)
+  static constexpr size_t MAX_COLORIZED_TEXTURE_CACHE_SIZE = 2048u;
+  std::unordered_map<OutfitColorKey, std::unique_ptr<Rendering::Texture>,
+                     OutfitColorKeyHash>
       colorized_outfit_cache_;
+  std::list<OutfitColorKey> colorized_tex_lru_;
+  std::unordered_map<OutfitColorKey, std::list<OutfitColorKey>::iterator,
+                     OutfitColorKeyHash>
+      colorized_tex_lru_map_;
 
-  // Colorized outfit region cache (for GPU batch & TileInstance LUT rendering)
+  // Colorized outfit region cache (bounded LRU matching LUT slot count)
   struct CachedOutfitRegion {
     const Rendering::AtlasRegion *region = nullptr;
     uint32_t lut_sprite_id = 0;
   };
-  std::unordered_map<uint64_t, CachedOutfitRegion>
+  std::unordered_map<OutfitColorKey, CachedOutfitRegion, OutfitColorKeyHash>
       colorized_outfit_region_cache_;
+  std::list<OutfitColorKey> colorized_region_lru_;
+  std::unordered_map<OutfitColorKey, std::list<OutfitColorKey>::iterator,
+                     OutfitColorKeyHash>
+      colorized_region_lru_map_;
+  std::vector<uint32_t> recycled_lut_ids_;
   Rendering::SpriteAtlasLUT *sprite_lut_ = nullptr;
 
   // Composited creature texture cache with LRU eviction

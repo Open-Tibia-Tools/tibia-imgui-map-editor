@@ -119,8 +119,12 @@ void SpawnCreatureRenderer::render(const Domain::Tile *current_tile,
       if (creature && client_data_ && sprite_manager_) {
         auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, creature->name);
         if (preview && preview.texture) {
-          ImGui::Image((void *)(intptr_t)preview.texture->id(),
-                       ImVec2(preview_size, preview_size));
+          ImGui::Dummy(ImVec2(preview_size, preview_size));
+          const auto fit = Utils::FitSpriteInSlot(
+              box_min, box_max, preview.width, preview.height);
+          ImGui::GetWindowDrawList()->AddImage(
+              (void *)(intptr_t)preview.texture->id(),
+              ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y));
           if (creature_selected) {
             ImGui::GetWindowDrawList()->AddRect(
                 box_min, box_max, IM_COL32(255, 255, 0, 255), 0.0f, 0, 2.0f);

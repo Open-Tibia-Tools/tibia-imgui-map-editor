@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 
 namespace MapEditor {
@@ -34,13 +35,24 @@ inline void blendPixel(const uint8_t *src, uint8_t *dst) {
     return;
   }
 
-  // Alpha blend
-  const float alpha = src_a / 255.0f;
-  const float inv_alpha = 1.0f - alpha;
-  dst[0] = static_cast<uint8_t>(src[0] * alpha + dst[0] * inv_alpha);
-  dst[1] = static_cast<uint8_t>(src[1] * alpha + dst[1] * inv_alpha);
-  dst[2] = static_cast<uint8_t>(src[2] * alpha + dst[2] * inv_alpha);
-  dst[3] = 255;
+  // Straight-alpha Porter-Duff source-over blend (preserves resulting alpha)
+  const float sa = src_a / 255.0f;
+  const float da = dst[3] / 255.0f;
+  const float out_a = sa + da * (1.0f - sa);
+  if (out_a <= 0.0f) {
+    dst[0] = dst[1] = dst[2] = dst[3] = 0;
+    return;
+  }
+  const float da_term = da * (1.0f - sa);
+  const float inv_out_a = 1.0f / out_a;
+  dst[0] = static_cast<uint8_t>(
+      std::clamp((src[0] * sa + dst[0] * da_term) * inv_out_a + 0.5f, 0.0f, 255.0f));
+  dst[1] = static_cast<uint8_t>(
+      std::clamp((src[1] * sa + dst[1] * da_term) * inv_out_a + 0.5f, 0.0f, 255.0f));
+  dst[2] = static_cast<uint8_t>(
+      std::clamp((src[2] * sa + dst[2] * da_term) * inv_out_a + 0.5f, 0.0f, 255.0f));
+  dst[3] = static_cast<uint8_t>(
+      std::clamp(out_a * 255.0f + 0.5f, 0.0f, 255.0f));
 }
 
 /**

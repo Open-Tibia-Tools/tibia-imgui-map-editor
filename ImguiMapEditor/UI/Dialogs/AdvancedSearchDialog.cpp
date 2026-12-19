@@ -252,17 +252,23 @@ void AdvancedSearchDialog::renderResultsColumn() {
 
                 // Load sprite texture
                 uint32_t tex_id = 0;
+                float tex_w = 32.0f;
+                float tex_h = 32.0f;
                 bool sprite_rendered = false;
                 if (sprite_manager_ && client_data_) {
                     if (result.is_creature && result.creature) {
                         auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature->outfit);
                         if (preview && preview.texture) {
                             tex_id = preview.texture->id();
+                            tex_w = preview.width;
+                            tex_h = preview.height;
                             sprite_rendered = true;
                         }
                     } else if (result.item) {
                         if (auto* texture = Utils::GetItemPreview(*sprite_manager_, result.item)) {
                             tex_id = texture->id();
+                            tex_w = static_cast<float>(texture->getWidth());
+                            tex_h = static_cast<float>(texture->getHeight());
                             sprite_rendered = true;
                         }
                     }
@@ -285,11 +291,14 @@ void AdvancedSearchDialog::renderResultsColumn() {
                 dl->AddRectFilled(min, max, bg_col, CARD_ROUNDING);
                 dl->AddRect(min, max, col_border, CARD_ROUNDING);
 
-                // Rounded image inside card
+                // Aspect-preserving rounded image inside card
                 if (sprite_rendered) {
-                    ImVec2 img_min(min.x + IMG_PADDING, min.y + IMG_PADDING);
-                    ImVec2 img_max(max.x - IMG_PADDING, max.y - IMG_PADDING);
-                    dl->AddImageRounded(TexId(tex_id), img_min, img_max,
+                    const auto fit = Utils::FitSpriteInSlot(
+                        ImVec2(min.x + IMG_PADDING, min.y + IMG_PADDING),
+                        ImVec2(max.x - IMG_PADDING, max.y - IMG_PADDING),
+                        tex_w, tex_h);
+                    dl->AddImageRounded(TexId(tex_id),
+                        ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
                         ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, IMG_ROUNDING);
                 }
 
@@ -297,7 +306,14 @@ void AdvancedSearchDialog::renderResultsColumn() {
                 if (hovered) {
                     ImGui::BeginTooltip();
                     if (sprite_rendered) {
-                        ImGui::Image(TexId(tex_id), ImVec2(PREVIEW_SIZE, PREVIEW_SIZE));
+                        const ImVec2 pmin = ImGui::GetCursorScreenPos();
+                        ImGui::Dummy(ImVec2(PREVIEW_SIZE, PREVIEW_SIZE));
+                        const auto tfit = Utils::FitSpriteInSlot(
+                            pmin, ImVec2(pmin.x + PREVIEW_SIZE, pmin.y + PREVIEW_SIZE),
+                            tex_w, tex_h);
+                        ImGui::GetWindowDrawList()->AddImage(
+                            TexId(tex_id),
+                            ImVec2(tfit.min_x, tfit.min_y), ImVec2(tfit.max_x, tfit.max_y));
                         ImGui::SameLine();
                     }
                     if (result.is_creature && result.creature) {

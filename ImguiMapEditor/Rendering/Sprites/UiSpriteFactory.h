@@ -1,0 +1,111 @@
+#pragma once
+
+#include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
+#include "IO/ISpriteSource.h"
+#include "IO/Loader/SourceFragments.h"
+#include "Rendering/Core/Texture.h"
+#include "Rendering/Sprites/SpriteFrameCache.h"
+#include <cstdint>
+#include <list>
+#include <memory>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+namespace MapEditor::Services {
+
+struct OccupiedGridBounds {
+  int min_col = 0;
+  int max_col = 0;
+  int min_row = 0;
+  int max_row = 0;
+  int origin_x = 0;
+  int origin_y = 0;
+  int width = 0;
+  int height = 0;
+  bool valid = false;
+};
+
+// Centralized UI icon/frame factory matching RME Redux UiSpriteFactory.
+// Composes straight-alpha RGBA frames (shared 64 MiB CPU LRU) and bounded GPU textures.
+class UiSpriteFactory {
+public:
+  static constexpr size_t kBaseTextureCacheLimit = 2048u;
+  static constexpr size_t kMaxTextureCacheLimit = 4096u;
+
+  explicit UiSpriteFactory(std::shared_ptr<IO::ISpriteSource> sprite_source);
+
+  [[nodiscard]] static bool
+  hasVisiblePixels(const IO::DecodedSprite &spr) noexcept;
+
+  [[nodiscard]] static OccupiedGridBounds computeOccupiedGridBounds(
+      const std::vector<int> &col_widths, const std::vector<int> &row_heights,
+      const std::vector<bool> &cell_occupied);
+
+  [[nodiscard]] static uint64_t
+  makeItemKey(uint32_t item_id, uint8_t pat_x, uint8_t pat_y, uint8_t pat_z,
+              int frame) noexcept;
+
+  [[nodiscard]] static uint64_t
+  makeOutfitKey(uint32_t outfit_id, const Domain::Outfit &outfit, int dir,
+                int body_frame, int mount_frame, bool body_walking,
+                bool mount_walking, uint32_t mount_id) noexcept;
+
+  [[nodiscard]] static SpriteFrame
+  composeItemFrame(IO::ISpriteSource *sprite_source,
+                   const Domain::ItemType *type,
+                   std::optional<uint16_t> subtype = std::nullopt,
+                   int frame = 0);
+
+  [[nodiscard]] static SpriteFrame
+  composeOutfitFrame(IO::ISpriteSource *sprite_source,
+                     const IO::DatItemFragment *outfit_data,
+                     const Domain::Outfit &outfit, int dir = 2,
+                     int body_frame = 0, bool body_walking = false,
+                     const IO::DatItemFragment *mount_data = nullptr,
+                     int mount_frame = 0, bool mount_walking = false);
+
+  [[nodiscard]] const SpriteFrame &
+  getItemFrame(const Domain::ItemType *type,
+               std::optional<uint16_t> subtype = std::nullopt, int frame = 0);
+
+  [[nodiscard]] Rendering::Texture *
+  getItemTexture(const Domain::ItemType *type,
+                 std::optional<uint16_t> subtype = std::nullopt, int frame = 0);
+
+  [[nodiscard]] Rendering::Texture *
+  getOutfitTexture(const IO::DatItemFragment *outfit_data,
+                   const Domain::Outfit &outfit, int dir = 2,
+                   int body_frame = 0, bool body_walking = false,
+                   const IO::DatItemFragment *mount_data = nullptr,
+                   int mount_frame = 0, bool mount_walking = false);
+
+  void ensureGeneration(uint64_t generation);
+  void clearCache();
+
+  [[nodiscard]] size_t frameCacheSize() const noexcept {
+    return frame_cache_.size();
+  }
+  [[nodiscard]] size_t textureCacheSize() const noexcept {
+    return texture_cache_.size();
+  }
+
+private:
+  Rendering::Texture *getOrUploadTexture(uint64_t key,
+                                         const SpriteFrame &frame,
+                                         bool is_animated_frame);
+
+  std::shared_ptr<IO::ISpriteSource> sprite_source_;
+  SpriteFrameCache frame_cache_;
+
+  struct TexEntry {
+    std::unique_ptr<Rendering::Texture> texture;
+    std::list<uint64_t>::iterator lru_it;
+  };
+  std::list<uint64_t> tex_lru_order_;
+  std::unordered_map<uint64_t, TexEntry> texture_cache_;
+  size_t active_tex_limit_ = kBaseTextureCacheLimit;
+};
+
+} // namespace MapEditor::Services

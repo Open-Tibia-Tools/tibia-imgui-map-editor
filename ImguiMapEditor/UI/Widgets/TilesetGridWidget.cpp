@@ -24,7 +24,9 @@
 #include "../../Domain/Tileset/TilesetEntry.h"
 #include "../Utils/BrushPreviewRenderer.h"
 #include "../Utils/BrushPreviewResolver.h"
+#include "../Utils/PreviewUtils.h"
 #include "../Utils/UIUtils.h"
+#include "Core/UiAnimationMode.h"
 
 namespace MapEditor::UI {
 
@@ -110,8 +112,26 @@ void TilesetGridWidget::setTileset(Domain::Tileset::Tileset *tileset) {
 }
 
 Utils::ResolvedBrushPreview
-TilesetGridWidget::getBrushPreview(const Brushes::IBrush *brush) const {
-  return Utils::ResolveBrushPreview(brush, clientData_, spriteManager_);
+TilesetGridWidget::getBrushPreview(const Brushes::IBrush *brush,
+                                   bool isHovered) const {
+  bool animate = false;
+  if (appSettings_) {
+    switch (appSettings_->uiAnimationMode) {
+    case UiAnimationMode::Off:
+      animate = false;
+      break;
+    case UiAnimationMode::OnHover:
+      animate = isHovered;
+      break;
+    case UiAnimationMode::Always:
+      animate = true;
+      break;
+    }
+  } else {
+    animate = isHovered;
+  }
+  return Utils::ResolveBrushPreview(brush, clientData_, spriteManager_,
+                                    animate, animate ? uiAnimElapsedMs_ : 0);
 }
 
 std::pair<bool, float> TilesetGridWidget::computePulseState(const Brushes::IBrush *brush) {
@@ -121,7 +141,7 @@ std::pair<bool, float> TilesetGridWidget::computePulseState(const Brushes::IBrus
   }
   if (!isPulsing) return {false, 0.0f};
 
-  float currentTime = ImGui::GetTime();
+  float currentTime = static_cast<float>(ImGui::GetTime());
   if (pulseStartTime_ < 0) pulseStartTime_ = currentTime;
   float elapsed = currentTime - pulseStartTime_;
   if (elapsed >= PULSE_DURATION) {
@@ -188,28 +208,32 @@ void TilesetGridWidget::renderBrushCard(ImVec2 cursorPos, ImVec2 size,
   dl->AddRectFilled(cursorPos, rectMax, bgCol, CARD_ROUNDING);
   dl->AddRect(cursorPos, rectMax, borderCol, CARD_ROUNDING);
 
-  // Rounded image inside card with padding
+  // Rounded image inside card with padding (aspect-ratio preserved)
   if (preview.texture && preview.texture->isValid()) {
     ImVec2 imgMin(cursorPos.x + IMG_PADDING, cursorPos.y + IMG_PADDING);
     ImVec2 imgMax(rectMax.x - IMG_PADDING, rectMax.y - IMG_PADDING);
+    const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+        imgMin, imgMax, static_cast<float>(preview.texture->getWidth()),
+        static_cast<float>(preview.texture->getHeight()));
     dl->AddImageRounded(
         reinterpret_cast<void *>(static_cast<uintptr_t>(preview.texture->id())),
-        imgMin, imgMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, IMG_ROUNDING);
+        ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+        ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, IMG_ROUNDING);
   } else if (!preview.fallbackLabel.empty()) {
-    // Fallback text label — truncate to fit within card
+    // Fallback text label - truncate to fit within card
     std::string label = preview.fallbackLabel;
-    constexpr float MAX_TEXT_WIDTH = 28.0f; // 32 - 2*padding
+    const float maxTextWidth = std::max(16.0f, size.x - 8.0f);
     ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
-    if (textSize.x > MAX_TEXT_WIDTH && !label.empty()) {
+    if (textSize.x > maxTextWidth && !label.empty()) {
       // Estimate truncation length to minimize CalcTextSize calls
       float avgCharWidth = textSize.x / static_cast<float>(label.size());
-      size_t estimated = static_cast<size_t>(MAX_TEXT_WIDTH / avgCharWidth);
+      size_t estimated = static_cast<size_t>(maxTextWidth / avgCharWidth);
       if (estimated > 3) {
         label = label.substr(0, estimated - 3);
       } else {
         label = label.substr(0, 1);
       }
-      while (label.size() > 1 && ImGui::CalcTextSize((label + "...").c_str()).x > MAX_TEXT_WIDTH) {
+      while (label.size() > 1 && ImGui::CalcTextSize((label + "...").c_str()).x > maxTextWidth) {
         label.pop_back();
       }
       label += "...";

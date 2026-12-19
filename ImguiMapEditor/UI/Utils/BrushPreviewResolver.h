@@ -1,8 +1,9 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
-#include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include <cstdint>
 
 namespace MapEditor::Domain {
 class ItemDefinition;
@@ -24,8 +25,10 @@ struct ResolvedBrushPreview {
   std::string fallbackLabel;
 };
 
-ResolvedBrushPreview ResolveBrushPreview(
-    const Brushes::IBrush *brush, Services::ClientDataService *clientData,
-    Services::SpriteManager *spriteManager);
+ResolvedBrushPreview
+ResolveBrushPreview(const Brushes::IBrush *brush,
+                    Services::ClientDataService *clientData,
+                    Services::SpriteManager *spriteManager,
+                    bool animate = false, int64_t elapsed_ms = 0);
 
 } // namespace MapEditor::UI::Utils

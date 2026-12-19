@@ -11,8 +11,11 @@ SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
                              bool use_transparency)
     : sprite_source_(std::move(sprite_source)),
       use_transparency_(use_transparency) {
-  // Create ItemCompositor
+  // Create unified UiSpriteFactory and attach ItemCompositor facade
+  ui_sprite_factory_ = std::make_unique<UiSpriteFactory>(sprite_source_);
+  ui_sprite_factory_->ensureGeneration(generation_);
   item_compositor_ = std::make_unique<ItemCompositor>(sprite_source_);
+  item_compositor_->setUiSpriteFactory(ui_sprite_factory_.get());
   // Create CreatureSpriteService
   creature_sprite_service_ =
       std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
@@ -307,7 +310,11 @@ void SpriteManager::clearCache() {
   if (async_loader_) {
     async_loader_->clear();
   }
-  // Delegate to sub-services
+  // Delegate to sub-services and bump cache generation
+  ++generation_;
+  if (ui_sprite_factory_) {
+    ui_sprite_factory_->ensureGeneration(generation_);
+  }
   if (item_compositor_) {
     item_compositor_->clearCache();
   }
@@ -332,8 +339,9 @@ size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
 
   for (auto &item_type : items) {
     if (item_type.width == 1 && item_type.height == 1 &&
-        item_type.layers == 1 && item_type.frames == 1 &&
-        !item_type.sprite_ids.empty()) {
+        item_type.layers == 1 && item_type.pattern_x == 1 &&
+        item_type.pattern_y == 1 && item_type.pattern_z == 1 &&
+        item_type.frames == 1 && !item_type.sprite_ids.empty()) {
       simple_items++;
       const uint32_t sprite_id = item_type.sprite_ids[0];
       if (sprite_id == 0) {
@@ -343,7 +351,6 @@ size_t SpriteManager::optimizeItemSprites(std::vector<Domain::ItemType> &items,
           ? preloadSprite(sprite_id)
           : getSpriteRegion(sprite_id);
       if (region) {
-        item_type.cached_sprite_region = region;
         cached_count++;
       }
     }

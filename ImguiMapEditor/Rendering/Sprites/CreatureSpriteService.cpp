@@ -23,18 +23,16 @@ CreatureSpriteService::CreatureSpriteService(
           std::static_pointer_cast<IO::ISpriteSource>(std::move(spr_reader)),
           atlas_manager) {}
 
-uint64_t CreatureSpriteService::makeOutfitCacheKey(uint32_t base_id,
-                                                   uint32_t template_id,
-                                                   uint8_t head, uint8_t body,
-                                                   uint8_t legs, uint8_t feet) {
-  // Key bit layout: base(20b) | template(20b) | head(6b) | body(6b) | legs(6b)
-  // | feet(6b)
-  return (static_cast<uint64_t>(base_id & 0xFFFFF) << 44) |
-         (static_cast<uint64_t>(template_id & 0xFFFFF) << 24) |
-         (static_cast<uint64_t>(head & 0x3F) << 18) |
-         (static_cast<uint64_t>(body & 0x3F) << 12) |
-         (static_cast<uint64_t>(legs & 0x3F) << 6) |
-         (static_cast<uint64_t>(feet & 0x3F));
+CreatureSpriteService::OutfitColorKey
+CreatureSpriteService::makeOutfitCacheKey(uint32_t base_id,
+                                          uint32_t template_id, uint8_t head,
+                                          uint8_t body, uint8_t legs,
+                                          uint8_t feet) noexcept {
+  const uint32_t color_hash = (static_cast<uint32_t>(head) << 24) |
+                              (static_cast<uint32_t>(body) << 16) |
+                              (static_cast<uint32_t>(legs) << 8) |
+                              static_cast<uint32_t>(feet);
+  return OutfitColorKey{base_id, template_id, color_hash};
 }
 
 std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
@@ -77,12 +75,16 @@ std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
 Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
+  const OutfitColorKey cache_key = makeOutfitCacheKey(
+      base_sprite_id, template_sprite_id, head, body, legs, feet);
 
-  uint64_t cache_key = makeOutfitCacheKey(base_sprite_id, template_sprite_id,
-                                          head, body, legs, feet);
-
-  auto it = colorized_outfit_cache_.find(cache_key);
-  if (it != colorized_outfit_cache_.end()) {
+  if (auto it = colorized_outfit_cache_.find(cache_key);
+      it != colorized_outfit_cache_.end()) {
+    if (auto lru = colorized_tex_lru_map_.find(cache_key);
+        lru != colorized_tex_lru_map_.end()) {
+      colorized_tex_lru_.splice(colorized_tex_lru_.begin(), colorized_tex_lru_,
+                                lru->second);
+    }
     return it->second.get();
   }
 
@@ -95,8 +97,16 @@ Rendering::Texture *CreatureSpriteService::getColorizedOutfitSprite(
   auto texture = std::make_unique<Rendering::Texture>(
       colorized->width, colorized->height, colorized->rgba_data.data());
   Rendering::Texture *ptr = texture.get();
+  colorized_tex_lru_.push_front(cache_key);
+  colorized_tex_lru_map_[cache_key] = colorized_tex_lru_.begin();
   colorized_outfit_cache_[cache_key] = std::move(texture);
-
+  while (colorized_outfit_cache_.size() > MAX_COLORIZED_TEXTURE_CACHE_SIZE &&
+         !colorized_tex_lru_.empty()) {
+    const OutfitColorKey oldest = colorized_tex_lru_.back();
+    colorized_tex_lru_.pop_back();
+    colorized_tex_lru_map_.erase(oldest);
+    colorized_outfit_cache_.erase(oldest);
+  }
   return ptr;
 }
 
@@ -112,12 +122,16 @@ std::pair<const Rendering::AtlasRegion *, uint32_t>
 CreatureSpriteService::getColorizedOutfitRegionWithId(
     uint32_t base_sprite_id, uint32_t template_sprite_id, uint8_t head,
     uint8_t body, uint8_t legs, uint8_t feet) {
+  const OutfitColorKey cache_key = makeOutfitCacheKey(
+      base_sprite_id, template_sprite_id, head, body, legs, feet);
 
-  uint64_t cache_key = makeOutfitCacheKey(base_sprite_id, template_sprite_id,
-                                          head, body, legs, feet);
-
-  auto it = colorized_outfit_region_cache_.find(cache_key);
-  if (it != colorized_outfit_region_cache_.end()) {
+  if (auto it = colorized_outfit_region_cache_.find(cache_key);
+      it != colorized_outfit_region_cache_.end()) {
+    if (auto lru = colorized_region_lru_map_.find(cache_key);
+        lru != colorized_region_lru_map_.end()) {
+      colorized_region_lru_.splice(colorized_region_lru_.begin(),
+                                   colorized_region_lru_, lru->second);
+    }
     return {it->second.region, it->second.lut_sprite_id};
   }
 
@@ -130,9 +144,26 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
   constexpr uint32_t kMaxSlots =
       Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_LIMIT -
       Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE;
-  uint32_t atlas_sprite_id =
-      Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE +
-      (next_colorized_id_++ % kMaxSlots);
+  uint32_t atlas_sprite_id = 0;
+  if (!recycled_lut_ids_.empty()) {
+    atlas_sprite_id = recycled_lut_ids_.back();
+    recycled_lut_ids_.pop_back();
+  } else if (next_colorized_id_ < kMaxSlots) {
+    atlas_sprite_id =
+        Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE +
+        next_colorized_id_++;
+  } else if (!colorized_region_lru_.empty()) {
+    const OutfitColorKey oldest = colorized_region_lru_.back();
+    colorized_region_lru_.pop_back();
+    colorized_region_lru_map_.erase(oldest);
+    if (auto old_it = colorized_outfit_region_cache_.find(oldest);
+        old_it != colorized_outfit_region_cache_.end()) {
+      atlas_sprite_id = old_it->second.lut_sprite_id;
+      colorized_outfit_region_cache_.erase(old_it);
+    }
+  } else {
+    return {nullptr, 0u};
+  }
 
   const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
       atlas_sprite_id, colorized->rgba_data.data(), colorized->width,
@@ -141,28 +172,33 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
     if (sprite_lut_ && sprite_lut_->isInitialized()) {
       sprite_lut_->update(atlas_sprite_id, *region);
     }
+    colorized_region_lru_.push_front(cache_key);
+    colorized_region_lru_map_[cache_key] = colorized_region_lru_.begin();
     colorized_outfit_region_cache_[cache_key] =
         CachedOutfitRegion{region, atlas_sprite_id};
     return {region, atlas_sprite_id};
   }
-
+  recycled_lut_ids_.push_back(atlas_sprite_id);
   return {nullptr, 0u};
 }
 
 Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
     const IO::ClientItem *outfit_data, uint8_t head, uint8_t body, uint8_t legs,
     uint8_t feet) {
-
   if (!outfit_data || outfit_data->sprite_ids.empty() || !sprite_source_) {
     return nullptr;
   }
 
-  // Create cache key from outfit ID + colors
-  uint64_t cache_key = (static_cast<uint64_t>(outfit_data->id) << 24) |
-                       (static_cast<uint64_t>(head) << 18) |
-                       (static_cast<uint64_t>(body) << 12) |
-                       (static_cast<uint64_t>(legs) << 6) |
-                       static_cast<uint64_t>(feet);
+  // Full 8-bit color hash (supports all Tibia colors 0..132 without bit overlap)
+  uint64_t cache_key = 14695981039346656037ULL;
+  auto mix = [&](uint32_t v) {
+    cache_key ^= v;
+    cache_key *= 1099511628211ULL;
+  };
+  mix(outfit_data->id);
+  mix((static_cast<uint32_t>(head) << 24) |
+      (static_cast<uint32_t>(body) << 16) |
+      (static_cast<uint32_t>(legs) << 8) | static_cast<uint32_t>(feet));
 
   auto it = composited_creature_cache_.find(cache_key);
   if (it != composited_creature_cache_.end()) {
@@ -228,23 +264,19 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
     }
   }
 
+  if (parts.empty()) {
+    return nullptr;
+  }
+
   const int total_w = std::accumulate(col_widths.begin(), col_widths.end(), 0);
   const int total_h = std::accumulate(row_heights.begin(), row_heights.end(), 0);
   if (total_w <= 0 || total_h <= 0) {
     return nullptr;
   }
 
+  // Transparent background (no opaque #303030 box)
   std::vector<uint8_t> composite_rgba(
       static_cast<size_t>(total_w) * static_cast<size_t>(total_h) * 4, 0);
-
-  // Gray background
-  constexpr uint8_t BG_SHADE = 48;
-  for (size_t i = 0; i < composite_rgba.size(); i += 4) {
-    composite_rgba[i + 0] = BG_SHADE;
-    composite_rgba[i + 1] = BG_SHADE;
-    composite_rgba[i + 2] = BG_SHADE;
-    composite_rgba[i + 3] = 255;
-  }
 
   std::vector<int> col_offsets(static_cast<size_t>(width), 0);
   int accum_x = total_w;
@@ -295,7 +327,13 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
 
 void CreatureSpriteService::clearCache() {
   colorized_outfit_cache_.clear();
+  colorized_tex_lru_.clear();
+  colorized_tex_lru_map_.clear();
   colorized_outfit_region_cache_.clear();
+  colorized_region_lru_.clear();
+  colorized_region_lru_map_.clear();
+  recycled_lut_ids_.clear();
+  next_colorized_id_ = 0;
   composited_creature_cache_.clear();
   composited_lru_order_.clear();
   composited_lru_map_.clear();

@@ -201,7 +201,7 @@ private:
   void syncActiveBrushSelection();
 
   [[nodiscard]] Utils::ResolvedBrushPreview
-  getBrushPreview(const Brushes::IBrush *brush) const;
+  getBrushPreview(const Brushes::IBrush *brush, bool isHovered = false) const;
 
   void renderBrushCard(ImVec2 cursorPos, ImVec2 size,
                        const Utils::ResolvedBrushPreview &preview,
@@ -276,6 +276,8 @@ private:
   static constexpr float PULSE_DURATION = 2.0f; // Seconds to pulse
 
   const Brushes::IBrush *syncedActiveBrush_ = nullptr;
+  mutable const Brushes::IBrush *lastHoveredBrush_ = nullptr;
+  mutable int64_t uiAnimElapsedMs_ = 0;
 };
 
 } // namespace UI

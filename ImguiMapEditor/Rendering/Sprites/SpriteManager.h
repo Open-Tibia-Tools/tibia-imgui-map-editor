@@ -5,6 +5,7 @@
 #include "IO/Readers/DatReaderBase.h"
 #include "IO/SprReader.h"
 #include "ItemCompositor.h"
+#include "UiSpriteFactory.h"
 // INTENTIONAL LAYER EXCEPTION: SpriteManager is the architectural bridge
 // between async I/O and GPU resource management. It owns Rendering-layer
 // types (AtlasManager, SpriteAtlasLUT, Texture) but does NOT issue GL calls
@@ -168,6 +169,19 @@ public:
   }
 
   /**
+   * Get the UiSpriteFactory for unified UI item & outfit frame/texture caching.
+   */
+  UiSpriteFactory &getUiSpriteFactory() { return *ui_sprite_factory_; }
+  const UiSpriteFactory &getUiSpriteFactory() const {
+    return *ui_sprite_factory_;
+  }
+
+  /**
+   * Generation counter incremented whenever caches are cleared.
+   */
+  uint64_t getGeneration() const noexcept { return generation_; }
+
+  /**
    * Get the ItemCompositor for compositing multi-tile items.
    */
   ItemCompositor &getItemCompositor() { return *item_compositor_; }
@@ -277,8 +291,10 @@ private:
   // Atlas manager for batched rendering
   Rendering::AtlasManager atlas_manager_;
 
-  // Item compositor for multi-tile items
+  // Unified UI sprite factory & compatibility ItemCompositor facade
+  std::unique_ptr<UiSpriteFactory> ui_sprite_factory_;
   std::unique_ptr<ItemCompositor> item_compositor_;
+  uint64_t generation_ = 1;
 
   // Creature sprite service for outfit coloring and creature compositing
   std::unique_ptr<CreatureSpriteService> creature_sprite_service_;

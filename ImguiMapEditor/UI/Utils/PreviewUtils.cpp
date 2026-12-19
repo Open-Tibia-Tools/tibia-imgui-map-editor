@@ -1,92 +1,149 @@
 #include "PreviewUtils.h"
+#include "Domain/CreatureType.h"
+#include "Rendering/Animation/CreatureAnimation.h"
+#include "Rendering/Animation/ItemAnimation.h"
+#include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
-#include "Rendering/Tile/CreatureSpriteHelper.h"
-#include "Rendering/Core/Texture.h"
 #include <algorithm>
 #include <imgui.h>
 
 namespace MapEditor::UI::Utils {
 
-Rendering::Texture* GetItemPreview(Services::SpriteManager& spriteManager,
-                                   const Domain::ItemType* itemType) {
-    if (!itemType) {
-        return nullptr;
-    }
-    return spriteManager.getItemCompositor().getCompositedItemTexture(itemType);
+FittedRect FitSpriteInSlot(ImVec2 slot_min, ImVec2 slot_max, float tex_w,
+                           float tex_h) noexcept {
+  const float avail_w = std::max(1.0f, slot_max.x - slot_min.x);
+  const float avail_h = std::max(1.0f, slot_max.y - slot_min.y);
+  const float safe_tw = std::max(1.0f, tex_w);
+  const float safe_th = std::max(1.0f, tex_h);
+  const float scale = std::min(avail_w / safe_tw, avail_h / safe_th);
+  const float draw_w = safe_tw * scale;
+  const float draw_h = safe_th * scale;
+  const float ox = slot_min.x + (avail_w - draw_w) * 0.5f;
+  const float oy = slot_min.y + (avail_h - draw_h) * 0.5f;
+  return FittedRect{ox, oy, ox + draw_w, oy + draw_h};
 }
 
-namespace {
-template <typename T>
-CreaturePreviewResult GetCreaturePreviewImpl(Services::ClientDataService& clientData,
-                                             Services::SpriteManager& spriteManager,
-                                             const T& identifier) {
-    CreaturePreviewResult result;
-    Rendering::CreatureSpriteHelper helper(&clientData, &spriteManager);
-    result.texture = helper.getThumbnail(identifier);
-    if (result.texture) {
-        result.size = helper.getRecommendedSize(identifier);
+Rendering::Texture *GetItemPreview(Services::SpriteManager &spriteManager,
+                                   const Domain::ItemType *itemType,
+                                   std::optional<uint16_t> subtype,
+                                   int frame) {
+  if (!itemType) {
+    return nullptr;
+  }
+  return spriteManager.getUiSpriteFactory().getItemTexture(itemType, subtype,
+                                                           frame);
+}
+
+CreaturePreviewResult
+GetCreaturePreview(Services::ClientDataService &clientData,
+                   Services::SpriteManager &spriteManager,
+                   const std::string &name, bool animate, int64_t elapsed_ms) {
+  if (name.empty()) {
+    return {};
+  }
+  const Domain::CreatureType *ct = clientData.getCreatureType(name);
+  if (!ct) {
+    return {};
+  }
+  return GetCreaturePreview(clientData, spriteManager, ct->outfit, animate,
+                            elapsed_ms);
+}
+
+CreaturePreviewResult
+GetCreaturePreview(Services::ClientDataService &clientData,
+                   Services::SpriteManager &spriteManager,
+                   const Domain::Outfit &outfit, bool animate,
+                   int64_t elapsed_ms) {
+  CreaturePreviewResult result;
+  auto &factory = spriteManager.getUiSpriteFactory();
+
+  // Item disguise (lookType == 0 && lookItem > 0)
+  if (outfit.lookType == 0) {
+    if (outfit.lookItem > 0) {
+      const auto *item_type =
+          clientData.getItemTypeByServerId(static_cast<uint16_t>(outfit.lookItem));
+      if (item_type) {
+        const int frame =
+            (animate && item_type->frames > 1)
+                ? Rendering::ItemAnimation::getPhase(*item_type, elapsed_ms, 0, 0, 0)
+                : 0;
+        if (auto *tex = factory.getItemTexture(item_type, std::nullopt, frame)) {
+          result.texture = tex;
+          result.width = static_cast<float>(tex->getWidth());
+          result.height = static_cast<float>(tex->getHeight());
+          result.size = std::max(result.width, result.height);
+        }
+      }
     }
     return result;
-}
-} // namespace
+  }
 
-CreaturePreviewResult GetCreaturePreview(Services::ClientDataService& clientData,
-                                         Services::SpriteManager& spriteManager,
-                                         const std::string& name) {
-    if (name.empty()) {
-        return {};
-    }
-    return GetCreaturePreviewImpl(clientData, spriteManager, name);
+  const IO::DatItemFragment *outfit_data =
+      clientData.getOutfitData(static_cast<uint16_t>(outfit.lookType));
+  if (!outfit_data) {
+    return result;
+  }
+
+  const auto body_res = Rendering::CreatureAnimation::resolveStandingFrame(
+      *outfit_data, animate, elapsed_ms);
+  const IO::DatItemFragment *mount_data =
+      (outfit.lookMount > 0)
+          ? clientData.getOutfitData(static_cast<uint16_t>(outfit.lookMount))
+          : nullptr;
+  Rendering::ResolvedCreatureFrame mount_res;
+  if (mount_data) {
+    mount_res = Rendering::CreatureAnimation::resolveStandingFrame(
+        *mount_data, animate, elapsed_ms);
+  }
+
+  if (auto *tex = factory.getOutfitTexture(
+          outfit_data, outfit, 2, body_res.frame, body_res.use_walking_group,
+          mount_data, mount_res.frame, mount_res.use_walking_group)) {
+    result.texture = tex;
+    result.width = static_cast<float>(tex->getWidth());
+    result.height = static_cast<float>(tex->getHeight());
+    result.size = std::max(result.width, result.height);
+  }
+  return result;
 }
 
-CreaturePreviewResult GetCreaturePreview(Services::ClientDataService& clientData,
-                                         Services::SpriteManager& spriteManager,
-                                         const Domain::Outfit& outfit) {
-    return GetCreaturePreviewImpl(clientData, spriteManager, outfit);
-}
-
-bool RenderPreviewCard(Rendering::Texture* texture, float size,
+bool RenderPreviewCard(Rendering::Texture *texture, float size,
                        bool is_selected, float rounding, float padding) {
-    ImVec2 min = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(size, size));
-    bool is_hovered = ImGui::IsItemHovered();
-    bool is_clicked = ImGui::IsItemClicked();
+  ImVec2 min = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(size, size));
+  bool is_hovered = ImGui::IsItemHovered();
+  bool is_clicked = ImGui::IsItemClicked();
 
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 max(min.x + size, min.y + size);
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  ImVec2 max(min.x + size, min.y + size);
 
-    ImU32 bg_col = ImGui::GetColorU32(ImGuiCol_FrameBg);
-    ImU32 border_col = ImGui::GetColorU32(ImGuiCol_Border);
+  ImU32 bg_col = ImGui::GetColorU32(ImGuiCol_FrameBg);
+  ImU32 border_col = ImGui::GetColorU32(ImGuiCol_Border);
 
-    if (is_selected) {
-        bg_col = ImGui::GetColorU32(ImGuiCol_Header);
-        border_col = IM_COL32(255, 200, 0, 255);
-    } else if (is_hovered) {
-        bg_col = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
-    }
+  if (is_selected) {
+    bg_col = ImGui::GetColorU32(ImGuiCol_Header);
+    border_col = IM_COL32(255, 200, 0, 255);
+  } else if (is_hovered) {
+    bg_col = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
+  }
 
-    dl->AddRectFilled(min, max, bg_col, rounding);
-    dl->AddRect(min, max, border_col, rounding);
+  dl->AddRectFilled(min, max, bg_col, rounding);
+  dl->AddRect(min, max, border_col, rounding);
 
-    if (texture) {
-        const float avail_w = std::max(1.0f, size - 2.0f * padding);
-        const float avail_h = std::max(1.0f, size - 2.0f * padding);
-        const float tex_w = static_cast<float>(std::max<uint32_t>(1, texture->getWidth()));
-        const float tex_h = static_cast<float>(std::max<uint32_t>(1, texture->getHeight()));
-        const float fit = std::min(avail_w / tex_w, avail_h / tex_h);
-        const float draw_w = tex_w * fit;
-        const float draw_h = tex_h * fit;
-        const float pad_x = (size - draw_w) * 0.5f;
-        const float pad_y = (size - draw_h) * 0.5f;
-        ImVec2 img_min(min.x + pad_x, min.y + pad_y);
-        ImVec2 img_max(img_min.x + draw_w, img_min.y + draw_h);
-        dl->AddImageRounded(
-            (void*)(intptr_t)texture->id(), img_min, img_max,
-            ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
-    }
+  if (texture) {
+    const auto fit = FitSpriteInSlot(
+        ImVec2(min.x + padding, min.y + padding),
+        ImVec2(max.x - padding, max.y - padding),
+        static_cast<float>(texture->getWidth()),
+        static_cast<float>(texture->getHeight()));
+    dl->AddImageRounded((void *)(intptr_t)texture->id(),
+                        ImVec2(fit.min_x, fit.min_y),
+                        ImVec2(fit.max_x, fit.max_y), ImVec2(0, 0),
+                        ImVec2(1, 1), IM_COL32_WHITE, rounding);
+  }
 
-    return is_clicked;
+  return is_clicked;
 }
 
 } // namespace MapEditor::UI::Utils

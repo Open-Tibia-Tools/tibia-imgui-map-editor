@@ -2,6 +2,7 @@
 #include "IO/ISpriteSource.h"
 #include "IO/SprReader.h"
 #include "Rendering/Core/Texture.h"
+#include <list>
 #include <memory>
 #include <unordered_map>
 
@@ -45,7 +46,11 @@ public:
   /**
    * Clear all cached textures.
    */
-  void clearCache() { cache_.clear(); }
+  void clearCache() {
+    cache_.clear();
+    lru_order_.clear();
+    lru_map_.clear();
+  }
 
   /**
    * Get cache size.
@@ -53,11 +58,14 @@ public:
   size_t getCacheSize() const { return cache_.size(); }
 
 private:
+  static constexpr size_t MAX_CACHE_SIZE = 2048u;
   void createPlaceholder();
   Texture *loadSprite(uint32_t sprite_id);
 
   std::shared_ptr<IO::ISpriteSource> sprite_source_;
   std::unordered_map<uint32_t, std::unique_ptr<Texture>> cache_;
+  std::list<uint32_t> lru_order_;
+  std::unordered_map<uint32_t, std::list<uint32_t>::iterator> lru_map_;
   std::unique_ptr<Texture> placeholder_;
 };
 

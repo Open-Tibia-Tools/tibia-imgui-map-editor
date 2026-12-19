@@ -42,10 +42,15 @@ private:
     Domain::Item* current_item_ = nullptr;
     Services::SpriteManager* sprite_manager_ = nullptr;
     
-    // Editable values
-    int action_id_ = 0;
-    int unique_id_ = 0;
-    char text_buffer_[256] = {0};
+  // Editable values
+  int action_id_ = 0;
+  int unique_id_ = 0;
+  int count_ = 1;
+  int charges_ = 0;
+  int tier_ = 0;
+  int depot_id_ = 0;
+  int fluid_type_ = 0;
+  char text_buffer_[256] = {0};
     int tele_x_ = 0;
     int tele_y_ = 0;
     int tele_z_ = 0;
