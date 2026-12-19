@@ -103,9 +103,9 @@ int main() {
     requireGroundSpecificCaseBorderActions(tempDir);
     requireGroundMultiTileBatchedPlacement(tempDir);
     requireGroundSequentialVsBatchedParity(tempDir);
-    const auto hotkeyPath = tempDir / "hotkeys.json";
+    const auto hotkeyPath = tempDir / "hotkeys.toml";
     writeTextFile(hotkeyPath,
-                  R"json({"bindings":{"edit":{"SAVE":{"key":"S","mods":["Ctrl"]}}}})json");
+                  "version = \"1.0\"\n\n[bindings.edit]\nSAVE = { key = \"S\", mods = [\"Ctrl\"] }\n");
     const auto loadedHotkeys = MapEditor::Services::HotkeyRegistry::loadOrCreateDefaults(
         {hotkeyPath.string()});
     require(loadedHotkeys.findByAction("SAVE") != nullptr,

@@ -35,9 +35,9 @@
 #include <fstream>
 #include <imgui.h>
 #include <iostream>
-#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <toml++/toml.hpp>
 #include <vector>
 
 namespace {
@@ -105,25 +105,30 @@ void testDat855AndTemplates() {
     require(!reader->usesExtendedSprites(), "8.55 must not use extended sprites");
 
 #ifdef GATE2_TESTS_SOURCE_DIR
-    const fs::path templatesPath = fs::path(GATE2_TESTS_SOURCE_DIR) / "clients_templates.json";
-    std::ifstream ifs(templatesPath);
-    require(ifs.is_open(), "Failed to open clients_templates.json");
-    const nlohmann::json j = nlohmann::json::parse(ifs);
+    const fs::path templatesPath = fs::path(GATE2_TESTS_SOURCE_DIR) / "clients_templates.toml";
+    std::ifstream ifs(templatesPath, std::ios::binary);
+    require(ifs.is_open(), "Failed to open clients_templates.toml");
+    const toml::table doc = toml::parse(ifs, templatesPath.generic_string());
+    const auto* clients = doc["clients"].as_array();
+    require(clients != nullptr && !clients->empty(), "clients_templates.toml missing [[clients]] array");
     bool found855 = false;
-    for (const auto& entry : j.at("clients")) {
-        if (entry.value("name", "") == "8.55" || entry.value("version", 0u) == 855u) {
-            require(entry.contains("datFormat") && entry.at("datFormat").get<int>() == 5,
-                    "clients_templates.json 8.55 must specify datFormat: 5");
+    for (const auto& node : *clients) {
+        const auto* entry = node.as_table();
+        if (!entry) continue;
+        if ((*entry)["name"].value_or(std::string{}) == "8.55" ||
+            (*entry)["version"].value_or<int64_t>(0) == 855) {
+            require((*entry)["datFormat"].value_or(std::string{}) == "86",
+                    "clients_templates.toml 8.55 must specify datFormat = \"86\"");
             found855 = true;
             break;
         }
     }
-    require(found855, "8.55 template missing from clients_templates.json");
+    require(found855, "8.55 template missing from clients_templates.toml");
 
-    const auto [versions, _] = ClientVersionPersistence::loadFromJson(templatesPath);
+    const auto [versions, _] = ClientVersionPersistence::loadFromToml(templatesPath);
     auto it = versions.find(855u);
-    require(it != versions.end() && static_cast<int>(it->second.getDatFormat()) == 5,
-            "Loaded 8.55 ClientVersion must have datFormat == 5");
+    require(it != versions.end() && it->second.getDatFormat() == DatFormat::Format86,
+            "Loaded 8.55 ClientVersion must have DatFormat::Format86");
 #endif
 }
 
@@ -343,7 +348,7 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
     require(OtbmWriter::write(mapPath, map, OtbmVersion::V5).success, "Write unmatched map failed");
 
     ConfigService config;
-    config.setConfigPath(dir / "startup_cfg.json");
+    config.setConfigPath(dir / "startup_cfg.toml");
     ClientVersionRegistry registry;
     RecentLocationsService recent;
     ViewSettings viewSettings;
@@ -404,9 +409,9 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
 
 void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
     ConfigService config;
-    config.setConfigPath(dir / "cc_cfg.json");
+    config.setConfigPath(dir / "cc_cfg.toml");
     ClientVersionRegistry registry;
-    registry.setConfigPath(dir / "cc_clients.json");
+    registry.setClientsFilePath(dir / "cc_clients.toml");
 
     ClientVersion c1(1, 860, "Client 1", 20);
     c1.setDefault(true);
@@ -416,36 +421,42 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
     require(registry.getDefaultVersion() == 1u, "Initial default must be 1");
 
     ClientConfigurationController ctrl;
-    ctrl.open(registry, config);
-    require(ctrl.activeVersion() == 1u && ctrl.getBuffers().isDefault,
+    ctrl.init(&registry, nullptr);
+    ctrl.open();
+    require(ctrl.selectedIndex() == 1u && *ctrl.getEditableBuffers().isDefault,
             "Controller should open on default client 1");
 
     ctrl.setDefaultClient(2u);
-    require(registry.getDefaultVersion() == 2u, "Default version should switch to 2");
-    require(!registry.getVersion(1u)->isDefault() && registry.getVersion(2u)->isDefault(),
-            "ClientVersion::isDefault must reflect switch to 2");
-    require(registry.getVersion(1u)->isDirty() && registry.getVersion(2u)->isDirty(),
-            "setDefaultClient must mark both old and new defaults dirty");
-    require(!ctrl.getBuffers().isDefault, "Active client 1 buffer isDefault must update to false");
+    require(ctrl.defaultClientIndex() == 2u, "Draft default version should switch to 2");
+    require(!ctrl.getDraft(1u)->client.isDefault() && ctrl.getDraft(2u)->client.isDefault(),
+            "Draft ClientVersion::isDefault must reflect switch to 2");
+    require(ctrl.getDraft(1u)->is_dirty && ctrl.getDraft(2u)->is_dirty,
+            "setDefaultClient must mark both old and new default drafts dirty");
+    require(registry.getDefaultVersion() == 1u,
+            "Live registry default must remain untouched before saveAll()");
+    require(!*ctrl.getEditableBuffers().isDefault, "Active client 1 buffer isDefault must update to false");
 
     ctrl.discardChanges();
-    require(registry.getDefaultVersion() == 1u, "discardChanges must restore registry default to 1");
-    require(registry.getVersion(1u)->isDefault() && !registry.getVersion(2u)->isDefault(),
-            "discardChanges must restore ClientVersion::isDefault back to 1");
+    require(ctrl.defaultClientIndex() == 1u && registry.getDefaultVersion() == 1u,
+            "discardChanges must restore default to 1");
+    require(ctrl.getDraft(1u)->client.isDefault() && !ctrl.getDraft(2u)->client.isDefault(),
+            "discardChanges must restore draft isDefault back to 1");
     require(!ctrl.hasDirty(), "discardChanges must clear dirty flags");
-    require(ctrl.getBuffers().isDefault, "discardChanges must refresh active client buffer isDefault");
+    require(*ctrl.getEditableBuffers().isDefault, "discardChanges must refresh active client buffer isDefault");
 
     ctrl.selectClient(2u);
-    auto ed = ctrl.getEditableBuffers();
-    *ed.isDefault = true;
-    ctrl.syncToClient(*registry.getVersion(2u));
-    require(registry.getDefaultVersion() == 2u && registry.getVersion(1u)->isDirty(),
-            "syncToClient enabling default must dirty prior default 1 and set default to 2");
+    ctrl.setDefaultClient(2u);
+    require(ctrl.hasDirty() && ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
+    require(registry.getDefaultVersion() == 2u && !registry.getVersion(1u)->isDefault() &&
+                registry.getVersion(2u)->isDefault(),
+            "saveAll must commit default switch to live registry");
+    require(!ctrl.hasDirty(), "saveAll must clear dirty flags");
 
+    ctrl.setDefaultClient(1u);
     ctrl.discardChanges();
-    require(registry.getDefaultVersion() == 1u && registry.getVersion(1u)->isDefault() &&
-                !registry.getVersion(2u)->isDefault(),
-            "discardChanges after syncToClient must cleanly restore default back to 1");
+    require(ctrl.defaultClientIndex() == 2u && registry.getDefaultVersion() == 2u &&
+                !ctrl.getDraft(1u)->client.isDefault() && ctrl.getDraft(2u)->client.isDefault(),
+            "discardChanges after committed saveAll must cleanly restore to saved default 2");
 }
 
 } // namespace

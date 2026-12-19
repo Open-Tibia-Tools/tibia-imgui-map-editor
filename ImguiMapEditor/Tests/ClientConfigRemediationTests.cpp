@@ -1,0 +1,446 @@
+#include "Application/AppStateManager.h"
+#include "Application/MapOperationHandler.h"
+#include "Application/MapTabManager.h"
+#include "Brushes/BrushRegistry.h"
+#include "Controllers/StartupController.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/ClientVersion.h"
+#include "Domain/ClientVersionTypes.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "IO/OtfiReader.h"
+#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/AsyncClientDetector.h"
+#include "Services/ClientAssetDetector.h"
+#include "Services/ClientVersionPersistence.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/ConfigService.h"
+#include "Services/OtbmSettings.h"
+#include "Services/RecentLocationsService.h"
+#include "Services/StoragePaths.h"
+#include "Services/TilesetService.h"
+#include "Services/ViewSettings.h"
+#include "Tests/ClientConfigRemediationCoreTests.h"
+#include "Tests/ClientConfigRemediationFixtures.h"
+#include "UI/DTOs/RecentMapEntry.h"
+#include "UI/Dialogs/Startup/AvailableClientsPanel.h"
+#include "UI/Dialogs/Startup/StartupDialog.h"
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <imgui.h>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace MapEditor::Domain;
+using namespace MapEditor::IO;
+using namespace MapEditor::Presentation;
+using namespace MapEditor::Services;
+using namespace MapEditor::UI;
+using MapEditor::AppStateManager;
+using MapEditor::AppLogic::MapOperationHandler;
+using MapEditor::AppLogic::MapTabManager;
+using MapEditor::AppLogic::StartupController;
+using MapEditor::Brushes::BrushRegistry;
+using namespace RemediationTestFixtures;
+
+void testOtfiAndAssetDetector(const fs::path& tmp) {
+    // 1. OtfiReader parse & load
+    const std::string otfiText =
+        "DatSpr\n"
+        "  extended: true\n"
+        "  transparency: false\n"
+        "  frame-durations: true\n"
+        "  frame-groups: true\n"
+        "  metadata-file: CustomClient.dat\n"
+        "  sprites-file: CustomClient.spr\n"
+        "  sprite-size: 32\n"
+        "  sprite-data-size: 4096\n";
+    const auto parsed = OtfiReader::parse(otfiText);
+    require(parsed.has_value() && parsed->extended == true && parsed->transparency == false &&
+                parsed->frame_durations == true && parsed->frame_groups == true &&
+                parsed->metadata_file == "CustomClient.dat" && parsed->sprites_file == "CustomClient.spr" &&
+                parsed->sprite_size == 32u && parsed->sprite_data_size == 4096u,
+            "OtfiReader::parse field mismatch");
+    require(!OtfiReader::parse("not an otfi file").has_value(), "Invalid OTFI must return nullopt");
+    require(OtfiReader::resolveSiblingPath(tmp / "foo.dat") == tmp / "foo.otfi",
+            "resolveSiblingPath mismatch");
+
+    // 2. Arbitrary *.dat/*.spr discovery + OTFI loading + 2-pass allowEmptyFrameGroups + 48-sample SPR
+    const fs::path customDir = tmp / "custom_ot_dir";
+    writeTextFile(customDir / "CustomClient.otfi", otfiText);
+    writeGen6Dat(customDir / "CustomClient.dat", 0x11223344u, 1u, /*empty_outfit_frame_groups=*/true);
+    writeMultiSpriteSpr(customDir / "CustomClient.spr", 0x55667788u, 64u, /*extended=*/true, /*with_alpha=*/false);
+    writeMinimalOtb(customDir / "items.otb", 3u, 57u);
+    writeTextFile(customDir / "items.xml", "<items><item id=\"100\" name=\"grass\"/></items>");
+
+    const auto detCustom = ClientAssetDetector::detectDetailed(customDir);
+    require(detCustom.detected_source == ItemDataSource::DAT && !detCustom.is_encrypted_enc3 &&
+                detCustom.fatal_error.empty(),
+            "Custom OTFI + arbitrary *.dat/*.spr detection failed");
+    require(detCustom.otfi_file_name == "CustomClient.otfi" &&
+                detCustom.base.metadata_file_name == "CustomClient.dat" &&
+                detCustom.base.sprites_file_name == "CustomClient.spr",
+            "Arbitrary DAT/SPR/OTFI filename discovery mismatch");
+    require(detCustom.base.dat_format == DatFormat::Format1057 && detCustom.base.frame_groups == true &&
+                detCustom.base.extended == true && detCustom.base.transparency == false &&
+                detCustom.sprite_count == 64u,
+            "2-pass allowEmptyFrameGroups or 48-sample opaque SPR probe failed");
+    require(detCustom.items_db_origin == AssetSourceOrigin::ClientFolder &&
+                detCustom.items_xml_origin == AssetSourceOrigin::None &&
+                !detCustom.items_xml_path.has_value(),
+            "ClientFolder items.otb / bundled-only items.xml provenance mismatch");
+
+    // 48-sample alpha SPR probe check
+    const fs::path alphaDir = tmp / "alpha_64_dir";
+    writeGen6Dat(alphaDir / "MyGame.dat", 0x11223345u, 1u, false);
+    writeMultiSpriteSpr(alphaDir / "MyGame.spr", 0x55667789u, 64u, true, true);
+    const auto detAlpha = ClientAssetDetector::detectDetailed(alphaDir);
+    require(detAlpha.base.transparency == true && detAlpha.sprite_count == 64u,
+            "48-sample alpha SPR probe must detect transparency=true");
+
+    // 3. ENC3 magic rejection
+    const fs::path enc3Dir = tmp / "enc3_dir";
+    ByteWriter enc3;
+    enc3.u32(kEnc3Magic);
+    enc3.u32(0u);
+    enc3.writeFile(enc3Dir / "Tibia.dat");
+    enc3.writeFile(enc3Dir / "Tibia.spr");
+    const auto detEnc3 = ClientAssetDetector::detectDetailed(enc3Dir);
+    require(detEnc3.is_encrypted_enc3 && !detEnc3.fatal_error.empty(),
+            "ENC3 magic must set is_encrypted_enc3 and fatal_error");
+
+    // 4. catalog_cand .json-only fix: passing .dat/.spr must stay Legacy DAT
+    const auto detNotJson = ClientAssetDetector::detectDetailed(alphaDir, "MyGame.dat", "MyGame.spr");
+    require(detNotJson.detected_source == ItemDataSource::DAT,
+            "Non-.json sprites/metadata must stay Legacy DAT");
+
+    // 5. Template hints on fresh install (0 saved clients) + BundledData provenance (OTB & SRV)
+#ifdef REMEDIATION_TESTS_SOURCE_DIR
+    const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
+        fs::path(REMEDIATION_TESTS_SOURCE_DIR) / "clients_templates.toml");
+    const auto freshHints = ClientAssetDetector::buildHintSnapshot({}, templates);
+    require(freshHints.size() == templates.size(), "Fresh-install hint snapshot size mismatch");
+
+    const fs::path bundledRoot = tmp / "bundled_probe";
+    writeMinimalOtb(bundledRoot / "860" / "items.otb", 3u, 20u);
+    writeTextFile(bundledRoot / "860" / "items.xml", "<items/>");
+    writeMinimalOtb(bundledRoot / "760" / "items.otb", 1u, 3u);
+    writeTextFile(bundledRoot / "760" / "items.srv", "# srv");
+
+    const fs::path fresh860 = tmp / "fresh_860";
+    writeGen5NonExtendedDat(fresh860 / "Tibia.dat", 0x4C2C7993u);
+    writeMultiSpriteSpr(fresh860 / "Tibia.spr", 0x4C220594u, 4u, false, false);
+    writeTextFile(fresh860 / "items.xml", "<items/>");
+    const auto det860 = ClientAssetDetector::detectDetailed(fresh860, "", "", freshHints, bundledRoot);
+    require(det860.matched_version == 860u && det860.matched_template_name == "8.60" &&
+                det860.matched_data_directory == "860",
+            "Template hints on fresh install failed to match 8.60");
+    require(det860.items_db_origin == AssetSourceOrigin::BundledData &&
+                det860.items_xml_origin == AssetSourceOrigin::BundledData &&
+                det860.items_xml_path == (bundledRoot / "860" / "items.xml").lexically_normal().make_preferred().string(),
+            "BundledData OTB/XML provenance mismatch");
+
+    ClientVersion savedSrv(1, 770, "7.7-srv", 0);
+    savedSrv.setDataSource(ItemDataSource::SRV);
+    savedSrv.setDatSignature(0x439D5A33u);
+    savedSrv.setSprSignature(0x439852BEu);
+    savedSrv.setDataDirectory("760");
+    const auto srvHints = ClientAssetDetector::buildHintSnapshot({{1u, savedSrv}}, templates);
+    const fs::path freshSrv = tmp / "fresh_srv";
+    writeGen5NonExtendedDat(freshSrv / "Tibia.dat", 0x439D5A33u);
+    writeMultiSpriteSpr(freshSrv / "Tibia.spr", 0x439852BEu, 4u, false, false);
+    const auto detSrv = ClientAssetDetector::detectDetailed(freshSrv, "", "", srvHints, bundledRoot);
+    require(detSrv.matched_source == ItemDataSource::SRV &&
+                detSrv.items_db_origin == AssetSourceOrigin::BundledData &&
+                detSrv.items_db_path.has_value() && detSrv.items_db_path->ends_with("items.srv"),
+            "SRV hint must prefer bundled items.srv over items.otb");
+#endif
+}
+
+void testAsyncDetectorAndDryRun(const fs::path& tmp) {
+    const fs::path legacyDir = tmp / "dry_legacy";
+    const fs::path protoDir = tmp / "dry_proto";
+    const fs::path dataRoot = tmp / "dry_data";
+    writeGen6Dat(legacyDir / "Tibia.dat", 0xAABBCCDDu, 1u, false);
+    writeMultiSpriteSpr(legacyDir / "Tibia.spr", 0x11223344u, 4u, true, true);
+    writeMinimalOtb(legacyDir / "items.otb", 3u, 57u);
+    writeTextFile(legacyDir / "items.xml", "<items><item id=\"100\" name=\"grass\"/></items>");
+    writeTextFile(dataRoot / "1098" / "materials.xml", "<materials/>");
+    writeSyntheticProtobufFolder(protoDir);
+    writeTextFile(dataRoot / "1330" / "materials.xml", "<materials/>");
+
+    // AsyncClientDetector submit -> process() + superseding + clean shutdown
+    {
+        AsyncClientDetector asyncDet;
+        const uint64_t req1 = asyncDet.submit(legacyDir, {}, "", "", dataRoot, 11u);
+        const uint64_t req2 = asyncDet.submit(protoDir, {}, "", "", dataRoot, 22u);
+        require(req2 > req1, "Request IDs must be strictly monotonic");
+
+        std::optional<AsyncDetectionCompleted> got;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!got.has_value() && std::chrono::steady_clock::now() < deadline) {
+            got = asyncDet.process();
+            if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        require(got.has_value() && got->request_id == req2 && got->target_client_index == 22u &&
+                    got->result.detected_source == ItemDataSource::Protobuf,
+                "AsyncClientDetector must return latest request_id and drop superseded req1");
+        asyncDet.shutdown();
+        require(!asyncDet.isBusy(), "shutdown() must leave detector idle");
+    }
+}
+
+void testClientConfigControllerDraftsLocksAndReload(const fs::path& tmp) {
+    ClientVersionRegistry reg;
+    reg.setClientsFilePath(tmp / "ctrl_clients.toml");
+    ClientVersion c1(1, 1098, "Active 10.98", 57);
+    c1.setClientPath(tmp / "c1_folder");
+    c1.setDefault(true);
+    ClientVersion c2(2, 860, "Secondary 8.60", 20);
+    require(reg.addClient(c1) && reg.addClient(c2), "addClient failed");
+
+    uint32_t reloadRequestedFor = 0;
+    ClientConfigurationController ctrl;
+    ctrl.init(&reg, nullptr, [&](uint32_t idx) { reloadRequestedFor = idx; });
+    ctrl.open(1u, &c1);
+
+    // Active client protection: cannot delete or rename locked active client
+    require(ctrl.isClientLockedActive(1u) && !ctrl.isClientLockedActive(2u), "Active lock mismatch");
+    require(!ctrl.deleteClient(1u), "deleteClient must reject active loaded client");
+    ctrl.setSelectedName("Attempted Rename");
+    require(ctrl.getDraft(1u)->client.getName() == "Active 10.98",
+            "Active loaded client rename must be blocked");
+
+    // Isolated draft edits do not mutate live registry, and discardChanges restores clean state
+    ctrl.selectClient(2u);
+    ctrl.setSelectedName("Draft Edited");
+    require(ctrl.deleteClient(2u), "Deleting non-active client in draft should succeed");
+    require(reg.getVersionCount() == 2u && reg.getVersion(2u)->getName() == "Secondary 8.60",
+            "Live registry must remain completely untouched before saveAll()");
+    ctrl.discardChanges();
+    require(!ctrl.hasDirty() && ctrl.totalDraftCount() == 2u &&
+                ctrl.getDraft(2u)->client.getName() == "Secondary 8.60",
+            "discardChanges must restore drafts from registry");
+
+    // Inline addClient() creates version == 0 draft, rejected by validateBeforeSave()
+    const uint32_t badIdx = ctrl.addClient();
+    require(ctrl.selectedIndex() == badIdx && ctrl.getDraft(badIdx)->client.getVersion() == 0u &&
+                ctrl.getDraft(badIdx)->readiness.status == ClientReadinessStatus::NeedsSetup,
+            "Inline addClient() must create and select a NeedsSetup draft with version == 0");
+    require(!ctrl.validateBeforeSave() && !ctrl.validationError().empty(),
+            "validateBeforeSave must reject version == 0");
+    require(ctrl.deleteClient(badIdx), "Cleanup of zero-version draft failed");
+
+    // External items.otb preserves clientPath, and runtime change sets isReloadRequired()
+    ctrl.selectClient(1u);
+    require(!ctrl.isReloadRequired(), "Reload should not be required before runtime change");
+    ctrl.setSelectedItemsDbPath(tmp / "external" / "items.otb", AssetSourceOrigin::UserOverride);
+    require(ctrl.getDraft(1u)->client.getClientPath() == tmp / "c1_folder",
+            "External items.otb must not wipe clientPath");
+    require(ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
+    require(ctrl.isReloadRequired(), "Changing active client itemsDb must set isReloadRequired()");
+    ctrl.requestReloadActiveClient();
+    require(reloadRequestedFor == 1u, "requestReloadActiveClient did not invoke callback for index 1");
+}
+
+void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
+    const fs::path client860 = tmp / "inline_860_client";
+    writeGen5NonExtendedDat(client860 / "Tibia.dat", 0x4C2C7993u);
+    writeMultiSpriteSpr(client860 / "Tibia.spr", 0x4C220594u, 4u, false, false);
+    writeMinimalOtb(client860 / "items.otb", 3u, 20u);
+    writeTextFile(client860 / "items.xml", "<items/>");
+
+    ClientVersionRegistry reg;
+    reg.setClientsFilePath(tmp / "inline_origin_clients.toml");
+    reg.loadTemplates(ClientVersionPersistence::loadTemplatesFromToml(
+        StoragePaths::findBundledTemplatesToml()));
+
+    ClientConfigurationController ctrl;
+    ctrl.init(&reg, nullptr);
+    ctrl.open();
+
+    // 1. Inline addClient() + applyClientFolderAndDetect() auto-fills profile name & fields
+    const uint32_t idx = ctrl.addClient();
+    ctrl.applyClientFolderAndDetect(client860);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (ctrl.isDetectingClient(idx) && std::chrono::steady_clock::now() < deadline) {
+        ctrl.processAsync();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ctrl.processAsync();
+    require(!ctrl.isDetectingClient(idx), "Inline applyClientFolderAndDetect timed out");
+
+    const auto* d = ctrl.getDraft(idx);
+    require(d != nullptr && d->client.getName() == "Tibia 8.60" && d->client.getVersion() == 860u &&
+                d->client.getDataSource() == ItemDataSource::OTB && d->client.getDataDirectory() == "860" &&
+                d->client.getMetadataFile() == "Tibia.dat" && d->client.getSpritesFile() == "Tibia.spr" &&
+                d->readiness.status == ClientReadinessStatus::Ready,
+            "Inline folder detection failed to auto-fill profile name and fields");
+
+    // 2. items.otb stays ClientFolder (Auto) and items.xml stays BundledData across sync & saveAll()
+    auto checkAutoOtbAndBundledXml = [&](const char* stage) {
+        const auto* cur = ctrl.getDraft(idx);
+        const auto ed = ctrl.getEditableBuffers();
+        require(cur != nullptr && cur->items_db_origin == AssetSourceOrigin::ClientFolder &&
+                    cur->readiness.items_db_origin == AssetSourceOrigin::ClientFolder &&
+                    std::string(ed.itemsDb) == cur->readiness.resolved_items_db_path &&
+                    std::string(ed.itemsDb) == formatNativePath(client860 / "items.otb"),
+                std::string(stage) + ": auto-detected items.otb must preserve ClientFolder (Auto) and full path");
+        require(cur->client.getCustomItemsXmlPath().empty() && cur->items_xml_origin == AssetSourceOrigin::None &&
+                    cur->readiness.has_items_xml && cur->readiness.items_xml_origin == AssetSourceOrigin::BundledData &&
+                    !cur->readiness.resolved_items_xml_path.empty() &&
+                    std::string(ed.itemsXml) == cur->readiness.resolved_items_xml_path,
+                std::string(stage) + ": items.xml must remain BundledData with empty override and full path");
+    };
+    checkAutoOtbAndBundledXml("post-detect");
+    ctrl.syncBuffersFromSelected();
+    checkAutoOtbAndBundledXml("post-sync");
+    require(ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
+    checkAutoOtbAndBundledXml("post-saveAll");
+    ctrl.open();
+    checkAutoOtbAndBundledXml("post-reopen");
+
+    // 3. items.xml turns UserOverride ONLY on manual edit and resetSelectedItemsXmlOverride() reverts
+    const fs::path extXml = tmp / "override_assets" / "custom_items.xml";
+    writeTextFile(extXml, "<items/>");
+    ctrl.setSelectedItemsXmlPath(extXml, AssetSourceOrigin::UserOverride);
+    d = ctrl.getDraft(idx);
+    require(d->items_xml_origin == AssetSourceOrigin::UserOverride &&
+                d->readiness.items_xml_origin == AssetSourceOrigin::UserOverride &&
+                d->client.getCustomItemsXmlPath() == extXml,
+            "Manual items.xml override must set UserOverride origin");
+    ctrl.resetSelectedItemsXmlOverride();
+    checkAutoOtbAndBundledXml("post-xml-reset");
+
+    // 4. Manual items.otb override sets UserOverride; reset reverts to ClientFolder then BundledData
+    const fs::path extOtb = tmp / "override_assets" / "custom_items.otb";
+    writeMinimalOtb(extOtb, 3u, 20u);
+    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
+    d = ctrl.getDraft(idx);
+    require(d->items_db_origin == AssetSourceOrigin::UserOverride &&
+                d->readiness.items_db_origin == AssetSourceOrigin::UserOverride,
+            "Manual items.otb override must set UserOverride origin");
+    ctrl.resetSelectedItemsDbOverride();
+    checkAutoOtbAndBundledXml("post-otb-reset-local");
+
+    std::error_code ec;
+    fs::remove(client860 / "items.otb", ec);
+    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
+    ctrl.resetSelectedItemsDbOverride();
+    d = ctrl.getDraft(idx);
+    require(d->client.getCustomItemsDbPath().empty() && d->items_db_origin == AssetSourceOrigin::None &&
+                d->readiness.has_items_db && d->readiness.items_db_origin == AssetSourceOrigin::BundledData &&
+                !d->readiness.resolved_items_db_path.empty() &&
+                std::string(ctrl.getEditableBuffers().itemsDb) == d->readiness.resolved_items_db_path,
+            "resetSelectedItemsDbOverride without local items.otb must fall back to BundledData");
+}
+
+void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
+    const fs::path protoDir = tmp / "v5_proto";
+    writeSyntheticProtobufFolder(protoDir);
+
+    ChunkedMap map;
+    map.createNew(256, 256, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0u, 0u, "OTBM V5 items 0.0");
+    const fs::path v5MapPath = tmp / "v5_zero_items.otbm";
+    require(OtbmWriter::write(v5MapPath, map, OtbmVersion::V5).success, "Failed to write V5 0.0 map");
+
+    ConfigService config;
+    config.setConfigPath(tmp / "startup_v5_cfg.toml");
+    ClientVersionRegistry reg;
+    ClientVersion legacy(1, 1098, "Legacy 10.98", 57);
+    legacy.setOtbMajor(3);
+    legacy.setDataSource(ItemDataSource::OTB);
+    legacy.setDefault(true);
+
+    ClientVersion proto(2, 1525, "Protobuf 15.25", 4);
+    proto.setOtbMajor(4);
+    proto.setDataSource(ItemDataSource::Protobuf);
+    proto.setClientPath(protoDir);
+    proto.setMetadataFile("assets/appearances-1525.dat");
+    proto.setSpritesFile("assets/catalog-content.json");
+    require(reg.addClient(legacy) && reg.addClient(proto), "addClient failed");
+
+    const SelectedMapInfo peeked = StartupController::peekSelectedMapInfo(v5MapPath, reg);
+    require(peeked.valid && peeked.items_major_version == 0u && peeked.items_minor_version == 0u &&
+                peeked.client_version == 1525u,
+            "OTBM V5 (items 0.0) must auto-match Protobuf 1525 client");
+
+    RecentLocationsService recent;
+    ViewSettings view;
+    MapTabManager tabs;
+    BrushRegistry brushes;
+    TilesetService tilesets(brushes);
+    OtbmSettings otbmSettings;
+    AppStateManager state;
+    MapOperationHandler mapOps(config, reg, recent, view, tabs, brushes, tilesets, otbmSettings);
+    StartupDialog dialog;
+    dialog.initialize(&reg, &config);
+    StartupController startup(dialog, mapOps, config, reg, recent, state);
+
+    const auto& rows = startup.getCachedClientRows();
+    require(rows.size() == 2u && rows[1].index == 2u && rows[1].files_valid && rows[1].configured,
+            "StartupController cached ClientRowCache mismatch");
+
+    // Prove AvailableClientsPanel cached presentation does zero live FS I/O after cache capture
+    const ClientRowCache frozenRow = rows[1];
+    std::error_code ec;
+    fs::remove_all(protoDir, ec);
+    const auto pres = AvailableClientsPanel::buildRowPresentation(frozenRow, &peeked);
+    require(pres.files_valid && pres.configured && pres.badge_kind == ClientBadgeKind::Match,
+            "Cached ClientRowCache presentation must not perform live FS calls");
+
+    // Re-create protoDir and verify full StartupController auto-match on OTBM V5 0.0 click
+    writeSyntheticProtobufFolder(protoDir);
+    startup.refreshCaches();
+    const std::vector<RecentMapEntry> entries{{v5MapPath, "v5_zero_items.otbm", "2026-12-19 00:00", 0, true}};
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1280.0f, 720.0f);
+    io.DeltaTime = 1.0f / 60.0f;
+    unsigned char* pixels = nullptr;
+    int w = 0, h = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+    auto frame = [&]() { ImGui::NewFrame(); dialog.render(entries, startup.getMatchedClientIndex()); ImGui::Render(); };
+    frame();
+    io.AddMousePosEvent(320.0f, 160.0f);
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+    require(dialog.hasResult(), "Expected SelectRecentMap result from click");
+    startup.update();
+    require(startup.getMatchedClientIndex() == 2u && dialog.canLoadNow(),
+            "StartupController must auto-select Protobuf client 2 for OTBM V5 (items 0.0)");
+    ImGui::DestroyContext(ctx);
+}
+
+} // namespace
+
+int main() {
+    try {
+        TempDirGuard tmp("tme-client-config-remediation-tests");
+        RemediationCoreTests::testAtomicFileWrites(tmp.path);
+        RemediationCoreTests::testStoragePaths();
+        RemediationCoreTests::testConfigServiceTomlRoundTrip(tmp.path);
+        RemediationCoreTests::testAppSettingsAndTypography(tmp.path);
+        RemediationCoreTests::testClientVersionPersistenceToml(tmp.path);
+        RemediationCoreTests::testDomainClientVersion(tmp.path);
+        testOtfiAndAssetDetector(tmp.path);
+        testAsyncDetectorAndDryRun(tmp.path);
+        testClientConfigControllerDraftsLocksAndReload(tmp.path);
+        testInlineAddAndCompanionOrigins(tmp.path);
+        testStartupV5ZeroAutoMatchAndCachedRows(tmp.path);
+        std::cout << "ClientConfigRemediationTests PASSED\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "ClientConfigRemediationTests FAILED: " << e.what() << "\n";
+        return 1;
+    }
+}

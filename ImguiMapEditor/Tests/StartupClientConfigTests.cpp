@@ -16,6 +16,7 @@
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Panels/NewMapPanel.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +25,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -127,10 +129,10 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
     buildSyntheticProtobufFolder(protoDir);
 
     ConfigService config;
-    config.setConfigPath(cfgDir / "config.json");
+    config.setConfigPath(cfgDir / "config.toml");
 
     ClientVersionRegistry registry;
-    registry.setConfigPath(cfgDir / "clients_saved.json");
+    registry.setClientsFilePath(cfgDir / "clients_saved.toml");
 
     ClientVersion cv1(1, 1098, "10.98", 57);
     cv1.setDataSource(ItemDataSource::OTB);
@@ -152,87 +154,66 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
                 registry.getVersion(2)->isDefault(),
             "setDefaultVersion should preserve single-default invariant");
 
+    int changeCount = 0;
     ClientConfigurationController ctrl;
-    ctrl.open(registry, config);
-    require(ctrl.isOpen() && ctrl.activeVersion() == 2,
+    ctrl.init(&registry, [&]() { ++changeCount; });
+    ctrl.open();
+    require(ctrl.isOpen() && ctrl.selectedIndex() == 2,
             "Controller should open with default client 2 selected");
 
-    // PROTO (index 3) and OTBM 0..4 sync round-trip without clamping to DAT or OTBM 0..3
-    const auto bufs = ctrl.getBuffers();
-    require(bufs.dataSourceIdx == static_cast<int>(ItemDataSource::Protobuf),
-            "syncFromClient must preserve Protobuf index 3");
-    require(bufs.isDefault, "syncFromClient must reflect isDefault=true");
-    require(std::string(bufs.otbmVersions) == "0, 1, 2, 3, 4",
-            "syncFromClient OTBM versions mismatch");
+    // PROTO and OTBM 0..4 isolated draft round-trip
+    const auto* d2 = ctrl.getSelectedDraft();
+    const auto ed = ctrl.getEditableBuffers();
+    require(d2 != nullptr && d2->client.getDataSource() == ItemDataSource::Protobuf && *ed.isDefault,
+            "Selected draft must preserve Protobuf and isDefault=true");
+    for (int i = 0; i < 5; ++i) require(ed.otbmFlags[i], "Selected buffer OTBM 0..4 flags mismatch");
 
-    auto ed = ctrl.getEditableBuffers();
-    std::snprintf(ed.otbmVersions, static_cast<size_t>(ed.otbmVersionsSize), "0, 2, 4, 99");
-    *ed.dataSourceIdx = static_cast<int>(ItemDataSource::Protobuf);
-    *ed.isDefault = false;
-    ctrl.syncToClient(*registry.getVersion(2));
+    ctrl.setSelectedOtbmFlag(1, false);
+    ctrl.setSelectedOtbmFlag(3, false);
+    ctrl.setSelectedDataSource(ItemDataSource::Protobuf);
+    ctrl.setDefaultClient(0);
+    require(ctrl.getDraft(2)->client.getDataSource() == ItemDataSource::Protobuf &&
+                ctrl.getDraft(2)->client.getMapVersionsSupported() == std::vector<uint32_t>({0, 2, 4}),
+            "Draft must keep Protobuf and OTBM 0, 2, 4");
+    require(ctrl.defaultClientIndex() == 0 && !ctrl.getDraft(2)->client.isDefault() &&
+                registry.getDefaultVersion() == 2 && registry.getVersion(2)->isDefault(),
+            "Draft default clear must not mutate live registry before saveAll()");
+    ctrl.setDefaultClient(2);
+    require(ctrl.defaultClientIndex() == 2 && ctrl.getDraft(2)->client.isDefault(), "Re-enabling default failed");
 
-    const auto* synced2 = registry.getVersion(2);
-    require(synced2->getDataSource() == ItemDataSource::Protobuf,
-            "syncToClient must not clamp Protobuf to DAT");
-    require(synced2->getMapVersionsSupported() == std::vector<uint32_t>({0, 2, 4}),
-            "syncToClient must keep OTBM 0..4 and filter out-of-range");
-    require(registry.getDefaultVersion() == 0 && !synced2->isDefault(),
-            "Unchecking isDefault in syncToClient must clear default version");
-
-    // Re-enable isDefault via syncToClient
-    *ed.isDefault = true;
-    ctrl.syncToClient(*registry.getVersion(2));
-    require(registry.getDefaultVersion() == 2 && synced2->isDefault(),
-            "Checking isDefault in syncToClient must set default version");
-
-    // isMetadataPathStale with relative subpaths under clientPath
-    require(!ClientConfigurationController::isMetadataPathStale(protoDir, "assets/catalog-content.json"),
-            "Relative subpath assets/catalog-content.json must not be marked stale");
-    require(ClientConfigurationController::isMetadataPathStale(protoDir, "../outside/Tibia.dat"),
-            "Parent-escaping relative path must be marked stale");
-    require(!ClientConfigurationController::isMetadataPathStale(
-                protoDir, (protoDir / "assets" / "catalog-content.json").string()),
-            "Absolute path inside clientPath must not be stale");
-    require(ClientConfigurationController::isMetadataPathStale(
-                protoDir, (cfgDir / "other" / "Tibia.dat").string()),
-            "Absolute path outside clientPath must be stale");
-
-    // autoDetectFromClientPath + applyDetailedDetectionResult on synthetic Protobuf folder
+    // Setting external items.otb must preserve clientPath (C3 fix)
     ctrl.selectClient(1);
-    ctrl.autoDetectFromClientPath(protoDir);
-    const auto detBufs = ctrl.getBuffers();
-    require(detBufs.dataSourceIdx == static_cast<int>(ItemDataSource::Protobuf),
-            "autoDetectFromClientPath must switch dataSourceIdx to Protobuf");
-    require(std::string(detBufs.metadata) == "assets/appearances-1525.dat" &&
-                std::string(detBufs.sprites) == "assets/catalog-content.json",
-            "autoDetectFromClientPath should populate relative appearances and catalog paths");
-    require(!ClientConfigurationController::isMetadataPathStale(protoDir, detBufs.metadata),
-            "Detected relative appearances path must not be marked stale");
-    require(std::string(detBufs.itemsDb).empty(),
-            "Protobuf detection should clear itemsDb");
+    ctrl.setSelectedClientPath(protoDir, false);
+    const fs::path extOtb = cfgDir / "external" / "items.otb";
+    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
+    require(ctrl.getSelectedDraft()->client.getClientPath() == protoDir &&
+                ctrl.getSelectedDraft()->client.getCustomItemsDbPath() == extOtb,
+            "Setting external itemsDb must preserve clientPath and store custom path");
 
-    DetailedAssetDetection customDet;
-    customDet.detected_source = ItemDataSource::DAT;
-    customDet.base.metadata_file_name = "Tibia.dat";
-    customDet.base.sprites_file_name = "Tibia.spr";
-    customDet.base.dat_format = DatFormat::Format1057;
-    ctrl.applyDetailedDetectionResult(customDet);
-    require(ctrl.getBuffers().dataSourceIdx == static_cast<int>(ItemDataSource::DAT),
-            "applyDetailedDetectionResult should switch Protobuf back to DAT when DAT detected");
+    // Async folder detection on synthetic Protobuf folder
+    ctrl.setSelectedClientPath(protoDir, true);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (ctrl.isDetectingClient(1) && std::chrono::steady_clock::now() < deadline) {
+        ctrl.processAsync();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ctrl.processAsync();
+    require(!ctrl.isDetectingClient(1), "Async detection timed out");
 
-    // Reset client 1 back to clean state and verify on_change_ emission on saveAll() and close()
-    ctrl.autoDetectFromClientPath(protoDir);
-    int changeCount = 0;
-    ctrl.setChangeCallback([&]() { ++changeCount; });
+    const auto* d1 = ctrl.getDraft(1);
+    require(d1->client.getDataSource() == ItemDataSource::Protobuf &&
+                d1->client.getMetadataFile() == "assets/appearances-1525.dat" &&
+                d1->client.getSpritesFile() == "assets/catalog-content.json" &&
+                d1->client.getCustomItemsDbPath().empty() &&
+                d1->readiness.status == ClientReadinessStatus::Ready,
+            "Async Protobuf detection draft fields/readiness mismatch");
+
     require(ctrl.saveAll(), "saveAll() failed: " + ctrl.validationError());
-    require(changeCount == 1, "saveAll() must emit on_change_");
-
-    ctrl.setChangeCallback(nullptr);
-    require(ctrl.saveAll(), "Second saveAll() failed");
-    ctrl.setChangeCallback([&]() { ++changeCount; });
+    require(changeCount == 1 && fs::exists(cfgDir / "clients_saved.toml") &&
+                registry.getVersion(1)->getDataSource() == ItemDataSource::Protobuf,
+            "saveAll() must write clients_saved.toml, emit on_change_, and commit to registry");
     ctrl.close();
-    require(!ctrl.isOpen() && changeCount == 2,
-            "close() must emit pending on_change_ when saved changes were not yet notified");
+    require(!ctrl.isOpen(), "close() must mark controller closed");
 }
 
 void testNewMapPanel(const fs::path& tmp) {
@@ -259,15 +240,15 @@ void testNewMapPanel(const fs::path& tmp) {
     require(state.items_major == 4u && state.items_minor == 4u, "applyTemplate items version mismatch");
 
 #ifdef STARTUP_CONFIG_TESTS_SOURCE_DIR
-    const auto templates = ClientVersionPersistence::loadTemplatesFromJson(
-        fs::path(STARTUP_CONFIG_TESTS_SOURCE_DIR) / "clients_templates.json");
+    const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
+        fs::path(STARTUP_CONFIG_TESTS_SOURCE_DIR) / "clients_templates.toml");
     const auto it = std::find_if(templates.begin(), templates.end(),
                                  [](const ClientTemplate& t) { return t.version == 1525; });
-    require(it != templates.end(), "15.25 template missing from clients_templates.json");
-    require(it->data_source == ItemDataSource::Protobuf, "15.25 JSON template must be Protobuf");
-    NewMapPanel::State jsonState;
-    NewMapPanel::applyTemplate(jsonState, static_cast<int>(it - templates.begin()), *it);
-    require(jsonState.otbm_version == 4u, "15.25 JSON template must select OTBM raw 4 (OTBM 5)");
+    require(it != templates.end(), "15.25 template missing from clients_templates.toml");
+    require(it->data_source == ItemDataSource::Protobuf, "15.25 TOML template must be Protobuf");
+    NewMapPanel::State tomlState;
+    NewMapPanel::applyTemplate(tomlState, static_cast<int>(it - templates.begin()), *it);
+    require(tomlState.otbm_version == 4u, "15.25 TOML template must select OTBM raw 4 (OTBM 5)");
 #endif
     (void)tmp;
 }
@@ -369,6 +350,23 @@ void testAvailableClientsPanel(const fs::path& tmp) {
                 rowUnconfigured.badge_kind == ClientBadgeKind::None &&
                 rowUnconfigured.subtitle == "1098 | OTB | (Not configured)",
             "Unconfigured client row presentation mismatch: " + rowUnconfigured.subtitle);
+
+    // Cached-row presentation (zero per-frame FS I/O)
+    protoClient.setDefault(true);
+    const auto cachedRow = AvailableClientsPanel::buildRowCache(protoClient, 10);
+    require(cachedRow.configured && cachedRow.files_valid && cachedRow.is_default &&
+                cachedRow.folder_label == "avail_proto",
+            "buildRowCache mismatch");
+    require(AvailableClientsPanel::doesClientMatchMap(cachedRow, &otbmMap),
+            "Cached row doesClientMatchMap mismatch");
+    const auto cachedPres = AvailableClientsPanel::buildRowPresentation(cachedRow, &otbmMap);
+    require(cachedPres.badge_kind == ClientBadgeKind::DefaultAndMatch &&
+                cachedPres.files_valid && cachedPres.configured,
+            "Cached row buildRowPresentation mismatch");
+    AvailableClientsPanel panel;
+    panel.setCachedRows({cachedRow});
+    require(panel.getCachedRows().size() == 1u && panel.getCachedRows()[0].index == 10u,
+            "AvailableClientsPanel cached rows storage mismatch");
 }
 
 void testStartupPeekAndCanLoadNow(const fs::path& tmp) {

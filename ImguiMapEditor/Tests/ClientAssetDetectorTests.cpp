@@ -251,20 +251,23 @@ void testClientVersionAndMapOpValidation(const fs::path& tmp, const fs::path& pr
 
 void testClientAssetDetector(const fs::path& protoDir, const fs::path& legacyDir) {
     const auto lDet = ClientAssetDetector::detectDetailed(legacyDir);
-    require(lDet.detected_source == ItemDataSource::DAT, "Legacy detector source mismatch");
+    require(lDet.detected_source == ItemDataSource::DAT && !lDet.is_encrypted_enc3 && lDet.fatal_error.empty(),
+            "Legacy detector source/fatal mismatch");
     require(lDet.base.dat_signature == 0x66667777u && lDet.base.spr_signature == 0x88889999u, "Sig mismatch");
-    require(lDet.base.dat_format == DatFormat::Format1057, "Legacy Gen6 consensus dat_format mismatch");
-    require(lDet.base.extended == true && lDet.base.frame_durations == true && lDet.base.frame_groups == true,
-            "Legacy Gen6 flags mismatch");
-    require(lDet.base.transparency == true, "Decoupled SPR transparency probe failed");
+    require(lDet.base.dat_format == DatFormat::Format1057 && lDet.base.extended == true &&
+                lDet.base.frame_durations == true && lDet.base.frame_groups == true &&
+                lDet.base.transparency == true, "Legacy Gen6 flags/transparency mismatch");
+    require(lDet.sprite_count == 2u && lDet.object_count == 1u && lDet.outfit_count == 1u,
+            "Legacy sprite/object/outfit counts mismatch");
     require(ClientAssetDetector::detect(legacyDir, "", "").dat_format == DatFormat::Format1057, "detect() mismatch");
 
     const auto pDet = ClientAssetDetector::detectDetailed(protoDir);
-    require(pDet.detected_source == ItemDataSource::Protobuf, "Protobuf detected_source mismatch");
-    require(pDet.sprite_sheet_count == 2 && pDet.object_count == 2 && pDet.outfit_count == 1,
-            "Protobuf sheet/object/outfit count mismatch");
-    require(pDet.base.sprites_file_name == "assets/catalog-content.json", "Protobuf sprites_file_name mismatch");
-    require(pDet.base.transparency == true && pDet.base.extended == true, "Protobuf flags mismatch");
+    require(pDet.detected_source == ItemDataSource::Protobuf && !pDet.is_encrypted_enc3 && pDet.fatal_error.empty(),
+            "Protobuf detected_source/fatal mismatch");
+    require(pDet.sprite_sheet_count == 2 && pDet.object_count == 2 && pDet.outfit_count == 1 &&
+                pDet.sprite_count == 180u, "Protobuf counts mismatch");
+    require(pDet.base.sprites_file_name == "assets/catalog-content.json" &&
+                pDet.base.transparency == true && pDet.base.extended == true, "Protobuf path/flags mismatch");
 }
 
 void testClientSignatureDetector(const fs::path& legacyDir) {
@@ -300,11 +303,15 @@ void testClientSignatureDetector(const fs::path& legacyDir) {
 
 void testRegistryAndPersistence(const fs::path& tmp) {
 #ifdef CLIENT_DETECTOR_SOURCE_DIR
-    const auto templates = ClientVersionPersistence::loadTemplatesFromJson(
-        fs::path(CLIENT_DETECTOR_SOURCE_DIR) / "clients_templates.json");
-    require(!templates.empty(), "Failed to load clients_templates.json");
-    bool saw1330 = false, saw1525 = false;
+    const auto templates = ClientVersionPersistence::loadTemplatesFromToml(
+        fs::path(CLIENT_DETECTOR_SOURCE_DIR) / "clients_templates.toml");
+    require(templates.size() >= 139u, "Failed to load clients_templates.toml");
+    bool saw855 = false, saw1330 = false, saw1525 = false;
     for (const auto& t : templates) {
+        if (t.version == 855 && t.name == "8.55") {
+            require(t.dat_format == DatFormat::Format86, "8.55 template must have DatFormat::Format86");
+            saw855 = true;
+        }
         if (t.version == 1330 || t.version == 1525) {
             require(t.data_source == ItemDataSource::Protobuf, "13.30+/15.25 template must be Protobuf");
             require(std::find(t.otbm_versions.begin(), t.otbm_versions.end(), 4u) != t.otbm_versions.end(),
@@ -313,7 +320,7 @@ void testRegistryAndPersistence(const fs::path& tmp) {
             saw1525 |= (t.version == 1525);
         }
     }
-    require(saw1330 && saw1525, "Missing 13.30 or 15.25 template in clients_templates.json");
+    require(saw855 && saw1330 && saw1525, "Missing 8.55/13.30/15.25 template in clients_templates.toml");
 #endif
 
     ClientVersionRegistry reg;
@@ -335,10 +342,10 @@ void testRegistryAndPersistence(const fs::path& tmp) {
     require(reg.getDefaultVersion() == 2 && !reg.getVersion(1)->isDefault() && reg.getVersion(2)->isDefault(),
             "Single-default invariant violated");
 
-    const fs::path savedPath = tmp / "clients_saved.json";
-    require(ClientVersionPersistence::saveToJson(savedPath, reg.getVersionsMap(), reg.getDefaultVersion()),
-            "saveToJson failed");
-    const auto [loadedMap, loadedDefault] = ClientVersionPersistence::loadFromJson(savedPath);
+    const fs::path savedPath = tmp / "clients_saved.toml";
+    require(ClientVersionPersistence::saveToToml(savedPath, reg.getVersionsMap(), reg.getDefaultVersion()),
+            "saveToToml failed");
+    const auto [loadedMap, loadedDefault] = ClientVersionPersistence::loadFromToml(savedPath);
     require(loadedDefault == 2 && loadedMap.size() == 2, "Loaded default/count mismatch");
     const auto& lc2 = loadedMap.at(2);
     require(lc2.isDefault() && !loadedMap.at(1).isDefault(), "Round-trip isDefault mismatch");
