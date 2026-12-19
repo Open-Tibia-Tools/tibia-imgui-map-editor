@@ -383,7 +383,7 @@ void testStartupNullClientCannotForceLoad(const fs::path& dir) {
         ImGui::Render();
     };
     runFrame();
-    io.AddMousePosEvent(320.0f, 160.0f);
+    io.AddMousePosEvent(160.0f, 152.0f);
     io.AddMouseButtonEvent(0, true);
     runFrame();
     io.AddMouseButtonEvent(0, false);

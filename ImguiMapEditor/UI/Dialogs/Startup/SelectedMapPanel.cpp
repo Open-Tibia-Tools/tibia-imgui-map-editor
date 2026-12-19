@@ -1,7 +1,9 @@
 #include "SelectedMapPanel.h"
 #include "UI/Core/Theme.h"
 #include <IconsFontAwesome6.h>
+#include <format>
 #include <imgui.h>
+#include <string>
 
 namespace MapEditor {
 namespace UI {
@@ -9,132 +11,141 @@ namespace UI {
 namespace SC = SemanticColors;
 
 void SelectedMapPanel::render() {
-  // Panel header
-  ImGui::TextColored(SC::TextPrimary(),
-                     ICON_FA_CIRCLE_INFO " Selected map information");
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
+  renderStartupCardHeader("Map Details");
 
   ImGui::BeginChild("##SelectedMapBody", ImVec2(0, 0), false);
 
   if (map_info_.valid) {
-    // Map Name
-    ImGui::TextColored(SC::TextDim(), ICON_FA_FILE " Map Name");
-    ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.name.c_str());
-    ImGui::Spacing();
+    if (beginStartupInfoTable("##MapDetailsTable")) {
+      // Block 1: Identity (3 rows, aligned with Client Details)
+      renderStartupInfoRow(ICON_FA_FILE, "Map Name", map_info_.name,
+                           SC::TextPrimary());
 
-    // Client Version
-    ImGui::TextColored(SC::TextDim(), ICON_FA_CODE_BRANCH " Client Version");
-    if (map_info_.client_version >= 700) {
-      ImGui::TextColored(SC::TextPrimary(), "%u.%02u", map_info_.client_version / 100,
-                         map_info_.client_version % 100);
-    } else if (map_info_.client_version > 0) {
-      ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.client_version);
-    } else {
-      ImGui::TextColored(SC::TextDim(), "Unknown");
-    }
-    ImGui::Spacing();
-
-    // Dimensions
-    ImGui::TextColored(SC::TextDim(), ICON_FA_RULER_COMBINED " Dimensions");
-    ImGui::TextColored(SC::TextPrimary(), "%u x %u tiles", map_info_.width,
-                       map_info_.height);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // OTBM Version (display 1..5)
-    ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_CODE " OTBM Version");
-    if (map_info_.is_sec) {
-      ImGui::TextColored(SC::TextDim(), "N/A (.sec)");
-    } else {
-      ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.displayOtbmVersion());
-    }
-    ImGui::Spacing();
-
-    // Items Major Version
-    ImGui::TextColored(SC::TextDim(), ICON_FA_CUBES " Items Major Version");
-    ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.items_major_version);
-    ImGui::Spacing();
-
-    // Items Minor Version
-    ImGui::TextColored(SC::TextDim(), ICON_FA_CUBE " Items Minor Version");
-    ImGui::TextColored(SC::TextPrimary(), "%u", map_info_.items_minor_version);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // House File
-    ImGui::TextColored(SC::TextDim(), ICON_FA_HOUSE " House File");
-    if (!map_info_.house_file.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.house_file.c_str());
-    } else {
-      ImGui::TextColored(SC::TextDim(), "(Not set)");
-    }
-    ImGui::Spacing();
-
-    if (map_info_.otbm_version == 4) {
-      const std::string &mon_file = !map_info_.monster_file.empty()
-                                        ? map_info_.monster_file
-                                        : map_info_.spawn_file;
-      ImGui::TextColored(SC::TextDim(), ICON_FA_SKULL " Monster Spawn");
-      if (!mon_file.empty()) {
-        ImGui::TextColored(SC::TextPrimary(), "%s", mon_file.c_str());
+      if (map_info_.client_version >= 700) {
+        const std::string ver_str =
+            std::format("Tibia {}.{:02}", map_info_.client_version / 100,
+                        map_info_.client_version % 100);
+        renderStartupInfoRow(ICON_FA_CODE_BRANCH, "Client Version", ver_str,
+                             SC::TextPrimary());
+      } else if (map_info_.client_version > 0) {
+        renderStartupInfoRow(ICON_FA_CODE_BRANCH, "Client Version",
+                             std::to_string(map_info_.client_version),
+                             SC::TextPrimary());
       } else {
-        ImGui::TextColored(SC::TextDim(), "(Not set)");
+        renderStartupInfoRow(ICON_FA_CODE_BRANCH, "Client Version", "Unknown",
+                             SC::MutedText());
       }
-      ImGui::Spacing();
 
-      ImGui::TextColored(SC::TextDim(), ICON_FA_USER " NPC Spawn");
-      if (!map_info_.npc_file.empty()) {
-        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.npc_file.c_str());
+      if (map_info_.is_sec && map_info_.width == 0 && map_info_.height == 0) {
+        renderStartupInfoRow(ICON_FA_RULER_COMBINED, "Dimensions",
+                             "N/A (.sec)", SC::MutedText());
       } else {
-        ImGui::TextColored(SC::TextDim(), "(Not set)");
+        const std::string dims =
+            std::format("{} x {} tiles", map_info_.width, map_info_.height);
+        renderStartupInfoRow(ICON_FA_RULER_COMBINED, "Dimensions", dims,
+                             SC::TextPrimary());
       }
-      ImGui::Spacing();
 
-      ImGui::TextColored(SC::TextDim(), ICON_FA_LAYER_GROUP " Zone File");
-      if (!map_info_.zone_file.empty()) {
-        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.zone_file.c_str());
+      renderStartupInfoSeparator();
+
+      // Block 2: Compatibility (3 rows, aligned and colored symmetrically)
+      if (map_info_.is_sec) {
+        renderStartupInfoRow(ICON_FA_FILE_CODE, "OTBM Version", "N/A (.sec)",
+                             SC::MutedText());
       } else {
-        ImGui::TextColored(SC::TextDim(), "(Not set)");
+        const ImVec4 otbm_col =
+            compat_.compare
+                ? (compat_.otbm_match ? SC::SuccessText() : SC::DangerText())
+                : SC::TextPrimary();
+        renderStartupInfoRow(ICON_FA_FILE_CODE, "OTBM Version",
+                             std::to_string(map_info_.displayOtbmVersion()),
+                             otbm_col);
       }
-      ImGui::Spacing();
-    } else {
-      ImGui::TextColored(SC::TextDim(), ICON_FA_SKULL " Spawn File");
-      if (!map_info_.spawn_file.empty()) {
-        ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.spawn_file.c_str());
+
+      const ImVec4 major_col =
+          compat_.compare
+              ? (compat_.major_match ? SC::SuccessText() : SC::DangerText())
+              : SC::TextPrimary();
+      renderStartupInfoRow(ICON_FA_CUBES, "Items Major",
+                           std::to_string(map_info_.items_major_version),
+                           major_col);
+
+      const ImVec4 minor_col =
+          compat_.compare
+              ? (compat_.minor_match ? SC::SuccessText() : SC::DangerText())
+              : SC::TextPrimary();
+      renderStartupInfoRow(ICON_FA_CUBE, "Items Minor",
+                           std::to_string(map_info_.items_minor_version),
+                           minor_col);
+
+      renderStartupInfoSeparator();
+
+      // Block 3: Auxiliary files & description
+      if (!map_info_.house_file.empty()) {
+        renderStartupInfoRow(ICON_FA_HOUSE, "House File", map_info_.house_file,
+                             SC::TextPrimary());
       } else {
-        ImGui::TextColored(SC::TextDim(), "(Not set)");
+        renderStartupInfoRow(ICON_FA_HOUSE, "House File", "-", SC::MutedText());
       }
-      ImGui::Spacing();
-    }
 
-    if (!map_info_.is_sec) {
-      ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_ZIPPER " Compression");
-      ImGui::TextColored(map_info_.is_compressed ? SC::INFO : SC::TextPrimary(),
-                         "%s", map_info_.is_compressed ? "GZIP" : "None");
-      ImGui::Spacing();
-    }
+      if (map_info_.otbm_version == 4) {
+        const std::string &mon_file = !map_info_.monster_file.empty()
+                                          ? map_info_.monster_file
+                                          : map_info_.spawn_file;
+        renderStartupInfoRow(ICON_FA_SKULL, "Monster Spawn",
+                             !mon_file.empty() ? mon_file : "-",
+                             !mon_file.empty() ? SC::TextPrimary()
+                                               : SC::MutedText());
 
-    // Description
-    ImGui::TextColored(SC::TextDim(), ICON_FA_FILE_LINES " Description");
-    if (!map_info_.description.empty()) {
-      ImGui::TextWrapped("%s", map_info_.description.c_str());
-    } else {
-      ImGui::TextColored(SC::TextDim(), "(No description)");
+        renderStartupInfoRow(ICON_FA_USER, "NPC Spawn",
+                             !map_info_.npc_file.empty() ? map_info_.npc_file
+                                                         : "-",
+                             !map_info_.npc_file.empty() ? SC::TextPrimary()
+                                                         : SC::MutedText());
+
+        renderStartupInfoRow(ICON_FA_LAYER_GROUP, "Zone File",
+                             !map_info_.zone_file.empty() ? map_info_.zone_file
+                                                          : "-",
+                             !map_info_.zone_file.empty() ? SC::TextPrimary()
+                                                          : SC::MutedText());
+      } else {
+        renderStartupInfoRow(ICON_FA_SKULL, "Spawn File",
+                             !map_info_.spawn_file.empty()
+                                 ? map_info_.spawn_file
+                                 : "-",
+                             !map_info_.spawn_file.empty() ? SC::TextPrimary()
+                                                           : SC::MutedText());
+      }
+
+      if (!map_info_.is_sec) {
+        renderStartupInfoRow(ICON_FA_FILE_ZIPPER, "Compression",
+                             map_info_.is_compressed ? "GZIP" : "None",
+                             map_info_.is_compressed ? SC::InfoText()
+                                                     : SC::TextPrimary());
+      }
+
+      if (!map_info_.description.empty()) {
+        renderStartupInfoRow(ICON_FA_FILE_LINES, "Description",
+                             map_info_.description, SC::TextPrimary(), true);
+      } else {
+        renderStartupInfoRow(ICON_FA_FILE_LINES, "Description",
+                             "No map description available.", SC::MutedText(),
+                             true);
+      }
+
+      endStartupInfoTable();
     }
   } else if (!map_info_.description.empty()) {
-    ImGui::TextColored(SC::TextDim(), ICON_FA_FILE " Map Name");
-    ImGui::TextColored(SC::TextPrimary(), "%s", map_info_.name.c_str());
-    ImGui::Spacing();
-    ImGui::TextColored(SC::DANGER, ICON_FA_TRIANGLE_EXCLAMATION " Error");
-    ImGui::TextWrapped("%s", map_info_.description.c_str());
+    if (beginStartupInfoTable("##MapErrorTable")) {
+      renderStartupInfoRow(ICON_FA_FILE, "Map Name", map_info_.name,
+                           SC::TextPrimary());
+      renderStartupInfoRow(ICON_FA_TRIANGLE_EXCLAMATION, "Error",
+                           map_info_.description, SC::DangerText(), true);
+      endStartupInfoTable();
+    }
   } else {
     ImGui::Spacing();
-    ImGui::TextColored(SC::TextDim(),
-                       "Select a map to view details");
+    ImGui::TextColored(SC::MutedText(), "Select a map to view details");
   }
 
   ImGui::EndChild();

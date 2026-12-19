@@ -1,8 +1,8 @@
 #include "AvailableClientsPanel.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
+#include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include <IconsFontAwesome6.h>
-#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <imgui.h>
@@ -182,48 +182,28 @@ ClientRowPresentation AvailableClientsPanel::buildRowPresentation(
 
 void AvailableClientsPanel::render() {
   const ImGuiStyle &style = ImGui::GetStyle();
-
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(SC::HeaderText(), "Available Clients");
-
   const std::string count_str = std::format("{}", cached_rows_.size());
-  const float count_w = ImGui::CalcTextSize(count_str.c_str()).x;
   const float refresh_w = ImGui::GetFrameHeight();
-  const float right_cluster_w = count_w + style.ItemSpacing.x + refresh_w;
-  const float right_x =
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - right_cluster_w);
-  ImGui::SameLine(right_x);
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(SC::MutedText(), "%s", count_str.c_str());
 
-  ImGui::SameLine(0.0f, style.ItemSpacing.x);
-  if (ImGui::Button(ICON_FA_ARROWS_ROTATE "##RefreshClients",
-                    ImVec2(refresh_w, refresh_w))) {
-    if (on_refresh_) {
-      on_refresh_();
+  renderStartupCardHeader("Available Clients", count_str, refresh_w, [&]() {
+    if (ImGui::Button(ICON_FA_ARROWS_ROTATE "##RefreshClients",
+                      ImVec2(refresh_w, refresh_w))) {
+      if (on_refresh_) {
+        on_refresh_();
+      }
     }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Refresh client file status and recent maps");
-  }
-
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("Refresh client file status and recent maps");
+    }
+  });
 
   ImGui::BeginChild("##ClientsList", ImVec2(0, 0), false);
 
   const SelectedMapInfo *map_ptr =
       selected_map_info_.has_value() ? &(*selected_map_info_) : nullptr;
 
-  const float frame_h = ImGui::GetFrameHeight();
-  const float line_h = ImGui::GetTextLineHeightWithSpacing();
-  const float pad_x = style.FramePadding.x * 2.0f;
-  const float pad_y = style.FramePadding.y * 1.5f;
-  const float item_height =
-      std::max(frame_h * 2.4f, line_h * 2.0f + pad_y * 2.0f);
-
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                      ImVec2(style.ItemSpacing.x, 4.0f));
   for (const auto &cache : cached_rows_) {
     const uint32_t index = cache.index;
     const bool is_selected = (selected_client_index_ == index);
@@ -231,76 +211,45 @@ void AvailableClientsPanel::render() {
 
     ImGui::PushID(static_cast<int>(index));
 
-    const ImVec4 header_col =
-        is_selected ? ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive)
-                    : ImGui::GetStyleColorVec4(ImGuiCol_Header);
-    ImGui::PushStyleColor(ImGuiCol_Header, header_col);
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
-                          ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered));
+    const std::string tooltip =
+        std::format("{} ({})\n{}", cache.name,
+                    dataSourceBadge(cache.data_source),
+                    cache.full_path_tooltip);
 
-    const float row_alpha =
-        row.configured ? style.Alpha : style.Alpha * 0.78f;
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, row_alpha);
+    StartupListCardSpec spec;
+    spec.id = "##ClientEntry";
+    spec.icon = ICON_FA_HARD_DRIVE;
+    spec.icon_color = row.files_valid
+                          ? SC::SuccessText()
+                          : (row.configured ? SC::WarningText()
+                                            : SC::MutedText());
+    spec.primary_text = cache.name;
+    spec.secondary_text = row.subtitle;
+    spec.secondary_color = (!row.configured || row.files_valid)
+                               ? SC::MutedText()
+                               : SC::WarningText();
+    if (row.badge_kind != ClientBadgeKind::None) {
+      spec.badge_text = row.badge_text;
+      spec.badge_bg_color = (row.badge_kind == ClientBadgeKind::Default)
+                                ? SC::INFO
+                                : ImVec4(0.13f, 0.55f, 0.28f, 1.0f);
+    }
+    spec.tooltip_text = tooltip;
+    spec.selected = is_selected;
+    spec.muted = !row.configured;
+    spec.allow_double_click = false;
 
-    const ImVec2 card_start = ImGui::GetCursorPos();
-    const ImVec2 item_size(ImGui::GetContentRegionAvail().x, item_height);
-
-    if (ImGui::Selectable("##ClientEntry", is_selected,
-                          ImGuiSelectableFlags_AllowDoubleClick, item_size)) {
+    const auto card_res = renderStartupListCard(spec);
+    if (card_res.clicked) {
       selected_client_index_ = index;
       if (on_selection_) {
         on_selection_(index);
       }
     }
 
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("%s (%s)\n%s", cache.name.c_str(),
-                        dataSourceBadge(cache.data_source),
-                        cache.full_path_tooltip.c_str());
-    }
-
-    ImGui::PopStyleVar();
-
-    const ImVec2 after_selectable = ImGui::GetCursorPos();
-
-    // Bookmark status icon (vertically centered inside card)
-    const float icon_y =
-        card_start.y + (item_height - ImGui::GetTextLineHeight()) * 0.5f;
-    ImGui::SetCursorPos(ImVec2(card_start.x + pad_x, icon_y));
-    const ImVec4 icon_col = row.files_valid
-                                ? SC::SuccessText()
-                                : (row.configured ? SC::WarningText()
-                                                  : SC::MutedText());
-    ImGui::TextColored(icon_col, "%s", ICON_FA_BOOKMARK);
-
-    // Client name, badge, and subtitle
-    const float text_x =
-        card_start.x + pad_x + ImGui::CalcTextSize(ICON_FA_BOOKMARK).x +
-        style.ItemSpacing.x;
-    ImGui::SetCursorPos(ImVec2(text_x, card_start.y + pad_y));
-    ImGui::BeginGroup();
-    ImGui::TextColored(SC::TextPrimary(), "%s", cache.name.c_str());
-
-    if (row.badge_kind != ClientBadgeKind::None) {
-      ImGui::SameLine();
-      const ImVec4 badge_col = (row.badge_kind == ClientBadgeKind::Default)
-                                   ? SC::InfoText()
-                                   : SC::SuccessText();
-      ImGui::TextColored(badge_col, "[%s]", row.badge_text.c_str());
-    }
-
-    const ImVec4 sub_col = (!row.configured || row.files_valid)
-                               ? SC::MutedText()
-                               : SC::WarningText();
-    ImGui::TextColored(sub_col, "%s", row.subtitle.c_str());
-    ImGui::EndGroup();
-
-    ImGui::SetCursorPos(after_selectable);
-
-    ImGui::PopStyleColor(2);
     ImGui::PopID();
-    ImGui::Spacing();
   }
+  ImGui::PopStyleVar();
 
   if (cached_rows_.empty()) {
     ImGui::Spacing();

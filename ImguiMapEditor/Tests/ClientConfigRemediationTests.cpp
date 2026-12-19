@@ -24,6 +24,7 @@
 #include "UI/DTOs/RecentMapEntry.h"
 #include "UI/Dialogs/Startup/AvailableClientsPanel.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
+#include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -361,6 +362,7 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     ClientVersion proto(2, 1525, "Protobuf 15.25", 4);
     proto.setOtbMajor(4);
     proto.setDataSource(ItemDataSource::Protobuf);
+    proto.setMapVersionsSupported({2, 3, 4});
     proto.setClientPath(protoDir);
     proto.setMetadataFile("assets/appearances-1525.dat");
     proto.setSpritesFile("assets/catalog-content.json");
@@ -409,7 +411,7 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
     auto frame = [&]() { ImGui::NewFrame(); dialog.render(entries, startup.getMatchedClientIndex()); ImGui::Render(); };
     frame();
-    io.AddMousePosEvent(320.0f, 160.0f);
+    io.AddMousePosEvent(160.0f, 152.0f);
     io.AddMouseButtonEvent(0, true);
     frame();
     io.AddMouseButtonEvent(0, false);
@@ -418,7 +420,36 @@ void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {
     startup.update();
     require(startup.getMatchedClientIndex() == 2u && dialog.canLoadNow(),
             "StartupController must auto-select Protobuf client 2 for OTBM V5 (items 0.0)");
+    const ClientInfo& ci = dialog.getClientInfo();
+    require(ci.config_type == "PROTO" && ci.supported_otbm_versions == "5, 4, 3" && ci.otbm_matches,
+            "evaluateClientCompatibility must populate config_type, supported_otbm_versions, and otbm_matches");
     ImGui::DestroyContext(ctx);
+}
+
+void testStartupUiHelpers() {
+    require(formatSupportedOtbmVersions({1u, 3u, 2u, 4u, 3u}, 0u) == "5, 4, 3, 2",
+            "formatSupportedOtbmVersions must convert to 1..5, dedup, and sort descending");
+    require(formatSupportedOtbmVersions({}, 2u) == "3",
+            "formatSupportedOtbmVersions empty list must use fallback");
+    SelectedMapInfo mapInfo;
+    ClientInfo clientInfo;
+    require(!computeStartupCompatibility(mapInfo, clientInfo).compare,
+            "Compatibility must be neutral when map or client is invalid");
+    mapInfo.valid = true;
+    mapInfo.otbm_version = 4u;
+    mapInfo.items_major_version = 0u;
+    mapInfo.items_minor_version = 0u;
+    clientInfo.version = 1525u;
+    clientInfo.otbm_matches = true;
+    clientInfo.signatures_match = true;
+    clientInfo.items_major_version = 4u;
+    clientInfo.items_minor_version = 4u;
+    const auto protoCompat = computeStartupCompatibility(mapInfo, clientInfo);
+    require(protoCompat.compare && protoCompat.otbm_match && protoCompat.major_match && protoCompat.minor_match,
+            "OTBM V5 Protobuf items 0.0 must match compatible Protobuf client");
+    mapInfo.is_sec = true;
+    require(!computeStartupCompatibility(mapInfo, clientInfo).compare,
+            "SEC maps must not highlight OTBM/items version mismatch");
 }
 
 } // namespace
@@ -437,6 +468,7 @@ int main() {
         testClientConfigControllerDraftsLocksAndReload(tmp.path);
         testInlineAddAndCompanionOrigins(tmp.path);
         testStartupV5ZeroAutoMatchAndCachedRows(tmp.path);
+        testStartupUiHelpers();
         std::cout << "ClientConfigRemediationTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

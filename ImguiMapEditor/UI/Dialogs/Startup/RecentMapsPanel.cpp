@@ -1,5 +1,6 @@
 #include "RecentMapsPanel.h"
 #include "UI/Core/Theme.h"
+#include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <cctype>
@@ -75,75 +76,64 @@ RecentMapsPanel::formatParentSubtitle(const RecentMapEntry &entry) {
 }
 
 void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
+  const ImGuiStyle &style = ImGui::GetStyle();
   const auto filtered = filterIndices(entries, filter_buf_);
   const bool has_filter = (filter_buf_[0] != '\0');
   const bool has_missing = (countMissing(entries) > 0);
 
-  // Panel header with count label
-  ImGui::TextColored(SC::TextPrimary(), "Recent Maps");
-  std::string count_str = has_filter
-      ? std::format("{} / {}", filtered.size(), entries.size())
-      : std::format("{}", entries.size());
-  float count_w = ImGui::CalcTextSize(count_str.c_str()).x;
-  ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionAvail().x - count_w +
-                                     ImGui::GetCursorPosX()));
-  ImGui::TextColored(SC::TextDim(), "%s", count_str.c_str());
+  const std::string count_str =
+      has_filter ? std::format("{} / {}", filtered.size(), entries.size())
+                 : std::format("{}", entries.size());
+  renderStartupCardHeader("Recent Maps", count_str);
 
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
+  const float filter_row_h = ImGui::GetFrameHeight() + style.ItemSpacing.y + 4.0f;
+  ImGui::BeginChild("##RecentMapsList", ImVec2(0, -filter_row_h), false);
 
-  const float filter_h = ImGui::GetFrameHeightWithSpacing() + 4.0f;
-  ImGui::BeginChild("##RecentMapsList", ImVec2(0, -filter_h), false);
-
-  bool list_focused =
+  const bool list_focused =
       ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
       !ImGui::IsAnyItemActive();
 
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                      ImVec2(style.ItemSpacing.x, 4.0f));
   for (size_t fi = 0; fi < filtered.size(); ++fi) {
     const size_t idx = filtered[fi];
     const auto &entry = entries[idx];
     ImGui::PushID(static_cast<int>(idx));
 
     const bool is_selected = (selected_index_ == static_cast<int>(idx));
-    const float item_height = 60.0f;
+    const std::string subtitle = formatParentSubtitle(entry);
+    const std::string tooltip =
+        entry.path.string() +
+        (entry.exists ? "\nDouble-click to open"
+                      : "\n(File not found on disk)");
 
-    if (is_selected) {
-      ImGui::PushStyleColor(ImGuiCol_Header,
-                            ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-      ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
-                            ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered));
-    } else {
-      ImGui::PushStyleColor(ImGuiCol_Header,
-                            ImGui::GetStyleColorVec4(ImGuiCol_Header));
-      ImGui::PushStyleColor(ImGuiCol_HeaderHovered,
-                            ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered));
-    }
-
+    StartupListCardSpec spec;
+    spec.id = "##MapEntry";
+    spec.icon = ICON_FA_FILE;
+    spec.icon_color = entry.exists ? SC::InfoText() : SC::WarningText();
+    spec.primary_text = entry.filename;
+    spec.secondary_text = subtitle;
+    spec.secondary_color =
+        entry.exists ? SC::MutedText() : SC::WarningText();
     if (!entry.exists) {
-      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, SC::DISABLED_ALPHA);
+      spec.badge_text = "Missing";
+      spec.badge_bg_color = SC::WARNING;
     }
+    spec.tooltip_text = tooltip;
+    spec.selected = is_selected;
+    spec.muted = !entry.exists;
+    spec.allow_double_click = true;
 
-    const ImVec2 item_size(ImGui::GetContentRegionAvail().x, item_height);
-    if (ImGui::Selectable("##MapEntry", is_selected,
-                          ImGuiSelectableFlags_AllowDoubleClick, item_size)) {
+    const auto card_res = renderStartupListCard(spec);
+    if (card_res.clicked) {
       selected_index_ = static_cast<int>(idx);
       if (on_selection_) {
         on_selection_(static_cast<int>(idx), entry);
       }
-      if (ImGui::IsMouseDoubleClicked(0) && entry.exists && load_enabled_ &&
+      if (card_res.double_clicked && entry.exists && load_enabled_ &&
           on_double_click_) {
         on_double_click_(static_cast<int>(idx), entry);
       }
-    }
-
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("%s%s", entry.path.string().c_str(),
-                        entry.exists ? "" : "\n(File not found on disk)");
-    }
-
-    if (!entry.exists) {
-      ImGui::PopStyleVar();
     }
 
     if (ImGui::BeginPopupContextItem("##RecentItemCtx")) {
@@ -180,43 +170,9 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
       ImGui::EndPopup();
     }
 
-    // Draw content over the selectable
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - item_height);
-    if (!entry.exists) {
-      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, SC::DISABLED_ALPHA);
-    }
-    ImGui::Indent(8.0f);
-
-    ImGui::BeginGroup();
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 12.0f);
-    ImGui::PushStyleColor(ImGuiCol_Text, entry.exists ? SC::INFO : SC::WARNING);
-    ImGui::Text(ICON_FA_MAP);
-    ImGui::PopStyleColor();
-    ImGui::EndGroup();
-
-    ImGui::SameLine();
-
-    ImGui::BeginGroup();
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-    ImGui::TextColored(SC::TextPrimary(), "%s", entry.filename.c_str());
-    if (!entry.exists) {
-      ImGui::SameLine();
-      ImGui::TextColored(SC::WARNING, "[Missing]");
-    }
-    const std::string subtitle = formatParentSubtitle(entry);
-    ImGui::TextColored(SC::TextDim(), "%s", subtitle.c_str());
-    ImGui::EndGroup();
-
-    ImGui::Unindent(8.0f);
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + item_height - 44);
-
-    if (!entry.exists) {
-      ImGui::PopStyleVar();
-    }
-    ImGui::PopStyleColor(2);
     ImGui::PopID();
-    ImGui::Spacing();
   }
+  ImGui::PopStyleVar();
 
   if (has_missing &&
       ImGui::BeginPopupContextWindow("##RecentWindowCtx",
@@ -230,10 +186,10 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
 
   if (entries.empty()) {
     ImGui::Spacing();
-    ImGui::TextColored(SC::TextDim(), "No recent maps");
+    ImGui::TextColored(SC::MutedText(), "No recent maps");
   } else if (filtered.empty()) {
     ImGui::Spacing();
-    ImGui::TextColored(SC::TextDim(), "No matching recent maps");
+    ImGui::TextColored(SC::MutedText(), "No matching recent maps");
   }
 
   if (list_focused && selected_index_ >= 0 &&
@@ -247,13 +203,30 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
 
   ImGui::EndChild();
 
-  ImGui::SetNextItemWidth(-1);
+  ImGui::Spacing();
+  const float clear_btn_size = ImGui::GetFrameHeight();
+  const float input_w =
+      has_filter
+          ? std::max(40.0f, ImGui::GetContentRegionAvail().x - clear_btn_size -
+                                style.ItemInnerSpacing.x)
+          : -1.0f;
+  ImGui::SetNextItemWidth(input_w);
   ImGui::InputTextWithHint("##RecentFilter",
                            ICON_FA_MAGNIFYING_GLASS " Filter recent maps...",
                            filter_buf_, sizeof(filter_buf_));
   if (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Escape) &&
       filter_buf_[0] != '\0') {
     filter_buf_[0] = '\0';
+  }
+  if (has_filter) {
+    ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+    if (ImGui::Button(ICON_FA_XMARK "##ClearRecentFilter",
+                      ImVec2(clear_btn_size, clear_btn_size))) {
+      filter_buf_[0] = '\0';
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("Clear filter (Esc)");
+    }
   }
 }
 

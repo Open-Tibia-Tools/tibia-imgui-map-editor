@@ -25,11 +25,10 @@ namespace UI {
 /**
  * Unified Startup Dialog - multi-column dashboard.
  *
- * Replaces legacy WelcomeScreen with modern layout:
- * - Header: Title + Preferences gear
- * - Sidebar: New Map, Browse Map, Browse .sec buttons
- * - 4 columns: Recent Maps, Selected Map Info, Client Info, Recent Clients
- * - Footer: Exit, Version, Ignore signatures, Client Config, Load Map
+ * Replaces legacy WelcomeScreen with modern 4-column Redux-style layout:
+ * - Top toolbar: New Map, Browse Map, Browse .sec | Client Config, Preferences
+ * - 4 equal columns: Recent Maps, Map Details, Client Details, Available Clients
+ * - Split footer: Exit | Status with icon | Auto-Match, Force Load, Load Map
  *
  * Uses reactive pattern: actions are returned to controller via
  * consumeResult().
@@ -104,12 +103,12 @@ public:
   const SelectedMapInfo &getSelectedMapInfo() const {
     return selected_map_info_;
   }
+  const ClientInfo &getClientInfo() const { return client_info_; }
 
 private:
   // === Render methods ===
-  void renderHeader();
-  void renderSidebar();
-  void renderFooter();
+  void renderToolbar();
+  void renderFooter(float footer_total_h, float btn_h);
 
   // Panel rendering methods (delegate to extracted components)
   void renderRecentMapsPanel(const std::vector<RecentMapEntry> &entries);

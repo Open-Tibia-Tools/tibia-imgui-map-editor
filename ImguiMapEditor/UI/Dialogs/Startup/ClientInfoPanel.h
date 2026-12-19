@@ -1,14 +1,14 @@
 #pragma once
 #include "UI/DTOs/ClientInfo.h"
 #include "UI/DTOs/SelectedMapInfo.h"
-#include <string>
+#include "UI/Dialogs/Startup/StartupUiHelpers.h"
 
 namespace MapEditor {
 namespace UI {
 
 /**
- * Renders the Client information panel for the StartupDialog.
- * Compares client version with selected map metadata.
+ * Renders the Client Details panel for the StartupDialog.
+ * Compares client version symmetrically with Map Details.
  */
 class ClientInfoPanel {
 public:
@@ -17,9 +17,9 @@ public:
 
   void setMapInfo(const SelectedMapInfo &info) { map_info_ = info; }
 
-  void setSignatureMismatch(bool mismatch, const std::string &message) {
-    signature_mismatch_ = mismatch;
-    signature_mismatch_message_ = message;
+  void setCompatibility(const StartupCompatibilityFlags &compat) {
+    compat_ = compat;
+    has_explicit_compat_ = true;
   }
 
   void setClientNotConfigured(bool not_configured) {
@@ -31,8 +31,8 @@ public:
 private:
   ClientInfo client_info_;
   SelectedMapInfo map_info_;
-  bool signature_mismatch_ = false;
-  std::string signature_mismatch_message_;
+  StartupCompatibilityFlags compat_;
+  bool has_explicit_compat_ = false;
   bool client_not_configured_ = false;
 };
 

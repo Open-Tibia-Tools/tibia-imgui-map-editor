@@ -302,6 +302,7 @@ set(UI_SOURCES
     UI/Dialogs/Startup/RecentMapsPanel.cpp
     UI/Dialogs/Startup/SelectedMapPanel.cpp
     UI/Dialogs/Startup/StartupDialog.cpp
+    UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp

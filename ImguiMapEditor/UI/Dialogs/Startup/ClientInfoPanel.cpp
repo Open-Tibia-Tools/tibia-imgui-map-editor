@@ -2,6 +2,7 @@
 #include "UI/Core/Theme.h"
 #include <IconsFontAwesome6.h>
 #include <imgui.h>
+#include <string>
 
 namespace MapEditor {
 namespace UI {
@@ -9,145 +10,115 @@ namespace UI {
 namespace SC = SemanticColors;
 
 void ClientInfoPanel::render() {
-  // Panel header
-  ImGui::TextColored(SC::HeaderText(), "Client information");
-  ImGui::Spacing();
-  ImGui::Separator();
-  ImGui::Spacing();
+  renderStartupCardHeader("Client Details");
 
   ImGui::BeginChild("##ClientInfoBody", ImVec2(0, 0), false);
 
   if (client_info_.version > 0) {
-    // Client Name
-    ImGui::TextColored(SC::MutedText(), ICON_FA_TAG " Client Name");
-    if (!client_info_.client_name.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s", client_info_.client_name.c_str());
-    } else {
-      ImGui::TextColored(SC::TextPrimary(), "%s",
-                         client_info_.version_string.c_str());
-    }
-    ImGui::Spacing();
+    const StartupCompatibilityFlags compat =
+        has_explicit_compat_
+            ? compat_
+            : computeStartupCompatibility(map_info_, client_info_);
 
-    // Client Version
-    ImGui::TextColored(SC::MutedText(), ICON_FA_CODE_BRANCH " Client Version");
-    ImGui::TextColored(SC::TextPrimary(), "%s", client_info_.version_string.c_str());
-    ImGui::Spacing();
+    if (beginStartupInfoTable("##ClientDetailsTable")) {
+      // Block 1: Identity (3 rows, aligned with Map Details)
+      const std::string &display_name = !client_info_.client_name.empty()
+                                            ? client_info_.client_name
+                                            : client_info_.version_string;
+      renderStartupInfoRow(ICON_FA_TAG, "Client Name", display_name,
+                           SC::TextPrimary());
+      renderStartupInfoRow(ICON_FA_CODE_BRANCH, "Client Version",
+                           client_info_.version_string, SC::TextPrimary());
+      renderStartupInfoRow(ICON_FA_FOLDER, "Data Directory",
+                           !client_info_.data_directory.empty()
+                               ? client_info_.data_directory
+                               : "-",
+                           !client_info_.data_directory.empty()
+                               ? SC::TextPrimary()
+                               : SC::MutedText());
 
-    // Data Directory
-    ImGui::TextColored(SC::MutedText(), ICON_FA_FOLDER " Data Directory");
-    if (!client_info_.data_directory.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s",
-                         client_info_.data_directory.c_str());
-    } else {
-      ImGui::TextColored(SC::MutedText(), "(Not set)");
-    }
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+      renderStartupInfoSeparator();
 
-    // Only highlight OTBM/Major/Minor mismatches when a valid non-SEC map is selected
-    const bool compare_with_map = map_info_.valid && !map_info_.is_sec;
-    const bool proto_v5_compatible =
-        compare_with_map && client_info_.signatures_match &&
-        map_info_.otbm_version == 4u &&
-        ((map_info_.items_major_version == 0u &&
-          map_info_.items_minor_version == 0u) ||
-         (map_info_.items_major_version == 4u &&
-          map_info_.items_minor_version == 4u));
+      // Block 2: Compatibility (3 rows, aligned and colored symmetrically)
+      const uint32_t fallback_otbm = client_info_.otbm_version <= 4u
+                                         ? (client_info_.otbm_version + 1u)
+                                         : client_info_.otbm_version;
+      const std::string otbm_str =
+          !client_info_.supported_otbm_versions.empty()
+              ? client_info_.supported_otbm_versions
+              : std::to_string(fallback_otbm);
+      const ImVec4 otbm_col =
+          compat.compare
+              ? (compat.otbm_match ? SC::SuccessText() : SC::DangerText())
+              : SC::TextPrimary();
+      renderStartupInfoRow(ICON_FA_FILE_CODE, "OTBM Version", otbm_str,
+                           otbm_col);
 
-    // OTBM Version (compare with map; display 1..5)
-    const bool otbm_match = (client_info_.otbm_version == map_info_.otbm_version);
-    const uint32_t display_otbm = client_info_.otbm_version <= 4
-                                      ? client_info_.otbm_version + 1
-                                      : client_info_.otbm_version;
-    ImGui::TextColored(SC::MutedText(), ICON_FA_FILE_CODE " OTBM Version");
-    const ImVec4 otbm_col = !compare_with_map
-                                ? SC::TextPrimary()
-                                : (otbm_match ? SC::SuccessText() : SC::DangerText());
-    ImGui::TextColored(otbm_col, "%u", display_otbm);
-    ImGui::Spacing();
+      const ImVec4 major_col =
+          compat.compare
+              ? (compat.major_match ? SC::SuccessText() : SC::DangerText())
+              : SC::TextPrimary();
+      renderStartupInfoRow(ICON_FA_CUBES, "Items Major",
+                           std::to_string(client_info_.items_major_version),
+                           major_col);
 
-    // Items Major Version
-    const bool major_match =
-        proto_v5_compatible ||
-        (client_info_.items_major_version == map_info_.items_major_version);
-    ImGui::TextColored(SC::MutedText(), ICON_FA_CUBES " Items Major Version");
-    const ImVec4 major_col = !compare_with_map
-                                 ? SC::TextPrimary()
-                                 : (major_match ? SC::SuccessText() : SC::DangerText());
-    ImGui::TextColored(major_col, "%u", client_info_.items_major_version);
-    ImGui::Spacing();
+      const ImVec4 minor_col =
+          compat.compare
+              ? (compat.minor_match ? SC::SuccessText() : SC::DangerText())
+              : SC::TextPrimary();
+      renderStartupInfoRow(ICON_FA_CUBE, "Items Minor",
+                           std::to_string(client_info_.items_minor_version),
+                           minor_col);
 
-    // Items Minor Version
-    const bool minor_match =
-        proto_v5_compatible ||
-        (client_info_.items_minor_version == map_info_.items_minor_version);
-    ImGui::TextColored(SC::MutedText(), ICON_FA_CUBE " Items Minor Version");
-    const ImVec4 minor_col = !compare_with_map
-                                 ? SC::TextPrimary()
-                                 : (minor_match ? SC::SuccessText() : SC::DangerText());
-    ImGui::TextColored(minor_col, "%u", client_info_.items_minor_version);
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
+      renderStartupInfoSeparator();
 
-    // DAT Signature
-    ImGui::TextColored(SC::MutedText(), ICON_FA_FINGERPRINT " DAT Signature");
-    if (!client_info_.dat_signature.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s", client_info_.dat_signature.c_str());
-    } else {
-      ImGui::TextColored(SC::MutedText(), "(Unknown)");
-    }
-    ImGui::Spacing();
+      // Block 3: Client config & signatures
+      renderStartupInfoRow(ICON_FA_GEAR, "Config Type",
+                           !client_info_.config_type.empty()
+                               ? client_info_.config_type
+                               : "-",
+                           !client_info_.config_type.empty() ? SC::TextPrimary()
+                                                             : SC::MutedText());
+      renderStartupInfoRow(ICON_FA_FINGERPRINT, "DAT Signature",
+                           !client_info_.dat_signature.empty()
+                               ? client_info_.dat_signature
+                               : "-",
+                           !client_info_.dat_signature.empty()
+                               ? SC::TextPrimary()
+                               : SC::MutedText());
+      renderStartupInfoRow(ICON_FA_IMAGE, "SPR Signature",
+                           !client_info_.spr_signature.empty()
+                               ? client_info_.spr_signature
+                               : "-",
+                           !client_info_.spr_signature.empty()
+                               ? SC::TextPrimary()
+                               : SC::MutedText());
+      renderStartupInfoRow(ICON_FA_FILE_LINES, "Description",
+                           !client_info_.description.empty()
+                               ? client_info_.description
+                               : "-",
+                           !client_info_.description.empty() ? SC::TextPrimary()
+                                                             : SC::MutedText(),
+                           true);
 
-    // SPR Signature
-    ImGui::TextColored(SC::MutedText(), ICON_FA_IMAGE " SPR Signature");
-    if (!client_info_.spr_signature.empty()) {
-      ImGui::TextColored(SC::TextPrimary(), "%s", client_info_.spr_signature.c_str());
-    } else {
-      ImGui::TextColored(SC::MutedText(), "(Unknown)");
-    }
-    ImGui::Spacing();
-
-    // Description
-    ImGui::TextColored(SC::MutedText(), ICON_FA_FILE_LINES " Description");
-    if (!client_info_.description.empty()) {
-      ImGui::TextWrapped("%s", client_info_.description.c_str());
-    } else {
-      ImGui::TextColored(SC::MutedText(), "(No description)");
-    }
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // Status
-    ImGui::TextColored(SC::MutedText(), ICON_FA_CIRCLE_CHECK " Status");
-    const ImVec4 status_col =
-        client_info_.signatures_match ? SC::SuccessText() : SC::WarningText();
-    ImGui::TextColored(status_col, "%s", client_info_.status.c_str());
-
-    // Signature mismatch warning
-    if (signature_mismatch_) {
-      ImGui::Spacing();
-      ImGui::PushStyleColor(ImGuiCol_Text, SC::WarningText());
-      ImGui::TextWrapped(ICON_FA_TRIANGLE_EXCLAMATION " %s",
-                         signature_mismatch_message_.c_str());
-      ImGui::PopStyleColor();
+      endStartupInfoTable();
     }
 
-    // Client not configured warning
+    // Actionable error only (routine status lives in the footer)
     if (client_not_configured_) {
       ImGui::Spacing();
       ImGui::PushStyleColor(ImGuiCol_Text, SC::DangerText());
-      ImGui::TextWrapped(
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextUnformatted(
           ICON_FA_TRIANGLE_EXCLAMATION
-          " Client not configured. Use 'Client Config' to add the "
-          "client data path.");
+          " Client not configured. Use 'Client Config' to set the client data "
+          "path.");
+      ImGui::PopTextWrapPos();
       ImGui::PopStyleColor();
     }
   } else {
     ImGui::Spacing();
-    ImGui::TextColored(SC::MutedText(), "Select a client to view info");
+    ImGui::TextColored(SC::MutedText(), "Select a client to view details");
   }
 
   ImGui::EndChild();

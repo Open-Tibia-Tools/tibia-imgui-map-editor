@@ -2,6 +2,7 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
+#include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -64,8 +65,13 @@ void StartupController::evaluateClientCompatibility(
   client_info.spr_signature = spr_ss.str();
 
   client_info.otbm_version = client->getOtbmVersion();
+  client_info.supported_otbm_versions = UI::formatSupportedOtbmVersions(
+      client->getMapVersionsSupported(), client->getOtbmVersion());
+  client_info.otbm_matches = false;
   client_info.items_major_version = client->getOtbMajor();
   client_info.items_minor_version = client->getOtbVersion();
+  client_info.config_type =
+      UI::AvailableClientsPanel::dataSourceBadge(client->getDataSource());
   client_info.client_name = client->getName();
   client_info.data_directory = client->getDataDirectory();
   client_info.description = client->getDescription();
@@ -86,6 +92,7 @@ void StartupController::evaluateClientCompatibility(
 
   if (map_info.is_sec) {
     const bool is_srv = (client->getDataSource() == Domain::ItemDataSource::SRV);
+    client_info.otbm_matches = is_srv;
     client_info.signatures_match = is_srv;
     client_info.status = is_srv ? "Compatible (SEC)" : "Requires SRV Client";
     dialog_.setClientInfo(client_info);
@@ -100,6 +107,7 @@ void StartupController::evaluateClientCompatibility(
       (client_info.otbm_version == map_info.otbm_version) ||
       (std::find(supported.begin(), supported.end(), map_info.otbm_version) !=
        supported.end());
+  client_info.otbm_matches = otbm_match;
   if (otbm_match) {
     client_info.otbm_version = map_info.otbm_version;
   }
