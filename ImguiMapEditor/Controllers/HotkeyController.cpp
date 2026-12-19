@@ -1,6 +1,8 @@
 #include "HotkeyController.h"
 // glad must be included before GLFW
 #include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 #include "Brushes/BrushController.h"
 #include "Domain/Item.h"
 #include "Domain/Selection/SelectionEntry.h"
@@ -44,6 +46,31 @@ std::optional<size_t> parseBrushSlotIndex(std::string_view action,
     return static_cast<size_t>(slot_char - '0');
 }
 
+bool isImGuiNavControlKey(int key, int mods) {
+    if ((mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) != 0) {
+        return false;
+    }
+
+    switch (key) {
+    case GLFW_KEY_SPACE:
+    case GLFW_KEY_ENTER:
+    case GLFW_KEY_KP_ENTER:
+    case GLFW_KEY_ESCAPE:
+    case GLFW_KEY_TAB:
+    case GLFW_KEY_UP:
+    case GLFW_KEY_DOWN:
+    case GLFW_KEY_LEFT:
+    case GLFW_KEY_RIGHT:
+    case GLFW_KEY_PAGE_UP:
+    case GLFW_KEY_PAGE_DOWN:
+    case GLFW_KEY_HOME:
+    case GLFW_KEY_END:
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
@@ -64,12 +91,24 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
     if (!editor_active) {
         return;
     }
-    
-    // Don't process if ImGui wants text input (typing in a field)
-    if (ImGui::GetIO().WantTextInput) {
-        return;
+
+    if (ImGui::GetCurrentContext() != nullptr) {
+        const ImGuiIO& io = ImGui::GetIO();
+
+        // Block all editor hotkeys while typing in text inputs, interacting with
+        // an active widget, or when any modal dialog / popup / menu is open.
+        if (io.WantTextInput || io.WantCaptureKeyboard ||
+            ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            return;
+        }
+
+        // When keyboard navigation focus is visible in a non-modal panel, let
+        // ImGui handle navigation and activation keys without triggering hotkeys.
+        if (io.NavVisible && isImGuiNavControlKey(key, mods)) {
+            return;
+        }
     }
-    
+
     // Look up action by key combination
     const auto* binding = registry_.findByKey(key, mods);
     if (!binding) {

@@ -1,6 +1,7 @@
 #include "TooltipOverlay.h"
 #include "Rendering/Utils/CoordUtils.h"
 #include "Rendering/Visibility/LODPolicy.h"
+#include "UI/Core/Typography.h"
 #include <algorithm>
 #include <cmath>
 #include <sstream>
@@ -15,8 +16,6 @@ void TooltipOverlay::renderFromCollector(
     const glm::vec2 &viewport_size, float zoom) {
   if (entries.empty())
     return;
-  if (entries.empty())
-    return;
 
   // Controlled by LOD Policy
   // If LOD is active, we check the policy. If inactive, show by default.
@@ -24,8 +23,8 @@ void TooltipOverlay::renderFromCollector(
   if (!should_show)
     return;
 
-  float scale = std::min(1.0f, std::max(0.4f, zoom));
-  ImGui::SetWindowFontScale(scale);
+  const float scale = std::clamp(zoom, 0.75f, 1.0f);
+  UI::Typography::ScopedFont tooltip_font(UI::Typography::Role::Small);
 
   for (const auto &entry : entries) {
     const auto *tile = entry.tile; // Use const Tile* from OverlayEntry
@@ -125,8 +124,6 @@ void TooltipOverlay::renderFromCollector(
                        scale);
     }
   }
-
-  ImGui::SetWindowFontScale(1.0f);
 }
 
 void TooltipOverlay::renderHoverTooltip(
@@ -232,7 +229,7 @@ void TooltipOverlay::drawSpeechBubble(ImDrawList *draw_list,
   float center_x = tile_pos.x + tile_size / 2.0f;
   float tile_top_y = tile_pos.y;
 
-  float max_text_width = 150.0f * scale;
+  float max_text_width = 180.0f;
   ImVec2 text_size =
       ImGui::CalcTextSize(text.c_str(), nullptr, false, max_text_width);
 

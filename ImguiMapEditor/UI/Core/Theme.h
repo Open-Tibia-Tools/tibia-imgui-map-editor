@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <imgui.h>
 #include <string>
@@ -32,9 +33,35 @@ namespace SemanticColors {
     // Misc
     inline constexpr float DISABLED_ALPHA = 0.5f;
 
-    // Theme-adaptive text colors (samples from current ImGui style)
-    inline ImVec4 TextPrimary() { return ImGui::GetStyleColorVec4(ImGuiCol_Text); }
-    inline ImVec4 TextDim()     { return ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled); }
+    namespace detail {
+        constexpr ImVec4 ClampRgb(const ImVec4& c) {
+            return ImVec4(std::clamp(c.x, 0.0f, 1.0f),
+                          std::clamp(c.y, 0.0f, 1.0f),
+                          std::clamp(c.z, 0.0f, 1.0f),
+                          std::clamp(c.w, 0.0f, 1.0f));
+        }
+
+        inline float LinearizeSrgb(float channel) {
+            const float c = std::clamp(channel, 0.0f, 1.0f);
+            return (c <= 0.04045f) ? (c / 12.92f)
+                                   : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+
+        constexpr ImVec4 BlendRgb(const ImVec4& base, const ImVec4& overlay,
+                                  float weight, float out_alpha) {
+            const float t = std::clamp(weight, 0.0f, 1.0f);
+            const ImVec4 b = ClampRgb(base);
+            const ImVec4 o = ClampRgb(overlay);
+            return ImVec4(b.x + (o.x - b.x) * t,
+                          b.y + (o.y - b.y) * t,
+                          b.z + (o.z - b.z) * t,
+                          std::clamp(out_alpha, 0.0f, 1.0f));
+        }
+
+        inline ImVec4 SampleStyleColor(ImGuiCol idx, const ImVec4& fallback) {
+            return ImGui::GetCurrentContext() ? ImGui::GetStyleColorVec4(idx) : fallback;
+        }
+    } // namespace detail
 
     // Helpers for deriving hover/active variants
     constexpr ImVec4 Lighten(const ImVec4& c, float amount = 0.12f) {
@@ -46,6 +73,118 @@ namespace SemanticColors {
         return ImVec4(std::clamp(c.x - amount, 0.0f, 1.0f),
                       std::clamp(c.y - amount, 0.0f, 1.0f),
                       std::clamp(c.z - amount, 0.0f, 1.0f), c.w);
+    }
+
+    // WCAG 2.x relative luminance & contrast ratio helpers
+    [[nodiscard]] inline float RelativeLuminance(const ImVec4& color) {
+        return 0.2126f * detail::LinearizeSrgb(color.x) +
+               0.7152f * detail::LinearizeSrgb(color.y) +
+               0.0722f * detail::LinearizeSrgb(color.z);
+    }
+
+    [[nodiscard]] inline float ContrastRatio(const ImVec4& a, const ImVec4& b) {
+        const float la = RelativeLuminance(a);
+        const float lb = RelativeLuminance(b);
+        const float lighter = std::max(la, lb);
+        const float darker = std::min(la, lb);
+        return (lighter + 0.05f) / (darker + 0.05f);
+    }
+
+    // Theme-adaptive text & surface colors (WCAG >= 4.5:1 across all light & dark themes)
+    [[nodiscard]] inline bool IsLightTheme() {
+        const ImVec4 bg = detail::SampleStyleColor(
+            ImGuiCol_WindowBg, ImVec4{ 0.12f, 0.12f, 0.12f, 1.00f });
+        return RelativeLuminance(bg) > 0.5f;
+    }
+
+    inline ImVec4 TextPrimary() {
+        return detail::SampleStyleColor(
+            ImGuiCol_Text, ImVec4{ 0.95f, 0.95f, 0.95f, 1.00f });
+    }
+    inline ImVec4 TextDim() {
+        return detail::SampleStyleColor(
+            ImGuiCol_TextDisabled, ImVec4{ 0.55f, 0.58f, 0.62f, 1.00f });
+    }
+
+    [[nodiscard]] inline ImVec4 SuccessText() {
+        return IsLightTheme()
+            ? ImVec4{ 0.06f, 0.43f, 0.11f, 1.00f }
+            : ImVec4{ 0.40f, 0.88f, 0.48f, 1.00f };
+    }
+
+    [[nodiscard]] inline ImVec4 WarningText() {
+        return IsLightTheme()
+            ? ImVec4{ 0.54f, 0.31f, 0.00f, 1.00f }
+            : ImVec4{ 0.98f, 0.78f, 0.28f, 1.00f };
+    }
+
+    [[nodiscard]] inline ImVec4 DangerText() {
+        return IsLightTheme()
+            ? ImVec4{ 0.70f, 0.11f, 0.11f, 1.00f }
+            : ImVec4{ 1.00f, 0.62f, 0.60f, 1.00f };
+    }
+
+    [[nodiscard]] inline ImVec4 InfoText() {
+        return IsLightTheme()
+            ? ImVec4{ 0.08f, 0.34f, 0.72f, 1.00f }
+            : ImVec4{ 0.54f, 0.80f, 1.00f, 1.00f };
+    }
+
+    [[nodiscard]] inline ImVec4 HeaderText() {
+        const ImVec4 primary = TextPrimary();
+        const ImVec4 emphasized = IsLightTheme()
+            ? Darken(primary, 0.04f)
+            : Lighten(primary, 0.08f);
+        return ImVec4(emphasized.x, emphasized.y, emphasized.z,
+                      std::max(primary.w, 0.95f));
+    }
+
+    [[nodiscard]] inline ImVec4 MutedText() {
+        return TextDim();
+    }
+
+    [[nodiscard]] inline ImVec4 AccentButtonText(const ImVec4& bg) {
+        constexpr ImVec4 kWhite{ 1.00f, 1.00f, 1.00f, 1.00f };
+        constexpr ImVec4 kNearBlack{ 0.08f, 0.08f, 0.10f, 1.00f };
+
+        ImVec4 effective_bg = detail::ClampRgb(bg);
+        if (effective_bg.w < 1.0f) {
+            const ImVec4 win_bg = detail::SampleStyleColor(
+                ImGuiCol_WindowBg, ImVec4{ 0.12f, 0.12f, 0.12f, 1.00f });
+            effective_bg = detail::BlendRgb(win_bg, effective_bg, effective_bg.w, 1.0f);
+        }
+
+        const float white_contrast = ContrastRatio(effective_bg, kWhite);
+        const float dark_contrast = ContrastRatio(effective_bg, kNearBlack);
+        return (white_contrast >= dark_contrast) ? kWhite : kNearBlack;
+    }
+
+    [[nodiscard]] inline ImVec4 FieldTint(const ImVec4& semantic_accent,
+                                          float alpha = 0.20f) {
+        const ImVec4 win_bg = detail::SampleStyleColor(
+            ImGuiCol_WindowBg, ImVec4{ 0.12f, 0.12f, 0.12f, 1.00f });
+        ImVec4 frame_bg = detail::ClampRgb(detail::SampleStyleColor(
+            ImGuiCol_FrameBg, ImVec4{ 0.20f, 0.20f, 0.20f, 1.00f }));
+        if (frame_bg.w < 1.0f) {
+            frame_bg = detail::BlendRgb(win_bg, frame_bg, frame_bg.w, 1.0f);
+        }
+        return detail::BlendRgb(frame_bg, semantic_accent, alpha, 1.0f);
+    }
+
+    [[nodiscard]] inline ImVec4 BadgeBg(const ImVec4& semantic_accent) {
+        const ImVec4 win_bg = detail::ClampRgb(detail::SampleStyleColor(
+            ImGuiCol_WindowBg, ImVec4{ 0.12f, 0.12f, 0.12f, 1.00f }));
+        const ImVec4 accent = detail::ClampRgb(semantic_accent);
+        if (IsLightTheme()) {
+            return detail::BlendRgb(win_bg, accent, 0.14f, 1.0f);
+        }
+        // Slightly recess lighter dark surfaces (e.g. Darcula) so semantic badge
+        // text maintains >= 4.5:1 contrast across every dark theme.
+        const ImVec4 base = (RelativeLuminance(win_bg) > 0.035f)
+            ? Darken(win_bg, 0.05f)
+            : win_bg;
+        const float weight = (RelativeLuminance(accent) > 0.30f) ? 0.14f : 0.20f;
+        return detail::BlendRgb(base, accent, weight, 1.0f);
     }
 } // namespace SemanticColors
 

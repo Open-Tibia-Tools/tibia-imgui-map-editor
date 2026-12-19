@@ -8,6 +8,11 @@
 namespace MapEditor::Config {
 
 // ============================================================================
+// APPLICATION METADATA
+// ============================================================================
+inline constexpr const char* APP_VERSION = "2.4.1";
+
+// ============================================================================
 // RENDERING CONFIGURATION
 // ============================================================================
 namespace Rendering {
@@ -294,7 +299,6 @@ inline constexpr unsigned int SPAWN_BADGE_BG =
     MakeColor(255, 0, 255, 255); // Solid Magenta
 inline constexpr unsigned int SPAWN_BADGE_TEXT =
     MakeColor(255, 255, 255, 255); // White text
-inline constexpr float SPAWN_BADGE_FONT_SIZE = 24.0f;
 inline constexpr float SPAWN_BADGE_PADDING_X = 6.0f;
 inline constexpr float SPAWN_BADGE_PADDING_Y = 2.0f;
 

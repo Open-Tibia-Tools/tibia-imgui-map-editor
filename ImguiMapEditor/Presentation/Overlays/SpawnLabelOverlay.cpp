@@ -4,6 +4,7 @@
 #include "OutfitOverlay.h"
 #include "Rendering/Utils/CoordUtils.h"
 #include "Rendering/Visibility/LODPolicy.h"
+#include "UI/Core/Typography.h"
 #include <cmath>
 #include <format>
 
@@ -205,11 +206,9 @@ void SpawnLabelOverlay::renderRadiusBorder(
     std::string count_str = std::format("{}", creature_count);
     const char *text = count_str.c_str();
 
-    // Use larger font for visibility
-    float font_size = Config::Colors::SPAWN_BADGE_FONT_SIZE;
-    ImFont *font = ImGui::GetFont();
-    // Calculate text size with specific font size
-    ImVec2 textSize = font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, text);
+    // Use standardized Title role (+2 pt) for count badge visibility
+    UI::Typography::ScopedFont badge_font(UI::Typography::Role::Title);
+    ImVec2 textSize = ImGui::CalcTextSize(text);
 
     float badge_pad_x = Config::Colors::SPAWN_BADGE_PADDING_X;
     float badge_pad_y = Config::Colors::SPAWN_BADGE_PADDING_Y;
@@ -228,9 +227,7 @@ void SpawnLabelOverlay::renderRadiusBorder(
     draw_list->AddRectFilled(badge_min, badge_max,
                              Config::Colors::SPAWN_BADGE_BG);
 
-    // Use font-specific AddText overload
-    draw_list->AddText(font, font_size,
-                       ImVec2(badge_x + badge_pad_x, badge_y + badge_pad_y),
+    draw_list->AddText(ImVec2(badge_x + badge_pad_x, badge_y + badge_pad_y),
                        Config::Colors::SPAWN_BADGE_TEXT, text);
   }
 }
