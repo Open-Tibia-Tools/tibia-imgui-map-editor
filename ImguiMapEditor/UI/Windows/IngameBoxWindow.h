@@ -15,7 +15,6 @@ namespace MapEditor {
 
 namespace Domain {
 class ChunkedMap;
-struct Outfit;
 } // namespace Domain
 
 namespace Rendering {
@@ -39,25 +38,21 @@ class EditorSession;
 namespace UI {
 
 // Shared lighting UI helpers (implemented in IngameBoxToolbar.cpp).
-[[nodiscard]] const char* worldLightPresetName(Domain::WorldLightPreset preset) noexcept;
-[[nodiscard]] Domain::WorldLightPreset detectWorldLightPreset(int intensity, int color) noexcept;
-bool renderWorldLightPresetCombo(const char* id, int& intensity, int& color,
-                                 Domain::WorldLightPreset* out_preset = nullptr);
 bool renderLightColorPaletteGrid(const char* id, int& color_index);
 bool renderLightColorSwatchButton(const char* button_id, const char* popup_id,
                                   int& color_index, float size);
 
 /**
- * Floating OTClient-parity Ingame Preview window with controllable explorer
- * player, follow-cursor fallback, independent lighting, and viewport options.
+ * Floating OTClient-parity Ingame Preview window with always-on controllable
+ * explorer player, optional editor-camera sync, lighting controls, and viewport sizing.
  */
 class IngameBoxWindow {
 public:
     using OpenSetOutfitCallback = std::function<void(
-        const Domain::Outfit&,
+        const Domain::PreviewPlayerProfile&,
         Services::ClientDataService*,
         Services::SpriteManager*,
-        std::function<void(const Domain::Outfit&)>)>;
+        std::function<void(const Domain::PreviewPlayerProfile&)>)>;
 
     IngameBoxWindow();
     ~IngameBoxWindow();
@@ -72,11 +67,6 @@ public:
     bool isOpen() const { return is_open_; }
     void setOpen(bool open) { is_open_ = open; }
     void toggle() { is_open_ = !is_open_; }
-
-    bool isFollowingCursor() const {
-        return state_.control_mode == Domain::PreviewControlMode::FollowCursor;
-    }
-    void setFollowCursor(bool follow);
 
     void setOpenSetOutfitCallback(OpenSetOutfitCallback cb) {
         on_open_set_outfit_ = std::move(cb);
@@ -93,7 +83,7 @@ public:
     void restoreState(const AppLogic::EditorSession& session);
 
 private:
-    void syncLightingFromSettings(const Services::ViewSettings& settings) noexcept;
+    void syncLightingFromSettings(Services::ViewSettings& settings) noexcept;
     void applyPersistedProfile();
     void saveProfileToAppSettings(bool persist_now);
     bool ensureRendererAndFbo(Rendering::MapRenderer* renderer, int fbo_w, int fbo_h);
@@ -104,8 +94,6 @@ private:
                        Rendering::MapRenderer* renderer);
     void renderPlayerLightPopup();
     void renderPreviewLightPopup(Services::ViewSettings& settings);
-    void renderViewportPopup();
-    void renderPlayerSettingsPopup();
 
     // Implemented in IngameBoxWindow.cpp
     int pollKeyboardInput(Domain::ChunkedMap& map,
@@ -125,7 +113,6 @@ private:
                          float img_min_x, float img_min_y,
                          float disp_w, float disp_h);
     void renderStatusBar(const Domain::Position& active_pos,
-                         bool show_player,
                          float avail_width) const;
 
     bool is_open_ = false;
@@ -133,6 +120,8 @@ private:
     bool last_image_hovered_ = false;
     bool last_window_focused_ = false;
     bool has_last_tick_ = false;
+    bool has_last_synced_cursor_ = false;
+    Domain::Position last_synced_cursor_{0, 0, 7};
 
     Domain::GamePreviewState state_;
 
@@ -147,7 +136,6 @@ private:
     std::array<uint8_t, 4> pressed_ortho_dirs_{};
     size_t pressed_ortho_count_ = 0;
 
-    char nickname_buf_[64]{};
     OpenSetOutfitCallback on_open_set_outfit_;
     Services::AppSettings* app_settings_ = nullptr;
     std::function<void()> on_persist_profile_;

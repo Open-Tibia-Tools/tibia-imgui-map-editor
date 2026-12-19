@@ -1,14 +1,17 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "Core/OutfitColors.h"
+#include "Core/UiAnimationMode.h"
 #include "Domain/CreatureType.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
+#include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/SetOutfitDialogInternal.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
@@ -26,29 +29,37 @@ namespace {
 
 using namespace SetOutfitDetail;
 
-constexpr const char *kModalId = "Set Outfit###SetOutfitModal";
+constexpr const char *kModalId = "Player & Outfit###SetOutfitModal";
 constexpr int kPaletteCount = 19 * 7; // 133
 constexpr std::array<const char *, 4> kDirNames = {"North", "East", "South", "West"};
 
+struct SpeedPreset { const char *label; int32_t speed; };
+constexpr std::array<SpeedPreset, 6> kSpeedPresets = {{
+    {"Lvl 1 (220)", 220}, {"Lvl 50 (318)", 318}, {"Lvl 100 (418)", 418},
+    {"Lvl 200 (618)", 618}, {"Haste (650)", 650}, {"GM (1000)", 1000}
+}};
+
 } // namespace
 
-void SetOutfitDialog::open(const Domain::Outfit &current,
+void SetOutfitDialog::open(const Domain::PreviewPlayerProfile &current,
                            Services::ClientDataService *client_data,
                            Services::SpriteManager *sprite_manager,
                            ApplyCallback on_apply) {
-  draft_ = current;
-  draft_.lookItem = 0;
+  draft_profile_ = current;
+  draft_profile_.outfit.lookItem = 0;
+  draft_profile_.speed = std::clamp(draft_profile_.speed, 10, 1500);
+  last_mount_id_ = draft_profile_.outfit.lookMount;
+  ::MapEditor::Utils::copyTruncate(nickname_buf_, draft_profile_.nickname.c_str());
   client_data_ = client_data;
   sprite_manager_ = sprite_manager;
   on_apply_ = std::move(on_apply);
   is_open_ = true;
   should_open_ = true;
-  show_all_mounts_ = false;
   dir_ = 2;
-  animate_walk_ = false;
   selected_part_ = 0;
   search_buf_[0] = '\0';
   opened_time_ms_ = nowMs();
+  last_hovered_card_key_ = -1;
   last_filter_kind_ = -1;
   last_filter_key_.clear();
   rebuildEntries();
@@ -62,7 +73,6 @@ void SetOutfitDialog::close() {
 void SetOutfitDialog::rebuildEntries() {
   outfits_.clear();
   mounts_.clear();
-  all_mount_candidates_.clear();
   if (!client_data_) {
     return;
   }
@@ -86,11 +96,7 @@ void SetOutfitDialog::rebuildEntries() {
         label = it->second;
       }
     }
-    OutfitEntry entry{id, label, toLowerAscii(label)};
-    if (data.pattern_z <= 1) {
-      all_mount_candidates_.push_back(entry);
-    }
-    outfits_.push_back(std::move(entry));
+    outfits_.push_back(OutfitEntry{id, label, toLowerAscii(label)});
   }
 
   const auto &catalog = client_data_->getMounts();
@@ -105,7 +111,6 @@ void SetOutfitDialog::rebuildEntries() {
   auto by_id = [](const OutfitEntry &a, const OutfitEntry &b) { return a.id < b.id; };
   std::sort(outfits_.begin(), outfits_.end(), by_id);
   std::sort(mounts_.begin(), mounts_.end(), by_id);
-  std::sort(all_mount_candidates_.begin(), all_mount_candidates_.end(), by_id);
 }
 
 void SetOutfitDialog::render() {
@@ -120,8 +125,8 @@ void SetOutfitDialog::render() {
   Typography::ScopedFont body_font(Typography::Role::Body);
   ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(),
                           ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(900.0f, 520.0f), ImGuiCond_Appearing);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(760.0f, 440.0f),
+  ImGui::SetNextWindowSize(ImVec2(1020.0f, 580.0f), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints(ImVec2(860.0f, 480.0f),
                                       ImVec2(FLT_MAX, FLT_MAX));
 
   bool popup_open = is_open_;
@@ -140,12 +145,15 @@ void SetOutfitDialog::render() {
           sprite_manager_->getGeneration());
     }
     const float body_h = std::max(
-        220.0f,
+        260.0f,
         ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() - 14.0f);
     const float sp = ImGui::GetStyle().ItemSpacing.x;
-    renderLeftColumn(196.0f, body_h);
+    const float mid_col_w = std::max(
+        380.0f,
+        calcOutfitPartRowMinWidth() + ImGui::GetStyle().WindowPadding.x * 2.0f + 8.0f);
+    renderLeftColumn(206.0f, body_h);
     ImGui::SameLine(0.0f, sp);
-    renderMiddleColumn(326.0f, body_h);
+    renderMiddleColumn(mid_col_w, body_h);
     ImGui::SameLine(0.0f, sp);
     renderRightColumn(body_h);
     renderFooter();
@@ -168,9 +176,12 @@ void SetOutfitDialog::renderLeftColumn(float col_w, float col_h) {
   ImDrawList *dl = ImGui::GetWindowDrawList();
   drawCheckerBackdrop(dl, box_min, box_max, 16.0f);
   const int64_t elapsed_ms = std::max<int64_t>(0, nowMs() - opened_time_ms_);
+  const bool animate_preview =
+      !app_settings_ || app_settings_->uiAnimationMode != UiAnimationMode::Off;
   drawFittedTexture(
       dl,
-      resolvePreviewTexture(draft_, dir_, animate_walk_, elapsed_ms, client_data_, sprite_manager_),
+      resolvePreviewTexture(draft_profile_.outfit, dir_, animate_preview,
+                            elapsed_ms, client_data_, sprite_manager_),
       box_min, box_max, 6.0f);
   ImGui::Dummy(ImVec2(kPreviewSz, kPreviewSz));
   ImGui::Spacing();
@@ -194,38 +205,54 @@ void SetOutfitDialog::renderLeftColumn(float col_w, float col_h) {
   }
   Utils::SetTooltipOnHover("Rotate right", ImGuiHoveredFlags_AllowWhenDisabled);
 
-  ImGui::Checkbox("Animate Walk", &animate_walk_);
   ImGui::Separator();
 
-  bool addon1 = (draft_.lookAddons & 1u) != 0;
-  bool addon2 = (draft_.lookAddons & 2u) != 0;
+  auto &outfit = draft_profile_.outfit;
+  bool addon1 = (outfit.lookAddons & 1u) != 0;
+  bool addon2 = (outfit.lookAddons & 2u) != 0;
   if (ImGui::Checkbox("Addon 1", &addon1)) {
-    draft_.lookAddons = static_cast<uint16_t>(
-        addon1 ? (draft_.lookAddons | 1u) : (draft_.lookAddons & ~1u));
+    outfit.lookAddons = static_cast<uint16_t>(
+        addon1 ? (outfit.lookAddons | 1u) : (outfit.lookAddons & ~1u));
   }
   if (ImGui::Checkbox("Addon 2", &addon2)) {
-    draft_.lookAddons = static_cast<uint16_t>(
-        addon2 ? (draft_.lookAddons | 2u) : (draft_.lookAddons & ~2u));
+    outfit.lookAddons = static_cast<uint16_t>(
+        addon2 ? (outfit.lookAddons | 2u) : (outfit.lookAddons & ~2u));
+  }
+
+  bool has_mount = (outfit.lookMount != 0);
+  const bool can_mount = has_mount || last_mount_id_ != 0 || !mounts_.empty();
+  ImGui::BeginDisabled(!can_mount);
+  if (ImGui::Checkbox("Mount", &has_mount)) {
+    if (has_mount) {
+      outfit.lookMount = (last_mount_id_ != 0) ? last_mount_id_
+                                               : (!mounts_.empty() ? mounts_.front().id : 0);
+    } else {
+      if (outfit.lookMount != 0) {
+        last_mount_id_ = outfit.lookMount;
+      }
+      outfit.lookMount = 0;
+    }
+  }
+  ImGui::EndDisabled();
+  if (!can_mount) {
+    Utils::SetTooltipOnHover("No mounts available for this client",
+                             ImGuiHoveredFlags_AllowWhenDisabled);
   }
 
   ImGui::Separator();
-  if (draft_.lookMount != 0) {
-    const auto *md = client_data_ ? client_data_->getMountByClientId(draft_.lookMount) : nullptr;
-    const std::string mount_lbl = (md && !md->name.empty())
-        ? std::format("Mount: {} (#{})", md->name, draft_.lookMount)
-        : std::format("Mount: #{}", draft_.lookMount);
-    ImGui::TextWrapped("%s", mount_lbl.c_str());
-    if (ImGui::Button("Clear Mount", ImVec2(-FLT_MIN, 0.0f))) {
-      draft_.lookMount = 0;
-    }
-  } else {
-    ImGui::TextColored(SemanticColors::MutedText(), "Mount: None");
-  }
-  ImGui::Spacing();
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
     ImGui::TextColored(SemanticColors::MutedText(), "%s",
-                       std::format("LookType: {}", draft_.lookType).c_str());
+                       std::format("LookType: {}", outfit.lookType).c_str());
+    if (outfit.lookMount != 0) {
+      const auto *md = client_data_ ? client_data_->getMountByClientId(outfit.lookMount) : nullptr;
+      const std::string mount_lbl = (md && !md->name.empty())
+          ? std::format("Mount: {} (#{})", md->name, outfit.lookMount)
+          : std::format("Mount: #{}", outfit.lookMount);
+      ImGui::TextWrapped("%s", mount_lbl.c_str());
+    } else {
+      ImGui::TextColored(SemanticColors::MutedText(), "Mount: None");
+    }
   }
   ImGui::EndChild();
 }
@@ -234,9 +261,9 @@ void SetOutfitDialog::renderMiddleColumn(float col_w, float col_h) {
   ImGui::BeginChild("##OutfitMidCol", ImVec2(col_w, col_h), ImGuiChildFlags_Borders);
   ImGui::TextColored(SemanticColors::HeaderText(), "Outfit Colors");
   ImGui::Spacing();
-  drawOutfitPalette(draft_, selected_part_);
+  drawOutfitPalette(draft_profile_.outfit, selected_part_);
   ImGui::Spacing();
-  const uint16_t active_col = outfitPartRef(draft_, selected_part_);
+  const uint16_t active_col = outfitPartRef(draft_profile_.outfit, selected_part_);
   const uint8_t cur_idx = static_cast<uint8_t>(std::min<uint16_t>(active_col, kPaletteCount - 1));
   ImGui::TextColored(SemanticColors::MutedText(), "%s",
                      std::format("Selected: #{} (#{:06X})", cur_idx,
@@ -245,12 +272,58 @@ void SetOutfitDialog::renderMiddleColumn(float col_w, float col_h) {
   if (ImGui::Button(ICON_FA_SHUFFLE " Randomize", ImVec2(-FLT_MIN, 0.0f))) {
     thread_local std::mt19937 rng{std::random_device{}()};
     std::uniform_int_distribution<int> dist(0, kPaletteCount - 1);
-    draft_.lookHead = static_cast<uint16_t>(dist(rng));
-    draft_.lookBody = static_cast<uint16_t>(dist(rng));
-    draft_.lookLegs = static_cast<uint16_t>(dist(rng));
-    draft_.lookFeet = static_cast<uint16_t>(dist(rng));
+    draft_profile_.outfit.lookHead = static_cast<uint16_t>(dist(rng));
+    draft_profile_.outfit.lookBody = static_cast<uint16_t>(dist(rng));
+    draft_profile_.outfit.lookLegs = static_cast<uint16_t>(dist(rng));
+    draft_profile_.outfit.lookFeet = static_cast<uint16_t>(dist(rng));
   }
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+  renderPlayerSettingsSection();
   ImGui::EndChild();
+}
+
+void SetOutfitDialog::renderPlayerSettingsSection() {
+  ImGui::TextColored(SemanticColors::HeaderText(), "Player Settings");
+  ImGui::Spacing();
+
+  const float input_w = std::max(140.0f, ImGui::GetContentRegionAvail().x - 132.0f);
+  ImGui::SetNextItemWidth(input_w);
+  if (ImGui::InputText("Nickname", nickname_buf_, sizeof(nickname_buf_))) {
+    draft_profile_.nickname = nickname_buf_;
+  }
+
+  const char *cur_speed_label = "Custom";
+  for (const auto &preset : kSpeedPresets) {
+    if (draft_profile_.speed == preset.speed) {
+      cur_speed_label = preset.label;
+      break;
+    }
+  }
+  ImGui::SetNextItemWidth(input_w);
+  if (ImGui::BeginCombo("Speed Preset", cur_speed_label)) {
+    for (size_t i = 0; i < kSpeedPresets.size(); ++i) {
+      const bool selected = (draft_profile_.speed == kSpeedPresets[i].speed);
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(kSpeedPresets[i].label, selected)) {
+        draft_profile_.speed = kSpeedPresets[i].speed;
+      }
+      if (selected) ImGui::SetItemDefaultFocus();
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+
+  int speed_val = draft_profile_.speed;
+  ImGui::SetNextItemWidth(input_w);
+  if (ImGui::InputInt("Speed (10-1500)", &speed_val, 10, 50)) {
+    draft_profile_.speed = std::clamp(speed_val, 10, 1500);
+  }
+  ImGui::Spacing();
+  ImGui::Checkbox("Show Nameplate", &draft_profile_.show_nameplate);
+  ImGui::SameLine();
+  ImGui::Checkbox("Show HP/Mana Bars", &draft_profile_.show_bars);
 }
 
 void SetOutfitDialog::renderRightColumn(float col_h) {
@@ -279,27 +352,13 @@ void SetOutfitDialog::renderRightColumn(float col_h) {
 void SetOutfitDialog::renderBrowserGrid(int mode) {
   const bool is_mount = (mode == 1);
   const float sp = ImGui::GetStyle().ItemSpacing.x;
-  if (is_mount) {
-    ImGui::BeginDisabled(draft_.lookMount == 0);
-    if (ImGui::Button("Clear Mount")) draft_.lookMount = 0;
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Checkbox("Show All", &show_all_mounts_);
-    Utils::SetTooltipOnHover(
-        "Include all non-outfit lookTypes (for custom or newer mounts not listed in mounts.xml)");
-  }
-  const auto &source = is_mount
-      ? (show_all_mounts_ ? all_mount_candidates_ : mounts_)
-      : outfits_;
+  const auto &source = is_mount ? mounts_ : outfits_;
   if (!client_data_ || source.empty()) {
-    ImGui::TextWrapped("%s",
-                       is_mount
-                           ? "No mounts found for this client (enable Show All for custom lookTypes)."
-                           : "No outfits loaded.");
+    ImGui::TextWrapped("%s", is_mount ? "No mounts available for this client." : "No outfits loaded.");
     return;
   }
 
-  const int filter_kind = is_mount ? (show_all_mounts_ ? 2 : 1) : 0;
+  const int filter_kind = is_mount ? 1 : 0;
   const std::string filter_lower = toLowerAscii(search_buf_);
   if (last_filter_kind_ != filter_kind || last_filter_key_ != filter_lower) {
     last_filter_kind_ = filter_kind;
@@ -316,6 +375,10 @@ void SetOutfitDialog::renderBrowserGrid(int mode) {
 
   ImGui::BeginChild(is_mount ? "##MountCardsScroll" : "##OutfitCardsScroll",
                     ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+  const UiAnimationMode anim_mode =
+      app_settings_ ? app_settings_->uiAnimationMode : UiAnimationMode::OnHover;
+  const int64_t elapsed_ms = nowMs();
+  int hovered_this_frame = -1;
   constexpr float kCardW = 78.0f;
   constexpr float kThumb = 64.0f;
   const int cols = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + sp) / (kCardW + sp)));
@@ -331,28 +394,35 @@ void SetOutfitDialog::renderBrowserGrid(int mode) {
         if (c > 0) ImGui::SameLine(0.0f, sp);
         ImGui::PushID(static_cast<int>(fi) + mode * 100000);
         const auto &entry = source[filtered_indices_[fi]];
-        Rendering::Texture *tex = nullptr;
-        if (sprite_manager_) {
-          tex = sprite_manager_->getUiSpriteFactory().getOutfitTexture(
-              client_data_->getOutfitData(entry.id), draft_, 2, 0, false);
-        }
-        const bool sel = is_mount ? (draft_.lookMount == entry.id)
-                                  : (draft_.lookType == entry.id);
+        const int card_key = mode * 100000 + static_cast<int>(entry.id);
+        const bool animate_card =
+            (anim_mode == UiAnimationMode::Always) ||
+            (anim_mode == UiAnimationMode::OnHover && card_key == last_hovered_card_key_);
+        Rendering::Texture *tex = resolveBrowserCardTexture(
+            entry.id, draft_profile_.outfit, animate_card, elapsed_ms,
+            client_data_, sprite_manager_);
+        const bool sel = is_mount ? (draft_profile_.outfit.lookMount == entry.id)
+                                  : (draft_profile_.outfit.lookType == entry.id);
         const std::string caption = entry.name.empty() ? std::format("#{}", entry.id) : entry.name;
         const std::string tip = entry.name.empty() ? std::format("ID #{}", entry.id)
                                                    : std::format("#{} - {}", entry.id, entry.name);
         if (drawBrowserCard("##card", tex, caption, tip, kCardW, kThumb, sel)) {
           if (is_mount) {
-            draft_.lookMount = entry.id;
+            draft_profile_.outfit.lookMount = entry.id;
+            last_mount_id_ = entry.id;
           } else {
-            draft_.lookType = entry.id;
-            draft_.lookItem = 0;
+            draft_profile_.outfit.lookType = entry.id;
+            draft_profile_.outfit.lookItem = 0;
           }
+        }
+        if (ImGui::IsItemHovered()) {
+          hovered_this_frame = card_key;
         }
         ImGui::PopID();
       }
     }
   }
+  last_hovered_card_key_ = hovered_this_frame;
   ImGui::EndChild();
 }
 
@@ -371,18 +441,18 @@ void SetOutfitDialog::renderFooter() {
                                 ImGui::GetWindowContentRegionMax().x - (btn_w * 3.0f + sp * 2.0f)));
 
   // Pattern A: [Apply] [OK] [Cancel] with identical sibling width and height.
-  if (ImGui::Button(apply_lbl, ImVec2(btn_w, frame_h)) && on_apply_) on_apply_(draft_);
-  Utils::SetTooltipOnHover("Apply outfit changes without closing");
+  if (ImGui::Button(apply_lbl, ImVec2(btn_w, frame_h)) && on_apply_) on_apply_(draft_profile_);
+  Utils::SetTooltipOnHover("Apply player and outfit changes without closing");
   ImGui::SameLine();
   {
     ScopedAccentBtn accent(SemanticColors::INFO);
     if (ImGui::Button(ok_lbl, ImVec2(btn_w, frame_h))) {
-      if (on_apply_) on_apply_(draft_);
+      if (on_apply_) on_apply_(draft_profile_);
       close();
       ImGui::CloseCurrentPopup();
     }
   }
-  Utils::SetTooltipOnHover("Apply outfit changes and close");
+  Utils::SetTooltipOnHover("Apply player and outfit changes and close");
   ImGui::SameLine();
   if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h))) {
     close();

@@ -137,18 +137,6 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
           ImGui::Checkbox("Enable Lighting",
                           &view_settings_.map_lighting_enabled);
           ImGui::SameLine();
-          ImGui::SetNextItemWidth(105.0f);
-          if (UI::renderWorldLightPresetCombo(
-                  "##map_light_preset",
-                  view_settings_.map_server_light_intensity,
-                  view_settings_.map_server_light_color)) {
-            view_settings_.map_ambient_light =
-                view_settings_.map_server_light_intensity;
-          }
-          if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-            ImGui::SetTooltip("Server World Light Preset");
-          }
-          ImGui::SameLine();
           ImGui::SetNextItemWidth(90.0f);
           if (ImGui::SliderInt("##srv_int",
                                &view_settings_.map_server_light_intensity,

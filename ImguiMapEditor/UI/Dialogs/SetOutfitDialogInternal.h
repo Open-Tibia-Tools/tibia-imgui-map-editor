@@ -139,54 +139,83 @@ inline bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
 }
 
 inline Rendering::Texture *resolvePreviewTexture(
-    const Domain::Outfit &draft, int dir, bool animate_walk, int64_t elapsed_ms,
+    const Domain::Outfit &draft, int dir, bool animate, int64_t elapsed_ms,
     Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager) {
-  if (!client_data || !sprite_manager) {
-    return nullptr;
-  }
-  auto &factory = sprite_manager->getUiSpriteFactory();
-  if (draft.lookType == 0) {
+  if (!client_data || !sprite_manager || draft.lookType == 0) {
     return nullptr;
   }
   const auto *outfit_data = client_data->getOutfitData(draft.lookType);
+  if (!outfit_data) {
+    return nullptr;
+  }
   const auto *mount_data = (draft.lookMount != 0)
       ? client_data->getOutfitData(draft.lookMount) : nullptr;
-  int body_frame = 0;
-  int mount_frame = 0;
-  bool body_walk = false;
-  bool mount_walk = false;
-  const int ver = client_data->getClientVersionNumber();
-  if (animate_walk && outfit_data) {
-    const auto rf = Rendering::CreatureAnimation::resolveWalkingFrame(
-        *outfit_data, true, false, ver, 205, elapsed_ms, elapsed_ms);
-    body_frame = rf.frame;
-    body_walk = rf.use_walking_group;
+  const auto body_res = Rendering::CreatureAnimation::resolveStandingFrame(
+      *outfit_data, animate, animate ? elapsed_ms : 0);
+  Rendering::ResolvedCreatureFrame mount_res;
+  if (mount_data) {
+    mount_res = Rendering::CreatureAnimation::resolveStandingFrame(
+        *mount_data, animate, animate ? elapsed_ms : 0);
   }
-  if (animate_walk && mount_data) {
-    const auto mf = Rendering::CreatureAnimation::resolveWalkingFrame(
-        *mount_data, true, false, ver, 205, elapsed_ms, elapsed_ms);
-    mount_frame = mf.frame;
-    mount_walk = mf.use_walking_group;
+  return sprite_manager->getUiSpriteFactory().getOutfitTexture(
+      outfit_data, draft, dir, body_res.frame, body_res.use_walking_group,
+      mount_data, mount_res.frame, mount_res.use_walking_group);
+}
+
+inline Rendering::Texture *resolveBrowserCardTexture(
+    uint16_t entry_id, const Domain::Outfit &colors_and_addons,
+    bool animate, int64_t elapsed_ms,
+    Services::ClientDataService *client_data,
+    Services::SpriteManager *sprite_manager) {
+  if (!client_data || !sprite_manager || entry_id == 0) {
+    return nullptr;
   }
-  return factory.getOutfitTexture(outfit_data, draft, dir, body_frame, body_walk,
-                                  mount_data, mount_frame, mount_walk);
+  const auto *data = client_data->getOutfitData(entry_id);
+  if (!data) {
+    return nullptr;
+  }
+  const auto res = Rendering::CreatureAnimation::resolveStandingFrame(
+      *data, animate, animate ? elapsed_ms : 0);
+  return sprite_manager->getUiSpriteFactory().getOutfitTexture(
+      data, colors_and_addons, 2, res.frame, res.use_walking_group);
+}
+
+[[nodiscard]] inline float calcOutfitPartRowMinWidth() noexcept {
+  constexpr std::array<const char *, 4> kPartNames = {"Head", "Primary", "Secondary", "Detail"};
+  constexpr float kPadX = 6.0f;
+  constexpr float kSwatchSz = 10.0f;
+  constexpr float kSwatchGap = 5.0f;
+  constexpr float kBtnGap = 4.0f;
+  float max_label_w = 0.0f;
+  for (const char *lbl : kPartNames) {
+    max_label_w = std::max(max_label_w, ImGui::CalcTextSize(lbl).x);
+  }
+  const float btn_w = std::ceil(kPadX + kSwatchSz + kSwatchGap + max_label_w + kPadX);
+  return btn_w * 4.0f + kBtnGap * 3.0f;
 }
 
 inline void drawOutfitPalette(Domain::Outfit &draft, int &selected_part) {
   constexpr int kCols = 19;
   constexpr int kRows = 7;
   constexpr float kGap = 1.0f;
+  constexpr float kPadX = 6.0f;
+  constexpr float kSwatchSz = 10.0f;
+  constexpr float kSwatchGap = 5.0f;
+  constexpr float kBtnGap = 4.0f;
   constexpr std::array<const char *, 4> kPartNames = {"Head", "Primary", "Secondary", "Detail"};
 
   const float avail_w = ImGui::GetContentRegionAvail().x;
-  const float tab_w = std::floor((avail_w - 12.0f) / 4.0f);
+  const bool single_row = (avail_w >= calcOutfitPartRowMinWidth());
+  const float tab_w = single_row
+      ? std::floor((avail_w - kBtnGap * 3.0f) / 4.0f)
+      : std::floor((avail_w - kBtnGap) / 2.0f);
   const float tab_h = ImGui::GetFrameHeight() + 6.0f;
   ImDrawList *dl = ImGui::GetWindowDrawList();
 
   for (int i = 0; i < 4; ++i) {
     ImGui::PushID(i);
-    if (i > 0) ImGui::SameLine(0.0f, 4.0f);
+    if (single_row ? (i > 0) : ((i % 2) == 1)) ImGui::SameLine(0.0f, kBtnGap);
     const bool active = (selected_part == i);
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     const ImVec2 max_p(pos.x + tab_w, pos.y + tab_h);
@@ -195,12 +224,14 @@ inline void drawOutfitPalette(Domain::Outfit &draft, int &selected_part) {
         ? ImGui::GetColorU32(SemanticColors::BadgeBg(SemanticColors::INFO))
         : ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
     dl->AddRectFilled(pos, max_p, fill_col, 4.0f);
-    const ImVec2 s0(pos.x + 5.0f, pos.y + (tab_h - 10.0f) * 0.5f);
+    const ImVec2 s0(pos.x + kPadX, pos.y + (tab_h - kSwatchSz) * 0.5f);
     const ImVec4 sw = unpackRgb(Rendering::getOutfitColorRGB(static_cast<uint8_t>(outfitPartRef(draft, i))));
-    dl->AddRectFilled(s0, ImVec2(s0.x + 10.0f, s0.y + 10.0f), ImGui::ColorConvertFloat4ToU32(sw));
-    dl->AddRect(s0, ImVec2(s0.x + 10.0f, s0.y + 10.0f), IM_COL32(0, 0, 0, 200));
-    dl->AddText(ImVec2(s0.x + 14.0f, pos.y + (tab_h - ImGui::GetTextLineHeight()) * 0.5f),
+    dl->AddRectFilled(s0, ImVec2(s0.x + kSwatchSz, s0.y + kSwatchSz), ImGui::ColorConvertFloat4ToU32(sw));
+    dl->AddRect(s0, ImVec2(s0.x + kSwatchSz, s0.y + kSwatchSz), IM_COL32(0, 0, 0, 200));
+    dl->PushClipRect(ImVec2(pos.x + 2.0f, pos.y), ImVec2(max_p.x - 2.0f, max_p.y), true);
+    dl->AddText(ImVec2(s0.x + kSwatchSz + kSwatchGap, pos.y + (tab_h - ImGui::GetTextLineHeight()) * 0.5f),
                 ImGui::GetColorU32(ImGuiCol_Text), kPartNames[static_cast<size_t>(i)]);
+    dl->PopClipRect();
     const ImU32 border_col = active
         ? ImGui::GetColorU32(SemanticColors::INFO) : ImGui::GetColorU32(ImGuiCol_Border);
     dl->AddRect(pos, max_p, border_col, 4.0f, 0, active ? 2.0f : 1.0f);

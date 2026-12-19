@@ -146,7 +146,6 @@ public:
   struct IngamePreviewState {
     bool initialized = false;
     bool is_open = false;
-    bool follow_cursor = false;
     int32_t locked_x = 0;
     int32_t locked_y = 0;
     int16_t locked_z = 7;

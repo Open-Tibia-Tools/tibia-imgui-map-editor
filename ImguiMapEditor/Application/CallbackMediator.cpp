@@ -130,10 +130,12 @@ void CallbackMediator::wireAll(Context &ctx) {
     ctx.map_properties->initialize(ctx.versions);
   }
   if (ctx.ingame_box && ctx.set_outfit) {
+    ctx.set_outfit->setAppSettings(ctx.app_settings);
     ctx.ingame_box->setOpenSetOutfitCallback(
-        [d = ctx.set_outfit](const Domain::Outfit &cur, Services::ClientDataService *cd,
+        [d = ctx.set_outfit](const Domain::PreviewPlayerProfile &cur,
+                             Services::ClientDataService *cd,
                              Services::SpriteManager *sm,
-                             std::function<void(const Domain::Outfit &)> on_apply) {
+                             std::function<void(const Domain::PreviewPlayerProfile &)> on_apply) {
           d->open(cur, cd, sm, std::move(on_apply));
         });
   }

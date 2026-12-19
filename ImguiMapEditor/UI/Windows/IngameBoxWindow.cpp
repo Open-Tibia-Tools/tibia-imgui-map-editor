@@ -47,11 +47,6 @@ constexpr std::array<DiagKeyPair, 4> kDiagKeys = {{
     {ImGuiKey_C, ImGuiKey_Keypad3, GP::DIR_SOUTHEAST}
 }};
 
-const char* facingDirLabel(uint8_t dir) noexcept {
-    static constexpr const char* kLabels[4] = {"N", "E", "S", "W"};
-    return (dir < 4) ? kLabels[dir] : "S";
-}
-
 bool isDirKeyDown(uint8_t dir) noexcept {
     const auto& k = kDirKeys[dir];
     return ImGui::IsKeyDown(k.wasd) || ImGui::IsKeyDown(k.arrow) || ImGui::IsKeyDown(k.numpad);
@@ -95,18 +90,17 @@ IngameBoxWindow::IngameBoxWindow()
 
 IngameBoxWindow::~IngameBoxWindow() = default;
 
-void IngameBoxWindow::setFollowCursor(bool follow) {
-    state_.control_mode = follow ? Domain::PreviewControlMode::FollowCursor
-                                 : Domain::PreviewControlMode::PlayerWalk;
-}
-
-void IngameBoxWindow::syncLightingFromSettings(const Services::ViewSettings& settings) noexcept {
+void IngameBoxWindow::syncLightingFromSettings(Services::ViewSettings& settings) noexcept {
+    if (settings.preview_light_sync_with_map) {
+        settings.preview_server_light_intensity = std::clamp(settings.map_server_light_intensity, 0, 255);
+        settings.preview_server_light_color = std::clamp(settings.map_server_light_color, 0, 215);
+        settings.preview_client_ambient_percent = std::clamp(settings.map_client_ambient_percent, 0, 100);
+        settings.preview_ambient_light = settings.preview_server_light_intensity;
+    }
     state_.lighting_enabled = settings.preview_lighting_enabled;
     state_.server_light.intensity = static_cast<uint8_t>(std::clamp(settings.preview_server_light_intensity, 0, 255));
     state_.server_light.color = static_cast<uint8_t>(std::clamp(settings.preview_server_light_color, 0, 215));
     state_.client_ambient_percent = std::clamp(settings.preview_client_ambient_percent, 0, 100);
-    state_.server_preset = detectWorldLightPreset(
-        static_cast<int>(state_.server_light.intensity), static_cast<int>(state_.server_light.color));
 }
 
 bool IngameBoxWindow::ensureRendererAndFbo(Rendering::MapRenderer* renderer, int fbo_w, int fbo_h) {
@@ -149,6 +143,11 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     }
 
     syncLightingFromSettings(settings);
+    if (app_settings_) {
+        state_.floor_fade.fade_duration_ms = std::clamp(app_settings_->previewFloorFadeMs, 0, 1000);
+        state_.floor_fade.shadow_floor_intensity =
+            std::clamp(app_settings_->previewUndergroundShadePercent, 0, 100);
+    }
     state_.is_open = true;
 
     bool* open_ptr = p_open ? p_open : &is_open_;
@@ -178,12 +177,16 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     renderToolbar(settings, clamped_cursor, renderer);
     ImGui::Separator();
 
-    const bool show_player = (state_.control_mode == Domain::PreviewControlMode::PlayerWalk);
-    if (show_player && !state_.player.spawned) {
+    if (!state_.player.spawned) {
         GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor);
         if (renderer_) renderer_->resetFloorFade();
-    } else if (!show_player) {
-        state_.locked_pos = clamped_cursor;
+        last_synced_cursor_ = clamped_cursor;
+        has_last_synced_cursor_ = true;
+    } else if (state_.sync_with_editor_camera &&
+               (!has_last_synced_cursor_ || clamped_cursor != last_synced_cursor_)) {
+        GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor);
+        last_synced_cursor_ = clamped_cursor;
+        has_last_synced_cursor_ = true;
     }
 
     if (!map || !renderer) {
@@ -199,10 +202,8 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     const int client_version = client_data ? client_data->getClientVersionNumber() : 0;
 
     // Poll keyboard before simulation & render for zero 1-frame input lag.
-    const int held_dir = show_player
-        ? pollKeyboardInput(*map, client_data, client_version,
-                            last_image_hovered_, last_window_focused_)
-        : -1;
+    const int held_dir = pollKeyboardInput(*map, client_data, client_version,
+                                           last_image_hovered_, last_window_focused_);
 
     const auto now = std::chrono::steady_clock::now();
     const int64_t dt_ms = has_last_tick_
@@ -211,9 +212,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     last_tick_ = now;
     has_last_tick_ = true;
 
-    if (show_player) {
-        GP::PreviewPlayerSimulator::update(state_, *map, client_data, client_version, dt_ms, held_dir);
-    }
+    GP::PreviewPlayerSimulator::update(state_, *map, client_data, client_version, dt_ms, held_dir);
 
     Rendering::AnimationTicks effective_ticks;
     if (anim_ticks != nullptr) {
@@ -230,15 +229,12 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
     const float canvas_h = std::max(1.0f, avail.y - status_bar_h);
 
     const Domain::ViewportConfig clean_vp = Domain::sanitizeViewportConfig(state_.viewport);
-    float disp_w = canvas_w, disp_h = canvas_h, pad_x = 0.0f, pad_y = 0.0f;
-    if (clean_vp.aspect_mode == Domain::ViewportAspectMode::Classic) {
-        const float scale = std::min(canvas_w / static_cast<float>(clean_vp.visible_width),
-                                     canvas_h / static_cast<float>(clean_vp.visible_height));
-        disp_w = std::max(1.0f, static_cast<float>(clean_vp.visible_width) * scale);
-        disp_h = std::max(1.0f, static_cast<float>(clean_vp.visible_height) * scale);
-        pad_x = (canvas_w - disp_w) * 0.5f;
-        pad_y = (canvas_h - disp_h) * 0.5f;
-    }
+    const float scale = std::min(canvas_w / static_cast<float>(clean_vp.visible_width),
+                                 canvas_h / static_cast<float>(clean_vp.visible_height));
+    const float disp_w = std::max(1.0f, static_cast<float>(clean_vp.visible_width) * scale);
+    const float disp_h = std::max(1.0f, static_cast<float>(clean_vp.visible_height) * scale);
+    const float pad_x = (canvas_w - disp_w) * 0.5f;
+    const float pad_y = (canvas_h - disp_h) * 0.5f;
 
     if (!ensureRendererAndFbo(renderer, 0, 0)) {
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
@@ -255,7 +251,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         const Rendering::FramebufferCrop crop = renderer_->renderGamePreviewToViewport(
-            *map, state_, settings, disp_wi, disp_hi, effective_ticks, show_player);
+            *map, state_, settings, disp_wi, disp_hi, effective_ticks, true);
         fbo_->unbind();
         glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
 
@@ -275,11 +271,9 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         const bool window_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         last_image_hovered_ = image_hovered;
         last_window_focused_ = window_focused;
-        if (show_player) {
-            renderPlayerHud(*map, crop, img_min.x, img_min.y, disp_w, disp_h);
-            handleMouseInput(*map, client_data, client_version, crop,
-                             img_min.x, img_min.y, disp_w, disp_h, image_hovered);
-        }
+        renderPlayerHud(*map, crop, img_min.x, img_min.y, disp_w, disp_h);
+        handleMouseInput(*map, client_data, client_version, crop,
+                         img_min.x, img_min.y, disp_w, disp_h, image_hovered);
         ImGui::SetCursorScreenPos(ImVec2(canvas_origin.x, canvas_origin.y + canvas_h));
     } else {
         last_image_hovered_ = false;
@@ -287,7 +281,7 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         ImGui::TextColored(SC::WARNING, "Initializing preview...");
     }
 
-    renderStatusBar(show_player ? state_.player.pos : state_.locked_pos, show_player, avail.x);
+    renderStatusBar(state_.player.pos, avail.x);
     ImGui::End();
 }
 
@@ -423,31 +417,6 @@ void IngameBoxWindow::renderPlayerHud(const Domain::ChunkedMap& map,
     dl->PopClipRect();
 }
 
-void IngameBoxWindow::renderStatusBar(const Domain::Position& active_pos,
-                                      bool show_player, float avail_width) const {
-    ImGui::Separator();
-    Typography::ScopedFont scoped_font(Typography::Role::Small);
-    const char* light_label = state_.lighting_enabled ? worldLightPresetName(state_.server_preset) : "Off";
-
-    std::string status;
-    if (show_player) {
-        const int elev_px = static_cast<int>(std::lround(state_.player.current_elevation));
-        status = (avail_width >= 520.0f)
-            ? std::format("Pos: ({}, {}, {}) | Dir: {} | Elev: {}px | Light: {}/{} | {}LMB: Walk | RMB: Use",
-                          active_pos.x, active_pos.y, active_pos.z, facingDirLabel(state_.player.direction),
-                          elev_px, light_label, static_cast<int>(state_.server_light.intensity),
-                          state_.player.no_clip ? "No-Clip | " : "")
-            : std::format("({}, {}, {}) | {} | Light: {}{}",
-                          active_pos.x, active_pos.y, active_pos.z, facingDirLabel(state_.player.direction),
-                          light_label, state_.player.no_clip ? " | No-Clip" : "");
-    } else {
-        status = std::format("Cam: ({}, {}, {}) | Light: {}/{} | Follow Cursor",
-                             active_pos.x, active_pos.y, active_pos.z,
-                             light_label, static_cast<int>(state_.server_light.intensity));
-    }
-    ImGui::TextUnformatted(status.c_str());
-}
-
 void IngameBoxWindow::setAppSettings(Services::AppSettings* app_settings, std::function<void()> on_persist) {
     app_settings_ = app_settings;
     on_persist_profile_ = std::move(on_persist);
@@ -459,6 +428,11 @@ void IngameBoxWindow::applyPersistedProfile() {
     state_.player.outfit = app_settings_->previewOutfit;
     state_.player.nickname = app_settings_->previewNickname;
     state_.player.speed = std::clamp(app_settings_->previewSpeed, 10, 1500);
+    state_.player.show_nameplate = app_settings_->previewShowNameplate;
+    state_.player.show_bars = app_settings_->previewShowBars;
+    state_.floor_fade.fade_duration_ms = std::clamp(app_settings_->previewFloorFadeMs, 0, 1000);
+    state_.floor_fade.shadow_floor_intensity =
+        std::clamp(app_settings_->previewUndergroundShadePercent, 0, 100);
 }
 
 void IngameBoxWindow::saveProfileToAppSettings(bool persist_now) {
@@ -466,6 +440,11 @@ void IngameBoxWindow::saveProfileToAppSettings(bool persist_now) {
     app_settings_->previewOutfit = state_.player.outfit;
     app_settings_->previewNickname = state_.player.nickname;
     app_settings_->previewSpeed = std::clamp(state_.player.speed, 10, 1500);
+    app_settings_->previewShowNameplate = state_.player.show_nameplate;
+    app_settings_->previewShowBars = state_.player.show_bars;
+    app_settings_->previewFloorFadeMs = std::clamp(state_.floor_fade.fade_duration_ms, 0, 1000);
+    app_settings_->previewUndergroundShadePercent =
+        std::clamp(state_.floor_fade.shadow_floor_intensity, 0, 100);
     if (persist_now && on_persist_profile_) on_persist_profile_();
 }
 
@@ -474,7 +453,6 @@ void IngameBoxWindow::saveState(AppLogic::EditorSession& session) {
     dst.initialized = true;
     state_.is_open = is_open_;
     dst.is_open = is_open_;
-    dst.follow_cursor = isFollowingCursor();
     dst.locked_x = state_.locked_pos.x;
     dst.locked_y = state_.locked_pos.y;
     dst.locked_z = state_.locked_pos.z;
@@ -492,6 +470,7 @@ void IngameBoxWindow::restoreState(const AppLogic::EditorSession& session) {
     is_open_ = src.is_open;
     state_.is_open = is_open_;
     has_last_tick_ = false;
+    has_last_synced_cursor_ = false;
     pressed_ortho_count_ = 0;
     if (renderer_) renderer_->resetFloorFade();
 }
