@@ -127,8 +127,7 @@ void testDat855AndTemplates() {
 
     const auto [versions, _] = ClientVersionPersistence::loadFromToml(templatesPath);
     auto it = versions.find(855u);
-    require(it != versions.end() && it->second.getDatFormat() == DatFormat::Format86,
-            "Loaded 8.55 ClientVersion must have DatFormat::Format86");
+    require(it != versions.end() && it->second.getDatFormat() == DatFormat::Format86, "Loaded 8.55 must have Format86");
 #endif
 }
 
@@ -159,11 +158,11 @@ void testOtbInvalidRootAndZeroItems(const fs::path& dir) {
 }
 
 void testOtbmIdConverterExtendedV4(const fs::path& dir) {
-    auto mkType = [](uint32_t sid, uint32_t cid, const char* name) {
-        ItemType it; it.server_id = sid; it.client_id = cid; it.name = name; return it;
+    auto mkType = [](uint32_t sid, uint32_t cid, const char* name, ItemGroup grp = ItemGroup::None) {
+        ItemType it; it.server_id = sid; it.client_id = cid; it.group = grp; it.name = name; return it;
     };
     ItemDefinitionStore store;
-    store.setItems({mkType(100, 70004, "ground"), mkType(300, 70002, "plain"),
+    store.setItems({mkType(100, 70004, "ground", ItemGroup::Ground), mkType(300, 70002, "plain"),
                     mkType(400, 70003, "withAttr"), mkType(70000, 70001, "ext")});
 
     ChunkedMap map;
@@ -188,14 +187,17 @@ void testOtbmIdConverterExtendedV4(const fs::path& dir) {
     const auto readClient = OtbmReader::read(clientPath);
     require(readClient.success && readClient.map != nullptr, "Read converted V4 failed");
     const Tile* ct = readClient.map->getTile(Position{100, 100, 7});
-    require(ct != nullptr && ct->getGround() != nullptr, "Converted tile/ground missing");
-    require(ct->getGround()->getServerId() == 70004u,
-            "Inline tile item 100 -> 70004 failed: got " + std::to_string(ct->getGround()->getServerId()));
-    require(ct->getItemCount() == 3, "Expected 3 non-ground items after conversion");
-    require(ct->getItem(0)->getServerId() == 70002u, "300 -> 70002 without AttributeMap failed");
-    require(ct->getItem(1)->getServerId() == 70003u && ct->getItem(1)->getActionId() == 555u,
+    require(ct != nullptr && !ct->hasGround() && ct->getItemCount() == 4,
+            "Unknown ChildNode 70004 must remain in items_ (not promoted to ground)");
+    const Item* c0 = ct->getItem(0);
+    require(c0->getServerId() == 70004u && c0->isInvalidOtbmItem() &&
+                c0->getInvalidOtbmData()->kind == InvalidOtbmItemKind::MissingItem &&
+                c0->getInvalidOtbmData()->hasRawNode(),
+            "Converted ChildNode 70004 must stay in items_[0] with preserved rawNode");
+    require(ct->getItem(1)->getServerId() == 70002u, "300 -> 70002 without AttributeMap failed");
+    require(ct->getItem(2)->getServerId() == 70003u && ct->getItem(2)->getActionId() == 555u,
             "400 -> 70003 with pre-existing AttributeMap failed");
-    require(ct->getItem(2)->getServerId() == 70001u, "70000 -> 70001 failed");
+    require(ct->getItem(3)->getServerId() == 70001u, "70000 -> 70001 failed");
 
     const auto toServer = OtbmIdConverter::convert(clientPath, backPath, ConversionDirection::ClientToServer, &store);
     require(toServer.success && toServer.items_converted == 4,
@@ -203,11 +205,12 @@ void testOtbmIdConverterExtendedV4(const fs::path& dir) {
     const auto readBack = OtbmReader::read(backPath);
     require(readBack.success && readBack.map != nullptr, "Read round-trip V4 failed");
     const Tile* bt = readBack.map->getTile(Position{100, 100, 7});
-    require(bt && bt->getGround() && bt->getGround()->getServerId() == 100u, "70004 -> 100 failed");
-    require(bt->getItem(0)->getServerId() == 300u, "70002 -> 300 failed");
-    require(bt->getItem(1)->getServerId() == 400u && bt->getItem(1)->getActionId() == 555u,
+    require(bt && !bt->hasGround() && bt->getItemCount() == 4, "Round-trip tile item count mismatch");
+    require(bt->getItem(0)->getServerId() == 100u, "70004 -> 100 failed");
+    require(bt->getItem(1)->getServerId() == 300u, "70002 -> 300 failed");
+    require(bt->getItem(2)->getServerId() == 400u && bt->getItem(2)->getActionId() == 555u,
             "70003 -> 400 failed");
-    require(bt->getItem(2)->getServerId() == 70000u, "70001 -> 70000 failed");
+    require(bt->getItem(3)->getServerId() == 70000u, "70001 -> 70000 failed");
 }
 
 void testOtbmOversizedStringGuards(const fs::path& dir) {

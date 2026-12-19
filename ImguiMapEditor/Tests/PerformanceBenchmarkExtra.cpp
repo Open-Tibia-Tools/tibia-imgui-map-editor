@@ -280,7 +280,9 @@ void runExtended10PercentBenchmarks(
   // 2. Lighting Golden Reference Capture / Compare
   std::cout << "\n--- Lighting Golden Checks (ambient=96) ---\n";
   settings.map_lighting_enabled = true;
-  settings.map_ambient_light = 96;
+  settings.map_server_light_intensity = 96;
+  settings.map_server_light_color = 215;
+  settings.map_client_ambient_percent = 0;
   settings.show_wall_outline = false;
   ticks.global_ms = 0;
 
@@ -371,7 +373,9 @@ void runExtended10PercentBenchmarks(
   auto runStrokeBench = [&](const std::string &name, Brushes::IBrush *brush,
                             int steps, int step_stride, bool lighting) {
     settings.map_lighting_enabled = lighting;
-    settings.map_ambient_light = 96;
+    settings.map_server_light_intensity = 96;
+    settings.map_server_light_color = 215;
+    settings.map_client_ambient_percent = 0;
     settings.show_wall_outline = false;
     setView(static_cast<float>(hotspot.x), static_cast<float>(hotspot.y), 0.10f,
             7);

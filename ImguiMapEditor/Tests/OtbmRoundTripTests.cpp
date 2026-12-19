@@ -32,6 +32,7 @@ ItemDefinitionStore makeStore() {
   ItemDefinitionStore store;
   ItemType ground;
   ground.server_id = 100;
+  ground.group = MapEditor::Domain::ItemGroup::Ground;
   ground.name = "grass";
 
   ItemType sign;
@@ -94,7 +95,7 @@ void testOtbmRoundTrip() {
   t3->addItem(std::move(tp));
 
   const auto writeRes = OtbmWriter::write(mapPath, original,
-                                          MapEditor::IO::OtbmVersion::V2, &store);
+                                          MapEditor::IO::OtbmVersion::V3, &store);
   require(writeRes.success, ("OtbmWriter failed: " + writeRes.error).c_str());
 
   const auto header = OtbmReader::readHeader(mapPath);
@@ -262,14 +263,13 @@ void testParallelOverlappingTileAreaDeterminism() {
     const auto *t_over = m.getTile(Position{50, 50, 7});
     require(t_over && t_over->getItemCount() == 1,
             "Overlapping tile (50,50,7) missing item");
-    require(t_over->getItem(0)->getActionId() == 1000 + (kAreas - 1) &&
-                t_over->getItem(0)->getText() ==
-                    "Area-" + std::to_string(kAreas - 1),
-            "Non-deterministic merge order on overlapping tile (50,50,7)");
+    require(t_over->getItem(0)->getActionId() == 1000 &&
+                t_over->getItem(0)->getText() == "Area-0",
+            "First-non-empty-wins mismatch on overlapping tile (50,50,7)");
 
     const auto *t_house = m.getTile(Position{52, 50, 7});
-    require(t_house && t_house->getHouseId() == static_cast<uint32_t>(100 + kAreas - 1),
-            "Non-deterministic merge order on overlapping HouseTile (52,50,7)");
+    require(t_house && t_house->getHouseId() == 100u,
+            "First-non-empty-wins mismatch on overlapping HouseTile (52,50,7)");
 
     const auto *t_first = m.getTile(Position{53, 50, 7});
     require(t_first && t_first->getItemCount() == 1 &&
@@ -283,9 +283,9 @@ void testParallelOverlappingTileAreaDeterminism() {
 
     const auto *t_mid = m.getTile(Position{55, 50, 7});
     require(t_mid && t_mid->getItemCount() == 1 &&
-                t_mid->getItem(0)->getActionId() == 2020 &&
-                t_mid->getItem(0)->getText() == "MidLate",
-            "Mid-stream cross-worker overwrite non-deterministic at (55,50,7)");
+                t_mid->getItem(0)->getActionId() == 1010 &&
+                t_mid->getItem(0)->getText() == "MidEarly",
+            "Mid-stream cross-worker first-non-empty-wins mismatch at (55,50,7)");
 
     // Verify shared house_id=500 tile list strictly preserves source-file order
     const auto *h500 = res.map->getHouse(500u);
@@ -348,9 +348,8 @@ void testParallelOverlappingTileAreaDeterminism() {
     } else {
       const auto *t = res.map->getTile(Position{33, 33, 7});
       require(t && t->getItemCount() == 1 &&
-                  t->getItem(0)->getActionId() ==
-                      static_cast<uint16_t>(3000 + area_count - 1),
-              "Boundary OTBM last-write-wins mismatch");
+                  t->getItem(0)->getActionId() == 3000u,
+              "Boundary OTBM first-non-empty-wins mismatch");
     }
   }
 

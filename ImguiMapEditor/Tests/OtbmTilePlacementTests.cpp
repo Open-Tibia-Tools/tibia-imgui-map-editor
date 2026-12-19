@@ -1,0 +1,408 @@
+#include "Domain/ChunkedMap.h"
+#include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/OpaqueTileData.h"
+#include "Domain/Tile.h"
+#include "IO/NodeFileWriter.h"
+#include "IO/Otbm/OtbmReader.h"
+#include "IO/Otbm/OtbmTileItemPlacement.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "OtbmTilePlacementHelpers.h"
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace MapEditor::Domain;
+using namespace MapEditor::IO;
+using OtbmPlacementTest::TempDirGuard;
+using OtbmPlacementTest::countSubsequence;
+using OtbmPlacementTest::makePlacementStore;
+using OtbmPlacementTest::readFileBytes;
+using OtbmPlacementTest::require;
+using OtbmPlacementTest::startTileArea;
+using OtbmPlacementTest::writeMinimalFooter;
+using OtbmPlacementTest::writeMinimalHeader;
+
+// Port of all 15 checks from E:\Github\REDUX-WX\tests\test_otbm_tile_item_placement.cpp
+void testPurePlacementTable() {
+  // 5 TileAttribute checks
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "TileAttr equiv border w/ base");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::PlaceAsGround, "TileAttr ground border base=0");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, false, false, false, false, 0, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on empty");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::TileAttribute, true, false, false, false, 101, 0, false, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "TileAttr non-ground on ground");
+
+  // 10 ChildNode checks
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 101+364");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 357, 101, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode heal 357+359");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 101, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect complex ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, true, false, 357, 101, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect complex border ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, true, 101, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect invalid ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 4526, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode protect foreign ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-equiv border on ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 231, 0, false, true, 231) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on ground");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, false, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode non-ground overlay on empty");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border empty");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode void border w/ items");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::PlaceAsGround, "ChildNode sole equiv border");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, true, false, false, 0, 0, true, true, 101) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode equiv border after item");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, false, false, false, false, 0, 0, true, false, 0) == OtbmTileItemAction::PlaceAsGround, "ChildNode complex ground on empty");
+  require(DecideOtbmTileItemPlacement(OtbmItemSlot::ChildNode, true, false, false, false, 101, 0, true, false, 0) == OtbmTileItemAction::InsertIntoTileItems, "ChildNode ground doodad over ground");
+}
+
+void testGroundlessRailingsVoidAndHealing(const fs::path &dir,
+                                           const ItemDefinitionStore &store) {
+  require(store.getItemTypeByServerId(1571)->border_base_ground_id == 0,
+          "setBorderBaseGroundId must ignore non-ground items");
+  const fs::path p = dir / "placement_end2end.otbm";
+  {
+    NodeFileWriteHandle w(p, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V2);
+    startTileArea(w, 100, 100, 7);
+
+    // (100,100) groundless 1571 railing, (101,100) groundless 1573 railing
+    for (auto [dx, id] : {std::pair<uint8_t, uint16_t>{0, 1571}, {1, 1573}}) {
+      w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+      w.writeU8(dx); w.writeU8(0);
+      w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(id); w.endNode();
+      w.endNode();
+    }
+    // (102,100) non-ground OTBM_ATTR_ITEM (2001) + ground ChildNode (101)
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(2); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(2001);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(101); w.endNode();
+    w.endNode();
+    // (103,100) standalone void border (3140, base=0) stays in items_
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(3); w.writeU8(0);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(3140); w.endNode();
+    w.endNode();
+    // (104,100) legacy base 101 + equiv border 364 -> heals to ground=364, items=[]
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(4); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(364); w.endNode();
+    w.endNode();
+    // (105,100) complex ground 101 (aid=123) + equiv border 364 -> protected!
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(5); w.writeU8(0);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item));
+    w.writeU16(101);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::ActionId)); w.writeU16(123);
+    w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(364); w.endNode();
+    w.endNode();
+    // (106,100) invalid inline ground 9999 + equiv border 364 -> protected!
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(6); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(9999);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(364); w.endNode();
+    w.endNode();
+    // (107,100) non-ground OTBM_ATTR_ITEM (2001) + void border (3140)
+    // and (108,100) two unknown inline OTBM_ATTR_ITEMs (9991, 9992)
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(8); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(9991);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(9992);
+    w.endNode();
+
+    w.endNode(); // TileArea
+    writeMinimalFooter(w);
+  }
+
+  const auto res = OtbmReader::read(p, &store);
+  require(res.success && res.map, "Failed to read placement map: " + res.error);
+  const auto *t1571 = res.map->getTile(Position{100, 100, 7});
+  const auto *t1573 = res.map->getTile(Position{101, 100, 7});
+  require(t1571 && !t1571->hasGround() && t1571->getItemCount() == 1 && t1571->getItem(0)->getServerId() == 1571, "1571 must stay in items_");
+  require(t1573 && !t1573->hasGround() && t1573->getItemCount() == 1 && t1573->getItem(0)->getServerId() == 1573, "1573 must stay in items_");
+
+  const auto *tSwap = res.map->getTile(Position{102, 100, 7});
+  require(tSwap && !tSwap->hasGround() && tSwap->getItemCount() == 2 &&
+              tSwap->getItem(0)->getServerId() == 2001 &&
+              tSwap->getItem(1)->getServerId() == 101,
+          "Redux placement contract: non-ground inline + ground child keeps !hasGround(), items=[2001, 101]");
+
+  const auto *tVoid = res.map->getTile(Position{103, 100, 7});
+  require(tVoid && !tVoid->hasGround() && tVoid->getItemCount() == 1 && tVoid->getItem(0)->getServerId() == 3140,
+          "Standalone void border 3140 must stay in items_");
+
+  const auto *tHeal = res.map->getTile(Position{104, 100, 7});
+  require(tHeal && tHeal->hasGround() && tHeal->getGround()->getServerId() == 364 && tHeal->getItemCount() == 0,
+          "Legacy 101+364 must heal to ground=364, items=[]");
+
+  const auto *tCpx = res.map->getTile(Position{105, 100, 7});
+  require(tCpx && tCpx->hasGround() && tCpx->getGround()->getServerId() == 101 &&
+              tCpx->getGround()->getActionId() == 123 && tCpx->getItemCount() == 1 &&
+              tCpx->getItem(0)->getServerId() == 364,
+          "Complex ground must not be overwritten by equiv border 364");
+
+  const auto *tInv = res.map->getTile(Position{106, 100, 7});
+  require(tInv && tInv->hasGround() && tInv->getGround()->isInvalidOtbmItem() &&
+              tInv->getGround()->getInvalidOtbmData()->kind == InvalidOtbmItemKind::MissingGround &&
+              tInv->getItemCount() == 1 && tInv->getItem(0)->getServerId() == 364,
+          "Invalid inline ground must not be overwritten by equiv border 364");
+
+  const auto *tTwoUnk = res.map->getTile(Position{108, 100, 7});
+  require(tTwoUnk && tTwoUnk->hasGround() && tTwoUnk->getGround()->getServerId() == 9991 &&
+              tTwoUnk->getItemCount() == 1 && tTwoUnk->getItem(0)->getServerId() == 9992,
+          "2nd unknown OTBM_ATTR_ITEM must append to items_.end()");
+}
+
+void testInvalidInlineNoDoubleWriteAndUnknownChild(const fs::path &dir,
+                                                   const ItemDefinitionStore &store) {
+  const fs::path p = dir / "invalid_inline.otbm";
+  {
+    NodeFileWriteHandle w(p, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V2);
+    startTileArea(w, 10, 10, 7);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(0); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(0x5678);
+    // Unknown ChildNode item 0x4321 with nested child node inside
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item));
+    w.writeU16(0x4321);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(2001); w.endNode();
+    w.endNode();
+    w.endNode();
+    w.endNode();
+    writeMinimalFooter(w);
+  }
+
+  const auto r1 = OtbmReader::read(p, &store);
+  require(r1.success && r1.map, "Failed to read invalid_inline.otbm");
+  const auto *t = r1.map->getTile(Position{10, 10, 7});
+  require(t && t->hasGround() && t->getGround()->isInvalidOtbmItem(), "Missing invalid ground");
+  const auto *gInv = t->getGround()->getInvalidOtbmData();
+  require(gInv->kind == InvalidOtbmItemKind::MissingGround, "Expected MissingGround");
+  require(gInv->rawInlineBytes == (std::vector<uint8_t>{0x78, 0x56}),
+          "rawInlineBytes must NOT include leading 0x09 (OTBM_ATTR_ITEM)");
+
+  require(t->getItemCount() == 1 && t->getItem(0)->isInvalidOtbmItem(), "Missing invalid child");
+  const auto *cInv = t->getItem(0)->getInvalidOtbmData();
+  require(cInv->kind == InvalidOtbmItemKind::MissingItem && cInv->hasRawNode() &&
+              cInv->rawNode->children.size() == 1,
+          "Unknown ChildNode must preserve recursive rawNode as MissingItem");
+
+  const fs::path rt = dir / "invalid_inline_rt.otbm";
+  require(OtbmWriter::write(rt, *r1.map, OtbmVersion::V2, &store).success, "RT write failed");
+  const auto rawRt = readFileBytes(rt);
+  require(countSubsequence(rawRt, {0x09, 0x09, 0x78, 0x56}) == 0,
+          "Round-trip double-wrote leading 0x09 before rawInlineBytes!");
+  require(countSubsequence(rawRt, {0x09, 0x78, 0x56}) == 1,
+          "Round-trip must contain exactly one 0x09 0x78 0x56 sequence");
+
+  const auto r2 = OtbmReader::read(rt, &store);
+  require(r2.success && r2.map, "Failed to re-read round-tripped invalid_inline");
+  const auto *t2 = r2.map->getTile(Position{10, 10, 7});
+  require(t2 && t2->getGround()->getServerId() == 0x5678 &&
+              t2->getGround()->getInvalidOtbmData()->rawInlineBytes ==
+                  (std::vector<uint8_t>{0x78, 0x56}) &&
+              t2->getItemCount() == 1 && t2->getItem(0)->getServerId() == 0x4321 &&
+              t2->getItem(0)->getInvalidOtbmData()->rawNode->children.size() == 1,
+          "Round-trip corrupted invalid inline/child payloads");
+}
+
+void testHouseCoordsAndUnknownItemsV1V2(const fs::path &dir,
+                                        const ItemDefinitionStore &store) {
+  // HouseTile house_id==0 rejected, truncated house_id fallback + warning,
+  // coordinate overflow >= 65536 and z > 15 rejected.
+  const fs::path p = dir / "house_and_bounds.otbm";
+  {
+    NodeFileWriteHandle w(p, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V2);
+    startTileArea(w, 100, 100, 7);
+    w.startNode(static_cast<uint8_t>(OtbmNode::HouseTile));
+    w.writeU8(0); w.writeU8(0); w.writeU32(0); // house_id == 0
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::HouseTile));
+    w.writeU8(1); w.writeU8(0); w.writeU8(0xAA); // truncated u32 house_id
+    w.endNode();
+    w.endNode(); // TileArea
+    // x overflow: base_x=65535 + off=1 = 65536
+    startTileArea(w, 65535, 100, 7);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(1); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.endNode();
+    w.endNode();
+    // z > 15
+    startTileArea(w, 100, 100, 16);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(2); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.endNode();
+    w.endNode();
+    writeMinimalFooter(w);
+  }
+  const auto res = OtbmReader::read(p, &store);
+  require(res.success && res.map, "house_and_bounds read failed");
+  require(res.map->getHouse(0) == nullptr, "House(0) must never be created");
+  require(res.map->getTile(Position{100, 100, 7}) &&
+              res.map->getTile(Position{100, 100, 7})->getHouseId() == 0,
+          "house_id=0 tile must become non-house");
+  require(res.map->getTile(Position{101, 100, 7}) &&
+              res.map->getTile(Position{101, 100, 7})->getHouseId() == 0 &&
+              !res.warnings.empty(),
+          "Truncated house_id must fallback to 0 with warning");
+  require(res.map->getTile(Position{0, 100, 7}) == nullptr,
+          "Coordinate overflow must not wrap mod 65536");
+  require(res.map->getTile(Position{102, 100, 16}) == nullptr, "z > 15 must be rejected");
+
+  // Duplicate HouseTile dedup & stale house cleanup on overwrite
+  ChunkedMap hmap;
+  hmap.createNew(64, 64, 1098);
+  const Position hpos{10, 10, 7};
+  auto *ht = hmap.getOrCreateTile(hpos);
+  ht->setHouseId(1);
+  require(hmap.addHouseTile(1, hpos) && !hmap.addHouseTile(1, hpos), "Duplicate addHouseTile must dedup");
+  require(hmap.getHouse(1)->tiles.size() == 1, "House 1 should have 1 tile");
+  require(hmap.addHouseTile(2, hpos), "Overwrite addHouseTile to house 2 failed");
+  require(hmap.getHouse(1)->tiles.empty() && hmap.getHouse(2)->tiles.size() == 1,
+          "Stale house 1 reference must be cleaned on overwrite to house 2");
+  require(!hmap.addHouseTile(0, hpos), "addHouseTile(0) must return false");
+
+  // V1 compact ground (stackable/splash/fluid count=1 emits child OTBM_ITEM) & V1 unknown item
+  ChunkedMap v1map;
+  v1map.createNew(64, 64, 760, static_cast<uint32_t>(OtbmVersion::V1), 1, 1);
+  auto *tv1 = v1map.getOrCreateTile(Position{5, 5, 7});
+  auto gCoin = std::make_unique<Item>(2148, 1);
+  gCoin->setType(store.getItemTypeByServerId(2148));
+  tv1->setGround(std::move(gCoin));
+  auto unkV1 = std::make_unique<Item>(9876, 1);
+  unkV1->setActionId(333);
+  tv1->addItem(std::move(unkV1));
+  const fs::path v1p = dir / "v1_rules.otbm";
+  require(OtbmWriter::write(v1p, v1map, OtbmVersion::V1, &store).success, "V1 write failed");
+  const auto v1Bytes = readFileBytes(v1p);
+  // Unknown item 9876 (0x94, 0x26) must be immediately followed by ActionId (0x04), NOT bogus 0x01!
+  require(countSubsequence(v1Bytes, {0x94, 0x26, 0x04}) == 1 &&
+              countSubsequence(v1Bytes, {0x94, 0x26, 0x01}) == 0,
+          "V1 unknown item must NOT emit bogus 0x01 inline count");
+  // Stackable 2148 (0x64, 0x08) must emit as ChildNode OTBM_ITEM (0x06, 0x64, 0x08, 0x01)
+  require(countSubsequence(v1Bytes, {0xFE, 0x06, 0x64, 0x08, 0x01, 0xFF}) == 1,
+          "V1 compact stackable ground must emit child OTBM_ITEM with count");
+
+  const auto v1Read = OtbmReader::read(v1p, &store);
+  require(v1Read.success && v1Read.map, "V1 read failed");
+  const auto *v1t = v1Read.map->getTile(Position{5, 5, 7});
+  require(v1t && v1t->getItemCount() == 2, "V1 items missing");
+  bool sawUnkAid = false;
+  for (const auto &it : v1t->getItems()) {
+    if (it->getServerId() == 9876 && it->getActionId() == 333) sawUnkAid = true;
+  }
+  require(sawUnkAid, "V1 unknown item read must not eat ActionId 333");
+
+  // V2+ compact ground count == 0 round-trips as 0
+  ChunkedMap v2c;
+  v2c.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V2), 3, 57);
+  auto *tv2 = v2c.getOrCreateTile(Position{6, 6, 7});
+  auto gZero = std::make_unique<Item>(101, 0);
+  gZero->setType(store.getItemTypeByServerId(101));
+  tv2->setGround(std::move(gZero));
+  const fs::path v2p = dir / "v2_count0.otbm";
+  require(OtbmWriter::write(v2p, v2c, OtbmVersion::V2, &store).success, "V2 count=0 write failed");
+  const auto v2r = OtbmReader::read(v2p, &store);
+  require(v2r.success && v2r.map && v2r.map->getTile(Position{6, 6, 7})->getGround()->getCount() == 0,
+          "V2+ compact ground count=0 must round-trip as 0");
+}
+
+void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
+                                           const ItemDefinitionStore &store) {
+  // OTBM_TILE_ZONE V1-V4 preserved recursively as opaque
+  const fs::path zOpaque = dir / "zone_v4_opaque.otbm";
+  {
+    NodeFileWriteHandle w(zOpaque, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V4);
+    startTileArea(w, 20, 20, 7);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(0); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::TileFlags)); w.writeU32(0x01u | (1u << 12));
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::TileFlags)); w.writeU32(0x04u | (1u << 13));
+    w.startNode(static_cast<uint8_t>(OtbmNode::TileZone));
+    w.writeU16(1); w.writeU16(7);
+    w.startNode(25); w.writeU8(0x5A); w.endNode();
+    w.endNode();
+    w.endNode();
+    w.endNode();
+    writeMinimalFooter(w);
+  }
+  const auto zr4 = OtbmReader::read(zOpaque, &store);
+  require(zr4.success && zr4.map, "V4 zone opaque read failed");
+  const auto *zt4 = zr4.map->getTile(Position{20, 20, 7});
+  require(zt4 && zt4->getZoneIds().empty() && zt4->getOpaqueData() &&
+              zt4->getOpaqueData()->opaqueChildNodes.size() == 1 &&
+              zt4->getOpaqueData()->opaqueChildNodes[0].children.size() == 1,
+          "V4 TileZone must be preserved recursively as opaque");
+  require(zt4->hasFlag(TileFlag::ProtectionZone) && zt4->hasFlag(TileFlag::NoPvp) &&
+              zt4->getOpaqueData()->unknownMapFlags == ((1u << 12) | (1u << 13)),
+          "Duplicate OTBM_ATTR_TILE_FLAGS must OR known and unknown bits");
+
+  // hasSameState distinguishes opaque_data
+  Tile a(Position{1, 1, 7}), b(Position{1, 1, 7});
+  a.orUnknownMapFlags(1u << 10);
+  require(!a.hasSameState(&b), "hasSameState must distinguish opaque_data");
+
+  // V5 TileZone sorted/deduped, rejects zoneId == 0, warns saving zoned map to V1-V4
+  const fs::path zV5 = dir / "zone_v5.otbm";
+  {
+    NodeFileWriteHandle w(zV5, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V5);
+    startTileArea(w, 20, 20, 7);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(0); w.writeU8(0);
+    w.startNode(static_cast<uint8_t>(OtbmNode::TileZone));
+    w.writeU16(4); w.writeU16(42); w.writeU16(0); w.writeU16(7); w.writeU16(42);
+    w.endNode();
+    w.endNode();
+    w.endNode();
+    writeMinimalFooter(w);
+  }
+  const auto zr5 = OtbmReader::read(zV5, &store);
+  require(zr5.success && zr5.map, "V5 zone read failed");
+  const auto &zids = zr5.map->getTile(Position{20, 20, 7})->getZoneIds();
+  require(zids == (std::vector<uint16_t>{7, 42}), "V5 zones must be sorted, deduped, reject 0");
+  const auto wZonedV2 = OtbmWriter::write(dir / "zoned_v2.otbm", *zr5.map, OtbmVersion::V2, &store);
+  require(wZonedV2.success && !wZonedV2.warnings.empty(),
+          "Saving zoned map to V2 must emit a warning");
+
+  // Bare empty allocated tiles skipped on save; non-V4 ground_id > 0xFFFF emits warning
+  ChunkedMap emptyAndExt;
+  emptyAndExt.createNew(64, 64, 1098, static_cast<uint32_t>(OtbmVersion::V2), 3, 57);
+  (void)emptyAndExt.getOrCreateTile(Position{1, 1, 7});
+  auto *extT = emptyAndExt.getOrCreateTile(Position{2, 2, 7});
+  auto eg = std::make_unique<Item>(70000);
+  eg->setType(store.getItemTypeByServerId(70000));
+  extT->setGround(std::move(eg));
+  const auto wExt = OtbmWriter::write(dir / "empty_and_ext.otbm", emptyAndExt, OtbmVersion::V2, &store);
+  require(wExt.success && wExt.tiles_written == 1 && !wExt.warnings.empty(),
+          "Empty tile must be skipped and non-V4 ground_id > 0xFFFF must emit warning");
+}
+
+} // namespace
+
+int main() {
+  try {
+    TempDirGuard tmp("tme-otbm-tile-placement-tests");
+    const ItemDefinitionStore store = makePlacementStore();
+    testPurePlacementTable();
+    testGroundlessRailingsVoidAndHealing(tmp.path, store);
+    testInvalidInlineNoDoubleWriteAndUnknownChild(tmp.path, store);
+    testHouseCoordsAndUnknownItemsV1V2(tmp.path, store);
+    testZonesFlagsEmptyTileAndNonV4Ground(tmp.path, store);
+    std::cout << "OtbmTilePlacementTests PASSED\n";
+    return 0;
+  } catch (const std::exception &e) {
+    std::cerr << "OtbmTilePlacementTests FAILED: " << e.what() << "\n";
+    return 1;
+  }
+}

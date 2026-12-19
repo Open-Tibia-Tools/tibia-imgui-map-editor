@@ -63,6 +63,7 @@ ItemDefinitionStore makeStore() {
     ItemType ground;
     ground.server_id = 100;
     ground.client_id = 1000;
+    ground.group = ItemGroup::Ground;
     ground.name = "grass";
 
     ItemType rune;

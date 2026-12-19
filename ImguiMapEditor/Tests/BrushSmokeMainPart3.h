@@ -277,7 +277,8 @@
             "spawn state was not preserved");
 
     const fs::path otbmPath = tempDir / "brush-smoke.otbm";
-    const auto writeResult = MapEditor::IO::OtbmWriter::write(otbmPath, map);
+    const auto writeResult = MapEditor::IO::OtbmWriter::write(
+        otbmPath, map, MapEditor::IO::OtbmVersion::V3);
     require(writeResult.success, "OTBM write failed");
     const auto readResult = MapEditor::IO::OtbmReader::read(otbmPath);
     require(readResult.success && readResult.map != nullptr,

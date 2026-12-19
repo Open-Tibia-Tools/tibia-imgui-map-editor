@@ -484,7 +484,9 @@ int main(int argc, char **argv) {
   });
 
   settings.map_lighting_enabled = true;
-  settings.map_ambient_light = 128;
+  settings.map_server_light_intensity = 128;
+  settings.map_server_light_color = 215;
+  settings.map_client_ambient_percent = 0;
   settings.show_wall_outline = true;
   runLoop("R6 Lighting + WallOutline 100% pan", 30, [&](int i) {
     setView(static_cast<float>(hotspot.x - 60 + i * 4), static_cast<float>(hotspot.y - 30 + i * 2), 1.0f, 7);
