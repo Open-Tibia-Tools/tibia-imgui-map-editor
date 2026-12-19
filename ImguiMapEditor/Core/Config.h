@@ -48,6 +48,8 @@ inline constexpr struct {
 
 // Thresholds
 inline constexpr float ANIMATION_ZOOM_THRESHOLD = 0.2f;
+inline constexpr float MAX_TILE_ELEVATION = 24.0f;
+inline constexpr uint32_t LEGACY_ITEM_FRAME_MS = 500u;
 inline constexpr float GHOST_ITEM_ALPHA = 0.5f;
 inline constexpr int GHOST_ALPHA_INT = 128;
 inline constexpr float DEFAULT_SHADE_ALPHA = 0.5f;

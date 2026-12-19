@@ -30,6 +30,8 @@ struct AnimatedPatch {
   uint16_t cell_index = 0;         // cy * width + cx
   uint32_t sprite_id_offset = 0;
   uint32_t current_sprite_id = 0;
+  uint16_t last_pixel_w = 32;
+  uint16_t last_pixel_h = 32;
 };
 
 /**
@@ -51,6 +53,9 @@ struct CreatureAnimatedPatch {
   uint8_t body = 0;
   uint8_t legs = 0;
   uint8_t feet = 0;
+  bool use_walking_group = false;
+  uint16_t last_pixel_w = 32;
+  uint16_t last_pixel_h = 32;
   uint32_t current_lut_id = 0;
 };
 

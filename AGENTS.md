@@ -71,12 +71,12 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
 
 - **App-scoped vs Session-scoped**:
   - `Application` owns app-scoped state: `SettingsRegistry` (loaded in `initializePlatform()` — `initializeServices()` is unused), `ClientVersionManager`, `RenderingManager`, `MapTabManager`, `BrushSystem`, `UIComponentContainer`, `DialogContainer`, `SessionLifecycleManager`, `SessionWiringService`.
-  - `EditorSession` (one per open tab) owns `Domain::MapInstance` (`ChunkedMap`, `HistoryManager`, path/dirty state), `SelectionService`, plus per-tab `ViewState`, `MinimapState`, `IngamePreviewState`, `BrowseTileState`, `CreatureSimulator`, and `PreviewService`.
+  - `EditorSession` (one per open tab) owns `Domain::MapInstance` (`ChunkedMap`, `HistoryManager`, path/dirty state), `SelectionService`, plus per-tab `ViewState`, `MinimapState`, `IngamePreviewState`, `BrowseTileState`, and `PreviewService`.
   - **GPU state is decoupled from `EditorSession`**: `RenderState` lives in `RenderingManager` keyed by `SessionID`. `MapRenderer` is shared across tabs.
 - **Smart pointers & RAII**: `std::unique_ptr` for sole ownership, `std::shared_ptr` only when truly shared, raw pointers/refs strictly non-owning. Never manage raw `GLuint` manually — reuse `Rendering/Core/GLHandle.h`, `SyncHandle.h`, `Texture`, `Shader`, `VertexArray`, `Framebuffer`, `PixelBufferObject`.
 - **Main loop (`Application::run()`)**:
   1. `platform_manager_.update()` — polls events; skips frame if display is unavailable.
-  2. `update()` — `version_manager_.update()` (drains `SpriteAsyncLoader::process()`), `search_controller->processAsyncSearch()`, `state_manager_.update()` (runs startup or `SimulationController`).
+  2. `update()` — `version_manager_.update()` (drains `SpriteAsyncLoader::process()`), `search_controller->processAsyncSearch()`, `state_manager_.update()`.
   3. `render()` — `RenderOrchestrator::render(ctx)` (ImGui frame, `MainWindow::renderEditor()` → `MapPanel` → `MapRenderer` + `OverlayManager`, dialogs, notifications, swap).
   4. `processDeferredActions()` & `map_operations->processPendingMapLoad()` — **never** destroy a tab/session or reload a map directly inside the render loop; defer to post-render.
 - **Wiring patterns**:

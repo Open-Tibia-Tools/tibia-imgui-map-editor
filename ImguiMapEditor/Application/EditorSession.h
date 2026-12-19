@@ -3,7 +3,6 @@
 #include "Domain/MapInstance.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
-#include "Services/CreatureSimulator.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
 #include <filesystem>
@@ -171,11 +170,6 @@ public:
   // NOTE: getRenderState() removed. Pass SessionID to RenderOrchestrator
   // instead.
 
-  // Logic state
-  Services::CreatureSimulator &getCreatureSimulator() {
-    return creature_simulator_;
-  }
-
   // Preview service (centralized preview system)
   Services::Preview::PreviewService &getPreviewService() {
     return preview_service_;
@@ -201,9 +195,6 @@ private:
   BrowseTileState browse_tile_state_;
 
   // RenderState is now managed by RenderingManager via SessionID
-
-  // Logic state
-  Services::CreatureSimulator creature_simulator_;
 
   // Preview service
   Services::Preview::PreviewService preview_service_;

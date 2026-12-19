@@ -7,7 +7,6 @@
 #include "Rendering/Resources/TextureAtlas.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/ClientDataService.h"
-#include "Services/CreatureSimulator.h"
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -27,7 +26,7 @@ TileRenderer::TileRenderer(SpriteBatch &sprite_batch,
       view_settings_(view_settings),
       item_renderer_(emitter_, sprite_manager, client_data),
       ground_renderer_(item_renderer_, client_data),
-      creature_renderer_(emitter_, sprite_manager, client_data),
+      creature_renderer_(emitter_, sprite_manager, client_data, &item_renderer_),
       spawn_overlay_renderer_(sprite_batch, sprite_manager) {}
 
 void TileRenderer::queueTile(const Domain::Tile &tile, float screen_x,
@@ -212,42 +211,17 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   if (tile.hasCreature() && view_settings_ && view_settings_->show_creatures) {
     const Domain::Creature *creature = tile.getCreature();
     if (creature) {
-      // Default: use tile position and creature's stored direction
-      uint8_t direction = static_cast<uint8_t>(creature->direction);
-      int animation_frame = 0;
-
-      // Check LOD Policy for animations
-      bool animate = !is_lod_active_ || LODPolicy::ANIMATE_CREATURES;
-
-      float creature_screen_x = screen_x;
-      float creature_screen_y = screen_y;
-      TileColor creature_ground_color =
-          ground_color; // Lighting from spawn tile
-
-      // If simulation is enabled, use simulated position
-      bool simulation_enabled =
-          creature_simulator_ && creature_simulator_->isEnabled();
-
-      if (simulation_enabled && animate) {
-        auto *state = creature_simulator_->getOrCreateState(
-            creature, tile.getPosition(), nullptr);
-        if (state) {
-          direction = state->direction;
-          animation_frame = state->animation_frame;
-
-          // Calculate screen position from simulated current_pos + walk_offset
-          creature_screen_x =
-              state->current_pos.x * size + state->walk_offset_x * size;
-          creature_screen_y =
-              state->current_pos.y * size + state->walk_offset_y * size;
-        }
-      }
+      const uint8_t direction = static_cast<uint8_t>(creature->direction);
+      const bool animate_creatures =
+          !is_lod_active_ && view_settings_ &&
+          view_settings_->animate_creatures &&
+          current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
       // IMMEDIATE per-tile rendering (not deferred!)
-      creature_renderer_.queue(creature, creature_screen_x, creature_screen_y,
-                               size, tile_x, tile_y, tile_z, anim_ticks,
-                               creature_ground_color, item_alpha, direction,
-                               animation_frame, missing_sprites);
+      creature_renderer_.queue(creature, screen_x, screen_y, size, tile_x,
+                               tile_y, tile_z, anim_ticks, ground_color,
+                               item_alpha, direction, animate_creatures,
+                               accumulated_elevation, missing_sprites);
     }
   }
 
@@ -414,10 +388,6 @@ bool TileRenderer::hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
   return floor_z >= sel_min_z_ && floor_z <= sel_max_z_ &&
          max_wx >= sel_min_x_ && chunk_wx <= sel_max_x_ &&
          max_wy >= sel_min_y_ && chunk_wy <= sel_max_y_;
-}
-
-bool TileRenderer::hasActiveCreatureSimulation() const {
-  return creature_simulator_ != nullptr && creature_simulator_->isEnabled();
 }
 
 bool TileRenderer::canParallelPrewarm() const {

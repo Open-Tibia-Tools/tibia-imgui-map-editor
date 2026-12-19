@@ -53,11 +53,15 @@ void IngamePreviewRenderer::render(const Domain::ChunkedMap &map,
   double dt = std::chrono::duration<double>(now - last_frame_time_).count();
   last_frame_time_ = now;
 
-  // Calculate animation ticks
+  // Calculate independent animation ticks respecting ViewSettings
   int64_t frame_time = std::chrono::duration_cast<std::chrono::milliseconds>(
                            now.time_since_epoch())
                            .count();
-  AnimationTicks anim_ticks = AnimationTicks::calculate(frame_time);
+  const bool anim_items = !view_settings || view_settings->animate_items;
+  const bool anim_creatures =
+      !view_settings || view_settings->animate_creatures;
+  AnimationTicks anim_ticks = AnimationTicks::calculate(
+      anim_items ? frame_time : 0, anim_creatures ? frame_time : 0);
 
   // Camera position as integers for floor calculations
   int camera_z = floor;

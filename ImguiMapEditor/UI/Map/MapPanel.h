@@ -8,7 +8,6 @@
 #include "Presentation/Overlays/OverlayManager.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
-#include "Services/CreatureSimulator.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>
 #include <memory>

@@ -7,6 +7,7 @@
 #include "Services/SecondaryClientData.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +15,39 @@
 
 namespace MapEditor {
 namespace Rendering {
+
+namespace {
+
+bool hasAnyNonZeroSpriteAcrossFrames(const Domain::ItemType *t,
+                                     uint16_t pattern_layer_base,
+                                     uint16_t cell_index) {
+  const int frames = std::max<int>(1, t->frames);
+  if (frames <= 1 || t->sprite_ids.empty()) {
+    return false;
+  }
+  const size_t pat_x = std::max<size_t>(1, t->pattern_x);
+  const size_t pat_y = std::max<size_t>(1, t->pattern_y);
+  const size_t pat_z = std::max<size_t>(1, t->pattern_z);
+  const size_t layers = std::max<size_t>(1, t->layers);
+  const size_t cells = static_cast<size_t>(std::max<int>(1, t->width)) *
+                       static_cast<size_t>(std::max<int>(1, t->height));
+  const size_t frame_stride = pat_z * pat_y * pat_x * layers;
+  const size_t n = t->sprite_ids.size();
+  for (int f = 0; f < frames; ++f) {
+    size_t idx =
+        (static_cast<size_t>(f) * frame_stride + pattern_layer_base) * cells +
+        cell_index;
+    if (idx >= n) {
+      idx %= n;
+    }
+    if (t->sprite_ids[idx] != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
 
 ItemRenderer::ItemRenderer(SpriteEmitter &emitter,
                            Services::SpriteManager &sprites,
@@ -67,10 +101,12 @@ void ItemRenderer::queueWithColor(
   float scale = size / TILE_SIZE;
   float adjusted_x = screen_x;
   float adjusted_y = screen_y;
+  const float max_elev = Config::Rendering::MAX_TILE_ELEVATION * scale;
 
   if (accumulated_elevation) {
-    adjusted_x -= *accumulated_elevation;
-    adjusted_y -= *accumulated_elevation;
+    const float clamped = std::min(*accumulated_elevation, max_elev);
+    adjusted_x -= clamped;
+    adjusted_y -= clamped;
   }
 
   if (item_type->draw_offset_x != 0 || item_type->draw_offset_y != 0) {
@@ -79,37 +115,25 @@ void ItemRenderer::queueWithColor(
   }
 
   if (accumulated_elevation && item_type->hasElevation()) {
-    *accumulated_elevation += static_cast<float>(item_type->elevation) * scale;
+    *accumulated_elevation = std::min(
+        max_elev,
+        *accumulated_elevation + static_cast<float>(item_type->elevation) * scale);
   }
 
-  int pat_x_count = std::max<int>(1, item_type->pattern_x);
-  int pat_y_count = std::max<int>(1, item_type->pattern_y);
-  int pat_z_count = std::max<int>(1, item_type->pattern_z);
-  bool has_patterns = (pat_x_count > 1 || pat_y_count > 1 || pat_z_count > 1);
+  const int pat_x_count = std::max<int>(1, item_type->pattern_x);
+  const int pat_y_count = std::max<int>(1, item_type->pattern_y);
+  const int pat_z_count = std::max<int>(1, item_type->pattern_z);
+  const bool has_patterns =
+      (pat_x_count > 1 || pat_y_count > 1 || pat_z_count > 1);
 
-  int subtype_index = -1;
-  if (item_inst && item_type->isStackable()) {
-    int count = item_inst->getSubtype();
-    if (count <= 1)
-      subtype_index = 0;
-    else if (count <= 2)
-      subtype_index = 1;
-    else if (count <= 3)
-      subtype_index = 2;
-    else if (count <= 4)
-      subtype_index = 3;
-    else if (count < 10)
-      subtype_index = 4;
-    else if (count < 25)
-      subtype_index = 5;
-    else if (count < 50)
-      subtype_index = 6;
-    else
-      subtype_index = 7;
-  }
-
-  bool can_use_subtype =
-      (subtype_index >= 0 && item_type->width == 1 && item_type->height == 1);
+  Utils::MapPatternContext pctx;
+  pctx.tile_x = tile_x;
+  pctx.tile_y = tile_y;
+  pctx.tile_z = tile_z;
+  pctx.has_subtype = (item_inst != nullptr);
+  pctx.subtype = item_inst ? static_cast<uint16_t>(item_inst->getSubtype()) : 0u;
+  pctx.hook_south = tile_has_hook_south;
+  pctx.hook_east = tile_has_hook_east;
 
   // Fast path: any 1x1x1 item (covers ~95% of all ground tiles & items,
   // including patterned grounds, animated 1x1 items, hangables, fluids, and
@@ -120,26 +144,17 @@ void ItemRenderer::queueWithColor(
     uint16_t base_pattern_slot = 0;
     const size_t num_sprites = item_type->sprite_ids.size();
 
-    if (can_use_subtype &&
-        subtype_index < static_cast<int>(num_sprites)) {
-      sprite_id = item_type->sprite_ids[subtype_index];
+    if (item_inst && item_type->isStackable() && pat_x_count == 1 &&
+        pat_y_count == 1 && pat_z_count == 1 && item_type->frames <= 1 &&
+        num_sprites > 1) {
+      const size_t idx =
+          Domain::stackableCountToIndex(item_inst->getSubtype());
+      sprite_id = item_type->sprite_ids[std::min(idx, num_sprites - 1)];
     } else if (!has_patterns && item_type->frames <= 1) {
       sprite_id = item_type->sprite_ids[0];
     } else {
-      int pattern_x = (pat_x_count > 1) ? (tile_x % pat_x_count) : 0;
-      int pattern_y = (pat_y_count > 1) ? (tile_y % pat_y_count) : 0;
-      int pattern_z = (pat_z_count > 1) ? (tile_z % pat_z_count) : 0;
-
-      if (item_type->isHangable()) {
-        pattern_x = tile_has_hook_south ? 1 : (tile_has_hook_east ? 2 : 0);
-      } else if ((item_type->isFluidContainer() || item_type->isSplash()) &&
-                 item_inst) {
-        const int fluid_subtype = item_inst->getSubtype();
-        pattern_x = (fluid_subtype % 4) % pat_x_count;
-        pattern_y = (fluid_subtype / 4) % pat_y_count;
-        pattern_z = 0;
-      }
-
+      const Utils::PatternCoord pat =
+          Utils::calculateMapPattern(*item_type, pctx);
       const int frames = std::max<int>(1, item_type->frames);
       const int frame =
           (frames > 1)
@@ -147,12 +162,11 @@ void ItemRenderer::queueWithColor(
                                         tile_x, tile_y, tile_z)
               : 0;
       base_pattern_slot = static_cast<uint16_t>(
-          (pattern_z * pat_y_count + pattern_y) * pat_x_count + pattern_x);
+          (pat.z * pat_y_count + pat.y) * pat_x_count + pat.x);
       size_t sprite_index = static_cast<size_t>(
-          (((frame % frames) * pat_z_count + pattern_z) * pat_y_count +
-           pattern_y) *
+          (((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
               pat_x_count +
-          pattern_x);
+          pat.x);
       if (sprite_index >= num_sprites) {
         sprite_index %= num_sprites;
       }
@@ -176,8 +190,7 @@ void ItemRenderer::queueWithColor(
             static_cast<float>(std::max(0, region->pixel_height - 32)) * scale);
         emitSingleQuad(draw_x, draw_y, quad_w, quad_h, sprite_id, *region, r, g,
                        b, alpha);
-        if (item_type->frames > 1 && !can_use_subtype &&
-            emitter_.hasTileCache()) {
+        if (item_type->frames > 1 && emitter_.hasTileCache()) {
           if (auto *patches = emitter_.getAnimatedPatches()) {
             AnimatedPatch patch;
             patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
@@ -189,52 +202,55 @@ void ItemRenderer::queueWithColor(
             patch.cell_index = 0;
             patch.sprite_id_offset = sprite_id_offset;
             patch.current_sprite_id = sprite_id;
+            patch.last_pixel_w = static_cast<uint16_t>(region->pixel_width);
+            patch.last_pixel_h = static_cast<uint16_t>(region->pixel_height);
             patches->push_back(patch);
           }
         }
       } else if (!sprite_manager_.isFailed(sprite_id)) {
         missing_sprites.push_back(sprite_id);
       }
+    } else if (item_type->frames > 1 && emitter_.hasTileCache() &&
+               hasAnyNonZeroSpriteAcrossFrames(item_type, base_pattern_slot,
+                                               0)) {
+      const float quad_w = 32.0f * scale;
+      const float quad_h = 32.0f * scale;
+      emitter_.emitById(std::round(adjusted_x), std::round(adjusted_y), quad_w,
+                        quad_h, SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b,
+                        alpha);
+      if (auto *patches = emitter_.getAnimatedPatches()) {
+        AnimatedPatch patch;
+        patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
+        patch.item_type = item_type;
+        patch.tile_x = tile_x;
+        patch.tile_y = tile_y;
+        patch.tile_z = static_cast<int16_t>(tile_z);
+        patch.pattern_layer_base = base_pattern_slot;
+        patch.cell_index = 0;
+        patch.sprite_id_offset = sprite_id_offset;
+        patch.current_sprite_id = 0;
+        patch.last_pixel_w = 32;
+        patch.last_pixel_h = 32;
+        patches->push_back(patch);
+      }
     }
     return;
   }
 
-  int pat_x = std::max<int>(1, item_type->pattern_x);
-  int pat_y = std::max<int>(1, item_type->pattern_y);
-  int pat_z = std::max<int>(1, item_type->pattern_z);
-  int layers = std::max<int>(1, item_type->layers);
-  int frames = std::max<int>(1, item_type->frames);
-
-  int pattern_x = tile_x % pat_x;
-  int pattern_y = tile_y % pat_y;
-  int pattern_z = tile_z % pat_z;
-
-  if (item_type->isHangable()) {
-    if (tile_has_hook_south)
-      pattern_x = 1;
-    else if (tile_has_hook_east)
-      pattern_x = 2;
-    else
-      pattern_x = 0;
-  } else if ((item_type->isFluidContainer() || item_type->isSplash()) &&
-             item_inst) {
-    int fluid_subtype = item_inst->getSubtype();
-    pattern_x = (fluid_subtype % 4) % pat_x;
-    pattern_y = (fluid_subtype / 4) % pat_y;
-    pattern_z = 0;
-  }
-
-  int frame = 0;
-  if (frames > 1) {
-    frame = ItemAnimation::getPhase(*item_type, anim_ticks.global_ms,
-                                     tile_x, tile_y, tile_z);
-  }
+  const int layers = std::max<int>(1, item_type->layers);
+  const int frames = std::max<int>(1, item_type->frames);
+  const Utils::PatternCoord pat = Utils::calculateMapPattern(*item_type, pctx);
+  const int frame = (frames > 1)
+                        ? ItemAnimation::getPhase(*item_type, anim_ticks.global_ms,
+                                                  tile_x, tile_y, tile_z)
+                        : 0;
 
   const uint16_t base_pattern_slot = static_cast<uint16_t>(
-      ((pattern_z * pat_y + pattern_y) * pat_x + pattern_x) * layers);
+      ((pat.z * pat_y_count + pat.y) * pat_x_count + pat.x) * layers);
   const size_t pattern_offset = static_cast<size_t>(
-      ((((frame % frames) * pat_z + pattern_z) * pat_y + pattern_y) * pat_x +
-       pattern_x) *
+      ((((frame % frames) * pat_z_count + pat.z) * pat_y_count + pat.y) *
+           pat_x_count +
+       pat.x) *
       layers);
 
   emitMultiSpriteGrid(item_type, adjusted_x, adjusted_y, scale, pattern_offset,
@@ -405,8 +421,39 @@ void ItemRenderer::emitMultiSpriteGrid(
               patch.cell_index = static_cast<uint16_t>(cy * width + cx);
               patch.sprite_id_offset = sprite_id_offset;
               patch.current_sprite_id = slot.sprite_id;
+              patch.last_pixel_w =
+                  static_cast<uint16_t>(slot.region->pixel_width);
+              patch.last_pixel_h =
+                  static_cast<uint16_t>(slot.region->pixel_height);
               patches->push_back(patch);
             }
+          }
+        } else if (slot.sprite_id == 0 && item_type->frames > 1 &&
+                   emitter_.hasTileCache() &&
+                   hasAnyNonZeroSpriteAcrossFrames(
+                       item_type,
+                       static_cast<uint16_t>(base_pattern_slot + layer),
+                       static_cast<uint16_t>(cy * width + cx))) {
+          const float quad_w = 32.0f * scale;
+          const float quad_h = 32.0f * scale;
+          emitter_.emitById(std::round(cell_se_x - quad_w),
+                            std::round(cell_se_y - quad_h), quad_w, quad_h,
+                            SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b, alpha);
+          if (auto *patches = emitter_.getAnimatedPatches()) {
+            AnimatedPatch patch;
+            patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
+            patch.item_type = item_type;
+            patch.tile_x = tile_x;
+            patch.tile_y = tile_y;
+            patch.tile_z = static_cast<int16_t>(tile_z);
+            patch.pattern_layer_base =
+                static_cast<uint16_t>(base_pattern_slot + layer);
+            patch.cell_index = static_cast<uint16_t>(cy * width + cx);
+            patch.sprite_id_offset = sprite_id_offset;
+            patch.current_sprite_id = 0;
+            patch.last_pixel_w = 32;
+            patch.last_pixel_h = 32;
+            patches->push_back(patch);
           }
         }
       }

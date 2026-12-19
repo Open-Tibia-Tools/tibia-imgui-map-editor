@@ -61,7 +61,7 @@ void RenderOrchestrator::render(Context &ctx) {
   // (Startup state is handled by StartupDialog directly)
   if (ctx.state_manager->isInState(AppStateManager::State::Editor)) {
 
-    // Calculate global animation ticks
+    // Calculate independent animation ticks for items and creatures
     Rendering::AnimationTicks anim_ticks;
     if (session) {
       auto now = std::chrono::steady_clock::now();
@@ -69,7 +69,12 @@ void RenderOrchestrator::render(Context &ctx) {
           std::chrono::duration_cast<std::chrono::milliseconds>(
               now.time_since_epoch())
               .count();
-      anim_ticks = Rendering::AnimationTicks::calculate(frame_time);
+      const bool anim_items =
+          !ctx.view_settings || ctx.view_settings->animate_items;
+      const bool anim_creatures =
+          !ctx.view_settings || ctx.view_settings->animate_creatures;
+      anim_ticks = Rendering::AnimationTicks::calculate(
+          anim_items ? frame_time : 0, anim_creatures ? frame_time : 0);
     }
 
     // Update FilePanel state

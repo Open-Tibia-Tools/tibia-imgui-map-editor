@@ -330,6 +330,9 @@ void MenuBar::renderViewMenu() {
     // Creature/Spawn toggles
     ImGui::MenuItem("Show Creatures", formatShortcut(SHOW_CREATURES).c_str(),
                     &view_settings_.show_creatures);
+    ImGui::MenuItem("Animate Items", nullptr, &view_settings_.animate_items);
+    ImGui::MenuItem("Animate Creatures", nullptr,
+                    &view_settings_.animate_creatures);
     ImGui::MenuItem("Show Spawns", formatShortcut(SHOW_SPAWNS).c_str(),
                     &view_settings_.show_spawns);
     ImGui::MenuItem("Show Special Tiles", formatShortcut(SHOW_SPECIAL).c_str(),

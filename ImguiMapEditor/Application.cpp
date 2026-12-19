@@ -14,7 +14,6 @@
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Controllers/SearchController.h"
-#include "Controllers/SimulationController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
 #include "Application/SessionWiringService.h"
@@ -473,13 +472,6 @@ void Application::onUpdateStartup() {
 }
 
 void Application::onUpdateEditor() {
-  // Delegate creature simulation update to controller
-  if (ui_.simulation_controller && ui_.map_panel) {
-    ui_.simulation_controller->updateFromPanel(
-        ImGui::GetIO().DeltaTime, tab_manager_.getActiveSession(),
-        version_manager_.getClientData(), *ui_.map_panel);
-  }
-
   // NOTE: MapCompatibilityPopup is rendered in
   // RenderOrchestrator::renderDialogs() ImGui rendering must happen during
   // render phase (between newFrame and Render)

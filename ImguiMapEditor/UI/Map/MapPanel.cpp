@@ -86,10 +86,8 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
     // Pass selection provider to renderer (session owns the adapter)
     if (session_) {
       renderer->setSelectionProvider(session_->getSelectionProvider());
-      renderer->setCreatureSimulator(&session_->getCreatureSimulator());
     } else {
       renderer->setSelectionProvider(nullptr);
-      renderer->setCreatureSimulator(nullptr);
     }
 
     // Push LOD state to renderer and overlays
@@ -164,27 +162,14 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
 
   // Overlay rendering (spawns, waypoints, tooltips)
   if (map && overlay_manager_ && view_settings_) {
-    // Use session's creature simulator if available
-    Services::CreatureSimulator *simulator = nullptr;
-    if (session_) {
-      simulator = &session_->getCreatureSimulator();
-    }
-    // No fallback simulator (creature_simulator_ removed from class)
-
     if constexpr (std::is_same_v<MapType, Domain::ChunkedMap>) {
-
-      // NOTE: Simulation update logic removed from View!
-      // It is now handled by Application::updateEditor -> EditorSession
-
-      // Get overlay collector directly from session render state (MapRenderer
-      // is stateless)
       const Rendering::OverlayCollector *overlay_collector =
           &state.overlay_collector;
 
       overlay_manager_->getOverlayRenderer().render(
           map, renderer ? renderer->getClientData() : nullptr,
           renderer ? renderer->getSpriteManager() : nullptr,
-          renderer ? renderer->getOverlaySpriteCache() : nullptr, simulator,
+          renderer ? renderer->getOverlaySpriteCache() : nullptr,
           *view_settings_, camera_.getViewportPos(), camera_.getViewportSize(),
           camera_.getCameraPosition(), camera_.getZoom(),
           camera_.getCurrentFloor(), overlay_collector);
@@ -257,8 +242,8 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
             previewService.getPreviewTiles(),
             previewService.getAnchorPosition(), camera_.getCameraPosition(),
             camera_.getViewportPos(), camera_.getViewportSize(),
-            camera_.getZoom(), previewService.getStyle(),
-            map);
+            camera_.getZoom(), previewService.getStyle(), map, anim_ticks,
+            view_settings_->animate_items, view_settings_->animate_creatures);
       }
     }
   }

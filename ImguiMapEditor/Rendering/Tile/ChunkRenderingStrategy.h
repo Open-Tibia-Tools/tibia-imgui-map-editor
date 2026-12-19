@@ -42,11 +42,12 @@ public:
     float chunk_screen_y;
     uint64_t view_key = 0;
     bool animate_items = false;
+    bool animate_creatures = false;
 
     Context(RenderState &s, const AnimationTicks &ticks,
             std::vector<uint32_t> &missing, int &rendered, int z, float offset,
             const Domain::Chunk &chunk, uint64_t vkey = 0,
-            bool animate = false);
+            bool anim_items = false, bool anim_creatures = false);
   };
 
   ChunkRenderingStrategy(TileRenderer &tile_renderer, SpriteBatch &batch,
@@ -96,7 +97,9 @@ private:
                            ChunkSpriteCache::CachedChunk *cached);
 
   void updateAnimatedPatches(ChunkSpriteCache::CachedChunk *cached,
-                             const Context &ctx);
+                             const Context &ctx, bool patch_items,
+                             bool patch_creatures,
+                             const Domain::Chunk &chunk);
 
   TileRenderer &tile_renderer_;
   SpriteBatch &sprite_batch_;

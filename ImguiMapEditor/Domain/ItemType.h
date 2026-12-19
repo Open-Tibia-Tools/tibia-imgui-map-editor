@@ -210,7 +210,8 @@ public:
 
   // Animation data (from DAT)
   bool animate_always = false;
-  uint8_t animation_mode = 0;
+  bool has_animation_data = false;
+  uint8_t animation_mode = 1; // 0 = async, 1 = sync (legacy default sync)
   int32_t loop_count = 0;
   uint8_t start_frame = 0;
   std::vector<std::pair<uint32_t, uint32_t>> frame_durations;

@@ -4,7 +4,6 @@
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
-#include "Services/CreatureSimulator.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>
@@ -30,7 +29,7 @@ public:
       ImDrawList *draw_list, const OverlayCollector *collector,
       Domain::ChunkedMap *map, Services::ClientDataService *client_data,
       Services::SpriteManager *sprite_manager,
-      OverlaySpriteCache *overlay_cache, Services::CreatureSimulator *simulator,
+      OverlaySpriteCache *overlay_cache,
       const Services::ViewSettings &settings, bool show_spawns,
       bool show_creatures, const glm::vec2 &camera_pos,
       const glm::vec2 &viewport_pos, const glm::vec2 &viewport_size, int floor,

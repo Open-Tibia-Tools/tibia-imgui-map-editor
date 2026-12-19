@@ -17,6 +17,20 @@ namespace Utils {
  */
 class SpriteUtils {
 public:
+  static uint32_t getSpriteIndex(int width, int height, int layers,
+                                 int pattern_x_count, int pattern_y_count,
+                                 int pattern_z_count, int frame_count, int w,
+                                 int h, int layer, int pattern_x, int pattern_y,
+                                 int pattern_z, int frame);
+
+  /**
+   * Calculate sprite index for an outfit's active FrameGroup (idle or walking).
+   */
+  static uint32_t getOutfitSpriteIndex(const IO::ClientItem *item,
+                                       bool use_walking_group, int w, int h,
+                                       int layer, int pattern_x, int pattern_y,
+                                       int pattern_z, int frame);
+
   /**
    * Calculate sprite index for given pattern position (ClientItem).
    * RME formula:

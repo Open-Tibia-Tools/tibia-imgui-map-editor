@@ -20,6 +20,10 @@ vec3 clampToSprite(vec3 uv, vec4 bounds) {
 }
 
 void main() {
+    // Transparent sentinel (e.g., blank frame of an animated item/creature)
+    if (Valid < -0.5)
+        discard;
+
     // Check if sprite is loaded (Valid = 1.0) or placeholder (Valid = 0.0)
     if (Valid < 0.5) {
         // Placeholder: render semi-transparent magenta

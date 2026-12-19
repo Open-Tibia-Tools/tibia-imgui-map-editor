@@ -23,6 +23,8 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<int>("app.theme", static_cast<int>(ThemeType::DocumentLight)));
   paletteIconSize = config.get<float>("app.paletteIconSize", 48.0f);
   openPaletteNames = config.get<std::string>("app.openPaletteNames", "");
+  uiAnimationMode = uiAnimationModeFromString(
+      config.get<std::string>("app.uiAnimationMode", "on_hover"));
   setUiFontSize(config.get<float>("app.uiFontSize", DEFAULT_UI_FONT_SIZE));
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
@@ -36,6 +38,8 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("app.theme", static_cast<int>(theme));
   config.set("app.paletteIconSize", paletteIconSize);
   config.set("app.openPaletteNames", openPaletteNames);
+  config.set("app.uiAnimationMode",
+             std::string(uiAnimationModeToString(uiAnimationMode)));
   config.set("app.uiFontSize", ui_font_size_);
 }
 

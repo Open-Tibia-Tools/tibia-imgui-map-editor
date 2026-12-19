@@ -5,7 +5,6 @@
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Controllers/SearchController.h"
-#include "Controllers/SimulationController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
 #include "Presentation/MainWindow.h"
@@ -80,9 +79,6 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.map_panel->setInputController(components.input_controller.get());
   components.map_panel->setSelectionSettings(&ctx.selection_settings);
   components.map_panel->setBrushController(&ctx.brush_controller);
-
-  components.simulation_controller =
-      std::make_unique<AppLogic::SimulationController>(ctx.view_settings);
 
   components.clipboard_service = std::make_unique<AppLogic::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());

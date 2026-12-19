@@ -225,6 +225,10 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.wrappable = f.wrap;
     item.unwrappable = f.unwrap;
     item.top_effect = f.topeffect;
+    item.reverse_addons_north = f.reverseAddonsNorth;
+    item.reverse_addons_east = f.reverseAddonsEast;
+    item.reverse_addons_south = f.reverseAddonsSouth;
+    item.reverse_addons_west = f.reverseAddonsWest;
 }
 
 void convertCategory(const std::vector<ProtobufAppearance>& src,
@@ -283,8 +287,15 @@ void convertCategory(const std::vector<ProtobufAppearance>& src,
                 item.has_frame_groups = true;
                 item.idle_sprite_ids = item.sprite_ids;
                 item.idle_frames = item.frames;
+                item.walk_width = walk.width;
+                item.walk_height = walk.height;
+                item.walk_layers = walk.layers;
+                item.walk_pattern_x = walk.pattern_x;
+                item.walk_pattern_y = walk.pattern_y;
+                item.walk_pattern_z = walk.pattern_z;
                 item.walk_sprite_ids = walk.sprite_ids;
                 item.walk_frames = walk.frames;
+                item.walk_has_animation_data = walk.has_animation_data;
                 item.walk_animation_mode = walk.animation_mode;
                 item.walk_loop_count = walk.loop_count;
                 item.walk_start_frame = walk.start_frame;

@@ -207,6 +207,7 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
 
   // Visual animation details
   item.animate_always = dat.animate_always;
+  item.has_animation_data = dat.has_animation_data;
   item.animation_mode = dat.animation_mode;
   item.loop_count = dat.loop_count;
   item.start_frame = dat.start_frame;

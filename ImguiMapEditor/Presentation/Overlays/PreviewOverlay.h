@@ -18,6 +18,8 @@ class SpriteManager;
 
 namespace MapEditor::Rendering {
 
+struct AnimationTicks;
+
 /**
  * Unified preview renderer for all preview types.
  *
@@ -59,7 +61,9 @@ public:
               const glm::vec2 &viewportSize, float zoom,
               Services::Preview::PreviewStyle style =
                   Services::Preview::PreviewStyle::Ghost,
-              const Domain::ChunkedMap *map = nullptr);
+              const Domain::ChunkedMap *map = nullptr,
+              const AnimationTicks *animTicks = nullptr,
+              bool animateItems = false, bool animateCreatures = false);
 
   /**
    * Render tiles within specified bounds only (culling).
@@ -75,32 +79,29 @@ public:
                const glm::vec2 &viewportSize, float zoom,
                Services::Preview::PreviewStyle style =
                    Services::Preview::PreviewStyle::Ghost,
-               const Domain::ChunkedMap *map = nullptr);
+               const Domain::ChunkedMap *map = nullptr,
+               const AnimationTicks *animTicks = nullptr,
+               bool animateItems = false, bool animateCreatures = false);
 
 private:
-  /**
-   * Render a single preview tile.
-   */
   void renderTile(ImDrawList *drawList, Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   OverlaySpriteCache *spriteCache,
                   const Services::Preview::PreviewTileData &tile,
                   const Domain::Position &worldPos, const glm::vec2 &cameraPos,
                   const glm::vec2 &viewportPos, const glm::vec2 &viewportSize,
-                  float zoom, ImU32 tintColor,
-                  const Domain::ChunkedMap *map);
+                  float zoom, ImU32 tintColor, const Domain::ChunkedMap *map,
+                  const AnimationTicks *animTicks, bool animateItems,
+                  bool animateCreatures);
 
-  /**
-   * Render a single item sprite with ghost effect.
-   * Handles multi-tile items, patterns, stackables, fluids.
-   */
   void renderItem(ImDrawList *drawList, Services::ClientDataService *clientData,
                   OverlaySpriteCache *spriteCache,
                   const Services::Preview::PreviewItemData &item,
                   const Domain::Position &worldPos, float &accumulatedElevation,
                   const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
                   const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
-                  const Domain::ChunkedMap *map);
+                  const Domain::ChunkedMap *map,
+                  const AnimationTicks *animTicks, bool animateItems);
 
   /**
    * Convert tile position to screen coordinates.

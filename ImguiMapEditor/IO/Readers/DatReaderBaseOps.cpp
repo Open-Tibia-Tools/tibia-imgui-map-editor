@@ -48,8 +48,8 @@ ParsedFrameGroup readTexturePatternGroup(BinaryReader& reader,
     }
 
     if (grp.frames > 1) {
-        grp.has_animation_data = true;
         if (has_frame_durations) {
+            grp.has_animation_data = true;
             grp.animation_mode = reader.readU8();
             grp.loop_count = static_cast<int32_t>(reader.readU32());
             grp.start_frame = reader.readU8();
@@ -62,9 +62,11 @@ ParsedFrameGroup readTexturePatternGroup(BinaryReader& reader,
                 grp.total_duration += (min_duration + max_duration) / 2;
             }
         } else {
-            const uint32_t default_duration = std::max<uint32_t>(1u, 1000u / grp.frames);
-            grp.frame_durations.assign(grp.frames, {default_duration, default_duration});
-            grp.total_duration = default_duration * grp.frames;
+            // Legacy pre-10.50: keep frame_durations empty and synchronized so
+            // runtime evaluators apply exact fixed-step rules (500ms items / 205|80ms outfits).
+            grp.has_animation_data = false;
+            grp.animation_mode = 1;
+            grp.total_duration = 0;
         }
     }
 
@@ -188,8 +190,15 @@ void DatReaderBase::readSpriteData(ClientItem& item, BinaryReader& reader) {
         } else {
             has_walk = true;
             item.has_frame_groups = true;
+            item.walk_width = grp.width;
+            item.walk_height = grp.height;
+            item.walk_layers = grp.layers;
+            item.walk_pattern_x = grp.pattern_x;
+            item.walk_pattern_y = grp.pattern_y;
+            item.walk_pattern_z = grp.pattern_z;
             item.walk_sprite_ids = grp.sprites;
             item.walk_frames = grp.frames;
+            item.walk_has_animation_data = grp.has_animation_data;
             item.walk_animation_mode = grp.animation_mode;
             item.walk_loop_count = grp.loop_count;
             item.walk_start_frame = grp.start_frame;
@@ -202,6 +211,9 @@ void DatReaderBase::readSpriteData(ClientItem& item, BinaryReader& reader) {
     if (!has_idle) {
         if (has_walk) {
             applyDefaultGroup(item, walk_backup);
+            item.idle_sprite_ids = item.sprite_ids;
+            item.idle_frames = item.frames;
+            item.has_frame_groups = false;
         } else {
             applyDefaultPlaceholder(item);
         }

@@ -12,7 +12,6 @@ OverlayRenderer::OverlayRenderer()
 void OverlayRenderer::render(
     Domain::ChunkedMap *map, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, OverlaySpriteCache *overlay_cache,
-    Services::CreatureSimulator *simulator,
     const Services::ViewSettings &settings, const glm::vec2 &viewport_pos,
     const glm::vec2 &viewport_size, const glm::vec2 &camera_pos, float zoom,
     int current_floor, const OverlayCollector *collector) {
@@ -44,7 +43,7 @@ void OverlayRenderer::render(
       // show_spawns/show_creatures gating)
       spawn_renderer_.renderFromCollector(
           draw_list, collector, map, client_data, sprite_manager, overlay_cache,
-          simulator, settings, settings.show_spawns, settings.show_creatures,
+          settings, settings.show_spawns, settings.show_creatures,
           camera_pos, viewport_pos, viewport_size, current_floor, zoom);
     }
 

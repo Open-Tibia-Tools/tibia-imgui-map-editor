@@ -181,11 +181,5 @@ void MapRenderer::setSelectionProvider(const ISelectionDataProvider *provider) {
     tile_renderer_->setSelectionProvider(provider);
   }
 }
-
-void MapRenderer::setCreatureSimulator(Services::CreatureSimulator *simulator) {
-  if (tile_renderer_) {
-    tile_renderer_->setCreatureSimulator(simulator);
-  }
-}
 } // namespace Rendering
 } // namespace MapEditor

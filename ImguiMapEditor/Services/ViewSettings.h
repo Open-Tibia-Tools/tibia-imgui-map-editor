@@ -28,9 +28,9 @@ struct ViewSettings {
   bool show_spawns = true;
   bool show_creatures = true;
   bool show_spawn_radius = true; // Show spawn radius ground tint
-  bool simulate_creatures =
-      false;                  // Animate creatures walking within spawn radius
-  bool show_blocking = false; // Pathing overlay
+  bool animate_items = true;     // Animate map items/grounds/effects
+  bool animate_creatures = true; // Animate creatures in-place on tiles
+  bool show_blocking = false;    // Pathing overlay
   bool show_special_tiles = true; // PZ, PVPZONE, etc.
   bool always_show_zones = false; // Always show zones regardless of selection
   bool show_houses = false;

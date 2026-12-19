@@ -43,7 +43,8 @@ public:
               Services::SpriteManager *sprite_manager,
               OverlaySpriteCache *overlay_cache, const glm::vec2 &screen_pos,
               float zoom, uint8_t direction = 2, int animation_frame = 0,
-              ImU32 tint = IM_COL32(255, 255, 255, 255));
+              ImU32 tint = IM_COL32(255, 255, 255, 255), bool animate = false,
+              int64_t elapsed_ms = 0);
 
   /**
    * Render creature name label above sprite.
@@ -52,6 +53,16 @@ public:
                   const glm::vec2 &center, float sprite_height, float zoom);
 
 private:
+  bool renderOutfitLayer(ImDrawList *draw_list,
+                         const IO::ClientItem *outfit_data,
+                         const std::vector<uint32_t> &sprites,
+                         bool use_walking_group, int dir, int frame,
+                         int z_pattern, uint16_t addons, uint8_t head,
+                         uint8_t body, uint8_t legs, uint8_t feet,
+                         Services::SpriteManager *sprite_manager,
+                         OverlaySpriteCache *overlay_cache,
+                         const glm::vec2 &screen_pos, float zoom, ImU32 tint);
+
   static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
 };
 

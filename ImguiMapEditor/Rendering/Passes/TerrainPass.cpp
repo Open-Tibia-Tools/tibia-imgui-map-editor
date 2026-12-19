@@ -106,9 +106,11 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
   const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
       *context.view_settings, !tile_renderer_.canParallelPrewarm());
   const bool animate_items =
-      !is_lod_active_ && zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
-  const bool sim_active =
-      !is_lod_active_ && tile_renderer_.hasActiveCreatureSimulation();
+      !is_lod_active_ && context.view_settings->animate_items &&
+      zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+  const bool animate_creatures =
+      !is_lod_active_ && context.view_settings->animate_creatures &&
+      zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
   const bool is_main_floor = (floor == context.current_floor);
   const bool collect_tooltips =
       is_main_floor && !is_lod_active_ && context.view_settings->show_tooltips;
@@ -133,14 +135,13 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
 
     for (const VisibleChunk &vc : visible_chunks) {
       Domain::Chunk *chunk = vc.chunk;
-      const bool needs_dynamic =
-          tile_renderer_.hasSelectionOverlap(chunk->world_x, chunk->world_y,
-                                             floor) ||
-          (sim_active && chunk->getCreatureCount() > 0);
+      const bool needs_dynamic = tile_renderer_.hasSelectionOverlap(
+          chunk->world_x, chunk->world_y, floor);
 
-      ChunkRenderingStrategy::Context chunk_ctx(
-          context.state, context.anim_ticks, context.missing_sprites_buffer,
-          tiles_rendered, floor, floor_offset, *chunk, view_key, animate_items);
+        ChunkRenderingStrategy::Context chunk_ctx(
+            context.state, context.anim_ticks, context.missing_sprites_buffer,
+            tiles_rendered, floor, floor_offset, *chunk, view_key,
+            animate_items, animate_creatures);
 
       if (needs_dynamic) {
         // Flush cached MDI run, render this chunk dynamically in exact

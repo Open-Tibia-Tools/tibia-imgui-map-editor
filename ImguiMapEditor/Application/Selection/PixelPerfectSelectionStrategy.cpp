@@ -1,30 +1,58 @@
 #include "PixelPerfectSelectionStrategy.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "IO/ISpriteSource.h"
 #include "IO/Readers/DatReaderBase.h"
-#include "IO/SprReader.h"
 #include "Services/ClientDataService.h"
+#include "Utils/PatternCalculator.h"
+#include "Utils/SpriteUtils.h"
 #include <algorithm>
 #include <cmath>
-#include <spdlog/spdlog.h>
+#include <vector>
 
 namespace MapEditor::AppLogic {
 
 using namespace Domain::Selection;
 
-PixelPerfectSelectionStrategy::PixelPerfectSelectionStrategy(
-    Services::ClientDataService *client_data)
-    : client_data_(client_data) {}
+namespace {
 
-// Helper to create EntityId
-static EntityId makeEntityId(const Domain::Position &pos, EntityType type,
-                             uint64_t local_id) {
+EntityId makeEntityId(const Domain::Position &pos, EntityType type,
+                      uint64_t local_id) {
   EntityId id;
   id.position = pos;
   id.type = type;
   id.local_id = local_id;
   return id;
 }
+
+bool hitTestDecodedSprite(const IO::DecodedSprite &sprite,
+                          const glm::vec2 &local_pos, int cx, int cy,
+                          uint8_t alpha_threshold) {
+  if (!sprite.valid() || sprite.width == 0 || sprite.height == 0) {
+    return false;
+  }
+  const int sw = static_cast<int>(sprite.width);
+  const int sh = static_cast<int>(sprite.height);
+  const int left = 32 - sw - cx * 32;
+  const int top = 32 - sh - cy * 32;
+  const int px = static_cast<int>(std::floor(local_pos.x)) - left;
+  const int py = static_cast<int>(std::floor(local_pos.y)) - top;
+  if (px < 0 || px >= sw || py < 0 || py >= sh) {
+    return false;
+  }
+  const size_t pixel_index = (static_cast<size_t>(py) * sw + px) * 4u;
+  if (pixel_index + 3u >= sprite.rgba_data.size()) {
+    return false;
+  }
+  return sprite.rgba_data[pixel_index + 3u] > alpha_threshold;
+}
+
+} // namespace
+
+PixelPerfectSelectionStrategy::PixelPerfectSelectionStrategy(
+    Services::ClientDataService *client_data)
+    : client_data_(client_data) {}
 
 SelectionEntry
 PixelPerfectSelectionStrategy::selectAt(const Domain::ChunkedMap *map,
@@ -34,31 +62,23 @@ PixelPerfectSelectionStrategy::selectAt(const Domain::ChunkedMap *map,
     return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
   }
 
-  // Scan a region of tiles to handle items that "bleed" into the clicked tile.
-  const int SEARCH_RANGE = 4;
-
+  constexpr int SEARCH_RANGE = 4;
   for (int dy = SEARCH_RANGE; dy >= 0; --dy) {
     for (int dx = SEARCH_RANGE; dx >= 0; --dx) {
       Domain::Position candidate_pos = {pos.x + dx, pos.y + dy, pos.z};
-
       const Domain::Tile *tile = map->getTile(candidate_pos);
-      if (!tile)
+      if (!tile) {
         continue;
+      }
 
-      // Calculate pixel offset relative to this candidate tile.
       glm::vec2 candidate_offset = pixel_offset - glm::vec2(dx * 32, dy * 32);
-
-      // Check this tile for hits
       auto result = findHitOnTile(tile, candidate_pos, candidate_offset);
 
-      // If we hit a creature, item, or spawn, return it.
       if (result.getType() == EntityType::Creature ||
           result.getType() == EntityType::Item ||
           result.getType() == EntityType::Spawn) {
         return result;
       }
-
-      // Only accept Ground if it's the target tile (dx=0, dy=0)
       if (dx == 0 && dy == 0 && result.getType() == EntityType::Ground &&
           result.entity_ptr != nullptr) {
         return result;
@@ -76,10 +96,60 @@ SelectionEntry PixelPerfectSelectionStrategy::findHitOnTile(
     return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
   }
 
-  // Check creature first (higher priority than items, same as SmartSelectionStrategy)
+  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
+  bool tile_has_hook_south = false;
+  bool tile_has_hook_east = false;
+
+  if (tile->hasGround() && client_data_) {
+    const auto *ground = tile->getGround();
+    const auto *type = ground ? ground->getType() : nullptr;
+    if (ground && !type) {
+      type = client_data_->getItemTypeByServerId(ground->getServerId());
+    }
+    if (type) {
+      tile_has_hook_south |= type->hookSouth();
+      tile_has_hook_east |= type->hookEast();
+    }
+  }
+
+  struct ItemRenderInfo {
+    Domain::Item *item;
+    glm::vec2 offset;
+  };
+  const auto &items = tile->getItems();
+  std::vector<ItemRenderInfo> render_list;
+  render_list.reserve(items.size());
+
+  float accumulated_elevation = 0.0f;
+  for (const auto &item_ptr : items) {
+    if (!item_ptr) {
+      continue;
+    }
+    Domain::Item *item = item_ptr.get();
+    const auto *item_type =
+        client_data_ ? client_data_->getItemTypeByServerId(item->getServerId())
+                     : nullptr;
+    if (item_type) {
+      tile_has_hook_south |= item_type->hookSouth();
+      tile_has_hook_east |= item_type->hookEast();
+    }
+
+    const float clamped = std::min(accumulated_elevation, kMaxElev);
+    render_list.push_back({item, glm::vec2(-clamped, -clamped)});
+
+    if (item_type && item_type->hasElevation()) {
+      accumulated_elevation = std::min(
+          kMaxElev,
+          accumulated_elevation + static_cast<float>(item_type->elevation));
+    }
+  }
+
+  // Check creature first using capped tile elevation
   if (tile->hasCreature()) {
     const Domain::Creature *creature = tile->getCreature();
-    if (creature && hitTestCreature(creature, pixel_offset, pos)) {
+    const glm::vec2 creature_offset =
+        pixel_offset + glm::vec2(accumulated_elevation, accumulated_elevation);
+    if (creature && hitTestCreature(creature, creature_offset, pos)) {
       return SelectionEntry{
           makeEntityId(pos, EntityType::Creature,
                        reinterpret_cast<uint64_t>(creature)),
@@ -87,58 +157,21 @@ SelectionEntry PixelPerfectSelectionStrategy::findHitOnTile(
     }
   }
 
-  // Check items from top to bottom
-  const auto &items = tile->getItems();
-
-  // Store calculated offsets for each item
-  struct ItemRenderInfo {
-    Domain::Item *item;
-    glm::vec2 offset;
-  };
-  std::vector<ItemRenderInfo> render_list;
-  render_list.reserve(items.size());
-
-  float accumulated_elevation = 0.0f;
-
-  // Pass 1: Calculate rendering positions (Bottom-to-Top)
-  for (const auto &item_ptr : items) {
-    if (!item_ptr)
-      continue;
-
-    Domain::Item *item = item_ptr.get();
-    const auto *item_type =
-        client_data_->getItemTypeByServerId(item->getServerId());
-
-    float draw_x = 0;
-    float draw_y = 0;
-
-    draw_x -= accumulated_elevation;
-    draw_y -= accumulated_elevation;
-
-    render_list.push_back({item, glm::vec2(draw_x, draw_y)});
-
-    if (item_type && item_type->hasElevation()) {
-      accumulated_elevation += static_cast<float>(item_type->elevation);
-    }
-  }
-
-  // Pass 2: Hit Test (Top-to-Bottom)
+  // Hit-test items top-to-bottom
   for (auto it = render_list.rbegin(); it != render_list.rend(); ++it) {
-    glm::vec2 effective_offset = pixel_offset;
-    effective_offset.x -= it->offset.x;
-    effective_offset.y -= it->offset.y;
-
-    if (hitTestItem(it->item, effective_offset, pos)) {
+    const glm::vec2 effective_offset = pixel_offset - it->offset;
+    if (hitTestItem(it->item, effective_offset, pos, tile_has_hook_south,
+                    tile_has_hook_east)) {
       return SelectionEntry{makeEntityId(pos, EntityType::Item,
                                          reinterpret_cast<uint64_t>(it->item)),
                             it->item, it->item->getServerId()};
     }
   }
 
-  // Check ground
   if (tile->hasGround()) {
     auto *ground = tile->getGround();
-    if (ground && hitTestItem(ground, pixel_offset, pos)) {
+    if (ground && hitTestItem(ground, pixel_offset, pos, tile_has_hook_south,
+                              tile_has_hook_east)) {
       return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), ground,
                             ground->getServerId()};
     }
@@ -149,327 +182,163 @@ SelectionEntry PixelPerfectSelectionStrategy::findHitOnTile(
 
 bool PixelPerfectSelectionStrategy::hitTestItem(
     const Domain::Item *item, const glm::vec2 &pixel_offset,
-    const Domain::Position &tile_pos) const {
-  if (!item || !client_data_)
+    const Domain::Position &tile_pos, bool tile_has_hook_south,
+    bool tile_has_hook_east) const {
+  if (!item || !client_data_) {
     return false;
+  }
 
   const auto *item_type =
       client_data_->getItemTypeByServerId(item->getServerId());
   if (!item_type) {
-    // Fallback: simple 32x32 box check
+    item_type = client_data_->getItemTypeByClientId(item->getServerId());
+  }
+  if (!item_type || item_type->sprite_ids.empty()) {
     return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
            pixel_offset.y < 32;
   }
 
-  // Handle item specific draw offsets
-  float draw_x = 0;
-  float draw_y = 0;
+  // Sprites are drawn at tile_pos - draw_offset -> add draw_offset to click
+  const glm::vec2 local_pos(
+      pixel_offset.x + static_cast<float>(item_type->draw_offset_x),
+      pixel_offset.y + static_cast<float>(item_type->draw_offset_y));
 
-  if (item_type->draw_offset_x != 0 || item_type->draw_offset_y != 0) {
-    draw_x = static_cast<float>(item_type->draw_offset_x);
-    draw_y = static_cast<float>(item_type->draw_offset_y);
+  const int width = std::max<int>(1, item_type->width);
+  const int height = std::max<int>(1, item_type->height);
+  const int layers = std::max<int>(1, item_type->layers);
+
+  Utils::MapPatternContext pctx;
+  pctx.tile_x = tile_pos.x;
+  pctx.tile_y = tile_pos.y;
+  pctx.tile_z = tile_pos.z;
+  pctx.has_subtype = true;
+  pctx.subtype = static_cast<uint16_t>(item->getSubtype());
+  pctx.hook_south = tile_has_hook_south;
+  pctx.hook_east = tile_has_hook_east;
+  const auto pat = Utils::calculateMapPattern(*item_type, pctx);
+
+  auto sprite_source = client_data_->getSpriteSource();
+  if (!sprite_source) {
+    return local_pos.x >= 0 && local_pos.x < 32 && local_pos.y >= 0 &&
+           local_pos.y < 32;
   }
 
-  float local_x = pixel_offset.x - draw_x;
-  float local_y = pixel_offset.y - draw_y;
-
-  int cx = -static_cast<int>(std::floor(local_x / 32.0f));
-  int cy = -static_cast<int>(std::floor(local_y / 32.0f));
-
-  int width = std::max<int>(1, item_type->width);
-  int height = std::max<int>(1, item_type->height);
-
-  if (cx < 0 || cx >= width || cy < 0 || cy >= height) {
-    return false;
-  }
-
-  int layers = std::max<int>(1, item_type->layers);
-  int pat_x = std::max<int>(1, item_type->pattern_x);
-  int pat_y = std::max<int>(1, item_type->pattern_y);
-  int pat_z = std::max<int>(1, item_type->pattern_z);
-  int frames = std::max<int>(1, item_type->frames);
-
-  int pattern_x = (tile_pos.x % pat_x);
-  int pattern_y = (tile_pos.y % pat_y);
-  int pattern_z = (tile_pos.z % pat_z);
-  int frame = 0;
-
-  int fluid_subtype = -1;
-  bool is_fluid = item_type->isFluidContainer() || item_type->isSplash();
-
-  int subtype_index = -1;
-  if (item_type->isStackable()) {
-    int count = item->getSubtype();
-    if (count <= 1)
-      subtype_index = 0;
-    else if (count <= 2)
-      subtype_index = 1;
-    else if (count <= 3)
-      subtype_index = 2;
-    else if (count <= 4)
-      subtype_index = 3;
-    else if (count < 10)
-      subtype_index = 4;
-    else if (count < 25)
-      subtype_index = 5;
-    else if (count < 50)
-      subtype_index = 6;
-    else
-      subtype_index = 7;
-  } else if (is_fluid) {
-    fluid_subtype = item->getSubtype();
-  }
-
-  if (item_type->isHangable()) {
-    if (item_type->hookSouth())
-      pattern_x = 1;
-    else if (item_type->hookEast())
-      pattern_x = 2;
-    else
-      pattern_x = 0;
-    pattern_y = 0;
-    pattern_z = 0;
-  } else if (is_fluid && fluid_subtype >= 0) {
-    pattern_x = (fluid_subtype % 4) % pat_x;
-    pattern_y = (fluid_subtype / 4) % pat_y;
-    pattern_z = 0;
-  }
-
-  // FAST PATH: Simple 1x1 stackable items
-  bool can_use_subtype = (subtype_index >= 0 && width == 1 && height == 1);
-  if (can_use_subtype &&
-      subtype_index < static_cast<int>(item_type->sprite_ids.size())) {
-    uint32_t sprite_id = item_type->sprite_ids[subtype_index];
-    if (sprite_id == 0)
-      return false;
-
-    auto spr_reader = client_data_->getSpriteReader();
-    if (!spr_reader)
-      return false;
-
-    auto sprite = spr_reader->loadSprite(sprite_id);
-    if (!sprite)
-      return false;
-
-    if (!sprite->is_decoded)
-      sprite->decode();
-    if (sprite->is_empty || sprite->rgba_data.empty())
-      return false;
-
-    int local_px = static_cast<int>(std::fmod(local_x, 32.0f));
-    int local_py = static_cast<int>(std::fmod(local_y, 32.0f));
-    if (local_px < 0)
-      local_px += 32;
-    if (local_py < 0)
-      local_py += 32;
-
-    if (local_px < 0 || local_px >= 32 || local_py < 0 || local_py >= 32)
-      return false;
-
-    size_t pixel_index = (local_py * 32 + local_px) * 4;
-    if (pixel_index + 3 >= sprite->rgba_data.size())
-      return false;
-
-    uint8_t alpha = sprite->rgba_data[pixel_index + 3];
-    return alpha > 32;
-  }
-
-  // SLOW PATH: Multi-tile or pattern-based items
-  for (int layer = 0; layer < layers; ++layer) {
-    size_t sprite_index = static_cast<size_t>(
-        ((((frame % frames) * pat_z + pattern_z) * pat_y + pattern_y) * pat_x +
-         pattern_x) *
-            layers +
-        layer);
-
-    size_t final_index = (sprite_index * height + cy) * width + cx;
-
-    if (final_index >= item_type->sprite_ids.size()) {
-      continue;
-    }
-
-    uint32_t sprite_id = item_type->sprite_ids[final_index];
-
-    if (sprite_id == 0)
-      continue;
-
-    auto spr_reader = client_data_->getSpriteReader();
-    if (!spr_reader)
-      continue;
-
-    auto sprite = spr_reader->loadSprite(sprite_id);
-    if (!sprite) {
-      continue;
-    }
-
-    if (!sprite->is_decoded)
-      sprite->decode();
-    if (sprite->is_empty || sprite->rgba_data.empty()) {
-      continue;
-    }
-
-    int px = static_cast<int>(local_x) + cx * 32;
-    int py = static_cast<int>(local_y) + cy * 32;
-
-    size_t pixel_idx = (py * 32 + px) * 4;
-    if (pixel_idx + 3 >= sprite->rgba_data.size())
-      continue;
-
-    uint8_t alpha = sprite->rgba_data[pixel_idx + 3];
-    if (alpha > 10) {
-      return true;
+  const uint8_t alpha_thresh = (width == 1 && height == 1) ? 32 : 10;
+  for (int cy = 0; cy < height; ++cy) {
+    for (int cx = 0; cx < width; ++cx) {
+      for (int layer = 0; layer < layers; ++layer) {
+        const uint32_t sprite_index = Utils::SpriteUtils::getSpriteIndex(
+            item_type, cx, cy, layer, pat.x, pat.y, pat.z, 0);
+        if (sprite_index >= item_type->sprite_ids.size()) {
+          continue;
+        }
+        const uint32_t sprite_id = item_type->sprite_ids[sprite_index];
+        if (sprite_id == 0) {
+          continue;
+        }
+        auto sprite = sprite_source->loadDecodedSprite(sprite_id);
+        if (!sprite || !sprite->valid()) {
+          continue;
+        }
+        if (hitTestDecodedSprite(*sprite, local_pos, cx, cy, alpha_thresh)) {
+          return true;
+        }
+      }
     }
   }
-
   return false;
 }
 
 bool PixelPerfectSelectionStrategy::hitTestCreature(
     const Domain::Creature *creature, const glm::vec2 &pixel_offset,
     const Domain::Position &tile_pos) const {
-  if (!creature || !client_data_)
+  if (!creature || !client_data_) {
     return false;
+  }
 
-  // Get creature type to access outfit
-  const Domain::CreatureType *creature_type =
-      client_data_->getCreatureType(creature->name);
-  if (!creature_type || creature_type->outfit.lookType == 0) {
-    // Fallback: simple 32x32 box check if no outfit data
+  Domain::Outfit outfit{};
+  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
+    outfit = creature->outfit;
+  } else if (const Domain::CreatureType *ct =
+                 client_data_->getCreatureType(creature->name)) {
+    outfit = ct->outfit;
+  } else {
     return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
            pixel_offset.y < 32;
   }
 
-  // Get outfit data
+  if (outfit.lookType == 0 && outfit.lookItem > 0) {
+    Domain::Item disguised(outfit.lookItem);
+    return hitTestItem(&disguised, pixel_offset, tile_pos, false, false);
+  }
+
+  if (outfit.lookType == 0) {
+    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
+           pixel_offset.y < 32;
+  }
+
   const IO::ClientItem *outfit_data =
-      client_data_->getOutfitData(creature_type->outfit.lookType);
-  if (!outfit_data || outfit_data->sprite_ids.empty()) {
-    // Fallback: simple 32x32 box check
+      client_data_->getOutfitData(outfit.lookType);
+  if (!outfit_data) {
     return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
            pixel_offset.y < 32;
   }
 
-  int width = std::max<int>(1, outfit_data->width);
-  int height = std::max<int>(1, outfit_data->height);
-  int layers = std::max<int>(1, outfit_data->layers);
-  int pat_x = std::max<int>(1, outfit_data->pattern_x);
-  int frames = std::max<int>(1, outfit_data->frames);
+  const bool has_idle =
+      outfit_data->has_frame_groups && !outfit_data->idle_sprite_ids.empty();
+  const bool use_walk = !has_idle && outfit_data->has_frame_groups &&
+                        !outfit_data->walk_sprite_ids.empty();
+  const auto &sprites =
+      has_idle ? outfit_data->idle_sprite_ids
+               : (use_walk ? outfit_data->walk_sprite_ids
+                           : outfit_data->sprite_ids);
+  if (sprites.empty()) {
+    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
+           pixel_offset.y < 32;
+  }
 
-  // Default direction = South (2)
-  int direction = static_cast<int>(creature->direction) % pat_x;
+  const int width = std::max<int>(
+      1, use_walk ? outfit_data->walk_width : outfit_data->width);
+  const int height = std::max<int>(
+      1, use_walk ? outfit_data->walk_height : outfit_data->height);
+  const int pat_x = std::max<int>(
+      1, use_walk ? outfit_data->walk_pattern_x : outfit_data->pattern_x);
+  const int dir =
+      ((static_cast<int>(creature->direction) % pat_x) + pat_x) % pat_x;
 
-  // Account for creature displacement offset (creature is drawn at tile pos - offset)
-  // CreatureRenderer.cpp uses: draw_x -= displacement_x, draw_y -= displacement_y
-  // So we need to add the offset to pixel_offset to get local sprite coordinates
-  float offset_x = outfit_data->has_offset ? static_cast<float>(outfit_data->offset_x) : 0.0f;
-  float offset_y = outfit_data->has_offset ? static_cast<float>(outfit_data->offset_y) : 0.0f;
-  glm::vec2 adjusted_offset = pixel_offset + glm::vec2(offset_x, offset_y);
+  const float offset_x =
+      outfit_data->has_offset ? static_cast<float>(outfit_data->offset_x) : 0.0f;
+  const float offset_y =
+      outfit_data->has_offset ? static_cast<float>(outfit_data->offset_y) : 0.0f;
+  const glm::vec2 adjusted_offset = pixel_offset + glm::vec2(offset_x, offset_y);
 
-  // Simple case: 1x1 creature
-  if (width == 1 && height == 1) {
-    // Bounds check with adjusted offset
-    if (adjusted_offset.x < 0 || adjusted_offset.x >= 32 || 
-        adjusted_offset.y < 0 || adjusted_offset.y >= 32) {
-      return false;
+  auto sprite_source = client_data_->getSpriteSource();
+  if (!sprite_source) {
+    return adjusted_offset.x >= 0 && adjusted_offset.x < 32 &&
+           adjusted_offset.y >= 0 && adjusted_offset.y < 32;
+  }
+
+  for (int cy = 0; cy < height; ++cy) {
+    for (int cx = 0; cx < width; ++cx) {
+      const uint32_t sprite_index = Utils::SpriteUtils::getOutfitSpriteIndex(
+          outfit_data, use_walk, cx, cy, 0, dir, 0, 0, 0);
+      if (sprite_index >= sprites.size()) {
+        continue;
+      }
+      const uint32_t sprite_id = sprites[sprite_index];
+      if (sprite_id == 0) {
+        continue;
+      }
+      auto sprite = sprite_source->loadDecodedSprite(sprite_id);
+      if (!sprite || !sprite->valid()) {
+        continue;
+      }
+      if (hitTestDecodedSprite(*sprite, adjusted_offset, cx, cy, 32)) {
+        return true;
+      }
     }
-
-    // Get sprite index for direction (layer 0, frame 0)
-    size_t sprite_index = static_cast<size_t>(direction * layers);
-    if (sprite_index >= outfit_data->sprite_ids.size()) {
-      return true; // Fallback to hit
-    }
-
-    uint32_t sprite_id = outfit_data->sprite_ids[sprite_index];
-    if (sprite_id == 0) {
-      return false;
-    }
-
-    auto spr_reader = client_data_->getSpriteReader();
-    if (!spr_reader) {
-      return true; // Fallback
-    }
-
-    auto sprite = spr_reader->loadSprite(sprite_id);
-    if (!sprite) {
-      return true; // Fallback
-    }
-
-    if (!sprite->is_decoded)
-      sprite->decode();
-    if (sprite->is_empty || sprite->rgba_data.empty()) {
-      return false;
-    }
-
-    int local_px = static_cast<int>(adjusted_offset.x);
-    int local_py = static_cast<int>(adjusted_offset.y);
-
-    if (local_px < 0 || local_px >= 32 || local_py < 0 || local_py >= 32) {
-      return false;
-    }
-
-    size_t pixel_index = (local_py * 32 + local_px) * 4;
-    if (pixel_index + 3 >= sprite->rgba_data.size()) {
-      return false;
-    }
-
-    uint8_t alpha = sprite->rgba_data[pixel_index + 3];
-    return alpha > 32;
   }
-
-  // Multi-tile creature - check if within bounds and any part has alpha
-  // Calculate which sub-tile was clicked
-  int cx = -static_cast<int>(std::floor(adjusted_offset.x / 32.0f));
-  int cy = -static_cast<int>(std::floor(adjusted_offset.y / 32.0f));
-
-  if (cx < 0 || cx >= width || cy < 0 || cy >= height) {
-    return false;
-  }
-
-  // Get sprite for this sub-tile
-  size_t sprite_index = static_cast<size_t>(
-      (direction * layers) * height * width + cy * width + cx);
-  if (sprite_index >= outfit_data->sprite_ids.size()) {
-    return true; // Fallback
-  }
-
-  uint32_t sprite_id = outfit_data->sprite_ids[sprite_index];
-  if (sprite_id == 0) {
-    return false;
-  }
-
-  auto spr_reader = client_data_->getSpriteReader();
-  if (!spr_reader) {
-    return true;
-  }
-
-  auto sprite = spr_reader->loadSprite(sprite_id);
-  if (!sprite) {
-    return true;
-  }
-
-  if (!sprite->is_decoded)
-    sprite->decode();
-  if (sprite->is_empty || sprite->rgba_data.empty()) {
-    return false;
-  }
-
-  int local_px = static_cast<int>(std::fmod(adjusted_offset.x, 32.0f));
-  int local_py = static_cast<int>(std::fmod(adjusted_offset.y, 32.0f));
-  if (local_px < 0)
-    local_px += 32;
-  if (local_py < 0)
-    local_py += 32;
-
-  if (local_px < 0 || local_px >= 32 || local_py < 0 || local_py >= 32) {
-    return false;
-  }
-
-  size_t pixel_index = (local_py * 32 + local_px) * 4;
-  if (pixel_index + 3 >= sprite->rgba_data.size()) {
-    return false;
-  }
-
-  uint8_t alpha = sprite->rgba_data[pixel_index + 3];
-  return alpha > 32;
+  return false;
 }
 
 } // namespace MapEditor::AppLogic

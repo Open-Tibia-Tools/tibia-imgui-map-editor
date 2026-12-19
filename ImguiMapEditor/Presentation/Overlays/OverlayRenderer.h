@@ -5,7 +5,6 @@
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
-#include "Services/CreatureSimulator.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include "SpawnLabelOverlay.h"
@@ -41,7 +40,6 @@ public:
   void render(Domain::ChunkedMap *map, Services::ClientDataService *client_data,
               Services::SpriteManager *sprite_manager,
               OverlaySpriteCache *overlay_cache,
-              Services::CreatureSimulator *simulator,
               const Services::ViewSettings &settings,
               const glm::vec2 &viewport_pos, const glm::vec2 &viewport_size,
               const glm::vec2 &camera_pos, float zoom, int current_floor,

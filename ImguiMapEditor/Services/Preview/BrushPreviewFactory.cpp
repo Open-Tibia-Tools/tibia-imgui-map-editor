@@ -51,7 +51,7 @@ BrushPreviewFactory::createProvider(const Brushes::IBrush *brush,
     spdlog::debug("[BrushPreviewFactory] Creating RawBrushPreviewProvider for "
                   "item {}",
                   rawBrush->getItemId());
-    return std::make_unique<RawBrushPreviewProvider>(rawBrush->getItemId(), 0,
+    return std::make_unique<RawBrushPreviewProvider>(rawBrush->getItemId(), 1,
                                                      settings);
   }
 

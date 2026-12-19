@@ -107,7 +107,7 @@ Brushes::BrushPreviewDescriptor parsePreviewDescriptor(const pugi::xml_node &nod
   }
 
   if (const auto lookId = node.attribute("lookid").as_uint(0); lookId != 0) {
-    return Brushes::BrushPreviewDescriptor::serverItem(lookId);
+    return Brushes::BrushPreviewDescriptor::clientItem(lookId);
   }
 
   return {};
@@ -199,7 +199,7 @@ Brushes::CompositeItem parseCompositeNode(const pugi::xml_node &compositeNode, c
       offset.items.push_back({
           .itemId = itemId,
           .chance = parseChance(itemNode),
-          .subtype = itemNode.attribute("subtype").as_uint(0)
+          .subtype = itemNode.attribute("subtype").as_uint(1)
       });
     }
 
@@ -256,7 +256,7 @@ void parseDoodadBrush(const pugi::xml_node &node,
         alternative.addSingleItem({
             .itemId = itemId,
             .chance = static_cast<uint32_t>(*chanceOpt),
-            .subtype = itemNode.attribute("subtype").as_uint(0)
+            .subtype = itemNode.attribute("subtype").as_uint(1)
         });
       }
     }

@@ -26,7 +26,6 @@ namespace Services {
 class ClientDataService;
 class SpriteManager;
 class SecondaryClientData;
-class CreatureSimulator;
 } // namespace Services
 
 namespace Rendering {
@@ -148,7 +147,6 @@ public:
 
   bool hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
                            int floor_z) const;
-  bool hasActiveCreatureSimulation() const;
   bool canParallelPrewarm() const;
   TileRenderer createWorkerClone() const;
 
@@ -157,13 +155,6 @@ public:
    */
   void setViewSettings(Services::ViewSettings *settings) {
     view_settings_ = settings;
-  }
-
-  /**
-   * Set creature simulator for animation state lookup.
-   */
-  void setCreatureSimulator(Services::CreatureSimulator *simulator) {
-    creature_simulator_ = simulator;
   }
 
   /**
@@ -203,7 +194,6 @@ private:
   Services::ClientDataService *client_data_;
   Services::ViewSettings *view_settings_;
   Services::SecondaryClientHandle secondary_client_;
-  Services::CreatureSimulator *creature_simulator_ = nullptr;
   const ISelectionDataProvider *selection_provider_ = nullptr;
 
   // Sub-renderers (facade pattern)

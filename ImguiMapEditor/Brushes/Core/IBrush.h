@@ -53,6 +53,7 @@ enum class BrushType {
 enum class BrushPreviewKind : uint8_t {
   None,
   ServerItem,
+  ClientItem,
   ClientSprite,
   Creature,
   Symbolic,
@@ -67,6 +68,10 @@ struct BrushPreviewDescriptor {
 
   [[nodiscard]] static BrushPreviewDescriptor serverItem(uint32_t itemId) {
     return {.kind = BrushPreviewKind::ServerItem, .numericId = itemId};
+  }
+
+  [[nodiscard]] static BrushPreviewDescriptor clientItem(uint32_t clientId) {
+    return {.kind = BrushPreviewKind::ClientItem, .numericId = clientId};
   }
 
   [[nodiscard]] static BrushPreviewDescriptor creature(

@@ -41,8 +41,10 @@ void ViewPanel::Render() {
                       home_tooltip.c_str(), nullptr, [this]() {
                         if (map_panel_) {
                           map_panel_->setCameraCenter(
-                              Config::Camera::DEFAULT_CENTER_X,
-                              Config::Camera::DEFAULT_CENTER_Y,
+                              static_cast<int32_t>(
+                                  Config::Camera::DEFAULT_CENTER_X),
+                              static_cast<int32_t>(
+                                  Config::Camera::DEFAULT_CENTER_Y),
                               Config::Camera::DEFAULT_CENTER_Z);
                         }
                       });
@@ -117,13 +119,21 @@ void ViewPanel::Render() {
       [this]() { view_settings_.show_spawns = !view_settings_.show_spawns; });
 
   ImGui::SameLine();
-  Utils::RenderSeparator(); // Simulation Separator
+  Utils::RenderSeparator(); // Animation Separator
   ImGui::SameLine();
 
   Utils::RenderToggleButton(
-      ICON_FA_PERSON_WALKING, view_settings_.simulate_creatures,
-      "Simulate Creatures (Enable random movement animation)", [this]() {
-        view_settings_.simulate_creatures = !view_settings_.simulate_creatures;
+      ICON_FA_FILM, view_settings_.animate_items,
+      "Animate map items, grounds, and effects", [this]() {
+        view_settings_.animate_items = !view_settings_.animate_items;
+      });
+
+  ImGui::SameLine();
+
+  Utils::RenderToggleButton(
+      ICON_FA_PERSON_WALKING, view_settings_.animate_creatures,
+      "Animate creatures in-place on tiles", [this]() {
+        view_settings_.animate_creatures = !view_settings_.animate_creatures;
       });
 
   ImGui::SameLine();

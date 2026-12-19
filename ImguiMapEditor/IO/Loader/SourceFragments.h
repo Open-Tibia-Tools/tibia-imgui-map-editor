@@ -111,12 +111,25 @@ struct DatItemFragment {
     std::vector<std::pair<uint32_t, uint32_t>> frame_durations;
     uint32_t total_duration = 0;
 
-    // Walking frame group animation data (10.57+ / Protobuf outfits)
+    // Walking frame group animation data & dimensions (10.57+ / Protobuf outfits)
+    uint8_t walk_width = 1;
+    uint8_t walk_height = 1;
+    uint8_t walk_layers = 1;
+    uint8_t walk_pattern_x = 1;
+    uint8_t walk_pattern_y = 1;
+    uint8_t walk_pattern_z = 1;
+    bool walk_has_animation_data = false;
     uint8_t walk_animation_mode = 0;
     int32_t walk_loop_count = 0;
     uint8_t walk_start_frame = 0;
     std::vector<std::pair<uint32_t, uint32_t>> walk_frame_durations;
     uint32_t walk_total_duration = 0;
+
+    // Reverse addon draw order per direction (Protobuf)
+    bool reverse_addons_north = false;
+    bool reverse_addons_east = false;
+    bool reverse_addons_south = false;
+    bool reverse_addons_west = false;
     
     uint32_t getTotalSprites() const {
         return static_cast<uint32_t>(width) * height * layers *

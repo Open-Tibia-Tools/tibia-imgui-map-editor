@@ -18,7 +18,6 @@ void SpawnLabelOverlay::renderFromCollector(
     ImDrawList *draw_list, const OverlayCollector *collector,
     Domain::ChunkedMap *map, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager, OverlaySpriteCache *overlay_cache,
-    Services::CreatureSimulator *simulator,
     const Services::ViewSettings &settings, bool show_spawns,
     bool show_creatures, const glm::vec2 &camera_pos,
     const glm::vec2 &viewport_pos, const glm::vec2 &viewport_size, int floor,
@@ -83,12 +82,8 @@ void SpawnLabelOverlay::renderFromCollector(
   int end_x = start_x + tiles_x + 2;
   int end_y = start_y + tiles_y + 2;
 
-  // NOTE: When simulation is DISABLED, creature sprites are rendered via GPU
-  // pipeline in TileRenderer::queueTile() When simulation is ENABLED, we render
-  // creatures here in the overlay pass for proper Z-order (creatures at
-  // simulated position which may differ from spawn tile)
-  bool simulate = simulator && simulator->isEnabled();
-
+  // Creature sprites are rendered via the GPU pipeline in TileRenderer;
+  // SpawnLabelOverlay draws name labels aligned with tile floor parallax.
   if (show_creatures && client_data) {
     for (int y = start_y; y < end_y; ++y) {
       for (int x = start_x; x < end_x; ++x) {
@@ -101,38 +96,9 @@ void SpawnLabelOverlay::renderFromCollector(
         if (!creature)
           continue;
 
-        // Get creature position - may be different from tile position if
-        // simulating
-        Domain::Position creature_pos = pos;
-        uint8_t direction = static_cast<uint8_t>(creature->direction);
-        int animation_frame = 0;
-        float walk_offset_x = 0.0f;
-        float walk_offset_y = 0.0f;
-
-        if (simulate) {
-          auto *state = simulator->getOrCreateState(creature, pos, map);
-          if (state) {
-            creature_pos = state->current_pos;
-            direction = state->direction;
-            animation_frame = state->animation_frame;
-            walk_offset_x = state->walk_offset_x * tile_size_px;
-            walk_offset_y = state->walk_offset_y * tile_size_px;
-          }
-        }
-
-        // Calculate screen position from simulated position
         glm::vec2 screen_pos = Utils::tileToScreen(
-            creature_pos, camera_pos, viewport_pos, viewport_size, zoom);
-        screen_pos.x += walk_offset_x;
-        screen_pos.y += walk_offset_y;
+            pos, camera_pos, viewport_pos, viewport_size, zoom);
 
-        // NOTE: Creature SPRITES are now rendered via GPU pipeline in
-        // TileRenderer with per-floor two-pass rendering for proper floor
-        // occlusion. SpawnRenderer ONLY handles name labels (which are ImGui
-        // overlay).
-
-        // Render name label (controlled by LOD Policy)
-        // If LOD is active, we check the policy. If inactive, show by default.
         bool should_show_name =
             !is_lod_active_ || LODPolicy::SHOW_CREATURE_NAMES;
 

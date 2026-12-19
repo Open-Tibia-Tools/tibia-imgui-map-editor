@@ -31,15 +31,11 @@ private:
   findHitOnTile(const Domain::Tile *tile, const Domain::Position &pos,
                 const glm::vec2 &pixel_offset) const;
 
-  /**
-   * Check if pixel offset hits an item's sprite bounds.
-   */
   bool hitTestItem(const Domain::Item *item, const glm::vec2 &pixel_offset,
-                   const Domain::Position &tile_pos) const;
+                   const Domain::Position &tile_pos,
+                   bool tile_has_hook_south = false,
+                   bool tile_has_hook_east = false) const;
 
-  /**
-   * Check if pixel offset hits a creature's sprite bounds.
-   */
   bool hitTestCreature(const Domain::Creature *creature,
                        const glm::vec2 &pixel_offset,
                        const Domain::Position &tile_pos) const;

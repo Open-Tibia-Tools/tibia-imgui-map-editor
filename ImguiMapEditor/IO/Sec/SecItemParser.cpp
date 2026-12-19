@@ -134,7 +134,7 @@ std::unique_ptr<Domain::Item> SecItemParser::parseItem(
         } else if (attr_name == "charges" || attr_name == "remaininguses") {
             script.readSymbol('=');
             int charges = script.readNumber();
-            item->setCharges(static_cast<uint8_t>(charges));
+            item->setCharges(static_cast<uint16_t>(std::clamp(charges, 0, 65535)));
         } else if (attr_name == "remainingexpiretime" || attr_name == "savedexpiretime") {
             script.readSymbol('=');
             int time = script.readNumber();

@@ -1,4 +1,5 @@
 #include "BrushRegistry.h"
+#include "Services/ItemFactory.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -387,14 +388,9 @@ IBrush* BrushRegistry::getBrushById(BrushId brushId) const {
 
 std::unique_ptr<Domain::Item> BrushRegistry::createItem(uint16_t itemId,
                                                         uint16_t subtype) const {
-    auto item = std::make_unique<Domain::Item>(itemId, subtype);
-    if (clientData_) {
-        if (const auto* itemType = clientData_->getItemTypeByServerId(itemId)) {
-            item->setType(itemType);
-            item->setClientId(itemType->client_id);
-        }
-    }
-    return item;
+    const auto* itemType =
+        clientData_ ? clientData_->getItemTypeByServerId(itemId) : nullptr;
+    return Services::ItemFactory::create(itemId, itemType, subtype);
 }
 
 } // namespace MapEditor::Brushes

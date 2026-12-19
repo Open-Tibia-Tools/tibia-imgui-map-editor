@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/UiAnimationMode.h"
 #include <cstdint>
 #include <string>
 
@@ -28,6 +29,9 @@ struct AppSettings {
 
   // Open palette names (comma-separated list of visible palette window names)
   std::string openPaletteNames;
+
+  // Palette/tileset icon animation mode (Off / OnHover / Always)
+  UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;
 
   // Constructor with default theme
   AppSettings();

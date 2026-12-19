@@ -160,7 +160,7 @@ void PropertyPanelRenderer::applyChangesToContext() {
             item_->setTier(static_cast<uint8_t>(edit_.tier));
         }
         
-        item_->setCharges(static_cast<uint8_t>(edit_.charges));
+        item_->setCharges(static_cast<uint16_t>(std::clamp(edit_.charges, 0, 65535)));
         item_->setDoorId(static_cast<uint32_t>(edit_.door_id));
         item_->setDepotId(static_cast<uint32_t>(edit_.depot_id));
         

@@ -146,6 +146,16 @@ bool SpriteAtlasLUT::initialize() {
   glBindBuffer(target, 0);
   initialized_ = true;
 
+  // Mark transparent sentinel slot (valid = -1.0 -> shader discards cleanly)
+  Entry transparent_entry{};
+  transparent_entry.valid = -1.0f;
+  if (mapped_entries_) {
+    mapped_entries_[TRANSPARENT_LUT_ID] = transparent_entry;
+  } else {
+    cpu_data_[TRANSPARENT_LUT_ID] = transparent_entry;
+    uploadEntry(TRANSPARENT_LUT_ID);
+  }
+
   spdlog::info("SpriteAtlasLUT: GL {}.{}, mode={} ({} MB)", major, minor,
                mapped_entries_ ? "persistent-SSBO"
                                : (use_ssbo_ ? "SSBO" : "TBO"),
@@ -250,11 +260,15 @@ void SpriteAtlasLUT::clear() {
     return;
   }
   const size_t buffer_size = static_cast<size_t>(MAX_SPRITES) * sizeof(Entry);
+  Entry transparent_entry{};
+  transparent_entry.valid = -1.0f;
   if (mapped_entries_) {
     std::memset(mapped_entries_, 0, buffer_size);
+    mapped_entries_[TRANSPARENT_LUT_ID] = transparent_entry;
     return;
   }
   std::fill(cpu_data_.begin(), cpu_data_.end(), Entry{});
+  cpu_data_[TRANSPARENT_LUT_ID] = transparent_entry;
   GLenum target = use_ssbo_ ? GL_SHADER_STORAGE_BUFFER : GL_TEXTURE_BUFFER;
   glBindBuffer(target, buffer_id_);
   glBufferSubData(target, 0, static_cast<GLsizeiptr>(buffer_size),

@@ -1,4 +1,5 @@
 #include "PropertyWidgets.h"
+#include "Domain/FluidColorMap.h"
 #include <imgui.h>
 
 namespace MapEditor::UI::Properties {
@@ -88,28 +89,56 @@ bool PropertyWidgets::inputDirection(int& direction) {
 }
 
 bool PropertyWidgets::inputFluidType(int& fluid_type) {
-    // Fluid types matching Tibia's fluid system
-    const char* fluids[] = {
-        "Empty",        // 0
-        "Water",        // 1
-        "Blood",        // 2
-        "Beer",         // 3
-        "Slime",        // 4
-        "Lemonade",     // 5
-        "Milk",         // 6
-        "Mana",         // 7
-        "Life",         // 8 (health)
-        "Oil",          // 9
-        "Urine",        // 10
-        "Coconut Milk", // 11
-        "Wine",         // 12
-        "Mud",          // 13
-        "Fruit Juice",  // 14
-        "Lava",         // 15
-        "Rum",          // 16
-        "Swamp"         // 17
+    struct FluidEntry {
+        uint16_t id;
+        const char* name;
     };
-    bool changed = ImGui::Combo("Fluid Type", &fluid_type, fluids, 18);
+    static constexpr FluidEntry kFluids[] = {
+        {Domain::LIQUID_NONE, "Empty"},
+        {Domain::LIQUID_WATER, "Water"},
+        {Domain::LIQUID_BLOOD, "Blood"},
+        {Domain::LIQUID_BEER, "Beer"},
+        {Domain::LIQUID_SLIME, "Slime"},
+        {Domain::LIQUID_LEMONADE, "Lemonade"},
+        {Domain::LIQUID_MILK, "Milk"},
+        {Domain::LIQUID_MANAFLUID, "Mana"},
+        {Domain::LIQUID_LIFEFLUID, "Life"},
+        {Domain::LIQUID_OIL, "Oil"},
+        {Domain::LIQUID_URINE, "Urine"},
+        {Domain::LIQUID_COCONUT_MILK, "Coconut Milk"},
+        {Domain::LIQUID_WINE, "Wine"},
+        {Domain::LIQUID_MUD, "Mud"},
+        {Domain::LIQUID_FRUIT_JUICE, "Fruit Juice"},
+        {Domain::LIQUID_LAVA, "Lava"},
+        {Domain::LIQUID_RUM, "Rum"},
+        {Domain::LIQUID_SWAMP, "Swamp"},
+        {Domain::LIQUID_TEA, "Tea"},
+        {Domain::LIQUID_MEAD, "Mead"},
+    };
+    constexpr int kFluidCount = static_cast<int>(sizeof(kFluids) / sizeof(kFluids[0]));
+
+    int current_idx = 0;
+    for (int i = 0; i < kFluidCount; ++i) {
+        if (static_cast<int>(kFluids[i].id) == fluid_type) {
+            current_idx = i;
+            break;
+        }
+    }
+
+    bool changed = false;
+    if (ImGui::BeginCombo("Fluid Type", kFluids[current_idx].name)) {
+        for (int i = 0; i < kFluidCount; ++i) {
+            const bool is_selected = (i == current_idx);
+            if (ImGui::Selectable(kFluids[i].name, is_selected)) {
+                fluid_type = static_cast<int>(kFluids[i].id);
+                changed = true;
+            }
+            if (is_selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
     return changed;
 }
 

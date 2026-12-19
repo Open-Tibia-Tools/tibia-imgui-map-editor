@@ -32,12 +32,14 @@ public:
   // 2,097,152 entries (64 MB):
   //   [0 .. 1,000,000)       : Primary client sprites
   //   [1,000,000 .. 1,500,000): Secondary client sprites (mapped via offset)
-  //   [1,500,000 .. 2,097,150): Colorized outfit atlas slots
+  //   [1,500,000 .. 2,097,140): Colorized outfit atlas slots
+  //   2,097,149              : Transparent sentinel (discarded in shader)
   //   2,097,150              : White pixel sentinel
   //   2,097,151              : Invalid placeholder sentinel
   static constexpr uint32_t MAX_SPRITES = 2097152u;
   static constexpr uint32_t COLORIZED_OUTFIT_LUT_BASE = 1500000u;
   static constexpr uint32_t COLORIZED_OUTFIT_LUT_LIMIT = 2097140u;
+  static constexpr uint32_t TRANSPARENT_LUT_ID = MAX_SPRITES - 3u;
   static constexpr uint32_t WHITE_PIXEL_LUT_ID = MAX_SPRITES - 2u;
   static constexpr uint32_t INVALID_PLACEHOLDER_LUT_ID = MAX_SPRITES - 1u;
 

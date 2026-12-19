@@ -18,6 +18,8 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   show_spawns = config.get<bool>("view.show_spawns", true);
   show_creatures = config.get<bool>("view.show_creatures", true);
   show_spawn_radius = config.get<bool>("view.show_spawn_radius", true);
+  animate_items = config.get<bool>("view.animate_items", true);
+  animate_creatures = config.get<bool>("view.animate_creatures", true);
   show_blocking = config.get<bool>("view.show_blocking", false);
   show_special_tiles = config.get<bool>("view.show_special_tiles", true);
   show_houses = config.get<bool>("view.show_houses", false);
@@ -62,6 +64,8 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.show_spawns", show_spawns);
   config.set("view.show_creatures", show_creatures);
   config.set("view.show_spawn_radius", show_spawn_radius);
+  config.set("view.animate_items", animate_items);
+  config.set("view.animate_creatures", animate_creatures);
   config.set("view.show_blocking", show_blocking);
   config.set("view.show_special_tiles", show_special_tiles);
   config.set("view.show_houses", show_houses);

@@ -17,7 +17,6 @@
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Controllers/SearchController.h"
-#include "Controllers/SimulationController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WindowController.h"
 #include "Controllers/WorkspaceController.h"
@@ -44,7 +43,6 @@ class MapInputController;
 class MapOperationHandler;
 class SearchController;
 class SessionLifecycleManager;
-class SimulationController;
 class ClipboardService;
 } // namespace AppLogic
 

@@ -32,7 +32,6 @@ namespace Domain {}
 namespace Services {
 class ClientDataService;
 class SpriteManager;
-class CreatureSimulator;
 } // namespace Services
 
 namespace Rendering {
@@ -93,9 +92,6 @@ public:
 
   // Selection provider (interface for clean separation)
   void setSelectionProvider(const ISelectionDataProvider *provider);
-
-  // Creature simulation for walk animation
-  void setCreatureSimulator(Services::CreatureSimulator *simulator);
 
   // Output
   uint32_t getTextureId() const override;

@@ -5,6 +5,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Services/ItemFactory.h"
 
 namespace MapEditor::Brushes::Types {
 
@@ -22,14 +23,9 @@ std::unique_ptr<Domain::Item> createTypedItem(const DrawContext &ctx,
     return applyOwnership(ctx.brushRegistry->createItem(itemId, subtype));
   }
 
-  auto item = std::make_unique<Domain::Item>(itemId, subtype);
-  if (ctx.clientData) {
-    if (const auto *type = ctx.clientData->getItemTypeByServerId(itemId)) {
-      item->setType(type);
-      item->setClientId(type->client_id);
-    }
-  }
-  return applyOwnership(std::move(item));
+  const auto *type =
+      ctx.clientData ? ctx.clientData->getItemTypeByServerId(itemId) : nullptr;
+  return applyOwnership(Services::ItemFactory::create(itemId, type, subtype));
 }
 
 void updateItemVisuals(Domain::Item &item,

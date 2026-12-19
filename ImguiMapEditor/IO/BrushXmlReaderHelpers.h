@@ -103,7 +103,7 @@ inline BrushPreviewDescriptor parsePreviewDescriptor(const pugi::xml_node &node)
   }
 
   if (const auto lookId = node.attribute("lookid").as_uint(0); lookId != 0) {
-    return BrushPreviewDescriptor::serverItem(lookId);
+    return BrushPreviewDescriptor::clientItem(lookId);
   }
 
   return {};

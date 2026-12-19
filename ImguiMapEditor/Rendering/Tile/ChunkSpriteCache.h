@@ -49,6 +49,7 @@ public:
     uint32_t chunk_version = 0;
     size_t atlas_sprite_count = 0;
     int64_t last_anim_ms = -1;
+    int64_t last_creature_anim_ms = -1;
     int8_t z = 0;
     bool valid = false;
     bool has_pending_sprites = false;
