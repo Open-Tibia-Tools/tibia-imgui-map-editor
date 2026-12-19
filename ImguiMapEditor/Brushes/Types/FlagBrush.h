@@ -28,6 +28,7 @@ public:
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::Flag; }
   uint32_t getLookId() const override { return 0; }
+  [[nodiscard]] Domain::TileFlag getFlag() const noexcept { return flag_; }
 
 private:
   Domain::TileFlag flag_;

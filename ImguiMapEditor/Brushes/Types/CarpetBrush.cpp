@@ -55,6 +55,18 @@ bool CarpetBrush::ownsItem(const Domain::Item *item) const {
   return item && ownedItemIds_.contains(item->getServerId());
 }
 
+void CarpetBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  std::unordered_set<uint16_t> seen;
+  out.reserve(out.size() + ownedItemIds_.size());
+  for (const auto &items : itemsByEdge_) {
+    for (const auto &[itemId, _] : items) {
+      if (itemId != 0 && seen.insert(itemId).second) {
+        out.push_back(itemId);
+      }
+    }
+  }
+}
+
 void CarpetBrush::addAlignedItem(EdgeType align, uint16_t itemId,
                                  uint32_t chance) {
   itemsByEdge_[static_cast<size_t>(align)].emplace_back(itemId,

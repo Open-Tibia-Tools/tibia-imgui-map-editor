@@ -57,6 +57,10 @@ public:
     if (index >= alternatives_.size()) return nullptr;
     return &alternatives_[index];
   }
+  [[nodiscard]] const std::vector<DoodadAlternative> &
+  getAlternatives() const noexcept {
+    return alternatives_;
+  }
 
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
@@ -64,6 +68,7 @@ public:
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               EraseOptions options);
   bool ownsItem(const Domain::Item *item) const override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void addAlternative(DoodadAlternative alternative);
   void setOnBlocking(bool value) { onBlocking_ = value; }
@@ -79,7 +84,7 @@ public:
   }
   [[nodiscard]] size_t getVariation() const { return activeVariation_; }
 
-  uint16_t getPreviewItemId() const;
+  uint16_t getPreviewItemId() const override;
   DoodadLayout buildPreviewTiles(const Domain::Position &anchor,
                                  const Services::BrushSettingsService *brushSettings,
                                  const Domain::ChunkedMap *map = nullptr,

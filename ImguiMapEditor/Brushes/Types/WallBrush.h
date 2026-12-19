@@ -20,6 +20,8 @@ class BrushRegistry;
 
 class WallBrush : public BrushBase {
 public:
+  static constexpr size_t kWallAlignCount = 17;
+
   struct DirectPlacementResult {
     bool changed = false;
     bool requiresRebuild = false;
@@ -35,6 +37,8 @@ public:
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
   bool ownsItem(const Domain::Item *item) const override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
+  void collectDoorItemIds(DoorType type, std::vector<uint16_t> &out) const;
 
   void addWallItem(WallAlign align, uint16_t itemId, uint32_t chance);
   void addDoorItem(WallAlign align, DoorNode door);
@@ -42,7 +46,7 @@ public:
   void addFriendName(const std::string &name);
   void addWallHateMeItem(uint16_t itemId);
 
-  uint16_t getPreviewItemId() const;
+  uint16_t getPreviewItemId() const override;
   void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center) const;
   void rebuildTiles(Domain::ChunkedMap &map,
                     std::span<const Domain::Position> positions) const;
@@ -98,6 +102,14 @@ public:
   const std::unordered_set<uint16_t> &getWallHateMeItems() const {
     return wallHateMeItems_;
   }
+  [[nodiscard]] const std::array<WallNode, kWallAlignCount> &
+  getWallNodes() const noexcept {
+    return wallNodes_;
+  }
+  [[nodiscard]] const std::array<std::vector<DoorNode>, kWallAlignCount> &
+  getDoorNodes() const noexcept {
+    return doorNodes_;
+  }
 
 private:
   template <typename Fn>
@@ -130,7 +142,6 @@ private:
       Domain::Tile &tile, Domain::Item *baseItem,
       const std::function<uint16_t(const WallBrush &, const Domain::Item &)> &resolveItemId) const;
 
-  static constexpr size_t kWallAlignCount = 17;
   bool isWallGroupItem(uint16_t itemId) const;
   std::optional<WallAlign> findAlignmentForItem(uint16_t itemId) const;
   std::optional<WallAlign> findTileAlignment(const Domain::Tile &tile) const;

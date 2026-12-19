@@ -22,6 +22,8 @@ class BrushRegistry;
  */
 class TableBrush : public BrushBase {
 public:
+  static constexpr size_t kTableAlignCount = 7;
+
   TableBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
 
   BrushType getType() const override { return BrushType::Table; }
@@ -32,9 +34,10 @@ public:
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
   bool ownsItem(const Domain::Item *item) const override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void addAlignedItem(TableAlign align, uint16_t itemId, uint32_t chance);
-  uint16_t getPreviewItemId() const;
+  uint16_t getPreviewItemId() const override;
 
   void placeAloneTile(Domain::Tile &tile, const DrawContext &ctx) const;
   void eraseFromTile(Domain::Tile &tile) const;
@@ -43,8 +46,19 @@ public:
   void rebuildTile(Domain::ChunkedMap &map,
                    const Domain::Position &pos) const;
 
+  [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
+  getItemsForAlign(TableAlign align) const noexcept {
+    static const std::vector<std::pair<uint16_t, uint32_t>> kEmpty;
+    const auto idx = static_cast<size_t>(align);
+    return idx < kTableAlignCount ? itemsByAlign_[idx] : kEmpty;
+  }
+  [[nodiscard]] const std::array<std::vector<std::pair<uint16_t, uint32_t>>,
+                                 kTableAlignCount> &
+  getItemsByAlign() const noexcept {
+    return itemsByAlign_;
+  }
+
 private:
-  static constexpr size_t kTableAlignCount = 7;
   uint16_t selectItem(TableAlign align) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 

@@ -21,7 +21,30 @@ void AppSettings::setUiFontSize(float size) noexcept {
 void AppSettings::loadFromConfig(const ConfigService &config) {
   theme = static_cast<ThemeType>(
       config.get<int>("app.theme", static_cast<int>(ThemeType::DocumentLight)));
-  paletteIconSize = config.get<float>("app.paletteIconSize", 48.0f);
+  const float loadedIconSize =
+      config.get<float>("app.paletteIconSize", DEFAULT_PALETTE_ICON_SIZE);
+  paletteIconSize =
+      std::isfinite(loadedIconSize)
+          ? std::clamp(loadedIconSize, MIN_PALETTE_ICON_SIZE,
+                       MAX_PALETTE_ICON_SIZE)
+          : DEFAULT_PALETTE_ICON_SIZE;
+  paletteViewMode = paletteViewModeFromString(
+      config.get<std::string>("palette.viewMode", "grid"));
+  paletteSortKey = paletteSortKeyFromString(
+      config.get<std::string>("palette.sortKey", "default"));
+  paletteSortDir = paletteSortDirectionFromString(
+      config.get<std::string>("palette.sortDir", "asc"));
+  paletteShowLabels = config.get<bool>("palette.showLabels", false);
+  paletteGridSpacing = normalizePaletteGridSpacing(
+      config.get<int>("palette.gridSpacing", DEFAULT_PALETTE_GRID_SPACING));
+  paletteShowDogEar = config.get<bool>("palette.showDogEar", true);
+  paletteShowDecayMarkers = config.get<bool>("palette.showDecayMarkers", true);
+  paletteFilterAll = config.get<bool>("palette.filterAll", false);
+  paletteTooltipEnabled = config.get<bool>("palette.tooltipEnabled", true);
+  paletteTooltipDelayMs = clampPaletteTooltipDelayMs(
+      config.get<int>("palette.tooltipDelayMs", DEFAULT_PALETTE_TOOLTIP_DELAY_MS));
+  paletteTooltipTileSize = normalizePaletteTooltipTileSize(config.get<int>(
+      "palette.tooltipTileSize", DEFAULT_PALETTE_TOOLTIP_TILE_SIZE));
   openPaletteNames = config.get<std::string>("app.openPaletteNames", "");
   uiAnimationMode = uiAnimationModeFromString(
       config.get<std::string>("app.uiAnimationMode", "on_hover"));
@@ -49,16 +72,45 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   previewUndergroundShadePercent =
       std::clamp(config.get<int>("preview.underground_shade_percent", 50), 0, 100);
   spdlog::info(
-      "AppSettings: Loaded theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
-      static_cast<int>(theme), paletteIconSize, ui_font_size_, openPaletteNames);
+      "AppSettings: Loaded theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
+      static_cast<int>(theme), paletteIconSize,
+      paletteViewModeToString(paletteViewMode), paletteGridSpacing,
+      ui_font_size_, openPaletteNames);
 }
 
 void AppSettings::saveToConfig(ConfigService &config) const {
+  const float sanitizedIconSize =
+      std::isfinite(paletteIconSize)
+          ? std::clamp(paletteIconSize, MIN_PALETTE_ICON_SIZE,
+                       MAX_PALETTE_ICON_SIZE)
+          : DEFAULT_PALETTE_ICON_SIZE;
+  const int sanitizedGridSpacing =
+      normalizePaletteGridSpacing(paletteGridSpacing);
+  const int sanitizedTooltipDelay =
+      clampPaletteTooltipDelayMs(paletteTooltipDelayMs);
+  const int sanitizedTooltipTileSize =
+      normalizePaletteTooltipTileSize(paletteTooltipTileSize);
   spdlog::info(
-      "AppSettings: Saving theme={}, paletteIconSize={}, uiFontSize={}, openPalettes={}",
-      static_cast<int>(theme), paletteIconSize, ui_font_size_, openPaletteNames);
+      "AppSettings: Saving theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
+      static_cast<int>(theme), sanitizedIconSize,
+      paletteViewModeToString(paletteViewMode), sanitizedGridSpacing,
+      ui_font_size_, openPaletteNames);
   config.set("app.theme", static_cast<int>(theme));
-  config.set("app.paletteIconSize", paletteIconSize);
+  config.set("app.paletteIconSize", sanitizedIconSize);
+  config.set("palette.viewMode",
+             std::string(paletteViewModeToString(paletteViewMode)));
+  config.set("palette.sortKey",
+             std::string(paletteSortKeyToString(paletteSortKey)));
+  config.set("palette.sortDir",
+             std::string(paletteSortDirectionToString(paletteSortDir)));
+  config.set("palette.showLabels", paletteShowLabels);
+  config.set("palette.gridSpacing", sanitizedGridSpacing);
+  config.set("palette.showDogEar", paletteShowDogEar);
+  config.set("palette.showDecayMarkers", paletteShowDecayMarkers);
+  config.set("palette.filterAll", paletteFilterAll);
+  config.set("palette.tooltipEnabled", paletteTooltipEnabled);
+  config.set("palette.tooltipDelayMs", sanitizedTooltipDelay);
+  config.set("palette.tooltipTileSize", sanitizedTooltipTileSize);
   config.set("app.openPaletteNames", openPaletteNames);
   config.set("app.uiAnimationMode",
              std::string(uiAnimationModeToString(uiAnimationMode)));

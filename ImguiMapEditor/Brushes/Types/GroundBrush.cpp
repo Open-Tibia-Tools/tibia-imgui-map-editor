@@ -155,6 +155,21 @@ bool GroundBrush::ownsItem(const Domain::Item *item) const {
   return item && ownedItemIds_.contains(item->getServerId());
 }
 
+void GroundBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  out.reserve(out.size() + ownedItemIds_.size());
+  std::unordered_set<uint16_t> seen;
+  for (const auto &[itemId, _] : groundItems_) {
+    if (itemId != 0 && seen.insert(itemId).second) out.push_back(itemId);
+  }
+  const size_t borderStart = out.size();
+  for (const auto itemId : ownedItemIds_) {
+    if (itemId != 0 && seen.insert(itemId).second) out.push_back(itemId);
+  }
+  std::sort(
+      out.begin() + static_cast<std::vector<uint16_t>::difference_type>(borderStart),
+      out.end());
+}
+
 void GroundBrush::addGroundItem(uint16_t itemId, uint32_t chance) {
   groundItems_.emplace_back(itemId, chance);
   ownedItemIds_.insert(itemId);

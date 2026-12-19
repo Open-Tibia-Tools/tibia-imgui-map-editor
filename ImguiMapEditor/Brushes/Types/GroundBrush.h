@@ -41,6 +41,7 @@ public:
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
   bool ownsItem(const Domain::Item *item) const override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void addGroundItem(uint16_t itemId, uint32_t chance);
   void addFriend(const std::string &name);
@@ -54,8 +55,20 @@ public:
   int getZOrder() const { return zOrder_; }
   bool hasOptionalBorderRule() const { return optionalBorder_.has_value(); }
   bool usesSoloOptionalBorder() const { return soloOptionalBorder_; }
+  [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
+  getGroundItems() const noexcept {
+    return groundItems_;
+  }
+  [[nodiscard]] const std::vector<BorderRule> &
+  getBorderRules() const noexcept {
+    return borderRules_;
+  }
+  [[nodiscard]] const std::optional<BorderBlock> &
+  getOptionalBorder() const noexcept {
+    return optionalBorder_;
+  }
 
-  uint16_t getPreviewItemId() const;
+  uint16_t getPreviewItemId() const override;
   void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos) const;
   bool placeGroundTile(Domain::Tile &tile, const DrawContext &ctx) const;

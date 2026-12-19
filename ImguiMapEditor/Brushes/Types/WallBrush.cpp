@@ -181,6 +181,40 @@ bool WallBrush::ownsItem(const Domain::Item *item) const {
   return item && ownedItemIds_.contains(item->getServerId());
 }
 
+void WallBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  std::unordered_set<uint16_t> seen;
+  for (const auto &node : wallNodes_) {
+    for (const auto &[itemId, _] : node.getItems()) {
+      if (itemId > 0 && itemId <= 0xFFFFu) {
+        const auto id = static_cast<uint16_t>(itemId);
+        if (seen.insert(id).second) {
+          out.push_back(id);
+        }
+      }
+    }
+  }
+}
+
+void WallBrush::collectDoorItemIds(DoorType type,
+                                   std::vector<uint16_t> &out) const {
+  std::unordered_set<uint16_t> seen;
+  for (const auto &doors : doorNodes_) {
+    for (const auto &door : doors) {
+      if (door.type != type) {
+        continue;
+      }
+      for (const uint32_t itemId : door.items) {
+        if (itemId > 0 && itemId <= 0xFFFFu) {
+          const auto id = static_cast<uint16_t>(itemId);
+          if (seen.insert(id).second) {
+            out.push_back(id);
+          }
+        }
+      }
+    }
+  }
+}
+
 void WallBrush::addWallItem(WallAlign align, uint16_t itemId, uint32_t chance) {
   wallNodes_[static_cast<size_t>(align)].addItem(itemId, chance);
   itemAlignments_[itemId] = align;

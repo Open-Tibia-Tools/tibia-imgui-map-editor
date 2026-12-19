@@ -29,6 +29,8 @@ class BrushRegistry;
  */
 class CarpetBrush : public BrushBase {
 public:
+  static constexpr size_t kEdgeTypeCount = 14;
+
   CarpetBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
 
   BrushType getType() const override { return BrushType::Carpet; }
@@ -39,9 +41,10 @@ public:
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
   bool ownsItem(const Domain::Item *item) const override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void addAlignedItem(EdgeType align, uint16_t itemId, uint32_t chance);
-  uint16_t getPreviewItemId() const;
+  uint16_t getPreviewItemId() const override;
 
   void placeCenterTile(Domain::Tile &tile, const DrawContext &ctx) const;
   void eraseFromTile(Domain::Tile &tile) const;
@@ -75,8 +78,19 @@ public:
   void applyTilePlan(Domain::Tile &tile,
                      const std::vector<PlannedItem> &plan) const;
 
+  [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
+  getItemsForEdge(EdgeType edge) const noexcept {
+    static const std::vector<std::pair<uint16_t, uint32_t>> kEmpty;
+    const auto idx = static_cast<size_t>(edge);
+    return idx < kEdgeTypeCount ? itemsByEdge_[idx] : kEmpty;
+  }
+  [[nodiscard]] const std::array<std::vector<std::pair<uint16_t, uint32_t>>,
+                                 kEdgeTypeCount> &
+  getItemsByEdge() const noexcept {
+    return itemsByEdge_;
+  }
+
 private:
-  static constexpr size_t kEdgeTypeCount = 14;
   uint16_t selectItem(EdgeType align) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 

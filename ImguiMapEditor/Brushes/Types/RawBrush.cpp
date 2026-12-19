@@ -73,4 +73,10 @@ bool RawBrush::ownsItem(const Domain::Item* item) const {
     return item->getServerId() == itemId_;
 }
 
+void RawBrush::collectOwnedItemIds(std::vector<uint16_t>& out) const {
+    if (itemId_ != 0) {
+        out.push_back(itemId_);
+    }
+}
+
 } // namespace MapEditor::Brushes

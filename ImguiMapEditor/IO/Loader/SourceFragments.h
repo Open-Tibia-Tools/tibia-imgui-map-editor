@@ -200,8 +200,9 @@ struct XmlItemFragment {
     std::optional<uint16_t> speed;
     std::optional<uint32_t> charges;
     std::optional<bool> extra_chargeable;
-    std::optional<uint16_t> decayTo;
-    std::optional<uint32_t> stopDuration;
+    std::optional<int32_t> decayTo; // Negative value (e.g. -1) explicitly clears decay
+    std::optional<uint32_t> decayDuration;
+    std::optional<bool> stopDuration;
     std::optional<uint16_t> minimap_color;
     
     std::optional<bool> is_pickupable;

@@ -203,6 +203,115 @@ OccupiedGridBounds UiSpriteFactory::computeOccupiedGridBounds(
   return out;
 }
 
+SpriteGridSpan UiSpriteFactory::queryItemSpriteGridSpan(
+    IO::ISpriteSource *sprite_source, const Domain::ItemType &item,
+    bool hangableAltPattern) {
+  const int gridCols = std::max<int>(1, item.width);
+  const int gridRows = std::max<int>(1, item.height);
+  const auto clampSpan = [](int value) noexcept -> uint8_t {
+    return static_cast<uint8_t>(std::clamp(value, 1, 255));
+  };
+  const SpriteGridSpan fallback{
+      .spanX = clampSpan(gridCols),
+      .spanY = clampSpan(gridRows),
+      .offsetX = item.draw_offset_x,
+      .offsetY = item.draw_offset_y,
+  };
+  if (!sprite_source || item.sprite_ids.empty()) {
+    return fallback;
+  }
+
+  const uint8_t patX =
+      ((item.isHangable() || hangableAltPattern) && item.pattern_x > 1)
+          ? uint8_t{1}
+          : uint8_t{0};
+  const int layers = std::max<int>(1, item.layers);
+
+  if (gridCols == 1 && gridRows == 1) {
+    int maxW = 32;
+    int maxH = 32;
+    for (int layer = 0; layer < layers; ++layer) {
+      const size_t idx = Utils::SpriteUtils::getSpriteIndex(
+          &item, 0, 0, layer, patX, 0, 0, 0);
+      if (idx >= item.sprite_ids.size()) {
+        continue;
+      }
+      const uint32_t sid = item.sprite_ids[idx];
+      if (sid == 0) {
+        continue;
+      }
+      const auto [w, h] = sprite_source->getSpriteDimensions(sid);
+      maxW = std::max(maxW, static_cast<int>(w));
+      maxH = std::max(maxH, static_cast<int>(h));
+    }
+    return SpriteGridSpan{
+        .spanX = clampSpan((maxW + 31) / 32),
+        .spanY = clampSpan((maxH + 31) / 32),
+        .offsetX = item.draw_offset_x,
+        .offsetY = item.draw_offset_y,
+    };
+  }
+  std::vector<int> colWidths(static_cast<size_t>(gridCols), 32);
+  std::vector<int> rowHeights(static_cast<size_t>(gridRows), 32);
+  std::vector<bool> cellOccupied(
+      static_cast<size_t>(gridCols) * static_cast<size_t>(gridRows), false);
+
+  for (int cy = 0; cy < gridRows; ++cy) {
+    for (int cx = 0; cx < gridCols; ++cx) {
+      const size_t cellIdx =
+          static_cast<size_t>(cy) * static_cast<size_t>(gridCols) +
+          static_cast<size_t>(cx);
+      for (int layer = 0; layer < layers; ++layer) {
+        const size_t idx = Utils::SpriteUtils::getSpriteIndex(
+            &item, cx, cy, layer, patX, 0, 0, 0);
+        if (idx >= item.sprite_ids.size()) {
+          continue;
+        }
+        const uint32_t sid = item.sprite_ids[idx];
+        if (sid == 0) {
+          continue;
+        }
+        auto decoded = Utils::SpriteUtils::loadDecodedSprite(sprite_source, sid);
+        if (!decoded || !decoded->valid() || !hasVisiblePixels(*decoded)) {
+          continue;
+        }
+        colWidths[static_cast<size_t>(cx)] = std::max(
+            colWidths[static_cast<size_t>(cx)], static_cast<int>(decoded->width));
+        rowHeights[static_cast<size_t>(cy)] = std::max(
+            rowHeights[static_cast<size_t>(cy)], static_cast<int>(decoded->height));
+        cellOccupied[cellIdx] = true;
+        break;
+      }
+    }
+  }
+
+  const OccupiedGridBounds bounds =
+      computeOccupiedGridBounds(colWidths, rowHeights, cellOccupied);
+  if (!bounds.valid) {
+    return fallback;
+  }
+  const int fullW = std::accumulate(colWidths.begin(), colWidths.end(), 0);
+  const int fullH = std::accumulate(rowHeights.begin(), rowHeights.end(), 0);
+  const int trimRightPx =
+      std::max(0, fullW - (bounds.origin_x + bounds.width));
+  const int trimBottomPx =
+      std::max(0, fullH - (bounds.origin_y + bounds.height));
+  return SpriteGridSpan{
+      .spanX = clampSpan((bounds.width + 31) / 32),
+      .spanY = clampSpan((bounds.height + 31) / 32),
+      .offsetX = static_cast<int16_t>(std::clamp<int>(
+          static_cast<int>(item.draw_offset_x) + trimRightPx, -32768, 32767)),
+      .offsetY = static_cast<int16_t>(std::clamp<int>(
+          static_cast<int>(item.draw_offset_y) + trimBottomPx, -32768, 32767)),
+  };
+}
+
+SpriteGridSpan UiSpriteFactory::queryItemSpriteGridSpan(
+    const Domain::ItemType &item, bool hangableAltPattern) const {
+  return queryItemSpriteGridSpan(sprite_source_.get(), item,
+                                 hangableAltPattern);
+}
+
 uint64_t UiSpriteFactory::makeItemKey(uint32_t item_id, uint8_t pat_x,
                                       uint8_t pat_y, uint8_t pat_z,
                                       int frame) noexcept {

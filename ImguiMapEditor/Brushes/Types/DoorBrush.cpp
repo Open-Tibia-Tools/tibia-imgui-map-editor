@@ -6,6 +6,7 @@
 #include "Domain/Tile.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Services/BrushSettingsService.h"
+#include <unordered_set>
 
 namespace MapEditor::Brushes {
 
@@ -72,6 +73,31 @@ void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
 
   if (auto *wallBrush = findWallBrush(tile)) {
     wallBrush->removeDoor(map, *tile);
+  }
+}
+
+void DoorBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  std::unordered_set<uint16_t> seen;
+  if (lookId_ > 0 && lookId_ <= 0xFFFFu) {
+    const auto id = static_cast<uint16_t>(lookId_);
+    if (seen.insert(id).second) {
+      out.push_back(id);
+    }
+  }
+
+  std::vector<uint16_t> scratch;
+  for (auto *brush : registry_.getAllBrushes()) {
+    const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    if (!wallBrush) {
+      continue;
+    }
+    scratch.clear();
+    wallBrush->collectDoorItemIds(doorType_, scratch);
+    for (const uint16_t id : scratch) {
+      if (id != 0 && seen.insert(id).second) {
+        out.push_back(id);
+      }
+    }
   }
 }
 

@@ -27,6 +27,13 @@ struct OccupiedGridBounds {
   bool valid = false;
 };
 
+struct SpriteGridSpan {
+  uint8_t spanX = 1;
+  uint8_t spanY = 1;
+  int16_t offsetX = 0;
+  int16_t offsetY = 0;
+};
+
 // Centralized UI icon/frame factory matching RME Redux UiSpriteFactory.
 // Composes straight-alpha RGBA frames (shared 64 MiB CPU LRU) and bounded GPU textures.
 class UiSpriteFactory {
@@ -42,6 +49,15 @@ public:
   [[nodiscard]] static OccupiedGridBounds computeOccupiedGridBounds(
       const std::vector<int> &col_widths, const std::vector<int> &row_heights,
       const std::vector<bool> &cell_occupied);
+
+  [[nodiscard]] static SpriteGridSpan
+  queryItemSpriteGridSpan(IO::ISpriteSource *sprite_source,
+                          const Domain::ItemType &item,
+                          bool hangableAltPattern = false);
+
+  [[nodiscard]] SpriteGridSpan
+  queryItemSpriteGridSpan(const Domain::ItemType &item,
+                          bool hangableAltPattern = false) const;
 
   [[nodiscard]] static uint64_t
   makeItemKey(uint32_t item_id, uint8_t pat_x, uint8_t pat_y, uint8_t pat_z,

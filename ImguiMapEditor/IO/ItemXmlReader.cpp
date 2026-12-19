@@ -2,6 +2,8 @@
 #include "XmlUtils.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 
 namespace MapEditor::IO {
 
@@ -198,10 +200,46 @@ void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragm
             item.extra_chargeable = (value == "1" || value == "true");
         }
         else if (key == "decayto") {
-            item.decayTo = static_cast<uint16_t>(std::stoul(value));
+            const char* begin = value.data();
+            const char* endPtr = value.data() + value.size();
+            while (begin < endPtr && std::isspace(static_cast<unsigned char>(*begin))) {
+                ++begin;
+            }
+            while (endPtr > begin && std::isspace(static_cast<unsigned char>(*(endPtr - 1)))) {
+                --endPtr;
+            }
+            int32_t parsed = 0;
+            const auto [ptr, ec] = std::from_chars(begin, endPtr, parsed);
+            if (ec == std::errc{} && ptr == endPtr) {
+                if (parsed < 0) {
+                    item.decayTo = -1;
+                } else if (parsed <= 65535) {
+                    item.decayTo = parsed;
+                }
+            }
         }
-        else if (key == "duration" || key == "stopduration") {
-            item.stopDuration = static_cast<uint32_t>(std::stoul(value));
+        else if (key == "duration" || key == "decaytime") {
+            const char* begin = value.data();
+            const char* endPtr = value.data() + value.size();
+            while (begin < endPtr && std::isspace(static_cast<unsigned char>(*begin))) {
+                ++begin;
+            }
+            while (endPtr > begin && std::isspace(static_cast<unsigned char>(*(endPtr - 1)))) {
+                --endPtr;
+            }
+            uint32_t parsed = 0;
+            const auto [ptr, ec] = std::from_chars(begin, endPtr, parsed);
+            if (ec == std::errc{} && ptr == endPtr) {
+                if (key == "duration" || !item.decayDuration.has_value()) {
+                    item.decayDuration = parsed;
+                }
+            }
+        }
+        else if (key == "stopduration") {
+            std::string lowered = value;
+            std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            item.stopDuration = (lowered == "1" || lowered == "true");
         }
         else if (key == "minimapcolor") {
             item.minimap_color = static_cast<uint16_t>(std::stoi(value));

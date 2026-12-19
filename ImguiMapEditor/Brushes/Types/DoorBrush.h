@@ -20,8 +20,11 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void setOpen(bool open) { open_ = open; }
+  [[nodiscard]] DoorType getDoorType() const noexcept { return doorType_; }
+  [[nodiscard]] bool isOpen() const noexcept { return open_; }
 
 private:
   WallBrush *findWallBrush(const Domain::Tile *tile) const;

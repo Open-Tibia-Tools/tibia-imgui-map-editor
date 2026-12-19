@@ -31,6 +31,7 @@ public:
     // ─── IBrush Implementation ────────────────────────────────────────────
     
     BrushType getType() const override { return BrushType::Raw; }
+    uint16_t getPreviewItemId() const override { return itemId_; }
     
     void draw(Domain::ChunkedMap& map, 
               Domain::Tile* tile,
@@ -40,6 +41,7 @@ public:
                 Domain::Tile* tile) override;
     
     bool ownsItem(const Domain::Item* item) const override;
+    void collectOwnedItemIds(std::vector<uint16_t>& out) const override;
     
     // ─── RawBrush Specific ────────────────────────────────────────────────
     

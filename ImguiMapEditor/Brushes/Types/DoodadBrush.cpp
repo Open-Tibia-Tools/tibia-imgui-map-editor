@@ -171,6 +171,17 @@ bool DoodadBrush::ownsItem(const Domain::Item *item) const {
   return ownedItemIds_.contains(item->getServerId());
 }
 
+void DoodadBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
+  const size_t start = out.size();
+  out.reserve(start + ownedItemIds_.size());
+  for (const uint16_t itemId : ownedItemIds_) {
+    if (itemId != 0) out.push_back(itemId);
+  }
+  std::sort(
+      out.begin() + static_cast<std::vector<uint16_t>::difference_type>(start),
+      out.end());
+}
+
 bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
                                         EraseOptions options) const {
   if (!item) {

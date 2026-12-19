@@ -278,7 +278,9 @@ public:
   bool extra_chargeable = false;
   uint8_t shootRange = 0;
   uint16_t decayTo = 0;
-  uint32_t stopDuration = 0;
+  bool decay_target_known = false;
+  uint32_t decayDuration = 0;
+  bool stopDuration = false;
   std::string ammoType;
 
   // Disguise target

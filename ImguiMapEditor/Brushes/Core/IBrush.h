@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -165,6 +166,13 @@ public:
   virtual uint32_t getLookId() const = 0;
 
   /**
+   * Get a fallback server item ID suitable for preview/sorting when lookId is 0.
+   */
+  [[nodiscard]] virtual uint16_t getPreviewItemId() const {
+    return static_cast<uint16_t>(getLookId());
+  }
+
+  /**
    * Get explicit preview information for palette rendering.
    */
   virtual BrushPreviewDescriptor getPreviewDescriptor() const {
@@ -263,6 +271,13 @@ public:
    * For raw brushes: item ID matches brush's item ID.
    */
   virtual bool ownsItem(const Domain::Item *item) const { return false; }
+
+  /**
+   * Append server item IDs owned/placed by this brush into `out`.
+   * Used for decay detection and rich tooltip variant previews.
+   */
+  virtual void collectOwnedItemIds(
+      [[maybe_unused]] std::vector<uint16_t> &out) const {}
 };
 
 } // namespace MapEditor::Brushes

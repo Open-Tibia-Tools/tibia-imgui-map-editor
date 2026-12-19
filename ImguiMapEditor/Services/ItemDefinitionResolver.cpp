@@ -350,7 +350,20 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
         item.extra_chargeable = xml.extra_chargeable.value();
     }
     if (xml.decayTo.has_value()) {
-        item.decayTo = xml.decayTo.value();
+        if (xml.decayTo.value() < 0) {
+            item.decayTo = 0;
+            item.decay_target_known = false;
+            setFlag(item, ItemFlag::Decays, false);
+        } else {
+            item.decayTo = static_cast<uint16_t>(xml.decayTo.value());
+            item.decay_target_known = true;
+            if (!item.hasFlag(ItemFlag::CanNotDecay)) {
+                setFlag(item, ItemFlag::Decays, true);
+            }
+        }
+    }
+    if (xml.decayDuration.has_value()) {
+        item.decayDuration = xml.decayDuration.value();
     }
     if (xml.stopDuration.has_value()) {
         item.stopDuration = xml.stopDuration.value();
