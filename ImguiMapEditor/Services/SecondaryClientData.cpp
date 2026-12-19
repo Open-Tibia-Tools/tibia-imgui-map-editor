@@ -9,6 +9,7 @@
 #include "IO/Protobuf/ProtobufToDatConverter.h"
 #include "IO/Readers/DatReaderFactory.h"
 #include "ItemDefinitionResolver.h"
+#include "StoragePaths.h"
 #include <algorithm>
 #include <cctype>
 #include <spdlog/spdlog.h>
@@ -144,18 +145,25 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         spdlog::error("{}", result.error);
         return result;
     }
-    if (!std::filesystem::exists(otb_path)) {
-        result.error = "items.otb not found in folder";
-        spdlog::error("{}", result.error);
-        return result;
-    }
-
     const Domain::ClientVersion* profile =
         ClientSignatureDetector::detectBestProfile(folder_path, registry.getVersionsMap());
     const uint32_t detected_version = profile ? profile->getVersion()
         : ClientSignatureDetector::detectFromFolder(folder_path, registry.getVersionsMap());
     if (detected_version == 0) {
         result.error = "Could not detect client version from DAT/SPR signatures";
+        spdlog::error("{}", result.error);
+        return result;
+    }
+
+    if (!std::filesystem::exists(otb_path) && profile) {
+        const auto fallback_otb = profile->getItemMetadataPath(
+            Domain::ItemDataSource::OTB, StoragePaths::getBundledDataDir());
+        if (!fallback_otb.empty() && std::filesystem::exists(fallback_otb)) {
+            otb_path = fallback_otb;
+        }
+    }
+    if (!std::filesystem::exists(otb_path)) {
+        result.error = "items.otb not found in folder";
         spdlog::error("{}", result.error);
         return result;
     }
@@ -170,12 +178,49 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
 
-    auto dat_reader = IO::DatReaderFactory::create(detected_version);
-    if (profile) {
+    std::unique_ptr<IO::DatReaderBase> dat_reader;
+    if (profile && profile->getDatFormat() != Domain::DatFormat::Unknown) {
+        switch (profile->getDatFormat()) {
+        case Domain::DatFormat::Format710:
+            dat_reader = IO::DatReaderFactory::createForGeneration(1, detected_version);
+            break;
+        case Domain::DatFormat::Format74:
+            dat_reader = IO::DatReaderFactory::createForGeneration(2, detected_version);
+            break;
+        case Domain::DatFormat::Format755:
+            dat_reader = IO::DatReaderFactory::createForGeneration(3, detected_version);
+            break;
+        case Domain::DatFormat::Format78:
+            dat_reader = IO::DatReaderFactory::createForGeneration(4, detected_version);
+            break;
+        case Domain::DatFormat::Format86:
+            dat_reader = IO::DatReaderFactory::createForGeneration(5, 860u);
+            break;
+        case Domain::DatFormat::Format96:
+            dat_reader = IO::DatReaderFactory::createForGeneration(5, 960u);
+            break;
+        case Domain::DatFormat::Format1010:
+            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1010u);
+            break;
+        case Domain::DatFormat::Format1050:
+            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1050u);
+            break;
+        case Domain::DatFormat::Format1057:
+            dat_reader = IO::DatReaderFactory::createForGeneration(6, 1057u);
+            break;
+        case Domain::DatFormat::Unknown:
+        default:
+            dat_reader = IO::DatReaderFactory::create(detected_version);
+            break;
+        }
+    } else {
+        dat_reader = IO::DatReaderFactory::create(detected_version);
+    }
+    if (profile && dat_reader) {
         dat_reader->setFeatureOverrides(
-            profile->supportsExtendedSprites() ? std::optional<bool>(true) : std::nullopt,
-            profile->supportsFrameDurations() ? std::optional<bool>(true) : std::nullopt,
-            profile->supportsFrameGroups() ? std::optional<bool>(true) : std::nullopt);
+            profile->getExtendedOverride(),
+            profile->getFrameDurationsOverride(),
+            profile->getFrameGroupsOverride());
     }
     auto dat_result = dat_reader->read(dat_path);
     if (!dat_result.success) {
@@ -184,8 +229,9 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
 
-    const bool uses_extended_sprites = profile ? profile->supportsExtendedSprites()
-                                               : (detected_version >= 960);
+    const bool uses_extended_sprites = profile
+        ? profile->supportsExtendedSprites()
+        : (detected_version >= 960 || detected_version == 1000);
     const bool uses_transparency = profile ? profile->isTransparent() : true;
     spr_reader_ = std::make_shared<IO::SprReader>();
     auto spr_result = spr_reader_->open(spr_path, 0, uses_extended_sprites, uses_transparency);
@@ -218,8 +264,8 @@ const Domain::ItemType* SecondaryClientData::getItemTypeByServerId(uint32_t serv
 }
 
 void SecondaryClientData::loadSettingsFromConfig(const ConfigService& config) {
-    tint_intensity_ = config.get<float>("secondary.tint_intensity", 0.7f);
-    alpha_multiplier_ = config.get<float>("secondary.alpha_multiplier", 1.0f);
+    setTintIntensity(config.get<float>("secondary.tint_intensity", 0.7f));
+    setAlphaMultiplier(config.get<float>("secondary.alpha_multiplier", 1.0f));
 }
 
 void SecondaryClientData::saveSettingsToConfig(ConfigService& config) const {

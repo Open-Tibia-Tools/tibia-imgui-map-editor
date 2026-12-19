@@ -53,16 +53,16 @@ public:
   bool updateClient(uint32_t index, const Domain::ClientVersion &updated);
   bool removeClient(uint32_t index);
 
-  const std::filesystem::path &getJsonPath() const { return clients_json_path_; }
-  const std::filesystem::path &getConfigPath() const { return config_json_path_; }
-  void setConfigPath(const std::filesystem::path &p) { config_json_path_ = p; }
+  const std::filesystem::path &getClientsFilePath() const { return clients_file_path_; }
+  void setClientsFilePath(const std::filesystem::path &p) { clients_file_path_ = p; }
+  const std::filesystem::path &getConfigPath() const { return clients_file_path_; }
+  void setConfigPath(const std::filesystem::path &p) { clients_file_path_ = p; }
 
 private:
   std::map<uint32_t, Domain::ClientVersion> versions_;
   uint32_t default_index_ = 0;
   uint32_t next_index_ = 0;
-  std::filesystem::path clients_json_path_;
-  std::filesystem::path config_json_path_;
+  std::filesystem::path clients_file_path_;
   std::vector<Domain::ClientTemplate> templates_;
 };
 

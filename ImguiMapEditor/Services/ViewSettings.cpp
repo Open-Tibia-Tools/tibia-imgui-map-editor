@@ -89,8 +89,6 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
 
   // Zoom
   config.set("view.zoom", zoom);
-
-  config.save();
 }
 
 void ViewSettings::zoomIn() { zoom = std::min(MAX_ZOOM, zoom + ZOOM_STEP); }

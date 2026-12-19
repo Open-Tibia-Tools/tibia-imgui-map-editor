@@ -53,10 +53,11 @@ std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
   std::unique_ptr<IO::DatReaderBase> reader;
 
   switch (cv.getDatFormat()) {
+  case Domain::DatFormat::Format710:
+    reader = IO::DatReaderFactory::createForGeneration(1, ver != 0 ? ver : 710u);
+    break;
   case Domain::DatFormat::Format74:
-    reader = (ver >= 710 && ver < 740)
-                 ? IO::DatReaderFactory::createForGeneration(1, ver)
-                 : IO::DatReaderFactory::createForGeneration(2, ver != 0 ? ver : 740u);
+    reader = IO::DatReaderFactory::createForGeneration(2, ver != 0 ? ver : 740u);
     break;
   case Domain::DatFormat::Format755:
     reader = IO::DatReaderFactory::createForGeneration(3, ver != 0 ? ver : 755u);
@@ -85,16 +86,11 @@ std::unique_ptr<IO::DatReaderBase> createDatReaderForClient(
     break;
   }
 
-  std::optional<bool> ext_override = cv.isExtended() ? std::optional<bool>(true) : std::nullopt;
-  std::optional<bool> dur_override = cv.hasFrameDurations() ? std::optional<bool>(true) : std::nullopt;
-  std::optional<bool> grp_override = cv.hasFrameGroups() ? std::optional<bool>(true) : std::nullopt;
-  if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
-    if (cv.supportsExtendedSprites()) ext_override = true;
-    if (cv.supportsFrameDurations()) dur_override = true;
-    if (cv.supportsFrameGroups()) grp_override = true;
-  }
   if (reader) {
-    reader->setFeatureOverrides(ext_override, dur_override, grp_override);
+    reader->setFeatureOverrides(
+        cv.getExtendedOverride(),
+        cv.getFrameDurationsOverride(),
+        cv.getFrameGroupsOverride());
   }
   return reader;
 }
@@ -245,12 +241,7 @@ ClientDataResult ClientDataService::load(
   protobuf_sprite_store_.reset();
   sprite_source_ = spr_reader_;
 
-  const bool spr_extended =
-      (client_version.getDatFormat() != Domain::DatFormat::Unknown)
-          ? (client_version.isExtended() ||
-             static_cast<uint8_t>(client_version.getDatFormat()) >=
-                 static_cast<uint8_t>(Domain::DatFormat::Format96))
-          : client_version.supportsExtendedSprites();
+  const bool spr_extended = client_version.supportsExtendedSprites();
   const uint32_t expected_spr_sig = ignore_signatures ? 0 : client_version.getSprSignature();
   auto spr_result = spr_reader_->open(spr_path, expected_spr_sig, spr_extended,
                                       client_version.isTransparent());

@@ -10,7 +10,7 @@ namespace Domain {
 /**
  * Pure-data representation of a single hotkey binding.
  * Owned by Services::HotkeyRegistry at runtime.
- * Serialized/deserialized by IO::HotkeyJsonReader.
+ * Serialized/deserialized by IO::HotkeyTomlReader.
  */
 struct HotkeyBinding {
     std::string action_id;

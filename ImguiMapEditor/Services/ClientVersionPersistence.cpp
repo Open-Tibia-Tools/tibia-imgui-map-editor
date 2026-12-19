@@ -1,304 +1,487 @@
 #include "ClientVersionPersistence.h"
+#include "IO/AtomicFile.h"
+#include <cctype>
+#include <charconv>
+#include <format>
 #include <fstream>
-#include <iomanip>
 #include <limits>
-#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <string_view>
+#include <system_error>
+#include <toml++/toml.hpp>
 
 namespace MapEditor {
 namespace Services {
 
-std::pair<std::map<uint32_t, Domain::ClientVersion>, uint32_t>
-ClientVersionPersistence::loadFromJson(const std::filesystem::path &path) {
-  std::map<uint32_t, Domain::ClientVersion> versions;
-  uint32_t default_index = 0;
+namespace {
 
-  if (!std::filesystem::exists(path)) {
-    spdlog::error("Failed to load {}: file not found at {}",
-                  path.filename().string(), path.string());
-    return {versions, default_index};
+std::string_view trimAscii(std::string_view sv) {
+  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
+    sv.remove_prefix(1);
   }
-
-  std::ifstream file(path);
-  if (!file.is_open()) {
-    spdlog::error("Failed to open {}: {}", path.filename().string(), path.string());
-    return {versions, default_index};
+  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
+    sv.remove_suffix(1);
   }
-
-  nlohmann::json json;
-  try {
-    json = nlohmann::json::parse(file);
-  } catch (const nlohmann::json::parse_error &e) {
-    spdlog::error("Failed to parse {}: {}", path.filename().string(), e.what());
-    return {versions, default_index};
-  }
-
-  if (!json.contains("clients") || !json["clients"].is_array()) {
-    spdlog::error("Invalid {} structure: missing 'clients' array", path.filename().string());
-    return {versions, default_index};
-  }
-
-  for (const auto &client : json["clients"]) {
-    if (!client.contains("version") || !client.contains("name")) {
-      continue;
-    }
-
-    uint32_t index = client.value("index", client["version"].get<uint32_t>());
-    uint32_t version_number = client["version"].get<uint32_t>();
-    std::string name = client["name"].get<std::string>();
-    std::string description = client.value("description", "Client " + name);
-
-    uint32_t otb_id = client.value("otbId", 0u);
-    uint32_t otb_major = client.value("otbMajor", 0u);
-    bool is_default = client.value("isDefault", client.value("default", false));
-
-    // Parse hex signatures
-    uint32_t dat_sig = 0;
-    uint32_t spr_sig = 0;
-
-    if (client.contains("datSignature")) {
-      const std::string &dat_str = client["datSignature"].get<std::string>();
-      if (!dat_str.empty()) {
-        try {
-          unsigned long parsed = std::stoul(dat_str, nullptr, 16);
-          if (parsed > std::numeric_limits<uint32_t>::max()) {
-            spdlog::warn("datSignature '{}' for client {} exceeds uint32_t range",
-                         dat_str, version_number);
-          } else {
-            dat_sig = static_cast<uint32_t>(parsed);
-          }
-        } catch (const std::exception &e) {
-          spdlog::warn("Invalid datSignature '{}' for client {}: {}", dat_str,
-                       version_number, e.what());
-        }
-      }
-    }
-    if (client.contains("sprSignature")) {
-      const std::string &spr_str = client["sprSignature"].get<std::string>();
-      if (!spr_str.empty()) {
-        try {
-          unsigned long parsed = std::stoul(spr_str, nullptr, 16);
-          if (parsed > std::numeric_limits<uint32_t>::max()) {
-            spdlog::warn("sprSignature '{}' for client {} exceeds uint32_t range",
-                         spr_str, version_number);
-          } else {
-            spr_sig = static_cast<uint32_t>(parsed);
-          }
-        } catch (const std::exception &e) {
-          spdlog::warn("Invalid sprSignature '{}' for client {}: {}", spr_str,
-                       version_number, e.what());
-        }
-      }
-    }
-
-    if (version_number == 0) {
-      continue;
-    }
-
-    Domain::ClientVersion version(index, version_number, name, otb_id);
-    version.setIndex(index);
-    version.setDatSignature(dat_sig);
-    version.setSprSignature(spr_sig);
-    version.setOtbMajor(otb_major);
-
-    if (client.contains("otbmVersions") && client["otbmVersions"].is_array() &&
-        !client["otbmVersions"].empty()) {
-      std::vector<uint32_t> otbm_versions;
-      for (const auto &ver : client["otbmVersions"]) {
-        if (!ver.is_number_unsigned() && !ver.is_number_integer()) continue;
-        const int64_t raw = ver.get<int64_t>();
-        if (raw >= static_cast<int64_t>(Domain::kOtbmVersionMin) &&
-            raw <= static_cast<int64_t>(Domain::kOtbmVersionMax)) {
-          otbm_versions.push_back(static_cast<uint32_t>(raw));
-        }
-      }
-      version.setMapVersionsSupported(otbm_versions);
-    }
-
-    std::string data_dir = client.value("dataDirectory", "");
-    version.setDataDirectory(data_dir);
-    version.setDescription(description);
-    if (is_default && default_index == 0) {
-      default_index = index;
-      version.setDefault(true);
-    } else {
-      version.setDefault(false);
-    }
-
-    version.setClientPath(client.value("clientPath", ""));
-    version.setMetadataFile(client.value("metadataFile", ""));
-    version.setSpritesFile(client.value("spritesFile", ""));
-    version.setCustomItemsDbPath(client.value("itemsDbPath", ""));
-
-    std::string source_str = client.contains("itemDataSource")
-        ? client.value("itemDataSource", "OTB")
-        : client.value("dataSource", "OTB");
-    if (source_str == "SRV") {
-      version.setDataSource(Domain::ItemDataSource::SRV);
-    } else if (source_str == "DAT") {
-      version.setDataSource(Domain::ItemDataSource::DAT);
-    } else if (source_str == "Protobuf") {
-      version.setDataSource(Domain::ItemDataSource::Protobuf);
-    } else if (source_str == "OTB") {
-      version.setDataSource(Domain::ItemDataSource::OTB);
-    } else {
-      spdlog::warn("Unknown itemDataSource '{}' for client {}, falling back to 'OTB'", source_str, version_number);
-      version.setDataSource(Domain::ItemDataSource::OTB);
-    }
-
-    if (client.contains("datFormat") && client["datFormat"].is_number_integer()) {
-      int fmt = std::clamp(client["datFormat"].get<int>(), 0,
-                           static_cast<int>(Domain::DatFormat::Format1057));
-      version.setDatFormat(static_cast<Domain::DatFormat>(fmt));
-    }
-
-    version.setTransparent(client.value("transparency", false));
-    version.setExtended(client.value("extended", false));
-    version.setFrameDurations(client.value("frameDurations", false));
-    version.setFrameGroups(client.value("frameGroups", false));
-
-    if (versions.find(index) == versions.end()) {
-      versions[index] = version;
-    }
-  }
-
-  spdlog::info("Loaded {} client versions from {}",
-                versions.size(), path.string());
-  return {versions, default_index};
+  return sv;
 }
 
-bool ClientVersionPersistence::saveToJson(
-    const std::filesystem::path &path,
-    const std::map<uint32_t, Domain::ClientVersion> &versions,
-    uint32_t default_index) {
-  nlohmann::json root;
-  root["clients"] = nlohmann::json::array();
+uint32_t parseHexU32(std::string_view raw, std::string_view field_name,
+                     std::string_view client_label) {
+  std::string_view sv = trimAscii(raw);
+  if (sv.empty()) return 0;
+  if (sv.starts_with("0x") || sv.starts_with("0X")) {
+    sv.remove_prefix(2);
+  }
+  if (sv.empty()) return 0;
 
-  for (const auto &[index, client] : versions) {
-    nlohmann::json entry;
-    entry["index"] = index;
-    entry["version"] = client.getVersion();
-    entry["name"] = client.getName();
-    entry["description"] = client.getDescription();
-    entry["otbId"] = client.getOtbVersion();
-    entry["otbMajor"] = client.getOtbMajor();
-    entry["dataDirectory"] = client.getDataDirectory();
+  uint64_t parsed = 0;
+  const char *begin = sv.data();
+  const char *end = sv.data() + sv.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, parsed, 16);
+  if (ec != std::errc{} || ptr != end) {
+    spdlog::warn("Invalid {} '{}' for client '{}'", field_name, raw, client_label);
+    return 0;
+  }
+  if (parsed > std::numeric_limits<uint32_t>::max()) {
+    spdlog::warn("{} '{}' for client '{}' exceeds uint32_t range",
+                 field_name, raw, client_label);
+    return 0;
+  }
+  return static_cast<uint32_t>(parsed);
+}
 
-    // Format signatures as hex strings
-    std::ostringstream dat_ss, spr_ss;
-    dat_ss << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << client.getDatSignature();
-    spr_ss << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << client.getSprSignature();
-    entry["datSignature"] = dat_ss.str();
-    entry["sprSignature"] = spr_ss.str();
+std::string formatHexU32(uint32_t value) {
+  return std::format("{:08X}", value);
+}
 
-    const auto &otbm_versions = client.getMapVersionsSupported();
-    if (!otbm_versions.empty()) {
-      entry["otbmVersions"] = otbm_versions;
+uint32_t readU32(const toml::table &tbl, std::string_view key, uint32_t fallback = 0) {
+  if (const auto val = tbl[key].value<int64_t>()) {
+    if (*val >= 0 && *val <= static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+      return static_cast<uint32_t>(*val);
     }
+  }
+  return fallback;
+}
 
-    entry["clientPath"] = client.getClientPath().string();
-    entry["metadataFile"] = client.getMetadataFile();
-    entry["spritesFile"] = client.getSpritesFile();
-    entry["itemsDbPath"] = client.getCustomItemsDbPath().string();
+std::string readString(const toml::table &tbl, std::string_view key,
+                       std::string_view fallback = {}) {
+  if (const auto val = tbl[key].value<std::string>()) {
+    return *val;
+  }
+  return std::string(fallback);
+}
 
-    switch (client.getDataSource()) {
-    case Domain::ItemDataSource::OTB:
-      entry["itemDataSource"] = "OTB";
-      break;
-    case Domain::ItemDataSource::SRV:
-      entry["itemDataSource"] = "SRV";
-      break;
-    case Domain::ItemDataSource::DAT:
-      entry["itemDataSource"] = "DAT";
-      break;
-    case Domain::ItemDataSource::Protobuf:
-      entry["itemDataSource"] = "Protobuf";
-      break;
+std::vector<uint32_t> parseOtbmVersions(const toml::table &tbl,
+                                        std::string_view client_label) {
+  std::vector<uint32_t> result;
+  const auto *arr = tbl["otbmVersions"].as_array();
+  if (!arr) return result;
+
+  result.reserve(arr->size());
+  for (const auto &elem : *arr) {
+    const auto raw = elem.value<int64_t>();
+    if (!raw.has_value()) continue;
+    // TOML stores 1-based OTBM versions [1..5]; internal Domain/IO uses 0-based [0..4]
+    if (*raw >= 1 && *raw <= 5) {
+      result.push_back(static_cast<uint32_t>(*raw - 1));
+    } else {
+      spdlog::warn("Ignoring out-of-range otbmVersion {} for client '{}' (expected 1..5)",
+                   *raw, client_label);
+    }
+  }
+  return result;
+}
+
+Domain::ItemDataSource parseConfigType(const toml::table &tbl,
+                                       std::string_view client_label) {
+  const std::string raw = readString(tbl, "configType", "otb");
+  if (const auto parsed = Domain::itemDataSourceFromConfigType(raw)) {
+    return *parsed;
+  }
+  spdlog::warn("Unknown configType '{}' for client '{}', falling back to 'otb'",
+               raw, client_label);
+  return Domain::ItemDataSource::OTB;
+}
+
+Domain::DatFormat parseDatFormat(const toml::table &tbl,
+                                 std::string_view client_label) {
+  const std::string raw = readString(tbl, "datFormat");
+  if (raw.empty()) return Domain::DatFormat::Unknown;
+  const Domain::DatFormat fmt = Domain::datFormatFromString(raw);
+  if (fmt == Domain::DatFormat::Unknown) {
+    spdlog::warn("Unknown datFormat '{}' for client '{}'", raw, client_label);
+  }
+  return fmt;
+}
+
+std::string escapeTomlString(std::string_view input) {
+  std::string out;
+  out.reserve(input.size() + 2);
+  out.push_back('"');
+  for (unsigned char ch : input) {
+    switch (ch) {
+    case '\\': out += "\\\\"; break;
+    case '"':  out += "\\\""; break;
+    case '\b': out += "\\b"; break;
+    case '\t': out += "\\t"; break;
+    case '\n': out += "\\n"; break;
+    case '\f': out += "\\f"; break;
+    case '\r': out += "\\r"; break;
     default:
-      entry["itemDataSource"] = "OTB";
+      if (ch < 0x20 || ch == 0x7F) {
+        out += std::format("\\u{:04X}", static_cast<unsigned int>(ch));
+      } else {
+        out.push_back(static_cast<char>(ch));
+      }
       break;
     }
+  }
+  out.push_back('"');
+  return out;
+}
 
-    if (client.getDatFormat() != Domain::DatFormat::Unknown) {
-      entry["datFormat"] = static_cast<int>(client.getDatFormat());
-    }
+std::string stripPathIfAbsolute(const std::string &path_str) {
+  if (path_str.empty()) return {};
+  const std::filesystem::path p(path_str);
+  return p.is_absolute() ? p.filename().string() : path_str;
+}
 
-    entry["transparency"] = client.isTransparent();
-    entry["extended"] = client.isExtended();
-    entry["frameDurations"] = client.hasFrameDurations();
-    entry["frameGroups"] = client.hasFrameGroups();
+void appendClientTomlEntry(std::ostringstream &out,
+                           const Domain::ClientVersion &client,
+                           std::optional<uint32_t> index_value,
+                           bool is_default,
+                           bool strip_local_paths) {
+  out << "[[clients]]\n";
+  if (index_value.has_value()) {
+    out << "index = " << *index_value << '\n';
+  }
+  out << "name = " << escapeTomlString(client.getName()) << '\n';
+  out << "version = " << client.getVersion() << '\n';
+  if (!client.getDescription().empty()) {
+    out << "description = " << escapeTomlString(client.getDescription()) << '\n';
+  }
+  out << "configType = "
+      << escapeTomlString(Domain::itemDataSourceToConfigType(client.getDataSource())) << '\n';
 
-    if (default_index != 0 && index == default_index) {
-      entry["isDefault"] = true;
-    }
-
-    root["clients"].push_back(entry);
+  const auto fmt_str = Domain::datFormatToString(client.getDatFormat());
+  if (!fmt_str.empty()) {
+    out << "datFormat = " << escapeTomlString(fmt_str) << '\n';
   }
 
-  std::ofstream file(path);
-  if (!file.is_open()) {
-    spdlog::error("Failed to open {} for writing: {}",
-                  path.filename().string(), path.string());
+  out << "otbId = " << client.getOtbVersion() << '\n';
+  out << "otbMajor = " << client.getOtbMajor() << '\n';
+
+  const auto &otbm_versions = client.getMapVersionsSupported();
+  if (!otbm_versions.empty()) {
+    out << "otbmVersions = [";
+    bool first = true;
+    for (uint32_t raw : otbm_versions) {
+      if (raw < Domain::kOtbmVersionMin || raw > Domain::kOtbmVersionMax) continue;
+      if (!first) out << ", ";
+      first = false;
+      out << (raw + 1u);
+    }
+    out << "]\n";
+  }
+
+  out << "datSignature = " << escapeTomlString(formatHexU32(client.getDatSignature())) << '\n';
+  out << "sprSignature = " << escapeTomlString(formatHexU32(client.getSprSignature())) << '\n';
+
+  if (!client.getDataDirectory().empty()) {
+    out << "dataDirectory = " << escapeTomlString(client.getDataDirectory()) << '\n';
+  }
+
+  const std::string metadata_file =
+      strip_local_paths ? stripPathIfAbsolute(client.getMetadataFile())
+                        : client.getMetadataFile();
+  const std::string sprites_file =
+      strip_local_paths ? stripPathIfAbsolute(client.getSpritesFile())
+                        : client.getSpritesFile();
+
+  if (!strip_local_paths && !client.getClientPath().empty()) {
+    out << "clientPath = " << escapeTomlString(client.getClientPath().string()) << '\n';
+  }
+  if (!metadata_file.empty()) {
+    out << "metadataFile = " << escapeTomlString(metadata_file) << '\n';
+  }
+  if (!sprites_file.empty()) {
+    out << "spritesFile = " << escapeTomlString(sprites_file) << '\n';
+  }
+  if (!strip_local_paths && !client.getCustomItemsDbPath().empty()) {
+    out << "itemsDbFile = " << escapeTomlString(client.getCustomItemsDbPath().string()) << '\n';
+  }
+  if (!strip_local_paths && !client.getCustomItemsXmlPath().empty()) {
+    out << "itemsXmlFile = " << escapeTomlString(client.getCustomItemsXmlPath().string()) << '\n';
+  }
+
+  out << "transparency = " << (client.isTransparent() ? "true" : "false") << '\n';
+  out << "extended = " << (client.supportsExtendedSprites() ? "true" : "false") << '\n';
+  out << "frameDurations = " << (client.supportsFrameDurations() ? "true" : "false") << '\n';
+  out << "frameGroups = " << (client.supportsFrameGroups() ? "true" : "false") << '\n';
+  if (is_default) {
+    out << "default = true\n";
+  }
+  out << '\n';
+}
+
+bool parseTomlFile(const std::filesystem::path &path, toml::table &out_tbl,
+                   std::string *out_error) {
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) {
+    const std::string msg = std::format("File not found: {}", path.string());
+    if (out_error) *out_error = msg;
+    spdlog::error("ClientVersionPersistence: {}", msg);
     return false;
   }
 
-  file << root.dump(2);
+  std::ifstream file(path, std::ios::binary);
+  if (!file.is_open()) {
+    const std::string msg = std::format("Failed to open file: {}", path.string());
+    if (out_error) *out_error = msg;
+    spdlog::error("ClientVersionPersistence: {}", msg);
+    return false;
+  }
+
+  try {
+    out_tbl = toml::parse(file, path.generic_string());
+    return true;
+  } catch (const toml::parse_error &e) {
+    const std::string msg = std::format("Failed to parse TOML '{}': {}",
+                                        path.filename().string(), e.description());
+    if (out_error) *out_error = msg;
+    spdlog::error("ClientVersionPersistence: {}", msg);
+    return false;
+  }
+}
+
+std::optional<Domain::ClientVersion> parseClientVersionTable(
+    const toml::table &entry, std::string *out_error) {
+  const std::string name = readString(entry, "name");
+  const uint32_t version_number = readU32(entry, "version", 0);
+
+  if (name.empty()) {
+    const std::string msg = "Client entry is missing a non-empty 'name'";
+    if (out_error) *out_error = msg;
+    spdlog::warn("ClientVersionPersistence: skipping entry with empty name");
+    return std::nullopt;
+  }
+  if (version_number == 0) {
+    const std::string msg = std::format("Client '{}' has invalid version 0", name);
+    if (out_error) *out_error = msg;
+    spdlog::warn("ClientVersionPersistence: skipping client '{}' with version == 0", name);
+    return std::nullopt;
+  }
+
+  uint32_t index = readU32(entry, "index", version_number);
+  if (index == 0) {
+    index = version_number;
+  }
+  const uint32_t otb_id = readU32(entry, "otbId", 0);
+  const uint32_t otb_major = readU32(entry, "otbMajor", 0);
+  const std::string description = readString(entry, "description", "Client " + name);
+
+  Domain::ClientVersion cv(index, version_number, name, otb_id);
+  cv.setIndex(index);
+  cv.setOtbMajor(otb_major);
+  cv.setDescription(description);
+  cv.setDataSource(parseConfigType(entry, name));
+  cv.setDatFormat(parseDatFormat(entry, name));
+  cv.setMapVersionsSupported(parseOtbmVersions(entry, name));
+  cv.setDatSignature(parseHexU32(readString(entry, "datSignature"), "datSignature", name));
+  cv.setSprSignature(parseHexU32(readString(entry, "sprSignature"), "sprSignature", name));
+  cv.setDataDirectory(readString(entry, "dataDirectory"));
+  cv.setClientPath(readString(entry, "clientPath"));
+  cv.setMetadataFile(readString(entry, "metadataFile"));
+  cv.setSpritesFile(readString(entry, "spritesFile"));
+  cv.setCustomItemsDbPath(readString(entry, "itemsDbFile"));
+  cv.setCustomItemsXmlPath(readString(entry, "itemsXmlFile"));
+  cv.setTransparent(entry["transparency"].value_or(false));
+  if (const auto ext = entry["extended"].value<bool>()) {
+    cv.setExtended(*ext);
+  }
+  if (const auto dur = entry["frameDurations"].value<bool>()) {
+    cv.setFrameDurations(*dur);
+  }
+  if (const auto grp = entry["frameGroups"].value<bool>()) {
+    cv.setFrameGroups(*grp);
+  }
+  cv.setDefault(entry["default"].value_or(false));
+  return cv;
+}
+
+} // namespace
+
+std::pair<std::map<uint32_t, Domain::ClientVersion>, uint32_t>
+ClientVersionPersistence::loadFromToml(const std::filesystem::path &path) {
+  std::map<uint32_t, Domain::ClientVersion> versions;
+  uint32_t default_index = 0;
+
+  toml::table root;
+  if (!parseTomlFile(path, root, nullptr)) {
+    return {versions, default_index};
+  }
+
+  const auto *clients_arr = root["clients"].as_array();
+  if (!clients_arr) {
+    spdlog::error("Invalid {} structure: missing '[[clients]]' array",
+                  path.filename().string());
+    return {versions, default_index};
+  }
+
+  for (const auto &node : *clients_arr) {
+    const auto *entry = node.as_table();
+    if (!entry) continue;
+
+    auto parsed = parseClientVersionTable(*entry, nullptr);
+    if (!parsed.has_value()) continue;
+
+    const uint32_t idx = parsed->getIndex();
+    if (versions.find(idx) != versions.end()) {
+      spdlog::warn("Duplicate client index {} ('{}') in {}, skipping",
+                   idx, parsed->getName(), path.filename().string());
+      continue;
+    }
+
+    if (parsed->isDefault() && default_index == 0) {
+      default_index = idx;
+      parsed->setDefault(true);
+    } else {
+      parsed->setDefault(false);
+    }
+
+    versions.emplace(idx, std::move(*parsed));
+  }
+
+  spdlog::info("Loaded {} client versions from {}", versions.size(), path.string());
+  return {versions, default_index};
+}
+
+bool ClientVersionPersistence::saveToToml(
+    const std::filesystem::path &path,
+    const std::map<uint32_t, Domain::ClientVersion> &versions,
+    uint32_t default_index,
+    std::string *out_error) {
+  std::ostringstream out;
+  out << "# Tibia ImGui Map Editor - Saved Client Profiles\n\n";
+
+  for (const auto &[index, client] : versions) {
+    const bool is_def = (default_index != 0 && index == default_index);
+    appendClientTomlEntry(out, client, index, is_def, false);
+  }
+
+  const auto result = IO::writeFileAtomically(path, out.str(), true);
+  if (!result.ok) {
+    if (out_error) *out_error = result.error;
+    spdlog::error("Failed to save clients to {}: {}", path.string(), result.error);
+    return false;
+  }
+
   spdlog::info("Saved {} clients to {}", versions.size(), path.string());
   return true;
 }
 
-std::vector<Domain::ClientTemplate> ClientVersionPersistence::loadTemplatesFromJson(
+std::vector<Domain::ClientTemplate> ClientVersionPersistence::loadTemplatesFromToml(
     const std::filesystem::path &path) {
   std::vector<Domain::ClientTemplate> templates;
-  std::ifstream file(path);
-  if (!file.is_open()) return templates;
 
-  nlohmann::json json;
-  try { file >> json; } catch (...) { return templates; }
-  if (!json.contains("clients") || !json["clients"].is_array()) return templates;
+  toml::table root;
+  if (!parseTomlFile(path, root, nullptr)) {
+    return templates;
+  }
 
-  for (const auto &client : json["clients"]) {
-    if (!client.contains("version")) continue;
-    Domain::ClientTemplate tpl;
-    tpl.version = client["version"].get<uint32_t>();
-    tpl.name = client.value("name", "");
-    tpl.description = client.value("description", "");
-    tpl.otb_id = client.value("otbId", 0);
-    tpl.otb_major = client.value("otbMajor", 0);
+  const auto *clients_arr = root["clients"].as_array();
+  if (!clients_arr) {
+    spdlog::error("Invalid templates file {}: missing '[[clients]]' array",
+                  path.filename().string());
+    return templates;
+  }
 
-    std::string source = client.contains("itemDataSource")
-        ? client.value("itemDataSource", "OTB")
-        : client.value("dataSource", "OTB");
-    if (source == "SRV") tpl.data_source = Domain::ItemDataSource::SRV;
-    else if (source == "DAT") tpl.data_source = Domain::ItemDataSource::DAT;
-    else if (source == "Protobuf") tpl.data_source = Domain::ItemDataSource::Protobuf;
+  templates.reserve(clients_arr->size());
+  for (const auto &node : *clients_arr) {
+    const auto *entry = node.as_table();
+    if (!entry) continue;
 
-    if (client.contains("otbmVersions") && client["otbmVersions"].is_array()) {
-      for (const auto &v : client["otbmVersions"]) {
-        if (!v.is_number_unsigned() && !v.is_number_integer()) continue;
-        const int64_t raw = v.get<int64_t>();
-        if (raw >= static_cast<int64_t>(Domain::kOtbmVersionMin) &&
-            raw <= static_cast<int64_t>(Domain::kOtbmVersionMax)) {
-          tpl.otbm_versions.push_back(static_cast<uint32_t>(raw));
-        }
-      }
+    const uint32_t ver = readU32(*entry, "version", 0);
+    if (ver == 0) {
+      spdlog::warn("Skipping template with version == 0 in {}", path.filename().string());
+      continue;
     }
 
-    std::string ds = client.value("datSignature", "0");
-    std::string ss = client.value("sprSignature", "0");
-    try { tpl.dat_signature = static_cast<uint32_t>(std::stoul(ds, nullptr, 16)); } catch (...) {}
-    try { tpl.spr_signature = static_cast<uint32_t>(std::stoul(ss, nullptr, 16)); } catch (...) {}
-
-    tpl.transparency = client.value("transparency", false);
-    tpl.extended = client.value("extended", false);
-    tpl.frame_durations = client.value("frameDurations", false);
-    tpl.frame_groups = client.value("frameGroups", false);
-    tpl.data_directory = client.value("dataDirectory", "");
+    Domain::ClientTemplate tpl;
+    tpl.version = ver;
+    tpl.name = readString(*entry, "name");
+    tpl.description = readString(*entry, "description");
+    tpl.data_source = parseConfigType(*entry, tpl.name);
+    tpl.dat_format = parseDatFormat(*entry, tpl.name);
+    tpl.otb_id = readU32(*entry, "otbId", 0);
+    tpl.otb_major = readU32(*entry, "otbMajor", 0);
+    tpl.otbm_versions = parseOtbmVersions(*entry, tpl.name);
+    tpl.dat_signature = parseHexU32(readString(*entry, "datSignature"), "datSignature", tpl.name);
+    tpl.spr_signature = parseHexU32(readString(*entry, "sprSignature"), "sprSignature", tpl.name);
+    tpl.transparency = (*entry)["transparency"].value_or(false);
+    tpl.extended = (*entry)["extended"].value_or(false);
+    tpl.frame_durations = (*entry)["frameDurations"].value_or(false);
+    tpl.frame_groups = (*entry)["frameGroups"].value_or(false);
+    tpl.data_directory = readString(*entry, "dataDirectory");
+    tpl.metadata_file = readString(*entry, "metadataFile");
+    tpl.sprites_file = readString(*entry, "spritesFile");
+    tpl.items_xml_file = readString(*entry, "itemsXmlFile");
+    tpl.is_default = (*entry)["default"].value_or(false);
 
     templates.push_back(std::move(tpl));
   }
+
   return templates;
+}
+
+bool ClientVersionPersistence::exportProfileToToml(
+    const std::filesystem::path &path,
+    const Domain::ClientVersion &profile,
+    bool strip_local_paths,
+    std::string *out_error) {
+  std::ostringstream out;
+  out << "# Tibia ImGui Map Editor - Exported Client Profile\n\n";
+  appendClientTomlEntry(out, profile, std::nullopt, profile.isDefault(), strip_local_paths);
+
+  const auto result = IO::writeFileAtomically(path, out.str(), false);
+  if (!result.ok) {
+    if (out_error) *out_error = result.error;
+    spdlog::error("Failed to export client profile to {}: {}", path.string(), result.error);
+    return false;
+  }
+
+  spdlog::info("Exported client profile '{}' to {}", profile.getName(), path.string());
+  return true;
+}
+
+std::optional<Domain::ClientVersion> ClientVersionPersistence::importProfileFromToml(
+    const std::filesystem::path &path,
+    std::string *out_error) {
+  toml::table root;
+  if (!parseTomlFile(path, root, out_error)) {
+    return std::nullopt;
+  }
+
+  const toml::table *entry = nullptr;
+  if (const auto *arr = root["clients"].as_array()) {
+    if (arr->empty() || !arr->get(0)->is_table()) {
+      const std::string msg = "Profile TOML has an empty '[[clients]]' list";
+      if (out_error) *out_error = msg;
+      return std::nullopt;
+    }
+    entry = arr->get(0)->as_table();
+  } else if (const auto *tbl = root["client"].as_table()) {
+    entry = tbl;
+  } else if (root.contains("name") || root.contains("version")) {
+    entry = &root;
+  } else {
+    const std::string msg = "Profile TOML is missing '[[clients]]' or client fields";
+    if (out_error) *out_error = msg;
+    return std::nullopt;
+  }
+
+  return parseClientVersionTable(*entry, out_error);
 }
 
 } // namespace Services

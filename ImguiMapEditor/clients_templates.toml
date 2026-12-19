@@ -1,0 +1,2665 @@
+# Tibia ImGui Map Editor - Built-in Client Version Templates
+#
+# Schema notes:
+#   configType   : "otb" | "srv" | "dat" | "protobuf"
+#   datFormat    : "710" | "74" | "755" | "78" | "86" | "96" | "1010" | "1050" | "1057" (omitted for protobuf)
+#   otbmVersions : 1-based OTBM versions [1..5] (mapped internally to OtbmVersion V1=0..V5=4)
+#   datSignature / sprSignature : 8-char uppercase hex
+
+# =============================================================================
+# Legacy OTB Clients (7.40 - 13.20)
+# =============================================================================
+
+[[clients]]
+name = "7.4"
+version = 740
+description = "Tibia 7.4 (OTB)"
+configType = "otb"
+datFormat = "74"
+otbId = 1
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "41BF619C"
+sprSignature = "41B9EA86"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.50"
+version = 750
+description = "Tibia 7.50 (OTB)"
+configType = "otb"
+datFormat = "74"
+otbId = 1
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "42F81973"
+sprSignature = "42F81949"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.55"
+version = 755
+description = "Tibia 7.55 (OTB)"
+configType = "otb"
+datFormat = "755"
+otbId = 2
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "437B2B8F"
+sprSignature = "434F9CDE"
+dataDirectory = "755"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.6"
+version = 760
+description = "Tibia 7.6 (OTB)"
+configType = "otb"
+datFormat = "755"
+otbId = 3
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "439D5A33"
+sprSignature = "439852BE"
+dataDirectory = "760"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.70"
+version = 770
+description = "Tibia 7.70 (OTB)"
+configType = "otb"
+datFormat = "755"
+otbId = 3
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "439D5A33"
+sprSignature = "439852BE"
+dataDirectory = "760"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.80"
+version = 780
+description = "Tibia 7.80 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 4
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "44CE4743"
+sprSignature = "44CE4206"
+dataDirectory = "780"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.90"
+version = 790
+description = "Tibia 7.90 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 5
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "457D854E"
+sprSignature = "457957C8"
+dataDirectory = "790"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.92"
+version = 792
+description = "Tibia 7.92 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 6
+otbMajor = 1
+otbmVersions = [1]
+datSignature = "459E7B73"
+sprSignature = "45880FE8"
+dataDirectory = "792"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.00"
+version = 800
+description = "Tibia 8.00 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 7
+otbMajor = 2
+otbmVersions = [2]
+datSignature = "467FD7E6"
+sprSignature = "467F9E74"
+dataDirectory = "800"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.10"
+version = 810
+description = "Tibia 8.10 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 8
+otbMajor = 2
+otbmVersions = [2]
+datSignature = "475D3747"
+sprSignature = "475D0B01"
+dataDirectory = "810"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.11"
+version = 811
+description = "Tibia 8.11 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 9
+otbMajor = 2
+otbmVersions = [2]
+datSignature = "47F60E37"
+sprSignature = "47EBB9B2"
+dataDirectory = "811"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.20 - 8.31"
+version = 820
+description = "Tibia 8.20 - 8.31 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 10
+otbMajor = 3
+otbmVersions = [2]
+datSignature = "486905AA"
+sprSignature = "4868ECC9"
+dataDirectory = "820"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.30"
+version = 830
+description = "Tibia 8.30 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 11
+otbMajor = 3
+otbmVersions = [2]
+datSignature = "48DA1FB6"
+sprSignature = "48C8E712"
+dataDirectory = "830"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.40"
+version = 840
+description = "Tibia 8.40 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 12
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "493D607A"
+sprSignature = "493D4E7C"
+dataDirectory = "840"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.41"
+version = 841
+description = "Tibia 8.41 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 13
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "49B7CC19"
+sprSignature = "49B140EA"
+dataDirectory = "841"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.42"
+version = 842
+description = "Tibia 8.42 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 14
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "49C233C9"
+sprSignature = "49B140EA"
+dataDirectory = "842"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.50"
+version = 850
+description = "Tibia 8.50 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 15
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4A49C5EB"
+sprSignature = "4A44FD4E"
+dataDirectory = "850"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.54"
+version = 854
+description = "Tibia 8.54 (OTB)"
+configType = "otb"
+datFormat = "78"
+otbId = 17
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4B28B89E"
+sprSignature = "4B1E2C87"
+dataDirectory = "854"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.54 v2"
+version = 854
+description = "Tibia 8.54 v2 signature variant"
+configType = "otb"
+datFormat = "78"
+otbId = 16
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4B0D46A9"
+sprSignature = "4B0D3AFF"
+dataDirectory = "854"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.55"
+version = 855
+description = "Tibia 8.55 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 18
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4B98FF53"
+sprSignature = "4B913871"
+dataDirectory = "855"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.60"
+version = 860
+description = "Tibia 8.60 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 20
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4C2C7993"
+sprSignature = "4C220594"
+dataDirectory = "860"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.61"
+version = 861
+description = "Tibia 8.61 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 21
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4C6A4CBC"
+sprSignature = "4C63F145"
+dataDirectory = "861"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.62"
+version = 862
+description = "Tibia 8.62 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 22
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4C973450"
+sprSignature = "4C63F145"
+dataDirectory = "862"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.70"
+version = 870
+description = "Tibia 8.70 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 23
+otbMajor = 3
+otbmVersions = [3, 4]
+datSignature = "4CFE22C5"
+sprSignature = "4CFD078A"
+dataDirectory = "870"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.71"
+version = 871
+description = "Tibia 8.71 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 24
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4D41979E"
+sprSignature = "4D3D65D0"
+dataDirectory = "871"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.72"
+version = 872
+description = "Tibia 8.72 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 25
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4DAD1A1A"
+sprSignature = "4DAD1A32"
+dataDirectory = "872"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.73"
+version = 873
+description = "Tibia 8.73 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 26
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4DBAA20B"
+sprSignature = "4DAD1A32"
+dataDirectory = "873"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.00"
+version = 900
+description = "Tibia 9.00 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 27
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4DBAA20B"
+sprSignature = "4DAD1A32"
+dataDirectory = "900"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.10"
+version = 910
+description = "Tibia 9.10 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 28
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4E12DAFF"
+sprSignature = "4E12DB27"
+dataDirectory = "910"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.20 - 9.31"
+version = 920
+description = "Tibia 9.20 - 9.31 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 29
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4E807C08"
+sprSignature = "4E807C23"
+dataDirectory = "920"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.40"
+version = 940
+description = "Tibia 9.40 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 30
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4EE71DE5"
+sprSignature = "4EE71E06"
+dataDirectory = "940"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.44"
+version = 944
+description = "Tibia 9.44 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 34
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F3131CF"
+sprSignature = "4F3131F6"
+dataDirectory = "944"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.44 v0"
+version = 944
+description = "Tibia 9.44 v0 signature variant"
+configType = "otb"
+datFormat = "86"
+otbId = 31
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F0EEFBB"
+sprSignature = "4F0EEFEF"
+dataDirectory = "920"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.44 v1"
+version = 944
+description = "Tibia 9.44 v1 signature variant"
+configType = "otb"
+datFormat = "86"
+otbId = 32
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F105168"
+sprSignature = "4F1051D7"
+dataDirectory = "920"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.44 v2"
+version = 944
+description = "Tibia 9.44 v2 signature variant"
+configType = "otb"
+datFormat = "86"
+otbId = 33
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F16C0D7"
+sprSignature = "4F1051D7"
+dataDirectory = "920"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.46"
+version = 946
+description = "Tibia 9.46 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 35
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F6B341F"
+sprSignature = "4F5DCEF7"
+dataDirectory = "946"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.46 v2"
+version = 946
+description = "Tibia 9.46 alternate signature variant"
+configType = "otb"
+datFormat = "86"
+otbId = 35
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F75B7AB"
+sprSignature = "4F5DCEF7"
+dataDirectory = "946"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.50"
+version = 950
+description = "Tibia 9.50 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 36
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F75B7AB"
+sprSignature = "4F75B7CD"
+dataDirectory = "950"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.52"
+version = 952
+description = "Tibia 9.52 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 37
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4F857F6C"
+sprSignature = "4F857F8E"
+dataDirectory = "952"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.53"
+version = 953
+description = "Tibia 9.53 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 38
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4FA11252"
+sprSignature = "4FA11282"
+dataDirectory = "953"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.54"
+version = 954
+description = "Tibia 9.54 (OTB)"
+configType = "otb"
+datFormat = "86"
+otbId = 39
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4FD5956B"
+sprSignature = "4FD595B7"
+dataDirectory = "954"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.60"
+version = 960
+description = "Tibia 9.60 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 40
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "4FFA74CC"
+sprSignature = "4FFA74F9"
+dataDirectory = "960"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.61"
+version = 961
+description = "Tibia 9.61 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 41
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "50226F9D"
+sprSignature = "50226FBD"
+dataDirectory = "961"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.63"
+version = 963
+description = "Tibia 9.63 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 42
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "503CB933"
+sprSignature = "503CB954"
+dataDirectory = "963"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.70"
+version = 970
+description = "Tibia 9.70 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 43
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "5072A490"
+sprSignature = "5072A567"
+dataDirectory = "970"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.80"
+version = 980
+description = "Tibia 9.80 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 44
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "50C70674"
+sprSignature = "50C70753"
+dataDirectory = "980"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.81"
+version = 981
+description = "Tibia 9.81 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 45
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "50D1C5B6"
+sprSignature = "50D1C685"
+dataDirectory = "981"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.82"
+version = 982
+description = "Tibia 9.82 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 46
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "512CAD09"
+sprSignature = "512CAD68"
+dataDirectory = "982"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.83"
+version = 983
+description = "Tibia 9.83 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 47
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "51407B67"
+sprSignature = "51407BC7"
+dataDirectory = "983"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.85"
+version = 985
+description = "Tibia 9.85 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 48
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "51641A1B"
+sprSignature = "51641A84"
+dataDirectory = "985"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "9.86"
+version = 986
+description = "Tibia 9.86 (OTB)"
+configType = "otb"
+datFormat = "96"
+otbId = 49
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "5170E904"
+sprSignature = "5170E96F"
+dataDirectory = "986"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.10"
+version = 1010
+description = "Tibia 10.10 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 50
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "51E3F8C3"
+sprSignature = "51E3F8E9"
+dataDirectory = "1010"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.20"
+version = 1020
+description = "Tibia 10.20 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 51
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "5236F129"
+sprSignature = "5236F14F"
+dataDirectory = "1020"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.21"
+version = 1021
+description = "Tibia 10.21 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 52
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "526A5068"
+sprSignature = "526A5090"
+dataDirectory = "1021"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.30"
+version = 1030
+description = "Tibia 10.30 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 53
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "52A59036"
+sprSignature = "52A5905F"
+dataDirectory = "1030"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.31"
+version = 1031
+description = "Tibia 10.31 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 54
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "52AED581"
+sprSignature = "52AED5A7"
+dataDirectory = "1031"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.41"
+version = 1041
+description = "Tibia 10.41 (OTB)"
+configType = "otb"
+datFormat = "1010"
+otbId = 55
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "5383504E"
+sprSignature = "53835077"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.77"
+version = 1077
+description = "Tibia 10.77 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 56
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "000038DE"
+sprSignature = "5525213D"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.98"
+version = 1098
+description = "Tibia 10.98 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 57
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "000042A3"
+sprSignature = "57BBD603"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.100"
+version = 10100
+description = "Tibia 10.100 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 58
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "000044BA"
+sprSignature = "585138E5"
+dataDirectory = "10100"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+# Note: bundled data/1271 only ships tilesets/ (no items.otb or materials.xml); provide a custom items.otb if needed.
+[[clients]]
+name = "12.71 - 12.72"
+version = 1271
+description = "Tibia 12.71 - 12.72 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 59
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1271"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.81"
+version = 1281
+description = "Tibia 12.81 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 60
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1281"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.85"
+version = 1285
+description = "Tibia 12.85 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 61
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1285"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.86"
+version = 1286
+description = "Tibia 12.86 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 62
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1286"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+default = true
+
+[[clients]]
+name = "12.87"
+version = 1287
+description = "Tibia 12.87 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 63
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1287"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.90"
+version = 1290
+description = "Tibia 12.90 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 64
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1290"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "13.10"
+version = 1310
+description = "Tibia 13.10 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 65
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1310"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "13.20"
+version = 1320
+description = "Tibia 13.20 (OTB)"
+configType = "otb"
+datFormat = "1057"
+otbId = 66
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1320"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+# =============================================================================
+# Protobuf / Tibia 12+ Clients (13.30 - 15.25)
+# Note: 13.40..15.25 share bundled data/1330 for brushes/palettes/materials.
+# Appearances filename (appearances-*.dat) is resolved freshly from catalog-content.json.
+# =============================================================================
+
+[[clients]]
+name = "13.30"
+version = 1330
+description = "Tibia 13.30 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "13.40"
+version = 1340
+description = "Tibia 13.40 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "14.00"
+version = 1400
+description = "Tibia 14.00 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "14.10"
+version = 1410
+description = "Tibia 14.10 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "15.00"
+version = 1500
+description = "Tibia 15.00 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "15.10"
+version = 1510
+description = "Tibia 15.10 Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "15.25"
+version = 1525
+description = "Crystal Server / Canary Protobuf assets"
+configType = "protobuf"
+otbId = 4
+otbMajor = 4
+otbmVersions = [5, 4, 3]
+datSignature = "00000000"
+sprSignature = "00000000"
+dataDirectory = "1330"
+metadataFile = "assets/catalog-content.json"
+spritesFile = "assets/catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+# =============================================================================
+# SRV & Custom / DAT-Only Presets
+# =============================================================================
+
+[[clients]]
+name = "12.86-dat"
+version = 1286
+description = "Tibia 12.86 (DAT-only)"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1286"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.86-assets"
+version = 1286
+description = "Tibia 12.86 assets preset"
+configType = "otb"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = [3]
+datSignature = "00004A10"
+sprSignature = "59E48E02"
+dataDirectory = "1286"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "7.7-srv"
+version = 770
+description = "Tibia 7.7-srv (SRV / SEC)"
+configType = "srv"
+datFormat = "755"
+otbId = 0
+otbMajor = 0
+otbmVersions = [1]
+datSignature = "439D5A33"
+sprSignature = "439852BE"
+dataDirectory = "760"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.98dat"
+version = 1098
+description = "Tibia 10.98dat (DAT-only)"
+configType = "dat"
+datFormat = "1057"
+otbId = 57
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "000042A3"
+sprSignature = "57BBD603"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "1098-BlackTek"
+version = 1098
+description = "BlackTek"
+configType = "dat"
+datFormat = "1057"
+otbId = 57
+otbMajor = 3
+otbmVersions = [3]
+datSignature = "000042A3"
+sprSignature = "57BBD603"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+# =============================================================================
+# Legacy Standalone Client Signature Profiles (DAT-only)
+# Used for automatic DAT/SPR signature matching and DAT-only editing.
+# =============================================================================
+
+[[clients]]
+name = "7.10"
+version = 710
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "710"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "3DFF4B2A"
+sprSignature = "3DFF4AEB"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.13"
+version = 713
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "710"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "3FD4FB91"
+sprSignature = "3FD4FB5F"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.21"
+version = 721
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "710"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "3FDF40C6"
+sprSignature = "3FDF408A"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.23 - 7.27"
+version = 723
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "710"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "404E1C14"
+sprSignature = "4048E1EE"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "7.30"
+version = 730
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "710"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "411A6233"
+sprSignature = "411A6279"
+dataDirectory = "740"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.21"
+version = 821
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "78"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "486CCA2B"
+sprSignature = "4868ECC9"
+dataDirectory = "820"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.22"
+version = 822
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "78"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "489980A1"
+sprSignature = "489980A5"
+dataDirectory = "820"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.52"
+version = 852
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "78"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "4A4CC0DC"
+sprSignature = "4A44FD4E"
+dataDirectory = "850"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.53"
+version = 853
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "78"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "4AE97492"
+sprSignature = "4ACB5230"
+dataDirectory = "850"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.54-legacy"
+version = 854
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "78"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "4B1E2CAA"
+sprSignature = "4B1E2C87"
+dataDirectory = "854"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "8.60-official"
+version = 860
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "86"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "4C28B721"
+sprSignature = "4C220594"
+dataDirectory = "860"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = false
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.32"
+version = 1032
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "52D8D0A9"
+sprSignature = "52D8D0CE"
+dataDirectory = "1031"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.34"
+version = 1034
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "52E74AB5"
+sprSignature = "52E74ADA"
+dataDirectory = "1031"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.35"
+version = 1035
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "52FDFC2C"
+sprSignature = "52FDFC54"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.36"
+version = 1036
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "53159C7E"
+sprSignature = "53159CA9"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.37"
+version = 1037
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "531EA82E"
+sprSignature = "531EA856"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.38"
+version = 1038
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5333C199"
+sprSignature = "5333C1C3"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.39"
+version = 1039
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "535A50AD"
+sprSignature = "535A50D5"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.40"
+version = 1040
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1010"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5379984D"
+sprSignature = "53799876"
+dataDirectory = "1035"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = false
+frameGroups = false
+
+[[clients]]
+name = "10.50"
+version = 1050
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "53B6460E"
+sprSignature = "53B64639"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.51"
+version = 1051
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "53C8CC17"
+sprSignature = "53C8CC3F"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.52"
+version = 1052
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "53E898BD"
+sprSignature = "53E898E5"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.53"
+version = 1053
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "53FAD76E"
+sprSignature = "53FAD799"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.54"
+version = 1054
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "540D3A47"
+sprSignature = "53E898E5"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.55"
+version = 1055
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "54128727"
+sprSignature = "54128755"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.56"
+version = 1056
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1050"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "542143B0"
+sprSignature = "542143DE"
+dataDirectory = "1041"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = false
+
+[[clients]]
+name = "10.57"
+version = 1057
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "542535F9"
+sprSignature = "54253627"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.58"
+version = 1058
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "542D12E7"
+sprSignature = "542D1315"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.59"
+version = 1059
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5434084B"
+sprSignature = "54340879"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.60"
+version = 1060
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5448D9C7"
+sprSignature = "5448DA10"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.61"
+version = 1061
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5448D9C7"
+sprSignature = "5448DA10"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.62"
+version = 1062
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "54622638"
+sprSignature = "54622667"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.63"
+version = 1063
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "546B502A"
+sprSignature = "546B505E"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.64"
+version = 1064
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "547F05BE"
+sprSignature = "547F0632"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.70"
+version = 1070
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "5481BB97"
+sprSignature = "5481BC06"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.71"
+version = 1071
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000334F"
+sprSignature = "548E9EFE"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.72"
+version = 1072
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003729"
+sprSignature = "54B37B99"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.73"
+version = 1073
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000374D"
+sprSignature = "54BC95AE"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.74"
+version = 1074
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000375E"
+sprSignature = "54C5FAB2"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.75"
+version = 1075
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003775"
+sprSignature = "54D85085"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.76"
+version = 1076
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000037DF"
+sprSignature = "54F03CE9"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.78"
+version = 1078
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000039CC"
+sprSignature = "554C7373"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.79"
+version = 1079
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003A71"
+sprSignature = "557A5E34"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.80"
+version = 1080
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003B1A"
+sprSignature = "55A8BE2E"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.81"
+version = 1081
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003B74"
+sprSignature = "55C49608"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.82"
+version = 1082
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003C1D"
+sprSignature = "5603C8B0"
+dataDirectory = "1077"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.90"
+version = 1090
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003F26"
+sprSignature = "565EE171"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.91"
+version = 1091
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00003F81"
+sprSignature = "56BC8198"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.92"
+version = 1092
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00004086"
+sprSignature = "570742B8"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.93"
+version = 1093
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000413F"
+sprSignature = "5726E657"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.93 test"
+version = 1093
+description = "Legacy standalone client signature profile (test)"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000040FF"
+sprSignature = "57161DEA"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.94"
+version = 1094
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000041E5"
+sprSignature = "57459D43"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.95"
+version = 1095
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000041F3"
+sprSignature = "575A84BD"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.96"
+version = 1096
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00004243"
+sprSignature = "577FA18E"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.99"
+version = 1099
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "00004347"
+sprSignature = "57FF106B"
+dataDirectory = "1098"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "10.00"
+version = 1000
+description = "Legacy standalone client signature profile"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "000044BA"
+sprSignature = "583D78E9"
+dataDirectory = "10100"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.90 v1"
+version = 1290
+description = "Legacy standalone client signature profile (v1)"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000A490"
+sprSignature = "58000055"
+dataDirectory = "1290"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+[[clients]]
+name = "12.90 v2"
+version = 1290
+description = "Legacy standalone client signature profile (v2)"
+configType = "dat"
+datFormat = "1057"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "0000A49A"
+sprSignature = "58000060"
+dataDirectory = "1290"
+metadataFile = "Tibia.dat"
+spritesFile = "Tibia.spr"
+transparency = false
+extended = true
+frameDurations = true
+frameGroups = true
+
+# =============================================================================
+# Encrypted Container Signature Markers
+# =============================================================================
+
+[[clients]]
+name = "11.00"
+version = 1100
+description = "Tibia 11.00 ENC3 container signature (not legacy DAT/SPR)"
+configType = "protobuf"
+otbId = 0
+otbMajor = 0
+otbmVersions = []
+datSignature = "33434E45"
+sprSignature = "33434E45"
+dataDirectory = "1281"
+metadataFile = "appearances.dat"
+spritesFile = "catalog-content.json"
+transparency = true
+extended = true
+frameDurations = true
+frameGroups = true

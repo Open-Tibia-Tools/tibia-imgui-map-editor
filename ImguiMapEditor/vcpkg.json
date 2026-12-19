@@ -8,6 +8,7 @@
     "glm",
     "stb",
     "nlohmann-json",
+    "tomlplusplus",
     "spdlog",
     "fmt",
     "nativefiledialog-extended",

@@ -16,7 +16,7 @@ namespace Services {
  * Separation of concerns:
  * - Domain/HotkeyDefinitions: pure data struct (HotkeyBinding)
  * - This class handles runtime storage and lookup
- * - IO/HotkeyJsonReader handles file loading/saving
+ * - IO/HotkeyTomlReader handles file loading/saving
  * - Controllers/HotkeyController handles key event processing
  */
 class HotkeyRegistry {
@@ -67,12 +67,21 @@ public:
     static HotkeyRegistry createDefaults();
     
     /**
-     * Load registry from JSON file, or return defaults if file not found.
-     * @param data_paths List of paths to search for hotkeys.json
+     * Load registry from user hotkeys.toml or bundled data/hotkeys.toml,
+     * falling back to built-in defaults (saved to user config if missing).
      */
-    static HotkeyRegistry loadOrCreateDefaults(const std::vector<std::string>& data_paths = {
-        "data/hotkeys.json", "../data/hotkeys.json", "hotkeys.json"
-    });
+    static HotkeyRegistry loadOrCreateDefaults();
+
+    /**
+     * Load registry from the first valid TOML file in data_paths,
+     * or generate defaults and save them to the first writable path.
+     */
+    static HotkeyRegistry loadOrCreateDefaults(const std::vector<std::string>& data_paths);
+
+    /**
+     * Persist hotkey bindings atomically to the user hotkeys.toml path.
+     */
+    static bool saveToUserConfig(const Domain::HotkeyBindingMap& bindings);
     
     /**
      * Format a binding as display string (e.g., "Ctrl+S").

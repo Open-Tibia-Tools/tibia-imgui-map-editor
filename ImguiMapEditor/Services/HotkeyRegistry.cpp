@@ -1,10 +1,13 @@
 #include "HotkeyRegistry.h"
 #include "Domain/HotkeyActionIds.h"
-#include "IO/HotkeyJsonReader.h"
+#include "IO/HotkeyTomlReader.h"
+#include "Services/StoragePaths.h"
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <filesystem>
+#include <system_error>
 #include <bit>
 
 namespace MapEditor {
@@ -190,32 +193,75 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     return registry;
 }
 
+HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
+    std::error_code ec;
+
+    // 1. User-writable hotkeys.toml takes precedence
+    const auto user_path = StoragePaths::getHotkeysTomlPath();
+    if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
+        HotkeyRegistry registry;
+        if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
+            mergeMissingBindings(registry, createDefaults());
+            return registry;
+        }
+    }
+
+    // 2. Fall back to bundled read-only data/hotkeys.toml
+    ec.clear();
+    const auto bundled_path = StoragePaths::findBundledHotkeysToml();
+    if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
+        HotkeyRegistry registry;
+        if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
+            mergeMissingBindings(registry, createDefaults());
+            return registry;
+        }
+    }
+
+    // 3. Fallback to built-in defaults and persist to user config
+    spdlog::info("[HotkeyRegistry] No valid hotkeys.toml found, generating defaults");
+    HotkeyRegistry defaults = createDefaults();
+    if (!user_path.empty()) {
+        IO::HotkeyTomlReader::save(user_path, defaults.bindings_);
+    }
+    return defaults;
+}
+
 HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::string>& data_paths) {
-    // Try to load from JSON first using IO::HotkeyJsonReader
+    std::error_code ec;
     for (const auto& path : data_paths) {
-        if (std::filesystem::exists(path)) {
+        if (std::filesystem::exists(path, ec) && !ec) {
             HotkeyRegistry registry;
-            if (IO::HotkeyJsonReader::load(path, registry.bindings_)) {
+            if (IO::HotkeyTomlReader::load(path, registry.bindings_)) {
                 mergeMissingBindings(registry, createDefaults());
                 return registry;
             }
         }
+        ec.clear();
     }
-    
-    // Fallback to defaults and save them
-    spdlog::info("[HotkeyRegistry] No valid hotkeys.json found, generating defaults");
+
+    spdlog::info("[HotkeyRegistry] No valid hotkeys.toml found, generating defaults");
     HotkeyRegistry defaults = createDefaults();
-    
-    // Save to first valid path
+
     for (const auto& path : data_paths) {
         std::filesystem::path fs_path(path);
-        if (std::filesystem::exists(fs_path.parent_path()) || fs_path.parent_path().empty()) {
-            IO::HotkeyJsonReader::save(fs_path, defaults.bindings_);
+        const auto parent = fs_path.parent_path();
+        if (parent.empty() || (std::filesystem::exists(parent, ec) && !ec)) {
+            IO::HotkeyTomlReader::save(fs_path, defaults.bindings_);
             break;
         }
+        ec.clear();
     }
-    
+
     return defaults;
+}
+
+bool HotkeyRegistry::saveToUserConfig(const Domain::HotkeyBindingMap& bindings) {
+    const auto user_path = StoragePaths::getHotkeysTomlPath();
+    if (user_path.empty()) {
+        spdlog::error("[HotkeyRegistry] User hotkeys path is empty");
+        return false;
+    }
+    return IO::HotkeyTomlReader::save(user_path, bindings);
 }
 
 } // namespace Services

@@ -1,63 +1,72 @@
 #include "ClientVersionRegistry.h"
 #include "ClientVersionPersistence.h"
+#include "StoragePaths.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
+#include <system_error>
+#include <tuple>
 #include <vector>
 
 namespace MapEditor {
 namespace Services {
 
 bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
-  // 1. Load templates from client_templates.json
-  std::vector<std::filesystem::path> template_paths = {
-      "data/clients_templates.json", "../data/clients_templates.json", "clients_templates.json"};
+  (void)config;
+  std::error_code ec;
 
-  for (const auto &path : template_paths) {
-    if (std::filesystem::exists(path)) {
-      auto templates = ClientVersionPersistence::loadTemplatesFromJson(path);
-      templates_ = std::move(templates);
-      spdlog::info("Loaded {} client templates from: {}", templates_.size(), path.string());
-      break;
-    }
+  // 1. Load built-in templates from bundled clients_templates.toml
+  const auto templates_path = StoragePaths::findBundledTemplatesToml();
+  if (!templates_path.empty() && std::filesystem::exists(templates_path, ec)) {
+    templates_ = ClientVersionPersistence::loadTemplatesFromToml(templates_path);
+    spdlog::info("Loaded {} client templates from: {}",
+                 templates_.size(), templates_path.string());
+  } else {
+    spdlog::warn("Bundled clients_templates.toml not found");
   }
 
-  // 2. Load saved clients from clients_saved.json (if missing, empty list — no error)
-  std::vector<std::filesystem::path> saved_paths = {
-      "data/clients_saved.json", "../data/clients_saved.json", "clients_saved.json"};
+  // 2. Resolve saved clients file (respects pre-set clients_file_path_ for tests)
+  if (clients_file_path_.empty()) {
+    clients_file_path_ = StoragePaths::getClientsSavedTomlPath();
+  }
 
-  for (const auto &path : saved_paths) {
-    if (std::filesystem::exists(path)) {
-      auto data = ClientVersionPersistence::loadFromJson(path);
-      versions_ = std::move(data.first);
-      default_index_ = data.second;
-      clients_json_path_ = path;
-      if (!versions_.empty()) {
-          setNextIndex(versions_.rbegin()->first);
-      }
-      if (default_index_ != 0 && versions_.find(default_index_) != versions_.end()) {
-          setDefaultVersion(default_index_);
-      } else {
-          setDefaultVersion(0);
-      }
-      spdlog::info("Loaded {} saved clients from: {}", versions_.size(), path.string());
+  if (!clients_file_path_.empty() &&
+      std::filesystem::exists(clients_file_path_, ec)) {
+    auto [loaded_versions, loaded_default] =
+        ClientVersionPersistence::loadFromToml(clients_file_path_);
+    versions_ = std::move(loaded_versions);
+    default_index_ = loaded_default;
 
-      // Auto-detect data directories for versions without one set
-      for (auto &[index, cv] : versions_) {
-        if (cv.getDataDirectory().empty()) {
-          cv.autoDetectDataDirectory();
-          if (!cv.getDataDirectory().empty()) {
-            spdlog::info("Auto-detected data directory for '{}': {}",
-                         cv.getName(), cv.getDataDirectory());
-          }
+    if (!versions_.empty()) {
+      setNextIndex(versions_.rbegin()->first);
+    }
+    if (default_index_ != 0 && versions_.find(default_index_) != versions_.end()) {
+      setDefaultVersion(default_index_);
+    } else {
+      setDefaultVersion(0);
+    }
+    spdlog::info("Loaded {} saved clients from: {}",
+                 versions_.size(), clients_file_path_.string());
+
+    // Auto-detect missing data directories via StoragePaths
+    for (auto &[index, cv] : versions_) {
+      (void)index;
+      if (cv.getDataDirectory().empty() && cv.getVersion() != 0) {
+        const std::string ver_str = std::to_string(cv.getVersion());
+        const auto resolved = StoragePaths::resolveVersionDataDir(ver_str);
+        if (!resolved.empty()) {
+          cv.setDataDirectory(ver_str);
+          spdlog::info("Auto-detected data directory for '{}': {}",
+                       cv.getName(), cv.getDataDirectory());
         }
       }
-
-      return true;
     }
+
+    return true;
   }
 
-  // No saved clients yet — that's fine, user will add them
-  spdlog::info("No saved clients found — starting with empty list");
+  // No saved clients yet — fresh install, user will add them
+  spdlog::info("No saved clients found at {} — starting with empty list",
+               clients_file_path_.string());
   return true;
 }
 
@@ -75,11 +84,13 @@ ClientVersionRegistry::getVersion(uint32_t index) const {
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) const {
+  const auto data_root = StoragePaths::getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
-  auto score = [](const Domain::ClientVersion &cv) {
-    return std::tuple<bool, bool, bool>(cv.validateFiles(), cv.hasValidPaths(), cv.isDefault());
+  auto score = [&data_root](const Domain::ClientVersion &cv) {
+    return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());
   };
   for (const auto &[index, cv] : versions_) {
+    (void)index;
     if (cv.getOtbVersion() == otb_minor && cv.getOtbMajor() == items_major) {
       if (!best || score(cv) > score(*best)) {
         best = &cv;
@@ -91,11 +102,13 @@ ClientVersionRegistry::findBestMatch(uint32_t otb_minor, uint32_t items_major) c
 
 const Domain::ClientVersion *
 ClientVersionRegistry::findBestByVersion(uint32_t version) const {
+  const auto data_root = StoragePaths::getBundledDataDir();
   const Domain::ClientVersion *best = nullptr;
-  auto score = [](const Domain::ClientVersion &cv) {
-    return std::tuple<bool, bool, bool>(cv.validateFiles(), cv.hasValidPaths(), cv.isDefault());
+  auto score = [&data_root](const Domain::ClientVersion &cv) {
+    return std::tuple<bool, bool, bool>(cv.validateFiles(data_root), cv.hasValidPaths(), cv.isDefault());
   };
   for (const auto &[index, cv] : versions_) {
+    (void)index;
     if (cv.getVersion() == version) {
       if (!best || score(cv) > score(*best)) {
         best = &cv;
@@ -111,6 +124,7 @@ ClientVersionRegistry::getAllVersions() const {
   result.reserve(versions_.size());
 
   for (const auto &[idx, version] : versions_) {
+    (void)idx;
     result.push_back(&version);
   }
 
@@ -122,8 +136,10 @@ ClientVersionRegistry::getAllVersions() const {
 }
 
 bool ClientVersionRegistry::hasAnyValidPaths() const {
+  const auto data_root = StoragePaths::getBundledDataDir();
   for (const auto &[num, version] : versions_) {
-    if (version.validateFiles()) {
+    (void)num;
+    if (version.validateFiles(data_root)) {
       return true;
     }
   }

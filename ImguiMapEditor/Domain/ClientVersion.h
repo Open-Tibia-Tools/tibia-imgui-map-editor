@@ -3,6 +3,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,9 +31,9 @@ public:
   void setName(const std::string &v) { name_ = v; }
   uint32_t getOtbVersion() const { return otb_version_; }
   void setOtbVersion(uint32_t v) { otb_version_ = v; }
-  uint32_t getOtbMajor() const { return otb_major_; }     // Items major version
+  uint32_t getOtbMajor() const { return otb_major_; } // Items major version
 
-  // OTBM versions supported (replaces single otbm_version_)
+  // OTBM versions supported (raw 0..4 = OTBM 1..5)
   const std::vector<uint32_t> &getMapVersionsSupported() const {
     return map_versions_supported_;
   }
@@ -45,7 +46,7 @@ public:
 
   void setOtbMajor(uint32_t major) { otb_major_ = major; }
   void setOtbmVersion(uint32_t ver) {
-    if (ver > 0) {
+    if (ver >= kOtbmVersionMin && ver <= kOtbmVersionMax) {
       map_versions_supported_ = {ver};
     }
   }
@@ -69,7 +70,7 @@ public:
   ItemDataSource getDataSource() const { return data_source_; }
   void setDataSource(ItemDataSource source) { data_source_ = source; }
 
-  // DatFormat (auto-derived from version)
+  // DatFormat (auto-derived from version or explicitly configured)
   DatFormat getDatFormat() const { return dat_format_; }
   void setDatFormat(DatFormat fmt) { dat_format_ = fmt; }
 
@@ -81,32 +82,97 @@ public:
     custom_items_db_path_ = path;
   }
 
-  // Feature flags
+  // Custom items.xml path (overrides auto-detection)
+  const std::filesystem::path &getCustomItemsXmlPath() const {
+    return custom_items_xml_path_;
+  }
+  void setCustomItemsXmlPath(const std::filesystem::path &path) {
+    custom_items_xml_path_ = path;
+  }
+
+  // Feature flags and explicit overrides
   bool isTransparent() const { return transparency_; }
   void setTransparent(bool v) { transparency_ = v; }
-  bool isExtended() const { return extended_; }
-  void setExtended(bool v) { extended_ = v; }
-  bool hasFrameDurations() const { return frame_durations_; }
-  void setFrameDurations(bool v) { frame_durations_ = v; }
-  bool hasFrameGroups() const { return frame_groups_; }
-  void setFrameGroups(bool v) { frame_groups_ = v; }
 
-  // Feature detection based on version (backward compat)
-  bool supportsExtendedSprites() const { return extended_ || version_ >= 960; }
-  bool supportsFrameDurations() const {
-    return frame_durations_ || version_ >= 1050;
+  bool isExtended() const { return extended_override_.value_or(false); }
+  void setExtended(bool v) { extended_override_ = v; }
+  std::optional<bool> getExtendedOverride() const { return extended_override_; }
+  void setExtendedOverride(std::optional<bool> v) { extended_override_ = v; }
+
+  bool hasFrameDurations() const { return frame_durations_override_.value_or(false); }
+  void setFrameDurations(bool v) { frame_durations_override_ = v; }
+  std::optional<bool> getFrameDurationsOverride() const {
+    return frame_durations_override_;
   }
-  bool supportsFrameGroups() const { return frame_groups_ || version_ >= 1057; }
+  void setFrameDurationsOverride(std::optional<bool> v) {
+    frame_durations_override_ = v;
+  }
+
+  bool hasFrameGroups() const { return frame_groups_override_.value_or(false); }
+  void setFrameGroups(bool v) { frame_groups_override_ = v; }
+  std::optional<bool> getFrameGroupsOverride() const {
+    return frame_groups_override_;
+  }
+  void setFrameGroupsOverride(std::optional<bool> v) {
+    frame_groups_override_ = v;
+  }
+
+  void clearFeatureOverrides() {
+    extended_override_.reset();
+    frame_durations_override_.reset();
+    frame_groups_override_.reset();
+  }
+
+  // Feature resolution: explicit overrides always win (allowing users to disable
+  // flags even on >= 960/1050/1057); otherwise defaults from DatFormat / version.
+  bool supportsExtendedSprites() const {
+    if (extended_override_.has_value()) {
+      return *extended_override_;
+    }
+    if (dat_format_ != DatFormat::Unknown) {
+      return static_cast<uint8_t>(dat_format_) >=
+             static_cast<uint8_t>(DatFormat::Format96);
+    }
+    return version_ >= 960 || version_ == 1000;
+  }
+
+  bool supportsFrameDurations() const {
+    if (frame_durations_override_.has_value()) {
+      return *frame_durations_override_;
+    }
+    if (dat_format_ != DatFormat::Unknown) {
+      return static_cast<uint8_t>(dat_format_) >=
+             static_cast<uint8_t>(DatFormat::Format1050);
+    }
+    return version_ >= 1050 || version_ == 1000;
+  }
+
+  bool supportsFrameGroups() const {
+    if (frame_groups_override_.has_value()) {
+      return *frame_groups_override_;
+    }
+    if (dat_format_ != DatFormat::Unknown) {
+      return static_cast<uint8_t>(dat_format_) >=
+             static_cast<uint8_t>(DatFormat::Format1057);
+    }
+    return version_ >= 1057 || version_ == 1000;
+  }
 
   // Path helpers (resolves relative subpaths against client_path_)
   std::filesystem::path getDatPath() const;
   std::filesystem::path getSprPath() const;
+  std::filesystem::path getResolvedDatPath() const;
+  std::filesystem::path getResolvedSprPath() const;
   std::filesystem::path getCatalogPath() const;
-  std::filesystem::path getItemMetadataPath() const;
+  std::filesystem::path getAppearancesPath() const;
+  std::filesystem::path getItemMetadataPath(
+      std::optional<ItemDataSource> source_override = std::nullopt,
+      const std::filesystem::path &data_root = {}) const;
 
-  // Validation
+  // Configuration and file validation
+  bool isConfigured() const;
   bool hasValidPaths() const;
-  bool validateFiles() const;
+  bool validateFiles(const std::filesystem::path &data_root = {}) const;
 
   // Default client flag
   bool isDefault() const { return is_default_; }
@@ -115,11 +181,8 @@ public:
   // Data directory and description
   // setDataDirectory normalizes paths like "data/1098" or absolute paths ending
   // in "/data/<version>" to just the final segment (e.g., "1098").
-  // autoDetectDataDirectory() and MapLoadingService both depend on
-  // std::filesystem::current_path() to resolve data/[version]/ at runtime.
   const std::string &getDataDirectory() const { return data_directory_; }
   void setDataDirectory(const std::string &dir) {
-    // Normalize: reduce .../data/<version> to just <version>
     std::filesystem::path p(dir);
     if (p.has_parent_path() && p.parent_path().filename() == "data") {
       data_directory_ = p.filename().string();
@@ -128,29 +191,13 @@ public:
     }
   }
 
-  // Resolve the version-specific data directory to an absolute path.
-  // Returns empty path if data_directory_ is not set or doesn't exist.
-  // Handles both "1098" and "data/1098" formats.
-  std::filesystem::path resolveDataPath() const {
-    if (data_directory_.empty()) return {};
-    auto candidate = std::filesystem::current_path() / "data" / data_directory_;
-    if (std::filesystem::exists(candidate)) return candidate;
-    // Try stripping "data/" prefix if present
-    std::filesystem::path dir_path(data_directory_);
-    if (dir_path.has_parent_path() && dir_path.parent_path().filename() == "data") {
-      auto stripped = std::filesystem::current_path() / "data" / dir_path.filename();
-      if (std::filesystem::exists(stripped)) return stripped;
-    }
-    return {};
-  }
+  // Resolve the version-specific data directory to an existing path.
+  // Uses data_root when supplied, otherwise falls back to cwd / "data".
+  std::filesystem::path resolveDataPath(
+      const std::filesystem::path &data_root = {}) const;
 
-  // Auto-detect data directory: checks if data/[version]/ exists
-  void autoDetectDataDirectory() {
-    auto candidate = std::filesystem::current_path() / "data" / std::to_string(version_);
-    if (std::filesystem::exists(candidate)) {
-      data_directory_ = std::to_string(version_);
-    }
-  }
+  // Auto-detect data directory: checks if <data_root>/[version]/ exists
+  void autoDetectDataDirectory(const std::filesystem::path &data_root = {});
 
   const std::string &getDescription() const { return description_; }
   void setDescription(const std::string &desc) { description_ = desc; }
@@ -182,33 +229,35 @@ private:
   bool is_default_ = false;
   DatFormat dat_format_ = DatFormat::Unknown;
   bool transparency_ = false;
-  bool extended_ = false;
-  bool frame_durations_ = false;
-  bool frame_groups_ = false;
+  std::optional<bool> extended_override_;
+  std::optional<bool> frame_durations_override_;
+  std::optional<bool> frame_groups_override_;
   bool is_dirty_ = false;
   std::filesystem::path custom_items_db_path_;
+  std::filesystem::path custom_items_xml_path_;
 
   struct BackupData {
-    uint32_t version;
+    uint32_t version = 0;
     std::string name;
-    uint32_t otb_version;
-    uint32_t otb_major;
+    uint32_t otb_version = 0;
+    uint32_t otb_major = 0;
     std::vector<uint32_t> map_versions_supported;
-    uint32_t dat_signature;
-    uint32_t spr_signature;
+    uint32_t dat_signature = 0;
+    uint32_t spr_signature = 0;
     std::filesystem::path client_path;
     std::string data_directory;
     std::string description;
     std::string metadata_file;
     std::string sprites_file;
-    ItemDataSource data_source;
-    bool is_default;
-    bool transparency;
-    bool extended;
-    bool frame_durations;
-    bool frame_groups;
-    DatFormat dat_format;
+    ItemDataSource data_source = ItemDataSource::OTB;
+    bool is_default = false;
+    bool transparency = false;
+    std::optional<bool> extended_override;
+    std::optional<bool> frame_durations_override;
+    std::optional<bool> frame_groups_override;
+    DatFormat dat_format = DatFormat::Unknown;
     std::filesystem::path custom_items_db_path;
+    std::filesystem::path custom_items_xml_path;
   } backup_data_;
 };
 
