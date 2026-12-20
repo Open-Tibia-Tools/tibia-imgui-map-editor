@@ -146,34 +146,27 @@ void compareOrSaveGolden(const fs::path &path, const std::string &label,
 class ForceDynamicSelectionProvider final
     : public Rendering::ISelectionDataProvider {
 public:
-  bool isEmpty() const override { return false; }
+  bool hasSelection() const override { return true; }
   size_t getSelectionCount() const override { return 1; }
   bool hasSelectionAt(const Domain::Position &) const override { return false; }
-  bool isItemSelected(const Domain::Position &,
-                      const Domain::Item *) const override {
+  bool isGroundSelected(const Domain::Position &) const override {
     return false;
   }
-  bool getSelectionBounds(int32_t &min_x, int32_t &min_y, int16_t &min_z,
-                          int32_t &max_x, int32_t &max_y,
-                          int16_t &max_z) const override {
-    min_x = 0;
-    min_y = 0;
-    min_z = 0;
-    max_x = 65535;
-    max_y = 65535;
-    max_z = 15;
+  bool isItemSelected(const Domain::Position &, uint32_t) const override {
+    return false;
+  }
+  bool isCreatureSelected(const Domain::Position &) const override {
+    return false;
+  }
+  bool isSpawnSelected(const Domain::Position &) const override {
+    return false;
+  }
+  bool hasSelectionInChunk(int32_t, int32_t, int32_t) const override {
     return true;
   }
-  std::vector<Domain::Position> getPositionsOnFloor(int16_t) const override {
-    return {};
-  }
+  Domain::Position getMinBound() const override { return {0, 0, 0}; }
+  Domain::Position getMaxBound() const override { return {65535, 65535, 15}; }
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
-  bool hasSpawnSelectionAt(const Domain::Position &) const override {
-    return false;
-  }
-  bool hasCreatureSelectionAt(const Domain::Position &) const override {
-    return false;
-  }
 };
 
 uint16_t findGroundItemId(const Domain::ChunkedMap &map,

@@ -99,17 +99,17 @@ private:
 
 class ForceDynamicSelectionProvider final : public Rendering::ISelectionDataProvider {
 public:
-  bool isEmpty() const override { return false; }
+  bool hasSelection() const override { return true; }
   size_t getSelectionCount() const override { return 1; }
   bool hasSelectionAt(const Domain::Position &) const override { return false; }
-  bool isItemSelected(const Domain::Position &, const Domain::Item *) const override { return false; }
-  bool getSelectionBounds(int32_t &x0, int32_t &y0, int16_t &z0, int32_t &x1, int32_t &y1, int16_t &z1) const override {
-    x0 = 0; y0 = 0; z0 = 0; x1 = 65535; y1 = 65535; z1 = 15; return true;
-  }
-  std::vector<Domain::Position> getPositionsOnFloor(int16_t) const override { return {}; }
+  bool isGroundSelected(const Domain::Position &) const override { return false; }
+  bool isItemSelected(const Domain::Position &, uint32_t) const override { return false; }
+  bool isCreatureSelected(const Domain::Position &) const override { return false; }
+  bool isSpawnSelected(const Domain::Position &) const override { return false; }
+  bool hasSelectionInChunk(int32_t, int32_t, int32_t) const override { return true; }
+  Domain::Position getMinBound() const override { return {0, 0, 0}; }
+  Domain::Position getMaxBound() const override { return {65535, 65535, 15}; }
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
-  bool hasSpawnSelectionAt(const Domain::Position &) const override { return false; }
-  bool hasCreatureSelectionAt(const Domain::Position &) const override { return false; }
 };
 
 std::vector<uint8_t> readTex(uint32_t tex_id, int w, int h) {

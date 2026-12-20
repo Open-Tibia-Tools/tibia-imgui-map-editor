@@ -114,10 +114,15 @@
               "right click should toggle out of brush mode before opening context");
       const auto contextEntries =
           contextSession.getSelectionService().getEntriesAt(contextPos);
+      const auto *resolvedContextTile = contextSession.getMap()->getTile(contextPos);
       require(contextEntries.size() == 1 &&
                   contextEntries.front().getType() ==
                       MapEditor::Domain::Selection::EntityType::Item &&
-                  contextEntries.front().entity_ptr == contextTopItemPtr,
+                  contextEntries.front().getStackIndex() == 0 &&
+                  contextEntries.front().item_id == 202 &&
+                  resolvedContextTile != nullptr &&
+                  resolvedContextTile->getItem(contextEntries.front().getStackIndex()) ==
+                      contextTopItemPtr,
               "right click did not select the top item as context");
 
       contextSession.getSelectionService().selectTile(contextSession.getMap(),

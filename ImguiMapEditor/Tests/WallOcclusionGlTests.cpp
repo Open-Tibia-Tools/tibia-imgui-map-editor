@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -107,20 +108,19 @@ private:
 
 class DummyDynamicSelection final : public Rendering::ISelectionDataProvider {
 public:
-  bool isEmpty() const override { return false; }
+  bool hasSelection() const override { return true; }
   size_t getSelectionCount() const override { return 1; }
   bool hasSelectionAt(const Domain::Position &) const override { return false; }
-  bool isItemSelected(const Domain::Position &, const Domain::Item *) const override { return false; }
-  bool getSelectionBounds(int32_t &min_x, int32_t &min_y, int16_t &min_z,
-                          int32_t &max_x, int32_t &max_y, int16_t &max_z) const override {
-    min_x = 96; min_y = 96; min_z = 7;
-    max_x = 127; max_y = 127; max_z = 7;
-    return true;
+  bool isGroundSelected(const Domain::Position &) const override { return false; }
+  bool isItemSelected(const Domain::Position &, uint32_t) const override { return false; }
+  bool isCreatureSelected(const Domain::Position &) const override { return false; }
+  bool isSpawnSelected(const Domain::Position &) const override { return false; }
+  bool hasSelectionInChunk(int32_t cx, int32_t cy, int32_t z) const override {
+    return z == 7 && cx == 3 && cy == 3;
   }
-  std::vector<Domain::Position> getPositionsOnFloor(int16_t) const override { return {}; }
+  Domain::Position getMinBound() const override { return {96, 96, 7}; }
+  Domain::Position getMaxBound() const override { return {127, 127, 7}; }
   void forEachEntryOnFloor(int16_t, const EntryCallback &) const override {}
-  bool hasSpawnSelectionAt(const Domain::Position &) const override { return false; }
-  bool hasCreatureSelectionAt(const Domain::Position &) const override { return false; }
 };
 
 std::vector<uint8_t> readFbo(Rendering::Framebuffer &fbo) {

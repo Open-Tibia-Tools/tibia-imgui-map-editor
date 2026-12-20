@@ -128,6 +128,8 @@ set(RENDERING_SOURCES
     Rendering/Sprites/SpriteFrameCache.cpp
     Rendering/Sprites/UiSpriteFactory.cpp
     Rendering/Sprites/UiSpriteFactoryOutfit.cpp
+    Rendering/Sprites/SpriteAlphaMaskCache.cpp
+    Rendering/Sprites/SpriteVisualSignatureCache.cpp
     Rendering/Sprites/SpriteAsyncLoader.cpp
     Rendering/Sprites/SpriteLoadQueue.cpp
     Rendering/Sprites/SpriteManager.cpp
@@ -163,6 +165,7 @@ set(RENDERING_SOURCES
     Rendering/Minimap/ChunkedMapMinimapSource.cpp
     Rendering/Core/RenderTarget.cpp
     Rendering/Visibility/ChunkVisibilityManager.cpp
+    Rendering/Tile/SpriteGeometry.cpp
     Rendering/Tile/ItemRenderer.cpp
     Rendering/Tile/GroundRenderer.cpp
     Rendering/Tile/CreatureRenderer.cpp
@@ -407,8 +410,19 @@ set(APPLICATION_SOURCES
     Application/PlatformManager.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
+    Application/Selection/PixelPerfectHitTester.cpp
+    Application/Selection/HoverContourOcclusion.cpp
+    Application/Selection/SpriteContourBuilder.cpp
+    Application/Selection/TilePartCollector.cpp
     Application/Selection/FloorScopeHelper.cpp
     Application/Selection/LassoSelectionProcessor.cpp
+    Application/Selection/MagicWandTargetResolver.cpp
+    Application/Selection/MagicWandVisualMatcher.cpp
+    Application/Selection/MagicWandMatcher.cpp
+    Application/Selection/MagicWandSelector.cpp
+    Application/Selection/MagicWandPreviewContour.cpp
+    Application/Selection/MagicWandUnifiedMask.cpp
+    Application/Selection/SelectionActions.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
     Application/UIFactory.cpp
@@ -440,6 +454,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
+    Presentation/Overlays/SelectionOverlayMagicWand.cpp
     Presentation/Overlays/StatusOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
@@ -613,6 +628,13 @@ add_tme_test(OtbmV5GzipTests Tests/OtbmV5GzipTests.cpp LABELS core io)
 add_tme_test(OtbmTilePlacementTests Tests/OtbmTilePlacementTests.cpp LABELS core io)
 add_tme_test(OtbmParityRegressionTests Tests/OtbmParityRegressionTests.cpp LABELS core io services)
 add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
+add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp LABELS core rendering)
+add_tme_test(PixelPerfectSelectionTests Tests/PixelPerfectSelectionTests.cpp LABELS core rendering selection)
+add_tme_test(SelectionEditRoundTripTests Tests/SelectionEditRoundTripTests.cpp LABELS core services selection)
+add_tme_test(MagicWandTests Tests/MagicWandTests.cpp LABELS core services selection)
+add_tme_test(MagicWandSilhouetteTests Tests/MagicWandSilhouetteTests.cpp LABELS core services selection)
+add_tme_test(MultiFloorSelectionTests Tests/MultiFloorSelectionTests.cpp LABELS core services selection)
+add_tme_test(MagicWandVisualSimilarityTests Tests/MagicWandVisualSimilarityTests.cpp LABELS core services selection)
 add_tme_test(DatReaderTests Tests/DatReaderTests.cpp LABELS core io)
 add_tme_test(OtbReaderTests Tests/OtbReaderTests.cpp LABELS core io)
 add_tme_test(ProtobufAssetsTests Tests/ProtobufAssetsTests.cpp LABELS core io)
