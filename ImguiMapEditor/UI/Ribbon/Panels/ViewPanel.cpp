@@ -1,5 +1,6 @@
 #include "ViewPanel.h"
 #include "Core/Config.h"
+#include "Domain/SelectionSettings.h"
 #include "IconsFontAwesome6.h"
 #include "Services/ViewSettings.h"
 #include "UI/Map/MapPanel.h"
@@ -11,8 +12,10 @@ namespace MapEditor {
 namespace UI {
 namespace Ribbon {
 
-ViewPanel::ViewPanel(Services::ViewSettings &view_settings, MapPanel *map_panel)
-    : view_settings_(view_settings), map_panel_(map_panel) {}
+ViewPanel::ViewPanel(Services::ViewSettings &view_settings, MapPanel *map_panel,
+                     Domain::SelectionSettings *selection_settings)
+    : view_settings_(view_settings), map_panel_(map_panel),
+      selection_settings_(selection_settings) {}
 
 void ViewPanel::Render() {
   // Zoom controls
@@ -85,6 +88,11 @@ void ViewPanel::Render() {
                             "View all visible floors (Ctrl+W)", [this]() {
                               view_settings_.show_all_floors =
                                   !view_settings_.show_all_floors;
+                              if (!view_settings_.show_all_floors &&
+                                  selection_settings_) {
+                                selection_settings_->floor_scope =
+                                    Domain::SelectionFloorScope::CurrentFloor;
+                              }
                             });
 
   ImGui::SameLine();

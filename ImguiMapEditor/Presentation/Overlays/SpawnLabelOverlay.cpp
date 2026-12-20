@@ -1,5 +1,6 @@
 #include "SpawnLabelOverlay.h"
 #include "Rendering/ColorFilter.h"
+#include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Domain/Creature.h"
 #include "OutfitOverlay.h"
 #include "Rendering/Utils/CoordUtils.h"
@@ -49,7 +50,7 @@ void SpawnLabelOverlay::renderFromCollector(
       renderSpawnIndicator(draw_list, screen_pos, tile_size_px, zoom);
 
       // Selection highlight: yellow border when spawn is selected
-      if (spawn->isSelected()) {
+      if (selection_provider_ && selection_provider_->isSpawnSelected(spawn_pos)) {
         draw_list->AddRect(ImVec2(screen_pos.x - 2, screen_pos.y - 2),
                            ImVec2(screen_pos.x + tile_size_px + 2,
                                   screen_pos.y + tile_size_px + 2),

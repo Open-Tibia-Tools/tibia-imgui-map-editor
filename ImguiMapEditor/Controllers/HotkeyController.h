@@ -16,6 +16,9 @@ class HotkeyRegistry;
 namespace Brushes {
 class BrushController;
 }
+namespace Domain {
+struct SelectionSettings;
+}
 namespace AppLogic {
 class MapTabManager;
 }
@@ -60,6 +63,9 @@ public:
     void setBrushController(Brushes::BrushController* brush_controller) {
         brush_controller_ = brush_controller;
     }
+    void setSelectionSettings(Domain::SelectionSettings* selection_settings) {
+        selection_settings_ = selection_settings;
+    }
     
 private:
     void handleAction(const std::string& action);
@@ -72,6 +78,7 @@ private:
     UI::IngameBoxWindow& ingame_box_;
     MapTabManager& tab_manager_;
     Brushes::BrushController* brush_controller_ = nullptr;
+    Domain::SelectionSettings* selection_settings_ = nullptr;
     
     ActionCallback on_save_;
     ActionCallback on_quick_search_;

@@ -71,7 +71,7 @@ id = "edit.border_options"
 items = [
   { action = "AUTOMAGIC", name = "Autoborder", hotkey = "A", icon = "wand-magic-sparkles", help = "Turns on all automatic border functions." },
   { separator = true },
-  { action = "BORDERIZE_SELECTION", name = "Borderize Selection", hotkey = "Ctrl+B", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
+  { action = "BORDERIZE_SELECTION", name = "Borderize Selection", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
   { action = "BORDERIZE_MAP", name = "Borderize Map", icon = "border-all", help = "Reborders the entire map." },
   { action = "RANDOMIZE_SELECTION", name = "Randomize Selection", icon = "shuffle", help = "Randomizes the ground tiles of the selected area." },
   { action = "RANDOMIZE_MAP", name = "Randomize Map", icon = "shuffle", help = "Randomizes all tiles of the entire map." },
@@ -159,6 +159,7 @@ items = [
   { separator = true },
   { action = "BORDERIZE_SELECTION", name = "Borderize Selection", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
   { action = "RANDOMIZE_SELECTION", name = "Randomize Selection", icon = "shuffle", help = "Randomizes the ground tiles of the selected area." },
+  { action = "ROTATE_SELECTION", name = "Rotate Selection (imgui)", hotkey = "R", icon = "rotate-right", help = "Rotates rotatable items in the current selection." },
   { separator = true },
   { action = "DESELECT", name = "Deselect (imgui)", hotkey = "Esc", icon = "xmark", help = "Clear current selection." },
 ]

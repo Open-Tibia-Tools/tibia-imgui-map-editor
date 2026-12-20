@@ -8,10 +8,12 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Visibility/FloorIterator.h"
 #include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <vector>
 
 namespace MapEditor::Rendering {
@@ -23,11 +25,14 @@ void PreviewOverlay::render(
     const Domain::Position &anchorWorldPos, const glm::vec2 &cameraPos,
     const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
     Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
-    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures) {
+    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures,
+    int currentFloor) {
   if (!drawList || !clientData || !spriteCache || tiles.empty()) {
     return;
   }
 
+  const int viewFloor =
+      (currentFloor >= 0) ? currentFloor : static_cast<int>(anchorWorldPos.z);
   ImU32 tintColor = getStyleColor(style);
   float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const bool drawOutlineBorder = style == Services::Preview::PreviewStyle::Outline;
@@ -43,7 +48,25 @@ void PreviewOverlay::render(
         });
   };
 
-  for (const auto &tile : tiles) {
+  sorted_indices_.resize(tiles.size());
+  std::iota(sorted_indices_.begin(), sorted_indices_.end(), size_t{0});
+  std::sort(sorted_indices_.begin(), sorted_indices_.end(),
+            [&tiles](size_t a, size_t b) {
+              const auto &pa = tiles[a].relativePosition;
+              const auto &pb = tiles[b].relativePosition;
+              if (pa.z != pb.z) {
+                return pa.z > pb.z;
+              }
+              const int32_t da = pa.x + pa.y;
+              const int32_t db = pb.x + pb.y;
+              if (da != db) {
+                return da < db;
+              }
+              return pa.x < pb.x;
+            });
+
+  for (const size_t tileIdx : sorted_indices_) {
+    const auto &tile = tiles[tileIdx];
     Domain::Position worldPos;
     worldPos.x = anchorWorldPos.x + tile.relativePosition.x;
     worldPos.y = anchorWorldPos.y + tile.relativePosition.y;
@@ -53,15 +76,15 @@ void PreviewOverlay::render(
       continue;
     }
 
-    glm::vec2 screenPos =
-        tileToScreen(worldPos, cameraPos, viewportPos, viewportSize, zoom);
+    glm::vec2 screenPos = tileToScreen(worldPos, viewFloor, cameraPos,
+                                       viewportPos, viewportSize, zoom);
     if (!isInViewport(screenPos, viewportPos, viewportSize, tileSizePx * 3)) {
       continue;
     }
 
     renderTile(drawList, clientData, spriteManager, spriteCache, tile, worldPos,
-               cameraPos, viewportPos, viewportSize, zoom, tintColor, map,
-               animTicks, animateItems, animateCreatures);
+               viewFloor, cameraPos, viewportPos, viewportSize, zoom, tintColor,
+               map, animTicks, animateItems, animateCreatures);
 
     if (!drawOutlineBorder) {
       continue;
@@ -98,28 +121,56 @@ void PreviewOverlay::renderCulled(
     const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
     const glm::vec2 &viewportSize, float zoom,
     Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
-    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures) {
+    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures,
+    int currentFloor) {
   render(drawList, clientData, spriteManager, spriteCache, tiles,
          anchorWorldPos, cameraPos, viewportPos, viewportSize, zoom, style, map,
-         animTicks, animateItems, animateCreatures);
+         animTicks, animateItems, animateCreatures, currentFloor);
 }
 
 void PreviewOverlay::renderTile(
     ImDrawList *drawList, Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
     const Services::Preview::PreviewTileData &tile,
-    const Domain::Position &worldPos, const glm::vec2 &cameraPos,
-    const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
-    ImU32 tintColor, const Domain::ChunkedMap *map,
-    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures) {
+    const Domain::Position &worldPos, int currentFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
+    const Domain::ChunkedMap *map, const AnimationTicks *animTicks,
+    bool animateItems, bool animateCreatures) {
   float accumulatedElevation = 0.0f;
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
 
-  for (const auto &item : tile.items) {
-    renderItem(drawList, clientData, spriteCache, item, worldPos,
-               accumulatedElevation, cameraPos, viewportPos, viewportSize, zoom,
-               tintColor, map, animTicks, animateItems);
+  auto classifyLayer = [clientData](const Services::Preview::PreviewItemData &item) {
+    const auto *type =
+        (clientData && item.itemId != 0)
+            ? clientData->getItemTypeByServerId(item.itemId)
+            : nullptr;
+    if (!type) {
+      return 2; // Common fallback
+    }
+    if (type->isGround()) {
+      return 0;
+    }
+    if (type->isOnBottom()) {
+      return 1;
+    }
+    if (type->isOnTop()) {
+      return 3;
+    }
+    return 2;
+  };
+
+  // Render Ground (0) -> OnBottom (1) -> Common (2) before Creature, then OnTop (3).
+  for (int layer = 0; layer <= 2; ++layer) {
+    for (const auto &item : tile.items) {
+      if (classifyLayer(item) == layer) {
+        renderItem(drawList, clientData, spriteCache, item, worldPos,
+                   currentFloor, accumulatedElevation, cameraPos, viewportPos,
+                   viewportSize, zoom, tintColor, map, animTicks, animateItems,
+                   true);
+      }
+    }
   }
 
   if (tile.creature_name.has_value() && clientData) {
@@ -127,8 +178,8 @@ void PreviewOverlay::renderTile(
         clientData->getCreatureType(tile.creature_name.value());
     if (creatureType && (creatureType->outfit.lookType > 0 ||
                          creatureType->outfit.lookItem > 0)) {
-      glm::vec2 screenPos =
-          tileToScreen(worldPos, cameraPos, viewportPos, viewportSize, zoom);
+      glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                         viewportPos, viewportSize, zoom);
       const float clampedElev = std::min(accumulatedElevation, maxElev);
       screenPos.x -= clampedElev;
       screenPos.y -= clampedElev;
@@ -141,9 +192,20 @@ void PreviewOverlay::renderTile(
     }
   }
 
+  // OnTop items render above creatures with zero elevation shift (TileRenderer parity).
+  float zeroElevation = 0.0f;
+  for (const auto &item : tile.items) {
+    if (classifyLayer(item) == 3) {
+      renderItem(drawList, clientData, spriteCache, item, worldPos,
+                 currentFloor, zeroElevation, cameraPos, viewportPos,
+                 viewportSize, zoom, tintColor, map, animTicks, animateItems,
+                 false);
+    }
+  }
+
   if (tile.has_spawn) {
-    glm::vec2 screenPos =
-        tileToScreen(worldPos, cameraPos, viewportPos, viewportSize, zoom);
+    glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                       viewportPos, viewportSize, zoom);
     ImU32 magentaBorder = IM_COL32(255, 0, 255, 200);
     int radius = tile.spawn_radius;
     float spawnWidth = (radius * 2 + 1) * tileSizePx;
@@ -160,8 +222,8 @@ void PreviewOverlay::renderTile(
   }
 
   if (tile.zone_color != 0) {
-    glm::vec2 screenPos =
-        tileToScreen(worldPos, cameraPos, viewportPos, viewportSize, zoom);
+    glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                       viewportPos, viewportSize, zoom);
     ImU32 fillColor = IM_COL32((tile.zone_color >> 16) & 0xFF,
                                (tile.zone_color >> 8) & 0xFF,
                                tile.zone_color & 0xFF,
@@ -183,11 +245,11 @@ void PreviewOverlay::renderItem(
     ImDrawList *drawList, Services::ClientDataService *clientData,
     OverlaySpriteCache *spriteCache,
     const Services::Preview::PreviewItemData &item,
-    const Domain::Position &worldPos, float &accumulatedElevation,
-    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-    const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
-    const Domain::ChunkedMap *map, const AnimationTicks *animTicks,
-    bool animateItems) {
+    const Domain::Position &worldPos, int currentFloor,
+    float &accumulatedElevation, const glm::vec2 &cameraPos,
+    const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
+    ImU32 tintColor, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems, bool applyElevation) {
   if (item.itemId == 0) {
     return;
   }
@@ -199,7 +261,9 @@ void PreviewOverlay::renderItem(
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
   const float elevOffset =
-      std::min(accumulatedElevation + item.elevationOffset, maxElev);
+      applyElevation
+          ? std::min(accumulatedElevation + item.elevationOffset, maxElev)
+          : 0.0f;
 
   const int width = std::max(1, static_cast<int>(itemType->width));
   const int height = std::max(1, static_cast<int>(itemType->height));
@@ -251,8 +315,8 @@ void PreviewOverlay::renderItem(
       ((((frame % frames) * patZ + pat.z) * patY + pat.y) * patX + pat.x) *
       layers);
 
-  const glm::vec2 screenPos =
-      tileToScreen(worldPos, cameraPos, viewportPos, viewportSize, zoom);
+  const glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                           viewportPos, viewportSize, zoom);
   const float offsetX = static_cast<float>(itemType->draw_offset_x) * zoom;
   const float offsetY = static_cast<float>(itemType->draw_offset_y) * zoom;
   const float seX = screenPos.x + tileSizePx - offsetX - elevOffset;
@@ -333,7 +397,7 @@ void PreviewOverlay::renderItem(
     yOff += static_cast<float>(rowHeights[cy]) * zoom;
   }
 
-  if (itemType->hasElevation()) {
+  if (applyElevation && itemType->hasElevation()) {
     accumulatedElevation = std::min(
         maxElev,
         accumulatedElevation + static_cast<float>(itemType->elevation) * zoom);
@@ -341,15 +405,13 @@ void PreviewOverlay::renderItem(
 }
 
 glm::vec2 PreviewOverlay::tileToScreen(const Domain::Position &pos,
+                                       int currentFloor,
                                        const glm::vec2 &cameraPos,
                                        const glm::vec2 &viewportPos,
                                        const glm::vec2 &viewportSize,
                                        float zoom) const {
-  float floorOffset = 0.0f;
-  if (pos.z <= Config::Map::GROUND_LAYER) {
-    floorOffset = static_cast<float>(Config::Map::GROUND_LAYER - pos.z) *
-                  Config::Rendering::TILE_SIZE * zoom;
-  }
+  const float floorOffset =
+      FloorIterator::getFloorOffset(currentFloor, pos.z) * zoom;
   glm::vec2 localOffset(static_cast<float>(pos.x) - cameraPos.x,
                         static_cast<float>(pos.y) - cameraPos.y);
   localOffset *= Config::Rendering::TILE_SIZE * zoom;

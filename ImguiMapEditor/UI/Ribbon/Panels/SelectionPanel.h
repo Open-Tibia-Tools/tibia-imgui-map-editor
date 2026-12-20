@@ -5,6 +5,9 @@ namespace MapEditor {
 namespace AppLogic {
 class MapTabManager;
 }
+namespace Services {
+struct ViewSettings;
+}
 namespace UI {
 namespace Ribbon {
 
@@ -15,7 +18,8 @@ namespace Ribbon {
 class SelectionPanel : public IRibbonPanel {
 public:
     SelectionPanel(Domain::SelectionSettings& selection_settings, 
-                   AppLogic::MapTabManager* tab_manager);
+                   AppLogic::MapTabManager* tab_manager,
+                   const Services::ViewSettings* view_settings = nullptr);
     ~SelectionPanel() override = default;
     
     // IRibbonPanel interface
@@ -26,6 +30,7 @@ public:
 private:
     Domain::SelectionSettings& selection_settings_;
     AppLogic::MapTabManager* tab_manager_;
+    const Services::ViewSettings* view_settings_ = nullptr;
 };
 
 } // namespace Ribbon

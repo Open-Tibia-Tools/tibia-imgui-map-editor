@@ -4,11 +4,12 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Utils/PreviewUtils.h"
-#include "../../ext/fontawesome6/IconsFontAwesome6.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
 
 namespace MapEditor::UI::BrowseTile {
@@ -275,42 +276,73 @@ void ItemsListRenderer::handleDelete(int source_index,
                                      const Domain::Tile *current_tile,
                                      const Domain::Position &current_pos,
                                      int &selected_index) {
-  if (session_ && map_) {
-    bool is_ground = current_tile->hasGround() && source_index == 0;
-    auto &hm = session_->getHistoryManager();
-    auto &selection = session_->getSelectionService();
-    hm.beginOperation("Delete item", Domain::History::ActionType::Other, &selection);
-    hm.recordTileBefore(current_pos, current_tile);
+  if (!session_ || !map_ || !current_tile || source_index < 0)
+    return;
 
-    // Get mutable tile for operation
-    Domain::Tile *mutable_tile = map_->getTile(current_pos);
-    if (mutable_tile) {
-      if (is_ground) {
-        mutable_tile->setGround(nullptr);
-      } else {
-        size_t item_idx =
-            current_tile->hasGround() ? source_index - 1 : source_index;
+  const bool has_ground = current_tile->hasGround();
+  const bool is_ground = has_ground && source_index == 0;
+  const int item_idx_signed = has_ground ? source_index - 1 : source_index;
+  if (!is_ground &&
+      (item_idx_signed < 0 ||
+       static_cast<size_t>(item_idx_signed) >= current_tile->getItemCount())) {
+    return;
+  }
+
+  auto &hm = session_->getHistoryManager();
+  auto &selection = session_->getSelectionService();
+  hm.beginOperation("Delete item", Domain::History::ActionType::Other, &selection);
+  hm.recordTileBefore(current_pos, current_tile);
+
+  // Get mutable tile for operation
+  Domain::Tile *mutable_tile = map_->getTile(current_pos);
+  if (mutable_tile) {
+    if (is_ground) {
+      mutable_tile->setGround(nullptr);
+      selection.removeEntity(Domain::Selection::EntityId{
+          current_pos, Domain::Selection::EntityType::Ground, 0});
+    } else {
+      const size_t item_idx = static_cast<size_t>(item_idx_signed);
+      if (item_idx < mutable_tile->getItemCount()) {
         mutable_tile->removeItem(item_idx);
+        selection.onTileItemRemoved(current_pos,
+                                    static_cast<uint32_t>(item_idx));
       }
     }
-    hm.endOperation(map_, &selection);
-    selected_index = -1;
+    mutable_tile->markDirty();
+    map_->markChanged();
   }
+  hm.endOperation(map_, &selection);
+  const Domain::Position pos_list[1] = {current_pos};
+  session_->notifyTilesMutated(pos_list);
+  selected_index = -1;
 }
 
 void ItemsListRenderer::swapItems(const Domain::Position &pos, int src_idx,
                                   int dst_idx) {
+  if (!session_ || !map_ || src_idx < 0 || dst_idx < 0)
+    return;
   auto &hm = session_->getHistoryManager();
   auto &selection = session_->getSelectionService();
   Domain::Tile *mutable_tile = map_->getTile(pos);
   if (!mutable_tile)
     return;
 
+  const size_t src = static_cast<size_t>(src_idx);
+  const size_t dst = static_cast<size_t>(dst_idx);
+  if (src >= mutable_tile->getItemCount() ||
+      dst >= mutable_tile->getItemCount())
+    return;
+
   hm.beginOperation("Reorder item", Domain::History::ActionType::Other, &selection);
   hm.recordTileBefore(pos, mutable_tile);
-  mutable_tile->swapItems(static_cast<size_t>(src_idx),
-                          static_cast<size_t>(dst_idx));
+  mutable_tile->swapItems(src, dst);
+  selection.onTileItemSwapped(pos, static_cast<uint32_t>(src),
+                              static_cast<uint32_t>(dst));
+  mutable_tile->markDirty();
+  map_->markChanged();
   hm.endOperation(map_, &selection);
+  const Domain::Position pos_list[1] = {pos};
+  session_->notifyTilesMutated(pos_list);
 }
 
 void ItemsListRenderer::moveItem(const Domain::Position &pos, int src_idx,

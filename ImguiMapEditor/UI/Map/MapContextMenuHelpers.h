@@ -38,7 +38,12 @@ inline const Domain::Item *getTopItem(const Domain::Tile *tile) {
 
 inline const Domain::Item *getSelectedContextItem(AppLogic::EditorSession *session,
                                            const Domain::Position &position) {
-  if (!session) {
+  if (!session || !session->getMap()) {
+    return nullptr;
+  }
+
+  const Domain::Tile *tile = session->getMap()->getTile(position);
+  if (!tile) {
     return nullptr;
   }
 
@@ -49,9 +54,14 @@ inline const Domain::Item *getSelectedContextItem(AppLogic::EditorSession *sessi
   }
 
   const auto &entry = entries.front();
-  if (entry.getType() == Domain::Selection::EntityType::Item ||
-      entry.getType() == Domain::Selection::EntityType::Ground) {
-    return static_cast<const Domain::Item *>(entry.entity_ptr);
+  if (entry.getType() == Domain::Selection::EntityType::Ground) {
+    return tile->getGround();
+  }
+  if (entry.getType() == Domain::Selection::EntityType::Item) {
+    const uint32_t stack_index = entry.getStackIndex();
+    if (stack_index < tile->getItemCount()) {
+      return tile->getItem(stack_index);
+    }
   }
 
   return nullptr;
@@ -72,27 +82,21 @@ inline const Domain::Item *getTopSelectedItem(AppLogic::EditorSession *session,
     return nullptr;
   }
 
-  const auto entries = session->getSelectionService().getEntriesAt(position);
-  if (entries.empty()) {
+  const auto &selection = session->getSelectionService();
+  if (!selection.hasSelectionAt(position)) {
     return nullptr;
   }
 
-  const auto isSelectedItem =
-      [&entries](const Domain::Item *item,
-                 Domain::Selection::EntityType type) -> bool {
-    return std::ranges::any_of(entries, [item, type](const auto &entry) {
-      return entry.getType() == type && entry.entity_ptr == item;
-    });
-  };
-
-  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend(); ++it) {
-    if (it->get() && isSelectedItem(it->get(), Domain::Selection::EntityType::Item)) {
-      return it->get();
+  const auto &items = tile->getItems();
+  for (size_t i = items.size(); i > 0; --i) {
+    const uint32_t idx = static_cast<uint32_t>(i - 1);
+    if (items[idx] && selection.isItemSelected(position, idx)) {
+      return items[idx].get();
     }
   }
 
   if (const auto *ground = tile->getGround();
-      ground && isSelectedItem(ground, Domain::Selection::EntityType::Ground)) {
+      ground && selection.isGroundSelected(position)) {
     return ground;
   }
 
@@ -230,7 +234,8 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
 
 inline Domain::Item *getMutableActiveItem(AppLogic::EditorSession *session,
                                    const Domain::Position &position,
-                                   const Domain::Item *preferred_item) {
+                                   const Domain::Item *preferred_item,
+                                   bool fallback_to_top = false) {
   if (!session || !session->getMap()) {
     return nullptr;
   }
@@ -250,6 +255,10 @@ inline Domain::Item *getMutableActiveItem(AppLogic::EditorSession *session,
         return item.get();
       }
     }
+  }
+
+  if (!fallback_to_top) {
+    return nullptr;
   }
 
   if (!tile->getItems().empty()) {

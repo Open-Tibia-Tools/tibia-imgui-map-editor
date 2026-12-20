@@ -1,4 +1,5 @@
 #include "StatusOverlay.h"
+#include <algorithm>
 #include <cstdio>
 #include "Core/Config.h"
 #include <format>
@@ -10,9 +11,11 @@ namespace Rendering {
 void StatusOverlay::render(ImDrawList *draw_list,
                            const Domain::ICoordinateTransformer &camera,
                            size_t selection_count, bool is_hovered,
-                           float framerate) {
-  if (!draw_list)
+                           float framerate, size_t unique_tile_count) {
+  if (!draw_list) {
+    has_last_bounds_ = false;
     return;
+  }
 
   // Calculate cursor tile position
   ImGuiIO &io = ImGui::GetIO();
@@ -36,7 +39,12 @@ void StatusOverlay::render(ImDrawList *draw_list,
   std::string status_str;
 
   if (selection_count > 0) {
-      status_str += std::format("{} Selected: {} Tiles   ", ICON_FA_SQUARE_CHECK, selection_count);
+      const size_t tile_count =
+          (unique_tile_count > 0) ? unique_tile_count : selection_count;
+      status_str += std::format(
+          "{} Selected: {} {} ({} {})   ", ICON_FA_SQUARE_CHECK, tile_count,
+          tile_count == 1 ? "tile" : "tiles", selection_count,
+          selection_count == 1 ? "item" : "items");
   }
 
   if (mouse_in_viewport) {
@@ -54,12 +62,15 @@ void StatusOverlay::render(ImDrawList *draw_list,
   ImVec2 text_pos(vp_pos.x + 10, vp_pos.y + vp_size.y - 25);
 
   ImVec2 text_size = ImGui::CalcTextSize(pos_text);
-  draw_list->AddRectFilled(
-      ImVec2(text_pos.x - 5, text_pos.y - 2),
-      ImVec2(text_pos.x + text_size.x + 5, text_pos.y + text_size.y + 2),
-      Config::Colors::INFO_TEXT_BG);
-
+  const ImVec2 pill_min(text_pos.x - 5.0f, text_pos.y - 2.0f);
+  const ImVec2 pill_max(text_pos.x + text_size.x + 5.0f,
+                        text_pos.y + text_size.y + 2.0f);
+  draw_list->AddRectFilled(pill_min, pill_max, Config::Colors::INFO_TEXT_BG);
   draw_list->AddText(text_pos, Config::Colors::INFO_TEXT, pos_text);
+
+  has_last_bounds_ = true;
+  last_min_ = pill_min;
+  last_max_ = pill_max;
 
   // Explicit copy button next to the text
   ImGui::SetCursorScreenPos(ImVec2(text_pos.x + text_size.x + 8, text_pos.y));
@@ -69,6 +80,12 @@ void StatusOverlay::render(ImDrawList *draw_list,
       ImGui::SetClipboardText(clip_text.c_str());
       Presentation::showSuccess("Position copied to clipboard");
     }
+    const ImVec2 btn_min = ImGui::GetItemRectMin();
+    const ImVec2 btn_max = ImGui::GetItemRectMax();
+    last_min_.x = std::min(last_min_.x, btn_min.x);
+    last_min_.y = std::min(last_min_.y, btn_min.y);
+    last_max_.x = std::max(last_max_.x, btn_max.x);
+    last_max_.y = std::max(last_max_.y, btn_max.y);
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Copy cursor position (X, Y, Z)");
     }
@@ -81,7 +98,7 @@ void StatusOverlay::render(ImDrawList *draw_list,
   if (ImGui::IsItemHovered()) {
     std::string tooltip_text;
     if (selection_count > 0) {
-      tooltip_text += ICON_FA_SQUARE_CHECK " Selected Tiles Count\n";
+      tooltip_text += ICON_FA_SQUARE_CHECK " Selected Tiles and Items Count\n";
     }
     tooltip_text += ICON_FA_ARROW_POINTER
         " Cursor Position (X, Y, Z)\n" ICON_FA_LOCATION_CROSSHAIRS

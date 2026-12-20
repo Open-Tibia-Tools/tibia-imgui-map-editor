@@ -3,19 +3,25 @@
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include "Application/MapTabManager.h"
+#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/HotkeyActionIds.h"
 #include "Domain/Item.h"
 #include "Domain/Selection/SelectionEntry.h"
-#include "Domain/HotkeyActionIds.h"
+#include "Domain/SelectionSettings.h"
+#include "Domain/Tile.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
-#include "Application/MapTabManager.h"
+#include <cmath>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string_view>
+#include <vector>
 
 namespace MapEditor {
 namespace AppLogic {
@@ -71,6 +77,19 @@ bool isImGuiNavControlKey(int key, int mods) {
     }
 }
 
+Domain::Position resolvePasteTargetPos(const UI::MapPanel *map_panel,
+                                       const EditorSession &session) {
+    if (map_panel) {
+        return map_panel->getCameraCenter();
+    }
+    const auto &view = session.getViewState();
+    return Domain::Position{
+        static_cast<int32_t>(std::floor(view.camera_x)),
+        static_cast<int32_t>(std::floor(view.camera_y)),
+        static_cast<int16_t>(view.current_floor),
+    };
+}
+
 } // namespace
 
 HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
@@ -114,12 +133,33 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
     if (!binding) {
         return;  // No binding for this key
     }
-    
+
     spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}", binding->action_id, key, mods);
     handleAction(binding->action_id);
 }
 
 bool HotkeyController::handleBrushAction(std::string_view action) {
+    if (action == kRotateItemAction) {
+        if (auto *session = tab_manager_.getActiveSession()) {
+            const auto &selection = session->getSelectionService();
+            if (!selection.isEmpty()) {
+                const bool has_brush =
+                    brush_controller_ && brush_controller_->hasBrush();
+                const auto entries = selection.getAllEntries();
+                if (!has_brush || entries.size() > 1) {
+                    SelectionActions::rotateSelection(*session);
+                    return true;
+                }
+                if (entries.size() == 1 && rotateSelectedItem()) {
+                    const Domain::Position pos_list[1] = {
+                        entries.front().getPosition()};
+                    session->notifyTilesMutated(pos_list);
+                }
+            }
+        }
+        return true;
+    }
+
     if (!brush_controller_) {
         return false;
     }
@@ -154,15 +194,6 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return true;
     }
 
-    if (action == kRotateItemAction) {
-        if (rotateSelectedItem()) {
-            if (auto *session = tab_manager_.getActiveSession()) {
-                session->setModified(true);
-            }
-        }
-        return true;
-    }
-
     if (const auto slot = parseBrushSlotIndex(action, kBrushSlotPrefix)) {
         brush_controller_->recallBrushSlot(*slot);
         return true;
@@ -182,18 +213,25 @@ bool HotkeyController::rotateSelectedItem() {
         return false;
     }
 
+    const auto *map = session->getMap();
     const auto &selection = session->getSelectionService();
     const auto entries = selection.getAllEntries();
-    if (entries.size() != 1) {
+    if (!map || entries.size() != 1) {
         return false;
     }
 
     const auto &entry = entries.front();
-    if (entry.getType() != Domain::Selection::EntityType::Item || !entry.entity_ptr) {
+    if (entry.getType() != Domain::Selection::EntityType::Item) {
         return false;
     }
 
-    const auto *item = static_cast<const Domain::Item *>(entry.entity_ptr);
+    const Domain::Tile *tile = map->getTile(entry.getPosition());
+    const Domain::Item *item =
+        tile ? tile->getItem(entry.getStackIndex()) : nullptr;
+    if (!item) {
+        return false;
+    }
+
     return brush_controller_->rotateItemAt(entry.getPosition(), item);
 }
 
@@ -216,7 +254,17 @@ void HotkeyController::handleAction(const std::string& action) {
         }
     } else if (action == CUT) {
         if (session && !session->getSelectionService().isEmpty()) {
-            tab_manager_.getClipboard().cut(*session);
+            std::vector<Domain::Position> affected;
+            const size_t cut_count = tab_manager_.getClipboard().cut(
+                session->getMap(), session->getSelectionService(),
+                &session->getHistoryManager(), &affected);
+            if (cut_count > 0) {
+                if (!affected.empty()) {
+                    session->notifyTilesMutated(affected);
+                } else {
+                    session->setModified(true);
+                }
+            }
         }
     } else if (action == COPY) {
         if (session && !session->getSelectionService().isEmpty()) {
@@ -224,34 +272,13 @@ void HotkeyController::handleAction(const std::string& action) {
         }
     } else if (action == PASTE) {
         if (session) {
-            Domain::Position target_pos;
-            if (map_panel_) {
-                target_pos = map_panel_->getCameraCenter();
-            } else {
-                auto& view = session->getViewState();
-                target_pos = {
-                    static_cast<int>(view.camera_x / 32.0f),
-                    static_cast<int>(view.camera_y / 32.0f),
-                    static_cast<int16_t>(view.current_floor)
-                };
-            }
+            const Domain::Position target_pos =
+                resolvePasteTargetPos(map_panel_, *session);
             tab_manager_.getClipboard().paste(*session, target_pos);
         }
     } else if (action == PASTE_REPLACE) {
         // Ctrl+Shift+V - paste with replace mode (clears destination tiles)
         if (session) {
-            Domain::Position target_pos;
-            if (map_panel_) {
-                target_pos = map_panel_->getCameraCenter();
-            } else {
-                auto& view = session->getViewState();
-                target_pos = {
-                    static_cast<int>(view.camera_x / 32.0f),
-                    static_cast<int>(view.camera_y / 32.0f),
-                    static_cast<int16_t>(view.current_floor)
-                };
-            }
-            // Start paste with replace_mode=true
             const auto& tiles = tab_manager_.getClipboard().getBuffer().getTiles();
             session->startPaste(tiles, true);
         }
@@ -262,9 +289,12 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == SAVE) {
         if (on_save_) on_save_();
     }
-    // Selection (Note: SELECT_ALL removed - not needed per user feedback)
+    // Selection
     else if (action == DESELECT) {
-        if (session) session->clearSelection();
+        if (session && !session->isPasting() &&
+            !(map_panel_ && map_panel_->hasActiveInteraction())) {
+            session->clearSelection();
+        }
     }
     // Search
     else if (action == ADVANCED_SEARCH) {
@@ -291,6 +321,10 @@ void HotkeyController::handleAction(const std::string& action) {
         view_settings_.ghost_lower_floors = !view_settings_.ghost_lower_floors;
     } else if (action == SHOW_ALL_FLOORS) {
         view_settings_.show_all_floors = !view_settings_.show_all_floors;
+        if (!view_settings_.show_all_floors && selection_settings_) {
+            selection_settings_->floor_scope =
+                Domain::SelectionFloorScope::CurrentFloor;
+        }
     } else if (action == SHOW_SHADE) {
         view_settings_.show_shade = !view_settings_.show_shade;
     } else if (action == SHOW_LIGHTING) {

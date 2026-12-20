@@ -132,6 +132,7 @@ void MinimapWindow::render(bool *p_visible) {
 
   if (view_settings_) {
     renderer_.setUpdateDelayMs(view_settings_->minimap_update_delay_ms);
+    renderer_.setFloorVisibilityMode(view_settings_->floor_visibility_mode);
   }
 
   ImGui::SetNextWindowSize(ImVec2(300, 320), ImGuiCond_FirstUseEver);

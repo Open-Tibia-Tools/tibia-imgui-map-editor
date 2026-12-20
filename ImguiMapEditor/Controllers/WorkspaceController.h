@@ -51,6 +51,7 @@ class WorkspaceController {
 public:
   struct SessionHooks {
     std::function<void(Services::ClientDataService *)> on_client_data_changed;
+    std::function<void(Services::SpriteManager *)> on_sprite_manager_changed;
     std::function<void(Domain::ChunkedMap *, Services::ClientDataService *,
                        Services::SpriteManager *, Services::ViewSettings *)>
         on_search_map_loaded;

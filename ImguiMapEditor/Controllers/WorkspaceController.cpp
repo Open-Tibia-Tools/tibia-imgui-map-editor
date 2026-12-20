@@ -45,6 +45,9 @@ void WorkspaceController::bindSession(
   if (hooks_.on_client_data_changed) {
     hooks_.on_client_data_changed(client_data);
   }
+  if (hooks_.on_sprite_manager_changed) {
+    hooks_.on_sprite_manager_changed(sprite_manager);
+  }
   if (hooks_.on_search_map_loaded) {
     hooks_.on_search_map_loaded(session ? session->getMap() : nullptr,
                                 client_data, sprite_manager, view_settings);
@@ -107,6 +110,9 @@ void WorkspaceController::unbindSession() {
 
   if (hooks_.on_client_data_changed) {
     hooks_.on_client_data_changed(nullptr);
+  }
+  if (hooks_.on_sprite_manager_changed) {
+    hooks_.on_sprite_manager_changed(nullptr);
   }
 
   minimap_window_.setMap(nullptr, nullptr);

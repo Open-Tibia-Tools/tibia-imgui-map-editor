@@ -74,6 +74,13 @@ void OverlayManager::bindSelectionService(
   }
 }
 
+void OverlayManager::setSelectionProvider(
+    const ISelectionDataProvider *provider) {
+  if (overlay_renderer_) {
+    overlay_renderer_->setSelectionProvider(provider);
+  }
+}
+
 } // namespace Rendering
 } // namespace MapEditor
 

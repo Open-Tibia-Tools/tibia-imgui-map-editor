@@ -100,24 +100,15 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
 }
 
 void CallbackMediator::wireAll(Context &ctx) {
-  // === Edit Towns dialog — inject persistent dependencies once ===
-  // The dialog auto-tracks the active session via MapTabManager, so
-  // callbacks only need to open it — no per-call wiring required.
   if (ctx.edit_towns) {
-    // Gives the dialog access to active session's map and towns
     ctx.edit_towns->setTabManager(ctx.tab_manager);
-    // Go To: pans the main map camera to a town's temple position
     ctx.edit_towns->setGoToCallback([ctx](const Domain::Position &pos) {
       ctx.map_panel->setCameraCenter(pos.x, pos.y, pos.z);
     });
-    // Pick Position: shows a hint toast, TownPickController handles the click
     ctx.edit_towns->setPickPositionCallback([ctx]() -> bool {
       Presentation::showInfo("Click on map to select temple position", 2000);
       return true;
     });
-    // Converts tile coords to screen center for the viewport temple marker.
-    // tileToScreen returns the tile top-left; we offset by half a tile
-    // (scaled by zoom) so the marker icon sits at the tile center.
     ctx.edit_towns->setTileToScreenFunc([ctx](const Domain::Position &pos) -> glm::vec2 {
       glm::vec2 screen = ctx.map_panel->tileToScreen(pos);
       float half_tile = Config::Rendering::TILE_SIZE * 0.5f * ctx.map_panel->getZoom();
@@ -125,7 +116,6 @@ void CallbackMediator::wireAll(Context &ctx) {
     });
   }
 
-  // === Map Properties dialog - inject version registry once ===
   if (ctx.map_properties && ctx.versions) {
     ctx.map_properties->initialize(ctx.versions);
   }
@@ -154,30 +144,27 @@ void CallbackMediator::wireAll(Context &ctx) {
 }
 
 void CallbackMediator::wireInputCallbacks(Context &ctx) {
-  if (ctx.input_controller) {
-    ctx.input_controller->setOpenItemPropertiesCallback(
-        [main_window = ctx.main_window](Domain::Item *item) {
-          if (main_window) {
-            main_window->openPropertiesDialog(item);
-          }
-        });
-    ctx.input_controller->setOpenSpawnPropertiesCallback(
-        [main_window = ctx.main_window](Domain::Spawn *spawn,
-                                        const Domain::Position &pos) {
-          if (main_window) {
-            main_window->openSpawnPropertiesDialog(spawn, pos);
-          }
-        });
-    ctx.input_controller->setOpenCreaturePropertiesCallback(
-        [main_window = ctx.main_window](Domain::Creature *creature,
-                                        const std::string &name,
-                                        const Domain::Position &creature_pos) {
-          if (main_window) {
-            main_window->openCreaturePropertiesDialog(creature, name,
-                                                      creature_pos);
-          }
-        });
+  if (!ctx.input_controller) return;
+  ctx.input_controller->setViewSettings(ctx.view_settings);
+  if (ctx.version_manager) {
+    ctx.input_controller->setSpriteManager(ctx.version_manager->getSpriteManager());
   }
+  if (ctx.brush_system) {
+    ctx.input_controller->setBrushSystem(ctx.brush_system);
+  }
+  ctx.input_controller->setOpenItemPropertiesCallback(
+      [mw = ctx.main_window](Domain::Item *item) {
+        if (mw) mw->openPropertiesDialog(item);
+      });
+  ctx.input_controller->setOpenSpawnPropertiesCallback(
+      [mw = ctx.main_window](Domain::Spawn *spawn, const Domain::Position &pos) {
+        if (mw) mw->openSpawnPropertiesDialog(spawn, pos);
+      });
+  ctx.input_controller->setOpenCreaturePropertiesCallback(
+      [mw = ctx.main_window](Domain::Creature *creature, const std::string &name,
+                             const Domain::Position &pos) {
+        if (mw) mw->openCreaturePropertiesDialog(creature, name, pos);
+      });
 }
 
 void openExportMinimapDialog(const CallbackMediator::Context &ctx) {
@@ -390,29 +377,43 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
 
   // Tab change callback
   ctx.tab_manager->setTabChangedCallback([ctx](int old_index, int new_index) {
-    if (old_index >= 0) {
-      if (auto *old_session = ctx.tab_manager->getSession(old_index)) {
-        auto &state = old_session->getViewState();
-        state.camera_x = ctx.map_panel->getCameraPosition().x;
-        state.camera_y = ctx.map_panel->getCameraPosition().y;
-        state.zoom = ctx.map_panel->getZoom();
-        state.current_floor = ctx.map_panel->getCurrentFloor();
-        state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
-        state.server_light_intensity = ctx.view_settings->map_server_light_intensity;
-        state.server_light_color = ctx.view_settings->map_server_light_color;
-        state.client_ambient_percent = ctx.view_settings->map_client_ambient_percent;
-        state.ambient_light = ctx.view_settings->map_ambient_light;
-        state.show_ingame_box = ctx.view_settings->show_ingame_box;
-        ctx.minimap->saveState(old_session->getMinimapState());
-        ctx.ingame_box->saveState(*old_session);
-        ctx.browse_tile->saveState(*old_session);
+    auto *old_session = (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
+    if (ctx.input_controller) {
+      ctx.input_controller->resetInputState(old_session);
+      if (ctx.version_manager) {
+        ctx.input_controller->setClientDataService(ctx.version_manager->getClientData());
+        ctx.input_controller->setSpriteManager(ctx.version_manager->getSpriteManager());
       }
+    }
+    if (old_session) {
+      auto &state = old_session->getViewState();
+      state.camera_x = ctx.map_panel->getCameraPosition().x;
+      state.camera_y = ctx.map_panel->getCameraPosition().y;
+      state.zoom = ctx.map_panel->getZoom();
+      state.current_floor = ctx.map_panel->getCurrentFloor();
+      state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
+      state.server_light_intensity = ctx.view_settings->map_server_light_intensity;
+      state.server_light_color = ctx.view_settings->map_server_light_color;
+      state.client_ambient_percent = ctx.view_settings->map_client_ambient_percent;
+      state.ambient_light = ctx.view_settings->map_ambient_light;
+      state.show_ingame_box = ctx.view_settings->show_ingame_box;
+      ctx.minimap->saveState(old_session->getMinimapState());
+      ctx.ingame_box->saveState(*old_session);
+      ctx.browse_tile->saveState(*old_session);
     }
 
     auto *session = ctx.tab_manager->getSession(new_index);
     ctx.map_panel->setEditorSession(session);
 
     if (session) {
+      session->setViewSettings(ctx.view_settings);
+      session->setSelectionSettings(
+          ctx.selection_settings
+              ? ctx.selection_settings
+              : (ctx.input_controller ? &ctx.input_controller->getSelectionSettings() : nullptr));
+      if (ctx.brush_system) {
+        session->setBrushSystem(ctx.brush_system);
+      }
       const auto &state = session->getViewState();
 
       if (session->getMap()) {
@@ -455,25 +456,24 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(
-      [ctx](std::span<const Domain::Position> positions) {
-        if (positions.empty() || !ctx.rendering_manager) {
-          return;
-        }
-        if (auto *session = ctx.tab_manager->getActiveSession()) {
+      [ctx, suppressModifiedInvalidation](std::span<const Domain::Position> positions) {
+        if (positions.empty() || !ctx.tab_manager) return;
+        auto *session = ctx.tab_manager->getActiveSession();
+        if (!session) return;
+        if (ctx.rendering_manager) {
           ctx.rendering_manager->invalidateTiles(session->getID(), positions);
         }
+        *suppressModifiedInvalidation = true;
+        session->setModified(true);
+        *suppressModifiedInvalidation = false;
       });
 
-  // Session modification callback
   ctx.tab_manager->setSessionModifiedCallback(
-      [ctx, suppressModifiedInvalidation](bool modified) {
-    if (*suppressModifiedInvalidation) {
-      return;
-    }
+      [ctx, suppressModifiedInvalidation](bool /*modified*/) {
+    if (*suppressModifiedInvalidation) return;
     if (auto *session = ctx.tab_manager->getActiveSession()) {
       if (ctx.rendering_manager) {
-        if (auto *state =
-                ctx.rendering_manager->getRenderState(session->getID())) {
+        if (auto *state = ctx.rendering_manager->getRenderState(session->getID())) {
           state->invalidateAll();
         }
       }

@@ -3,9 +3,10 @@
 #include "Domain/Position.h"
 #include "IconsFontAwesome6.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
+#include <cmath>
+#include <format>
 #include <imgui.h>
 #include <string>
-#include <format>
 
 namespace MapEditor {
 namespace UI {
@@ -106,10 +107,10 @@ void EditPanel::Render() {
                         if (tab_manager_) {
                           auto *session = tab_manager_->getActiveSession();
                           if (session) {
-                            auto &view = session->getViewState();
+                            const auto &view = session->getViewState();
                             Domain::Position target_pos{
-                                static_cast<int>(view.camera_x / 32.0f),
-                                static_cast<int>(view.camera_y / 32.0f),
+                                static_cast<int32_t>(std::floor(view.camera_x)),
+                                static_cast<int32_t>(std::floor(view.camera_y)),
                                 static_cast<int16_t>(view.current_floor)};
                             tab_manager_->getClipboard().paste(*session,
                                                                target_pos);

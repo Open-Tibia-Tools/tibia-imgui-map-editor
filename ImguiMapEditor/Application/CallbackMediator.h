@@ -31,6 +31,7 @@ class SearchController;
 
 namespace Brushes {
 class BrushController;
+class BrushSystem;
 }
 
 namespace Services {
@@ -50,6 +51,7 @@ class RenderingManager;
 namespace Domain {
 struct Position;
 class ChunkedMap;
+struct SelectionSettings;
 } // namespace Domain
 
 namespace UI {
@@ -108,6 +110,8 @@ public:
     Services::ClientVersionRegistry *versions = nullptr;
     Services::RecentLocationsService *recent = nullptr;
     Services::ViewSettings *view_settings = nullptr;
+    Domain::SelectionSettings *selection_settings = nullptr;
+    Brushes::BrushSystem *brush_system = nullptr;
 
     // Rendering
     Rendering::RenderingManager *rendering_manager = nullptr;

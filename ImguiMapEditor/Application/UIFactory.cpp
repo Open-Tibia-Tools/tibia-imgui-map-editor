@@ -69,6 +69,7 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       ctx.hotkey_registry, ctx.view_settings, components.map_panel.get(),
       *components.ingame_box_window, ctx.tab_manager);
   components.hotkey_controller->setBrushController(&ctx.brush_controller);
+  components.hotkey_controller->setSelectionSettings(&ctx.selection_settings);
 
   components.menu_bar = std::make_unique<Presentation::MenuBar>(
       ctx.view_settings, ctx.selection_settings, components.map_panel.get(),
@@ -82,6 +83,8 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.input_controller = std::make_unique<AppLogic::MapInputController>(
       ctx.selection_settings, nullptr);
   components.input_controller->setBrushController(&ctx.brush_controller);
+  components.input_controller->setViewSettings(&ctx.view_settings);
+  components.input_controller->setBrushSystem(&ctx.brush_system);
 
   // Wire map panel to input controller immediately as they are created together
   components.map_panel->setInputController(components.input_controller.get());
@@ -112,14 +115,14 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
 
   auto edit_panel = std::make_unique<UI::Ribbon::EditPanel>(&ctx.tab_manager);
   auto view_panel = std::make_unique<UI::Ribbon::ViewPanel>(
-      ctx.view_settings, components.map_panel.get());
+      ctx.view_settings, components.map_panel.get(), &ctx.selection_settings);
 
   auto theme_panel = std::make_unique<UI::Ribbon::ThemePanel>();
   components.theme_panel_ptr = theme_panel.get();
   components.theme_panel_ptr->setThemePtr(&ctx.app_settings.theme);
 
   auto selection_panel = std::make_unique<UI::Ribbon::SelectionPanel>(
-      ctx.selection_settings, &ctx.tab_manager);
+      ctx.selection_settings, &ctx.tab_manager, &ctx.view_settings);
   auto brushes_panel = std::make_unique<UI::Ribbon::BrushesPanel>(
       &ctx.brush_controller);
 
@@ -167,6 +170,10 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       .on_client_data_changed =
           [input_ctrl](Services::ClientDataService *data) {
             input_ctrl->setClientDataService(data);
+          },
+      .on_sprite_manager_changed =
+          [input_ctrl](Services::SpriteManager *sprites) {
+            input_ctrl->setSpriteManager(sprites);
           },
       .on_search_map_loaded =
           [search_ctrl](Domain::ChunkedMap *map,

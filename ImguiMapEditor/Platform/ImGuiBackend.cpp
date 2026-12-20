@@ -3,6 +3,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <spdlog/spdlog.h>
@@ -252,6 +253,11 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        // Disable Ctrl+Tab window switcher so Ctrl+Tab Magic Wand stays clean.
+        ctx->ConfigNavWindowingKeyNext = ImGuiKey_None;
+        ctx->ConfigNavWindowingKeyPrev = ImGuiKey_None;
+    }
 
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;

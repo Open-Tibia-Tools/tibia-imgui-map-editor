@@ -12,6 +12,8 @@
 namespace MapEditor {
 namespace Rendering {
 
+class ISelectionDataProvider;
+
 /**
  * Renders spawn markers and creature sprites on the map overlay.
  * Single responsibility: spawn visualization.
@@ -40,8 +42,13 @@ public:
    */
   void setLODMode(bool enabled) { is_lod_active_ = enabled; }
 
+  void setSelectionProvider(const ISelectionDataProvider *provider) {
+    selection_provider_ = provider;
+  }
+
 private:
   bool is_lod_active_ = false;
+  const ISelectionDataProvider *selection_provider_ = nullptr;
 
   /**
    * Render indicator for spawn tile (orange square with "SPAWN" text).

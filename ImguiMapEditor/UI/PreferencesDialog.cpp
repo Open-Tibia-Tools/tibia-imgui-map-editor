@@ -279,6 +279,7 @@ void PreferencesDialog::renderEditorTab() {
     ImGui::Spacing();
   }
 
+  renderSelectionSection();
   renderPaletteTooltipSection();
 
   if (view_settings_ && ImGui::CollapsingHeader(ICON_FA_MAP " Minimap",

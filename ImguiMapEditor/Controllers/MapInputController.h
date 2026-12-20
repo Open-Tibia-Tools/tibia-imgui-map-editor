@@ -1,9 +1,13 @@
 #pragma once
+#include "Application/Selection/FloorScopeHelper.h"
+#include "Application/Selection/ISelectionStrategy.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <glm/glm.hpp>
 #include <memory>
@@ -12,22 +16,26 @@ namespace MapEditor {
 
 namespace Domain {
 class ChunkedMap;
+class ICoordinateTransformer;
 } // namespace Domain
 namespace Services {
 class ClientDataService;
-}
+class SpriteManager;
+struct ViewSettings;
+} // namespace Services
 namespace Brushes {
 class BrushController;
-}
+class BrushSystem;
+} // namespace Brushes
 
 namespace AppLogic {
 
 class EditorSession;
-class ISelectionStrategy;
-class ClipboardService;
+struct MagicWandPreview;
+struct MagicWandPreviewCache;
 
 /**
- * Handles all map-related mouse and keyboard input.
+ * Handles all map-related mouse and selection input coordination.
  * Extracted from MapPanel for separation of concerns.
  */
 class MapInputController {
@@ -36,51 +44,95 @@ public:
                      Services::ClientDataService *client_data);
   ~MapInputController();
 
-  /**
-   * Handle left mouse button click.
-   * @param pos World position clicked
-   * @param mods Key modifiers (Ctrl, Shift, Alt)
-   * @param pixel_offset Sub-tile pixel offset for pixel-perfect mode
-   * @param session Current editor session
-   */
+  // === Primary Mouse / Selection Actions ===
+
   void onLeftClick(const Domain::Position &pos, int mods,
-                   const glm::vec2 &pixel_offset, EditorSession *session);
+                   const glm::vec2 &pixel_offset, EditorSession *session,
+                   float zoom = 0.0f, int64_t anim_time_ms = 0);
 
-  /**
-   * Check if something is selected at the given position.
-   * Used to defer selection logic on mouse down (to allow dragging).
-   */
-  bool isSomethingSelectedAt(const Domain::Position &pos,
-                             const glm::vec2 &pixel_offset,
-                             EditorSession *session);
+  [[nodiscard]] bool isSomethingSelectedAt(const Domain::Position &pos,
+                                           const glm::vec2 &pixel_offset,
+                                           EditorSession *session,
+                                           float zoom = 0.0f,
+                                           int64_t anim_time_ms = 0);
 
-  /**
-   * Handle left mouse drag start.
-   */
   void onLeftDragStart(const Domain::Position &pos, int mods,
                        EditorSession *session);
 
-  /**
-   * Handle left mouse drag end (for item moving).
-   */
   void onLeftDragEnd(const Domain::Position &pos, EditorSession *session);
 
-  /**
-   * Handle mouse move during drag (for brush painting or selection).
-   */
   void onMouseMove(const Domain::Position &pos, EditorSession *session);
 
-  /**
-   * Handle right mouse click (context menu).
-   */
   void onRightClick(const Domain::Position &pos, int mods,
-                    const glm::vec2 &pixel_offset, EditorSession *session);
+                    const glm::vec2 &pixel_offset, EditorSession *session,
+                    float zoom = 0.0f, int64_t anim_time_ms = 0);
+
+  void onDoubleClick(const Domain::Position &pos, const glm::vec2 &pixel_offset,
+                     EditorSession *session, float zoom = 0.0f,
+                     int64_t anim_time_ms = 0);
 
   /**
-   * Handle double click (properties).
+   * Apply Shift / Ctrl+Shift / Alt+Shift box selection across active floor scope.
    */
-  void onDoubleClick(const Domain::Position &pos, const glm::vec2 &pixel_offset,
-                     EditorSession *session);
+  void applyBoxSelection(const Domain::Position &start_tile,
+                         const Domain::Position &end_tile,
+                         SelectionOperationMode mode, EditorSession *session);
+
+  /**
+   * Tab + Click Magic Wand selection using active strategy & MagicWandMode.
+   * @return Number of matched entities affected.
+   */
+  size_t onMagicWandClick(const Domain::ICoordinateTransformer &camera,
+                          const Domain::Position &pos,
+                          const glm::vec2 &pixel_offset, int mods,
+                          EditorSession *session, int64_t anim_time_ms = 0);
+
+  /**
+   * Update the cached 0-I/O Tab-hold Magic Wand preview under the cursor.
+   */
+  void updateMagicWandPreview(const Domain::ICoordinateTransformer &camera,
+                              const Domain::Position &pos,
+                              const glm::vec2 &pixel_offset, bool additive,
+                              EditorSession *session, int64_t anim_time_ms = 0);
+
+  void clearMagicWandPreview() noexcept;
+
+  [[nodiscard]] const MagicWandPreview *getMagicWandPreview() const noexcept;
+
+  // === State Reset & Hover Target ===
+
+  /**
+   * Cancel any in-progress item drag or brush stroke cleanly (e.g. on Escape).
+   */
+  void cancelActiveDrag(EditorSession *session = nullptr);
+
+  /**
+   * Reset all transient input/drag/context/hover state (e.g. on tab switch).
+   */
+  void resetInputState(EditorSession *session = nullptr);
+
+  /**
+   * Update the 0-I/O Pixel-Perfect hover target under the cursor.
+   * Clears hover_target_ when disabled or no valid entity is under cursor.
+   */
+  void updateHoverTarget(const Domain::Position &pos,
+                         const glm::vec2 &pixel_offset, EditorSession *session,
+                         float zoom = 0.0f, int64_t anim_time_ms = 0);
+
+  void clearHoverTarget() noexcept { hover_target_ = HoverTargetInfo::invalid(); }
+
+  [[nodiscard]] const HoverTargetInfo &getHoverTarget() const noexcept {
+    return hover_target_;
+  }
+
+  [[nodiscard]] bool isDraggingSelection() const noexcept {
+    return is_dragging_;
+  }
+  [[nodiscard]] bool isBrushDragging() const noexcept {
+    return is_brush_dragging_;
+  }
+
+  // === Property Dialog Callbacks ===
 
   using OpenItemPropertiesCallback = std::function<void(Domain::Item *)>;
   using OpenSpawnPropertiesCallback =
@@ -89,50 +141,71 @@ public:
       Domain::Creature *, const std::string &, const Domain::Position &)>;
 
   void setOpenItemPropertiesCallback(OpenItemPropertiesCallback cb) {
-    open_item_properties_callback_ = cb;
+    open_item_properties_callback_ = std::move(cb);
   }
   void setOpenSpawnPropertiesCallback(OpenSpawnPropertiesCallback cb) {
-    open_spawn_properties_callback_ = cb;
+    open_spawn_properties_callback_ = std::move(cb);
   }
   void setOpenCreaturePropertiesCallback(OpenCreaturePropertiesCallback cb) {
-    open_creature_properties_callback_ = cb;
+    open_creature_properties_callback_ = std::move(cb);
   }
 
-  /**
-   * Check if context menu should be shown.
-   */
-  bool shouldShowContextMenu() const { return show_context_menu_; }
-  void clearContextMenuFlag() { show_context_menu_ = false; }
+  // === Context Menu Queries ===
 
-  const Domain::Position &getContextMenuPosition() const {
+  [[nodiscard]] bool shouldShowContextMenu() const noexcept {
+    return show_context_menu_;
+  }
+  void clearContextMenuFlag() noexcept { show_context_menu_ = false; }
+
+  [[nodiscard]] const Domain::Position &getContextMenuPosition() const noexcept {
     return context_menu_pos_;
   }
 
-  void setClientDataService(Services::ClientDataService *client_data);
+  // === Dependency Injection ===
 
-  /**
-   * Set brush controller for painting operations.
-   * When set and active, left click will apply brush instead of selecting.
-   */
-  void setBrushController(Brushes::BrushController *brush_controller) {
+  void setClientDataService(Services::ClientDataService *client_data);
+  void setSpriteManager(Services::SpriteManager *sprite_manager) noexcept;
+  void setViewSettings(const Services::ViewSettings *view_settings) noexcept {
+    view_settings_ = view_settings;
+  }
+  void setBrushSystem(Brushes::BrushSystem *brush_system) noexcept {
+    brush_system_ = brush_system;
+  }
+  void setBrushController(Brushes::BrushController *brush_controller) noexcept {
     brush_controller_ = brush_controller;
   }
+  void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept {
+    last_item_anim_ms_ = item_ms;
+    last_creature_anim_ms_ = creature_ms;
+  }
 
-  /**
-   * Check if a brush is currently active.
-   */
-  bool hasBrush() const;
+  [[nodiscard]] Domain::SelectionSettings &getSelectionSettings() noexcept {
+    return settings_;
+  }
+  [[nodiscard]] const Domain::SelectionSettings &
+  getSelectionSettings() const noexcept {
+    return settings_;
+  }
+
+  [[nodiscard]] bool hasBrush() const;
   bool toggleSelectionTool();
 
 private:
+  void ensureCorrectStrategy(const EditorSession *session = nullptr);
+  [[nodiscard]] SelectionPickContext
+  buildPickContext(const Domain::Position &pos, float zoom,
+                   int64_t anim_time_ms, bool allow_lazy_decode,
+                   const EditorSession *session = nullptr) const;
+
   Domain::SelectionSettings &settings_;
-  Services::ClientDataService *client_data_;
+  Services::ClientDataService *client_data_ = nullptr;
+  Services::SpriteManager *sprite_manager_ = nullptr;
+  const Services::ViewSettings *view_settings_ = nullptr;
+  Brushes::BrushSystem *brush_system_ = nullptr;
 
   std::unique_ptr<ISelectionStrategy> current_strategy_;
-  bool last_was_pixel_perfect_ = false; // Track for dynamic strategy switching
-
-  // Ensure correct strategy is active based on settings
-  void ensureCorrectStrategy();
+  bool strategy_is_pixel_perfect_ = false;
+  Services::ClientDataService *strategy_client_data_ = nullptr;
 
   // Drag state
   bool is_dragging_ = false;
@@ -145,6 +218,12 @@ private:
   // Context menu state
   bool show_context_menu_ = false;
   Domain::Position context_menu_pos_;
+
+  // Hover preview target (0-I/O) and Magic Wand Tab-hold preview cache
+  HoverTargetInfo hover_target_;
+  std::unique_ptr<MagicWandPreviewCache> magic_wand_preview_cache_;
+  int64_t last_item_anim_ms_ = 0;
+  int64_t last_creature_anim_ms_ = 0;
 
   OpenItemPropertiesCallback open_item_properties_callback_;
   OpenSpawnPropertiesCallback open_spawn_properties_callback_;

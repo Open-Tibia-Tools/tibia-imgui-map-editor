@@ -1,20 +1,19 @@
 #include "EditorSession.h"
+#include "Application/Selection/SelectionActions.h"
+#include "Brushes/BrushSystem.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/ClipboardService.h"
 #include "Services/Preview/PastePreviewProvider.h"
 #include <algorithm>
-#include <unordered_set>
+#include <functional>
+#include <unordered_map>
+#include <vector>
 
 namespace MapEditor::AppLogic {
-
-// External dependency injection for RenderingManager would be better,
-// but for now we assume the caller handles explicit RenderState
-// creation/destruction or we access it via a service. Given the plan says
-// "Update Consumers", the creation logic in MapTabManager will likely handle
-// registering the session with RenderingManager. However, EditorSession needs
-// to know its ID.
 
 EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
                              SessionID session_id,
@@ -38,89 +37,159 @@ void EditorSession::selectRegion(int32_t min_x, int32_t min_y, int32_t max_x,
 
 void EditorSession::clearSelection() { selection_service_->clear(); }
 
+void EditorSession::notifyTilesMutated(
+    std::span<const Domain::Position> positions) {
+  if (positions.empty()) {
+    return;
+  }
+  ++map_mutation_epoch_;
+  if (on_tiles_mutated_callback_) {
+    on_tiles_mutated_callback_(positions);
+  } else if (document_) {
+    document_->setModified(true);
+  }
+}
+
 void EditorSession::deleteSelection() {
   auto *map = getMap();
-  if (!map || selection_service_->isEmpty())
+  if (!map || selection_service_->isEmpty()) {
     return;
+  }
 
-  auto entries = selection_service_->getAllEntries();
-  if (entries.empty())
+  const auto entries = selection_service_->getAllEntries();
+  if (entries.empty()) {
     return;
+  }
 
-  std::unordered_set<Domain::Position> affected_positions;
+  struct TileDeleteGroup {
+    bool delete_ground = false;
+    std::vector<uint32_t> item_indices;
+    bool delete_creature = false;
+    bool delete_spawn = false;
+  };
+
+  using Domain::Selection::EntityType;
+  std::unordered_map<Domain::Position, TileDeleteGroup> groups;
+  groups.reserve(entries.size());
+
   for (const auto &entry : entries) {
-    affected_positions.insert(entry.getPosition());
+    if (!entry.isValid()) {
+      continue;
+    }
+    auto &group = groups[entry.getPosition()];
+    switch (entry.getType()) {
+    case EntityType::Ground:
+      group.delete_ground = true;
+      break;
+    case EntityType::Item:
+      group.item_indices.push_back(entry.getStackIndex());
+      break;
+    case EntityType::Creature:
+      group.delete_creature = true;
+      break;
+    case EntityType::Spawn:
+      group.delete_spawn = true;
+      break;
+    }
+  }
+
+  if (groups.empty()) {
+    selection_service_->clear();
+    return;
+  }
+
+  std::vector<Domain::Position> affected_positions;
+  affected_positions.reserve(groups.size());
+  for (const auto &[pos, _] : groups) {
+    affected_positions.push_back(pos);
   }
 
   auto &history = getHistoryManager();
-  history.beginOperation("Delete selection", Domain::History::ActionType::Delete,
+  history.beginOperation("Delete selection",
+                         Domain::History::ActionType::Delete,
                          selection_service_.get());
 
-  // Clear selection before deletion to avoid dangling entity pointers
   selection_service_->clear();
 
   for (const auto &pos : affected_positions) {
     history.recordTileBefore(pos, map->getTile(pos));
   }
 
-  using Domain::Selection::EntityType;
-  for (const auto &entry : entries) {
-    Domain::Tile *tile = map->getTile(entry.getPosition());
-    if (!tile)
+  for (auto &[pos, group] : groups) {
+    Domain::Tile *tile = map->getTile(pos);
+    if (!tile) {
       continue;
+    }
 
-    switch (entry.getType()) {
-    case EntityType::Ground:
-      if (tile->hasGround()) tile->removeGround();
-      break;
-    case EntityType::Item:
-      if (const auto *item_ptr = static_cast<const Domain::Item *>(entry.entity_ptr)) {
-        if (tile->getGround() == item_ptr) {
-          tile->removeGround();
-        } else {
-          const auto &items = tile->getItems();
-          if (auto it = std::ranges::find_if(
-                  items, [item_ptr](const auto &ptr) { return ptr.get() == item_ptr; });
-              it != items.end()) {
-            tile->removeItem(static_cast<size_t>(std::distance(items.begin(), it)));
-          }
+    if (group.delete_ground && tile->hasGround()) {
+      tile->removeGround();
+    }
+
+    if (!group.item_indices.empty()) {
+      std::sort(group.item_indices.begin(), group.item_indices.end(),
+                std::greater<uint32_t>{});
+      group.item_indices.erase(
+          std::unique(group.item_indices.begin(), group.item_indices.end()),
+          group.item_indices.end());
+      for (uint32_t idx : group.item_indices) {
+        if (idx < tile->getItemCount()) {
+          tile->removeItem(idx);
         }
       }
-      break;
-    case EntityType::Creature:
-      if (tile->hasCreature()) tile->removeCreature();
-      break;
-    case EntityType::Spawn:
-      if (tile->hasSpawn()) tile->removeSpawn();
-      break;
+    }
+
+    if (group.delete_creature && tile->hasCreature()) {
+      tile->removeCreature();
+    }
+
+    if (group.delete_spawn && tile->hasSpawn()) {
+      tile->removeSpawn();
+      map->notifySpawnChange(pos, false);
     }
   }
 
   history.endOperation(map, selection_service_.get());
-  setModified(true);
+  notifyTilesMutated(affected_positions);
+}
+
+size_t EditorSession::borderizeSelection() {
+  return SelectionActions::borderizeSelection(*this, brush_system_);
+}
+
+size_t EditorSession::randomizeSelection() {
+  return SelectionActions::randomizeSelection(*this, brush_system_);
+}
+
+size_t EditorSession::rotateSelection() {
+  return SelectionActions::rotateSelection(*this);
 }
 
 std::string EditorSession::undo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
-  return document_->undo(store, selection_service_.get());
+  std::string desc = document_->undo(store, selection_service_.get());
+  if (!desc.empty()) {
+    ++map_mutation_epoch_;
+  }
+  return desc;
 }
 
 std::string EditorSession::redo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
-  return document_->redo(store, selection_service_.get());
+  std::string desc = document_->redo(store, selection_service_.get());
+  if (!desc.empty()) {
+    ++map_mutation_epoch_;
+  }
+  return desc;
 }
 
-// NOTE: Most methods are now inlined delegates in the header.
-// Only complex logic remains here.
-
 void EditorSession::startPaste(
-    const std::vector<Domain::CopyBuffer::CopiedTile> &tiles, bool replace_mode) {
+    const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
+    bool replace_mode) {
   paste_preview_.clear();
   paste_preview_.reserve(tiles.size());
 
-  // Create clones for the preview
   for (const auto &ct : tiles) {
     if (ct.tile) {
       paste_preview_.emplace_back(ct.relative_pos, ct.tile->clone());
@@ -128,9 +197,8 @@ void EditorSession::startPaste(
   }
 
   is_pasting_ = !paste_preview_.empty();
-  paste_replace_mode_ = replace_mode;  // Store the mode for later confirmation
+  paste_replace_mode_ = replace_mode;
 
-  // Create preview provider for the paste operation
   if (is_pasting_) {
     auto provider = std::make_unique<Services::Preview::PastePreviewProvider>(
         paste_preview_);
@@ -147,95 +215,47 @@ void EditorSession::cancelPaste() {
 
 void EditorSession::confirmPaste(const Domain::Position &target_pos,
                                  bool replace_mode) {
-  if (!is_pasting_ || paste_preview_.empty() || !document_)
+  if (!is_pasting_ || paste_preview_.empty() || !document_) {
     return;
+  }
 
   auto *map = document_->getMap();
-  if (!map)
+  if (!map) {
     return;
+  }
 
-  auto &history_manager = document_->getHistoryManager();
-  auto &selection_service = *selection_service_;
+  std::vector<Domain::Position> affected_tiles;
+  ClipboardService::PasteOptions opts{};
+  opts.replace_mode = replace_mode || paste_replace_mode_;
+  opts.merge_paste =
+      !opts.replace_mode && selection_settings_ && selection_settings_->merge_paste;
+  opts.select_pasted = true;
+  const bool auto_border_enabled =
+      brush_system_ != nullptr &&
+      brush_system_->getSettingsService().getAutoBorder();
+  opts.borderize_paste = selection_settings_ &&
+                         selection_settings_->borderize_paste &&
+                         auto_border_enabled;
+  if (opts.borderize_paste) {
+    opts.on_borderize_tiles =
+        [map, bs = brush_system_](const std::vector<Domain::Position> &tiles) {
+          SelectionActions::borderizeTiles(*map, *bs, tiles);
+        };
+  }
+  opts.out_affected_tiles = &affected_tiles;
 
-  // Start history operation for paste (with selection state)
-  std::string op_name = replace_mode ? "Paste (Replace)" : "Paste tiles";
-  history_manager.beginOperation(op_name, Domain::History::ActionType::Other, &selection_service);
+  const size_t pasted_count = ClipboardService::commitTiles(
+      paste_preview_, map, selection_service_.get(),
+      &document_->getHistoryManager(), target_pos, opts);
 
-  // Apply paste directly, recording tile states for undo/redo
-  for (const auto &ct : paste_preview_) {
-    // Calculate world position
-    Domain::Position world_pos{
-        target_pos.x + ct.relative_pos.x, target_pos.y + ct.relative_pos.y,
-        static_cast<int16_t>(target_pos.z + ct.relative_pos.z)};
-
-    // Validate position
-    if (world_pos.x < 0 || world_pos.y < 0 || world_pos.z < 0 ||
-        world_pos.z > 15) {
-      continue;
-    }
-
-    // Record BEFORE state
-    history_manager.recordTileBefore(world_pos, map->getTile(world_pos));
-
-    // Get or create target tile
-    Domain::Tile *target_tile = map->getTile(world_pos);
-    if (!target_tile) {
-      auto new_tile = std::make_unique<Domain::Tile>(world_pos);
-      map->setTile(world_pos, std::move(new_tile));
-      target_tile = map->getTile(world_pos);
-    }
-
-    if (!target_tile || !ct.tile)
-      continue;
-
-    // REPLACE MODE: Clear destination tile first
-    if (replace_mode) {
-      target_tile->clearItems();
-      target_tile->removeGround(); // Remove existing ground
-      // Also remove creature and spawn in replace mode
-      target_tile->setCreature(nullptr);
-      target_tile->setSpawn(nullptr);
-    }
-
-    // Merge/add ground - if source has ground, replace target ground
-    if (ct.tile->hasGround()) {
-      auto source_ground = ct.tile->getGround()->clone();
-      target_tile->addItem(std::move(source_ground));
-    }
-
-    // Append all items from source
-    for (const auto &item : ct.tile->getItems()) {
-      if (item) {
-        target_tile->addItem(item->clone());
-      }
-    }
-
-    // Copy creature if present
-    if (ct.tile->hasCreature()) {
-      const auto* src_creature = ct.tile->getCreature();
-      if (src_creature) {
-        auto new_creature = std::make_unique<Domain::Creature>(*src_creature);
-        new_creature->deselect(); // Don't inherit selection state from source
-        target_tile->setCreature(std::move(new_creature));
-      }
-    }
-
-    // Copy spawn if present
-    if (ct.tile->hasSpawn()) {
-      const auto* src_spawn = ct.tile->getSpawn();
-      if (src_spawn) {
-        auto new_spawn = std::make_unique<Domain::Spawn>(*src_spawn);
-        new_spawn->deselect(); // Don't inherit selection state from source
-        target_tile->setSpawn(std::move(new_spawn));
-      }
+  if (pasted_count > 0) {
+    if (!affected_tiles.empty()) {
+      notifyTilesMutated(affected_tiles);
+    } else {
+      document_->setModified(true);
     }
   }
 
-  // End operation (captures AFTER states including selection)
-  history_manager.endOperation(map, &selection_service);
-  document_->setModified(true);
-
-  // Exit paste mode (single-shot)
   cancelPaste();
 }
 

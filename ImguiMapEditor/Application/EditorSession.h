@@ -7,16 +7,30 @@
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 
-namespace MapEditor::Services {
-class ClientDataService;
+namespace MapEditor {
+
+namespace Brushes {
+class BrushSystem;
 }
 
-namespace MapEditor::AppLogic {
+namespace Domain {
+struct SelectionSettings;
+}
+
+namespace Services {
+class ClientDataService;
+struct ViewSettings;
+} // namespace Services
+
+namespace AppLogic {
 
 /**
  * Per-map editing session.
@@ -49,8 +63,26 @@ public:
   Domain::ChunkedMap *getMap() { return document_->getMap(); }
   const Domain::ChunkedMap *getMap() const { return document_->getMap(); }
 
-  // Client data access (non-owning)
+  // Non-owning service / settings accessors
   Services::ClientDataService *getClientData() const { return client_data_; }
+  void setSelectionSettings(const Domain::SelectionSettings *settings) noexcept {
+    selection_settings_ = settings;
+  }
+  const Domain::SelectionSettings *getSelectionSettings() const noexcept {
+    return selection_settings_;
+  }
+  void setViewSettings(const Services::ViewSettings *view_settings) noexcept {
+    view_settings_ = view_settings;
+  }
+  const Services::ViewSettings *getViewSettings() const noexcept {
+    return view_settings_;
+  }
+  void setBrushSystem(Brushes::BrushSystem *brush_system) noexcept {
+    brush_system_ = brush_system;
+  }
+  Brushes::BrushSystem *getBrushSystem() const noexcept {
+    return brush_system_;
+  }
 
   // Selection access
   Services::Selection::SelectionService &getSelectionService() {
@@ -63,7 +95,6 @@ public:
   /**
    * Get selection data provider for rendering layer.
    * Returns adapter that implements ISelectionDataProvider interface.
-   * This follows Dependency Inversion: rendering depends on abstraction.
    */
   const Rendering::ISelectionDataProvider *getSelectionProvider() const {
     return &selection_adapter_;
@@ -74,6 +105,11 @@ public:
                     int16_t z);
   void clearSelection();
   void deleteSelection();
+
+  // Selection transformation helpers (undoable + precise tile invalidation)
+  size_t borderizeSelection();
+  size_t randomizeSelection();
+  size_t rotateSelection();
 
   // Undo/Redo (resolves ItemTypes via client_data_ and restores selection)
   bool canUndo() const { return document_->canUndo(); }
@@ -96,8 +132,17 @@ public:
   // Dirty state (Delegated)
   bool isModified() const { return document_->isModified(); }
   void setModified(bool modified) {
+    if (modified) {
+      ++map_mutation_epoch_;
+    }
     document_->setModified(modified);
-  } // Callback handled in Document
+  }
+  [[nodiscard]] uint64_t getMapMutationEpoch() const noexcept {
+    return map_mutation_epoch_;
+  }
+
+  // Precise tile invalidation + dirty state notification (avoids invalidateAll)
+  void notifyTilesMutated(std::span<const Domain::Position> positions);
 
   // Modified callback (Delegated)
   using ModifiedCallback = Domain::MapInstance::ModifiedCallback;
@@ -106,17 +151,18 @@ public:
   }
   using TilesMutatedCallback = Domain::MapInstance::TilesMutatedCallback;
   void setOnTilesMutatedCallback(TilesMutatedCallback cb) {
+    on_tiles_mutated_callback_ = cb;
     document_->setOnTilesMutatedCallback(std::move(cb));
   }
 
   // RME-style Paste Preview Mode
   bool isPasting() const { return is_pasting_; }
   bool isPasteReplaceMode() const { return paste_replace_mode_; }
-  void startPaste(const std::vector<Domain::CopyBuffer::CopiedTile>
-                      &tiles, bool replace_mode = false); // Clones tiles for preview
+  void startPaste(const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
+                  bool replace_mode = false);
   void cancelPaste();
   void confirmPaste(const Domain::Position &target_pos,
-                    bool replace_mode = false); // Commits paste action
+                    bool replace_mode = false);
 
   // View state (preserved when switching tabs)
   struct ViewState {
@@ -168,9 +214,6 @@ public:
     return browse_tile_state_;
   }
 
-  // NOTE: getRenderState() removed. Pass SessionID to RenderOrchestrator
-  // instead.
-
   // Preview service (centralized preview system)
   Services::Preview::PreviewService &getPreviewService() {
     return preview_service_;
@@ -183,11 +226,16 @@ private:
   std::unique_ptr<Domain::MapInstance> document_;
   std::unique_ptr<Services::Selection::SelectionService> selection_service_;
   Services::ClientDataService *client_data_ = nullptr;
+  const Domain::SelectionSettings *selection_settings_ = nullptr;
+  const Services::ViewSettings *view_settings_ = nullptr;
+  Brushes::BrushSystem *brush_system_ = nullptr;
   SessionID session_id_;
+  TilesMutatedCallback on_tiles_mutated_callback_;
+  uint64_t map_mutation_epoch_ = 0;
 
   // Paste Preview State
   bool is_pasting_ = false;
-  bool paste_replace_mode_ = false;  // True if Ctrl+Shift+V was used
+  bool paste_replace_mode_ = false;
   std::vector<Domain::CopyBuffer::CopiedTile> paste_preview_;
 
   ViewState view_state_;
@@ -195,14 +243,12 @@ private:
   IngamePreviewState ingame_preview_state_;
   BrowseTileState browse_tile_state_;
 
-  // RenderState is now managed by RenderingManager via SessionID
-
   // Preview service
   Services::Preview::PreviewService preview_service_;
 
   // Selection adapter for rendering (wraps SelectionService to ISelectionDataProvider)
-  // Mutable because it's a lazy-initialized cache that updates its service pointer
   mutable Rendering::SelectionDataProviderAdapter selection_adapter_;
 };
 
-} // namespace MapEditor::AppLogic
+} // namespace AppLogic
+} // namespace MapEditor

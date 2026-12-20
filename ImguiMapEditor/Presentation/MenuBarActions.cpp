@@ -1,5 +1,6 @@
 #include "Presentation/MenuBar.h"
 
+#include <cmath>
 #include <format>
 #include <string>
 
@@ -138,8 +139,8 @@ void MenuBar::registerActions() {
             target_pos = map_panel_->getCameraCenter();
         } else {
             const auto& view = s->getViewState();
-            target_pos = {static_cast<int>(view.camera_x / 32.0f),
-                          static_cast<int>(view.camera_y / 32.0f),
+            target_pos = {static_cast<int32_t>(std::floor(view.camera_x)),
+                          static_cast<int32_t>(std::floor(view.camera_y)),
                           static_cast<int16_t>(view.current_floor)};
         }
         tab_manager_->getClipboard().paste(*s, target_pos);
@@ -182,21 +183,63 @@ void MenuBar::registerActions() {
                nullptr, hasSession);
 
     // === Selection ===
+    auto syncAfterFloorVisibilityChange = [this]() {
+        if (!view_settings_.show_all_floors) {
+            selection_settings_.floor_scope = Scope::CurrentFloor;
+        }
+    };
+
+    bindToggle("SELECT_MODE_COMPENSATE", &selection_settings_.compensated);
     bindRadio("SELECT_MODE_CURRENT",
               [this]() { selection_settings_.floor_scope = Scope::CurrentFloor; },
               [this]() { return selection_settings_.floor_scope == Scope::CurrentFloor; });
     bindRadio("SELECT_MODE_LOWER",
               [this]() { selection_settings_.floor_scope = Scope::AllFloors; },
-              [this]() { return selection_settings_.floor_scope == Scope::AllFloors; });
+              [this]() { return selection_settings_.floor_scope == Scope::AllFloors; },
+              [this]() { return view_settings_.show_all_floors; });
     bindRadio("SELECT_MODE_VISIBLE",
               [this]() { selection_settings_.floor_scope = Scope::VisibleFloors; },
-              [this]() { return selection_settings_.floor_scope == Scope::VisibleFloors; });
+              [this]() { return selection_settings_.floor_scope == Scope::VisibleFloors; },
+              [this]() { return view_settings_.show_all_floors; });
     bindRadio("SELECT_METHOD_STANDARD",
               [this]() { selection_settings_.use_pixel_perfect = false; },
               [this]() { return !selection_settings_.use_pixel_perfect; });
     bindRadio("SELECT_METHOD_PIXEL_PERFECT",
               [this]() { selection_settings_.use_pixel_perfect = true; },
               [this]() { return selection_settings_.use_pixel_perfect; });
+    bindRadio("SELECT_MAGIC_WAND_VIEWPORT",
+              [this]() {
+                  selection_settings_.magic_wand_mode =
+                      static_cast<int>(Domain::MagicWandMode::Viewport);
+              },
+              [this]() {
+                  return selection_settings_.magic_wand_mode ==
+                         static_cast<int>(Domain::MagicWandMode::Viewport);
+              });
+    bindRadio("SELECT_MAGIC_WAND_NEIGHBOUR",
+              [this]() {
+                  selection_settings_.magic_wand_mode =
+                      static_cast<int>(Domain::MagicWandMode::Neighbour);
+              },
+              [this]() {
+                  return selection_settings_.magic_wand_mode ==
+                         static_cast<int>(Domain::MagicWandMode::Neighbour);
+              });
+    bindAction("BORDERIZE_SELECTION", [this]() {
+        if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
+            s->borderizeSelection();
+        }
+    }, hasSelection);
+    bindAction("RANDOMIZE_SELECTION", [this]() {
+        if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
+            s->randomizeSelection();
+        }
+    }, hasSelection);
+    bindAction("ROTATE_SELECTION", [this]() {
+        if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
+            s->rotateSelection();
+        }
+    }, hasSelection, ROTATE_ITEM);
     bindAction("DESELECT", [this]() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
             s->clearSelection();
@@ -204,7 +247,37 @@ void MenuBar::registerActions() {
     }, hasSession, DESELECT);
 
     // === View ===
-    bindToggle("SHOW_ALL_FLOORS", &view_settings_.show_all_floors, SHOW_ALL_FLOORS);
+    actions_["SHOW_ALL_FLOORS"] = MenuActionBinding{
+        .execute = [this, syncAfterFloorVisibilityChange]() {
+            view_settings_.show_all_floors = !view_settings_.show_all_floors;
+            syncAfterFloorVisibilityChange();
+        },
+        .is_enabled = {},
+        .is_checked = [this]() { return view_settings_.show_all_floors; },
+        .hotkey_action_id = SHOW_ALL_FLOORS,
+    };
+    auto bindFloorVisMode = [&](const char* id, Core::FloorVisibilityMode target_mode) {
+        bindRadio(
+            id,
+            [this, target_mode, syncAfterFloorVisibilityChange]() {
+                if (view_settings_.show_all_floors &&
+                    view_settings_.floor_visibility_mode == target_mode) {
+                    view_settings_.show_all_floors = false;
+                } else {
+                    view_settings_.show_all_floors = true;
+                    view_settings_.floor_visibility_mode = target_mode;
+                }
+                syncAfterFloorVisibilityChange();
+            },
+            [this, target_mode]() {
+                return view_settings_.show_all_floors &&
+                       view_settings_.floor_visibility_mode == target_mode;
+            });
+    };
+    bindFloorVisMode("SHOW_ALL_FLOORS_CLIENT",
+                     Core::FloorVisibilityMode::ClientVisible);
+    bindFloorVisMode("SHOW_ALL_FLOORS_ALL",
+                     Core::FloorVisibilityMode::AllVisible);
     bindToggle("SHOW_AS_MINIMAP", &view_settings_.show_as_minimap, SHOW_AS_MINIMAP);
     bindToggle("SHOW_TOOLTIPS", &view_settings_.show_tooltips, SHOW_TOOLTIPS);
     bindToggle("SHOW_GRID", &view_settings_.show_grid, SHOW_GRID);

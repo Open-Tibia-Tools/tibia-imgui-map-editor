@@ -2,221 +2,424 @@
 #include "Core/Config.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
+#include "Rendering/Visibility/FloorIterator.h"
 #include <algorithm>
 #include <cmath>
-#include <string>
-#include <unordered_set>
+#include <cstdio>
 
 namespace MapEditor {
 namespace Rendering {
 
-void SelectionOverlay::render(ImDrawList *draw_list,
-                              const Domain::ICoordinateTransformer &camera,
-                              const ISelectionDataProvider *provider) {
-  if (!provider || provider->isEmpty()) {
+namespace {
+
+const char *modeBadgeLabel(AppLogic::SelectionOperationMode mode) noexcept {
+  switch (mode) {
+  case AppLogic::SelectionOperationMode::Add: return "[Add]";
+  case AppLogic::SelectionOperationMode::Subtract: return "[Subtract]";
+  default: return "[Replace]";
+  }
+}
+
+const char *lassoBadgeLabel(AppLogic::SelectionOperationMode mode) noexcept {
+  switch (mode) {
+  case AppLogic::SelectionOperationMode::Add: return "Lasso [Add] - Release Alt to apply";
+  case AppLogic::SelectionOperationMode::Subtract: return "Lasso [Sub] - Release Alt to apply";
+  default: return "Lasso [Replace] - Release Alt to apply";
+  }
+}
+
+ImU32 modeBorderColor(AppLogic::SelectionOperationMode mode) noexcept {
+  switch (mode) {
+  case AppLogic::SelectionOperationMode::Add: return IM_COL32(125, 215, 255, 245);
+  case AppLogic::SelectionOperationMode::Subtract: return IM_COL32(255, 130, 120, 245);
+  default: return IM_COL32(255, 255, 255, 245);
+  }
+}
+
+ImU32 modeFillColor(AppLogic::SelectionOperationMode mode) noexcept {
+  switch (mode) {
+  case AppLogic::SelectionOperationMode::Add: return IM_COL32(100, 185, 255, 36);
+  case AppLogic::SelectionOperationMode::Subtract: return IM_COL32(255, 110, 100, 36);
+  default: return IM_COL32(255, 255, 255, 36);
+  }
+}
+
+void drawDashedSegment(ImDrawList *draw_list, ImVec2 start, ImVec2 end,
+                       ImU32 color, float thickness, float dash_len = 4.0f,
+                       float gap_len = 3.0f) {
+  const float dx = end.x - start.x;
+  const float dy = end.y - start.y;
+  const float length = std::hypot(dx, dy);
+  if (length <= 0.5f) {
     return;
   }
 
-  int current_floor = camera.getCurrentFloor();
-  float tile_screen_size = Config::Rendering::TILE_SIZE * camera.getZoom();
+  const float ux = dx / length;
+  const float uy = dy / length;
+  const float step = dash_len + gap_len;
+  for (float dist = 0.0f; dist < length; dist += step) {
+    const float seg_end = std::min(dist + dash_len, length);
+    draw_list->AddLine(ImVec2(start.x + ux * dist, start.y + uy * dist),
+                       ImVec2(start.x + ux * seg_end, start.y + uy * seg_end),
+                       color, thickness);
+  }
+}
 
-  // Heuristic: Choose the iteration strategy with fewer steps.
-  // 1. Iterative: Costs O(SelectionSize) to filter by floor.
-  // 2. Viewport: Costs O(VisibleTiles) to query the hash map.
-  // We calculate visible tiles dynamically to handle zoom levels correctly.
-  glm::vec2 vp_size = camera.getViewportSize();
-  float cols = vp_size.x / tile_screen_size;
-  float rows = vp_size.y / tile_screen_size;
-  size_t visible_tiles_count = static_cast<size_t>(cols * rows);
+ImVec2 clampBadgePos(const glm::vec2 &vp_pos, const glm::vec2 &vp_size,
+                     float desired_x, float desired_y, float box_w, float box_h,
+                     float flip_above_y) noexcept {
+  const float min_x = vp_pos.x + 2.0f;
+  const float min_y = vp_pos.y + 2.0f;
+  const float max_x = std::max(min_x, vp_pos.x + vp_size.x - box_w - 2.0f);
+  const float max_y = std::max(min_y, vp_pos.y + vp_size.y - box_h - 2.0f);
+  float x = desired_x;
+  float y = desired_y;
+  if (y > max_y && flip_above_y >= min_y) {
+    y = flip_above_y;
+  }
+  x = std::clamp(x, min_x, max_x);
+  y = std::clamp(y, min_y, max_y);
+  return ImVec2(std::floor(x), std::floor(y));
+}
 
-  if (provider->getSelectionCount() > visible_tiles_count) {
-    renderSelectionViewport(draw_list, camera, provider, current_floor,
-                            tile_screen_size);
-  } else {
-    renderSelectionIterative(draw_list, camera, provider, current_floor,
-                             tile_screen_size);
+void drawSpawnSelectionHighlight(ImDrawList *draw_list,
+                                 const glm::vec2 &screen_pos,
+                                 float tile_screen_size) {
+  if (tile_screen_size > 4.0f) {
+    draw_list->AddRectFilled(
+        ImVec2(screen_pos.x + 2.0f, screen_pos.y + 2.0f),
+        ImVec2(screen_pos.x + tile_screen_size - 2.0f,
+               screen_pos.y + tile_screen_size - 2.0f),
+        Config::Colors::TILE_SELECT_FILL);
+  } else if (tile_screen_size > 0.0f) {
+    draw_list->AddRectFilled(
+        ImVec2(screen_pos.x, screen_pos.y),
+        ImVec2(screen_pos.x + tile_screen_size,
+               screen_pos.y + tile_screen_size),
+        Config::Colors::TILE_SELECT_FILL);
+  }
+  if (tile_screen_size > 2.0f) {
+    draw_list->AddRect(
+        ImVec2(screen_pos.x + 1.0f, screen_pos.y + 1.0f),
+        ImVec2(screen_pos.x + tile_screen_size - 1.0f,
+               screen_pos.y + tile_screen_size - 1.0f),
+        Config::Colors::TILE_SELECT_BORDER, 0.0f, 0, 2.0f);
+  }
+}
+
+} // namespace
+
+void SelectionOverlay::render(
+    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+    const ISelectionDataProvider *provider, bool show_all_floors,
+    Core::FloorVisibilityMode floor_visibility_mode) {
+  if (!draw_list || !provider || provider->isEmpty()) {
+    return;
+  }
+
+  const int current_floor = camera.getCurrentFloor();
+  const float tile_screen_size = Config::Rendering::TILE_SIZE * camera.getZoom();
+  if (tile_screen_size <= 0.0f) {
+    return;
+  }
+
+  const glm::vec2 vp_size = camera.getViewportSize();
+  const float cols = vp_size.x / tile_screen_size;
+  const float rows = vp_size.y / tile_screen_size;
+  const size_t visible_tiles_count =
+      static_cast<size_t>(std::max(1.0f, cols * rows));
+  const bool use_viewport_scan =
+      provider->getSelectionCount() > visible_tiles_count;
+
+  const FloorRange range = FloorIterator::calculateRangeWithToggle(
+      current_floor, show_all_floors, floor_visibility_mode);
+  const Domain::Position min_bound = provider->getMinBound();
+  const Domain::Position max_bound = provider->getMaxBound();
+
+  for (int z = range.start_z; z >= range.end_z; --z) {
+    if (z < min_bound.z || z > max_bound.z) {
+      continue;
+    }
+    if (use_viewport_scan) {
+      renderSelectionViewport(draw_list, camera, provider, z, tile_screen_size);
+    } else {
+      renderSelectionIterative(draw_list, camera, provider, z, tile_screen_size);
+    }
   }
 }
 
 void SelectionOverlay::renderDragBox(ImDrawList *draw_list,
                                      const glm::vec2 &start_screen,
-                                     const glm::vec2 &current_screen) {
-  float min_x = std::min(start_screen.x, current_screen.x);
-  float max_x = std::max(start_screen.x, current_screen.x);
-  float min_y = std::min(start_screen.y, current_screen.y);
-  float max_y = std::max(start_screen.y, current_screen.y);
-
-  // RME Style: White outline, NO fill.
-  // Ideally dotted (stipped), but solid white is closest simple approximation
-  // in ImGui for now.
-  draw_list->AddRect(ImVec2(min_x, min_y), ImVec2(max_x, max_y),
-                     IM_COL32(255, 255, 255, 255), 0.0f, 0, 1.0f);
-}
-
-void SelectionOverlay::renderLassoOverlay(ImDrawList *draw_list,
-                                          const std::vector<glm::vec2> &points,
-                                          const glm::vec2 &current_mouse) {
-  if (points.empty())
+                                     const glm::vec2 &current_screen,
+                                     AppLogic::SelectionOperationMode mode) {
+  if (!draw_list) {
     return;
-
-  // Convert glm::vec2 to ImVec2 for ImGui
-  std::vector<ImVec2> im_points;
-  im_points.reserve(points.size() + 1);
-  for (const auto &pt : points) {
-    im_points.push_back(ImVec2(pt.x, pt.y));
   }
 
-  // Draw polyline connecting all clicked vertices (open line, not closed)
-  if (im_points.size() >= 2) {
-    draw_list->AddPolyline(im_points.data(), static_cast<int>(im_points.size()),
-                           IM_COL32(255, 255, 255, 255), ImDrawFlags_None,
-                           1.5f);
-  }
+  const float min_x = std::floor(std::min(start_screen.x, current_screen.x));
+  const float max_x = std::floor(std::max(start_screen.x, current_screen.x));
+  const float min_y = std::floor(std::min(start_screen.y, current_screen.y));
+  const float max_y = std::floor(std::max(start_screen.y, current_screen.y));
 
-  // Draw preview line from last point to current mouse
-  ImVec2 last_point = im_points.back();
-  ImVec2 mouse_pos(current_mouse.x, current_mouse.y);
-  draw_list->AddLine(last_point, mouse_pos, IM_COL32(255, 255, 255, 180), 1.0f);
+  draw_list->AddRectFilled(ImVec2(min_x, min_y), ImVec2(max_x, max_y),
+                           modeFillColor(mode));
 
-  // Draw small circles at each vertex
-  for (const auto &pt : im_points) {
-    draw_list->AddCircleFilled(pt, 3.0f, IM_COL32(255, 255, 255, 255));
-  }
+  const ImU32 border_col = modeBorderColor(mode);
+  const ImVec2 tl(min_x, min_y);
+  const ImVec2 tr(max_x, min_y);
+  const ImVec2 br(max_x, max_y);
+  const ImVec2 bl(min_x, max_y);
+  drawDashedSegment(draw_list, tl, tr, border_col, 1.5f);
+  drawDashedSegment(draw_list, tr, br, border_col, 1.5f);
+  drawDashedSegment(draw_list, br, bl, border_col, 1.5f);
+  drawDashedSegment(draw_list, bl, tl, border_col, 1.5f);
 }
 
-void SelectionOverlay::renderDragDimensions(ImDrawList *draw_list,
-                                            const glm::vec2 &start_screen,
-                                            const glm::vec2 &current_screen,
-                                             const Domain::ICoordinateTransformer &camera,
-                                             bool shift_pressed,
-                                             bool alt_pressed) {
-  Domain::Position start_pos = camera.screenToTile(start_screen);
-  Domain::Position end_pos = camera.screenToTile(current_screen);
+void SelectionOverlay::renderLassoOverlay(
+    ImDrawList *draw_list, const std::vector<glm::vec2> &points,
+    const glm::vec2 &current_mouse, AppLogic::SelectionOperationMode mode,
+    bool show_handles) {
+  if (!draw_list || points.empty()) {
+    return;
+  }
 
-  int width = std::abs(end_pos.x - start_pos.x) + 1;
-  int height = std::abs(end_pos.y - start_pos.y) + 1;
-  int total = width * height;
+  lasso_scratch_points_.clear();
+  if (lasso_scratch_points_.capacity() < points.size()) {
+    lasso_scratch_points_.reserve(points.size());
+  }
+  for (const auto &pt : points) {
+    lasso_scratch_points_.push_back(ImVec2(pt.x, pt.y));
+  }
 
-  std::string dim_text = std::to_string(width) + "x" + std::to_string(height) +
-                         " (" + std::to_string(total) + ")";
+  const ImU32 stroke_col = modeBorderColor(mode);
+  if (lasso_scratch_points_.size() >= 2) {
+    draw_list->AddPolyline(lasso_scratch_points_.data(),
+                           static_cast<int>(lasso_scratch_points_.size()),
+                           stroke_col, ImDrawFlags_None, 1.5f);
+  }
 
-  // Add interaction hints
-  if (shift_pressed)
-    dim_text += " [Add]";
-  else if (alt_pressed)
-    dim_text += " [Sub]";
+  const ImVec2 last_point = lasso_scratch_points_.back();
+  const ImVec2 mouse_pos(current_mouse.x, current_mouse.y);
+  drawDashedSegment(draw_list, last_point, mouse_pos, stroke_col, 1.25f);
+  if (lasso_scratch_points_.size() >= 2) {
+    const ImU32 close_col = (stroke_col & 0x00FFFFFFu) | (150u << 24);
+    drawDashedSegment(draw_list, mouse_pos, lasso_scratch_points_.front(),
+                      close_col, 1.0f);
+  }
 
-  ImVec2 text_size = ImGui::CalcTextSize(dim_text.c_str());
-  ImVec2 text_pos(current_screen.x + 15, current_screen.y + 15);
+  if (show_handles) {
+    for (const auto &pt : lasso_scratch_points_) {
+      draw_list->AddCircleFilled(pt, 3.0f, stroke_col);
+    }
+  }
+
+  const char *badge_text = lassoBadgeLabel(mode);
+  const ImVec2 text_size = ImGui::CalcTextSize(badge_text);
+  const float box_w = text_size.x + 6.0f;
+  const float box_h = text_size.y + 4.0f;
+  const ImVec2 clip_min = draw_list->GetClipRectMin();
+  const ImVec2 clip_max = draw_list->GetClipRectMax();
+  const ImVec2 badge_pos = clampBadgePos(
+      glm::vec2(clip_min.x, clip_min.y),
+      glm::vec2(clip_max.x - clip_min.x, clip_max.y - clip_min.y),
+      current_mouse.x + 14.0f, current_mouse.y + 14.0f, box_w, box_h,
+      current_mouse.y - box_h - 10.0f);
+  draw_list->AddRectFilled(
+      badge_pos,
+      ImVec2(badge_pos.x + box_w, badge_pos.y + box_h),
+      IM_COL32(0, 0, 0, 205), 2.0f);
+  draw_list->AddText(ImVec2(badge_pos.x + 3.0f, badge_pos.y + 2.0f), stroke_col,
+                     badge_text);
+}
+
+void SelectionOverlay::renderDragDimensions(
+    ImDrawList *draw_list, const glm::vec2 &start_screen,
+    const glm::vec2 &current_screen,
+    const Domain::ICoordinateTransformer &camera,
+    AppLogic::SelectionOperationMode mode) {
+  if (!draw_list) {
+    return;
+  }
+
+  const Domain::Position start_pos = camera.screenToTile(start_screen);
+  const Domain::Position end_pos = camera.screenToTile(current_screen);
+
+  const int64_t width =
+      std::abs(static_cast<int64_t>(end_pos.x) -
+               static_cast<int64_t>(start_pos.x)) +
+      1;
+  const int64_t height =
+      std::abs(static_cast<int64_t>(end_pos.y) -
+               static_cast<int64_t>(start_pos.y)) +
+      1;
+  const int64_t total = width * height;
+
+  char dim_buf[96];
+  std::snprintf(dim_buf, sizeof(dim_buf), "%lldx%lld (%lld) %s",
+                static_cast<long long>(width), static_cast<long long>(height),
+                static_cast<long long>(total), modeBadgeLabel(mode));
+
+  const ImVec2 text_size = ImGui::CalcTextSize(dim_buf);
+  const float box_w = text_size.x + 6.0f;
+  const float box_h = text_size.y + 4.0f;
+  const ImVec2 text_pos = clampBadgePos(
+      camera.getViewportPos(), camera.getViewportSize(),
+      current_screen.x + 15.0f, current_screen.y + 15.0f, box_w, box_h,
+      current_screen.y - box_h - 10.0f);
 
   draw_list->AddRectFilled(
       text_pos,
-      ImVec2(text_pos.x + text_size.x + 4, text_pos.y + text_size.y + 4),
-      IM_COL32(0, 0, 0, 200));
-  draw_list->AddText(ImVec2(text_pos.x + 2, text_pos.y + 2),
-                     IM_COL32(255, 255, 255, 255), dim_text.c_str());
+      ImVec2(text_pos.x + box_w, text_pos.y + box_h),
+      IM_COL32(0, 0, 0, 210), 2.0f);
+  draw_list->AddText(ImVec2(text_pos.x + 3.0f, text_pos.y + 2.0f),
+                     modeBorderColor(mode), dim_buf);
+}
+
+void SelectionOverlay::renderHoverTarget(
+    ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+    const AppLogic::HoverTargetInfo &hover_target, ImU32 outline_color,
+    ImU32 hatch_color) {
+  if (!draw_list || !hover_target.isValid()) {
+    return;
+  }
+
+  const float zoom = camera.getZoom();
+  const Domain::Position &pos = hover_target.entry.getPosition();
+  const glm::vec2 origin = camera.tileToScreen(pos);
+
+  const float halo_thickness = std::clamp(1.2f + zoom * 1.8f, 1.8f, 4.5f);
+  const float core_thickness = std::clamp(0.75f + zoom * 0.85f, 1.0f, 2.5f);
+  const bool snap_round = (zoom >= 0.75f);
+  const uint8_t core_a =
+      static_cast<uint8_t>((outline_color >> IM_COL32_A_SHIFT) & 0xFFu);
+  const uint8_t halo_a =
+      static_cast<uint8_t>((static_cast<uint32_t>(core_a) * 185u) / 255u);
+  const ImU32 halo_color = IM_COL32(0, 0, 0, halo_a);
+  const ImU32 core_color = outline_color;
+
+  const auto drawSegments = [&](ImU32 color, float thickness) {
+    if (!hover_target.contour_segments.empty()) {
+      for (const auto &seg : hover_target.contour_segments) {
+        const float x0 = origin.x + seg.x0 * zoom;
+        const float y0 = origin.y + seg.y0 * zoom;
+        const float x1 = origin.x + seg.x1 * zoom;
+        const float y1 = origin.y + seg.y1 * zoom;
+        draw_list->AddLine(
+            snap_round ? ImVec2(std::round(x0), std::round(y0))
+                       : ImVec2(x0, y0),
+            snap_round ? ImVec2(std::round(x1), std::round(y1))
+                       : ImVec2(x1, y1),
+            color, thickness);
+      }
+      return;
+    }
+
+    const float rx0 = origin.x + hover_target.rect_min_local_px.x * zoom;
+    const float ry0 = origin.y + hover_target.rect_min_local_px.y * zoom;
+    const float rx1 = origin.x + hover_target.rect_max_local_px.x * zoom;
+    const float ry1 = origin.y + hover_target.rect_max_local_px.y * zoom;
+    const ImVec2 tl(snap_round ? std::round(rx0) : rx0,
+                    snap_round ? std::round(ry0) : ry0);
+    const ImVec2 tr(snap_round ? std::round(rx1) : rx1, tl.y);
+    const ImVec2 br(tr.x, snap_round ? std::round(ry1) : ry1);
+    const ImVec2 bl(tl.x, br.y);
+    draw_list->AddLine(tl, tr, color, thickness);
+    draw_list->AddLine(tr, br, color, thickness);
+    draw_list->AddLine(br, bl, color, thickness);
+    draw_list->AddLine(bl, tl, color, thickness);
+  };
+
+  if (hatch_color != 0 && !hover_target.hatch_segments.empty()) {
+    const float hatch_thickness = std::clamp(zoom * 1.0f, 1.0f, 3.0f);
+    for (const auto &seg : hover_target.hatch_segments) {
+      draw_list->AddLine(
+          ImVec2(origin.x + seg.x0 * zoom, origin.y + seg.y0 * zoom),
+          ImVec2(origin.x + seg.x1 * zoom, origin.y + seg.y1 * zoom),
+          hatch_color, hatch_thickness);
+    }
+  }
+
+  drawSegments(halo_color, halo_thickness);
+  drawSegments(core_color, core_thickness);
+
+  if (pos.z != camera.getCurrentFloor()) {
+    const float tag_x =
+        std::floor(origin.x + hover_target.rect_min_local_px.x * zoom);
+    const float tag_y =
+        std::floor(origin.y + hover_target.rect_min_local_px.y * zoom);
+    char floor_buf[16];
+    std::snprintf(floor_buf, sizeof(floor_buf), "Z%d", static_cast<int>(pos.z));
+    const ImVec2 tag_size = ImGui::CalcTextSize(floor_buf);
+    const float box_w = tag_size.x + 4.0f;
+    const float box_h = tag_size.y + 2.0f;
+    const float desired_y = tag_y - box_h - 1.0f;
+    const ImVec2 tag_pos =
+        clampBadgePos(camera.getViewportPos(), camera.getViewportSize(), tag_x,
+                      desired_y, box_w, box_h, desired_y);
+    draw_list->AddRectFilled(
+        tag_pos, ImVec2(tag_pos.x + box_w, tag_pos.y + box_h),
+        IM_COL32(0, 0, 0, 200), 2.0f);
+    draw_list->AddText(ImVec2(tag_pos.x + 2.0f, tag_pos.y + 1.0f),
+                       core_color, floor_buf);
+  }
 }
 
 void SelectionOverlay::renderSelectionIterative(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const ISelectionDataProvider *provider, int floor, float tile_screen_size) {
-
-  // Check bounds for culling optimization
-  glm::vec2 vp_pos_vec = camera.getViewportPos();
-  glm::vec2 vp_size_vec = camera.getViewportSize();
-  ImVec2 viewport_pos(vp_pos_vec.x, vp_pos_vec.y);
-  ImVec2 viewport_size(vp_size_vec.x, vp_size_vec.y);
-
-  // Use interface callback to iterate entries on floor
-  provider->forEachEntryOnFloor(
-      static_cast<int16_t>(floor),
+  const glm::vec2 vp_pos_vec = camera.getViewportPos(), vp_size_vec = camera.getViewportSize();
+  provider->forEachEntryOnFloor(static_cast<int16_t>(floor),
       [&](const Domain::Position &pos, Domain::Selection::EntityType type) {
-        glm::vec2 screen_pos = camera.tileToScreen(pos);
-
-        // Simple Culling
-        if (screen_pos.x + tile_screen_size < viewport_pos.x ||
-            screen_pos.x > viewport_pos.x + viewport_size.x ||
-            screen_pos.y + tile_screen_size < viewport_pos.y ||
-            screen_pos.y > viewport_pos.y + viewport_size.y) {
-          return; // Skip off-screen entries
-        }
-
-        // Render based on entity type
-        if (type == Domain::Selection::EntityType::Spawn) {
-          // Cyan highlight for spawn
-          draw_list->AddRectFilled(ImVec2(screen_pos.x + 2, screen_pos.y + 2),
-                                   ImVec2(screen_pos.x + tile_screen_size - 2,
-                                          screen_pos.y + tile_screen_size - 2),
-                                   Config::Colors::TILE_SELECT_FILL);
-          draw_list->AddRect(ImVec2(screen_pos.x + 1, screen_pos.y + 1),
-                             ImVec2(screen_pos.x + tile_screen_size - 1,
-                                    screen_pos.y + tile_screen_size - 1),
-                             Config::Colors::TILE_SELECT_BORDER, 0.0f, 0, 2.0f);
-        }
-        // Item and Ground tinting handled in TileRenderer - no overlay needed
+        if (type != Domain::Selection::EntityType::Spawn) return;
+        const glm::vec2 s = camera.tileToScreen(pos);
+        if (s.x + tile_screen_size < vp_pos_vec.x || s.x > vp_pos_vec.x + vp_size_vec.x ||
+            s.y + tile_screen_size < vp_pos_vec.y || s.y > vp_pos_vec.y + vp_size_vec.y) return;
+        drawSpawnSelectionHighlight(draw_list, s, tile_screen_size);
       });
 }
 
 void SelectionOverlay::renderSelectionViewport(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const ISelectionDataProvider *provider, int floor, float tile_screen_size) {
+  const glm::vec2 vp_pos_vec = camera.getViewportPos();
+  const glm::vec2 vp_size_vec = camera.getViewportSize();
 
-  // Calculate visible tile range
-  glm::vec2 vp_pos_vec = camera.getViewportPos();
-  glm::vec2 vp_size_vec = camera.getViewportSize();
-  ImVec2 viewport_pos(vp_pos_vec.x, vp_pos_vec.y);
-  ImVec2 viewport_size(vp_size_vec.x, vp_size_vec.y);
+  const Domain::Position top_left =
+      camera.screenToTile(glm::vec2(vp_pos_vec.x, vp_pos_vec.y));
+  const Domain::Position bottom_right = camera.screenToTile(glm::vec2(
+      vp_pos_vec.x + vp_size_vec.x, vp_pos_vec.y + vp_size_vec.y));
 
-  // Extend slightly to avoid clipping at edges
-  Domain::Position top_left =
-      camera.screenToTile(glm::vec2(viewport_pos.x, viewport_pos.y));
-  Domain::Position bottom_right = camera.screenToTile(glm::vec2(
-      viewport_pos.x + viewport_size.x, viewport_pos.y + viewport_size.y));
+  // Adjust viewport tile bounds for floor parallax relative to current_floor.
+  const int current_floor = camera.getCurrentFloor();
+  const float cur_off =
+      FloorIterator::getFloorOffset(current_floor, current_floor);
+  const float floor_off = FloorIterator::getFloorOffset(current_floor, floor);
+  const int32_t shift_tiles = static_cast<int32_t>(
+      std::lround((floor_off - cur_off) / Config::Rendering::TILE_SIZE));
 
-  int start_x = top_left.x - 1;
-  int end_x = bottom_right.x + 1;
-  int start_y = top_left.y - 1;
-  int end_y = bottom_right.y + 1;
+  const int32_t start_x = top_left.x + shift_tiles - 1;
+  const int32_t end_x = bottom_right.x + shift_tiles + 1;
+  const int32_t start_y = top_left.y + shift_tiles - 1;
+  const int32_t end_y = bottom_right.y + shift_tiles + 1;
 
-  // Iterate visible tiles
-  for (int y = start_y; y <= end_y; ++y) {
-    for (int x = start_x; x <= end_x; ++x) {
-      Domain::Position pos(x, y, static_cast<int16_t>(floor));
-
-      // Fast O(1) check via interface
-      if (provider->hasSelectionAt(pos)) {
-        // Check for Spawn selection at this position
-        if (provider->hasSpawnSelectionAt(pos)) {
-          glm::vec2 screen_pos = camera.tileToScreen(pos);
-          draw_list->AddRectFilled(ImVec2(screen_pos.x + 2, screen_pos.y + 2),
-                                   ImVec2(screen_pos.x + tile_screen_size - 2,
-                                          screen_pos.y + tile_screen_size - 2),
-                                   Config::Colors::TILE_SELECT_FILL);
-          draw_list->AddRect(ImVec2(screen_pos.x + 1, screen_pos.y + 1),
-                             ImVec2(screen_pos.x + tile_screen_size - 1,
-                                    screen_pos.y + tile_screen_size - 1),
-                             Config::Colors::TILE_SELECT_BORDER, 0.0f, 0, 2.0f);
-        }
-        // Item/Ground tinting handled in TileRenderer
+  for (int32_t y = start_y; y <= end_y; ++y) {
+    for (int32_t x = start_x; x <= end_x; ++x) {
+      const Domain::Position pos(x, y, static_cast<int16_t>(floor));
+      if (provider->isSpawnSelected(pos)) {
+        const glm::vec2 screen_pos = camera.tileToScreen(pos);
+        drawSpawnSelectionHighlight(draw_list, screen_pos, tile_screen_size);
       }
     }
   }
 }
 
-// === ISelectionObserver implementation ===
-
 void SelectionOverlay::onSelectionChanged(
-    const std::vector<Domain::Selection::SelectionEntry> &added,
-    const std::vector<Domain::Selection::SelectionEntry> &removed) {
-  // Mark as dirty when selection changes
-  // Could use added/removed for incremental updates in the future
+    const std::vector<Domain::Selection::SelectionEntry> & /*added*/,
+    const std::vector<Domain::Selection::SelectionEntry> & /*removed*/) {
   dirty_ = true;
 }
 
-void SelectionOverlay::onSelectionCleared() {
-  // Mark as dirty when selection is cleared
-  dirty_ = true;
-}
+void SelectionOverlay::onSelectionCleared() { dirty_ = true; }
 
 } // namespace Rendering
 } // namespace MapEditor

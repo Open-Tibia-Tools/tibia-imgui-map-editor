@@ -89,7 +89,8 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
                                 std::to_string(session_id);
 
       bool is_open = true;
-      ImGuiWindowFlags window_flags = ImGuiWindowFlags_None;
+      ImGuiWindowFlags window_flags =
+          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoNavInputs;
 
       // Custom Tab Styling logic
       bool is_modified = session->isModified();

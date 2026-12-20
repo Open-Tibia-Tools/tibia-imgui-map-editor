@@ -63,6 +63,7 @@ bool Application::initialize() {
   dialogs_.preferences.setVersionRegistry(&settings_registry_->getVersionRegistry());
   dialogs_.preferences.setAppSettings(&settings_registry_->getAppSettings());
   dialogs_.preferences.setViewSettings(&settings_registry_->getViewSettings());
+  dialogs_.preferences.setSelectionSettings(&settings_registry_->getSelectionSettings());
   dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
   dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
@@ -184,6 +185,8 @@ void Application::wireCallbacks() {
       .versions = &settings_registry_->getVersionRegistry(),
       .recent = &settings_registry_->getRecentLocations(),
       .view_settings = &settings_registry_->getViewSettings(),
+      .selection_settings = &settings_registry_->getSelectionSettings(),
+      .brush_system = brush_system_.get(),
       // Rendering
       .rendering_manager = &rendering_manager_,
       // UI Components
@@ -271,6 +274,11 @@ void Application::onMapLoaded(
   auto *session = session_wiring_->wireResources(
       std::move(map), std::move(client_data), std::move(sprite_manager),
       ui_.map_operations->getPendingMapPath(), ui_.map_operations.get());
+  if (session) {
+    session->setSelectionSettings(&settings_registry_->getSelectionSettings());
+    session->setViewSettings(&settings_registry_->getViewSettings());
+    session->setBrushSystem(brush_system_.get());
+  }
 
   if ((loaded_new_client || !version_manager_.hasLoadedClientSnapshot()) &&
       ui_.map_operations && settings_registry_) {

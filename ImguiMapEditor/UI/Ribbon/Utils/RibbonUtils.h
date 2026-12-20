@@ -71,7 +71,10 @@ inline void RenderButton(const char *icon, const char *label, bool enabled,
 template <typename ToggleCallback>
 inline void RenderToggleButton(const char *icon, bool active,
                                const char *tooltip, ToggleCallback &&on_toggle,
-                               const char *label = nullptr) {
+                               const char *label = nullptr,
+                               bool enabled = true,
+                               const char *tooltip_disabled = nullptr) {
+  ImGui::BeginDisabled(!enabled);
   if (active) {
     ImGui::PushStyleColor(ImGuiCol_Button,
                           ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
@@ -95,11 +98,14 @@ inline void RenderToggleButton(const char *icon, bool active,
     ImGui::PopStyleColor();
   }
 
-  if (ImGui::IsItemHovered()) {
-    if (tooltip && tooltip[0] != '\0') {
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    if (!enabled && tooltip_disabled && tooltip_disabled[0] != '\0') {
+      ImGui::SetTooltip("%s", tooltip_disabled);
+    } else if (tooltip && tooltip[0] != '\0') {
       ImGui::SetTooltip("%s", tooltip);
     }
   }
+  ImGui::EndDisabled();
 }
 
 /**
@@ -111,10 +117,13 @@ inline void RenderToggleButton(const char *icon, bool active,
 template <typename SelectCallback>
 inline void RenderRadioButton(const char *icon, bool selected,
                               const char *tooltip, SelectCallback &&on_select,
-                              const char *label = nullptr) {
+                              const char *label = nullptr,
+                              bool enabled = true,
+                              const char *tooltip_disabled = nullptr) {
   // Reuse RenderToggleButton logic for now, but semantically distinct
   RenderToggleButton(icon, selected, tooltip,
-                     std::forward<SelectCallback>(on_select), label);
+                     std::forward<SelectCallback>(on_select), label, enabled,
+                     tooltip_disabled);
 }
 
 /**

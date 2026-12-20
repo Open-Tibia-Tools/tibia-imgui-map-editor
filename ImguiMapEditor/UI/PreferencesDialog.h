@@ -10,6 +10,10 @@
 
 namespace MapEditor {
 
+namespace Domain {
+struct SelectionSettings;
+}
+
 namespace Services {
 struct AppSettings;
 class BrushSettingsService;
@@ -96,6 +100,10 @@ public:
     view_settings_ = settings;
   }
 
+  void setSelectionSettings(Domain::SelectionSettings *settings) {
+    selection_settings_ = settings;
+  }
+
   void setThemePtr(ThemeType* theme_ptr) {
     theme_ptr_ = theme_ptr;
   }
@@ -145,6 +153,7 @@ private:
   // App settings & theme
   Services::AppSettings *app_settings_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
+  Domain::SelectionSettings *selection_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
 
   // Callbacks
@@ -157,6 +166,7 @@ private:
   // Tab renderers
   void renderEditorTab();
   void renderTypographySection();
+  void renderSelectionSection();
   void renderPaletteTooltipSection();
   void renderIngamePreviewSection();
   void renderOtbmTab();

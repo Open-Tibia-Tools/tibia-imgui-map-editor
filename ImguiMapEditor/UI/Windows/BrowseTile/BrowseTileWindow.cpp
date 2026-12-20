@@ -7,6 +7,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -221,10 +222,21 @@ void BrowseTileWindow::render(bool *p_visible) {
         hm.recordTileBefore(current_pos_, current_tile_);
 
         Domain::Tile *mutable_tile = map_->getTile(current_pos_);
-        if (mutable_tile)
+        const bool had_spawn = mutable_tile && mutable_tile->hasSpawn();
+        if (mutable_tile) {
           mutable_tile->setSpawn(nullptr);
+          mutable_tile->markDirty();
+        }
+        selection.removeEntity(Domain::Selection::EntityId{
+            current_pos_, Domain::Selection::EntityType::Spawn, 0});
+        if (had_spawn) {
+          map_->notifySpawnChange(current_pos_, false);
+        }
+        map_->markChanged();
 
         hm.endOperation(map_, &selection);
+        const Domain::Position pos_list[1] = {current_pos_};
+        session_->notifyTilesMutated(pos_list);
         spawn_selected_ = false;
       } else if (action == BrowseTile::ToolbarAction::DeleteCreature &&
                  session_ && map_) {
@@ -235,10 +247,17 @@ void BrowseTileWindow::render(bool *p_visible) {
         hm.recordTileBefore(current_pos_, current_tile_);
 
         Domain::Tile *mutable_tile = map_->getTile(current_pos_);
-        if (mutable_tile)
+        if (mutable_tile) {
           mutable_tile->setCreature(nullptr);
+          mutable_tile->markDirty();
+        }
+        selection.removeEntity(Domain::Selection::EntityId{
+            current_pos_, Domain::Selection::EntityType::Creature, 0});
+        map_->markChanged();
 
         hm.endOperation(map_, &selection);
+        const Domain::Position pos_list[1] = {current_pos_};
+        session_->notifyTilesMutated(pos_list);
         creature_selected_ = false;
       }
 
@@ -314,7 +333,8 @@ void BrowseTileWindow::render(bool *p_visible) {
           map_->markChanged();
         }
         if (session_) {
-          session_->setModified(true);
+          const Domain::Position pos_list[1] = {current_pos_};
+          session_->notifyTilesMutated(pos_list);
         }
       }
     }

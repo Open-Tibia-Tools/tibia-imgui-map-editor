@@ -63,7 +63,8 @@ public:
                   Services::Preview::PreviewStyle::Ghost,
               const Domain::ChunkedMap *map = nullptr,
               const AnimationTicks *animTicks = nullptr,
-              bool animateItems = false, bool animateCreatures = false);
+              bool animateItems = false, bool animateCreatures = false,
+              int currentFloor = -1);
 
   /**
    * Render tiles within specified bounds only (culling).
@@ -81,32 +82,35 @@ public:
                    Services::Preview::PreviewStyle::Ghost,
                const Domain::ChunkedMap *map = nullptr,
                const AnimationTicks *animTicks = nullptr,
-               bool animateItems = false, bool animateCreatures = false);
+               bool animateItems = false, bool animateCreatures = false,
+               int currentFloor = -1);
 
 private:
   void renderTile(ImDrawList *drawList, Services::ClientDataService *clientData,
                   Services::SpriteManager *spriteManager,
                   OverlaySpriteCache *spriteCache,
                   const Services::Preview::PreviewTileData &tile,
-                  const Domain::Position &worldPos, const glm::vec2 &cameraPos,
-                  const glm::vec2 &viewportPos, const glm::vec2 &viewportSize,
-                  float zoom, ImU32 tintColor, const Domain::ChunkedMap *map,
+                  const Domain::Position &worldPos, int currentFloor,
+                  const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+                  const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
+                  const Domain::ChunkedMap *map,
                   const AnimationTicks *animTicks, bool animateItems,
                   bool animateCreatures);
 
   void renderItem(ImDrawList *drawList, Services::ClientDataService *clientData,
                   OverlaySpriteCache *spriteCache,
                   const Services::Preview::PreviewItemData &item,
-                  const Domain::Position &worldPos, float &accumulatedElevation,
-                  const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-                  const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
-                  const Domain::ChunkedMap *map,
-                  const AnimationTicks *animTicks, bool animateItems);
+                  const Domain::Position &worldPos, int currentFloor,
+                  float &accumulatedElevation, const glm::vec2 &cameraPos,
+                  const glm::vec2 &viewportPos, const glm::vec2 &viewportSize,
+                  float zoom, ImU32 tintColor, const Domain::ChunkedMap *map,
+                  const AnimationTicks *animTicks, bool animateItems,
+                  bool applyElevation = true);
 
   /**
    * Convert tile position to screen coordinates.
    */
-  glm::vec2 tileToScreen(const Domain::Position &pos,
+  glm::vec2 tileToScreen(const Domain::Position &pos, int currentFloor,
                          const glm::vec2 &cameraPos,
                          const glm::vec2 &viewportPos,
                          const glm::vec2 &viewportSize, float zoom) const;
@@ -121,6 +125,9 @@ private:
    */
   bool isInViewport(const glm::vec2 &screenPos, const glm::vec2 &viewportPos,
                     const glm::vec2 &viewportSize, float tileSizePx) const;
+
+  // Reusable index buffer for zero-allocation diagonal tile sorting.
+  std::vector<size_t> sorted_indices_;
 };
 
 } // namespace MapEditor::Rendering

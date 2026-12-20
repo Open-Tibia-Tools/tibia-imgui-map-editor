@@ -22,6 +22,8 @@ namespace Domain {
 }
 namespace Rendering {
 
+class ISelectionDataProvider;
+
 /**
  * Coordinator for all map overlay rendering.
  * Delegates to specialized sub-renderers for each overlay type.
@@ -50,6 +52,8 @@ public:
    * Propagates to sub-renderers.
    */
   void setLODMode(bool enabled);
+
+  void setSelectionProvider(const ISelectionDataProvider *provider);
 
   // NOTE: renderDraggedItems, renderPastePreview and renderBrushPreview removed
   // Now handled by unified PreviewService/PreviewRenderer

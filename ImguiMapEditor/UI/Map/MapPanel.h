@@ -101,6 +101,10 @@ public:
   }
   void setEditorSession(AppLogic::EditorSession *session);
   AppLogic::EditorSession *getEditorSession() const { return session_; }
+  void resetInputState();
+  [[nodiscard]] bool hasActiveInteraction() const noexcept {
+    return input_.hasActiveInteraction();
+  }
   void setInputController(AppLogic::MapInputController *controller) {
     input_controller_ = controller;
   }
@@ -135,7 +139,7 @@ private:
 
   void renderBackground();
   void renderGrid();
-  void renderOverlay();
+  void renderOverlay(bool show_cursor_in_status);
 
   // Sub-components (composition)
   MapViewCamera camera_;

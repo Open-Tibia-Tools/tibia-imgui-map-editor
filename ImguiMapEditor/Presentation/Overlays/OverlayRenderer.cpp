@@ -64,12 +64,16 @@ void OverlayRenderer::render(
   }
 
   draw_list->PopClipRect();
-  draw_list->PopClipRect();
 }
 
 void OverlayRenderer::setLODMode(bool enabled) {
   spawn_renderer_.setLODMode(enabled);
   tooltip_renderer_.setLODMode(enabled);
+}
+
+void OverlayRenderer::setSelectionProvider(
+    const ISelectionDataProvider *provider) {
+  spawn_renderer_.setSelectionProvider(provider);
 }
 
 // NOTE: renderDraggedItems, renderPastePreview and renderBrushPreview removed

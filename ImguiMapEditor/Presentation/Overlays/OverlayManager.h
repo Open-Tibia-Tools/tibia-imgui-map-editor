@@ -13,6 +13,7 @@ class SelectionService;
 }
 namespace Rendering {
 class GridOverlay;
+class ISelectionDataProvider;
 class StatusOverlay;
 class SelectionOverlay;
 class OverlayRenderer;
@@ -72,6 +73,11 @@ public:
    * Call with nullptr to unbind.
    */
   void bindSelectionService(Services::Selection::SelectionService *service);
+
+  /**
+   * Forward selection data provider to overlays that highlight selected entities.
+   */
+  void setSelectionProvider(const ISelectionDataProvider *provider);
 
 private:
   std::unique_ptr<GridOverlay> grid_overlay_;

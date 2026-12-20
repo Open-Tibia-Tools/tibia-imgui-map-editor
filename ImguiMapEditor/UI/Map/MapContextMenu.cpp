@@ -119,15 +119,24 @@ void MapContextMenu::renderClipboardActions(
 }
 
 void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
-  if (!has_single_selection_context_ || !current_tile_) {
+  if (!session || !session->getMap() || !has_single_selection_context_ ||
+      !current_tile_) {
     return;
   }
 
+  Domain::Tile *mutable_tile = session->getMap()->getTile(position_);
+  const auto selection_type = getSelectionContextType(session, position_);
   Domain::Item *mutable_selected_item =
-      getMutableActiveItem(session, position_, selected_item_);
-  const bool has_spawn = current_tile_->hasSpawn();
-  const bool has_creature = current_tile_->hasCreature();
+      getMutableActiveItem(session, position_, selected_item_,
+                           selection_type == SelectionContextType::None);
+  const bool has_spawn = mutable_tile && mutable_tile->hasSpawn();
+  const bool has_creature = mutable_tile && mutable_tile->hasCreature();
+  const bool item_or_ground_selected =
+      selection_type == SelectionContextType::Item ||
+      selection_type == SelectionContextType::Ground;
   const bool can_open_properties =
+      (item_or_ground_selected && mutable_selected_item != nullptr &&
+       static_cast<bool>(properties_callback_)) ||
       (has_spawn && static_cast<bool>(spawn_properties_callback_)) ||
       (has_creature && static_cast<bool>(creature_properties_callback_)) ||
       (mutable_selected_item != nullptr &&
@@ -140,13 +149,20 @@ void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
 
   if (ImGui::MenuItem(ICON_FA_GEAR " Properties", nullptr, false,
                       can_open_properties)) {
-    if (has_spawn && spawn_properties_callback_) {
-      spawn_properties_callback_(
-          const_cast<Domain::Spawn *>(current_tile_->getSpawn()), position_);
+    if (item_or_ground_selected && properties_callback_ &&
+        mutable_selected_item) {
+      properties_callback_(mutable_selected_item);
+    } else if (selection_type == SelectionContextType::Creature &&
+               has_creature && creature_properties_callback_) {
+      creature_properties_callback_(mutable_tile->getCreature(),
+                                    mutable_tile->getCreature()->name,
+                                    position_);
+    } else if (has_spawn && spawn_properties_callback_) {
+      spawn_properties_callback_(mutable_tile->getSpawn(), position_);
     } else if (has_creature && creature_properties_callback_) {
-      creature_properties_callback_(
-          const_cast<Domain::Creature *>(current_tile_->getCreature()),
-          current_tile_->getCreature()->name, position_);
+      creature_properties_callback_(mutable_tile->getCreature(),
+                                    mutable_tile->getCreature()->name,
+                                    position_);
     } else if (properties_callback_ && mutable_selected_item) {
       properties_callback_(mutable_selected_item);
     }
