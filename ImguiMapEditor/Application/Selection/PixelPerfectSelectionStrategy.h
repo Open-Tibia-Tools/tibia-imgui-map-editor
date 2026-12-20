@@ -1,5 +1,7 @@
 #pragma once
 #include "ISelectionStrategy.h"
+#include "Rendering/Sprites/SpriteAlphaMaskCache.h"
+#include <cstddef>
 
 namespace MapEditor {
 namespace Services {
@@ -11,36 +13,40 @@ namespace MapEditor::AppLogic {
 
 /**
  * Pixel-Perfect Selection Strategy.
- * Advanced visual precision using sprite hit testing.
- * Selects the exact sprite visible under the mouse cursor.
+ * Matches TileRendererDiagonal's exact reverse diagonal & 4-stage render order
+ * using SpriteGeometry and O(1) SpriteAlphaMaskCache hit testing strictly on
+ * active_floor (REDUX parity).
  */
 class PixelPerfectSelectionStrategy : public ISelectionStrategy {
 public:
   explicit PixelPerfectSelectionStrategy(
       Services::ClientDataService *client_data);
 
-  Domain::Selection::SelectionEntry
+  [[nodiscard]] Domain::Selection::SelectionEntry
   selectAt(const Domain::ChunkedMap *map, const Domain::Position &pos,
-           const glm::vec2 &pixel_offset = {0, 0}) const override;
+           const glm::vec2 &pixel_offset = {0.0f, 0.0f},
+           const SelectionPickContext &ctx = {}) const override;
+
+  [[nodiscard]] HoverTargetInfo
+  pickHoverTarget(const Domain::ChunkedMap *map, const Domain::Position &pos,
+                  const glm::vec2 &pixel_offset = {0.0f, 0.0f},
+                  const SelectionPickContext &ctx = {}) const override;
 
 private:
-  /**
-   * Helper to find first hit on a specific tile.
-   */
-  Domain::Selection::SelectionEntry
-  findHitOnTile(const Domain::Tile *tile, const Domain::Position &pos,
-                const glm::vec2 &pixel_offset) const;
+  [[nodiscard]] HoverTargetInfo
+  pickInternal(const Domain::ChunkedMap *map, const Domain::Position &pos,
+               const glm::vec2 &pixel_offset,
+               const SelectionPickContext &ctx) const;
 
-  bool hitTestItem(const Domain::Item *item, const glm::vec2 &pixel_offset,
-                   const Domain::Position &tile_pos,
-                   bool tile_has_hook_south = false,
-                   bool tile_has_hook_east = false) const;
+  [[nodiscard]] int computeSearchRange(const SelectionPickContext &ctx) const;
 
-  bool hitTestCreature(const Domain::Creature *creature,
-                       const glm::vec2 &pixel_offset,
-                       const Domain::Position &tile_pos) const;
-
-  Services::ClientDataService *client_data_;
+  Services::ClientDataService *client_data_ = nullptr;
+  mutable Rendering::SpriteAlphaMaskCache fallback_mask_cache_;
+  mutable int cached_search_range_ = 4;
+  mutable size_t cached_item_count_ = 0;
+  mutable uint64_t cached_sprite_cache_gen_ = 0;
+  mutable bool cached_check_dims_ = false;
+  mutable bool search_range_valid_ = false;
 };
 
 } // namespace MapEditor::AppLogic

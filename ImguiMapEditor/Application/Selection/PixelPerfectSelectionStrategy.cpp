@@ -1,344 +1,163 @@
 #include "PixelPerfectSelectionStrategy.h"
+#include "Application/Selection/HoverContourOcclusion.h"
+#include "Application/Selection/PixelPerfectHitTester.h"
+#include "Application/Selection/SmartSelectionStrategy.h"
+#include "Application/Selection/SpriteContourBuilder.h"
+#include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
-#include "IO/ISpriteSource.h"
-#include "IO/Readers/DatReaderBase.h"
+#include "Domain/SelectionSettings.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
-#include "Utils/PatternCalculator.h"
-#include "Utils/SpriteUtils.h"
+#include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace MapEditor::AppLogic {
 
 using namespace Domain::Selection;
 
-namespace {
-
-EntityId makeEntityId(const Domain::Position &pos, EntityType type,
-                      uint64_t local_id) {
-  EntityId id;
-  id.position = pos;
-  id.type = type;
-  id.local_id = local_id;
-  return id;
-}
-
-bool hitTestDecodedSprite(const IO::DecodedSprite &sprite,
-                          const glm::vec2 &local_pos, int cx, int cy,
-                          uint8_t alpha_threshold) {
-  if (!sprite.valid() || sprite.width == 0 || sprite.height == 0) {
-    return false;
-  }
-  const int sw = static_cast<int>(sprite.width);
-  const int sh = static_cast<int>(sprite.height);
-  const int left = 32 - sw - cx * 32;
-  const int top = 32 - sh - cy * 32;
-  const int px = static_cast<int>(std::floor(local_pos.x)) - left;
-  const int py = static_cast<int>(std::floor(local_pos.y)) - top;
-  if (px < 0 || px >= sw || py < 0 || py >= sh) {
-    return false;
-  }
-  const size_t pixel_index = (static_cast<size_t>(py) * sw + px) * 4u;
-  if (pixel_index + 3u >= sprite.rgba_data.size()) {
-    return false;
-  }
-  return sprite.rgba_data[pixel_index + 3u] > alpha_threshold;
-}
-
-} // namespace
-
 PixelPerfectSelectionStrategy::PixelPerfectSelectionStrategy(
     Services::ClientDataService *client_data)
     : client_data_(client_data) {}
 
-SelectionEntry
-PixelPerfectSelectionStrategy::selectAt(const Domain::ChunkedMap *map,
-                                        const Domain::Position &pos,
-                                        const glm::vec2 &pixel_offset) const {
+int PixelPerfectSelectionStrategy::computeSearchRange(
+    const SelectionPickContext &ctx) const {
+  const size_t item_count =
+      client_data_ ? client_data_->getItemTypes().size() : 0u;
+  const bool check_dims =
+      (ctx.sprite_manager != nullptr) ||
+      (client_data_ && client_data_->getSpriteSource() != nullptr);
+  const uint64_t sprite_gen =
+      ctx.sprite_manager ? ctx.sprite_manager->getCacheGeneration() : 0u;
+  if (search_range_valid_ && item_count == cached_item_count_ &&
+      check_dims == cached_check_dims_ &&
+      sprite_gen == cached_sprite_cache_gen_) {
+    return cached_search_range_;
+  }
+
+  const int range = TilePartCollector::computeSearchRange(
+      client_data_, ctx.sprite_manager, 14);
+  if (item_count > 0) {
+    cached_search_range_ = range;
+    cached_item_count_ = item_count;
+    cached_check_dims_ = check_dims;
+    cached_sprite_cache_gen_ = sprite_gen;
+    search_range_valid_ = true;
+  }
+  return range;
+}
+
+SelectionEntry PixelPerfectSelectionStrategy::selectAt(
+    const Domain::ChunkedMap *map, const Domain::Position &pos,
+    const glm::vec2 &pixel_offset, const SelectionPickContext &ctx) const {
+  return pickInternal(map, pos, pixel_offset, ctx).entry;
+}
+
+HoverTargetInfo PixelPerfectSelectionStrategy::pickHoverTarget(
+    const Domain::ChunkedMap *map, const Domain::Position &pos,
+    const glm::vec2 &pixel_offset, const SelectionPickContext &ctx) const {
+  SelectionPickContext hover_ctx = ctx;
+  hover_ctx.allow_lazy_decode = false;
+  hover_ctx.build_hover_contour = true;
+  hover_ctx.build_hover_hatch =
+      ctx.selection_settings && ctx.selection_settings->hover_highlight_hatch;
+  HoverTargetInfo hit = pickInternal(map, pos, pixel_offset, hover_ctx);
+  if (!hit.isValid() && hover_ctx.view_settings &&
+      hover_ctx.view_settings->show_as_minimap) {
+    const SelectionEntry entry =
+        SmartSelectionStrategy(client_data_).selectAt(map, pos, pixel_offset,
+                                                      hover_ctx);
+    if (entry.isValid()) {
+      hit.entry = entry;
+      hit.rect_min_local_px = {0.0f, 0.0f};
+      hit.rect_max_local_px = {Config::Rendering::TILE_SIZE,
+                               Config::Rendering::TILE_SIZE};
+      SpriteContourBuilder::appendRectPerimeter(
+          hit.rect_min_local_px, hit.rect_max_local_px, hit.contour_segments);
+      if (hover_ctx.build_hover_hatch) {
+        SpriteContourBuilder::appendRectHatch(
+            hit.rect_min_local_px, hit.rect_max_local_px, hit.hatch_segments,
+            SpriteContourBuilder::computeHatchPeriodPx(hover_ctx.zoom));
+      }
+    }
+  }
+  return hit;
+}
+
+HoverTargetInfo PixelPerfectSelectionStrategy::pickInternal(
+    const Domain::ChunkedMap *map, const Domain::Position &pos,
+    const glm::vec2 &pixel_offset, const SelectionPickContext &ctx) const {
   if (!map) {
-    return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
+    return HoverTargetInfo::invalid();
   }
 
-  constexpr int SEARCH_RANGE = 4;
-  for (int dy = SEARCH_RANGE; dy >= 0; --dy) {
-    for (int dx = SEARCH_RANGE; dx >= 0; --dx) {
-      Domain::Position candidate_pos = {pos.x + dx, pos.y + dy, pos.z};
-      const Domain::Tile *tile = map->getTile(candidate_pos);
-      if (!tile) {
-        continue;
-      }
+  // Single-click & hover always pick strictly on active_floor (REDUX parity).
+  const int16_t active_floor = static_cast<int16_t>(
+      std::clamp<int>(pos.z, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR));
+  const int16_t front_z = active_floor;
+  const int16_t back_z = active_floor;
 
-      glm::vec2 candidate_offset = pixel_offset - glm::vec2(dx * 32, dy * 32);
-      auto result = findHitOnTile(tile, candidate_pos, candidate_offset);
+  const int search_range = computeSearchRange(ctx);
+  const float base_floor_offset_px =
+      Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
+  const PixelPerfectHitTester tester(client_data_, ctx.sprite_manager,
+                                     &fallback_mask_cache_, ctx);
 
-      if (result.getType() == EntityType::Creature ||
-          result.getType() == EntityType::Item ||
-          result.getType() == EntityType::Spawn) {
-        return result;
-      }
-      if (dx == 0 && dy == 0 && result.getType() == EntityType::Ground &&
-          result.entity_ptr != nullptr) {
-        return result;
-      }
-    }
-  }
+  for (int16_t z = front_z; z <= back_z; ++z) {
+    const float target_floor_offset_px =
+        Rendering::FloorIterator::getFloorOffset(active_floor, z);
+    const float delta_px = target_floor_offset_px - base_floor_offset_px;
 
-  return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
-}
+    const float floor_world_x =
+        static_cast<float>(pos.x) * Config::Rendering::TILE_SIZE +
+        pixel_offset.x + delta_px;
+    const float floor_world_y =
+        static_cast<float>(pos.y) * Config::Rendering::TILE_SIZE +
+        pixel_offset.y + delta_px;
 
-SelectionEntry PixelPerfectSelectionStrategy::findHitOnTile(
-    const Domain::Tile *tile, const Domain::Position &pos,
-    const glm::vec2 &pixel_offset) const {
-  if (!tile) {
-    return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
-  }
+    const int32_t base_x = static_cast<int32_t>(
+        std::floor(floor_world_x / Config::Rendering::TILE_SIZE));
+    const int32_t base_y = static_cast<int32_t>(
+        std::floor(floor_world_y / Config::Rendering::TILE_SIZE));
+    const glm::vec2 base_offset(
+        floor_world_x - static_cast<float>(base_x) * Config::Rendering::TILE_SIZE,
+        floor_world_y - static_cast<float>(base_y) * Config::Rendering::TILE_SIZE);
 
-  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
-  bool tile_has_hook_south = false;
-  bool tile_has_hook_east = false;
-
-  if (tile->hasGround() && client_data_) {
-    const auto *ground = tile->getGround();
-    const auto *type = ground ? ground->getType() : nullptr;
-    if (ground && !type) {
-      type = client_data_->getItemTypeByServerId(ground->getServerId());
-    }
-    if (type) {
-      tile_has_hook_south |= type->hookSouth();
-      tile_has_hook_east |= type->hookEast();
-    }
-  }
-
-  struct ItemRenderInfo {
-    Domain::Item *item;
-    glm::vec2 offset;
-  };
-  const auto &items = tile->getItems();
-  std::vector<ItemRenderInfo> render_list;
-  render_list.reserve(items.size());
-
-  float accumulated_elevation = 0.0f;
-  for (const auto &item_ptr : items) {
-    if (!item_ptr) {
-      continue;
-    }
-    Domain::Item *item = item_ptr.get();
-    const auto *item_type =
-        client_data_ ? client_data_->getItemTypeByServerId(item->getServerId())
-                     : nullptr;
-    if (item_type) {
-      tile_has_hook_south |= item_type->hookSouth();
-      tile_has_hook_east |= item_type->hookEast();
-    }
-
-    const float clamped = std::min(accumulated_elevation, kMaxElev);
-    render_list.push_back({item, glm::vec2(-clamped, -clamped)});
-
-    if (item_type && item_type->hasElevation()) {
-      accumulated_elevation = std::min(
-          kMaxElev,
-          accumulated_elevation + static_cast<float>(item_type->elevation));
-    }
-  }
-
-  // Check creature first using capped tile elevation
-  if (tile->hasCreature()) {
-    const Domain::Creature *creature = tile->getCreature();
-    const glm::vec2 creature_offset =
-        pixel_offset + glm::vec2(accumulated_elevation, accumulated_elevation);
-    if (creature && hitTestCreature(creature, creature_offset, pos)) {
-      return SelectionEntry{
-          makeEntityId(pos, EntityType::Creature,
-                       reinterpret_cast<uint64_t>(creature)),
-          creature, 0};
-    }
-  }
-
-  // Hit-test items top-to-bottom
-  for (auto it = render_list.rbegin(); it != render_list.rend(); ++it) {
-    const glm::vec2 effective_offset = pixel_offset - it->offset;
-    if (hitTestItem(it->item, effective_offset, pos, tile_has_hook_south,
-                    tile_has_hook_east)) {
-      return SelectionEntry{makeEntityId(pos, EntityType::Item,
-                                         reinterpret_cast<uint64_t>(it->item)),
-                            it->item, it->item->getServerId()};
-    }
-  }
-
-  if (tile->hasGround()) {
-    auto *ground = tile->getGround();
-    if (ground && hitTestItem(ground, pixel_offset, pos, tile_has_hook_south,
-                              tile_has_hook_east)) {
-      return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), ground,
-                            ground->getServerId()};
-    }
-  }
-
-  return SelectionEntry{makeEntityId(pos, EntityType::Ground, 0), nullptr, 0};
-}
-
-bool PixelPerfectSelectionStrategy::hitTestItem(
-    const Domain::Item *item, const glm::vec2 &pixel_offset,
-    const Domain::Position &tile_pos, bool tile_has_hook_south,
-    bool tile_has_hook_east) const {
-  if (!item || !client_data_) {
-    return false;
-  }
-
-  const auto *item_type =
-      client_data_->getItemTypeByServerId(item->getServerId());
-  if (!item_type) {
-    item_type = client_data_->getItemTypeByClientId(item->getServerId());
-  }
-  if (!item_type || item_type->sprite_ids.empty()) {
-    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
-           pixel_offset.y < 32;
-  }
-
-  // Sprites are drawn at tile_pos - draw_offset -> add draw_offset to click
-  const glm::vec2 local_pos(
-      pixel_offset.x + static_cast<float>(item_type->draw_offset_x),
-      pixel_offset.y + static_cast<float>(item_type->draw_offset_y));
-
-  const int width = std::max<int>(1, item_type->width);
-  const int height = std::max<int>(1, item_type->height);
-  const int layers = std::max<int>(1, item_type->layers);
-
-  Utils::MapPatternContext pctx;
-  pctx.tile_x = tile_pos.x;
-  pctx.tile_y = tile_pos.y;
-  pctx.tile_z = tile_pos.z;
-  pctx.has_subtype = true;
-  pctx.subtype = static_cast<uint16_t>(item->getSubtype());
-  pctx.hook_south = tile_has_hook_south;
-  pctx.hook_east = tile_has_hook_east;
-  const auto pat = Utils::calculateMapPattern(*item_type, pctx);
-
-  auto sprite_source = client_data_->getSpriteSource();
-  if (!sprite_source) {
-    return local_pos.x >= 0 && local_pos.x < 32 && local_pos.y >= 0 &&
-           local_pos.y < 32;
-  }
-
-  const uint8_t alpha_thresh = (width == 1 && height == 1) ? 32 : 10;
-  for (int cy = 0; cy < height; ++cy) {
-    for (int cx = 0; cx < width; ++cx) {
-      for (int layer = 0; layer < layers; ++layer) {
-        const uint32_t sprite_index = Utils::SpriteUtils::getSpriteIndex(
-            item_type, cx, cy, layer, pat.x, pat.y, pat.z, 0);
-        if (sprite_index >= item_type->sprite_ids.size()) {
+    // Reverse painter's diagonal sweep: (dx + dy) descending, dx descending.
+    for (int diagonal = 2 * search_range; diagonal >= 0; --diagonal) {
+      const int dx_max = std::min(search_range, diagonal);
+      const int dx_min = std::max(0, diagonal - search_range);
+      for (int dx = dx_max; dx >= dx_min; --dx) {
+        const int dy = diagonal - dx;
+        const Domain::Position candidate_pos{base_x + dx, base_y + dy, z};
+        const Domain::Tile *tile = map->getTile(candidate_pos);
+        if (!tile) {
           continue;
         }
-        const uint32_t sprite_id = item_type->sprite_ids[sprite_index];
-        if (sprite_id == 0) {
-          continue;
-        }
-        auto sprite = sprite_source->loadDecodedSprite(sprite_id);
-        if (!sprite || !sprite->valid()) {
-          continue;
-        }
-        if (hitTestDecodedSprite(*sprite, local_pos, cx, cy, alpha_thresh)) {
-          return true;
+
+        const glm::vec2 candidate_local_px =
+            base_offset -
+            glm::vec2(static_cast<float>(dx) * Config::Rendering::TILE_SIZE,
+                      static_cast<float>(dy) * Config::Rendering::TILE_SIZE);
+        const bool is_origin_tile = (dx == 0 && dy == 0);
+        auto hit = tester.findHitOnTile(tile, candidate_pos, candidate_local_px,
+                                        is_origin_tile);
+        if (hit.isValid()) {
+          if (ctx.build_hover_contour) {
+            HoverContourOcclusion::buildOccludedContour(
+                *map, hit, client_data_, ctx.sprite_manager,
+                &fallback_mask_cache_, ctx, active_floor, front_z,
+                search_range);
+          }
+          return hit;
         }
       }
     }
   }
-  return false;
-}
 
-bool PixelPerfectSelectionStrategy::hitTestCreature(
-    const Domain::Creature *creature, const glm::vec2 &pixel_offset,
-    const Domain::Position &tile_pos) const {
-  if (!creature || !client_data_) {
-    return false;
-  }
-
-  Domain::Outfit outfit{};
-  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
-    outfit = creature->outfit;
-  } else if (const Domain::CreatureType *ct =
-                 client_data_->getCreatureType(creature->name)) {
-    outfit = ct->outfit;
-  } else {
-    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
-           pixel_offset.y < 32;
-  }
-
-  if (outfit.lookType == 0 && outfit.lookItem > 0) {
-    Domain::Item disguised(outfit.lookItem);
-    return hitTestItem(&disguised, pixel_offset, tile_pos, false, false);
-  }
-
-  if (outfit.lookType == 0) {
-    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
-           pixel_offset.y < 32;
-  }
-
-  const IO::ClientItem *outfit_data =
-      client_data_->getOutfitData(outfit.lookType);
-  if (!outfit_data) {
-    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
-           pixel_offset.y < 32;
-  }
-
-  const bool has_idle =
-      outfit_data->has_frame_groups && !outfit_data->idle_sprite_ids.empty();
-  const bool use_walk = !has_idle && outfit_data->has_frame_groups &&
-                        !outfit_data->walk_sprite_ids.empty();
-  const auto &sprites =
-      has_idle ? outfit_data->idle_sprite_ids
-               : (use_walk ? outfit_data->walk_sprite_ids
-                           : outfit_data->sprite_ids);
-  if (sprites.empty()) {
-    return pixel_offset.x >= 0 && pixel_offset.x < 32 && pixel_offset.y >= 0 &&
-           pixel_offset.y < 32;
-  }
-
-  const int width = std::max<int>(
-      1, use_walk ? outfit_data->walk_width : outfit_data->width);
-  const int height = std::max<int>(
-      1, use_walk ? outfit_data->walk_height : outfit_data->height);
-  const int pat_x = std::max<int>(
-      1, use_walk ? outfit_data->walk_pattern_x : outfit_data->pattern_x);
-  const int dir =
-      ((static_cast<int>(creature->direction) % pat_x) + pat_x) % pat_x;
-
-  const float offset_x =
-      outfit_data->has_offset ? static_cast<float>(outfit_data->offset_x) : 0.0f;
-  const float offset_y =
-      outfit_data->has_offset ? static_cast<float>(outfit_data->offset_y) : 0.0f;
-  const glm::vec2 adjusted_offset = pixel_offset + glm::vec2(offset_x, offset_y);
-
-  auto sprite_source = client_data_->getSpriteSource();
-  if (!sprite_source) {
-    return adjusted_offset.x >= 0 && adjusted_offset.x < 32 &&
-           adjusted_offset.y >= 0 && adjusted_offset.y < 32;
-  }
-
-  for (int cy = 0; cy < height; ++cy) {
-    for (int cx = 0; cx < width; ++cx) {
-      const uint32_t sprite_index = Utils::SpriteUtils::getOutfitSpriteIndex(
-          outfit_data, use_walk, cx, cy, 0, dir, 0, 0, 0);
-      if (sprite_index >= sprites.size()) {
-        continue;
-      }
-      const uint32_t sprite_id = sprites[sprite_index];
-      if (sprite_id == 0) {
-        continue;
-      }
-      auto sprite = sprite_source->loadDecodedSprite(sprite_id);
-      if (!sprite || !sprite->valid()) {
-        continue;
-      }
-      if (hitTestDecodedSprite(*sprite, adjusted_offset, cx, cy, 32)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return HoverTargetInfo::invalid();
 }
 
 } // namespace MapEditor::AppLogic

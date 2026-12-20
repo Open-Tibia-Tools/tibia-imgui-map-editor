@@ -6,6 +6,12 @@
 #include <span>
 
 namespace MapEditor {
+
+namespace Services {
+class ClientDataService;
+struct ViewSettings;
+} // namespace Services
+
 namespace AppLogic {
 class EditorSession;
 }
@@ -15,11 +21,13 @@ namespace Selection {
 
 /**
  * Handles the business logic for Lasso Selection.
- * Calculates which tiles fall within a user-drawn polygon and applies selection.
+ * Projects tiles per-floor with exact parallax, tests full tile-polygon
+ * overlap (center, 4 corners, vertices inside tile, edge intersections),
+ * respects floor scope & ViewSettings toggles, and emits a
+ * single SelectionService::BatchScope notification.
  */
 class LassoSelectionProcessor {
 public:
-  // Enum to define selection behavior explicitly
   enum class SelectionMode {
     Replace, // Clear existing and select new
     Add,     // Add new to existing (Union)
@@ -27,23 +35,25 @@ public:
   };
 
   /**
-   * Processes the lasso selection.
-   *
-   * @param session The editor session (for SelectionService access).
-   * @param camera The coordinate transformer (decoupled from concrete Camera).
-   * @param selection_settings Settings determining floor scope.
-   * @param polygon_points The screen coordinates of the lasso polygon.
-   * @param mode The selection mode (Replace, Add, Subtract).
+   * Process lasso selection for screen-space polygon_points.
+   * When view_settings or client_data are nullptr, falls back to session values.
    */
   static void process(AppLogic::EditorSession *session,
                       const Domain::ICoordinateTransformer &camera,
                       const Domain::SelectionSettings *selection_settings,
                       std::span<const glm::vec2> polygon_points,
-                      SelectionMode mode);
+                      SelectionMode mode,
+                      const Services::ViewSettings *view_settings = nullptr,
+                      const Services::ClientDataService *client_data = nullptr);
 
 private:
-  static bool isPointInPolygon(const glm::vec2 &point,
-                               std::span<const glm::vec2> polygon);
+  [[nodiscard]] static bool
+  isPointInPolygon(const glm::vec2 &point,
+                   std::span<const glm::vec2> polygon) noexcept;
+
+  [[nodiscard]] static bool
+  doesTileIntersectPolygon(const glm::vec2 &tile_tl, float tile_size,
+                           std::span<const glm::vec2> polygon) noexcept;
 };
 
 } // namespace Selection
