@@ -1,15 +1,15 @@
 #include "MapEditingService.h"
 
 #include <algorithm>
-#include <unordered_map>
 #include <unordered_set>
 
-#include <spdlog/spdlog.h>
-
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
@@ -18,245 +18,459 @@ namespace MapEditor::Services {
 
 using namespace Domain::Selection;
 
+namespace {
+
+Domain::Position offsetPosition(const Domain::Position &pos, int32_t dx,
+                                int32_t dy, int16_t dz) noexcept {
+  return Domain::Position{pos.x + dx, pos.y + dy,
+                          static_cast<int16_t>(pos.z + dz)};
+}
+
+void sortReverseDeltaOrder(std::vector<Domain::Position> &positions, int32_t dx,
+                           int32_t dy, int16_t dz) {
+  std::sort(positions.begin(), positions.end());
+  positions.erase(std::unique(positions.begin(), positions.end()),
+                  positions.end());
+
+  std::sort(positions.begin(), positions.end(),
+            [dx, dy, dz](const Domain::Position &a, const Domain::Position &b) {
+              const int64_t proj_a = static_cast<int64_t>(a.x) * dx +
+                                     static_cast<int64_t>(a.y) * dy +
+                                     static_cast<int64_t>(a.z) * dz;
+              const int64_t proj_b = static_cast<int64_t>(b.x) * dx +
+                                     static_cast<int64_t>(b.y) * dy +
+                                     static_cast<int64_t>(b.z) * dz;
+              if (proj_a != proj_b) {
+                return proj_a > proj_b;
+              }
+              return b < a;
+            });
+}
+
+bool isTrackedBorderItem(const Domain::Item *item,
+                         const ::MapEditor::Brushes::BrushRegistry *registry) {
+  if (!item) return false;
+  const uint16_t sid = item->getServerId();
+  if (registry) {
+    for (auto *b : registry->getBrushesForItem(sid)) {
+      if (const auto *gb = dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(b);
+          gb && gb->isBorderItem(sid)) {
+        return true;
+      }
+    }
+  }
+  return Services::Selection::SelectionService::isBorderLayerItem(item);
+}
+
+void appendNeighbors(const Domain::ChunkedMap &map,
+                     const std::vector<Domain::Position> &centers,
+                     std::vector<Domain::Position> &out) {
+  std::unordered_set<Domain::Position> unique_positions(out.begin(), out.end());
+  for (const auto &center : centers) {
+    for (int32_t ny = -1; ny <= 1; ++ny) {
+      for (int32_t nx = -1; nx <= 1; ++nx) {
+        const int64_t px = static_cast<int64_t>(center.x) + nx;
+        const int64_t py = static_cast<int64_t>(center.y) + ny;
+        if (px < 0 || py < 0 ||
+            (map.getWidth() > 0 && px >= static_cast<int64_t>(map.getWidth())) ||
+            (map.getHeight() > 0 && py >= static_cast<int64_t>(map.getHeight())))
+          continue;
+        const Domain::Position p{static_cast<int32_t>(px), static_cast<int32_t>(py), center.z};
+        if (unique_positions.insert(p).second) out.push_back(p);
+      }
+    }
+  }
+}
+
+} // namespace
+
+bool MapEditingService::isWithinMapBounds(const Domain::ChunkedMap &map,
+                                          int64_t x, int64_t y, int64_t z) noexcept {
+  if (x < 0 || y < 0 || z < Domain::ChunkedMap::FLOOR_MIN ||
+      z > Domain::ChunkedMap::FLOOR_MAX) return false;
+  if (map.getWidth() > 0 && x >= static_cast<int64_t>(map.getWidth())) return false;
+  if (map.getHeight() > 0 && y >= static_cast<int64_t>(map.getHeight())) return false;
+  return true;
+}
+
 bool MapEditingService::moveItems(
     Domain::ChunkedMap *map,
     Services::Selection::SelectionService &selection_service,
-    Domain::History::HistoryManager &history_manager, int32_t dx, int32_t dy) {
+    Domain::History::HistoryManager &history_manager,
+    const Domain::Position &delta, const MoveOptions &options) {
+  return moveItems(map, selection_service, history_manager, delta.x, delta.y,
+                   delta.z, options);
+}
 
-  if (!map || selection_service.isEmpty() || (dx == 0 && dy == 0)) {
+bool MapEditingService::moveItems(
+    Domain::ChunkedMap *map,
+    Services::Selection::SelectionService &selection_service,
+    Domain::History::HistoryManager &history_manager, int32_t dx, int32_t dy,
+    int16_t dz, const MoveOptions &options) {
+  if (!map || selection_service.isEmpty() || (dx == 0 && dy == 0 && dz == 0)) {
     return false;
   }
 
-  auto entries = selection_service.getAllEntries();
+  const auto entries = selection_service.getAllEntries();
+  MovePlan plan = buildMovePlan(*map, entries, dx, dy, dz);
 
-  // Start history operation (with selection state)
+  if (plan.ground_sources.empty() && plan.item_sources.empty() &&
+      plan.creature_sources.empty() && plan.spawn_sources.empty()) {
+    return false;
+  }
+
+  const bool will_borderize =
+      options.borderize_drag && static_cast<bool>(options.on_borderize_tiles) &&
+      options.borderize_drag_threshold > 0 &&
+      plan.unique_source_tile_count <
+          static_cast<size_t>(options.borderize_drag_threshold);
+
   history_manager.beginOperation("Move items",
                                  Domain::History::ActionType::Other,
                                  &selection_service);
 
-  collectAffectedTiles(entries, dx, dy, map, history_manager);
+  recordAffectedBefore(plan, map, history_manager, will_borderize);
 
-  MoveContext ctx{};
-  extractMovables(entries, dx, dy, map, ctx);
-  insertMovables(map, ctx);
+  MoveResult result;
+  result.kept_entries = std::move(plan.kept_entries);
+  executeMoves(plan, dx, dy, dz, options.merge_move, options.brush_registry, map,
+               result);
 
-  bool has_moves = !ctx.moved_info.empty() || !ctx.pending_creatures.empty() ||
-                   !ctx.pending_spawns.empty();
-
-  if (has_moves) {
-    history_manager.endOperation(map, &selection_service);
-    updateSelectionAfterMove(selection_service, ctx);
-    return true;
-  } else {
+  if (!result.has_moves) {
     history_manager.cancelOperation();
     return false;
   }
-}
 
-void MapEditingService::collectAffectedTiles(
-    const std::vector<Domain::Selection::SelectionEntry> &entries, int32_t dx,
-    int32_t dy, Domain::ChunkedMap *map,
-    Domain::History::HistoryManager &history_manager) {
-  // Collect all unique tile positions that will be affected
-  std::unordered_set<uint64_t> affected_tiles;
-  for (const auto &entry : entries) {
-    Domain::Position from_pos = entry.getPosition();
-    Domain::Position to_pos = from_pos;
-    to_pos.x += dx;
-    to_pos.y += dy;
-    affected_tiles.insert(from_pos.pack());
-    affected_tiles.insert(to_pos.pack());
+  std::vector<Domain::Position> affected_vec(result.actual_affected.begin(),
+                                             result.actual_affected.end());
+
+  if (will_borderize && !affected_vec.empty()) {
+    options.on_borderize_tiles(affected_vec);
   }
 
-  // Record BEFORE states for all affected tiles
-  for (uint64_t packed : affected_tiles) {
-    Domain::Position tile_pos = Domain::Position::unpack(packed);
-    history_manager.recordTileBefore(tile_pos, map->getTile(tile_pos));
+  // Update selection BEFORE endOperation so Undo/Redo AFTER snapshot captures
+  // the final moved (and post-borderize) positions and stack indices.
+  updateSelectionAfterMove(map, selection_service, result);
+  history_manager.endOperation(map, &selection_service);
+
+  if (options.out_affected_tiles) {
+    if (will_borderize) {
+      appendNeighbors(*map, affected_vec, *options.out_affected_tiles);
+    } else {
+      options.out_affected_tiles->insert(options.out_affected_tiles->end(),
+                                         affected_vec.begin(),
+                                         affected_vec.end());
+    }
   }
+
+  return true;
 }
 
-void MapEditingService::extractMovables(
-    const std::vector<Domain::Selection::SelectionEntry> &entries, int32_t dx,
-    int32_t dy, Domain::ChunkedMap *map, MoveContext &ctx) {
-
-  // Group by source tile for efficient extraction
-  using ItemToMove = std::pair<const Domain::Item *, Domain::Position>;
-  using TileItemsMap = std::unordered_map<uint64_t, std::vector<ItemToMove>>;
-  TileItemsMap items_by_tile;
-  items_by_tile.reserve(entries.size());
-
-  std::vector<std::pair<Domain::Position, Domain::Position>>
-      creature_moves; // from, to
-  std::vector<std::pair<Domain::Position, Domain::Position>>
-      spawn_moves; // from, to
+MapEditingService::MovePlan MapEditingService::buildMovePlan(
+    const Domain::ChunkedMap &map,
+    const std::vector<SelectionEntry> &entries, int32_t dx, int32_t dy,
+    int16_t dz) {
+  MovePlan plan;
+  std::unordered_set<Domain::Position> unique_sources;
 
   for (const auto &entry : entries) {
-    Domain::Position from_pos = entry.getPosition();
-    Domain::Position to_pos = from_pos;
-    to_pos.x += dx;
-    to_pos.y += dy;
+    if (!entry.isValid()) {
+      continue;
+    }
+
+    const Domain::Position &from = entry.getPosition();
+    const int64_t dest_x = static_cast<int64_t>(from.x) + dx;
+    const int64_t dest_y = static_cast<int64_t>(from.y) + dy;
+    const int64_t dest_z = static_cast<int64_t>(from.z) + dz;
+
+    if (!isWithinMapBounds(map, dest_x, dest_y, dest_z)) {
+      plan.kept_entries.push_back(entry);
+      continue;
+    }
+
+    const Domain::Position to{static_cast<int32_t>(dest_x),
+                              static_cast<int32_t>(dest_y),
+                              static_cast<int16_t>(dest_z)};
+
+    unique_sources.insert(from);
+    plan.candidate_affected.insert(from);
+    plan.candidate_affected.insert(to);
 
     switch (entry.getType()) {
     case EntityType::Ground:
-    case EntityType::Item: {
-      const Domain::Item *item_ptr =
-          static_cast<const Domain::Item *>(entry.entity_ptr);
-      if (item_ptr) {
-        items_by_tile[from_pos.pack()].push_back({item_ptr, to_pos});
-      }
+      plan.ground_sources.push_back(from);
       break;
-    }
-    case EntityType::Creature: {
-      creature_moves.push_back({from_pos, to_pos});
+    case EntityType::Item:
+      plan.item_sources[from].push_back(entry.getStackIndex());
       break;
-    }
-    case EntityType::Spawn: {
-      spawn_moves.push_back({from_pos, to_pos});
+    case EntityType::Creature:
+      plan.creature_sources.push_back(from);
       break;
-    }
+    case EntityType::Spawn:
+      plan.spawn_sources.push_back(from);
+      break;
     }
   }
 
-  // Extract all items from source tiles (PHASE 1)
-  for (auto &[tile_key, item_list] : items_by_tile) {
-    Domain::Position from_pos = Domain::Position::unpack(tile_key);
-    Domain::Tile *from_tile = map->getTile(from_pos);
-    if (!from_tile)
-      continue;
+  plan.unique_source_tile_count = unique_sources.size();
+  sortReverseDeltaOrder(plan.ground_sources, dx, dy, dz);
+  sortReverseDeltaOrder(plan.creature_sources, dx, dy, dz);
+  sortReverseDeltaOrder(plan.spawn_sources, dx, dy, dz);
+  return plan;
+}
 
-    // Separate ground items from regular items
-    std::vector<std::pair<size_t, Domain::Position>>
-        indexed_items; // index, destination
-
-    for (const auto &[item_ptr, to_pos] : item_list) {
-      // Check if it's ground
-      if (from_tile->getGround() == item_ptr) {
-        auto ground = from_tile->removeGround();
-        if (ground) {
-          ctx.pending_items.push_back(
-              {from_pos, to_pos, std::move(ground), true});
-        }
-        continue;
-      }
-
-      // Find index in items vector using std::ranges
-      auto &items = from_tile->getItems();
-      // Using C++20 iterator based find_if
-      auto it = std::find_if(items.begin(), items.end(),
-                             [&](const std::unique_ptr<Domain::Item> &item) {
-                               return item.get() == item_ptr;
-                             });
-
-      if (it != items.end()) {
-        size_t index = std::distance(items.begin(), it);
-        indexed_items.push_back({index, to_pos});
-      }
-    }
-
-    // Sort by index descending to remove from back first (preserves indices)
-    std::sort(indexed_items.begin(), indexed_items.end(),
-              [](const auto &a, const auto &b) { return a.first > b.first; });
-
-    for (const auto &[idx, to_pos] : indexed_items) {
-      auto moved = from_tile->removeItem(idx);
-      if (moved) {
-        ctx.pending_items.push_back(
-            {from_pos, to_pos, std::move(moved), false});
-      }
-    }
-  }
-
-  // Extract all creatures
-  for (const auto &[from_pos, to_pos] : creature_moves) {
-    Domain::Tile *from_tile = map->getTile(from_pos);
-    if (from_tile && from_tile->hasCreature()) {
-      auto creature = from_tile->removeCreature();
-      if (creature) {
-        ctx.pending_creatures.push_back(
-            {from_pos, to_pos, std::move(creature)});
-      }
-    }
-  }
-
-  // Extract all spawns
-  for (const auto &[from_pos, to_pos] : spawn_moves) {
-    Domain::Tile *from_tile = map->getTile(from_pos);
-    if (from_tile && from_tile->hasSpawn()) {
-      auto spawn = from_tile->removeSpawn();
-      if (spawn) {
-        map->notifySpawnChange(from_pos, false);
-        ctx.pending_spawns.push_back({from_pos, to_pos, std::move(spawn)});
-      }
+void MapEditingService::recordAffectedBefore(
+    const MovePlan &plan, Domain::ChunkedMap *map,
+    Domain::History::HistoryManager &history, bool include_neighbors) {
+  for (const auto &pos : plan.candidate_affected) {
+    if (include_neighbors) {
+      history.recordTileAndNeighborsBefore(map, pos);
+    } else {
+      history.recordTileBefore(pos, map->getTile(pos));
     }
   }
 }
 
-void MapEditingService::insertMovables(Domain::ChunkedMap *map,
-                                       MoveContext &ctx) {
-  // PHASE 2: Insert all items into destination tiles
-  // IMPORTANT: Save raw pointers and server IDs BEFORE moving, for selection
-  // update
+void MapEditingService::executeMoves(
+    const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry, Domain::ChunkedMap *map,
+    MoveResult &result) {
+  auto recordTrackedItem = [brush_registry](TrackedTileItems &tracked,
+                                            const Domain::Item *item) {
+    if (!item) {
+      return;
+    }
+    const uint16_t sid = item->getServerId();
+    if (isTrackedBorderItem(item, brush_registry)) {
+      ++tracked.border_counts[sid];
+    } else {
+      tracked.non_borders.push_back({item, sid});
+    }
+  };
+  // 1. Ground moves in reverse-delta order so adjacent tiles vacate cleanly
+  //    and merge_move chains never destroy colliding grounds.
+  for (const auto &from_pos : plan.ground_sources) {
+    Domain::Tile *from_tile = map->getTile(from_pos);
+    if (!from_tile || !from_tile->hasGround()) {
+      continue;
+    }
+    const Domain::Position to_pos = offsetPosition(from_pos, dx, dy, dz);
+    Domain::Tile *to_tile = map->getOrCreateTile(to_pos);
+    if (!to_tile) {
+      continue;
+    }
 
-  for (auto &pending : ctx.pending_items) {
-    Domain::Tile *to_tile = map->getOrCreateTile(pending.to);
-    if (to_tile && pending.item) {
-      // Save info BEFORE moving
-      ctx.moved_info.push_back(
-          {pending.to,
-           pending.is_ground ? EntityType::Ground : EntityType::Item,
-           pending.item.get(), pending.item->getServerId()});
+    if (merge_move && to_tile->hasGround()) {
+      result.kept_entries.push_back(SelectionEntry::forGround(
+          from_pos, from_tile->getGround()->getServerId()));
+      continue;
+    }
 
-      if (pending.is_ground) {
-        to_tile->setGround(std::move(pending.item));
-      } else {
-        to_tile->addItem(std::move(pending.item));
+    auto ground = from_tile->removeGround();
+    if (ground) {
+      to_tile->setGround(std::move(ground));
+      result.moved_grounds.push_back(to_pos);
+      result.actual_affected.insert(from_pos);
+      result.actual_affected.insert(to_pos);
+      result.has_moves = true;
+    }
+  }
+
+  // 2. Stacked item moves: Phase 1 extracts per tile (remove descending,
+  //    store ascending so stack order is preserved), Phase 2 inserts ascending.
+  std::vector<PendingItemMove> pending_items;
+  for (const auto &[from_pos, raw_indices] : plan.item_sources) {
+    Domain::Tile *from_tile = map->getTile(from_pos);
+    if (!from_tile) {
+      continue;
+    }
+
+    std::vector<uint32_t> indices = raw_indices;
+    std::sort(indices.begin(), indices.end());
+    indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
+
+    const size_t item_count = from_tile->getItemCount();
+    indices.erase(
+        std::remove_if(indices.begin(), indices.end(),
+                       [item_count](uint32_t idx) { return idx >= item_count; }),
+        indices.end());
+    if (indices.empty()) {
+      continue;
+    }
+
+    const Domain::Position to_pos = offsetPosition(from_pos, dx, dy, dz);
+    Domain::Tile *to_tile = map->getOrCreateTile(to_pos);
+    std::vector<uint32_t> movable_indices;
+    movable_indices.reserve(indices.size());
+    for (uint32_t idx : indices) {
+      const Domain::Item *item = from_tile->getItem(idx);
+      if (!item) {
+        continue;
       }
-      spdlog::debug(
-          "[MapEditingService] Moved item from ({},{},{}) to ({},{},{})",
-          pending.from.x, pending.from.y, pending.from.z, pending.to.x,
-          pending.to.y, pending.to.z);
+      const Domain::ItemType *type = item->getType();
+      const bool blocked_by_merge =
+          type && type->isGround() && merge_move && to_tile && to_tile->hasGround();
+      if (!to_tile || blocked_by_merge) {
+        recordTrackedItem(result.tracked_items[from_pos], item);
+        continue;
+      }
+      movable_indices.push_back(idx);
+    }
+    if (movable_indices.empty()) {
+      continue;
+    }
+
+    std::vector<std::unique_ptr<Domain::Item>> extracted(movable_indices.size());
+    for (size_t j = movable_indices.size(); j-- > 0;) {
+      extracted[j] = from_tile->removeItem(movable_indices[j]);
+    }
+
+    for (size_t j = 0; j < extracted.size(); ++j) {
+      if (extracted[j]) {
+        pending_items.push_back(
+            {from_pos, to_pos, movable_indices[j], std::move(extracted[j])});
+      }
     }
   }
 
-  // Insert all creatures
-  for (auto &pending : ctx.pending_creatures) {
+  for (auto &pending : pending_items) {
+    if (!pending.item) {
+      continue;
+    }
     Domain::Tile *to_tile = map->getOrCreateTile(pending.to);
-    if (to_tile && !to_tile->hasCreature()) {
-      to_tile->setCreature(std::move(pending.creature));
-      spdlog::debug(
-          "[MapEditingService] Moved creature from ({},{},{}) to ({},{},{})",
-          pending.from.x, pending.from.y, pending.from.z, pending.to.x,
-          pending.to.y, pending.to.z);
+    const Domain::ItemType *type = pending.item->getType();
+    const bool blocked_by_merge =
+        type && type->isGround() && merge_move && to_tile && to_tile->hasGround();
+    if (!to_tile || blocked_by_merge) {
+      if (Domain::Tile *from_tile = map->getOrCreateTile(pending.from)) {
+        const size_t insert_idx =
+            std::min<size_t>(pending.original_index, from_tile->getItemCount());
+        recordTrackedItem(result.tracked_items[pending.from], pending.item.get());
+        from_tile->insertItem(insert_idx, std::move(pending.item));
+      }
+      continue;
+    }
+
+    if (type && type->isGround()) {
+      to_tile->setGround(std::move(pending.item));
+      result.moved_grounds.push_back(pending.to);
+    } else {
+      recordTrackedItem(result.tracked_items[pending.to], pending.item.get());
+      to_tile->addItem(std::move(pending.item));
+    }
+
+    result.actual_affected.insert(pending.from);
+    result.actual_affected.insert(pending.to);
+    result.has_moves = true;
+  }
+
+  // 3. Creature moves in reverse-delta order
+  for (const auto &from_pos : plan.creature_sources) {
+    Domain::Tile *from_tile = map->getTile(from_pos);
+    if (!from_tile || !from_tile->hasCreature()) {
+      continue;
+    }
+    const Domain::Position to_pos = offsetPosition(from_pos, dx, dy, dz);
+    Domain::Tile *to_tile = map->getOrCreateTile(to_pos);
+    if (!to_tile) {
+      continue;
+    }
+
+    if (merge_move && to_tile->hasCreature()) {
+      result.kept_entries.push_back(SelectionEntry::forCreature(from_pos));
+      continue;
+    }
+
+    auto creature = from_tile->removeCreature();
+    if (creature) {
+      creature->setPosition(to_pos);
+      to_tile->setCreature(std::move(creature));
+      result.moved_creatures.push_back(to_pos);
+      result.actual_affected.insert(from_pos);
+      result.actual_affected.insert(to_pos);
+      result.has_moves = true;
     }
   }
 
-  // Insert all spawns
-  for (auto &pending : ctx.pending_spawns) {
-    Domain::Tile *to_tile = map->getOrCreateTile(pending.to);
-    if (to_tile && !to_tile->hasSpawn()) {
-      pending.spawn->position = pending.to;
-      to_tile->setSpawn(std::move(pending.spawn));
-      map->notifySpawnChange(pending.to, true);
-      spdlog::debug(
-          "[MapEditingService] Moved spawn from ({},{},{}) to ({},{},{})",
-          pending.from.x, pending.from.y, pending.from.z, pending.to.x,
-          pending.to.y, pending.to.z);
+  // 4. Spawn moves in reverse-delta order (always notifySpawnChange!)
+  for (const auto &from_pos : plan.spawn_sources) {
+    Domain::Tile *from_tile = map->getTile(from_pos);
+    if (!from_tile || !from_tile->hasSpawn()) {
+      continue;
+    }
+    const Domain::Position to_pos = offsetPosition(from_pos, dx, dy, dz);
+    Domain::Tile *to_tile = map->getOrCreateTile(to_pos);
+    if (!to_tile) {
+      continue;
+    }
+
+    if (merge_move && to_tile->hasSpawn()) {
+      result.kept_entries.push_back(SelectionEntry::forSpawn(from_pos));
+      continue;
+    }
+
+    auto spawn = from_tile->removeSpawn();
+    if (spawn) {
+      map->notifySpawnChange(from_pos, false);
+      if (to_tile->hasSpawn()) {
+        map->notifySpawnChange(to_pos, false);
+      }
+      spawn->position = to_pos;
+      to_tile->setSpawn(std::move(spawn));
+      map->notifySpawnChange(to_pos, true);
+      result.moved_spawns.push_back(to_pos);
+      result.actual_affected.insert(from_pos);
+      result.actual_affected.insert(to_pos);
+      result.has_moves = true;
     }
   }
 }
 
 void MapEditingService::updateSelectionAfterMove(
+    const Domain::ChunkedMap *map,
     Services::Selection::SelectionService &selection_service,
-    const MoveContext &ctx) {
-  // Update selection to new positions using saved info
+    const MoveResult &result) {
+  Services::Selection::SelectionService::BatchScope batch(selection_service);
   selection_service.clear();
-  for (const auto &info : ctx.moved_info) {
-    EntityId new_id;
-    new_id.position = info.position;
-    new_id.type = info.type;
-    new_id.local_id = reinterpret_cast<uint64_t>(info.ptr);
-    selection_service.addEntity(
-        SelectionEntry{new_id, info.ptr, info.server_id});
+
+  for (const auto &entry : result.kept_entries) selection_service.addEntity(entry);
+
+  for (const auto &pos : result.moved_grounds) {
+    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasGround())
+      selection_service.addEntity(SelectionEntry::forGround(pos, tile->getGround()->getServerId()));
+  }
+
+  for (const auto &[pos, tracked_const] : result.tracked_items) {
+    const Domain::Tile *tile = map->getTile(pos);
+    if (!tile || (tracked_const.non_borders.empty() && tracked_const.border_counts.empty())) continue;
+    TrackedTileItems tracked = tracked_const;
+    const auto &items = tile->getItems();
+    for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
+      const Domain::Item *item = items[idx].get();
+      if (!item) continue;
+      const uint16_t sid = item->getServerId();
+      auto match = std::find_if(tracked.non_borders.begin(), tracked.non_borders.end(),
+          [item, sid](const TrackedItemRef &ref) { return ref.ptr == item && ref.server_id == sid; });
+      if (match != tracked.non_borders.end()) {
+        selection_service.addEntity(SelectionEntry::forItem(pos, idx, sid));
+        tracked.non_borders.erase(match);
+        continue;
+      }
+      if (auto it = tracked.border_counts.find(sid); it != tracked.border_counts.end() && it->second > 0) {
+        selection_service.addEntity(SelectionEntry::forItem(pos, idx, sid));
+        --it->second;
+      }
+    }
+  }
+
+  for (const auto &pos : result.moved_creatures) {
+    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasCreature())
+      selection_service.addEntity(SelectionEntry::forCreature(pos));
+  }
+
+  for (const auto &pos : result.moved_spawns) {
+    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasSpawn())
+      selection_service.addEntity(SelectionEntry::forSpawn(pos));
   }
 }
 

@@ -8,7 +8,10 @@ namespace Services {
 void ViewSettings::loadFromConfig(const ConfigService &config) {
   // Core Display
   show_grid = config.get<bool>("view.show_grid", true);
-  show_all_floors = config.get<bool>("view.show_all_floors", false);
+  show_all_floors = config.get<bool>("view.show_all_floors", true);
+  floor_visibility_mode = Core::sanitizeFloorVisibilityMode(
+      config.get<int>("view.floor_visibility_mode",
+                      static_cast<int>(Core::FloorVisibilityMode::ClientVisible)));
   ghost_items = config.get<bool>("view.ghost_items", false);
   ghost_higher_floors = config.get<bool>("view.ghost_higher_floors", false);
   ghost_lower_floors = config.get<bool>("view.ghost_lower_floors", false);
@@ -76,6 +79,8 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   // Core Display
   config.set("view.show_grid", show_grid);
   config.set("view.show_all_floors", show_all_floors);
+  config.set("view.floor_visibility_mode",
+             static_cast<int>(floor_visibility_mode));
   config.set("view.ghost_items", ghost_items);
   config.set("view.ghost_higher_floors", ghost_higher_floors);
   config.set("view.ghost_lower_floors", ghost_lower_floors);

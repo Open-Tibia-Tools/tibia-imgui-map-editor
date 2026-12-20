@@ -2,10 +2,8 @@
 #include "IPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 
-
 namespace MapEditor::Domain {
 class ChunkedMap;
-struct Creature;
 }
 
 namespace MapEditor::Services::Preview {
@@ -13,8 +11,8 @@ namespace MapEditor::Services::Preview {
 /**
  * Preview provider for drag operations.
  *
- * Extracts selected items/tiles from the map and provides
- * them as preview data following the cursor with an offset.
+ * Extracts only the selected pointer-free entities from the map, deduplicated
+ * per tile and preserving ascending item stack order, following the cursor.
  */
 class DragPreviewProvider : public IPreviewProvider {
 public:
@@ -45,13 +43,10 @@ private:
   PreviewBounds bounds_;
 
   void buildPreview();
-  void addTileItems(const Domain::Position &pos);
-  void addSingleItem(const Domain::Position &pos, const Domain::Item *item);
-  void addCreature(const Domain::Position &pos, const Domain::Creature *creature);
-  void addSpawn(const Domain::Position &pos);
 
-  Domain::Position relativeToDragStart(const Domain::Position &pos) const {
-    return {static_cast<int16_t>(pos.x - dragStartPos_.x), static_cast<int16_t>(pos.y - dragStartPos_.y), static_cast<int16_t>(pos.z - dragStartPos_.z)};
+  Domain::Position relativeToDragStart(const Domain::Position &pos) const noexcept {
+    return Domain::Position{pos.x - dragStartPos_.x, pos.y - dragStartPos_.y,
+                            static_cast<int16_t>(pos.z - dragStartPos_.z)};
   }
 };
 

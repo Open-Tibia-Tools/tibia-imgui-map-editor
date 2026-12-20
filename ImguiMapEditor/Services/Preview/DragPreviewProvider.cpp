@@ -5,8 +5,21 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include <algorithm>
+#include <unordered_map>
 
 namespace MapEditor::Services::Preview {
+
+namespace {
+
+struct TilePreviewGroup {
+  bool has_ground = false;
+  std::vector<uint32_t> item_indices;
+  bool has_creature = false;
+  bool has_spawn = false;
+};
+
+} // namespace
 
 DragPreviewProvider::DragPreviewProvider(
     const Selection::SelectionService &selectionService,
@@ -43,147 +56,99 @@ void DragPreviewProvider::buildPreview() {
     return;
   }
 
-  bool first = true;
-  auto entries = selection_service_->getAllEntries();
+  using Domain::Selection::EntityType;
+  const auto entries = selection_service_->getAllEntries();
+
+  std::unordered_map<Domain::Position, TilePreviewGroup> groups;
+  groups.reserve(selection_service_->getUniqueTileCount());
 
   for (const auto &entry : entries) {
-    // Use entity type from new SelectionEntry
-    auto type = entry.getType();
+    if (!entry.isValid()) {
+      continue;
+    }
+    auto &group = groups[entry.getPosition()];
+    switch (entry.getType()) {
+    case EntityType::Ground:
+      group.has_ground = true;
+      break;
+    case EntityType::Item:
+      group.item_indices.push_back(entry.getStackIndex());
+      break;
+    case EntityType::Creature:
+      group.has_creature = true;
+      break;
+    case EntityType::Spawn:
+      group.has_spawn = true;
+      break;
+    }
+  }
 
-    if (type == Domain::Selection::EntityType::Ground) {
-      // Ground selection means whole tile - add all items on tile
-      addTileItems(entry.getPosition());
-    } else if (type == Domain::Selection::EntityType::Item) {
-      // Item selection - add single item
-      if (entry.entity_ptr) {
-        auto *item = static_cast<const Domain::Item *>(entry.entity_ptr);
-        addSingleItem(entry.getPosition(), item);
+  tiles_.reserve(groups.size());
+  bool first = true;
+
+  for (auto &[pos, group] : groups) {
+    const Domain::Tile *tile = map_->getTile(pos);
+    if (!tile) {
+      continue;
+    }
+
+    PreviewTileData preview_tile;
+    preview_tile.relativePosition = relativeToDragStart(pos);
+
+    // Ground previews ground ONLY (never duplicates unselected stacked items).
+    if (group.has_ground && tile->hasGround()) {
+      if (const Domain::Item *ground = tile->getGround()) {
+        preview_tile.addItem(ground->getServerId(),
+                             static_cast<uint16_t>(ground->getSubtype()));
       }
-    } else if (type == Domain::Selection::EntityType::Creature) {
-      // Creature selection - add creature outfit
-      if (entry.entity_ptr) {
-        auto *creature = static_cast<const Domain::Creature *>(entry.entity_ptr);
-        addCreature(entry.getPosition(), creature);
+    }
+
+    // Selected stacked items previewed once each in ascending stack order.
+    if (!group.item_indices.empty()) {
+      std::sort(group.item_indices.begin(), group.item_indices.end());
+      group.item_indices.erase(
+          std::unique(group.item_indices.begin(), group.item_indices.end()),
+          group.item_indices.end());
+
+      const size_t item_count = tile->getItemCount();
+      for (uint32_t idx : group.item_indices) {
+        if (idx >= item_count) {
+          continue;
+        }
+        if (const Domain::Item *item = tile->getItem(idx)) {
+          preview_tile.addItem(item->getServerId(),
+                               static_cast<uint16_t>(item->getSubtype()));
+        }
       }
-    } else if (type == Domain::Selection::EntityType::Spawn) {
-      // Spawn selection - add spawn indicator
-      addSpawn(entry.getPosition());
+    }
+
+    if (group.has_creature && tile->hasCreature()) {
+      if (const Domain::Creature *creature = tile->getCreature()) {
+        preview_tile.creature_name = creature->name;
+        preview_tile.creature_direction =
+            static_cast<uint8_t>(creature->direction);
+      }
+    }
+
+    if (group.has_spawn && tile->hasSpawn()) {
+      if (const Domain::Spawn *spawn = tile->getSpawn()) {
+        preview_tile.has_spawn = true;
+        preview_tile.spawn_radius = spawn->radius;
+      }
+    }
+
+    if (!preview_tile.empty()) {
+      if (first) {
+        bounds_.minX = bounds_.maxX = preview_tile.relativePosition.x;
+        bounds_.minY = bounds_.maxY = preview_tile.relativePosition.y;
+        bounds_.minZ = bounds_.maxZ = preview_tile.relativePosition.z;
+        first = false;
+      } else {
+        bounds_.expand(preview_tile.relativePosition);
+      }
+      tiles_.push_back(std::move(preview_tile));
     }
   }
-
-  // Build bounds from tiles
-  for (const auto &tile : tiles_) {
-    if (first) {
-      bounds_.minX = bounds_.maxX = tile.relativePosition.x;
-      bounds_.minY = bounds_.maxY = tile.relativePosition.y;
-      bounds_.minZ = bounds_.maxZ = tile.relativePosition.z;
-      first = false;
-    } else {
-      bounds_.expand(tile.relativePosition);
-    }
-  }
-}
-
-void DragPreviewProvider::addTileItems(const Domain::Position &pos) {
-  auto *tile = map_->getTile(pos);
-  if (!tile)
-    return;
-
-  Domain::Position relPos = relativeToDragStart(pos);
-
-  PreviewTileData previewTile;
-  previewTile.relativePosition = relPos;
-
-  // Add ground
-  if (tile->hasGround()) {
-    const auto *ground = tile->getGround();
-    if (ground) {
-      previewTile.addItem(ground->getServerId(),
-                          static_cast<uint16_t>(ground->getSubtype()));
-    }
-  }
-
-  // Add all items
-  for (const auto &itemPtr : tile->getItems()) {
-    if (itemPtr) {
-      previewTile.addItem(itemPtr->getServerId(),
-                          static_cast<uint16_t>(itemPtr->getSubtype()));
-    }
-  }
-
-  if (!previewTile.empty()) {
-    tiles_.push_back(std::move(previewTile));
-  }
-}
-
-void DragPreviewProvider::addSingleItem(const Domain::Position &pos,
-                                        const Domain::Item *item) {
-  if (!item)
-    return;
-
-  Domain::Position relPos = relativeToDragStart(pos);
-
-  // Check if tile already exists at this position
-  for (auto &existingTile : tiles_) {
-    if (existingTile.relativePosition.x == relPos.x &&
-        existingTile.relativePosition.y == relPos.y &&
-        existingTile.relativePosition.z == relPos.z) {
-      existingTile.addItem(item->getServerId(),
-                           static_cast<uint16_t>(item->getSubtype()));
-      return;
-    }
-  }
-
-  // Create new tile
-  PreviewTileData previewTile;
-  previewTile.relativePosition = relPos;
-  previewTile.addItem(item->getServerId(),
-                      static_cast<uint16_t>(item->getSubtype()));
-  tiles_.push_back(std::move(previewTile));
-}
-
-void DragPreviewProvider::addCreature(const Domain::Position &pos,
-                                      const Domain::Creature *creature) {
-  if (!creature)
-    return;
-
-  Domain::Position relPos = relativeToDragStart(pos);
-
-  // Check if tile already exists at this position
-  for (auto &existingTile : tiles_) {
-    if (existingTile.relativePosition.x == relPos.x &&
-        existingTile.relativePosition.y == relPos.y &&
-        existingTile.relativePosition.z == relPos.z) {
-      existingTile.creature_name = creature->name;
-      return;
-    }
-  }
-
-  // Create new tile with creature name
-  PreviewTileData previewTile;
-  previewTile.relativePosition = relPos;
-  previewTile.creature_name = creature->name;
-  tiles_.push_back(std::move(previewTile));
-}
-
-void DragPreviewProvider::addSpawn(const Domain::Position &pos) {
-  Domain::Position relPos = relativeToDragStart(pos);
-
-  // Check if tile already exists at this position
-  for (auto &existingTile : tiles_) {
-    if (existingTile.relativePosition.x == relPos.x &&
-        existingTile.relativePosition.y == relPos.y &&
-        existingTile.relativePosition.z == relPos.z) {
-      existingTile.has_spawn = true;
-      return;
-    }
-  }
-
-  // Create new tile with spawn indicator
-  PreviewTileData previewTile;
-  previewTile.relativePosition = relPos;
-  previewTile.has_spawn = true;
-  tiles_.push_back(std::move(previewTile));
 }
 
 } // namespace MapEditor::Services::Preview

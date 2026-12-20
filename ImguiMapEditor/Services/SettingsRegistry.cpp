@@ -1,11 +1,76 @@
 #include "Services/SettingsRegistry.h"
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdio>
 #include <spdlog/spdlog.h>
+#include <string>
+#include <string_view>
 
 namespace {
 
 // Config keys for SelectionSettings persistence
-constexpr const char* kSelectionFloorScopeKey = "selection.floor_scope";
-constexpr const char* kSelectionUsePixelPerfectKey = "selection.use_pixel_perfect";
+constexpr const char *kSelectionFloorScopeKey = "selection.floor_scope";
+constexpr const char *kSelectionUsePixelPerfectKey =
+    "selection.use_pixel_perfect";
+constexpr const char *kSelectionCompensatedKey = "selection.compensated";
+constexpr const char *kSelectionBorderIsGroundKey =
+    "selection.border_is_ground";
+constexpr const char *kSelectionMergeMoveKey = "selection.merge_move";
+constexpr const char *kSelectionMergePasteKey = "selection.merge_paste";
+constexpr const char *kSelectionBorderizeDragKey = "selection.borderize_drag";
+constexpr const char *kSelectionBorderizeDragThresholdKey =
+    "selection.borderize_drag_threshold";
+constexpr const char *kSelectionBorderizePasteKey =
+    "selection.borderize_paste";
+constexpr const char *kSelectionHoverHighlightKey =
+    "selection.hover_highlight";
+constexpr const char *kSelectionHoverHighlightColorKey =
+    "selection.hover_highlight_color";
+constexpr const char *kSelectionHoverHighlightHatchKey =
+    "selection.hover_highlight_hatch";
+constexpr const char *kSelectionHoverHighlightHatchOpacityKey =
+    "selection.hover_highlight_hatch_opacity";
+constexpr const char *kSelectionHoverHighlightHatchSyncKey =
+    "selection.hover_highlight_hatch_sync_color";
+constexpr const char *kSelectionHoverHighlightHatchColorKey =
+    "selection.hover_highlight_hatch_color";
+constexpr const char *kSelectionMagicWandModeKey = "selection.magic_wand_mode";
+constexpr const char *kSelectionMagicWandConstrainToRoomKey =
+    "selection.magic_wand_constrain_to_room";
+constexpr const char *kSelectionMagicWandVisualSimilarityKey =
+    "selection.magic_wand_visual_similarity";
+constexpr const char *kSelectionMagicWandVisualSimilarityThresholdKey =
+    "selection.magic_wand_visual_similarity_threshold";
+
+std::string formatHexRgba(const std::array<float, 4> &rgba) {
+  auto toByte = [](float v) -> unsigned {
+    return static_cast<unsigned>(
+        std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255));
+  };
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", toByte(rgba[0]),
+                toByte(rgba[1]), toByte(rgba[2]), toByte(rgba[3]));
+  return std::string(buf);
+}
+
+bool parseHexRgba(std::string_view text, std::array<float, 4> &out) {
+  if (text.size() != 9 || text[0] != '#') {
+    return false;
+  }
+  std::array<float, 4> parsed{};
+  for (size_t i = 0; i < 4; ++i) {
+    unsigned int byte = 0;
+    const char *begin = text.data() + 1 + i * 2;
+    const auto res = std::from_chars(begin, begin + 2, byte, 16);
+    if (res.ec != std::errc{} || res.ptr != begin + 2) {
+      return false;
+    }
+    parsed[i] = static_cast<float>(byte) / 255.0f;
+  }
+  out = parsed;
+  return true;
+}
 
 } // namespace
 
@@ -28,15 +93,8 @@ bool SettingsRegistry::load() {
 
   view_settings_.loadFromConfig(*config_service_);
 
-  // SelectionSettings serialization (moved from Domain to break Domain→Services dependency)
-  {
-    int raw_scope = config_service_->get<int>(kSelectionFloorScopeKey,
-        static_cast<int>(Domain::SelectionFloorScope::CurrentFloor));
-    if (raw_scope >= 0 && raw_scope <= static_cast<int>(Domain::SelectionFloorScope::AllFloors)) {
-      selection_settings_.floor_scope = static_cast<Domain::SelectionFloorScope>(raw_scope);
-    }
-    selection_settings_.use_pixel_perfect = config_service_->get<bool>(kSelectionUsePixelPerfectKey, false);
-  }
+  // SelectionSettings serialization (handled here to avoid Domain -> Services)
+  loadSelectionSettings(*config_service_, selection_settings_);
 
   app_settings_.loadFromConfig(*config_service_);
 
@@ -49,16 +107,16 @@ bool SettingsRegistry::load() {
 }
 
 void SettingsRegistry::save() {
-  if (!config_service_) return;
+  if (!config_service_)
+    return;
 
   if (recent_locations_)
     recent_locations_->saveToConfig(*config_service_);
 
   view_settings_.saveToConfig(*config_service_);
 
-  // SelectionSettings serialization (moved from Domain to break Domain→Services dependency)
-  config_service_->set(kSelectionFloorScopeKey, static_cast<int>(selection_settings_.floor_scope));
-  config_service_->set(kSelectionUsePixelPerfectKey, selection_settings_.use_pixel_perfect);
+  // SelectionSettings serialization (handled here to avoid Domain -> Services)
+  saveSelectionSettings(*config_service_, selection_settings_);
 
   app_settings_.saveToConfig(*config_service_);
 
@@ -96,9 +154,7 @@ const AppSettings &SettingsRegistry::getAppSettings() const {
   return app_settings_;
 }
 
-OtbmSettings &SettingsRegistry::getOtbmSettings() {
-  return otbm_settings_;
-}
+OtbmSettings &SettingsRegistry::getOtbmSettings() { return otbm_settings_; }
 const OtbmSettings &SettingsRegistry::getOtbmSettings() const {
   return otbm_settings_;
 }
@@ -106,8 +162,97 @@ const OtbmSettings &SettingsRegistry::getOtbmSettings() const {
 Domain::SelectionSettings &SettingsRegistry::getSelectionSettings() {
   return selection_settings_;
 }
-const Domain::SelectionSettings &SettingsRegistry::getSelectionSettings() const {
+const Domain::SelectionSettings &
+SettingsRegistry::getSelectionSettings() const {
   return selection_settings_;
+}
+
+void SettingsRegistry::loadSelectionSettings(
+    const ConfigService &config, Domain::SelectionSettings &settings) {
+  const int raw_scope = config.get<int>(
+      kSelectionFloorScopeKey,
+      static_cast<int>(Domain::SelectionFloorScope::CurrentFloor));
+  if (raw_scope >= 0 &&
+      raw_scope <= static_cast<int>(Domain::SelectionFloorScope::AllFloors)) {
+    settings.floor_scope = static_cast<Domain::SelectionFloorScope>(raw_scope);
+  } else {
+    settings.floor_scope = Domain::SelectionFloorScope::CurrentFloor;
+  }
+
+  settings.use_pixel_perfect =
+      config.get<bool>(kSelectionUsePixelPerfectKey, false);
+  settings.compensated = config.get<bool>(kSelectionCompensatedKey, true);
+  settings.border_is_ground =
+      config.get<bool>(kSelectionBorderIsGroundKey, true);
+  settings.merge_move = config.get<bool>(kSelectionMergeMoveKey, false);
+  settings.merge_paste = config.get<bool>(kSelectionMergePasteKey, false);
+  settings.borderize_drag = config.get<bool>(kSelectionBorderizeDragKey, true);
+  settings.borderize_drag_threshold = std::clamp(
+      config.get<int>(kSelectionBorderizeDragThresholdKey, 6000), 1, 10000);
+  settings.borderize_paste =
+      config.get<bool>(kSelectionBorderizePasteKey, true);
+  settings.hover_highlight =
+      config.get<bool>(kSelectionHoverHighlightKey, false);
+  const std::string raw_hover_color =
+      config.get<std::string>(kSelectionHoverHighlightColorKey, "");
+  if (!parseHexRgba(raw_hover_color, settings.hover_highlight_color)) {
+    settings.hover_highlight_color =
+        Domain::SelectionSettings::kDefaultHoverHighlightColor;
+  }
+  settings.hover_highlight_hatch =
+      config.get<bool>(kSelectionHoverHighlightHatchKey, false);
+  settings.hover_highlight_hatch_opacity = std::clamp(
+      config.get<int>(kSelectionHoverHighlightHatchOpacityKey, 25), 5, 60);
+  settings.hover_highlight_hatch_sync_color =
+      config.get<bool>(kSelectionHoverHighlightHatchSyncKey, true);
+  const std::string raw_hatch_color =
+      config.get<std::string>(kSelectionHoverHighlightHatchColorKey, "");
+  if (!parseHexRgba(raw_hatch_color, settings.hover_highlight_hatch_color)) {
+    settings.hover_highlight_hatch_color =
+        Domain::SelectionSettings::kDefaultHoverHighlightColor;
+  }
+  settings.magic_wand_mode =
+      std::clamp(config.get<int>(kSelectionMagicWandModeKey, 0), 0, 1);
+  settings.magic_wand_constrain_to_room =
+      config.get<bool>(kSelectionMagicWandConstrainToRoomKey, false);
+  settings.magic_wand_visual_similarity =
+      config.get<bool>(kSelectionMagicWandVisualSimilarityKey, false);
+  settings.magic_wand_visual_similarity_threshold = std::clamp(
+      config.get<int>(kSelectionMagicWandVisualSimilarityThresholdKey, 75), 50,
+      95);
+}
+
+void SettingsRegistry::saveSelectionSettings(
+    ConfigService &config, const Domain::SelectionSettings &settings) {
+  config.set(kSelectionFloorScopeKey, static_cast<int>(settings.floor_scope));
+  config.set(kSelectionUsePixelPerfectKey, settings.use_pixel_perfect);
+  config.set(kSelectionCompensatedKey, settings.compensated);
+  config.set(kSelectionBorderIsGroundKey, settings.border_is_ground);
+  config.set(kSelectionMergeMoveKey, settings.merge_move);
+  config.set(kSelectionMergePasteKey, settings.merge_paste);
+  config.set(kSelectionBorderizeDragKey, settings.borderize_drag);
+  config.set(kSelectionBorderizeDragThresholdKey,
+             std::clamp(settings.borderize_drag_threshold, 1, 10000));
+  config.set(kSelectionBorderizePasteKey, settings.borderize_paste);
+  config.set(kSelectionHoverHighlightKey, settings.hover_highlight);
+  config.set(kSelectionHoverHighlightColorKey,
+             formatHexRgba(settings.hover_highlight_color));
+  config.set(kSelectionHoverHighlightHatchKey, settings.hover_highlight_hatch);
+  config.set(kSelectionHoverHighlightHatchOpacityKey,
+             std::clamp(settings.hover_highlight_hatch_opacity, 5, 60));
+  config.set(kSelectionHoverHighlightHatchSyncKey,
+             settings.hover_highlight_hatch_sync_color);
+  config.set(kSelectionHoverHighlightHatchColorKey,
+             formatHexRgba(settings.hover_highlight_hatch_color));
+  config.set(kSelectionMagicWandModeKey,
+             std::clamp(settings.magic_wand_mode, 0, 1));
+  config.set(kSelectionMagicWandConstrainToRoomKey,
+             settings.magic_wand_constrain_to_room);
+  config.set(kSelectionMagicWandVisualSimilarityKey,
+             settings.magic_wand_visual_similarity);
+  config.set(kSelectionMagicWandVisualSimilarityThresholdKey,
+             std::clamp(settings.magic_wand_visual_similarity_threshold, 50,
+                        95));
 }
 
 HotkeyRegistry &SettingsRegistry::getHotkeyRegistry() {

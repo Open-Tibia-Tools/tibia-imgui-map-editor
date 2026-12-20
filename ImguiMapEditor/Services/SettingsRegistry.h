@@ -42,6 +42,11 @@ public:
   Domain::SelectionSettings &getSelectionSettings();
   const Domain::SelectionSettings &getSelectionSettings() const;
 
+  static void loadSelectionSettings(const ConfigService &config,
+                                    Domain::SelectionSettings &settings);
+  static void saveSelectionSettings(ConfigService &config,
+                                    const Domain::SelectionSettings &settings);
+
   HotkeyRegistry &getHotkeyRegistry();
   const HotkeyRegistry &getHotkeyRegistry() const;
 

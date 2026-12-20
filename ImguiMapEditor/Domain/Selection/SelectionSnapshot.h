@@ -5,28 +5,17 @@
 namespace MapEditor::Domain::Selection {
 
 /**
- * Memento pattern: captures complete selection state for undo/redo.
+ * Memento pattern: captures complete pointer-free selection state for undo/redo.
  * Immutable once created.
  *
- * Usage:
- *   // Capture current state
- *   SelectionSnapshot snapshot = SelectionSnapshot::capture(bucket);
- *
- *   // ... modify selection ...
- *
- *   // Restore to previous state
- *   bucket = snapshot.restore();
- *
  * Design notes:
- * - Stores a copy of all entries (value semantics)
- * - No pointers to avoid dangling after map changes
- * - Lightweight: only stores SelectionEntry structs
+ * - Stores value-semantic SelectionEntry structs keyed strictly by canonical
+ *   EntityId (position, EntityType, stack_index) + cached server item_id.
+ * - Contains zero raw pointers, so restored snapshots remain valid across
+ *   HistoryEntry::applySnapshots() tile reconstructions without pointer rebinding.
  */
 class SelectionSnapshot {
 public:
-  /**
-   * Create an empty snapshot.
-   */
   SelectionSnapshot() = default;
 
   /**
@@ -40,7 +29,6 @@ public:
 
   /**
    * Restore a SelectionBucket from this snapshot.
-   * Creates a new bucket with the captured state.
    */
   SelectionBucket restore() const {
     SelectionBucket bucket;
@@ -50,20 +38,11 @@ public:
     return bucket;
   }
 
-  /**
-   * Get the number of entries in this snapshot.
-   */
-  size_t size() const { return entries_.size(); }
-
-  /**
-   * Check if this snapshot is empty.
-   */
-  bool empty() const { return entries_.empty(); }
-
-  /**
-   * Get all entries in this snapshot (for debugging/inspection).
-   */
-  const std::vector<SelectionEntry> &getEntries() const { return entries_; }
+  [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
+  [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+  [[nodiscard]] const std::vector<SelectionEntry> &getEntries() const noexcept {
+    return entries_;
+  }
 
 private:
   std::vector<SelectionEntry> entries_;

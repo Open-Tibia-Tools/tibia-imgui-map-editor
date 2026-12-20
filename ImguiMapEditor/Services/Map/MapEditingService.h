@@ -1,18 +1,27 @@
 #pragma once
 
-#include "Domain/MapInstance.h"
+#include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ChunkedMap;
 class Item;
-class Creature;
+struct Creature;
 struct Spawn;
 namespace History {
 class HistoryManager;
 }
 } // namespace MapEditor::Domain
+
+namespace MapEditor::Brushes {
+class BrushRegistry;
+}
 
 namespace MapEditor::Services {
 
@@ -26,68 +35,97 @@ class SelectionService;
  */
 class MapEditingService {
 public:
+  struct MoveOptions {
+    bool merge_move = false;
+    bool borderize_drag = false;
+    int borderize_drag_threshold = 6000;
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
+    std::function<void(const std::vector<Domain::Position> &)>
+        on_borderize_tiles;
+    std::vector<Domain::Position> *out_affected_tiles = nullptr;
+  };
+
   MapEditingService() = default;
 
   /**
-   * Move the selected items by the specified delta.
-   * Handles the Two-Phase Move Algorithm to prevent data corruption.
-   * Manages history recording and selection updates.
+   * Move selected entities by (dx, dy, dz) using a pointer-free two-phase move.
+   * Preserves stacked item order, handles ground/creature/spawn collisions
+   * cleanly according to merge_move, validates map bounds, updates selection
+   * before history_manager.endOperation(), and optionally invokes
+   * on_borderize_tiles when below borderize_drag_threshold.
    *
-   * @param map The map to modify.
-   * @param selection_service The active selection service.
-   * @param history_manager The history manager for undo/redo.
-   * @param dx X delta.
-   * @param dy Y delta.
    * @return true if the map was modified.
    */
   bool moveItems(Domain::ChunkedMap *map,
                  Services::Selection::SelectionService &selection_service,
                  Domain::History::HistoryManager &history_manager, int32_t dx,
-                 int32_t dy);
+                 int32_t dy, int16_t dz = 0, const MoveOptions &options = {});
+
+  bool moveItems(Domain::ChunkedMap *map,
+                 Services::Selection::SelectionService &selection_service,
+                 Domain::History::HistoryManager &history_manager,
+                 const Domain::Position &delta,
+                 const MoveOptions &options = {});
 
 private:
   struct PendingItemMove {
-    Domain::Position from, to;
+    Domain::Position from;
+    Domain::Position to;
+    uint32_t original_index = 0;
     std::unique_ptr<Domain::Item> item;
-    bool is_ground;
-  };
-  struct PendingCreatureMove {
-    Domain::Position from, to;
-    std::unique_ptr<Domain::Creature> creature;
-  };
-  struct PendingSpawnMove {
-    Domain::Position from, to;
-    std::unique_ptr<Domain::Spawn> spawn;
   };
 
-  struct MovedItemInfo {
-    Domain::Position position;
-    Domain::Selection::EntityType type;
-    const Domain::Item *ptr;
-    uint32_t server_id;
+  struct TrackedItemRef {
+    const Domain::Item *ptr = nullptr;
+    uint16_t server_id = 0;
   };
 
-  struct MoveContext {
-      std::vector<PendingItemMove> pending_items;
-      std::vector<PendingCreatureMove> pending_creatures;
-      std::vector<PendingSpawnMove> pending_spawns;
-      std::vector<MovedItemInfo> moved_info;
+  struct TrackedTileItems {
+    std::vector<TrackedItemRef> non_borders;
+    std::unordered_map<uint16_t, uint32_t> border_counts;
   };
 
-  void collectAffectedTiles(const std::vector<Domain::Selection::SelectionEntry>& entries,
-                            int32_t dx, int32_t dy,
-                            Domain::ChunkedMap* map,
-                            Domain::History::HistoryManager& history_manager);
+  struct MovePlan {
+    std::vector<Domain::Position> ground_sources;
+    std::vector<Domain::Position> creature_sources;
+    std::vector<Domain::Position> spawn_sources;
+    std::unordered_map<Domain::Position, std::vector<uint32_t>> item_sources;
+    std::vector<Domain::Selection::SelectionEntry> kept_entries;
+    std::unordered_set<Domain::Position> candidate_affected;
+    size_t unique_source_tile_count = 0;
+  };
 
-  void extractMovables(const std::vector<Domain::Selection::SelectionEntry>& entries,
-                       int32_t dx, int32_t dy,
-                       Domain::ChunkedMap* map,
-                       MoveContext& ctx);
+  struct MoveResult {
+    std::vector<Domain::Position> moved_grounds;
+    std::vector<Domain::Position> moved_creatures;
+    std::vector<Domain::Position> moved_spawns;
+    std::unordered_map<Domain::Position, TrackedTileItems> tracked_items;
+    std::vector<Domain::Selection::SelectionEntry> kept_entries;
+    std::unordered_set<Domain::Position> actual_affected;
+    bool has_moves = false;
+  };
 
-  void insertMovables(Domain::ChunkedMap* map, MoveContext& ctx);
+  static bool isWithinMapBounds(const Domain::ChunkedMap &map, int64_t x,
+                                int64_t y, int64_t z) noexcept;
 
-  void updateSelectionAfterMove(Services::Selection::SelectionService& selection_service,
-                                const MoveContext& ctx);
+  static MovePlan
+  buildMovePlan(const Domain::ChunkedMap &map,
+                const std::vector<Domain::Selection::SelectionEntry> &entries,
+                int32_t dx, int32_t dy, int16_t dz);
+
+  static void recordAffectedBefore(const MovePlan &plan, Domain::ChunkedMap *map,
+                                   Domain::History::HistoryManager &history,
+                                   bool include_neighbors);
+
+  static void executeMoves(const MovePlan &plan, int32_t dx, int32_t dy,
+                           int16_t dz, bool merge_move,
+                           const ::MapEditor::Brushes::BrushRegistry *brush_registry,
+                           Domain::ChunkedMap *map, MoveResult &result);
+
+  static void updateSelectionAfterMove(
+      const Domain::ChunkedMap *map,
+      Services::Selection::SelectionService &selection_service,
+      const MoveResult &result);
 };
 
 } // namespace MapEditor::Services

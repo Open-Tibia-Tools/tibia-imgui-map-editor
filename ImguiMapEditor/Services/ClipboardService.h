@@ -1,62 +1,101 @@
 #pragma once
 #include "Domain/CopyBuffer.h"
+#include <functional>
+#include <vector>
+
+namespace MapEditor::Brushes {
+class BrushRegistry;
+}
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+namespace History {
+class HistoryManager;
+}
+} // namespace MapEditor::Domain
+
+namespace MapEditor::Services::Selection {
+class SelectionService;
+}
+
 namespace MapEditor::AppLogic {
 
-class EditorSession;  // Forward declaration
+class EditorSession; // Forward declaration
 
 /**
- * Handles copy/cut/paste operations between editor sessions.
+ * Handles pointer-free copy/cut/paste operations between editor sessions.
  * Operates on the shared CopyBuffer.
  */
 class ClipboardService {
 public:
-    explicit ClipboardService(Domain::CopyBuffer& buffer);
-    
-    /**
-     * Copy selected tiles from session to buffer.
-     * @param session Source session with selection
-     * @return Number of tiles copied
-     */
-    size_t copy(const EditorSession& session);
-    
-    /**
-     * Cut selected tiles (copy + delete from map).
-     * @param session Source session (will be modified)
-     * @return Number of tiles cut
-     */
-    size_t cut(EditorSession& session);
-    
-    /**
-     * Paste buffer contents to session at position.
-     * @param session Target session
-     * @param target_pos World position for paste origin
-     * @return Number of tiles pasted
-     */
-    size_t paste(EditorSession& session, const Domain::Position& target_pos);
-    
-    /**
-     * Check if paste is possible.
-     */
-    bool canPaste() const;
-    
-    /**
-     * Get width/height of clipboard contents (for preview).
-     */
-    int32_t getClipboardWidth() const;
-    int32_t getClipboardHeight() const;
+  struct PasteOptions {
+    bool merge_paste = false;
+    bool replace_mode = false;
+    bool select_pasted = true;
+    bool borderize_paste = false;
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
+    std::function<void(const std::vector<Domain::Position> &)>
+        on_borderize_tiles;
+    std::vector<Domain::Position> *out_affected_tiles = nullptr;
+  };
 
-    /**
-     * Get the number of items/tiles in the clipboard.
-     */
-    size_t getItemCount() const { return buffer_.size(); }
+  explicit ClipboardService(Domain::CopyBuffer &buffer);
 
-    /**
-     * Get access to the underlying buffer (for direct tile access).
-     */
-    const Domain::CopyBuffer& getBuffer() const { return buffer_; }
-    
+  // === Session-Level API ===
+
+  /**
+   * Copy selected entities from session to buffer.
+   * @return Number of tiles copied
+   */
+  size_t copy(const EditorSession &session);
+
+  /**
+   * Cut selected entities (copy + undoable delete from map).
+   * Records a full HistoryManager operation via session.getHistoryManager().
+   * @return Number of tiles cut
+   */
+  size_t cut(EditorSession &session,
+             std::vector<Domain::Position> *out_affected_tiles = nullptr);
+
+  /**
+   * Start interactive paste preview mode in session.
+   * @return Number of tiles in clipboard
+   */
+  size_t paste(EditorSession &session, const Domain::Position &target_pos);
+
+  // === Pure Service-Level API (for direct callers & headless tests) ===
+
+  size_t copy(const Domain::ChunkedMap *map,
+              const Services::Selection::SelectionService &selection);
+
+  size_t cut(Domain::ChunkedMap *map,
+             Services::Selection::SelectionService &selection,
+             Domain::History::HistoryManager *history = nullptr,
+             std::vector<Domain::Position> *out_affected_tiles = nullptr);
+
+  size_t pasteAt(Domain::ChunkedMap *map,
+                 Services::Selection::SelectionService *selection,
+                 Domain::History::HistoryManager *history,
+                 const Domain::Position &target_pos,
+                 const PasteOptions &options = {}) const;
+
+  static size_t commitTiles(
+      const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
+      Domain::ChunkedMap *map,
+      Services::Selection::SelectionService *selection,
+      Domain::History::HistoryManager *history,
+      const Domain::Position &target_pos, const PasteOptions &options = {});
+
+  // === Queries ===
+
+  [[nodiscard]] bool canPaste() const;
+  [[nodiscard]] int32_t getClipboardWidth() const;
+  [[nodiscard]] int32_t getClipboardHeight() const;
+  [[nodiscard]] size_t getItemCount() const { return buffer_.size(); }
+  [[nodiscard]] const Domain::CopyBuffer &getBuffer() const { return buffer_; }
+
 private:
-    Domain::CopyBuffer& buffer_;
+  Domain::CopyBuffer &buffer_;
 };
 
 } // namespace MapEditor::AppLogic

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Core/FloorVisibilityMode.h"
 #include <cstdint>
 
 namespace MapEditor {
@@ -18,7 +19,9 @@ namespace Services {
 struct ViewSettings {
   // === Core Display ===
   bool show_grid = true;
-  bool show_all_floors = false;
+  bool show_all_floors = true;
+  Core::FloorVisibilityMode floor_visibility_mode =
+      Core::FloorVisibilityMode::ClientVisible;
   bool ghost_items = false;
   bool ghost_higher_floors = false;
   bool ghost_lower_floors = false; // Render floor+1 at reduced alpha

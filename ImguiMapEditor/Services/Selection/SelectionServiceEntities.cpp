@@ -1,15 +1,194 @@
 #include "SelectionService.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
 #include "Domain/Item.h"
-#include "Domain/Spawn.h"
+#include "Domain/ItemType.h"
 #include "Domain/Tile.h"
-#include <algorithm>
+#include <optional>
 
 namespace MapEditor::Services::Selection {
 
 using namespace Domain::Selection;
-void syncSelectionState(const SelectionEntry &entry, bool selected);
+
+// === BORDER_IS_GROUND ===
+
+bool SelectionService::isBorderLayerItem(const Domain::Item *item) noexcept {
+  if (!item) {
+    return false;
+  }
+  const Domain::ItemType *type = item->getType();
+  return type && (type->isBorder() ||
+                  (type->isOnBottom() && type->alwaysOnTopOrder() == 1));
+}
+
+void SelectionService::selectGroundAndBorders(Domain::ChunkedMap *map,
+                                              const Domain::Position &pos,
+                                              bool clear_first) {
+  if (!map) {
+    if (clear_first) {
+      clear();
+    }
+    return;
+  }
+
+  BatchScope batch(*this);
+  if (clear_first) {
+    clear();
+  }
+
+  const Domain::Tile *tile = map->getTile(pos);
+  if (!tile) {
+    return;
+  }
+
+  if (const Domain::Item *ground = tile->getGround()) {
+    addEntity(createGroundEntry(pos, ground));
+  }
+
+  const auto &items = tile->getItems();
+  for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
+    if (isBorderLayerItem(items[i].get())) {
+      addEntity(createItemEntry(pos, i, items[i].get()));
+    }
+  }
+}
+
+void SelectionService::deselectGroundAndBorders(Domain::ChunkedMap *map,
+                                                const Domain::Position &pos) {
+  BatchScope batch(*this);
+  removeEntity(EntityId{pos, EntityType::Ground, 0});
+
+  if (!map) {
+    return;
+  }
+  const Domain::Tile *tile = map->getTile(pos);
+  if (!tile) {
+    return;
+  }
+
+  const auto &items = tile->getItems();
+  for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
+    if (isBorderLayerItem(items[i].get())) {
+      removeEntity(EntityId{pos, EntityType::Item, i});
+    }
+  }
+}
+
+void SelectionService::toggleGroundAndBorders(Domain::ChunkedMap *map,
+                                              const Domain::Position &pos) {
+  bool any_selected = isGroundSelected(pos);
+
+  if (!any_selected && map) {
+    if (const Domain::Tile *tile = map->getTile(pos)) {
+      const auto &items = tile->getItems();
+      for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
+        if (isBorderLayerItem(items[i].get()) && isItemSelected(pos, i)) {
+          any_selected = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (any_selected) {
+    deselectGroundAndBorders(map, pos);
+  } else {
+    selectGroundAndBorders(map, pos, false);
+  }
+}
+
+// === Tile Item Stack Integrity ===
+
+void SelectionService::onTileItemRemoved(const Domain::Position &pos,
+                                         uint32_t removed_index) {
+  if (!bucket_.hasSelectionAt(pos)) {
+    return;
+  }
+
+  const auto entries = bucket_.getEntriesAt(pos);
+  std::vector<SelectionEntry> affected;
+  for (const auto &entry : entries) {
+    if (entry.getType() == EntityType::Item &&
+        entry.getStackIndex() >= removed_index) {
+      affected.push_back(entry);
+    }
+  }
+
+  if (affected.empty()) {
+    return;
+  }
+
+  std::vector<SelectionEntry> removed;
+  std::vector<SelectionEntry> added;
+  removed.reserve(affected.size());
+
+  for (const auto &entry : affected) {
+    bucket_.remove(entry.id);
+    removed.push_back(entry);
+  }
+
+  for (const auto &entry : affected) {
+    if (entry.getStackIndex() > removed_index) {
+      SelectionEntry shifted = entry;
+      --shifted.id.stack_index;
+      bucket_.add(shifted);
+      added.push_back(shifted);
+    }
+  }
+
+  notifyChanged(added, removed);
+}
+
+void SelectionService::onTileItemSwapped(const Domain::Position &pos,
+                                         uint32_t index_a, uint32_t index_b) {
+  if (index_a == index_b || !bucket_.hasSelectionAt(pos)) {
+    return;
+  }
+
+  const EntityId id_a{pos, EntityType::Item, index_a};
+  const EntityId id_b{pos, EntityType::Item, index_b};
+  const SelectionEntry *ptr_a = bucket_.find(id_a);
+  const SelectionEntry *ptr_b = bucket_.find(id_b);
+
+  if (!ptr_a && !ptr_b) {
+    return;
+  }
+
+  std::optional<SelectionEntry> entry_a =
+      ptr_a ? std::optional<SelectionEntry>(*ptr_a) : std::nullopt;
+  std::optional<SelectionEntry> entry_b =
+      ptr_b ? std::optional<SelectionEntry>(*ptr_b) : std::nullopt;
+
+  std::vector<SelectionEntry> removed;
+  std::vector<SelectionEntry> added;
+
+  if (entry_a) {
+    bucket_.remove(id_a);
+    removed.push_back(*entry_a);
+  }
+  if (entry_b) {
+    bucket_.remove(id_b);
+    removed.push_back(*entry_b);
+  }
+
+  if (entry_a) {
+    SelectionEntry moved = SelectionEntry::forItem(pos, index_b, entry_a->item_id);
+    bucket_.add(moved);
+    added.push_back(moved);
+  }
+  if (entry_b) {
+    SelectionEntry moved = SelectionEntry::forItem(pos, index_a, entry_b->item_id);
+    bucket_.add(moved);
+    added.push_back(moved);
+  }
+
+  notifyChanged(added, removed);
+}
+
+void SelectionService::onTileItemsCleared(const Domain::Position &pos) {
+  deselectAt(pos, SelectionFilter::itemsOnly());
+}
+
+// === Bulk Operations ===
 
 void SelectionService::addTileEntities(const Domain::Tile *tile,
                                        const SelectionFilter &filter) {
@@ -20,53 +199,36 @@ void SelectionService::addTileEntities(const Domain::Tile *tile,
   const Domain::Position &pos = tile->getPosition();
   std::vector<SelectionEntry> added;
 
-  // Handle specific entity filter
   if (filter.specific_entity.has_value()) {
     const EntityId &target = filter.specific_entity.value();
+    SelectionEntry entry;
 
-    // Ground
-    if (target.type == EntityType::Ground) {
+    switch (target.type) {
+    case EntityType::Ground:
       if (const Domain::Item *ground = tile->getGround()) {
-        SelectionEntry entry = createGroundEntry(pos, ground);
-        if (entry.id == target && !bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
-        }
+        entry = createGroundEntry(pos, ground);
       }
+      break;
+    case EntityType::Item:
+      if (const Domain::Item *item = tile->getItem(target.stack_index)) {
+        entry = createItemEntry(pos, target.stack_index, item);
+      }
+      break;
+    case EntityType::Creature:
+      if (tile->hasCreature()) {
+        entry = createCreatureEntry(pos);
+      }
+      break;
+    case EntityType::Spawn:
+      if (tile->hasSpawn()) {
+        entry = createSpawnEntry(pos);
+      }
+      break;
     }
 
-    // Items
-    if (target.type == EntityType::Item) {
-      for (const auto &item : tile->getItems()) {
-        SelectionEntry entry = createItemEntry(pos, item.get());
-        if (entry.id == target && !bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
-          break;
-        }
-      }
-    }
-
-    // Creature
-    if (target.type == EntityType::Creature) {
-      if (const Domain::Creature *creature = tile->getCreature()) {
-        SelectionEntry entry = createCreatureEntry(pos, creature);
-        if (entry.id == target && !bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
-        }
-      }
-    }
-
-    // Spawn
-    if (target.type == EntityType::Spawn) {
-      if (const Domain::Spawn *spawn = tile->getSpawn()) {
-        SelectionEntry entry = createSpawnEntry(pos, spawn);
-        if (entry.id == target && !bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
-        }
-      }
+    if (entry.isValid() && entry.id == target && !bucket_.contains(entry.id)) {
+      bucket_.add(entry);
+      added.push_back(entry);
     }
 
     if (!added.empty()) {
@@ -75,10 +237,9 @@ void SelectionService::addTileEntities(const Domain::Tile *tile,
     return;
   }
 
-  // Non-specific filter: add based on type flags
   if (filter.include_ground) {
     if (const Domain::Item *ground = tile->getGround()) {
-      SelectionEntry entry = createGroundEntry(pos, ground);
+      const SelectionEntry entry = createGroundEntry(pos, ground);
       if (!bucket_.contains(entry.id)) {
         bucket_.add(entry);
         added.push_back(entry);
@@ -87,8 +248,12 @@ void SelectionService::addTileEntities(const Domain::Tile *tile,
   }
 
   if (filter.include_items) {
-    for (const auto &item : tile->getItems()) {
-      SelectionEntry entry = createItemEntry(pos, item.get());
+    const auto &items = tile->getItems();
+    for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
+      if (!items[i]) {
+        continue;
+      }
+      const SelectionEntry entry = createItemEntry(pos, i, items[i].get());
       if (!bucket_.contains(entry.id)) {
         bucket_.add(entry);
         added.push_back(entry);
@@ -96,23 +261,19 @@ void SelectionService::addTileEntities(const Domain::Tile *tile,
     }
   }
 
-  if (filter.include_creatures) {
-    if (const Domain::Creature *creature = tile->getCreature()) {
-      SelectionEntry entry = createCreatureEntry(pos, creature);
-      if (!bucket_.contains(entry.id)) {
-        bucket_.add(entry);
-        added.push_back(entry);
-      }
+  if (filter.include_creatures && tile->hasCreature()) {
+    const SelectionEntry entry = createCreatureEntry(pos);
+    if (!bucket_.contains(entry.id)) {
+      bucket_.add(entry);
+      added.push_back(entry);
     }
   }
 
-  if (filter.include_spawns) {
-    if (const Domain::Spawn *spawn = tile->getSpawn()) {
-      SelectionEntry entry = createSpawnEntry(pos, spawn);
-      if (!bucket_.contains(entry.id)) {
-        bucket_.add(entry);
-        added.push_back(entry);
-      }
+  if (filter.include_spawns && tile->hasSpawn()) {
+    const SelectionEntry entry = createSpawnEntry(pos);
+    if (!bucket_.contains(entry.id)) {
+      bucket_.add(entry);
+      added.push_back(entry);
     }
   }
 
@@ -135,68 +296,41 @@ void SelectionService::removeAllAt(const Domain::Position &pos) {
 
 SelectionEntry SelectionService::createGroundEntry(const Domain::Position &pos,
                                                    const Domain::Item *ground) {
-  EntityId id;
-  id.position = pos;
-  id.type = EntityType::Ground;
-  id.local_id = 0; // Only one ground per tile
-
-  SelectionEntry entry;
-  entry.id = id;
-  entry.entity_ptr = ground;
-  entry.item_id = ground ? ground->getServerId() : 0;
-
-  return entry;
+  return SelectionEntry::forGround(pos, ground ? ground->getServerId() : 0u);
 }
 
 SelectionEntry SelectionService::createItemEntry(const Domain::Position &pos,
+                                                 uint32_t stack_index,
                                                  const Domain::Item *item) {
-  EntityId id;
-  id.position = pos;
-  id.type = EntityType::Item;
-  id.local_id = reinterpret_cast<uint64_t>(item); // Use pointer as unique ID
-
-  SelectionEntry entry;
-  entry.id = id;
-  entry.entity_ptr = item;
-  entry.item_id = item ? item->getServerId() : 0;
-
-  return entry;
+  return SelectionEntry::forItem(pos, stack_index,
+                                 item ? item->getServerId() : 0u);
 }
 
 SelectionEntry
-SelectionService::createCreatureEntry(const Domain::Position &pos,
-                                      const Domain::Creature *creature) {
-  EntityId id;
-  id.position = pos;
-  id.type = EntityType::Creature;
-  id.local_id = reinterpret_cast<uint64_t>(creature);
-
-  SelectionEntry entry;
-  entry.id = id;
-  entry.entity_ptr = creature;
-  entry.item_id = 0; // Creatures don't have item IDs
-
-  return entry;
+SelectionService::createCreatureEntry(const Domain::Position &pos) {
+  return SelectionEntry::forCreature(pos);
 }
 
-SelectionEntry SelectionService::createSpawnEntry(const Domain::Position &pos,
-                                                  const Domain::Spawn *spawn) {
-  EntityId id;
-  id.position = pos;
-  id.type = EntityType::Spawn;
-  id.local_id = reinterpret_cast<uint64_t>(spawn);
-
-  SelectionEntry entry;
-  entry.id = id;
-  entry.entity_ptr = spawn;
-  entry.item_id = 0; // Spawns don't have item IDs
-
-  return entry;
+SelectionEntry SelectionService::createSpawnEntry(const Domain::Position &pos) {
+  return SelectionEntry::forSpawn(pos);
 }
 
 void SelectionService::notifyChanged(
     const std::vector<SelectionEntry> &added,
     const std::vector<SelectionEntry> &removed) {
+  if (added.empty() && removed.empty()) {
+    return;
+  }
+
+  if (batch_depth_ > 0) {
+    if (!observers_.empty()) {
+      batch_added_.insert(batch_added_.end(), added.begin(), added.end());
+      batch_removed_.insert(batch_removed_.end(), removed.begin(),
+                            removed.end());
+    }
+    return;
+  }
+
   for (auto *observer : observers_) {
     if (observer) {
       observer->onSelectionChanged(added, removed);
@@ -205,6 +339,12 @@ void SelectionService::notifyChanged(
 }
 
 void SelectionService::notifyCleared() {
+  if (batch_depth_ > 0) {
+    batch_cleared_ = true;
+    batch_added_.clear();
+    return;
+  }
+
   for (auto *observer : observers_) {
     if (observer) {
       observer->onSelectionCleared();

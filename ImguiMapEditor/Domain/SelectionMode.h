@@ -13,8 +13,19 @@ enum class SelectionFloorScope {
   /// All visible floors based on view settings
   VisibleFloors,
 
-  /// All floors 0-15
+  /// All floors 0-15 (Floors Below / Lower)
   AllFloors
+};
+
+/**
+ * Scope for Magic Wand selection.
+ */
+enum class MagicWandMode : int {
+  /// Match across visible viewport
+  Viewport = 0,
+
+  /// Match connected 4/8-neighbour region from seed tile
+  Neighbour = 1
 };
 
 } // namespace MapEditor::Domain
