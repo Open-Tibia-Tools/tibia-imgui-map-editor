@@ -132,6 +132,7 @@ void BrushRegistry::clear() {
     brushes_by_id_.clear();
     brush_ids_by_name_.clear();
     nextBrushId_ = 1;
+    ++brush_mutation_epoch_;
 }
 
 std::vector<IBrush*> BrushRegistry::getAllBrushes() const {

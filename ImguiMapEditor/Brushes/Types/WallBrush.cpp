@@ -12,6 +12,7 @@
 #include <array>
 #include <cctype>
 #include <functional>
+#include <tuple>
 #include <unordered_set>
 #include <iostream>
 
@@ -240,11 +241,17 @@ void WallBrush::addDoorItem(WallAlign align, DoorNode door) {
 }
 
 void WallBrush::addRedirectName(const std::string &name) {
+  if (name.empty()) {
+    return;
+  }
   redirectNames_.insert(normalizeName(name));
   redirectBrushesCacheDirty_ = true;
 }
 
 void WallBrush::addFriendName(const std::string &name) {
+  if (name.empty()) {
+    return;
+  }
   friendNames_.insert(normalizeName(name));
 }
 
@@ -298,12 +305,14 @@ void WallBrush::rebuildNeighbors(Domain::ChunkedMap &map,
 }
 
 const std::vector<const WallBrush *> &WallBrush::getRedirectBrushes() const {
-  if (!redirectBrushesCacheDirty_) {
+  const uint64_t registryEpoch = registry_.getMutationEpoch();
+  if (!redirectBrushesCacheDirty_ && cachedRegistryEpoch_ == registryEpoch) {
     return redirectBrushesCache_;
   }
 
   redirectBrushesCache_.clear();
   redirectBrushesCacheDirty_ = false;
+  cachedRegistryEpoch_ = registryEpoch;
   if (redirectNames_.empty()) {
     return redirectBrushesCache_;
   }

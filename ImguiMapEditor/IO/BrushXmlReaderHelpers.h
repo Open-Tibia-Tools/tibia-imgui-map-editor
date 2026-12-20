@@ -12,7 +12,10 @@
 #include "DoodadXmlHelper.h"
 #include "XmlUtils.h"
 #include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <system_error>
@@ -274,6 +277,9 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
 
   for (const auto friendNode : node.children("friend")) {
     const auto name = std::string(friendNode.attribute("name").as_string());
+    if (name.empty()) {
+      continue;
+    }
     if (friendNode.attribute("redirect").as_bool(false)) {
       brush->addRedirectName(name);
     } else {

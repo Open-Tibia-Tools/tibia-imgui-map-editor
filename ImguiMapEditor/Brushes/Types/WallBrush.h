@@ -163,6 +163,7 @@ private:
   std::unordered_set<uint16_t> wallHateMeItems_;  // items that break wall connections
   std::string normalizedName_;
   mutable std::vector<const WallBrush *> redirectBrushesCache_;
+  mutable uint64_t cachedRegistryEpoch_ = 0;
   mutable bool redirectBrushesCacheDirty_ = true;
 };
 

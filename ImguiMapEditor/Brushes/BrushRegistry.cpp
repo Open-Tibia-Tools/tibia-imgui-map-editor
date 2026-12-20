@@ -46,9 +46,13 @@ void BrushRegistry::addBrush(std::unique_ptr<IBrush> brush) {
         brushId = idIt->second;
     }
 
-    if (auto existing = named_brushes_.find(name); existing != named_brushes_.end()) {
+    if (auto existing = named_brushes_.find(normalizedName); existing != named_brushes_.end()) {
         spdlog::warn("[BrushRegistry] Overwriting existing brush with name: {}", name);
-        if (const auto ptrIt = brush_ids_.find(existing->second.get()); ptrIt != brush_ids_.end()) {
+        IBrush *oldBrush = existing->second.get();
+        if (oldBrush && oldBrush != brush.get()) {
+            unregisterAllBindingsForBrush(oldBrush);
+        }
+        if (const auto ptrIt = brush_ids_.find(oldBrush); ptrIt != brush_ids_.end()) {
             brushId = ptrIt->second;
             brushes_by_id_[brushId] = nullptr;
             brush_ids_.erase(ptrIt);
@@ -56,10 +60,11 @@ void BrushRegistry::addBrush(std::unique_ptr<IBrush> brush) {
     }
 
     auto *brushPtr = brush.get();
-    named_brushes_[name] = std::move(brush);
+    named_brushes_[normalizedName] = std::move(brush);
     brush_ids_[brushPtr] = brushId;
     brushes_by_id_[brushId] = brushPtr;
     brush_ids_by_name_[normalizedName] = brushId;
+    ++brush_mutation_epoch_;
 }
 
 void BrushRegistry::registerExternalBrush(IBrush *brush) {
@@ -75,7 +80,11 @@ void BrushRegistry::registerExternalBrush(IBrush *brush) {
 
     if (const auto ptrIt = brush_ids_.find(brush); ptrIt != brush_ids_.end()) {
         brushes_by_id_[ptrIt->second] = brush;
-        brush_ids_by_name_[normalizedName] = ptrIt->second;
+        auto &idSlot = brush_ids_by_name_[normalizedName];
+        if (idSlot != ptrIt->second) {
+            idSlot = ptrIt->second;
+            ++brush_mutation_epoch_;
+        }
         return;
     }
 
@@ -86,15 +95,16 @@ void BrushRegistry::registerExternalBrush(IBrush *brush) {
     if (std::find(external_brushes_.begin(), external_brushes_.end(), brush) == external_brushes_.end()) {
         external_brushes_.push_back(brush);
     }
+    ++brush_mutation_epoch_;
 }
 
 IBrush* BrushRegistry::getBrush(const std::string& name) const {
-    auto it = named_brushes_.find(name);
+    const auto normalizedName = normalizeKey(name);
+    auto it = named_brushes_.find(normalizedName);
     if (it != named_brushes_.end()) {
         return it->second.get();
     }
 
-    const auto normalizedName = normalizeKey(name);
     if (const auto placeholderIt = placeholder_brushes_.find(normalizedName);
         placeholderIt != placeholder_brushes_.end()) {
         return placeholderIt->second.get();
@@ -197,6 +207,42 @@ void BrushRegistry::unregisterItemBinding(uint16_t itemId, IBrush *brush) {
     } else {
         item_bindings_.erase(primaryIt);
     }
+}
+
+void BrushRegistry::unregisterAllBindingsForBrush(IBrush *brush) {
+    if (!brush) {
+        return;
+    }
+
+    std::vector<uint16_t> affectedItems;
+    for (const auto &[itemId, bindings] : item_bindings_all_) {
+        if (std::find(bindings.begin(), bindings.end(), brush) != bindings.end()) {
+            affectedItems.push_back(itemId);
+        }
+    }
+    for (const uint16_t itemId : affectedItems) {
+        unregisterItemBinding(itemId, brush);
+    }
+
+    for (auto it = item_bindings_.begin(); it != item_bindings_.end(); ) {
+        if (it->second == brush) {
+            it = item_bindings_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    for (auto it = creature_bindings_.begin(); it != creature_bindings_.end(); ) {
+        if (it->second == brush) {
+            it = creature_bindings_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    external_brushes_.erase(
+        std::remove(external_brushes_.begin(), external_brushes_.end(), brush),
+        external_brushes_.end());
 }
 
 void BrushRegistry::registerCreatureBinding(const std::string& creatureName, IBrush* brush) {

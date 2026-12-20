@@ -2,6 +2,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Core/BrushId.h"
 #include "Brushes/Data/BorderBlock.h"
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -97,10 +98,15 @@ public:
    */
   void clear();
 
+  [[nodiscard]] uint64_t getMutationEpoch() const noexcept {
+    return brush_mutation_epoch_;
+  }
+
   std::vector<IBrush *> getAllBrushes() const;
 
 private:
   static std::string normalizeKey(const std::string &value);
+  void unregisterAllBindingsForBrush(IBrush *brush);
 
   // Brush ownership
   std::map<std::string, std::unique_ptr<IBrush>> named_brushes_;
@@ -116,6 +122,7 @@ private:
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
   std::unordered_map<std::string, BrushId> brush_ids_by_name_;
   BrushId nextBrushId_ = 1;
+  uint64_t brush_mutation_epoch_ = 1;
   Services::ClientDataService *clientData_ = nullptr;
   std::mt19937 rng_;
 };

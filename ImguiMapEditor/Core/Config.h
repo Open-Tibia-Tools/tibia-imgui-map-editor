@@ -137,10 +137,9 @@ inline constexpr uint64_t FENCE_WAIT_TIMEOUT_NS = 1000000; // 1ms
 // INPUT CONFIGURATION
 // ============================================================================
 namespace Input {
-// Drag requires BOTH time (0.1s) AND distance (10 pixels) to activate
+// Drag threshold constants (Euclidean distance deadzones are handled in MapPanelInput)
 inline constexpr float DRAG_THRESHOLD_SQ = 100.0f;       // 10 pixels squared
 inline constexpr float SHIFT_DRAG_THRESHOLD_SQ = 100.0f; // 10 pixels squared
-inline constexpr double DRAG_DELAY_SECONDS = 0.1;
 // Lasso drag configuration
 inline constexpr float LASSO_DRAG_POINT_DISTANCE_SQ = 64.0f; // 8 pixels squared
 } // namespace Input
