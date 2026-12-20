@@ -92,10 +92,28 @@ struct TooltipPositionedAttributeGroup {
   std::vector<TooltipPositionedAttribute> items;
 };
 
+struct TooltipFontSizes {
+  float title = 15.0f;
+  float body = 13.0f;
+  float tag = 10.0f;
+};
+
+[[nodiscard]] constexpr float computeTooltipFontScale(float tileSize) noexcept {
+  const float clampedTile =
+      (tileSize < 24.0f) ? 24.0f : (tileSize > 96.0f ? 96.0f : tileSize);
+  const float ratio = clampedTile / 32.0f;
+  const float tileScale = (ratio < 0.85f) ? 0.85f : (ratio > 3.0f ? 3.0f : ratio);
+  return (tileScale <= 1.0f) ? tileScale : (1.0f + (tileScale - 1.0f) * 0.35f);
+}
+
+[[nodiscard]] TooltipFontSizes computeTooltipFontSizes(float baseFontSize,
+                                                       float tileSize) noexcept;
+
 struct TooltipLayoutScale {
   float dpiScale = 1.0f;
   float tileSize = 32.0f;
   float tileScale = 1.0f;
+  float fontScale = 1.0f;
   float uiScale = 1.0f; // dpiScale * tileScale
   TooltipTextMetrics textMetrics{};
 };

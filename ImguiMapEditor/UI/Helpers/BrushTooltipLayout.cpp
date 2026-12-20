@@ -14,7 +14,7 @@ namespace {
 }
 
 struct LayoutMetrics {
-  float s = 1.0f, tilePx = 32.0f, tileScale = 1.0f, k = 1.0f;
+  float s = 1.0f, tilePx = 32.0f, tileScale = 1.0f, fontScale = 1.0f, textScale = 1.0f, k = 1.0f;
   float titleLineH = 15.0f, smallLineH = 13.0f;
   float pad = 10.0f, headerSlotSz = 34.0f, headerGap = 8.0f;
   float slotSz = 36.0f, slotGapX = 2.0f, slotGapY = 2.0f, colGap = 20.0f;
@@ -28,9 +28,11 @@ struct LayoutMetrics {
   m.s = std::max(0.5f, safeFinite(dpiScale, 1.0f));
   m.tilePx = std::clamp(safeFinite(opt.tileSize, 32.0f), 24.0f, 96.0f);
   m.tileScale = std::clamp(m.tilePx / 32.0f, 0.85f, 3.0f);
+  m.fontScale = computeTooltipFontScale(m.tilePx);
+  m.textScale = m.s * m.fontScale;
   m.k = m.s * m.tileScale;
-  m.titleLineH = std::max(8.0f * m.s, safeFinite(opt.textMetrics.titleLineHeight, 15.0f * m.s));
-  m.smallLineH = std::max(7.0f * m.s, safeFinite(opt.textMetrics.smallLineHeight, 13.0f * m.s));
+  m.titleLineH = std::max(8.0f * m.textScale, safeFinite(opt.textMetrics.titleLineHeight, 15.0f * m.textScale));
+  m.smallLineH = std::max(7.0f * m.textScale, safeFinite(opt.textMetrics.smallLineHeight, 13.0f * m.textScale));
 
   m.pad = 10.0f * m.k;
   m.headerSlotSz = (m.tilePx + 2.0f) * m.s;
@@ -39,14 +41,14 @@ struct LayoutMetrics {
   m.slotGapX = 2.0f * m.k;
   m.slotGapY = 2.0f * m.k;
   m.colGap = 20.0f * m.k;
-  m.swatchSz = 10.0f * m.s;
-  m.swatchGap = 5.0f * m.s;
-  m.fieldColGap = 10.0f * m.s;
-  m.dotR = 2.5f * m.s;
-  m.attrTextIndent = 12.0f * m.s;
-  m.sectionAdvance = std::max(16.0f * m.s, m.smallLineH + 3.0f * m.s);
-  m.fieldRowAdvance = std::max(m.smallLineH + 3.0f * m.s, m.swatchSz + 4.0f * m.s);
-  m.attrRowAdvance = std::max(14.5f * m.s, m.smallLineH + 2.0f * m.s);
+  m.swatchSz = std::round(10.0f * m.textScale);
+  m.swatchGap = 5.0f * m.textScale;
+  m.fieldColGap = 10.0f * m.textScale;
+  m.dotR = 2.5f * m.textScale;
+  m.attrTextIndent = 12.0f * m.textScale;
+  m.sectionAdvance = std::max(16.0f * m.textScale, m.smallLineH + 3.0f * m.textScale);
+  m.fieldRowAdvance = std::max(m.smallLineH + 3.0f * m.textScale, m.swatchSz + 4.0f * m.textScale);
+  m.attrRowAdvance = std::max(14.5f * m.textScale, m.smallLineH + 2.0f * m.textScale);
   return m;
 }
 
@@ -314,8 +316,8 @@ void populateRightColumn(const TooltipCardData &card, const LayoutMetrics &m, fl
       w = std::max(w, m.attrTextIndent + measureSafe(measureText, m, TooltipTextRole::Body, it.label));
     }
   }
-  const float minW = card.twoColumn ? (105.0f * m.s) : (135.0f * m.s);
-  const float maxW = std::max(270.0f * m.s, m.pad * 2.0f + m.headerSlotSz + m.headerGap + 160.0f * m.s);
+  const float minW = card.twoColumn ? (105.0f * m.textScale) : (135.0f * m.textScale);
+  const float maxW = std::max(270.0f * m.textScale, m.pad * 2.0f + m.headerSlotSz + m.headerGap + 160.0f * m.textScale);
   return std::clamp(w, minW, maxW);
 }
 
@@ -348,18 +350,28 @@ void layoutSearchFooter(const TooltipCardData &card, const LayoutMetrics &m,
 
 } // namespace
 
+TooltipFontSizes computeTooltipFontSizes(float baseFontSize, float tileSize) noexcept {
+  const float base = std::clamp(safeFinite(baseFontSize, 15.0f), 12.0f, 20.0f);
+  const float fs = computeTooltipFontScale(tileSize);
+  return {
+      std::clamp(std::round(base * fs), 10.0f, 32.0f),
+      std::clamp(std::round((base - 2.0f) * fs), 9.0f, 28.0f),
+      std::clamp(std::round(std::max(9.0f, base - 5.0f) * fs), 8.0f, 22.0f),
+  };
+}
+
 TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
                                            const TooltipMeasureTextFn &measureText,
                                            float dpiScale, TooltipLayoutOptions options) {
   const LayoutMetrics m = buildMetrics(dpiScale, options);
-  const float headerLineGap = 2.0f * m.s;
-  const float headerTextH = card.subtitle.empty() ? std::max(16.0f * m.s, m.titleLineH)
+  const float headerLineGap = 2.0f * m.textScale;
+  const float headerTextH = card.subtitle.empty() ? std::max(16.0f * m.textScale, m.titleLineH)
                                                   : (m.titleLineH + headerLineGap + m.smallLineH);
   const float headerBandH = std::max(m.headerSlotSz, headerTextH);
   const float textTop = m.pad + (headerBandH - headerTextH) * 0.5f;
 
   TooltipCardLayout layout;
-  layout.scale = {m.s, m.tilePx, m.tileScale, m.k, TooltipTextMetrics{m.titleLineH, m.smallLineH}};
+  layout.scale = {m.s, m.tilePx, m.tileScale, m.fontScale, m.k, TooltipTextMetrics{m.titleLineH, m.smallLineH}};
   layout.padding = m.pad;
   layout.headerSlot = {m.pad, m.pad + (headerBandH - m.headerSlotSz) * 0.5f, m.headerSlotSz, m.headerSlotSz};
   layout.titleX = m.pad + m.headerSlotSz + m.headerGap;
@@ -422,7 +434,7 @@ TooltipCardLayout computeTooltipCardLayout(const TooltipCardData &card,
     leftY += m.sectionAdvance;
     pg.items.reserve(g.items.size());
     for (const TooltipAttributeItem &it : g.items) {
-      pg.items.push_back({m.pad + 4.0f * m.s, leftY + m.smallLineH * 0.5f, m.dotR,
+      pg.items.push_back({m.pad + 4.0f * m.textScale, leftY + m.smallLineH * 0.5f, m.dotR,
                           m.pad + m.attrTextIndent, leftY, it.label, it.tone});
       leftY += m.attrRowAdvance;
     }

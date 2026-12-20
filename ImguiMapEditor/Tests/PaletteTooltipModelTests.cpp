@@ -401,6 +401,21 @@ void testLayoutEngineInvariants() {
   require(layFooter.footerDividerY.has_value() && layFooter.footerLines.size() == 2 &&
               layFooter.footerLines[0].y > *layFooter.footerDividerY && layFooter.height > lay2.height,
           "Search footer divider and lines layout mismatch");
+  const auto f24 = computeTooltipFontSizes(15.0f, 24.0f), f32 = computeTooltipFontSizes(15.0f, 32.0f);
+  const auto f48 = computeTooltipFontSizes(15.0f, 48.0f), f64 = computeTooltipFontSizes(15.0f, 64.0f);
+  const auto f96 = computeTooltipFontSizes(15.0f, 96.0f);
+  require(f24.title == 13.0f && f24.body == 11.0f && f24.tag == 9.0f &&
+          f32.title == 15.0f && f32.body == 13.0f && f32.tag == 10.0f &&
+          f48.title == 18.0f && f48.body == 15.0f && f48.tag == 12.0f &&
+          f64.title == 20.0f && f64.body == 18.0f && f64.tag == 14.0f &&
+          f96.title == 26.0f && f96.body == 22.0f && f96.tag == 17.0f,
+          "computeTooltipFontSizes scaling curve mismatch");
+  const auto lay64 = computeTooltipCardLayout(gCard, fixedMeasure, 1.0f, {64.0f, {f64.title, f64.body}});
+  require(lay64.scale.fontScale > lay2.scale.fontScale &&
+          lay64.leftFields[0].swatchRect->w > lay2.leftFields[0].swatchRect->w &&
+          lay64.attributeGroups[0].items[0].dotR > lay2.attributeGroups[0].items[0].dotR &&
+          lay64.width > lay2.width && lay64.height > lay2.height,
+          "Scaled 64px layout metrics must grow monotonically");
 }
 
 void testHoverDelayStateMachineAndAppSettings() {
@@ -446,36 +461,24 @@ struct StubSpriteSource final : IO::ISpriteSource {
   uint32_t getSignature() const override { return 1u; }
   bool isTransparent() const override { return true; }
   std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
-    auto it = sprites.find(id);
-    return it == sprites.end() ? std::pair<uint16_t, uint16_t>{32, 32} : std::pair{it->second.width, it->second.height};
+    auto it = sprites.find(id); return it == sprites.end() ? std::pair<uint16_t, uint16_t>{32, 32} : std::pair{it->second.width, it->second.height};
   }
   std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
     auto it = sprites.find(id); return it == sprites.end() ? std::nullopt : std::optional(it->second);
   }
 };
-
 void testSpriteGridSpan() {
-  StubSpriteSource src;
-  src.add(1, 32, 32); src.add(2, 64, 64); src.add(3, 64, 32); src.add(4, 32, 64);
-
-  ItemType sparseDat; // 2x2 .dat with only top-left cell (cx=1, cy=1) occupied -> trims 32px right & bottom
-  sparseDat.width = 2; sparseDat.height = 2; sparseDat.draw_offset_x = 8; sparseDat.draw_offset_y = 4;
-  sparseDat.sprite_ids = {0, 0, 0, 1};
+  StubSpriteSource src; src.add(1, 32, 32); src.add(2, 64, 64); src.add(3, 64, 32); src.add(4, 32, 64);
+  ItemType sparseDat; sparseDat.width = 2; sparseDat.height = 2; sparseDat.draw_offset_x = 8; sparseDat.draw_offset_y = 4; sparseDat.sprite_ids = {0, 0, 0, 1};
   const auto spSparse = UiSpriteFactory::queryItemSpriteGridSpan(&src, sparseDat);
-  require(spSparse.spanX == 1 && spSparse.spanY == 1 && spSparse.offsetX == 40 && spSparse.offsetY == 36,
-          "Sparse 2x2 .dat trim span/offset mismatch");
-
+  require(spSparse.spanX == 1 && spSparse.spanY == 1 && spSparse.offsetX == 40 && spSparse.offsetY == 36, "Sparse 2x2 .dat trim span/offset mismatch");
   ItemType pb64; pb64.width = 1; pb64.height = 1; pb64.draw_offset_x = 8; pb64.draw_offset_y = 8; pb64.sprite_ids = {2};
   const auto sp64 = UiSpriteFactory::queryItemSpriteGridSpan(&src, pb64);
-  require(sp64.spanX == 2 && sp64.spanY == 2 && sp64.offsetX == 8 && sp64.offsetY == 8,
-          "1x1 Protobuf 64x64 sprite span mismatch");
-
+  require(sp64.spanX == 2 && sp64.spanY == 2 && sp64.offsetX == 8 && sp64.offsetY == 8, "1x1 Protobuf 64x64 sprite span mismatch");
   ItemType pb64x32; pb64x32.width = 1; pb64x32.height = 1; pb64x32.sprite_ids = {3};
   ItemType pb32x64; pb32x64.width = 1; pb32x64.height = 1; pb32x64.sprite_ids = {4};
-  const auto spW = UiSpriteFactory::queryItemSpriteGridSpan(&src, pb64x32);
-  const auto spH = UiSpriteFactory::queryItemSpriteGridSpan(&src, pb32x64);
-  require(spW.spanX == 2 && spW.spanY == 1 && spH.spanX == 1 && spH.spanY == 2,
-          "1x1 Protobuf 64x32 / 32x64 sprite span mismatch");
+  const auto spW = UiSpriteFactory::queryItemSpriteGridSpan(&src, pb64x32), spH = UiSpriteFactory::queryItemSpriteGridSpan(&src, pb32x64);
+  require(spW.spanX == 2 && spW.spanY == 1 && spH.spanX == 1 && spH.spanY == 2, "1x1 Protobuf 64x32 / 32x64 sprite span mismatch");
 }
 
 } // namespace

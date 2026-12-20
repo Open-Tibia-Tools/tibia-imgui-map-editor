@@ -77,8 +77,24 @@ struct BadgeVisualSpec {
   }
 }
 
-[[nodiscard]] constexpr Typography::Role typographyRoleFor(TooltipTextRole role) noexcept {
-  return (role == TooltipTextRole::Title) ? Typography::Role::Body : Typography::Role::Small;
+class ScopedTooltipFont {
+  bool pushed_ = false;
+public:
+  explicit ScopedTooltipFont(float sizePx) noexcept {
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetFont() != nullptr && sizePx > 0.0f) {
+      ImGui::PushFont(nullptr, sizePx);
+      pushed_ = true;
+    }
+  }
+  ~ScopedTooltipFont() noexcept {
+    if (pushed_ && ImGui::GetCurrentContext() != nullptr) ImGui::PopFont();
+  }
+  ScopedTooltipFont(const ScopedTooltipFont &) = delete;
+  ScopedTooltipFont &operator=(const ScopedTooltipFont &) = delete;
+};
+
+[[nodiscard]] constexpr float resolveTooltipFontSize(TooltipTextRole role, const TooltipFontSizes &s) noexcept {
+  return (role == TooltipTextRole::Title) ? s.title : (role == TooltipTextRole::Tag ? s.tag : s.body);
 }
 
 void drawText(ImDrawList *dl, float x, float y, ImU32 color, std::string_view text) {
@@ -166,8 +182,9 @@ bool drawItemInSlot(ImDrawList *dl, uint32_t itemId, float sx, float sy, float s
 }
 
 void drawSlotTag(ImDrawList *dl, float sx, float sy, float sw, float sh, std::string_view tag,
-                 TooltipTagAnchor anchor, float uiScale, const TooltipPaintPalette &p) {
+                 TooltipTagAnchor anchor, float uiScale, float tagFontSize, const TooltipPaintPalette &p) {
   if (tag.empty()) return;
+  ScopedTooltipFont tagFont(tagFontSize);
   const ImVec2 sz = ImGui::CalcTextSize(tag.data(), tag.data() + tag.size());
   const float mx = std::max(2.0f * uiScale, sw * 0.06f);
   const float my = std::max(1.0f * uiScale, sh * 0.04f);
@@ -185,7 +202,7 @@ void drawSlotTag(ImDrawList *dl, float sx, float sy, float sw, float sh, std::st
 }
 
 void drawSlotContents(ImDrawList *dl, const ImVec2 &origin, const TooltipPositionedSlot &ps,
-                      const TooltipTileSlot &slot, float uiScale,
+                      const TooltipTileSlot &slot, float uiScale, float tagFontSize,
                       const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
   const float sx = origin.x + ps.slotRect.x, sy = origin.y + ps.slotRect.y;
   const float sw = ps.slotRect.w, sh = ps.slotRect.h;
@@ -204,25 +221,25 @@ void drawSlotContents(ImDrawList *dl, const ImVec2 &origin, const TooltipPositio
   }
   if (!slot.emptyLabel.empty()) {
     { ScopedDrawClipRect clip(dl, sx, sy, sw, sh); drawCenteredText(dl, sx, sy, sw, sh, p.countText, slot.emptyLabel); }
-    drawSlotTag(dl, sx, sy, sw, sh, slot.tag, slot.tagAnchor, uiScale, p);
+    drawSlotTag(dl, sx, sy, sw, sh, slot.tag, slot.tagAnchor, uiScale, tagFontSize, p);
     return;
   }
   if (slot.itemId == 0) return;
 
   drawItemInSlot(dl, slot.itemId, sx, sy, sw, sh, ps.flushInGroup ? 0.0f : 2.0f, ps.flushInGroup, ctx);
-  drawSlotTag(dl, sx, sy, sw, sh, slot.tag, slot.tagAnchor, uiScale, p);
+  drawSlotTag(dl, sx, sy, sw, sh, slot.tag, slot.tagAnchor, uiScale, tagFontSize, p);
 }
 
 void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardData &card,
-                        const TooltipRectF &slot, const TooltipPaintContext &ctx,
-                        const TooltipPaintPalette &p) {
+                        const TooltipRectF &slot, float tagFontSize,
+                        const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
   const float sx = origin.x + slot.x, sy = origin.y + slot.y, sw = slot.w, sh = slot.h;
   drawSunkenBox(dl, sx, sy, sw, sh, p);
 
   if (card.headerBadge != TooltipHeaderBadge::None) {
     const float badgeSz = std::max(4.0f, std::min(sw, sh) - 4.0f);
     drawTooltipHeaderBadge(dl, card.headerBadge, sx + (sw - badgeSz) * 0.5f,
-                           sy + (sh - badgeSz) * 0.5f, badgeSz);
+                           sy + (sh - badgeSz) * 0.5f, badgeSz, tagFontSize);
     return;
   }
   if (card.headerItemId != 0 &&
@@ -238,7 +255,7 @@ void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardD
       return;
     }
     if (!preview.fallbackLabel.empty()) {
-      Typography::ScopedFont smallFont(Typography::Role::Small);
+      ScopedTooltipFont smallFont(tagFontSize);
       ScopedDrawClipRect clip(dl, sx, sy, sw, sh);
       drawCenteredText(dl, sx, sy, sw, sh, p.countText, preview.fallbackLabel);
     }
@@ -246,7 +263,7 @@ void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardD
 }
 
 void renderRightSection(ImDrawList *dl, const ImVec2 &origin,
-                        const TooltipPositionedSection &sec, float uiScale,
+                        const TooltipPositionedSection &sec, float uiScale, float tagFontSize,
                         const TooltipPaintContext &ctx, const TooltipPaintPalette &p) {
   drawText(dl, origin.x + sec.titleX, origin.y + sec.titleY, p.titleText, sec.title);
 
@@ -258,14 +275,14 @@ void renderRightSection(ImDrawList *dl, const ImVec2 &origin,
       ScopedDrawClipRect clip(dl, fx, fy, gf.w, gf.h);
       for (const TooltipPositionedSlot &ps : sec.slots) {
         if (ps.flushInGroup && ps.groupFrameIndex == static_cast<int32_t>(fi)) {
-          drawSlotContents(dl, origin, ps, ps.slot, uiScale, ctx, p);
+          drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
         }
       }
     }
     for (const TooltipPositionedSlot &ps : sec.slots) {
       const bool inFrame = ps.flushInGroup && ps.groupFrameIndex >= 0 &&
                            static_cast<size_t>(ps.groupFrameIndex) < sec.groupFrames.size();
-      if (!inFrame) drawSlotContents(dl, origin, ps, ps.slot, uiScale, ctx, p);
+      if (!inFrame) drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
     }
     return;
   }
@@ -286,9 +303,9 @@ void renderRightSection(ImDrawList *dl, const ImVec2 &origin,
         }
       }
       active.tagAnchor = TooltipTagAnchor::BottomRight;
-      drawSlotContents(dl, origin, ps, active, uiScale, ctx, p);
+      drawSlotContents(dl, origin, ps, active, uiScale, tagFontSize, ctx, p);
     } else {
-      drawSlotContents(dl, origin, ps, ps.slot, uiScale, ctx, p);
+      drawSlotContents(dl, origin, ps, ps.slot, uiScale, tagFontSize, ctx, p);
     }
   }
 }
@@ -365,26 +382,24 @@ ImU32 getTooltipAccentColor(TooltipCardAccent accent, bool isLightTheme) noexcep
   return getDogEarColor(mapAccentToCategory(accent), isLightTheme);
 }
 
-TooltipTextMetrics queryTooltipTextMetricsImGui() {
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return {Typography::getSize(Typography::Role::Body), Typography::getSize(Typography::Role::Small)};
-  }
+TooltipTextMetrics queryTooltipTextMetricsImGui(float tileSize) {
+  const TooltipFontSizes s = computeTooltipFontSizes(Typography::getBaseSize(), tileSize);
+  if (ImGui::GetCurrentContext() == nullptr) return {s.title, s.body};
   TooltipTextMetrics m;
-  { Typography::ScopedFont f(Typography::Role::Body);  m.titleLineHeight = ImGui::GetTextLineHeight(); }
-  { Typography::ScopedFont f(Typography::Role::Small); m.smallLineHeight = ImGui::GetTextLineHeight(); }
+  { ScopedTooltipFont f(s.title); m.titleLineHeight = ImGui::GetTextLineHeight(); }
+  { ScopedTooltipFont f(s.body);  m.smallLineHeight = ImGui::GetTextLineHeight(); }
   return m;
 }
 
-float measureTooltipTextImGui(TooltipTextRole role, std::string_view text) {
+float measureTooltipTextImGui(TooltipTextRole role, std::string_view text, float tileSize) {
   if (text.empty()) return 0.0f;
-  if (ImGui::GetCurrentContext() == nullptr) {
-    return static_cast<float>(text.size()) * Typography::getSize(typographyRoleFor(role)) * 0.55f;
-  }
-  Typography::ScopedFont font(typographyRoleFor(role));
+  const float sz = resolveTooltipFontSize(role, computeTooltipFontSizes(Typography::getBaseSize(), tileSize));
+  if (ImGui::GetCurrentContext() == nullptr) return static_cast<float>(text.size()) * sz * 0.55f;
+  ScopedTooltipFont font(sz);
   return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x;
 }
 
-void drawTooltipHeaderBadge(ImDrawList *dl, TooltipHeaderBadge badge, float x, float y, float size) {
+void drawTooltipHeaderBadge(ImDrawList *dl, TooltipHeaderBadge badge, float x, float y, float size, float fontSize) {
   if (!dl || badge == TooltipHeaderBadge::None || size <= 4.0f) return;
   const BadgeVisualSpec spec = badgeVisualSpec(badge);
   const float x0 = std::floor(x), y0 = std::floor(y), sz = std::floor(size), x1 = x0 + sz, y1 = y0 + sz;
@@ -397,7 +412,7 @@ void drawTooltipHeaderBadge(ImDrawList *dl, TooltipHeaderBadge badge, float x, f
                IM_COL32(spec.darkR, spec.darkG, spec.darkB, 180));
 
   if (ImGui::GetCurrentContext() == nullptr) return;
-  Typography::ScopedFont smallFont(Typography::Role::Small);
+  ScopedTooltipFont badgeFont(fontSize > 0.0f ? fontSize : Typography::getSize(Typography::Role::Small));
   const std::string_view fullSv(spec.label), shortSv(spec.shortLabel);
   const ImVec2 fullSz = ImGui::CalcTextSize(fullSv.data(), fullSv.data() + fullSv.size());
   const bool useShort = !shortSv.empty() && (sz < 28.0f || fullSz.x > sz - 4.0f);
@@ -426,17 +441,18 @@ void renderTooltipLayout(ImDrawList *dl, const ImVec2 &origin, const TooltipCard
   const float w = std::ceil(layout.width), h = std::ceil(layout.height);
   const ImVec2 snapOrigin(x0, y0);
 
+  const TooltipFontSizes fontSizes = computeTooltipFontSizes(Typography::getBaseSize(), layout.scale.tileSize);
   drawCardChrome(dl, x0, y0, w, h, accentCol, p);
-  renderHeaderVisual(dl, snapOrigin, card, layout.headerSlot, ctx, p);
+  renderHeaderVisual(dl, snapOrigin, card, layout.headerSlot, fontSizes.tag, ctx, p);
 
   const float headerClipBottom = std::min(y0 + h - 3.0f, y0 + layout.dividerY);
   {
-    Typography::ScopedFont bodyFont(Typography::Role::Body);
+    ScopedTooltipFont titleFont(fontSizes.title);
     ScopedDrawClipRect clip(dl, {x0 + 3.0f, y0 + 3.0f}, {x0 + w - 3.0f, headerClipBottom});
     drawText(dl, x0 + layout.titleX, y0 + layout.titleY, p.titleText, card.title);
   }
 
-  Typography::ScopedFont smallFont(Typography::Role::Small);
+  ScopedTooltipFont bodyFont(fontSizes.body);
   if (!card.subtitle.empty()) {
     ScopedDrawClipRect clip(dl, {x0 + 3.0f, y0 + 3.0f}, {x0 + w - 3.0f, headerClipBottom});
     drawText(dl, x0 + layout.titleX, y0 + layout.subtitleY, p.subtitleText, card.subtitle);
@@ -457,7 +473,7 @@ void renderTooltipLayout(ImDrawList *dl, const ImVec2 &origin, const TooltipCard
     }
     const float uiScale = std::max(0.5f, layout.scale.uiScale);
     for (const TooltipPositionedSection &sec : layout.rightSections) {
-      renderRightSection(dl, snapOrigin, sec, uiScale, ctx, p);
+      renderRightSection(dl, snapOrigin, sec, uiScale, fontSizes.tag, ctx, p);
     }
   }
 

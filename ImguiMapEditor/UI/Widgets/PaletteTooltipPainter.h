@@ -64,17 +64,17 @@ resolveTooltipPaintPalette(bool isLightTheme) noexcept;
 [[nodiscard]] ImU32 getTooltipAccentColor(TooltipCardAccent accent,
                                           bool isLightTheme) noexcept;
 
-// Queries real active Verdana line heights via UI::Typography::ScopedFont.
-[[nodiscard]] TooltipTextMetrics queryTooltipTextMetricsImGui();
+// Queries real active Verdana line heights scaled gently with tooltip tileSize.
+[[nodiscard]] TooltipTextMetrics queryTooltipTextMetricsImGui(float tileSize = 32.0f);
 
-// Measures text width via UI::Typography::ScopedFont (Body for Title, Small
-// for all other roles) without per-window font scaling.
+// Measures text width using dynamic Verdana font sizing scaled with tooltip tileSize.
 [[nodiscard]] float measureTooltipTextImGui(TooltipTextRole role,
-                                            std::string_view text);
+                                            std::string_view text,
+                                            float tileSize = 32.0f);
 
 // Draws a crisp REDUX-WX kitchen-tile technical badge inside [x, y, size, size].
 void drawTooltipHeaderBadge(ImDrawList *dl, TooltipHeaderBadge badge, float x,
-                            float y, float size);
+                            float y, float size, float fontSize = 0.0f);
 
 // Renders a computed TooltipCardLayout with pixel-exact 3-layer RPG bevel
 // chrome, 2px grooved dividers, sunken slots, composites, tags, and decay anim.

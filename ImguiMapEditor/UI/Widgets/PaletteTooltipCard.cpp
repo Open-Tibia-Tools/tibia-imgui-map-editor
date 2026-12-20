@@ -167,12 +167,17 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
   };
   cachedCard_ = buildTooltipCardForBrush(*params.brush, collectCtx);
 
+  const float tileSizeF = static_cast<float>(tileSize);
   const TooltipLayoutOptions layoutOptions{
-      .tileSize = static_cast<float>(tileSize),
-      .textMetrics = queryTooltipTextMetricsImGui(),
+      .tileSize = tileSizeF,
+      .textMetrics = queryTooltipTextMetricsImGui(tileSizeF),
   };
-  cachedLayout_ = computeTooltipCardLayout(cachedCard_, measureTooltipTextImGui,
-                                           dpiScale, layoutOptions);
+  cachedLayout_ = computeTooltipCardLayout(
+      cachedCard_,
+      [tileSizeF](TooltipTextRole role, std::string_view text) {
+        return measureTooltipTextImGui(role, text, tileSizeF);
+      },
+      dpiScale, layoutOptions);
   cacheValid_ = true;
 }
 
