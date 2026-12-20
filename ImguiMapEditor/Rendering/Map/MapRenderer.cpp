@@ -39,7 +39,8 @@ public:
     }
 
     const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
-        context.current_floor, context.view_settings->show_all_floors);
+        context.current_floor, context.view_settings->show_all_floors,
+        context.view_settings->floor_visibility_mode);
     sprite_batch_.begin(context.mvp_matrix);
     for (int map_z = floor_range.start_z; map_z >= floor_range.end_z; --map_z) {
       const float floor_offset =

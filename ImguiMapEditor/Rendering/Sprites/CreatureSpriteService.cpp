@@ -49,6 +49,14 @@ std::optional<IO::DecodedSprite> CreatureSpriteService::colorizeSprite(
     return std::nullopt;
   }
 
+  // OutfitColorizer::colorize preserves alpha verbatim, so the base sprite's
+  // 1-bit alpha mask is valid for all colorized outfit variants.
+  if (alpha_mask_cache_ && !alpha_mask_cache_->hasMask(base_sprite_id)) {
+    alpha_mask_cache_->storeFromRgba(base_sprite_id, base_sprite->width,
+                                     base_sprite->height,
+                                     base_sprite->rgba_data);
+  }
+
   // Load and apply template if present
   if (template_sprite_id != 0 && template_sprite_id != base_sprite_id) {
     auto template_sprite = Utils::SpriteUtils::loadDecodedSprite(

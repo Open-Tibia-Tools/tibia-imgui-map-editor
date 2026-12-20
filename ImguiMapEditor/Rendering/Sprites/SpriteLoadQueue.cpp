@@ -28,13 +28,16 @@ void SpriteLoadQueue::requestSprite(uint32_t sprite_id) {
     return;
   {
     std::lock_guard<std::mutex> lock(request_mutex_);
+    const uint64_t gen = generation_.load(std::memory_order_acquire);
     if (!request_batches_.empty() &&
-        request_batches_.back().size() < kBatchSize) {
-      request_batches_.back().push_back(sprite_id);
+        request_batches_.back().generation == gen &&
+        request_batches_.back().sprite_ids.size() < kBatchSize) {
+      request_batches_.back().sprite_ids.push_back(sprite_id);
     } else {
-      std::vector<uint32_t> batch;
-      batch.reserve(kBatchSize);
-      batch.push_back(sprite_id);
+      RequestBatch batch;
+      batch.generation = gen;
+      batch.sprite_ids.reserve(kBatchSize);
+      batch.sprite_ids.push_back(sprite_id);
       request_batches_.push_back(std::move(batch));
     }
   }
@@ -62,11 +65,13 @@ void SpriteLoadQueue::requestSprites(const std::vector<uint32_t> &sprite_ids) {
 
   {
     std::lock_guard<std::mutex> lock(request_mutex_);
+    const uint64_t gen = generation_.load(std::memory_order_acquire);
     for (size_t i = 0; i < sorted.size(); i += kBatchSize) {
       const size_t end = std::min(i + kBatchSize, sorted.size());
-      request_batches_.emplace_back(
-          sorted.begin() + static_cast<ptrdiff_t>(i),
-          sorted.begin() + static_cast<ptrdiff_t>(end));
+      request_batches_.push_back(RequestBatch{
+          gen,
+          std::vector<uint32_t>(sorted.begin() + static_cast<ptrdiff_t>(i),
+                                sorted.begin() + static_cast<ptrdiff_t>(end))});
     }
   }
   request_cv_.notify_all();
@@ -77,15 +82,23 @@ SpriteLoadQueue::getCompletedSprites() {
   std::vector<LoadResult> result;
   {
     std::lock_guard<std::mutex> lock(completed_mutex_);
+    const uint64_t gen = generation_.load(std::memory_order_acquire);
     result = std::move(completed_);
     completed_.clear();
+    std::erase_if(result,
+                  [gen](const LoadResult &r) { return r.generation != gen; });
   }
   return result;
 }
 
 void SpriteLoadQueue::clearPending() {
-  std::lock_guard<std::mutex> lock(request_mutex_);
+  // Lock order: request_mutex_ -> completed_mutex_ (matches workerLoop never
+  // holding both simultaneously).
+  std::lock_guard<std::mutex> req_lock(request_mutex_);
+  generation_.fetch_add(1, std::memory_order_acq_rel);
   request_batches_.clear();
+  std::lock_guard<std::mutex> comp_lock(completed_mutex_);
+  completed_.clear();
 }
 
 void SpriteLoadQueue::shutdown() {
@@ -107,7 +120,7 @@ void SpriteLoadQueue::workerLoop() {
   local_results.reserve(kBatchSize);
 
   while (!shutdown_) {
-    std::vector<uint32_t> batch;
+    RequestBatch batch;
     {
       std::unique_lock<std::mutex> lock(request_mutex_);
       request_cv_.wait(
@@ -123,16 +136,20 @@ void SpriteLoadQueue::workerLoop() {
       }
     }
 
-    if (batch.empty())
+    if (batch.sprite_ids.empty() ||
+        batch.generation != generation_.load(std::memory_order_acquire))
       continue;
 
     local_results.clear();
-    for (uint32_t sprite_id : batch) {
+    for (uint32_t sprite_id : batch.sprite_ids) {
+      if (batch.generation != generation_.load(std::memory_order_acquire))
+        break;
       if (sprite_id == 0)
         continue;
 
       LoadResult result;
       result.sprite_id = sprite_id;
+      result.generation = batch.generation;
 
       if (loader_) {
         try {
@@ -154,9 +171,11 @@ void SpriteLoadQueue::workerLoop() {
 
     if (!local_results.empty()) {
       std::lock_guard<std::mutex> lock(completed_mutex_);
-      completed_.reserve(completed_.size() + local_results.size());
-      for (auto &r : local_results) {
-        completed_.push_back(std::move(r));
+      if (batch.generation == generation_.load(std::memory_order_acquire)) {
+        completed_.reserve(completed_.size() + local_results.size());
+        for (auto &r : local_results) {
+          completed_.push_back(std::move(r));
+        }
       }
     }
   }

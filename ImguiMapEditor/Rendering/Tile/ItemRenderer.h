@@ -13,9 +13,10 @@
 #include "Services/SecondaryClientData.h"
 #include "Services/ViewSettings.h"
 #include <cstdint>
+#include <limits>
 #include <memory>
-#include <vector>
 #include <span>
+#include <vector>
 
 namespace MapEditor {
 
@@ -36,10 +37,13 @@ namespace Rendering {
 class ItemRenderer {
 public:
   static constexpr float TILE_SIZE = 32.0f;
+  static constexpr uint32_t kGroundStackIndex =
+      std::numeric_limits<uint32_t>::max();
 
   struct RenderItem {
     const Domain::Item *item;
     const Domain::ItemType *type;
+    uint32_t stack_index = 0;
   };
 
   // NOTE: client_data is const - read-only access for item type lookup
@@ -186,8 +190,8 @@ void ItemRenderer::queueResolvedItem(
       item_color.b *= 0.5f;
     }
 
-    // Selection tinting
-    if (isSelected(item)) {
+    // Selection tinting (zero-alloc by stack_index)
+    if (isSelected(entry.stack_index)) {
       item_color.r *= 0.5f;
       item_color.g *= 0.5f;
       item_color.b *= 0.5f;

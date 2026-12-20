@@ -15,7 +15,9 @@
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
+#include "SpriteAlphaMaskCache.h"
 #include "SpriteAsyncLoader.h"
+#include "SpriteVisualSignatureCache.h"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -101,6 +103,9 @@ public:
 
   bool isLoading(uint32_t sprite_id) const;
   bool isFailed(uint32_t sprite_id) const;
+  /**
+   * Main-thread only: reads alpha_mask_cache_ without locking.
+   */
   std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const;
 
   size_t getPendingLoadCount() const;
@@ -180,6 +185,7 @@ public:
    * Generation counter incremented whenever caches are cleared.
    */
   uint64_t getGeneration() const noexcept { return generation_; }
+  [[nodiscard]] uint64_t getCacheGeneration() const noexcept { return cache_generation_; }
 
   /**
    * Get the ItemCompositor for compositing multi-tile items.
@@ -206,6 +212,31 @@ public:
    * Get the SpriteAtlasLUT for GPU-side ID→UV resolution.
    */
   Rendering::SpriteAtlasLUT &getSpriteLUT() { return sprite_lut_; }
+
+  /**
+   * Get the CPU-side 1-bit sprite alpha mask cache for pixel-perfect picking.
+   */
+  Rendering::SpriteAlphaMaskCache &getAlphaMaskCache() noexcept {
+    return alpha_mask_cache_;
+  }
+  const Rendering::SpriteAlphaMaskCache &getAlphaMaskCache() const noexcept {
+    return alpha_mask_cache_;
+  }
+
+  /**
+   * Ensure a sprite's CPU alpha mask is decoded and cached (click-time
+   * fallback or headless tests — never call during hover).
+   */
+  bool ensureAlphaMaskLoaded(uint32_t sprite_id);
+
+  /**
+   * Lazily decode and cache the CPU material signature for a sprite ID.
+   * Copies the signature by value into out so callers never hold pointers
+   * into the cache across rehashes. Returns false if sprite_id is 0, fails
+   * to decode, or is fully transparent.
+   */
+  bool getOrComputeVisualSignature(uint32_t sprite_id,
+                                   Rendering::SpriteVisualSignature &out);
 
   // ========== UTILITY API ==========
 
@@ -295,6 +326,7 @@ private:
   std::unique_ptr<UiSpriteFactory> ui_sprite_factory_;
   std::unique_ptr<ItemCompositor> item_compositor_;
   uint64_t generation_ = 1;
+  uint64_t cache_generation_ = 1;
 
   // Creature sprite service for outfit coloring and creature compositing
   std::unique_ptr<CreatureSpriteService> creature_sprite_service_;
@@ -307,6 +339,12 @@ private:
 
   // GPU lookup table for ID→UV resolution in shader
   Rendering::SpriteAtlasLUT sprite_lut_;
+
+  // CPU 1-bit alpha mask cache populated alongside sprite decodes
+  Rendering::SpriteAlphaMaskCache alpha_mask_cache_;
+
+  // Lazy CPU visual material signature cache (only populated when enabled)
+  Rendering::SpriteVisualSignatureCache visual_signature_cache_;
 
   // Callback for cache invalidation when sprites load
   SpritesLoadedCallback on_sprites_loaded_;

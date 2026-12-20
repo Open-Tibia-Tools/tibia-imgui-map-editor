@@ -22,6 +22,7 @@ namespace Services {
 namespace Rendering {
 
 class ItemRenderer;
+class ISelectionDataProvider;
 
 /**
  * Handles creature sprite rendering via GPU batch.
@@ -50,7 +51,8 @@ public:
                uint8_t direction,
                bool animate_creatures,
                float elevation_offset,
-               std::vector<uint32_t>& missing_sprites);
+               std::vector<uint32_t>& missing_sprites,
+               const ISelectionDataProvider* selection_provider = nullptr);
 
     /**
      * Queue an arbitrary outfit using an already resolved animation frame.

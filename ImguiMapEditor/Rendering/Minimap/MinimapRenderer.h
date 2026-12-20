@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/FloorVisibilityMode.h"
 #include "IMinimapDataSource.h"
 #include "MinimapColorTable.h"
 #include "MinimapOverviewCache.h"
@@ -56,6 +57,7 @@ public:
   void panByPixels(double dx, double dy);
   void setFloor(int16_t floor);
   void setShowAllFloors(bool show_all);
+  void setFloorVisibilityMode(Core::FloorVisibilityMode mode);
   void setUpdateDelayMs(int delay_ms);
 
   void zoomIn();
@@ -124,6 +126,8 @@ private:
   int16_t floor_ = 7;
   int zoom_step_ = DEFAULT_ZOOM_STEP;
   bool show_all_floors_ = true;
+  Core::FloorVisibilityMode floor_visibility_mode_ =
+      Core::FloorVisibilityMode::ClientVisible;
   int update_delay_ms_ = 200;
 
   int view_width_ = 0;

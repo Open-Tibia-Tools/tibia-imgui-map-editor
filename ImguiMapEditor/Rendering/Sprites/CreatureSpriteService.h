@@ -9,6 +9,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
+#include "SpriteAlphaMaskCache.h"
 #include <list>
 #include <memory>
 #include <optional>
@@ -95,6 +96,9 @@ public:
                                  uint8_t body, uint8_t legs, uint8_t feet);
 
   void setSpriteLUT(Rendering::SpriteAtlasLUT *lut) { sprite_lut_ = lut; }
+  void setAlphaMaskCache(Rendering::SpriteAlphaMaskCache *cache) noexcept {
+    alpha_mask_cache_ = cache;
+  }
 
   /**
    * Get composited, colorized creature texture for multi-tile outfits.
@@ -183,6 +187,7 @@ private:
       colorized_region_lru_map_;
   std::vector<uint32_t> recycled_lut_ids_;
   Rendering::SpriteAtlasLUT *sprite_lut_ = nullptr;
+  Rendering::SpriteAlphaMaskCache *alpha_mask_cache_ = nullptr;
 
   // Composited creature texture cache with LRU eviction
   static constexpr size_t MAX_COMPOSITED_CACHE_SIZE = 1024;

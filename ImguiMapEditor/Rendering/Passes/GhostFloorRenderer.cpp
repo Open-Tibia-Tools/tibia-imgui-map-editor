@@ -93,6 +93,10 @@ void GhostFloorRenderer::renderSingleFloor(
 
   int tiles_rendered = 0;
 
+  // Ghost floors always build/draw from static GPU chunk VBOs; temporarily
+  // clear selection tinting so 50% darkening can never bake into VBO caches.
+  TileRenderer::ScopedSelectionClear selection_guard(tile_renderer_);
+
   // Begin Tile Batch (Cached GPU Arena + MDI)
   sprite_batch_.beginTileBatch(mvp, sprite_manager_.getAtlasManager(),
                                sprite_manager_.getSpriteLUT(),

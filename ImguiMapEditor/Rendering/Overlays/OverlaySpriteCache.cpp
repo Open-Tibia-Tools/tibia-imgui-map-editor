@@ -56,6 +56,10 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
 }
 
 Texture &OverlaySpriteCache::getTextureOrPlaceholder(uint32_t sprite_id) {
+  if (!placeholder_) {
+    createPlaceholder();
+  }
+
   if (sprite_id == 0) {
     return *placeholder_;
   }

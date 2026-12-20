@@ -54,6 +54,7 @@ public:
   uint8_t last_effective_ambient_color = 215;
   int last_lighting_floor = -1;
   int8_t last_show_all_floors = -1;
+  int8_t last_floor_visibility_mode = -1;
 
   // === Invalidation methods ===
 

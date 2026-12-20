@@ -20,6 +20,7 @@ SpriteManager::SpriteManager(std::shared_ptr<IO::ISpriteSource> sprite_source,
   creature_sprite_service_ =
       std::make_unique<CreatureSpriteService>(sprite_source_, atlas_manager_);
   creature_sprite_service_->setSpriteLUT(&sprite_lut_);
+  creature_sprite_service_->setAlphaMaskCache(&alpha_mask_cache_);
   // Create OverlaySpriteCache for ImGui rendering
   overlay_sprite_cache_ =
       std::make_unique<Rendering::OverlaySpriteCache>(sprite_source_);
@@ -132,8 +133,9 @@ size_t SpriteManager::processAsyncLoads() {
   }
 
   // Delegate processing to loader
-  // We pass the LUT so it can be updated during upload
-  size_t uploaded = async_loader_->process(atlas_manager_, &sprite_lut_);
+  // We pass the LUT and alpha mask cache so both update during upload
+  size_t uploaded =
+      async_loader_->process(atlas_manager_, &sprite_lut_, &alpha_mask_cache_);
 
   // Notify listeners that sprites have been loaded (for cache invalidation)
   // Only fire when sprites were uploaded AND no more pending - prevents
@@ -217,6 +219,10 @@ SpriteManager::getSpriteDimensions(uint32_t sprite_id) const {
   if (sprite_id == 0) {
     return {32u, 32u};
   }
+  if (const auto [mw, mh] = alpha_mask_cache_.getDimensions(sprite_id);
+      mw > 0 && mh > 0) {
+    return {mw, mh};
+  }
   if (const auto *region = atlas_manager_.getRegion(sprite_id)) {
     return {static_cast<uint16_t>(region->pixel_width),
             static_cast<uint16_t>(region->pixel_height)};
@@ -276,6 +282,9 @@ SpriteManager::loadSpriteToAtlas(uint32_t sprite_id) {
     return nullptr;
   }
 
+  alpha_mask_cache_.storeFromRgba(sprite_id, decoded->width, decoded->height,
+                                  decoded->rgba_data);
+
   // Add to atlas
   const auto *region = atlas_manager_.addSprite(
       sprite_id, decoded->rgba_data.data(), decoded->width, decoded->height);
@@ -295,8 +304,51 @@ bool SpriteManager::hasSprite(uint32_t sprite_id) const {
   return sprite_id <= sprite_source_->getSpriteCount();
 }
 
+bool SpriteManager::ensureAlphaMaskLoaded(uint32_t sprite_id) {
+  if (sprite_id == 0) {
+    return false;
+  }
+  if (alpha_mask_cache_.hasMask(sprite_id)) {
+    return true;
+  }
+  auto decoded = loadSpriteData(sprite_id);
+  if (!decoded || !decoded->valid()) {
+    return false;
+  }
+  alpha_mask_cache_.storeFromRgba(sprite_id, decoded->width, decoded->height,
+                                  decoded->rgba_data);
+  return alpha_mask_cache_.hasMask(sprite_id);
+}
+
+bool SpriteManager::getOrComputeVisualSignature(
+    uint32_t sprite_id, Rendering::SpriteVisualSignature &out) {
+  if (sprite_id == 0) {
+    return false;
+  }
+  if (const auto *cached = visual_signature_cache_.find(sprite_id)) {
+    if (!cached->valid) {
+      return false;
+    }
+    out = *cached;
+    return true;
+  }
+  Rendering::SpriteVisualSignature sig;
+  if (auto decoded = loadSpriteData(sprite_id); decoded && decoded->valid()) {
+    sig = Rendering::SpriteVisualSignature::computeFromRgba(
+        decoded->width, decoded->height, decoded->rgba_data);
+  }
+  visual_signature_cache_.store(sprite_id, sig);
+  if (!sig.valid) {
+    return false;
+  }
+  out = sig;
+  return true;
+}
+
 void SpriteManager::clearCache() {
   atlas_manager_.clear();
+  alpha_mask_cache_.clear();
+  visual_signature_cache_.clear();
   if (sprite_lut_.isInitialized()) {
     sprite_lut_.clear();
     if (const auto *white = atlas_manager_.getWhitePixel()) {
@@ -312,6 +364,7 @@ void SpriteManager::clearCache() {
   }
   // Delegate to sub-services and bump cache generation
   ++generation_;
+  ++cache_generation_;
   if (ui_sprite_factory_) {
     ui_sprite_factory_->ensureGeneration(generation_);
   }

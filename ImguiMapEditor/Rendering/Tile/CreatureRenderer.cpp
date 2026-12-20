@@ -1,8 +1,11 @@
 #include "CreatureRenderer.h"
+#include "Domain/Position.h"
 #include "IO/Readers/DatReaderBase.h"
 #include "ItemRenderer.h"
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
+#include "Rendering/Selection/ISelectionDataProvider.h"
+#include "Rendering/Tile/SpriteGeometry.h"
 #include "Utils/SpriteUtils.h"
 #include <algorithm>
 #include <array>
@@ -13,27 +16,6 @@ namespace MapEditor {
 namespace Rendering {
 
 namespace {
-
-bool shouldReverseAddons(const IO::DatItemFragment &data, int dir) noexcept {
-  switch (dir & 3) {
-  case 0: return data.reverse_addons_north;
-  case 1: return data.reverse_addons_east;
-  case 2: return data.reverse_addons_south;
-  case 3: return data.reverse_addons_west;
-  }
-  return false;
-}
-
-const std::vector<uint32_t> &
-selectOutfitSprites(const IO::ClientItem &data, bool use_walking_group) noexcept {
-  if (use_walking_group && !data.walk_sprite_ids.empty()) {
-    return data.walk_sprite_ids;
-  }
-  if (data.has_frame_groups && !data.idle_sprite_ids.empty()) {
-    return data.idle_sprite_ids;
-  }
-  return data.sprite_ids;
-}
 
 bool hasAnyNonZeroOutfitFrame(const IO::ClientItem *data,
                               const std::vector<uint32_t> *sprites,
@@ -50,20 +32,6 @@ bool hasAnyNonZeroOutfitFrame(const IO::ClientItem *data,
     }
   }
   return false;
-}
-
-void buildAddonOrder(const IO::ClientItem &data, int pattern_y_count,
-                     uint16_t addons, int dir, std::vector<int> &out_order) {
-  out_order.clear();
-  out_order.push_back(0);
-  for (int yp = 1; yp < pattern_y_count; ++yp) {
-    if (yp - 1 < 31 && (addons & (1u << (yp - 1)))) {
-      out_order.push_back(yp);
-    }
-  }
-  if (out_order.size() > 2 && shouldReverseAddons(data, dir)) {
-    std::reverse(out_order.begin() + 1, out_order.end());
-  }
 }
 
 void recordMissingSprite(Services::SpriteManager &sprite_manager,
@@ -122,13 +90,17 @@ void CreatureRenderer::queue(const Domain::Creature *creature, float screen_x,
                              const TileColor &ground_color, float alpha,
                              uint8_t direction, bool animate_creatures,
                              float elevation_offset,
-                             std::vector<uint32_t> &missing_sprites) {
+                             std::vector<uint32_t> &missing_sprites,
+                             const ISelectionDataProvider *selection_provider) {
   if (!creature || !client_data_) return;
   const auto [shifted_x, shifted_y] =
       applyElevationOffset(screen_x, screen_y, size, elevation_offset);
 
   TileColor creature_color = ground_color;
-  if (creature->isSelected()) {
+  const Domain::Position tile_pos{static_cast<int32_t>(tile_x),
+                                  static_cast<int32_t>(tile_y),
+                                  static_cast<int16_t>(tile_z)};
+  if (selection_provider && selection_provider->isCreatureSelected(tile_pos)) {
     creature_color.r *= 0.5f;
     creature_color.g *= 0.5f;
     creature_color.b *= 0.5f;
@@ -229,13 +201,16 @@ void CreatureRenderer::queueResolvedOutfit(
     if (const IO::ClientItem *mount_data = client_data_->getOutfitData(outfit.lookMount)) {
       z_pattern = 1;
       const float scale = size / TILE_SIZE;
-      draw_x -= (mount_data->has_offset ? mount_data->offset_x : 0) * scale;
-      draw_y -= (mount_data->has_offset ? mount_data->offset_y : 0) * scale;
-      drawMount(outfit, mount_data, dir, animate_creatures, is_ingame_player, draw_x, draw_y,
+      // Pass unshifted shifted_x/shifted_y so emitOutfitGrid subtracts mount offset once.
+      drawMount(outfit, mount_data, dir, animate_creatures, is_ingame_player, shifted_x, shifted_y,
                 size, color, alpha, anim_ticks, missing_sprites, is_walking, client_version,
                 step_duration_ms, walk_elapsed_ms, snap_coords);
-      draw_x += (outfit_data->has_offset ? outfit_data->offset_x : 0) * scale;
-      draw_y += (outfit_data->has_offset ? outfit_data->offset_y : 0) * scale;
+      const float mount_ox = (mount_data->has_offset ? mount_data->offset_x : 0) * scale;
+      const float mount_oy = (mount_data->has_offset ? mount_data->offset_y : 0) * scale;
+      const float outfit_ox = (outfit_data->has_offset ? outfit_data->offset_x : 0) * scale;
+      const float outfit_oy = (outfit_data->has_offset ? outfit_data->offset_y : 0) * scale;
+      draw_x = shifted_x - mount_ox + outfit_ox;
+      draw_y = shifted_y - mount_oy + outfit_oy;
     }
   }
 
@@ -267,8 +242,9 @@ void CreatureRenderer::emitOutfitGrid(
 
   const bool track_anim =
       emitter_.hasTileCache() && CreatureAnimation::isAnimated(*outfit_data);
-  std::vector<int> y_order;
-  buildAddonOrder(*outfit_data, pattern_y_count, addons, dir, y_order);
+  std::array<int, 32> y_order{};
+  const size_t y_count =
+      fillOutfitAddonOrder(*outfit_data, pattern_y_count, addons, dir, y_order);
 
   auto recordPatch = [&](int cx, int cy, int y_pattern, uint32_t lut_id,
                          uint16_t pw, uint16_t ph) {
@@ -336,7 +312,8 @@ void CreatureRenderer::emitOutfitGrid(
   const float se_x = adjusted_x + 32.0f * scale;
   const float se_y = adjusted_y + 32.0f * scale;
   if (width == 1 && height == 1) {
-    for (int yPattern : y_order) {
+    for (size_t yi = 0; yi < y_count; ++yi) {
+      const int yPattern = y_order[yi];
       uint32_t base_id = 0, template_id = 0;
       const auto [region, lut_id] = fetchRegion(0, 0, yPattern, base_id, template_id);
       if (base_id == 0) {
@@ -383,7 +360,8 @@ void CreatureRenderer::emitOutfitGrid(
   int *col_widths = initAxis(width, stack_col_w, heap_col_w);
   int *row_heights = initAxis(height, stack_row_h, heap_row_h);
 
-  for (int yPattern : y_order) {
+  for (size_t yi = 0; yi < y_count; ++yi) {
+    const int yPattern = y_order[yi];
     for (int cy = 0; cy < height; ++cy) {
       for (int cx = 0; cx < width; ++cx) {
         const size_t idx = static_cast<size_t>(yPattern) * cell_stride +
@@ -409,7 +387,8 @@ void CreatureRenderer::emitOutfitGrid(
     }
   }
 
-  for (int yPattern : y_order) {
+  for (size_t yi = 0; yi < y_count; ++yi) {
+    const int yPattern = y_order[yi];
     float y_off = 0.0f;
     for (int cy = 0; cy < height; ++cy) {
       const float cell_se_y = se_y - y_off;

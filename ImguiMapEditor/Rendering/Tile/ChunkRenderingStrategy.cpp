@@ -362,10 +362,14 @@ void ChunkRenderingStrategy::generateCachedChunk(
   const float base_world_px_y = static_cast<float>(ctx.chunk_wy) * TILE_SIZE;
 
   // ISOMETRIC DIAGONAL ITERATION (4-stage per-diagonal occlusion order)
-  tile_renderer_.queueChunkToTileCache(
-      chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
-      ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
-      &cached->tooltip_tiles, &cached->creature_animated_patches);
+  // Guard against baking selection tinting into static GPU chunk VBOs.
+  {
+    TileRenderer::ScopedSelectionClear selection_guard(tile_renderer_);
+    tile_renderer_.queueChunkToTileCache(
+        chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
+        ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
+        &cached->tooltip_tiles, &cached->creature_animated_patches);
+  }
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 
   const bool uploaded = cache.uploadTiles(cached, scratch);

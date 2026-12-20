@@ -34,21 +34,27 @@ void LightingPass::render(const RenderContext &context) {
   }
 
   const bool show_all_floors = context.view_settings->show_all_floors;
+  const Core::FloorVisibilityMode vis_mode =
+      context.view_settings->floor_visibility_mode;
   const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
-      context.current_floor, show_all_floors);
+      context.current_floor, show_all_floors, vis_mode);
 
   const int8_t show_all_flag = show_all_floors ? 1 : 0;
+  const int8_t vis_mode_flag = static_cast<int8_t>(vis_mode);
   const bool ambient_changed =
       effective.intensity != context.state.last_effective_ambient_level ||
       effective.color != context.state.last_effective_ambient_color;
   const bool show_all_changed =
       context.state.last_show_all_floors != -1 &&
       show_all_flag != context.state.last_show_all_floors;
+  const bool vis_mode_changed =
+      show_all_floors && context.state.last_floor_visibility_mode != -1 &&
+      vis_mode_flag != context.state.last_floor_visibility_mode;
   const bool floor_changed =
       context.state.last_lighting_floor != -1 &&
       context.current_floor != context.state.last_lighting_floor;
 
-  if (ambient_changed || show_all_changed ||
+  if (ambient_changed || show_all_changed || vis_mode_changed ||
       (show_all_floors && floor_changed)) {
     context.state.light_manager->invalidateAll();
   }
@@ -56,6 +62,7 @@ void LightingPass::render(const RenderContext &context) {
   context.state.last_effective_ambient_color = effective.color;
   context.state.last_ambient_light = effective.intensity;
   context.state.last_show_all_floors = show_all_flag;
+  context.state.last_floor_visibility_mode = vis_mode_flag;
   context.state.last_lighting_floor = context.current_floor;
 
   Domain::LightConfig config;

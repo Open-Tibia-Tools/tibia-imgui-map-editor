@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include "Core/Config.h"
+#include "Core/FloorVisibilityMode.h"
 
 namespace MapEditor {
 namespace Rendering {
@@ -35,8 +36,19 @@ public:
      * @param current_floor The floor the user is viewing
      * @return FloorRange with start, end, and super_end values
      */
-    static FloorRange calculateRange(int current_floor) {
+    static FloorRange calculateRange(
+        int current_floor,
+        Core::FloorVisibilityMode mode = Core::FloorVisibilityMode::ClientVisible) {
+        current_floor = std::clamp(current_floor,
+                                   static_cast<int>(Config::Map::MIN_FLOOR),
+                                   static_cast<int>(Config::Map::MAX_FLOOR));
         FloorRange range;
+        if (mode == Core::FloorVisibilityMode::AllVisible) {
+            range.start_z = Config::Map::MAX_FLOOR;
+            range.end_z = current_floor;
+            range.super_end_z = current_floor;
+            return range;
+        }
         
         if (current_floor <= Config::Map::GROUND_LAYER) {
             // Above ground: render from ground level down to current floor
@@ -107,7 +119,9 @@ public:
      * @param show_all_floors Whether to show multiple floors
      * @return FloorRange adjusted based on toggle
      */
-    static FloorRange calculateRangeWithToggle(int current_floor, bool show_all_floors) {
+    static FloorRange calculateRangeWithToggle(
+        int current_floor, bool show_all_floors,
+        Core::FloorVisibilityMode mode = Core::FloorVisibilityMode::ClientVisible) {
         if (!show_all_floors) {
             // Single floor mode
             FloorRange range;
@@ -116,7 +130,7 @@ public:
             range.super_end_z = current_floor;
             return range;
         }
-        return calculateRange(current_floor);
+        return calculateRange(current_floor, mode);
     }
     
     /**

@@ -15,6 +15,7 @@
 #include "Rendering/Core/PixelBufferObject.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
+#include "SpriteAlphaMaskCache.h"
 #include "SpriteLoadQueue.h"
 #include <concepts>
 #include <type_traits>
@@ -90,7 +91,8 @@ public:
    * @return Number of sprites uploaded this frame
    */
   size_t process(Rendering::AtlasManager &atlas_manager,
-                 Rendering::SpriteAtlasLUT *sprite_lut);
+                 Rendering::SpriteAtlasLUT *sprite_lut,
+                 Rendering::SpriteAlphaMaskCache *alpha_mask_cache = nullptr);
 
   /**
    * Request async load of multiple sprites.

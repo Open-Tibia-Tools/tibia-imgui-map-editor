@@ -22,9 +22,7 @@ namespace Rendering {
 class OverlaySpriteCache {
 public:
   explicit OverlaySpriteCache(std::shared_ptr<IO::ISpriteSource> sprite_source)
-      : sprite_source_(std::move(sprite_source)) {
-    createPlaceholder();
-  }
+      : sprite_source_(std::move(sprite_source)) {}
 
   explicit OverlaySpriteCache(std::shared_ptr<IO::SprReader> spr_reader)
       : OverlaySpriteCache(

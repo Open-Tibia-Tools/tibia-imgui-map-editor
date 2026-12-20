@@ -209,6 +209,41 @@ public:
    */
   void setSelectionProvider(const ISelectionDataProvider *provider);
 
+  void refreshSelectionBounds();
+
+  [[nodiscard]] const ISelectionDataProvider *
+  getSelectionProvider() const noexcept {
+    return selection_provider_;
+  }
+
+  /**
+   * RAII guard that temporarily disables selection tinting on this
+   * TileRenderer while baking static GPU chunk VBO caches so 50% selection
+   * darkening can never bake into ChunkSpriteCache.
+   */
+  class ScopedSelectionClear {
+  public:
+    explicit ScopedSelectionClear(TileRenderer &renderer) noexcept
+        : renderer_(renderer),
+          saved_provider_(renderer.selection_provider_),
+          saved_has_selection_(renderer.has_selection_) {
+      renderer_.selection_provider_ = nullptr;
+      renderer_.has_selection_ = false;
+    }
+    ~ScopedSelectionClear() noexcept {
+      renderer_.selection_provider_ = saved_provider_;
+      renderer_.has_selection_ = saved_has_selection_;
+    }
+
+    ScopedSelectionClear(const ScopedSelectionClear &) = delete;
+    ScopedSelectionClear &operator=(const ScopedSelectionClear &) = delete;
+
+  private:
+    TileRenderer &renderer_;
+    const ISelectionDataProvider *saved_provider_ = nullptr;
+    bool saved_has_selection_ = false;
+  };
+
 private:
   bool is_lod_active_ = false;
   SpriteBatch &sprite_batch_;

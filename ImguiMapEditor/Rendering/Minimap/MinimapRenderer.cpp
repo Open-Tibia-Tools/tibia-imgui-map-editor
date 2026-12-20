@@ -52,6 +52,13 @@ void MinimapRenderer::setShowAllFloors(bool show_all) {
   }
 }
 
+void MinimapRenderer::setFloorVisibilityMode(Core::FloorVisibilityMode mode) {
+  if (floor_visibility_mode_ != mode) {
+    floor_visibility_mode_ = mode;
+    view_dirty_ = true;
+  }
+}
+
 void MinimapRenderer::setUpdateDelayMs(int delay_ms) {
   update_delay_ms_ = std::clamp(delay_ms, 50, 5000);
 }
@@ -331,8 +338,8 @@ void MinimapRenderer::renderFrame(bool allow_dirty_refresh) {
 
   if (data_source_) {
     const VisibleWorldRect vis = getVisibleWorldRect();
-    const FloorRange range =
-        FloorIterator::calculateRangeWithToggle(floor_, show_all_floors_);
+    const FloorRange range = FloorIterator::calculateRangeWithToggle(
+        floor_, show_all_floors_, floor_visibility_mode_);
     const bool use_overview = getTilesPerPixel() >= OVERVIEW_THRESHOLD_TPP;
     const Domain::ChunkedMap *chunked_map = data_source_->getChunkedMap();
     const Services::ClientDataService *client_data =

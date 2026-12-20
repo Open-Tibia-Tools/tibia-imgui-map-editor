@@ -1,5 +1,6 @@
 #include "SpriteAsyncLoader.h"
 #include <spdlog/spdlog.h>
+#include <span>
 
 namespace MapEditor {
 namespace Services {
@@ -40,8 +41,10 @@ bool SpriteAsyncLoader::initialize(
                     });
 }
 
-size_t SpriteAsyncLoader::process(Rendering::AtlasManager &atlas_manager,
-                                  Rendering::SpriteAtlasLUT *sprite_lut) {
+size_t SpriteAsyncLoader::process(
+    Rendering::AtlasManager &atlas_manager,
+    Rendering::SpriteAtlasLUT *sprite_lut,
+    Rendering::SpriteAlphaMaskCache *alpha_mask_cache) {
   if (!initialized_ || !load_queue_ || !pbo_) {
     return 0;
   }
@@ -63,7 +66,11 @@ size_t SpriteAsyncLoader::process(Rendering::AtlasManager &atlas_manager,
     uploaded += pbo_->uploadToAtlas(atlas_manager, upload_callback);
   };
 
+  const uint64_t current_generation = load_queue_->getGeneration();
   for (auto &result : completed) {
+    if (result.generation != current_generation) {
+      continue;
+    }
     if (result.success && !result.rgba_data.empty()) {
       const size_t expected_bytes = static_cast<size_t>(result.width) *
                                     static_cast<size_t>(result.height) * 4;
@@ -71,6 +78,12 @@ size_t SpriteAsyncLoader::process(Rendering::AtlasManager &atlas_manager,
         pending_loads_.erase(result.sprite_id);
         failed_loads_.insert(result.sprite_id);
         continue;
+      }
+
+      if (alpha_mask_cache) {
+        alpha_mask_cache->storeFromRgba(
+            result.sprite_id, result.width, result.height,
+            std::span<const uint8_t>(result.rgba_data.data(), expected_bytes));
       }
 
       bool staged = pbo_->stageSprite(result.sprite_id, result.rgba_data.data(),

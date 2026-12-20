@@ -38,6 +38,9 @@ void TileRenderer::queueChunkToTileCache(
     std::vector<AnimatedPatch> *anim_patches,
     std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
+  // Never bake 50% selection darkening into static GPU chunk VBOs.
+  ScopedSelectionClear selection_guard(*this);
+
   emitter_.setTileCache(&output_tiles);
   emitter_.setAnimatedPatches(anim_patches);
   emitter_.setCreatureAnimatedPatches(creature_anim_patches);
@@ -184,11 +187,14 @@ void TileRenderer::queueChunk(
           gtype = client_data_->getItemTypeByServerId(ground->getServerId());
         }
         if (gtype && isBlockingMultiTileCommon(gtype, sprite_manager_)) {
-          diag_common_cache_.push_back({ground, gtype});
+          diag_common_cache_.push_back(
+              {ground, gtype, ItemRenderer::kGroundStackIndex});
           has_blocking_multi = true;
         }
       }
-      for (const auto &item : tile.getItems()) {
+      const auto &items = tile.getItems();
+      for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
+        const auto &item = items[idx];
         const auto *type = item->getType();
         if (!type && client_data_) {
           type = client_data_->getItemTypeByServerId(item->getServerId());
@@ -198,11 +204,11 @@ void TileRenderer::queueChunk(
           slot.hook_east |= type->hookEast();
         }
         if (type && type->isOnBottom()) {
-          diag_bottom_cache_.push_back({item.get(), type});
+          diag_bottom_cache_.push_back({item.get(), type, idx});
         } else if (type && type->isOnTop()) {
-          diag_on_top_cache_.push_back({item.get(), type});
+          diag_on_top_cache_.push_back({item.get(), type, idx});
         } else {
-          diag_common_cache_.push_back({item.get(), type});
+          diag_common_cache_.push_back({item.get(), type, idx});
           if (type && isBlockingMultiTileCommon(type, sprite_manager_)) {
             has_blocking_multi = true;
           }
@@ -220,8 +226,14 @@ void TileRenderer::queueChunk(
                                  static_cast<int32_t>(slot.tile_y),
                                  static_cast<int16_t>(floor_z)};
       const bool in_bounds = slot.in_selection_bounds;
-      return [this, in_bounds, pos](const Domain::Item *item) {
-        return in_bounds && selection_provider_->isItemSelected(pos, item);
+      return [this, in_bounds, pos](uint32_t stack_index) {
+        if (!in_bounds) {
+          return false;
+        }
+        if (stack_index == ItemRenderer::kGroundStackIndex) {
+          return selection_provider_->isGroundSelected(pos);
+        }
+        return selection_provider_->isItemSelected(pos, stack_index);
       };
     };
 
@@ -234,9 +246,15 @@ void TileRenderer::queueChunk(
             slot.common_count > 0 &&
             diag_common_cache_[slot.common_begin].item == ground;
         if (!ground_deferred_to_common) {
+          const Domain::Position ground_pos{static_cast<int32_t>(slot.tile_x),
+                                            static_cast<int32_t>(slot.tile_y),
+                                            static_cast<int16_t>(floor_z)};
+          const bool is_ground_selected =
+              slot.in_selection_bounds &&
+              selection_provider_->isGroundSelected(ground_pos);
           ground_renderer_.queue(ground, slot.screen_x, slot.screen_y, size,
                                  slot.tile_x, slot.tile_y, floor_z, anim_ticks,
-                                 slot.ground_color, alpha, isItemSelected(ground),
+                                 slot.ground_color, alpha, is_ground_selected,
                                  view_settings_, missing_sprites,
                                  &slot.elevation);
         }
@@ -273,7 +291,8 @@ void TileRenderer::queueChunk(
             creature, slot.screen_x, slot.screen_y, size, slot.tile_x,
             slot.tile_y, floor_z, anim_ticks, slot.ground_color,
             slot.item_alpha, static_cast<uint8_t>(creature->direction),
-            animate_creatures, slot.elevation, missing_sprites);
+            animate_creatures, slot.elevation, missing_sprites,
+            slot.in_selection_bounds ? selection_provider_ : nullptr);
       }
     }
 
@@ -293,7 +312,7 @@ void TileRenderer::queueChunk(
       for (size_t i = 0; i < slot.on_top_count; ++i) {
         const auto &entry = diag_on_top_cache_[slot.on_top_begin + i];
         TileColor item_color = slot.ground_color;
-        if (isItemSelected(entry.item)) {
+        if (isItemSelected(entry.stack_index)) {
           item_color.r *= 0.5f;
           item_color.g *= 0.5f;
           item_color.b *= 0.5f;

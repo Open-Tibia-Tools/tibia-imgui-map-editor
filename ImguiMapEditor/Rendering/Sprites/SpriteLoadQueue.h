@@ -38,6 +38,7 @@ public:
      */
     struct LoadResult {
         uint32_t sprite_id = 0;
+        uint64_t generation = 0;
         uint16_t width = 32;
         uint16_t height = 32;
         std::vector<uint8_t> rgba_data;
@@ -113,9 +114,14 @@ public:
     std::vector<LoadResult> getCompletedSprites();
 
     /**
-     * Clear all pending requests (does not affect in-flight loads).
+     * Clear all pending and completed requests and bump the generation counter
+     * so in-flight pre-clear worker batches are discarded.
      */
     void clearPending();
+
+    [[nodiscard]] uint64_t getGeneration() const noexcept {
+        return generation_.load(std::memory_order_acquire);
+    }
 
     /**
      * Shutdown the queue and wait for workers to finish.
@@ -127,9 +133,14 @@ private:
 
     SpriteLoader loader_;
 
+    struct RequestBatch {
+        uint64_t generation = 0;
+        std::vector<uint32_t> sprite_ids;
+    };
+
     // Request queue (main thread -> workers), batched by contiguous sprite ID
     // ranges so workers decode distinct .bmp.lzma sheets in parallel.
-    std::deque<std::vector<uint32_t>> request_batches_;
+    std::deque<RequestBatch> request_batches_;
     mutable std::mutex request_mutex_;
     std::condition_variable request_cv_;
 
@@ -139,6 +150,7 @@ private:
 
     // Worker threads
     std::vector<std::thread> workers_;
+    std::atomic<uint64_t> generation_{1};
     std::atomic<bool> shutdown_{false};
 };
 

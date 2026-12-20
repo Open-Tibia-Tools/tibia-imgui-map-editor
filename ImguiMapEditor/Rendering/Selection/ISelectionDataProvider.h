@@ -1,97 +1,99 @@
 #pragma once
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <vector>
 
 namespace MapEditor {
-namespace Domain {
-class Item;
-}
-
 namespace Rendering {
 
 /**
- * Interface for providing selection data to renderers.
- * Decouples rendering layer from SelectionService implementation.
- * (Option B: Callback/Interface pattern for clean separation)
+ * Zero-allocation interface providing selection state to renderers and
+ * overlays. Decouples Rendering from concrete SelectionService implementation.
  *
- * Extends to support overlay rendering needs:
- * - Position-based queries for tile highlighting
- * - Floor-filtered iteration for overlay rendering
- * - Entity type queries for different highlight styles
+ * Every query is O(1) and performs zero heap allocations, making it safe to
+ * invoke inside hot tile/chunk render loops.
  */
 class ISelectionDataProvider {
 public:
   virtual ~ISelectionDataProvider() = default;
 
-  // === Basic Queries ===
+  // === O(1) Zero-Alloc Render-Loop Queries ===
+
+  [[nodiscard]] virtual bool hasSelection() const = 0;
+
+  [[nodiscard]] virtual size_t getSelectionCount() const = 0;
+
+  [[nodiscard]] virtual size_t getUniqueTileCount() const {
+    return getSelectionCount();
+  }
+
+  [[nodiscard]] virtual bool
+  hasSelectionAt(const Domain::Position &pos) const = 0;
+
+  [[nodiscard]] virtual bool
+  isGroundSelected(const Domain::Position &pos) const = 0;
+
+  [[nodiscard]] virtual bool isItemSelected(const Domain::Position &pos,
+                                            uint32_t stackIndex) const = 0;
+
+  [[nodiscard]] virtual bool
+  isCreatureSelected(const Domain::Position &pos) const = 0;
+
+  [[nodiscard]] virtual bool
+  isSpawnSelected(const Domain::Position &pos) const = 0;
 
   /**
-   * Check if selection is empty.
+   * Chunk-granular selection check (cx = world_x >> 5, cy = world_y >> 5).
+   * Used by TerrainPass to route only chunks containing selections to
+   * renderDynamic() instead of invalidating the full AABB.
    */
-  virtual bool isEmpty() const = 0;
+  [[nodiscard]] virtual bool hasSelectionInChunk(int32_t cx, int32_t cy,
+                                                 int32_t z) const = 0;
 
   /**
-   * Get total number of selected entries.
+   * O(1) amortized cached AABB bounds. Meaningful when hasSelection() is true.
    */
-  virtual size_t getSelectionCount() const = 0;
+  [[nodiscard]] virtual Domain::Position getMinBound() const = 0;
+  [[nodiscard]] virtual Domain::Position getMaxBound() const = 0;
 
-  /**
-   * Check if a position has any selected entities.
-   */
-  virtual bool hasSelectionAt(const Domain::Position &pos) const = 0;
+  // === Zero-Alloc Floor-Filtered Iteration (for overlay rendering) ===
 
-  /**
-   * Check if a specific item is selected at a position.
-   * Returns true if:
-   * - The entire tile at pos is selected, OR
-   * - The specific item is selected
-   */
-  virtual bool isItemSelected(const Domain::Position &pos,
-                              const Domain::Item *item) const = 0;
-
-  /**
-   * Get selection bounding box for early-out optimization.
-   * Returns false if selection is empty.
-   */
-  virtual bool getSelectionBounds(int32_t &min_x, int32_t &min_y,
-                                  int16_t &min_z, int32_t &max_x,
-                                  int32_t &max_y, int16_t &max_z) const = 0;
-
-  // === Floor-Filtered Iteration (for overlay rendering) ===
-
-  /**
-   * Get all selected positions on a specific floor.
-   * Used for viewport-based overlay rendering.
-   */
-  virtual std::vector<Domain::Position>
-  getPositionsOnFloor(int16_t floor) const = 0;
-
-  /**
-   * Callback type for iterating entries on a floor.
-   * Receives position and entry type for rendering decisions.
-   */
   using EntryCallback = std::function<void(const Domain::Position &pos,
                                            Domain::Selection::EntityType type)>;
 
-  /**
-   * Iterate all entries on a specific floor.
-   * Calls callback for each entry with position and type.
-   */
   virtual void forEachEntryOnFloor(int16_t floor,
                                    const EntryCallback &callback) const = 0;
 
-  /**
-   * Check if any spawn-type entities are selected at a position.
-   */
-  virtual bool hasSpawnSelectionAt(const Domain::Position &pos) const = 0;
+  // === Non-Virtual Zero-Alloc Convenience Helpers ===
 
-  /**
-   * Check if any creature-type entities are selected at a position.
-   */
-  virtual bool hasCreatureSelectionAt(const Domain::Position &pos) const = 0;
+  [[nodiscard]] bool isEmpty() const { return !hasSelection(); }
+
+  [[nodiscard]] bool hasSpawnSelectionAt(const Domain::Position &pos) const {
+    return isSpawnSelected(pos);
+  }
+
+  [[nodiscard]] bool hasCreatureSelectionAt(const Domain::Position &pos) const {
+    return isCreatureSelected(pos);
+  }
+
+  [[nodiscard]] bool getSelectionBounds(int32_t &min_x, int32_t &min_y,
+                                        int16_t &min_z, int32_t &max_x,
+                                        int32_t &max_y, int16_t &max_z) const {
+    if (!hasSelection()) {
+      return false;
+    }
+    const Domain::Position lo = getMinBound();
+    const Domain::Position hi = getMaxBound();
+    min_x = lo.x;
+    min_y = lo.y;
+    min_z = lo.z;
+    max_x = hi.x;
+    max_y = hi.y;
+    max_z = hi.z;
+    return true;
+  }
 };
 
 } // namespace Rendering

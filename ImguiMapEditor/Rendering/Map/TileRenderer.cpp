@@ -130,13 +130,13 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     return;
   }
 
-  // Helper to check selection status via interface
-  // Optimization: Bounds check is now hoisted out of the lambda
-  auto isItemSelected = [&](const Domain::Item *item) -> bool {
+  // Helper to check item selection status via zero-alloc stack_index interface
+  // Optimization: Bounds check is hoisted out of the lambda
+  auto isItemSelected = [&](uint32_t stack_index) -> bool {
     if (!is_tile_in_selection_bounds)
       return false;
 
-    return selection_provider_->isItemSelected(tile_pos, item);
+    return selection_provider_->isItemSelected(tile_pos, stack_index);
   };
 
   // SINGLE PASS ANALYSIS (Bolt Optimization)
@@ -161,7 +161,9 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     }
 
     // Queue ground first - delegate to GroundRenderer
-    bool is_ground_selected = isItemSelected(ground);
+    const bool is_ground_selected =
+        is_tile_in_selection_bounds &&
+        selection_provider_->isGroundSelected(tile_pos);
     ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
                            tile_z, anim_ticks, ground_color, ground_alpha,
                            is_ground_selected, view_settings_, missing_sprites,
@@ -207,20 +209,21 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       render_cache_.reserve(items.size());
     }
 
-    for (const auto &item : items) {
+    for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
+      const auto &item = items[idx];
       const auto *type = item->getType();
       if (!type && client_data_) {
         type = client_data_->getItemTypeByServerId(item->getServerId());
       }
 
-      render_cache_.push_back({item.get(), type});
+      render_cache_.push_back({item.get(), type, idx});
 
       if (type) {
         tile_has_hook_south |= type->hookSouth();
         tile_has_hook_east |= type->hookEast();
 
         if (type->isOnTop()) {
-          on_top_item_cache_.push_back({item.get(), type});
+          on_top_item_cache_.push_back({item.get(), type, idx});
         }
       }
     }
@@ -250,21 +253,22 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
           current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
 
       // IMMEDIATE per-tile rendering (not deferred!)
-      creature_renderer_.queue(creature, screen_x, screen_y, size, tile_x,
-                               tile_y, tile_z, anim_ticks, ground_color,
-                               item_alpha, direction, animate_creatures,
-                               accumulated_elevation, missing_sprites);
+      creature_renderer_.queue(
+          creature, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+          anim_ticks, ground_color, item_alpha, direction, animate_creatures,
+          accumulated_elevation, missing_sprites,
+          is_tile_in_selection_bounds ? selection_provider_ : nullptr);
     }
   }
 
   // ONTOP ITEM RENDERING - Per-tile immediate (OTClient parity: Tile::drawTop)
   // Uses pre-collected list from the single-pass analysis
-  for (const auto &[item, type] : on_top_item_cache_) {
+  for (const auto &entry : on_top_item_cache_) {
     // We already know type->is_on_top is true from the collection pass,
     // and we have the resolved type cached.
 
     TileColor item_color = ground_color;
-    if (isItemSelected(item)) {
+    if (isItemSelected(entry.stack_index)) {
       item_color.r *= 0.5f;
       item_color.g *= 0.5f;
       item_color.b *= 0.5f;
@@ -272,13 +276,14 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
 
     // IMMEDIATE per-tile rendering (not deferred!)
     item_renderer_.queueWithColor(
-        type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
-        missing_sprites, item_color.r, item_color.g, item_color.b,
-        item_alpha, nullptr, item, 0, tile_has_hook_south, tile_has_hook_east);
+        entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z,
+        anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b,
+        item_alpha, nullptr, entry.item, 0, tile_has_hook_south,
+        tile_has_hook_east);
 
     // Check tooltip for OnTop items if needed (not covered by queueAll)
     if (check_tooltips && !tile_needs_tooltip) {
-      if (OverlayCollector::needsTooltip(item)) {
+      if (OverlayCollector::needsTooltip(entry.item)) {
         tile_needs_tooltip = true;
       }
     }
@@ -352,6 +357,9 @@ void TileRenderer::queueTileToCache(const Domain::Tile &tile, int tile_x,
                                     std::vector<uint32_t> &missing_sprites,
                                     std::vector<SpriteInstance> &output_sprites,
                                     float alpha) {
+  // Never bake selection darkening into cached static geometry
+  ScopedSelectionClear selection_guard(*this);
+
   // Set output redirection for this renderer and sub-renderers
   emitter_.setCache(&output_sprites);
 
@@ -383,6 +391,9 @@ void TileRenderer::queueTileToTileCache(
     std::vector<AnimatedPatch> *anim_patches,
     std::vector<const Domain::Tile *> *tooltip_tiles,
     std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
+  // Never bake selection darkening into cached static GPU chunk geometry
+  ScopedSelectionClear selection_guard(*this);
+
   emitter_.setTileCache(&output_tiles);
   emitter_.setAnimatedPatches(anim_patches);
   emitter_.setCreatureAnimatedPatches(creature_anim_patches);
@@ -415,11 +426,8 @@ bool TileRenderer::hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
   if (!has_selection_ || !selection_provider_) {
     return false;
   }
-  const int32_t max_wx = chunk_wx + Config::Performance::CHUNK_SIZE - 1;
-  const int32_t max_wy = chunk_wy + Config::Performance::CHUNK_SIZE - 1;
-  return floor_z >= sel_min_z_ && floor_z <= sel_max_z_ &&
-         max_wx >= sel_min_x_ && chunk_wx <= sel_max_x_ &&
-         max_wy >= sel_min_y_ && chunk_wy <= sel_max_y_;
+  return selection_provider_->hasSelectionInChunk(chunk_wx >> 5, chunk_wy >> 5,
+                                                  floor_z);
 }
 
 bool TileRenderer::canParallelPrewarm() const {
@@ -442,14 +450,25 @@ void TileRenderer::setSelectionProvider(
   updateSelectionBounds();
 }
 
+void TileRenderer::refreshSelectionBounds() {
+  updateSelectionBounds();
+}
+
 void TileRenderer::updateSelectionBounds() {
-  if (!selection_provider_ || selection_provider_->isEmpty()) {
+  if (!selection_provider_ || !selection_provider_->hasSelection()) {
     has_selection_ = false;
     return;
   }
 
-  has_selection_ = selection_provider_->getSelectionBounds(
-      sel_min_x_, sel_min_y_, sel_min_z_, sel_max_x_, sel_max_y_, sel_max_z_);
+  const Domain::Position lo = selection_provider_->getMinBound();
+  const Domain::Position hi = selection_provider_->getMaxBound();
+  sel_min_x_ = lo.x;
+  sel_min_y_ = lo.y;
+  sel_min_z_ = lo.z;
+  sel_max_x_ = hi.x;
+  sel_max_y_ = hi.y;
+  sel_max_z_ = hi.z;
+  has_selection_ = true;
 }
 
 } // namespace Rendering
