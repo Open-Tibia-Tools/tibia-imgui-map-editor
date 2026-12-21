@@ -175,6 +175,7 @@ void Tile::addItem(std::unique_ptr<Item> item) {
   if (is_ground) {
     ground_ = std::move(*item);
     has_ground_ = true;
+    setGroundBrushId(ground_.getOwnerBrushId());
   } else if (type && type->isOnBottom()) {
     auto it = items_.begin();
     while (it != items_.end()) {

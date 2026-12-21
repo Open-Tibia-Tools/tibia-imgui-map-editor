@@ -32,6 +32,8 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
   bool ownsItem(const Domain::Item *item) const override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
@@ -73,6 +75,11 @@ public:
   static std::string normalizeName(const std::string &value);
 
 private:
+  struct SpecificCaseWorkItem {
+    const SpecificCaseBlock *specificCase = nullptr;
+    const GroundBrush *ownerBrush = nullptr;
+  };
+
   bool connectsTo(const GroundBrush *other) const;
   bool hasDrawableGroundItem(uint16_t itemId) const;
   uint16_t selectWeightedItem(
@@ -80,6 +87,9 @@ private:
       std::mt19937 *rng = nullptr) const;
   void updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
                          std::mt19937 *rng = nullptr) const;
+  void applySpecificCases(
+      Domain::Tile &tile,
+      const std::vector<SpecificCaseWorkItem> &specificCases) const;
   bool hasOuterZilchBorderRule() const;
 
   BrushRegistry &registry_;

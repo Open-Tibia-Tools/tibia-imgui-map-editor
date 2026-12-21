@@ -1,24 +1,37 @@
 #pragma once
 #include "Brushes/Core/IBrush.h"
 
+namespace MapEditor::Services {
+class BrushSettingsService;
+}
+
 namespace MapEditor::Brushes {
 
+class BrushRegistry;
+
 /**
- * Brush for erasing items/entities from tiles.
- *
- * Can be configured to erase specific types:
- * - Ground items
- * - Stacked items
- * - Creatures
- * - Spawns
- * - Flags
+ * RME-parity eraser brush:
+ * - draw() (left-click): removes stacked items (preserving registered brush
+ *   borders and, when configured, complex/unique items). Keeps ground.
+ * - undraw() (Ctrl+left-click super-undraw): also removes plain brush borders
+ *   and plain ground (preserving complex/unique items and complex ground when
+ *   configured).
+ * - Never touches tile flags, houses, house exits, waypoints, creatures,
+ *   spawns, or IZoneStore data.
  */
 class EraserBrush : public IBrush {
 public:
   EraserBrush() noexcept;
   ~EraserBrush() override = default;
 
-  // IBrush interface
+  void setBrushRegistry(const BrushRegistry *registry) { registry_ = registry; }
+  void setSettingsService(const Services::BrushSettingsService *settings) {
+    settings_ = settings;
+  }
+
+  bool applyErase(Domain::Tile &tile, const DrawContext &ctx,
+                  bool superUndraw) const;
+
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
@@ -29,12 +42,8 @@ public:
 
 private:
   std::string name_ = "Eraser";
-
-  // What to erase
-  bool eraseGround_ = false;
-  bool eraseItems_ = true;
-  bool eraseCreatures_ = true;
-  bool eraseSpawns_ = true;
+  const BrushRegistry *registry_ = nullptr;
+  const Services::BrushSettingsService *settings_ = nullptr;
 };
 
 } // namespace MapEditor::Brushes

@@ -1,4 +1,5 @@
 #include "AutoborderEngine.h"
+#include "AutoborderResolvers.h"
 
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -18,20 +19,6 @@
 namespace MapEditor::Services::Autoborder {
 
 namespace {
-
-std::vector<Domain::Position>
-expandByOne(std::span<const Domain::Position> centers) {
-  std::vector<Domain::Position> positions;
-  positions.reserve(centers.size() * 9);
-  for (const auto &center : centers) {
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        positions.emplace_back(center.x + dx, center.y + dy, center.z);
-      }
-    }
-  }
-  return Utils::dedupeAndSortPositions(std::move(positions));
-}
 
 bool sameTileState(const Domain::Tile *lhs, const Domain::Tile *rhs,
                    const Domain::Position &/*pos*/) {
@@ -61,21 +48,6 @@ uint32_t deterministicSeed(const PlacementIntent &intent) noexcept {
     Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
   }
   return seed;
-}
-
-Domain::Tile *getOrCloneTile(Domain::ChunkedMap &scratchMap,
-                             const Domain::ChunkedMap &sourceMap,
-                             const Domain::Position &pos) {
-  if (auto *tile = scratchMap.getTile(pos)) {
-    return tile;
-  }
-
-  if (const auto *sourceTile = sourceMap.getTile(pos)) {
-    scratchMap.setTile(pos, sourceTile->clone());
-    return scratchMap.getTile(pos);
-  }
-
-  return nullptr;
 }
 
 void cloneTiles(Domain::ChunkedMap &scratchMap,
@@ -233,11 +205,32 @@ public:
     if (!carpetBrush) {
       return;
     }
-    // `affected` is the 3x3 expansion around every painted position.
-    // Walking it once guarantees that adjacent carpet tiles re-align
-    // themselves the same way they do in RME's `Map::doCarpets()` pass.
+    const auto *registry = intent.context.brushRegistry;
+    std::vector<const MapEditor::Brushes::CarpetBrush *> carpets;
     for (const auto &pos : affected) {
-      carpetBrush->rebuildTile(scratchMap, pos, intent.context.rng);
+      carpets.clear();
+      carpets.push_back(carpetBrush);
+      if (registry) {
+        if (const auto *tile = scratchMap.getTile(pos)) {
+          for (const auto &item : tile->getItems()) {
+            if (!item) {
+              continue;
+            }
+            for (auto *b : registry->getBrushesForItem(
+                     static_cast<uint16_t>(item->getServerId()))) {
+              if (const auto *cb =
+                      dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(b);
+                  cb && std::find(carpets.begin(), carpets.end(), cb) ==
+                            carpets.end()) {
+                carpets.push_back(cb);
+              }
+            }
+          }
+        }
+      }
+      for (const auto *cb : carpets) {
+        cb->rebuildTile(scratchMap, pos, intent.context.rng);
+      }
     }
   }
 };
@@ -292,10 +285,13 @@ public:
 } // namespace
 
 AutoborderEngine::AutoborderEngine() {
+  resolvers_.push_back(createWallDecorationResolver());
   resolvers_.push_back(std::make_unique<WallResolver>());
   resolvers_.push_back(std::make_unique<GroundResolver>());
   resolvers_.push_back(std::make_unique<CarpetResolver>());
   resolvers_.push_back(std::make_unique<TableResolver>());
+  resolvers_.push_back(createOptionalBorderResolver());
+  resolvers_.push_back(createEraserResolver());
 }
 
 AutoborderEngine::~AutoborderEngine() = default;

@@ -15,51 +15,6 @@
 
 namespace MapEditor::Brushes {
 
-namespace {
-
-[[nodiscard]] bool shouldSkipAltGroundPlacement(const BrushRegistry &registry,
-                                                const Domain::Tile &tile,
-                                                const DrawContext &ctx) {
-  const bool altPressed = (ctx.modifiers & Modifiers::Alt) != 0;
-  if (!altPressed) {
-    if (ctx.altReplace) {
-      *ctx.altReplace = {};
-    }
-    return false;
-  }
-
-  if (!ctx.altReplace) {
-    return false;
-  }
-
-  if (!ctx.altReplace->active || !ctx.isDragging) {
-    ctx.altReplace->active = true;
-    ctx.altReplace->emptyOnly = !tile.hasGround();
-    ctx.altReplace->replaceBrush = nullptr;
-
-    if (!ctx.altReplace->emptyOnly) {
-      ctx.altReplace->replaceBrush = GroundBrush::resolveGroundBrush(registry, tile);
-      if (!ctx.altReplace->replaceBrush) {
-        *ctx.altReplace = {};
-        return true;
-      }
-    }
-  }
-
-  if (ctx.altReplace->emptyOnly) {
-    return tile.hasGround();
-  }
-
-  const auto *currentBrush = GroundBrush::resolveGroundBrush(registry, tile);
-  if (!currentBrush) {
-    return true;
-  }
-
-  return currentBrush != ctx.altReplace->replaceBrush;
-}
-
-} // namespace
-
 const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry,
                                                    const Domain::Tile &tile) {
   if (tile.getGroundBrushId() != InvalidBrushId) {
@@ -149,6 +104,20 @@ void GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
 
   eraseFromTile(*tile);
   rebuildAround(map, tile->getPosition());
+  map.markChanged();
+}
+
+void GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                         const DrawContext &ctx) {
+  if (!tile) {
+    return;
+  }
+
+  eraseFromTile(*tile);
+  if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
+    rebuildAround(map, tile->getPosition());
+  }
+  map.markChanged();
 }
 
 bool GroundBrush::ownsItem(const Domain::Item *item) const {
@@ -341,7 +310,7 @@ bool GroundBrush::placeGroundTile(Domain::Tile &tile,
     return false;
   }
 
-  if (shouldSkipAltGroundPlacement(registry_, tile, ctx)) {
+  if (Types::shouldSkipAltGroundPlacement(&registry_, tile, ctx)) {
     return false;
   }
 
@@ -363,15 +332,22 @@ bool GroundBrush::placeGroundTile(Domain::Tile &tile,
 }
 
 void GroundBrush::eraseFromTile(Domain::Tile &tile) const {
-  if (const auto *ground = tile.getGround(); ground && ownsItem(ground)) {
+  const auto *ground = tile.getGround();
+  const BrushId myBrushId = registry_.getBrushId(this);
+  const bool ownsGround =
+      ground && (ownsItem(ground) ||
+                 (myBrushId != InvalidBrushId &&
+                  tile.getGroundBrushId() == myBrushId));
+  if (ownsGround) {
     tile.removeGround();
+    tile.setGroundBrushId(InvalidBrushId);
+    tile.setOptionalBorder(false);
+    tile.setOptionalBorderBrushId(InvalidBrushId);
   }
-  tile.setGroundBrushId(InvalidBrushId);
 
   tile.removeItemsIf([this](const Domain::Item *item) {
-    return item && isBorderItem(item->getServerId());
+    return item && isBorderItem(static_cast<uint16_t>(item->getServerId()));
   });
-  tile.setOptionalBorder(false);
 }
 
 void GroundBrush::rebuildAround(Domain::ChunkedMap &map,
@@ -405,6 +381,18 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
     }
 
     if (!canBuildOuterZilch) {
+      if (tile && tile->hasOptionalBorder()) {
+        tile->setOptionalBorder(false);
+        tile->setOptionalBorderBrushId(InvalidBrushId);
+        tile->removeItemsIf([this](const Domain::Item *item) {
+          return item && registry_.isRegisteredBorderItem(
+                             static_cast<uint16_t>(item->getServerId()));
+        });
+        tile->markDirty();
+        if (tile->isEmpty()) {
+          map.removeTile(pos);
+        }
+      }
       return;
     }
 
@@ -447,9 +435,10 @@ bool GroundBrush::hasDrawableGroundItem(uint16_t itemId) const {
 }
 
 bool GroundBrush::hasOuterZilchBorderRule() const {
-  return std::ranges::any_of(borderRules_, [](const BorderRule &rule) {
-    return rule.outer && rule.targetNone;
-  });
+  return optionalBorder_.has_value() ||
+         std::ranges::any_of(borderRules_, [](const BorderRule &rule) {
+           return rule.outer && rule.targetNone;
+         });
 }
 
 uint16_t GroundBrush::selectWeightedItem(

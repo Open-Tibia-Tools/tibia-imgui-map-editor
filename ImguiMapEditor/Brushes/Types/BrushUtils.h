@@ -25,4 +25,12 @@ void updateItemVisuals(Domain::Item &item, BrushRegistry &registry,
 bool itemBlocksPlacement(const Domain::Item *item);
 bool tileHasBlockingContents(const Domain::Tile *tile);
 
+[[nodiscard]] DrawContext::AltGroundReplaceState
+captureAltGroundReplaceState(const BrushRegistry *registry,
+                             const Domain::Tile *anchorTile);
+
+[[nodiscard]] bool shouldSkipAltGroundPlacement(const BrushRegistry *registry,
+                                                const Domain::Tile &tile,
+                                                const DrawContext &ctx);
+
 } // namespace MapEditor::Brushes::Types

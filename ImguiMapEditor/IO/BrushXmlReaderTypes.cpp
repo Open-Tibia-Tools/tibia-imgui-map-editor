@@ -134,7 +134,12 @@ void BrushXmlReader::parseTableBrush(const pugi::xml_node &node,
   }
 
   for (const auto tableNode : node.children("table")) {
-    const auto align = parseTableAlign(tableNode.attribute("align").as_string());
+    const auto alignOpt = tryParseTableAlign(tableNode.attribute("align").as_string());
+    if (!alignOpt) {
+      spdlog::warn("[BrushXmlReader] Skipping invalid table align in table brush '{}'", name);
+      continue;
+    }
+    const auto align = *alignOpt;
 
     if (const auto itemId = parseItemId(tableNode); itemId != 0) {
       brush->addAlignedItem(align, itemId, parseChance(tableNode));

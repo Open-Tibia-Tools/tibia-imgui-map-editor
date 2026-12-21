@@ -5,6 +5,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Types/GroundBrush.h"
 #include "Types/PlaceholderBrush.h"
 #include "Types/RawBrush.h"
 #include <algorithm>
@@ -123,6 +124,32 @@ BrushRegistry::getBorderItemMetadata(uint16_t itemId) const {
     return nullptr;
 }
 
+void BrushRegistry::registerWallHateMeItem(uint16_t itemId) {
+    if (itemId != 0) {
+        wall_hate_me_items_.insert(itemId);
+    }
+}
+
+bool BrushRegistry::isWallHateMeItem(uint16_t itemId) const noexcept {
+    return wall_hate_me_items_.contains(itemId);
+}
+
+bool BrushRegistry::isRegisteredBorderItem(uint16_t itemId) const {
+    if (itemId == 0) {
+        return false;
+    }
+    if (getBorderItemMetadata(itemId) != nullptr) {
+        return true;
+    }
+    for (auto *brush : getBrushesForItem(itemId)) {
+        if (const auto *gb = dynamic_cast<const GroundBrush *>(brush);
+            gb && gb->isBorderItem(itemId)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void BrushRegistry::clear() {
     named_brushes_.clear();
     raw_brushes_.clear();
@@ -133,6 +160,7 @@ void BrushRegistry::clear() {
     creature_bindings_.clear();
     border_templates_.clear();
     border_item_metadata_.clear();
+    wall_hate_me_items_.clear();
     brush_ids_.clear();
     brushes_by_id_.clear();
     brush_ids_by_name_.clear();

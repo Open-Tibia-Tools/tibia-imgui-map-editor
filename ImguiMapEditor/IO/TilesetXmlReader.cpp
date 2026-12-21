@@ -142,6 +142,12 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
       }
 
       if (fromId != 0 && toId != 0) {
+        if (fromId > toId || fromId > 0xFFFFu || toId > 0xFFFFu) {
+          spdlog::warn(
+              "[TilesetXmlReader] Skipping invalid item range fromid={} toid={} in '{}'",
+              fromId, toId, tileset.getName());
+          continue;
+        }
         // Item range
         for (uint32_t i = fromId; i <= toId; ++i) {
           IBrush *brush =
@@ -152,6 +158,12 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
           }
         }
       } else if (id != 0) {
+        if (id > 0xFFFFu) {
+          spdlog::warn(
+              "[TilesetXmlReader] Skipping out-of-range item id={} in '{}'",
+              id, tileset.getName());
+          continue;
+        }
         // Single item
         IBrush *brush =
             brush_registry_.getOrCreateRAWBrush(static_cast<uint16_t>(id));

@@ -132,6 +132,7 @@ struct DrawContext {
     bool active = false;
     bool emptyOnly = false;
     const class GroundBrush *replaceBrush = nullptr;
+    uint16_t replaceRawGroundId = 0;
   };
   mutable AltGroundReplaceState* altReplace = nullptr;
 };
@@ -290,6 +291,12 @@ public:
    * @param tile The target tile
    */
   virtual void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) = 0;
+
+  virtual void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                      const DrawContext &ctx) {
+    (void)ctx;
+    undraw(map, tile);
+  }
 
   // ─── Ownership (for undraw-by-brush-type) ─────────────────────────────
 

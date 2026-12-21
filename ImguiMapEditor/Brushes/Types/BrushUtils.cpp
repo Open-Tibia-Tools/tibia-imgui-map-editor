@@ -1,6 +1,7 @@
 #include "BrushUtils.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -51,17 +52,80 @@ void updateItemVisuals(Domain::Item &item, BrushRegistry &registry,
   updateItemVisuals(item, registry.getClientDataService(), itemId, ownerBrushId);
 }
 
-constexpr uint32_t kBlockingItemFlags = static_cast<uint32_t>(Domain::ItemFlag::Unpassable) |
-                                        static_cast<uint32_t>(Domain::ItemFlag::BlockPathfinder) |
-                                        static_cast<uint32_t>(Domain::ItemFlag::FullTile);
-
 bool itemBlocksPlacement(const Domain::Item *item) {
   if (!item) {
     return false;
   }
   const auto *type = item->getType();
-  return type && (type->isBlocking() ||
-                  (static_cast<uint32_t>(type->flags) & kBlockingItemFlags) != 0);
+  return type != nullptr && type->isBlocking();
+}
+
+DrawContext::AltGroundReplaceState
+captureAltGroundReplaceState(const BrushRegistry *registry,
+                             const Domain::Tile *anchorTile) {
+  if (!anchorTile || !anchorTile->hasGround()) {
+    return {.active = true, .emptyOnly = true};
+  }
+  const GroundBrush *gb =
+      registry ? GroundBrush::resolveGroundBrush(*registry, *anchorTile)
+               : nullptr;
+  if (gb != nullptr) {
+    return {
+        .active = true,
+        .emptyOnly = false,
+        .replaceBrush = gb,
+        .replaceRawGroundId = 0,
+    };
+  }
+  return {
+      .active = true,
+      .emptyOnly = false,
+      .replaceBrush = nullptr,
+      .replaceRawGroundId =
+          static_cast<uint16_t>(anchorTile->getGround()->getServerId()),
+  };
+}
+
+bool shouldSkipAltGroundPlacement(const BrushRegistry *registry,
+                                  const Domain::Tile &tile,
+                                  const DrawContext &ctx) {
+  if ((ctx.modifiers & Modifiers::Alt) == 0) {
+    if (ctx.altReplace) {
+      *ctx.altReplace = {};
+    }
+    return false;
+  }
+
+  if (!ctx.altReplace) {
+    return false;
+  }
+
+  if (!ctx.altReplace->active) {
+    *ctx.altReplace = captureAltGroundReplaceState(registry, &tile);
+  }
+
+  if (ctx.altReplace->emptyOnly) {
+    return tile.hasGround();
+  }
+
+  if (ctx.altReplace->replaceBrush != nullptr) {
+    const auto *currentBrush =
+        registry ? GroundBrush::resolveGroundBrush(*registry, tile) : nullptr;
+    return currentBrush != ctx.altReplace->replaceBrush;
+  }
+
+  if (ctx.altReplace->replaceRawGroundId != 0) {
+    if (!tile.hasGround()) {
+      return true;
+    }
+    if (registry && GroundBrush::resolveGroundBrush(*registry, tile) != nullptr) {
+      return true;
+    }
+    return static_cast<uint16_t>(tile.getGround()->getServerId()) !=
+           ctx.altReplace->replaceRawGroundId;
+  }
+
+  return true;
 }
 
 bool tileHasBlockingContents(const Domain::Tile *tile) {

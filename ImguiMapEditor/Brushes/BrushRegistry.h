@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <random>
 
@@ -89,6 +90,9 @@ public:
              std::optional<uint16_t> subtype = std::nullopt) const;
 
   void registerBorderTemplate(uint32_t id, BorderBlock border);
+  void registerWallHateMeItem(uint16_t itemId);
+  [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const noexcept;
+  [[nodiscard]] bool isRegisteredBorderItem(uint16_t itemId) const;
   void registerBorderBlockMetadata(const BorderBlock &border);
   void registerBorderItemMetadata(uint16_t itemId,
                                   BorderItemMetadata metadata);
@@ -121,6 +125,7 @@ private:
   std::unordered_map<std::string, IBrush *> creature_bindings_;
   std::unordered_map<uint32_t, BorderBlock> border_templates_;
   std::unordered_map<uint16_t, BorderItemMetadata> border_item_metadata_;
+  std::unordered_set<uint16_t> wall_hate_me_items_;
   std::unordered_map<const IBrush *, BrushId> brush_ids_;
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
   std::unordered_map<std::string, BrushId> brush_ids_by_name_;

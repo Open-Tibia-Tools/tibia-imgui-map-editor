@@ -97,6 +97,7 @@ inline GroundBrush::BorderRule parseInlineBorderRule(const pugi::xml_node &borde
             specificCase.setMatchGroup(matchGroup, edge);
           }
         } else if (nodeName == "match_item") {
+          specificCase.setMatchGroup(0, EdgeType::None);
           specificCase.addMatchItem(matchNode.attribute("id").as_uint(0));
         }
       }

@@ -135,6 +135,7 @@ IBrush* BrushRegistry::getOrCreateRAWBrush(uint16_t itemId) {
     brushes_by_id_[brushId] = ptr;
     brush_ids_by_name_[normalizeKey(ptr->getName())] = brushId;
     registerItemBinding(itemId, ptr);
+    ++brush_mutation_epoch_;
     return ptr;
 }
 
