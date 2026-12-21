@@ -13,12 +13,26 @@
       }
     ]
   },
-  "tme-architecture-check": {
+  "tme-turn-activity-tracker": {
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command|invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B ../tools/agy_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "tme-stop-verification-gate": {
     "Stop": [
       {
         "type": "command",
         "command": "python -B ../tools/agy_hook.py",
-        "timeout": 20
+        "timeout": 25
       }
     ]
   }
