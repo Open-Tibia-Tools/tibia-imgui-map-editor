@@ -8,7 +8,9 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Services/BrushSettingsService.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/IconTextureCache.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
 
 namespace MapEditor::UI::Panels {
@@ -172,8 +174,20 @@ void BrushSettingsPanel::renderMainTools() {
 
           std::string btnId = "##" + tool.name;
           ImGui::PushID(tool.name.c_str());
-          if (ImGui::ImageButton(btnId.c_str(), icon.textureId, ImVec2(buttonSize, buttonSize))) {
-            controller_->setBrush(tool.brush);
+          if (icon.textureId != 0) {
+            if (ImGui::ImageButton(btnId.c_str(), icon.textureId, ImVec2(buttonSize, buttonSize))) {
+              controller_->setBrush(tool.brush);
+            }
+          } else {
+            const ImVec2 bMin = ImGui::GetCursorScreenPos();
+            if (ImGui::Button(btnId.c_str(), ImVec2(buttonSize, buttonSize))) {
+              controller_->setBrush(tool.brush);
+            }
+            const auto ind = Utils::resolveBrushIndicator(tool.brush, nullptr, nullptr);
+            if (ind != Core::TileIndicatorType::None) {
+              drawTileIndicator(ImGui::GetWindowDrawList(), ind, bMin,
+                                ImVec2(bMin.x + buttonSize, bMin.y + buttonSize));
+            }
           }
           ImGui::SetItemTooltip("%s", tool.tooltip.c_str());
 

@@ -9,6 +9,7 @@
 #include "../../../Services/AppSettings.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor::UI::Ribbon {
@@ -39,7 +40,7 @@ void PalettesPanel::Render() {
     return;
   }
 
-  // Render a button for each palette
+  // Render a button for each dynamic XML palette
   bool first = true;
   for (const auto &paletteName : paletteNames) {
     if (!first) {
@@ -47,6 +48,33 @@ void PalettesPanel::Render() {
     }
     first = false;
     renderPaletteButton(paletteName);
+  }
+
+  ImGui::SameLine();
+  ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
+
+  for (const auto &desc : getHardcodedPaletteDescriptors()) {
+    if (!windowManager_->isHardcodedPaletteAvailable(desc.id)) {
+      continue;
+    }
+    ImGui::SameLine();
+    const std::string fullId = std::string(kHardcodedPalettePrefix) + std::string(desc.id);
+    const bool isActive = windowManager_->isPaletteWindowVisible(fullId);
+    const std::string label = " " + std::string(desc.displayName);
+    const std::string tip = "Open " + std::string(desc.displayName) + " palette";
+    Utils::RenderToggleButton(
+        desc.icon, isActive, tip.c_str(),
+        [this, fullId]() { windowManager_->showOrFocusPalette(fullId); },
+        label.c_str());
+  }
+
+  ImGui::SameLine();
+  const float btnH = ImGui::GetFrameHeight();
+  if (ImGui::Button(ICON_FA_PLUS "##NewPalette", ImVec2(btnH, btnH))) {
+    windowManager_->createNewPaletteWindow();
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Open an additional palette window");
   }
 
   // Separator before icon size slider

@@ -11,6 +11,7 @@ namespace Domain { class ChunkedMap; }
 namespace Services { 
     class SpriteManager; 
     class ClientDataService;
+    class TechnicalItemRegistry;
 }
 namespace Services { class MapSearchService; }
 
@@ -36,6 +37,7 @@ public:
     
     void setSpriteManager(Services::SpriteManager* sprites) { sprite_manager_ = sprites; }
     void setClientData(Services::ClientDataService* data) { client_data_ = data; }
+    void setTechnicalItemRegistry(const Services::TechnicalItemRegistry* tech) { tech_items_ = tech; }
     void setMapSearchService(Services::MapSearchService* service) { search_service_ = service; }
     void setNavigateCallback(NavigateCallback cb) { on_navigate_ = std::move(cb); }
     void setOpenAdvancedSearchCallback(OpenAdvancedSearchCallback cb) { on_open_advanced_search_ = std::move(cb); }
@@ -68,6 +70,7 @@ private:
     
     Services::SpriteManager* sprite_manager_ = nullptr;
     Services::ClientDataService* client_data_ = nullptr;
+    const Services::TechnicalItemRegistry* tech_items_ = nullptr;
     Services::MapSearchService* search_service_ = nullptr;
     NavigateCallback on_navigate_;
     OpenAdvancedSearchCallback on_open_advanced_search_;

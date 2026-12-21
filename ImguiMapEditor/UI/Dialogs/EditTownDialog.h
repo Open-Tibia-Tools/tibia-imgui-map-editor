@@ -1,0 +1,69 @@
+#pragma once
+
+#include "Domain/Position.h"
+#include <cstdint>
+#include <functional>
+
+namespace MapEditor {
+
+namespace Domain {
+class ChunkedMap;
+namespace History {
+class HistoryManager;
+}
+} // namespace Domain
+
+namespace Brushes {
+class BrushController;
+}
+
+namespace UI {
+
+struct EditTownResult {
+  bool saved = false;
+  uint32_t townId = 0;
+};
+
+/**
+ * Single-town modal editor (Create / Edit) matching RME Redux EditTownDialog,
+ * using TownTempleBrush for Pick from Map, ID-change house warning, Pattern A
+ * CTA buttons ([Create/Save] [Cancel]), and full HistoryManager undo/redo.
+ */
+class EditTownDialog {
+public:
+  void openCreate(const Domain::ChunkedMap &map);
+  void openEdit(const Domain::ChunkedMap &map, uint32_t townId);
+  void cancelPick(Brushes::BrushController *brushController);
+  [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
+  [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
+
+  EditTownResult render(Domain::ChunkedMap *map,
+                        Domain::History::HistoryManager *history,
+                        Brushes::BrushController *brushController,
+                        const std::function<void(int, const std::string &)> &onNotify);
+
+private:
+  void commitSave(Domain::ChunkedMap *map,
+                  Domain::History::HistoryManager *history,
+                  bool updateHouses, EditTownResult &result);
+  void renderIdChangeWarning(Domain::ChunkedMap *map,
+                             Domain::History::HistoryManager *history,
+                             EditTownResult &result);
+
+  bool shouldOpen_ = false;
+  bool isOpen_ = false;
+  bool isPicking_ = false;
+  bool isCreateMode_ = false;
+  bool shouldOpenIdWarning_ = false;
+  bool idWarningOpen_ = false;
+
+  uint32_t originalId_ = 0;
+  char nameBuf_[128] = {};
+  int editId_ = 1;
+  int editX_ = 0;
+  int editY_ = 0;
+  int editZ_ = 7;
+};
+
+} // namespace UI
+} // namespace MapEditor

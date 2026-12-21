@@ -110,19 +110,21 @@ void renderSpacingPopupItems(Services::AppSettings &settings,
 PaletteToolbarResult PaletteToolbar::render(Services::AppSettings &settings,
                                             char *searchBuf,
                                             size_t searchBufSize,
-                                            const char *idScope) {
+                                            const char *idScope,
+                                            const PaletteToolbarOptions &options) {
   PaletteToolbarResult result;
   ImGui::PushID(idScope ? idScope : "PaletteToolbar");
 
-  renderActionButtonsRow(settings, result);
-  renderSearchRow(settings, searchBuf, searchBufSize, result);
+  renderActionButtonsRow(settings, result, options);
+  renderSearchRow(settings, searchBuf, searchBufSize, result, options);
 
   ImGui::PopID();
   return result;
 }
 
 void PaletteToolbar::renderActionButtonsRow(Services::AppSettings &settings,
-                                            PaletteToolbarResult &result) {
+                                            PaletteToolbarResult &result,
+                                            const PaletteToolbarOptions &options) {
   const float btnSize = ImGui::GetFrameHeight();
   constexpr float kBtnGap = 2.0f;
   const float availW = std::max(btnSize, ImGui::GetContentRegionAvail().x);
@@ -216,21 +218,24 @@ void PaletteToolbar::renderActionButtonsRow(Services::AppSettings &settings,
       [&]() { renderSpacingPopupItems(settings, result); }, false, false,
       SemanticColors::INFO, btnSize);
 
-  // 8. Filter all tilesets and palettes
-  placeNextButton();
-  if (Utils::RenderSquareIconButton("filter_all", ICON_FA_FILTER,
-                                    "Filter all tilesets and palettes",
-                                    settings.paletteFilterAll, false,
-                                    SemanticColors::INFO, btnSize)) {
-    settings.paletteFilterAll = !settings.paletteFilterAll;
-    result.settingsChanged = true;
-    result.filterChanged = true;
+  // 8. Filter all tilesets and palettes (omitted on single-pool views like All items)
+  if (options.showFilterAll) {
+    placeNextButton();
+    if (Utils::RenderSquareIconButton("filter_all", ICON_FA_FILTER,
+                                      "Filter all tilesets and palettes",
+                                      settings.paletteFilterAll, false,
+                                      SemanticColors::INFO, btnSize)) {
+      settings.paletteFilterAll = !settings.paletteFilterAll;
+      result.settingsChanged = true;
+      result.filterChanged = true;
+    }
   }
 }
 
 void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
                                      char *searchBuf, size_t searchBufSize,
-                                     PaletteToolbarResult &result) {
+                                     PaletteToolbarResult &result,
+                                     const PaletteToolbarOptions &options) {
   if (!searchBuf || searchBufSize <= 1) {
     return;
   }
@@ -249,8 +254,10 @@ void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
   }
 
   ImGui::SetNextItemWidth(inputW);
-  if (ImGui::InputTextWithHint("##PaletteSearch",
-                               ICON_FA_MAGNIFYING_GLASS " Search...", searchBuf,
+  const char *hint = options.searchHint
+                         ? options.searchHint
+                         : (ICON_FA_MAGNIFYING_GLASS " Search...");
+  if (ImGui::InputTextWithHint("##PaletteSearch", hint, searchBuf,
                                searchBufSize)) {
     result.filterChanged = true;
   }
@@ -272,7 +279,7 @@ void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
       result.filterChanged = true;
       result.filterCleared = true;
     }
-    if (settings.paletteFilterAll) {
+    if (options.showFilterAll && settings.paletteFilterAll) {
       settings.paletteFilterAll = false;
       result.settingsChanged = true;
       result.filterChanged = true;
@@ -280,7 +287,9 @@ void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
   }
 
   Utils::SetTooltipOnHover(
-      "Filter brushes by name, ID, or wildcard (*). Press Enter to jump, Esc to clear.");
+      options.searchTooltip
+          ? options.searchTooltip
+          : "Filter brushes by name, ID, or wildcard (*). Press Enter to jump, Esc to clear.");
 
   if (hadQueryBefore && searchBuf[0] != '\0') {
     ImGui::SameLine(0.0f, kClearGap);

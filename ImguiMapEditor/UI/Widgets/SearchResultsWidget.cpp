@@ -9,7 +9,9 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Core/Texture.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 
 namespace MapEditor::UI {
 
@@ -358,13 +360,17 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
     GLuint tex_id = 0;
     float tex_w = 32.0f;
     float tex_h = 32.0f;
+    Core::TileIndicatorType row_indicator = Core::TileIndicatorType::None;
     if (result.isItem() && sprite_manager_ && client_data_) {
         auto* item_type = client_data_->getItemTypeByServerId(result.item_id);
         if (item_type) {
-            if (auto* tex = Utils::GetItemPreview(*sprite_manager_, item_type)) {
-                tex_id = tex->id();
-                tex_w = static_cast<float>(tex->getWidth());
-                tex_h = static_cast<float>(tex->getHeight());
+            row_indicator = Utils::resolveItemIndicator(item_type, client_data_, tech_items_);
+            if (row_indicator == Core::TileIndicatorType::None) {
+                if (auto* tex = Utils::GetItemPreview(*sprite_manager_, item_type)) {
+                    tex_id = tex->id();
+                    tex_w = static_cast<float>(tex->getWidth());
+                    tex_h = static_cast<float>(tex->getHeight());
+                }
             }
         }
     } else if (result.isCreature() && sprite_manager_ && client_data_) {
@@ -375,7 +381,11 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
             tex_h = preview.height;
         }
     }
-    if (tex_id) {
+    if (row_indicator != Core::TileIndicatorType::None) {
+        drawTileIndicator(ImGui::GetWindowDrawList(), row_indicator,
+                          ImVec2(icon_min.x, icon_min.y + 2.0f),
+                          ImVec2(icon_min.x + sprite_size, icon_min.y + 2.0f + sprite_size));
+    } else if (tex_id) {
         const auto fit = Utils::FitSpriteInSlot(
             ImVec2(icon_min.x, icon_min.y + 2.0f),
             ImVec2(icon_min.x + sprite_size, icon_min.y + 2.0f + sprite_size),

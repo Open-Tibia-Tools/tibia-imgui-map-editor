@@ -27,7 +27,10 @@ std::string fallbackLabelForBrush(const Brushes::IBrush &brush) {
     return "Exit";
   case Brushes::BrushType::Waypoint:
     return "WP";
+  case Brushes::BrushType::TownTemple:
+    return "Town";
   case Brushes::BrushType::Flag:
+  case Brushes::BrushType::Zone:
     return "Zone";
   case Brushes::BrushType::OptionalBorder:
     return "Border";

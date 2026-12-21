@@ -9,7 +9,9 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Rendering/Core/Texture.h"
 #include "Presentation/NotificationHelper.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
 #include <cctype>
 #include <format>
@@ -291,8 +293,9 @@ void AdvancedSearchDialog::renderResultsColumn() {
                 dl->AddRectFilled(min, max, bg_col, CARD_ROUNDING);
                 dl->AddRect(min, max, col_border, CARD_ROUNDING);
 
-                // Aspect-preserving rounded image inside card
-                if (sprite_rendered) {
+                const auto ind = result.is_creature ? Core::TileIndicatorType::None : Utils::resolveItemIndicator(result.item, client_data_, tech_items_);
+                if (ind != Core::TileIndicatorType::None) { drawTileIndicator(dl, ind, min, max); }
+                else if (sprite_rendered) {
                     const auto fit = Utils::FitSpriteInSlot(
                         ImVec2(min.x + IMG_PADDING, min.y + IMG_PADDING),
                         ImVec2(max.x - IMG_PADDING, max.y - IMG_PADDING),

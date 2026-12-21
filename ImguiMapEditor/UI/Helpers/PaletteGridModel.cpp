@@ -72,7 +72,9 @@ classifyBrushDogEarCategory(Brushes::BrushType type) noexcept {
   case Brushes::BrushType::House:
   case Brushes::BrushType::HouseExit:
   case Brushes::BrushType::Waypoint:
+  case Brushes::BrushType::TownTemple:
   case Brushes::BrushType::Flag:
+  case Brushes::BrushType::Zone:
   case Brushes::BrushType::Eraser:
   case Brushes::BrushType::Placeholder:
   default:
@@ -112,8 +114,12 @@ const char *brushCategoryLabel(Brushes::BrushType type) noexcept {
     return "House Exit";
   case Brushes::BrushType::Waypoint:
     return "Waypoint";
+  case Brushes::BrushType::TownTemple:
+    return "Town Temple";
   case Brushes::BrushType::Flag:
     return "Zone Flag";
+  case Brushes::BrushType::Zone:
+    return "Zone";
   case Brushes::BrushType::OptionalBorder:
     return "Optional Border";
   case Brushes::BrushType::Eraser:

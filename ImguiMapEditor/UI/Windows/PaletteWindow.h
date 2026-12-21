@@ -4,12 +4,15 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/TilesetGridWidget.h"
+#include "UI/Windows/Palettes/IHardcodedPalette.h"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor {
@@ -17,6 +20,7 @@ namespace MapEditor {
 namespace Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 struct AppSettings;
 } // namespace Services
 
@@ -29,15 +33,15 @@ class IBrush;
 namespace UI {
 
 /**
- * Dockable window showing tilesets for a specific palette.
- *
- * The palette name is shown as the window title.
- * Contains a tileset selector and a TilesetGridWidget with PaletteToolbar,
- * sunken Tibia-client slots, List/Grid modes, and rich brush tooltips.
+ * Unified dockable PaletteWindow (Redux 1:1 + native ImGui docking).
+ * Each instance has a stable ImGui ID (`###PaletteWindow_<id>`) and a top
+ * palette switcher combo covering all dynamic XML palettes and all active
+ * hardcoded palettes (All items, House, Waypoint, Zone, Town).
  */
 class PaletteWindow {
 public:
-  explicit PaletteWindow(const std::string &paletteName);
+  explicit PaletteWindow(uint32_t instanceId,
+                         const std::string &initialPalette = "");
   ~PaletteWindow();
 
   void initialize(Services::ClientDataService *clientData,
@@ -49,57 +53,76 @@ public:
                   const Brushes::BrushRegistry *brushRegistry = nullptr);
 
   void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *techItems);
+  void setHardcodedContext(const HardcodedPaletteContext &ctx);
   void setOnSettingsChanged(std::function<void()> callback);
   void setOnJumpToBrush(BrushJumpCallback callback);
   void setCrossPaletteBrushes(std::span<const PaletteCrossBrushEntry> brushes,
                               uint64_t version);
   void clearSessionPointers();
 
+  bool selectDynamicPalette(const std::string &paletteName);
+  bool selectHardcodedPalette(std::string_view hardcodedId);
+  bool selectPaletteByIdOrName(std::string_view nameOrId);
+
+  [[nodiscard]] uint32_t getInstanceId() const noexcept { return instanceId_; }
+  [[nodiscard]] std::string getActivePaletteId() const;
+  [[nodiscard]] bool isShowingPalette(std::string_view nameOrId) const;
+  [[nodiscard]] bool consumeWasFocused() noexcept;
+
   void jumpToBrush(const std::string &tilesetName,
                    const Brushes::IBrush *brush);
   void requestFocus() noexcept { focusRequested_ = true; }
 
-  /**
-   * Render the window. Returns false if window was closed.
-   */
   bool render();
 
-  // Visibility
   bool isVisible() const { return visible_; }
   void setVisible(bool v) { visible_ = v; }
   void toggleVisible() { visible_ = !visible_; }
 
-  const std::string &getPaletteName() const { return paletteName_; }
+  const std::string &getPaletteName() const { return activeDynamicName_; }
 
 private:
+  void renderPaletteSwitcher();
+  void renderDynamicBody(bool useHorizontalLayout, float controlsPanelWidth);
+  void renderHardcodedBody(IHardcodedPalette &hp, bool useHorizontalLayout,
+                           float controlsPanelWidth);
+  void ensureValidSelection();
   void refreshTilesetList();
   void selectTileset(size_t index);
   void handleJumpToTileset(const std::string &tilesetName,
                            const std::string &brushName);
   void syncActiveBrushSelection();
+  [[nodiscard]] IHardcodedPalette *findHardcoded(std::string_view id) const;
+  [[nodiscard]] std::string currentWindowTitle() const;
   [[nodiscard]] Domain::Tileset::Tileset *getTilesetAt(size_t index) const;
   [[nodiscard]] std::string getTilesetDisplayLabel(size_t index) const;
   [[nodiscard]] std::optional<size_t>
   findTilesetIndexForBrush(const Brushes::IBrush *brush) const;
 
-  std::string paletteName_;
+  uint32_t instanceId_ = 1;
+  std::string initialSelection_;
+  std::string activeDynamicName_;
+  std::string activeHardcodedId_;
   Domain::Palette::Palette *palette_ = nullptr;
   bool visible_ = false;
   bool initialized_ = false;
   bool focusRequested_ = false;
+  bool wasFocusedThisFrame_ = false;
 
-  // Tileset list for this palette
   std::vector<std::string> tilesetNames_;
   int selectedTilesetIndex_ = 0;
 
-  // The grid widget for entry display
   TilesetGridWidget gridWidget_;
+  std::vector<std::unique_ptr<IHardcodedPalette>> hardcodedPalettes_;
+  HardcodedPaletteContext hardcodedCtx_{};
 
-  // Services (non-owning)
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
   const Brushes::BrushRegistry *brushRegistry_ = nullptr;
+  const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Palette::PaletteRegistry *paletteRegistry_ = nullptr;

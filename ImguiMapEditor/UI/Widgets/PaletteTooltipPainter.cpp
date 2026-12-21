@@ -10,6 +10,7 @@
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 
 #include <algorithm>
 #include <array>
@@ -37,31 +38,6 @@ struct ScopedDrawClipRect {
   ScopedDrawClipRect(const ScopedDrawClipRect &) = delete;
   ScopedDrawClipRect &operator=(const ScopedDrawClipRect &) = delete;
 };
-
-struct BadgeVisualSpec {
-  const char *label = "";
-  const char *shortLabel = "";
-  uint8_t bgR = 100, bgG = 100, bgB = 100, bgA = 128;
-  uint8_t lightR = 220, lightG = 220, lightB = 220;
-  uint8_t darkR = 50, darkG = 50, darkB = 50;
-};
-
-[[nodiscard]] constexpr BadgeVisualSpec badgeVisualSpec(TooltipHeaderBadge badge) noexcept {
-  switch (badge) {
-  case TooltipHeaderBadge::Spawn:          return {"spawn", "s",  255,   0, 255, 128, 255, 166, 255, 77,  0, 77};
-  case TooltipHeaderBadge::House:          return {"house", "h",   89, 191,  13, 128, 199, 240, 169, 27, 57,  4};
-  case TooltipHeaderBadge::HouseExit:      return {"entry", "e",    0, 255,   0, 128, 166, 255, 166,  0, 77,  0};
-  case TooltipHeaderBadge::Waypoint:       return {"waypt", "w",    0, 166, 255, 128, 166, 224, 255,  0, 50, 77};
-  case TooltipHeaderBadge::ZonePZ:         return {"pz",    "pz",  20, 117, 255, 128, 173, 212, 255,  6, 35, 77};
-  case TooltipHeaderBadge::ZoneNoPvP:      return {"nopvp", "np",   0, 219,  92, 128, 166, 255, 206,  0, 66, 28};
-  case TooltipHeaderBadge::ZoneNoLogout:   return {"nolog", "nl", 255, 122,   0, 128, 255, 215, 166, 77, 37,  0};
-  case TooltipHeaderBadge::ZonePvP:        return {"pvp",   "pvp",245,  26,  51, 128, 255, 174, 183, 74,  8, 15};
-  case TooltipHeaderBadge::OptionalBorder: return {"opt",   "o",    0, 217, 255, 128, 166, 242, 255,  0, 65, 77};
-  case TooltipHeaderBadge::Eraser:         return {"erase", "x",  220,  60,  60, 128, 255, 170, 170, 77, 18, 18};
-  case TooltipHeaderBadge::None:
-  default:                                 return {};
-  }
-}
 
 [[nodiscard]] constexpr PaletteDogEarCategory mapAccentToCategory(TooltipCardAccent accent) noexcept {
   switch (accent) {
@@ -401,35 +377,8 @@ float measureTooltipTextImGui(TooltipTextRole role, std::string_view text, float
 
 void drawTooltipHeaderBadge(ImDrawList *dl, TooltipHeaderBadge badge, float x, float y, float size, float fontSize) {
   if (!dl || badge == TooltipHeaderBadge::None || size <= 4.0f) return;
-  const BadgeVisualSpec spec = badgeVisualSpec(badge);
-  const float x0 = std::floor(x), y0 = std::floor(y), sz = std::floor(size), x1 = x0 + sz, y1 = y0 + sz;
-
-  dl->AddRectFilled({x0, y0}, {x1, y1}, IM_COL32(13, 13, 18, 255), 0.0f);
-  dl->AddRectFilled({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f},
-                    IM_COL32(spec.bgR, spec.bgG, spec.bgB, spec.bgA), 0.0f);
-  drawBevel1px(dl, x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, y1 - 1.0f,
-               IM_COL32(spec.lightR, spec.lightG, spec.lightB, 220),
-               IM_COL32(spec.darkR, spec.darkG, spec.darkB, 180));
-
-  if (ImGui::GetCurrentContext() == nullptr) return;
-  ScopedTooltipFont badgeFont(fontSize > 0.0f ? fontSize : Typography::getSize(Typography::Role::Small));
-  const std::string_view fullSv(spec.label), shortSv(spec.shortLabel);
-  const ImVec2 fullSz = ImGui::CalcTextSize(fullSv.data(), fullSv.data() + fullSv.size());
-  const bool useShort = !shortSv.empty() && (sz < 28.0f || fullSz.x > sz - 4.0f);
-  const std::string_view text = useShort ? shortSv : fullSv;
-  if (text.empty()) return;
-
-  const ImVec2 textSz = useShort ? ImGui::CalcTextSize(text.data(), text.data() + text.size()) : fullSz;
-  const float tx = std::floor(x0 + (sz - textSz.x) * 0.5f), ty = std::floor(y0 + (sz - textSz.y) * 0.5f);
-  ScopedDrawClipRect clip(dl, {x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f});
-  static constexpr float kOffsets[8][2] = {
-      {-1.0f, -1.0f}, {0.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 0.0f},
-      {1.0f, 0.0f},   {-1.0f, 1.0f}, {0.0f, 1.0f},  {1.0f, 1.0f},
-  };
-  for (const auto &off : kOffsets) {
-    dl->AddText({tx + off[0], ty + off[1]}, IM_COL32(10, 10, 15, 255), text.data(), text.data() + text.size());
-  }
-  dl->AddText({tx, ty}, IM_COL32(255, 255, 255, 255), text.data(), text.data() + text.size());
+  drawTileIndicator(dl, tooltipBadgeToIndicator(badge),
+                    ImVec2(x, y), ImVec2(x + size, y + size), 1.0f, fontSize);
 }
 
 void renderTooltipLayout(ImDrawList *dl, const ImVec2 &origin, const TooltipCardData &card,

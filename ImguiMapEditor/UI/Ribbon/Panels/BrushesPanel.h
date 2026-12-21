@@ -8,6 +8,7 @@ class BrushController;
 }
 
 namespace UI {
+class PaletteWindowManager;
 namespace Ribbon {
 
 /**
@@ -16,7 +17,8 @@ namespace Ribbon {
  */
 class BrushesPanel : public IRibbonPanel {
 public:
-  explicit BrushesPanel(Brushes::BrushController *controller);
+  explicit BrushesPanel(Brushes::BrushController *controller,
+                        PaletteWindowManager *paletteManager = nullptr);
   ~BrushesPanel() override = default;
 
   // IRibbonPanel interface
@@ -26,6 +28,7 @@ public:
 
 private:
   Brushes::BrushController *controller_;
+  PaletteWindowManager *palette_manager_ = nullptr;
   int selected_brush_ = 0;
 };
 

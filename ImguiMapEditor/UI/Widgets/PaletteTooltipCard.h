@@ -19,6 +19,7 @@ class IBrush;
 namespace MapEditor::Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 class UiSpriteFactory;
 } // namespace MapEditor::Services
 
@@ -33,6 +34,7 @@ struct PaletteTooltipRenderParams {
   const Brushes::IBrush *brush = nullptr;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
   Services::ClientDataService *clientData = nullptr;
+  const Services::TechnicalItemRegistry *technicalItems = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;
   int tileSize = Services::AppSettings::DEFAULT_PALETTE_TOOLTIP_TILE_SIZE;
@@ -104,6 +106,7 @@ private:
     const Brushes::IBrush *brush = nullptr;
     const Brushes::BrushRegistry *brushRegistry = nullptr;
     const Services::ClientDataService *clientData = nullptr;
+    const Services::TechnicalItemRegistry *technicalItems = nullptr;
     size_t clientItemCount = 0;
     const Services::UiSpriteFactory *spriteFactory = nullptr;
     std::string sourcePalette;
@@ -117,6 +120,7 @@ private:
     [[nodiscard]] bool matches(const Brushes::IBrush *inBrush,
                                const Brushes::BrushRegistry *inRegistry,
                                const Services::ClientDataService *inClientData,
+                               const Services::TechnicalItemRegistry *inTechItems,
                                size_t inClientItemCount,
                                const Services::UiSpriteFactory *inSpriteFactory,
                                std::string_view inSourcePalette,

@@ -6,26 +6,25 @@
 #include "Domain/Tileset/TilesetEntry.h"
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/TilesetXmlWriter.h"
-#include "UI/Utils/UIUtils.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
 
 #include <algorithm>
 #include <format>
-#include <imgui.h>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::UI {
 
-namespace {
-
-constexpr const char *kDisabledTilesetTooltip =
-    "Tileset selector is disabled while 'Filter all' search is active";
-
-} // namespace
-
-PaletteWindow::PaletteWindow(const std::string &paletteName)
-    : paletteName_(paletteName) {
-  gridWidget_.setCurrentPaletteName(paletteName_);
+PaletteWindow::PaletteWindow(uint32_t instanceId,
+                             const std::string &initialPalette)
+    : instanceId_(instanceId), initialSelection_(initialPalette) {
+  hardcodedPalettes_ = createHardcodedPalettes();
+  if (initialSelection_.starts_with(kHardcodedPalettePrefix)) {
+    activeHardcodedId_ =
+        initialSelection_.substr(kHardcodedPalettePrefix.size());
+  } else if (!initialSelection_.empty()) {
+    activeDynamicName_ = initialSelection_;
+    gridWidget_.setCurrentPaletteName(activeDynamicName_);
+  }
 }
 
 PaletteWindow::~PaletteWindow() = default;
@@ -41,68 +40,75 @@ void PaletteWindow::initialize(
   clientData_ = clientData;
   spriteManager_ = spriteManager;
   brushController_ = brushController;
-  if (appSettings) {
-    appSettings_ = appSettings;
-  }
-  if (brushRegistry) {
-    brushRegistry_ = brushRegistry;
-  }
+  if (appSettings) appSettings_ = appSettings;
+  if (brushRegistry) brushRegistry_ = brushRegistry;
   tilesetRegistry_ = &tilesetRegistry;
   paletteRegistry_ = &paletteRegistry;
 
-  gridWidget_.setCurrentPaletteName(paletteName_);
+  hardcodedCtx_.clientData = clientData_;
+  hardcodedCtx_.spriteManager = spriteManager_;
+  hardcodedCtx_.brushController = brushController_;
+  hardcodedCtx_.brushRegistry = const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+  hardcodedCtx_.appSettings = appSettings_;
+  hardcodedCtx_.technicalItems = technicalItems_;
+
+  gridWidget_.setTechnicalItemRegistry(technicalItems_);
   gridWidget_.initialize(clientData_, spriteManager_, brushController_,
                          *tilesetRegistry_, appSettings_, brushRegistry_);
 
-  // Fallback local double-click handler when PaletteWindowManager jump hook
-  // is not explicitly attached.
   gridWidget_.setOnBrushDoubleClicked(
       [this](const std::string &tilesetName, const std::string &brushName) {
         handleJumpToTileset(tilesetName, brushName);
       });
 
-  // Wire up tileset modification callback for auto-save
   auto *tilesetReg = tilesetRegistry_;
   gridWidget_.setOnTilesetModified(
       [tilesetReg](const Domain::Tileset::Tileset &tileset) {
-        if (!tilesetReg) {
-          return;
-        }
-        auto *resolvedTileset =
+        if (!tilesetReg) return;
+        auto *resolved =
             tilesetReg->getTilesetBySourceFile(tileset.getSourceFile());
-        if (!resolvedTileset) {
-          return;
-        }
-        if (!resolvedTileset->getSourceFile().empty()) {
-          spdlog::info("[PaletteWindow] Saving tileset '{}' to: {}",
-                       resolvedTileset->getName(),
-                       resolvedTileset->getSourceFile().string());
-          const bool success = IO::TilesetXmlWriter::write(
-              resolvedTileset->getSourceFile(), *resolvedTileset);
-          if (success) {
-            resolvedTileset->clearDirty();
-            spdlog::info("[PaletteWindow] Saved successfully");
-          } else {
-            spdlog::error("[PaletteWindow] Failed to save tileset");
-          }
+        if (!resolved || resolved->getSourceFile().empty()) return;
+        if (IO::TilesetXmlWriter::write(resolved->getSourceFile(), *resolved)) {
+          resolved->clearDirty();
         } else {
-          spdlog::warn("[PaletteWindow] Tileset '{}' has no source file set",
-                       resolvedTileset->getName());
+          spdlog::error("[PaletteWindow] Failed to save tileset '{}'",
+                        resolved->getName());
         }
       });
 
-  palette_ = paletteRegistry_->getPalette(paletteName_);
-  refreshTilesetList();
   initialized_ = true;
+  ensureValidSelection();
 }
 
 void PaletteWindow::setBrushRegistry(
     const Brushes::BrushRegistry *brushRegistry) {
   brushRegistry_ = brushRegistry;
+  hardcodedCtx_.brushRegistry =
+      const_cast<Brushes::BrushRegistry *>(brushRegistry);
   gridWidget_.setBrushRegistry(brushRegistry);
 }
 
+void PaletteWindow::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *techItems) {
+  technicalItems_ = techItems;
+  hardcodedCtx_.technicalItems = techItems;
+  gridWidget_.setTechnicalItemRegistry(techItems);
+}
+
+void PaletteWindow::setHardcodedContext(const HardcodedPaletteContext &ctx) {
+  hardcodedCtx_ = ctx;
+  if (!hardcodedCtx_.clientData) hardcodedCtx_.clientData = clientData_;
+  if (!hardcodedCtx_.spriteManager) hardcodedCtx_.spriteManager = spriteManager_;
+  if (!hardcodedCtx_.brushController) hardcodedCtx_.brushController = brushController_;
+  if (!hardcodedCtx_.brushRegistry)
+    hardcodedCtx_.brushRegistry = const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+  if (!hardcodedCtx_.appSettings) hardcodedCtx_.appSettings = appSettings_;
+  if (!hardcodedCtx_.technicalItems) hardcodedCtx_.technicalItems = technicalItems_;
+  ensureValidSelection();
+}
+
 void PaletteWindow::setOnSettingsChanged(std::function<void()> callback) {
+  hardcodedCtx_.onSettingsChanged = callback;
   gridWidget_.setOnSettingsChanged(std::move(callback));
 }
 
@@ -119,6 +125,13 @@ void PaletteWindow::clearSessionPointers() {
   clientData_ = nullptr;
   spriteManager_ = nullptr;
   palette_ = nullptr;
+  hardcodedCtx_.map = nullptr;
+  hardcodedCtx_.history = nullptr;
+  hardcodedCtx_.clientData = nullptr;
+  hardcodedCtx_.spriteManager = nullptr;
+  for (auto &hp : hardcodedPalettes_) {
+    hp->onSessionUnbound();
+  }
   tilesetNames_.clear();
   selectedTilesetIndex_ = 0;
   syncedActiveBrush_ = nullptr;
@@ -127,23 +140,124 @@ void PaletteWindow::clearSessionPointers() {
   gridWidget_.clearSessionPointers();
 }
 
+bool PaletteWindow::selectDynamicPalette(const std::string &paletteName) {
+  if (!paletteRegistry_) {
+    activeDynamicName_ = paletteName;
+    activeHardcodedId_.clear();
+    return false;
+  }
+  auto *pal = paletteRegistry_->getPalette(paletteName);
+  if (!pal) {
+    return false;
+  }
+  activeHardcodedId_.clear();
+  activeDynamicName_ = paletteName;
+  palette_ = pal;
+  gridWidget_.setCurrentPaletteName(paletteName);
+  refreshTilesetList();
+  return true;
+}
+
+bool PaletteWindow::selectHardcodedPalette(std::string_view hardcodedId) {
+  auto *hp = findHardcoded(hardcodedId);
+  if (!hp || !hp->isAvailable(hardcodedCtx_)) {
+    return false;
+  }
+  activeDynamicName_.clear();
+  palette_ = nullptr;
+  activeHardcodedId_ = std::string(hardcodedId);
+  hp->onActivated(hardcodedCtx_);
+  return true;
+}
+
+bool PaletteWindow::selectPaletteByIdOrName(std::string_view nameOrId) {
+  if (nameOrId.starts_with(kHardcodedPalettePrefix)) {
+    return selectHardcodedPalette(
+        nameOrId.substr(kHardcodedPalettePrefix.size()));
+  }
+  if (findHardcoded(nameOrId) != nullptr &&
+      (!paletteRegistry_ || !paletteRegistry_->getPalette(std::string(nameOrId)))) {
+    return selectHardcodedPalette(nameOrId);
+  }
+  return selectDynamicPalette(std::string(nameOrId));
+}
+
+std::string PaletteWindow::getActivePaletteId() const {
+  if (!activeHardcodedId_.empty()) {
+    return std::string(kHardcodedPalettePrefix) + activeHardcodedId_;
+  }
+  return activeDynamicName_;
+}
+
+bool PaletteWindow::isShowingPalette(std::string_view nameOrId) const {
+  if (nameOrId.starts_with(kHardcodedPalettePrefix)) {
+    return activeHardcodedId_ ==
+           nameOrId.substr(kHardcodedPalettePrefix.size());
+  }
+  if (!activeHardcodedId_.empty()) {
+    return activeHardcodedId_ == nameOrId;
+  }
+  return activeDynamicName_ == nameOrId;
+}
+
+bool PaletteWindow::consumeWasFocused() noexcept {
+  const bool was = wasFocusedThisFrame_;
+  wasFocusedThisFrame_ = false;
+  return was;
+}
+
+IHardcodedPalette *PaletteWindow::findHardcoded(std::string_view id) const {
+  for (const auto &hp : hardcodedPalettes_) {
+    if (hp->id() == id) {
+      return hp.get();
+    }
+  }
+  return nullptr;
+}
+
+void PaletteWindow::ensureValidSelection() {
+  if (!activeHardcodedId_.empty()) {
+    if (auto *hp = findHardcoded(activeHardcodedId_);
+        hp && hp->isAvailable(hardcodedCtx_)) {
+      return;
+    }
+    activeHardcodedId_.clear();
+  }
+  if (!paletteRegistry_) {
+    if (!activeDynamicName_.empty()) {
+      return;
+    }
+    selectHardcodedPalette("all_items");
+    return;
+  }
+  if (!activeDynamicName_.empty()) {
+    if (auto *pal = paletteRegistry_->getPalette(activeDynamicName_)) {
+      palette_ = pal;
+      gridWidget_.setCurrentPaletteName(activeDynamicName_);
+      refreshTilesetList();
+      return;
+    }
+  }
+  const auto &names = paletteRegistry_->getPaletteNames();
+  if (!names.empty()) {
+    selectDynamicPalette(names.front());
+    return;
+  }
+  selectHardcodedPalette("all_items");
+}
+
 void PaletteWindow::refreshTilesetList() {
   tilesetNames_.clear();
-
   if (!palette_) {
-    spdlog::warn("[PaletteWindow] Palette '{}' not found in registry",
-                 paletteName_);
     gridWidget_.setTileset(nullptr);
     return;
   }
-
   tilesetNames_ = palette_->getTilesetNames();
-
   if (!tilesetNames_.empty()) {
-    const size_t clampedIndex = std::min(
+    const size_t idx = std::min(
         static_cast<size_t>(std::max(0, selectedTilesetIndex_)),
         tilesetNames_.size() - 1);
-    selectTileset(clampedIndex);
+    selectTileset(idx);
   } else {
     selectedTilesetIndex_ = 0;
     gridWidget_.setTileset(nullptr);
@@ -151,26 +265,20 @@ void PaletteWindow::refreshTilesetList() {
 }
 
 void PaletteWindow::selectTileset(size_t index) {
-  if (index >= tilesetNames_.size()) {
-    return;
-  }
-
+  if (index >= tilesetNames_.size()) return;
   selectedTilesetIndex_ = static_cast<int>(index);
-  Domain::Tileset::Tileset *tileset = getTilesetAt(index);
-  gridWidget_.setTileset(tileset);
+  gridWidget_.setTileset(getTilesetAt(index));
 }
 
 void PaletteWindow::handleJumpToTileset(const std::string &tilesetName,
-                                        const std::string &brushName) {
+                                         const std::string &brushName) {
   gridWidget_.clearFilter();
-
   for (size_t i = 0; i < tilesetNames_.size(); ++i) {
     if (tilesetNames_[i] == tilesetName) {
       selectTileset(i);
       break;
     }
   }
-
   gridWidget_.selectBrush(brushName, true, true);
   focusRequested_ = true;
 }
@@ -178,7 +286,6 @@ void PaletteWindow::handleJumpToTileset(const std::string &tilesetName,
 void PaletteWindow::jumpToBrush(const std::string &tilesetName,
                                 const Brushes::IBrush *brush) {
   gridWidget_.clearFilter();
-
   bool switched = false;
   if (!tilesetName.empty()) {
     for (size_t i = 0; i < tilesetNames_.size(); ++i) {
@@ -194,7 +301,6 @@ void PaletteWindow::jumpToBrush(const std::string &tilesetName,
       selectTileset(*index);
     }
   }
-
   if (brush) {
     syncedActiveBrush_ = brush;
     if (brushController_) {
@@ -205,207 +311,48 @@ void PaletteWindow::jumpToBrush(const std::string &tilesetName,
   focusRequested_ = true;
 }
 
-bool PaletteWindow::render() {
-  if (!visible_ || !initialized_) {
-    return true;
-  }
-
-  const std::string windowTitle =
-      std::format("{} {}##{}", ICON_FA_PALETTE, paletteName_, paletteName_);
-
-  ImGui::SetNextWindowSize(ImVec2(350, 450), ImGuiCond_FirstUseEver);
-  if (focusRequested_) {
-    ImGui::SetNextWindowFocus();
-    focusRequested_ = false;
-  }
-
-  bool windowOpen = true;
-  if (ImGui::Begin(windowTitle.c_str(), &windowOpen)) {
-    const bool globalFilterActive = gridWidget_.isGlobalFilterActive();
-    if (tilesetNames_.empty() && !globalFilterActive) {
-      ImGui::TextDisabled(ICON_FA_BOX_OPEN " No tilesets in this palette");
-    } else {
-      syncActiveBrushSelection();
-
-      const ImVec2 availableSize = ImGui::GetContentRegionAvail();
-      const bool useHorizontalLayout = availableSize.x > availableSize.y * 1.3f;
-      const float controlsPanelWidth =
-          std::clamp(availableSize.x * 0.32f, 160.0f, 210.0f);
-
-      if (useHorizontalLayout) {
-        if (ImGui::BeginChild("ControlsPanel", ImVec2(controlsPanelWidth, -1),
-                              ImGuiChildFlags_Borders)) {
-          gridWidget_.renderControlsOnly(true);
-          ImGui::Separator();
-
-          const bool disableLocalSelector = gridWidget_.isGlobalFilterActive();
-          const float tilesetListHeight = ImGui::GetContentRegionAvail().y;
-          if (ImGui::BeginChild("TilesetList", ImVec2(-1, tilesetListHeight),
-                                ImGuiChildFlags_None)) {
-            bool hoveredDisabled = false;
-            ImGui::BeginDisabled(disableLocalSelector);
-            for (size_t i = 0; i < tilesetNames_.size(); ++i) {
-              const bool isSelected =
-                  (selectedTilesetIndex_ == static_cast<int>(i));
-              const auto label = getTilesetDisplayLabel(i);
-
-              if (isSelected) {
-                ImGui::PushStyleColor(
-                    ImGuiCol_Button,
-                    ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-              }
-
-              if (ImGui::Button(label.c_str(), ImVec2(-1, 0))) {
-                selectTileset(i);
-              }
-
-              if (isSelected) {
-                ImGui::PopStyleColor();
-              }
-
-              if (disableLocalSelector &&
-                  ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                hoveredDisabled = true;
-              }
-            }
-            ImGui::EndDisabled();
-            if (hoveredDisabled) {
-              ImGui::BeginTooltip();
-              ImGui::TextUnformatted(kDisabledTilesetTooltip);
-              ImGui::EndTooltip();
-            }
-          }
-          ImGui::EndChild();
-        }
-        ImGui::EndChild();
-
-        ImGui::SameLine();
-
-        if (ImGui::BeginChild("GridPanel", ImVec2(0, -1),
-                              ImGuiChildFlags_None)) {
-          gridWidget_.renderGridOnly();
-        }
-        ImGui::EndChild();
-      } else {
-        const bool disableLocalSelector = gridWidget_.isGlobalFilterActive();
-        ImGui::SetNextItemWidth(-1);
-        if (selectedTilesetIndex_ >= static_cast<int>(tilesetNames_.size())) {
-          selectedTilesetIndex_ =
-              tilesetNames_.empty()
-                  ? 0
-                  : static_cast<int>(tilesetNames_.size()) - 1;
-        }
-
-        const auto previewLabel =
-            tilesetNames_.empty()
-                ? std::string{}
-                : getTilesetDisplayLabel(
-                      static_cast<size_t>(selectedTilesetIndex_));
-        ImGui::BeginDisabled(disableLocalSelector);
-        if (!tilesetNames_.empty() &&
-            ImGui::BeginCombo("##TilesetCombo", previewLabel.c_str())) {
-          for (size_t i = 0; i < tilesetNames_.size(); ++i) {
-            const bool isSelected =
-                (selectedTilesetIndex_ == static_cast<int>(i));
-            const auto label = getTilesetDisplayLabel(i);
-            if (ImGui::Selectable(label.c_str(), isSelected)) {
-              selectTileset(i);
-            }
-            if (isSelected) {
-              ImGui::SetItemDefaultFocus();
-            }
-          }
-          ImGui::EndCombo();
-        }
-        ImGui::EndDisabled();
-        if (disableLocalSelector && !tilesetNames_.empty()) {
-          Utils::SetTooltipOnHover(kDisabledTilesetTooltip,
-                                   ImGuiHoveredFlags_AllowWhenDisabled);
-        }
-
-        ImGui::Spacing();
-        gridWidget_.renderControlsOnly(false);
-        ImGui::Separator();
-        ImGui::Spacing();
-        gridWidget_.renderGridOnly();
-      }
-    }
-  }
-  ImGui::End();
-
-  if (!windowOpen) {
-    visible_ = false;
-  }
-
-  return true;
-}
-
 Domain::Tileset::Tileset *PaletteWindow::getTilesetAt(size_t index) const {
-  if (!palette_) {
-    return nullptr;
-  }
-  return palette_->getTilesetAt(index);
+  return palette_ ? palette_->getTilesetAt(index) : nullptr;
 }
 
 std::string PaletteWindow::getTilesetDisplayLabel(size_t index) const {
-  if (index >= tilesetNames_.size()) {
-    return {};
-  }
-
+  if (index >= tilesetNames_.size()) return {};
   const auto &name = tilesetNames_[index];
-  const auto duplicateCount = static_cast<int>(
-      std::count(tilesetNames_.begin(), tilesetNames_.end(), name));
-  if (duplicateCount <= 1) {
+  if (std::count(tilesetNames_.begin(), tilesetNames_.end(), name) <= 1) {
     return std::format("{}##tileset_{}", name, index);
   }
-
-  const auto *tileset = getTilesetAt(index);
-  const auto sourceStem =
-      tileset && !tileset->getSourceFile().empty()
-          ? tileset->getSourceFile().stem().string()
-          : std::format("{}", index);
-  return std::format("{} [{}]##tileset_{}", name, sourceStem, index);
+  const auto *ts = getTilesetAt(index);
+  const auto stem = (ts && !ts->getSourceFile().empty())
+                        ? ts->getSourceFile().stem().string()
+                        : std::format("{}", index);
+  return std::format("{} [{}]##tileset_{}", name, stem, index);
 }
 
 std::optional<size_t>
 PaletteWindow::findTilesetIndexForBrush(const Brushes::IBrush *brush) const {
-  if (!brush || !palette_) {
-    return std::nullopt;
-  }
-
+  if (!brush || !palette_) return std::nullopt;
   const auto &tilesets = palette_->getTilesets();
   for (size_t i = 0; i < tilesets.size(); ++i) {
-    const auto *tileset = tilesets[i];
-    if (!tileset) {
-      continue;
-    }
-
-    for (const auto &entry : tileset->getEntries()) {
+    const auto *ts = tilesets[i];
+    if (!ts) continue;
+    for (const auto &entry : ts->getEntries()) {
       if (Domain::Tileset::isBrush(entry) &&
           Domain::Tileset::getBrush(entry) == brush) {
         return i;
       }
     }
   }
-
   return std::nullopt;
 }
 
 void PaletteWindow::syncActiveBrushSelection() {
-  if (!brushController_) {
-    return;
-  }
+  if (!brushController_) return;
   const auto *activeBrush = brushController_->getCurrentBrush();
-  if (activeBrush == syncedActiveBrush_) {
-    return;
-  }
+  if (activeBrush == syncedActiveBrush_) return;
   syncedActiveBrush_ = activeBrush;
-  if (!activeBrush || gridWidget_.isGlobalFilterActive()) {
-    return;
-  }
-
-  if (const auto index = findTilesetIndexForBrush(activeBrush)) {
-    selectTileset(*index);
+  if (!activeBrush || gridWidget_.isGlobalFilterActive()) return;
+  if (const auto idx = findTilesetIndexForBrush(activeBrush)) {
+    selectTileset(*idx);
   }
   gridWidget_.selectBrush(activeBrush, false, false);
 }

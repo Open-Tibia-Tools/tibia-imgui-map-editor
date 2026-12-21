@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TileIndicatorTypes.h"
 #include "UI/Helpers/PaletteGridModel.h"
 
 #include <cstdint>
@@ -49,6 +50,7 @@ struct PaletteGridSlotRenderSpec {
   const Utils::ResolvedBrushPreview *preview = nullptr;
   std::string_view label;
   PaletteDogEarCategory dogEarCategory = PaletteDogEarCategory::DefaultRaw;
+  Core::TileIndicatorType indicator = Core::TileIndicatorType::None;
   bool showLabels = false;
   bool showDogEar = true;
   bool showDecayBadge = false;
@@ -67,6 +69,7 @@ struct PaletteListRowRenderSpec {
   std::string_view displayName;
   uint16_t serverId = 0;
   PaletteDogEarCategory dogEarCategory = PaletteDogEarCategory::DefaultRaw;
+  Core::TileIndicatorType indicator = Core::TileIndicatorType::None;
   bool showDogEar = true;
   bool showDecayBadge = false;
   bool selected = false;

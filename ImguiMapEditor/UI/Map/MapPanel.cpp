@@ -323,9 +323,14 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
           camera_.getCameraPosition(), camera_.getZoom(),
           camera_.getCurrentFloor(), overlay_collector);
 
+      const bool is_zone_brush_active =
+          brush_controller_ && brush_controller_->getCurrentBrush() &&
+          brush_controller_->getCurrentBrush()->getType() ==
+              Brushes::BrushType::Zone;
       overlay_manager_->getZoneOverlay().render(
           draw_list, camera_, map, camera_.getCurrentFloor(),
-          view_settings_->always_show_zones);
+          view_settings_->show_zones || view_settings_->always_show_zones ||
+              is_zone_brush_active);
 
       // Drag preview via unified PreviewService
       if (input_.shouldShowDragPreview() && session_ &&

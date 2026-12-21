@@ -1,0 +1,82 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+
+namespace MapEditor {
+
+namespace Domain {
+class ChunkedMap;
+struct Position;
+namespace History {
+class HistoryManager;
+}
+} // namespace Domain
+
+namespace Services {
+class ClientDataService;
+class SpriteManager;
+class TechnicalItemRegistry;
+struct AppSettings;
+} // namespace Services
+
+namespace Brushes {
+class BrushController;
+class BrushRegistry;
+} // namespace Brushes
+
+namespace UI {
+
+class ZonePanelRegistry;
+
+struct HardcodedPaletteContext {
+  Domain::ChunkedMap *map = nullptr;
+  Domain::History::HistoryManager *history = nullptr;
+  Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  Brushes::BrushController *brushController = nullptr;
+  Brushes::BrushRegistry *brushRegistry = nullptr;
+  Services::AppSettings *appSettings = nullptr;
+  const Services::TechnicalItemRegistry *technicalItems = nullptr;
+  ZonePanelRegistry *zonePanelRegistry = nullptr;
+  std::function<void()> onSettingsChanged;
+  std::function<void(const Domain::Position &)> onNavigateToPosition;
+  std::function<void(uint32_t)> onActiveHouseChanged;
+  std::function<void(uint16_t)> onActiveZoneChanged;
+  std::function<void()> onMapModified;
+  std::function<void()> onInvalidateMapRender;
+  std::function<void(int, const std::string &)> onNotify;
+};
+
+class IHardcodedPalette {
+public:
+  virtual ~IHardcodedPalette() = default;
+
+  [[nodiscard]] virtual std::string_view id() const noexcept = 0;
+  [[nodiscard]] virtual std::string_view displayName() const noexcept = 0;
+  [[nodiscard]] virtual const char *icon() const noexcept = 0;
+  [[nodiscard]] virtual const char *shortcutHint() const noexcept { return ""; }
+  [[nodiscard]] virtual bool
+  isAvailable(const HardcodedPaletteContext & /*ctx*/) const noexcept {
+    return true;
+  }
+
+  virtual void onActivated(const HardcodedPaletteContext & /*ctx*/) {}
+  virtual void onSessionUnbound() {}
+
+  virtual void renderControls(const HardcodedPaletteContext &ctx,
+                              bool horizontal) = 0;
+  virtual void renderBody(const HardcodedPaletteContext &ctx,
+                          bool horizontal) = 0;
+  [[nodiscard]] virtual float
+  footerHeight(const HardcodedPaletteContext & /*ctx*/) const noexcept {
+    return 0.0f;
+  }
+  virtual void renderFooter(const HardcodedPaletteContext & /*ctx*/) {}
+  virtual void renderModals(const HardcodedPaletteContext & /*ctx*/) {}
+};
+
+} // namespace UI
+} // namespace MapEditor

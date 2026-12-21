@@ -26,6 +26,7 @@ class ChunkedMap;
 namespace Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 } // namespace Services
 
 namespace AppLogic {
@@ -53,6 +54,8 @@ public:
    */
   void setMap(Domain::ChunkedMap *map, Services::ClientDataService *clientData,
               Services::SpriteManager *spriteManager);
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *techItems);
 
   /**
    * Set editor session for item operations (undo/redo)
@@ -109,6 +112,7 @@ private:
   Domain::ChunkedMap *map_ = nullptr;                  // Non-owning
   Services::ClientDataService *client_data_ = nullptr; // Non-owning
   Services::SpriteManager *sprite_manager_ = nullptr;  // Non-owning
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   const Services::Selection::SelectionService *selection_ =
       nullptr; // Non-owning
 

@@ -1,20 +1,33 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
 
-namespace MapEditor::Domain {
+namespace MapEditor {
+namespace Domain {
 class ChunkedMap;
+struct Position;
 namespace History {
 class HistoryManager;
 }
-} // namespace MapEditor::Domain
+} // namespace Domain
 
-namespace MapEditor::UI {
+namespace Brushes {
+class BrushController;
+}
 
-struct ZonePanelRenderResult {
-  bool selection_changed = false;
-  uint16_t active_zone_id = 0;
+namespace UI {
+
+struct ZonePanelContext {
+  Domain::ChunkedMap *map = nullptr;
+  Domain::History::HistoryManager *history = nullptr;
+  Brushes::BrushController *brushController = nullptr;
+  std::function<void(const Domain::Position &)> onNavigateToPosition;
+  std::function<void()> onMapModified;
+  std::function<void(uint16_t)> onActiveZoneChanged;
+  std::function<void(int, const std::string &)> onNotify;
 };
 
 class IZonePanelView {
@@ -23,9 +36,18 @@ public:
 
   [[nodiscard]] virtual std::string_view systemId() const noexcept = 0;
   [[nodiscard]] virtual std::string_view displayName() const noexcept = 0;
-  virtual ZonePanelRenderResult render(Domain::ChunkedMap &map,
-                                       Domain::History::HistoryManager *history,
-                                       uint16_t active_zone_id) = 0;
+  virtual void onSessionUnbound() {}
+
+  virtual void renderControls(const ZonePanelContext &ctx,
+                              uint16_t &activeZoneId) = 0;
+  virtual void renderBody(const ZonePanelContext &ctx,
+                          uint16_t &activeZoneId) = 0;
+  [[nodiscard]] virtual float footerHeight() const noexcept { return 0.0f; }
+  virtual void renderFooter(const ZonePanelContext & /*ctx*/,
+                            uint16_t & /*activeZoneId*/) {}
+  virtual void renderModals(const ZonePanelContext & /*ctx*/,
+                            uint16_t & /*activeZoneId*/) {}
 };
 
-} // namespace MapEditor::UI
+} // namespace UI
+} // namespace MapEditor

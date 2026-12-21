@@ -32,13 +32,15 @@ constexpr float kMetricEpsilon = 1e-3f;
 
 bool PaletteTooltipCard::CacheKey::matches(
     const Brushes::IBrush *inBrush, const Brushes::BrushRegistry *inRegistry,
-    const Services::ClientDataService *inClientData, size_t inClientItemCount,
+    const Services::ClientDataService *inClientData,
+    const Services::TechnicalItemRegistry *inTechItems, size_t inClientItemCount,
     const Services::UiSpriteFactory *inSpriteFactory,
     std::string_view inSourcePalette, std::string_view inSourceTileset,
     bool inShowJumpHint, int inTileSize, float inDpiScale, float inFontSize,
     bool inIsLightTheme) const noexcept {
   return brush == inBrush && brushRegistry == inRegistry &&
-         clientData == inClientData && clientItemCount == inClientItemCount &&
+         clientData == inClientData && technicalItems == inTechItems &&
+         clientItemCount == inClientItemCount &&
          spriteFactory == inSpriteFactory &&
          sourcePalette == inSourcePalette &&
          sourceTileset == inSourceTileset &&
@@ -121,6 +123,7 @@ void PaletteTooltipCard::invalidateCache() noexcept {
   cachedKey_.brush = nullptr;
   cachedKey_.brushRegistry = nullptr;
   cachedKey_.clientData = nullptr;
+  cachedKey_.technicalItems = nullptr;
   cachedKey_.clientItemCount = 0;
   cachedKey_.spriteFactory = nullptr;
 }
@@ -138,15 +141,17 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
 
   if (cacheValid_ &&
       cachedKey_.matches(params.brush, params.brushRegistry, params.clientData,
-                         clientItemCount, spriteFactory, params.sourcePalette,
-                         params.sourceTileset, params.showJumpHint, tileSize,
-                         dpiScale, fontSize, isLightTheme)) {
+                         params.technicalItems, clientItemCount, spriteFactory,
+                         params.sourcePalette, params.sourceTileset,
+                         params.showJumpHint, tileSize, dpiScale, fontSize,
+                         isLightTheme)) {
     return;
   }
 
   cachedKey_.brush = params.brush;
   cachedKey_.brushRegistry = params.brushRegistry;
   cachedKey_.clientData = params.clientData;
+  cachedKey_.technicalItems = params.technicalItems;
   cachedKey_.clientItemCount = clientItemCount;
   cachedKey_.spriteFactory = spriteFactory;
   cachedKey_.sourcePalette.assign(params.sourcePalette);
@@ -160,6 +165,7 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
   const TooltipCollectContext collectCtx{
       .brushRegistry = params.brushRegistry,
       .clientData = params.clientData,
+      .technicalItems = params.technicalItems,
       .spriteFactory = spriteFactory,
       .sourcePalette = params.sourcePalette,
       .sourceTileset = params.sourceTileset,

@@ -54,6 +54,14 @@ void BrowseTileWindow::setSelection(const Services::Selection::SelectionService 
   selection_ = selection;
 }
 
+void BrowseTileWindow::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *techItems) {
+  technical_items_ = techItems;
+  if (items_list_renderer_) {
+    items_list_renderer_->setTechnicalItemContext(client_data_, technical_items_);
+  }
+}
+
 void BrowseTileWindow::saveState(AppLogic::EditorSession &session) {
   session.getBrowseTileState().is_open = visible_;
 }
@@ -440,6 +448,7 @@ void BrowseTileWindow::ensureRenderersInitialized() {
   } else {
     items_list_renderer_->setContext(map_, sprite_manager_, session_);
   }
+  items_list_renderer_->setTechnicalItemContext(client_data_, technical_items_);
 
   // Initialize or update SpawnCreatureRenderer
   if (!spawn_creature_renderer_) {

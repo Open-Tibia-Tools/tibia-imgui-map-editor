@@ -35,21 +35,30 @@ struct PaletteToolbarResult {
  * Row 2:
  *   Search input with budgeted clear button.
  */
+struct PaletteToolbarOptions {
+  bool showFilterAll = true;
+  const char *searchHint = nullptr;
+  const char *searchTooltip = nullptr;
+};
+
 class PaletteToolbar {
 public:
   static constexpr std::array<int, 5> kIconSizePresets{32, 48, 64, 96, 128};
 
   PaletteToolbarResult render(Services::AppSettings &settings, char *searchBuf,
                               size_t searchBufSize,
-                              const char *idScope = "PaletteToolbar");
+                              const char *idScope = "PaletteToolbar",
+                              const PaletteToolbarOptions &options = {});
 
   void requestFocusSearch() noexcept { focusSearchRequested_ = true; }
 
 private:
   void renderActionButtonsRow(Services::AppSettings &settings,
-                              PaletteToolbarResult &result);
+                              PaletteToolbarResult &result,
+                              const PaletteToolbarOptions &options);
   void renderSearchRow(Services::AppSettings &settings, char *searchBuf,
-                       size_t searchBufSize, PaletteToolbarResult &result);
+                       size_t searchBufSize, PaletteToolbarResult &result,
+                       const PaletteToolbarOptions &options);
 
   bool focusSearchRequested_ = false;
 };

@@ -4,6 +4,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Tileset/Tileset.h"
 #include "Services/AppSettings.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
@@ -242,6 +243,7 @@ void TilesetGridWidget::renderGridRun(
             .preview = &preview,
             .label = entry.meta.displayName,
             .dogEarCategory = entry.meta.dogEarCategory,
+            .indicator = Utils::resolveBrushIndicator(brush, clientData_, technicalItems_),
             .showLabels = showLabels,
             .showDogEar = settings.paletteShowDogEar,
             .showDecayBadge = settings.paletteShowDecayMarkers && entry.hasDecay,
@@ -327,6 +329,7 @@ void TilesetGridWidget::renderListRun(
           .displayName = entry.meta.displayName,
           .serverId = entry.meta.serverId,
           .dogEarCategory = entry.meta.dogEarCategory,
+          .indicator = Utils::resolveBrushIndicator(brush, clientData_, technicalItems_),
           .showDogEar = settings.paletteShowDogEar,
           .showDecayBadge = settings.paletteShowDecayMarkers && entry.hasDecay,
           .selected = isSelected,
@@ -466,6 +469,7 @@ void TilesetGridWidget::renderBrushGrid() {
           .brush = hoveredEntryThisFrame->brush,
           .brushRegistry = brushRegistry_,
           .clientData = clientData_,
+          .technicalItems = technicalItems_,
           .spriteManager = spriteManager_,
           .uiAnimationMode = settings.uiAnimationMode,
           .tileSize = settings.paletteTooltipTileSize,

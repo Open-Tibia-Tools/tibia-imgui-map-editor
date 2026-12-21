@@ -1,0 +1,60 @@
+#pragma once
+
+#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Widgets/EntityListToolbar.h"
+#include "UI/Windows/Palettes/IHardcodedPalette.h"
+
+#include <string>
+
+namespace MapEditor::UI {
+
+/**
+ * Hardcoded "Waypoint" palette matching RME Redux layout, unplaced waypoint
+ * support, Add/Rename Pattern A modals, Delete ConfirmationDialog, PPM with
+ * Copy Position, WaypointBrush activation, and full HistoryManager undo/redo.
+ */
+class WaypointPaletteView final : public IHardcodedPalette {
+public:
+  [[nodiscard]] std::string_view id() const noexcept override {
+    return "waypoint";
+  }
+  [[nodiscard]] std::string_view displayName() const noexcept override {
+    return "Waypoint";
+  }
+  [[nodiscard]] const char *icon() const noexcept override;
+  [[nodiscard]] const char *shortcutHint() const noexcept override {
+    return "W";
+  }
+
+  void onSessionUnbound() override;
+  void renderControls(const HardcodedPaletteContext &ctx,
+                      bool horizontal) override;
+  void renderBody(const HardcodedPaletteContext &ctx,
+                  bool horizontal) override;
+  [[nodiscard]] float
+  footerHeight(const HardcodedPaletteContext &ctx) const noexcept override;
+  void renderFooter(const HardcodedPaletteContext &ctx) override;
+  void renderModals(const HardcodedPaletteContext &ctx) override;
+
+private:
+  void selectWaypoint(const HardcodedPaletteContext &ctx,
+                      const std::string &name, bool activateBrush);
+  void requestDeleteWaypoint(const HardcodedPaletteContext &ctx,
+                             const std::string &name);
+  void renderNameModal(const HardcodedPaletteContext &ctx);
+
+  char filterBuffer_[128] = {};
+  EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
+  std::string selectedName_;
+  std::string pendingDeleteName_;
+
+  bool shouldOpenNameModal_ = false;
+  bool nameModalOpen_ = false;
+  bool nameModalIsRename_ = false;
+  std::string renameSourceName_;
+  char nameBuf_[128] = {};
+
+  ConfirmationDialog deleteConfirm_;
+};
+
+} // namespace MapEditor::UI

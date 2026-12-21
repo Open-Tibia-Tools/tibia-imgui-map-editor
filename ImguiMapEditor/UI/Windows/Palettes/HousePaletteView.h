@@ -1,0 +1,70 @@
+#pragma once
+
+#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/EditHouseDialog.h"
+#include "UI/Widgets/EntityListToolbar.h"
+#include "UI/Windows/Palettes/IHardcodedPalette.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <unordered_map>
+
+namespace MapEditor::Domain {
+struct House;
+}
+
+namespace MapEditor::UI {
+
+/**
+ * Hardcoded "House" palette matching RME Redux layout, town filter (All Towns /
+ * towns / No Town), walkable SQM calculation, CRUD modals, delete confirmation,
+ * House tiles / Select exit brush toggles, and full HistoryManager undo/redo.
+ */
+class HousePaletteView final : public IHardcodedPalette {
+public:
+  [[nodiscard]] std::string_view id() const noexcept override {
+    return "house";
+  }
+  [[nodiscard]] std::string_view displayName() const noexcept override {
+    return "House";
+  }
+  [[nodiscard]] const char *icon() const noexcept override;
+  [[nodiscard]] const char *shortcutHint() const noexcept override {
+    return "H";
+  }
+
+  void onActivated(const HardcodedPaletteContext &ctx) override;
+  void onSessionUnbound() override;
+  void renderControls(const HardcodedPaletteContext &ctx,
+                      bool horizontal) override;
+  void renderBody(const HardcodedPaletteContext &ctx,
+                  bool horizontal) override;
+  [[nodiscard]] float
+  footerHeight(const HardcodedPaletteContext &ctx) const noexcept override;
+  void renderFooter(const HardcodedPaletteContext &ctx) override;
+  void renderModals(const HardcodedPaletteContext &ctx) override;
+
+private:
+  void selectHouse(const HardcodedPaletteContext &ctx, uint32_t houseId,
+                   bool activateBrush, bool exitMode = false);
+  void addHouse(const HardcodedPaletteContext &ctx);
+  void requestDeleteHouse(const HardcodedPaletteContext &ctx, uint32_t houseId);
+  [[nodiscard]] size_t getCachedSqm(const Domain::ChunkedMap &map,
+                                    const Domain::House &house) const;
+
+  char filterBuffer_[128] = {};
+  EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
+  int32_t selectedTownFilter_ = -1; // -1 = All Towns, 0 = No Town, >0 = Town ID
+  uint32_t selectedHouseId_ = 0;
+  uint32_t pendingDeleteHouseId_ = 0;
+
+  EditHouseDialog editDialog_;
+  ConfirmationDialog deleteConfirm_;
+
+  mutable const Domain::ChunkedMap *cachedMap_ = nullptr;
+  mutable uint32_t cachedRevision_ = 0;
+  mutable std::unordered_map<uint32_t, size_t> cachedSqm_;
+  mutable std::unordered_map<uint32_t, size_t> cachedFallbackSqm_;
+};
+
+} // namespace MapEditor::UI

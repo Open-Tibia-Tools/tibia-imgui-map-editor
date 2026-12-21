@@ -1,0 +1,51 @@
+#pragma once
+
+#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/EditTownDialog.h"
+#include "UI/Widgets/EntityListToolbar.h"
+#include "UI/Windows/Palettes/IHardcodedPalette.h"
+
+#include <cstdint>
+
+namespace MapEditor::UI {
+
+/**
+ * Hardcoded "Town" palette replacing legacy EditTownsDialog, matching RME Redux
+ * layout with 2x2 footer ([+ Add][Edit] / [- Remove][Set Temple]), single-town
+ * EditTownDialog, TownTempleBrush integration, and Delete ConfirmationDialog.
+ */
+class TownPaletteView final : public IHardcodedPalette {
+public:
+  [[nodiscard]] std::string_view id() const noexcept override { return "town"; }
+  [[nodiscard]] std::string_view displayName() const noexcept override {
+    return "Town";
+  }
+  [[nodiscard]] const char *icon() const noexcept override;
+  [[nodiscard]] const char *shortcutHint() const noexcept override {
+    return "T";
+  }
+
+  void onSessionUnbound() override;
+  void renderControls(const HardcodedPaletteContext &ctx,
+                      bool horizontal) override;
+  void renderBody(const HardcodedPaletteContext &ctx,
+                  bool horizontal) override;
+  [[nodiscard]] float
+  footerHeight(const HardcodedPaletteContext &ctx) const noexcept override;
+  void renderFooter(const HardcodedPaletteContext &ctx) override;
+  void renderModals(const HardcodedPaletteContext &ctx) override;
+
+private:
+  void requestDeleteTown(const HardcodedPaletteContext &ctx, uint32_t townId);
+  void activateSetTemple(const HardcodedPaletteContext &ctx, uint32_t townId);
+
+  char filterBuffer_[128] = {};
+  EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
+  uint32_t selectedTownId_ = 0;
+  uint32_t pendingDeleteTownId_ = 0;
+
+  EditTownDialog editDialog_;
+  ConfirmationDialog deleteConfirm_;
+};
+
+} // namespace MapEditor::UI

@@ -54,6 +54,14 @@ void TilesetGridWidget::setBrushRegistry(
   }
 }
 
+void TilesetGridWidget::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *technicalItems) {
+  if (technicalItems_ != technicalItems) {
+    technicalItems_ = technicalItems;
+    tooltipCard_.reset();
+  }
+}
+
 void TilesetGridWidget::setCurrentPaletteName(std::string paletteName) {
   if (currentPaletteName_ != paletteName) {
     currentPaletteName_ = std::move(paletteName);

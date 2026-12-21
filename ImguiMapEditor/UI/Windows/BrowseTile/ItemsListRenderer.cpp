@@ -8,7 +8,9 @@
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
 
@@ -25,6 +27,13 @@ void ItemsListRenderer::setContext(Domain::ChunkedMap *map,
   map_ = map;
   sprite_manager_ = spriteManager;
   session_ = session;
+}
+
+void ItemsListRenderer::setTechnicalItemContext(
+    const Services::ClientDataService *clientData,
+    const Services::TechnicalItemRegistry *techItems) {
+  client_data_ = clientData;
+  technical_items_ = techItems;
 }
 
 void ItemsListRenderer::render(const Domain::Tile *current_tile,
@@ -77,7 +86,15 @@ void ItemsListRenderer::renderItemRow(const Domain::Item *item,
   ImGui::PushID(item);
 
   bool image_rendered = false;
-  if (sprite_manager_ && type) {
+  const auto indicator =
+      Utils::resolveItemIndicator(type, client_data_, technical_items_);
+  if (indicator != Core::TileIndicatorType::None) {
+    const ImVec2 slotMin = ImGui::GetCursorScreenPos();
+    const ImVec2 slotMax(slotMin.x + 32.0f, slotMin.y + 32.0f);
+    ImGui::Dummy(ImVec2(32, 32));
+    drawTileIndicator(ImGui::GetWindowDrawList(), indicator, slotMin, slotMax);
+    image_rendered = true;
+  } else if (sprite_manager_ && type) {
     if (auto *texture = Utils::GetItemPreview(*sprite_manager_, type)) {
       bool is_sel = (selected_index == display_index);
       Utils::RenderPreviewCard(texture, 32.0f, is_sel);

@@ -1,0 +1,375 @@
+#include "UI/Dialogs/EditTownDialog.h"
+
+#include "Brushes/BrushController.h"
+#include "Brushes/Types/TownTempleBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
+#include "UI/Core/Theme.h"
+#include "UI/Helpers/PaletteGridModel.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <format>
+#include <imgui.h>
+#include <string>
+
+namespace MapEditor::UI {
+namespace {
+
+constexpr const char *kPopupCreateTitle = "Add Town###EditTownDialog";
+constexpr const char *kPopupEditTitle = "Edit Town###EditTownDialog";
+constexpr const char *kIdWarnPopupTitle = "Town ID Changed###TownIdWarnDialog";
+
+} // namespace
+
+void EditTownDialog::openCreate(const Domain::ChunkedMap &map) {
+  isCreateMode_ = true;
+  originalId_ = 0;
+  nameBuf_[0] = '\0';
+  editId_ = static_cast<int>(map.getNextTownId());
+  editX_ = 0;
+  editY_ = 0;
+  editZ_ = 7;
+  isPicking_ = false;
+  shouldOpen_ = true;
+}
+
+void EditTownDialog::openEdit(const Domain::ChunkedMap &map, uint32_t townId) {
+  const auto *town = map.getTown(townId);
+  if (!town) {
+    return;
+  }
+  isCreateMode_ = false;
+  originalId_ = town->id;
+  std::snprintf(nameBuf_, sizeof(nameBuf_), "%s", town->name.c_str());
+  editId_ = static_cast<int>(town->id);
+  editX_ = town->temple_position.x;
+  editY_ = town->temple_position.y;
+  editZ_ = town->temple_position.z;
+  isPicking_ = false;
+  shouldOpen_ = true;
+}
+
+void EditTownDialog::cancelPick(Brushes::BrushController *brushController) {
+  isPicking_ = false;
+  if (brushController &&
+      brushController->getCurrentBrush() == brushController->getTownTempleBrush()) {
+    brushController->getTownTempleBrush()->cancelPendingPick();
+    brushController->clearBrush();
+  }
+}
+
+void EditTownDialog::commitSave(Domain::ChunkedMap *map,
+                                Domain::History::HistoryManager *history,
+                                bool updateHouses, EditTownResult &result) {
+  if (!map) {
+    return;
+  }
+  const std::string trimmedName(trimAsciiWhitespace(nameBuf_));
+  const uint32_t newId = static_cast<uint32_t>(std::max(1, editId_));
+  const Domain::Position temple{std::clamp(editX_, 0, 65535),
+                                std::clamp(editY_, 0, 65535),
+                                static_cast<int16_t>(std::clamp(editZ_, 0, 15))};
+
+  if (isCreateMode_) {
+    if (history) {
+      history->beginOperation("Create town",
+                              Domain::History::ActionType::Properties);
+      history->recordTownBefore(map, newId);
+    }
+    map->addTown(newId, trimmedName, temple);
+    if (history) {
+      history->endOperation(map);
+    }
+  } else {
+    const bool idChanged = (newId != originalId_);
+    if (history) {
+      history->beginOperation("Edit town",
+                              Domain::History::ActionType::Properties);
+      history->recordTownBefore(map, originalId_);
+      if (idChanged) {
+        history->recordTownBefore(map, newId);
+        if (updateHouses) {
+          for (uint32_t hid : map->getHouseIdsForTown(originalId_)) {
+            history->recordHouseBefore(map, hid);
+          }
+        }
+      }
+    }
+    if (idChanged) {
+      map->changeTownId(originalId_, newId, updateHouses);
+    }
+    map->updateTown(newId, trimmedName, temple);
+    if (history) {
+      history->endOperation(map);
+    }
+  }
+  result.saved = true;
+  result.townId = newId;
+}
+
+void EditTownDialog::renderIdChangeWarning(
+    Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
+    EditTownResult &result) {
+  if (shouldOpenIdWarning_) {
+    ImGui::OpenPopup(kIdWarnPopupTitle);
+    shouldOpenIdWarning_ = false;
+    idWarningOpen_ = true;
+  }
+  if (!idWarningOpen_) {
+    return;
+  }
+  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  if (ImGui::BeginPopupModal(kIdWarnPopupTitle, nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoResize)) {
+    const size_t houseCount = map ? map->countHousesForTown(originalId_) : 0;
+    const uint32_t newId = static_cast<uint32_t>(std::max(1, editId_));
+    const std::string msg = std::format(
+        "{} house(s) are assigned to Town #{}.\nUpdate their town ID to #{}?",
+        houseCount, originalId_, newId);
+    ImGui::TextColored(SemanticColors::WarningText(),
+                       ICON_FA_TRIANGLE_EXCLAMATION);
+    ImGui::SameLine();
+    ImGui::TextWrapped("%s", msg.c_str());
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const char *updLbl = "Update Houses";
+    const char *keepLbl = "Keep Old IDs";
+    const char *cancelLbl = ICON_FA_XMARK " Cancel";
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float btnW = std::max(
+        110.0f,
+        std::max({ImGui::CalcTextSize(updLbl).x,
+                  ImGui::CalcTextSize(keepLbl).x,
+                  ImGui::CalcTextSize(cancelLbl).x}) +
+            style.FramePadding.x * 2.0f + 12.0f);
+    const float totalW = btnW * 3.0f + style.ItemSpacing.x * 2.0f;
+    ImGui::SetCursorPosX(
+        ImGui::GetCursorPosX() +
+        std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+
+    const ImVec4 accent = SemanticColors::INFO;
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
+    if (ImGui::Button(updLbl, ImVec2(btnW, 0))) {
+      commitSave(map, history, true, result);
+      idWarningOpen_ = false;
+      isOpen_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::PopStyleColor(4);
+
+    ImGui::SameLine();
+    if (ImGui::Button(keepLbl, ImVec2(btnW, 0))) {
+      commitSave(map, history, false, result);
+      idWarningOpen_ = false;
+      isOpen_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button(cancelLbl, ImVec2(btnW, 0)) ||
+        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+      idWarningOpen_ = false;
+      shouldOpen_ = true; // Re-open edit modal
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  } else {
+    idWarningOpen_ = false;
+  }
+}
+
+EditTownResult EditTownDialog::render(
+    Domain::ChunkedMap *map, Domain::History::HistoryManager *history,
+    Brushes::BrushController *brushController,
+    const std::function<void(int, const std::string &)> &onNotify) {
+  EditTownResult result;
+  if (idWarningOpen_ || shouldOpenIdWarning_) {
+    renderIdChangeWarning(map, history, result);
+    return result;
+  }
+  if (isPicking_) {
+    return result;
+  }
+  if (shouldOpen_) {
+    ImGui::OpenPopup(isCreateMode_ ? kPopupCreateTitle : kPopupEditTitle);
+    shouldOpen_ = false;
+    isOpen_ = true;
+  }
+  if (!isOpen_) {
+    return result;
+  }
+
+  const char *title = isCreateMode_ ? kPopupCreateTitle : kPopupEditTitle;
+  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  if (ImGui::BeginPopupModal(title, nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoResize)) {
+    if (!map || (!isCreateMode_ && !map->getTown(originalId_))) {
+      ImGui::CloseCurrentPopup();
+      isOpen_ = false;
+      ImGui::EndPopup();
+      return result;
+    }
+
+    const float fieldW = 240.0f;
+    if (ImGui::BeginTable("##edit_town_tbl", 2,
+                          ImGuiTableFlags_SizingFixedFit)) {
+      ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 95.0f);
+      ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, fieldW);
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Name:");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::InputText("##town_name", nameBuf_, sizeof(nameBuf_));
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("ID:");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::InputInt("##town_id", &editId_, 1, 1)) {
+        editId_ = std::max(1, editId_);
+      }
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Temple XYZ:");
+      ImGui::TableNextColumn();
+      const float xyzW = (fieldW - 8.0f) / 3.0f;
+      ImGui::SetNextItemWidth(xyzW);
+      if (ImGui::InputInt("##town_x", &editX_, 0, 0)) editX_ = std::clamp(editX_, 0, 65535);
+      ImGui::SameLine(0.0f, 4.0f);
+      ImGui::SetNextItemWidth(xyzW);
+      if (ImGui::InputInt("##town_y", &editY_, 0, 0)) editY_ = std::clamp(editY_, 0, 65535);
+      ImGui::SameLine(0.0f, 4.0f);
+      ImGui::SetNextItemWidth(xyzW);
+      if (ImGui::InputInt("##town_z", &editZ_, 0, 0)) editZ_ = std::clamp(editZ_, 0, 15);
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TableNextColumn();
+      ImGui::BeginDisabled(!brushController);
+      if (ImGui::Button(ICON_FA_CROSSHAIRS " Pick from Map", ImVec2(fieldW, 0))) {
+        isPicking_ = true;
+        ImGui::CloseCurrentPopup();
+        if (auto *tb = brushController->getTownTempleBrush()) {
+          tb->beginPickMode(
+              [this](const Domain::Position &pos) {
+                editX_ = pos.x;
+                editY_ = pos.y;
+                editZ_ = pos.z;
+                isPicking_ = false;
+                shouldOpen_ = true;
+              },
+              [this]() {
+                isPicking_ = false;
+                shouldOpen_ = true;
+              });
+          brushController->activateTownTempleBrush();
+          if (onNotify) {
+            onNotify(0, "Click a ground tile on the map to pick temple position (Esc/Right-click to cancel).");
+          }
+        }
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Hide this dialog and click a ground tile to set temple coordinates");
+      }
+
+      ImGui::EndTable();
+    }
+
+    const std::string trimmedName(trimAsciiWhitespace(nameBuf_));
+    const uint32_t newId = static_cast<uint32_t>(std::max(1, editId_));
+    const bool idChanged = !isCreateMode_ && (newId != originalId_);
+    const bool idTaken =
+        (isCreateMode_ || idChanged) && (map->getTown(newId) != nullptr);
+    if (trimmedName.empty()) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION " Town name is required.");
+    } else if (idTaken) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION
+                         " Town ID %u is already in use.",
+                         newId);
+    }
+
+    const bool canSave = !trimmedName.empty() && !idTaken;
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const char *saveLbl = isCreateMode_ ? ICON_FA_PLUS " Create"
+                                        : ICON_FA_FLOPPY_DISK " Save";
+    const char *cancelLbl = ICON_FA_XMARK " Cancel";
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float btnW = std::max(
+        96.0f, std::max(ImGui::CalcTextSize(saveLbl).x,
+                        ImGui::CalcTextSize(cancelLbl).x) +
+                   style.FramePadding.x * 2.0f + 16.0f);
+    const float totalW = btnW * 2.0f + style.ItemSpacing.x;
+    ImGui::SetCursorPosX(
+        ImGui::GetCursorPosX() +
+        std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+
+    const ImVec4 accent = SemanticColors::INFO;
+    ImGui::BeginDisabled(!canSave);
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
+    const bool pressedSave = ImGui::Button(saveLbl, ImVec2(btnW, 0));
+    ImGui::PopStyleColor(4);
+    ImGui::EndDisabled();
+
+    const bool pressedEnter =
+        canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        ImGui::IsKeyPressed(ImGuiKey_Enter);
+    if (pressedSave || pressedEnter) {
+      if (idChanged && map->countHousesForTown(originalId_) > 0) {
+        shouldOpenIdWarning_ = true;
+        ImGui::CloseCurrentPopup();
+      } else {
+        commitSave(map, history, false, result);
+        ImGui::CloseCurrentPopup();
+        isOpen_ = false;
+      }
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button(cancelLbl, ImVec2(btnW, 0)) ||
+        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+      ImGui::CloseCurrentPopup();
+      isOpen_ = false;
+    }
+
+    ImGui::EndPopup();
+  } else if (!isPicking_ && !shouldOpenIdWarning_) {
+    isOpen_ = false;
+  }
+
+  return result;
+}
+
+} // namespace MapEditor::UI

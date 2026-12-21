@@ -12,6 +12,7 @@ class IBrush;
 
 namespace MapEditor::Services {
 class ClientDataService;
+class TechnicalItemRegistry;
 class UiSpriteFactory;
 } // namespace MapEditor::Services
 
@@ -24,6 +25,7 @@ namespace MapEditor::UI {
 struct TooltipCollectContext {
   const Brushes::BrushRegistry *brushRegistry = nullptr;
   const Services::ClientDataService *clientData = nullptr;
+  const Services::TechnicalItemRegistry *technicalItems = nullptr;
   const Services::UiSpriteFactory *spriteFactory = nullptr;
   // Optional search / Filter-all context (leave empty in normal mode).
   std::string_view sourcePalette{};

@@ -2,6 +2,7 @@
 #include "Brushes/BrushController.h"
 #include "IconsFontAwesome6.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include <algorithm>
 #include <cstdio>
 #include <format>
@@ -93,21 +94,34 @@ namespace {
 
 } // namespace
 
-BrushesPanel::BrushesPanel(Brushes::BrushController *controller)
-    : controller_(controller) {}
+BrushesPanel::BrushesPanel(Brushes::BrushController *controller,
+                           PaletteWindowManager *paletteManager)
+    : controller_(controller), palette_manager_(paletteManager) {}
 
 void BrushesPanel::Render() {
   selected_brush_ = resolveSelectedBrushId(controller_);
 
   Utils::RenderToggleButton(
       ICON_FA_PAINTBRUSH, selected_brush_ == 0, "Paint ground tiles (G)",
-      [this]() { selected_brush_ = 0; }, " Ground");
+      [this]() {
+        selected_brush_ = 0;
+        if (palette_manager_) {
+          palette_manager_->showOrFocusPalette("Terrain");
+        }
+      },
+      " Ground");
 
   ImGui::SameLine();
 
   Utils::RenderToggleButton(
       ICON_FA_PEN, selected_brush_ == 1, "Paint raw items (walls, objects) (R)",
-      [this]() { selected_brush_ = 1; }, " Raw");
+      [this]() {
+        selected_brush_ = 1;
+        if (palette_manager_) {
+          palette_manager_->showOrFocusPalette("Raw");
+        }
+      },
+      " Raw");
 
   ImGui::SameLine();
 

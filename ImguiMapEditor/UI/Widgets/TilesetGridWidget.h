@@ -23,6 +23,7 @@ namespace MapEditor {
 namespace Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 } // namespace Services
 
 namespace Brushes {
@@ -68,6 +69,8 @@ public:
                   const Brushes::BrushRegistry *brushRegistry = nullptr);
 
   void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *technicalItems);
   void setCurrentPaletteName(std::string paletteName);
   void setCrossPaletteBrushes(std::span<const PaletteCrossBrushEntry> brushes,
                               uint64_t version);
@@ -143,6 +146,7 @@ private:
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
   const Brushes::BrushRegistry *brushRegistry_ = nullptr;
+  const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Tileset::Tileset *currentTileset_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;

@@ -16,6 +16,8 @@
 #include "Rendering/Light/LightColorPalette.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/ClientDataService.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 
 #include <algorithm>
 #include <array>
@@ -56,6 +58,8 @@ describeBrush(const Brushes::IBrush &brush) noexcept {
   case BrushType::House:          return {"House", Acc::Default, Bdg::House};
   case BrushType::HouseExit:      return {"House exit", Acc::Default, Bdg::HouseExit};
   case BrushType::Waypoint:       return {"Waypoint", Acc::Default, Bdg::Waypoint};
+  case BrushType::TownTemple:     return {"Town temple", Acc::Default, Bdg::TownTemple};
+  case BrushType::Zone:           return {"Zone", Acc::Default, Bdg::None};
   case BrushType::OptionalBorder: return {"Optional border", Acc::Ground, Bdg::OptionalBorder};
   case BrushType::Eraser:         return {"Eraser", Acc::Default, Bdg::Eraser};
   case BrushType::Placeholder:    return {"Placeholder", Acc::Default, Bdg::None};
@@ -403,6 +407,11 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
                             ? raw->getCachedType()
                             : (ctx.clientData ? ctx.clientData->getItemTypeByServerId(out.primaryItemId) : nullptr);
       out.name = formatRawBrushTitle(out.primaryItemId, primaryOverride);
+      const auto ind = Utils::resolveItemIndicator(
+          primaryOverride, ctx.clientData, ctx.technicalItems);
+      if (ind != Core::TileIndicatorType::None) {
+        out.headerBadge = indicatorToTooltipBadge(ind);
+      }
     }
     break;
   case BrushType::Ground:

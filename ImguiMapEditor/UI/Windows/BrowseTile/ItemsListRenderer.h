@@ -15,7 +15,9 @@ using ItemType = ItemDefinition;
 } // namespace Domain
 
 namespace Services {
+class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 }
 
 namespace AppLogic {
@@ -47,6 +49,9 @@ public:
   void setContext(Domain::ChunkedMap *map,
                   Services::SpriteManager *spriteManager,
                   AppLogic::EditorSession *session);
+  void setTechnicalItemContext(
+      const Services::ClientDataService *clientData,
+      const Services::TechnicalItemRegistry *techItems);
 
   void render(const Domain::Tile *current_tile,
               const Domain::Position &current_pos, int &selected_index,
@@ -72,6 +77,8 @@ private:
   Domain::ChunkedMap *map_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   AppLogic::EditorSession *session_ = nullptr;
+  const Services::ClientDataService *client_data_ = nullptr;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 
   // Helper to deduplicate rendering logic for ground and stacked items
   void renderItemRow(const Domain::Item *item, const Domain::ItemType *type,

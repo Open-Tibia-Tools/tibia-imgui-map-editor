@@ -1,0 +1,259 @@
+#include "UI/Dialogs/EditHouseDialog.h"
+
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
+#include "Domain/House.h"
+#include "UI/Core/Theme.h"
+#include "UI/Helpers/PaletteGridModel.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <format>
+#include <imgui.h>
+#include <string>
+#include <vector>
+
+namespace MapEditor::UI {
+namespace {
+
+constexpr const char *kPopupTitle = "Edit House###EditHouseDialog";
+
+} // namespace
+
+void EditHouseDialog::open(const Domain::ChunkedMap &map, uint32_t houseId) {
+  const auto *house = map.getHouse(houseId);
+  if (!house) {
+    return;
+  }
+  originalId_ = house->id;
+  std::snprintf(nameBuf_, sizeof(nameBuf_), "%s", house->name.c_str());
+  editId_ = static_cast<int>(house->id);
+  editRent_ = static_cast<int>(house->rent);
+  editTownId_ = static_cast<int>(house->town_id);
+  editGuildhall_ = house->is_guildhall;
+  editClientId_ = static_cast<int>(house->client_id);
+  editBeds_ = static_cast<int>(house->beds);
+  shouldOpen_ = true;
+}
+
+EditHouseResult EditHouseDialog::render(
+    Domain::ChunkedMap *map, Domain::History::HistoryManager *history) {
+  EditHouseResult result;
+  if (shouldOpen_) {
+    ImGui::OpenPopup(kPopupTitle);
+    shouldOpen_ = false;
+    isOpen_ = true;
+  }
+  if (!isOpen_) {
+    return result;
+  }
+
+  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(380.0f, 0.0f), ImGuiCond_Appearing);
+
+  if (ImGui::BeginPopupModal(kPopupTitle, nullptr,
+                             ImGuiWindowFlags_AlwaysAutoResize |
+                                 ImGuiWindowFlags_NoResize)) {
+    if (!map || !map->getHouse(originalId_)) {
+      ImGui::CloseCurrentPopup();
+      isOpen_ = false;
+      ImGui::EndPopup();
+      return result;
+    }
+
+    const float fieldW = 240.0f;
+    if (ImGui::BeginTable("##edit_house_tbl", 2,
+                          ImGuiTableFlags_SizingFixedFit)) {
+      ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 95.0f);
+      ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, fieldW);
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Name:");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::IsWindowAppearing()) {
+        ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::InputText("##house_name", nameBuf_, sizeof(nameBuf_));
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Town:");
+      ImGui::TableNextColumn();
+      std::string townPreview = "No Town";
+      if (editTownId_ > 0) {
+        if (const auto *t = map->getTown(static_cast<uint32_t>(editTownId_))) {
+          townPreview = t->name.empty() ? std::format("Town {}", t->id) : t->name;
+        } else {
+          townPreview = std::format("Town {} (missing)", editTownId_);
+        }
+      }
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::BeginCombo("##house_town", townPreview.c_str())) {
+        if (ImGui::Selectable("No Town", editTownId_ == 0)) {
+          editTownId_ = 0;
+        }
+        std::vector<const Domain::ChunkedMap::Town *> towns;
+        for (const auto &t : map->getTowns()) {
+          towns.push_back(&t);
+        }
+        std::sort(towns.begin(), towns.end(),
+                  [](const auto *a, const auto *b) { return a->id < b->id; });
+        for (const auto *t : towns) {
+          ImGui::PushID(static_cast<int>(t->id));
+          const std::string lbl =
+              t->name.empty() ? std::format("Town {}", t->id) : t->name;
+          if (ImGui::Selectable(lbl.c_str(),
+                                editTownId_ == static_cast<int>(t->id))) {
+            editTownId_ = static_cast<int>(t->id);
+          }
+          ImGui::PopID();
+        }
+        ImGui::EndCombo();
+      }
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Rent (gp):");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::InputInt("##house_rent", &editRent_, 100, 1000)) {
+        editRent_ = std::max(0, editRent_);
+      }
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("ID:");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW);
+      if (ImGui::InputInt("##house_id", &editId_, 1, 10)) {
+        editId_ = std::max(1, editId_);
+      }
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted("Client ID:");
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(fieldW * 0.45f);
+      if (ImGui::InputInt("##house_cid", &editClientId_, 0, 0)) {
+        editClientId_ = std::max(0, editClientId_);
+      }
+      ImGui::SameLine();
+      ImGui::TextUnformatted("Beds:");
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(-1.0f);
+      if (ImGui::InputInt("##house_beds", &editBeds_, 0, 0)) {
+        editBeds_ = std::max(0, editBeds_);
+      }
+
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TableNextColumn();
+      ImGui::Checkbox("Guildhall", &editGuildhall_);
+
+      ImGui::EndTable();
+    }
+
+    const uint32_t newId = static_cast<uint32_t>(std::max(1, editId_));
+    const bool idChanged = (newId != originalId_);
+    const bool idTaken = idChanged && (map->getHouse(newId) != nullptr);
+    if (idTaken) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION
+                         " House ID %u is already in use.",
+                         newId);
+    } else if (idChanged) {
+      ImGui::TextColored(SemanticColors::WarningText(),
+                         ICON_FA_CIRCLE_INFO
+                         " Changing house ID updates all assigned tiles.");
+    }
+
+    const bool canSave = !idTaken;
+    const std::string trimmedName(trimAsciiWhitespace(nameBuf_));
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const char *saveLbl = ICON_FA_FLOPPY_DISK " Save";
+    const char *cancelLbl = ICON_FA_XMARK " Cancel";
+    const float btnW = std::max(
+        96.0f, std::max(ImGui::CalcTextSize(saveLbl).x,
+                        ImGui::CalcTextSize(cancelLbl).x) +
+                   style.FramePadding.x * 2.0f + 16.0f);
+    const float totalW = btnW * 2.0f + style.ItemSpacing.x;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                         std::max(0.0f, ImGui::GetContentRegionAvail().x - totalW));
+
+    const ImVec4 accent = SemanticColors::INFO;
+    ImGui::BeginDisabled(!canSave);
+    ImGui::PushStyleColor(ImGuiCol_Button, accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(accent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(accent));
+    ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(accent));
+    const bool pressedSave = ImGui::Button(saveLbl, ImVec2(btnW, 0));
+    ImGui::PopStyleColor(4);
+    ImGui::EndDisabled();
+
+    const bool pressedEnter =
+        canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+        ImGui::IsKeyPressed(ImGuiKey_Enter);
+    if (pressedSave || pressedEnter) {
+      if (history) {
+        history->beginOperation("Edit house",
+                                Domain::History::ActionType::Properties);
+        history->recordHouseBefore(map, originalId_);
+        if (idChanged) {
+          history->recordHouseBefore(map, newId);
+          for (const auto &pos : map->collectHouseTilePositions(originalId_)) {
+            history->recordTileBefore(pos, map->getTile(pos));
+          }
+        }
+      }
+      if (idChanged) {
+        map->changeHouseId(originalId_, newId);
+      }
+      if (auto *house = map->getHouse(newId)) {
+        house->name = trimmedName;
+        house->rent = static_cast<uint32_t>(std::max(0, editRent_));
+        house->town_id = static_cast<uint32_t>(std::max(0, editTownId_));
+        house->is_guildhall = editGuildhall_;
+        house->client_id = static_cast<uint32_t>(std::max(0, editClientId_));
+        house->beds = static_cast<uint32_t>(std::max(0, editBeds_));
+        map->markChanged();
+      }
+      if (history) {
+        history->endOperation(map);
+      }
+      result.saved = true;
+      result.houseId = newId;
+      ImGui::CloseCurrentPopup();
+      isOpen_ = false;
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button(cancelLbl, ImVec2(btnW, 0)) ||
+        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+         ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+      ImGui::CloseCurrentPopup();
+      isOpen_ = false;
+    }
+
+    ImGui::EndPopup();
+  } else {
+    isOpen_ = false;
+  }
+
+  return result;
+}
+
+} // namespace MapEditor::UI

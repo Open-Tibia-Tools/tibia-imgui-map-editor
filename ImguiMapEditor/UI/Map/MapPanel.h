@@ -8,6 +8,7 @@
 #include "Presentation/Overlays/OverlayManager.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
+#include "Presentation/Overlays/ZoneOverlay.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>
 #include <memory>
@@ -27,6 +28,7 @@ class BrushController;
 }
 namespace Services {
 class ClientDataService;
+class TechnicalItemRegistry;
 }
 
 namespace UI {
@@ -110,6 +112,17 @@ public:
   }
   void setClientDataService(Services::ClientDataService *client_data) {
     client_data_ = client_data;
+  }
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items) {
+    if (overlay_manager_) {
+      overlay_manager_->setTechnicalItemRegistry(tech_items);
+    }
+  }
+  void setActiveZoneId(uint16_t zone_id) noexcept {
+    if (overlay_manager_) {
+      overlay_manager_->getZoneOverlay().setActiveZoneId(zone_id);
+    }
   }
   void setSelectionSettings(Domain::SelectionSettings *settings) {
     selection_settings_ = settings;

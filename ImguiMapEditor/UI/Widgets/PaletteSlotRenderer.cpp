@@ -5,6 +5,7 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -185,10 +186,16 @@ void drawGridCellLabel(ImDrawList *dl, float x0, float x1, float y1,
 
 void drawSlotIconAndBadges(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                            const Utils::ResolvedBrushPreview *preview,
+                           Core::TileIndicatorType indicator,
                            PaletteDogEarCategory category, bool showDogEar,
                            bool showDecay, const PaletteSlotColors &colors) {
-  if (preview) drawSlotSprite(dl, iconMin, iconMax, *preview, colors);
-  else dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell, 0.0f);
+  if (indicator != Core::TileIndicatorType::None) {
+    drawTileIndicator(dl, indicator, iconMin, iconMax);
+  } else if (preview) {
+    drawSlotSprite(dl, iconMin, iconMax, *preview, colors);
+  } else {
+    dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell, 0.0f);
+  }
   if (showDogEar) drawDogEarBadge(dl, iconMin, iconMax, category, colors.isLightTheme);
   if (showDecay) drawDecayBadge(dl, iconMin, iconMax, colors);
 }
@@ -405,8 +412,8 @@ void renderGridSlot(ImDrawList *dl, const PaletteGridSlotRenderSpec &spec,
   const float ix0 = std::floor(x0 + ((x1 - x0) - iconSz) * 0.5f);
   const float iy0 = y0 + kPaletteSlotIconInset;
   drawSlotIconAndBadges(dl, ImVec2(ix0, iy0), ImVec2(ix0 + iconSz, iy0 + iconSz),
-                        spec.preview, spec.dogEarCategory, spec.showDogEar,
-                        spec.showDecayBadge, colors);
+                        spec.preview, spec.indicator, spec.dogEarCategory,
+                        spec.showDogEar, spec.showDecayBadge, colors);
   if (spec.showLabels) drawGridCellLabel(dl, x0, x1, y1, dividerY, spec.label, colors);
 }
 
@@ -425,8 +432,9 @@ void renderListRow(ImDrawList *dl, const PaletteListRowRenderSpec &spec,
   const float iy0 = std::floor(y0 + std::max(kPaletteSlotIconInset, (rowH - kPaletteListIconSize) * 0.5f));
   const ImVec2 iconMin(ix0, iy0), iconMax(ix0 + kPaletteListIconSize, iy0 + kPaletteListIconSize);
   dl->AddRectFilled(iconMin, iconMax, colors.wellNormal, 0.0f);
-  drawSlotIconAndBadges(dl, iconMin, iconMax, spec.preview, spec.dogEarCategory,
-                        spec.showDogEar, spec.showDecayBadge, colors);
+  drawSlotIconAndBadges(dl, iconMin, iconMax, spec.preview, spec.indicator,
+                        spec.dogEarCategory, spec.showDogEar,
+                        spec.showDecayBadge, colors);
 
   const float divX = iconMax.x + 2.0f;
   if (divX + 2.0f < x1 - 2.0f) {

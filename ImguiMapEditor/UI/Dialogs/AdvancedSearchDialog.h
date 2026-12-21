@@ -15,6 +15,7 @@ namespace Services {
     class ClientDataService; 
     class SpriteManager;
     class MapSearchService;
+    class TechnicalItemRegistry;
 }
 
 namespace UI {
@@ -56,6 +57,7 @@ public:
     void setMapSearchService(Services::MapSearchService* service) { search_service_ = service; }
     void setClientDataService(Services::ClientDataService* service) { client_data_ = service; }
     void setSpriteManager(Services::SpriteManager* sprites) { sprite_manager_ = sprites; }
+    void setTechnicalItemRegistry(const Services::TechnicalItemRegistry* tech) { tech_items_ = tech; }
     void setSearchResultsWidget(SearchResultsWidget* widget) { results_widget_ = widget; }
     void setShowSearchResultsToggle(bool* toggle) { view_settings_ = toggle; }
     
@@ -85,6 +87,7 @@ private:
     Services::MapSearchService* search_service_ = nullptr;
     Services::ClientDataService* client_data_ = nullptr;
     Services::SpriteManager* sprite_manager_ = nullptr;
+    const Services::TechnicalItemRegistry* tech_items_ = nullptr;
     SearchResultsWidget* results_widget_ = nullptr;
     bool* view_settings_ = nullptr;
     
