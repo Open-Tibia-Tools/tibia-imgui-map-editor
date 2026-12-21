@@ -76,6 +76,47 @@ void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   }
 }
 
+uint16_t DoorBrush::resolvePreviewItemId(const Domain::Tile &tile,
+                                         bool forceOpen,
+                                         bool preferLocked) const {
+  const auto *wallBrush = findWallBrush(&tile);
+  if (!wallBrush) {
+    return 0;
+  }
+
+  const bool open = forceOpen || open_ || resolveDoorOpenState(tile, *wallBrush);
+  const bool locked = (doorType_ == DoorType::Locked) || preferLocked;
+  return wallBrush->previewDoorItem(tile, doorType_, open, locked).value_or(0);
+}
+
+uint16_t DoorBrush::getFallbackItemId() const {
+  if (lookId_ > 0 && lookId_ <= 0xFFFFu) {
+    return static_cast<uint16_t>(lookId_);
+  }
+
+  const uint64_t epoch = registry_.getMutationEpoch();
+  if (cachedFallbackEpoch_ == epoch) {
+    return cachedFallbackItemId_;
+  }
+
+  cachedFallbackEpoch_ = epoch;
+  cachedFallbackItemId_ = 0;
+  std::vector<uint16_t> scratch;
+  for (auto *brush : registry_.getAllBrushes()) {
+    const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    if (!wallBrush) {
+      continue;
+    }
+    scratch.clear();
+    wallBrush->collectDoorItemIds(doorType_, scratch);
+    if (!scratch.empty() && scratch.front() != 0) {
+      cachedFallbackItemId_ = scratch.front();
+      break;
+    }
+  }
+  return cachedFallbackItemId_;
+}
+
 void DoorBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
   std::unordered_set<uint16_t> seen;
   if (lookId_ > 0 && lookId_ <= 0xFFFFu) {

@@ -415,8 +415,10 @@ void DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
         continue;
       }
 
-      auto item = Types::createTypedItem(ctx, static_cast<uint16_t>(previewItem.itemId),
-                                         previewItem.subtype);
+      auto item = Types::createTypedItem(
+          ctx, static_cast<uint16_t>(previewItem.itemId),
+          previewItem.subtype != 0 ? std::optional<uint16_t>(previewItem.subtype)
+                                   : std::nullopt);
       if (!item) {
         continue;
       }

@@ -4,6 +4,7 @@
 #include "Services/Autoborder/AutoborderEngine.h"
 
 namespace MapEditor::Brushes {
+class BrushRegistry;
 class IBrush;
 }
 
@@ -13,21 +14,25 @@ class ChunkedMap;
 
 namespace MapEditor::Services {
 class BrushSettingsService;
+class ClientDataService;
 }
 
 namespace MapEditor::Services::Preview {
 
 class AutoborderBrushPreviewProvider final : public IPreviewProvider {
 public:
-  AutoborderBrushPreviewProvider(const ::MapEditor::Brushes::IBrush *brush,
-                                 const BrushSettingsService *brushSettings,
-                                 const Domain::ChunkedMap *map);
+  AutoborderBrushPreviewProvider(
+      const ::MapEditor::Brushes::IBrush *brush,
+      const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map,
+      const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
+      const ClientDataService *clientData = nullptr);
 
   bool isActive() const override;
   Domain::Position getAnchorPosition() const override { return anchor_; }
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override { return bounds_; }
   void updateCursorPosition(const Domain::Position &cursor) override;
+  void updateModifiers(uint32_t modifiers) override;
   PreviewStyle getStyle() const override;
 
   void regenerate() override { needsRegen_ = true; }
@@ -39,9 +44,12 @@ private:
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
   const BrushSettingsService *brushSettings_ = nullptr;
   const Domain::ChunkedMap *map_ = nullptr;
+  const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
+  const ClientDataService *clientData_ = nullptr;
   Autoborder::AutoborderEngine engine_;
 
   Domain::Position anchor_{0, 0, 0};
+  uint32_t modifiers_ = 0;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;

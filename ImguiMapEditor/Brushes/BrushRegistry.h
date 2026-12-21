@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,6 +37,7 @@ public:
     uint16_t group = 0;
     EdgeType alignment = EdgeType::None;
     uint16_t groundEquivalent = 0;
+    bool isOptional = false;
   };
 
   BrushRegistry() noexcept;
@@ -82,8 +84,9 @@ public:
   BrushId getBrushId(const IBrush *brush) const;
   IBrush *getBrushById(BrushId brushId) const;
 
-  std::unique_ptr<Domain::Item> createItem(uint16_t itemId,
-                                           uint16_t subtype = 1) const;
+  std::unique_ptr<Domain::Item>
+  createItem(uint16_t itemId,
+             std::optional<uint16_t> subtype = std::nullopt) const;
 
   void registerBorderTemplate(uint32_t id, BorderBlock border);
   void registerBorderBlockMetadata(const BorderBlock &border);

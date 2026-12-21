@@ -123,6 +123,13 @@ void BrushController::cycleBrushVariation(int delta) {
     return;
   }
 
+  if (currentBrush_->supportsUnboundedVariation()) {
+    variation_ = std::max(0, variation_ + delta);
+    currentBrush_->setVariation(static_cast<size_t>(variation_));
+    refreshPreviewOnly();
+    return;
+  }
+
   const auto maxVariation = static_cast<int>(currentBrush_->getMaxVariation());
   if (maxVariation == 0) {
     variation_ = 0;
@@ -138,7 +145,7 @@ void BrushController::cycleBrushVariation(int delta) {
   }
 
   currentBrush_->setVariation(static_cast<size_t>(variation_));
-  refreshCurrentBrush();
+  refreshPreviewOnly();
 }
 
 void BrushController::setBrushVariation(int variation) {
@@ -146,13 +153,13 @@ void BrushController::setBrushVariation(int variation) {
   if (currentBrush_) {
     currentBrush_->setVariation(static_cast<size_t>(variation_));
   }
-  refreshCurrentBrush();
+  refreshPreviewOnly();
 }
 
 void BrushController::setBrushThickness(float thickness) {
   if (auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_)) {
     doodadBrush->setThickness(std::clamp(thickness, 0.0f, 1.0f));
-    refreshCurrentBrush();
+    refreshPreviewOnly();
   }
 }
 
@@ -171,9 +178,11 @@ void BrushController::adjustBrushSize(int delta) {
   if (currentBrush_ && (currentBrush_->getType() == BrushType::Creature ||
                         currentBrush_->getType() == BrushType::Spawn)) {
     if (brushSettingsService_) {
-      int newSpawnSize = std::clamp(brushSettingsService_->getDefaultSpawnRadius() + delta, 1, 15);
+      int newSpawnSize = std::clamp(
+          brushSettingsService_->getDefaultSpawnRadius() + delta,
+          Services::BrushSettingsService::MIN_SPAWN_RADIUS,
+          Services::BrushSettingsService::MAX_SPAWN_RADIUS);
       brushSettingsService_->setDefaultSpawnRadius(newSpawnSize);
-      brushSettingsService_->setStandardSize(newSpawnSize);
     }
     return;
   }

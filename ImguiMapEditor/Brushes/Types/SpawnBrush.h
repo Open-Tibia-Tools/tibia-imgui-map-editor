@@ -26,6 +26,7 @@ public:
   // IBrush interface
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::Spawn; }
+  [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   uint32_t getLookId() const override { return 0; } // No item preview
 
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,

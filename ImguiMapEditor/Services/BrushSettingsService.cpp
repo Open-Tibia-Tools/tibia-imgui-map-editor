@@ -17,6 +17,7 @@ constexpr const char *kBrushAspectLockedKey = "brush.aspect_locked";
 constexpr const char *kPreviewBorderKey = "brush.preview_border";
 constexpr const char *kAutoBorderKey = "brush.autoborder";
 constexpr const char *kLockDoorsKey = "brush.lock_doors";
+constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
 constexpr const char *kEraserLeaveUniqueItemsKey =
     "brush.eraser_leave_unique_items";
 constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
@@ -325,6 +326,14 @@ void BrushSettingsService::setLockDoors(bool enabled) {
   notifyChanged();
 }
 
+void BrushSettingsService::setRandomizeDoodads(bool enabled) {
+  if (randomize_doodads_ == enabled) {
+    return;
+  }
+  randomize_doodads_ = enabled;
+  notifyChanged();
+}
+
 void BrushSettingsService::setEraserLeaveUniqueItems(bool enabled) {
   if (eraser_leave_unique_items_ == enabled) {
     return;
@@ -379,6 +388,7 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
   preview_border_ = config.get<bool>(kPreviewBorderKey, true);
   auto_border_ = config.get<bool>(kAutoBorderKey, true);
   lock_doors_ = config.get<bool>(kLockDoorsKey, false);
+  randomize_doodads_ = config.get<bool>(kRandomizeDoodadsKey, false);
   eraser_leave_unique_items_ =
       config.get<bool>(kEraserLeaveUniqueItemsKey, true);
   raw_like_simone_ = config.get<bool>(kRawLikeSimoneKey, true);
@@ -400,6 +410,7 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kPreviewBorderKey, preview_border_);
   config.set(kAutoBorderKey, auto_border_);
   config.set(kLockDoorsKey, lock_doors_);
+  config.set(kRandomizeDoodadsKey, randomize_doodads_);
   config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
   config.set(kRawLikeSimoneKey, raw_like_simone_);
   config.set(kAutoCreateSpawnKey, auto_create_spawn_);
@@ -419,9 +430,35 @@ int BrushSettingsService::previousLegacySize() const {
   return previousSizeFrom(getStandardSize());
 }
 
+BrushSettingsService::ListenerId
+BrushSettingsService::addSettingsChangedListener(
+    OnSettingsChangedCallback callback) {
+  if (!callback) {
+    return 0;
+  }
+  const ListenerId id = next_listener_id_++;
+  listeners_.emplace_back(id, std::move(callback));
+  return id;
+}
+
+void BrushSettingsService::removeSettingsChangedListener(ListenerId id) {
+  if (id == 0) {
+    return;
+  }
+  std::erase_if(listeners_,
+                [id](const auto &entry) { return entry.first == id; });
+}
+
 void BrushSettingsService::notifyChanged() {
-  if (on_settings_changed_) {
-    on_settings_changed_();
+  std::vector<OnSettingsChangedCallback> snapshot;
+  snapshot.reserve(listeners_.size());
+  for (const auto &[id, callback] : listeners_) {
+    if (callback) {
+      snapshot.push_back(callback);
+    }
+  }
+  for (const auto &callback : snapshot) {
+    callback();
   }
 }
 

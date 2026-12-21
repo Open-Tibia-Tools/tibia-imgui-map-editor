@@ -48,6 +48,10 @@ public:
 
   BrushType getType() const override { return BrushType::Doodad; }
   bool needsBorderUpdate() const override { return redoBorders_; }
+  [[nodiscard]] bool oneSizeFitsAll() const override { return oneSize_; }
+  [[nodiscard]] bool supportsUnboundedVariation() const override {
+    return true;
+  }
   size_t getMaxVariation() const override {
     return alternatives_.size();
   }
@@ -82,7 +86,7 @@ public:
   [[nodiscard]] bool removesOptionalBorder() const {
     return removeOptionalBorder_;
   }
-  [[nodiscard]] size_t getVariation() const { return activeVariation_; }
+  [[nodiscard]] size_t getVariation() const override { return activeVariation_; }
 
   uint16_t getPreviewItemId() const override;
   DoodadLayout buildPreviewTiles(const Domain::Position &anchor,

@@ -82,8 +82,10 @@ void PreviewOverlay::render(
       continue;
     }
 
+    const ImU32 tileTint =
+        tile.is_invalid ? IM_COL32(255, 64, 64, 160) : tintColor;
     renderTile(drawList, clientData, spriteManager, spriteCache, tile, worldPos,
-               viewFloor, cameraPos, viewportPos, viewportSize, zoom, tintColor,
+               viewFloor, cameraPos, viewportPos, viewportSize, zoom, tileTint,
                map, animTicks, animateItems, animateCreatures);
 
     if (!drawOutlineBorder) {
@@ -98,16 +100,16 @@ void PreviewOverlay::render(
                              screenPos.y + tileSizePx);
 
     if (!hasRelativeTile(rel.x, rel.y - 1, rel.z)) {
-      drawList->AddLine(topLeft, topRight, tintColor, outlineThickness);
+      drawList->AddLine(topLeft, topRight, tileTint, outlineThickness);
     }
     if (!hasRelativeTile(rel.x + 1, rel.y, rel.z)) {
-      drawList->AddLine(topRight, bottomRight, tintColor, outlineThickness);
+      drawList->AddLine(topRight, bottomRight, tileTint, outlineThickness);
     }
     if (!hasRelativeTile(rel.x, rel.y + 1, rel.z)) {
-      drawList->AddLine(bottomLeft, bottomRight, tintColor, outlineThickness);
+      drawList->AddLine(bottomLeft, bottomRight, tileTint, outlineThickness);
     }
     if (!hasRelativeTile(rel.x - 1, rel.y, rel.z)) {
-      drawList->AddLine(topLeft, bottomLeft, tintColor, outlineThickness);
+      drawList->AddLine(topLeft, bottomLeft, tileTint, outlineThickness);
     }
   }
 }

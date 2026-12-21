@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -49,8 +50,10 @@ public:
   uint16_t getPreviewItemId() const override;
   void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center) const;
   void rebuildTiles(Domain::ChunkedMap &map,
-                    std::span<const Domain::Position> positions) const;
-  void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos) const;
+                    std::span<const Domain::Position> positions,
+                    std::mt19937 *rng = nullptr) const;
+  void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
+                   std::mt19937 *rng = nullptr) const;
   DirectPlacementResult placeWallTile(Domain::Tile &tile,
                                       const DrawContext &ctx) const;
   void eraseFromTile(Domain::Tile &tile) const;
@@ -59,6 +62,9 @@ public:
                     const Domain::Position &anchor,
                     std::span<const std::pair<int, int>> offsets) const;
 
+  [[nodiscard]] std::optional<uint16_t>
+  previewDoorItem(const Domain::Tile &tile, DoorType type, bool open,
+                  bool preferLocked) const;
   bool canApplyDoor(const Domain::Tile &tile, DoorType type, bool open,
                     bool preferLocked) const;
   bool applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile, DoorType type,
@@ -145,7 +151,7 @@ private:
   bool isWallGroupItem(uint16_t itemId) const;
   std::optional<WallAlign> findAlignmentForItem(uint16_t itemId) const;
   std::optional<WallAlign> findTileAlignment(const Domain::Tile &tile) const;
-  uint16_t selectWallItem(WallAlign align) const;
+  uint16_t selectWallItem(WallAlign align, std::mt19937 *rng = nullptr) const;
   std::optional<DoorNode> selectDoorItem(WallAlign align, DoorType type,
                                          bool open, bool preferLocked) const;
   void rebuildNeighbors(Domain::ChunkedMap &map,

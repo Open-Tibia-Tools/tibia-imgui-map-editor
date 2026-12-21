@@ -31,7 +31,9 @@ const Domain::HotkeyBinding* HotkeyRegistry::findByKey(int32_t key, int32_t mods
         if (binding.key == key && (mods & binding.mods) == binding.mods) {
             // Select the most specific match (highest modifier count)
             int modCount = std::popcount(static_cast<unsigned int>(binding.mods));
-            if (modCount > maxModCount) {
+            if (modCount > maxModCount ||
+                (modCount == maxModCount && bestMatch &&
+                 binding.action_id < bestMatch->action_id)) {
                 bestMatch = &binding;
                 maxModCount = modCount;
             }
@@ -42,7 +44,7 @@ const Domain::HotkeyBinding* HotkeyRegistry::findByKey(int32_t key, int32_t mods
 
 bool HotkeyRegistry::hasConflict(int32_t key, int32_t mods, const std::string& exclude_action) const {
     for (const auto& [id, binding] : bindings_) {
-        if (id != exclude_action && binding.matches(key, mods)) {
+        if (id != exclude_action && binding.key == key && binding.mods == mods) {
             return true;
         }
     }
@@ -71,17 +73,21 @@ std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding)
         oss << static_cast<char>('A' + (binding.key - GLFW_KEY_A));
     } else if (binding.key >= GLFW_KEY_0 && binding.key <= GLFW_KEY_9) {
         oss << static_cast<char>('0' + (binding.key - GLFW_KEY_0));
+    } else if (binding.key >= GLFW_KEY_KP_0 && binding.key <= GLFW_KEY_KP_9) {
+        oss << "Num" << static_cast<char>('0' + (binding.key - GLFW_KEY_KP_0));
+    } else if (binding.key >= GLFW_KEY_F1 && binding.key <= GLFW_KEY_F12) {
+        oss << 'F' << (binding.key - GLFW_KEY_F1 + 1);
     } else {
         switch (binding.key) {
             case GLFW_KEY_EQUAL: oss << "+"; break;
             case GLFW_KEY_MINUS: oss << "-"; break;
+            case GLFW_KEY_LEFT_BRACKET: oss << "["; break;
+            case GLFW_KEY_RIGHT_BRACKET: oss << "]"; break;
+            case GLFW_KEY_SPACE: oss << "Space"; break;
             case GLFW_KEY_PAGE_UP: oss << "PgUp"; break;
             case GLFW_KEY_PAGE_DOWN: oss << "PgDn"; break;
             case GLFW_KEY_DELETE: oss << "Del"; break;
             case GLFW_KEY_ESCAPE: oss << "Esc"; break;
-            case GLFW_KEY_F1: oss << "F1"; break;
-            case GLFW_KEY_F2: oss << "F2"; break;
-            case GLFW_KEY_F5: oss << "F5"; break;
             default: oss << "?"; break;
         }
     }
@@ -125,13 +131,13 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     // View/zoom
     registry.registerBinding({ZOOM_IN, GLFW_KEY_EQUAL, GLFW_MOD_CONTROL, "view"});
     registry.registerBinding({ZOOM_OUT, GLFW_KEY_MINUS, GLFW_MOD_CONTROL, "view"});
-    registry.registerBinding({ZOOM_RESET, GLFW_KEY_0, GLFW_MOD_CONTROL, "view"});
+    registry.registerBinding({ZOOM_RESET, GLFW_KEY_0, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "view"});
     registry.registerBinding({SHOW_GRID, GLFW_KEY_G, GLFW_MOD_SHIFT, "view"});
     registry.registerBinding({GHOST_ITEMS, GLFW_KEY_G, 0, "view"});
     registry.registerBinding({GHOST_HIGHER, GLFW_KEY_L, GLFW_MOD_CONTROL, "view"});
     registry.registerBinding({GHOST_LOWER, GLFW_KEY_L, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "view"});
     registry.registerBinding({SHOW_ALL_FLOORS, GLFW_KEY_W, GLFW_MOD_CONTROL, "view"});
-    registry.registerBinding({SHOW_SHADE, GLFW_KEY_Q, 0, "view"});
+    registry.registerBinding({SHOW_SHADE, GLFW_KEY_F9, 0, "view"});
     registry.registerBinding({SHOW_LIGHTING, GLFW_KEY_L, GLFW_MOD_SHIFT, "view"});
 
     // Overlay toggles

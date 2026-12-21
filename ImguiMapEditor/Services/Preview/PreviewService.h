@@ -88,6 +88,11 @@ public:
      * @param fracY Vertical fraction (0..1)
      */
     void updateFractional(float fracX, float fracY);
+
+    /**
+     * Update live keyboard modifier bitmask on active provider.
+     */
+    void updateModifiers(uint32_t modifiers);
     
     /**
      * Trigger regeneration on active provider.

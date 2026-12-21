@@ -10,8 +10,8 @@
 namespace MapEditor::Brushes {
 
 CreatureBrush::CreatureBrush(const std::string &name,
-                             const Domain::Outfit &outfit)
-    : name_(name), outfit_(outfit) {}
+                             const Domain::Outfit &outfit, bool isNpc)
+    : name_(name), outfit_(outfit), isNpc_(isNpc) {}
 
 void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
@@ -24,6 +24,7 @@ void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   creature->setOutfit(outfit_);
   creature->setPosition(tile->getPosition());
   creature->direction = direction_;
+  creature->is_npc = isNpc_;
   if (ctx.brushSettings) {
     creature->spawn_time = ctx.brushSettings->getDefaultSpawnTime();
   }

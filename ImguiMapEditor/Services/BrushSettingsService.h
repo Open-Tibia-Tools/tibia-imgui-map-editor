@@ -1,7 +1,9 @@
 #pragma once
 
+#include "Core/Config.h"
 #include "Domain/Position.h"
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <span>
 #include <utility>
@@ -38,12 +40,13 @@ public:
   static constexpr int MIN_RADIUS_AXIS_SIZE = 0;
   static constexpr int MIN_EXACT_AXIS_SIZE = 1;
   static constexpr int MAX_AXIS_SIZE = 15;
-  static constexpr int MIN_SPAWN_RADIUS = 1;
-  static constexpr int MAX_SPAWN_RADIUS = 15;
+  static constexpr int MIN_SPAWN_RADIUS = Config::Spawn::MIN_RADIUS;
+  static constexpr int MAX_SPAWN_RADIUS = Config::Spawn::MAX_RADIUS;
   static constexpr std::array<int, 7> LEGACY_SIZE_PROGRESSION{0, 1, 2, 4, 6,
                                                               8, 11};
 
   using OnSettingsChangedCallback = std::function<void()>;
+  using ListenerId = uint64_t;
 
   BrushSettingsService() = default;
   ~BrushSettingsService() = default;
@@ -97,6 +100,11 @@ public:
   void setLockDoors(bool enabled);
   [[nodiscard]] bool getLockDoors() const { return lock_doors_; }
 
+  void setRandomizeDoodads(bool enabled);
+  [[nodiscard]] bool getRandomizeDoodads() const {
+    return randomize_doodads_;
+  }
+
   void setEraserLeaveUniqueItems(bool enabled);
   [[nodiscard]] bool getEraserLeaveUniqueItems() const {
     return eraser_leave_unique_items_;
@@ -119,9 +127,8 @@ public:
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
 
-  void setOnSettingsChanged(OnSettingsChangedCallback callback) {
-    on_settings_changed_ = std::move(callback);
-  }
+  ListenerId addSettingsChangedListener(OnSettingsChangedCallback callback);
+  void removeSettingsChangedListener(ListenerId id);
 
 private:
   BrushShape shape_ = BrushShape::Square;
@@ -133,13 +140,15 @@ private:
   bool preview_border_ = true;
   bool auto_border_ = true;
   bool lock_doors_ = false;
+  bool randomize_doodads_ = false;
   bool eraser_leave_unique_items_ = true;
   bool raw_like_simone_ = true;
   bool auto_create_spawn_ = false;
   int default_spawn_radius_ = 3;
   int default_spawn_time_ = 60;
 
-  OnSettingsChangedCallback on_settings_changed_;
+  std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
+  ListenerId next_listener_id_ = 1;
 
   [[nodiscard]] int normalizeAxisValue(int value) const;
   [[nodiscard]] int nextLegacySize() const;

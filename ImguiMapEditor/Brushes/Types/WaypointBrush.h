@@ -23,6 +23,7 @@ public:
   BrushType getType() const override { return BrushType::Waypoint; }
   uint32_t getLookId() const override { return 0; }
   bool isDraggable() const override { return false; }
+  [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
 
   // Waypoint name configuration
   void setWaypointName(std::string name) { waypointName_ = std::move(name); }

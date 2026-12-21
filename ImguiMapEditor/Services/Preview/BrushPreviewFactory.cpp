@@ -19,8 +19,11 @@
 #include "Brushes/Types/WallBrush.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
+#include "DoorBrushPreviewProvider.h"
+#include "Domain/FluidColorMap.h"
 #include "IPreviewProvider.h"
 #include "RawBrushPreviewProvider.h"
+#include "Services/ClientDataService.h"
 #include "SpawnPreviewProvider.h"
 #include "ZoneBrushPreviewProvider.h"
 #include <spdlog/spdlog.h>
@@ -39,20 +42,32 @@ constexpr uint32_t kWaypointBrushColor = 0x8044FF44;
 namespace MapEditor::Services::Preview {
 
 std::unique_ptr<IPreviewProvider>
-BrushPreviewFactory::createProvider(const Brushes::IBrush *brush,
-                                    const BrushSettingsService *settings,
-                                    const Domain::ChunkedMap *map) {
+BrushPreviewFactory::createProvider(
+    const Brushes::IBrush *brush, const BrushSettingsService *settings,
+    const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
+    const ClientDataService *clientData) {
   if (!brush) {
     return nullptr;
   }
 
   // RAW Brush -> RawBrushPreviewProvider
   if (auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush)) {
+    uint16_t previewSubtype = 1;
+    if (clientData) {
+      if (const auto *type =
+              clientData->getItemTypeByServerId(rawBrush->getItemId())) {
+        if (type->isFluidContainer()) {
+          previewSubtype = Domain::LIQUID_NONE;
+        } else if (type->isSplash()) {
+          previewSubtype = Domain::LIQUID_WATER;
+        }
+      }
+    }
     spdlog::debug("[BrushPreviewFactory] Creating RawBrushPreviewProvider for "
                   "item {}",
                   rawBrush->getItemId());
-    return std::make_unique<RawBrushPreviewProvider>(rawBrush->getItemId(), 1,
-                                                     settings);
+    return std::make_unique<RawBrushPreviewProvider>(rawBrush->getItemId(),
+                                                     previewSubtype, settings);
   }
 
   // Creature Brush -> CreaturePreviewProvider
@@ -72,46 +87,32 @@ BrushPreviewFactory::createProvider(const Brushes::IBrush *brush,
     return std::make_unique<SpawnPreviewProvider>(settings);
   }
 
-  auto makeSingleItemPreview =
-      [settings](uint16_t itemId) -> std::unique_ptr<IPreviewProvider> {
-    if (itemId == 0) {
-      return std::unique_ptr<IPreviewProvider>{};
-    }
-    PreviewTileData tile(0, 0, 0);
-    tile.addItem(itemId);
-    std::vector<PreviewTileData> tiles;
-    tiles.push_back(std::move(tile));
-    return std::make_unique<MultiItemBrushPreviewProvider>(std::move(tiles),
-                                                           settings, true);
-  };
-
   if (auto *groundBrush = dynamic_cast<const Brushes::GroundBrush *>(brush)) {
     (void)groundBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(brush, settings,
-                                                            map);
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
   }
 
   if (auto *wallBrush = dynamic_cast<const Brushes::WallBrush *>(brush)) {
     (void)wallBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(brush, settings,
-                                                            map);
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
   }
 
   if (auto *carpetBrush = dynamic_cast<const Brushes::CarpetBrush *>(brush)) {
     (void)carpetBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(brush, settings,
-                                                            map);
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
   }
 
   if (auto *tableBrush = dynamic_cast<const Brushes::TableBrush *>(brush)) {
     (void)tableBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(brush, settings,
-                                                            map);
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
   }
 
   if (auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(brush)) {
-    (void)doorBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(brush, settings, map);
+    return std::make_unique<DoorBrushPreviewProvider>(doorBrush, settings, map);
   }
 
   if (auto *doodadBrush = dynamic_cast<const Brushes::DoodadBrush *>(brush)) {

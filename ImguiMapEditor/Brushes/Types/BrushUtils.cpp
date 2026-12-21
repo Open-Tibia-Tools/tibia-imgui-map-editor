@@ -11,7 +11,7 @@ namespace MapEditor::Brushes::Types {
 
 std::unique_ptr<Domain::Item> createTypedItem(const DrawContext &ctx,
                                               uint16_t itemId,
-                                              uint16_t subtype) {
+                                              std::optional<uint16_t> subtype) {
   auto applyOwnership = [&ctx](std::unique_ptr<Domain::Item> item) {
     if (item && ctx.ownerBrushId != InvalidBrushId) {
       item->setOwnerBrushId(ctx.ownerBrushId);

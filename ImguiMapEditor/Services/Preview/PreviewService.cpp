@@ -56,6 +56,12 @@ void PreviewService::updateFractional(float fracX, float fracY) {
     }
 }
 
+void PreviewService::updateModifiers(uint32_t modifiers) {
+    if (provider_) {
+        provider_->updateModifiers(modifiers);
+    }
+}
+
 void PreviewService::regenerate() {
     if (provider_) {
         provider_->regenerate();

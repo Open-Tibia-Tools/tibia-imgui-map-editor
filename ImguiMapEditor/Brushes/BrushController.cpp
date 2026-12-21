@@ -20,7 +20,12 @@ namespace MapEditor::Brushes {
 
 
 
-BrushController::~BrushController() noexcept = default;
+BrushController::~BrushController() noexcept {
+  if (brushSettingsService_ && settingsListenerId_ != 0) {
+    brushSettingsService_->removeSettingsChangedListener(settingsListenerId_);
+    settingsListenerId_ = 0;
+  }
+}
 
 void BrushController::initialize(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *historyManager,
@@ -91,11 +96,20 @@ void BrushController::setBrush(IBrush *brush) {
     return;
   }
 
+  if (currentBrush_ && currentBrush_ != brush) {
+    previousBrushSelection_ = captureCurrentSelection();
+  }
+
   currentBrush_ = brush;
   currentBrushName_ = brush->getName();
-  const auto maxVar = static_cast<int>(currentBrush_->getMaxVariation());
-  if (variation_ < 0 || variation_ >= maxVar) {
-    variation_ = maxVar > 0 ? maxVar - 1 : 0;
+  variation_ = static_cast<int>(currentBrush_->getVariation());
+  if (currentBrush_->supportsUnboundedVariation()) {
+    variation_ = std::max(0, variation_);
+  } else {
+    const auto maxVar = static_cast<int>(currentBrush_->getMaxVariation());
+    if (variation_ < 0 || variation_ >= maxVar) {
+      variation_ = 0;
+    }
   }
   currentBrush_->setVariation(static_cast<size_t>(variation_));
   lastBrushSelection_ = captureCurrentSelection();
@@ -111,24 +125,28 @@ void BrushController::setBrush(IBrush *brush) {
 
 void BrushController::setPreviewService(Services::Preview::PreviewService *previewService) {
   previewService_ = previewService;
-  if (brushSettingsService_) {
-    brushSettingsService_->setOnSettingsChanged([this]() {
-      if (previewService_) {
-        previewService_->regenerate();
-      }
-    });
-  }
 }
 
 void BrushController::setBrushSettingsService(Services::BrushSettingsService *service) {
+  if (brushSettingsService_ && settingsListenerId_ != 0) {
+    brushSettingsService_->removeSettingsChangedListener(settingsListenerId_);
+    settingsListenerId_ = 0;
+  }
   brushSettingsService_ = service;
   spawnBrush_.setSettingsService(service);
   if (brushSettingsService_) {
-    brushSettingsService_->setOnSettingsChanged([this]() {
-      if (previewService_) {
-        previewService_->regenerate();
-      }
-    });
+    settingsListenerId_ =
+        brushSettingsService_->addSettingsChangedListener([this]() {
+          if (previewService_) {
+            previewService_->regenerate();
+          }
+        });
+  }
+}
+
+void BrushController::refreshPreviewOnly() {
+  if (previewService_) {
+    previewService_->regenerate();
   }
 }
 
@@ -148,8 +166,8 @@ void BrushController::refreshPreviewProvider() {
     return;
   }
 
-  auto provider =
-      previewFactory_->createProvider(currentBrush_, brushSettingsService_, map_);
+  auto provider = previewFactory_->createProvider(
+      currentBrush_, brushSettingsService_, map_, registry_, clientData_);
   if (provider) {
     previewService_->setProvider(std::move(provider));
   } else {
@@ -173,6 +191,10 @@ void BrushController::clearBrush() {
 }
 
 bool BrushController::restoreLastBrush() {
+  if (hasBrush()) {
+    return previousBrushSelection_.has_value() &&
+           applyResolvedSelection(*previousBrushSelection_);
+  }
   return lastBrushSelection_.has_value() &&
          applyResolvedSelection(*lastBrushSelection_);
 }

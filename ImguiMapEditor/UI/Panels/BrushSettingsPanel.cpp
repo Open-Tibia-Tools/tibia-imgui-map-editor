@@ -324,9 +324,10 @@ void BrushSettingsPanel::renderOther() {
       ImGui::SetCursorPosX(alignX);
       ImGui::SetNextItemWidth(120.0f);
       if (ImGui::InputInt("##SpawnSize", &spawnSize, 1, 1)) {
-        spawnSize = std::clamp(spawnSize, 1, 15);
+        spawnSize = std::clamp(
+            spawnSize, Services::BrushSettingsService::MIN_SPAWN_RADIUS,
+            Services::BrushSettingsService::MAX_SPAWN_RADIUS);
         service_->setDefaultSpawnRadius(spawnSize);
-        service_->setStandardSize(spawnSize);
       }
     }
 

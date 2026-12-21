@@ -166,7 +166,7 @@ WallBrush::placeWallTile(Domain::Tile &tile, const DrawContext &ctx) const {
   }
 
   tile.removeItemsIf([this](const Domain::Item *item) { return ownsItem(item); });
-  if (const auto itemId = selectWallItem(WallAlign::Horizontal); itemId != 0) {
+  if (const auto itemId = selectWallItem(WallAlign::Horizontal, ctx.rng); itemId != 0) {
     tile.addItem(Types::createTypedItem(ctx, itemId));
   }
   const bool deferNeighborRebuild =
@@ -285,9 +285,10 @@ void WallBrush::rebuildAround(Domain::ChunkedMap &map,
 }
 
 void WallBrush::rebuildTiles(
-    Domain::ChunkedMap &map, std::span<const Domain::Position> positions) const {
+    Domain::ChunkedMap &map, std::span<const Domain::Position> positions,
+    std::mt19937 *rng) const {
   for (const auto &pos : positions) {
-    rebuildTile(map, pos);
+    rebuildTile(map, pos, rng);
   }
 }
 
@@ -407,10 +408,11 @@ WallBrush::findTileAlignment(const Domain::Tile &tile) const {
   return std::nullopt;
 }
 
-uint16_t WallBrush::selectWallItem(WallAlign align) const {
+uint16_t WallBrush::selectWallItem(WallAlign align, std::mt19937 *rng) const {
   uint16_t itemId = 0;
+  std::mt19937 &activeRng = rng ? *rng : registry_.getRng();
   visitWallRedirectChain([&](const WallBrush &brush) {
-    itemId = brush.wallNodes_[static_cast<size_t>(align)].getRandomItem(registry_.getRng());
+    itemId = brush.wallNodes_[static_cast<size_t>(align)].getRandomItem(activeRng);
     return itemId != 0;
   });
   return itemId;

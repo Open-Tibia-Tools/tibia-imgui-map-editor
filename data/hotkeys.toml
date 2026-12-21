@@ -85,4 +85,4 @@ SHOW_GRID = { key = "G", mods = ["Shift"] }
 SHOW_SHADE = { key = "F9" }
 ZOOM_IN = { key = "+", mods = ["Ctrl"] }
 ZOOM_OUT = { key = "-", mods = ["Ctrl"] }
-ZOOM_RESET = { key = "0", mods = ["Ctrl"] }
+ZOOM_RESET = { key = "0", mods = ["Ctrl", "Shift"] }

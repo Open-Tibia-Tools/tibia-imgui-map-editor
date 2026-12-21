@@ -51,6 +51,9 @@ struct PreviewTileData {
   // ARGB format, 0 means no zone overlay
   uint32_t zone_color = 0;
 
+  // True when placement at this tile is currently invalid (renders red tint).
+  bool is_invalid = false;
+
   PreviewTileData() = default;
   explicit PreviewTileData(const Domain::Position &pos)
       : relativePosition(pos) {}

@@ -5,47 +5,6 @@ namespace MapEditor {
 namespace Services {
 namespace Preview {
 
-namespace {
-
-[[nodiscard]] bool containsOffset(
-    std::span<const std::pair<int, int>> offsets, int x, int y) {
-  for (const auto &[dx, dy] : offsets) {
-    if (dx == x && dy == y) {
-      return true;
-    }
-  }
-  return false;
-}
-
-[[nodiscard]] std::vector<std::pair<int, int>>
-buildPreviewOffsets(const BrushSettingsService *brushSettings) {
-  if (!brushSettings) {
-    return {{0, 0}};
-  }
-
-  auto offsets = brushSettings->getBrushOffsets();
-  if (!brushSettings->getPreviewBorder() || offsets.size() <= 1) {
-    return offsets;
-  }
-
-  std::vector<std::pair<int, int>> borderOffsets;
-  borderOffsets.reserve(offsets.size());
-  for (const auto &[dx, dy] : offsets) {
-    const bool isPerimeter =
-        !containsOffset(offsets, dx - 1, dy) ||
-        !containsOffset(offsets, dx + 1, dy) ||
-        !containsOffset(offsets, dx, dy - 1) ||
-        !containsOffset(offsets, dx, dy + 1);
-    if (isPerimeter) {
-      borderOffsets.emplace_back(dx, dy);
-    }
-  }
-
-  return borderOffsets.empty() ? offsets : borderOffsets;
-}
-
-} // namespace
-
 RawBrushPreviewProvider::RawBrushPreviewProvider(
     uint32_t itemId, uint16_t subtype, const BrushSettingsService *brushSettings)
     : itemId_(itemId), subtype_(subtype), brushSettings_(brushSettings) {

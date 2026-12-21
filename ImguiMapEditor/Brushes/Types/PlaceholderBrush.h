@@ -14,12 +14,15 @@ namespace MapEditor::Brushes {
         uint32_t getLookId() const override { return 0; } // No ID
         
         bool isDraggable() const override { return false; }
+        bool hasCollection() const override { return hasCollection_; }
+        void setCollection() override { hasCollection_ = true; }
         
         void draw(Domain::ChunkedMap&, Domain::Tile*, const DrawContext&) override {}
         void undraw(Domain::ChunkedMap&, Domain::Tile*) override {}
 
     private:
         std::string name_;
+        bool hasCollection_ = false;
     };
 
 } // namespace MapEditor::Brushes

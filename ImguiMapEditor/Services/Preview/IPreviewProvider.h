@@ -63,6 +63,12 @@ public:
     virtual void updateFractionalPosition(float fracX, float fracY) {}
 
     /**
+     * Update keyboard modifier bitmask (Brushes::Modifiers).
+     * Default is no-op. Override to reflect live Alt/Shift preview behavior.
+     */
+    virtual void updateModifiers(uint32_t modifiers) {}
+
+    /**
      * Get the preview style for rendering.
      * Default is Ghost (semi-transparent blue tint).
      */

@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/IBrush.h"
 #include <memory>
+#include <optional>
 
 namespace MapEditor::Domain {
 class Item;
@@ -10,9 +11,9 @@ class Tile;
 
 namespace MapEditor::Brushes::Types {
 
-std::unique_ptr<Domain::Item> createTypedItem(const DrawContext &ctx,
-                                              uint16_t itemId,
-                                              uint16_t subtype = 1);
+std::unique_ptr<Domain::Item>
+createTypedItem(const DrawContext &ctx, uint16_t itemId,
+                std::optional<uint16_t> subtype = std::nullopt);
 
 void updateItemVisuals(Domain::Item &item,
                        Services::ClientDataService *clientData,

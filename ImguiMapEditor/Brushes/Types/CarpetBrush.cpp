@@ -86,7 +86,7 @@ uint16_t CarpetBrush::getPreviewItemId() const {
 void CarpetBrush::placeCenterTile(Domain::Tile &tile,
                                   const DrawContext &ctx) const {
   eraseFromTile(tile);
-  const auto centerId = selectItem(EdgeType::Center);
+  const auto centerId = selectItem(EdgeType::Center, ctx.rng);
   if (centerId != 0) {
     tile.addItem(Types::createTypedItem(ctx, centerId));
   }
@@ -105,14 +105,15 @@ void CarpetBrush::rebuildAround(Domain::ChunkedMap &map,
   }
 }
 
-uint16_t CarpetBrush::selectItem(EdgeType align) const {
+uint16_t CarpetBrush::selectItem(EdgeType align, std::mt19937 *rng) const {
   return Helpers::selectWeightedItem(
-      itemsByEdge_[static_cast<size_t>(align)], registry_.getRng());
+      itemsByEdge_[static_cast<size_t>(align)],
+      rng ? *rng : registry_.getRng());
 }
 
 std::vector<CarpetBrush::PlannedItem>
 CarpetBrush::planTile(const Domain::ChunkedMap &map,
-                      const Domain::Position &pos) const {
+                      const Domain::Position &pos, std::mt19937 *rng) const {
   const auto *tile = map.getTile(pos);
   if (!tile || !tileHasBrush(tile)) {
     return {};
@@ -130,7 +131,7 @@ CarpetBrush::planTile(const Domain::ChunkedMap &map,
   std::vector<PlannedItem> plan;
   plan.reserve(types.size());
   for (const auto edge : types) {
-    const auto id = selectItem(edge);
+    const auto id = selectItem(edge, rng);
     if (id == 0) {
       continue;
     }
@@ -140,7 +141,7 @@ CarpetBrush::planTile(const Domain::ChunkedMap &map,
   // RME's fallback: if the lookup produced nothing useful, default to a
   // center item so the tile is never empty when it should hold carpet.
   if (plan.empty()) {
-    if (const auto id = selectItem(EdgeType::Center); id != 0) {
+    if (const auto id = selectItem(EdgeType::Center, rng); id != 0) {
       plan.push_back(PlannedItem{.itemId = id, .alignment = EdgeType::Center});
     }
   }
@@ -181,13 +182,14 @@ void CarpetBrush::applyTilePlan(Domain::Tile &tile,
 }
 
 void CarpetBrush::rebuildTile(Domain::ChunkedMap &map,
-                              const Domain::Position &pos) const {
+                              const Domain::Position &pos,
+                              std::mt19937 *rng) const {
   auto *tile = map.getTile(pos);
   if (!tile || !tileHasBrush(tile)) {
     return;
   }
 
-  applyTilePlan(*tile, planTile(map, pos));
+  applyTilePlan(*tile, planTile(map, pos, rng));
 }
 
 bool CarpetBrush::tileHasBrush(const Domain::Tile *tile) const {

@@ -432,8 +432,9 @@ IBrush* BrushRegistry::getBrushById(BrushId brushId) const {
     return nullptr;
 }
 
-std::unique_ptr<Domain::Item> BrushRegistry::createItem(uint16_t itemId,
-                                                        uint16_t subtype) const {
+std::unique_ptr<Domain::Item>
+BrushRegistry::createItem(uint16_t itemId,
+                          std::optional<uint16_t> subtype) const {
     const auto* itemType =
         clientData_ ? clientData_->getItemTypeByServerId(itemId) : nullptr;
     return Services::ItemFactory::create(itemId, itemType, subtype);

@@ -21,6 +21,7 @@ void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
         return;
     }
 
+    border.setTemplateId(id);
     registerBorderBlockMetadata(border);
     border_templates_[id] = std::move(border);
 }
@@ -43,7 +44,8 @@ void BrushRegistry::registerBorderBlockMetadata(const BorderBlock &border) {
                 BorderItemMetadata{
                     .group = border.getGroup(),
                     .alignment = edge,
-                    .groundEquivalent = groundEquivalent});
+                    .groundEquivalent = groundEquivalent,
+                    .isOptional = border.isOptional()});
         }
     }
 }
@@ -66,6 +68,9 @@ void BrushRegistry::registerBorderItemMetadata(uint16_t itemId,
     if (it->second.alignment == EdgeType::None &&
         metadata.alignment != EdgeType::None) {
         it->second.alignment = metadata.alignment;
+    }
+    if (metadata.isOptional) {
+        it->second.isOptional = true;
     }
     if (it->second.groundEquivalent == 0 &&
         metadata.groundEquivalent != 0) {

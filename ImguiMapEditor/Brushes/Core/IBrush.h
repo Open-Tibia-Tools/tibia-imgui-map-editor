@@ -3,6 +3,7 @@
 #include "BrushId.h"
 #include "Domain/Outfit.h"
 #include <cstdint>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -105,8 +106,13 @@ defaultPreviewDescriptor(BrushType type, uint32_t lookId, std::string label) {
 // ============================================================================
 
 namespace Modifiers {
-constexpr uint32_t Alt = 0x0004; // Alt modifier key bitmask
+constexpr uint32_t Shift = 0x0001; // Shift modifier key bitmask
+constexpr uint32_t Alt = 0x0004;   // Alt modifier key bitmask
+
+[[nodiscard]] inline constexpr bool isForcePlace(uint32_t mods) noexcept {
+  return (mods & (Modifiers::Alt | Modifiers::Shift)) != 0;
 }
+} // namespace Modifiers
 
 /**
  * Parameters passed to brush draw operations.
@@ -118,8 +124,9 @@ struct DrawContext {
   bool specialAction = false; // wx-style single-tile special click behavior
   bool forcePlace = false; // Ignore blocking/duplicate checks
   Services::BrushSettingsService *brushSettings = nullptr; // For spawn settings
-  Services::ClientDataService *clientData = nullptr;
-  BrushRegistry *brushRegistry = nullptr;
+  const Services::ClientDataService *clientData = nullptr;
+  const BrushRegistry *brushRegistry = nullptr;
+  mutable std::mt19937 *rng = nullptr;
   BrushId ownerBrushId = InvalidBrushId;
   struct AltGroundReplaceState {
     bool active = false;
@@ -226,13 +233,35 @@ public:
    */
   virtual bool needBorders() const { return false; }
 
+  /**
+   * Whether this brush always operates on a single logical placement size.
+   */
+  [[nodiscard]] virtual bool oneSizeFitsAll() const { return false; }
+
+  /**
+   * Whether drag-smearing applies to this brush.
+   */
+  [[nodiscard]] virtual bool canSmear() const { return true; }
+
   // ─── Variations (for brushes with alternates) ─────────────────────────
+
+  /**
+   * Whether variation increments can advance unbounded (e.g. scatter seeds).
+   */
+  [[nodiscard]] virtual bool supportsUnboundedVariation() const {
+    return false;
+  }
 
   /**
    * Get the number of size variations available.
    * Returns 1 for brushes without alternates.
    */
   virtual size_t getMaxVariation() const { return 1; }
+
+  /**
+   * Get the current per-brush variation index.
+   */
+  [[nodiscard]] virtual size_t getVariation() const { return 0; }
 
   /**
    * Set the current variation index.

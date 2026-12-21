@@ -108,6 +108,7 @@ public:
                   Services::ClientDataService *clientData);
 
   void setBrushRegistry(BrushRegistry *registry);
+  [[nodiscard]] const BrushRegistry *getBrushRegistry() const { return registry_; }
 
   /**
    * Set the current brush.
@@ -162,6 +163,7 @@ public:
    * change, without reactivating the current brush.
    */
   void refreshPreviewProvider();
+  void refreshPreviewOnly();
 
   /**
    * Check if a brush is currently selected.
@@ -396,7 +398,7 @@ private:
   // Simple flag for stroke tracking (HistoryManager handles actual undo)
   bool strokeActive_ = false;
   bool strokeEraseMode_ = false;
-  int variation_ = -1;
+  int variation_ = 0;
   uint32_t strokeModifiers_ = 0;
 
   std::array<std::optional<ResolvedBrushSelection>, 10> brushHotkeys_{};
@@ -463,6 +465,8 @@ private:
   bool applyResolvedSelection(const ResolvedBrushSelection &selection);
   DoorBrush *getDoorBrushForType(DoorType type) const;
   std::optional<ResolvedBrushSelection> lastBrushSelection_;
+  std::optional<ResolvedBrushSelection> previousBrushSelection_;
+  uint64_t settingsListenerId_ = 0;
 
   // Brush resolution helper methods
   std::optional<ResolvedBrushSelection> makeSelection(const IBrush *brush, BrushPickMode selectionMode, std::string displayName = {}) const;

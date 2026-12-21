@@ -14,6 +14,7 @@ public:
             BrushRegistry &registry);
 
   BrushType getType() const override { return BrushType::Door; }
+  [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
 
@@ -25,6 +26,10 @@ public:
   void setOpen(bool open) { open_ = open; }
   [[nodiscard]] DoorType getDoorType() const noexcept { return doorType_; }
   [[nodiscard]] bool isOpen() const noexcept { return open_; }
+  [[nodiscard]] uint16_t resolvePreviewItemId(const Domain::Tile &tile,
+                                                bool forceOpen,
+                                                bool preferLocked) const;
+  [[nodiscard]] uint16_t getFallbackItemId() const;
 
 private:
   WallBrush *findWallBrush(const Domain::Tile *tile) const;
@@ -32,6 +37,8 @@ private:
   DoorType doorType_;
   BrushRegistry &registry_;
   bool open_ = false;
+  mutable uint16_t cachedFallbackItemId_ = 0;
+  mutable uint64_t cachedFallbackEpoch_ = 0;
 };
 
 } // namespace MapEditor::Brushes

@@ -106,6 +106,10 @@ public:
   uint32_t getGroundEquivalent() const { return groundEquivalent_; }
   void setGroup(uint16_t group) { group_ = group; }
   uint16_t getGroup() const { return group_; }
+  void setTemplateId(uint32_t id) { templateId_ = id; }
+  [[nodiscard]] uint32_t getTemplateId() const noexcept { return templateId_; }
+  void setOptional(bool optional) { isOptional_ = optional; }
+  [[nodiscard]] bool isOptional() const noexcept { return isOptional_; }
 
   void addSpecificCase(SpecificCaseBlock specificCase);
   const std::vector<SpecificCaseBlock> &getSpecificCases() const {
@@ -122,6 +126,8 @@ private:
   // Ground equivalent for optional borders
   uint32_t groundEquivalent_ = 0;
   uint16_t group_ = 0;
+  uint32_t templateId_ = 0;
+  bool isOptional_ = false;
 
   std::vector<SpecificCaseBlock> specificCases_;
 

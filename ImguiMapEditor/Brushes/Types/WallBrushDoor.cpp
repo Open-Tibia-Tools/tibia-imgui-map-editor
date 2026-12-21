@@ -35,6 +35,53 @@ Domain::Item *resolveDoorItem(Domain::Tile &tile,
 
 } // namespace
 
+std::optional<uint16_t> WallBrush::previewDoorItem(const Domain::Tile &tile,
+                                                    DoorType type, bool open,
+                                                    bool preferLocked) const {
+  const Domain::Item *fallback = nullptr;
+  const Domain::Item *baseWallItem = nullptr;
+  for (const auto &item : tile.getItems()) {
+    if (!item) {
+      continue;
+    }
+
+    const auto *itemBrush = resolveWallBrushForItem(*item, registry_);
+    if (!itemBrush || itemBrush->getType() == BrushType::WallDecoration ||
+        !connectsTo(itemBrush)) {
+      continue;
+    }
+
+    const auto alignment = findAlignmentForItem(item->getServerId());
+    if (!alignment ||
+        !selectDoorItem(*alignment, type, open, preferLocked).has_value()) {
+      continue;
+    }
+
+    if (findDoorForItem(item->getServerId()).has_value()) {
+      fallback = item.get();
+    } else {
+      baseWallItem = item.get();
+      break;
+    }
+  }
+
+  const Domain::Item *target = baseWallItem ? baseWallItem : fallback;
+  if (!target) {
+    return std::nullopt;
+  }
+
+  const auto alignment = findAlignmentForItem(target->getServerId());
+  if (!alignment) {
+    return std::nullopt;
+  }
+
+  const auto door = selectDoorItem(*alignment, type, open, preferLocked);
+  if (!door || door->getItem() == 0) {
+    return std::nullopt;
+  }
+  return static_cast<uint16_t>(door->getItem());
+}
+
 bool WallBrush::canApplyDoor(const Domain::Tile &tile, DoorType type, bool open,
                              bool preferLocked) const {
   for (const auto &item : tile.getItems()) {

@@ -141,7 +141,7 @@ public:
     if (skipsVariantResolve) {
       return;
     }
-    wallBrush->rebuildTiles(scratchMap, affected);
+    wallBrush->rebuildTiles(scratchMap, affected, intent.context.rng);
   }
 };
 
@@ -187,7 +187,7 @@ public:
       return;
     }
     for (const auto &pos : affected) {
-      groundBrush->rebuildTile(scratchMap, pos);
+      groundBrush->rebuildTile(scratchMap, pos, intent.context.rng);
     }
   }
 };
@@ -237,7 +237,7 @@ public:
     // Walking it once guarantees that adjacent carpet tiles re-align
     // themselves the same way they do in RME's `Map::doCarpets()` pass.
     for (const auto &pos : affected) {
-      carpetBrush->rebuildTile(scratchMap, pos);
+      carpetBrush->rebuildTile(scratchMap, pos, intent.context.rng);
     }
   }
 };
@@ -284,7 +284,7 @@ public:
       return;
     }
     for (const auto &pos : affected) {
-      tableBrush->rebuildTile(scratchMap, pos);
+      tableBrush->rebuildTile(scratchMap, pos, intent.context.rng);
     }
   }
 };
@@ -329,11 +329,11 @@ TileDiffList AutoborderEngine::plan(const Domain::ChunkedMap &map,
 
   Domain::ChunkedMap scratchMap;
   cloneTiles(scratchMap, map, readPositions);
-  if (intent.context.brushRegistry) {
-    intent.context.brushRegistry->getRng().seed(deterministicSeed(intent));
-  }
-  resolver->applyIntent(scratchMap, map, intent);
-  resolver->resolve(scratchMap, intent, affected);
+  PlacementIntent localIntent = intent;
+  std::mt19937 localRng(deterministicSeed(intent));
+  localIntent.context.rng = &localRng;
+  resolver->applyIntent(scratchMap, map, localIntent);
+  resolver->resolve(scratchMap, localIntent, affected);
 
   TileDiffList diffs;
   diffs.reserve(affected.size());

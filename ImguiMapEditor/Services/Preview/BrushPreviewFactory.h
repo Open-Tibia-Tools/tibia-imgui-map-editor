@@ -2,6 +2,7 @@
 #include <memory>
 
 namespace MapEditor::Brushes {
+class BrushRegistry;
 class IBrush;
 }
 
@@ -11,6 +12,7 @@ class ChunkedMap;
 
 namespace MapEditor::Services {
 class BrushSettingsService;
+class ClientDataService;
 }
 
 namespace MapEditor::Services::Preview {
@@ -31,7 +33,9 @@ public:
   std::unique_ptr<IPreviewProvider>
   createProvider(const ::MapEditor::Brushes::IBrush *brush,
                  const BrushSettingsService *settings,
-                 const ::MapEditor::Domain::ChunkedMap *map = nullptr);
+                 const ::MapEditor::Domain::ChunkedMap *map = nullptr,
+                 const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
+                 const ClientDataService *clientData = nullptr);
 };
 
 } // namespace MapEditor::Services::Preview

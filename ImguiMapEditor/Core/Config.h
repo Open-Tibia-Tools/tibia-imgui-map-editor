@@ -91,6 +91,16 @@ inline constexpr uint16_t DEFAULT_MAP_SIZE = 16384;
 } // namespace Map
 
 // ============================================================================
+// SPAWN CONFIGURATION
+// ============================================================================
+namespace Spawn {
+inline constexpr int MIN_RADIUS = 1;
+inline constexpr int MAX_RADIUS = 30;
+inline constexpr int DEFAULT_RADIUS = 3;
+inline constexpr int DEFAULT_SPAWN_TIME = 60;
+} // namespace Spawn
+
+// ============================================================================
 // PERFORMANCE CONFIGURATION
 // ============================================================================
 namespace Performance {

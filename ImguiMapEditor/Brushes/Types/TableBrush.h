@@ -4,6 +4,7 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
 #include <cstdint>
+#include <random>
 #include <unordered_set>
 #include <vector>
 
@@ -43,8 +44,8 @@ public:
   void eraseFromTile(Domain::Tile &tile) const;
   void rebuildAround(Domain::ChunkedMap &map,
                      const Domain::Position &center) const;
-  void rebuildTile(Domain::ChunkedMap &map,
-                   const Domain::Position &pos) const;
+  void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
+                   std::mt19937 *rng = nullptr) const;
 
   [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
   getItemsForAlign(TableAlign align) const noexcept {
@@ -59,7 +60,7 @@ public:
   }
 
 private:
-  uint16_t selectItem(TableAlign align) const;
+  uint16_t selectItem(TableAlign align, std::mt19937 *rng = nullptr) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 
   BrushRegistry &registry_;

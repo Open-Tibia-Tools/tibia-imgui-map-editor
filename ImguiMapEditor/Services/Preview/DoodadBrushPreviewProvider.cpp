@@ -30,7 +30,8 @@ Domain::Position DoodadBrushPreviewProvider::getAnchorPosition() const {
 }
 
 bool DoodadBrushPreviewProvider::checkSettingsChanged() const {
-  if (brush_.getVariation() != lastVariation_) {
+  if (brush_.getVariation() != lastVariation_ ||
+      brush_.getThickness() != lastThickness_) {
     return true;
   }
   if (!brushSettings_) {
@@ -85,6 +86,7 @@ void DoodadBrushPreviewProvider::regenerate() {
 void DoodadBrushPreviewProvider::buildPreview() const {
   currentSeed_ = buildStableSeed();
   lastVariation_ = brush_.getVariation();
+  lastThickness_ = brush_.getThickness();
   tiles_ = brush_.buildPreviewTiles(anchor_, brushSettings_, map_, currentSeed_);
   bounds_ = PreviewBounds();
   needsRegen_ = false;

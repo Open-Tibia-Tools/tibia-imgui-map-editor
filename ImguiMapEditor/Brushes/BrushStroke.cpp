@@ -47,7 +47,7 @@ DrawContext BrushController::createDrawContext(uint32_t modifiers,
   ctx.modifiers = modifiers;
   ctx.isDragging = strokeActive_;
   ctx.specialAction = specialAction;
-  ctx.forcePlace = (modifiers & Modifiers::Alt) != 0;
+  ctx.forcePlace = Modifiers::isForcePlace(modifiers);
   ctx.brushSettings = brushSettingsService_;
   ctx.clientData = clientData_;
   ctx.brushRegistry = registry_;
@@ -114,6 +114,7 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
   case BrushType::Ground:
   case BrushType::OptionalBorder:
   case BrushType::Flag:
+  case BrushType::House:
   case BrushType::Eraser:
   case BrushType::Raw:
     return BrushActionFamily::GroundLike;
@@ -128,7 +129,6 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
     return BrushActionFamily::DoodadLike;
   case BrushType::Creature:
   case BrushType::Spawn:
-  case BrushType::House:
   case BrushType::HouseExit:
   case BrushType::Waypoint:
   case BrushType::Placeholder:
@@ -157,7 +157,8 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
     }
 
     if (currentBrush_ && (currentBrush_->getType() == BrushType::Carpet ||
-                          currentBrush_->getType() == BrushType::Table)) {
+                          currentBrush_->getType() == BrushType::Table ||
+                          currentBrush_->getType() == BrushType::WallDecoration)) {
       return allPositions;
     }
 

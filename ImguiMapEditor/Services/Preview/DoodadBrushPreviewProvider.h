@@ -48,6 +48,7 @@ private:
   mutable uint32_t previewNonce_ = 0;
   mutable uint32_t currentSeed_ = 0;
   mutable size_t lastVariation_ = 0;
+  mutable float lastThickness_ = -1.0f;
 };
 
 } // namespace MapEditor::Services::Preview

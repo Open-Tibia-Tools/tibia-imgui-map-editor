@@ -4,6 +4,7 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
 #include <cstdint>
+#include <random>
 #include <unordered_set>
 #include <vector>
 
@@ -50,8 +51,8 @@ public:
   void eraseFromTile(Domain::Tile &tile) const;
   void rebuildAround(Domain::ChunkedMap &map,
                      const Domain::Position &center) const;
-  void rebuildTile(Domain::ChunkedMap &map,
-                   const Domain::Position &pos) const;
+  void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
+                   std::mt19937 *rng = nullptr) const;
 
   /**
    * Plan the items that *should* be on a single tile after alignment. The
@@ -67,8 +68,8 @@ public:
     EdgeType alignment = EdgeType::Center;
   };
   [[nodiscard]] std::vector<PlannedItem>
-  planTile(const Domain::ChunkedMap &map,
-           const Domain::Position &pos) const;
+  planTile(const Domain::ChunkedMap &map, const Domain::Position &pos,
+           std::mt19937 *rng = nullptr) const;
 
   /**
    * Apply a plan to a tile — write the planned items, removing any excess
@@ -91,7 +92,7 @@ public:
   }
 
 private:
-  uint16_t selectItem(EdgeType align) const;
+  uint16_t selectItem(EdgeType align, std::mt19937 *rng = nullptr) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 
   BrushRegistry &registry_;

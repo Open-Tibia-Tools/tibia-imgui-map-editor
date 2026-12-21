@@ -87,7 +87,7 @@ void TableBrush::placeAloneTile(Domain::Tile &tile,
                                 const DrawContext &ctx) const {
   eraseFromTile(tile);
 
-  const auto itemId = selectItem(TableAlign::Alone);
+  const auto itemId = selectItem(TableAlign::Alone, ctx.rng);
   if (itemId != 0) {
     tile.addItem(Types::createTypedItem(ctx, itemId));
   }
@@ -106,13 +106,15 @@ void TableBrush::rebuildAround(Domain::ChunkedMap &map,
   }
 }
 
-uint16_t TableBrush::selectItem(TableAlign align) const {
+uint16_t TableBrush::selectItem(TableAlign align, std::mt19937 *rng) const {
   return Helpers::selectWeightedItem(
-      itemsByAlign_[static_cast<size_t>(align)], registry_.getRng());
+      itemsByAlign_[static_cast<size_t>(align)],
+      rng ? *rng : registry_.getRng());
 }
 
 void TableBrush::rebuildTile(Domain::ChunkedMap &map,
-                             const Domain::Position &pos) const {
+                             const Domain::Position &pos,
+                             std::mt19937 *rng) const {
   auto *tile = map.getTile(pos);
   if (!tile || !tileHasBrush(tile)) {
     return;
@@ -122,9 +124,9 @@ void TableBrush::rebuildTile(Domain::ChunkedMap &map,
       Helpers::computeOwnedNeighborMask(map, *this, pos);
   static const Services::Brushes::TableLookupService tableLookupService;
   const auto align = tableLookupService.getTableType(neighborMask);
-  auto itemId = selectItem(align);
+  auto itemId = selectItem(align, rng);
   if (itemId == 0) {
-    itemId = selectItem(TableAlign::Alone);
+    itemId = selectItem(TableAlign::Alone, rng);
   }
   if (itemId == 0) {
     return;

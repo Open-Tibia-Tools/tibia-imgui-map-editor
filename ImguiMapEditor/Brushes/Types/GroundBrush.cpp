@@ -345,7 +345,7 @@ bool GroundBrush::placeGroundTile(Domain::Tile &tile,
     return false;
   }
 
-  const uint16_t itemId = selectWeightedItem(groundItems_);
+  const uint16_t itemId = selectWeightedItem(groundItems_, ctx.rng);
   if (itemId == 0) {
     return false;
   }
@@ -384,7 +384,8 @@ void GroundBrush::rebuildAround(Domain::ChunkedMap &map,
 }
 
 void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
-                              const Domain::Position &pos) const {
+                              const Domain::Position &pos,
+                              std::mt19937 *rng) const {
   auto *tile = map.getTile(pos);
   bool createdTile = false;
   if (!tile || !tile->hasGround()) {
@@ -418,7 +419,7 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
   }
 
   const auto *brush = resolveGroundBrush(registry_, *tile);
-  (brush ? brush : this)->updateBorderItems(map, *tile);
+  (brush ? brush : this)->updateBorderItems(map, *tile, rng);
 
   if (createdTile && tile->isEmpty()) {
     map.removeTile(pos);
@@ -452,7 +453,8 @@ bool GroundBrush::hasOuterZilchBorderRule() const {
 }
 
 uint16_t GroundBrush::selectWeightedItem(
-    const std::vector<std::pair<uint16_t, uint32_t>> &items) const {
+    const std::vector<std::pair<uint16_t, uint32_t>> &items,
+    std::mt19937 *rng) const {
   if (items.empty()) {
     return 0;
   }
@@ -473,7 +475,8 @@ uint16_t GroundBrush::selectWeightedItem(
     return 0;
   }
 
-  const auto selected = WeightedSelection::select(registry_.getRng(), weights);
+  const auto selected =
+      WeightedSelection::select(rng ? *rng : registry_.getRng(), weights);
   return selected ? ids[*selected] : ids.front();
 }
 

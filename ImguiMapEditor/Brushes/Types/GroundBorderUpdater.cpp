@@ -52,7 +52,8 @@ constexpr std::array<std::tuple<int, int, TileNeighbor>, 8> kNeighborOffsets{{
 } // namespace
 
 void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
-                                    Domain::Tile &tile) const {
+                                    Domain::Tile &tile,
+                                    std::mt19937 *rng) const {
   const auto pos = tile.getPosition();
   const auto *borderBrush = GroundBrush::resolveGroundBrush(registry_, tile);
   if (tile.hasGround() && !borderBrush) {
@@ -222,7 +223,8 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
   const auto addEdgeItems = [&](const BorderBlock &block, EdgeType edge,
                                 const GroundBrush *ownerBrush) {
     if (!block.hasItemsFor(edge)) return false;
-    const auto itemId = static_cast<uint16_t>(block.getRandomItem(edge, registry_.getRng()));
+    const auto itemId = static_cast<uint16_t>(
+        block.getRandomItem(edge, rng ? *rng : registry_.getRng()));
     if (itemId == 0) return false;
 
     // Ground-equivalent border variants replace tile->ground instead of stacking.

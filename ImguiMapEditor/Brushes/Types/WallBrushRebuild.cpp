@@ -20,7 +20,8 @@ namespace MapEditor::Brushes {
 extern const std::array<std::tuple<int, int, WallNeighbor>, 4> kWallNeighbors;
 
 void WallBrush::rebuildTile(Domain::ChunkedMap &map,
-                            const Domain::Position &pos) const {
+                            const Domain::Position &pos,
+                            std::mt19937 *rng) const {
   auto *tile = map.getTile(pos);
   if (!tile || !tileHasWallGroup(tile)) {
     return;
@@ -125,15 +126,15 @@ void WallBrush::rebuildTile(Domain::ChunkedMap &map,
 
   // Wall item selection with two-pass fallback
   if (replacementId == 0) {
-    replacementId = selectWallItem(fullAlign);
+    replacementId = selectWallItem(fullAlign, rng);
     resolvedAlignment = fullAlign;
   }
   if (replacementId == 0 && halfAlign != fullAlign) {
-    replacementId = selectWallItem(halfAlign);
+    replacementId = selectWallItem(halfAlign, rng);
     resolvedAlignment = halfAlign;
   }
   if (replacementId == 0) {
-    replacementId = selectWallItem(WallAlign::Horizontal);
+    replacementId = selectWallItem(WallAlign::Horizontal, rng);
     resolvedAlignment = WallAlign::Horizontal;
   }
 

@@ -1,10 +1,14 @@
 #include "AutoborderBrushPreviewProvider.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
+#include "Utils/HashUtils.h"
+#include <random>
 
 namespace MapEditor::Services::Preview {
 
@@ -27,8 +31,10 @@ void appendTileItems(PreviewTileData &previewTile, const Domain::Tile &tile) {
 
 AutoborderBrushPreviewProvider::AutoborderBrushPreviewProvider(
     const Brushes::IBrush *brush, const BrushSettingsService *brushSettings,
-    const Domain::ChunkedMap *map)
-    : brush_(brush), brushSettings_(brushSettings), map_(map) {
+    const Domain::ChunkedMap *map, const Brushes::BrushRegistry *registry,
+    const ClientDataService *clientData)
+    : brush_(brush), brushSettings_(brushSettings), map_(map),
+      registry_(registry), clientData_(clientData) {
   buildPreview();
 }
 
@@ -40,6 +46,13 @@ void AutoborderBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
+    needsRegen_ = true;
+  }
+}
+
+void AutoborderBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
+  if (modifiers != modifiers_) {
+    modifiers_ = modifiers;
     needsRegen_ = true;
   }
 }
@@ -80,8 +93,8 @@ AutoborderBrushPreviewProvider::getPlacementPositions() const {
   const bool forceSquare = brush_->getType() == ::MapEditor::Brushes::BrushType::Spawn;
   cachedOffsets_ = brushSettings_->getBrushOffsets(forceSquare);
 
-  const bool isWallLikePerimeter = brush_->getType() == ::MapEditor::Brushes::BrushType::Wall ||
-                                   brush_->getType() == ::MapEditor::Brushes::BrushType::WallDecoration;
+  const bool isWallLikePerimeter =
+      brush_->getType() == ::MapEditor::Brushes::BrushType::Wall;
 
   if (isWallLikePerimeter && cachedOffsets_.size() > 1) {
     auto hasOffset = [&](int dx, int dy) {
@@ -129,31 +142,69 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   intent.brush = brush_;
   intent.mode = Autoborder::PlacementMode::Draw;
   intent.context.isDragging = false;
-  intent.context.forcePlace = false;
-  intent.context.brushSettings = const_cast<BrushSettingsService*>(brushSettings_);
+  intent.context.modifiers = modifiers_;
+  intent.context.forcePlace = Brushes::Modifiers::isForcePlace(modifiers_);
+  intent.context.brushSettings = const_cast<BrushSettingsService *>(brushSettings_);
+  intent.context.brushRegistry = registry_;
+  intent.context.clientData = clientData_;
+  intent.context.ownerBrushId =
+      registry_ ? registry_->getBrushId(brush_) : Brushes::InvalidBrushId;
   intent.positions = getPlacementPositions();
 
-  const bool useDirectDraw = (brushSettings_ && !brushSettings_->getAutoBorder()) ||
-                             (brush_->getType() == ::MapEditor::Brushes::BrushType::Door);
+  Brushes::DrawContext::AltGroundReplaceState altReplace;
+  if (brush_->getType() == Brushes::BrushType::Ground &&
+      (modifiers_ & Brushes::Modifiers::Alt) != 0 && registry_) {
+    altReplace.active = true;
+    if (const auto *anchorTile = map_->getTile(anchor_);
+        anchorTile && anchorTile->hasGround()) {
+      altReplace.emptyOnly = false;
+      altReplace.replaceBrush =
+          Brushes::GroundBrush::resolveGroundBrush(*registry_, *anchorTile);
+    } else {
+      altReplace.emptyOnly = true;
+    }
+    intent.context.isDragging = true;
+    intent.context.altReplace = &altReplace;
+  }
+
+  const bool useDirectDraw =
+      brushSettings_ && !brushSettings_->getAutoBorder();
 
   if (useDirectDraw) {
+    uint32_t seed = Utils::kFnvOffsetBasis;
+    Utils::mixSeed(seed, brush_->getName());
+    Utils::mixSeed(seed, static_cast<uint32_t>(brush_->getType()));
+    Utils::mixSeed(seed, intent.context.modifiers);
+    for (const auto &pos : intent.positions) {
+      Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
+      Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
+      Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
+    }
+    std::mt19937 localRng(seed);
+    intent.context.rng = &localRng;
+
+    Domain::ChunkedMap scratchMap;
+    for (const auto &pos : intent.positions) {
+      if (const auto *existingTile = map_->getTile(pos)) {
+        scratchMap.setTile(pos, existingTile->clone());
+      }
+    }
+
     tiles_.reserve(intent.positions.size());
     for (const auto &pos : intent.positions) {
-      Domain::Tile tempTile(pos);
-      if (const auto *existingTile = map_->getTile(pos)) {
-        if (const auto *ground = existingTile->getGround()) {
-          tempTile.setGround(ground->clone());
-        }
-        for (const auto &item : existingTile->getItems()) {
-          if (item) {
-            tempTile.addItem(item->clone());
-          }
-        }
+      if (!brush_->canDraw(scratchMap, pos)) {
+        continue;
       }
-      const_cast<Brushes::IBrush *>(brush_)->draw(const_cast<Domain::ChunkedMap &>(*map_), &tempTile, intent.context);
+      auto *tempTile = scratchMap.getOrCreateTile(pos);
+      if (!tempTile) {
+        continue;
+      }
+      const_cast<Brushes::IBrush *>(brush_)->draw(scratchMap, tempTile,
+                                                  intent.context);
 
-      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y, pos.z - anchor_.z);
-      appendTileItems(previewTile, tempTile);
+      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
+                                  pos.z - anchor_.z);
+      appendTileItems(previewTile, *tempTile);
       if (!previewTile.empty()) {
         bounds_.expand(previewTile.relativePosition);
         tiles_.push_back(std::move(previewTile));
