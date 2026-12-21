@@ -26,7 +26,6 @@
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
-#include "UI/Dialogs/EditTownsDialog.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
@@ -42,6 +41,7 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include <optional>
 #include <nfd.hpp>
 #include <format>
@@ -103,22 +103,6 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
 }
 
 void CallbackMediator::wireAll(Context &ctx) {
-  if (ctx.edit_towns) {
-    ctx.edit_towns->setTabManager(ctx.tab_manager);
-    ctx.edit_towns->setGoToCallback([ctx](const Domain::Position &pos) {
-      ctx.map_panel->setCameraCenter(pos.x, pos.y, pos.z);
-    });
-    ctx.edit_towns->setPickPositionCallback([ctx]() -> bool {
-      Presentation::showInfo("Click on map to select temple position", 2000);
-      return true;
-    });
-    ctx.edit_towns->setTileToScreenFunc([ctx](const Domain::Position &pos) -> glm::vec2 {
-      glm::vec2 screen = ctx.map_panel->tileToScreen(pos);
-      float half_tile = Config::Rendering::TILE_SIZE * 0.5f * ctx.map_panel->getZoom();
-      return glm::vec2(screen.x + half_tile, screen.y + half_tile);
-    });
-  }
-
   if (ctx.map_properties && ctx.versions) {
     ctx.map_properties->initialize(ctx.versions);
   }
@@ -365,11 +349,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
       ctx.hotkey->setCloseMapCallback(cb);
   });
 
-  // Hotkey map menu
-  // Dependencies were injected once in wireAll(); dialog auto-discovers the
-  // active map via MapTabManager, so show() needs no parameters.
-  ctx.hotkey->setEditTownsCallback([ctx]() {
-    if (ctx.edit_towns) ctx.edit_towns->show();
+  // Hotkey map menu: Edit Towns opens the unified Town palette (1:1 Redux)
+  ctx.hotkey->setEditTownsCallback([pwm = ctx.palette_window_manager]() {
+    if (pwm) pwm->showOrFocusPalette("hardcoded:town");
   });
   ctx.hotkey->setMapPropertiesCallback([ctx]() {
     auto *session = ctx.tab_manager->getActiveSession();

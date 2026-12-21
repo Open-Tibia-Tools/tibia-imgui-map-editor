@@ -63,6 +63,14 @@ inline constexpr const char* ADVANCED_SEARCH = "ADVANCED_SEARCH";
 inline constexpr const char* EDIT_TOWNS     = "EDIT_TOWNS";
 inline constexpr const char* MAP_PROPERTIES = "MAP_PROPERTIES";
 
+// Palette & Phase 2.0 overlay actions
+inline constexpr const char* PALETTE_HOUSE        = "PALETTE_HOUSE";
+inline constexpr const char* PALETTE_WAYPOINT     = "PALETTE_WAYPOINT";
+inline constexpr const char* PALETTE_TOWN         = "PALETTE_TOWN";
+inline constexpr const char* SHOW_TECHNICAL_ITEMS = "SHOW_TECHNICAL_ITEMS";
+inline constexpr const char* SHOW_ZONES           = "SHOW_ZONES";
+inline constexpr const char* SHOW_TOWNS           = "SHOW_TOWNS";
+
 // Brush actions
 inline constexpr const char* BRUSH_REFRESH_CURRENT      = "BRUSH_REFRESH_CURRENT";
 inline constexpr const char* BRUSH_TOGGLE_SELECTION_TOOL = "BRUSH_TOGGLE_SELECTION_TOOL";

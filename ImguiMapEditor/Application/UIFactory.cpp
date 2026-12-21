@@ -18,8 +18,10 @@
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
+#include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Map/MapPanel.h"
+#include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/BrushesPanel.h"
 #include "UI/Ribbon/Panels/EditPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
@@ -28,6 +30,8 @@
 #include "UI/Ribbon/Panels/ThemePanel.h"
 #include "UI/Ribbon/Panels/ViewPanel.h"
 #include "UI/Ribbon/RibbonController.h"
+#include "UI/Utils/IconTextureCache.h"
+#include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -48,6 +52,7 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
 
   components.map_panel = std::make_unique<UI::MapPanel>();
   components.map_panel->setViewSettings(ctx.view_settings);
+  components.map_panel->setTechnicalItemRegistry(ctx.technical_items);
 
   // Phase 7: Create Windows inside Factory
   components.ingame_box_window = std::make_unique<UI::IngameBoxWindow>();
@@ -59,6 +64,7 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       });
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
   components.browse_tile_window = std::make_unique<UI::BrowseTileWindow>();
+  components.browse_tile_window->setTechnicalItemRegistry(ctx.technical_items);
 
   components.icon_texture_cache = std::make_unique<UI::IconTextureCache>();
   components.icon_texture_cache->loadAll("assets/png");
@@ -100,6 +106,7 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.zone_codecs = std::move(zone_systems.codecs);
   components.zone_tools = std::move(zone_systems.tools);
   components.zone_panels = std::move(zone_systems.panels);
+  ctx.brush_controller.setZoneToolRegistry(components.zone_tools.get());
 
   // Initialize MapOperationHandler (no longer needs ProjectConfigDialog)
   components.map_operations = std::make_unique<AppLogic::MapOperationHandler>(
@@ -131,12 +138,11 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
 
   auto selection_panel = std::make_unique<UI::Ribbon::SelectionPanel>(
       ctx.selection_settings, &ctx.tab_manager, &ctx.view_settings);
-  auto brushes_panel = std::make_unique<UI::Ribbon::BrushesPanel>(
-      &ctx.brush_controller);
-
   // Create PaletteWindowManager (initialized later when services available)
   components.palette_window_manager =
       std::make_unique<UI::PaletteWindowManager>();
+  components.palette_window_manager->setTechnicalItemRegistry(ctx.technical_items);
+  components.palette_window_manager->setZonePanelRegistry(components.zone_panels.get());
   components.palette_window_manager->setAppSettings(
       &ctx.app_settings,
       [app = &ctx.app_settings, cfg = &ctx.config]() {
@@ -148,6 +154,9 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       components.palette_window_manager.get(),
       &ctx.tileset_service.getPaletteRegistry());
   components.menu_bar->loadBundledMenuBar();
+
+  auto brushes_panel = std::make_unique<UI::Ribbon::BrushesPanel>(
+      &ctx.brush_controller, components.palette_window_manager.get());
 
   // Create PalettesPanel with window manager and app settings
   auto palettes_panel = std::make_unique<UI::Ribbon::PalettesPanel>(
@@ -163,6 +172,12 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.ribbon_controller->AddPanel(std::move(palettes_panel));
 
   components.search_controller = std::make_unique<AppLogic::SearchController>();
+  if (auto *adv = components.search_controller->getAdvancedSearchDialog()) {
+    adv->setTechnicalItemRegistry(ctx.technical_items);
+  }
+  if (auto *res = components.search_controller->getSearchResultsWidget()) {
+    res->setTechnicalItemRegistry(ctx.technical_items);
+  }
 
   components.main_window = std::make_unique<Presentation::MainWindow>(
       ctx.view_settings, ctx.version_registry, *components.map_panel,

@@ -69,7 +69,9 @@ void WorkspaceController::bindSession(
     palette_window_manager_->initialize(client_data, sprite_manager,
                                         &brush_controller_, *tileset_registry,
                                         *palette_registry);
-    // Restore previously open palette windows
+    palette_window_manager_->setMapSession(
+        session ? session->getMap() : nullptr,
+        session ? &session->getHistoryManager() : nullptr);
     palette_window_manager_->restoreState();
   }
 

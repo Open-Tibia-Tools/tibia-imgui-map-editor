@@ -14,6 +14,7 @@ class ConfigService;
 class ClientVersionRegistry;
 struct OtbmSettings;
 class RecentLocationsService;
+class TechnicalItemRegistry;
 class TilesetService;
 } // namespace Services
 namespace Domain {
@@ -46,6 +47,7 @@ struct UIFactoryContext {
   Brushes::BrushController &brush_controller;
   Brushes::BrushRegistry &brush_registry;
   Services::TilesetService &tileset_service; // For palette/tileset UI access
+  const Services::TechnicalItemRegistry *technical_items = nullptr;
 };
 
 /**

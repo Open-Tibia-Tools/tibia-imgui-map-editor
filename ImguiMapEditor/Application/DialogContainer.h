@@ -4,7 +4,6 @@
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/PreferencesDialog.h"
-#include "UI/Dialogs/EditTownsDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
@@ -13,7 +12,6 @@
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/CleanupController.h"
-#include "Presentation/Dialogs/TownPickController.h"
 namespace MapEditor {
 
 /**
@@ -30,7 +28,6 @@ struct DialogContainer {
     UI::ClientConfigurationDialog client_config;
     
     // Map menu dialogs
-    UI::EditTownsDialog edit_towns;
     UI::MapPropertiesDialog map_properties;
     UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
@@ -40,7 +37,6 @@ struct DialogContainer {
     Presentation::ExportMinimapController export_minimap_controller;
     Presentation::ImportMapController import_controller;
     Presentation::CleanupController cleanup_controller;
-    Presentation::TownPickController town_pick_controller;
 };
 
 } // namespace MapEditor

@@ -59,12 +59,12 @@ class MapPanel;
 class MinimapWindow;
 class IngameBoxWindow;
 class BrowseTileWindow;
+class PaletteWindowManager;
 class UnsavedChangesModal;
 class ExportMinimapDialog;
 class ImportMapDialog;
 class ImportMonstersDialog;
 class PreferencesDialog;
-class EditTownsDialog;
 class MapPropertiesDialog;
 class SetOutfitDialog;
 class ConfirmationDialog;
@@ -121,6 +121,7 @@ public:
     UI::MinimapWindow *minimap = nullptr;
     UI::IngameBoxWindow *ingame_box = nullptr;
     UI::BrowseTileWindow *browse_tile = nullptr;
+    UI::PaletteWindowManager *palette_window_manager = nullptr;
     Presentation::MainWindow *main_window = nullptr;
     Presentation::MenuBar *menu_bar = nullptr;
     UI::Ribbon::FilePanel *file_panel = nullptr;
@@ -137,7 +138,6 @@ public:
     UI::ImportMapDialog *import_map = nullptr;
     UI::ImportMonstersDialog *import_monsters = nullptr;
     UI::PreferencesDialog *preferences = nullptr;
-    UI::EditTownsDialog *edit_towns = nullptr;
     UI::MapPropertiesDialog *map_properties = nullptr;
     UI::SetOutfitDialog *set_outfit = nullptr;
 

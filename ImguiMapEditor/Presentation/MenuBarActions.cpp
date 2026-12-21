@@ -308,7 +308,15 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_SPAWNS", &view_settings_.show_spawns, SHOW_SPAWNS);
     bindToggle("SHOW_SPECIAL", &view_settings_.show_special_tiles, SHOW_SPECIAL);
     bindToggle("SHOW_HOUSES", &view_settings_.show_houses, SHOW_HOUSES);
+    bindToggle("EXT_HOUSE_SHADER", &view_settings_.ext_house_shader);
+    bindToggle("EXT_PATHING_SHADER", &view_settings_.ext_pathing_shader);
+    bindToggle("SHOW_TECHNICAL_ITEMS", &view_settings_.show_technical_items, SHOW_TECHNICAL_ITEMS);
+    bindToggle("SHOW_INVALID_TILES", &view_settings_.show_invalid_tiles);
+    bindToggle("SHOW_INVALID_ZONES", &view_settings_.show_invalid_zones);
+    bindToggle("SHOW_ZONES", &view_settings_.show_zones, SHOW_ZONES);
+    bindToggle("ALWAYS_SHOW_ZONES", &view_settings_.always_show_zones);
     bindToggle("SHOW_PATHING", &view_settings_.show_blocking, SHOW_BLOCKING);
+    bindToggle("SHOW_TOWNS", &view_settings_.show_towns, SHOW_TOWNS);
     bindToggle("SHOW_WAYPOINTS", &view_settings_.show_waypoints);
     bindToggle("HIGHLIGHT_ITEMS", &view_settings_.highlight_items, HIGHLIGHT_ITEMS);
     bindToggle("HIGHLIGHT_LOCKED_DOORS", &view_settings_.highlight_locked_doors, HIGHLIGHT_LOCKED);
@@ -339,6 +347,7 @@ void MenuBar::registerActions() {
     bindToggle("WIN_TILE_PROPERTIES", &view_settings_.show_browse_tile, SHOW_BROWSE_TILE);
     bindToggle("WIN_SEARCH_RESULTS", &view_settings_.show_search_results, ADVANCED_SEARCH);
     bindToggle("WIN_INGAME_PREVIEW", &view_settings_.show_ingame_box, SHOW_INGAME_BOX);
+    bindCallback("NEW_PALETTE", on_new_palette_);
 }
 
 } // namespace Presentation

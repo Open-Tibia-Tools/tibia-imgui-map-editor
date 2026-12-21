@@ -11,7 +11,6 @@
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
-#include "Presentation/Dialogs/TownPickController.h"
 #include "Presentation/MainWindow.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -206,11 +205,6 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
          ctx.app_settings, ctx.config, &dialogs.export_minimap});
   }
   dialogs.preferences.render();
-
-  // Edit towns dialog
-  dialogs.edit_towns.render();
-  dialogs.town_pick_controller.processPickMode(
-      {&dialogs.edit_towns, ctx.map_panel});
 
   dialogs.map_properties.render();
   dialogs.set_outfit.render();

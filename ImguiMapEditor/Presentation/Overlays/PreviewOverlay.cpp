@@ -9,6 +9,8 @@
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
 #include "Utils/PatternCalculator.h"
 #include <algorithm>
 #include <array>
@@ -216,13 +218,20 @@ void PreviewOverlay::renderTile(
     drawList->AddRect(ImVec2(topLeftX, topLeftY),
                       ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
                       magentaBorder, 0.0f, 0, 2.0f);
-    const char *text = "SPAWN";
-    ImVec2 textSize = ImGui::CalcTextSize(text);
-    drawList->AddText(ImVec2(screenPos.x + (tileSizePx - textSize.x) / 2.0f,
-                             screenPos.y + (tileSizePx - textSize.y) / 2.0f),
-                      magentaBorder, text);
+    UI::drawMapTileIndicator(
+        drawList, Core::TileIndicatorType::Spawn,
+        ImVec2(screenPos.x, screenPos.y),
+        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx), 0.9f);
   }
 
+  if (tile.indicator_type != Core::TileIndicatorType::None) {
+    glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                       viewportPos, viewportSize, zoom);
+    UI::drawMapTileIndicator(
+        drawList, tile.indicator_type, ImVec2(screenPos.x, screenPos.y),
+        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
+        tile.is_invalid ? 0.45f : 0.9f);
+  }
   if (tile.zone_color != 0) {
     glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                        viewportPos, viewportSize, zoom);
@@ -256,11 +265,26 @@ void PreviewOverlay::renderItem(
     return;
   }
   const auto *itemType = clientData->getItemTypeByServerId(item.itemId);
-  if (!itemType || itemType->sprite_ids.empty()) {
+  if (!itemType) {
     return;
   }
 
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
+  const auto techIndicator =
+      UI::Utils::resolveItemIndicator(itemType, clientData, technical_items_);
+  if (techIndicator != Core::TileIndicatorType::None) {
+    const glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                             viewportPos, viewportSize, zoom);
+    const bool isInvalidTint = (tintColor == IM_COL32(255, 64, 64, 160));
+    UI::drawMapTileIndicator(
+        drawList, techIndicator, ImVec2(screenPos.x, screenPos.y),
+        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
+        isInvalidTint ? 0.45f : 0.60f);
+    return;
+  }
+  if (itemType->sprite_ids.empty()) {
+    return;
+  }
   const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
   const float elevOffset =
       applyElevation

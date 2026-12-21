@@ -91,6 +91,7 @@ public:
     void setFindActionCallback(ActionCallback cb) { on_find_action_ = std::move(cb); }
     void setFindContainerCallback(ActionCallback cb) { on_find_container_ = std::move(cb); }
     void setFindWriteableCallback(ActionCallback cb) { on_find_writeable_ = std::move(cb); }
+    void setNewPaletteCallback(ActionCallback cb) { on_new_palette_ = std::move(cb); }
 
     // Theme persistence & injected dependencies
     void setThemePtr(ThemeType* theme_ptr) { current_theme_ = theme_ptr; }
@@ -191,6 +192,7 @@ private:
     ActionCallback on_find_action_;
     ActionCallback on_find_container_;
     ActionCallback on_find_writeable_;
+    ActionCallback on_new_palette_;
 
     ThemeType* current_theme_ = nullptr;
 };

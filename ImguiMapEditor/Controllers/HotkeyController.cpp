@@ -379,6 +379,20 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == MAP_PROPERTIES) {
         if (on_map_properties_) on_map_properties_();
     }
+    // Palette switching & Phase 2.0 overlays
+    else if (action == PALETTE_HOUSE) {
+        if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:house");
+    } else if (action == PALETTE_WAYPOINT) {
+        if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:waypoint");
+    } else if (action == PALETTE_TOWN) {
+        if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:town");
+    } else if (action == SHOW_TECHNICAL_ITEMS) {
+        view_settings_.show_technical_items = !view_settings_.show_technical_items;
+    } else if (action == SHOW_ZONES) {
+        view_settings_.show_zones = !view_settings_.show_zones;
+    } else if (action == SHOW_TOWNS) {
+        view_settings_.show_towns = !view_settings_.show_towns;
+    }
 }
 
 } // namespace AppLogic

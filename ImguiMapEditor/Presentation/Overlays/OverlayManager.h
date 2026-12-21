@@ -8,6 +8,9 @@ namespace MapEditor {
 namespace AppLogic {
 class EditorSession;
 }
+namespace Services {
+class TechnicalItemRegistry;
+}
 namespace Services::Selection {
 class SelectionService;
 }
@@ -80,6 +83,8 @@ public:
    * Forward selection data provider to overlays that highlight selected entities.
    */
   void setSelectionProvider(const ISelectionDataProvider *provider);
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *techItems);
 
 private:
   std::unique_ptr<GridOverlay> grid_overlay_;

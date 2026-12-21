@@ -28,29 +28,22 @@ void SpawnLabelOverlay::renderFromCollector(
 
   float tile_size_px = TILE_SIZE * zoom;
 
-  // First pass: Render spawn indicators (orange SPAWN boxes) and radius borders
+  // First pass: Render spawn selection highlights and radius borders
+  // (Spawn center badges are rendered on GPU in SpawnTintPass.)
   // Only if show_spawns is enabled
   if (show_spawns) {
-    // Render spawn INDICATORS for spawn centers collected during tile iteration
     for (const auto &entry : collector->spawns) {
       if (!entry.tile || !entry.tile->hasSpawn())
-        continue;
-
-      auto spawn = entry.tile->getSpawn();
-      if (!spawn)
         continue;
 
       const Domain::Position &spawn_pos = entry.tile->getPosition();
       if (spawn_pos.z != floor)
         continue;
 
-      // Render SPAWN indicator on spawn tile
-      glm::vec2 screen_pos = Utils::tileToScreen(
-          spawn_pos, camera_pos, viewport_pos, viewport_size, zoom);
-      renderSpawnIndicator(draw_list, screen_pos, tile_size_px, zoom);
-
       // Selection highlight: yellow border when spawn is selected
       if (selection_provider_ && selection_provider_->isSpawnSelected(spawn_pos)) {
+        glm::vec2 screen_pos = Utils::tileToScreen(
+            spawn_pos, camera_pos, viewport_pos, viewport_size, zoom);
         draw_list->AddRect(ImVec2(screen_pos.x - 2, screen_pos.y - 2),
                            ImVec2(screen_pos.x + tile_size_px + 2,
                                   screen_pos.y + tile_size_px + 2),
@@ -111,32 +104,6 @@ void SpawnLabelOverlay::renderFromCollector(
         }
       }
     }
-  }
-}
-
-void SpawnLabelOverlay::renderSpawnIndicator(ImDrawList *draw_list,
-                                             const glm::vec2 &screen_pos,
-                                             float size, float zoom) {
-  // Option B: Gray Transparent Box with Light Gray Border
-  draw_list->AddRectFilled(ImVec2(screen_pos.x, screen_pos.y),
-                           ImVec2(screen_pos.x + size, screen_pos.y + size),
-                           Config::Colors::SPAWN_INDICATOR_FILL, 4.0f);
-
-  draw_list->AddRect(ImVec2(screen_pos.x, screen_pos.y),
-                     ImVec2(screen_pos.x + size, screen_pos.y + size),
-                     Config::Colors::SPAWN_INDICATOR_BORDER, 4.0f, 0, 1.0f);
-
-  // "SPAWN" text in center
-  // Controlled by LOD Policy
-  bool should_show_text = !is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS;
-
-  if (should_show_text) {
-    const char *text = "SPAWN";
-    ImVec2 textSize = ImGui::CalcTextSize(text);
-    glm::vec2 center(screen_pos.x + size / 2.0f, screen_pos.y + size / 2.0f);
-    draw_list->AddText(
-        ImVec2(center.x - textSize.x / 2, center.y - textSize.y / 2),
-        Config::Colors::SPAWN_INDICATOR_TEXT, text);
   }
 }
 

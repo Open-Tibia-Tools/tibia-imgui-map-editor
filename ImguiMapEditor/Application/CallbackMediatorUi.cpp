@@ -25,7 +25,6 @@
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
-#include "UI/Dialogs/EditTownsDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -38,6 +37,7 @@
 #include <vector>
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include <optional>
 #include <nfd.hpp>
 #include <format>
@@ -125,10 +125,9 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
     }
   });
 
-  // Map menu
-  // Same as hotkey: deps injected once, show() needs no parameters.
-  ctx.menu_bar->setEditTownsCallback([ctx]() {
-    if (ctx.edit_towns) ctx.edit_towns->show();
+  // Map menu: Edit Towns opens the unified Town palette (1:1 Redux)
+  ctx.menu_bar->setEditTownsCallback([pwm = ctx.palette_window_manager]() {
+    if (pwm) pwm->showOrFocusPalette("hardcoded:town");
   });
 
   ctx.menu_bar->setMapPropertiesCallback([ctx]() {
@@ -183,6 +182,47 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
               ctx.view_settings->show_search_results = true;
           }
       });
+
+  if (ctx.palette_window_manager) {
+    ctx.menu_bar->setNewPaletteCallback(
+        [pwm = ctx.palette_window_manager]() { pwm->createNewPaletteWindow(); });
+    ctx.palette_window_manager->setNavigationCallback(
+        [mp = ctx.map_panel](const Domain::Position &pos) {
+          if (mp) mp->setCameraCenter(pos.x, pos.y, pos.z);
+        });
+    ctx.palette_window_manager->setActiveHouseChangedCallback(
+        [rm = ctx.rendering_manager](uint32_t houseId) {
+          if (rm) rm->setCurrentHouseId(houseId);
+        });
+    ctx.palette_window_manager->setActiveZoneChangedCallback(
+        [mp = ctx.map_panel](uint16_t zoneId) {
+          if (mp) mp->setActiveZoneId(zoneId);
+        });
+    ctx.palette_window_manager->setMapModifiedCallback([ctx]() {
+      if (ctx.tab_manager) {
+        if (auto *session = ctx.tab_manager->getActiveSession()) {
+          session->setModified(true);
+        }
+      }
+      if (ctx.rendering_manager) {
+        ctx.rendering_manager->invalidateCache();
+      }
+    });
+    ctx.palette_window_manager->setInvalidateMapRenderCallback(
+        [rm = ctx.rendering_manager]() {
+          if (rm) rm->invalidateCache();
+        });
+    ctx.palette_window_manager->setNotifyCallback(
+        [cb = ctx.on_notification](int type, const std::string &msg) {
+          if (cb) cb(type, msg);
+        });
+    if (ctx.hotkey) {
+      ctx.hotkey->setOpenHardcodedPaletteCallback(
+          [pwm = ctx.palette_window_manager](std::string_view id) {
+            pwm->showOrFocusPalette(id);
+          });
+    }
+  }
 }
 
 void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {

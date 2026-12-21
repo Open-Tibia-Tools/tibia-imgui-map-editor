@@ -9,6 +9,7 @@
 #include <spdlog/spdlog.h>
 
 #include "Application/MapTabManager.h"
+#include "Domain/HotkeyActionIds.h"
 #include "Domain/Palette/Palette.h"
 #include "IO/MenuBarTomlReader.h"
 #include "Presentation/MenuBarIcons.h"
@@ -298,8 +299,13 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
 
 void MenuBar::renderPaletteSubmenu(const char* label) {
     if (ImGui::BeginMenu(label)) {
-        renderReduxStub(ICON_FA_PALETTE " Show Palettes (redux)", nullptr,
-                        "Displays the primary palette window.");
+        const bool any_visible =
+            palette_window_manager_ && palette_window_manager_->arePalettesVisible();
+        if (ImGui::MenuItem(ICON_FA_PALETTE " Show Palettes", nullptr, any_visible,
+                            palette_window_manager_ != nullptr)) {
+            palette_window_manager_->toggleShowPalettes();
+        }
+        setMenuTooltip("Show or hide all palette windows.");
 
         if (palette_registry_ && palette_window_manager_) {
             const auto& palette_names = palette_registry_->getPaletteNames();
@@ -311,10 +317,10 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
                     const bool visible = palette_window_manager_->isPaletteWindowVisible(name);
                     const std::string item_label = std::string(ICON_FA_PALETTE " ") + name;
                     if (ImGui::MenuItem(item_label.c_str(), nullptr, visible)) {
-                        palette_window_manager_->togglePaletteWindow(name);
+                        palette_window_manager_->showOrFocusPalette(name);
                     }
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-                        const std::string tip = std::format("Toggle the {} palette window.", name);
+                        const std::string tip = std::format("Open or focus the {} palette.", name);
                         ImGui::SetTooltip("%s", tip.c_str());
                     }
                     ImGui::PopID();
@@ -322,18 +328,45 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
             }
         }
 
-        ImGui::Separator();
+        if (palette_window_manager_) {
+            ImGui::Separator();
+            const struct {
+                const char* id;
+                const char* full_id;
+                const char* item_label;
+                const char* hotkey_action;
+                const char* fallback_hotkey;
+                const char* help;
+            } kHardcodedItems[] = {
+                {"all_items", "hardcoded:all_items", ICON_FA_BOXES_STACKED " All items",
+                 nullptr, nullptr, "Select the All items palette."},
+                {"house", "hardcoded:house", ICON_FA_HOUSE " House",
+                 Domain::Actions::PALETTE_HOUSE, "H", "Select the House palette."},
+                {"waypoint", "hardcoded:waypoint", ICON_FA_FLAG " Waypoint",
+                 Domain::Actions::PALETTE_WAYPOINT, "W", "Select the Waypoint palette."},
+                {"zone", "hardcoded:zone", ICON_FA_VECTOR_SQUARE " Zone",
+                 nullptr, nullptr, "Select the Zone palette."},
+                {"town", "hardcoded:town", ICON_FA_CITY " Town",
+                 Domain::Actions::PALETTE_TOWN, "T", "Select the Town palette."},
+            };
 
-        renderReduxStub(ICON_FA_BOXES_STACKED " All items (redux)", nullptr,
-                        "Select the All items palette.");
-        renderReduxStub(ICON_FA_HOUSE " House (redux)", "H",
-                        "Select the House palette.");
-        renderReduxStub(ICON_FA_FLAG " Waypoint (redux)", "W",
-                        "Select the Waypoint palette.");
-        renderReduxStub(ICON_FA_VECTOR_SQUARE " Zone (redux)", nullptr,
-                        "Select the Zone palette.");
-        renderReduxStub(ICON_FA_CITY " Town (redux)", "T",
-                        "Select the Town palette.");
+            for (const auto& item : kHardcodedItems) {
+                const bool available = palette_window_manager_->isHardcodedPaletteAvailable(item.id);
+                const bool visible = palette_window_manager_->isPaletteWindowVisible(item.full_id);
+                const std::string sc_str = item.hotkey_action
+                                               ? formatActionShortcut(item.hotkey_action, item.fallback_hotkey)
+                                               : std::string{};
+                if (ImGui::MenuItem(item.item_label, sc_str.empty() ? nullptr : sc_str.c_str(),
+                                    visible, available)) {
+                    palette_window_manager_->showOrFocusPalette(item.full_id);
+                }
+                if (!available && std::string_view(item.id) == "zone") {
+                    setMenuTooltip("Requires a map with a zone system (Canary or TFS).");
+                } else {
+                    setMenuTooltip(item.help);
+                }
+            }
+        }
 
         ImGui::EndMenu();
     }

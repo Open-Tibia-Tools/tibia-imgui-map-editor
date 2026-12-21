@@ -14,6 +14,7 @@ class ChunkedMap;
 
 namespace MapEditor::Services {
 class SpriteManager;
+class TechnicalItemRegistry;
 }
 
 namespace MapEditor::Rendering {
@@ -37,6 +38,11 @@ struct AnimationTicks;
 class PreviewOverlay {
 public:
   PreviewOverlay() = default;
+
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *techItems) noexcept {
+    technical_items_ = techItems;
+  }
 
   /**
    * Render all preview tiles.
@@ -128,6 +134,7 @@ private:
 
   // Reusable index buffer for zero-allocation diagonal tile sorting.
   std::vector<size_t> sorted_indices_;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 };
 
 } // namespace MapEditor::Rendering

@@ -47,12 +47,6 @@ void OverlayRenderer::render(
           camera_pos, viewport_pos, viewport_size, current_floor, zoom);
     }
 
-    if (settings.show_waypoints && !skip_detailed_overlays) {
-      waypoint_renderer_.renderFromCollector(draw_list, collector->waypoints,
-                                             camera_pos, viewport_pos,
-                                             viewport_size, zoom);
-    }
-
     if (settings.show_tooltips && !skip_detailed_overlays) {
       tooltip_renderer_.renderFromCollector(draw_list, collector->tooltips,
                                             camera_pos, viewport_pos,

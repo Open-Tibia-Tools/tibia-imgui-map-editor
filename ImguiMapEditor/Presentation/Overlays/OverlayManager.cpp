@@ -85,6 +85,13 @@ void OverlayManager::setSelectionProvider(
   }
 }
 
+void OverlayManager::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *techItems) {
+  if (preview_overlay_) {
+    preview_overlay_->setTechnicalItemRegistry(techItems);
+  }
+}
+
 } // namespace Rendering
 } // namespace MapEditor
 

@@ -128,6 +128,7 @@ bool Application::initializePlatform() {
 
 void Application::initializeLifecycleManagers() {
   session_lifecycle_ = std::make_unique<AppLogic::SessionLifecycleManager>();
+  rendering_manager_.setTechnicalItemRegistry(&settings_registry_->getTechnicalItems());
 
   session_wiring_ =
       std::make_unique<SessionWiringService>(SessionWiringService::Context{
@@ -155,7 +156,8 @@ void Application::initializeUIComponents() {
       .brush_system = *brush_system_,
       .brush_controller = brush_system_->getController(),
       .brush_registry = brush_system_->getRegistry(),
-      .tileset_service = brush_system_->getTilesetService()};
+      .tileset_service = brush_system_->getTilesetService(),
+      .technical_items = &settings_registry_->getTechnicalItems()};
 
   ui_ = UIFactory::create(ctx);
 }
@@ -194,6 +196,7 @@ void Application::wireCallbacks() {
       .minimap = ui_.minimap_window.get(),
       .ingame_box = ui_.ingame_box_window.get(),
       .browse_tile = ui_.browse_tile_window.get(),
+      .palette_window_manager = ui_.palette_window_manager.get(),
       .main_window = ui_.main_window.get(),
       .menu_bar = ui_.menu_bar.get(),
       .file_panel = ui_.file_panel_ptr,
@@ -208,7 +211,6 @@ void Application::wireCallbacks() {
       .import_map = &dialogs_.import_map,
       .import_monsters = &dialogs_.import_monsters,
       .preferences = &dialogs_.preferences,
-      .edit_towns = &dialogs_.edit_towns,
       .map_properties = &dialogs_.map_properties,
       .set_outfit = &dialogs_.set_outfit,
       // Search components
@@ -319,7 +321,6 @@ void Application::shutdown() {
   }
 
   if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
-  dialogs_.edit_towns.releaseGpuResources();
   platform_manager_.shutdown();
   spdlog::info("Application shutdown complete");
 }

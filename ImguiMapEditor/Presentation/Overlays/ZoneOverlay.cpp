@@ -31,8 +31,8 @@ void ZoneOverlay::render(ImDrawList *draw_list,
   const int32_t max_y = std::min<int32_t>(65535, std::max(tl.y, br.y) + 1);
 
   primitives_.clear();
-  store->collectOverlayPrimitives(min_x, min_y, max_x, max_y, floor,
-                                  primitives_);
+  store->collectOverlayPrimitivesForActiveZone(
+      min_x, min_y, max_x, max_y, floor, active_zone_id_, primitives_);
   if (primitives_.empty()) {
     return;
   }
@@ -45,10 +45,30 @@ void ZoneOverlay::render(ImDrawList *draw_list,
           using T = std::decay_t<decltype(p)>;
           if constexpr (std::is_same_v<T, Domain::TileCellOverlayPrimitive>) {
             const glm::vec2 s = camera.tileToScreen(p.pos);
-            const ImU32 fill = IM_COL32(p.r, p.g, p.b, p.a);
-            draw_list->AddRectFilled(ImVec2(s.x, s.y),
-                                     ImVec2(s.x + tile_px, s.y + tile_px),
-                                     fill);
+            const ImVec2 a(s.x, s.y);
+            const ImVec2 b(s.x + tile_px, s.y + tile_px);
+            const ImU32 fill1 = IM_COL32(p.r, p.g, p.b, p.a);
+            if (p.has_secondary) {
+              const float mid_y = s.y + tile_px * 0.5f;
+              const ImU32 fill2 = IM_COL32(p.r2, p.g2, p.b2, p.a);
+              draw_list->AddRectFilled(a, ImVec2(b.x, mid_y), fill1);
+              draw_list->AddRectFilled(ImVec2(a.x, mid_y), b, fill2);
+            } else {
+              draw_list->AddRectFilled(a, b, fill1);
+            }
+            if (p.border_mask != 0 && tile_px >= 6.0f) {
+              const ImU32 edge =
+                  IM_COL32(p.r, p.g, p.b, p.is_active ? 255 : 190);
+              const float thick = p.is_active ? 2.5f : 2.0f;
+              if (p.border_mask & 1u)
+                draw_list->AddLine(a, ImVec2(b.x, a.y), edge, thick);
+              if (p.border_mask & 2u)
+                draw_list->AddLine(ImVec2(a.x, b.y), b, edge, thick);
+              if (p.border_mask & 4u)
+                draw_list->AddLine(a, ImVec2(a.x, b.y), edge, thick);
+              if (p.border_mask & 8u)
+                draw_list->AddLine(ImVec2(b.x, a.y), b, edge, thick);
+            }
           } else if constexpr (std::is_same_v<
                                    T, Domain::RectRegionOverlayPrimitive>) {
             const glm::vec2 s0 = camera.tileToScreen(p.min_pos);
@@ -98,17 +118,19 @@ void ZoneOverlay::render(ImDrawList *draw_list,
             }
           } else if constexpr (std::is_same_v<
                                    T, Domain::ZoneClusterLabelPrimitive>) {
-            if (p.text.empty()) {
+            if (p.text.empty() || tile_px < 10.0f) {
               return;
             }
             const glm::vec2 s = camera.tileToScreen(p.pos);
             const ImVec2 ts = ImGui::CalcTextSize(p.text.c_str());
             const ImVec2 pos(s.x + (tile_px - ts.x) * 0.5f,
                              s.y + (tile_px - ts.y) * 0.5f);
-            draw_list->AddRectFilled(
-                ImVec2(pos.x - 3.0f, pos.y - 1.0f),
-                ImVec2(pos.x + ts.x + 3.0f, pos.y + ts.y + 1.0f),
-                IM_COL32(18, 18, 22, 195), 3.0f);
+            const ImVec2 pMin(pos.x - 4.0f, pos.y - 2.0f);
+            const ImVec2 pMax(pos.x + ts.x + 4.0f, pos.y + ts.y + 2.0f);
+            draw_list->AddRectFilled(pMin, pMax, IM_COL32(18, 18, 22, 205),
+                                     3.0f);
+            draw_list->AddRect(pMin, pMax, IM_COL32(p.r, p.g, p.b, 180), 3.0f,
+                               0, 1.0f);
             draw_list->AddText(pos, IM_COL32(p.r, p.g, p.b, p.a),
                                p.text.c_str());
           }

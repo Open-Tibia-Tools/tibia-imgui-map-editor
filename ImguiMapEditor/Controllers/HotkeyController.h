@@ -60,6 +60,9 @@ public:
     void setCloseMapCallback(ActionCallback cb) { on_close_map_ = std::move(cb); }
     void setEditTownsCallback(ActionCallback cb) { on_edit_towns_ = std::move(cb); }
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
+    void setOpenHardcodedPaletteCallback(std::function<void(std::string_view)> cb) {
+        on_open_hardcoded_palette_ = std::move(cb);
+    }
     void setBrushController(Brushes::BrushController* brush_controller) {
         brush_controller_ = brush_controller;
     }
@@ -89,6 +92,7 @@ private:
     ActionCallback on_close_map_;
     ActionCallback on_edit_towns_;
     ActionCallback on_map_properties_;
+    std::function<void(std::string_view)> on_open_hardcoded_palette_;
 };
 
 } // namespace AppLogic

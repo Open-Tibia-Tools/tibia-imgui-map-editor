@@ -198,6 +198,13 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({EDIT_TOWNS, GLFW_KEY_T, GLFW_MOD_CONTROL, "map"});
     registry.registerBinding({MAP_PROPERTIES, GLFW_KEY_P, GLFW_MOD_CONTROL, "map"});
 
+    // Palette switching & Phase 2.0 overlays
+    registry.registerBinding({PALETTE_HOUSE, GLFW_KEY_H, 0, "palette"});
+    registry.registerBinding({PALETTE_WAYPOINT, GLFW_KEY_W, 0, "palette"});
+    registry.registerBinding({PALETTE_TOWN, GLFW_KEY_T, 0, "palette"});
+    registry.registerBinding({SHOW_TECHNICAL_ITEMS, GLFW_KEY_T, GLFW_MOD_SHIFT, "overlay"});
+    registry.registerBinding({SHOW_ZONES, GLFW_KEY_Z, GLFW_MOD_SHIFT, "overlay"});
+
     return registry;
 }
 

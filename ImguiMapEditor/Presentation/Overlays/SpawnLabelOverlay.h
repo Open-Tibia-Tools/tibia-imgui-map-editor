@@ -1,5 +1,5 @@
 #pragma once
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
@@ -49,12 +49,6 @@ public:
 private:
   bool is_lod_active_ = false;
   const ISelectionDataProvider *selection_provider_ = nullptr;
-
-  /**
-   * Render indicator for spawn tile (orange square with "SPAWN" text).
-   */
-  void renderSpawnIndicator(ImDrawList *draw_list, const glm::vec2 &screen_pos,
-                            float size, float zoom);
 
   /**
    * Render solid border around spawn radius area.
