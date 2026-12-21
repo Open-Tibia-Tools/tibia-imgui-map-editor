@@ -16,8 +16,8 @@ namespace Rendering {
 
 /**
  * Renders spawn-related overlays:
- * - Cyan tint for tiles within spawn radius
- * - Orange center indicator for spawn tiles
+ * - Magenta tint for tiles within spawn radius
+ * - GPU TileIndicatorType::Spawn badge at spawn center tiles
  *
  * Extracted from TileRenderer for better separation of concerns.
  */
@@ -26,24 +26,7 @@ public:
   SpawnTintPass(SpriteBatch &batch, Services::SpriteManager &sprites);
 
   /**
-   * Queue spawn radius overlay (cyan tint) if tile is within any spawn radius.
-   * @param screen_x Screen X position
-   * @param screen_y Screen Y position
-   * @param size Tile size in pixels
-   * @param alpha Base alpha for rendering
-   * @param collector Overlay collector for spawn radius lookup
-   * @param tile_x Tile world X coordinate
-   * @param tile_y Tile world Y coordinate
-   * @param tile_z Tile world Z coordinate
-   * @param tile_has_spawn Whether this specific tile has a spawn
-   */
-  void queueRadiusOverlay(float screen_x, float screen_y, float size,
-                          float alpha, const OverlayCollector *collector,
-                          int tile_x, int tile_y, int tile_z,
-                          bool tile_has_spawn);
-
-  /**
-   * Queue spawn center indicator (orange square) at spawn tile center.
+   * Queue GPU spawn center indicator (TileIndicatorType::Spawn) at spawn tile.
    * @param screen_x Screen X position
    * @param screen_y Screen Y position
    * @param size Tile size in pixels
@@ -53,13 +36,13 @@ public:
                             float alpha);
 
   /**
-   * Render spawn overlays (tints and indicators) using collected data.
-   * This decoupled rendering ensures overlays appear even when tile rendering
-   * is batched/cached.
-   * Uses World Coordinates (unscaled) to match the TerrainPass MVP matrix.
+   * Render spawn overlays (optional radius tints and GPU center indicators)
+   * using collected data. Uses World Coordinates (unscaled) to match the
+   * TerrainPass MVP matrix.
    */
   void renderFromCollector(const OverlayCollector &collector, int floor_z,
-                           float floor_offset, float alpha);
+                           float floor_offset, float alpha,
+                           bool draw_radius_tint = true);
 
   /**
    * Collect all spawns within the visible area (plus radius) into the overlay

@@ -100,6 +100,8 @@ bool SettingsRegistry::load() {
 
   otbm_settings_.loadFromConfig(*config_service_);
 
+  technical_items_.loadFromConfig(*config_service_);
+
   hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults();
 
   spdlog::info("Configuration and settings loaded");
@@ -121,6 +123,8 @@ void SettingsRegistry::save() {
   app_settings_.saveToConfig(*config_service_);
 
   otbm_settings_.saveToConfig(*config_service_);
+
+  technical_items_.saveToConfig(*config_service_);
 
   config_service_->save();
 }
@@ -260,6 +264,13 @@ HotkeyRegistry &SettingsRegistry::getHotkeyRegistry() {
 }
 const HotkeyRegistry &SettingsRegistry::getHotkeyRegistry() const {
   return hotkey_registry_;
+}
+
+TechnicalItemRegistry &SettingsRegistry::getTechnicalItems() {
+  return technical_items_;
+}
+const TechnicalItemRegistry &SettingsRegistry::getTechnicalItems() const {
+  return technical_items_;
 }
 
 } // namespace MapEditor::Services

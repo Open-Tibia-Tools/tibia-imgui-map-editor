@@ -7,6 +7,7 @@
 #include "Services/HotkeyRegistry.h"
 #include "Services/OtbmSettings.h"
 #include "Services/RecentLocationsService.h"
+#include "Services/TechnicalItemRegistry.h"
 #include "Services/ViewSettings.h"
 #include "Domain/SelectionSettings.h"
 
@@ -50,6 +51,9 @@ public:
   HotkeyRegistry &getHotkeyRegistry();
   const HotkeyRegistry &getHotkeyRegistry() const;
 
+  TechnicalItemRegistry &getTechnicalItems();
+  const TechnicalItemRegistry &getTechnicalItems() const;
+
 private:
   std::unique_ptr<ConfigService> config_service_;
   std::unique_ptr<ClientVersionRegistry> version_registry_;
@@ -60,6 +64,7 @@ private:
   OtbmSettings otbm_settings_;
   Domain::SelectionSettings selection_settings_;
   HotkeyRegistry hotkey_registry_;
+  TechnicalItemRegistry technical_items_;
 };
 
 } // namespace MapEditor::Services

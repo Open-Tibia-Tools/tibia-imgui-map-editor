@@ -17,6 +17,7 @@ namespace Rendering {
  *   location 3: aSpriteId (uint32)
  *   location 4: aTint (r, g, b, a)
  *   location 5: aFlags (uint32)
+ *   location 6: aHouseId (uint32)
  */
 struct TileInstance {
   // Screen position (top-left corner)
@@ -31,11 +32,10 @@ struct TileInstance {
   // This is the KEY change: we store the ID, not the resolved UV
   uint32_t sprite_id = 0;
 
-  // Flags for shader-side decisions
-  // Bit 0-7: Animation frame index
-  // Bit 8: Is selected
-  // Bit 9: Is highlighted
-  // Bit 10-15: Reserved
+  // Flags for shader-side decisions (Core::TileRenderFlags):
+  // Bit 0-3: TileIndicatorType (0 = regular sprite, 1..11 = GPU indicator)
+  // Bit 4: IS_GROUND, Bit 5: IS_BORDER, Bit 6: IS_BLOCKING,
+  // Bit 7: IS_HOUSE_TILE, Bit 8: IS_SELECTED, Bit 9: IS_HIGHLIGHTED
   uint32_t flags = 0;
 
   // Color tint (lighting, selection highlight, etc.)
@@ -44,13 +44,15 @@ struct TileInstance {
   float b = 1.0f;
   float a = 1.0f;
 
-  // Padding to align to 48 bytes (GPU cache line friendly)
-  float _pad[2] = {0.0f, 0.0f};
+  // House ID for shader-side active/inactive house overlay (offset 40)
+  uint32_t house_id = 0;
+  // Padding to preserve 48-byte alignment (offset 44)
+  uint32_t _pad1 = 0;
 
   // Flag bit positions
-  static constexpr uint32_t FLAG_SELECTED = 1 << 8;
-  static constexpr uint32_t FLAG_HIGHLIGHTED = 1 << 9;
-  static constexpr uint32_t FLAG_ANIMATION_MASK = 0xFF;
+  static constexpr uint32_t FLAG_SELECTED = 1u << 8;
+  static constexpr uint32_t FLAG_HIGHLIGHTED = 1u << 9;
+  static constexpr uint32_t FLAG_INDICATOR_MASK = 0x000Fu;
 };
 
 static_assert(sizeof(TileInstance) == 48,

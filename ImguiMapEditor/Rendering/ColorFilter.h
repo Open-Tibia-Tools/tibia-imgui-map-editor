@@ -36,24 +36,12 @@ public:
    */
   static TileColor calculateGroundColor(const Domain::Tile &tile,
                                         const Services::ViewSettings &settings,
-                                        uint32_t current_house_id = 0) {
+                                        uint32_t /*current_house_id*/ = 0) {
     TileColor color(1.0f, 1.0f, 1.0f);
 
-    // Blocking overlay (yellow-ish)
-    if (settings.show_blocking && isBlocking(tile)) {
-      color.g *= (2.0f / 3.0f);
-      color.b *= (2.0f / 3.0f);
-    }
-
-    // House highlighting
-    if (settings.show_houses && tile.isHouseTile()) {
-      if (tile.getHouseId() == current_house_id) {
-        color.r /= 2.0f; // Cyan for current house
-      } else {
-        color.r /= 2.0f; // Blue-ish for other houses
-        color.g /= 2.0f;
-      }
-    } else if (settings.show_special_tiles && isPZ(tile)) {
+    // Blocking & House overlays are evaluated on GPU via tile_batch/sprite_batch
+    // uniforms (zero chunk VBO rebuilds, zero double-tinting).
+    if (settings.show_special_tiles && isPZ(tile)) {
       color.r /= 2.0f; // Green-ish for PZ
       color.b /= 2.0f;
     }
@@ -73,36 +61,6 @@ public:
     if (settings.show_special_tiles && isNoPvp(tile)) {
       color.g /= 2.0f;
     }
-
-    return color;
-  }
-
-  /**
-   * Apply spawn radius magenta tint to ground color.
-   * Called when a tile is within a spawn's radius.
-   *
-   * @param color Current tile color
-   * @param in_spawn_radius Whether tile is within any spawn radius
-   * @param settings View settings for toggle states
-   * @return Modified TileColor with magenta tint if applicable
-   */
-  static TileColor
-  applySpawnRadiusTint(TileColor color, bool in_spawn_radius,
-                       const Services::ViewSettings &settings) {
-    // Require BOTH show_spawns AND show_spawn_radius to be enabled
-    if (!settings.show_spawns || !settings.show_spawn_radius ||
-        !in_spawn_radius) {
-      return color;
-    }
-
-    // Apply magenta tint (lerp towards magenta based on factor)
-    float factor = Config::Colors::SPAWN_RADIUS_TINT_FACTOR;
-    color.r = color.r * (1.0f - factor) +
-              Config::Colors::SPAWN_RADIUS_TINT_R * factor;
-    color.g = color.g * (1.0f - factor) +
-              Config::Colors::SPAWN_RADIUS_TINT_G * factor;
-    color.b = color.b * (1.0f - factor) +
-              Config::Colors::SPAWN_RADIUS_TINT_B * factor;
 
     return color;
   }

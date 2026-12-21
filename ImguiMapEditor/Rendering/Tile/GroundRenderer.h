@@ -6,6 +6,7 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Tile/TileColor.h"
+#include "Rendering/Tile/TileIndicatorEmitter.h"
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -16,6 +17,7 @@ namespace Services {
 class SpriteManager;
 class ClientDataService;
 class SecondaryClientData;
+class TechnicalItemRegistry;
 } // namespace Services
 
 namespace Rendering {
@@ -43,6 +45,11 @@ public:
     secondary_client_.setProvider(std::move(provider));
   }
 
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items) noexcept {
+    technical_items_ = tech_items;
+  }
+
   /**
    * Queue ground sprite for rendering.
    *
@@ -66,12 +73,14 @@ public:
              float alpha, bool is_selected,
              const Services::ViewSettings *view_settings,
              std::vector<uint32_t> &missing_sprites,
-             float *accumulated_elevation);
+             float *accumulated_elevation,
+             const TileRenderMeta *tile_meta = nullptr);
 
 private:
   ItemRenderer &item_renderer_;
   Services::ClientDataService *client_data_;
   Services::SecondaryClientHandle secondary_client_;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 };
 
 } // namespace Rendering

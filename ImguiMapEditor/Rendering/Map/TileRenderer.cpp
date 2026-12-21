@@ -28,8 +28,7 @@ TileRenderer::TileRenderer(SpriteBatch &sprite_batch,
       view_settings_(view_settings),
       item_renderer_(emitter_, sprite_manager, client_data),
       ground_renderer_(item_renderer_, client_data),
-      creature_renderer_(emitter_, sprite_manager, client_data, &item_renderer_),
-      spawn_overlay_renderer_(sprite_batch, sprite_manager) {}
+      creature_renderer_(emitter_, sprite_manager, client_data, &item_renderer_) {}
 
 void TileRenderer::queueTile(const Domain::Tile &tile, float screen_x,
                              float screen_y, float zoom,
@@ -146,6 +145,8 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // 3. Check ground hooks first
   bool tile_has_hook_south = false;
   bool tile_has_hook_east = false;
+  const TileRenderMeta tile_meta{tile.getHouseId(), tile.isHouseTile(),
+                                 tileHasNonTechBlocking(tile, client_data_, technical_items_)};
 
   if (tile.hasGround()) {
     const auto *ground = tile.getGround();
@@ -167,7 +168,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
     ground_renderer_.queue(ground, screen_x, screen_y, size, tile_x, tile_y,
                            tile_z, anim_ticks, ground_color, ground_alpha,
                            is_ground_selected, view_settings_, missing_sprites,
-                           &accumulated_elevation);
+                           &accumulated_elevation, &tile_meta);
   }
 
   // Clear scratch buffers
@@ -233,7 +234,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
                             item_alpha, isItemSelected, view_settings_,
                             missing_sprites, &accumulated_elevation,
                             tile_has_hook_south, tile_has_hook_east,
-                            check_tooltips, &tile_needs_tooltip);
+                            check_tooltips, &tile_needs_tooltip, &tile_meta);
   } else {
     on_top_item_cache_.clear();
   }
@@ -264,30 +265,21 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // ONTOP ITEM RENDERING - Per-tile immediate (OTClient parity: Tile::drawTop)
   // Uses pre-collected list from the single-pass analysis
   for (const auto &entry : on_top_item_cache_) {
-    // We already know type->is_on_top is true from the collection pass,
-    // and we have the resolved type cached.
-
-    TileColor item_color = ground_color;
-    if (isItemSelected(entry.stack_index)) {
-      item_color.r *= 0.5f;
-      item_color.g *= 0.5f;
-      item_color.b *= 0.5f;
+    const bool is_sel = isItemSelected(entry.stack_index);
+    const auto tech = classifyTechnicalItem(entry.type, client_data_, technical_items_);
+    if (tech != Core::TileIndicatorType::None) {
+      item_renderer_.queueIndicator(screen_x, screen_y, size, tech, item_alpha, is_sel);
+    } else {
+      TileColor item_color = ground_color;
+      if (is_sel) { item_color.r *= 0.5f; item_color.g *= 0.5f; item_color.b *= 0.5f; }
+      const uint32_t rf = buildSpriteRenderFlags(false, false, entry.type->isBlocking(), tile_meta.is_house_tile, is_sel);
+      item_renderer_.queueWithColor(entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b, item_alpha, nullptr, entry.item, 0, tile_has_hook_south, tile_has_hook_east, rf, tile_meta.house_id);
     }
-
-    // IMMEDIATE per-tile rendering (not deferred!)
-    item_renderer_.queueWithColor(
-        entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z,
-        anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b,
-        item_alpha, nullptr, entry.item, 0, tile_has_hook_south,
-        tile_has_hook_east);
-
-    // Check tooltip for OnTop items if needed (not covered by queueAll)
-    if (check_tooltips && !tile_needs_tooltip) {
-      if (OverlayCollector::needsTooltip(entry.item)) {
-        tile_needs_tooltip = true;
-      }
+    if (check_tooltips && !tile_needs_tooltip && OverlayCollector::needsTooltip(entry.item)) {
+      tile_needs_tooltip = true;
     }
   }
+  emitTilePostIndicators(emitter_, tile, screen_x, screen_y, size, alpha);
 
   // Finalize Tooltip Collection
   if (tile_needs_tooltip && overlay_collector) {
@@ -318,24 +310,6 @@ void TileRenderer::queueItem(const Domain::ItemType *item_type, float screen_x,
   queueItemWithColor(item_type, screen_x, screen_y, size, tile_x, tile_y,
                      tile_z, anim_ticks, missing_sprites, 1.0f, 1.0f, 1.0f,
                      alpha, accumulated_elevation, item_inst);
-}
-
-void TileRenderer::queueInvalidItemPlaceholder(float screen_x, float screen_y,
-                                               float size, float alpha, float r,
-                                               float g, float b) {
-  const auto *region = sprite_manager_.getAtlasManager().getWhitePixel();
-  if (!region) {
-    return;
-  }
-
-  if (emitter_.hasTileCache()) {
-    emitter_.emitById(std::round(screen_x), std::round(screen_y), size, size,
-                      SpriteAtlasLUT::WHITE_PIXEL_LUT_ID, r, g, b,
-                      alpha * 0.7f);
-  } else {
-    emitter_.emit(std::round(screen_x), std::round(screen_y), size, size,
-                  *region, r, g, b, alpha * 0.7f);
-  }
 }
 
 void TileRenderer::queueTileToCache(const Domain::Tile &tile, float screen_x,
@@ -440,6 +414,7 @@ TileRenderer TileRenderer::createWorkerClone() const {
                       view_settings_);
   worker.setZoom(current_zoom_);
   worker.setLODMode(is_lod_active_);
+  worker.setTechnicalItemRegistry(technical_items_);
   worker.item_renderer_.setReadOnlyLookup(true);
   return worker;
 }

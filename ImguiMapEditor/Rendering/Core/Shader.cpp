@@ -81,6 +81,10 @@ void Shader::setInt(const std::string& name, int value) {
     glUniform1i(getUniformLocation(name), value);
 }
 
+void Shader::setUInt(const std::string& name, uint32_t value) {
+    glUniform1ui(getUniformLocation(name), value);
+}
+
 void Shader::setFloat(const std::string& name, float value) {
     glUniform1f(getUniformLocation(name), value);
 }

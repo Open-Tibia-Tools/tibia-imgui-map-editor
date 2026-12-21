@@ -1,9 +1,9 @@
 #include "Rendering/Passes/TerrainPass.h"
 #include "Core/Config.h"
+#include "Core/TileIndicatorTypes.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Passes/ShadeRenderer.h"
-#include "Rendering/Passes/SpawnTintPass.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
@@ -25,8 +25,6 @@ TerrainPass::TerrainPass(TileRenderer &tile_renderer,
       sprite_batch_(batch), sprite_manager_(sprite_manager),
       frame_data_collector_(frame_data_collector) {
   shade_renderer_ = std::make_unique<ShadeRenderer>();
-  spawn_renderer_ =
-      std::make_unique<SpawnTintPass>(sprite_batch_, sprite_manager_);
   chunk_strategy_ = std::make_unique<ChunkRenderingStrategy>(
       tile_renderer_, sprite_batch_, sprite_manager);
   was_lod_active_ = false;
@@ -215,9 +213,60 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
     }
   }
 
-  frame_data_collector_.collectWaypoints(context.map, floor, floor_bounds,
-                                         context.state.overlay_collector,
-                                         *context.view_settings, floor_offset);
+  if (!context.view_settings->show_as_minimap &&
+      context.view_settings->show_towns) {
+    const AtlasRegion dummy{};
+    const uint32_t town_flag =
+        static_cast<uint32_t>(Core::TileIndicatorType::TownTemple);
+    for (const auto &town : context.map.getTowns()) {
+      const auto &tp = town.temple_position;
+      if ((tp.x == 0 && tp.y == 0 && tp.z == 0) || tp.z != floor ||
+          tp.x < floor_bounds.start_x || tp.x > floor_bounds.end_x ||
+          tp.y < floor_bounds.start_y || tp.y > floor_bounds.end_y) {
+        continue;
+      }
+      const float sx =
+          std::round(static_cast<float>(tp.x) * Config::Rendering::TILE_SIZE -
+                     floor_offset);
+      const float sy =
+          std::round(static_cast<float>(tp.y) * Config::Rendering::TILE_SIZE -
+                     floor_offset);
+      sprite_batch_.draw(sx, sy, Config::Rendering::TILE_SIZE,
+                         Config::Rendering::TILE_SIZE, dummy, 1.0f, 1.0f, 1.0f,
+                         1.0f, town_flag, 0u);
+    }
+  }
+
+  if (!context.view_settings->show_as_minimap &&
+      context.view_settings->show_waypoints) {
+    const AtlasRegion dummy{};
+    const uint32_t wp_flag =
+        static_cast<uint32_t>(Core::TileIndicatorType::Waypoint);
+    for (const auto &wp : context.map.getWaypoints()) {
+      const auto &pos = wp.position;
+      if ((pos.x == 0 && pos.y == 0 && pos.z == 0) || pos.z != floor ||
+          pos.x < floor_bounds.start_x || pos.x > floor_bounds.end_x ||
+          pos.y < floor_bounds.start_y || pos.y > floor_bounds.end_y) {
+        continue;
+      }
+      const float sx =
+          std::round(static_cast<float>(pos.x) * Config::Rendering::TILE_SIZE -
+                     floor_offset);
+      const float sy =
+          std::round(static_cast<float>(pos.y) * Config::Rendering::TILE_SIZE -
+                     floor_offset);
+      sprite_batch_.draw(sx, sy, Config::Rendering::TILE_SIZE,
+                         Config::Rendering::TILE_SIZE, dummy, 1.0f, 1.0f, 1.0f,
+                         1.0f, wp_flag, 0u);
+    }
+  }
+
+  if (is_main_floor) {
+    frame_data_collector_.collectWaypoints(context.map, floor, floor_bounds,
+                                           context.state.overlay_collector,
+                                           *context.view_settings,
+                                           floor_offset);
+  }
 }
 
 } // namespace Rendering

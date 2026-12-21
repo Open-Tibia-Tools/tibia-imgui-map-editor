@@ -5,7 +5,6 @@
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Overlays/OverlayCollector.h"
-#include "Rendering/Passes/SpawnTintPass.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Tile/CreatureRenderer.h"
 #include "Rendering/Tile/GroundRenderer.h"
@@ -30,6 +29,7 @@ namespace Services {
 class ClientDataService;
 class SpriteManager;
 class SecondaryClientData;
+class TechnicalItemRegistry;
 } // namespace Services
 
 namespace Rendering {
@@ -197,6 +197,13 @@ public:
     ground_renderer_.setSecondaryClientProvider(provider);
   }
 
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items) noexcept {
+    technical_items_ = tech_items;
+    item_renderer_.setTechnicalItemRegistry(tech_items);
+    ground_renderer_.setTechnicalItemRegistry(tech_items);
+  }
+
   /**
    * Set LOD active state.
    * If true, applies optimizations (e.g. simplified creature rendering).
@@ -251,6 +258,7 @@ private:
   Services::SpriteManager &sprite_manager_;
   Services::ClientDataService *client_data_;
   Services::ViewSettings *view_settings_;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   Services::SecondaryClientHandle secondary_client_;
   const ISelectionDataProvider *selection_provider_ = nullptr;
 
@@ -258,7 +266,6 @@ private:
   ItemRenderer item_renderer_;
   GroundRenderer ground_renderer_;
   CreatureRenderer creature_renderer_;
-  SpawnTintPass spawn_overlay_renderer_;
 
   // Current zoom level (set via setZoom())
   float current_zoom_ = 1.0f;
@@ -270,10 +277,6 @@ private:
   bool has_selection_ = false;
 
   void updateSelectionBounds();
-
-  void queueInvalidItemPlaceholder(float screen_x, float screen_y, float size,
-                                   float alpha, float r = 0.9f, float g = 0.1f,
-                                   float b = 0.1f);
 
   // Scratch buffer for avoiding allocations in hot path
   // Stores {Item*, ItemType*} to avoid redundant lookups in the OnTop pass
@@ -291,6 +294,7 @@ private:
     TileColor ground_color{1.0f, 1.0f, 1.0f};
     float item_alpha = 1.0f;
     float elevation = 0.0f;
+    TileRenderMeta meta{};
     bool in_selection_bounds = false;
     bool hook_south = false;
     bool hook_east = false;

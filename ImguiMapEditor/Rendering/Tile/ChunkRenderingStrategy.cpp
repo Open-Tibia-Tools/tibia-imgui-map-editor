@@ -162,12 +162,12 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   uint64_t key = 0;
   key |= (static_cast<uint64_t>(s.ghost_items) << 0);
   key |= (static_cast<uint64_t>(s.show_creatures) << 1);
-  key |= (static_cast<uint64_t>(s.show_blocking) << 2);
+  // show_blocking & show_houses & ext shaders & tech/invalid indicators are
+  // GPU uniform-driven (zero chunk VBO rebuilds).
   key |= (static_cast<uint64_t>(s.show_special_tiles) << 3);
-  key |= (static_cast<uint64_t>(s.show_houses) << 4);
   key |= (static_cast<uint64_t>(s.highlight_items) << 5);
   key |= (static_cast<uint64_t>(s.highlight_locked_doors) << 6);
-  key |= (static_cast<uint64_t>(s.show_invalid_items) << 7);
+  key |= (static_cast<uint64_t>(secondary_active && s.show_invalid_items) << 7);
   key |= (static_cast<uint64_t>(s.show_wall_outline) << 8);
   key |= (static_cast<uint64_t>(secondary_active) << 9);
   key |= (static_cast<uint64_t>(s.animate_items) << 10);

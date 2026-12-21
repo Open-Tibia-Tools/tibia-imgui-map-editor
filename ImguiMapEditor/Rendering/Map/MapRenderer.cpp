@@ -31,7 +31,7 @@ public:
 
   void render(const RenderContext &context) override {
     if (!context.view_settings || !context.view_settings->show_spawns ||
-        !context.view_settings->show_spawn_radius) {
+        context.view_settings->show_as_minimap) {
       return;
     }
     if (is_lod_active_ && !LODPolicy::SHOW_SPAWN_LABELS) {
@@ -45,8 +45,9 @@ public:
     for (int map_z = floor_range.start_z; map_z >= floor_range.end_z; --map_z) {
       const float floor_offset =
           FloorIterator::getFloorOffset(context.current_floor, map_z);
-      spawn_tint_pass_.renderFromCollector(context.state.overlay_collector,
-                                           map_z, floor_offset, 1.0f);
+      spawn_tint_pass_.renderFromCollector(
+          context.state.overlay_collector, map_z, floor_offset, 1.0f,
+          context.view_settings->show_spawn_radius);
     }
     sprite_batch_.end(sprite_manager_.getAtlasManager());
   }
@@ -82,6 +83,7 @@ bool MapRenderer::initialize() {
   // Create shared services
   tile_renderer_ = std::make_unique<TileRenderer>(
       *sprite_batch_, *sprite_manager_, client_data_, view_settings_);
+  tile_renderer_->setTechnicalItemRegistry(technical_items_);
 
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
@@ -154,6 +156,21 @@ void MapRenderer::render(const Domain::ChunkedMap &map, RenderState &state,
   state.overlay_collector.clear();
   sprite_batch_->resetFrameStats();
 
+  RenderOverlayUniforms overlays{};
+  if (view_settings_) {
+    overlays.show_technical_items = view_settings_->show_technical_items;
+    overlays.show_invalid_tiles =
+        view_settings_->show_invalid_tiles || view_settings_->show_invalid_items;
+    overlays.show_invalid_zones = view_settings_->show_invalid_zones;
+    overlays.show_houses = view_settings_->show_houses;
+    overlays.ext_house_shader = view_settings_->ext_house_shader;
+    overlays.show_blocking = view_settings_->show_blocking;
+    overlays.ext_pathing_shader = view_settings_->ext_pathing_shader;
+    overlays.show_towns = view_settings_->show_towns;
+    overlays.current_house_id = current_house_id_;
+  }
+  sprite_batch_->setOverlayUniforms(overlays);
+
   // Calculate MVP matrix
   const glm::mat4 &view_matrix = camera_.getViewMatrix();
   glm::mat4 mvp = render_target_.getProjection() * view_matrix;
@@ -224,6 +241,14 @@ uint32_t MapRenderer::getTextureId() const {
 void MapRenderer::setSelectionProvider(const ISelectionDataProvider *provider) {
   if (tile_renderer_) {
     tile_renderer_->setSelectionProvider(provider);
+  }
+}
+
+void MapRenderer::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *tech_items) {
+  technical_items_ = tech_items;
+  if (tile_renderer_) {
+    tile_renderer_->setTechnicalItemRegistry(tech_items);
   }
 }
 } // namespace Rendering

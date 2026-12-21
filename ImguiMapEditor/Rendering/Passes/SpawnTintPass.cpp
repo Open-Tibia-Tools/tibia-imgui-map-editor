@@ -1,7 +1,8 @@
 #include "SpawnTintPass.h"
+#include "Core/TileIndicatorTypes.h"
 #include "Rendering/Resources/AtlasManager.h"
-#include "Rendering/Utils/CoordUtils.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include <cmath>
 
 namespace MapEditor {
 namespace Rendering {
@@ -10,91 +11,52 @@ SpawnTintPass::SpawnTintPass(SpriteBatch &batch,
                              Services::SpriteManager &sprites)
     : sprite_batch_(batch), sprite_manager_(sprites) {}
 
-void SpawnTintPass::queueRadiusOverlay(float screen_x, float screen_y,
-                                       float size, float alpha,
-                                       const OverlayCollector *collector,
-                                       int tile_x, int tile_y, int tile_z,
-                                       bool tile_has_spawn) {
-  // Check if tile is within any spawn radius
-  bool in_spawn_radius = tile_has_spawn;
-  if (!in_spawn_radius && collector) {
-    in_spawn_radius = collector->isWithinAnySpawnRadius(tile_x, tile_y, tile_z);
-  }
-
-  if (!in_spawn_radius) {
-    return;
-  }
-
-  // Get white pixel for overlay drawing
-  const AtlasRegion *white_pixel =
-      sprite_manager_.getAtlasManager().getWhitePixel();
-  if (!white_pixel) {
-    return;
-  }
-
-  // TINT OVERLAY (using Config::Colors::SPAWN_RADIUS_TINT_*)
-  float overlay_alpha = Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;
-  sprite_batch_.draw(screen_x, screen_y, size, size, *white_pixel,
-                     Config::Colors::SPAWN_RADIUS_TINT_R,
-                     Config::Colors::SPAWN_RADIUS_TINT_G,
-                     Config::Colors::SPAWN_RADIUS_TINT_B, overlay_alpha);
-}
-
 void SpawnTintPass::queueCenterIndicator(float screen_x, float screen_y,
                                          float size, float alpha) {
-  const AtlasRegion *white_pixel =
-      sprite_manager_.getAtlasManager().getWhitePixel();
-  if (!white_pixel) {
-    return;
-  }
-
-  // Draw Config-defined spawn indicator fill
-  // Use full size for the new box design, not small centered square
-  auto color = Config::Colors::UnpackColor(Config::Colors::SPAWN_INDICATOR_FILL);
-  float overlay_alpha = color.a * alpha;
-
-  sprite_batch_.draw(screen_x, screen_y, size, size, *white_pixel, color.r,
-                     color.g, color.b, overlay_alpha);
+  const AtlasRegion dummy{};
+  const uint32_t spawn_flag =
+      static_cast<uint32_t>(Core::TileIndicatorType::Spawn);
+  sprite_batch_.draw(std::round(screen_x), std::round(screen_y), size, size,
+                     dummy, 1.0f, 1.0f, 1.0f, alpha, spawn_flag, 0u);
 }
 
 void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
                                         int floor_z, float floor_offset,
-                                        float alpha) {
+                                        float alpha, bool draw_radius_tint) {
   // Use constant TILE_SIZE (32.0f) because the MVP matrix handles Zoom.
   constexpr float tile_size = Config::Rendering::TILE_SIZE;
-  const AtlasRegion *white_pixel =
-      sprite_manager_.getAtlasManager().getWhitePixel();
-  if (!white_pixel)
-    return;
 
   // 1. Render Radius Tints
-  const float overlay_alpha = Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;
+  if (draw_radius_tint) {
+    const AtlasRegion *white_pixel =
+        sprite_manager_.getAtlasManager().getWhitePixel();
+    if (white_pixel) {
+      const float overlay_alpha = Config::Colors::SPAWN_RADIUS_TINT_FACTOR * alpha;
+      for (const auto &entry : collector.spawn_radii) {
+        if (entry.floor != floor_z)
+          continue;
+
+        const float center_world_x = entry.center_x * tile_size - floor_offset;
+        const float center_world_y = entry.center_y * tile_size - floor_offset;
+        const float radius_px = (entry.radius * 2 + 1) * tile_size;
+        const float top_left_x = center_world_x - entry.radius * tile_size;
+        const float top_left_y = center_world_y - entry.radius * tile_size;
+
+        sprite_batch_.draw(top_left_x, top_left_y, radius_px, radius_px,
+                           *white_pixel, Config::Colors::SPAWN_RADIUS_TINT_R,
+                           Config::Colors::SPAWN_RADIUS_TINT_G,
+                           Config::Colors::SPAWN_RADIUS_TINT_B, overlay_alpha);
+      }
+    }
+  }
+
+  // 2. Render GPU Spawn Center Indicators (single source: spawn_radii)
   for (const auto &entry : collector.spawn_radii) {
     if (entry.floor != floor_z)
       continue;
 
-    const float center_world_x = entry.center_x * tile_size - floor_offset;
-    const float center_world_y = entry.center_y * tile_size - floor_offset;
-    const float radius_px = (entry.radius * 2 + 1) * tile_size;
-    const float top_left_x = center_world_x - entry.radius * tile_size;
-    const float top_left_y = center_world_y - entry.radius * tile_size;
-
-    sprite_batch_.draw(top_left_x, top_left_y, radius_px, radius_px,
-                       *white_pixel, Config::Colors::SPAWN_RADIUS_TINT_R,
-                       Config::Colors::SPAWN_RADIUS_TINT_G,
-                       Config::Colors::SPAWN_RADIUS_TINT_B, overlay_alpha);
-  }
-
-  // 2. Render Center Indicators
-  for (const auto &entry : collector.spawns) {
-    if (!entry.tile)
-      continue;
-    const auto &pos = entry.tile->getPosition();
-    if (pos.z != floor_z)
-      continue;
-
-    float world_x = pos.x * tile_size - floor_offset;
-    float world_y = pos.y * tile_size - floor_offset;
+    const float world_x = entry.center_x * tile_size - floor_offset;
+    const float world_y = entry.center_y * tile_size - floor_offset;
 
     queueCenterIndicator(world_x, world_y, tile_size, alpha);
   }

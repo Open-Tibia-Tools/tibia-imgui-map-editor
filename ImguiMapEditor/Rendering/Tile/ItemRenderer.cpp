@@ -79,12 +79,14 @@ const AtlasRegion *ItemRenderer::lookupRegion(uint32_t sprite_id) const {
 void ItemRenderer::emitSingleQuad(float draw_x, float draw_y, float quad_w,
                                   float quad_h, uint32_t sprite_id,
                                   const AtlasRegion &region, float r, float g,
-                                  float b, float alpha) const {
+                                  float b, float alpha, uint32_t render_flags,
+                                  uint32_t house_id) const {
   if (emitter_.hasTileCache()) {
-    emitter_.emitById(draw_x, draw_y, quad_w, quad_h, sprite_id, r, g, b,
-                      alpha);
+    emitter_.emitById(draw_x, draw_y, quad_w, quad_h, sprite_id, r, g, b, alpha,
+                      render_flags, house_id);
   } else {
-    emitter_.emit(draw_x, draw_y, quad_w, quad_h, region, r, g, b, alpha);
+    emitter_.emit(draw_x, draw_y, quad_w, quad_h, region, r, g, b, alpha,
+                  render_flags, house_id);
   }
 }
 
@@ -94,7 +96,8 @@ void ItemRenderer::queueWithColor(
     const AnimationTicks &anim_ticks, std::vector<uint32_t> &missing_sprites,
     float r, float g, float b, float alpha, float *accumulated_elevation,
     const Domain::Item *item_inst, uint32_t sprite_id_offset,
-    bool tile_has_hook_south, bool tile_has_hook_east) {
+    bool tile_has_hook_south, bool tile_has_hook_east, uint32_t render_flags,
+    uint32_t house_id) {
   if (!item_type || item_type->sprite_ids.empty())
     return;
 
@@ -189,7 +192,7 @@ void ItemRenderer::queueWithColor(
             adjusted_y -
             static_cast<float>(std::max(0, region->pixel_height - 32)) * scale);
         emitSingleQuad(draw_x, draw_y, quad_w, quad_h, sprite_id, *region, r, g,
-                       b, alpha);
+                       b, alpha, render_flags, house_id);
         if (item_type->frames > 1 && emitter_.hasTileCache()) {
           if (auto *patches = emitter_.getAnimatedPatches()) {
             AnimatedPatch patch;
@@ -217,7 +220,7 @@ void ItemRenderer::queueWithColor(
       const float quad_h = 32.0f * scale;
       emitter_.emitById(std::round(adjusted_x), std::round(adjusted_y), quad_w,
                         quad_h, SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b,
-                        alpha);
+                        alpha, render_flags, house_id);
       if (auto *patches = emitter_.getAnimatedPatches()) {
         AnimatedPatch patch;
         patch.local_instance_index = emitter_.getTileCacheCount() - 1u;
@@ -255,7 +258,8 @@ void ItemRenderer::queueWithColor(
 
   emitMultiSpriteGrid(item_type, adjusted_x, adjusted_y, scale, pattern_offset,
                       sprite_id_offset, missing_sprites, r, g, b, alpha,
-                      tile_x, tile_y, tile_z, base_pattern_slot);
+                      tile_x, tile_y, tile_z, base_pattern_slot, render_flags,
+                      house_id);
 }
 
 void ItemRenderer::emitMultiSpriteGrid(
@@ -263,7 +267,7 @@ void ItemRenderer::emitMultiSpriteGrid(
     float scale, size_t pattern_offset, uint32_t sprite_id_offset,
     std::vector<uint32_t> &missing_sprites, float r, float g, float b,
     float alpha, int tile_x, int tile_y, int tile_z,
-    uint16_t base_pattern_slot) {
+    uint16_t base_pattern_slot, uint32_t render_flags, uint32_t house_id) {
   const int width = std::max<int>(1, item_type->width);
   const int height = std::max<int>(1, item_type->height);
   const int layers = std::max<int>(1, item_type->layers);
@@ -307,7 +311,7 @@ void ItemRenderer::emitMultiSpriteGrid(
           const float draw_x = std::round(cell_se_x - quad_w);
           for (int layer = 0; layer < layers; ++layer) {
             emitSingleQuad(draw_x, draw_y, quad_w, quad_h, sprite_id, *region,
-                           r, g, b, alpha);
+                           r, g, b, alpha, render_flags, house_id);
           }
           x_off += static_cast<float>(cell_w) * scale;
         }
@@ -407,7 +411,7 @@ void ItemRenderer::emitMultiSpriteGrid(
           const float draw_x = std::round(cell_se_x - quad_w);
           const float draw_y = std::round(cell_se_y - quad_h);
           emitSingleQuad(draw_x, draw_y, quad_w, quad_h, slot.sprite_id,
-                         *slot.region, r, g, b, alpha);
+                         *slot.region, r, g, b, alpha, render_flags, house_id);
           if (item_type->frames > 1 && emitter_.hasTileCache()) {
             if (auto *patches = emitter_.getAnimatedPatches()) {
               AnimatedPatch patch;
@@ -438,7 +442,8 @@ void ItemRenderer::emitMultiSpriteGrid(
           const float quad_h = 32.0f * scale;
           emitter_.emitById(std::round(cell_se_x - quad_w),
                             std::round(cell_se_y - quad_h), quad_w, quad_h,
-                            SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b, alpha);
+                            SpriteAtlasLUT::TRANSPARENT_LUT_ID, r, g, b, alpha,
+                            render_flags, house_id);
           if (auto *patches = emitter_.getAnimatedPatches()) {
             AnimatedPatch patch;
             patch.local_instance_index = emitter_.getTileCacheCount() - 1u;

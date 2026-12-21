@@ -64,7 +64,7 @@ public:
   void zoomOut();
   void setZoomStep(int step);
   void zoomAtScreenPoint(int delta_steps, double local_x, double local_y);
-  // Adapter for legacy callers (EditTownsDialog: -1 -> closer than 1:1).
+  // Adapter for legacy callers (-1 -> closer than 1:1).
   void setZoomLevel(int legacy_level);
 
   void syncZoomToViewport(double vis_tiles_w, double vis_tiles_h,

@@ -29,20 +29,37 @@ void FrameDataCollector::collectWaypoints(
     const Domain::ChunkedMap &map, int floor_z, const VisibleBounds &bounds,
     OverlayCollector &collector, const Services::ViewSettings &settings,
     float floor_offset) {
+  if (!settings.show_tooltips || !settings.show_waypoints) {
+    return;
+  }
+
   for (const auto &wp : map.getWaypoints()) {
-    if (wp.position.z != floor_z)
+    const auto &pos = wp.position;
+    if ((pos.x == 0 && pos.y == 0 && pos.z == 0) || pos.z != floor_z)
       continue;
-    if (wp.position.x < bounds.start_x || wp.position.x >= bounds.end_x ||
-        wp.position.y < bounds.start_y || wp.position.y >= bounds.end_y)
+    if (pos.x < bounds.start_x || pos.x >= bounds.end_x ||
+        pos.y < bounds.start_y || pos.y >= bounds.end_y)
       continue;
 
-    const float screen_x = wp.position.x * Config::Rendering::TILE_SIZE - floor_offset;
-    const float screen_y = wp.position.y * Config::Rendering::TILE_SIZE - floor_offset;
-    if (settings.show_tooltips) {
-      collector.tooltips.push_back(OverlayEntry{nullptr, {screen_x, screen_y}, &wp.name});
+    const Domain::Tile *tile = map.getTile(pos);
+    if (!tile)
+      continue;
+
+    bool merged = false;
+    for (auto &existing : collector.tooltips) {
+      if (existing.tile == tile) {
+        existing.waypoint_name = &wp.name;
+        merged = true;
+        break;
+      }
     }
-    if (settings.show_waypoints) {
-      collector.waypoints.push_back(OverlayEntry{nullptr, {screen_x, screen_y}, &wp.name});
+    if (!merged) {
+      const float screen_x =
+          pos.x * Config::Rendering::TILE_SIZE - floor_offset;
+      const float screen_y =
+          pos.y * Config::Rendering::TILE_SIZE - floor_offset;
+      collector.tooltips.push_back(
+          OverlayEntry{tile, {screen_x, screen_y}, &wp.name});
     }
   }
 }

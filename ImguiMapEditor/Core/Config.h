@@ -270,24 +270,8 @@ inline constexpr unsigned int MINIMAP_VIEWPORT = MakeColor(255, 255, 255, 200);
 inline constexpr unsigned int VALID_PASTE_AREA = MakeColor(0, 255, 0, 100);
 inline constexpr unsigned int GHOST_ITEM = MakeColor(255, 255, 255, 128);
 
-// Waypoint renderer
-inline constexpr unsigned int WAYPOINT_FLAME_INNER =
-    MakeColor(100, 100, 255, 255);
-inline constexpr unsigned int WAYPOINT_FLAME_OUTER =
-    MakeColor(50, 50, 200, 200);
-inline constexpr unsigned int WAYPOINT_FLAME_TIP =
-    MakeColor(150, 150, 255, 255);
-
-// Spawn renderer ("Option B - Static" - Gray/Purple theme)
+// Spawn renderer
 inline constexpr unsigned int SPAWN_TEXT =
-    MakeColor(255, 255, 255, 255); // White text
-
-// Spawn tile indicator (Magenta Box)
-inline constexpr unsigned int SPAWN_INDICATOR_FILL =
-    MakeColor(200, 0, 200, 150); // Visible Magenta fill
-inline constexpr unsigned int SPAWN_INDICATOR_BORDER =
-    MakeColor(255, 100, 255, 255); // Light Magenta border
-inline constexpr unsigned int SPAWN_INDICATOR_TEXT =
     MakeColor(255, 255, 255, 255); // White text
 
 // Spawn radius border (Solid Magenta)

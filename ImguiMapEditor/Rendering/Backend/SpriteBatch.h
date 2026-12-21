@@ -32,15 +32,34 @@ class SpriteAtlasLUT;
  *   location 3: aUV (u_min, v_min, u_max, v_max)
  *   location 4: aTint (r, g, b, a)
  *   location 5: aLayer (atlas_layer as float for compatibility)
+ *   location 6: aFlags (uint32, matches TileInstance flags)
+ *   location 7: aHouseId (uint32, matches TileInstance house_id)
  */
 struct SpriteInstance {
-  float x, y;                // Screen position (top-left)
-  float w, h;                // Size in pixels
-  float u_min, v_min;        // UV top-left in atlas
-  float u_max, v_max;        // UV bottom-right in atlas
-  float r, g, b, a;          // Color tint/alpha (1,1,1,1 = no tint)
-  float atlas_layer;         // Which layer in the texture array
-  float _pad1, _pad2, _pad3; // Padding to 64 bytes for alignment
+  float x, y;         // Screen position (top-left)
+  float w, h;         // Size in pixels
+  float u_min, v_min; // UV top-left in atlas
+  float u_max, v_max; // UV bottom-right in atlas
+  float r, g, b, a;   // Color tint/alpha (1,1,1,1 = no tint)
+  float atlas_layer;  // Which layer in the texture array
+  uint32_t flags = 0;    // offset 52: Core::TileRenderFlags
+  uint32_t house_id = 0; // offset 56: house ID for GPU house shader
+  uint32_t _pad3 = 0;    // offset 60: preserves 64-byte alignment
+};
+
+static_assert(sizeof(SpriteInstance) == 64,
+              "SpriteInstance must be 64 bytes for GPU alignment");
+
+struct RenderOverlayUniforms {
+  bool show_technical_items = true;
+  bool show_invalid_tiles = true;
+  bool show_invalid_zones = true;
+  bool show_houses = false;
+  bool ext_house_shader = true;
+  bool show_blocking = false;
+  bool ext_pathing_shader = true;
+  bool show_towns = false;
+  uint32_t current_house_id = 0;
 };
 
 enum class BatchMode {
@@ -135,7 +154,15 @@ public:
    * @param a Alpha (0.0-1.0, 1.0 = opaque)
    */
   void draw(float x, float y, float w, float h, const AtlasRegion &region,
-            float r, float g, float b, float a);
+            float r, float g, float b, float a, uint32_t flags = 0,
+            uint32_t house_id = 0);
+
+  void setOverlayUniforms(const RenderOverlayUniforms &uniforms) noexcept {
+    overlay_uniforms_ = uniforms;
+  }
+  const RenderOverlayUniforms &getOverlayUniforms() const noexcept {
+    return overlay_uniforms_;
+  }
 
   /**
    * Render a VBO containing TileInstance data (ID-based format).
@@ -222,6 +249,9 @@ private:
    * @return true if initialization succeeded
    */
   bool ensureTileShaderInitialized();
+  void uploadOverlayUniforms(Shader &shader) const;
+
+  RenderOverlayUniforms overlay_uniforms_{};
 
   std::unique_ptr<Shader> shader_;      // Legacy UV-based shader
   std::unique_ptr<Shader> tile_shader_; // New ID-based shader

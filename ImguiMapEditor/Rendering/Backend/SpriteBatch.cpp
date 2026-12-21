@@ -23,7 +23,8 @@ SpriteBatch::~SpriteBatch() {
 }
 
 SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
-    : shader_(std::move(other.shader_)),
+    : overlay_uniforms_(other.overlay_uniforms_),
+      shader_(std::move(other.shader_)),
       tile_shader_(std::move(other.tile_shader_)), vao_(std::move(other.vao_)),
       quad_vbo_(std::move(other.quad_vbo_)),
       quad_ebo_(std::move(other.quad_ebo_)),
@@ -59,6 +60,7 @@ SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
 
 SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
   if (this != &other) {
+    overlay_uniforms_ = other.overlay_uniforms_;
     shader_ = std::move(other.shader_);
     tile_shader_ = std::move(other.tile_shader_);
     vao_ = std::move(other.vao_);
@@ -180,6 +182,18 @@ bool SpriteBatch::initialize() {
   glEnableVertexAttribArray(5);
   glVertexAttribDivisor(5, 1); // Per-instance
 
+  // Location 6: flags (uint32) - Core::TileRenderFlags
+  glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
+                         (void *)offsetof(SpriteInstance, flags));
+  glEnableVertexAttribArray(6);
+  glVertexAttribDivisor(6, 1);
+
+  // Location 7: house_id (uint32)
+  glVertexAttribIPointer(7, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
+                         (void *)offsetof(SpriteInstance, house_id));
+  glEnableVertexAttribArray(7);
+  glVertexAttribDivisor(7, 1);
+
   glBindVertexArray(0);
 
   // Initialize multi-draw indirect if GL 4.3+ available
@@ -207,12 +221,25 @@ void SpriteBatch::begin(const glm::mat4 &projection) {
 
   // Set shader state once at beginning
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
   shader_->use();
   shader_->setMat4("uMVP", projection_);
   shader_->setInt("uTextureArray", 0);
   shader_->setVec4("uGlobalTint", glm::vec4(1.0f, 1.0f, 1.0f, 1.0f));
+  uploadOverlayUniforms(*shader_);
+}
+
+void SpriteBatch::uploadOverlayUniforms(Shader &shader) const {
+  shader.setInt("uShowTechnicalItems", overlay_uniforms_.show_technical_items ? 1 : 0);
+  shader.setInt("uShowInvalidTiles", overlay_uniforms_.show_invalid_tiles ? 1 : 0);
+  shader.setInt("uShowInvalidZones", overlay_uniforms_.show_invalid_zones ? 1 : 0);
+  shader.setInt("uShowHouses", overlay_uniforms_.show_houses ? 1 : 0);
+  shader.setInt("uExtHouseShader", overlay_uniforms_.ext_house_shader ? 1 : 0);
+  shader.setUInt("uCurrentHouseId", overlay_uniforms_.current_house_id);
+  shader.setInt("uShowBlocking", overlay_uniforms_.show_blocking ? 1 : 0);
+  shader.setInt("uExtPathingShader", overlay_uniforms_.ext_pathing_shader ? 1 : 0);
+  shader.setInt("uShowTowns", overlay_uniforms_.show_towns ? 1 : 0);
 }
 
 void SpriteBatch::setGlobalTint(float r, float g, float b, float a) {
@@ -255,7 +282,7 @@ void SpriteBatch::draw(float x, float y, float w, float h,
 
 void SpriteBatch::draw(float x, float y, float w, float h,
                        const AtlasRegion &region, float r, float g, float b,
-                       float a) {
+                       float a, uint32_t flags, uint32_t house_id) {
   if (!in_batch_) {
     spdlog::warn("SpriteBatch::draw called outside begin/end");
     return;
@@ -275,7 +302,9 @@ void SpriteBatch::draw(float x, float y, float w, float h,
   inst.b = b;
   inst.a = a;
   inst.atlas_layer = static_cast<float>(region.atlas_index);
-  inst._pad1 = inst._pad2 = inst._pad3 = 0.0f;
+  inst.flags = flags;
+  inst.house_id = house_id;
+  inst._pad3 = 0u;
 }
 
 void SpriteBatch::flush(const AtlasManager &atlas_manager) {
@@ -321,6 +350,12 @@ void SpriteBatch::flush(const AtlasManager &atlas_manager) {
                           (void *)(section_offset + 32));
     glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
                           (void *)(section_offset + 48));
+    glVertexAttribIPointer(
+        6, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
+        (void *)(section_offset + offsetof(SpriteInstance, flags)));
+    glVertexAttribIPointer(
+        7, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
+        (void *)(section_offset + offsetof(SpriteInstance, house_id)));
 
     glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0,
                             static_cast<GLsizei>(batch_size));

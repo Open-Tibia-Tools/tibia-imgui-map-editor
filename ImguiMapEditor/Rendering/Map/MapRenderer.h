@@ -32,6 +32,7 @@ namespace Domain {}
 namespace Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 } // namespace Services
 
 namespace Rendering {
@@ -92,6 +93,11 @@ public:
 
   // Selection provider (interface for clean separation)
   void setSelectionProvider(const ISelectionDataProvider *provider);
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items);
+  void setCurrentHouseId(uint32_t house_id) noexcept {
+    current_house_id_ = house_id;
+  }
 
   // Output
   uint32_t getTextureId() const override;
@@ -138,6 +144,8 @@ private:
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  uint32_t current_house_id_ = 0;
 
   // OpenGL resources
   RenderTarget render_target_; // RAII wrapper for Framebuffer + projection

@@ -19,7 +19,8 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
                            bool is_selected,
                            const Services::ViewSettings *view_settings,
                            std::vector<uint32_t> &missing_sprites,
-                           float *accumulated_elevation) {
+                           float *accumulated_elevation,
+                           const TileRenderMeta *tile_meta) {
   if (!ground)
     return false;
 
@@ -41,7 +42,25 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
   // Item is invalid if:
   // 1. item_type is null (ID not in items.otb at all), OR
   // 2. item_type exists but has no client_id (gap entry in items.otb)
-  bool is_invalid = (item_type == nullptr) || !item_type->isValidForRendering();
+  bool is_invalid = (item_type == nullptr) || !item_type->isValidForRendering() ||
+                    ground->isInvalidOtbmItem();
+
+  if (!is_from_secondary && is_invalid) {
+    item_renderer_.queueIndicator(screen_x, screen_y, size,
+                                  Core::TileIndicatorType::InvalidGround, alpha,
+                                  is_selected);
+    return true;
+  }
+
+  if (item_type) {
+    const auto tech =
+        classifyTechnicalItem(item_type, client_data_, technical_items_);
+    if (tech != Core::TileIndicatorType::None) {
+      item_renderer_.queueIndicator(screen_x, screen_y, size, tech, alpha,
+                                    is_selected);
+      return true;
+    }
+  }
 
   if (item_type && !item_type->sprite_ids.empty()) {
     // Check for blocking ground transparency
@@ -73,16 +92,24 @@ bool GroundRenderer::queue(const Domain::Item *ground, float screen_x,
     uint32_t sprite_offset =
         is_from_secondary ? Services::SECONDARY_SPRITE_OFFSET : 0;
 
+    const bool is_blocking =
+        item_type->isBlocking() || (tile_meta && tile_meta->is_tile_blocking);
+    const bool is_house = tile_meta && tile_meta->is_house_tile;
+    const uint32_t house_id = tile_meta ? tile_meta->house_id : 0u;
+    const uint32_t render_flags =
+        buildSpriteRenderFlags(true, false, is_blocking, is_house, is_selected);
+
     // Delegate to ItemRenderer for actual sprite queueing
     item_renderer_.queueWithColor(
         item_type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks,
         missing_sprites, final_color.r, final_color.g, final_color.b,
-        final_alpha, accumulated_elevation, ground, sprite_offset);
+        final_alpha, accumulated_elevation, ground, sprite_offset, false, false,
+        render_flags, house_id);
     return true;
-  } else if (is_invalid && show_invalid) {
-    item_renderer_.queueInvalidPlaceholder(
-        screen_x, screen_y, size, alpha, Config::Colors::INVALID_GROUND_R,
-        Config::Colors::INVALID_GROUND_G, Config::Colors::INVALID_GROUND_B);
+  } else if (is_invalid) {
+    item_renderer_.queueIndicator(screen_x, screen_y, size,
+                                  Core::TileIndicatorType::InvalidGround, alpha,
+                                  is_selected);
     return true;
   }
 

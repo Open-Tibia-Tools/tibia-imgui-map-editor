@@ -28,6 +28,7 @@ void SpriteBatch::drawTileInstances(GLuint vbo, size_t count,
     tile_shader_->setInt("uUseSSBO", lut.usesSSBO() ? 1 : 0);
     tile_shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
     tile_shader_->setVec4("uPlaceholderColor", glm::vec4(0.0f));
+    uploadOverlayUniforms(*tile_shader_);
 
     if (lut.usesSSBO()) {
       lut.bind(0);
@@ -50,6 +51,8 @@ void SpriteBatch::drawTileInstances(GLuint vbo, size_t count,
                          (void *)(4 * sizeof(float) + sizeof(uint32_t)));
   glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
                         (void *)(4 * sizeof(float) + 2 * sizeof(uint32_t)));
+  glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
+                         (void *)offsetof(TileInstance, house_id));
 
   glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0,
                           static_cast<GLsizei>(count));
@@ -64,6 +67,7 @@ void SpriteBatch::drawTileInstances(GLuint vbo, size_t count,
     shader_->setMat4("uMVP", projection_);
     shader_->setInt("uTextureArray", 0);
     shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
+    uploadOverlayUniforms(*shader_);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     last_bound_vao_ = 0;
   }
@@ -100,6 +104,8 @@ bool SpriteBatch::ensureTileShaderInitialized() {
   glVertexAttribDivisor(4, 1);
   glEnableVertexAttribArray(5);
   glVertexAttribDivisor(5, 1);
+  glEnableVertexAttribArray(6);
+  glVertexAttribDivisor(6, 1);
 
   glBindVertexArray(0);
   tile_shader_initialized_ = true;
@@ -121,7 +127,7 @@ void SpriteBatch::beginTileBatch(const glm::mat4 &projection,
     return;
 
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
   tile_shader_->use();
   tile_shader_->setMat4("uMVP", projection_);
@@ -130,6 +136,7 @@ void SpriteBatch::beginTileBatch(const glm::mat4 &projection,
   tile_shader_->setInt("uUseSSBO", lut.usesSSBO() ? 1 : 0);
   tile_shader_->setVec4("uGlobalTint", glm::vec4(1.0f));
   tile_shader_->setVec4("uPlaceholderColor", glm::vec4(0.0f));
+  uploadOverlayUniforms(*tile_shader_);
 
   if (lut.usesSSBO()) {
     lut.bind(0);
@@ -166,6 +173,8 @@ void SpriteBatch::queueArenaChunk(GLuint slab_vbo, uint32_t base_instance,
                            (void *)(4 * sizeof(float) + sizeof(uint32_t)));
     glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
                           (void *)(4 * sizeof(float) + 2 * sizeof(uint32_t)));
+    glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
+                           (void *)offsetof(TileInstance, house_id));
   }
 
   if (mdi_renderer_.getCommandCount() >=
@@ -221,6 +230,9 @@ void SpriteBatch::flushArenaDraws() {
       glVertexAttribPointer(
           4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
           (void *)(base_bytes + 4 * sizeof(float) + 2 * sizeof(uint32_t)));
+      glVertexAttribIPointer(
+          6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
+          (void *)(base_bytes + offsetof(TileInstance, house_id)));
       glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
                               static_cast<GLsizei>(cmd.instanceCount));
       draw_call_count_++;

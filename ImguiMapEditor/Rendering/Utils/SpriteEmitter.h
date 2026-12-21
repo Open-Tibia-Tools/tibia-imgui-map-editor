@@ -42,7 +42,8 @@ public:
   // Emit sprite using UV coordinates (AtlasRegion)
   // Used for immediate rendering or legacy caching
   inline void emit(float x, float y, float w, float h, const AtlasRegion &region,
-                   float r, float g, float b, float a) {
+                   float r, float g, float b, float a, uint32_t flags = 0,
+                   uint32_t house_id = 0) {
     if (cache_) {
       cache_->push_back({.x = x,
                          .y = y,
@@ -56,31 +57,29 @@ public:
                          .g = g,
                          .b = b,
                          .a = a,
-                         .atlas_layer = static_cast<float>(region.atlas_index)});
+                         .atlas_layer = static_cast<float>(region.atlas_index),
+                         .flags = flags,
+                         .house_id = house_id});
     } else {
-      batch_.draw(x, y, w, h, region, r, g, b, a);
+      batch_.draw(x, y, w, h, region, r, g, b, a, flags, house_id);
     }
   }
 
-  // Emit sprite using Sprite ID
-  // Used for ID-based caching (new architecture)
-  // Note: SpriteBatch doesn't support direct ID drawing yet (needs AtlasManager
-  // lookup) So for immediate mode, callers might still need to look up region.
-  // However, ItemRenderer logic usually handles the lookup if no tile cache is
-  // present.
   inline void emitById(float x, float y, float w, float h, uint32_t sprite_id,
-                       float r, float g, float b, float a) {
+                       float r, float g, float b, float a, uint32_t flags = 0,
+                       uint32_t house_id = 0) {
     if (tile_cache_) {
       tile_cache_->push_back({.x = x,
                               .y = y,
                               .w = w,
                               .h = h,
                               .sprite_id = sprite_id,
-                              .flags = 0,
+                              .flags = flags,
                               .r = r,
                               .g = g,
                               .b = b,
-                              .a = a});
+                              .a = a,
+                              .house_id = house_id});
     }
   }
 

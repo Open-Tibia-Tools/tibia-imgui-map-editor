@@ -35,8 +35,14 @@ struct ViewSettings {
   bool animate_creatures = true; // Animate creatures in-place on tiles
   bool show_blocking = false;    // Pathing overlay
   bool show_special_tiles = true; // PZ, PVPZONE, etc.
+  bool show_zones = true;        // OTBM 5 / TFS zones overlay
   bool always_show_zones = false; // Always show zones regardless of selection
   bool show_houses = false;
+  bool ext_house_shader = true;  // Extended house shader (walls/items + polish)
+  bool ext_pathing_shader = true; // Extended pathing shader (stripes + walls/items)
+  bool show_technical_items = true; // Invisible stairs/walk/block/light indicators
+  bool show_invalid_tiles = true;   // Invalid ground/item indicator tiles
+  bool show_invalid_zones = true;   // Preserved opaque OTBM tile data indicator
   bool highlight_items = false;
   bool highlight_locked_doors = true;
   bool show_invalid_items = false; // Red overlay on items with invalid IDs
@@ -59,7 +65,7 @@ struct ViewSettings {
   int preview_client_ambient_percent = 0;  // 0..100 preview ambient floor percent
   int preview_ambient_light = 255;         // Legacy compat (0 = dark, 255 = full bright)
 
-  // === Placeholders (menu only, no rendering yet) ===
+  // === Windows & Additional Overlays ===
   bool show_minimap_window = false;
   bool show_minimap_view_box = true; // White camera viewport box on minimap
   bool show_as_minimap = false;      // Main canvas renders flat minimap colors

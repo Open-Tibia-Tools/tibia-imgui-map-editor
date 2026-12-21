@@ -98,6 +98,7 @@ public:
     uint32_t getClientVersion() const { return client_version_; }
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
+    Domain::ItemDataSource getDataSource() const { return data_source_; }
 
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
     Domain::ItemDefinitionStore& getMutableItemDefinitionStore() { return item_store_; }

@@ -14,6 +14,8 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
   spdlog::info("  - sprite_manager: {}", sprite_manager ? "valid" : "null");
 
   auto renderer = std::make_unique<MapRenderer>(client_data, sprite_manager);
+  renderer->setTechnicalItemRegistry(technical_items_);
+  renderer->setCurrentHouseId(current_house_id_);
   spdlog::info(
       "[RenderingManager] MapRenderer constructed, calling initialize()...");
   renderer->initialize();
@@ -25,12 +27,31 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
 void RenderingManager::setRenderer(std::unique_ptr<MapRenderer> renderer,
                                    Services::SpriteManager *sprite_manager) {
   renderer_ = std::move(renderer);
+  if (renderer_) {
+    renderer_->setTechnicalItemRegistry(technical_items_);
+    renderer_->setCurrentHouseId(current_house_id_);
+  }
   spdlog::info("RenderingManager: Renderer set ({})",
                renderer_ ? "valid" : "null");
 
   // NOTE: Cache invalidation on sprite load is NOT wired here.
   // Instead, chunks with missing sprites should not be marked as cached.
   // See ChunkRenderingStrategy::generateCachedChunk for the fix.
+}
+
+void RenderingManager::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *tech_items) {
+  technical_items_ = tech_items;
+  if (renderer_) {
+    renderer_->setTechnicalItemRegistry(tech_items);
+  }
+}
+
+void RenderingManager::setCurrentHouseId(uint32_t house_id) {
+  current_house_id_ = house_id;
+  if (renderer_) {
+    renderer_->setCurrentHouseId(house_id);
+  }
 }
 
 void RenderingManager::invalidateCache() {

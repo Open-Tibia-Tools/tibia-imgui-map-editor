@@ -25,7 +25,13 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   animate_creatures = config.get<bool>("view.animate_creatures", true);
   show_blocking = config.get<bool>("view.show_blocking", false);
   show_special_tiles = config.get<bool>("view.show_special_tiles", true);
+  show_zones = config.get<bool>("view.show_zones", true);
   show_houses = config.get<bool>("view.show_houses", false);
+  ext_house_shader = config.get<bool>("view.ext_house_shader", true);
+  ext_pathing_shader = config.get<bool>("view.ext_pathing_shader", true);
+  show_technical_items = config.get<bool>("view.show_technical_items", true);
+  show_invalid_tiles = config.get<bool>("view.show_invalid_tiles", true);
+  show_invalid_zones = config.get<bool>("view.show_invalid_zones", true);
   highlight_items = config.get<bool>("view.highlight_items", false);
   highlight_locked_doors =
       config.get<bool>("view.highlight_locked_doors", true);
@@ -94,7 +100,13 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.animate_creatures", animate_creatures);
   config.set("view.show_blocking", show_blocking);
   config.set("view.show_special_tiles", show_special_tiles);
+  config.set("view.show_zones", show_zones);
   config.set("view.show_houses", show_houses);
+  config.set("view.ext_house_shader", ext_house_shader);
+  config.set("view.ext_pathing_shader", ext_pathing_shader);
+  config.set("view.show_technical_items", show_technical_items);
+  config.set("view.show_invalid_tiles", show_invalid_tiles);
+  config.set("view.show_invalid_zones", show_invalid_zones);
   config.set("view.highlight_items", highlight_items);
   config.set("view.highlight_locked_doors", highlight_locked_doors);
   config.set("view.show_invalid_items", show_invalid_items);

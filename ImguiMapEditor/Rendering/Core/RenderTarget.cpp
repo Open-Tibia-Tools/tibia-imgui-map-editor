@@ -57,7 +57,7 @@ void RenderTarget::beginPass(const glm::vec4 &clear_color) {
 
 void RenderTarget::enableBlending() {
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 }
 
 void RenderTarget::disableBlending() { glDisable(GL_BLEND); }

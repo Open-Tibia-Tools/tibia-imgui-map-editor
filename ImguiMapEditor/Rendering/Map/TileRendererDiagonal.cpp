@@ -143,6 +143,9 @@ void TileRenderer::queueChunk(
             slot.ground_color, item_count, topmost_is_border);
       }
       slot.item_alpha = base_item_alpha;
+      slot.meta = TileRenderMeta{
+          tile.getHouseId(), tile.isHouseTile(),
+          tileHasNonTechBlocking(tile, client_data_, technical_items_)};
       slot.in_selection_bounds =
           selection_provider_ && has_selection_ &&
           (slot.tile_x >= sel_min_x_ && slot.tile_x <= sel_max_x_ &&
@@ -256,7 +259,7 @@ void TileRenderer::queueChunk(
                                  slot.tile_x, slot.tile_y, floor_z, anim_ticks,
                                  slot.ground_color, alpha, is_ground_selected,
                                  view_settings_, missing_sprites,
-                                 &slot.elevation);
+                                 &slot.elevation, &slot.meta);
         }
       }
       for (size_t i = 0; i < slot.bottom_count; ++i) {
@@ -265,7 +268,7 @@ void TileRenderer::queueChunk(
             slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
             slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
             missing_sprites, &slot.elevation, slot.hook_south, slot.hook_east,
-            slot.check_tooltips, &slot.tile_needs_tooltip);
+            slot.check_tooltips, &slot.tile_needs_tooltip, &slot.meta);
       }
     }
 
@@ -279,7 +282,7 @@ void TileRenderer::queueChunk(
             slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z, anim_ticks,
             slot.ground_color, slot.item_alpha, isItemSelected, view_settings_,
             missing_sprites, &slot.elevation, slot.hook_south, slot.hook_east,
-            slot.check_tooltips, &slot.tile_needs_tooltip);
+            slot.check_tooltips, &slot.tile_needs_tooltip, &slot.meta);
       }
     }
 
@@ -306,27 +309,41 @@ void TileRenderer::queueChunk(
               slot.screen_y, size, slot.tile_x, slot.tile_y, floor_z,
               anim_ticks, slot.ground_color, slot.item_alpha, isItemSelected,
               view_settings_, missing_sprites, &slot.elevation, slot.hook_south,
-              slot.hook_east, slot.check_tooltips, &slot.tile_needs_tooltip);
+              slot.hook_east, slot.check_tooltips, &slot.tile_needs_tooltip,
+              &slot.meta);
         }
       }
       for (size_t i = 0; i < slot.on_top_count; ++i) {
         const auto &entry = diag_on_top_cache_[slot.on_top_begin + i];
-        TileColor item_color = slot.ground_color;
-        if (isItemSelected(entry.stack_index)) {
-          item_color.r *= 0.5f;
-          item_color.g *= 0.5f;
-          item_color.b *= 0.5f;
+        const bool is_sel = isItemSelected(entry.stack_index);
+        const auto tech =
+            classifyTechnicalItem(entry.type, client_data_, technical_items_);
+        if (tech != Core::TileIndicatorType::None) {
+          item_renderer_.queueIndicator(slot.screen_x, slot.screen_y, size,
+                                        tech, slot.item_alpha, is_sel);
+        } else {
+          TileColor item_color = slot.ground_color;
+          if (is_sel) {
+            item_color.r *= 0.5f;
+            item_color.g *= 0.5f;
+            item_color.b *= 0.5f;
+          }
+          const uint32_t rf = buildSpriteRenderFlags(
+              false, false, entry.type->isBlocking(), slot.meta.is_house_tile,
+              is_sel);
+          item_renderer_.queueWithColor(
+              entry.type, slot.screen_x, slot.screen_y, size, slot.tile_x,
+              slot.tile_y, floor_z, anim_ticks, missing_sprites, item_color.r,
+              item_color.g, item_color.b, slot.item_alpha, nullptr, entry.item,
+              0, slot.hook_south, slot.hook_east, rf, slot.meta.house_id);
         }
-        item_renderer_.queueWithColor(
-            entry.type, slot.screen_x, slot.screen_y, size, slot.tile_x,
-            slot.tile_y, floor_z, anim_ticks, missing_sprites, item_color.r,
-            item_color.g, item_color.b, slot.item_alpha, nullptr, entry.item, 0,
-            slot.hook_south, slot.hook_east);
         if (slot.check_tooltips && !slot.tile_needs_tooltip &&
             OverlayCollector::needsTooltip(entry.item)) {
           slot.tile_needs_tooltip = true;
         }
       }
+      emitTilePostIndicators(emitter_, *slot.tile, slot.screen_x, slot.screen_y,
+                             size, alpha);
       if (slot.tile_needs_tooltip && overlay_collector) {
         overlay_collector->addTooltip(slot.tile, slot.screen_x, slot.screen_y);
       }

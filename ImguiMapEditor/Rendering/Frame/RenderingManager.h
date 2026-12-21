@@ -16,6 +16,7 @@ class RenderState;
 namespace Services {
 class ClientDataService;
 class SpriteManager;
+class TechnicalItemRegistry;
 } // namespace Services
 } // namespace MapEditor
 
@@ -44,6 +45,10 @@ public:
    */
   void setRenderer(std::unique_ptr<MapRenderer> renderer,
                    Services::SpriteManager *sprite_manager = nullptr);
+
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items);
+  void setCurrentHouseId(uint32_t house_id);
 
   /**
    * Get non-owning pointer to renderer. May be null.
@@ -78,6 +83,8 @@ public:
 
 private:
   std::unique_ptr<MapRenderer> renderer_;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  uint32_t current_house_id_ = 0;
 
   // Render states for all active sessions, keyed by SessionID
   std::unordered_map<SessionID, std::unique_ptr<RenderState>> session_states_;
