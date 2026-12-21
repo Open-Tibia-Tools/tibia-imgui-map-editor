@@ -83,6 +83,12 @@ public:
     virtual void regenerate() {}
 
     /**
+     * Mark preview dirty without changing any random nonce/seed.
+     * Used when deterministic parameters (variation, thickness, direction) change.
+     */
+    virtual void invalidate() { regenerate(); }
+
+    /**
      * Get the current deterministic seed used by the preview.
      * Providers that use seeded randomness should return the seed
      * so that the placement operation produces the exact same result

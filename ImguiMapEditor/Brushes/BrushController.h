@@ -137,7 +137,8 @@ public:
   bool canRotateItemAt(const Domain::Position &pos,
                        const Domain::Item *preferredItem = nullptr) const;
   bool rotateItemAt(const Domain::Position &pos,
-                    const Domain::Item *preferredItem = nullptr);
+                    const Domain::Item *preferredItem = nullptr,
+                    bool backwards = false);
   bool canSwitchDoorAt(const Domain::Position &pos,
                        const Domain::Item *preferredItem = nullptr) const;
   bool switchDoorAt(const Domain::Position &pos,
@@ -164,6 +165,7 @@ public:
    */
   void refreshPreviewProvider();
   void refreshPreviewOnly();
+  void invalidatePreview();
 
   /**
    * Check if a brush is currently selected.
@@ -213,6 +215,7 @@ public:
    */
   bool applyBrush(const Domain::Position &pos);
   bool applyBrush(const Domain::Position &pos, uint32_t modifiers);
+  bool floodFillAt(const Domain::Position &pos);
 
   /**
    * Erase at a position using current brush.

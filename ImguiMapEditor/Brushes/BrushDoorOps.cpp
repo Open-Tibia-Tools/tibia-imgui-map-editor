@@ -1,9 +1,11 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
 #include "Brushes/Helpers/DoorResolveUtils.h"
+#include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Services/ItemRotationUtils.h"
 #include "Types/DoorBrush.h"
 #include "Types/WallBrush.h"
 
@@ -108,13 +110,14 @@ BrushController::getDoorOpenStateAt(const Domain::Position &pos,
     return std::nullopt;
   }
 
-  auto *tile = const_cast<Domain::Tile *>(map_->getTile(pos));
+  const auto *tile = map_->getTile(pos);
   const auto resolved = resolveDoorTarget(tile, registry_, preferredItem);
   if (!resolved.wallBrush || !resolved.item) {
     return std::nullopt;
   }
 
-  if (const auto door = resolved.wallBrush->findDoorForItem(resolved.item->getServerId())) {
+  if (const auto door = resolved.wallBrush->findDoorForItem(
+          static_cast<uint16_t>(resolved.item->getServerId()))) {
     return door->isOpen;
   }
 
@@ -128,44 +131,123 @@ bool BrushController::canRotateItemAt(const Domain::Position &pos,
   }
 
   const auto *tile = map_->getTile(pos);
+  if (registry_) {
+    const auto doorTarget = resolveDoorTarget(tile, registry_, preferredItem);
+    if (doorTarget.wallBrush && doorTarget.item) {
+      return true;
+    }
+  }
   const auto *item = resolveTileItem(tile, preferredItem);
   const auto *type = item ? item->getType() : nullptr;
   return type && type->rotateTo != 0;
 }
 
 bool BrushController::rotateItemAt(const Domain::Position &pos,
-                                   const Domain::Item *preferredItem) {
+                                   const Domain::Item *preferredItem,
+                                   bool backwards) {
   if (!map_ || !historyManager_) {
     return false;
   }
 
   auto *tile = map_->getTile(pos);
-  auto *item = resolveMutableTileItem(tile, preferredItem);
-  const auto *type = item ? item->getType() : nullptr;
-  if (!tile || !item || !type || type->rotateTo == 0) {
+  if (!tile) {
     return false;
   }
 
-  historyManager_->beginOperation("Rotate item",
-                                  Domain::History::ActionType::Other, nullptr);
-  historyManager_->recordTileAndNeighborsBefore(map_, pos);
+  auto resolveItemType = [this](const Domain::Item *item)
+      -> const Domain::ItemType * {
+    if (!item) {
+      return nullptr;
+    }
+    if (const auto *t = item->getType()) {
+      return t;
+    }
+    return clientData_ ? clientData_->getItemTypeByServerId(
+                             static_cast<uint16_t>(item->getServerId()))
+                       : nullptr;
+  };
 
-  const auto rotatedId = type->rotateTo;
-  item->setServerId(rotatedId);
-  if (clientData_) {
-    if (const auto *rotatedType = clientData_->getItemTypeByServerId(rotatedId)) {
+  auto applyItemRotate = [this, &pos, tile, backwards, &resolveItemType](
+                             Domain::Item *item, const char *desc) -> bool {
+    const auto *type = resolveItemType(item);
+    if (!type) {
+      return false;
+    }
+    const uint16_t rotatedId = Services::resolveRotateTarget(
+        clientData_, *type, static_cast<uint16_t>(item->getServerId()),
+        backwards);
+    if (rotatedId == 0) {
+      return false;
+    }
+    const Domain::ItemType *rotatedType = nullptr;
+    if (clientData_) {
+      rotatedType = clientData_->getItemTypeByServerId(rotatedId);
+      if (!rotatedType) {
+        return false;
+      }
+    }
+
+    historyManager_->beginOperation(desc, Domain::History::ActionType::Other,
+                                    nullptr);
+    historyManager_->recordTileAndNeighborsBefore(map_, pos);
+
+    item->setServerId(rotatedId);
+    if (rotatedType) {
       item->setType(rotatedType);
       item->setClientId(rotatedType->client_id);
-    } else {
-      item->setType(nullptr);
-      item->setClientId(0);
+    }
+
+    tile->markDirty();
+    historyManager_->endOperation(map_, nullptr);
+    notifyTilesMutated({pos});
+    return true;
+  };
+
+  if (preferredItem) {
+    if (canSwitchDoorAt(pos, preferredItem)) {
+      return switchDoorAt(pos, preferredItem);
+    }
+    auto *item = resolveMutableTileItem(tile, preferredItem);
+    return item && applyItemRotate(item, "Rotate item");
+  }
+
+  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend();
+       ++it) {
+    if (!*it) {
+      continue;
+    }
+    if (canSwitchDoorAt(pos, it->get())) {
+      return switchDoorAt(pos, it->get());
+    }
+    if (applyItemRotate(it->get(), "Rotate item")) {
+      return true;
     }
   }
 
-  tile->markDirty();
-  historyManager_->endOperation(map_, nullptr);
-  notifyTilesMutated({pos});
-  return true;
+  if (auto *ground = tile->getGround()) {
+    if (applyItemRotate(ground, "Rotate ground")) {
+      return true;
+    }
+  }
+
+  if (auto *creature = tile->getCreature()) {
+    const int32_t oldDir = ((creature->direction % 4) + 4) % 4;
+    const int32_t newDir = (oldDir + (backwards ? 3 : 1)) % 4;
+    if (newDir == oldDir) {
+      return false;
+    }
+    historyManager_->beginOperation("Rotate creature",
+                                    Domain::History::ActionType::Other,
+                                    nullptr);
+    historyManager_->recordTileBefore(pos, tile);
+    creature->direction = newDir;
+    tile->markDirty();
+    historyManager_->endOperation(map_, nullptr);
+    notifyTilesMutated({pos});
+    return true;
+  }
+
+  return false;
 }
 
 DoorBrush *BrushController::getDoorBrushForType(DoorType type) const {

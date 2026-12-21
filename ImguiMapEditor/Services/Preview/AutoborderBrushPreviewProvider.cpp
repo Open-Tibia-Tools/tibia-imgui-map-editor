@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -24,6 +25,70 @@ void appendTileItems(PreviewTileData &previewTile, const Domain::Tile &tile) {
       continue;
     }
     previewTile.addItem(item->getServerId(), item->getCount());
+  }
+}
+
+void appendFallbackFootprintPreview(
+    const Brushes::IBrush *brush, const Domain::ChunkedMap *map,
+    const Domain::Position &anchor,
+    const std::vector<Domain::Position> &positions,
+    std::vector<PreviewTileData> &tiles, PreviewBounds &bounds) {
+  if (!brush || !map) {
+    return;
+  }
+
+  constexpr uint32_t kOptionalBorderColor = 0x80D7C45A;
+  const auto type = brush->getType();
+
+  if (type == Brushes::BrushType::OptionalBorder) {
+    tiles.reserve(positions.size());
+    for (const auto &pos : positions) {
+      PreviewTileData previewTile(pos.x - anchor.x, pos.y - anchor.y,
+                                  pos.z - anchor.z);
+      previewTile.zone_color = kOptionalBorderColor;
+      bounds.expand(previewTile.relativePosition);
+      tiles.push_back(std::move(previewTile));
+    }
+    return;
+  }
+
+  if (type != Brushes::BrushType::WallDecoration &&
+      type != Brushes::BrushType::Ground && type != Brushes::BrushType::Wall &&
+      type != Brushes::BrushType::Carpet && type != Brushes::BrushType::Table) {
+    return;
+  }
+
+  const uint16_t fallbackId = brush->getPreviewItemId();
+  tiles.reserve(positions.size());
+  for (const auto &pos : positions) {
+    PreviewTileData previewTile(pos.x - anchor.x, pos.y - anchor.y,
+                                pos.z - anchor.z);
+    if (const auto *t = map->getTile(pos)) {
+      if (type == Brushes::BrushType::Ground) {
+        if (t->getGround() && brush->ownsItem(t->getGround())) {
+          previewTile.addItem(t->getGround()->getServerId(),
+                              t->getGround()->getCount());
+        } else if (fallbackId != 0) {
+          previewTile.addItem(fallbackId);
+        }
+      } else {
+        for (const auto &item : t->getItems()) {
+          if (item && brush->ownsItem(item.get())) {
+            previewTile.addItem(item->getServerId(), item->getCount());
+          }
+        }
+        if (previewTile.empty() && fallbackId != 0) {
+          previewTile.addItem(fallbackId);
+        }
+      }
+    } else if (fallbackId != 0) {
+      previewTile.addItem(fallbackId);
+    }
+
+    if (!previewTile.empty()) {
+      bounds.expand(previewTile.relativePosition);
+      tiles.push_back(std::move(previewTile));
+    }
   }
 }
 
@@ -154,15 +219,8 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   Brushes::DrawContext::AltGroundReplaceState altReplace;
   if (brush_->getType() == Brushes::BrushType::Ground &&
       (modifiers_ & Brushes::Modifiers::Alt) != 0 && registry_) {
-    altReplace.active = true;
-    if (const auto *anchorTile = map_->getTile(anchor_);
-        anchorTile && anchorTile->hasGround()) {
-      altReplace.emptyOnly = false;
-      altReplace.replaceBrush =
-          Brushes::GroundBrush::resolveGroundBrush(*registry_, *anchorTile);
-    } else {
-      altReplace.emptyOnly = true;
-    }
+    altReplace = Brushes::Types::captureAltGroundReplaceState(
+        registry_, map_->getTile(anchor_));
     intent.context.isDragging = true;
     intent.context.altReplace = &altReplace;
   }
@@ -210,6 +268,10 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
         tiles_.push_back(std::move(previewTile));
       }
     }
+    if (tiles_.empty()) {
+      appendFallbackFootprintPreview(brush_, map_, anchor_, intent.positions,
+                                     tiles_, bounds_);
+    }
     return;
   }
 
@@ -230,6 +292,10 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
 
     bounds_.expand(previewTile.relativePosition);
     tiles_.push_back(std::move(previewTile));
+  }
+  if (tiles_.empty()) {
+    appendFallbackFootprintPreview(brush_, map_, anchor_, intent.positions,
+                                   tiles_, bounds_);
   }
 }
 

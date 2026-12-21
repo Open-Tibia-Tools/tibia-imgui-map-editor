@@ -3,16 +3,53 @@
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
+#include "Types/BrushUtils.h"
 #include "Types/DoodadBrush.h"
 #include "Types/DoodadPlacementPlanner.h"
+#include "Types/EraserBrush.h"
+#include "Types/GroundBrush.h"
+#include "Types/RawBrush.h"
 #include "Types/WallBrush.h"
+#include "Domain/ItemType.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
 
+namespace {
+
+bool isAltGroundReplaceBrush(const IBrush *brush,
+                             const Services::ClientDataService *clientData) {
+  if (!brush) {
+    return false;
+  }
+  if (brush->getType() == BrushType::Ground) {
+    return true;
+  }
+  if (brush->getType() == BrushType::Raw) {
+    const auto *rawBrush = dynamic_cast<const RawBrush *>(brush);
+    if (!rawBrush) {
+      return false;
+    }
+    const Domain::ItemType *type = rawBrush->getCachedType();
+    if (!type && clientData) {
+      type = clientData->getItemTypeByServerId(rawBrush->getItemId());
+    }
+    return type && type->isGround();
+  }
+  return false;
+}
+
+} // namespace
+
 void BrushController::paintExpandedCenter(const Domain::Position &center,
                                           uint32_t modifiers) {
+  if (map_ && isAltGroundReplaceBrush(currentBrush_, clientData_) &&
+      (modifiers & Modifiers::Alt) != 0 && !altReplaceState_.active) {
+    altReplaceState_ =
+        Types::captureAltGroundReplaceState(registry_, map_->getTile(center));
+  }
   const auto expanded = getBrushPositionsForCenter(center);
   paintRecordedPositions(expanded, modifiers);
 }
@@ -48,6 +85,8 @@ bool BrushController::eraseRecordedPositions(
   }
 
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
+    const bool isRaw = currentBrush_->getType() == BrushType::Raw;
+    auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
     std::vector<Domain::Position> mutated;
     mutated.reserve(intent.positions.size());
     for (const auto &pos : intent.positions) {
@@ -55,9 +94,20 @@ bool BrushController::eraseRecordedPositions(
       if (!tile) {
         continue;
       }
-      historyManager_->recordTileAndNeighborsBefore(map_, pos);
-      currentBrush_->undraw(*map_, tile);
-      mutated.push_back(pos);
+      if (isRaw) {
+        historyManager_->recordTileBefore(pos, tile);
+      } else {
+        historyManager_->recordTileAndNeighborsBefore(map_, pos);
+      }
+      if (eraserBrush) {
+        if (eraserBrush->applyErase(*tile, intent.context, true)) {
+          map_->markChanged();
+          mutated.push_back(pos);
+        }
+      } else {
+        currentBrush_->undraw(*map_, tile, intent.context);
+        mutated.push_back(pos);
+      }
     }
     if (!mutated.empty()) {
       notifyTilesMutated(mutated);
@@ -74,6 +124,13 @@ void BrushController::eraseExpandedCenter(const Domain::Position &center) {
 }
 
 void BrushController::continueGroundLikeStroke(const Domain::Position &pos) {
+  if (!strokeEraseMode_ && map_ &&
+      isAltGroundReplaceBrush(currentBrush_, clientData_) &&
+      (strokeModifiers_ & Modifiers::Alt) != 0 && !altReplaceState_.active) {
+    altReplaceState_ =
+        Types::captureAltGroundReplaceState(registry_, map_->getTile(pos));
+  }
+
   auto linePositions = !lastStrokePos_.has_value()
                            ? std::vector<Domain::Position>{pos}
                            : getLinePositions(lastStrokePos_.value(), pos);
@@ -118,11 +175,15 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
                            ? std::vector<Domain::Position>{pos}
                            : getLinePositions(lastStrokePos_.value(), pos);
 
+  const bool collapseWallFootprint =
+      !strokeEraseMode_ && altPressed && currentBrush_ &&
+      (currentBrush_->getType() == BrushType::Wall ||
+       currentBrush_->getType() == BrushType::WallDecoration);
   std::vector<Domain::Position> newPositions;
   for (const auto &linePos : linePositions) {
-    std::vector<Domain::Position> footprint = (strokeEraseMode_ || !altPressed)
-                                                  ? getBrushPositionsForCenter(linePos)
-                                                  : std::vector<Domain::Position>{linePos};
+    std::vector<Domain::Position> footprint = collapseWallFootprint
+                                                  ? std::vector<Domain::Position>{linePos}
+                                                  : getBrushPositionsForCenter(linePos);
     for (const auto &p : footprint) {
       auto key = std::make_tuple(p.x, p.y, p.z);
       if (!paintedPositions_.contains(key)) {
@@ -171,15 +232,19 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
       paintedPositions_.insert(std::make_tuple(p.x, p.y, p.z));
       historyManager_->recordTileAndNeighborsBefore(map_, p);
       if (strokeEraseMode_) {
-        currentBrush_->undraw(*map_, map_->getTile(p));
+        if (auto *tile = map_->getTile(p)) {
+          currentBrush_->undraw(*map_, tile, intent.context);
+        }
       } else {
         paintTileDirect(p, strokeModifiers_, false);
       }
     }
     if (!brushSettingsService_ || brushSettingsService_->getAutoBorder()) {
-      for (const auto &p : intent.positions) {
+      if (currentBrush_->getType() == BrushType::Wall) {
         if (auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_)) {
-          wallBrush->rebuildAround(*map_, p);
+          for (const auto &p : intent.positions) {
+            wallBrush->rebuildAround(*map_, p);
+          }
         }
       }
     }
@@ -224,6 +289,10 @@ void BrushController::continueDoodadLikeStroke(const Domain::Position &pos) {
 
   for (const auto &linePos : getLinePositions(lastStrokePos_.value(), pos)) {
     if (linePos == lastStrokePos_.value()) {
+      continue;
+    }
+    if (paintedPositions_.contains(
+            std::make_tuple(linePos.x, linePos.y, linePos.z))) {
       continue;
     }
     if (strokeEraseMode_) {

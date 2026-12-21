@@ -5,10 +5,6 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadPlacementPlanner.h"
 #include "Brushes/Types/DoodadRedoBorderPlanner.h"
-#include "Brushes/Types/CarpetBrush.h"
-#include "Brushes/Types/GroundBrush.h"
-#include "Brushes/Types/TableBrush.h"
-#include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -16,85 +12,104 @@
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <cstdint>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace MapEditor::Brushes {
 
-namespace {
-
-void rebuildTileWithBrush(Domain::ChunkedMap &map,
-                          const Domain::Position &position, IBrush *brush) {
-  if (auto *groundBrush = dynamic_cast<GroundBrush *>(brush)) {
-    groundBrush->rebuildTile(map, position);
-  } else if (auto *wallBrush = dynamic_cast<WallBrush *>(brush)) {
-    wallBrush->rebuildTile(map, position);
-  }
-}
-
-void rebuildBrushesAtPosition(Domain::ChunkedMap &map, BrushRegistry &registry,
-                              const Domain::Position &position) {
-  const auto *tile = map.getTile(position);
-  if (!tile) {
-    return;
-  }
-
-  std::unordered_set<const IBrush *> rebuiltBrushes;
-  const auto rebuildBrush = [&](const Domain::Item *item) {
-    if (!item) {
-      return;
-    }
-
-    // Resolve owner metadata
-    if (const auto ownerId = item->getOwnerBrushId(); ownerId != InvalidBrushId) {
-      if (auto *brush = registry.getBrushById(ownerId)) {
-        if (rebuiltBrushes.insert(brush).second) {
-          rebuildTileWithBrush(map, position, brush);
-        }
-      }
-    }
-
-    // Resolve legacy item bindings
-    for (auto *brush : registry.getBrushesForItem(item->getServerId())) {
-      if (!brush || !rebuiltBrushes.insert(brush).second) {
-        continue;
-      }
-
-      rebuildTileWithBrush(map, position, brush);
-    }
-  };
-
-  if (tile->getGround()) {
-    rebuildBrush(tile->getGround());
-  }
-
-  for (const auto &item : tile->getItems()) {
-    rebuildBrush(item.get());
-  }
-}
-
-void recordRedoBorderTouch(
-    std::vector<DoodadRedoBorderTouch> &touches,
-    std::unordered_map<Domain::Position, size_t> &touchIndexes,
-    const Domain::Position &position, const Domain::ItemType *itemType) {
-  const auto [it, inserted] = touchIndexes.emplace(position, touches.size());
-  if (inserted) {
-    touches.push_back({.position = position});
-  }
-
-  auto &touch = touches[it->second];
-  if (itemType && itemType->isGround()) {
-    touch.placedGround = true;
-  } else if (itemType && itemType->isWall()) {
-    touch.placedWall = true;
-  }
-}
-
-} // namespace
-
 DoodadBrush::DoodadBrush(std::string name, uint32_t lookId,
                          BrushRegistry &registry, bool draggable)
     : BrushBase(std::move(name), lookId, draggable), registry_(registry) {}
+
+size_t DoodadBrush::getTotalVariants() const noexcept {
+  if (alternatives_.size() > 1) {
+    return alternatives_.size();
+  }
+  if (alternatives_.size() == 1) {
+    const auto &alt = alternatives_.front();
+    return alt.getSingleItems().size() + alt.getComposites().size();
+  }
+  return 0;
+}
+
+DoodadBrush::DoodadLayout
+DoodadBrush::buildVariantLayout(size_t variantIndex, int anchorX,
+                                int anchorY) const {
+  DoodadLayout layout;
+  if (alternatives_.size() != 1) {
+    return layout;
+  }
+  const auto &alt = alternatives_.front();
+  const auto &singles = alt.getSingleItems();
+  const auto &composites = alt.getComposites();
+  const size_t total = singles.size() + composites.size();
+  if (total == 0) {
+    return layout;
+  }
+
+  auto buildSingleLayout = [&](const SingleItem &s) {
+    if (s.itemId != 0) {
+      Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
+      tile.addItem(s.itemId, static_cast<uint16_t>(s.subtype));
+      layout.push_back(std::move(tile));
+    }
+    return layout;
+  };
+
+  auto buildCompositeLayout = [&](const CompositeItem &comp) {
+    for (const auto &offset : comp.tiles) {
+      Services::Preview::PreviewTileData tile(anchorX + offset.dx,
+                                              anchorY + offset.dy, offset.dz);
+      for (const auto &item : offset.items) {
+        if (item.itemId != 0) {
+          tile.addItem(item.itemId, static_cast<uint16_t>(item.subtype));
+        }
+      }
+      if (!tile.items.empty()) {
+        auto existing = std::find_if(
+            layout.begin(), layout.end(),
+            [&tile](const Services::Preview::PreviewTileData &c) {
+              return c.relativePosition == tile.relativePosition;
+            });
+        if (existing == layout.end()) {
+          layout.push_back(std::move(tile));
+        } else {
+          existing->items.insert(existing->items.end(), tile.items.begin(),
+                                 tile.items.end());
+        }
+      }
+    }
+    return layout;
+  };
+
+  size_t remaining = variantIndex % total;
+  // Order positive-chance entries first, followed by zero-chance entries,
+  // so default variant 0 never picks a chance="0" item when a positive one exists.
+  for (const auto &s : singles) {
+    if (s.chance > 0) {
+      if (remaining == 0) return buildSingleLayout(s);
+      --remaining;
+    }
+  }
+  for (const auto &comp : composites) {
+    if (comp.chance > 0) {
+      if (remaining == 0) return buildCompositeLayout(comp);
+      --remaining;
+    }
+  }
+  for (const auto &s : singles) {
+    if (s.chance == 0) {
+      if (remaining == 0) return buildSingleLayout(s);
+      --remaining;
+    }
+  }
+  for (const auto &comp : composites) {
+    if (comp.chance == 0) {
+      if (remaining == 0) return buildCompositeLayout(comp);
+      --remaining;
+    }
+  }
+  return layout;
+}
 
 void DoodadBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
@@ -105,56 +120,12 @@ void DoodadBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   const auto plan =
       buildPlacementPlan(tile->getPosition(), ctx.brushSettings,
                          static_cast<size_t>(ctx.variation), &map,
-                         true);
+                         ctx.forcePlace);
   if (plan.layout.empty()) {
     return;
   }
 
   applyPlacementPlan(map, tile->getPosition(), plan, ctx);
-}
-
-void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, {});
-}
-
-void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
-                         EraseOptions options) {
-  if (!tile) {
-    return;
-  }
-
-  bool removedAny = false;
-  DoodadRedoBorderTouch redoTouch{.position = tile->getPosition()};
-  auto groundOptions = options;
-  groundOptions.preserveComplexItems = false;
-  if (tile->getGround() &&
-      shouldEraseDoodadItem(tile->getGround(), groundOptions)) {
-    redoTouch.placedGround = true;
-    tile->removeGround();
-    removedAny = true;
-  }
-
-  removedAny = tile->removeItemsIf([this, &redoTouch, options](const Domain::Item *item) {
-                 if (!shouldEraseDoodadItem(item, options)) {
-                   return false;
-                 }
-                 const auto *itemType = item->getType();
-                 if (itemType && itemType->isWall()) {
-                   redoTouch.placedWall = true;
-                 }
-                 return true;
-               }) > 0 ||
-               removedAny;
-
-  if (!removedAny || !redoBorders_) {
-    return;
-  }
-
-  const auto redoPositions = buildDoodadRedoBorderPositions(
-      std::span<const DoodadRedoBorderTouch>(&redoTouch, 1));
-  for (const auto &position : redoPositions) {
-    rebuildBrushesAtPosition(map, registry_, position);
-  }
 }
 
 bool DoodadBrush::ownsItem(const Domain::Item *item) const {
@@ -168,7 +139,7 @@ bool DoodadBrush::ownsItem(const Domain::Item *item) const {
     return brushId != InvalidBrushId && ownerBrushId == brushId;
   }
 
-  return ownedItemIds_.contains(item->getServerId());
+  return ownedItemIds_.contains(static_cast<uint16_t>(item->getServerId()));
 }
 
 void DoodadBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
@@ -180,35 +151,6 @@ void DoodadBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
   std::sort(
       out.begin() + static_cast<std::vector<uint16_t>::difference_type>(start),
       out.end());
-}
-
-bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
-                                        EraseOptions options) const {
-  if (!item) {
-    return false;
-  }
-  if (options.preserveComplexItems && item->isComplex()) {
-    return false;
-  }
-  if (options.matchingBrushOnly) {
-    return ownsItem(item);
-  }
-
-  if (const auto ownerBrushId = item->getOwnerBrushId();
-      ownerBrushId != InvalidBrushId) {
-    if (auto *ownerBrush = registry_.getBrushById(ownerBrushId);
-        ownerBrush && ownerBrush->getType() == BrushType::Doodad) {
-      return true;
-    }
-  }
-
-  for (auto *brush : registry_.getBrushesForItem(item->getServerId())) {
-    if (brush && brush->getType() == BrushType::Doodad) {
-      return true;
-    }
-  }
-
-  return false;
 }
 
 void DoodadBrush::addAlternative(DoodadAlternative alternative) {
@@ -243,9 +185,10 @@ DoodadBrush::DoodadLayout
 DoodadBrush::buildPreviewTiles(const Domain::Position &anchor,
                                const Services::BrushSettingsService *brushSettings,
                                const Domain::ChunkedMap *map,
-                               std::optional<uint32_t> seed) const {
-  return buildPlacementLayout(anchor, brushSettings, activeVariation_, map, true,
-                              seed);
+                               std::optional<uint32_t> seed,
+                               bool forcePlace) const {
+  return buildPlacementLayout(anchor, brushSettings, activeVariation_, map,
+                              forcePlace, seed);
 }
 
 DoodadBrush::DoodadLayout
@@ -375,93 +318,6 @@ DoodadBrush::buildErasePlan(const Domain::Position &center,
   }
   plan.affectedPositions = Utils::dedupeAndSortPositions(std::move(plan.affectedPositions));
   return plan;
-}
-
-void DoodadBrush::applyPlacementLayout(Domain::ChunkedMap &map,
-                                       const Domain::Position &center,
-                                       const DoodadLayout &layout,
-                                       const DrawContext &ctx) const {
-  applyPlacementPlan(map, center, {.layout = layout}, ctx);
-}
-
-void DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
-                                     const Domain::Position &center,
-                                     const PlacementPlan &plan,
-                                     const DrawContext &ctx) const {
-  std::vector<DoodadRedoBorderTouch> redoTouches;
-  if (redoBorders_) {
-    redoTouches = plan.redoTouches;
-  }
-  const bool hasPlannedRedoTouches = !redoTouches.empty();
-  std::unordered_map<Domain::Position, size_t> fallbackRedoTouchIndexes;
-
-  for (const auto &layoutTile : plan.layout) {
-    const Domain::Position absolutePosition(
-        center.x + layoutTile.relativePosition.x,
-        center.y + layoutTile.relativePosition.y,
-        static_cast<int16_t>(center.z + layoutTile.relativePosition.z));
-    auto *targetTile = map.getOrCreateTile(absolutePosition);
-    if (!targetTile) {
-      continue;
-    }
-
-    if (removeOptionalBorder_ && targetTile->hasOptionalBorder()) {
-      targetTile->setOptionalBorder(false);
-      targetTile->markDirty();
-    }
-
-    for (const auto &previewItem : layoutTile.items) {
-      if (previewItem.itemId == 0) {
-        continue;
-      }
-
-      auto item = Types::createTypedItem(
-          ctx, static_cast<uint16_t>(previewItem.itemId),
-          previewItem.subtype != 0 ? std::optional<uint16_t>(previewItem.subtype)
-                                   : std::nullopt);
-      if (!item) {
-        continue;
-      }
-
-      const auto *itemType = item->getType();
-      if (redoBorders_ && !hasPlannedRedoTouches) {
-        recordRedoBorderTouch(redoTouches, fallbackRedoTouchIndexes,
-                              absolutePosition, itemType);
-      }
-
-      if (itemType && itemType->isGround()) {
-        targetTile->setGround(std::move(item));
-      } else {
-        if (itemType && itemType->isWall()) {
-          const auto serverId = item->getServerId();
-          const auto ownerBrushId = item->getOwnerBrushId();
-          targetTile->removeItemsIf([serverId, ownerBrushId](const Domain::Item *existing) {
-            if (!existing) {
-              return false;
-            }
-            const auto *existingType = existing->getType();
-            if (!existingType || !existingType->isWall()) {
-              return false;
-            }
-            if (existing->getServerId() == serverId) {
-              return true;
-            }
-            return ownerBrushId != InvalidBrushId &&
-                   existing->getOwnerBrushId() == ownerBrushId;
-          });
-        }
-        targetTile->addItem(std::move(item));
-      }
-    }
-  }
-
-  if (!redoBorders_) {
-    return;
-  }
-
-  for (const auto &position : buildDoodadRedoBorderPositions(redoTouches)) {
-    rebuildBrushesAtPosition(map, registry_, position);
-  }
 }
 
 const DoodadAlternative *DoodadBrush::selectAlternative(size_t preferredIndex) const {

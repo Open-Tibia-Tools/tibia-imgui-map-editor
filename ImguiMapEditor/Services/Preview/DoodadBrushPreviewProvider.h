@@ -29,7 +29,9 @@ public:
   PreviewBounds getBounds() const override;
   PreviewStyle getStyle() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  void updateModifiers(uint32_t modifiers) override;
   void regenerate() override;
+  void invalidate() override;
   std::optional<uint32_t> getCurrentSeed() const override;
 
 private:
@@ -49,6 +51,10 @@ private:
   mutable uint32_t currentSeed_ = 0;
   mutable size_t lastVariation_ = 0;
   mutable float lastThickness_ = -1.0f;
+  mutable bool lastUseCustomThickness_ = false;
+  mutable float lastCustomThicknessMod_ = -1.0f;
+  uint32_t modifiers_ = 0;
+  mutable bool lastForcePlace_ = false;
 };
 
 } // namespace MapEditor::Services::Preview

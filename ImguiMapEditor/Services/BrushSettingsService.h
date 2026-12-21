@@ -100,9 +100,29 @@ public:
   void setLockDoors(bool enabled);
   [[nodiscard]] bool getLockDoors() const { return lock_doors_; }
 
+  void setAutoAssignDoorId(bool enabled);
+  [[nodiscard]] bool getAutoAssignDoorId() const {
+    return auto_assign_door_id_;
+  }
+
   void setRandomizeDoodads(bool enabled);
   [[nodiscard]] bool getRandomizeDoodads() const {
     return randomize_doodads_;
+  }
+
+  void setUseCustomThickness(bool enabled);
+  [[nodiscard]] bool getUseCustomThickness() const {
+    return use_custom_thickness_;
+  }
+
+  void setCustomThicknessMod(float value);
+  [[nodiscard]] float getCustomThicknessMod() const {
+    return custom_thickness_mod_;
+  }
+
+  void setDoodadBrushEraseLike(bool enabled);
+  [[nodiscard]] bool getDoodadBrushEraseLike() const {
+    return doodad_brush_erase_like_;
   }
 
   void setEraserLeaveUniqueItems(bool enabled);
@@ -140,7 +160,11 @@ private:
   bool preview_border_ = true;
   bool auto_border_ = true;
   bool lock_doors_ = false;
+  bool auto_assign_door_id_ = true;
   bool randomize_doodads_ = false;
+  bool use_custom_thickness_ = false;
+  float custom_thickness_mod_ = 1.0f;
+  bool doodad_brush_erase_like_ = false;
   bool eraser_leave_unique_items_ = true;
   bool raw_like_simone_ = true;
   bool auto_create_spawn_ = false;

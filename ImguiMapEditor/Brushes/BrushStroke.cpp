@@ -6,6 +6,8 @@
 #include "Services/Preview/PreviewService.h"
 #include "Types/DoodadBrush.h"
 #include "Types/DoodadPlacementPlanner.h"
+#include "Types/DoorBrush.h"
+#include "Types/GroundBrush.h"
 #include "Types/WallBrush.h"
 #include <spdlog/spdlog.h>
 
@@ -219,6 +221,12 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
     return false;
   }
 
+  if (currentBrush_ && currentBrush_->getType() == BrushType::Door) {
+    if (!currentBrush_->canDraw(*map_, pos)) {
+      return false;
+    }
+  }
+
   Services::Autoborder::PlacementIntent intent;
   intent.brush = currentBrush_;
   intent.context = createDrawContext(modifiers, specialAction);
@@ -236,11 +244,26 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
     return true;
   }
 
-  paintedPositions_.insert(key);
-  historyManager_->recordTileAndNeighborsBefore(map_, pos);
+  if (currentBrush_ && currentBrush_->getType() == BrushType::Raw) {
+    historyManager_->recordTileBefore(pos, map_->getTile(pos));
+  } else {
+    historyManager_->recordTileAndNeighborsBefore(map_, pos);
+  }
+  const auto *beforeTile = map_->getTile(pos);
+  const auto beforeSnap = beforeTile ? beforeTile->clone() : nullptr;
   paintTileDirect(pos, modifiers, specialAction);
-  notifyTilesMutated({pos});
-  return true;
+  const auto *afterTile = map_->getTile(pos);
+  const bool mutated =
+      (beforeSnap == nullptr) != (afterTile == nullptr) ||
+      (beforeSnap && afterTile && !beforeSnap->hasSameState(afterTile));
+  if (currentBrush_ && currentBrush_->getType() == BrushType::Door && !mutated) {
+    return false;
+  }
+  paintedPositions_.insert(key);
+  if (mutated) {
+    notifyTilesMutated({pos});
+  }
+  return mutated;
 }
 
 bool BrushController::paintRecordedPositions(
@@ -252,14 +275,12 @@ bool BrushController::paintRecordedPositions(
 
   std::vector<Domain::Position> deduped;
   deduped.reserve(positions.size());
-  bool anyNew = false;
   for (const auto &pos : positions) {
-    if (paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z)).second) {
+    if (!paintedPositions_.contains(std::make_tuple(pos.x, pos.y, pos.z))) {
       deduped.push_back(pos);
-      anyNew = true;
     }
   }
-  if (!anyNew) {
+  if (deduped.empty()) {
     return false;
   }
 
@@ -272,13 +293,22 @@ bool BrushController::paintRecordedPositions(
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Applied) {
+    for (const auto &pos : intent.positions) {
+      paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+    }
     notifyTilesMutated(changedPositions);
     return true;
   }
 
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
+    const bool isRaw = currentBrush_->getType() == BrushType::Raw;
     for (const auto &pos : intent.positions) {
-      historyManager_->recordTileAndNeighborsBefore(map_, pos);
+      paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+      if (isRaw) {
+        historyManager_->recordTileBefore(pos, map_->getTile(pos));
+      } else {
+        historyManager_->recordTileAndNeighborsBefore(map_, pos);
+      }
       paintTileDirect(pos, modifiers, specialAction);
     }
     notifyTilesMutated(intent.positions);
@@ -319,10 +349,18 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   if (!tile) {
     return;
   }
+  if (const auto *doorBrush = dynamic_cast<const DoorBrush *>(currentBrush_);
+      doorBrush && !doorBrush->canUndraw(*map_, pos)) {
+    return;
+  }
 
   paintedPositions_.insert(key);
-  historyManager_->recordTileAndNeighborsBefore(map_, pos);
-  currentBrush_->undraw(*map_, tile);
+  if (currentBrush_->getType() == BrushType::Raw) {
+    historyManager_->recordTileBefore(pos, tile);
+  } else {
+    historyManager_->recordTileAndNeighborsBefore(map_, pos);
+  }
+  currentBrush_->undraw(*map_, tile, intent.context);
   notifyTilesMutated({pos});
 }
 
@@ -338,6 +376,7 @@ void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
     return;
   }
 
+  const bool forcePlace = Modifiers::isForcePlace(modifiers);
   std::optional<uint32_t> seed;
   if (previewService_) {
     seed = previewService_->getCurrentSeed();
@@ -345,11 +384,11 @@ void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
   if (!seed) {
     seed = DoodadPlacementPlanner::buildSeed(
         *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_),
-        true);
+        forcePlace);
   }
   const auto plan = doodadBrush->buildPlacementPlan(
       pos, brushSettingsService_, static_cast<size_t>(variation_), map_,
-      true, *seed);
+      forcePlace, *seed);
   if (plan.layout.empty()) {
     return;
   }
@@ -375,8 +414,9 @@ void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
   doodadBrush->applyPlacementPlan(*map_, pos, plan, ctx);
   notifyTilesMutated(plan.affectedPositions);
 
-  if (previewService_) {
-    previewService_->regenerate();
+  if (brushSettingsService_ &&
+      brushSettingsService_->getRandomizeDoodads()) {
+    cycleBrushVariation(1);
   }
 }
 
@@ -393,17 +433,24 @@ void BrushController::eraseDoodadRecordedPosition(const Domain::Position &pos,
   }
 
   const DoodadBrush::EraseOptions eraseOptions{
-      .matchingBrushOnly = true,
+      .matchingBrushOnly = brushSettingsService_ &&
+                           brushSettingsService_->getDoodadBrushEraseLike(),
       .preserveComplexItems =
           !brushSettingsService_ ||
           brushSettingsService_->getEraserLeaveUniqueItems()};
-  const auto forcePlace = (modifiers & Modifiers::Alt) != 0;
-  const auto seed = DoodadPlacementPlanner::buildSeed(
-      *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_),
-      forcePlace);
+  const auto forcePlace = Modifiers::isForcePlace(modifiers);
+  std::optional<uint32_t> seed;
+  if (previewService_) {
+    seed = previewService_->getCurrentSeed();
+  }
+  if (!seed) {
+    seed = DoodadPlacementPlanner::buildSeed(
+        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_),
+        forcePlace);
+  }
   const auto plan = doodadBrush->buildErasePlan(
       pos, brushSettingsService_, static_cast<size_t>(variation_), map_,
-      forcePlace, seed, eraseOptions);
+      forcePlace, *seed, eraseOptions);
   if (plan.positions.empty()) {
     return;
   }
@@ -413,27 +460,17 @@ void BrushController::eraseDoodadRecordedPosition(const Domain::Position &pos,
                                       map_->getTile(affectedPosition));
   }
 
-  auto key = std::make_tuple(pos.x, pos.y, pos.z);
-  paintedPositions_.insert(key);
-
-  bool mutated = false;
-  for (const auto &absolutePosition : plan.positions) {
-    auto absKey = std::make_tuple(absolutePosition.x, absolutePosition.y,
-                                  absolutePosition.z);
-    auto *tile = map_->getTile(absolutePosition);
-    if (!tile) {
-      continue;
-    }
-
-    paintedPositions_.insert(absKey);
-    doodadBrush->undraw(*map_, tile, eraseOptions);
-    mutated = true;
-  }
+  const bool autoBorder =
+      !brushSettingsService_ || brushSettingsService_->getAutoBorder();
+  const bool mutated =
+      doodadBrush->applyErasePlan(*map_, plan, eraseOptions, autoBorder);
   if (mutated) {
-    notifyTilesMutated(plan.affectedPositions);
-    if (previewService_) {
-      previewService_->regenerate();
+    paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+    for (const auto &absolutePosition : plan.positions) {
+      paintedPositions_.insert(std::make_tuple(
+          absolutePosition.x, absolutePosition.y, absolutePosition.z));
     }
+    notifyTilesMutated(plan.affectedPositions);
   }
 }
 

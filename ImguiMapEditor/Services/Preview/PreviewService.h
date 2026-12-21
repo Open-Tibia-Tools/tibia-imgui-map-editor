@@ -101,6 +101,11 @@ public:
     void regenerate();
 
     /**
+     * Invalidate active preview without changing any random nonce/seed.
+     */
+    void invalidate();
+
+    /**
      * Get the current deterministic seed from the active provider.
      * Providers that produce preview results deterministically from a seed
      * expose it here so placement code can reproduce the exact preview result.

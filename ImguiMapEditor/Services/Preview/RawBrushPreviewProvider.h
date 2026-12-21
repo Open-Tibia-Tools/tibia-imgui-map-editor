@@ -2,8 +2,15 @@
 #include "IPreviewProvider.h"
 
 namespace MapEditor {
+namespace Brushes {
+class BrushRegistry;
+}
+namespace Domain {
+class ChunkedMap;
+}
 namespace Services {
 class BrushSettingsService;
+class ClientDataService;
 } // namespace Services
 } // namespace MapEditor
 
@@ -29,7 +36,10 @@ public:
    */
   explicit RawBrushPreviewProvider(
       uint32_t itemId, uint16_t subtype = 0,
-      const BrushSettingsService *brushSettings = nullptr);
+      const BrushSettingsService *brushSettings = nullptr,
+      const Domain::ChunkedMap *map = nullptr,
+      const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
+      const ClientDataService *clientData = nullptr);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -37,6 +47,7 @@ public:
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  void updateModifiers(uint32_t modifiers) override;
   PreviewStyle getStyle() const override;
 
   // Regeneration support for brush size changes
@@ -46,6 +57,10 @@ private:
   uint32_t itemId_;
   uint16_t subtype_;
   const BrushSettingsService *brushSettings_ = nullptr;
+  const Domain::ChunkedMap *map_ = nullptr;
+  const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
+  const ClientDataService *clientData_ = nullptr;
+  uint32_t modifiers_ = 0;
   Domain::Position anchor_{0, 0, 0};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;

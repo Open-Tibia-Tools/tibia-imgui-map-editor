@@ -68,6 +68,12 @@ void PreviewService::regenerate() {
     }
 }
 
+void PreviewService::invalidate() {
+    if (provider_) {
+        provider_->invalidate();
+    }
+}
+
 std::optional<uint32_t> PreviewService::getCurrentSeed() const {
     if (provider_) {
         return provider_->getCurrentSeed();

@@ -1,4 +1,5 @@
 #include "CreaturePreviewProvider.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "Services/BrushSettingsService.h"
 #include <spdlog/spdlog.h>
 
@@ -6,8 +7,11 @@ namespace MapEditor::Services::Preview {
 
 CreaturePreviewProvider::CreaturePreviewProvider(
     const std::string &creatureName, const BrushSettingsService *brushSettings,
-    uint8_t direction)
-    : creatureName_(creatureName), brushSettings_(brushSettings), direction_(direction) {
+    uint8_t direction, const Brushes::CreatureBrush *brush)
+    : creatureName_(creatureName), brushSettings_(brushSettings),
+      brush_(brush), direction_(direction),
+      lastDirection_(brush ? static_cast<uint8_t>(brush->getVariation())
+                           : direction) {
   buildPreview();
   spdlog::debug("[CreaturePreviewProvider] Created for creature: {}",
                 creatureName);
@@ -23,7 +27,7 @@ Domain::Position CreaturePreviewProvider::getAnchorPosition() const {
 
 const std::vector<PreviewTileData> &CreaturePreviewProvider::getTiles() const {
   // Check for changes in brush settings before returning
-  if (checkSettingsChanged()) {
+  if (needsRegen_ || checkSettingsChanged()) {
     buildPreview();
     needsRegen_ = false;
   }
@@ -42,6 +46,10 @@ void CreaturePreviewProvider::regenerate() {
   needsRegen_ = false;
 }
 
+void CreaturePreviewProvider::invalidate() {
+  needsRegen_ = true;
+}
+
 void CreaturePreviewProvider::buildPreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds{};
@@ -49,6 +57,10 @@ void CreaturePreviewProvider::buildPreview() const {
   if (creatureName_.empty()) {
     return;
   }
+
+  const uint8_t effectiveDirection =
+      brush_ ? static_cast<uint8_t>(brush_->getVariation()) : direction_;
+  lastDirection_ = effectiveDirection;
 
   // Creature brush is always 1x1
   std::vector<std::pair<int, int>> offsets = {{0, 0}};
@@ -60,7 +72,7 @@ void CreaturePreviewProvider::buildPreview() const {
   for (const auto &[dx, dy] : offsets) {
     PreviewTileData tile(dx, dy, 0);
     tile.creature_name = creatureName_;
-    tile.creature_direction = direction_;
+    tile.creature_direction = effectiveDirection;
     tiles_.push_back(std::move(tile));
     bounds_.expand(dx, dy, 0);
   }
@@ -70,7 +82,9 @@ void CreaturePreviewProvider::buildPreview() const {
 }
 
 bool CreaturePreviewProvider::checkSettingsChanged() const {
-  return false;
+  const uint8_t effectiveDirection =
+      brush_ ? static_cast<uint8_t>(brush_->getVariation()) : direction_;
+  return effectiveDirection != lastDirection_;
 }
 
 } // namespace MapEditor::Services::Preview

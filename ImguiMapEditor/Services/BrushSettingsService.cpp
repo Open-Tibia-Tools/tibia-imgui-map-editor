@@ -1,6 +1,5 @@
 #include "BrushSettingsService.h"
 
-#include "Services/ConfigService.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,21 +8,6 @@ namespace MapEditor::Services {
 
 namespace {
 
-constexpr const char *kBrushShapeKey = "brush.shape";
-constexpr const char *kBrushSizeXKey = "brush.size_x";
-constexpr const char *kBrushSizeYKey = "brush.size_y";
-constexpr const char *kBrushExactKey = "brush.exact_size";
-constexpr const char *kBrushAspectLockedKey = "brush.aspect_locked";
-constexpr const char *kPreviewBorderKey = "brush.preview_border";
-constexpr const char *kAutoBorderKey = "brush.autoborder";
-constexpr const char *kLockDoorsKey = "brush.lock_doors";
-constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
-constexpr const char *kEraserLeaveUniqueItemsKey =
-    "brush.eraser_leave_unique_items";
-constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
-constexpr const char *kAutoCreateSpawnKey = "brush.auto_create_spawn";
-constexpr const char *kDefaultSpawnRadiusKey = "brush.default_spawn_radius";
-constexpr const char *kDefaultSpawnTimeKey = "brush.default_spawn_time";
 constexpr double kEllipseEpsilon = 0.005;
 
 [[nodiscard]] int computeSpan(int value, bool exact) {
@@ -326,11 +310,44 @@ void BrushSettingsService::setLockDoors(bool enabled) {
   notifyChanged();
 }
 
+void BrushSettingsService::setAutoAssignDoorId(bool enabled) {
+  if (auto_assign_door_id_ == enabled) {
+    return;
+  }
+  auto_assign_door_id_ = enabled;
+  notifyChanged();
+}
+
 void BrushSettingsService::setRandomizeDoodads(bool enabled) {
   if (randomize_doodads_ == enabled) {
     return;
   }
   randomize_doodads_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setUseCustomThickness(bool enabled) {
+  if (use_custom_thickness_ == enabled) {
+    return;
+  }
+  use_custom_thickness_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setCustomThicknessMod(float value) {
+  const float clamped = std::clamp(value, 0.0f, 1.0f);
+  if (custom_thickness_mod_ == clamped) {
+    return;
+  }
+  custom_thickness_mod_ = clamped;
+  notifyChanged();
+}
+
+void BrushSettingsService::setDoodadBrushEraseLike(bool enabled) {
+  if (doodad_brush_erase_like_ == enabled) {
+    return;
+  }
+  doodad_brush_erase_like_ = enabled;
   notifyChanged();
 }
 
@@ -374,48 +391,6 @@ void BrushSettingsService::setDefaultSpawnTime(int seconds) {
   }
   default_spawn_time_ = seconds;
   notifyChanged();
-}
-
-void BrushSettingsService::loadFromConfig(const ConfigService &config) {
-  const auto shapeName = config.get<std::string>(kBrushShapeKey, "square");
-  shape_ = shapeName == "circle" ? BrushShape::Circle : BrushShape::Square;
-  exact_ = config.get<bool>(kBrushExactKey, true);
-  aspect_locked_ = config.get<bool>(kBrushAspectLockedKey, true);
-  size_x_ = normalizeAxisValue(config.get<int>(kBrushSizeXKey, 1));
-  size_y_ = aspect_locked_
-                ? size_x_
-                : normalizeAxisValue(config.get<int>(kBrushSizeYKey, 1));
-  preview_border_ = config.get<bool>(kPreviewBorderKey, true);
-  auto_border_ = config.get<bool>(kAutoBorderKey, true);
-  lock_doors_ = config.get<bool>(kLockDoorsKey, false);
-  randomize_doodads_ = config.get<bool>(kRandomizeDoodadsKey, false);
-  eraser_leave_unique_items_ =
-      config.get<bool>(kEraserLeaveUniqueItemsKey, true);
-  raw_like_simone_ = config.get<bool>(kRawLikeSimoneKey, true);
-  auto_create_spawn_ = config.get<bool>(kAutoCreateSpawnKey, false);
-  default_spawn_radius_ =
-      std::clamp(config.get<int>(kDefaultSpawnRadiusKey, 3),
-                 MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
-  default_spawn_time_ =
-      std::clamp(config.get<int>(kDefaultSpawnTimeKey, 60), 0, 86400);
-  notifyChanged();
-}
-
-void BrushSettingsService::saveToConfig(ConfigService &config) const {
-  config.set(kBrushShapeKey, shape_ == BrushShape::Circle ? "circle" : "square");
-  config.set(kBrushSizeXKey, size_x_);
-  config.set(kBrushSizeYKey, size_y_);
-  config.set(kBrushExactKey, exact_);
-  config.set(kBrushAspectLockedKey, aspect_locked_);
-  config.set(kPreviewBorderKey, preview_border_);
-  config.set(kAutoBorderKey, auto_border_);
-  config.set(kLockDoorsKey, lock_doors_);
-  config.set(kRandomizeDoodadsKey, randomize_doodads_);
-  config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
-  config.set(kRawLikeSimoneKey, raw_like_simone_);
-  config.set(kAutoCreateSpawnKey, auto_create_spawn_);
-  config.set(kDefaultSpawnRadiusKey, default_spawn_radius_);
-  config.set(kDefaultSpawnTimeKey, default_spawn_time_);
 }
 
 int BrushSettingsService::normalizeAxisValue(int value) const {

@@ -114,15 +114,10 @@ std::optional<ResolvedBrushSelection> BrushController::selectGroundBrush(
     return std::nullopt;
   }
 
-  if (auto selection =
-          selectBrushById(tile.getGroundBrushId(), BrushPickMode::Ground)) {
-    return selection;
-  }
-
-  for (auto *brush : registry_->getBrushesForItem(tile.getGround()->getServerId())) {
-    if (brush && brush->getType() == BrushType::Ground) {
-      return makeSelection(brush, BrushPickMode::Ground);
-    }
+  if (const auto *resolved =
+          GroundBrush::resolveGroundBrush(*registry_, tile);
+      resolved && resolved->getType() == BrushType::Ground) {
+    return makeSelection(resolved, BrushPickMode::Ground);
   }
 
   return std::nullopt;
@@ -228,18 +223,11 @@ std::optional<ResolvedBrushSelection> BrushController::selectOptionalBorderBrush
     return selection;
   }
 
-  if (!tile.hasOptionalBorder() || !tile.hasGround() || !registry_) {
+  if (!tile.hasOptionalBorder() || !registry_) {
     return std::nullopt;
   }
 
-  for (auto *brush : registry_->getBrushesForItem(tile.getGround()->getServerId())) {
-    auto *groundBrush = dynamic_cast<GroundBrush *>(brush);
-    if (groundBrush && groundBrush->hasOptionalBorderRule()) {
-      return makeSelection(&optionalBorderBrush_,
-                           BrushPickMode::OptionalBorder);
-    }
-  }
-  return std::nullopt;
+  return makeSelection(&optionalBorderBrush_, BrushPickMode::OptionalBorder);
 }
 
 std::optional<ResolvedBrushSelection> BrushController::selectCollectionBrush(

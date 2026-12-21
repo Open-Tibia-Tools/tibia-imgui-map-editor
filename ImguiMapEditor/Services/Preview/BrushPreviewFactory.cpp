@@ -17,6 +17,7 @@
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WaypointBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
 #include "DoorBrushPreviewProvider.h"
@@ -66,8 +67,9 @@ BrushPreviewFactory::createProvider(
     spdlog::debug("[BrushPreviewFactory] Creating RawBrushPreviewProvider for "
                   "item {}",
                   rawBrush->getItemId());
-    return std::make_unique<RawBrushPreviewProvider>(rawBrush->getItemId(),
-                                                     previewSubtype, settings);
+    return std::make_unique<RawBrushPreviewProvider>(
+        rawBrush->getItemId(), previewSubtype, settings, map, registry,
+        clientData);
   }
 
   // Creature Brush -> CreaturePreviewProvider
@@ -78,7 +80,7 @@ BrushPreviewFactory::createProvider(
         creatureBrush->getName());
     return std::make_unique<CreaturePreviewProvider>(
         creatureBrush->getName(), settings,
-        static_cast<uint8_t>(creatureBrush->getVariation()));
+        static_cast<uint8_t>(creatureBrush->getVariation()), creatureBrush);
   }
 
   // Spawn Brush -> SpawnPreviewProvider (shows radius circle)
@@ -89,6 +91,13 @@ BrushPreviewFactory::createProvider(
 
   if (auto *groundBrush = dynamic_cast<const Brushes::GroundBrush *>(brush)) {
     (void)groundBrush;
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
+  }
+
+  if (auto *wallDecoBrush =
+          dynamic_cast<const Brushes::WallDecorationBrush *>(brush)) {
+    (void)wallDecoBrush;
     return std::make_unique<AutoborderBrushPreviewProvider>(
         brush, settings, map, registry, clientData);
   }
@@ -123,7 +132,8 @@ BrushPreviewFactory::createProvider(
   if (auto *optionalBrush =
           dynamic_cast<const Brushes::OptionalBorderBrush *>(brush)) {
     (void)optionalBrush;
-    return std::make_unique<ZoneBrushPreviewProvider>(kOptionalBorderColor, settings);
+    return std::make_unique<AutoborderBrushPreviewProvider>(
+        brush, settings, map, registry, clientData);
   }
 
   if (auto *houseExitBrush =

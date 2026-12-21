@@ -33,6 +33,8 @@ void BrushController::initialize(
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
+  eraserBrush_.setBrushRegistry(registry_);
+  eraserBrush_.setSettingsService(brushSettingsService_);
   spdlog::debug("[BrushController] Initialized with map, history manager, and "
                 "client data");
 }
@@ -62,6 +64,7 @@ void BrushController::setBrushRegistry(BrushRegistry *registry) {
   registry_->registerExternalBrush(&waypointBrush_);
   registry_->registerExternalBrush(&optionalBorderBrush_);
   optionalBorderBrush_.setBrushRegistry(registry_);
+  eraserBrush_.setBrushRegistry(registry_);
 
   normalDoorBrush_ = std::make_unique<DoorBrush>("Normal Door", 0,
                                                   DoorType::Normal, *registry_);
@@ -134,11 +137,12 @@ void BrushController::setBrushSettingsService(Services::BrushSettingsService *se
   }
   brushSettingsService_ = service;
   spawnBrush_.setSettingsService(service);
+  eraserBrush_.setSettingsService(service);
   if (brushSettingsService_) {
     settingsListenerId_ =
         brushSettingsService_->addSettingsChangedListener([this]() {
           if (previewService_) {
-            previewService_->regenerate();
+            previewService_->invalidate();
           }
         });
   }
@@ -147,6 +151,12 @@ void BrushController::setBrushSettingsService(Services::BrushSettingsService *se
 void BrushController::refreshPreviewOnly() {
   if (previewService_) {
     previewService_->regenerate();
+  }
+}
+
+void BrushController::invalidatePreview() {
+  if (previewService_) {
+    previewService_->invalidate();
   }
 }
 

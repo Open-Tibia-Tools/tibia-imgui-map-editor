@@ -3,6 +3,7 @@
 #include "BrushUtils.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -156,6 +157,13 @@ dedupeAndSort(std::vector<Domain::Position> positions) {
 
 } // namespace
 
+bool tileIsBlockingForDoodad(const Domain::Tile *tile) {
+  if (!tile || (!tile->hasGround() && tile->getItemCount() == 0)) {
+    return true;
+  }
+  return Types::tileHasBlockingContents(tile);
+}
+
 DoodadBrush::PlacementPlan DoodadPlacementPlanner::buildPlan(
     const Request &request) {
   uint32_t seedVal = request.seed ? *request.seed : buildSeed(request.brush, request.center, request.brushSettings, request.preferredVariation, request.forcePlace);
@@ -165,16 +173,33 @@ DoodadBrush::PlacementPlan DoodadPlacementPlanner::buildPlan(
   std::unordered_set<int64_t> occupiedAbs;
 
   for (const auto &tile : rawStamp) {
-    const auto absPos = absolutePosition(request.center, tile.relativePosition);
+    const int32_t absZ =
+        static_cast<int32_t>(request.center.z) + tile.relativePosition.z;
+    const Domain::Position absPos{
+        request.center.x + tile.relativePosition.x,
+        request.center.y + tile.relativePosition.y,
+        static_cast<int16_t>(absZ)};
+    if (absZ < Config::Map::MIN_FLOOR || absZ > Config::Map::MAX_FLOOR) {
+      plan.skipped.push_back(
+          {.position = absPos,
+           .reason = DoodadBrush::PlacementSkipReason::OutOfBounds});
+      continue;
+    }
 
     if (request.map) {
       const auto *targetTile = request.map->getTile(absPos);
-      if (!request.forcePlace && !request.brush.onBlocking_ && Types::tileHasBlockingContents(targetTile)) {
-        plan.skipped.push_back({.position = absPos, .reason = DoodadBrush::PlacementSkipReason::BlockingTile});
+      if (!request.forcePlace && !request.brush.onBlocking_ &&
+          tileIsBlockingForDoodad(targetTile)) {
+        plan.skipped.push_back(
+            {.position = absPos,
+             .reason = DoodadBrush::PlacementSkipReason::BlockingTile});
         continue;
       }
-      if (!request.brush.onDuplicate_ && request.brush.tileHasOwnItem(targetTile)) {
-        plan.skipped.push_back({.position = absPos, .reason = DoodadBrush::PlacementSkipReason::DuplicateOwnItem});
+      if (!request.forcePlace && !request.brush.onDuplicate_ &&
+          request.brush.tileHasOwnItem(targetTile)) {
+        plan.skipped.push_back(
+            {.position = absPos,
+             .reason = DoodadBrush::PlacementSkipReason::DuplicateOwnItem});
         continue;
       }
     }
@@ -205,21 +230,35 @@ DoodadPlacementPlanner::generateRawStamp(
     rng.seed(rd());
   }
 
-  const auto *alternative = brush.selectAlternative(preferredVariation);
+  const auto anchors = getAnchors(brush.isOneSize(), brushSettings);
+  const auto scatterMode = !brush.isOneSize() && anchors.size() > 1;
+  if (!scatterMode && brush.getAlternativeCount() == 1 &&
+      brush.getTotalVariants() > 1) {
+    const auto &[anchorX, anchorY] = anchors.front();
+    return brush.buildVariantLayout(preferredVariation, anchorX, anchorY);
+  }
+
+  const size_t altIndex = brush.getAlternativeCount() > 1
+                              ? (preferredVariation % brush.getAlternativeCount())
+                              : preferredVariation;
+  const auto *alternative = brush.selectAlternative(altIndex);
   if (!alternative) {
     return {};
   }
 
-  const auto anchors = getAnchors(brush.isOneSize(), brushSettings);
   const auto singleChance = totalSingleChance(*alternative);
   const auto compositeChance = totalCompositeChance(*alternative);
-  const auto scatterMode = !brush.isOneSize() && anchors.size() > 1;
+  const float effectiveThickness =
+      (brushSettings && brushSettings->getUseCustomThickness())
+          ? brushSettings->getCustomThicknessMod()
+          : brush.getThickness();
 
   DoodadBrush::DoodadLayout rawStamp;
   std::unordered_set<int64_t> occupied;
 
   if (scatterMode) {
-    const auto objectCount = calculateObjectCount(anchors.size(), brush.getThickness(), rng);
+    const auto objectCount =
+        calculateObjectCount(anchors.size(), effectiveThickness, rng);
     for (int objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
       const auto anchorIndex = WeightedSelection::randomRange(rng, 0, static_cast<uint32_t>(anchors.size() - 1));
       const auto &[anchorX, anchorY] = anchors[anchorIndex];

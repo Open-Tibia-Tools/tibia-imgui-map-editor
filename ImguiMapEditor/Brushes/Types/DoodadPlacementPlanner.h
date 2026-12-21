@@ -6,6 +6,8 @@
 
 namespace MapEditor::Brushes {
 
+[[nodiscard]] bool tileIsBlockingForDoodad(const Domain::Tile *tile);
+
 class DoodadPlacementPlanner {
 public:
   struct Request {

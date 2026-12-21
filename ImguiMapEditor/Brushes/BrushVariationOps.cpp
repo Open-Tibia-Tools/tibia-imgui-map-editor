@@ -1,7 +1,9 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/Map/GroundFloodFill.h"
 #include "Types/DoodadBrush.h"
+#include "Types/GroundBrush.h"
 #include "Types/RawBrush.h"
 
 namespace MapEditor::Brushes {
@@ -25,6 +27,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
 
   historyManager_->beginOperation("Brush: " + currentBrushName_,
                                   Domain::History::ActionType::Draw, nullptr);
+  altReplaceState_ = {};
   paintedPositions_.clear();
   lastStrokePos_.reset();
 
@@ -72,8 +75,12 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
     return false;
   }
 
-  Domain::Tile *tile = map_->getTile(pos);
-  if (!tile) {
+  const bool isMultiTile =
+      brushSettingsService_ &&
+      (getActionFamily() == BrushActionFamily::GroundLike ||
+       getActionFamily() == BrushActionFamily::WallLike) &&
+      getBrushPositionsForCenter(pos).size() > 1;
+  if (!isMultiTile && !map_->getTile(pos)) {
     return false;
   }
 
@@ -126,7 +133,7 @@ void BrushController::cycleBrushVariation(int delta) {
   if (currentBrush_->supportsUnboundedVariation()) {
     variation_ = std::max(0, variation_ + delta);
     currentBrush_->setVariation(static_cast<size_t>(variation_));
-    refreshPreviewOnly();
+    invalidatePreview();
     return;
   }
 
@@ -145,7 +152,7 @@ void BrushController::cycleBrushVariation(int delta) {
   }
 
   currentBrush_->setVariation(static_cast<size_t>(variation_));
-  refreshPreviewOnly();
+  invalidatePreview();
 }
 
 void BrushController::setBrushVariation(int variation) {
@@ -153,21 +160,48 @@ void BrushController::setBrushVariation(int variation) {
   if (currentBrush_) {
     currentBrush_->setVariation(static_cast<size_t>(variation_));
   }
-  refreshPreviewOnly();
+  invalidatePreview();
 }
 
 void BrushController::setBrushThickness(float thickness) {
+  const float clamped = std::clamp(thickness, 0.0f, 1.0f);
+  if (brushSettingsService_) {
+    brushSettingsService_->setUseCustomThickness(true);
+    brushSettingsService_->setCustomThicknessMod(clamped);
+    invalidatePreview();
+    return;
+  }
   if (auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_)) {
-    doodadBrush->setThickness(std::clamp(thickness, 0.0f, 1.0f));
-    refreshPreviewOnly();
+    doodadBrush->setThickness(clamped);
+    invalidatePreview();
   }
 }
 
 float BrushController::getBrushThickness() const {
+  if (brushSettingsService_ && brushSettingsService_->getUseCustomThickness()) {
+    return brushSettingsService_->getCustomThicknessMod();
+  }
   if (const auto *doodadBrush = dynamic_cast<const DoodadBrush *>(currentBrush_)) {
     return doodadBrush->getThickness();
   }
   return 1.0f;
+}
+
+bool BrushController::floodFillAt(const Domain::Position &pos) {
+  if (!map_ || !historyManager_ || !registry_ || !currentBrush_) {
+    return false;
+  }
+  const auto *groundBrush = dynamic_cast<const GroundBrush *>(currentBrush_);
+  if (!groundBrush) {
+    return false;
+  }
+  auto ctx = createDrawContext(0, false);
+  const auto result = Services::Map::applyGroundFloodFill(
+      *map_, *historyManager_, autoborderEngine_, *groundBrush, pos, ctx);
+  if (result.applied) {
+    notifyTilesMutated(result.changed_positions);
+  }
+  return result.applied;
 }
 
 void BrushController::adjustBrushSize(int delta) {
