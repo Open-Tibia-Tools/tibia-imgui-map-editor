@@ -331,8 +331,8 @@ void testAnimatedItemsFlagsGhostClearAndTabs() {
   Rendering::ChunkRenderingStrategy::Context ctx_house(state, ticks0, missing, rendered, 7, 0.0f, *chunk7, vkey, false);
   strategy.renderCached(*chunk7, ctx_house);
   batch.endTileBatch(); glFinish();
-  require(countPixelDiffs(phase_images[0], fbo_c.readPixels()) > 0, "House/PZ tint change did not update cached pixels");
-  std::cout << "[PASS] Tile flag / house / spawn dirty invalidation\n";
+  require(countPixelDiffs(phase_images[0], fbo_c.readPixels()) == 0, "Legacy PZ/house tint leaked into cached VBO pixels");
+  std::cout << "[PASS] Tile flag / house / spawn dirty invalidation (no baked PZ tint)\n";
 
   // 3. GhostFloorRenderer + TerrainPass shared view_key zero-thrashing check
   Rendering::MapRenderer map_renderer(nullptr, &sm);

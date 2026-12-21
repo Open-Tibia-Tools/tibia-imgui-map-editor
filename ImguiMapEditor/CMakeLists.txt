@@ -260,6 +260,7 @@ set(IO_SOURCES
 
 set(SERVICES_SOURCES
     Utils/SpriteUtils.cpp
+    Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
     Services/ConfigService.cpp
     Services/BrushSettingsService.cpp
@@ -271,6 +272,7 @@ set(SERVICES_SOURCES
     Services/ClientAssetDetectorOps.cpp
     Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
+    Services/ClientDataServiceCreatures.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemFactory.cpp
@@ -493,6 +495,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionOverlayMagicWand.cpp
     Presentation/Overlays/StatusOverlay.cpp
+    Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
@@ -708,6 +711,7 @@ add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
 add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
+add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core brush io ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)

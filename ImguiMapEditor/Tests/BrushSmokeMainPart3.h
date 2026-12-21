@@ -200,6 +200,8 @@
             "spawn reselection did not activate the spawn brush");
 
     const MapEditor::Domain::Position zonePos{44, 20, 7};
+    controller.setBrush(groundBrush);
+    require(controller.applyBrush(zonePos), "zone test ground paint failed");
     controller.activatePZBrush();
     require(controller.applyBrush(zonePos), "zone brush paint failed");
     auto *zoneTile = map.getTile(zonePos);
