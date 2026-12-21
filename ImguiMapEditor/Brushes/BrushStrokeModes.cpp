@@ -99,6 +99,7 @@ bool BrushController::eraseRecordedPositions(
       } else {
         historyManager_->recordTileAndNeighborsBefore(map_, pos);
       }
+      recordSpecialBrushBefore(pos, true);
       if (eraserBrush) {
         if (eraserBrush->applyErase(*tile, intent.context, true)) {
           map_->markChanged();

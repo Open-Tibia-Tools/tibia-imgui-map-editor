@@ -5,13 +5,15 @@ namespace MapEditor::Services::Preview {
 
 ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
     uint32_t color, const BrushSettingsService *brushSettings,
-    bool singleTileOnly)
+    bool singleTileOnly, Core::TileIndicatorType indicator)
     : color_(color), brushSettings_(brushSettings),
-      singleTileOnly_(singleTileOnly) {
+      singleTileOnly_(singleTileOnly), indicator_(indicator) {
   buildPreview();
 }
 
-bool ZoneBrushPreviewProvider::isActive() const { return color_ != 0; }
+bool ZoneBrushPreviewProvider::isActive() const {
+  return color_ != 0 || indicator_ != Core::TileIndicatorType::None;
+}
 
 Domain::Position ZoneBrushPreviewProvider::getAnchorPosition() const {
   return anchor_;
@@ -53,7 +55,7 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   bounds_ = PreviewBounds();
   needsRegen_ = false;
 
-  if (color_ == 0) {
+  if (color_ == 0 && indicator_ == Core::TileIndicatorType::None) {
     cachedOffsets_.clear();
     return;
   }
@@ -71,10 +73,11 @@ void ZoneBrushPreviewProvider::buildPreview() const {
 
   cachedOffsets_ = offsets;
 
-  // Create a preview tile for each offset with zone color
+  // Create a preview tile for each offset with zone color / indicator
   for (const auto &[dx, dy] : offsets) {
     PreviewTileData tile(dx, dy, 0);
     tile.zone_color = color_;
+    tile.indicator_type = indicator_;
     tiles_.push_back(std::move(tile));
 
     bounds_.expand(dx, dy, 0);

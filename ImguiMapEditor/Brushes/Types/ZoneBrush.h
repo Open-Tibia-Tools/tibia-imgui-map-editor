@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Brushes/Core/IBrush.h"
+#include <cstdint>
+#include <string>
+
+namespace MapEditor::Services {
+class ZoneToolRegistry;
+}
+
+namespace MapEditor::Brushes {
+
+/**
+ * Brush delegating draw/undraw to Services::ZoneToolRegistry for the active
+ * map's pluggable zone system (Canary / TFS / custom).
+ */
+class ZoneBrush : public IBrush {
+public:
+  ZoneBrush() = default;
+  ~ZoneBrush() override = default;
+
+  [[nodiscard]] const std::string &getName() const override { return name_; }
+  [[nodiscard]] BrushType getType() const override { return BrushType::Zone; }
+  [[nodiscard]] uint32_t getLookId() const override { return 0; }
+  [[nodiscard]] bool isDraggable() const override { return true; }
+
+  [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos) const override;
+  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+            const DrawContext &ctx) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+
+  void setZoneToolRegistry(Services::ZoneToolRegistry *registry) noexcept {
+    toolRegistry_ = registry;
+  }
+  void setZoneId(uint16_t zoneId, std::string label = {});
+  [[nodiscard]] uint16_t getZoneId() const noexcept { return activeZoneId_; }
+
+private:
+  Services::ZoneToolRegistry *toolRegistry_ = nullptr;
+  uint16_t activeZoneId_ = 0;
+  std::string name_ = "Zone";
+};
+
+} // namespace MapEditor::Brushes

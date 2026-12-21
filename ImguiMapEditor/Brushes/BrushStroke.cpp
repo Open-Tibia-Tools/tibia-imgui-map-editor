@@ -116,6 +116,7 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
   case BrushType::Ground:
   case BrushType::OptionalBorder:
   case BrushType::Flag:
+  case BrushType::Zone:
   case BrushType::House:
   case BrushType::Eraser:
   case BrushType::Raw:
@@ -133,6 +134,7 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
   case BrushType::Spawn:
   case BrushType::HouseExit:
   case BrushType::Waypoint:
+  case BrushType::TownTemple:
   case BrushType::Placeholder:
     return BrushActionFamily::PointLike;
   }
@@ -221,7 +223,10 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
     return false;
   }
 
-  if (currentBrush_ && currentBrush_->getType() == BrushType::Door) {
+  if (currentBrush_ &&
+      (currentBrush_->getType() == BrushType::Door ||
+       currentBrush_->getType() == BrushType::TownTemple ||
+       currentBrush_->getType() == BrushType::HouseExit)) {
     if (!currentBrush_->canDraw(*map_, pos)) {
       return false;
     }
@@ -249,11 +254,14 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
   } else {
     historyManager_->recordTileAndNeighborsBefore(map_, pos);
   }
+  recordSpecialBrushBefore(pos, false);
   const auto *beforeTile = map_->getTile(pos);
   const auto beforeSnap = beforeTile ? beforeTile->clone() : nullptr;
+  const uint32_t revBefore = map_->getRevision();
   paintTileDirect(pos, modifiers, specialAction);
   const auto *afterTile = map_->getTile(pos);
   const bool mutated =
+      (map_->getRevision() != revBefore) ||
       (beforeSnap == nullptr) != (afterTile == nullptr) ||
       (beforeSnap && afterTile && !beforeSnap->hasSameState(afterTile));
   if (currentBrush_ && currentBrush_->getType() == BrushType::Door && !mutated) {
@@ -263,6 +271,7 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
   if (mutated) {
     notifyTilesMutated({pos});
   }
+  finishSpecialBrushAfter(mutated);
   return mutated;
 }
 
@@ -309,6 +318,7 @@ bool BrushController::paintRecordedPositions(
       } else {
         historyManager_->recordTileAndNeighborsBefore(map_, pos);
       }
+      recordSpecialBrushBefore(pos, false);
       paintTileDirect(pos, modifiers, specialAction);
     }
     notifyTilesMutated(intent.positions);
@@ -360,6 +370,7 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   } else {
     historyManager_->recordTileAndNeighborsBefore(map_, pos);
   }
+  recordSpecialBrushBefore(pos, true);
   currentBrush_->undraw(*map_, tile, intent.context);
   notifyTilesMutated({pos});
 }

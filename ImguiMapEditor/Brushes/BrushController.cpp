@@ -62,6 +62,8 @@ void BrushController::setBrushRegistry(BrushRegistry *registry) {
   registry_->registerExternalBrush(&houseBrush_);
   registry_->registerExternalBrush(&houseExitBrush_);
   registry_->registerExternalBrush(&waypointBrush_);
+  registry_->registerExternalBrush(&townTempleBrush_);
+  registry_->registerExternalBrush(&zoneBrush_);
   registry_->registerExternalBrush(&optionalBorderBrush_);
   optionalBorderBrush_.setBrushRegistry(registry_);
   eraserBrush_.setBrushRegistry(registry_);
@@ -97,6 +99,10 @@ void BrushController::setBrush(IBrush *brush) {
   if (!brush) {
     clearBrush();
     return;
+  }
+
+  if (currentBrush_ == &townTempleBrush_ && brush != &townTempleBrush_) {
+    townTempleBrush_.cancelPendingPick();
   }
 
   if (currentBrush_ && currentBrush_ != brush) {
@@ -186,6 +192,10 @@ void BrushController::refreshPreviewProvider() {
 }
 
 void BrushController::clearBrush() {
+  if (currentBrush_ == &townTempleBrush_) {
+    townTempleBrush_.cancelPendingPick();
+  }
+
   if (currentBrush_) {
     lastBrushSelection_ = captureCurrentSelection();
   }
@@ -221,6 +231,10 @@ bool BrushController::toggleSelectionTool() {
 void BrushController::activateSpawnBrush() {
   setBrush(&spawnBrush_);
   spdlog::info("[BrushController] Spawn brush activated");
+}
+
+void BrushController::setZoneToolRegistry(Services::ZoneToolRegistry *registry) {
+  zoneBrush_.setZoneToolRegistry(registry);
 }
 
 std::optional<uint32_t> BrushController::getCurrentItemId() const {
@@ -271,6 +285,10 @@ bool BrushController::applyResolvedSelection(
     waypointBrush_.setWaypointName(*selection.waypointName);
   }
 
+  if (selection.brush == &zoneBrush_ && selection.zoneId.has_value()) {
+    zoneBrush_.setZoneId(*selection.zoneId);
+  }
+
   variation_ = std::max(0, selection.variation);
   if (selection.brush) {
     selection.brush->setVariation(static_cast<size_t>(variation_));
@@ -304,6 +322,10 @@ ResolvedBrushSelection BrushController::captureCurrentSelection() const {
 
   if (currentBrush_ == &waypointBrush_) {
     selection.waypointName = waypointBrush_.getWaypointName();
+  }
+
+  if (currentBrush_ == &zoneBrush_) {
+    selection.zoneId = zoneBrush_.getZoneId();
   }
 
   return selection;

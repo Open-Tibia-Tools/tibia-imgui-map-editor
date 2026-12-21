@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/TileIndicatorTypes.h"
 #include "IPreviewProvider.h"
 #include <cstdint>
 
@@ -11,20 +12,15 @@ class BrushSettingsService;
 namespace MapEditor::Services::Preview {
 
 /**
- * Preview provider for zone brushes (Flag, Eraser, House, Waypoint).
- * Shows colored overlay squares based on brush size/shape.
+ * Preview provider for zone/utility brushes (Flag, Eraser, House, Waypoint,
+ * TownTemple, Zone). Shows colored overlay squares and optional tile indicator.
  */
 class ZoneBrushPreviewProvider : public IPreviewProvider {
 public:
-  /**
-   * Create zone brush preview with specified overlay color.
-   * @param color ARGB color for overlay (e.g., 0x8000FF00 for semi-transparent
-   * green)
-   * @param brushSettings Brush settings service for size/shape
-   */
-  explicit ZoneBrushPreviewProvider(uint32_t color,
-                                    const BrushSettingsService *brushSettings,
-                                    bool singleTileOnly = false);
+  explicit ZoneBrushPreviewProvider(
+      uint32_t color, const BrushSettingsService *brushSettings,
+      bool singleTileOnly = false,
+      Core::TileIndicatorType indicator = Core::TileIndicatorType::None);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -39,6 +35,7 @@ private:
   uint32_t color_;
   const BrushSettingsService *brushSettings_ = nullptr;
   bool singleTileOnly_ = false;
+  Core::TileIndicatorType indicator_ = Core::TileIndicatorType::None;
   Domain::Position anchor_{0, 0, 0};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;

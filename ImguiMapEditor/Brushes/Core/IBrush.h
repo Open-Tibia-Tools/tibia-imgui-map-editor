@@ -46,7 +46,9 @@ enum class BrushType {
   House,          // House zone assignment
   HouseExit,      // House exit point
   Waypoint,       // Named waypoints
+  TownTemple,     // Town temple position placement / modal pick
   Flag,           // Zone flags (PZ, noPVP, etc.)
+  Zone,           // Pluggable zone assignment (Canary / TFS / custom)
   OptionalBorder, // Gravel/mountain optional borders
   Eraser,         // Removes items
   Placeholder     // For missing/undefined brushes

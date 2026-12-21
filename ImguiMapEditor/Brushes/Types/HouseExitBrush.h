@@ -11,6 +11,8 @@ public:
   BrushType getType() const override { return BrushType::HouseExit; }
   bool isDraggable() const override { return false; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
+  [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos) const override;
 
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;

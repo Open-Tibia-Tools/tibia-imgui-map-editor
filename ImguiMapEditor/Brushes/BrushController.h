@@ -1,4 +1,5 @@
 #pragma once
+#include "Brushes/BrushPickTypes.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/FlagBrush.h"
@@ -7,7 +8,9 @@
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
+#include "Brushes/Types/TownTempleBrush.h"
 #include "Brushes/Types/WaypointBrush.h"
+#include "Brushes/Types/ZoneBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Position.h"
@@ -32,6 +35,7 @@ class Item;
 namespace MapEditor::Services {
 class ClientDataService;
 class BrushSettingsService;
+class ZoneToolRegistry;
 namespace Preview {
 class PreviewService;
 class BrushPreviewFactory;
@@ -39,43 +43,6 @@ class BrushPreviewFactory;
 } // namespace MapEditor::Services
 
 namespace MapEditor::Brushes {
-
-enum class BrushPickMode : uint8_t {
-  Smart,
-  Raw,
-  Ground,
-  Doodad,
-  Collection,
-  Door,
-  Wall,
-  Carpet,
-  Table,
-  Creature,
-  Spawn,
-  House,
-  HouseExit,
-  Waypoint,
-  OptionalBorder,
-  ProtectionZone,
-  NoPvp,
-  NoLogout,
-  PvpZone
-};
-
-struct ResolvedBrushSelection {
-  IBrush *brush = nullptr;
-  BrushPickMode mode = BrushPickMode::Smart;
-  std::string displayName;
-  int variation = 0;
-  std::optional<uint16_t> rawItemId;
-  std::optional<uint32_t> houseId;
-  std::optional<uint32_t> houseExitHouseId;
-  std::optional<std::string> waypointName;
-
-  [[nodiscard]] bool isValid() const noexcept {
-    return brush != nullptr || rawItemId.has_value();
-  }
-};
 
 // Callback type for notifying when brush becomes active (to clear selection)
 using OnBrushActivatedCallback = std::function<void()>;
@@ -317,6 +284,15 @@ public:
   void activateWaypointBrush() { setBrush(&waypointBrush_); }
   WaypointBrush *getWaypointBrush() { return &waypointBrush_; }
 
+  void activateTownTempleBrush() { setBrush(&townTempleBrush_); }
+  TownTempleBrush *getTownTempleBrush() { return &townTempleBrush_; }
+  const TownTempleBrush *getTownTempleBrush() const { return &townTempleBrush_; }
+
+  void setZoneToolRegistry(Services::ZoneToolRegistry *registry);
+  void activateZoneBrush() { setBrush(&zoneBrush_); }
+  ZoneBrush *getZoneBrush() { return &zoneBrush_; }
+  const ZoneBrush *getZoneBrush() const { return &zoneBrush_; }
+
   void activateOptionalBorderBrush() { setBrush(&optionalBorderBrush_); }
   OptionalBorderBrush *getOptionalBorderBrush() { return &optionalBorderBrush_; }
 
@@ -384,8 +360,10 @@ private:
   HouseBrush houseBrush_;
   HouseExitBrush houseExitBrush_;
 
-  // Waypoint brush instance
+  // Waypoint / TownTemple / Zone brush instances
   WaypointBrush waypointBrush_;
+  TownTempleBrush townTempleBrush_;
+  ZoneBrush zoneBrush_;
   OptionalBorderBrush optionalBorderBrush_;
   std::unique_ptr<DoorBrush> normalDoorBrush_;
   std::unique_ptr<DoorBrush> normalAltDoorBrush_;
@@ -463,6 +441,8 @@ private:
   void paintTileDirect(const Domain::Position &pos, uint32_t modifiers,
                        bool specialAction = false);
   void notifyTilesMutated(const std::vector<Domain::Position> &positions) const;
+  void recordSpecialBrushBefore(const Domain::Position &pos, bool eraseMode);
+  void finishSpecialBrushAfter(bool mutated);
   void resetStrokeState();
   [[nodiscard]] ResolvedBrushSelection captureCurrentSelection() const;
   bool applyResolvedSelection(const ResolvedBrushSelection &selection);

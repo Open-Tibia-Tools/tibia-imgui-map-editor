@@ -15,9 +15,13 @@
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
 #include "Brushes/Types/TableBrush.h"
+#include "Brushes/Types/TownTempleBrush.h"
 #include "Brushes/Types/WaypointBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
+#include "Brushes/Types/ZoneBrush.h"
+#include "Core/TileIndicatorTypes.h"
+#include "Domain/Zones/TileZoneStoreBase.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
 #include "DoorBrushPreviewProvider.h"
@@ -31,12 +35,32 @@
 
 namespace {
 
-constexpr uint32_t kOptionalBorderColor = 0x80D7C45A;
-constexpr uint32_t kHouseExitColor = 0x80FFAA44;
 constexpr uint32_t kFlagBrushColor = 0x80FFFF00;
 constexpr uint32_t kEraserBrushColor = 0x80FF4444;
-constexpr uint32_t kHouseBrushColor = 0x804488FF;
-constexpr uint32_t kWaypointBrushColor = 0x8044FF44;
+
+constexpr uint32_t packPreviewArgb(const MapEditor::Core::TileIndicatorVisual &v,
+                                   uint8_t alpha = 0x80u) noexcept {
+  return (static_cast<uint32_t>(alpha) << 24) |
+         (static_cast<uint32_t>(v.r) << 16) |
+         (static_cast<uint32_t>(v.g) << 8) | static_cast<uint32_t>(v.b);
+}
+
+uint32_t flagBrushPreviewColor(MapEditor::Domain::TileFlag flag) noexcept {
+  using TI = MapEditor::Core::TileIndicatorType;
+  using TF = MapEditor::Domain::TileFlag;
+  switch (flag) {
+  case TF::ProtectionZone:
+    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZonePZ));
+  case TF::NoPvp:
+    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZoneNoPvP));
+  case TF::NoLogout:
+    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZoneNoLogout));
+  case TF::PvpZone:
+    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZonePvP));
+  default:
+    return kFlagBrushColor;
+  }
+}
 
 } // namespace
 
@@ -139,15 +163,16 @@ BrushPreviewFactory::createProvider(
   if (auto *houseExitBrush =
           dynamic_cast<const Brushes::HouseExitBrush *>(brush)) {
     (void)houseExitBrush;
-    return std::make_unique<ZoneBrushPreviewProvider>(kHouseExitColor, settings, true);
+    return std::make_unique<ZoneBrushPreviewProvider>(
+        0u, settings, true, Core::TileIndicatorType::HouseEntry);
   }
 
-  // Flag Brush -> ZoneBrushPreviewProvider (yellow for zone flags)
+  // Flag Brush -> ZoneBrushPreviewProvider (Redux zone flag colors)
   if (auto *flagBrush = dynamic_cast<const Brushes::FlagBrush *>(brush)) {
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "FlagBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        kFlagBrushColor, settings); // Semi-transparent yellow
+        flagBrushPreviewColor(flagBrush->getFlag()), settings);
   }
 
   // Eraser Brush -> ZoneBrushPreviewProvider (red for eraser)
@@ -158,21 +183,43 @@ BrushPreviewFactory::createProvider(
         kEraserBrushColor, settings); // Semi-transparent red
   }
 
-  // House Brush -> ZoneBrushPreviewProvider (blue for houses)
+  // House Brush -> ZoneBrushPreviewProvider (Redux active house green)
   if (auto *houseBrush = dynamic_cast<const Brushes::HouseBrush *>(brush)) {
+    (void)houseBrush;
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "HouseBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        kHouseBrushColor, settings); // Semi-transparent blue
+        packPreviewArgb(
+            Core::getTileIndicatorVisual(Core::TileIndicatorType::House)),
+        settings);
   }
 
-  // Waypoint Brush -> ZoneBrushPreviewProvider (green for waypoints)
+  // Waypoint Brush -> single-tile Waypoint indicator preview
   if (auto *waypointBrush =
           dynamic_cast<const Brushes::WaypointBrush *>(brush)) {
+    (void)waypointBrush;
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "WaypointBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        kWaypointBrushColor, settings, true); // Semi-transparent green
+        0u, settings, true, Core::TileIndicatorType::Waypoint);
+  }
+
+  // Town Temple Brush -> single-tile TownTemple indicator preview
+  if (dynamic_cast<const Brushes::TownTempleBrush *>(brush) != nullptr) {
+    return std::make_unique<ZoneBrushPreviewProvider>(
+        0u, settings, true, Core::TileIndicatorType::TownTemple);
+  }
+
+  // Zone Brush -> Golden-Ratio HSV color for active zone ID (red for clear 0)
+  if (auto *zoneBrush = dynamic_cast<const Brushes::ZoneBrush *>(brush)) {
+    const uint16_t zid = zoneBrush->getZoneId();
+    uint32_t argb = kEraserBrushColor;
+    if (zid != 0) {
+      const auto c = Domain::TileZoneStoreBase::colorForId(zid);
+      argb = (0x80u << 24) | (static_cast<uint32_t>(c.r) << 16) |
+             (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
+    }
+    return std::make_unique<ZoneBrushPreviewProvider>(argb, settings, false);
   }
 
   // Unknown brush type - no preview

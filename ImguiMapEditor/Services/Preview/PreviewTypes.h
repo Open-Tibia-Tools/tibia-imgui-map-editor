@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/TileIndicatorTypes.h"
 #include "Domain/Position.h"
 #include <cstdint>
 #include <optional>
@@ -47,9 +48,12 @@ struct PreviewTileData {
   bool has_spawn = false;
   int32_t spawn_radius = 0; // Radius for drawing spawn border rectangle
 
-  // Zone brush color overlay (for Flag, Eraser, House, Waypoint)
+  // Zone brush color overlay (for Flag, Eraser, House, Waypoint, Zone)
   // ARGB format, 0 means no zone overlay
   uint32_t zone_color = 0;
+
+  // Optional GPU-replica tile indicator overlay (e.g., TownTempleBrush)
+  Core::TileIndicatorType indicator_type = Core::TileIndicatorType::None;
 
   // True when placement at this tile is currently invalid (renders red tint).
   bool is_invalid = false;
@@ -62,7 +66,7 @@ struct PreviewTileData {
 
   bool empty() const {
     return items.empty() && !creature_name.has_value() && !has_spawn &&
-           zone_color == 0;
+           zone_color == 0 && indicator_type == Core::TileIndicatorType::None;
   }
 
   void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f) {

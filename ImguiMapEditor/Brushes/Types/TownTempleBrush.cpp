@@ -1,0 +1,97 @@
+#include "TownTempleBrush.h"
+
+#include "Domain/ChunkedMap.h"
+#include "Domain/Tile.h"
+
+namespace MapEditor::Brushes {
+
+void TownTempleBrush::setTownId(uint32_t townId, std::string townName) {
+  townId_ = townId;
+  pickCallback_ = nullptr;
+  cancelCallback_ = nullptr;
+  pendingPickedPos_.reset();
+  appliedDirect_ = false;
+  name_ = townName.empty() ? "Town Temple" : ("Town Temple: " + townName);
+}
+
+void TownTempleBrush::beginPickMode(PickCallback onPick,
+                                    CancelCallback onCancel) {
+  townId_ = 0;
+  pickCallback_ = std::move(onPick);
+  cancelCallback_ = std::move(onCancel);
+  pendingPickedPos_.reset();
+  appliedDirect_ = false;
+  name_ = "Pick Temple Position";
+}
+
+bool TownTempleBrush::canDraw(const Domain::ChunkedMap &map,
+                              const Domain::Position &pos) const {
+  const Domain::Tile *tile = map.getTile(pos);
+  if (!tile || !tile->hasGround()) {
+    return false;
+  }
+  if (pickCallback_) {
+    return true;
+  }
+  return townId_ != 0 && map.getTown(townId_) != nullptr;
+}
+
+void TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                           const DrawContext & /*ctx*/) {
+  if (!tile || !tile->hasGround()) {
+    return;
+  }
+  const Domain::Position pos = tile->getPosition();
+  if (pickCallback_) {
+    pendingPickedPos_ = pos;
+    return;
+  }
+  if (townId_ == 0) {
+    return;
+  }
+  if (auto *town = map.getTown(townId_)) {
+    town->temple_position = pos;
+    map.markChanged();
+    appliedDirect_ = true;
+  }
+}
+
+bool TownTempleBrush::consumeCompletion(bool &outShouldRestore) {
+  outShouldRestore = false;
+  if (pendingPickedPos_.has_value()) {
+    const Domain::Position picked = *pendingPickedPos_;
+    pendingPickedPos_.reset();
+    PickCallback cb = std::move(pickCallback_);
+    pickCallback_ = nullptr;
+    cancelCallback_ = nullptr;
+    outShouldRestore = true;
+    if (cb) {
+      cb(picked);
+    }
+    return true;
+  }
+  if (appliedDirect_) {
+    appliedDirect_ = false;
+    outShouldRestore = true;
+    if (onCompleted_) {
+      onCompleted_();
+    }
+    return true;
+  }
+  return false;
+}
+
+void TownTempleBrush::cancelPendingPick() {
+  pendingPickedPos_.reset();
+  appliedDirect_ = false;
+  if (pickCallback_ || cancelCallback_) {
+    CancelCallback cancel = std::move(cancelCallback_);
+    pickCallback_ = nullptr;
+    cancelCallback_ = nullptr;
+    if (cancel) {
+      cancel();
+    }
+  }
+}
+
+} // namespace MapEditor::Brushes

@@ -61,6 +61,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
   }
   paintedPositions_.clear();
   lastStrokePos_.reset();
+  finishSpecialBrushAfter(changed);
 
   return changed;
 }
@@ -113,6 +114,7 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
 
   paintedPositions_.clear();
   lastStrokePos_.reset();
+  finishSpecialBrushAfter(changed);
 
   return changed;
 }
