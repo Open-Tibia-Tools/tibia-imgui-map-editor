@@ -119,12 +119,115 @@ void testCancelNoOpNeighborsAndSelection() {
           "selection snapshot should be restored on redo");
 }
 
+void testMetadataDeltasAndHouseTileSync() {
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+  HistoryManager history;
+
+  // 1. Metadata-only Waypoint create / move / delete
+  history.beginOperation("Create waypoint", ActionType::Other);
+  history.recordWaypointBefore(&map, "Temple");
+  map.upsertWaypoint("Temple", Position{10, 10, 7});
+  history.endOperation(&map);
+  require(history.canUndo(), "metadata-only waypoint op must push history");
+
+  history.beginOperation("Move waypoint", ActionType::Other);
+  history.recordWaypointBefore(&map, "Temple");
+  map.upsertWaypoint("Temple", Position{12, 14, 7});
+  history.endOperation(&map);
+
+  history.beginOperation("Delete waypoint", ActionType::Other);
+  history.recordWaypointBefore(&map, "Temple");
+  map.removeWaypointByName("Temple");
+  history.endOperation(&map);
+
+  require(!history.undo(&map).empty(), "undo delete waypoint failed");
+  require(map.getWaypointByName("Temple") &&
+              map.getWaypointByName("Temple")->position == Position{12, 14, 7},
+          "undo delete waypoint mismatch");
+  require(!history.undo(&map).empty(), "undo move waypoint failed");
+  require(map.getWaypointByName("Temple") &&
+              map.getWaypointByName("Temple")->position == Position{10, 10, 7},
+          "undo move waypoint mismatch");
+  require(!history.undo(&map).empty(), "undo create waypoint failed");
+  require(map.getWaypointByName("Temple") == nullptr, "undo create waypoint mismatch");
+  require(!history.redo(&map).empty(), "redo create waypoint failed");
+  require(map.getWaypointByName("Temple") != nullptr, "redo create waypoint mismatch");
+
+  // 2. Town create / update / delete
+  history.beginOperation("Create town", ActionType::Other);
+  history.recordTownBefore(&map, 1);
+  map.addTown(1, "Thais", Position{20, 20, 7});
+  history.endOperation(&map);
+
+  history.beginOperation("Update town", ActionType::Other);
+  history.recordTownBefore(&map, 1);
+  map.updateTown(1, "New Thais", Position{21, 22, 7});
+  history.endOperation(&map);
+
+  history.beginOperation("Delete town", ActionType::Other);
+  history.recordTownBefore(&map, 1);
+  map.removeTown(1);
+  history.endOperation(&map);
+
+  require(!history.undo(&map).empty(), "undo delete town failed");
+  require(map.getTown(1) && map.getTown(1)->name == "New Thais", "undo delete town mismatch");
+  require(!history.undo(&map).empty(), "undo update town failed");
+  require(map.getTown(1) && map.getTown(1)->name == "Thais" &&
+              map.getTown(1)->temple_position == Position{20, 20, 7},
+          "undo update town mismatch");
+  require(!history.undo(&map).empty(), "undo create town failed");
+  require(map.getTown(1) == nullptr, "undo create town mismatch");
+
+  // 3. House create + tile membership sync + exit move + delete
+  const Position hPos{30, 30, 7};
+  history.beginOperation("Create house and tile", ActionType::Other);
+  history.recordHouseBefore(&map, 5);
+  history.recordTileBefore(hPos, map.getTile(hPos));
+  auto house = std::make_unique<MapEditor::Domain::House>(5);
+  house->name = "Oak Hall";
+  house->entry_position = Position{29, 30, 7};
+  map.addHouse(std::move(house));
+  map.getOrCreateTile(hPos)->setHouseId(5);
+  map.addHouseTile(5, hPos);
+  history.endOperation(&map);
+
+  history.beginOperation("Move house exit", ActionType::Other);
+  history.recordHouseExitBefore(&map, 5);
+  map.getHouse(5)->entry_position = Position{31, 30, 7};
+  history.endOperation(&map);
+
+  history.beginOperation("Delete house", ActionType::Other);
+  history.recordHouseBefore(&map, 5);
+  history.recordTileBefore(hPos, map.getTile(hPos));
+  map.getTile(hPos)->setHouseId(0);
+  map.removeHouseTile(5, hPos);
+  map.removeHouse(5);
+  history.endOperation(&map);
+
+  require(!history.undo(&map).empty(), "undo delete house failed");
+  require(map.getHouse(5) != nullptr && map.getHouse(5)->tiles.size() == 1 &&
+              map.getHouse(5)->tiles.front() == hPos,
+          "undo delete house must restore house and sync House::tiles");
+  require(!history.undo(&map).empty(), "undo move house exit failed");
+  require(map.getHouse(5)->entry_position == Position{29, 30, 7},
+          "undo move house exit mismatch");
+  require(!history.undo(&map).empty(), "undo create house failed");
+  require(map.getHouse(5) == nullptr && map.getTile(hPos) == nullptr,
+          "undo create house must remove house and tile");
+  require(!history.redo(&map).empty(), "redo create house failed");
+  require(map.getHouse(5) != nullptr && map.getHouse(5)->tiles.size() == 1 &&
+              map.getTile(hPos) && map.getTile(hPos)->getHouseId() == 5,
+          "redo create house must restore house, tile, and House::tiles");
+}
+
 } // namespace
 
 int main() {
   try {
     testUndoRedoDeduplicationAndItemStore();
     testCancelNoOpNeighborsAndSelection();
+    testMetadataDeltasAndHouseTileSync();
     std::cout << "HistoryManagerTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

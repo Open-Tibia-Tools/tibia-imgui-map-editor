@@ -3,6 +3,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/OpaqueTileData.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/NodeFileWriter.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Otbm/OtbmTileItemPlacement.h"
@@ -339,10 +340,10 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
   const auto zr4 = OtbmReader::read(zOpaque, &store);
   require(zr4.success && zr4.map, "V4 zone opaque read failed");
   const auto *zt4 = zr4.map->getTile(Position{20, 20, 7});
-  require(zt4 && zt4->getZoneIds().empty() && zt4->getOpaqueData() &&
+  require(zt4 && zr4.map->getCanaryZoneStore() == nullptr && zt4->getOpaqueData() &&
               zt4->getOpaqueData()->opaqueChildNodes.size() == 1 &&
               zt4->getOpaqueData()->opaqueChildNodes[0].children.size() == 1,
-          "V4 TileZone must be preserved recursively as opaque");
+          "V4 TileZone with subchild must be preserved recursively as opaque");
   require(zt4->hasFlag(TileFlag::ProtectionZone) && zt4->hasFlag(TileFlag::NoPvp) &&
               zt4->getOpaqueData()->unknownMapFlags == ((1u << 12) | (1u << 13)),
           "Duplicate OTBM_ATTR_TILE_FLAGS must OR known and unknown bits");
@@ -369,8 +370,9 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
   }
   const auto zr5 = OtbmReader::read(zV5, &store);
   require(zr5.success && zr5.map, "V5 zone read failed");
-  const auto &zids = zr5.map->getTile(Position{20, 20, 7})->getZoneIds();
-  require(zids == (std::vector<uint16_t>{7, 42}), "V5 zones must be sorted, deduped, reject 0");
+  const auto *zs5 = zr5.map->getCanaryZoneStore();
+  require(zs5 && zs5->getZoneIds(Position{20, 20, 7}) == (std::vector<uint16_t>{7, 42}),
+          "V5 zones must be sorted, deduped, reject 0");
   const auto wZonedV2 = OtbmWriter::write(dir / "zoned_v2.otbm", *zr5.map, OtbmVersion::V2, &store);
   require(wZonedV2.success && !wZonedV2.warnings.empty(),
           "Saving zoned map to V2 must emit a warning");

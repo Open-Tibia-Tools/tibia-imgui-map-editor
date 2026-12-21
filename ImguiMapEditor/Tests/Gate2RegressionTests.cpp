@@ -274,7 +274,10 @@ void testMalformedTileZonePreserved(const fs::path& dir) {
     const auto readRes = OtbmReader::read(rawPath);
     require(readRes.success && readRes.map != nullptr, "Failed to read malformed TileZone map");
     const Tile* t = readRes.map->getTile(Position{100, 100, 7});
-    require(t != nullptr && t->getZoneIds().empty(), "Malformed TileZone must not populate zoneIds");
+    require(t != nullptr &&
+                (!readRes.map->getZoneStore() ||
+                 !readRes.map->getZoneStore()->hasDataAt(Position{100, 100, 7})),
+            "Malformed TileZone must not populate zone store");
     const auto* opaque = t->getOpaqueData();
     require(opaque != nullptr && opaque->opaqueChildNodes.size() == 1,
             "Malformed TileZone must be preserved in opaqueChildNodes");

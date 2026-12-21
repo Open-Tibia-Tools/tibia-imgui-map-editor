@@ -341,6 +341,7 @@ int main() {
 
     requireUndoNeighborRebuildRestoration(dataPath);
     requireDoorPlacementWithoutScramblingAndArchCornerMatching(dataPath);
+    requireDoorBrushPreviewProviderIsPureAndFlagsValidity(dataPath);
 
 #include "BrushSmokeMainPart2.h"
 #include "BrushSmokeMainPart3.h"

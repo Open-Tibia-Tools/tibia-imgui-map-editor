@@ -437,6 +437,8 @@ void testMergeMoveGroundItemAndSelectionActions() {
 
 } // namespace
 
+#include "SelectionMetadataTransferTests.h"
+
 int main() {
   try {
     testZeroUafAcrossSelectMutateUndoRedoDelete();
@@ -446,6 +448,7 @@ int main() {
     testSelectionSettingsTomlRoundTrip();
     testAutoBorderGateAndMagicWand();
     testMergeMoveGroundItemAndSelectionActions();
+    testTileFlagsAndZoneIdsTransfer();
     std::cout << "SelectionEditRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

@@ -1,6 +1,7 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -358,6 +359,54 @@ int main() {
     requireWallDragPlanIncludesNeighborResolve(
         map, controller, registry, settings, caveBrush, stoneWallBrush,
         "wall drag planner");
+
+    {
+      // Pure AutoborderEngine::plan() must not mutate registry.getRng()
+      // and preview must match commit across 10 positions on a 5-variant brush.
+      MapEditor::Brushes::BrushRegistry rngRegistry;
+      auto multiGround = std::make_unique<MapEditor::Brushes::GroundBrush>(
+          "multi_var_ground", 5000, rngRegistry);
+      for (uint16_t id = 5001; id <= 5005; ++id) {
+        multiGround->addGroundItem(id, 1);
+      }
+      auto *multiPtr = multiGround.get();
+      rngRegistry.addBrush(std::move(multiGround));
+
+      MapEditor::Domain::ChunkedMap rngMap;
+      rngMap.createNew(64, 64, 1098);
+      MapEditor::Domain::History::HistoryManager rngHistory;
+      MapEditor::Services::BrushSettingsService rngSettings;
+      rngSettings.setStandardSize(0);
+      rngSettings.setAutoBorder(true);
+
+      MapEditor::Brushes::BrushController rngController;
+      rngController.initialize(&rngMap, &rngHistory, nullptr);
+      rngController.setBrushRegistry(&rngRegistry);
+      rngController.setBrushSettingsService(&rngSettings);
+      rngController.setBrush(multiPtr);
+
+      rngRegistry.getRng().seed(123456u);
+      const auto rngSnapshot = rngRegistry.getRng();
+      MapEditor::Services::Autoborder::AutoborderEngine engine;
+      MapEditor::Services::Autoborder::PlacementIntent planIntent;
+      planIntent.brush = multiPtr;
+      planIntent.mode = MapEditor::Services::Autoborder::PlacementMode::Draw;
+      planIntent.context.brushRegistry = &rngRegistry;
+      planIntent.context.brushSettings = &rngSettings;
+      planIntent.context.ownerBrushId = rngRegistry.getBrushId(multiPtr);
+      planIntent.positions.push_back({10, 10, 7});
+      const auto planDiffs = engine.plan(rngMap, planIntent);
+      require(!planDiffs.empty(), "pure RNG plan returned empty diff");
+      require(rngRegistry.getRng() == rngSnapshot,
+              "AutoborderEngine::plan() mutated registry.getRng() state");
+
+      for (int i = 0; i < 10; ++i) {
+        const MapEditor::Domain::Position pos{20 + i * 2, 20, 7};
+        requirePreviewMatchesControllerDraw(
+            rngMap, rngController, rngSettings, multiPtr, pos,
+            "5-variant ground preview/commit");
+      }
+    }
 
     std::cout << "Autoborder smoke passed\n";
     return 0;

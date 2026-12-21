@@ -99,6 +99,10 @@ set(DOMAIN_SOURCES
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
     Domain/ChunkedMap.cpp
+    Domain/ChunkedMapZones.cpp
+    Domain/Zones/TileZoneStoreBase.cpp
+    Domain/Zones/CanaryZoneStore.cpp
+    Domain/Zones/TfsZoneStore.cpp
     Domain/CopyBuffer.cpp
     Domain/ItemDefinitionStore.cpp
     Domain/Selection/SelectionBucket.cpp
@@ -217,6 +221,10 @@ set(IO_SOURCES
     IO/WaypointXmlReader.cpp
     IO/ZonesXmlReader.cpp
     IO/ZonesXmlWriter.cpp
+    IO/MapFormatDetector.cpp
+    IO/Zones/ZoneCodecRegistry.cpp
+    IO/Zones/CanaryZoneCodec.cpp
+    IO/Zones/TfsZoneCodec.cpp
     IO/XmlUtils.cpp
     IO/AtomicFile.cpp
     IO/HotkeyTomlReader.cpp
@@ -282,6 +290,7 @@ set(SERVICES_SOURCES
     Services/Preview/DragPreviewProvider.cpp
     Services/Preview/BrushPreviewFactory.cpp
     Services/Preview/AutoborderBrushPreviewProvider.cpp
+    Services/Preview/DoorBrushPreviewProvider.cpp
     Services/Preview/CreaturePreviewProvider.cpp
     Services/Preview/DoodadBrushPreviewProvider.cpp
     Services/Preview/SpawnPreviewProvider.cpp
@@ -294,6 +303,7 @@ set(SERVICES_SOURCES
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp
+    Services/ClipboardServicePaste.cpp
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
     Services/OtbmSettings.cpp
@@ -305,6 +315,7 @@ set(SERVICES_SOURCES
     Services/Brushes/WallLookupService.cpp
     Services/Brushes/TableLookupService.cpp
     Services/Brushes/CarpetLookupService.cpp
+    Services/Zones/ZoneToolRegistry.cpp
 )
 
 set(UI_SOURCES
@@ -342,6 +353,9 @@ set(UI_SOURCES
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
+    UI/Panels/Zones/ZonePanelRegistry.cpp
+    UI/Panels/Zones/CanaryZonePanelView.cpp
+    UI/Panels/Zones/TfsZonePanelView.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
     UI/Helpers/BrushTooltipModel.cpp
@@ -400,8 +414,11 @@ set(APPLICATION_SOURCES
     Application/ClientVersionManager.cpp
     Application/EditorSession.cpp
     Application/MapLoadingService.cpp
+    Application/MapLoadingNewMap.cpp
     Application/MapLoadingSidecars.cpp
     Application/MapLoadingClientData.cpp
+    Application/MapDefaultsResolver.cpp
+    Application/ZoneSystemSetup.cpp
     Application/MapTabManager.cpp
     Application/MapOperationHandler.cpp
     Application/MapOperationCreateAndSec.cpp
@@ -456,6 +473,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionOverlayMagicWand.cpp
     Presentation/Overlays/StatusOverlay.cpp
+    Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
@@ -611,6 +629,8 @@ function(add_tme_test target_name source_file)
 endfunction()
 
 add_tme_test(BrushSmoke Tests/BrushSmoke.cpp SOURCE_DIR_MACRO BRUSH_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(BrushCoreTests Tests/BrushCoreTests.cpp SOURCE_DIR_MACRO BRUSH_CORE_TESTS_SOURCE_DIR LABELS brush)
+add_tme_test(XmlLoadersFoundationTests Tests/XmlLoadersFoundationTests.cpp LABELS core io)
 add_tme_test(BrushSettingsTests Tests/BrushSettingsTests.cpp SOURCE_DIR_MACRO BRUSH_SETTINGS_TESTS_SOURCE_DIR LABELS brush gl)
 add_tme_test(AutoborderSmoke Tests/AutoborderSmoke.cpp SOURCE_DIR_MACRO AUTOBORDER_SMOKE_SOURCE_DIR LABELS autoborder)
 add_tme_test(DoodadPreviewSmoke Tests/DoodadPreviewSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
@@ -660,6 +680,7 @@ add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS renderin
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
+add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

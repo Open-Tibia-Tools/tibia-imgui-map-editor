@@ -221,4 +221,81 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   require(id_h3_after == 1208, "rebuildTile did not preserve the East archway (1208) ID");
 }
 
+void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
+    const fs::path &dataPath) {
+  MapEditor::Brushes::BrushRegistry localRegistry;
+  MapEditor::Services::TilesetService tilesetService(localRegistry);
+  require(tilesetService.loadMaterials(dataPath),
+          "materials load failed in door preview test");
+
+  auto *groundBrush = findBrush(localRegistry, "cave", MapBrushType::Ground);
+  auto *wallBrush = findBrush(localRegistry, "stone wall", MapBrushType::Wall);
+  require(groundBrush != nullptr && wallBrush != nullptr,
+          "ground/wall lookup failed in door preview test");
+
+  MapEditor::Domain::ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  MapEditor::Domain::History::HistoryManager history;
+  MapEditor::Services::BrushSettingsService settings;
+  settings.setStandardSize(0);
+
+  MapEditor::Brushes::BrushController controller;
+  controller.initialize(&map, &history, nullptr);
+  controller.setBrushRegistry(&localRegistry);
+  controller.setBrushSettingsService(&settings);
+  controller.activateNormalDoorBrush();
+  auto *doorBrush = controller.getCurrentBrush();
+  require(doorBrush != nullptr &&
+              doorBrush->getType() == MapBrushType::Door,
+          "normal door brush was not activated");
+
+  MapEditor::Services::Preview::BrushPreviewFactory factory;
+  auto provider =
+      factory.createProvider(doorBrush, &settings, &map, &localRegistry);
+  require(provider != nullptr && provider->isActive(),
+          "door preview provider was not created");
+
+  map.clearChanges();
+  const uint32_t revEmptyBefore = map.getRevision();
+  const MapEditor::Domain::Position emptyPos{5, 5, 7};
+  provider->updateCursorPosition(emptyPos);
+  const auto &emptyTiles = provider->getTiles();
+  require(!map.hasChanges(),
+          "door preview on empty tile marked map as changed");
+  require(map.getRevision() == revEmptyBefore,
+          "door preview on empty tile incremented map revision");
+  require(emptyTiles.size() == 1 && emptyTiles.front().is_invalid,
+          "door preview on empty tile must return 1 invalid fallback tile");
+
+  const MapEditor::Domain::Position wallLeft{9, 10, 7};
+  const MapEditor::Domain::Position wallPos{10, 10, 7};
+  const MapEditor::Domain::Position wallRight{11, 10, 7};
+  for (const auto &pos : {wallLeft, wallPos, wallRight}) {
+    controller.setBrush(groundBrush);
+    require(controller.applyBrush(pos), "door preview ground paint failed");
+    controller.setBrush(wallBrush);
+    require(controller.applyBrush(pos), "door preview wall paint failed");
+  }
+  controller.activateNormalDoorBrush();
+
+  map.clearChanges();
+  const uint32_t revValidBefore = map.getRevision();
+  provider->updateCursorPosition(wallPos);
+  const auto &validTiles = provider->getTiles();
+  require(!map.hasChanges(),
+          "door preview on wall tile marked map as changed");
+  require(map.getRevision() == revValidBefore,
+          "door preview on wall tile incremented map revision");
+  require(validTiles.size() == 1 && !validTiles.front().is_invalid &&
+              !validTiles.front().items.empty(),
+          "door preview on valid wall tile must return 1 valid door tile");
+  const uint32_t previewDoorId = validTiles.front().items.front().itemId;
+  require(controller.applyBrush(wallPos), "door preview commit draw failed");
+  const auto *committedTile = map.getTile(wallPos);
+  require(committedTile != nullptr && committedTile->getItemCount() > 0 &&
+              committedTile->getItem(committedTile->getItemCount() - 1)
+                      ->getServerId() == previewDoorId,
+          "door preview item id must match committed door item id");
+}
+
 } // namespace

@@ -241,8 +241,10 @@ void requirePreviewMatchesControllerDraw(
     MapEditor::Services::BrushSettingsService &settings,
     MapEditor::Brushes::IBrush *brush,
     const MapEditor::Domain::Position &pos, std::string_view label) {
+  const auto *registry = controller.getBrushRegistry();
   MapEditor::Services::Preview::AutoborderBrushPreviewProvider provider(
-      brush, &settings, &map);
+      brush, &settings, &map, registry,
+      registry ? registry->getClientDataService() : nullptr);
   provider.updateCursorPosition(pos);
 
   std::map<MapEditor::Domain::Position, std::vector<uint32_t>> previewItems;

@@ -7,6 +7,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/CanaryZoneStore.h"
 #include "IO/Compression/GzipCodec.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/Otbm/OtbmIdConverter.h"
@@ -107,8 +108,9 @@ std::unique_ptr<ChunkedMap> buildOtbm5Map(const ItemDefinitionStore& store, bool
     auto g1 = std::make_unique<Item>(100);
     g1->setType(store.getItemTypeByServerId(100));
     t1->setGround(std::move(g1));
-    t1->addZoneId(1);
-    t1->addZoneId(42);
+    auto* zs = map->getCanaryZoneStore();
+    zs->addZoneId(Position{100, 100, 7}, 1);
+    zs->addZoneId(Position{100, 100, 7}, 42);
 
     auto rune = std::make_unique<Item>(200);
     rune->setType(store.getItemTypeByServerId(200));
@@ -130,7 +132,7 @@ std::unique_ptr<ChunkedMap> buildOtbm5Map(const ItemDefinitionStore& store, bool
     g2->setType(store.getItemTypeByServerId(100));
     t2->setGround(std::move(g2));
     t2->setHouseId(10);
-    t2->addZoneId(42);
+    zs->addZoneId(Position{101, 100, 7}, 42);
     auto npc = std::make_unique<Creature>("Sam", 60, 2, true);
     npc->setPosition(Position{101, 100, 7});
     t2->setCreature(std::move(npc));
@@ -180,7 +182,9 @@ void verifyLoadedOtbm5(const fs::path& mapPath, const ItemDefinitionStore& store
     require(houseRes.success && houseRes.houses_loaded == 1, "HouseXmlReader failed");
 
     const Tile* lt1 = loaded.getTile(Position{100, 100, 7});
-    require(lt1 != nullptr && lt1->hasZoneId(1) && lt1->hasZoneId(42), "Tile 1 zone IDs mismatch");
+    const auto* lzs = loaded.getCanaryZoneStore();
+    require(lt1 != nullptr && lzs && lzs->hasZoneId(Position{100, 100, 7}, 1) &&
+            lzs->hasZoneId(Position{100, 100, 7}, 42), "Tile 1 zone IDs mismatch");
     require(lt1->getItemCount() == 1, "Tile 1 item count mismatch");
     const Item* lrune = lt1->getItem(0);
     require(lrune->getServerId() == 200, "Tile 1 rune serverId mismatch");
@@ -192,7 +196,8 @@ void verifyLoadedOtbm5(const fs::path& mapPath, const ItemDefinitionStore& store
             lt1->getCreature()->name == "Dragon", "Monster creature mismatch");
 
     const Tile* lt2 = loaded.getTile(Position{101, 100, 7});
-    require(lt2 != nullptr && lt2->getHouseId() == 10 && lt2->hasZoneId(42), "Tile 2 house/zone mismatch");
+    require(lt2 != nullptr && lt2->getHouseId() == 10 &&
+            lzs->hasZoneId(Position{101, 100, 7}, 42), "Tile 2 house/zone mismatch");
     require(lt2->getCreature() != nullptr && lt2->getCreature()->is_npc &&
             lt2->getCreature()->name == "Sam", "NPC creature mismatch");
 }
@@ -307,7 +312,10 @@ void testOtbmIdConverterGzipV5(const fs::path& rootDir, const ItemDefinitionStor
             "Converted ground ID should be 1000");
     require(lt1->getItemCount() == 1 && lt1->getItem(0)->getServerId() == 2000,
             "Converted item ID should be 2000");
-    require(lt1->hasZoneId(1) && lt1->hasZoneId(42), "OtbmIdConverter did not preserve TileZone");
+    const auto* czs = readClient.map->getCanaryZoneStore();
+    require(czs && czs->hasZoneId(Position{100, 100, 7}, 1) &&
+            czs->hasZoneId(Position{100, 100, 7}, 42),
+            "OtbmIdConverter did not preserve TileZone");
 
     const auto toServer = OtbmIdConverter::convert(clientPath, serverPath, ConversionDirection::ClientToServer, &store);
     require(toServer.success && toServer.items_converted >= 2, "OtbmIdConverter ClientToServer failed");
@@ -321,15 +329,18 @@ void testOtbmIdConverterGzipV5(const fs::path& rootDir, const ItemDefinitionStor
 void testHistoryUndoRedoV5(const ItemDefinitionStore& store) {
     ChunkedMap map;
     map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
+    map.setZoneStore(std::make_unique<CanaryZoneStore>());
+    auto* zs = map.getCanaryZoneStore();
     const Position pos{20, 20, 7};
     HistoryManager history;
 
     history.beginOperation("Place V5 Tile", ActionType::Draw);
     history.recordTileBefore(pos, map.getTile(pos));
+    history.recordZonePositionBefore(&map, pos);
 
     auto* tile = map.getOrCreateTile(pos);
-    tile->addZoneId(7);
-    tile->addZoneId(99);
+    zs->addZoneId(pos, 7);
+    zs->addZoneId(pos, 99);
     auto item = std::make_unique<Item>(70000);
     item->setClientId(70001);
     item->setCharges(1200);
@@ -341,12 +352,12 @@ void testHistoryUndoRedoV5(const ItemDefinitionStore& store) {
     history.endOperation(&map);
 
     require(!history.undo(&map, &store).empty(), "History undo failed");
-    require(map.getTile(pos) == nullptr, "Tile should be null after undo");
+    require(map.getTile(pos) == nullptr && !zs->hasDataAt(pos), "Tile/zones should clear after undo");
 
     require(!history.redo(&map, &store).empty(), "History redo failed");
     const Tile* restored = map.getTile(pos);
     require(restored != nullptr, "Tile missing after redo");
-    require(restored->hasZoneId(7) && restored->hasZoneId(99), "Undo/redo lost Tile::zone_ids_");
+    require(zs->hasZoneId(pos, 7) && zs->hasZoneId(pos, 99), "Undo/redo lost CanaryZoneStore IDs");
     require(restored->getItemCount() == 1, "Undo/redo lost item");
     const Item* rItem = restored->getItem(0);
     require(rItem->getServerId() == 70000 && rItem->getClientId() == 70001,
@@ -463,6 +474,8 @@ void testConditionalTesty() {
 
 } // namespace
 
+#include "OtbmV5SpawnSchemaTests.h"
+
 int main() {
     try {
         TempDirGuard tmp("tme-otbm-v5-gzip-tests");
@@ -472,6 +485,7 @@ int main() {
         testOtbmIdConverterGzipV5(tmp.path, store);
         testHistoryUndoRedoV5(store);
         testItemDefinitionResolverProtobuf();
+        testOtbm5SpawnKindAndCreatureAlternatives(tmp.path);
         testConditionalTesty();
         std::cout << "OtbmV5GzipTests PASSED\n";
         return 0;
