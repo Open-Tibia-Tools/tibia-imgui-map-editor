@@ -1150,7 +1150,6 @@ extended = true
 frameDurations = true
 frameGroups = true
 
-# Note: bundled data/1271 only ships tilesets/ (no items.otb or materials.xml); provide a custom items.otb if needed.
 [[clients]]
 name = "12.71 - 12.72"
 version = 1271
@@ -1306,7 +1305,7 @@ frameGroups = true
 
 # =============================================================================
 # Protobuf / Tibia 12+ Clients (13.30 - 15.25)
-# Note: 13.40..15.25 share bundled data/1330 for brushes/palettes/materials.
+# Note: 13.40..15.10 share bundled data/1330 for brushes/palettes/materials; 15.25 uses data/1525-CrystalServer.
 # Appearances filename (appearances-*.dat) is resolved freshly from catalog-content.json.
 # =============================================================================
 
@@ -1428,7 +1427,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
