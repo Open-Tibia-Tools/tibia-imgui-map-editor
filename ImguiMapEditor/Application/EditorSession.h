@@ -109,7 +109,7 @@ public:
   // Selection transformation helpers (undoable + precise tile invalidation)
   size_t borderizeSelection();
   size_t randomizeSelection();
-  size_t rotateSelection();
+  size_t rotateSelection(bool clockwise = true);
 
   // Undo/Redo (resolves ItemTypes via client_data_ and restores selection)
   bool canUndo() const { return document_->canUndo(); }

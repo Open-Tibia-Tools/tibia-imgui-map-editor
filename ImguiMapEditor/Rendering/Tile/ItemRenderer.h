@@ -183,9 +183,10 @@ void ItemRenderer::queueResolvedItem(
     TileColor item_color =
         ColorFilter::calculateItemColor(item_type, ground_color, is_border);
 
-    // Locked door highlighting
+    // Locked door highlighting (type-level or instance-level)
     if (highlight_locked_doors && item_type->isDoor() &&
-        item_type->isLocked()) {
+        (item_type->isLocked() || item->getActionId() != 0 ||
+         item->getUniqueId() != 0 || item->getDoorId() != 0)) {
       item_color.g *= 0.5f;
       item_color.b *= 0.5f;
     }

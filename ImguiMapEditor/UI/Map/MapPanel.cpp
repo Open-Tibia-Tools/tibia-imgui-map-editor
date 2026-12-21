@@ -115,7 +115,12 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
       ImGui::TestKeyOwner(ImGuiKey_Tab, canvas_id)) {
     ImGui::SetKeyOwner(ImGuiKey_Tab, canvas_id);
   }
-  if (input_.isLassoActive()) {
+  const bool alt_claimed =
+      !any_popup_open && !io.WantTextInput &&
+      (input_.isLassoActive() ||
+       ((brush_controller_ && brush_controller_->hasBrush()) &&
+        (is_hovered_ || input_.isDragSelecting())));
+  if (alt_claimed) {
     ImGui::SetKeyOwner(ImGuiKey_LeftAlt, canvas_id);
     ImGui::SetKeyOwner(ImGuiKey_RightAlt, canvas_id);
   }
@@ -346,9 +351,13 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
       }
 
       // Unified brush / drag / paste preview (via PreviewService)
+      const bool brush_stroke_active =
+          input_.isDragSelecting() && input_.dragStartedWithBrush() &&
+          !any_popup_open;
       const bool show_preview =
           session_ && session_->getPreviewService().hasPreview() &&
-          (is_hovered_ || drag_preview_active_) && !tab_preview_active;
+          (is_hovered_ || drag_preview_active_ || brush_stroke_active) &&
+          !tab_preview_active;
       if (show_preview) {
         const Domain::Position mouse_tile = camera_.screenToTile(mouse_pos);
 

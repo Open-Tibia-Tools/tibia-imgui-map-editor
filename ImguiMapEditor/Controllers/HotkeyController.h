@@ -70,7 +70,7 @@ public:
 private:
     void handleAction(const std::string& action);
     bool handleBrushAction(std::string_view action);
-    bool rotateSelectedItem();
+    bool handleRotationOrVariation(bool backwards);
     
     Services::HotkeyRegistry& registry_;
     Services::ViewSettings& view_settings_;

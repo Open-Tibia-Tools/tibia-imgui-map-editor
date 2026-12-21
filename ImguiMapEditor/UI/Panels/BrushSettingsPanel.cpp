@@ -262,12 +262,17 @@ void BrushSettingsPanel::renderSize() {
 void BrushSettingsPanel::renderOther() {
   const auto *activeBrush = controller_->getCurrentBrush();
   const bool showThickness = BrushToolOptionsModel::hasThicknessControl(activeBrush);
+  const bool showRandomizeDoodads =
+      BrushToolOptionsModel::hasRandomizeDoodadsControl(activeBrush);
+  const bool showRawLikeSimone =
+      BrushToolOptionsModel::hasRawLikeSimoneControl(activeBrush);
   const bool showSpawn = BrushToolOptionsModel::hasSpawnControls(activeBrush);
   const bool showPreviewBorder = BrushToolOptionsModel::hasPreviewBorderControl(activeBrush);
   const bool showAutoBorder = BrushToolOptionsModel::hasAutoBorderControl(activeBrush);
   const bool showLockDoors = BrushToolOptionsModel::hasLockDoorsControl(activeBrush);
 
-  if (!showThickness && !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors) {
+  if (!showThickness && !showRandomizeDoodads && !showRawLikeSimone &&
+      !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors) {
     return;
   }
 
@@ -277,27 +282,35 @@ void BrushSettingsPanel::renderOther() {
 
     // --- Part 1: Numeric Inputs (Aligned) ---
     if (showThickness) {
-      int thicknessPercent = static_cast<int>(std::round(controller_->getBrushThickness() * 100.0f));
-      thicknessPercent = std::clamp(thicknessPercent, 1, 100);
+      const bool customThickness = service_->getUseCustomThickness();
+      int thicknessPercent =
+          static_cast<int>(std::round(controller_->getBrushThickness() * 100.0f));
+      thicknessPercent = std::clamp(thicknessPercent, 0, 100);
 
       ImGui::PushID("thickness_reset");
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
-      if (ImGui::Button(ICON_FA_PAINTBRUSH, ImVec2(26, 26))) {
-        controller_->setBrushThickness(1.0f);
+      if (customThickness) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
       }
-      ImGui::PopStyleColor(3);
-      ImGui::SetItemTooltip("Reset thickness to 100%");
+      if (ImGui::Button(ICON_FA_PAINTBRUSH, ImVec2(26, 26))) {
+        service_->setUseCustomThickness(!customThickness);
+      }
+      if (customThickness) {
+        ImGui::PopStyleColor(3);
+      }
+      ImGui::SetItemTooltip(customThickness
+                                ? "Using custom thickness (click to use XML default)"
+                                : "Using XML default thickness (click to override)");
       ImGui::PopID();
 
       ImGui::SameLine();
       ImGui::AlignTextToFramePadding();
       ImGui::TextUnformatted("T");
-      
+
       ImGui::SameLine();
       ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
-      if (ImGui::SliderInt("##Thickness", &thicknessPercent, 1, 100, "%d%%")) {
+      if (ImGui::SliderInt("##Thickness", &thicknessPercent, 0, 100, "%d%%")) {
         controller_->setBrushThickness(static_cast<float>(thicknessPercent) / 100.0f);
       }
       ImGui::SameLine();
@@ -332,7 +345,9 @@ void BrushSettingsPanel::renderOther() {
     }
 
     // --- Part 2: Separator ---
-    const bool hasCheckboxes = showSpawn || showPreviewBorder || showAutoBorder || showLockDoors;
+    const bool hasCheckboxes = showRandomizeDoodads || showRawLikeSimone ||
+                               showSpawn || showPreviewBorder ||
+                               showAutoBorder || showLockDoors;
     if (hasNumericInputs && hasCheckboxes) {
       ImGui::Spacing();
       ImGui::Separator();
@@ -340,6 +355,24 @@ void BrushSettingsPanel::renderOther() {
     }
 
     // --- Part 3: Checkboxes ---
+    if (showRandomizeDoodads) {
+      bool randomizeDoodads = service_->getRandomizeDoodads();
+      if (ImGui::Checkbox("Randomize Doodads", &randomizeDoodads)) {
+        service_->setRandomizeDoodads(randomizeDoodads);
+      }
+      bool eraseLike = service_->getDoodadBrushEraseLike();
+      if (ImGui::Checkbox("Erase matching doodad only", &eraseLike)) {
+        service_->setDoodadBrushEraseLike(eraseLike);
+      }
+    }
+
+    if (showRawLikeSimone) {
+      bool rawLikeSimone = service_->getRawLikeSimone();
+      if (ImGui::Checkbox("RAW like Simone", &rawLikeSimone)) {
+        service_->setRawLikeSimone(rawLikeSimone);
+      }
+    }
+
     if (showSpawn) {
       bool autoSpawn = service_->getAutoCreateSpawn();
       if (ImGui::Checkbox("Place spawn with creature", &autoSpawn)) {
@@ -363,8 +396,12 @@ void BrushSettingsPanel::renderOther() {
 
     if (showLockDoors) {
       bool lockDoors = service_->getLockDoors();
-      if (ImGui::Checkbox("Lock Doors (Shift)", &lockDoors)) {
+      if (ImGui::Checkbox("Lock Doors", &lockDoors)) {
         service_->setLockDoors(lockDoors);
+      }
+      bool autoDoorId = service_->getAutoAssignDoorId();
+      if (ImGui::Checkbox("Auto-assign House Door ID", &autoDoorId)) {
+        service_->setAutoAssignDoorId(autoDoorId);
       }
     }
   }

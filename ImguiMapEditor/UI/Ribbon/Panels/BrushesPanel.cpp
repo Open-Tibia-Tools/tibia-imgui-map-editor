@@ -66,9 +66,11 @@ namespace {
   if (controller->isCurrentBrush(controller->getArchwayBrush())) {
     return 16;
   }
-  if (controller->isCurrentBrush(controller->getWindowBrush()) ||
-      controller->isCurrentBrush(controller->getHatchWindowBrush())) {
+  if (controller->isCurrentBrush(controller->getWindowBrush())) {
     return 17;
+  }
+  if (controller->isCurrentBrush(controller->getHatchWindowBrush())) {
+    return 19;
   }
   if (controller->isCurrentBrush(controller->getNormalAltDoorBrush())) {
     return 18;
@@ -299,6 +301,17 @@ void BrushesPanel::Render() {
         }
       },
       " Window");
+  ImGui::SameLine();
+
+  Utils::RenderToggleButton(
+      ICON_FA_WINDOW_RESTORE, selected_brush_ == 19, "Hatch window brush",
+      [this]() {
+        selected_brush_ = 19;
+        if (controller_) {
+          controller_->activateHatchWindowBrush();
+        }
+      },
+      " Hatch");
 }
 
 } // namespace Ribbon

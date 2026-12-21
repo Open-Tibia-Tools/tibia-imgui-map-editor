@@ -33,8 +33,8 @@ constexpr std::string_view kBrushToggleSelectionAction{"BRUSH_TOGGLE_SELECTION_T
 constexpr std::string_view kBrushRestoreAction{"BRUSH_RESTORE_LAST"};
 constexpr std::string_view kBrushVariationPrevAction{"BRUSH_VARIATION_PREV"};
 constexpr std::string_view kBrushVariationNextAction{"BRUSH_VARIATION_NEXT"};
-constexpr std::string_view kRotateItemAction{"ROTATE_ITEM"};
 constexpr std::string_view kToggleAutoborderAction{"TOGGLE_AUTOBORDER"};
+constexpr std::string_view kFloodFillGroundAction{"FLOOD_FILL_GROUND"};
 constexpr std::string_view kBrushSlotPrefix{"BRUSH_SLOT_"};
 constexpr std::string_view kBrushStoreSlotPrefix{"BRUSH_STORE_SLOT_"};
 
@@ -139,25 +139,12 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
 }
 
 bool HotkeyController::handleBrushAction(std::string_view action) {
-    if (action == kRotateItemAction) {
-        if (auto *session = tab_manager_.getActiveSession()) {
-            const auto &selection = session->getSelectionService();
-            if (!selection.isEmpty()) {
-                const bool has_brush =
-                    brush_controller_ && brush_controller_->hasBrush();
-                const auto entries = selection.getAllEntries();
-                if (!has_brush || entries.size() > 1) {
-                    SelectionActions::rotateSelection(*session);
-                    return true;
-                }
-                if (entries.size() == 1 && rotateSelectedItem()) {
-                    const Domain::Position pos_list[1] = {
-                        entries.front().getPosition()};
-                    session->notifyTilesMutated(pos_list);
-                }
-            }
-        }
-        return true;
+    if (action == kBrushVariationPrevAction) {
+        return handleRotationOrVariation(true);
+    }
+
+    if (action == kBrushVariationNextAction) {
+        return handleRotationOrVariation(false);
     }
 
     if (!brush_controller_) {
@@ -179,18 +166,20 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return true;
     }
 
-    if (action == kBrushVariationPrevAction) {
-        brush_controller_->cycleBrushVariation(-1);
-        return true;
-    }
-
-    if (action == kBrushVariationNextAction) {
-        brush_controller_->cycleBrushVariation(1);
-        return true;
-    }
-
     if (action == kToggleAutoborderAction) {
         brush_controller_->toggleAutoBorder();
+        return true;
+    }
+
+    if (action == kFloodFillGroundAction) {
+        if (map_panel_) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const auto pos = map_panel_->screenToTile({mouse.x, mouse.y});
+            brush_controller_->floodFillAt(pos);
+        } else if (auto *session = tab_manager_.getActiveSession()) {
+            brush_controller_->floodFillAt(
+                resolvePasteTargetPos(map_panel_, *session));
+        }
         return true;
     }
 
@@ -207,32 +196,32 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
     return false;
 }
 
-bool HotkeyController::rotateSelectedItem() {
+bool HotkeyController::handleRotationOrVariation(bool backwards) {
     auto *session = tab_manager_.getActiveSession();
-    if (!session || !brush_controller_) {
-        return false;
+    if (session && !session->getSelectionService().isEmpty()) {
+        SelectionActions::rotateSelection(*session, !backwards);
+        return true;
     }
 
-    const auto *map = session->getMap();
-    const auto &selection = session->getSelectionService();
-    const auto entries = selection.getAllEntries();
-    if (!map || entries.size() != 1) {
-        return false;
+    if (brush_controller_ && brush_controller_->hasBrush()) {
+        if (const auto *brush = brush_controller_->getCurrentBrush();
+            brush && (brush->supportsUnboundedVariation() ||
+                      brush->getMaxVariation() > 1)) {
+            brush_controller_->cycleBrushVariation(backwards ? -1 : 1);
+            return true;
+        }
     }
 
-    const auto &entry = entries.front();
-    if (entry.getType() != Domain::Selection::EntityType::Item) {
-        return false;
+    if (map_panel_ && brush_controller_) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const auto pos = map_panel_->screenToTile({mouse.x, mouse.y});
+        if (brush_controller_->rotateItemAt(pos, nullptr, backwards) &&
+            !brush_controller_->usesPreciseMutationNotifications() && session) {
+            const Domain::Position pos_list[1] = {pos};
+            session->notifyTilesMutated(pos_list);
+        }
     }
-
-    const Domain::Tile *tile = map->getTile(entry.getPosition());
-    const Domain::Item *item =
-        tile ? tile->getItem(entry.getStackIndex()) : nullptr;
-    if (!item) {
-        return false;
-    }
-
-    return brush_controller_->rotateItemAt(entry.getPosition(), item);
+    return true;
 }
 
 void HotkeyController::handleAction(const std::string& action) {

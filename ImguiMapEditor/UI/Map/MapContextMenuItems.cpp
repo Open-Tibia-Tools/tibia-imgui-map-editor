@@ -46,9 +46,8 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
                            : std::nullopt;
   const bool can_switch_door =
       selected_item &&
-      ((can_switch_door_callback_ &&
-        can_switch_door_callback_(position_, selected_item)) ||
-       (selected_type && selected_type->isDoor()));
+      (can_switch_door_callback_ &&
+       can_switch_door_callback_(position_, selected_item));
   const bool has_name = selected_type && !selected_type->name.empty();
   const auto *destination =
       selected_item ? selected_item->getTeleportDestination() : nullptr;

@@ -1,5 +1,6 @@
 #include "UI/Helpers/PaletteGridModel.h"
 
+#include "Brushes/Types/WallBrush.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tileset/Tileset.h"
 #include "Services/ClientDataService.h"
@@ -142,7 +143,17 @@ bool BrushDecayIndex::brushHasDecay(
   }
 
   scratchIds_.clear();
-  brush->collectOwnedItemIds(scratchIds_);
+  if (const auto *wallBrush = dynamic_cast<const Brushes::WallBrush *>(brush)) {
+    for (const auto &node : wallBrush->getWallNodes()) {
+      for (const auto &[itemId, _] : node.getItems()) {
+        if (itemId > 0 && itemId <= 0xFFFFu) {
+          scratchIds_.push_back(static_cast<uint16_t>(itemId));
+        }
+      }
+    }
+  } else {
+    brush->collectOwnedItemIds(scratchIds_);
+  }
   bool hasDecay = false;
   for (const uint16_t id : scratchIds_) {
     if (const auto *itemType = clientData->getItemTypeByServerId(id);

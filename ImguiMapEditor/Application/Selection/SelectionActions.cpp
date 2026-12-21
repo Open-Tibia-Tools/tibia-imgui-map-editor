@@ -113,7 +113,8 @@ void collectAlignedBrushesOnTile(
       return;
     }
     if (const auto *wb = dynamic_cast<const Brushes::WallBrush *>(brush)) {
-      if (std::find(walls.begin(), walls.end(), wb) == walls.end()) {
+      if (wb->getType() == Brushes::BrushType::Wall &&
+          std::find(walls.begin(), walls.end(), wb) == walls.end()) {
         walls.push_back(wb);
       }
     } else if (const auto *cb =
@@ -402,85 +403,6 @@ size_t SelectionActions::randomizeSelection(EditorSession &session,
   history.endOperation(map, &selection);
   session.notifyTilesMutated(mutated);
   return mutated.size();
-}
-
-size_t SelectionActions::rotateSelection(EditorSession &session) {
-  auto *map = session.getMap();
-  auto &selection = session.getSelectionService();
-  if (!map || selection.isEmpty()) {
-    return 0;
-  }
-
-  const auto *client_data = session.getClientData();
-  const auto entries = selection.getAllEntries();
-
-  struct RotateTarget {
-    Domain::Position pos;
-    uint32_t stack_index = 0;
-    uint16_t rotated_id = 0;
-    const Domain::ItemType *rot_type = nullptr;
-  };
-  std::vector<RotateTarget> targets;
-  std::unordered_set<Domain::Position> affected_set;
-
-  for (const auto &entry : entries) {
-    if (entry.getType() != EntityType::Item) continue;
-    const Domain::Tile *tile = map->getTile(entry.getPosition());
-    const Domain::Item *item = tile ? tile->getItem(entry.getStackIndex()) : nullptr;
-    if (!item) continue;
-    const Domain::ItemType *type = item->getType();
-    if (!type && client_data) type = client_data->getItemTypeByServerId(item->getServerId());
-    if (!type || type->rotateTo == 0 || type->rotateTo == item->getServerId()) continue;
-    const Domain::ItemType *rot_type = nullptr;
-    if (client_data) {
-      rot_type = client_data->getItemTypeByServerId(type->rotateTo);
-      if (!rot_type) continue;
-    } else if (item->getType() != nullptr || item->getClientId() != 0) {
-      continue;
-    }
-    targets.push_back({entry.getPosition(), entry.getStackIndex(), type->rotateTo, rot_type});
-    affected_set.insert(entry.getPosition());
-  }
-
-  if (targets.empty()) return 0;
-
-  std::vector<Domain::Position> affected_positions(affected_set.begin(), affected_set.end());
-  auto &history = session.getHistoryManager();
-  history.beginOperation("Rotate selection", Domain::History::ActionType::Other, &selection);
-  for (const auto &pos : affected_positions) history.recordTileBefore(pos, map->getTile(pos));
-
-  size_t rotated_count = 0;
-  Services::Selection::SelectionService::BatchScope batch(selection);
-  for (const auto &target : targets) {
-    Domain::Tile *tile = map->getTile(target.pos);
-    Domain::Item *item = tile ? tile->getItem(target.stack_index) : nullptr;
-    if (!tile || !item) continue;
-
-    item->setServerId(target.rotated_id);
-    if (target.rot_type) {
-      item->setType(target.rot_type);
-      item->setClientId(target.rot_type->client_id);
-    }
-    tile->markDirty();
-
-    const EntityId id{target.pos, EntityType::Item, target.stack_index};
-    if (selection.isSelected(id)) {
-      selection.removeEntity(id);
-      selection.addEntity(
-          SelectionEntry::forItem(target.pos, target.stack_index,
-                                  target.rotated_id));
-    }
-    ++rotated_count;
-  }
-
-  if (rotated_count == 0) {
-    history.cancelOperation();
-    return 0;
-  }
-
-  history.endOperation(map, &selection);
-  session.notifyTilesMutated(affected_positions);
-  return rotated_count;
 }
 
 } // namespace MapEditor::AppLogic

@@ -2,7 +2,9 @@
 #include "Domain/Position.h"
 #include "UI/Widgets/Properties/PropertyPanelRenderer.h"
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 
 // Forward declarations for new renderers
 namespace MapEditor::UI::BrowseTile {
@@ -56,6 +58,23 @@ public:
    * Set editor session for item operations (undo/redo)
    */
   void setSession(AppLogic::EditorSession *session);
+  void setSelectRawCallback(std::function<void(uint16_t)> cb) {
+    on_select_raw_ = std::move(cb);
+  }
+  void setCanSwitchDoorCallback(
+      std::function<bool(const Domain::Position &, const Domain::Item *)> cb) {
+    can_switch_door_ = std::move(cb);
+  }
+  void setSwitchDoorCallback(
+      std::function<bool(const Domain::Position &, const Domain::Item *)> cb) {
+    on_switch_door_ = std::move(cb);
+  }
+  void setDoorOpenStateCallback(
+      std::function<std::optional<bool>(const Domain::Position &,
+                                        const Domain::Item *)>
+          cb) {
+    get_door_open_state_ = std::move(cb);
+  }
 
   /**
    * Set current selection (called when selection changes)
@@ -104,6 +123,14 @@ private:
 
   // Editor session for undo/redo actions
   AppLogic::EditorSession *session_ = nullptr;
+  std::function<void(uint16_t)> on_select_raw_;
+  std::function<bool(const Domain::Position &, const Domain::Item *)>
+      can_switch_door_;
+  std::function<bool(const Domain::Position &, const Domain::Item *)>
+      on_switch_door_;
+  std::function<std::optional<bool>(const Domain::Position &,
+                                    const Domain::Item *)>
+      get_door_open_state_;
 
   // Property panel renderer for right column
   Properties::PropertyPanelRenderer property_renderer_;

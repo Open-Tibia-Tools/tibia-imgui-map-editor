@@ -26,8 +26,8 @@ BRUSH_STORE_SLOT_9 = { key = "9", mods = ["Ctrl"] }
 BRUSH_TOGGLE_SELECTION_TOOL = { key = "Space" }
 BRUSH_VARIATION_NEXT = { key = "X" }
 BRUSH_VARIATION_PREV = { key = "Z" }
-ROTATE_ITEM = { key = "R" }
 TOGGLE_AUTOBORDER = { key = "A" }
+FLOOD_FILL_GROUND = { key = "D", mods = ["Ctrl"] }
 
 [bindings.edit]
 COPY = { key = "C", mods = ["Ctrl"] }

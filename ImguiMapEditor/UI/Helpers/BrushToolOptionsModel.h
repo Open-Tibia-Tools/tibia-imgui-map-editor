@@ -16,6 +16,8 @@ public:
   static bool isCreatureToolMode(const Brushes::IBrush *brush);
   static bool hasBrushSizeControls(const Brushes::IBrush *brush);
   static bool hasThicknessControl(const Brushes::IBrush *brush);
+  static bool hasRandomizeDoodadsControl(const Brushes::IBrush *brush);
+  static bool hasRawLikeSimoneControl(const Brushes::IBrush *brush);
   static bool hasPreviewBorderControl(const Brushes::IBrush *brush);
   static bool hasAutoBorderControl(const Brushes::IBrush *brush);
   static bool hasLockDoorsControl(const Brushes::IBrush *brush);

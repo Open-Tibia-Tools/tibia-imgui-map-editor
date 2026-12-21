@@ -135,7 +135,8 @@ void ItemsListRenderer::renderItemRow(const Domain::Item *item,
 
 ToolbarAction ItemsListRenderer::renderToolbar(
     const Domain::Tile *current_tile, const Domain::Position &current_pos,
-    int &selected_index, bool spawn_selected, bool creature_selected) {
+    int &selected_index, bool spawn_selected, bool creature_selected,
+    ToolbarFlags flags) {
   ToolbarAction action = ToolbarAction::None;
 
   if (!current_tile)
@@ -143,6 +144,8 @@ ToolbarAction ItemsListRenderer::renderToolbar(
 
   bool has_selection = selected_index >= 0;
   bool can_execute = has_selection && session_ && map_;
+  const float btn_h = ImGui::GetFrameHeight();
+  const ImVec2 sq_btn(btn_h, btn_h);
 
   // Add spacing before buttons
   ImGui::Spacing();
@@ -150,7 +153,7 @@ ToolbarAction ItemsListRenderer::renderToolbar(
   // Move up button
   ImGui::BeginDisabled(!can_execute ||
                        selected_index <= (current_tile->hasGround() ? 1 : 0));
-  if (ImGui::Button(ICON_FA_ARROW_UP)) {
+  if (ImGui::Button(ICON_FA_ARROW_UP, sq_btn)) {
     bool has_ground = current_tile->hasGround();
     int src_idx = has_ground ? selected_index - 1 : selected_index;
     int dst_idx = has_ground ? selected_index - 2 : selected_index - 1;
@@ -173,7 +176,7 @@ ToolbarAction ItemsListRenderer::renderToolbar(
 
   ImGui::BeginDisabled(!can_execute ||
                        selected_index >= static_cast<int>(max_index) - 1);
-  if (ImGui::Button(ICON_FA_ARROW_DOWN)) {
+  if (ImGui::Button(ICON_FA_ARROW_DOWN, sq_btn)) {
     bool has_ground = current_tile->hasGround();
     int src_idx = has_ground ? selected_index - 1 : selected_index;
     int dst_idx = has_ground ? selected_index : selected_index + 1;
@@ -198,7 +201,7 @@ ToolbarAction ItemsListRenderer::renderToolbar(
   bool can_delete = can_delete_item || can_delete_spawn || can_delete_creature;
 
   ImGui::BeginDisabled(!can_delete);
-  if (ImGui::Button(ICON_FA_TRASH)) {
+  if (ImGui::Button(ICON_FA_TRASH, sq_btn)) {
     if (can_delete_spawn) {
       // Delegate spawn deletion to parent
       action = ToolbarAction::DeleteSpawn;
@@ -218,6 +221,29 @@ ToolbarAction ItemsListRenderer::renderToolbar(
     } else {
       ImGui::SetTooltip("Delete item from tile");
     }
+  }
+  ImGui::EndDisabled();
+
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!flags.can_select_raw || !has_selection);
+  if (ImGui::Button(ICON_FA_EYE_DROPPER, sq_btn)) {
+    action = ToolbarAction::SelectRaw;
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("Select RAW brush for selected item");
+  }
+  ImGui::EndDisabled();
+
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!flags.can_switch_door || !has_selection);
+  if (ImGui::Button(flags.door_is_open ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN,
+                    sq_btn)) {
+    action = ToolbarAction::SwitchDoor;
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip(flags.can_switch_door
+                          ? (flags.door_is_open ? "Close door" : "Open door")
+                          : "Switch door (select a brush door)");
   }
   ImGui::EndDisabled();
 

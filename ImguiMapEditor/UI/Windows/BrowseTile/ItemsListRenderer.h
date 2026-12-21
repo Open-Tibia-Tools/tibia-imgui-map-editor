@@ -30,7 +30,13 @@ namespace BrowseTile {
  * ItemsListRenderer only handles item-related actions internally.
  * Spawn/Creature deletion is delegated to the parent window.
  */
-enum class ToolbarAction { None, DeleteSpawn, DeleteCreature };
+enum class ToolbarAction { None, DeleteSpawn, DeleteCreature, SelectRaw, SwitchDoor };
+
+struct ToolbarFlags {
+  bool can_select_raw = false;
+  bool can_switch_door = false;
+  bool door_is_open = false;
+};
 
 class ItemsListRenderer {
 public:
@@ -53,7 +59,8 @@ public:
   ToolbarAction renderToolbar(const Domain::Tile *current_tile,
                               const Domain::Position &current_pos,
                               int &selected_index, bool spawn_selected,
-                              bool creature_selected);
+                              bool creature_selected,
+                              ToolbarFlags flags = {});
 
   // Call this from the parent window context (after EndChild of list) to check
   // if item was dragged out of the window

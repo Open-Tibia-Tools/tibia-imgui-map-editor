@@ -61,11 +61,11 @@ public:
                                    Brushes::BrushSystem *brush_system);
 
   /**
-   * Rotate all selected rotatable items (ItemType::rotateTo != 0) in a single
-   * undoable HistoryManager operation.
-   * @return Number of rotated items.
+   * Rotate all selected rotatable items, ground tiles, doors, and creatures
+   * in a single undoable HistoryManager operation.
+   * @return Number of rotated entities.
    */
-  static size_t rotateSelection(EditorSession &session);
+  static size_t rotateSelection(EditorSession &session, bool clockwise = true);
 };
 
 } // namespace AppLogic

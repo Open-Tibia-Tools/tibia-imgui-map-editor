@@ -209,9 +209,29 @@ void BrowseTileWindow::render(bool *p_visible) {
     ImGui::TableSetColumnIndex(0);
     {
       // Toolbar - handle returned actions
+      const Domain::Item *toolbar_item = getSelectedItem();
+      BrowseTile::ToolbarFlags tb_flags;
+      tb_flags.can_select_raw = toolbar_item != nullptr && static_cast<bool>(on_select_raw_);
+      if (toolbar_item && can_switch_door_ && on_switch_door_) {
+        tb_flags.can_switch_door = can_switch_door_(current_pos_, toolbar_item);
+        if (tb_flags.can_switch_door && get_door_open_state_) {
+          tb_flags.door_is_open =
+              get_door_open_state_(current_pos_, toolbar_item).value_or(false);
+        }
+      }
       auto action = items_list_renderer_->renderToolbar(
           current_tile_, current_pos_, selected_index_, spawn_selected_,
-          creature_selected_);
+          creature_selected_, tb_flags);
+
+      if (action == BrowseTile::ToolbarAction::SelectRaw && toolbar_item &&
+          on_select_raw_) {
+        on_select_raw_(static_cast<uint16_t>(toolbar_item->getServerId()));
+      } else if (action == BrowseTile::ToolbarAction::SwitchDoor &&
+                 toolbar_item && on_switch_door_) {
+        if (on_switch_door_(current_pos_, toolbar_item) && session_) {
+          session_->setModified(true);
+        }
+      }
 
       // Handle spawn/creature deletion (delegated from ItemsListRenderer)
       if (action == BrowseTile::ToolbarAction::DeleteSpawn && session_ &&

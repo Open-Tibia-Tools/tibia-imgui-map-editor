@@ -271,8 +271,9 @@ void PreferencesDialog::renderEditorTab() {
       }
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
-            "Preserve complex stacked doodad items such as containers with "
-            "contents and items carrying action or unique ids.");
+            "Preserve complex items (containers with contents, action/unique "
+            "IDs, text, teleports, charges), borders on left-drag, and complex "
+            "ground on Ctrl-drag for Eraser and Doodad brushes.");
       }
     }
 

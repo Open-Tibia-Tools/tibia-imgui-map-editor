@@ -160,8 +160,8 @@ size_t EditorSession::randomizeSelection() {
   return SelectionActions::randomizeSelection(*this, brush_system_);
 }
 
-size_t EditorSession::rotateSelection() {
-  return SelectionActions::rotateSelection(*this);
+size_t EditorSession::rotateSelection(bool clockwise) {
+  return SelectionActions::rotateSelection(*this, clockwise);
 }
 
 std::string EditorSession::undo() {

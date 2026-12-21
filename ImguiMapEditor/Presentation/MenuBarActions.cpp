@@ -239,7 +239,7 @@ void MenuBar::registerActions() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
             s->rotateSelection();
         }
-    }, hasSelection, ROTATE_ITEM);
+    }, hasSelection, BRUSH_VARIATION_NEXT);
     bindAction("DESELECT", [this]() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
             s->clearSelection();

@@ -13,7 +13,7 @@ bool BrushToolOptionsModel::isCreatureToolMode(const Brushes::IBrush *brush) {
 }
 
 bool BrushToolOptionsModel::hasBrushSizeControls(const Brushes::IBrush *brush) {
-  if (!brush || hasSpawnControls(brush)) {
+  if (!brush || hasSpawnControls(brush) || brush->oneSizeFitsAll()) {
     return false;
   }
   return brush->getType() != Brushes::BrushType::Waypoint &&
@@ -25,6 +25,16 @@ bool BrushToolOptionsModel::hasThicknessControl(const Brushes::IBrush *brush) {
     return false;
   }
   return brush->getType() == Brushes::BrushType::Doodad;
+}
+
+bool BrushToolOptionsModel::hasRandomizeDoodadsControl(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Doodad;
+}
+
+bool BrushToolOptionsModel::hasRawLikeSimoneControl(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Raw;
 }
 
 bool BrushToolOptionsModel::hasPreviewBorderControl(const Brushes::IBrush *brush) {

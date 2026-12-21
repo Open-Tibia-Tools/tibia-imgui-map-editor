@@ -282,26 +282,30 @@ void PreviewOverlay::renderItem(
   pctx.has_subtype = true;
   pctx.subtype = static_cast<uint16_t>(item.subtype);
 
-  if (itemType->isHangable() && map) {
-    if (const auto *mapTile = map->getTile(worldPos)) {
-      auto checkHook = [&](const Domain::Item *ti) {
-        if (!ti) {
-          return;
+  if (itemType->isHangable()) {
+    pctx.hook_south |= itemType->hookSouth();
+    pctx.hook_east |= itemType->hookEast();
+    if (map) {
+      if (const auto *mapTile = map->getTile(worldPos)) {
+        auto checkHook = [&](const Domain::Item *ti) {
+          if (!ti) {
+            return;
+          }
+          const auto *t = ti->getType();
+          if (!t) {
+            t = clientData->getItemTypeByServerId(ti->getServerId());
+          }
+          if (t) {
+            pctx.hook_south |= t->hookSouth();
+            pctx.hook_east |= t->hookEast();
+          }
+        };
+        if (mapTile->hasGround()) {
+          checkHook(mapTile->getGround());
         }
-        const auto *t = ti->getType();
-        if (!t) {
-          t = clientData->getItemTypeByServerId(ti->getServerId());
+        for (const auto &ti : mapTile->getItems()) {
+          checkHook(ti.get());
         }
-        if (t) {
-          pctx.hook_south |= t->hookSouth();
-          pctx.hook_east |= t->hookEast();
-        }
-      };
-      if (mapTile->hasGround()) {
-        checkHook(mapTile->getGround());
-      }
-      for (const auto &ti : mapTile->getItems()) {
-        checkHook(ti.get());
       }
     }
   }

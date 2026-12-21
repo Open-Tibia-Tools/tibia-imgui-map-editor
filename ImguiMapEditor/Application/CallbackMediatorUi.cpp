@@ -1,6 +1,7 @@
 #include "CallbackMediator.h"
 #include "AppStateManager.h"
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -274,6 +275,29 @@ void CallbackMediator::wireSecondaryClientCallbacks(Context &ctx) {
 }
 
 void CallbackMediator::wireRibbonCallbacks(Context &ctx) {
+  if (ctx.browse_tile && ctx.brush_controller) {
+    ctx.browse_tile->setSelectRawCallback([bc = ctx.brush_controller](uint16_t item_id) {
+      auto *reg = const_cast<Brushes::BrushRegistry *>(bc->getBrushRegistry());
+      if (reg && item_id != 0) {
+        if (auto *raw = reg->getOrCreateRAWBrush(item_id)) {
+          bc->setBrush(raw);
+        }
+      }
+    });
+    ctx.browse_tile->setCanSwitchDoorCallback(
+        [bc = ctx.brush_controller](const Domain::Position &pos, const Domain::Item *item) {
+          return bc->canSwitchDoorAt(pos, item);
+        });
+    ctx.browse_tile->setSwitchDoorCallback(
+        [bc = ctx.brush_controller](const Domain::Position &pos, const Domain::Item *item) {
+          return bc->switchDoorAt(pos, item);
+        });
+    ctx.browse_tile->setDoorOpenStateCallback(
+        [bc = ctx.brush_controller](const Domain::Position &pos, const Domain::Item *item) {
+          return bc->getDoorOpenStateAt(pos, item);
+        });
+  }
+
   if (ctx.file_panel) {
     ctx.file_panel->SetNewMapCallback(
         [ctx]() { createInstantUnnamedMap(ctx); });
