@@ -1,8 +1,25 @@
+#include "BrushXmlCommon.h"
 #include "CreatureXmlReader.h"
 #include "XmlUtils.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::IO {
+
+namespace {
+
+pugi::xml_attribute findAttrIgnoreCase(const pugi::xml_node &node,
+                                       std::string_view target,
+                                       std::string_view alias = {}) {
+  for (const auto attr : node.attributes()) {
+    if (equalsIgnoreCaseAscii(attr.name(), target) ||
+        (!alias.empty() && equalsIgnoreCaseAscii(attr.name(), alias))) {
+      return attr;
+    }
+  }
+  return {};
+}
+
+} // namespace
 
 CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
   CreatureXmlResult result;
@@ -10,13 +27,28 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
 
   pugi::xml_node rootNode =
       XmlUtils::loadXmlFile(path, "creatures", doc, result.error);
+  bool rootDefaultNpc = false;
+  bool rootIsMonsters = false;
+  bool rootIsNpcs = false;
+  if (!rootNode) {
+    std::string fallbackError;
+    rootNode = XmlUtils::loadXmlFile(path, "monsters", doc, fallbackError);
+    if (rootNode) {
+      rootIsMonsters = true;
+      result.error.clear();
+    } else {
+      rootNode = XmlUtils::loadXmlFile(path, "npcs", doc, fallbackError);
+      if (rootNode) {
+        rootIsNpcs = true;
+        rootDefaultNpc = true;
+        result.error.clear();
+      }
+    }
+  }
   if (!rootNode) {
     return result;
   }
 
-  // Iterate over all children of the root node to find sections
-  // This is more robust than child("name") if there are ordering/structure
-  // surprises
   for (pugi::xml_node child : rootNode) {
     std::string nodeName = child.name();
 
@@ -35,26 +67,20 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
         }
       }
     } else if (nodeName == "creature") {
-      // Handle flat structure where <creature> nodes are direct children
-      // Check the "type" attribute to determine if it's an NPC
-      bool isNpc = false;
-      if (auto typeAttr = child.attribute("type")) {
-        std::string typeStr = typeAttr.as_string();
-        isNpc = (typeStr == "npc" || typeStr == "NPC");
+      bool isNpc = rootDefaultNpc;
+      if (auto typeAttr = findAttrIgnoreCase(child, "type")) {
+        isNpc = equalsIgnoreCaseAscii(typeAttr.as_string(), "npc");
       }
       auto creature = parseCreatureNode(child, isNpc, result.warnings);
       if (creature) {
         result.creatures.push_back(std::move(creature));
       }
-    } else if (nodeName == "npc") {
-      // Handle direct <npc> children (flat structure without <npcs> wrapper)
+    } else if (nodeName == "npc" || (rootIsNpcs && nodeName == "creature")) {
       auto creature = parseCreatureNode(child, true, result.warnings);
       if (creature) {
         result.creatures.push_back(std::move(creature));
       }
-    } else if (nodeName == "monster") {
-      // Handle direct <monster> children (flat structure without <monsters>
-      // wrapper)
+    } else if (nodeName == "monster" || (rootIsMonsters && nodeName == "creature")) {
       auto creature = parseCreatureNode(child, false, result.warnings);
       if (creature) {
         result.creatures.push_back(std::move(creature));
@@ -83,7 +109,7 @@ std::unique_ptr<Domain::CreatureType>
 CreatureXmlReader::parseCreatureNode(const pugi::xml_node &node, bool isNpc,
                                      std::vector<std::string> &warnings) {
 
-  pugi::xml_attribute nameAttr = node.attribute("name");
+  pugi::xml_attribute nameAttr = findAttrIgnoreCase(node, "name");
   if (!nameAttr) {
     warnings.push_back("Creature node missing 'name' attribute");
     return nullptr;
@@ -94,44 +120,44 @@ CreatureXmlReader::parseCreatureNode(const pugi::xml_node &node, bool isNpc,
   creature->is_npc = isNpc;
 
   // Parse appearance - looktype (outfit) or lookitem
-  if (auto attr = node.attribute("looktype")) {
+  if (auto attr = findAttrIgnoreCase(node, "looktype")) {
     creature->outfit.lookType = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookitem")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookitem")) {
     creature->outfit.lookItem = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookmount")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookmount")) {
     creature->outfit.lookMount = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookaddon")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookaddons", "lookaddon")) {
     creature->outfit.lookAddons = static_cast<uint16_t>(attr.as_uint());
   }
 
   // Outfit colors
-  if (auto attr = node.attribute("lookhead")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookhead")) {
     creature->outfit.lookHead = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookbody")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookbody")) {
     creature->outfit.lookBody = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("looklegs")) {
+  if (auto attr = findAttrIgnoreCase(node, "looklegs")) {
     creature->outfit.lookLegs = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookfeet")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookfeet")) {
     creature->outfit.lookFeet = static_cast<uint16_t>(attr.as_uint());
   }
 
   // Mount colors (optional, for full RME compatibility)
-  if (auto attr = node.attribute("lookmounthead")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookmounthead")) {
     creature->outfit.lookMountHead = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookmountbody")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookmountbody")) {
     creature->outfit.lookMountBody = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookmountlegs")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookmountlegs")) {
     creature->outfit.lookMountLegs = static_cast<uint16_t>(attr.as_uint());
   }
-  if (auto attr = node.attribute("lookmountfeet")) {
+  if (auto attr = findAttrIgnoreCase(node, "lookmountfeet")) {
     creature->outfit.lookMountFeet = static_cast<uint16_t>(attr.as_uint());
   }
 

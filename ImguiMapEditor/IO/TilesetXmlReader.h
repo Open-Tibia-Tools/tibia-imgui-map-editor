@@ -65,7 +65,7 @@ private:
                     Domain::Tileset::Tileset &tileset,
                     bool collectionTileset);
 
-  void recordPlaceholder(std::string name);
+  void recordPlaceholder(std::string name, bool isCreature = false);
   void decrementPlaceholderUsage(const std::string &name);
   void resolvePlaceholders(bool collectionTileset);
 
@@ -73,6 +73,7 @@ private:
   Domain::Tileset::TilesetRegistry &tileset_registry_;
   std::unordered_set<std::string> loaded_files_;
   std::unordered_map<std::string, size_t> placeholder_usage_;
+  std::unordered_set<std::string> creature_placeholders_;
 };
 
 } // namespace MapEditor::IO

@@ -3,10 +3,17 @@
 #include "Position.h"
 #include <cstdint>
 #include <string>
-
+#include <vector>
 
 namespace MapEditor {
 namespace Domain {
+
+struct CreatureAlternative {
+  std::string name;
+  uint32_t weight = 100;
+
+  bool operator==(const CreatureAlternative &) const = default;
+};
 
 /**
  * Represents a creature placed on a tile.
@@ -17,6 +24,8 @@ struct Creature {
   int32_t spawn_time = 60; // Respawn time in seconds
   int32_t direction = 2;   // 0=North, 1=East, 2=South, 3=West (default: South)
   bool is_npc = false;
+  uint32_t weight = 100;
+  std::vector<CreatureAlternative> alternatives;
   Outfit outfit;
 
   // Position is stored for standalone creature operations (e.g., brush

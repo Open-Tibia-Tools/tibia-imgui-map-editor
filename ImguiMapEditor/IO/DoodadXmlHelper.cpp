@@ -2,9 +2,10 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
+#include "IO/BrushXmlCommon.h"
 #include "IO/BrushXmlReader.h"
+#include <functional>
 #include <spdlog/spdlog.h>
-#include <charconv>
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -36,105 +37,6 @@ bool isValidInteger(std::string_view text) {
     }
   }
   return true;
-}
-
-std::optional<int32_t> parseInt(std::string_view text) {
-  int32_t value = 0;
-  const auto *begin = text.data();
-  const auto *end = begin + text.size();
-  const auto [ptr, ec] = std::from_chars(begin, end, value);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return value;
-}
-
-std::optional<float> parseThicknessValue(std::string_view thickness) {
-  if (thickness.empty()) {
-    return std::nullopt;
-  }
-
-  if (const auto slash = thickness.find('/'); slash != std::string_view::npos) {
-    const auto numerator = parseInt(thickness.substr(0, slash));
-    const auto denominator = parseInt(thickness.substr(slash + 1));
-    if (!numerator || !denominator) {
-      return std::nullopt;
-    }
-
-    const auto safeNumerator = std::max(0, *numerator);
-    const auto safeDenominator = std::max(1, *denominator);
-    return static_cast<float>(safeNumerator) /
-           static_cast<float>(safeDenominator);
-  }
-
-  const auto value = parseInt(thickness);
-  if (!value) {
-    return std::nullopt;
-  }
-
-  if (*value <= 1) {
-    return static_cast<float>(*value);
-  }
-
-  return static_cast<float>(*value) / 100.0f;
-}
-
-bool readBoolAttribute(const pugi::xml_node &node, const char *name,
-                       bool defaultValue = false) {
-  const auto attribute = node.attribute(name);
-  return attribute ? attribute.as_bool(defaultValue) : defaultValue;
-}
-
-bool readBoolAttributeAlias(const pugi::xml_node &node, const char *primary,
-                             const char *alias, bool defaultValue = false) {
-  const auto primaryAttribute = node.attribute(primary);
-  if (primaryAttribute) {
-    return primaryAttribute.as_bool(defaultValue);
-  }
-
-  const auto aliasAttribute = node.attribute(alias);
-  if (aliasAttribute) {
-    return aliasAttribute.as_bool(defaultValue);
-  }
-
-  return defaultValue;
-}
-
-Brushes::BrushPreviewDescriptor parsePreviewDescriptor(const pugi::xml_node &node) {
-  if (const auto serverLookId = node.attribute("server_lookid").as_uint(0);
-      serverLookId != 0) {
-    return Brushes::BrushPreviewDescriptor::serverItem(serverLookId);
-  }
-
-  if (const auto lookId = node.attribute("lookid").as_uint(0); lookId != 0) {
-    return Brushes::BrushPreviewDescriptor::clientItem(lookId);
-  }
-
-  return {};
-}
-
-bool isCollectionSourceFile(const std::filesystem::path &sourceFile) {
-  std::string filename = sourceFile.filename().string();
-  std::transform(filename.begin(), filename.end(), filename.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return filename.find("collection") != std::string::npos;
-}
-
-void markBrushMetadata(Brushes::IBrush &brush, const std::filesystem::path &sourceFile) {
-  brush.flagAsVisible();
-  if (isCollectionSourceFile(sourceFile)) {
-    brush.setCollection();
-  }
-}
-
-uint16_t parseItemId(const pugi::xml_node &node) {
-  return static_cast<uint16_t>(
-      node.attribute("id").as_uint(node.attribute("item").as_uint(0)));
-}
-
-uint32_t parseChance(const pugi::xml_node &node) {
-  int32_t chanceVal = node.attribute("chance").as_int(1);
-  return static_cast<uint32_t>(std::max(0, chanceVal));
 }
 
 std::optional<int32_t> parseChanceAttribute(const pugi::xml_node &node) {
@@ -199,7 +101,7 @@ Brushes::CompositeItem parseCompositeNode(const pugi::xml_node &compositeNode, c
       offset.items.push_back({
           .itemId = itemId,
           .chance = parseChance(itemNode),
-          .subtype = itemNode.attribute("subtype").as_uint(1)
+          .subtype = static_cast<uint16_t>(itemNode.attribute("subtype").as_uint(1))
       });
     }
 
@@ -217,20 +119,51 @@ void parseDoodadBrush(const pugi::xml_node &node,
                       uint32_t lookId,
                       const std::filesystem::path &sourceFile,
                       Brushes::BrushRegistry &brushRegistry) {
-  // Default draggable to false
-  auto brush = std::make_unique<Brushes::DoodadBrush>(
-      name, lookId, brushRegistry,
-      readBoolAttribute(node, "draggable", false));
+  Brushes::DoodadBrush *brush = nullptr;
+  bool created = false;
+  if (Brushes::IBrush *existing = brushRegistry.getBrush(name);
+      existing && existing->getType() != Brushes::BrushType::Placeholder) {
+    if (existing->getType() != Brushes::BrushType::Doodad) {
+      spdlog::warn(
+          "[DoodadXmlHelper] Duplicate brush '{}' has mismatched type; keeping existing brush",
+          name);
+      return;
+    }
+    brush = static_cast<Brushes::DoodadBrush *>(existing);
+    if (const auto desc = parsePreviewDescriptor(node); desc.isExplicit()) {
+      brush->setPreviewDescriptor(desc);
+    }
+    markBrushMetadata(*brush, sourceFile);
+  } else {
+    auto owned = std::make_unique<Brushes::DoodadBrush>(
+        name, lookId, brushRegistry,
+        readBoolAttribute(node, "draggable", false));
+    brush = owned.get();
+    if (const auto desc = parsePreviewDescriptor(node); desc.isExplicit()) {
+      brush->setPreviewDescriptor(desc);
+    }
+    markBrushMetadata(*brush, sourceFile);
+    brushRegistry.addBrush(std::move(owned));
+    created = true;
+  }
 
-  brush->setPreviewDescriptor(parsePreviewDescriptor(node));
-  markBrushMetadata(*brush, sourceFile);
-  brush->setRedoBorders(
-      readBoolAttributeAlias(node, "redo_borders", "reborder", false));
-  brush->setOneSize(readBoolAttribute(node, "one_size", false));
-  brush->setRemoveOptionalBorder(
-      readBoolAttribute(node, "remove_optional_border", false));
-  brush->setOnBlocking(readBoolAttribute(node, "on_blocking", false));
-  brush->setOnDuplicate(readBoolAttribute(node, "on_duplicate", false));
+  if (created || node.attribute("redo_borders") || node.attribute("reborder")) {
+    brush->setRedoBorders(
+        readBoolAttributeAlias(node, "redo_borders", "reborder", false));
+  }
+  if (created || node.attribute("one_size")) {
+    brush->setOneSize(readBoolAttribute(node, "one_size", false));
+  }
+  if (created || node.attribute("remove_optional_border")) {
+    brush->setRemoveOptionalBorder(
+        readBoolAttribute(node, "remove_optional_border", false));
+  }
+  if (created || node.attribute("on_blocking")) {
+    brush->setOnBlocking(readBoolAttribute(node, "on_blocking", false));
+  }
+  if (created || node.attribute("on_duplicate")) {
+    brush->setOnDuplicate(readBoolAttribute(node, "on_duplicate", false));
+  }
 
   if (brush->removesOptionalBorder() && !brush->needsBorderUpdate()) {
     spdlog::warn(
@@ -256,7 +189,7 @@ void parseDoodadBrush(const pugi::xml_node &node,
         alternative.addSingleItem({
             .itemId = itemId,
             .chance = static_cast<uint32_t>(*chanceOpt),
-            .subtype = itemNode.attribute("subtype").as_uint(1)
+            .subtype = static_cast<uint16_t>(itemNode.attribute("subtype").as_uint(1))
         });
       }
     }
@@ -278,29 +211,19 @@ void parseDoodadBrush(const pugi::xml_node &node,
     }
   };
 
-  bool addedAlternative = false;
-  for (const auto altNode : node.children("alternate")) {
-    Brushes::DoodadAlternative alternative;
-    appendSingles(altNode, alternative);
-    appendComposites(altNode, alternative);
-
-    if (alternative.hasContent()) {
-      brush->addAlternative(std::move(alternative));
-      addedAlternative = true;
+  std::function<void(const pugi::xml_node &)> parseAlternativeContainer;
+  parseAlternativeContainer = [&](const pugi::xml_node &parent) {
+    Brushes::DoodadAlternative direct;
+    appendSingles(parent, direct);
+    appendComposites(parent, direct);
+    if (direct.hasContent()) {
+      brush->addAlternative(std::move(direct));
     }
-  }
-
-  if (!addedAlternative) {
-    Brushes::DoodadAlternative alternative;
-    appendSingles(node, alternative);
-    appendComposites(node, alternative);
-
-    if (alternative.hasContent()) {
-      brush->addAlternative(std::move(alternative));
+    for (const auto altNode : parent.children("alternate")) {
+      parseAlternativeContainer(altNode);
     }
-  }
-
-  brushRegistry.addBrush(std::move(brush));
+  };
+  parseAlternativeContainer(node);
 }
 
 } // namespace MapEditor::IO

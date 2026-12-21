@@ -95,6 +95,12 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
   if (name.empty() || !deps_.brushRegistry) {
     return;
   }
+  if (equalsIgnoreCaseAscii(name, "all") ||
+      equalsIgnoreCaseAscii(name, "none")) {
+    spdlog::warn("[BrushXmlReader] Rejecting reserved brush name '{}' in {}",
+                 name, sourceFile.filename().string());
+    return;
+  }
 
   std::string typeStr = node.attribute("type").as_string();
   if (typeStr.empty()) {

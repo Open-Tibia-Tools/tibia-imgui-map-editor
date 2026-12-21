@@ -1,3 +1,4 @@
+#include "BrushXmlCommon.h"
 #include "TilesetXmlReader.h"
 
 #include "../Brushes/BrushRegistry.h"
@@ -18,13 +19,6 @@ using namespace Domain::Tileset;
 using namespace Brushes;
 
 namespace {
-
-bool isCollectionSourceFile(const fs::path &sourceFile) {
-  std::string filename = sourceFile.filename().string();
-  std::transform(filename.begin(), filename.end(), filename.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return filename.find("collection") != std::string::npos;
-}
 
 void markBrushMetadata(IBrush *brush, bool collectionTileset) {
   if (!brush) {
@@ -184,26 +178,35 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
         // Check if inline definition provided
         std::string type = child.attribute("type").as_string();
         uint32_t looktype = child.attribute("looktype").as_uint(0);
+        uint32_t lookitem = child.attribute("lookitem").as_uint(0);
 
-        if (!type.empty() || looktype != 0) {
+        if (!type.empty() || looktype != 0 || lookitem != 0) {
           // Create creature brush from inline definition
-          bool isNpc = (type == "npc");
+          bool isNpc = equalsIgnoreCaseAscii(type, "npc");
           Domain::Outfit outfit;
           outfit.lookType = static_cast<uint16_t>(looktype);
+          outfit.lookItem = static_cast<uint16_t>(lookitem);
+          outfit.lookMount =
+              static_cast<uint16_t>(child.attribute("lookmount").as_uint(0));
+          const auto addonAttr = child.attribute("lookaddons")
+                                     ? child.attribute("lookaddons")
+                                     : child.attribute("lookaddon");
+          outfit.lookAddons = static_cast<uint16_t>(addonAttr.as_uint(0));
           outfit.lookHead =
-              static_cast<uint8_t>(child.attribute("lookhead").as_uint(0));
+              static_cast<uint16_t>(child.attribute("lookhead").as_uint(0));
           outfit.lookBody =
-              static_cast<uint8_t>(child.attribute("lookbody").as_uint(0));
+              static_cast<uint16_t>(child.attribute("lookbody").as_uint(0));
           outfit.lookLegs =
-              static_cast<uint8_t>(child.attribute("looklegs").as_uint(0));
+              static_cast<uint16_t>(child.attribute("looklegs").as_uint(0));
           outfit.lookFeet =
-              static_cast<uint8_t>(child.attribute("lookfeet").as_uint(0));
+              static_cast<uint16_t>(child.attribute("lookfeet").as_uint(0));
 
           auto creatureBrush =
-              std::make_unique<CreatureBrush>(creatureName, outfit);
+              std::make_unique<CreatureBrush>(creatureName, outfit, isNpc);
 
           IBrush *ptr = creatureBrush.get();
           brush_registry_.addBrush(std::move(creatureBrush));
+          brush_registry_.registerCreatureBinding(creatureName, ptr);
           markBrushMetadata(ptr, collectionTileset);
           tileset.addBrush(ptr);
           spdlog::debug("[TilesetXmlReader] Created creature brush: {}",
@@ -213,7 +216,7 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
           // loaded
           IBrush *ptr = brush_registry_.getOrCreatePlaceholderBrush(creatureName);
           markBrushMetadata(ptr, collectionTileset);
-          recordPlaceholder(creatureName);
+          recordPlaceholder(creatureName, true);
           tileset.addBrush(ptr);
           spdlog::debug("[TilesetXmlReader] Created placeholder creature: {}",
                         creatureName);
@@ -229,11 +232,14 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
   }
 }
 
-void TilesetXmlReader::recordPlaceholder(std::string name) {
+void TilesetXmlReader::recordPlaceholder(std::string name, bool isCreature) {
   if (name.empty()) {
     return;
   }
 
+  if (isCreature) {
+    creature_placeholders_.insert(name);
+  }
   ++placeholder_usage_[std::move(name)];
 }
 
@@ -249,6 +255,7 @@ void TilesetXmlReader::decrementPlaceholderUsage(const std::string &name) {
 
   if (it->second <= 1) {
     placeholder_usage_.erase(it);
+    creature_placeholders_.erase(name);
     return;
   }
 
@@ -281,7 +288,12 @@ void TilesetXmlReader::resolvePlaceholders(bool collectionTileset) {
       }
 
       const auto &placeholderName = brush->getName();
-      auto *resolvedBrush = brush_registry_.getBrush(placeholderName);
+      IBrush *resolvedBrush = nullptr;
+      if (creature_placeholders_.contains(placeholderName)) {
+        resolvedBrush = brush_registry_.getBrushForCreature(placeholderName);
+      } else {
+        resolvedBrush = brush_registry_.getBrush(placeholderName);
+      }
       if (!resolvedBrush || resolvedBrush == brush ||
           resolvedBrush->getType() == BrushType::Placeholder) {
         continue;

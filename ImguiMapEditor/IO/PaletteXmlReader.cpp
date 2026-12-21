@@ -1,5 +1,7 @@
+#include "BrushXmlCommon.h"
 #include "PaletteXmlReader.h"
 
+#include "Brushes/Core/IBrush.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/XmlUtils.h"
@@ -68,11 +70,21 @@ void PaletteXmlReader::parsePaletteNode(const pugi::xml_node &node,
   palette->setSourceFile(sourceFile);
 
   // Process <tileset> children
+  const bool isCollectionPalette =
+      equalsIgnoreCaseAscii(name, "collection") ||
+      equalsIgnoreCaseAscii(name, "collections");
   for (pugi::xml_node tilesetNode : node.children("tileset")) {
     auto tilesets = processTilesetIncludes(tilesetNode, basePath);
 
     for (auto *tileset : tilesets) {
       if (tileset) {
+        if (isCollectionPalette) {
+          for (auto *brush : tileset->getBrushes()) {
+            if (brush) {
+              brush->setCollection();
+            }
+          }
+        }
         palette->addTileset(tileset);
         spdlog::debug("[PaletteXmlReader] Added tileset '{}' to palette '{}'",
                       tileset->getName(), name);

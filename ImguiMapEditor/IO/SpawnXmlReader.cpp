@@ -99,10 +99,27 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
             continue;
         }
 
+        const Domain::SpawnKind incomingKind =
+            (filter == SpawnKindFilter::MonstersOnly || std::string_view(spawnTag) == "monster")
+                ? Domain::SpawnKind::Monster
+                : ((filter == SpawnKindFilter::NpcsOnly || std::string_view(spawnTag) == "npc")
+                       ? Domain::SpawnKind::Npc
+                       : (Domain::SpawnKind::Monster | Domain::SpawnKind::Npc));
         if (auto* existingSpawn = centerTile->getSpawn()) {
-            existingSpawn->radius = std::max(existingSpawn->radius, radius);
+            existingSpawn->kinds |= incomingKind;
+            if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Npc)) {
+                existingSpawn->npc_radius = std::max(existingSpawn->npc_radius, radius);
+            }
+            if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Monster)) {
+                existingSpawn->radius = std::max(existingSpawn->radius, radius);
+            } else if (existingSpawn->radius == 0) {
+                existingSpawn->radius = radius;
+            }
         } else {
-            centerTile->setSpawn(std::make_unique<Domain::Spawn>(spawnPos, radius));
+            const int32_t npcRad =
+                Domain::hasFlag(incomingKind, Domain::SpawnKind::Npc) ? radius : 0;
+            centerTile->setSpawn(
+                std::make_unique<Domain::Spawn>(spawnPos, radius, incomingKind, npcRad));
             result.spawns_loaded++;
         }
 
@@ -174,14 +191,23 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                 continue;
             }
 
+            const uint32_t weight = creatureNode.attribute("weight").as_uint(100);
             if (creatureTile->hasCreature()) {
-                spdlog::warn("SpawnXmlReader: Duplicate creature '{}' at {},{},{} (weighted alternatives unsupported by Domain::Creature)",
+                auto* existing = creatureTile->getCreature();
+                if (existing && !existing->is_npc && !is_npc) {
+                    existing->alternatives.push_back(
+                        Domain::CreatureAlternative{name, weight});
+                    result.creatures_loaded++;
+                    continue;
+                }
+                spdlog::warn("SpawnXmlReader: Duplicate creature '{}' at {},{},{}",
                              name, creaturePos.x, creaturePos.y, creaturePos.z);
                 continue;
             }
 
             auto creature = std::make_unique<Domain::Creature>(
                 name, spawn_time, direction, is_npc);
+            creature->weight = weight;
             creature->setPosition(creaturePos);
             creatureTile->setCreature(std::move(creature));
 

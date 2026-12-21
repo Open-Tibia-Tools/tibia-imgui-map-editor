@@ -69,6 +69,7 @@ public:
 
   void clear();
   void setBorderBaseGroundId(uint32_t server_id, uint16_t base_ground_id);
+  void ensureMetaItem(uint16_t server_id);
 
   uint32_t getMaxServerId() const { return max_server_id_; }
   uint32_t getMaxClientId() const { return max_client_id_; }

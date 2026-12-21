@@ -18,13 +18,6 @@ namespace MapEditor::Domain {
 struct CreatureType;
 }
 
-namespace MapEditor::Services::Brushes {
-class BorderLookupService;
-class WallLookupService;
-class TableLookupService;
-class CarpetLookupService;
-} // namespace MapEditor::Services::Brushes
-
 namespace MapEditor::Domain::Tileset {
 class TilesetRegistry;
 }
@@ -60,15 +53,12 @@ public:
     std::function<bool(const std::filesystem::path &, const CreatureVisitor &)>
         load_creatures;
     std::function<void(const std::filesystem::path &)> load_items;
+    std::function<void(uint16_t)> on_metaitem;
   };
 
   MaterialsXmlReader(Brushes::BrushRegistry &brushRegistry,
                      Domain::Tileset::TilesetRegistry &tilesetRegistry,
                      Domain::Palette::PaletteRegistry &paletteRegistry,
-                     Services::Brushes::BorderLookupService *borderLookup,
-                     Services::Brushes::WallLookupService *wallLookup,
-                     Services::Brushes::TableLookupService *tableLookup,
-                     Services::Brushes::CarpetLookupService *carpetLookup,
                      DataHooks hooks = {});
 
   /**
@@ -115,10 +105,6 @@ private:
   Brushes::BrushRegistry &brushRegistry_;
   Domain::Tileset::TilesetRegistry &tilesetRegistry_;
   Domain::Palette::PaletteRegistry &paletteRegistry_;
-  Services::Brushes::BorderLookupService *borderLookup_;
-  Services::Brushes::WallLookupService *wallLookup_;
-  Services::Brushes::TableLookupService *tableLookup_;
-  Services::Brushes::CarpetLookupService *carpetLookup_;
   DataHooks hooks_;
   std::unordered_set<std::string> loadedFiles_; // Prevent circular includes
 };

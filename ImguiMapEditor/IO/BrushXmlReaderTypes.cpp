@@ -34,11 +34,15 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
                                       const std::string &name,
                                       uint32_t lookId,
                                       const fs::path &sourceFile) {
-  auto brush =
-      std::make_unique<GroundBrush>(name, lookId, *deps_.brushRegistry);
-  brush->setPreviewDescriptor(parsePreviewDescriptor(node));
-  markBrushMetadata(*brush, sourceFile);
-  brush->setZOrder(node.attribute("z-order").as_int(0));
+  auto [brush, created] = acquireBrushForMerge<GroundBrush>(
+      *deps_.brushRegistry, name, BrushType::Ground, node, sourceFile, lookId,
+      *deps_.brushRegistry);
+  if (!brush) {
+    return;
+  }
+  if (created || node.attribute("z-order")) {
+    brush->setZOrder(node.attribute("z-order").as_int(0));
+  }
 
   for (const auto itemNode : node.children("item")) {
     const auto itemId = parseItemId(itemNode);
@@ -80,24 +84,26 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
                                   node.attribute("solo_optional").as_bool(false));
       }
     } else if (childName == "friend") {
-      brush->addFriend(childNode.attribute("name").as_string());
+      if (const auto ref = readFriendOrEnemyRef(childNode); !ref.empty()) {
+        brush->addFriend(ref);
+      }
     } else if (childName == "enemy") {
-      brush->addEnemy(childNode.attribute("name").as_string());
+      if (const auto ref = readFriendOrEnemyRef(childNode); !ref.empty()) {
+        brush->addEnemy(ref);
+      }
     } else if (childName == "clear_borders") {
       brush->clearBorderRules();
     } else if (childName == "clear_friends") {
       brush->clearFriends();
     }
   }
-
-  deps_.brushRegistry->addBrush(std::move(brush));
 }
 
 void BrushXmlReader::parseWallBrush(const pugi::xml_node &node,
                                     const std::string &name, uint32_t lookId,
                                     const fs::path &sourceFile) {
   parseWallLikeBrush<WallBrush>(node, name, lookId, sourceFile,
-                                *deps_.brushRegistry);
+                                *deps_.brushRegistry, BrushType::Wall);
 }
 
 void BrushXmlReader::parseWallDecorationBrush(const pugi::xml_node &node,
@@ -105,7 +111,8 @@ void BrushXmlReader::parseWallDecorationBrush(const pugi::xml_node &node,
                                               uint32_t lookId,
                                               const fs::path &sourceFile) {
   parseWallLikeBrush<WallDecorationBrush>(node, name, lookId, sourceFile,
-                                          *deps_.brushRegistry);
+                                          *deps_.brushRegistry,
+                                          BrushType::WallDecoration);
 }
 
 void BrushXmlReader::parseDoodadBrush(const pugi::xml_node &node,
@@ -118,10 +125,13 @@ void BrushXmlReader::parseDoodadBrush(const pugi::xml_node &node,
 void BrushXmlReader::parseTableBrush(const pugi::xml_node &node,
                                      const std::string &name, uint32_t lookId,
                                      const fs::path &sourceFile) {
-  auto brush =
-      std::make_unique<TableBrush>(name, lookId, *deps_.brushRegistry);
-  brush->setPreviewDescriptor(parsePreviewDescriptor(node));
-  markBrushMetadata(*brush, sourceFile);
+  auto [brush, created] = acquireBrushForMerge<TableBrush>(
+      *deps_.brushRegistry, name, BrushType::Table, node, sourceFile, lookId,
+      *deps_.brushRegistry);
+  (void)created;
+  if (!brush) {
+    return;
+  }
 
   for (const auto tableNode : node.children("table")) {
     const auto align = parseTableAlign(tableNode.attribute("align").as_string());
@@ -137,24 +147,27 @@ void BrushXmlReader::parseTableBrush(const pugi::xml_node &node,
       }
     }
   }
-
-  deps_.brushRegistry->addBrush(std::move(brush));
 }
 
 void BrushXmlReader::parseCarpetBrush(const pugi::xml_node &node,
                                       const std::string &name,
                                       uint32_t lookId,
                                       const fs::path &sourceFile) {
-  auto brush =
-      std::make_unique<CarpetBrush>(name, lookId, *deps_.brushRegistry);
-  brush->setPreviewDescriptor(parsePreviewDescriptor(node));
-  markBrushMetadata(*brush, sourceFile);
+  auto [brush, created] = acquireBrushForMerge<CarpetBrush>(
+      *deps_.brushRegistry, name, BrushType::Carpet, node, sourceFile, lookId,
+      *deps_.brushRegistry);
+  (void)created;
+  if (!brush) {
+    return;
+  }
 
   for (const auto carpetNode : node.children("carpet")) {
     const auto align = parseEdgeName(carpetNode.attribute("align").as_string());
 
-    if (const auto itemId = parseItemId(carpetNode); itemId != 0) {
-      brush->addAlignedItem(align, itemId, parseChance(carpetNode));
+    if (!carpetNode.child("item")) {
+      if (const auto itemId = parseItemId(carpetNode); itemId != 0) {
+        brush->addAlignedItem(align, itemId, parseChance(carpetNode));
+      }
     }
 
     for (const auto itemNode : carpetNode.children("item")) {
@@ -164,8 +177,6 @@ void BrushXmlReader::parseCarpetBrush(const pugi::xml_node &node,
       }
     }
   }
-
-  deps_.brushRegistry->addBrush(std::move(brush));
 }
 
 } // namespace MapEditor::IO

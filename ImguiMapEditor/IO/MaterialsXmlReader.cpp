@@ -9,6 +9,8 @@
 #include "IO/PaletteXmlReader.h"
 #include "IO/TilesetXmlReader.h"
 #include "IO/XmlUtils.h"
+#include <algorithm>
+#include <cctype>
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 
@@ -16,18 +18,40 @@ namespace MapEditor::IO {
 
 namespace fs = std::filesystem;
 
+namespace {
+
+bool equalsIgnoreCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void processMetaItemNode(const pugi::xml_node &node,
+                         const MaterialsXmlReader::DataHooks &hooks) {
+  if (!hooks.on_metaitem) {
+    return;
+  }
+  const uint32_t id = node.attribute("id").as_uint(0);
+  if (id >= 1 && id <= 65535u) {
+    hooks.on_metaitem(static_cast<uint16_t>(id));
+  }
+}
+
+} // namespace
+
 MaterialsXmlReader::MaterialsXmlReader(
     Brushes::BrushRegistry &brushRegistry,
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
-    Domain::Palette::PaletteRegistry &paletteRegistry,
-    Services::Brushes::BorderLookupService *borderLookup,
-    Services::Brushes::WallLookupService *wallLookup,
-    Services::Brushes::TableLookupService *tableLookup,
-    Services::Brushes::CarpetLookupService *carpetLookup, DataHooks hooks)
+    Domain::Palette::PaletteRegistry &paletteRegistry, DataHooks hooks)
     : brushRegistry_(brushRegistry), tilesetRegistry_(tilesetRegistry),
-      paletteRegistry_(paletteRegistry), borderLookup_(borderLookup),
-      wallLookup_(wallLookup), tableLookup_(tableLookup),
-      carpetLookup_(carpetLookup), hooks_(std::move(hooks)) {}
+      paletteRegistry_(paletteRegistry), hooks_(std::move(hooks)) {}
 
 bool MaterialsXmlReader::load(const fs::path &path) {
   if (!fs::exists(path)) {
@@ -63,6 +87,8 @@ bool MaterialsXmlReader::load(const fs::path &path) {
       processCreaturesNode(child, basePath);
     } else if (nodeName == "items") {
       processItemsNode(child, basePath);
+    } else if (nodeName == "metaitem") {
+      processMetaItemNode(child, hooks_);
     } else if (nodeName == "tilesets") {
       processTilesetsNode(child, basePath);
     } else if (nodeName == "palettes") {
@@ -95,6 +121,9 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
 
       Brushes::BorderBlock block;
       block.setGroup(borderNode.attribute("group").as_uint(0));
+      if (equalsIgnoreCase(borderNode.attribute("type").as_string(), "optional")) {
+        block.setOptional(true);
+      }
       for (const auto borderItem : borderNode.children("borderitem")) {
         const auto edge = Brushes::parseEdgeName(borderItem.attribute("edge").as_string());
         const auto itemId = borderItem.attribute("item").as_uint(
@@ -133,7 +162,7 @@ void MaterialsXmlReader::processCreaturesNode(const pugi::xml_node &node,
       auto *brush = brushRegistry_.getBrushForCreature(creature.name);
       if (!brush) {
         auto creatureBrush = std::make_unique<Brushes::CreatureBrush>(
-            creature.name, creature.outfit);
+            creature.name, creature.outfit, creature.is_npc);
         brush = creatureBrush.get();
         brushRegistry_.addBrush(std::move(creatureBrush));
       }
@@ -145,6 +174,10 @@ void MaterialsXmlReader::processCreaturesNode(const pugi::xml_node &node,
 void MaterialsXmlReader::processItemsNode(const pugi::xml_node &node,
                                           const fs::path &basePath) {
   spdlog::debug("[MaterialsXmlReader] Processing items section");
+
+  for (const auto metaNode : node.children("metaitem")) {
+    processMetaItemNode(metaNode, hooks_);
+  }
 
   processIncludes(node, basePath, [this](const fs::path &file) {
     if (hooks_.load_items) {

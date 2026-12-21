@@ -26,6 +26,18 @@ void ItemDefinitionStore::setBorderBaseGroundId(uint32_t server_id,
   }
 }
 
+void ItemDefinitionStore::ensureMetaItem(uint16_t server_id) {
+  if (server_id == 0 || getItemTypeByServerId(server_id) != nullptr) {
+    return;
+  }
+  ItemType meta;
+  meta.server_id = server_id;
+  meta.client_id = 0;
+  meta.name = "MetaItem " + std::to_string(server_id);
+  items_.push_back(std::move(meta));
+  rebuildIndexes();
+}
+
 void ItemDefinitionStore::rebuildIndexes() {
   server_id_flat_.clear();
   client_id_flat_.clear();

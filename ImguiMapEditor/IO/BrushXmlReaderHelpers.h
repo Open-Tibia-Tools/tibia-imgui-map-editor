@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BrushXmlCommon.h"
 #include "BrushXmlReader.h"
 #include "../Brushes/BrushRegistry.h"
 #include "../Brushes/Behaviors/WeightedSelection.h"
@@ -26,104 +27,35 @@ namespace MapEditor::IO {
 namespace fs = std::filesystem;
 using namespace Brushes;
 
-
-inline uint32_t parseChance(const pugi::xml_node &node) {
-  int32_t chanceVal = node.attribute("chance").as_int(1);
-  return static_cast<uint32_t>(std::max(0, chanceVal));
-}
-
-inline uint16_t parseItemId(const pugi::xml_node &node) {
-  return static_cast<uint16_t>(
-      node.attribute("id").as_uint(node.attribute("item").as_uint(0)));
-}
-
-inline std::optional<int32_t> parseInt(std::string_view text) {
-  int32_t value = 0;
-  const auto *begin = text.data();
-  const auto *end = begin + text.size();
-  const auto [ptr, ec] = std::from_chars(begin, end, value);
-  if (ec != std::errc{} || ptr != end) {
-    return std::nullopt;
-  }
-  return value;
-}
-
-inline std::optional<float> parseThicknessValue(std::string_view thickness) {
-  if (thickness.empty()) {
-    return std::nullopt;
-  }
-
-  if (const auto slash = thickness.find('/'); slash != std::string_view::npos) {
-    const auto numerator = parseInt(thickness.substr(0, slash));
-    const auto denominator = parseInt(thickness.substr(slash + 1));
-    if (!numerator || !denominator) {
-      return std::nullopt;
+template <typename TBrush, typename... Args>
+inline std::pair<TBrush *, bool>
+acquireBrushForMerge(BrushRegistry &registry, const std::string &name,
+                     BrushType expectedType, const pugi::xml_node &node,
+                     const fs::path &sourceFile, Args &&...args) {
+  if (IBrush *existing = registry.getBrush(name);
+      existing && existing->getType() != BrushType::Placeholder) {
+    if (existing->getType() != expectedType) {
+      spdlog::warn(
+          "[BrushXmlReader] Duplicate brush '{}' has mismatched type; keeping existing brush",
+          name);
+      return {nullptr, false};
     }
-
-    const auto safeNumerator = std::max(0, *numerator);
-    const auto safeDenominator = std::max(1, *denominator);
-    return static_cast<float>(safeNumerator) /
-           static_cast<float>(safeDenominator);
+    auto *typed = static_cast<TBrush *>(existing);
+    if (const auto desc = parsePreviewDescriptor(node); desc.isExplicit()) {
+      typed->setPreviewDescriptor(desc);
+    }
+    markBrushMetadata(*typed, sourceFile);
+    return {typed, false};
   }
 
-  const auto value = parseInt(thickness);
-  if (!value) {
-    return std::nullopt;
+  auto created = std::make_unique<TBrush>(name, std::forward<Args>(args)...);
+  TBrush *ptr = created.get();
+  if (const auto desc = parsePreviewDescriptor(node); desc.isExplicit()) {
+    ptr->setPreviewDescriptor(desc);
   }
-
-  if (*value <= 1) {
-    return static_cast<float>(*value);
-  }
-
-  return static_cast<float>(*value) / 100.0f;
-}
-
-inline bool readBoolAttribute(const pugi::xml_node &node, const char *name,
-                       bool defaultValue = false) {
-  const auto attribute = node.attribute(name);
-  return attribute ? attribute.as_bool(defaultValue) : defaultValue;
-}
-
-inline bool readBoolAttributeAlias(const pugi::xml_node &node, const char *primary,
-                            const char *alias, bool defaultValue = false) {
-  const auto primaryAttribute = node.attribute(primary);
-  if (primaryAttribute) {
-    return primaryAttribute.as_bool(defaultValue);
-  }
-
-  const auto aliasAttribute = node.attribute(alias);
-  if (aliasAttribute) {
-    return aliasAttribute.as_bool(defaultValue);
-  }
-
-  return defaultValue;
-}
-
-inline BrushPreviewDescriptor parsePreviewDescriptor(const pugi::xml_node &node) {
-  if (const auto serverLookId = node.attribute("server_lookid").as_uint(0);
-      serverLookId != 0) {
-    return BrushPreviewDescriptor::serverItem(serverLookId);
-  }
-
-  if (const auto lookId = node.attribute("lookid").as_uint(0); lookId != 0) {
-    return BrushPreviewDescriptor::clientItem(lookId);
-  }
-
-  return {};
-}
-
-inline bool isCollectionSourceFile(const fs::path &sourceFile) {
-  std::string filename = sourceFile.filename().string();
-  std::transform(filename.begin(), filename.end(), filename.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return filename.find("collection") != std::string::npos;
-}
-
-inline void markBrushMetadata(IBrush &brush, const fs::path &sourceFile) {
-  brush.flagAsVisible();
-  if (isCollectionSourceFile(sourceFile)) {
-    brush.setCollection();
-  }
+  markBrushMetadata(*ptr, sourceFile);
+  registry.addBrush(std::move(created));
+  return {ptr, true};
 }
 
 inline GroundBrush::BorderRule parseInlineBorderRule(const pugi::xml_node &borderNode,
@@ -204,10 +136,14 @@ inline GroundBrush::BorderRule parseInlineBorderRule(const pugi::xml_node &borde
 template <typename TBrush>
 inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &name,
                         uint32_t lookId, const fs::path &sourceFile,
-                        BrushRegistry &registry) {
-  auto brush = std::make_unique<TBrush>(name, lookId, registry);
-  brush->setPreviewDescriptor(parsePreviewDescriptor(node));
-  markBrushMetadata(*brush, sourceFile);
+                        BrushRegistry &registry, BrushType expectedType) {
+  auto [brush, created] =
+      acquireBrushForMerge<TBrush>(registry, name, expectedType, node,
+                                   sourceFile, lookId, registry);
+  (void)created;
+  if (!brush) {
+    return;
+  }
 
   for (const auto wallNode : node.children("wall")) {
     const auto align = parseWallType(wallNode.attribute("type").as_string());
@@ -226,7 +162,9 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
       }
 
       const auto typeStr = std::string_view(doorNode.attribute("type").as_string());
-      const bool isOpen = doorNode.attribute("open").as_bool(false);
+      const auto openAttr = doorNode.attribute("open");
+      const bool hasOpenAttr = static_cast<bool>(openAttr);
+      const bool explicitOpen = openAttr.as_bool(false);
       const bool isLocked = doorNode.attribute("locked").as_bool(false);
       const bool hate = doorNode.attribute("hate").as_bool(false);
 
@@ -240,7 +178,10 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
         entry.type = type;
         entry.alignment = align;
         entry.items.push_back(itemId);
-        entry.isOpen = isOpen;
+        entry.isOpen =
+            hasOpenAttr ? explicitOpen
+                        : (type == DoorType::Window ||
+                           type == DoorType::HatchWindow);
         entry.isLocked = isLocked;
         brush->addDoorItem(align, std::move(entry));
       };
@@ -276,18 +217,16 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
   }
 
   for (const auto friendNode : node.children("friend")) {
-    const auto name = std::string(friendNode.attribute("name").as_string());
-    if (name.empty()) {
+    const auto friendName = readFriendOrEnemyRef(friendNode);
+    if (friendName.empty()) {
       continue;
     }
     if (friendNode.attribute("redirect").as_bool(false)) {
-      brush->addRedirectName(name);
+      brush->addRedirectName(friendName);
     } else {
-      brush->addFriendName(name);
+      brush->addFriendName(friendName);
     }
   }
-
-  registry.addBrush(std::move(brush));
 }
 
 

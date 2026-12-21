@@ -110,11 +110,15 @@ bool TilesetService::loadMaterials(const std::filesystem::path &dataPath) {
               cd->loadItemData(file);
             }
           },
+      .on_metaitem =
+          [cd = clientData_](uint16_t id) {
+            if (cd) {
+              cd->getMutableItemDefinitionStore().ensureMetaItem(id);
+            }
+          },
   };
 
   IO::MaterialsXmlReader reader(brushRegistry_, tilesetRegistry_, paletteRegistry_,
-                                borderLookup_.get(), wallLookup_.get(),
-                                tableLookup_.get(), carpetLookup_.get(),
                                 std::move(hooks));
   loaded_ = reader.load(materialsPath);
   if (loaded_ && clientData_) {

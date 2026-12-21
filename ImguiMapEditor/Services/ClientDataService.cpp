@@ -296,14 +296,14 @@ bool ClientDataService::loadItemData(
     spdlog::warn("Failed to load items.xml: {}", xml_result.error);
     return false;
   }
-
   size_t merged_count = 0;
   auto &items = item_store_.getItemTypes();
-
   for (const auto &xml_fragment : xml_result.items) {
-    auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
+    auto *item = (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value())
+                     ? item_store_.getItemTypeByClientId(*xml_fragment.client_id)
+                     : item_store_.getItemTypeByServerId(xml_fragment.server_id);
     if (!item) continue;
-    if (xml_fragment.client_id.has_value()) {
+    if (xml_fragment.server_id != 0 && xml_fragment.client_id.has_value()) {
       const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
       const auto dat_it = client_item_fragment_index_.find(xml_fragment.client_id.value());
       if (server_it != server_item_fragment_index_.end() &&

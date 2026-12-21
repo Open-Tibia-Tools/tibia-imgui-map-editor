@@ -385,6 +385,15 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     if (xml.is_alwaysontop.has_value()) {
         setFlag(item, ItemFlag::AlwaysOnBottom, xml.is_alwaysontop.value());
     }
+    if (xml.force_use.has_value()) {
+        setFlag(item, ItemFlag::ForceUse, xml.force_use.value());
+    }
+    if (xml.useable.has_value()) {
+        setFlag(item, ItemFlag::Useable, xml.useable.value());
+    }
+    if (xml.full_tile.has_value()) {
+        setFlag(item, ItemFlag::FullTile, xml.full_tile.value());
+    }
     
     // Floor change overrides
     if (xml.floor_change.has_value()) {
