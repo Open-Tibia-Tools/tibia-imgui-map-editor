@@ -296,16 +296,15 @@ bool ChunkedMap::cleanAndRemoveHouse(uint32_t id) {
         tile->setHouseBrushId(Brushes::InvalidBrushId);
         tile->removeFlag(TileFlag::ProtectionZone);
       }
-      if (tile->getHouseExitHouseId() == id) {
-        tile->setHouseExitHouseId(0);
+      if (tile->removeHouseExitId(id) && !tile->isHouseExit()) {
         tile->setHouseExitBrushId(Brushes::InvalidBrushId);
       }
     }
   }
   if (house->entry_position.x > 0 && house->entry_position.y > 0) {
     if (Tile *entry_tile = getTile(house->entry_position);
-        entry_tile && entry_tile->getHouseExitHouseId() == id) {
-      entry_tile->setHouseExitHouseId(0);
+        entry_tile && entry_tile->removeHouseExitId(id) &&
+        !entry_tile->isHouseExit()) {
       entry_tile->setHouseExitBrushId(Brushes::InvalidBrushId);
     }
   }
@@ -343,8 +342,8 @@ bool ChunkedMap::changeHouseId(uint32_t old_id, uint32_t new_id) {
   }
   if (house->entry_position.x > 0 && house->entry_position.y > 0) {
     if (Tile *entry_tile = getTile(house->entry_position);
-        entry_tile && entry_tile->getHouseExitHouseId() == old_id) {
-      entry_tile->setHouseExitHouseId(new_id);
+        entry_tile && entry_tile->removeHouseExitId(old_id)) {
+      entry_tile->addHouseExitId(new_id);
     }
   }
   houses_.emplace(new_id, std::move(house));

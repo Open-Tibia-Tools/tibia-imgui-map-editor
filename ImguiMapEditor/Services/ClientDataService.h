@@ -116,6 +116,8 @@ public:
     [[nodiscard]] static uint16_t resolveOpenedHoleId(uint16_t server_id) noexcept;
 
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
+    const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
+    Domain::CreatureType* addMissingCreatureType(const std::string& name, bool isNpc);
     const std::vector<Domain::MountDefinition>& getMounts() const { return mounts_; }
     const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const;
     void registerOutfitData(IO::ClientItem outfit);
@@ -175,6 +177,8 @@ private:
     // Creature storage
     std::vector<std::unique_ptr<Domain::CreatureType>> creatures_;
     std::unordered_map<std::string, Domain::CreatureType*> creature_map_;
+    std::unordered_map<std::string, Domain::CreatureType*> monster_map_;
+    std::unordered_map<std::string, Domain::CreatureType*> npc_map_;
     std::vector<Domain::MountDefinition> mounts_;
     std::unordered_map<uint16_t, size_t> mount_by_client_id_;
 

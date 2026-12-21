@@ -27,6 +27,8 @@ constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
 constexpr const char *kAutoCreateSpawnKey = "brush.auto_create_spawn";
 constexpr const char *kDefaultSpawnRadiusKey = "brush.default_spawn_radius";
 constexpr const char *kDefaultSpawnTimeKey = "brush.default_spawn_time";
+constexpr const char *kDefaultCreatureWeightKey =
+    "brush.default_creature_weight";
 
 } // namespace
 
@@ -56,7 +58,14 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
       std::clamp(config.get<int>(kDefaultSpawnRadiusKey, 3),
                  MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
   default_spawn_time_ =
-      std::clamp(config.get<int>(kDefaultSpawnTimeKey, 60), 0, 86400);
+      std::clamp(config.get<int>(kDefaultSpawnTimeKey,
+                                 Config::Spawn::DEFAULT_SPAWN_TIME),
+                 Config::Spawn::MIN_SPAWN_TIME, Config::Spawn::MAX_SPAWN_TIME);
+  default_creature_weight_ =
+      std::clamp(config.get<int>(kDefaultCreatureWeightKey,
+                                 Config::Spawn::DEFAULT_CREATURE_WEIGHT),
+                 Config::Spawn::MIN_CREATURE_WEIGHT,
+                 Config::Spawn::MAX_CREATURE_WEIGHT);
   notifyChanged();
 }
 
@@ -79,6 +88,7 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kAutoCreateSpawnKey, auto_create_spawn_);
   config.set(kDefaultSpawnRadiusKey, default_spawn_radius_);
   config.set(kDefaultSpawnTimeKey, default_spawn_time_);
+  config.set(kDefaultCreatureWeightKey, default_creature_weight_);
 }
 
 } // namespace MapEditor::Services

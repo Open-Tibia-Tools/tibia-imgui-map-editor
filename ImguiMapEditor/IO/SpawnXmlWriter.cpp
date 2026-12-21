@@ -66,12 +66,17 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
     }
 
     std::map<Domain::Position, const Domain::Spawn*> spawn_map;
-    map.forEachTile([&spawn_map](const Domain::Tile* tile) {
-        if (!tile || !tile->hasSpawn()) {
+    map.forEachChunk([&spawn_map](const Domain::Chunk* chunk, int16_t) {
+        if (!chunk || !chunk->hasSpawns()) {
             return;
         }
-        if (const Domain::Spawn* spawn = tile->getSpawn()) {
-            spawn_map[spawn->position] = spawn;
+        for (const Domain::Tile* tile : chunk->getSpawnTiles()) {
+            if (!tile) {
+                continue;
+            }
+            if (const Domain::Spawn* spawn = tile->getSpawn()) {
+                spawn_map[tile->getPosition()] = spawn;
+            }
         }
     });
 

@@ -76,6 +76,15 @@ public:
         uint16_t item_id,
         ProgressCallback on_progress = nullptr
     );
+
+    /**
+     * Clear special tile flags (PZ, NoPvP, NoLogout, PvPZone) on tiles that
+     * have no ground item.
+     */
+    static CleanupResult cleanInvalidZones(
+        Domain::ChunkedMap& map,
+        ProgressCallback on_progress = nullptr
+    );
 };
 
 } // namespace Services

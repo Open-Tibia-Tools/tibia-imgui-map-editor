@@ -161,6 +161,48 @@ CreatureXmlReader::parseCreatureNode(const pugi::xml_node &node, bool isNpc,
     creature->outfit.lookMountFeet = static_cast<uint16_t>(attr.as_uint());
   }
 
+  // Child <look .../> element used by OTServer/Canary/TFS split XML files
+  if (const pugi::xml_node lookNode = node.child("look")) {
+    if (auto attr = findAttrIgnoreCase(lookNode, "type")) {
+      creature->outfit.lookType = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "item", "lookex")) {
+      creature->outfit.lookItem = static_cast<uint16_t>(attr.as_uint());
+    } else if (auto attrEx = findAttrIgnoreCase(lookNode, "typeex")) {
+      creature->outfit.lookItem = static_cast<uint16_t>(attrEx.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "addons", "addon")) {
+      creature->outfit.lookAddons = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "head")) {
+      creature->outfit.lookHead = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "body")) {
+      creature->outfit.lookBody = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "legs")) {
+      creature->outfit.lookLegs = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "feet")) {
+      creature->outfit.lookFeet = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "mount")) {
+      creature->outfit.lookMount = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "mounthead")) {
+      creature->outfit.lookMountHead = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "mountbody")) {
+      creature->outfit.lookMountBody = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "mountlegs")) {
+      creature->outfit.lookMountLegs = static_cast<uint16_t>(attr.as_uint());
+    }
+    if (auto attr = findAttrIgnoreCase(lookNode, "mountfeet")) {
+      creature->outfit.lookMountFeet = static_cast<uint16_t>(attr.as_uint());
+    }
+  }
+
   return creature;
 }
 

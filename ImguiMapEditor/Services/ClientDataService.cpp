@@ -269,21 +269,6 @@ ClientDataResult ClientDataService::load(
   return result;
 }
 
-bool ClientDataService::loadCreatureData(
-    const std::filesystem::path &creatures_xml_path) {
-  auto result = IO::CreatureXmlReader::read(creatures_xml_path);
-  if (!result.success) {
-    spdlog::error("Failed to load creatures.xml: {}", result.error);
-    return false;
-  }
-  for (auto &creature : result.creatures) {
-    creature_map_[toLowerCopy(creature->name)] = creature.get();
-    creatures_.push_back(std::move(creature));
-  }
-  spdlog::info("Loaded {} creatures from XML", result.creatures.size());
-  return true;
-}
-
 bool ClientDataService::loadItemData(
     const std::filesystem::path &items_xml_path) {
   if (!loaded_) {
@@ -334,12 +319,6 @@ bool ClientDataService::loadItemData(
   return true;
 }
 
-const Domain::CreatureType *
-ClientDataService::getCreatureType(const std::string &name) const {
-  auto it = creature_map_.find(toLowerCopy(name));
-  return (it != creature_map_.end()) ? it->second : nullptr;
-}
-
 void ClientDataService::clear() {
   item_store_.clear();
   door_toggle_map_.clear();
@@ -353,6 +332,8 @@ void ClientDataService::clear() {
 
   creatures_.clear();
   creature_map_.clear();
+  monster_map_.clear();
+  npc_map_.clear();
   mounts_.clear();
   mount_by_client_id_.clear();
   outfits_.clear();

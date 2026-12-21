@@ -218,7 +218,7 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
 
           IBrush *ptr = creatureBrush.get();
           brush_registry_.addBrush(std::move(creatureBrush));
-          brush_registry_.registerCreatureBinding(creatureName, ptr);
+          brush_registry_.registerCreatureBinding(creatureName, ptr, isNpc);
           markBrushMetadata(ptr, collectionTileset);
           tileset.addBrush(ptr);
           spdlog::debug("[TilesetXmlReader] Created creature brush: {}",

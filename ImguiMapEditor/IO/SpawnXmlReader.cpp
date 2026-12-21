@@ -1,10 +1,12 @@
 #include "SpawnXmlReader.h"
+#include "Core/Config.h"
 #include "Domain/Creature.h"
 #include "IO/SidecarPathUtils.h"
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -81,11 +83,16 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
             continue;
         }
 
-        const int radius = spawnNode.attribute("radius").as_int(0);
+        int radius = spawnNode.attribute("radius").as_int(0);
         if (radius < 1) {
             spdlog::warn("SpawnXmlReader: Invalid spawn radius ({}) at {},{},{} in '{}', skipping",
                          radius, center_x, center_y, center_z, path_utf8);
             continue;
+        }
+        if (radius > Config::Spawn::MAX_RADIUS) {
+            spdlog::warn("SpawnXmlReader: Clamping spawn radius ({}) to {} at {},{},{} in '{}'",
+                         radius, Config::Spawn::MAX_RADIUS, center_x, center_y, center_z, path_utf8);
+            radius = Config::Spawn::MAX_RADIUS;
         }
 
         const Domain::Position spawnPos(center_x, center_y, static_cast<int16_t>(center_z));
@@ -152,11 +159,11 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                 continue;
             }
 
-            const int spawn_time = creatureNode.attribute("spawntime").as_int(0);
+            int spawn_time = creatureNode.attribute("spawntime").as_int(0);
             if (spawn_time <= 0) {
-                spdlog::warn("SpawnXmlReader: Creature '{}' has invalid spawntime ({}) at spawn {},{},{}",
-                             name, spawn_time, spawnPos.x, spawnPos.y, spawnPos.z);
-                continue;
+                spdlog::warn("SpawnXmlReader: Creature '{}' has invalid spawntime ({}) at spawn {},{},{} - defaulting to {}",
+                             name, spawn_time, spawnPos.x, spawnPos.y, spawnPos.z, Config::Spawn::DEFAULT_SPAWN_TIME);
+                spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
             }
 
             int direction = 2;
@@ -189,6 +196,23 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                 spdlog::warn("SpawnXmlReader: Creature '{}' references missing tile at {},{},{}",
                              name, creaturePos.x, creaturePos.y, creaturePos.z);
                 continue;
+            }
+
+            if (auto* activeSpawn = centerTile->getSpawn()) {
+                const int32_t offsetDist = std::max(
+                    std::abs(creaturePos.x - spawnPos.x),
+                    std::abs(creaturePos.y - spawnPos.y));
+                if (offsetDist > 0) {
+                    const int32_t neededRadius = std::min(offsetDist, Config::Spawn::MAX_RADIUS);
+                    if (is_npc && (filter == SpawnKindFilter::NpcsOnly || std::string_view(spawnTag) == "npc")) {
+                        activeSpawn->npc_radius = std::max(activeSpawn->npc_radius, neededRadius);
+                    } else {
+                        activeSpawn->radius = std::max(activeSpawn->radius, neededRadius);
+                        if (is_npc && activeSpawn->npc_radius > 0) {
+                            activeSpawn->npc_radius = std::max(activeSpawn->npc_radius, neededRadius);
+                        }
+                    }
+                }
             }
 
             const uint32_t weight = creatureNode.attribute("weight").as_uint(100);

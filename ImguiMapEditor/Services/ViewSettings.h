@@ -35,7 +35,8 @@ struct ViewSettings {
   bool animate_creatures = true; // Animate creatures in-place on tiles
   bool show_blocking = false;    // Pathing overlay
   bool show_special_tiles = true; // PZ, PVPZONE, etc.
-  bool show_zones = true;        // OTBM 5 / TFS zones overlay
+  bool show_zone_borders = true;  // Outer borders & PoI badges for tile flags
+  bool show_zones = true;         // OTBM 5 / TFS zones overlay
   bool always_show_zones = false; // Always show zones regardless of selection
   bool show_houses = false;
   bool ext_house_shader = true;  // Extended house shader (walls/items + polish)

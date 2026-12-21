@@ -75,6 +75,7 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
   show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);
+  show_zone_borders = config.get<bool>("view.show_zone_borders", true);
   always_show_zones = config.get<bool>("view.always_show_zones", false);
 
   // Zoom (don't persist floor - that's per-session)
@@ -100,6 +101,7 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.animate_creatures", animate_creatures);
   config.set("view.show_blocking", show_blocking);
   config.set("view.show_special_tiles", show_special_tiles);
+  config.set("view.show_zone_borders", show_zone_borders);
   config.set("view.show_zones", show_zones);
   config.set("view.show_houses", show_houses);
   config.set("view.ext_house_shader", ext_house_shader);

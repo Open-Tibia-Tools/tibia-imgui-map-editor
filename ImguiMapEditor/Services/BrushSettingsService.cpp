@@ -385,11 +385,22 @@ void BrushSettingsService::setDefaultSpawnRadius(int radius) {
 }
 
 void BrushSettingsService::setDefaultSpawnTime(int seconds) {
-  seconds = std::clamp(seconds, 0, 86400);
+  seconds = std::clamp(seconds, Config::Spawn::MIN_SPAWN_TIME,
+                       Config::Spawn::MAX_SPAWN_TIME);
   if (default_spawn_time_ == seconds) {
     return;
   }
   default_spawn_time_ = seconds;
+  notifyChanged();
+}
+
+void BrushSettingsService::setDefaultCreatureWeight(int weight) {
+  weight = std::clamp(weight, Config::Spawn::MIN_CREATURE_WEIGHT,
+                      Config::Spawn::MAX_CREATURE_WEIGHT);
+  if (default_creature_weight_ == weight) {
+    return;
+  }
+  default_creature_weight_ = weight;
   notifyChanged();
 }
 

@@ -63,7 +63,7 @@ struct TileExtraData {
   Brushes::BrushId creature_brush_id = Brushes::InvalidBrushId;
   Brushes::BrushId house_brush_id = Brushes::InvalidBrushId;
   Brushes::BrushId house_exit_brush_id = Brushes::InvalidBrushId;
-  uint32_t house_exit_house_id = 0;
+  std::vector<uint32_t> house_exit_ids;
   Brushes::BrushId waypoint_brush_id = Brushes::InvalidBrushId;
   Brushes::BrushId protection_zone_brush_id = Brushes::InvalidBrushId;
   Brushes::BrushId no_pvp_brush_id = Brushes::InvalidBrushId;
@@ -149,6 +149,7 @@ public:
 
   bool isEmpty() const { return !has_ground_ && items_.empty(); }
   [[nodiscard]] bool hasSerializableContent() const noexcept;
+  [[nodiscard]] bool isBlocking() const noexcept;
 
   // Flags
   TileFlag getFlags() const { return flags_; }
@@ -207,9 +208,14 @@ public:
   }
   void setHouseExitBrushId(Brushes::BrushId brushId);
 
-  uint32_t getHouseExitHouseId() const {
-    return extra_ ? extra_->house_exit_house_id : 0u;
-  }
+  [[nodiscard]] bool isHouseExit() const noexcept;
+  [[nodiscard]] bool hasHouseExit(uint32_t houseId) const noexcept;
+  [[nodiscard]] const std::vector<uint32_t> &getHouseExitIds() const noexcept;
+  bool addHouseExitId(uint32_t houseId);
+  bool removeHouseExitId(uint32_t houseId);
+  void clearHouseExitIds();
+
+  uint32_t getHouseExitHouseId() const noexcept;
   void setHouseExitHouseId(uint32_t houseId);
 
   Brushes::BrushId getWaypointBrushId() const {

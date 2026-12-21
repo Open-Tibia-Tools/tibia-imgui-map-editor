@@ -108,7 +108,7 @@ std::unique_ptr<Tile> Tile::clone() const {
     dst.creature_brush_id = extra_->creature_brush_id;
     dst.house_brush_id = extra_->house_brush_id;
     dst.house_exit_brush_id = extra_->house_exit_brush_id;
-    dst.house_exit_house_id = extra_->house_exit_house_id;
+    dst.house_exit_ids = extra_->house_exit_ids;
     dst.waypoint_brush_id = extra_->waypoint_brush_id;
     dst.protection_zone_brush_id = extra_->protection_zone_brush_id;
     dst.no_pvp_brush_id = extra_->no_pvp_brush_id;
@@ -137,7 +137,7 @@ bool Tile::hasSameState(const Tile *other) const {
       getCreatureBrushId() != other->getCreatureBrushId() ||
       getHouseBrushId() != other->getHouseBrushId() ||
       getHouseExitBrushId() != other->getHouseExitBrushId() ||
-      getHouseExitHouseId() != other->getHouseExitHouseId() ||
+      getHouseExitIds() != other->getHouseExitIds() ||
       getWaypointBrushId() != other->getWaypointBrushId() ||
       getZoneBrushId(TileFlag::ProtectionZone) !=
           other->getZoneBrushId(TileFlag::ProtectionZone) ||

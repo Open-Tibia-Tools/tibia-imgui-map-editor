@@ -59,7 +59,7 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
                 static_cast<int16_t>(entry_z)
             };
             if (Domain::Tile* entry_tile = map.getTile(house->entry_position)) {
-                entry_tile->setHouseExitHouseId(house->id);
+                entry_tile->addHouseExitId(house->id);
             }
         }
 

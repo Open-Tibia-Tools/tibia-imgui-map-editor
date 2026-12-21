@@ -19,22 +19,7 @@ bool posLess(const Position &a, const Position &b) noexcept {
 } // namespace
 
 bool isHouseTileBlocking(const Tile *tile) noexcept {
-  if (!tile || tile->isEmpty()) {
-    return true;
-  }
-  if (const auto *ground = tile->getGround()) {
-    if (const auto *type = ground->getType(); type && type->isBlocking()) {
-      return true;
-    }
-  }
-  for (const auto &item : tile->getItems()) {
-    if (item) {
-      if (const auto *type = item->getType(); type && type->isBlocking()) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return !tile || tile->isEmpty() || tile->isBlocking();
 }
 
 size_t computeHouseWalkableSize(

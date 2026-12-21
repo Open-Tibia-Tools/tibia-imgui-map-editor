@@ -144,6 +144,11 @@ public:
   void setDefaultSpawnTime(int seconds);
   [[nodiscard]] int getDefaultSpawnTime() const { return default_spawn_time_; }
 
+  void setDefaultCreatureWeight(int weight);
+  [[nodiscard]] int getDefaultCreatureWeight() const {
+    return default_creature_weight_;
+  }
+
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
 
@@ -170,6 +175,7 @@ private:
   bool auto_create_spawn_ = false;
   int default_spawn_radius_ = 3;
   int default_spawn_time_ = 60;
+  int default_creature_weight_ = Config::Spawn::DEFAULT_CREATURE_WEIGHT;
 
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;

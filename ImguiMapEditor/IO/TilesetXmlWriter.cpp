@@ -60,6 +60,7 @@ void TilesetXmlWriter::writeEntry(pugi::xml_node& parent,
     } else if (auto* creatureBrush = dynamic_cast<const Brushes::CreatureBrush*>(brush)) {
       auto node = parent.append_child("creature");
       node.append_attribute("name") = creatureBrush->getName().c_str();
+      node.append_attribute("type") = creatureBrush->isNpc() ? "npc" : "monster";
     } else {
       // Generic brush
       auto node = parent.append_child("brush");

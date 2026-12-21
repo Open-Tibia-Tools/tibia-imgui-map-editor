@@ -206,7 +206,11 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     write(data_, tile->getCreatureBrushId());
     write(data_, tile->getHouseBrushId());
     write(data_, tile->getHouseExitBrushId());
-    write(data_, tile->getHouseExitHouseId());
+    const auto& exit_ids = tile->getHouseExitIds();
+    write(data_, static_cast<uint16_t>(exit_ids.size()));
+    for (uint32_t exit_id : exit_ids) {
+        write(data_, exit_id);
+    }
     write(data_, tile->getWaypointBrushId());
     write(data_, tile->getZoneBrushId(TileFlag::ProtectionZone));
     write(data_, tile->getZoneBrushId(TileFlag::NoPvp));
@@ -315,7 +319,10 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     tile->setCreatureBrushId(read<Brushes::BrushId>(ptr));
     tile->setHouseBrushId(read<Brushes::BrushId>(ptr));
     tile->setHouseExitBrushId(read<Brushes::BrushId>(ptr));
-    tile->setHouseExitHouseId(read<uint32_t>(ptr));
+    const uint16_t exit_count = read<uint16_t>(ptr);
+    for (uint16_t i = 0; i < exit_count; ++i) {
+        tile->addHouseExitId(read<uint32_t>(ptr));
+    }
     tile->setWaypointBrushId(read<Brushes::BrushId>(ptr));
     tile->setZoneBrushId(TileFlag::ProtectionZone, read<Brushes::BrushId>(ptr));
     tile->setZoneBrushId(TileFlag::NoPvp, read<Brushes::BrushId>(ptr));

@@ -171,5 +171,58 @@ CleanupResult MapCleanupService::removeItemsById(
     return result;
 }
 
+CleanupResult MapCleanupService::cleanInvalidZones(
+    Domain::ChunkedMap& map,
+    ProgressCallback on_progress)
+{
+    CleanupResult result;
+    result.total_tiles = map.getTileCount();
+    if (result.total_tiles == 0) {
+        return result;
+    }
+
+    const Domain::TileFlag kSpecialMask =
+        Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoPvp |
+        Domain::TileFlag::NoLogout | Domain::TileFlag::PvpZone;
+
+    for (int16_t z = Domain::ChunkedMap::FLOOR_MIN; z <= Domain::ChunkedMap::FLOOR_MAX; ++z) {
+        map.forEachTileOnFloorMutable(z, [&](Domain::Tile* tile) {
+            if (!tile) return;
+            result.tiles_processed++;
+            bool tileChanged = false;
+            if (tile->hasOpaqueData() && tile->getOpaqueData()->hasContent()) {
+                tile->setOpaqueData(nullptr);
+                result.items_removed++;
+                tileChanged = true;
+            }
+            if (!tile->hasGround() && (tile->getFlags() & kSpecialMask) != Domain::TileFlag::None) {
+                for (Domain::TileFlag flag : {Domain::TileFlag::ProtectionZone,
+                                              Domain::TileFlag::NoPvp,
+                                              Domain::TileFlag::NoLogout,
+                                              Domain::TileFlag::PvpZone}) {
+                    if (tile->hasFlag(flag)) {
+                        tile->removeFlag(flag);
+                        tile->setZoneBrushId(flag, Brushes::InvalidBrushId);
+                        result.items_removed++;
+                        tileChanged = true;
+                    }
+                }
+            }
+            if (tileChanged) {
+                map.markChanged();
+            }
+            if (on_progress && result.tiles_processed % 10000 == 0) {
+                on_progress(static_cast<float>(result.tiles_processed) /
+                            static_cast<float>(result.total_tiles));
+            }
+        });
+    }
+
+    if (on_progress) {
+        on_progress(1.0f);
+    }
+    return result;
+}
+
 } // namespace Services
 } // namespace MapEditor

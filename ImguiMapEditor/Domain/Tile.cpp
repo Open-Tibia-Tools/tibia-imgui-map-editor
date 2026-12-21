@@ -53,9 +53,96 @@ void Tile::setHouseExitBrushId(Brushes::BrushId brushId) {
   else if (extra_) extra_->house_exit_brush_id = Brushes::InvalidBrushId;
 }
 
+bool Tile::isBlocking() const noexcept {
+  if (has_ground_) {
+    if (const ItemType *type = ground_.getType(); type && type->isBlocking()) {
+      return true;
+    }
+  }
+  for (const auto &item : items_) {
+    if (item) {
+      if (const ItemType *type = item->getType(); type && type->isBlocking()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool Tile::isHouseExit() const noexcept {
+  return extra_ && !extra_->house_exit_ids.empty();
+}
+
+bool Tile::hasHouseExit(uint32_t houseId) const noexcept {
+  if (!extra_ || houseId == 0) {
+    return false;
+  }
+  return std::find(extra_->house_exit_ids.begin(),
+                   extra_->house_exit_ids.end(),
+                   houseId) != extra_->house_exit_ids.end();
+}
+
+const std::vector<uint32_t> &Tile::getHouseExitIds() const noexcept {
+  static const std::vector<uint32_t> kEmpty;
+  return extra_ ? extra_->house_exit_ids : kEmpty;
+}
+
+bool Tile::addHouseExitId(uint32_t houseId) {
+  if (houseId == 0) {
+    return false;
+  }
+  auto &ids = ensureExtra().house_exit_ids;
+  if (std::find(ids.begin(), ids.end(), houseId) != ids.end()) {
+    return false;
+  }
+  ids.push_back(houseId);
+  markDirty();
+  return true;
+}
+
+bool Tile::removeHouseExitId(uint32_t houseId) {
+  if (!extra_ || houseId == 0) {
+    return false;
+  }
+  auto &ids = extra_->house_exit_ids;
+  const size_t erased = std::erase(ids, houseId);
+  if (erased == 0) {
+    return false;
+  }
+  if (ids.empty()) {
+    extra_->house_exit_brush_id = Brushes::InvalidBrushId;
+  }
+  markDirty();
+  return true;
+}
+
+void Tile::clearHouseExitIds() {
+  if (!extra_ || extra_->house_exit_ids.empty()) {
+    return;
+  }
+  extra_->house_exit_ids.clear();
+  extra_->house_exit_brush_id = Brushes::InvalidBrushId;
+  markDirty();
+}
+
+uint32_t Tile::getHouseExitHouseId() const noexcept {
+  return (extra_ && !extra_->house_exit_ids.empty())
+             ? extra_->house_exit_ids.front()
+             : 0u;
+}
+
 void Tile::setHouseExitHouseId(uint32_t houseId) {
-  if (houseId != 0) ensureExtra().house_exit_house_id = houseId;
-  else if (extra_) extra_->house_exit_house_id = 0;
+  if (houseId == 0) {
+    clearHouseExitIds();
+    return;
+  }
+  auto &ids = ensureExtra().house_exit_ids;
+  if (ids.size() == 1 && ids.front() == houseId) {
+    return;
+  }
+  ids.clear();
+  ids.push_back(houseId);
+  markDirty();
 }
 
 void Tile::setWaypointBrushId(Brushes::BrushId brushId) {

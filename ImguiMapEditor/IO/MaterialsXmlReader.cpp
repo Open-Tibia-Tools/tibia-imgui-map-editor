@@ -159,14 +159,14 @@ void MaterialsXmlReader::processCreaturesNode(const pugi::xml_node &node,
     hooks_.load_creatures(file, [this](const Domain::CreatureType &creature) {
       // Use creature-specific lookup to avoid name collisions with
       // non-creature brushes (e.g. creature "Bones" vs doodad "bones")
-      auto *brush = brushRegistry_.getBrushForCreature(creature.name);
+      auto *brush = brushRegistry_.getBrushForCreature(creature.name, creature.is_npc);
       if (!brush) {
         auto creatureBrush = std::make_unique<Brushes::CreatureBrush>(
             creature.name, creature.outfit, creature.is_npc);
         brush = creatureBrush.get();
         brushRegistry_.addBrush(std::move(creatureBrush));
       }
-      brushRegistry_.registerCreatureBinding(creature.name, brush);
+      brushRegistry_.registerCreatureBinding(creature.name, brush, creature.is_npc);
     });
   });
 }

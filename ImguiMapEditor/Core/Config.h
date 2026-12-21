@@ -97,7 +97,12 @@ namespace Spawn {
 inline constexpr int MIN_RADIUS = 1;
 inline constexpr int MAX_RADIUS = 30;
 inline constexpr int DEFAULT_RADIUS = 3;
+inline constexpr int MIN_SPAWN_TIME = 1;
+inline constexpr int MAX_SPAWN_TIME = 86400;
 inline constexpr int DEFAULT_SPAWN_TIME = 60;
+inline constexpr int MIN_CREATURE_WEIGHT = 0;
+inline constexpr int MAX_CREATURE_WEIGHT = 100000;
+inline constexpr int DEFAULT_CREATURE_WEIGHT = 100;
 } // namespace Spawn
 
 // ============================================================================
