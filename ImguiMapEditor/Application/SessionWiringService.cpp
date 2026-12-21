@@ -42,6 +42,12 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
   // Ensure TabManager checks RenderingManager
   ctx_.tab_manager->setRenderingManager(ctx_.rendering_manager);
 
+  // Lock workspace mapping intent on the first opened/created map.
+  if (ctx_.version_manager && !ctx_.version_manager->hasWorkspaceMappingIntent() &&
+      map) {
+    ctx_.version_manager->setWorkspaceMappingIntent(map->getFormatProfile());
+  }
+
   // Step 2: Open map in tab manager
   spdlog::info("[SessionWiringService] Step 2: Opening map in MapTabManager");
   ctx_.tab_manager->openMap(std::move(map), map_path);

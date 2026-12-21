@@ -1,0 +1,120 @@
+#include "ZoneOverlay.h"
+#include "Core/Config.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/ICoordinateTransformer.h"
+#include "Domain/Zones/IZoneStore.h"
+#include <algorithm>
+#include <variant>
+
+namespace MapEditor::Rendering {
+
+void ZoneOverlay::render(ImDrawList *draw_list,
+                         const Domain::ICoordinateTransformer &camera,
+                         const Domain::ChunkedMap *map, int16_t floor,
+                         bool show_zones) {
+  if (!draw_list || !show_zones || !map) {
+    return;
+  }
+  const auto *store = map->getZoneStore();
+  if (!store || store->empty()) {
+    return;
+  }
+
+  const glm::vec2 vp_pos = camera.getViewportPos();
+  const glm::vec2 vp_size = camera.getViewportSize();
+  const Domain::Position tl = camera.screenToTile(vp_pos);
+  const Domain::Position br = camera.screenToTile(vp_pos + vp_size);
+
+  const int32_t min_x = std::max<int32_t>(0, std::min(tl.x, br.x) - 1);
+  const int32_t max_x = std::min<int32_t>(65535, std::max(tl.x, br.x) + 1);
+  const int32_t min_y = std::max<int32_t>(0, std::min(tl.y, br.y) - 1);
+  const int32_t max_y = std::min<int32_t>(65535, std::max(tl.y, br.y) + 1);
+
+  primitives_.clear();
+  store->collectOverlayPrimitives(min_x, min_y, max_x, max_y, floor,
+                                  primitives_);
+  if (primitives_.empty()) {
+    return;
+  }
+
+  const float tile_px = Config::Rendering::TILE_SIZE * camera.getZoom();
+
+  for (const auto &prim : primitives_) {
+    std::visit(
+        [&](const auto &p) {
+          using T = std::decay_t<decltype(p)>;
+          if constexpr (std::is_same_v<T, Domain::TileCellOverlayPrimitive>) {
+            const glm::vec2 s = camera.tileToScreen(p.pos);
+            const ImU32 fill = IM_COL32(p.r, p.g, p.b, p.a);
+            draw_list->AddRectFilled(ImVec2(s.x, s.y),
+                                     ImVec2(s.x + tile_px, s.y + tile_px),
+                                     fill);
+          } else if constexpr (std::is_same_v<
+                                   T, Domain::RectRegionOverlayPrimitive>) {
+            const glm::vec2 s0 = camera.tileToScreen(p.min_pos);
+            const glm::vec2 s1 = camera.tileToScreen(p.max_pos);
+            const ImVec2 a(std::min(s0.x, s1.x), std::min(s0.y, s1.y));
+            const ImVec2 b(std::max(s0.x, s1.x) + tile_px,
+                           std::max(s0.y, s1.y) + tile_px);
+            draw_list->AddRectFilled(a, b, IM_COL32(p.r, p.g, p.b, p.a));
+            draw_list->AddRect(a, b, IM_COL32(p.r, p.g, p.b, 220), 0.0f, 0,
+                               1.5f);
+            if (!p.label.empty()) {
+              const ImVec2 ts = ImGui::CalcTextSize(p.label.c_str());
+              const ImVec2 center((a.x + b.x - ts.x) * 0.5f,
+                                  (a.y + b.y - ts.y) * 0.5f);
+              draw_list->AddText(center, IM_COL32(255, 255, 255, 255),
+                                 p.label.c_str());
+            }
+          } else if constexpr (std::is_same_v<
+                                   T, Domain::PolygonRegionOverlayPrimitive>) {
+            if (p.vertices.size() < 3) {
+              return;
+            }
+            poly_points_.clear();
+            poly_points_.reserve(p.vertices.size());
+            float cx = 0.0f;
+            float cy = 0.0f;
+            for (const auto &[vx, vy] : p.vertices) {
+              const glm::vec2 s =
+                  camera.tileToScreen(Domain::Position{vx, vy, p.floor});
+              poly_points_.emplace_back(s.x, s.y);
+              cx += s.x;
+              cy += s.y;
+            }
+            draw_list->AddConvexPolyFilled(
+                poly_points_.data(), static_cast<int>(poly_points_.size()),
+                IM_COL32(p.r, p.g, p.b, p.a));
+            draw_list->AddPolyline(poly_points_.data(),
+                                   static_cast<int>(poly_points_.size()),
+                                   IM_COL32(p.r, p.g, p.b, 220),
+                                   ImDrawFlags_Closed, 1.5f);
+            if (!p.label.empty()) {
+              const float n = static_cast<float>(poly_points_.size());
+              const ImVec2 ts = ImGui::CalcTextSize(p.label.c_str());
+              draw_list->AddText(
+                  ImVec2(cx / n - ts.x * 0.5f, cy / n - ts.y * 0.5f),
+                  IM_COL32(255, 255, 255, 255), p.label.c_str());
+            }
+          } else if constexpr (std::is_same_v<
+                                   T, Domain::ZoneClusterLabelPrimitive>) {
+            if (p.text.empty()) {
+              return;
+            }
+            const glm::vec2 s = camera.tileToScreen(p.pos);
+            const ImVec2 ts = ImGui::CalcTextSize(p.text.c_str());
+            const ImVec2 pos(s.x + (tile_px - ts.x) * 0.5f,
+                             s.y + (tile_px - ts.y) * 0.5f);
+            draw_list->AddRectFilled(
+                ImVec2(pos.x - 3.0f, pos.y - 1.0f),
+                ImVec2(pos.x + ts.x + 3.0f, pos.y + ts.y + 1.0f),
+                IM_COL32(18, 18, 22, 195), 3.0f);
+            draw_list->AddText(pos, IM_COL32(p.r, p.g, p.b, p.a),
+                               p.text.c_str());
+          }
+        },
+        prim);
+  }
+}
+
+} // namespace MapEditor::Rendering

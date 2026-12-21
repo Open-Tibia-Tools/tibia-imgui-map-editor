@@ -6,6 +6,7 @@
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/ZoneOverlay.h"
 #include "Services/Selection/SelectionService.h"
 
 namespace MapEditor {
@@ -16,6 +17,7 @@ OverlayManager::OverlayManager() {
   status_overlay_ = std::make_unique<StatusOverlay>();
   selection_overlay_ = std::make_unique<SelectionOverlay>();
   preview_overlay_ = std::make_unique<PreviewOverlay>();
+  zone_overlay_ = std::make_unique<ZoneOverlay>();
   overlay_renderer_ = std::make_unique<OverlayRenderer>();
 }
 
@@ -48,6 +50,8 @@ SelectionOverlay &OverlayManager::getSelectionOverlay() {
 PreviewOverlay &OverlayManager::getPreviewOverlay() {
   return *preview_overlay_;
 }
+
+ZoneOverlay &OverlayManager::getZoneOverlay() { return *zone_overlay_; }
 
 OverlayRenderer &OverlayManager::getOverlayRenderer() {
   return *overlay_renderer_;

@@ -186,7 +186,7 @@ std::string EditorSession::redo() {
 
 void EditorSession::startPaste(
     const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
-    bool replace_mode) {
+    bool replace_mode, const Domain::IZoneClipboardPayload *zone_payload) {
   paste_preview_.clear();
   paste_preview_.reserve(tiles.size());
 
@@ -196,6 +196,7 @@ void EditorSession::startPaste(
     }
   }
 
+  paste_zone_payload_ = zone_payload ? zone_payload->clone() : nullptr;
   is_pasting_ = !paste_preview_.empty();
   paste_replace_mode_ = replace_mode;
 
@@ -210,6 +211,7 @@ void EditorSession::cancelPaste() {
   is_pasting_ = false;
   paste_replace_mode_ = false;
   paste_preview_.clear();
+  paste_zone_payload_.reset();
   preview_service_.clearPreview();
 }
 
@@ -243,6 +245,7 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
         };
   }
   opts.out_affected_tiles = &affected_tiles;
+  opts.zone_payload = paste_zone_payload_.get();
 
   const size_t pasted_count = ClipboardService::commitTiles(
       paste_preview_, map, selection_service_.get(),

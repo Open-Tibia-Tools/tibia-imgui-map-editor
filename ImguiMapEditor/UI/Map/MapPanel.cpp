@@ -11,6 +11,7 @@
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/ZoneOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
@@ -317,6 +318,10 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
           camera_.getCameraPosition(), camera_.getZoom(),
           camera_.getCurrentFloor(), overlay_collector);
 
+      overlay_manager_->getZoneOverlay().render(
+          draw_list, camera_, map, camera_.getCurrentFloor(),
+          view_settings_->always_show_zones);
+
       // Drag preview via unified PreviewService
       if (input_.shouldShowDragPreview() && session_ &&
           !input_.dragStartedWithBrush()) {
@@ -362,6 +367,15 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
         const float fracY = world_y - std::floor(world_y);
 
         auto &previewService = session_->getPreviewService();
+        const ImGuiIO &io = ImGui::GetIO();
+        uint32_t previewModifiers = 0;
+        if (io.KeyAlt) {
+          previewModifiers |= Brushes::Modifiers::Alt;
+        }
+        if (io.KeyShift) {
+          previewModifiers |= Brushes::Modifiers::Shift;
+        }
+        previewService.updateModifiers(previewModifiers);
         previewService.updateCursor(mouse_tile);
         previewService.updateFractional(fracX, fracY);
 

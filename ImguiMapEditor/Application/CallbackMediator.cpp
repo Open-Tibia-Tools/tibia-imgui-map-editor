@@ -96,6 +96,9 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
   config.items_major = map->getVersion().items_major_version;
   config.items_minor = map->getVersion().items_minor_version;
   config.description = map->getDescription();
+  config.format_profile = map->getFormatProfile();
+  if (ctx.version_manager && ctx.version_manager->hasWorkspaceMappingIntent())
+    config.format_profile = *ctx.version_manager->getWorkspaceMappingIntent();
   ctx.map_operations->handleNewMapDirect(config);
 }
 

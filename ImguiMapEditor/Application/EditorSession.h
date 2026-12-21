@@ -159,7 +159,8 @@ public:
   bool isPasting() const { return is_pasting_; }
   bool isPasteReplaceMode() const { return paste_replace_mode_; }
   void startPaste(const std::vector<Domain::CopyBuffer::CopiedTile> &tiles,
-                  bool replace_mode = false);
+                  bool replace_mode = false,
+                  const Domain::IZoneClipboardPayload *zone_payload = nullptr);
   void cancelPaste();
   void confirmPaste(const Domain::Position &target_pos,
                     bool replace_mode = false);
@@ -237,6 +238,7 @@ private:
   bool is_pasting_ = false;
   bool paste_replace_mode_ = false;
   std::vector<Domain::CopyBuffer::CopiedTile> paste_preview_;
+  std::unique_ptr<Domain::IZoneClipboardPayload> paste_zone_payload_;
 
   ViewState view_state_;
   Domain::MinimapViewState minimap_state_;

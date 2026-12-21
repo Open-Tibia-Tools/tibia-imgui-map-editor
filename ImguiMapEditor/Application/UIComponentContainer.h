@@ -1,5 +1,8 @@
 #pragma once
 
+#include "IO/Zones/ZoneCodecRegistry.h"
+#include "Services/Zones/ZoneToolRegistry.h"
+#include "UI/Panels/Zones/ZonePanelRegistry.h"
 #include <memory>
 
 // Forward declarations
@@ -63,6 +66,9 @@ struct UIComponentContainer {
   std::unique_ptr<UI::PaletteWindowManager> palette_window_manager;
   std::unique_ptr<UI::Panels::BrushSettingsPanel> brush_settings_panel;
   std::unique_ptr<UI::IconTextureCache> icon_texture_cache;
+  std::unique_ptr<IO::ZoneCodecRegistry> zone_codecs;
+  std::unique_ptr<Services::ZoneToolRegistry> zone_tools;
+  std::unique_ptr<UI::ZonePanelRegistry> zone_panels;
 
   // Side pointers (non-owning) for wiring
   UI::Ribbon::FilePanel *file_panel_ptr = nullptr;

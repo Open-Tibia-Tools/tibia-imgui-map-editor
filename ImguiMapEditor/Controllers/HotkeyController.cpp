@@ -165,7 +165,7 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
     }
 
     if (action == kBrushRefreshAction) {
-        brush_controller_->refreshCurrentBrush();
+        brush_controller_->refreshPreviewOnly();
         return true;
     }
 
@@ -280,7 +280,8 @@ void HotkeyController::handleAction(const std::string& action) {
         // Ctrl+Shift+V - paste with replace mode (clears destination tiles)
         if (session) {
             const auto& tiles = tab_manager_.getClipboard().getBuffer().getTiles();
-            session->startPaste(tiles, true);
+            session->startPaste(tiles, true,
+                                tab_manager_.getClipboard().getBuffer().getZonePayload());
         }
     } else if (action == DELETE_SEL) {
         if (session && !session->getSelectionService().isEmpty()) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Position.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
@@ -21,6 +22,9 @@ namespace MapEditor {
 namespace Brushes {
 class BrushRegistry;
 }
+namespace IO {
+class ZoneCodecRegistry;
+}
 
 namespace Services {
 class TilesetService;
@@ -39,6 +43,7 @@ struct NewMapConfig {
   uint32_t items_major = 1;
   uint32_t items_minor = 1;
   std::string description;
+  std::optional<Domain::MapFormatProfile> format_profile;
 };
 
 /**
@@ -75,13 +80,18 @@ public:
                     Services::ViewSettings &view_settings,
                     Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
-                    const OtbmSettings &otbm_settings);
+                    const OtbmSettings &otbm_settings,
+                    const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
   ~MapLoadingService() = default;
 
   // Non-copyable
   MapLoadingService(const MapLoadingService &) = delete;
   MapLoadingService &operator=(const MapLoadingService &) = delete;
+
+  void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs) {
+    zone_codecs_ = zone_codecs;
+  }
 
   /**
    * Load an existing map from file.
@@ -224,6 +234,12 @@ private:
   MapEditor::Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
   const OtbmSettings &otbm_settings_;
+  const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
+
+  bool last_has_ext_spawn_npc_file_ = false;
+  bool last_saw_canary_zones_ = false;
+  bool last_saw_tfs_zones_ = false;
+  std::vector<std::string> last_seen_custom_zones_;
 
   // Temporary storage during loading (moved to result after load completes)
   std::unique_ptr<Domain::ChunkedMap> current_map_;

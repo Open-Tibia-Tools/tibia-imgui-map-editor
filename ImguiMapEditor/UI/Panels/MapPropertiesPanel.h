@@ -30,6 +30,8 @@ public:
     std::string npc_file;
     std::string zone_file;
     std::string waypoint_file;
+    std::string spawn_format_label;
+    std::string zone_system_label;
   };
 
   void initialize(Services::ClientVersionRegistry *registry);

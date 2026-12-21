@@ -15,7 +15,13 @@
 #include <string>
 
 namespace MapEditor {
-
+class ClientVersionManager;
+namespace Domain {
+struct MapFormatProfile;
+}
+namespace IO {
+class ZoneCodecRegistry;
+}
 namespace Services {
 class ClientDataService;
 class SpriteManager;
@@ -134,12 +140,15 @@ public:
   // Dependencies needed by Application after load
   void setExistingResources(Services::ClientDataService *client_data,
                             Services::SpriteManager *sprite_manager);
+  void setClientVersionManager(ClientVersionManager *version_manager);
+  void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
 
   // Second map loading with compatibility check
   void handleSecondMapOpen(const std::filesystem::path &path);
-  UI::MapCompatibilityResult checkMapCompatibility(uint32_t map_items_major,
-                                                   uint32_t map_items_minor,
-                                                   uint32_t map_otbm_version = 0);
+  UI::MapCompatibilityResult checkMapCompatibility(
+      uint32_t map_items_major, uint32_t map_items_minor,
+      uint32_t map_otbm_version = 0,
+      const Domain::MapFormatProfile *incoming_profile = nullptr);
 
   // Compatibility popup for incompatible maps
   UI::MapCompatibilityPopup &getCompatibilityPopup() {
@@ -182,6 +191,8 @@ private:
   // Existing resources (not owned, for reuse check)
   Services::ClientDataService *existing_client_data_ = nullptr;
   Services::SpriteManager *existing_sprite_manager_ = nullptr;
+  ClientVersionManager *version_manager_ = nullptr;
+  const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
 
   // Conversion handler (owned)
   std::unique_ptr<MapConversionHandler> conversion_handler_;

@@ -35,63 +35,88 @@ void MapCompatibilityPopup::render() {
 
   if (ImGui::BeginPopupModal("Map Compatibility Warning", &is_open_,
                              ImGuiWindowFlags_AlwaysAutoResize)) {
-    // Warning icon and title
-    ImGui::TextColored(SC::WarningText(),
-                       ICON_FA_TRIANGLE_EXCLAMATION " Version Mismatch");
+    const auto spawnLabel = [](Domain::SpawnStorageMode mode) {
+      return mode == Domain::SpawnStorageMode::SplitMonsterNpc
+                 ? "Split (-monster.xml + -npc.xml)"
+                 : "Unified (-spawn.xml)";
+    };
+    const auto zoneLabel = [](const std::string &id) {
+      if (id.empty()) return std::string("None");
+      if (id == Domain::ZoneSystems::kCanary) return std::string("Canary");
+      if (id == Domain::ZoneSystems::kTfs) return std::string("TFS");
+      return id;
+    };
+
+    const bool intent_mismatch = compat_info_.intent_mismatch;
+    ImGui::TextColored(SC::WarningText(), "%s %s", ICON_FA_TRIANGLE_EXCLAMATION,
+                       intent_mismatch ? "Workspace Mapping Intent Mismatch"
+                                       : "Version Mismatch");
     ImGui::Separator();
     ImGui::Spacing();
 
-    // Map info
     ImGui::TextWrapped("Map: %s", map_path_.filename().string().c_str());
-    ImGui::Text("Map requires: Items %u.%u", compat_info_.map_items_major,
-                compat_info_.map_items_minor);
-
-    ImGui::Spacing();
-
-    // Client info
-    ImGui::Text("Loaded client: %u", compat_info_.client_version);
-    ImGui::Text("Client provides: Items %u.%u", compat_info_.client_items_major,
-                compat_info_.client_items_minor);
+    if (intent_mismatch) {
+      ImGui::Spacing();
+      ImGui::Text("Active workspace - Spawn: %s | Zones: %s",
+                  spawnLabel(compat_info_.expected_spawn_mode),
+                  zoneLabel(compat_info_.expected_zone_system).c_str());
+      ImGui::Text("Incoming map     - Spawn: %s | Zones: %s",
+                  spawnLabel(compat_info_.incoming_spawn_mode),
+                  zoneLabel(compat_info_.incoming_zone_system).c_str());
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      ImGui::TextWrapped("All open maps in the workspace must share compatible "
+                         "spawn storage and zone system settings. Close all open "
+                         "maps and switch client to change mapping intent.");
+    } else {
+      ImGui::Text("Map requires: Items %u.%u", compat_info_.map_items_major,
+                  compat_info_.map_items_minor);
+      ImGui::Spacing();
+      ImGui::Text("Loaded client: %u", compat_info_.client_version);
+      ImGui::Text("Client provides: Items %u.%u", compat_info_.client_items_major,
+                  compat_info_.client_items_minor);
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      ImGui::TextWrapped("This map was created for a different client version. "
+                         "Loading it with the current client may cause items "
+                         "to display incorrectly or be missing.");
+    }
 
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
-    // Warning message
-    ImGui::TextWrapped("This map was created for a different client version. "
-                       "Loading it with the current client may cause items "
-                       "to display incorrectly or be missing.");
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // Responsive button widths derived from text + padding (CTA-first order)
+    // Pattern A: right-aligned cluster with uniform sibling widths, Cancel last
     const ImGuiStyle &style = ImGui::GetStyle();
     const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-    const char *switch_label = ICON_FA_SLIDERS " Configure / Switch Client";
+    const char *switch_label = intent_mismatch
+                                   ? ICON_FA_SLIDERS " Close All & Switch Client"
+                                   : ICON_FA_SLIDERS " Configure / Switch Client";
     const char *force_label = ICON_FA_BOLT " Force Load";
     const char *cancel_label = ICON_FA_XMARK " Cancel";
 
-    const float switch_w =
-        std::max(180.0f, ImGui::CalcTextSize(switch_label).x + pad_x);
-    const float force_w =
-        std::max(120.0f, ImGui::CalcTextSize(force_label).x + pad_x);
-    const float cancel_w =
-        std::max(100.0f, ImGui::CalcTextSize(cancel_label).x + pad_x);
+    float button_w = std::max(ImGui::CalcTextSize(switch_label).x,
+                              ImGui::CalcTextSize(cancel_label).x);
+    if (!intent_mismatch) {
+      button_w = std::max(button_w, ImGui::CalcTextSize(force_label).x);
+    }
+    button_w = std::max(120.0f, button_w + pad_x);
+    const int btn_count = intent_mismatch ? 2 : 3;
     const float spacing = style.ItemSpacing.x;
-    const float total_width = switch_w + force_w + cancel_w + spacing * 2.0f;
-    const float offset =
-        std::max(0.0f, (ImGui::GetContentRegionAvail().x - total_width) * 0.5f);
-
+    const float total_width =
+        button_w * static_cast<float>(btn_count) +
+        spacing * static_cast<float>(btn_count - 1);
+    const float offset = std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset);
 
-    // Configure / Switch Client button - primary CTA first
+    // Primary CTA
     ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
     ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-    if (ImGui::Button(switch_label, ImVec2(switch_w, 0))) {
+    if (ImGui::Button(switch_label, ImVec2(button_w, 0))) {
       result_ = Result::LoadWithNewClient;
       is_open_ = false;
       ImGui::CloseCurrentPopup();
@@ -99,27 +124,30 @@ void MapCompatibilityPopup::render() {
     ImGui::PopStyleColor(4);
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip(
-          "Open Client Configuration to configure or switch to a matching client");
+          "%s",
+          intent_mismatch
+              ? "Close all open maps and return to Startup to select a different client/intent"
+              : "Open Client Configuration to configure or switch to a matching client");
+    }
+
+    if (!intent_mismatch) {
+      ImGui::SameLine();
+      ImGui::PushStyleColor(ImGuiCol_Button, SC::WARNING);
+      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::WARNING));
+      ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::WARNING));
+      ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::WARNING));
+      if (ImGui::Button(force_label, ImVec2(button_w, 0))) {
+        result_ = Result::ForceLoad;
+        is_open_ = false;
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::PopStyleColor(4);
     }
 
     ImGui::SameLine();
 
-    // Force load button - secondary warning accent with WCAG-adaptive text
-    ImGui::PushStyleColor(ImGuiCol_Button, SC::WARNING);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::WARNING));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::WARNING));
-    ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::WARNING));
-    if (ImGui::Button(force_label, ImVec2(force_w, 0))) {
-      result_ = Result::ForceLoad;
-      is_open_ = false;
-      ImGui::CloseCurrentPopup();
-    }
-    ImGui::PopStyleColor(4);
-
-    ImGui::SameLine();
-
-    // Cancel button - neutral dismissal last
-    if (ImGui::Button(cancel_label, ImVec2(cancel_w, 0))) {
+    // Neutral dismissal last on the right
+    if (ImGui::Button(cancel_label, ImVec2(button_w, 0))) {
       result_ = Result::Cancel;
       is_open_ = false;
       ImGui::CloseCurrentPopup();

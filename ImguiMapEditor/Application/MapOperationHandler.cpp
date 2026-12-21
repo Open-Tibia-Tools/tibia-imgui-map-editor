@@ -1,8 +1,10 @@
 #include "MapOperationHandler.h"
 #include <ranges>
 
+#include "Application/ClientVersionManager.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/SidecarPathUtils.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "ImGuiNotify.hpp"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
@@ -72,6 +74,19 @@ void MapOperationHandler::setExistingResources(
   // Update conversion handler with client data
   if (conversion_handler_) {
     conversion_handler_->setClientData(client_data);
+  }
+}
+
+void MapOperationHandler::setClientVersionManager(
+    ClientVersionManager *version_manager) {
+  version_manager_ = version_manager;
+}
+
+void MapOperationHandler::setZoneCodecRegistry(
+    const IO::ZoneCodecRegistry *zone_codecs) {
+  zone_codecs_ = zone_codecs;
+  if (loading_service_) {
+    loading_service_->setZoneCodecRegistry(zone_codecs);
   }
 }
 
@@ -173,7 +188,7 @@ void MapOperationHandler::performSave(EditorSession &session,
   spdlog::info("Saving map to: {}", IO::fromUtf8Path(save_path));
 
   Services::MapSavingService saving_service(existing_client_data_,
-                                             &otbm_settings_);
+                                             &otbm_settings_, zone_codecs_);
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 

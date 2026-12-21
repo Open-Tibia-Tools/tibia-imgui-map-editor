@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Config.h"
+#include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
 #include <cstdint>
 #include <string>
@@ -24,6 +25,8 @@ public:
     uint32_t items_minor = 1;
     std::string description = "Made with Tibia Imgui Map Editor!";
     int size_preset_index = 6;
+    Domain::MapFormatProfile format_profile;
+    bool lock_format_to_workspace = false;
   };
 
   struct ConfiguredClientOption {

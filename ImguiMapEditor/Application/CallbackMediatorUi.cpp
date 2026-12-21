@@ -52,6 +52,8 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
   if (!ctx.map_operations)
     return;
 
+  ctx.map_operations->setClientVersionManager(ctx.version_manager);
+
   // Wire map loaded callback
   ctx.map_operations->setMapLoadedCallback([ctx](auto map, auto client_data,
                                                  auto sprite_manager,

@@ -7,6 +7,7 @@
 #include "IO/SecReader.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
 #include <climits>
@@ -19,10 +20,11 @@ MapLoadingService::MapLoadingService(ClientVersionRegistry &version_registry,
                                      ViewSettings &view_settings,
                                      ::MapEditor::Brushes::BrushRegistry &brush_registry,
                                      TilesetService &tileset_service,
-                                     const OtbmSettings &otbm_settings)
+                                     const OtbmSettings &otbm_settings,
+                                     const IO::ZoneCodecRegistry *zone_codecs)
     : version_registry_(version_registry), view_settings_(view_settings),
       brush_registry_(brush_registry), tileset_service_(tileset_service),
-      otbm_settings_(otbm_settings) {}
+      otbm_settings_(otbm_settings), zone_codecs_(zone_codecs) {}
 
 MapLoadingResult
 MapLoadingService::loadMap(const std::filesystem::path &path,
@@ -98,7 +100,8 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
       path, client_data_service_ ? &client_data_service_->getItemDefinitionStore() : nullptr,
       [](int percent, const std::string &status) {
         spdlog::debug("Map load: {}% - {}", percent, status);
-      });
+      },
+      zone_codecs_);
 
   result.warnings.insert(result.warnings.end(),
                          otbm_result.warnings.begin(),
@@ -125,6 +128,11 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
 
   current_map_->setFilename(IO::fromUtf8Path(path));
   current_map_->setName(IO::fromUtf8Path(path.stem()));
+
+  last_has_ext_spawn_npc_file_ = otbm_result.version.has_ext_spawn_npc_file;
+  last_saw_canary_zones_ = otbm_result.saw_canary_tile_zones;
+  last_saw_tfs_zones_ = otbm_result.saw_tfs_tile_zones;
+  last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *current_map_, result.warnings);
@@ -197,7 +205,8 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   IO::OtbmReadResult otbm_result = IO::OtbmReader::read(
       path, existing_client_data ? &existing_client_data->getItemDefinitionStore() : nullptr, [](int percent, const std::string &status) {
         spdlog::debug("Map load: {}% - {}", percent, status);
-      });
+      },
+      zone_codecs_);
 
   result.warnings.insert(result.warnings.end(),
                          otbm_result.warnings.begin(),
@@ -223,6 +232,11 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   map_version.items_major_version = otbm_result.version.client_version_major;
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   loaded_map->setVersion(map_version);
+
+  last_has_ext_spawn_npc_file_ = otbm_result.version.has_ext_spawn_npc_file;
+  last_saw_canary_zones_ = otbm_result.saw_canary_tile_zones;
+  last_saw_tfs_zones_ = otbm_result.saw_tfs_tile_zones;
+  last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *loaded_map, result.warnings);
@@ -366,108 +380,6 @@ MapLoadingService::loadSecMap(const std::filesystem::path &directory,
   result.client_data = std::move(client_data_service_);
   result.sprite_manager = std::move(sprite_manager_);
 
-  return result;
-}
-
-MapLoadingResult MapLoadingService::createNewMap(const NewMapConfig &config,
-                                                 uint32_t current_client_index) {
-  MapLoadingResult result;
-
-  spdlog::info("Creating new map: {} ({}x{})", config.map_name,
-               config.map_width, config.map_height);
-
-  // Load client data first
-  if (!loadClientData(current_client_index, {})) {
-    result.error = "Failed to load client data";
-    return result;
-  }
-
-  current_map_ = std::make_unique<Domain::ChunkedMap>();
-  current_map_->createNew(config.map_width, config.map_height,
-                          current_client_index, config.otbm_version,
-                          config.items_major, config.items_minor,
-                          config.description);
-  current_map_->setName(config.map_name);
-
-  // Set full version info from ClientVersion registry
-  // This ensures items_major_version and items_minor_version are properly set
-  // for saving
-  auto *version_info = version_registry_.getVersion(current_client_index);
-  if (version_info) {
-    Domain::ChunkedMap::MapVersion map_version;
-    map_version.otbm_version = config.otbm_version;
-    map_version.client_version = version_info->getVersion();
-    map_version.items_major_version = config.items_major ? config.items_major : version_info->getOtbMajor();
-    map_version.items_minor_version = config.items_minor ? config.items_minor : version_info->getOtbVersion();
-    current_map_->setVersion(map_version);
-    spdlog::info("New map version set: OTBM v{}, client {}, items {}.{}",
-                 map_version.otbm_version, map_version.client_version,
-                 map_version.items_major_version,
-                 map_version.items_minor_version);
-  }
-
-  // Cache sprites for performance
-  if (client_data_service_ && sprite_manager_) {
-    size_t cached =
-        sprite_manager_->optimizeItemSprites(client_data_service_->getItemTypes(), true);
-    spdlog::info("Sprite caching: {} item types now use direct lookup", cached);
-  }
-
-  // Transfer ownership of resources to result
-  // NOTE: Renderer is NOT transferred - caller uses
-  // RenderingManager::createRenderer()
-  result.map = std::move(current_map_);
-  result.client_data = std::move(client_data_service_);
-  result.sprite_manager = std::move(sprite_manager_);
-
-  result.success = true;
-  result.camera_center = Domain::Position(
-      static_cast<int32_t>(config.map_width / 2),
-      static_cast<int32_t>(config.map_height / 2), 7);
-  return result;
-}
-
-MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
-    const NewMapConfig &config,
-    Services::ClientDataService *existing_client_data,
-    Services::SpriteManager *existing_sprite_manager) {
-  MapLoadingResult result;
-
-  spdlog::info("Creating new map with existing client data: {} ({}x{})",
-               config.map_name, config.map_width, config.map_height);
-
-  current_map_ = std::make_unique<Domain::ChunkedMap>();
-  uint32_t client_ver = existing_client_data ? existing_client_data->getClientVersion() : 0;
-  current_map_->createNew(config.map_width, config.map_height, client_ver,
-                          config.otbm_version, config.items_major,
-                          config.items_minor, config.description);
-  current_map_->setName(config.map_name);
-
-  Domain::ChunkedMap::MapVersion map_version;
-  map_version.otbm_version = config.otbm_version;
-  map_version.client_version = client_ver;
-  map_version.items_major_version = config.items_major;
-  map_version.items_minor_version = config.items_minor;
-
-  // Normalize: fall back to registry values if config provides zero
-  if (!map_version.items_major_version || !map_version.items_minor_version) {
-    if (auto *cv = version_registry_.findBestByVersion(client_ver)) {
-      if (!map_version.items_major_version) map_version.items_major_version = cv->getOtbMajor();
-      if (!map_version.items_minor_version) map_version.items_minor_version = cv->getOtbVersion();
-    }
-  }
-  current_map_->setVersion(map_version);
-
-  // Cache sprites for performance using existing sprite manager
-  if (existing_client_data && existing_sprite_manager) {
-    existing_sprite_manager->optimizeItemSprites(existing_client_data->getItemTypes(), true);
-  }
-
-  result.map = std::move(current_map_);
-  result.success = true;
-  result.camera_center = Domain::Position(
-      static_cast<int32_t>(config.map_width / 2),
-      static_cast<int32_t>(config.map_height / 2), 7);
   return result;
 }
 

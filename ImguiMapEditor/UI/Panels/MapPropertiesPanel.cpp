@@ -48,6 +48,20 @@ MapPropertiesPanel::loadFromMap(Domain::ChunkedMap *map) {
     }
   }
 
+  const auto &profile = map->getFormatProfile();
+  s.spawn_format_label = profile.usesSplitSpawns()
+                             ? "Split (-monster.xml + -npc.xml)"
+                             : "Unified (-spawn.xml)";
+  if (profile.zone_system_id.empty()) {
+    s.zone_system_label = "None";
+  } else if (profile.zone_system_id == Domain::ZoneSystems::kCanary) {
+    s.zone_system_label = "Canary (zones.xml + TileZone)";
+  } else if (profile.zone_system_id == Domain::ZoneSystems::kTfs) {
+    s.zone_system_label = "TFS (OTBM flag 0x0040 IDs)";
+  } else {
+    s.zone_system_label = profile.zone_system_id;
+  }
+
   return s;
 }
 
@@ -124,6 +138,25 @@ bool MapPropertiesPanel::render(State &state) {
   ImGui::SetNextItemWidth(80);
   int h = state.map_height;
   ImGui::InputInt("##h", &h, 0, 0);
+  ImGui::EndDisabled();
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+
+  // ---- Format Profile (read-only) ----
+  ImGui::TextColored(label, ICON_FA_SLIDERS " Format Profile");
+  ImGui::BeginDisabled();
+  ImGui::TextUnformatted("Spawn Format:");
+  ImGui::SameLine(112.0f);
+  ImGui::SetNextItemWidth(-1.0f);
+  ImGui::InputText("##spawnfmt", &state.spawn_format_label,
+                   ImGuiInputTextFlags_ReadOnly);
+  ImGui::TextUnformatted("Zone System:");
+  ImGui::SameLine(112.0f);
+  ImGui::SetNextItemWidth(-1.0f);
+  ImGui::InputText("##zonesys", &state.zone_system_label,
+                   ImGuiInputTextFlags_ReadOnly);
   ImGui::EndDisabled();
 
   ImGui::Spacing();

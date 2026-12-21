@@ -1,11 +1,12 @@
 #include "MapLoadingService.h"
 #include "Domain/Tile.h"
 #include "IO/HouseXmlReader.h"
+#include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
-#include "IO/ZonesXmlReader.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include <algorithm>
 #include <cctype>
 #include <format>
@@ -69,43 +70,6 @@ std::string toLowerCopy(std::string s) {
   return s;
 }
 
-void synthesizeOrphanZones(Domain::ChunkedMap &map,
-                           std::vector<std::string> &warnings) {
-  std::unordered_set<uint16_t> seen;
-  std::vector<uint16_t> missing_ids;
-  const auto &defined = map.getZones();
-
-  map.forEachTile([&](const Domain::Tile *tile) {
-    if (!tile || !tile->hasZones()) {
-      return;
-    }
-    for (uint16_t zid : tile->getZoneIds()) {
-      if (zid == 0 || !seen.insert(zid).second) {
-        continue;
-      }
-      if (defined.find(zid) == defined.end()) {
-        missing_ids.push_back(zid);
-      }
-    }
-  });
-
-  if (missing_ids.empty()) {
-    return;
-  }
-
-  std::sort(missing_ids.begin(), missing_ids.end());
-  for (uint16_t zid : missing_ids) {
-    const std::string placeholder = std::format("Zone {}", zid);
-    map.addZone(zid, placeholder);
-    spdlog::warn("Synthesized placeholder zone '{}' (id {}) from tile references",
-                 placeholder, zid);
-  }
-
-  warnings.push_back(std::format(
-      "Synthesized {} missing zone definition(s) from tile references",
-      missing_ids.size()));
-}
-
 } // namespace
 
 void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
@@ -113,10 +77,27 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
                                      std::vector<std::string> &warnings) {
   const std::filesystem::path dir = otbm_path.parent_path();
   const std::string stem = IO::fromUtf8Path(otbm_path.stem());
-  const bool is_otbm_v5 =
-      (map.getVersion().otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
+      zone_codecs_ ? nullptr
+                   : std::make_unique<IO::ZoneCodecRegistry>(
+                         IO::ZoneCodecRegistry::createDefault());
+  const IO::ZoneCodecRegistry &effective_codecs =
+      zone_codecs_ ? *zone_codecs_ : *owned_default_codecs;
 
-  // 1. NPCs first so mixed V5 spawn heuristic knows whether NPC XML actually loaded NPCs.
+  IO::SpawnProbeInput spawn_probe;
+  spawn_probe.otbm_path = otbm_path;
+  spawn_probe.stem = stem;
+  spawn_probe.otbm_version = map.getVersion().otbm_version;
+  spawn_probe.header_spawn_file = map.getSpawnFile();
+  spawn_probe.header_monster_file = map.getMonsterFile();
+  spawn_probe.header_npc_file = map.getNpcFile();
+  spawn_probe.has_ext_spawn_npc_file = last_has_ext_spawn_npc_file_;
+  const Domain::SpawnStorageMode detected_spawn_mode =
+      IO::MapFormatDetector::detectSpawnMode(spawn_probe);
+  const bool split_spawns =
+      (detected_spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
+
+  // 1. NPCs first so mixed spawn heuristic knows whether NPC XML actually loaded NPCs.
   const auto npc_res =
       resolveSidecar(dir, map.getNpcFile(), {stem + "-npc.xml"}, warnings, "NPC");
   int npcs_loaded = 0;
@@ -137,8 +118,8 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   }
 
   const std::string &configured_spawn =
-      (is_otbm_v5 && !map.getMonsterFile().empty()) ? map.getMonsterFile()
-                                                    : map.getSpawnFile();
+      (split_spawns && !map.getMonsterFile().empty()) ? map.getMonsterFile()
+                                                      : map.getSpawnFile();
   const auto spawn_res = resolveSidecar(
       dir, configured_spawn,
       {stem + "-monster.xml", stem + "-spawn.xml", stem + "-spawns.xml"},
@@ -189,24 +170,39 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
     }
   }
 
-  // 3. Zones (OTBM 5)
-  const auto zone_res =
-      resolveSidecar(dir, map.getZoneFile(),
-                     {stem + "-zones.xml", stem + "-zone.xml"},
-                     warnings, "zones");
-  if (!zone_res.path.empty()) {
-    if (zone_res.used_fallback && map.getZoneFile().empty()) {
-      map.setZoneFile(zone_res.relative_name);
+  // 3. Pluggable Zones (auto-detect via ZoneCodecRegistry + MapFormatDetector)
+  IO::ZoneProbeContext zctx;
+  zctx.otbm_path = otbm_path;
+  zctx.stem = stem;
+  zctx.otbm_version = map.getVersion().otbm_version;
+  zctx.header_zone_file = map.getZoneFile();
+  zctx.saw_canary_tile_zones = last_saw_canary_zones_;
+  zctx.saw_tfs_tile_zones = last_saw_tfs_zones_;
+  zctx.seen_custom_zone_systems = last_seen_custom_zones_;
+  zctx.warnings = &warnings;
+  std::string detected_sidecar;
+  const Domain::ZoneSystemId detected_zone_sys =
+      IO::MapFormatDetector::detectZoneSystem(effective_codecs, zctx, warnings,
+                                              &detected_sidecar);
+
+  Domain::MapFormatProfile profile = map.getFormatProfile();
+  profile.otbm_version = map.getVersion().otbm_version;
+  profile.spawn_mode = detected_spawn_mode;
+  profile.zone_system_id = detected_zone_sys;
+
+  if (!detected_zone_sys.empty()) {
+    if (!map.getZoneStore() ||
+        map.getZoneStore()->systemId() != detected_zone_sys) {
+      map.setZoneStore(effective_codecs.createEmptyStore(detected_zone_sys));
     }
-    const auto res = IO::ZonesXmlReader::read(zone_res.path, map);
-    if (!res.success) {
-      const std::string msg = std::format("Failed to load zones XML '{}': {}",
-                                          IO::fromUtf8Path(zone_res.path), res.error);
-      spdlog::warn("{}", msg);
-      warnings.push_back(msg);
+    if (const auto *codec = effective_codecs.find(detected_zone_sys);
+        codec && map.getZoneStore()) {
+      codec->readSidecar(dir, stem, map, *map.getZoneStore(), warnings);
     }
+  } else {
+    map.setZoneStore(nullptr);
   }
-  synthesizeOrphanZones(map, warnings);
+  map.setFormatProfile(profile);
 
   // 4. Waypoints
   loadWaypoints(otbm_path, map, warnings);

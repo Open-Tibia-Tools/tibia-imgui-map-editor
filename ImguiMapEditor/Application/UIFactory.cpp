@@ -1,6 +1,7 @@
 #include "UIFactory.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/ZoneSystemSetup.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
@@ -94,11 +95,18 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.clipboard_service = std::make_unique<AppLogic::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());
 
+  // Initialize pluggable zone system registries (codecs, tools, panels)
+  auto zone_systems = AppLogic::createDefaultZoneSystems();
+  components.zone_codecs = std::move(zone_systems.codecs);
+  components.zone_tools = std::move(zone_systems.tools);
+  components.zone_panels = std::move(zone_systems.panels);
+
   // Initialize MapOperationHandler (no longer needs ProjectConfigDialog)
   components.map_operations = std::make_unique<AppLogic::MapOperationHandler>(
       ctx.config, ctx.version_registry, ctx.recent_locations, ctx.view_settings,
       ctx.tab_manager, ctx.brush_registry, ctx.tileset_service,
       ctx.otbm_settings);
+  components.map_operations->setZoneCodecRegistry(components.zone_codecs.get());
 
   // Initialize StartupController
   components.startup_controller = std::make_unique<AppLogic::StartupController>(

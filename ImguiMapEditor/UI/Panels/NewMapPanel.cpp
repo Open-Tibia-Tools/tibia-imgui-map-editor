@@ -134,6 +134,7 @@ bool NewMapPanel::render(State &state) {
   int ov = static_cast<int>(state.otbm_version);
   if (ImGui::InputInt("##otbm", &ov, 0, 0)) {
     state.otbm_version = clampOtbmVersion(ov);
+    state.format_profile.otbm_version = state.otbm_version;
     changed = true;
   }
   if (ImGui::IsItemHovered()) {
@@ -155,6 +156,71 @@ bool NewMapPanel::render(State &state) {
     changed = true;
   }
 
+  ImGui::EndDisabled();
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+
+  // ---- Mapping Format Profile (Spawn Format + Zone System) ----
+  ImGui::BeginDisabled(!has_version || state.lock_format_to_workspace);
+  const float format_w = std::max(120.0f, (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f);
+  ImGui::TextColored(label, "Spawn Format");
+  ImGui::SameLine(format_w + 16.0f);
+  ImGui::TextColored(label, "Zone System");
+
+  const char *spawn_preview =
+      state.format_profile.usesSplitSpawns() ? "Split (-monster.xml + -npc.xml)"
+                                             : "Unified (-spawn.xml)";
+  ImGui::SetNextItemWidth(format_w);
+  if (ImGui::BeginCombo("##spawnfmt", spawn_preview)) {
+    if (ImGui::Selectable("Unified (-spawn.xml)",
+                          !state.format_profile.usesSplitSpawns())) {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+      changed = true;
+    }
+    if (ImGui::Selectable("Split (-monster.xml + -npc.xml)",
+                          state.format_profile.usesSplitSpawns())) {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      changed = true;
+    }
+    ImGui::EndCombo();
+  }
+  if (state.lock_format_to_workspace &&
+      ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("Inherited from active workspace. Close all maps to change mapping intent.");
+  }
+
+  ImGui::SameLine(0, 8);
+  const std::string &zid = state.format_profile.zone_system_id;
+  const char *zone_preview = "None";
+  if (zid == Domain::ZoneSystems::kCanary) {
+    zone_preview = "Canary";
+  } else if (zid == Domain::ZoneSystems::kTfs) {
+    zone_preview = "TFS";
+  } else if (!zid.empty()) {
+    zone_preview = zid.c_str();
+  }
+  ImGui::SetNextItemWidth(format_w);
+  if (ImGui::BeginCombo("##zonesys", zone_preview)) {
+    if (ImGui::Selectable("None", zid.empty())) {
+      state.format_profile.zone_system_id.clear();
+      changed = true;
+    }
+    if (ImGui::Selectable("Canary", zid == Domain::ZoneSystems::kCanary)) {
+      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
+      changed = true;
+    }
+    if (ImGui::Selectable("TFS", zid == Domain::ZoneSystems::kTfs)) {
+      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kTfs);
+      changed = true;
+    }
+    ImGui::EndCombo();
+  }
+  if (state.lock_format_to_workspace &&
+      ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("Inherited from active workspace. Close all maps to change mapping intent.");
+  }
   ImGui::EndDisabled();
 
   ImGui::Spacing();
@@ -335,6 +401,16 @@ void NewMapPanel::applyTemplate(State &state, int template_index,
   state.otbm_version = clampOtbmVersion(static_cast<int>(raw_otbm));
   state.items_major = tpl.otb_major;
   state.items_minor = tpl.otb_id;
+  if (!state.lock_format_to_workspace) {
+    state.format_profile.otbm_version = state.otbm_version;
+    if (tpl.data_source == Domain::ItemDataSource::Protobuf) {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
+    } else {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+      state.format_profile.zone_system_id.clear();
+    }
+  }
 }
 
 void NewMapPanel::applyClientVersion(State &state,
@@ -350,6 +426,16 @@ void NewMapPanel::applyClientVersion(State &state,
   state.otbm_version = clampOtbmVersion(static_cast<int>(raw_otbm));
   state.items_major = cv.getOtbMajor();
   state.items_minor = cv.getOtbVersion();
+  if (!state.lock_format_to_workspace) {
+    state.format_profile.otbm_version = state.otbm_version;
+    if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
+    } else {
+      state.format_profile.spawn_mode = Domain::SpawnStorageMode::Unified;
+      state.format_profile.zone_system_id.clear();
+    }
+  }
 }
 
 } // namespace UI

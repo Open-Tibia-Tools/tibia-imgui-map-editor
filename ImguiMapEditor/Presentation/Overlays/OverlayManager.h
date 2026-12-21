@@ -20,6 +20,7 @@ class OverlayRenderer;
 class OverlaySpriteCache;
 struct OverlayCollector;
 class PreviewOverlay;
+class ZoneOverlay;
 } // namespace Rendering
 namespace Domain {
 class ChunkedMap;
@@ -59,6 +60,7 @@ public:
   StatusOverlay &getStatusOverlay();
   SelectionOverlay &getSelectionOverlay();
   PreviewOverlay &getPreviewOverlay();
+  ZoneOverlay &getZoneOverlay();
   OverlayRenderer &getOverlayRenderer();
 
   /**
@@ -84,6 +86,7 @@ private:
   std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;
+  std::unique_ptr<ZoneOverlay> zone_overlay_;
   std::unique_ptr<OverlayRenderer> overlay_renderer_;
 
   // Track bound selection service for cleanup

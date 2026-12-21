@@ -249,8 +249,11 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
             map_path, ctx.map_operations->getCurrentVersion());
         break;
       case UI::MapCompatibilityPopup::Result::LoadWithNewClient:
-        spdlog::info("Opening Client Configuration from MapCompatibilityPopup");
-        if (ctx.on_open_client_config) {
+        if (popup.isIntentMismatch() && ctx.on_perform_version_switch) {
+          spdlog::info("Switching client / closing maps from MapCompatibilityPopup");
+          ctx.on_perform_version_switch();
+        } else if (ctx.on_open_client_config) {
+          spdlog::info("Opening Client Configuration from MapCompatibilityPopup");
           ctx.on_open_client_config();
         }
         break;

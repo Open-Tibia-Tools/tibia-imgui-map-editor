@@ -99,6 +99,20 @@ void ClientVersionManager::setLoadedClientSnapshot(
                client_index, snapshot.getName());
 }
 
+void ClientVersionManager::setWorkspaceMappingIntent(
+    const Domain::MapFormatProfile &intent) {
+  workspace_mapping_intent_ = intent;
+  spdlog::info(
+      "ClientVersionManager: Locked workspace mapping intent (otbm={}, spawn={}, zones='{}')",
+      intent.otbm_version,
+      intent.usesSplitSpawns() ? "split" : "unified",
+      intent.zone_system_id.empty() ? "none" : intent.zone_system_id);
+}
+
+void ClientVersionManager::clearWorkspaceMappingIntent() {
+  workspace_mapping_intent_.reset();
+}
+
 void ClientVersionManager::update() {
   // Drive async sprite loading
   if (sprite_manager_) {
@@ -132,6 +146,7 @@ void ClientVersionManager::releaseAll() {
   }
 
   loaded_client_snapshot_.reset();
+  workspace_mapping_intent_.reset();
   loaded_client_index_ = 0;
 
   spdlog::info("ClientVersionManager: All resources released");

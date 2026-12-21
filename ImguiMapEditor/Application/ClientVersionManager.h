@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/ClientVersion.h"
+#include "Domain/MapFormatProfile.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientData.h"
@@ -99,6 +100,18 @@ public:
     return loaded_client_snapshot_.has_value();
   }
 
+  // Strict per-workspace mapping intent (locked on first opened/created map,
+  // cleared on releaseAll() when all maps close or client switches).
+  void setWorkspaceMappingIntent(const Domain::MapFormatProfile &intent);
+  void clearWorkspaceMappingIntent();
+  [[nodiscard]] const std::optional<Domain::MapFormatProfile> &
+  getWorkspaceMappingIntent() const noexcept {
+    return workspace_mapping_intent_;
+  }
+  [[nodiscard]] bool hasWorkspaceMappingIntent() const noexcept {
+    return workspace_mapping_intent_.has_value();
+  }
+
   // Pending target client index for two-phase switch/reload
   void setPendingSwitchTargetIndex(uint32_t target_index) {
     pending_switch_target_index_ = target_index;
@@ -192,6 +205,7 @@ private:
   std::unique_ptr<Services::SpriteManager> sprite_manager_;
   std::unique_ptr<Services::SecondaryClientData> secondary_client_;
   std::optional<Domain::ClientVersion> loaded_client_snapshot_;
+  std::optional<Domain::MapFormatProfile> workspace_mapping_intent_;
   uint32_t loaded_client_index_ = 0;
   uint32_t pending_switch_target_index_ = 0;
 };

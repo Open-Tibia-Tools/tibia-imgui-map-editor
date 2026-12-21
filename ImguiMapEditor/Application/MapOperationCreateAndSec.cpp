@@ -1,7 +1,10 @@
 #include "MapOperationHandler.h"
 #include <ranges>
 
+#include "Application/ClientVersionManager.h"
+#include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "ImGuiNotify.hpp"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
@@ -18,19 +21,27 @@ namespace AppLogic {
 
 void MapOperationHandler::handleNewMapDirect(
     const Services::NewMapConfig &config) {
-  spdlog::info("Creating new map directly: {} ({}x{})", config.map_name,
-               config.map_width, config.map_height);
+  Services::NewMapConfig effective_config = config;
+  if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
+    effective_config.format_profile =
+        *version_manager_->getWorkspaceMappingIntent();
+  }
 
-  pending_map_path_ = config.map_name;
+  spdlog::info("Creating new map directly: {} ({}x{})",
+               effective_config.map_name, effective_config.map_width,
+               effective_config.map_height);
+
+  pending_map_path_ = effective_config.map_name;
 
   Utils::ScopedFlag loading(is_loading_);
 
   Services::MapLoadingResult result;
   if (existing_client_data_ && existing_sprite_manager_) {
     result = loading_service_->createNewMapWithExistingClientData(
-        config, existing_client_data_, existing_sprite_manager_);
+        effective_config, existing_client_data_, existing_sprite_manager_);
   } else {
-    result = loading_service_->createNewMap(config, current_client_index_);
+    result =
+        loading_service_->createNewMap(effective_config, current_client_index_);
   }
 
   if (result.success) {
@@ -56,8 +67,24 @@ bool MapOperationHandler::createAndSaveNewMap(
   map->setName(config.map_name);
   map->setFilename(save_path.string());
 
+  if (config.format_profile.has_value()) {
+    Domain::MapFormatProfile profile = *config.format_profile;
+    profile.otbm_version = config.otbm_version;
+    map->setFormatProfile(profile);
+    if (profile.hasZones()) {
+      const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
+          zone_codecs_ ? nullptr
+                       : std::make_unique<IO::ZoneCodecRegistry>(
+                             IO::ZoneCodecRegistry::createDefault());
+      if (const auto *codecs = zone_codecs_ ? zone_codecs_ : owned_default.get()) {
+        map->setZoneStore(codecs->createEmptyStore(profile.zone_system_id));
+      }
+    }
+  }
+
   // Save to disk (no client_data needed for empty map)
-  Services::MapSavingService saving_service(nullptr, &otbm_settings_);
+  Services::MapSavingService saving_service(nullptr, &otbm_settings_,
+                                             zone_codecs_);
   saving_service.setSaveHouses(false);
   saving_service.setSaveSpawns(false);
 
@@ -170,6 +197,35 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
   }
 
   if (result.success) {
+    if (existing_client_data_ && version_manager_ &&
+        version_manager_->hasWorkspaceMappingIntent() && result.map) {
+      const auto &intent = *version_manager_->getWorkspaceMappingIntent();
+      Domain::MapFormatProfile loaded_profile = result.map->getFormatProfile();
+      if (!loaded_profile.isSecondMapCompatibleWith(intent)) {
+        const auto &ver = result.map->getVersion();
+        auto compat = checkMapCompatibility(ver.items_major_version,
+                                            ver.items_minor_version,
+                                            ver.otbm_version, &loaded_profile);
+        compat.map_name = path.stem().string();
+        spdlog::warn("Loaded second map rejected by workspace intent: {}",
+                     compat.error_message);
+        compatibility_popup_.show(compat, path);
+        return;
+      }
+      if (!loaded_profile.hasZones() && intent.hasZones()) {
+        const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
+            zone_codecs_ ? nullptr
+                         : std::make_unique<IO::ZoneCodecRegistry>(
+                               IO::ZoneCodecRegistry::createDefault());
+        if (const auto *codecs =
+                zone_codecs_ ? zone_codecs_ : owned_default.get()) {
+          result.map->setZoneStore(
+              codecs->createEmptyStore(intent.zone_system_id));
+          loaded_profile.zone_system_id = intent.zone_system_id;
+          result.map->setFormatProfile(loaded_profile);
+        }
+      }
+    }
     if (!result.warnings.empty()) {
       for (const auto &w : result.warnings) {
         spdlog::warn("Map load warning: {}", w);
@@ -248,8 +304,20 @@ void MapOperationHandler::handleSecondMapOpen(
 
   spdlog::info("Map requires Items {}.{}", map_items_major, map_items_minor);
 
-  // Check compatibility with current client
-  auto compat = checkMapCompatibility(map_items_major, map_items_minor, ver.otbm_version);
+  // Probe header + sidecars to check both client version and workspace mapping intent
+  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
+      zone_codecs_ ? nullptr
+                   : std::make_unique<IO::ZoneCodecRegistry>(
+                         IO::ZoneCodecRegistry::createDefault());
+  const auto *codecs = zone_codecs_ ? zone_codecs_ : owned_default.get();
+  std::vector<std::string> probe_warnings;
+  const Domain::MapFormatProfile incoming_profile =
+      IO::MapFormatDetector::probeFileHeaderAndSidecars(path, header_result,
+                                                        *codecs, probe_warnings);
+
+  // Check compatibility with current client and workspace mapping intent
+  auto compat = checkMapCompatibility(map_items_major, map_items_minor,
+                                      ver.otbm_version, &incoming_profile);
 
   if (compat.compatible) {
     // Compatible -> load directly using current version
@@ -269,9 +337,10 @@ void MapOperationHandler::handleSecondMapOpen(
 }
 
 UI::MapCompatibilityResult
-MapOperationHandler::checkMapCompatibility(uint32_t map_items_major,
-                                           uint32_t map_items_minor,
-                                           uint32_t map_otbm_version) {
+MapOperationHandler::checkMapCompatibility(
+    uint32_t map_items_major, uint32_t map_items_minor,
+    uint32_t map_otbm_version,
+    const Domain::MapFormatProfile *incoming_profile) {
   UI::MapCompatibilityResult result;
 
   if (!existing_client_data_) {
@@ -319,6 +388,38 @@ MapOperationHandler::checkMapCompatibility(uint32_t map_items_major,
                            " but client provides " +
                            std::to_string(client_items_major) + "." +
                            std::to_string(client_items_minor);
+  }
+
+  if (version_manager_ && version_manager_->hasWorkspaceMappingIntent() &&
+      incoming_profile) {
+    const auto &intent = *version_manager_->getWorkspaceMappingIntent();
+    result.expected_spawn_mode = intent.spawn_mode;
+    result.incoming_spawn_mode = incoming_profile->spawn_mode;
+    result.expected_zone_system = intent.zone_system_id;
+    result.incoming_zone_system = incoming_profile->zone_system_id;
+    if (!incoming_profile->isSecondMapCompatibleWith(intent)) {
+      result.compatible = false;
+      result.intent_mismatch = true;
+      auto spawnLabel = [](Domain::SpawnStorageMode m) {
+        return m == Domain::SpawnStorageMode::SplitMonsterNpc
+                   ? "Split (-monster/-npc)"
+                   : "Unified (-spawn)";
+      };
+      auto zoneLabel = [](const std::string &z) {
+        return z.empty() ? std::string("None") : z;
+      };
+      if (!result.error_message.empty()) {
+        result.error_message += "\n";
+      }
+      result.error_message +=
+          "Workspace mapping intent mismatch: active workspace uses spawn=" +
+          std::string(spawnLabel(intent.spawn_mode)) +
+          ", zones=" + zoneLabel(intent.zone_system_id) +
+          "; incoming map uses spawn=" +
+          std::string(spawnLabel(incoming_profile->spawn_mode)) +
+          ", zones=" + zoneLabel(incoming_profile->zone_system_id) +
+          ". Close all maps and switch client to change intent.";
+    }
   }
 
   return result;

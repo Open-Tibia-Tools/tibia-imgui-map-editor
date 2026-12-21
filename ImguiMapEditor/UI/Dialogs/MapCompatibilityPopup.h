@@ -1,4 +1,5 @@
 #pragma once
+#include "Domain/MapFormatProfile.h"
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -24,6 +25,13 @@ struct MapCompatibilityResult {
   uint32_t client_version = 0;
 
   std::string error_message;
+
+  // Workspace mapping intent mismatch details (spawn mode / zone system)
+  Domain::SpawnStorageMode expected_spawn_mode = Domain::SpawnStorageMode::Unified;
+  Domain::SpawnStorageMode incoming_spawn_mode = Domain::SpawnStorageMode::Unified;
+  std::string expected_zone_system;
+  std::string incoming_zone_system;
+  bool intent_mismatch = false;
 };
 
 /**
@@ -49,6 +57,9 @@ public:
   Result consumeResult();
 
   const std::filesystem::path &getMapPath() const { return map_path_; }
+  [[nodiscard]] bool isIntentMismatch() const noexcept {
+    return compat_info_.intent_mismatch;
+  }
 
 private:
   bool is_open_ = false;
