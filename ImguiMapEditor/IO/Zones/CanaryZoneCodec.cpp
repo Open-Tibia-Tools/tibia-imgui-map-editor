@@ -1,0 +1,290 @@
+#include "CanaryZoneCodec.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/MapFormatProfile.h"
+#include "Domain/Zones/CanaryZoneStore.h"
+#include "IO/NodeFileWriter.h"
+#include "IO/Otbm/OtbmReader.h"
+#include "IO/SidecarPathUtils.h"
+#include "IO/ZonesXmlReader.h"
+#include "IO/ZonesXmlWriter.h"
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <pugixml.hpp>
+#include <spdlog/spdlog.h>
+#include <system_error>
+
+namespace MapEditor::IO {
+
+namespace {
+
+bool isRegularFile(const std::filesystem::path &p) {
+  std::error_code ec;
+  return !p.empty() && std::filesystem::is_regular_file(p, ec);
+}
+
+bool looksLikeCanaryZonesXml(const std::filesystem::path &p) {
+  if (!isRegularFile(p)) {
+    return false;
+  }
+  pugi::xml_document doc;
+  if (!doc.load_file(p.c_str())) {
+    return false;
+  }
+  return static_cast<bool>(doc.child("zones"));
+}
+
+} // namespace
+
+std::string_view CanaryZoneCodec::systemId() const noexcept {
+  return Domain::ZoneSystems::kCanary;
+}
+
+std::string_view CanaryZoneCodec::displayName() const noexcept {
+  return "Canary (zones.xml + TileZone)";
+}
+
+std::unique_ptr<Domain::IZoneStore> CanaryZoneCodec::createEmptyStore() const {
+  return std::make_unique<Domain::CanaryZoneStore>();
+}
+
+ProbeConfidence CanaryZoneCodec::probe(const ZoneProbeContext &ctx,
+                                       std::string *out_sidecar_rel) const {
+  if (ctx.saw_canary_tile_zones) {
+    return ProbeConfidence::ExplicitInOtbm;
+  }
+
+  const auto dir = ctx.otbm_path.parent_path();
+  if (!ctx.header_zone_file.empty() && isSafeSidecarPath(ctx.header_zone_file)) {
+    const auto cand = dir / toUtf8Path(ctx.header_zone_file);
+    if (looksLikeCanaryZonesXml(cand)) {
+      if (out_sidecar_rel) {
+        *out_sidecar_rel = ctx.header_zone_file;
+      }
+      return ProbeConfidence::DeclaredInHeader;
+    }
+    // Even if sidecar XML is temporarily missing, an explicit ExtZoneFile header
+    // declares Canary intent.
+    if (out_sidecar_rel) {
+      *out_sidecar_rel = ctx.header_zone_file;
+    }
+    return ProbeConfidence::DeclaredInHeader;
+  }
+
+  if (!ctx.stem.empty() && !dir.empty()) {
+    for (const std::string &candidate :
+         {ctx.stem + "-zones.xml", ctx.stem + "-zone.xml"}) {
+      if (!isSafeSidecarPath(candidate)) {
+        continue;
+      }
+      if (looksLikeCanaryZonesXml(dir / toUtf8Path(candidate))) {
+        if (out_sidecar_rel) {
+          *out_sidecar_rel = candidate;
+        }
+        return ProbeConfidence::SidecarAutoDetected;
+      }
+    }
+  }
+  return ProbeConfidence::None;
+}
+
+bool CanaryZoneCodec::handlesOtbmTileNode(uint8_t node_type) const noexcept {
+  return node_type == static_cast<uint8_t>(OtbmNode::TileZone);
+}
+
+bool CanaryZoneCodec::readOtbmTileExtension(uint8_t node_type,
+                                            std::span<const uint8_t> payload,
+                                            const Domain::Position &pos,
+                                            Domain::IZoneStore &store,
+                                            std::vector<std::string> &warnings,
+                                            std::string &error) const {
+  if (node_type != static_cast<uint8_t>(OtbmNode::TileZone) ||
+      store.systemId() != Domain::ZoneSystems::kCanary) {
+    return false;
+  }
+  if (payload.size() < sizeof(uint16_t)) {
+    error = "Truncated OTBM_TILE_ZONE payload";
+    return false;
+  }
+  uint16_t zcount = 0;
+  std::memcpy(&zcount, payload.data(), sizeof(uint16_t));
+  if (payload.size() !=
+      sizeof(uint16_t) + static_cast<size_t>(zcount) * sizeof(uint16_t)) {
+    return false;
+  }
+
+  auto &canary = static_cast<Domain::CanaryZoneStore &>(store);
+  for (uint16_t i = 0; i < zcount; ++i) {
+    uint16_t zid = 0;
+    std::memcpy(&zid,
+                payload.data() + sizeof(uint16_t) +
+                    static_cast<size_t>(i) * sizeof(uint16_t),
+                sizeof(uint16_t));
+    if (zid == 0) {
+      warnings.push_back(std::format("Rejected zone ID 0 at ({},{},{})", pos.x,
+                                     pos.y, pos.z));
+    } else {
+      canary.addZoneId(pos, zid);
+    }
+  }
+  return true;
+}
+
+void CanaryZoneCodec::writeOtbmHeaderAttrs(
+    NodeFileWriteHandle &writer, const Domain::ChunkedMap &map,
+    const std::filesystem::path &otbm_path,
+    std::vector<std::string> &warnings) const {
+  std::string zone_file = map.getZoneFile();
+  if (zone_file.empty()) {
+    const auto *canary = map.getCanaryZoneStore();
+    if (canary && !canary->empty()) {
+      zone_file = fromUtf8Path(otbm_path.stem()) + "-zones.xml";
+    }
+  }
+  if (zone_file.empty()) {
+    return;
+  }
+  const std::string safe_rel = serializeSafeRelativeSidecar(zone_file);
+  if (safe_rel.empty()) {
+    warnings.push_back("Omitted unsafe zone file path '" + zone_file + "'");
+    return;
+  }
+  writer.writeU8(static_cast<uint8_t>(OtbmAttribute::ExtZoneFile));
+  writer.writeString(safe_rel);
+}
+
+void CanaryZoneCodec::writeOtbmTileExtension(
+    NodeFileWriteHandle &writer, const Domain::Position &pos,
+    const Domain::Tile & /*tile*/, const Domain::IZoneStore &store,
+    uint32_t otbm_version, size_t &non_v5_zone_tiles,
+    size_t &truncated_zone_tiles) const {
+  if (store.systemId() != Domain::ZoneSystems::kCanary) {
+    return;
+  }
+  const auto &canary = static_cast<const Domain::CanaryZoneStore &>(store);
+  const auto &zone_ids = canary.getZoneIds(pos);
+  if (zone_ids.empty()) {
+    return;
+  }
+
+  std::vector<uint16_t> valid_zones;
+  valid_zones.reserve(zone_ids.size());
+  for (uint16_t zid : zone_ids) {
+    if (zid != 0) {
+      valid_zones.push_back(zid);
+    }
+  }
+  if (valid_zones.empty()) {
+    return;
+  }
+  if (otbm_version != static_cast<uint32_t>(OtbmVersion::V5)) {
+    non_v5_zone_tiles++;
+  }
+  if (valid_zones.size() > 0xFFFFu) {
+    truncated_zone_tiles++;
+    valid_zones.resize(0xFFFFu);
+  }
+  writer.startNode(static_cast<uint8_t>(OtbmNode::TileZone));
+  writer.writeU16(static_cast<uint16_t>(valid_zones.size()));
+  for (uint16_t zid : valid_zones) {
+    writer.writeU16(zid);
+  }
+  writer.endNode();
+}
+
+bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
+                                  const std::string &stem,
+                                  Domain::ChunkedMap &map,
+                                  Domain::IZoneStore &store,
+                                  std::vector<std::string> &warnings) const {
+  if (store.systemId() != Domain::ZoneSystems::kCanary) {
+    return false;
+  }
+  auto &canary = static_cast<Domain::CanaryZoneStore &>(store);
+
+  std::filesystem::path resolved;
+  bool used_fallback = false;
+  std::string rel_name;
+
+  if (!map.getZoneFile().empty() && isSafeSidecarPath(map.getZoneFile())) {
+    const auto cand = map_dir / toUtf8Path(map.getZoneFile());
+    if (isRegularFile(cand)) {
+      resolved = cand;
+      rel_name = map.getZoneFile();
+    }
+  }
+  if (resolved.empty()) {
+    for (const std::string &fb : {stem + "-zones.xml", stem + "-zone.xml"}) {
+      if (!isSafeSidecarPath(fb)) {
+        continue;
+      }
+      const auto cand = map_dir / toUtf8Path(fb);
+      if (isRegularFile(cand)) {
+        resolved = cand;
+        rel_name = fb;
+        used_fallback = true;
+        break;
+      }
+    }
+  }
+
+  if (!resolved.empty()) {
+    if (used_fallback && map.getZoneFile().empty()) {
+      map.setZoneFile(rel_name);
+    }
+    const auto res = ZonesXmlReader::read(resolved, map);
+    if (!res.success) {
+      const std::string msg = std::format(
+          "Failed to load zones XML '{}': {}", fromUtf8Path(resolved), res.error);
+      spdlog::warn("{}", msg);
+      warnings.push_back(msg);
+    }
+  }
+
+  synthesizeOrphanZones(canary, warnings);
+  return true;
+}
+
+bool CanaryZoneCodec::wantsSidecarWrite(const Domain::ChunkedMap &map,
+                                        const Domain::IZoneStore &store) const {
+  return !map.getZoneFile().empty() || !store.empty();
+}
+
+std::string
+CanaryZoneCodec::defaultSidecarFilename(const std::string &stem) const {
+  return stem + "-zones.xml";
+}
+
+bool CanaryZoneCodec::writeSidecar(const std::filesystem::path &target_path,
+                                   const Domain::ChunkedMap &map,
+                                   const Domain::IZoneStore & /*store*/,
+                                   std::string &error_out) const {
+  return ZonesXmlWriter::write(target_path, map, &error_out);
+}
+
+void CanaryZoneCodec::synthesizeOrphanZones(Domain::CanaryZoneStore &store,
+                                            std::vector<std::string> &warnings) {
+  std::vector<uint16_t> missing_ids;
+  const auto &defined = store.getZones();
+  for (uint16_t zid : store.getUsedZoneIds()) {
+    if (zid != 0 && !defined.contains(zid)) {
+      missing_ids.push_back(zid);
+    }
+  }
+  if (missing_ids.empty()) {
+    return;
+  }
+  std::sort(missing_ids.begin(), missing_ids.end());
+  for (uint16_t zid : missing_ids) {
+    const std::string placeholder = std::format("Zone {}", zid);
+    store.addZone(zid, placeholder);
+    spdlog::warn(
+        "Synthesized placeholder zone '{}' (id {}) from tile references",
+        placeholder, zid);
+  }
+  warnings.push_back(std::format(
+      "Synthesized {} missing zone definition(s) from tile references",
+      missing_ids.size()));
+}
+
+} // namespace MapEditor::IO

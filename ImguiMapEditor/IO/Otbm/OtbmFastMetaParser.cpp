@@ -168,10 +168,9 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
     case OtbmAttribute::ExtSpawnFile: {
-      const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
-      if (!readSidecar(
-              "spawn file", result.spawn_file, result.version.spawn_file,
-              [&](const std::string &v) { map.setSpawnFile(v); }, is_v5)) {
+      if (!readSidecar("spawn file", result.spawn_file,
+                       result.version.spawn_file,
+                       [&](const std::string &v) { map.setSpawnFile(v); })) {
         return false;
       }
       break;
@@ -185,6 +184,7 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
     case OtbmAttribute::ExtSpawnNpcFile: {
+      result.version.has_ext_spawn_npc_file = true;
       if (!readSidecar("NPC spawn file", result.npc_file,
                        result.version.npc_file,
                        [&](const std::string &v) { map.setNpcFile(v); })) {
@@ -193,6 +193,7 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
     case OtbmAttribute::ExtZoneFile: {
+      result.version.has_ext_zone_file = true;
       if (!readSidecar("zone file", result.zone_file, result.version.zone_file,
                        [&](const std::string &v) { map.setZoneFile(v); })) {
         return false;
@@ -207,11 +208,19 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
       break;
     }
   }
+  if (result.monster_file.empty() && !result.spawn_file.empty() &&
+      (result.version.has_ext_spawn_npc_file ||
+       version == static_cast<uint32_t>(OtbmVersion::V5))) {
+    map.setMonsterFile(result.spawn_file);
+    result.monster_file = result.spawn_file;
+    result.version.monster_file = result.spawn_file;
+  }
   return true;
 }
 
 void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
-                       OtbmReadResult &result) {
+                       OtbmReadResult &result,
+                       MergedZoneEntries &merged_zones) {
   mergeOtbmWarnings(result.warnings, batch.warnings);
 
   size_t batch_tiles = batch.tile_count;
@@ -274,6 +283,27 @@ void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
       continue;
     }
     map.addHouseTile(house_id, pos);
+  }
+  if (batch.saw_canary_tile_zones) {
+    merged_zones.saw_canary = true;
+    for (auto &entry : batch.canary_zone_tiles) {
+      if (!dropped_positions.contains(entry.pos)) {
+        merged_zones.canary_tiles.push_back(std::move(entry));
+      }
+    }
+  }
+  if (batch.saw_tfs_tile_zones) {
+    merged_zones.saw_tfs = true;
+    for (auto &entry : batch.tfs_zone_tiles) {
+      if (!dropped_positions.contains(entry.pos)) {
+        merged_zones.tfs_tiles.push_back(std::move(entry));
+      }
+    }
+  }
+  for (auto &node : batch.custom_zone_nodes) {
+    if (!dropped_positions.contains(node.pos)) {
+      merged_zones.custom_nodes.push_back(std::move(node));
+    }
   }
 }
 

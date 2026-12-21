@@ -3,6 +3,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "IO/Zones/IZoneCodec.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <cstdint>
@@ -71,7 +72,8 @@ bool writeTile(
     uint32_t client_version,
     ConversionContext& ctx
 ) {
-    if (!tile.hasSerializableContent()) {
+    const bool has_zone_data = ctx.zone_store && ctx.zone_store->hasDataAt(pos);
+    if (!tile.hasSerializableContent() && !has_zone_data) {
         return false;
     }
 
@@ -112,10 +114,17 @@ bool writeTile(
     if (opaque && opaque->unknownMapFlags != 0) {
         flags |= opaque->unknownMapFlags;
     }
+    if (ctx.active_zone_codec && ctx.zone_store) {
+        flags |= ctx.active_zone_codec->tileFlagMaskFor(pos, *ctx.zone_store);
+    }
 
     if (flags != 0) {
         writer.writeU8(static_cast<uint8_t>(OtbmAttribute::TileFlags));
         writer.writeU32(flags);
+        if (ctx.active_zone_codec && ctx.zone_store) {
+            ctx.active_zone_codec->writeOtbmTileFlagTrailingBytes(
+                writer, pos, *ctx.zone_store);
+        }
     }
 
     // Unknown tile attributes preserved verbatim (before ground/children)
@@ -189,36 +198,11 @@ bool writeTile(
         }
     }
 
-    // OTBM 5 TileZone child node (node 19)
-    const auto& zone_ids = tile.getZoneIds();
-    if (!zone_ids.empty()) {
-        if (version == OtbmVersion::V5) {
-            std::vector<uint16_t> valid_zones;
-            valid_zones.reserve(zone_ids.size());
-            for (uint16_t zid : zone_ids) {
-                if (zid != 0) {
-                    valid_zones.push_back(zid);
-                }
-            }
-            if (!valid_zones.empty()) {
-                if (valid_zones.size() > 0xFFFF) {
-                    ctx.truncated_zone_tiles++;
-                    if (ctx.truncated_zone_tiles == 1) {
-                        spdlog::warn("OTBM tile ({},{},{}) has {} zones; truncating to 65535",
-                                     pos.x, pos.y, pos.z, valid_zones.size());
-                    }
-                    valid_zones.resize(0xFFFF);
-                }
-                writer.startNode(static_cast<uint8_t>(OtbmNode::TileZone));
-                writer.writeU16(static_cast<uint16_t>(valid_zones.size()));
-                for (uint16_t zid : valid_zones) {
-                    writer.writeU16(zid);
-                }
-                writer.endNode();
-            }
-        } else {
-            ctx.non_v5_zone_tiles++;
-        }
+    // Pluggable zone tile child node (e.g., Canary TileZone node 19)
+    if (ctx.active_zone_codec && ctx.zone_store) {
+        ctx.active_zone_codec->writeOtbmTileExtension(
+            writer, pos, tile, *ctx.zone_store, static_cast<uint32_t>(version),
+            ctx.non_v5_zone_tiles, ctx.truncated_zone_tiles);
     }
 
     writer.endNode();
@@ -235,9 +219,9 @@ void emitSummaryWarnings(const ConversionContext& ctx, std::vector<std::string>&
                            " item(s) had ID > 65535 on a non-V4 OTBM target and were written as ID 0.");
     }
     if (ctx.non_v5_zone_tiles > 0) {
-        warnings.push_back("Omitted OTBM 5 zone assignments from " +
+        warnings.push_back("Wrote Canary TileZone assignments on " +
                            std::to_string(ctx.non_v5_zone_tiles) +
-                           " tile(s) because the target OTBM version is < V5.");
+                           " tile(s) with OTBM version < V5; older servers may ignore them.");
     }
     if (ctx.truncated_zone_tiles > 0) {
         warnings.push_back("Truncated zone lists to 65535 entries on " +

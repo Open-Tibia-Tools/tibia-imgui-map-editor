@@ -7,7 +7,7 @@
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/WaypointXmlWriter.h"
-#include "IO/ZonesXmlWriter.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/ClientDataService.h"
 #include "Services/OtbmSettings.h"
 #include <spdlog/spdlog.h>
@@ -83,18 +83,31 @@ struct SidecarSnapshot {
 } // namespace
 
 MapSavingService::MapSavingService(ClientDataService* client_data,
-                                   const OtbmSettings* otbm_settings)
-    : client_data_(client_data), otbm_settings_(otbm_settings) {}
+                                   const OtbmSettings* otbm_settings,
+                                   const IO::ZoneCodecRegistry* zone_codecs)
+    : client_data_(client_data), otbm_settings_(otbm_settings),
+      zone_codecs_(zone_codecs) {}
 
 MapSaveResult MapSavingService::save(
     const std::filesystem::path& path,
     Domain::ChunkedMap& map,
     SaveProgressCallback progress
 ) {
+    const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
+        zone_codecs_ ? nullptr
+                     : std::make_unique<IO::ZoneCodecRegistry>(
+                           IO::ZoneCodecRegistry::createDefault());
+    const IO::ZoneCodecRegistry* effective_codecs =
+        zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+
     const SidecarSnapshot prev(map);
     const std::string stem = IO::fromUtf8Path(path.stem());
-    const uint32_t raw_version = map.getVersion().otbm_version;
-    const bool is_v5 = (raw_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
+    const bool split_spawns = map.getFormatProfile().usesSplitSpawns();
+    const auto* zone_store = map.getZoneStore();
+    const IO::IZoneCodec* active_zone_codec =
+        (zone_store && effective_codecs)
+            ? effective_codecs->find(zone_store->systemId())
+            : nullptr;
     const Domain::OtbmWriteTarget waypoint_target =
         otbm_settings_ ? otbm_settings_->waypoint_write : Domain::OtbmWriteTarget::Otbm;
 
@@ -104,7 +117,7 @@ MapSaveResult MapSavingService::save(
 
     if (save_spawns_) {
         const bool has_spawns = mapHasSpawns(map);
-        if (is_v5) {
+        if (split_spawns) {
             const bool need_split = !map.getMonsterFile().empty() ||
                                     !map.getNpcFile().empty() ||
                                     !map.getSpawnFile().empty() || has_spawns;
@@ -121,8 +134,13 @@ MapSaveResult MapSavingService::save(
         }
     }
 
-    if (is_v5 && map.getZoneFile().empty() && !map.getZones().empty()) {
-        map.setZoneFile(stem + "-zones.xml");
+    if (active_zone_codec && zone_store && map.getZoneFile().empty() &&
+        active_zone_codec->wantsSidecarWrite(map, *zone_store)) {
+        const std::string default_zf =
+            active_zone_codec->defaultSidecarFilename(stem);
+        if (!default_zf.empty()) {
+            map.setZoneFile(default_zf);
+        }
     }
 
     if (waypoint_target == Domain::OtbmWriteTarget::Xml ||
@@ -168,10 +186,22 @@ MapSaveResult MapSavingService::saveImpl(
         result.warnings.push_back(msg);
     }
 
+    const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
+        zone_codecs_ ? nullptr
+                     : std::make_unique<IO::ZoneCodecRegistry>(
+                           IO::ZoneCodecRegistry::createDefault());
+    const IO::ZoneCodecRegistry* effective_codecs =
+        zone_codecs_ ? zone_codecs_ : owned_default_codecs.get();
+
     const Domain::OtbmWriteTarget waypoint_target =
         otbm_settings_ ? otbm_settings_->waypoint_write : Domain::OtbmWriteTarget::Otbm;
     const std::string stem = IO::fromUtf8Path(path.stem());
-    const bool is_v5 = (version == IO::OtbmVersion::V5);
+    const bool split_spawns = map.getFormatProfile().usesSplitSpawns();
+    const auto* zone_store = map.getZoneStore();
+    const IO::IZoneCodec* active_zone_codec =
+        (zone_store && effective_codecs)
+            ? effective_codecs->find(zone_store->systemId())
+            : nullptr;
 
     IO::AtomicFileTransaction tx;
     tx.setCrashMarker(IO::appendUtf8Suffix(path, ".saving.txt"),
@@ -187,6 +217,7 @@ MapSaveResult MapSavingService::saveImpl(
     IO::OtbmWriteOptions write_options;
     write_options.use_otb_magic = otbm_settings_ ? otbm_settings_->use_otb_magic : false;
     write_options.compress_gzip = map.isCompressed();
+    write_options.zone_codecs = effective_codecs;
 
     auto otbm_result = IO::OtbmWriter::write(
         staged_otbm,
@@ -254,7 +285,7 @@ MapSaveResult MapSavingService::saveImpl(
 
     if (save_spawns_) {
         const bool has_spawns = mapHasSpawns(map);
-        if (is_v5) {
+        if (split_spawns) {
             const std::string& monster_file = map.getMonsterFile();
             const std::string& npc_file = map.getNpcFile();
             if (!monster_file.empty() || !npc_file.empty() ||
@@ -297,15 +328,21 @@ MapSaveResult MapSavingService::saveImpl(
         }
     }
 
-    if (is_v5) {
-        const std::string& zone_file = map.getZoneFile();
-        if (!zone_file.empty() || !map.getZones().empty()) {
+    if (active_zone_codec && zone_store &&
+        active_zone_codec->wantsSidecarWrite(map, *zone_store)) {
+        const std::string default_zf =
+            active_zone_codec->defaultSidecarFilename(stem);
+        if (!default_zf.empty()) {
             if (progress) progress(95, "Writing zones...");
             const auto zone_path = resolveSidecarPath(
-                path, zone_file, stem + "-zones.xml", result.warnings, "zones");
+                path, map.getZoneFile(), default_zf, result.warnings, "zones");
             if (!stageAndWrite(zone_path, "zones file",
                                [&](const std::filesystem::path& p, std::string* err) {
-                                   return IO::ZonesXmlWriter::write(p, map, err);
+                                   std::string zerr;
+                                   const bool ok = active_zone_codec->writeSidecar(
+                                       p, map, *zone_store, zerr);
+                                   if (!ok && err) *err = std::move(zerr);
+                                   return ok;
                                })) {
                 return result;
             }

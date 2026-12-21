@@ -3,6 +3,7 @@
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
 #include "IO/Otbm/OtbmReader.h"
+#include "IO/Zones/ZoneCodecRegistry.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -88,11 +89,28 @@ struct FastPayload {
   }
 };
 
+struct RawTileZoneEntry {
+  Domain::Position pos;
+  std::vector<uint16_t> ids;
+};
+
+struct RawCustomZoneNode {
+  std::string system_id;
+  uint8_t node_type = 0;
+  Domain::Position pos;
+  std::vector<uint8_t> payload;
+};
+
 struct OtbmWorkerBatch {
   std::array<Core::FlatHashMap<uint64_t, std::unique_ptr<Domain::Chunk>>,
              Domain::ChunkedMap::FLOOR_COUNT>
       floor_chunks;
   std::vector<std::pair<uint32_t, Domain::Position>> house_tiles;
+  std::vector<RawTileZoneEntry> canary_zone_tiles;
+  std::vector<RawTileZoneEntry> tfs_zone_tiles;
+  std::vector<RawCustomZoneNode> custom_zone_nodes;
+  bool saw_canary_tile_zones = false;
+  bool saw_tfs_tile_zones = false;
   std::vector<std::string> warnings;
   bool failed = false;
   std::string error;
@@ -155,6 +173,7 @@ bool skipRestOfNode(const uint8_t *&cur, const uint8_t *end);
 bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,
                         const Domain::ItemDefinitionStore *client_data,
+                        const ZoneCodecRegistry *zone_codecs,
                         OtbmWorkerBatch &batch);
 
 std::unique_ptr<Domain::Item>
@@ -177,7 +196,8 @@ class OtbmFastReader {
 public:
   static OtbmReadResult read(const std::filesystem::path &path,
                              const Domain::ItemDefinitionStore *client_data,
-                             OtbmProgressCallback progress);
+                             OtbmProgressCallback progress,
+                             const ZoneCodecRegistry *zone_codecs = nullptr);
 };
 
 } // namespace MapEditor::IO

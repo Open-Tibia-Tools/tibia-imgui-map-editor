@@ -23,7 +23,15 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
 bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
                             Domain::ChunkedMap &map, OtbmReadResult &result);
 
+struct MergedZoneEntries {
+  std::vector<RawTileZoneEntry> canary_tiles;
+  std::vector<RawTileZoneEntry> tfs_tiles;
+  std::vector<RawCustomZoneNode> custom_nodes;
+  bool saw_canary = false;
+  bool saw_tfs = false;
+};
+
 void mergeBatchIntoMap(OtbmWorkerBatch &batch, Domain::ChunkedMap &map,
-                       OtbmReadResult &result);
+                       OtbmReadResult &result, MergedZoneEntries &merged_zones);
 
 } // namespace MapEditor::IO::OtbmFastDetail

@@ -11,6 +11,9 @@ namespace MapEditor {
 namespace Domain {
     class ChunkedMap;
 }
+namespace IO {
+    class ZoneCodecRegistry;
+}
 }
 
 namespace MapEditor::Services {
@@ -41,7 +44,8 @@ struct MapSaveResult {
 class MapSavingService {
 public:
     explicit MapSavingService(ClientDataService* client_data = nullptr,
-                              const OtbmSettings* otbm_settings = nullptr);
+                              const OtbmSettings* otbm_settings = nullptr,
+                              const IO::ZoneCodecRegistry* zone_codecs = nullptr);
 
     /**
      * Save map to file, auto-populating empty sidecar filenames on @p map before
@@ -82,6 +86,7 @@ private:
 
     ClientDataService* client_data_;
     const OtbmSettings* otbm_settings_;
+    const IO::ZoneCodecRegistry* zone_codecs_ = nullptr;
     bool save_houses_ = true;
     bool save_spawns_ = true;
 };

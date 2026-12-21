@@ -247,4 +247,57 @@ std::string toLowerAscii(std::string_view input) {
   return out;
 }
 
+bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
+                        const uint8_t *end, FastPayload &child,
+                        Domain::Tile &tile, std::vector<uint8_t> &scratch,
+                        OtbmWorkerBatch &batch) {
+  constexpr uint8_t kNodeStartLocal = 0xFE;
+  constexpr uint8_t kNodeEndLocal = 0xFF;
+  const bool has_subchildren = (cur < end && *cur == kNodeStartLocal);
+  const size_t rem = child.remaining();
+  if (!has_subchildren && rem >= sizeof(uint16_t)) {
+    uint16_t zcount = 0;
+    std::memcpy(&zcount, child.data + child.pos, sizeof(uint16_t));
+    if (rem ==
+        sizeof(uint16_t) + static_cast<size_t>(zcount) * sizeof(uint16_t)) {
+      std::vector<uint16_t> zids;
+      zids.reserve(zcount);
+      for (uint16_t i = 0; i < zcount; ++i) {
+        uint16_t zid = 0;
+        std::memcpy(&zid,
+                    child.data + child.pos + sizeof(uint16_t) +
+                        static_cast<size_t>(i) * sizeof(uint16_t),
+                    sizeof(uint16_t));
+        if (zid == 0) {
+          appendOtbmWarning(batch.warnings, "Rejected zone ID 0 at " +
+                                                formatTilePos(tile.getPosition()));
+        } else {
+          zids.push_back(zid);
+        }
+      }
+      if (!zids.empty()) {
+        batch.saw_canary_tile_zones = true;
+        batch.canary_zone_tiles.push_back(
+            RawTileZoneEntry{tile.getPosition(), std::move(zids)});
+      }
+      if (cur >= end || *cur != kNodeEndLocal) {
+        batch.error = "Missing closing byte or stray byte in OTBM_TILE_ZONE at " +
+                      formatTilePos(tile.getPosition());
+        return false;
+      }
+      ++cur;
+      return true;
+    }
+  }
+
+  Domain::OpaqueChildNode ocn;
+  if (!captureOpaqueNodeFromStart(child_node_start, end, scratch, ocn, &cur)) {
+    batch.error = "Truncated OTBM_TILE_ZONE node at " +
+                  formatTilePos(tile.getPosition());
+    return false;
+  }
+  ensureTileOpaqueData(tile).opaqueChildNodes.push_back(std::move(ocn));
+  return true;
+}
+
 } // namespace MapEditor::IO::OtbmFastDetail

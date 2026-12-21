@@ -5,6 +5,7 @@
 #include "../SidecarPathUtils.h"
 #include "../SpawnXmlWriter.h"
 #include "../WaypointXmlWriter.h"
+#include "../Zones/ZoneCodecRegistry.h"
 #include "Domain/Tile.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
@@ -99,34 +100,31 @@ void writeMapTree(
     }
 
     // External sidecar files (preserve safe relative subdirectories)
+    const bool split_spawns =
+        map.getFormatProfile().usesSplitSpawns() || !map.getNpcFile().empty();
     const std::string& primary_spawn_file =
-        (version == OtbmVersion::V5 && !map.getMonsterFile().empty())
+        (split_spawns && !map.getMonsterFile().empty())
             ? map.getMonsterFile()
             : map.getSpawnFile();
     writeSidecarAttr(writer, OtbmAttribute::ExtSpawnFile, primary_spawn_file,
-                     version == OtbmVersion::V5 ? "monster file" : "spawn file", result.warnings);
+                     split_spawns ? "monster file" : "spawn file", result.warnings);
 
-    if (version == OtbmVersion::V5) {
+    if (split_spawns) {
         writeSidecarAttr(writer, OtbmAttribute::ExtSpawnNpcFile, map.getNpcFile(),
                          "npc file", result.warnings);
     } else if (!map.getNpcFile().empty()) {
         result.warnings.push_back("Omitted NPC spawn file reference '" + map.getNpcFile() +
-                                  "' because the target OTBM version is < V5.");
+                                  "' because spawn mode is Unified.");
     }
 
     writeSidecarAttr(writer, OtbmAttribute::ExtHouseFile, map.getHouseFile(),
                      "house file", result.warnings);
 
-    if (version == OtbmVersion::V5) {
-        std::string zone_file = map.getZoneFile();
-        if (zone_file.empty() && !map.getZones().empty()) {
-            zone_file = fromUtf8Path(path.stem()) + "-zones.xml";
-        }
-        writeSidecarAttr(writer, OtbmAttribute::ExtZoneFile, zone_file,
-                         "zone file", result.warnings);
+    if (ctx.active_zone_codec) {
+        ctx.active_zone_codec->writeOtbmHeaderAttrs(writer, map, path, result.warnings);
     } else if (!map.getZoneFile().empty()) {
-        result.warnings.push_back("Omitted zone file reference '" + map.getZoneFile() +
-                                  "' because the target OTBM version is < V5.");
+        writeSidecarAttr(writer, OtbmAttribute::ExtZoneFile, map.getZoneFile(),
+                         "zone file", result.warnings);
     }
 
     if (progress) {
@@ -161,7 +159,8 @@ void writeMapTree(
             area_z < 0 || area_z > 15) {
             for (const auto* chunk : chunks) {
                 chunk->forEachTile([&ctx](const Domain::Tile* tile) {
-                    if (tile && tile->hasSerializableContent()) {
+                    if (tile && (tile->hasSerializableContent() ||
+                                 (ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition())))) {
                         ctx.skipped_out_of_range_tiles++;
                     }
                 });
@@ -186,7 +185,8 @@ void writeMapTree(
                 return;
             }
             chunk->forEachTile([&](const Domain::Tile* tile) {
-                if (!tile || !tile->hasSerializableContent()) {
+                if (!tile || (!tile->hasSerializableContent() &&
+                              !(ctx.zone_store && ctx.zone_store->hasDataAt(tile->getPosition())))) {
                     return;
                 }
                 if (!isValidOtbmPosition(tile->getPosition())) {
@@ -335,9 +335,24 @@ OtbmWriteResult OtbmWriter::write(
 ) {
     OtbmWriteResult result;
 
+    const std::unique_ptr<ZoneCodecRegistry> owned_default_codecs =
+        options.zone_codecs
+            ? nullptr
+            : std::make_unique<ZoneCodecRegistry>(
+                  ZoneCodecRegistry::createDefault());
+    const ZoneCodecRegistry* effective_codecs =
+        options.zone_codecs ? options.zone_codecs : owned_default_codecs.get();
+
     ConversionContext ctx;
     ctx.mode = conversion_mode;
     ctx.client_data = client_data;
+    ctx.zone_store = map.getZoneStore();
+    if (ctx.zone_store && effective_codecs) {
+        ctx.active_zone_codec = effective_codecs->find(ctx.zone_store->systemId());
+    } else if (map.getFormatProfile().hasZones() && effective_codecs) {
+        ctx.active_zone_codec =
+            effective_codecs->find(map.getFormatProfile().zone_system_id);
+    }
 
     if (conversion_mode != OtbmConversionMode::None && !client_data) {
         result.error = "Client data required for ID conversion";

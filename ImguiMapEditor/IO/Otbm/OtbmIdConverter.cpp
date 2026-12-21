@@ -298,6 +298,16 @@ void processTileNode(BinaryNode* node, uint8_t node_type, NodeFileWriteHandle& w
             }
             writer.writeU8(raw_attr);
             writer.writeU32(flags);
+            if ((flags & static_cast<uint32_t>(OtbmTileFlag::ZoneBrush)) != 0u) {
+                uint16_t zone_id = 0;
+                do {
+                    if (!node->getU16(zone_id)) {
+                        ctx.error = "Truncated TFS zone ID list in TileFlags attribute";
+                        return;
+                    }
+                    writer.writeU16(zone_id);
+                } while (zone_id != 0);
+            }
         } else if (attr == OtbmAttribute::Item) {
             uint16_t item_id = 0;
             if (!node->getU16(item_id)) {

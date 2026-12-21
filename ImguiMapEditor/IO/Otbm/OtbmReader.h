@@ -13,6 +13,7 @@ class ItemDefinitionStore;
 }
 
 namespace IO {
+class ZoneCodecRegistry;
 
 /**
  * OTBM node types
@@ -78,7 +79,8 @@ enum class OtbmTileFlag : uint32_t {
   NoPvp = 1 << 2,
   NoLogout = 1 << 3,
   PvpZone = 1 << 4,
-  Refresh = 1 << 5
+  Refresh = 1 << 5,
+  ZoneBrush = 1 << 6 // OTAcademy/TFS inline zone ID list flag (0x0040)
 };
 
 /**
@@ -106,6 +108,8 @@ struct OtbmVersionInfo {
   std::string npc_file;
   std::string house_file;
   std::string zone_file;
+  bool has_ext_spawn_npc_file = false;
+  bool has_ext_zone_file = false;
 
   [[nodiscard]] uint32_t displayVersion() const noexcept {
     return otbm_version <= 4 ? otbm_version + 1 : otbm_version;
@@ -127,6 +131,9 @@ struct OtbmResult {
   std::string npc_file;
   std::string house_file;
   std::string zone_file;
+  bool saw_canary_tile_zones = false;
+  bool saw_tfs_tile_zones = false;
+  std::vector<std::string> seen_custom_zone_systems;
 
   size_t tile_count = 0;
   size_t item_count = 0;
@@ -151,6 +158,9 @@ struct OtbmReadResult {
   std::string npc_file;
   std::string house_file;
   std::string zone_file;
+  bool saw_canary_tile_zones = false;
+  bool saw_tfs_tile_zones = false;
+  std::vector<std::string> seen_custom_zone_systems;
 
   size_t tile_count = 0;
   size_t item_count = 0;
@@ -174,7 +184,8 @@ public:
    */
   static OtbmReadResult read(const std::filesystem::path &path,
                              const Domain::ItemDefinitionStore *client_data = nullptr,
-                             OtbmProgressCallback progress = nullptr);
+                             OtbmProgressCallback progress = nullptr,
+                             const ZoneCodecRegistry *zone_codecs = nullptr);
 
   /**
    * Read only the header for version detection.

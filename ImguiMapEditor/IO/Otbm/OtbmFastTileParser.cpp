@@ -204,58 +204,12 @@ bool parseTileItemChild(const uint8_t *item_node_start, const uint8_t *&cur,
   return true;
 }
 
-bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
-                        const uint8_t *end, FastPayload &child,
-                        OtbmVersion otbm_ver, Domain::Tile &tile,
-                        std::vector<uint8_t> &scratch,
-                        std::vector<std::string> &warnings,
-                        std::string &error) {
-  const bool has_subchildren = (cur < end && *cur == kNodeStart);
-  const size_t rem = child.remaining();
-  if (otbm_ver == OtbmVersion::V5 && !has_subchildren &&
-      rem >= sizeof(uint16_t)) {
-    uint16_t zcount = 0;
-    std::memcpy(&zcount, child.data + child.pos, sizeof(uint16_t));
-    if (rem ==
-        sizeof(uint16_t) + static_cast<size_t>(zcount) * sizeof(uint16_t)) {
-      for (uint16_t i = 0; i < zcount; ++i) {
-        uint16_t zid = 0;
-        std::memcpy(&zid,
-                    child.data + child.pos + sizeof(uint16_t) +
-                        static_cast<size_t>(i) * sizeof(uint16_t),
-                    sizeof(uint16_t));
-        if (zid == 0) {
-          appendOtbmWarning(warnings, "Rejected zone ID 0 at " +
-                                          formatTilePos(tile.getPosition()));
-        } else {
-          tile.addZoneId(zid);
-        }
-      }
-      if (cur >= end || *cur != kNodeEnd) {
-        error = "Missing closing byte or stray byte in OTBM_TILE_ZONE at " +
-                formatTilePos(tile.getPosition());
-        return false;
-      }
-      ++cur;
-      return true;
-    }
-  }
-
-  Domain::OpaqueChildNode ocn;
-  if (!captureOpaqueNodeFromStart(child_node_start, end, scratch, ocn, &cur)) {
-    error = "Truncated OTBM_TILE_ZONE node at " +
-            formatTilePos(tile.getPosition());
-    return false;
-  }
-  ensureTileOpaqueData(tile).opaqueChildNodes.push_back(std::move(ocn));
-  return true;
-}
-
 } // namespace
 
 bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
                         OtbmVersion otbm_ver,
                         const Domain::ItemDefinitionStore *client_data,
+                        const ZoneCodecRegistry *zone_codecs,
                         OtbmWorkerBatch &batch) {
   const uint8_t *cur = start;
   if (cur >= end || *cur != kNodeStart) {
@@ -381,7 +335,33 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
           done_attrs = true;
           break;
         }
-        tile->orMapFlags(flags);
+        constexpr uint32_t kTfsZoneFlag =
+            static_cast<uint32_t>(OtbmTileFlag::ZoneBrush);
+        const bool has_tfs_zones = (flags & kTfsZoneFlag) != 0u;
+        tile->orMapFlags(flags & ~kTfsZoneFlag);
+        if (has_tfs_zones) {
+          std::vector<uint16_t> tfs_ids;
+          uint16_t zone_id = 0;
+          bool truncated = false;
+          do {
+            if (!tp.readU16(zone_id)) {
+              appendOtbmWarning(batch.warnings,
+                                "Truncated TFS zone ID list at " +
+                                    formatTilePos(pos));
+              truncated = true;
+              done_attrs = true;
+              break;
+            }
+            if (zone_id != 0) {
+              tfs_ids.push_back(zone_id);
+            }
+          } while (zone_id != 0);
+          if (!truncated && !tfs_ids.empty()) {
+            batch.saw_tfs_tile_zones = true;
+            batch.tfs_zone_tiles.push_back(
+                RawTileZoneEntry{pos, std::move(tfs_ids)});
+          }
+        }
         break;
       }
       case OtbmAttribute::Item: {
@@ -419,11 +399,20 @@ bool parseTileAreaSlice(const uint8_t *start, const uint8_t *end,
           return false;
         }
       } else if (child_type == static_cast<uint8_t>(OtbmNode::TileZone)) {
-        if (!parseTileZoneChild(child_node_start, cur, end, child, otbm_ver,
-                                *tile, batch.scratch, batch.warnings,
-                                batch.error)) {
+        if (!parseTileZoneChild(child_node_start, cur, end, child, *tile,
+                                batch.scratch, batch)) {
           return false;
         }
+      } else if (const IZoneCodec *custom_codec =
+                     zone_codecs ? zone_codecs->findByOtbmTileNode(child_type)
+                                 : nullptr;
+                 custom_codec && cur < end && *cur == kNodeEnd) {
+        std::vector<uint8_t> payload(child.data + child.pos,
+                                     child.data + child.size);
+        batch.custom_zone_nodes.push_back(RawCustomZoneNode{
+            std::string(custom_codec->systemId()), child_type, pos,
+            std::move(payload)});
+        ++cur;
       } else {
         Domain::OpaqueChildNode ocn;
         if (!captureOpaqueNodeFromStart(child_node_start, end, batch.scratch,

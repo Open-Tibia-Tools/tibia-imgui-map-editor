@@ -1,4 +1,6 @@
 #include "OtbmFastReader.h"
+#include "Domain/Zones/CanaryZoneStore.h"
+#include "Domain/Zones/TfsZoneStore.h"
 #include "IO/Compression/GzipCodec.h"
 #include "IO/Otbm/OtbmFastMetaParser.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
@@ -73,7 +75,14 @@ uint8_t peekFirstUnescapedByte(const uint8_t *cur, const uint8_t *end) {
 OtbmReadResult OtbmFastReader::read(
     const std::filesystem::path &path,
     const Domain::ItemDefinitionStore *client_data,
-    OtbmProgressCallback progress) {
+    OtbmProgressCallback progress,
+    const ZoneCodecRegistry *zone_codecs) {
+  const std::unique_ptr<ZoneCodecRegistry> owned_default_codecs =
+      zone_codecs ? nullptr
+                  : std::make_unique<ZoneCodecRegistry>(
+                        ZoneCodecRegistry::createDefault());
+  const ZoneCodecRegistry *effective_codecs =
+      zone_codecs ? zone_codecs : owned_default_codecs.get();
   OtbmReadResult result;
   result.map = std::make_unique<Domain::ChunkedMap>();
   Domain::ChunkedMap &map = *result.map;
@@ -277,7 +286,8 @@ OtbmReadResult OtbmFastReader::read(
     batch.scratch.reserve(512);
     for (size_t i = begin_idx; i < stop_idx; ++i) {
       if (!OtbmFastDetail::parseTileAreaSlice(areas[i].start, areas[i].end,
-                                              otbm_ver, client_data, batch)) {
+                                              otbm_ver, client_data,
+                                              effective_codecs, batch)) {
         batch.failed = true;
         if (batch.error.empty()) {
           batch.error = "Failed to parse OTBM_TILE_AREA slice";
@@ -316,9 +326,60 @@ OtbmReadResult OtbmFastReader::read(
   if (progress)
     progress(85, "Assembling map chunks...");
 
+  OtbmFastDetail::MergedZoneEntries merged_zones;
   for (auto &batch : batches) {
-    OtbmFastDetail::mergeBatchIntoMap(batch, map, result);
+    OtbmFastDetail::mergeBatchIntoMap(batch, map, result, merged_zones);
   }
+
+  result.saw_canary_tile_zones = merged_zones.saw_canary;
+  result.saw_tfs_tile_zones = merged_zones.saw_tfs;
+  std::unordered_set<std::string> custom_systems;
+  for (const auto &node : merged_zones.custom_nodes) {
+    if (custom_systems.insert(node.system_id).second) {
+      result.seen_custom_zone_systems.push_back(node.system_id);
+    }
+  }
+
+  if (merged_zones.saw_canary) {
+    auto store = std::make_unique<Domain::CanaryZoneStore>();
+    for (const auto &entry : merged_zones.canary_tiles) {
+      for (uint16_t zid : entry.ids) {
+        store->addZoneId(entry.pos, zid);
+      }
+    }
+    map.setZoneStore(std::move(store));
+    if (merged_zones.saw_tfs) {
+      OtbmFastDetail::appendOtbmWarning(
+          result.warnings,
+          "Map contains both Canary TileZone and TFS 0x0040 zones; prioritizing Canary");
+    }
+  } else if (merged_zones.saw_tfs) {
+    auto store = std::make_unique<Domain::TfsZoneStore>();
+    for (const auto &entry : merged_zones.tfs_tiles) {
+      for (uint16_t zid : entry.ids) {
+        store->addZoneId(entry.pos, zid);
+      }
+    }
+    map.setZoneStore(std::move(store));
+  } else if (!merged_zones.custom_nodes.empty() && effective_codecs) {
+    const std::string &chosen_id = result.seen_custom_zone_systems.front();
+    if (const auto *codec = effective_codecs->find(chosen_id)) {
+      if (auto store = codec->createEmptyStore()) {
+        for (const auto &node : merged_zones.custom_nodes) {
+          if (node.system_id != chosen_id) continue;
+          std::string zerr;
+          (void)codec->readOtbmTileExtension(node.node_type, node.payload,
+                                             node.pos, *store, result.warnings,
+                                             zerr);
+        }
+        map.setZoneStore(std::move(store));
+      }
+    }
+  }
+
+  Domain::MapFormatProfile profile = map.getFormatProfile();
+  profile.otbm_version = version;
+  map.setFormatProfile(profile);
 
   map.setCompressed(result.is_compressed);
   result.success = true;

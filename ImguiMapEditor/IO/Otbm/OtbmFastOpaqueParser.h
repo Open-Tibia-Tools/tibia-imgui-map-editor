@@ -54,4 +54,13 @@ bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item);
  */
 std::string toLowerAscii(std::string_view input);
 
+/**
+ * Parse a Canary OTBM_TILE_ZONE child node, preserving malformed or nested
+ * variants recursively as opaque child nodes.
+ */
+bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
+                        const uint8_t *end, FastPayload &child,
+                        Domain::Tile &tile, std::vector<uint8_t> &scratch,
+                        OtbmWorkerBatch &batch);
+
 } // namespace MapEditor::IO::OtbmFastDetail

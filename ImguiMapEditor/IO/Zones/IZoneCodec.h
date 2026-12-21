@@ -1,0 +1,155 @@
+#pragma once
+
+#include "Domain/Position.h"
+#include "Domain/Zones/IZoneStore.h"
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+class Tile;
+} // namespace MapEditor::Domain
+
+namespace MapEditor::IO {
+
+class NodeFileWriteHandle;
+
+enum class ProbeConfidence : uint8_t {
+  None = 0,
+  SidecarAutoDetected = 1,
+  DeclaredInHeader = 2,
+  ExplicitInOtbm = 3
+};
+
+struct ZoneProbeContext {
+  std::filesystem::path otbm_path;
+  std::string stem;
+  uint32_t otbm_version = 0;
+  std::string header_zone_file;
+  bool saw_canary_tile_zones = false;
+  bool saw_tfs_tile_zones = false;
+  std::vector<std::string> seen_custom_zone_systems;
+  std::vector<std::string> *warnings = nullptr;
+};
+
+class IZoneCodec {
+public:
+  virtual ~IZoneCodec() = default;
+
+  [[nodiscard]] virtual std::string_view systemId() const noexcept = 0;
+  [[nodiscard]] virtual std::string_view displayName() const noexcept = 0;
+  [[nodiscard]] virtual int priority() const noexcept = 0;
+  [[nodiscard]] virtual std::unique_ptr<Domain::IZoneStore>
+  createEmptyStore() const = 0;
+
+  [[nodiscard]] virtual ProbeConfidence
+  probe(const ZoneProbeContext &ctx,
+        std::string *out_sidecar_rel = nullptr) const = 0;
+
+  [[nodiscard]] virtual bool
+  handlesOtbmTileNode(uint8_t node_type) const noexcept {
+    (void)node_type;
+    return false;
+  }
+
+  virtual bool readOtbmTileExtension(uint8_t node_type,
+                                     std::span<const uint8_t> payload,
+                                     const Domain::Position &pos,
+                                     Domain::IZoneStore &store,
+                                     std::vector<std::string> &warnings,
+                                     std::string &error) const {
+    (void)node_type;
+    (void)payload;
+    (void)pos;
+    (void)store;
+    (void)warnings;
+    (void)error;
+    return false;
+  }
+
+  virtual void writeOtbmHeaderAttrs(NodeFileWriteHandle &writer,
+                                    const Domain::ChunkedMap &map,
+                                    const std::filesystem::path &otbm_path,
+                                    std::vector<std::string> &warnings) const {
+    (void)writer;
+    (void)map;
+    (void)otbm_path;
+    (void)warnings;
+  }
+
+  [[nodiscard]] virtual uint32_t
+  tileFlagMaskFor(const Domain::Position &pos,
+                  const Domain::IZoneStore &store) const noexcept {
+    (void)pos;
+    (void)store;
+    return 0;
+  }
+
+  virtual void
+  writeOtbmTileFlagTrailingBytes(NodeFileWriteHandle &writer,
+                                 const Domain::Position &pos,
+                                 const Domain::IZoneStore &store) const {
+    (void)writer;
+    (void)pos;
+    (void)store;
+  }
+
+  virtual void writeOtbmTileExtension(NodeFileWriteHandle &writer,
+                                      const Domain::Position &pos,
+                                      const Domain::Tile &tile,
+                                      const Domain::IZoneStore &store,
+                                      uint32_t otbm_version,
+                                      size_t &non_v5_zone_tiles,
+                                      size_t &truncated_zone_tiles) const {
+    (void)writer;
+    (void)pos;
+    (void)tile;
+    (void)store;
+    (void)otbm_version;
+    (void)non_v5_zone_tiles;
+    (void)truncated_zone_tiles;
+  }
+
+  virtual bool readSidecar(const std::filesystem::path &map_dir,
+                           const std::string &stem, Domain::ChunkedMap &map,
+                           Domain::IZoneStore &store,
+                           std::vector<std::string> &warnings) const {
+    (void)map_dir;
+    (void)stem;
+    (void)map;
+    (void)store;
+    (void)warnings;
+    return true;
+  }
+
+  // Returns true if a sidecar file was actually produced at out_path_rel.
+  virtual bool wantsSidecarWrite(const Domain::ChunkedMap &map,
+                                 const Domain::IZoneStore &store) const {
+    (void)map;
+    (void)store;
+    return false;
+  }
+
+  virtual std::string defaultSidecarFilename(const std::string &stem) const {
+    (void)stem;
+    return {};
+  }
+
+  virtual bool writeSidecar(const std::filesystem::path &target_path,
+                            const Domain::ChunkedMap &map,
+                            const Domain::IZoneStore &store,
+                            std::string &error_out) const {
+    (void)target_path;
+    (void)map;
+    (void)store;
+    (void)error_out;
+    return true;
+  }
+};
+
+} // namespace MapEditor::IO

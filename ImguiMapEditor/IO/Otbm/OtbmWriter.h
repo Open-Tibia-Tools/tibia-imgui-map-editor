@@ -12,6 +12,7 @@ namespace Domain {
 class ItemDefinitionStore;
 }
 namespace IO {
+class ZoneCodecRegistry;
 
 /**
  * Progress callback for OTBM writing
@@ -35,6 +36,7 @@ struct OtbmWriteOptions {
     bool use_otb_magic = false;          // true -> "\0\0\0\0", false -> "OTBM"
     bool compress_gzip = false;          // Stream GZIP output directly via zlib
     std::function<bool()> is_cancelled;  // Optional cooperative cancellation check
+    const ZoneCodecRegistry* zone_codecs = nullptr;
 };
 
 /**

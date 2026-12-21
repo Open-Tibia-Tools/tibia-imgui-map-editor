@@ -8,7 +8,11 @@
 
 namespace MapEditor::Domain {
 class Item;
+class IZoneStore;
 class Tile;
+}
+namespace MapEditor::IO {
+class IZoneCodec;
 }
 
 namespace MapEditor::IO::OtbmWriterDetail {
@@ -20,6 +24,8 @@ constexpr uint32_t kClientVersionWithCharges = 820;
 struct ConversionContext {
     OtbmConversionMode mode = OtbmConversionMode::None;
     const Domain::ItemDefinitionStore* client_data = nullptr;
+    const IZoneCodec* active_zone_codec = nullptr;
+    const Domain::IZoneStore* zone_store = nullptr;
     size_t items_converted = 0;
     size_t items_skipped = 0;
 

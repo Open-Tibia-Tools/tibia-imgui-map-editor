@@ -140,11 +140,8 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile): {
-        const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
         if (!readSidecar("spawn file", result.spawn_file,
-                         result.version.spawn_file,
-                         is_v5 ? &result.monster_file : nullptr,
-                         is_v5 ? &result.version.monster_file : nullptr)) {
+                         result.version.spawn_file)) {
           return false;
         }
         break;
@@ -157,6 +154,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtSpawnNpcFile): {
+        result.version.has_ext_spawn_npc_file = true;
         if (!readSidecar("NPC spawn file", result.npc_file,
                          result.version.npc_file)) {
           return false;
@@ -164,6 +162,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         break;
       }
       case static_cast<uint8_t>(OtbmAttribute::ExtZoneFile): {
+        result.version.has_ext_zone_file = true;
         if (!readSidecar("zone file", result.zone_file,
                          result.version.zone_file)) {
           return false;
@@ -178,6 +177,13 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         done = true;
         break;
       }
+    }
+
+    if (result.monster_file.empty() && !result.spawn_file.empty() &&
+        (result.version.has_ext_spawn_npc_file ||
+         version == static_cast<uint32_t>(OtbmVersion::V5))) {
+      result.monster_file = result.spawn_file;
+      result.version.monster_file = result.spawn_file;
     }
   }
 

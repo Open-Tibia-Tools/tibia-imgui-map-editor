@@ -48,7 +48,7 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
 
     const char* rootTag = "spawns";
     const char* spawnTag = "spawn";
-    const bool is_otbm5 = (filter != SpawnKindFilter::All);
+    const bool is_split_spawns = (filter != SpawnKindFilter::All);
     if (filter == SpawnKindFilter::MonstersOnly) {
         rootTag = "monsters";
         spawnTag = "monster";
@@ -81,17 +81,30 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
         if (!spawn) {
             continue;
         }
+        if (filter == SpawnKindFilter::MonstersOnly && !spawn->hasMonsters()) {
+            continue;
+        }
+        if (filter == SpawnKindFilter::NpcsOnly && !spawn->hasNpcs()) {
+            continue;
+        }
+
+        const int32_t writeRadius =
+            filter == SpawnKindFilter::NpcsOnly
+                ? spawn->effectiveRadius(true)
+                : (filter == SpawnKindFilter::MonstersOnly
+                       ? spawn->radius
+                       : std::max(spawn->radius, spawn->npc_radius));
 
         pugi::xml_node spawnNode = rootNode.append_child(spawnTag);
         spawnNode.append_attribute("centerx") = pos.x;
         spawnNode.append_attribute("centery") = pos.y;
         spawnNode.append_attribute("centerz") = static_cast<int>(pos.z);
-        spawnNode.append_attribute("radius") = spawn->radius;
+        spawnNode.append_attribute("radius") = writeRadius;
 
         bool saw_other_kind = false;
 
-        for (int dx = -spawn->radius; dx <= spawn->radius; dx++) {
-            for (int dy = -spawn->radius; dy <= spawn->radius; dy++) {
+        for (int dx = -writeRadius; dx <= writeRadius; dx++) {
+            for (int dy = -writeRadius; dy <= writeRadius; dy++) {
                 const int32_t tx = pos.x + dx;
                 const int32_t ty = pos.y + dy;
                 if (tx < 0 || ty < 0) {
@@ -108,7 +121,7 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
                     continue;
                 }
 
-                if (is_otbm5 && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
+                if (is_split_spawns && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
                     saw_other_kind = true;
                     continue;
                 }
@@ -118,22 +131,42 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
                 }
 
                 const char* creatureTag = creature->is_npc ? "npc" : "monster";
+                const bool emitWeight =
+                    is_split_spawns && !creature->is_npc &&
+                    (creature->weight != 100u || !creature->alternatives.empty());
                 pugi::xml_node creatureNode = spawnNode.append_child(creatureTag);
                 creatureNode.append_attribute("name") = creature->name.c_str();
                 creatureNode.append_attribute("x") = dx;
                 creatureNode.append_attribute("y") = dy;
-                if (is_otbm5) {
+                if (is_split_spawns) {
                     creatureNode.append_attribute("z") = static_cast<int>(pos.z);
                 }
                 creatureNode.append_attribute("spawntime") =
                     std::max<int32_t>(1, creature->spawn_time);
                 creatureNode.append_attribute("direction") = creature->direction;
+                if (emitWeight) {
+                    creatureNode.append_attribute("weight") = creature->weight;
+                }
+
+                if (is_split_spawns && !creature->is_npc) {
+                    for (const auto& alt : creature->alternatives) {
+                        pugi::xml_node altNode = spawnNode.append_child("monster");
+                        altNode.append_attribute("name") = alt.name.c_str();
+                        altNode.append_attribute("x") = dx;
+                        altNode.append_attribute("y") = dy;
+                        altNode.append_attribute("z") = static_cast<int>(pos.z);
+                        altNode.append_attribute("spawntime") =
+                            std::max<int32_t>(1, creature->spawn_time);
+                        altNode.append_attribute("direction") = creature->direction;
+                        altNode.append_attribute("weight") = alt.weight;
+                    }
+                }
 
                 saved_creatures.insert(checkPos);
             }
         }
 
-        if (is_otbm5 && !spawnNode.first_child() &&
+        if (is_split_spawns && !spawnNode.first_child() &&
             (saw_other_kind || filter == SpawnKindFilter::NpcsOnly)) {
             rootNode.remove_child(spawnNode);
         }
