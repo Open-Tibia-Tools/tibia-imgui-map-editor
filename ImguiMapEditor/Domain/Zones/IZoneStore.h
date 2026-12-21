@@ -44,6 +44,12 @@ public:
   collectOverlayPrimitives(int32_t min_x, int32_t min_y, int32_t max_x,
                            int32_t max_y, int16_t floor,
                            std::vector<ZoneOverlayPrimitive> &out) const = 0;
+  virtual void collectOverlayPrimitivesForActiveZone(
+      int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
+      uint16_t /*active_zone_id*/,
+      std::vector<ZoneOverlayPrimitive> &out) const {
+    collectOverlayPrimitives(min_x, min_y, max_x, max_y, floor, out);
+  }
 };
 
 } // namespace MapEditor::Domain

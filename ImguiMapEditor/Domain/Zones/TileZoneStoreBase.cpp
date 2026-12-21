@@ -1,10 +1,6 @@
 #include "TileZoneStoreBase.h"
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <limits>
-#include <queue>
-#include <unordered_set>
 
 namespace MapEditor::Domain {
 
@@ -12,47 +8,17 @@ namespace {
 
 constexpr size_t kMaxZonesPerTile = 65535u;
 
-std::vector<ZoneColor> buildPastelPalette() {
-  std::vector<ZoneColor> colors;
-  int r = 250;
-  int g = 100;
-  int b = 100;
-  constexpr int step = 25;
-  bool incrementing = true;
-
-  while (true) {
-    ZoneColor c{static_cast<uint8_t>(r), static_cast<uint8_t>(g),
-                static_cast<uint8_t>(b)};
-    if (std::find_if(colors.begin(), colors.end(), [&](const ZoneColor &e) {
-          return e.r == c.r && e.g == c.g && e.b == c.b;
-        }) == colors.end()) {
-      colors.push_back(c);
-    }
-
-    if (g < 250 && incrementing) {
-      g += step;
-    } else if (r > 100 && !incrementing && g == 250) {
-      r -= step;
-    } else if (b < 250 && r == 100) {
-      b += step;
-    } else if (g > 100 && b == 250) {
-      g -= step;
-    } else if (r < 250 && g == 100) {
-      r += step;
-    } else if (b > 100 && r == 250) {
-      b -= step;
-    } else if (b == 100 && g == 250) {
-      incrementing = false;
-    }
-
-    if (r == 250 && g == 100 && b == 100 && !incrementing) {
-      break;
-    }
-  }
-  return colors;
-}
-
 } // namespace
+
+void TileZoneStoreBase::markZoneDirty(uint16_t zone_id) noexcept {
+  if (zone_id == 0) {
+    return;
+  }
+  auto it = cluster_cache_.find(zone_id);
+  if (it != cluster_cache_.end()) {
+    it->second.dirty = true;
+  }
+}
 
 bool TileZoneStoreBase::addZoneId(const Position &pos, uint16_t zone_id) {
   if (zone_id == 0) {
@@ -68,6 +34,7 @@ bool TileZoneStoreBase::addZoneId(const Position &pos, uint16_t zone_id) {
   }
   zids.insert(it, zone_id);
   zone_to_positions_[zone_id].insert(pos);
+  markZoneDirty(zone_id);
   return true;
 }
 
@@ -95,6 +62,7 @@ bool TileZoneStoreBase::removeZoneId(const Position &pos, uint16_t zone_id) {
       zone_to_positions_.erase(zit);
     }
   }
+  markZoneDirty(zone_id);
   return true;
 }
 
@@ -133,11 +101,13 @@ bool TileZoneStoreBase::setZoneIds(const Position &pos,
           zone_to_positions_.erase(zit);
         }
       }
+      markZoneDirty(old_id);
     }
   }
   pos_to_zones_[pos] = normalized;
   for (uint16_t zid : normalized) {
     zone_to_positions_[zid].insert(pos);
+    markZoneDirty(zid);
   }
   return true;
 }
@@ -155,6 +125,7 @@ bool TileZoneStoreBase::clearTile(const Position &pos) {
         zone_to_positions_.erase(zit);
       }
     }
+    markZoneDirty(zid);
   }
   pos_to_zones_.erase(pit);
   return true;
@@ -190,6 +161,7 @@ size_t TileZoneStoreBase::removeZoneFromAllTiles(uint16_t zone_id) {
       pos_to_zones_.erase(pit);
     }
   }
+  cluster_cache_.erase(zone_id);
   return removed;
 }
 
@@ -244,6 +216,7 @@ std::vector<uint16_t> TileZoneStoreBase::getUsedZoneIds() const {
 void TileZoneStoreBase::clear() {
   pos_to_zones_.clear();
   zone_to_positions_.clear();
+  cluster_cache_.clear();
 }
 
 std::vector<RelativeZoneEntry>
@@ -319,97 +292,6 @@ void TileZoneStoreBase::collectVisibleTiles(
       out.emplace_back(pos, &ids);
     }
   }
-}
-
-const std::vector<ZoneColor> &TileZoneStoreBase::pastelPalette() noexcept {
-  static const std::vector<ZoneColor> kPalette = buildPastelPalette();
-  return kPalette;
-}
-
-ZoneColor TileZoneStoreBase::pastelColorForId(uint16_t zone_id) noexcept {
-  const auto &pal = pastelPalette();
-  return pal[static_cast<size_t>(zone_id) % pal.size()];
-}
-
-ZoneColor
-TileZoneStoreBase::averageColorForIds(std::span<const uint16_t> ids) noexcept {
-  if (ids.empty()) {
-    return ZoneColor{250, 100, 100};
-  }
-  uint32_t r = 0;
-  uint32_t g = 0;
-  uint32_t b = 0;
-  for (uint16_t id : ids) {
-    const ZoneColor c = pastelColorForId(id);
-    r += c.r;
-    g += c.g;
-    b += c.b;
-  }
-  const uint32_t n = static_cast<uint32_t>(ids.size());
-  return ZoneColor{static_cast<uint8_t>(r / n), static_cast<uint8_t>(g / n),
-                   static_cast<uint8_t>(b / n)};
-}
-
-std::vector<ZoneCluster>
-TileZoneStoreBase::findConnectedClusters(std::span<const Position> positions) {
-  std::vector<ZoneCluster> clusters;
-  if (positions.empty()) {
-    return clusters;
-  }
-
-  std::unordered_set<Position> remaining(positions.begin(), positions.end());
-  std::unordered_set<Position> visited;
-  visited.reserve(remaining.size());
-  std::queue<Position> q;
-
-  for (const Position &seed : positions) {
-    if (!visited.insert(seed).second) {
-      continue;
-    }
-
-    ZoneCluster cluster;
-    q.push(seed);
-    int64_t sum_x = 0;
-    int64_t sum_y = 0;
-
-    while (!q.empty()) {
-      const Position cur = q.front();
-      q.pop();
-      cluster.positions.push_back(cur);
-      sum_x += cur.x;
-      sum_y += cur.y;
-
-      for (int32_t dy = -1; dy <= 1; ++dy) {
-        for (int32_t dx = -1; dx <= 1; ++dx) {
-          if (dx == 0 && dy == 0) {
-            continue;
-          }
-          const Position next{cur.x + dx, cur.y + dy, cur.z};
-          if (remaining.contains(next) && visited.insert(next).second) {
-            q.push(next);
-          }
-        }
-      }
-    }
-
-    const double cx =
-        static_cast<double>(sum_x) / static_cast<double>(cluster.positions.size());
-    const double cy =
-        static_cast<double>(sum_y) / static_cast<double>(cluster.positions.size());
-    double best_dist = std::numeric_limits<double>::max();
-    cluster.anchor = cluster.positions.front();
-    for (const Position &p : cluster.positions) {
-      const double dx = static_cast<double>(p.x) - cx;
-      const double dy = static_cast<double>(p.y) - cy;
-      const double d2 = dx * dx + dy * dy;
-      if (d2 < best_dist || (d2 == best_dist && p < cluster.anchor)) {
-        best_dist = d2;
-        cluster.anchor = p;
-      }
-    }
-    clusters.push_back(std::move(cluster));
-  }
-  return clusters;
 }
 
 } // namespace MapEditor::Domain

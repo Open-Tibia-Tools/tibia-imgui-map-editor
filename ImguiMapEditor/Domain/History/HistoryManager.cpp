@@ -81,7 +81,8 @@ void HistoryManager::recordWaypointBefore(ChunkedMap* map, const std::string& na
     if (!operation_active_ || !map || name.empty()) return;
     if (before_waypoints_.contains(name)) return;
     const auto* wp = map->getWaypointByName(name);
-    before_waypoints_.emplace(name, wp ? std::optional<Position>(wp->position) : std::nullopt);
+    const bool exact_match = (wp != nullptr && wp->name == name);
+    before_waypoints_.emplace(name, exact_match ? std::optional<Position>(wp->position) : std::nullopt);
 }
 
 void HistoryManager::recordTownBefore(ChunkedMap* map, uint32_t townId) {
@@ -171,8 +172,9 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
 
     for (const auto& [name, beforePos] : before_waypoints_) {
         const auto* wp = map ? map->getWaypointByName(name) : nullptr;
+        const bool exact_match = (wp != nullptr && wp->name == name);
         WaypointDelta delta{name, beforePos,
-                            wp ? std::optional<Position>(wp->position) : std::nullopt};
+                            exact_match ? std::optional<Position>(wp->position) : std::nullopt};
         if (delta.changed()) {
             entry->addWaypointDelta(std::move(delta));
         }

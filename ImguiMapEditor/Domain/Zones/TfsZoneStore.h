@@ -68,6 +68,10 @@ public:
   bool clearTile(const Position &pos);
   [[nodiscard]] bool hasZoneId(const Position &pos, uint16_t zone_id) const noexcept;
   [[nodiscard]] const std::vector<uint16_t> &getZoneIds(const Position &pos) const noexcept;
+  [[nodiscard]] const std::set<Position> &getPositionsForZone(uint16_t zone_id) const noexcept;
+  [[nodiscard]] const std::vector<CachedZoneCluster> &
+  getClustersForZone(uint16_t zone_id) const;
+  size_t removeZoneFromAllTiles(uint16_t zone_id);
   [[nodiscard]] size_t getTileCount(uint16_t zone_id) const noexcept;
   [[nodiscard]] std::vector<uint16_t> getUsedZoneIds() const;
   [[nodiscard]] const TileZoneStoreBase &spatialIndex() const noexcept {
@@ -91,6 +95,10 @@ public:
 
   void collectOverlayPrimitives(
       int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
+      std::vector<ZoneOverlayPrimitive> &out) const override;
+  void collectOverlayPrimitivesForActiveZone(
+      int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
+      uint16_t active_zone_id,
       std::vector<ZoneOverlayPrimitive> &out) const override;
 
 private:

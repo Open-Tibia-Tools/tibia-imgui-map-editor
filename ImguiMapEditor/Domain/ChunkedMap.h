@@ -344,6 +344,11 @@ public:
 
   void removeTown(uint32_t id);
   void updateTown(uint32_t id, const std::string &name, const Position &temple);
+  bool changeTownId(uint32_t old_id, uint32_t new_id, bool update_houses);
+  void detachHousesFromTown(uint32_t town_id);
+  [[nodiscard]] size_t countHousesForTown(uint32_t town_id) const;
+  [[nodiscard]] std::vector<uint32_t> getHouseIdsForTown(uint32_t town_id) const;
+  bool renameWaypoint(const std::string &old_name, const std::string &new_name);
   Town *getTown(uint32_t id);
   const Town *getTown(uint32_t id) const;
   uint32_t getNextTownId() const;
@@ -352,7 +357,12 @@ public:
   // ========== Houses ==========
   void addHouse(std::unique_ptr<House> house);
   bool removeHouse(uint32_t id);
+  bool cleanAndRemoveHouse(uint32_t id);
+  bool changeHouseId(uint32_t old_id, uint32_t new_id);
+  [[nodiscard]] uint32_t allocateHouseId() const;
+  [[nodiscard]] std::vector<Position> collectHouseTilePositions(uint32_t house_id) const;
   House *getHouse(uint32_t id);
+  [[nodiscard]] const House *getHouse(uint32_t id) const;
   bool addHouseTile(uint32_t house_id, const Position &pos);
   bool removeHouseTile(uint32_t house_id, const Position &pos);
   const std::unordered_map<uint32_t, std::unique_ptr<House>> &

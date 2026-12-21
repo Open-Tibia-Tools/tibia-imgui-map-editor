@@ -258,6 +258,9 @@ void writeMapTree(
 
     auto writeWaypointChildren = [&]() {
         for (const auto& wp : waypoints) {
+            if (wp.position.x <= 0 || wp.position.y <= 0) {
+                continue;
+            }
             if (!isValidOtbmPosition(wp.position)) {
                 result.warnings.push_back("Skipped waypoint '" + wp.name +
                                           "' with out-of-range position.");

@@ -1,8 +1,5 @@
 #include "HouseXmlWriter.h"
-#include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/Position.h"
-#include "Domain/Tile.h"
+#include "Domain/HouseMetrics.h"
 #include "IO/SidecarPathUtils.h"
 #include <algorithm>
 #include <pugixml.hpp>
@@ -11,62 +8,6 @@
 #include <vector>
 
 namespace MapEditor::IO {
-namespace {
-
-bool isTileBlocking(const Domain::Tile* tile) {
-    if (!tile || tile->isEmpty()) {
-        return true;
-    }
-    if (const auto* ground = tile->getGround()) {
-        if (const auto* type = ground->getType(); type && type->isBlocking()) {
-            return true;
-        }
-    }
-    for (const auto& item : tile->getItems()) {
-        if (item) {
-            if (const auto* type = item->getType(); type && type->isBlocking()) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-bool posLess(const Domain::Position& a, const Domain::Position& b) noexcept {
-    if (a.z != b.z) return a.z < b.z;
-    if (a.y != b.y) return a.y < b.y;
-    return a.x < b.x;
-}
-
-size_t computeHouseSize(
-    const Domain::ChunkedMap& map,
-    const Domain::House& house,
-    const std::unordered_map<uint32_t, size_t>* fallback_sizes
-) {
-    if (house.tiles.empty()) {
-        if (!fallback_sizes) {
-            return 0;
-        }
-        auto it = fallback_sizes->find(house.id);
-        return (it != fallback_sizes->end()) ? it->second : 0;
-    }
-
-    std::vector<Domain::Position> unique_tiles = house.tiles;
-    std::sort(unique_tiles.begin(), unique_tiles.end(), posLess);
-    unique_tiles.erase(std::unique(unique_tiles.begin(), unique_tiles.end()),
-                       unique_tiles.end());
-
-    size_t count = 0;
-    for (const auto& pos : unique_tiles) {
-        const Domain::Tile* tile = map.getTile(pos);
-        if (tile && tile->getHouseId() == house.id && !isTileBlocking(tile)) {
-            ++count;
-        }
-    }
-    return count;
-}
-
-} // namespace
 
 bool HouseXmlWriter::write(
     const std::filesystem::path& path,
@@ -130,11 +71,7 @@ bool HouseXmlWriter::write(
 
     std::unordered_map<uint32_t, size_t> fallback_sizes;
     if (any_empty_tile_list) {
-        map.forEachTile([&fallback_sizes](const Domain::Tile* tile) {
-            if (tile && tile->getHouseId() != 0 && !isTileBlocking(tile)) {
-                fallback_sizes[tile->getHouseId()]++;
-            }
-        });
+        fallback_sizes = Domain::computeFallbackHouseWalkableSizes(map);
     }
 
     for (const Domain::House* house : sorted_houses) {
@@ -147,7 +84,8 @@ bool HouseXmlWriter::write(
         node.append_attribute("rent") = house->rent;
         node.append_attribute("townid") = house->town_id;
         node.append_attribute("size") = static_cast<unsigned long long>(
-            computeHouseSize(map, *house, any_empty_tile_list ? &fallback_sizes : nullptr));
+            Domain::computeHouseWalkableSize(
+                map, *house, any_empty_tile_list ? &fallback_sizes : nullptr));
         if (house->is_guildhall) {
             node.append_attribute("guildhall") = true;
         }

@@ -34,6 +34,13 @@ struct ZoneCluster {
   Position anchor;
 };
 
+struct CachedZoneCluster {
+  Position anchor;
+  Position min_pos;
+  Position max_pos;
+  size_t tile_count = 0;
+};
+
 using RelativeZoneEntry = std::pair<Position, std::vector<uint16_t>>;
 
 class TileZoneStoreBase {
@@ -55,6 +62,10 @@ public:
   [[nodiscard]] size_t tileCount() const noexcept { return pos_to_zones_.size(); }
   void clear();
 
+  [[nodiscard]] const std::vector<CachedZoneCluster> &
+  getClustersForZone(uint16_t zone_id) const;
+  [[nodiscard]] uint16_t getFloorsMaskForZone(uint16_t zone_id) const;
+
   [[nodiscard]] const std::unordered_map<Position, std::vector<uint16_t>> &
   allTileZones() const noexcept {
     return pos_to_zones_;
@@ -69,6 +80,8 @@ public:
       int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
       std::vector<std::pair<Position, const std::vector<uint16_t> *>> &out) const;
 
+  // Redux-parity Golden-Ratio HSV 1024-entry LUT (zone_id 0 -> neutral gray).
+  [[nodiscard]] static ZoneColor colorForId(uint16_t zone_id) noexcept;
   [[nodiscard]] static const std::vector<ZoneColor> &pastelPalette() noexcept;
   [[nodiscard]] static ZoneColor pastelColorForId(uint16_t zone_id) noexcept;
   [[nodiscard]] static ZoneColor
@@ -77,8 +90,18 @@ public:
   findConnectedClusters(std::span<const Position> positions);
 
 private:
+  struct ZoneClusterCacheEntry {
+    bool dirty = true;
+    uint16_t floors_mask = 0;
+    std::vector<CachedZoneCluster> clusters;
+  };
+
+  void markZoneDirty(uint16_t zone_id) noexcept;
+  void rebuildClusterCache(uint16_t zone_id) const;
+
   std::unordered_map<Position, std::vector<uint16_t>> pos_to_zones_;
   std::unordered_map<uint16_t, std::set<Position>> zone_to_positions_;
+  mutable std::unordered_map<uint16_t, ZoneClusterCacheEntry> cluster_cache_;
 };
 
 } // namespace MapEditor::Domain

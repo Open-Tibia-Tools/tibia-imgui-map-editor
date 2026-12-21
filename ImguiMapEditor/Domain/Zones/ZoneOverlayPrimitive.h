@@ -15,6 +15,12 @@ struct TileCellOverlayPrimitive {
   uint8_t g = 0;
   uint8_t b = 0;
   uint8_t a = 96;
+  bool has_secondary = false;
+  uint8_t r2 = 0;
+  uint8_t g2 = 0;
+  uint8_t b2 = 0;
+  uint8_t border_mask = 0; // bit0=N, bit1=S, bit2=W, bit3=E
+  bool is_active = false;
 };
 
 struct RectRegionOverlayPrimitive {

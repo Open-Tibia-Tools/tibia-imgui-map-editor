@@ -1,5 +1,7 @@
 #include "TfsZoneStore.h"
+#include <algorithm>
 #include <string>
+#include <unordered_set>
 
 namespace MapEditor::Domain {
 
@@ -85,6 +87,20 @@ TfsZoneStore::getZoneIds(const Position &pos) const noexcept {
   return index_.getZoneIds(pos);
 }
 
+const std::set<Position> &
+TfsZoneStore::getPositionsForZone(uint16_t zone_id) const noexcept {
+  return index_.getPositionsForZone(zone_id);
+}
+
+const std::vector<CachedZoneCluster> &
+TfsZoneStore::getClustersForZone(uint16_t zone_id) const {
+  return index_.getClustersForZone(zone_id);
+}
+
+size_t TfsZoneStore::removeZoneFromAllTiles(uint16_t zone_id) {
+  return index_.removeZoneFromAllTiles(zone_id);
+}
+
 size_t TfsZoneStore::getTileCount(uint16_t zone_id) const noexcept {
   return index_.getTileCount(zone_id);
 }
@@ -161,29 +177,90 @@ void TfsZoneStore::cancelHistoryRecording() {
 void TfsZoneStore::collectOverlayPrimitives(
     int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
     std::vector<ZoneOverlayPrimitive> &out) const {
+  collectOverlayPrimitivesForActiveZone(min_x, min_y, max_x, max_y, floor, 0,
+                                        out);
+}
+
+void TfsZoneStore::collectOverlayPrimitivesForActiveZone(
+    int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
+    uint16_t active_zone_id, std::vector<ZoneOverlayPrimitive> &out) const {
   std::vector<std::pair<Position, const std::vector<uint16_t> *>> visible;
   index_.collectVisibleTiles(min_x, min_y, max_x, max_y, floor, visible);
   if (visible.empty()) {
     return;
   }
 
-  std::unordered_map<uint16_t, std::vector<Position>> by_zone;
+  std::unordered_set<uint16_t> visible_zones;
   for (const auto &[pos, ids] : visible) {
-    const ZoneColor c = TileZoneStoreBase::averageColorForIds(*ids);
-    out.push_back(TileCellOverlayPrimitive{pos, c.r, c.g, c.b, 92});
+    if (ids->empty()) {
+      continue;
+    }
+    bool is_active = false;
+    uint16_t primary_id = ids->front();
+    uint16_t secondary_id = 0;
+    if (active_zone_id != 0 &&
+        std::binary_search(ids->begin(), ids->end(), active_zone_id)) {
+      primary_id = active_zone_id;
+      is_active = true;
+      for (uint16_t zid : *ids) {
+        if (zid != primary_id) {
+          secondary_id = zid;
+          break;
+        }
+      }
+    } else if (ids->size() >= 2) {
+      secondary_id = (*ids)[1];
+    }
+
+    uint8_t border_mask = 0;
+    if (!index_.hasZoneId({pos.x, pos.y - 1, floor}, primary_id)) border_mask |= 1u;
+    if (!index_.hasZoneId({pos.x, pos.y + 1, floor}, primary_id)) border_mask |= 2u;
+    if (!index_.hasZoneId({pos.x - 1, pos.y, floor}, primary_id)) border_mask |= 4u;
+    if (!index_.hasZoneId({pos.x + 1, pos.y, floor}, primary_id)) border_mask |= 8u;
+
+    const ZoneColor c1 = TileZoneStoreBase::colorForId(primary_id);
+    const ZoneColor c2 =
+        (secondary_id != 0) ? TileZoneStoreBase::colorForId(secondary_id) : c1;
+    const uint8_t alpha =
+        is_active ? 115 : ((active_zone_id != 0) ? 64 : 96);
+
+    out.push_back(TileCellOverlayPrimitive{
+        .pos = pos,
+        .r = c1.r,
+        .g = c1.g,
+        .b = c1.b,
+        .a = alpha,
+        .has_secondary = (secondary_id != 0),
+        .r2 = c2.r,
+        .g2 = c2.g,
+        .b2 = c2.b,
+        .border_mask = border_mask,
+        .is_active = is_active,
+    });
     for (uint16_t zid : *ids) {
-      by_zone[zid].push_back(pos);
+      visible_zones.insert(zid);
     }
   }
 
-  for (const auto &[zid, positions] : by_zone) {
-    for (const auto &cluster : TileZoneStoreBase::findConnectedClusters(positions)) {
-      const auto &anchor_ids = index_.getZoneIds(cluster.anchor);
-      if (anchor_ids.empty()) {
-        continue;
+  const uint16_t floor_bit =
+      (floor >= 0 && floor < 16) ? static_cast<uint16_t>(1u << floor) : 0;
+  for (uint16_t zid : visible_zones) {
+    if ((index_.getFloorsMaskForZone(zid) & floor_bit) == 0) {
+      continue;
+    }
+    const uint8_t label_alpha =
+        (active_zone_id == 0 || zid == active_zone_id) ? 255 : 190;
+    for (const auto &cluster : index_.getClustersForZone(zid)) {
+      if (cluster.anchor.z == floor && cluster.anchor.x >= min_x &&
+          cluster.anchor.x <= max_x && cluster.anchor.y >= min_y &&
+          cluster.anchor.y <= max_y) {
+        const auto &anchor_ids = index_.getZoneIds(cluster.anchor);
+        if (!anchor_ids.empty()) {
+          out.push_back(ZoneClusterLabelPrimitive{
+              cluster.anchor, formatZoneIdLabel(anchor_ids), 255, 255, 255,
+              label_alpha});
+        }
       }
-      out.push_back(ZoneClusterLabelPrimitive{
-          cluster.anchor, formatZoneIdLabel(anchor_ids), 255, 255, 255, 255});
     }
   }
 }

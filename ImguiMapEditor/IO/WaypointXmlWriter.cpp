@@ -50,6 +50,9 @@ bool WaypointXmlWriter::write(
     }
 
     for (const auto& wp : map.getWaypoints()) {
+        if (wp.position.x <= 0 || wp.position.y <= 0) {
+            continue;
+        }
         pugi::xml_node wpNode = root.append_child("waypoint");
         wpNode.append_attribute("name") = wp.name.c_str();
         wpNode.append_attribute("x") = wp.position.x;

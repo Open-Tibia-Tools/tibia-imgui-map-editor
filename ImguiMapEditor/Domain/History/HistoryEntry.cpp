@@ -139,12 +139,21 @@ void applyMetadataAfterTiles(ChunkedMap* map,
             map->removeTown(delta.id);
         }
     }
+    // Pass 1: removals first so case-only renames never delete the target name.
+    for (const auto& delta : waypoints) {
+        const auto& target = isUndo ? delta.before : delta.after;
+        if (!target.has_value()) {
+            const auto* existing = map->getWaypointByName(delta.name);
+            if (existing && existing->name == delta.name) {
+                map->removeWaypointByName(delta.name);
+            }
+        }
+    }
+    // Pass 2: upserts.
     for (const auto& delta : waypoints) {
         const auto& target = isUndo ? delta.before : delta.after;
         if (target.has_value()) {
             map->upsertWaypoint(delta.name, *target);
-        } else {
-            map->removeWaypointByName(delta.name);
         }
     }
     for (const auto& delta : houses) {
