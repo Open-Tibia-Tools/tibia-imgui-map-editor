@@ -107,8 +107,7 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
     typeStr = node.name();
   }
 
-  auto lookId = node.attribute("server_lookid").as_uint(
-      node.attribute("lookid").as_uint(0));
+  const uint32_t lookId = node.attribute("server_lookid").as_uint(0);
 
   if (typeStr == "ground" || typeStr == "border") {
     parseGroundBrush(node, name, lookId, sourceFile);

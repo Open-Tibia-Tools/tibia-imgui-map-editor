@@ -166,6 +166,10 @@ void BrushXmlReader::parseCarpetBrush(const pugi::xml_node &node,
     return;
   }
 
+  if (node.child("alternate")) {
+    spdlog::debug("[BrushXmlReader] Unsupported <alternate> child on carpet brush '{}'", name);
+  }
+
   for (const auto carpetNode : node.children("carpet")) {
     const auto align = parseEdgeName(carpetNode.attribute("align").as_string());
 

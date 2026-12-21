@@ -129,12 +129,21 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
           spdlog::debug("[TilesetXmlReader] Created placeholder brush: {}",
                         brushName);
         }
+      } else if (child.attribute("item")) {
+        spdlog::debug(
+            "[TilesetXmlReader] Ignoring unsupported <brush item='{}'/> in '{}'",
+            child.attribute("item").as_string(), tileset.getName());
       }
     } else if (childName == "item") {
       // Handle item by ID
       uint32_t fromId = child.attribute("fromid").as_uint(0);
       uint32_t toId = child.attribute("toid").as_uint(0);
       uint32_t id = child.attribute("id").as_uint(0);
+      if (child.attribute("toid1")) {
+        spdlog::debug(
+            "[TilesetXmlReader] Upstream typo attribute 'toid1' in tileset '{}'",
+            tileset.getName());
+      }
 
       // Handle fromid without toid
       if (fromId != 0 && toId == 0) {
@@ -240,6 +249,9 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
       tileset.addSeparator(separatorName);
       spdlog::debug("[TilesetXmlReader] Added separator: {}",
                     separatorName.empty() ? "(unnamed)" : separatorName);
+    } else if (childName == "ite") {
+      spdlog::debug("[TilesetXmlReader] Ignoring upstream typo tag <ite> in tileset '{}'",
+                    tileset.getName());
     }
   }
 }

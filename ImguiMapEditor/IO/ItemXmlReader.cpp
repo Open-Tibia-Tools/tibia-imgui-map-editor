@@ -66,7 +66,7 @@ ItemXmlResult ItemXmlReader::load(const std::filesystem::path& xml_path) {
         if (auto attr = itemNode.attribute("id")) {
             const uint32_t id = attr.as_uint();
             if (id <= 65535u) {
-                parseItemNode(itemNode, static_cast<uint16_t>(id), result.items);
+                parseItemNode(itemNode, static_cast<uint16_t>(id), result.items, result.warnings);
                 result.items_loaded++;
             } else {
                 result.warnings.push_back("Item id out of uint16 range: " + std::to_string(id));
@@ -81,7 +81,7 @@ ItemXmlResult ItemXmlReader::load(const std::filesystem::path& xml_path) {
                     std::swap(fromId, toId);
                 }
                 for (uint32_t currentId = fromId; currentId <= toId; ++currentId) {
-                    parseItemNode(itemNode, static_cast<uint16_t>(currentId), result.items);
+                    parseItemNode(itemNode, static_cast<uint16_t>(currentId), result.items, result.warnings);
                     result.items_loaded++;
                 }
             } else {
@@ -100,7 +100,7 @@ ItemXmlResult ItemXmlReader::load(const std::filesystem::path& xml_path) {
                 }
                 for (uint32_t currentCid = fromCid; currentCid <= toCid; ++currentCid) {
                     const size_t prevSize = result.items.size();
-                    parseItemNode(itemNode, 0, result.items);
+                    parseItemNode(itemNode, 0, result.items, result.warnings);
                     if (result.items.size() > prevSize) {
                         result.items.back().client_id = currentCid;
                     }
@@ -124,7 +124,8 @@ ItemXmlResult ItemXmlReader::load(const std::filesystem::path& xml_path) {
 void ItemXmlReader::parseItemNode(
     const pugi::xml_node& itemNode,
     uint16_t id,
-    std::vector<XmlItemFragment>& items) {
+    std::vector<XmlItemFragment>& items,
+    std::vector<std::string>& warnings) {
 
     XmlItemFragment item;
     item.server_id = id;
@@ -146,11 +147,20 @@ void ItemXmlReader::parseItemNode(
         item.client_id = static_cast<uint16_t>(attr.as_uint());
     }
 
-    parseAttributes(itemNode, item);
+    parseAttributes(itemNode, item, warnings);
     items.push_back(std::move(item));
 }
 
-void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragment& item) {
+void ItemXmlReader::parseAttributes(
+    const pugi::xml_node& itemNode,
+    XmlItemFragment& item,
+    std::vector<std::string>& warnings) {
+    auto warnBadNum = [&](const std::string& key, const std::string& val) {
+        if (!trimAscii(val).empty()) {
+            warnings.push_back("Item " + std::to_string(item.server_id) +
+                               ": invalid numeric attribute '" + key + "'='" + val + "'");
+        }
+    };
     for (pugi::xml_node attrNode : itemNode.children("attribute")) {
         pugi::xml_attribute keyAttr = attrNode.attribute("key");
         pugi::xml_attribute valAttr = attrNode.attribute("value");
@@ -178,16 +188,22 @@ void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragm
             item.description = value;
         } else if (key == "clientid" || key == "client_id") {
             if (const auto v = parseIntSafe<uint32_t>(value)) item.client_id = *v;
+            else warnBadNum(key, value);
         } else if (key == "weight") {
             if (const auto v = parseFloatSafe(value)) item.weight = *v / 100.0f;
+            else warnBadNum(key, value);
         } else if (key == "armor") {
             if (const auto v = parseIntSafe<int16_t>(value)) item.armor = *v;
+            else warnBadNum(key, value);
         } else if (key == "defense") {
             if (const auto v = parseIntSafe<int16_t>(value)) item.defense = *v;
+            else warnBadNum(key, value);
         } else if (key == "attack") {
             if (const auto v = parseIntSafe<int16_t>(value)) item.attack = *v;
+            else warnBadNum(key, value);
         } else if (key == "range" || key == "shootrange") {
             if (const auto v = parseIntSafe<uint8_t>(value)) item.shootRange = *v;
+            else warnBadNum(key, value);
         } else if (key == "floorchange") {
             std::transform(value.begin(), value.end(), value.begin(),
                            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -230,41 +246,49 @@ void ItemXmlReader::parseAttributes(const pugi::xml_node& itemNode, XmlItemFragm
             item.ammoType = value;
         } else if (key == "containersize") {
             if (const auto v = parseIntSafe<uint16_t>(value)) item.volume = *v;
+            else warnBadNum(key, value);
         } else if (key == "rotateto") {
             if (const auto v = parseIntSafe<uint16_t>(value)) item.rotateTo = *v;
+            else warnBadNum(key, value);
         } else if (key == "readable") {
             item.can_read_text = parseBoolStr(value);
         } else if (key == "writeable") {
             item.can_write_text = parseBoolStr(value);
         } else if (key == "maxtextlen" || key == "maxtextlength") {
             if (const auto v = parseIntSafe<uint16_t>(value)) item.maxTextLen = *v;
+            else warnBadNum(key, value);
         } else if (key == "allowdistread") {
             item.allow_dist_read = parseBoolStr(value);
         } else if (key == "lightlevel") {
             if (const auto v = parseIntSafe<uint8_t>(value)) item.light_level = *v;
+            else warnBadNum(key, value);
         } else if (key == "lightcolor") {
             if (const auto v = parseIntSafe<uint8_t>(value)) item.light_color = *v;
+            else warnBadNum(key, value);
         } else if (key == "speed") {
             if (const auto v = parseIntSafe<uint16_t>(value)) item.speed = *v;
+            else warnBadNum(key, value);
         } else if (key == "charges") {
             if (const auto v = parseIntSafe<uint32_t>(value)) item.charges = *v;
+            else warnBadNum(key, value);
         } else if (key == "showcharges") {
             item.extra_chargeable = parseBoolStr(value);
         } else if (key == "decayto") {
             if (const auto parsed = parseIntSafe<int32_t>(value)) {
                 if (*parsed < 0) item.decayTo = -1;
                 else if (*parsed <= 65535) item.decayTo = *parsed;
-            }
+            } else warnBadNum(key, value);
         } else if (key == "duration" || key == "decaytime") {
             if (const auto parsed = parseIntSafe<uint32_t>(value)) {
                 if (key == "duration" || !item.decayDuration.has_value()) {
                     item.decayDuration = *parsed;
                 }
-            }
+            } else warnBadNum(key, value);
         } else if (key == "stopduration") {
             item.stopDuration = parseBoolStr(value);
         } else if (key == "minimapcolor") {
             if (const auto v = parseIntSafe<uint16_t>(value)) item.minimap_color = *v;
+            else warnBadNum(key, value);
         } else if (key == "pickupable") {
             item.is_pickupable = parseBoolStr(value);
         } else if (key == "unpassable" || key == "blocking") {

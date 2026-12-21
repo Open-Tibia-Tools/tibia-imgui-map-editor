@@ -176,52 +176,58 @@ void parseDoodadBrush(const pugi::xml_node &node,
     brush->setThickness(*thickness);
   }
 
-  auto appendSingles = [&](const pugi::xml_node &parent,
-                           Brushes::DoodadAlternative &alternative) {
-    for (const auto itemNode : parent.children("item")) {
-      const auto chanceOpt = parseChanceAttribute(itemNode);
-      if (!chanceOpt) {
-        spdlog::warn("[DoodadXmlHelper] missing or malformed chance attribute on item under '{}'", name);
-        continue;
-      }
-      const auto itemId = parseItemId(itemNode);
-      if (itemId != 0) {
-        alternative.addSingleItem({
-            .itemId = itemId,
-            .chance = static_cast<uint32_t>(*chanceOpt),
-            .subtype = static_cast<uint16_t>(itemNode.attribute("subtype").as_uint(1))
-        });
-      }
+  auto appendSingle = [&](const pugi::xml_node &itemNode,
+                          Brushes::DoodadAlternative &alternative) {
+    const auto chanceOpt = parseChanceAttribute(itemNode);
+    if (!chanceOpt) {
+      spdlog::warn("[DoodadXmlHelper] missing or malformed chance attribute on item under '{}'", name);
+      return;
+    }
+    const auto itemId = parseItemId(itemNode);
+    if (itemId != 0) {
+      alternative.addSingleItem({
+          .itemId = itemId,
+          .chance = static_cast<uint32_t>(*chanceOpt),
+          .subtype = static_cast<uint16_t>(itemNode.attribute("subtype").as_uint(1))
+      });
     }
   };
 
-  auto appendComposites = [&](const pugi::xml_node &parent,
-                              Brushes::DoodadAlternative &alternative) {
-    for (const auto compositeNode : parent.children("composite")) {
-      const auto chanceOpt = parseChanceAttribute(compositeNode);
-      if (!chanceOpt) {
-        spdlog::warn("[DoodadXmlHelper] missing or malformed chance attribute on composite under '{}'", name);
-        continue;
-      }
-      auto composite = parseCompositeNode(compositeNode, name);
-      if (!composite.tiles.empty()) {
-        composite.chance = static_cast<uint32_t>(*chanceOpt);
-        alternative.addComposite(std::move(composite));
-      }
+  auto appendComposite = [&](const pugi::xml_node &compositeNode,
+                             Brushes::DoodadAlternative &alternative) {
+    const auto chanceOpt = parseChanceAttribute(compositeNode);
+    if (!chanceOpt) {
+      spdlog::warn("[DoodadXmlHelper] missing or malformed chance attribute on composite under '{}'", name);
+      return;
+    }
+    auto composite = parseCompositeNode(compositeNode, name);
+    if (!composite.tiles.empty()) {
+      composite.chance = static_cast<uint32_t>(*chanceOpt);
+      alternative.addComposite(std::move(composite));
     }
   };
 
   std::function<void(const pugi::xml_node &)> parseAlternativeContainer;
   parseAlternativeContainer = [&](const pugi::xml_node &parent) {
-    Brushes::DoodadAlternative direct;
-    appendSingles(parent, direct);
-    appendComposites(parent, direct);
-    if (direct.hasContent()) {
-      brush->addAlternative(std::move(direct));
+    Brushes::DoodadAlternative current;
+    auto flushCurrent = [&]() {
+      if (current.hasContent()) {
+        brush->addAlternative(std::move(current));
+        current = Brushes::DoodadAlternative{};
+      }
+    };
+    for (const auto child : parent.children()) {
+      const std::string_view tag = child.name();
+      if (tag == "item") {
+        appendSingle(child, current);
+      } else if (tag == "composite") {
+        appendComposite(child, current);
+      } else if (tag == "alternate") {
+        flushCurrent();
+        parseAlternativeContainer(child);
+      }
     }
-    for (const auto altNode : parent.children("alternate")) {
-      parseAlternativeContainer(altNode);
-    }
+    flushCurrent();
   };
   parseAlternativeContainer(node);
 }

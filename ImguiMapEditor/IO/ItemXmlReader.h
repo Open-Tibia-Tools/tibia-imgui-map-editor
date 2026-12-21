@@ -39,11 +39,13 @@ private:
     static void parseItemNode(
         const pugi::xml_node& itemNode,
         uint16_t id,
-        std::vector<XmlItemFragment>& items);
+        std::vector<XmlItemFragment>& items,
+        std::vector<std::string>& warnings);
         
     static void parseAttributes(
         const pugi::xml_node& itemNode,
-        XmlItemFragment& item);
+        XmlItemFragment& item,
+        std::vector<std::string>& warnings);
 };
 
 } // namespace MapEditor::IO

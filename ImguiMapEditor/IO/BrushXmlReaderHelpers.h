@@ -146,6 +146,13 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
     return;
   }
 
+  if (node.child("alternate")) {
+    spdlog::debug("[BrushXmlReader] Unsupported <alternate> child on wall-like brush '{}'", name);
+  }
+  if (node.child("item")) {
+    spdlog::debug("[BrushXmlReader] Unsupported direct <item> child on wall-like brush '{}'", name);
+  }
+
   for (const auto wallNode : node.children("wall")) {
     const auto align = parseWallType(wallNode.attribute("type").as_string());
 
@@ -217,12 +224,17 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
     }
   }
 
+  size_t redirectCount = 0;
   for (const auto friendNode : node.children("friend")) {
     const auto friendName = readFriendOrEnemyRef(friendNode);
     if (friendName.empty()) {
       continue;
     }
     if (friendNode.attribute("redirect").as_bool(false)) {
+      if (++redirectCount > 1) {
+        spdlog::debug("[BrushXmlReader] Wall brush '{}' declares multiple redirect targets ('{}')",
+                      name, friendName);
+      }
       brush->addRedirectName(friendName);
     } else {
       brush->addFriendName(friendName);

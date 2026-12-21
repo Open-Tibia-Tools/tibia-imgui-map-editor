@@ -317,6 +317,15 @@ IBrush *BrushRegistry::getOrCreatePlaceholderBrush(const std::string &name) {
 
     auto placeholder = std::make_unique<PlaceholderBrush>(name);
     auto *placeholderPtr = placeholder.get();
+    const bool nameTakenByRealBrush =
+        brush_ids_by_name_.contains(normalizedName) ||
+        getBrush(name) != nullptr;
+    const BrushId brushId = nextBrushId_++;
+    brush_ids_[placeholderPtr] = brushId;
+    brushes_by_id_[brushId] = placeholderPtr;
+    if (!nameTakenByRealBrush) {
+        brush_ids_by_name_[normalizedName] = brushId;
+    }
     placeholder_brushes_[normalizedName] = std::move(placeholder);
     return placeholderPtr;
 }
