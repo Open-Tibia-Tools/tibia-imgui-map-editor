@@ -276,6 +276,7 @@ set(SERVICES_SOURCES
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemFactory.cpp
+    Services/BookmarkSlotService.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
@@ -362,6 +363,7 @@ set(UI_SOURCES
     UI/Panels/NewMapPanel.cpp
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
+    UI/Panels/BrushSettingsSizeSection.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
     UI/Panels/Zones/CanaryZonePanelModals.cpp
@@ -511,6 +513,8 @@ set(BRUSHES_SOURCES
     Brushes/BrushRegistry.cpp
     Brushes/BrushRegistryBorders.cpp
     Brushes/BrushController.cpp
+    Brushes/BrushDragShapes.cpp
+    Brushes/BrushFloorBelowOps.cpp
     Brushes/BrushResolutionOps.cpp
     Brushes/BrushResolutionDispatch.cpp
     Brushes/BrushDoorOps.cpp
@@ -712,6 +716,8 @@ add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core service
 add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
 add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
 add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core brush io ui)
+add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
+add_tme_test(Phase3BrushPolishTests Tests/Phase3BrushPolishTests.cpp SOURCE_DIR_MACRO PHASE3_TESTS_SOURCE_DIR LABELS core brush services ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
@@ -772,6 +778,7 @@ file(COPY "${SRC}/"
     PATTERN "clients_saved.*" EXCLUDE
     PATTERN "clients_templates.json" EXCLUDE
     PATTERN "hotkeys.json" EXCLUDE
+    PATTERN "conversion_report.json" EXCLUDE
 )
 ]=])
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD

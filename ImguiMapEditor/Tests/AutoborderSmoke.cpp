@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -411,6 +412,82 @@ int main() {
     }
 
     requireAutoborderPhase1Parity();
+
+    {
+      using namespace MapEditor;
+      auto hasItemId = [](const Domain::Tile *t, uint16_t id) {
+        if (!t) return false;
+        for (size_t i = 0; i < t->getItemCount(); ++i) {
+          if (const auto *it = t->getItem(i); it && it->getServerId() == id) return true;
+        }
+        return false;
+      };
+      Brushes::BrushRegistry fbReg;
+      auto earth = std::make_unique<Brushes::GroundBrush>("earth", 101, fbReg);
+      earth->addGroundItem(101, 10);
+      Brushes::BorderBlock b21;
+      b21.addItem(Brushes::EdgeType::N, 5632, 10);
+      b21.addItem(Brushes::EdgeType::S, 5638, 10);
+      b21.addItem(Brushes::EdgeType::E, 5637, 10);
+      b21.addItem(Brushes::EdgeType::W, 5631, 10);
+      earth->addBorderRule({.block = b21, .outer = true, .targetNone = true});
+      auto *earthPtr = earth.get(); fbReg.addBrush(std::move(earth));
+      auto cave = std::make_unique<Brushes::GroundBrush>("cave", 351, fbReg);
+      cave->addGroundItem(351, 10);
+      auto *cavePtr = cave.get(); fbReg.addBrush(std::move(cave));
+      Domain::ChunkedMap fbMap; fbMap.createNew(32, 32, 1098);
+      for (int y = 10; y <= 14; ++y) for (int x = 10; x <= 14; ++x)
+        fbMap.getOrCreateTile(x, y, 7)->setGround(std::make_unique<Domain::Item>(101));
+
+      Domain::History::HistoryManager fbHist;
+      Brushes::DrawContext fbCtx{.brushRegistry = &fbReg, .ownerBrushId = fbReg.getBrushId(cavePtr)};
+      std::vector<Domain::Position> mutated;
+      fbHist.beginOperation("Floor-below drag", Domain::History::ActionType::Draw, nullptr);
+      for (int x = 11; x <= 13; ++x)
+        require(Brushes::applyGroundFloorBelow(fbMap, fbHist, &fbReg, *cavePtr,
+                    {{x, 11, 7}, {x, 12, 7}, {x, 13, 7}}, fbCtx, -1, -1, true, mutated),
+                "floor-below drag step failed");
+      fbHist.endOperation(&fbMap, nullptr);
+
+      require(fbMap.getTile(12, 12, 7) == nullptr,
+              "floor-below interior empty tile shell must be removed");
+      const auto *westEdge = fbMap.getTile(11, 12, 7);
+      const auto *eastEdge = fbMap.getTile(13, 12, 7);
+      require(hasItemId(westEdge, 5631) && !hasItemId(westEdge, 5637),
+              "floor-below west edge must keep only west border 5631");
+      require(hasItemId(eastEdge, 5637) && !hasItemId(eastEdge, 5631),
+              "floor-below east edge must keep only east border 5637");
+      for (int y = 10; y <= 12; ++y) for (int x = 10; x <= 12; ++x) {
+        const auto *t = fbMap.getTile(x, y, 8);
+        require(t && t->getGround() && t->getGround()->getServerId() == 351,
+                "floor-below z+1 tile missing cave ground 351");
+      }
+      require(!fbHist.undo(&fbMap, nullptr).empty(), "floor-below drag undo failed");
+      for (int y = 10; y <= 14; ++y) for (int x = 10; x <= 14; ++x)
+        require(fbMap.getTile(x, y, 7) && fbMap.getTile(x, y, 7)->hasGround(),
+                "undo failed to restore earth ground on z=7");
+      for (int y = 10; y <= 12; ++y) for (int x = 10; x <= 12; ++x)
+        require(!fbMap.getTile(x, y, 8) || !fbMap.getTile(x, y, 8)->hasGround(),
+                "undo failed to clear cave ground on z=8");
+
+      // Normal GroundBrush rebuildTile must drop orphan outer borders but keep non-border items
+      Domain::ChunkedMap eMap;
+      eMap.createNew(32, 32, 1098);
+      auto *et = eMap.getOrCreateTile(12, 12, 7);
+      et->addItem(std::make_unique<Domain::Item>(5631));
+      et->addItem(std::make_unique<Domain::Item>(2148));
+      earthPtr->rebuildTile(eMap, {12, 12, 7});
+      et = eMap.getTile(12, 12, 7);
+      require(et && et->getItemCount() == 1 && et->getItem(0)->getServerId() == 2148,
+              "rebuildTile must strip orphan border and preserve non-border item");
+      auto *pz = eMap.getOrCreateTile(14, 14, 7);
+      pz->addFlag(Domain::TileFlag::ProtectionZone);
+      pz->addItem(std::make_unique<Domain::Item>(5631));
+      earthPtr->rebuildTile(eMap, {14, 14, 7});
+      pz = eMap.getTile(14, 14, 7);
+      require(pz && pz->hasFlag(Domain::TileFlag::ProtectionZone) && pz->getItemCount() == 0,
+              "rebuildTile must strip border without deleting metadata tile");
+    }
 
     std::cout << "Autoborder smoke passed\n";
     return 0;

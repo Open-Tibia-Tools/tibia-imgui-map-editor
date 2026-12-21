@@ -1,0 +1,277 @@
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/DoodadBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/WallBrush.h"
+#include "Domain/CreatureType.h"
+#include "Domain/Palette/Palette.h"
+#include "Domain/Tileset/TilesetRegistry.h"
+#include "IO/CreatureXmlReader.h"
+#include "IO/ItemXmlReader.h"
+#include "IO/MaterialsXmlReader.h"
+#include "Services/ClientVersionPersistence.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void require(bool condition, std::string_view message) {
+  if (!condition) {
+    throw std::runtime_error(std::string(message));
+  }
+}
+
+struct LoadedPackSummary {
+  bool ok = false;
+  size_t brushCount = 0;
+  size_t tilesetCount = 0;
+  size_t paletteCount = 0;
+  size_t creatureCount = 0;
+  size_t monsterCount = 0;
+  size_t npcCount = 0;
+  size_t metaitemCount = 0;
+  std::vector<uint16_t> metaitemIds;
+  std::vector<std::string> itemWarnings;
+  size_t optionalBorderCount = 0;
+};
+
+LoadedPackSummary loadPack(const fs::path &versionDir,
+                           MapEditor::Brushes::BrushRegistry &brushes,
+                           MapEditor::Domain::Tileset::TilesetRegistry &tilesets,
+                           MapEditor::Domain::Palette::PaletteRegistry &palettes) {
+  LoadedPackSummary summary;
+  MapEditor::IO::MaterialsXmlReader::DataHooks hooks;
+  hooks.load_creatures =
+      [&](const fs::path &file,
+          const MapEditor::IO::MaterialsXmlReader::DataHooks::CreatureVisitor &visit) {
+        const auto res = MapEditor::IO::CreatureXmlReader::read(file);
+        if (!res.success) {
+          return false;
+        }
+        for (const auto &c : res.creatures) {
+          if (!c) continue;
+          ++summary.creatureCount;
+          if (c->is_npc) ++summary.npcCount;
+          else ++summary.monsterCount;
+          visit(*c);
+        }
+        return true;
+      };
+  hooks.load_items = [&](const fs::path &file) {
+    const auto res = MapEditor::IO::ItemXmlReader::load(file);
+    for (const auto &w : res.warnings) {
+      summary.itemWarnings.push_back(w);
+    }
+  };
+  hooks.on_metaitem = [&](uint16_t id) {
+    ++summary.metaitemCount;
+    summary.metaitemIds.push_back(id);
+  };
+
+  MapEditor::IO::MaterialsXmlReader reader(brushes, tilesets, palettes, std::move(hooks));
+  summary.ok = reader.load(versionDir / "materials.xml");
+  summary.brushCount = brushes.getAllBrushes().size();
+  summary.tilesetCount = tilesets.size();
+  summary.paletteCount = palettes.size();
+  return summary;
+}
+
+std::vector<fs::path> listVersionDirs(const fs::path &dataRoot) {
+  std::vector<fs::path> dirs;
+  for (const auto &entry : fs::directory_iterator(dataRoot)) {
+    if (!entry.is_directory()) continue;
+    const auto name = entry.path().filename().string();
+    if (name == "fonts" || name == "shaders") continue;
+    dirs.push_back(entry.path());
+  }
+  std::sort(dirs.begin(), dirs.end());
+  return dirs;
+}
+
+void testAll37DataPacksLoad(const fs::path &dataRoot) {
+  const auto dirs = listVersionDirs(dataRoot);
+  require(dirs.size() == 37,
+          "Expected exactly 37 version directories in data/, found " + std::to_string(dirs.size()));
+
+  const std::set<std::string> syncedNoReport = {
+      "1271", "1010", "1020", "1021", "1030", "1031",
+      "1035", "1041", "1077", "10100", "1525-CrystalServer"};
+
+  for (const auto &dir : dirs) {
+    const auto verName = dir.filename().string();
+    if (syncedNoReport.contains(verName)) {
+      require(!fs::exists(dir / "conversion_report.json"),
+              "conversion_report.json must not exist in synced data/" + verName);
+    }
+
+    MapEditor::Brushes::BrushRegistry brushes;
+    MapEditor::Domain::Tileset::TilesetRegistry tilesets;
+    MapEditor::Domain::Palette::PaletteRegistry palettes;
+    const auto sum = loadPack(dir, brushes, tilesets, palettes);
+    require(sum.ok, "MaterialsXmlReader::load failed for data/" + verName);
+    require(sum.brushCount > 0, "Zero brushes loaded for data/" + verName);
+    require(sum.tilesetCount > 0, "Zero tilesets loaded for data/" + verName);
+    require(sum.paletteCount > 0, "Zero palettes loaded for data/" + verName);
+
+    if (verName == "1271") {
+      for (const auto *reqFile : {"materials.xml", "palettes.xml", "borders/borders.xml",
+                                  "brushes/brushes.xml", "creatures/creatures.xml",
+                                  "items.otb", "items/items.xml"}) {
+        require(fs::exists(dir / reqFile),
+                std::string("Repaired data/1271 missing ") + reqFile);
+      }
+      require(sum.creatureCount > 0, "data/1271 loaded zero creatures");
+    } else if (verName == "1525-CrystalServer") {
+      require(!fs::exists(dir / "items.otb"),
+              "1525-CrystalServer is expected to be protobuf-only (no items.otb)");
+      require(sum.creatureCount >= 2900,
+              "1525-CrystalServer expected >= 2900 creatures, got " +
+                  std::to_string(sum.creatureCount));
+      require(sum.monsterCount > 0 && sum.npcCount > 0,
+              "1525-CrystalServer must load both monsters and NPCs");
+      require(brushes.getBrush("rope wall") != nullptr,
+              "1525-CrystalServer duplicate merge check: 'rope wall' missing");
+    } else if (verName == "1098") {
+      require(sum.metaitemCount == 10,
+              "1098 expected 10 <metaitem> entries (80..89), got " +
+                  std::to_string(sum.metaitemCount));
+      for (uint16_t id = 80; id <= 89; ++id) {
+        require(std::find(sum.metaitemIds.begin(), sum.metaitemIds.end(), id) !=
+                    sum.metaitemIds.end(),
+                "1098 missing <metaitem id=" + std::to_string(id) + ">");
+      }
+      const auto *collection = palettes.getPalette("Collection");
+      require(collection != nullptr,
+              "1098/palettes.xml Collection palette missing");
+      {
+        std::ifstream pf(dir / "palettes.xml");
+        std::string ptext((std::istreambuf_iterator<char>(pf)),
+                          std::istreambuf_iterator<char>());
+        require(ptext.find("tilesets/collections/") != std::string::npos,
+                "1098/palettes.xml missing tilesets/collections/ include");
+      }
+      auto *rockWall = dynamic_cast<MapEditor::Brushes::WallBrush *>(
+          brushes.getBrush("rock wall"));
+      require(rockWall != nullptr && !rockWall->getRedirectBrushes().empty(),
+              "1098 'rock wall' <friend id=\"plaster wall\" redirect=\"true\"/> must resolve");
+    } else if (verName == "760") {
+      require(sum.metaitemCount == 0,
+              "760 expected 0 <metaitem> entries, got " + std::to_string(sum.metaitemCount));
+    } else if (verName == "1010") {
+      auto *wagon = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("white caravan wagon"));
+      require(wagon != nullptr && wagon->getAlternativeCount() >= 2,
+              "1010 'white caravan wagon' nested <alternate> must preserve >= 2 alternatives");
+    } else if (verName == "1290" || verName == "1330") {
+      require(brushes.getBrush("ice") != nullptr,
+              verName + " duplicate-merged 'ice' brush missing");
+      auto *ice = dynamic_cast<MapEditor::Brushes::GroundBrush *>(brushes.getBrush("ice"));
+      require(ice != nullptr && !ice->getGroundItems().empty(),
+              verName + " merged 'ice' brush must retain ground items");
+    }
+  }
+  std::cout << "[PASS] All 37 bundled data packs loaded cleanly\n";
+}
+
+void testOptionalBordersAndItemWarnings(const fs::path &dataRoot) {
+  MapEditor::Brushes::BrushRegistry brushes;
+  MapEditor::Domain::Tileset::TilesetRegistry tilesets;
+  MapEditor::Domain::Palette::PaletteRegistry palettes;
+  const auto sum = loadPack(dataRoot / "1098", brushes, tilesets, palettes);
+  require(sum.ok, "1098 reload failed");
+
+  bool sawOptional = false;
+  bool sawNonOptional = false;
+  for (uint32_t id = 1; id < 300; ++id) {
+    if (const auto *tpl = brushes.getBorderTemplate(id)) {
+      if (tpl->isOptional()) sawOptional = true;
+      else sawNonOptional = true;
+    }
+  }
+  require(sawOptional && sawNonOptional,
+          "1098 borders must include both optional and non-optional BorderBlocks");
+
+  const fs::path tmpXml = fs::temp_directory_path() / "tme_bad_num_attr_test.xml";
+  {
+    std::ofstream out(tmpXml);
+    out << "<items><item id=\"100\" name=\"BadNum\">"
+           "<attribute key=\"weight\" value=\"abc\"/>"
+           "<attribute key=\"armor\" value=\"notanint\"/>"
+           "</item></items>";
+  }
+  const auto itemRes = MapEditor::IO::ItemXmlReader::load(tmpXml);
+  fs::remove(tmpXml);
+  require(itemRes.success && itemRes.items.size() == 1,
+          "ItemXmlReader must not fail on malformed numeric attributes");
+  require(itemRes.warnings.size() >= 2,
+          "ItemXmlReader must record warnings for malformed numeric attributes");
+  std::cout << "[PASS] Optional borders & ItemXmlReader numeric warnings verified\n";
+}
+
+void testClientsTemplatesAndNativeAssets(const fs::path &sourceDir, const fs::path &dataRoot) {
+  const auto templates = MapEditor::Services::ClientVersionPersistence::loadTemplatesFromToml(
+      sourceDir / "clients_templates.toml");
+  require(!templates.empty(), "Failed to load clients_templates.toml");
+
+  bool saw1525 = false;
+  bool saw1271 = false;
+  for (const auto &t : templates) {
+    if (t.version == 1525) {
+      require(t.data_directory == "1525-CrystalServer",
+              "15.25 template dataDirectory must be '1525-CrystalServer', got '" +
+                  t.data_directory + "'");
+      saw1525 = true;
+    } else if (t.version == 1271) {
+      require(t.data_directory == "1271",
+              "12.71 template dataDirectory must be '1271'");
+      saw1271 = true;
+    }
+  }
+  require(saw1525 && saw1271, "clients_templates.toml missing 15.25 or 12.71 entry");
+
+  for (const auto &dir : listVersionDirs(dataRoot)) {
+    require(fs::exists(dir / "materials.xml"),
+            "Bundled version missing materials.xml: " + dir.filename().string());
+  }
+
+  for (const auto *rel : {"fonts/fa-solid-900.ttf", "background.jpg",
+                          "hotkeys.toml", "menubar.toml", "mounts.xml"}) {
+    const auto p = dataRoot / rel;
+    require(fs::exists(p) && fs::file_size(p) > 0,
+            std::string("ImGui-native asset missing or empty: data/") + rel);
+  }
+  const auto shadersDir = dataRoot / "shaders";
+  require(fs::is_directory(shadersDir) &&
+              fs::directory_iterator(shadersDir) != fs::directory_iterator(),
+          "data/shaders/ must be non-empty");
+  require(fs::exists(sourceDir / "clients_templates.toml"),
+          "ImguiMapEditor/clients_templates.toml missing");
+  std::cout << "[PASS] clients_templates.toml & ImGui-native assets verified\n";
+}
+
+} // namespace
+
+int main() {
+  try {
+    const fs::path sourceDir(DATA_PACKS_TESTS_SOURCE_DIR);
+    const fs::path dataRoot = sourceDir.parent_path() / "data";
+    testAll37DataPacksLoad(dataRoot);
+    testOptionalBordersAndItemWarnings(dataRoot);
+    testClientsTemplatesAndNativeAssets(sourceDir, dataRoot);
+    std::cout << "DataPacksXmlTests PASSED\n";
+    return 0;
+  } catch (const std::exception &ex) {
+    std::cerr << "DataPacksXmlTests FAILED: " << ex.what() << "\n";
+    return 1;
+  }
+}
