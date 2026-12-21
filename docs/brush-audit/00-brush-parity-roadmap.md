@@ -1,5 +1,7 @@
 # Brush Parity & Data Audit — Master Roadmap (ImGui vs RME Redux)
 
+> **Implementation Status (Phases 0–3 Complete on `dev-brushes-2`):** Phases 0, 1, 2A, 2B, and 3 are implemented — covering brush-core/XML foundations, pluggable `MapFormatProfile`/zones, Wall/WallDecoration/Door/Ground/OptionalBorder/Doodad/Carpet/Table/Raw/Eraser/Creature/Spawn/Flag/House/HouseExit/Waypoint/TownTemple/Zone parity, full 37-pack `data/` sync + `DataPacksXmlTests`, size hotkeys (`[`/`]`/`+`/`-`), Square/Circle + 7 preset buttons in `BrushSettingsPanel`, persistent dual `0..9` brush/position bookmarks, `BrushDisplayIdentity` separation, `Shift`-drag geometric shapes, `Draw on floor below`, and refreshed parity docs (`AGENTS.md`, `wall-brush-rme-parity-report.md`, `hangables-parity-report.md`, `ground-brush-architecture.md`). The audit baseline below is preserved for traceability.
+
 ## 1. Executive Summary
 
 - **Scope & Oracle**: Strictly read-only, code-verified audit comparing `e:\Github\tibia-imgui-map-editor` (ImGui) against `e:\Github\remeres-map-editor-redux` (RME Redux) across all 17 `BrushType` entries, missing Redux brushes (`ZoneBrush`, `TownTempleBrush` comparison), cross-cutting brush engine/UX, `data/` version packs, and the `IO/` XML loading pipeline. Zero C++, header, `CMakeLists.txt`, shader, `tools/`, or `data/` files were modified.

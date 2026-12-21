@@ -1,65 +1,39 @@
 # Wall Brush Redesign and RME Parity Report
 
-This document reports on the design and verification of the **Real-Time RME-Compatible Wall Brush Redesign** implemented in the Tibia ImGui Map Editor.
+This document tracks the **Real-Time RME-Compatible Wall Brush** architecture and Phase 1–3 parity fixes implemented in Tibia ImGui Map Editor.
 
 ---
 
-## 1. Architectural Changes
+## 1. Real-Time Batched Alignment
 
-The primary goal of the redesign was to achieve immediate, real-time connection alignment during drag strokes and erasures, bringing the behavior to parity with RME while eliminating the deferred alignment passes.
-
-### Before Redesign (Deferred Rebuilds)
-* Painting/erasing during an active drag did not resolve wall connections in real-time. It set a `strokeNeedsAutoborderFinalize_` flag.
-* Connections were resolved only at the end of the stroke (`endStroke`) by running a separate deferred resolve pass over the accumulated painted positions using `PlacementMode::ResolveOnly`.
-* This caused visual lag during drags, where connection ends looked unaligned until the mouse button was released.
-
-### After Redesign (Real-Time Batched Resolves)
-* **Real-time Rebuilds**: We completely removed `PlacementMode::ResolveOnly`, the end-of-stroke `finalizeAutoborderStroke()` pass, and the deferred flag `strokeNeedsAutoborderFinalize_`.
-* **Batch Drag Operations**: Drag movements are now processed as deduplicated batches. Instead of resolving tiles one-by-one (which creates $O(N)$ redundant rebuild passes over overlapping neighborhoods), we:
-  1. Calculate the Bresenham line segment for the drag step.
-  2. Gather the footprint of all positions along the segment.
-  3. Filter out positions already painted in the current stroke.
-  4. Perform a single batch placement/erasure intent call (`applyPlannedIntentWithHistory`).
-  5. The resolver expands the neighborhood by 1 (the cardinal neighbors) and rebuilds their connection layouts on a single scratch map in one consolidated step, applying a single history diff list.
-* **Immediate Response**: Wall connections now update instantly on screen during active drags and erasures.
+* **Real-time Rebuilds**: Removed deferred `PlacementMode::ResolveOnly` / `finalizeAutoborderStroke()` passes. Drag segments are deduplicated and applied via `AutoborderEngine::plan()` + `applyPlannedIntentWithHistory()`, expanding cardinal neighbors on a scratch map in a single atomic `HistoryManager` diff.
+* **Geometric `Shift`-Drag Perimeter**: `Brushes/BrushDragShapes.cpp` (`computeGeometricDragTiles`) draws a hollow rectangle perimeter for `WallBrush` matching RME Redux (`drawing_controller.cpp:310-325`), with live preview via `PreviewService::setCustomFootprintOverride()`.
 
 ---
 
-## 2. RME XML Parity & Metadata Registration
+## 2. Phase 1 Parity Fixes & Module Split
 
-We improved parsing robustness to correctly align and register RME wall metadata.
+The wall implementation is split across focused modules (`<= 500` lines each):
 
-* **Clamped Negative Chances**: Some XML definitions or custom user additions might have negative `chance` attributes. These are parsed as signed integers first and clamped via `std::max(0, chanceVal)` inside `parseChance()`, preventing underflow bugs that wrap values to large positive integers.
-* **Skip Malformed/Unknown Door Nodes**: In `<wall>` nodes, the `<door>` sub-nodes are parsed. If `parseDoorType` returns `DoorType::Undefined` for an unknown door/window configuration, the parser now logs a warning and skips registering the node rather than failing silently or causing crashes.
-* **Hate Flags & Redirects Support**: Parity tests confirm that:
-  - Friend redirect configurations connect walls across distinct brushes bidirectionally.
-  - "Hate" items (configured via `addWallHateMeItem`) correctly block connection checks, matching RME's layout separation.
+* `Brushes/Types/WallBrushDoor.cpp` — door lookup, `selectDoorItem()` lock-rank fix (stops returning locked normal doors when `preferLocked == false`), `WallBrush` `ownerBrushId` preservation on `applyDoor`/`removeDoor`, and `forEachDoorTogglePair` support.
+* `Brushes/Types/WallBrushRebuild.cpp` — `Untouchable` preservation on rebuild, item-level `WallHateMe` checks (`BrushRegistry::isWallHateMeItem()`), isolated `connectsTo()` checks (no false connection to arbitrary `WallDecorationBrush`), and preservation of stacked secondary walls.
+* `Services/Autoborder/AutoborderResolvers.cpp` — `WallDecorationResolver` preventing `WallDecoration` drags/borderize from overwriting base walls and adding hover preview support.
+* `Services/Preview/DoorBrushPreviewProvider.h/.cpp` — read-only door preview (zero `const_cast`, zero `map.markChanged()` on hover, invalid-tile tinting).
+* `IO/BrushXmlReaderHelpers.h` — `<door type="window">` / `hatch window` missing `open` defaults to `true`, `<friend id="..." redirect="true"/>` fallback, and debug warnings for unsupported `<alternate>` / direct `<item>` / multiple redirects.
 
 ---
 
 ## 3. Prioritized Context Picking
 
-Smart context picking (`BrushController::resolveBrushFromTile` under smart pick mode) was updated:
-* Clicking/picking a tile with stacked items (e.g., walls, decorations, doors, or windows) now prioritized detecting the owning `WallBrush` over falling back to generic door brushes.
-* By placing the candidate search for `BrushType::Wall` first and executing it before checking for generic doors, the editor correctly activates the corresponding wall brush palette option so the user can continue drawing walls of the matching type.
+Smart context picking (`BrushController::resolveBrushFromTile` under `BrushPickMode::Smart`) prioritizes the owning `WallBrush` over generic door brushes when picking tiles with stacked walls, decorations, or doors.
 
 ---
 
-## 4. Verification Results
+## 4. Verification
 
-We registered a new smoke test executable, `WallBrushSmoke`, and updated the existing suite:
-
-### Test Suite Results
-
-| Test Target | Purpose | Status |
-|-------------|---------|--------|
-| `AutoborderSmoke.exe` | Verified real-time wall painting during drags, and asserted that diff planning includes neighbor tiles correctly. | **PASSED** |
-| `WallBrushSmoke.exe`  | Validated all 16 neighbor mask alignments, untouchable tiles, redirects, hate flags, doors state toggling, prioritized context picking, single vs. segmented drag parity, and performance. | **PASSED** |
-| `BrushSmoke.exe`      | Validated general brush and tileset configurations. | **PASSED** |
-| `CarpetSmoke.exe`     | Validated carpet lookups and boundary sweeps. | **PASSED** |
-| `DoodadPreviewSmoke.exe` | Validated doodad previews and placements. | **PASSED** |
-
-### Performance Benchmark
-The 1,000-tile performance regression test in `WallBrushSmoke.cpp` verifies connection alignments on a zig-zag path:
-* **Completed in**: `< 50ms` (typically resolves in under 20-30ms in optimized builds).
-* **Parity check**: Segmented drags (movement event segments applied one-by-one) yielded the exact same resolved wall item layouts as single-batch operations, confirming the math and state logic is identical.
+| Test Target | Coverage |
+| --- | --- |
+| `WallBrushSmoke` (+ `Tests/WallBrushSmokePhase1.h`) | 16-mask alignments, untouchable preservation, redirects, hate flags, door lock-rank & state toggling, `WallDecoration` isolation, context picking, drag parity, and 1,000-tile performance regression. |
+| `AutoborderSmoke` | Real-time drag rebuilds and neighbor diff planning. |
+| `Phase3BrushPolishTests` | Hollow-box `Shift`-drag geometry, live preview override, and single-step Undo/Redo. |
+| `DataPacksXmlTests` | All 37 bundled data packs including `rock wall` redirect and duplicate brush merges. |

@@ -41,7 +41,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   - CI (`.github/workflows/build.yml`) runs `python3 tools/check_arch.py`, then builds and runs `ctest` on Linux (`ubuntu-24.04`, Ninja, `xvfb-run`) and Windows (`windows-2025`, VS 2022, `-LE gl`).
   - Compiler warnings are enabled (`/W3 /we4715 /external:anglebrackets /external:W0` on MSVC, `-Wall -Wextra -Werror=return-type` on GCC/Clang; `ext/` and `IMGUI_SOURCES` marked `SYSTEM` / suppressed).
   - `Pch.h` is attached to `TibiaMapEditorCore` (`PRIVATE`) — still keep every file self-contained with its own `#include`s.
-  - `TME_UNITY_BUILD` is `OFF` by default; `POST_BUILD` copies `clients_templates.json`, `shaders/`, FontAwesome, and `../data/` into `<output>/data/`.
+  - `TME_UNITY_BUILD` is `OFF` by default; `POST_BUILD` copies `clients_templates.toml`, `shaders/`, FontAwesome, and `../data/` into `<output>/data/`.
 
 ---
 

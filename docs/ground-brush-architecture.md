@@ -105,6 +105,8 @@ User clicks/drags ground brush
 | `ImguiMapEditor/Services/Autoborder/AutoborderEngine.h/.cpp` | Pure scratch-map planning with local deterministic `std::mt19937` |
 | `ImguiMapEditor/Services/Autoborder/AutoborderResolvers.h/.cpp` | `expandByOne`, `getOrCloneTile`, `WallDecorationResolver`, `OptionalBorderResolver`, `EraserResolver` |
 | `ImguiMapEditor/Services/Map/GroundFloodFill.h/.cpp` | Bounded 4-connected BFS flood fill (`Ctrl+D`) with undo/redo |
+| `ImguiMapEditor/Brushes/BrushDragShapes.h/.cpp` | `Shift`-drag geometric shapes (hollow Wall, filled Square, Redux Circle) + `SpawnRect` drag helpers |
+| `ImguiMapEditor/Brushes/BrushFloorBelowOps.h/.cpp` | `Draw on floor below` punch-through (ground placed on `z+1` with `(ox, oy)`, erased on `z`, both floors re-borderized atomically) |
 | `ImguiMapEditor/Services/Brushes/BorderLookupService.h/.cpp` | 256-entry lookup wrapper over generated `BorderLookupTable.inc` |
 | `ImguiMapEditor/Services/Preview/AutoborderBrushPreviewProvider.h/.cpp` | Live preview sharing `AutoborderEngine::plan()` |
 | `ImguiMapEditor/Tests/BrushSmoke*.h` & `AutoborderSmoke*.h` | Headless parity and regression suites |
@@ -124,4 +126,4 @@ ctest --test-dir build-ninja -LE gl --output-on-failure
 
 ## 5. Summary
 
-The ground brush pipeline keeps ImGui's architectural advantages (pure `AutoborderEngine::plan()`, deterministic local RNG, DI without globals, LZ4 `HistoryManager`) while matching RME Redux across cluster merging, neighbor z-order, optional borders on void/unbrushed tiles, safe erase, cursor-locked `Alt`-replace, independent diagonal fallback, `match_group` specific-case semantics, and `Ctrl+D` flood fill.
+The ground brush pipeline keeps ImGui's architectural advantages (pure `AutoborderEngine::plan()`, deterministic local RNG, DI without globals, LZ4 `HistoryManager`) while matching RME Redux across cluster merging, neighbor z-order, optional borders on void/unbrushed tiles, safe erase, cursor-locked `Alt`-replace, independent diagonal fallback, `match_group` specific-case semantics, `Ctrl+D` flood fill, `Shift`-drag geometric shapes, and `Draw on floor below` punch-through.
