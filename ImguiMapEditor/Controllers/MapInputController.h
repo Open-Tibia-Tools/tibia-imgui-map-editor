@@ -59,7 +59,8 @@ public:
   void onLeftDragStart(const Domain::Position &pos, int mods,
                        EditorSession *session);
 
-  void onLeftDragEnd(const Domain::Position &pos, EditorSession *session);
+  void onLeftDragEnd(const Domain::Position &pos, EditorSession *session,
+                     std::optional<int> release_mods = std::nullopt);
 
   void onMouseMove(const Domain::Position &pos, EditorSession *session);
 

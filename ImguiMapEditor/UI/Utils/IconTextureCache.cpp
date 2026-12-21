@@ -111,10 +111,16 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       "place_creature",
       "place_spawn"};
 
+  const std::vector<std::string> optionalIcons = {
+      "circular_1",    "circular_2",    "circular_3",    "circular_4",
+      "circular_5",    "circular_6",    "circular_7",    "rectangular_1",
+      "rectangular_2", "rectangular_3", "rectangular_4", "rectangular_5",
+      "rectangular_6", "rectangular_7"};
+
   std::filesystem::path baseDir(assetsDir);
   spdlog::info("[IconTextureCache] Loading assets from: {}", std::filesystem::absolute(baseDir).string());
 
-  for (const auto &iconName : requiredIcons) {
+  auto loadIcon = [&](const std::string &iconName, bool required) {
     const std::string filename = iconName + ".png";
     std::filesystem::path iconPath = baseDir / filename;
 
@@ -127,8 +133,12 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
     }
 
     if (!std::filesystem::exists(iconPath)) {
-      throw std::runtime_error(std::format(
-          "[IconTextureCache] Required icon asset not found: {}", filename));
+      if (required) {
+        throw std::runtime_error(std::format(
+            "[IconTextureCache] Required icon asset not found: {}", filename));
+      }
+      spdlog::warn("[IconTextureCache] Optional icon asset not found: {}", filename);
+      return;
     }
 
     int width = 0;
@@ -138,9 +148,14 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
         stbi_load(iconPath.string().c_str(), &width, &height, &channels, 4);
 
     if (!data) {
-      throw std::runtime_error(std::format(
-          "[IconTextureCache] Failed to load PNG data for icon {}: {}",
-          filename, stbi_failure_reason()));
+      if (required) {
+        throw std::runtime_error(std::format(
+            "[IconTextureCache] Failed to load PNG data for icon {}: {}",
+            filename, stbi_failure_reason()));
+      }
+      spdlog::warn("[IconTextureCache] Failed to load PNG data for icon {}: {}",
+                   filename, stbi_failure_reason());
+      return;
     }
 
     // Apply background transparency filter
@@ -152,17 +167,29 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
     stbi_image_free(data);
 
     if (!texture->isValid()) {
-      throw std::runtime_error(std::format(
-          "[IconTextureCache] Failed to create GPU texture for icon {}",
-          filename));
+      if (required) {
+        throw std::runtime_error(std::format(
+            "[IconTextureCache] Failed to create GPU texture for icon {}",
+            filename));
+      }
+      spdlog::warn("[IconTextureCache] Failed to create GPU texture for icon {}",
+                   filename);
+      return;
     }
 
     textures_[iconName] = std::move(texture);
     spdlog::debug("[IconTextureCache] Loaded icon: {} ({}x{})", iconName, width,
                   height);
+  };
+
+  for (const auto &iconName : requiredIcons) {
+    loadIcon(iconName, true);
+  }
+  for (const auto &iconName : optionalIcons) {
+    loadIcon(iconName, false);
   }
 
-  spdlog::info("[IconTextureCache] Successfully loaded all {} required icons",
+  spdlog::info("[IconTextureCache] Successfully loaded {} icons",
                textures_.size());
 }
 

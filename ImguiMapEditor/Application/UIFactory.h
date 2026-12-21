@@ -14,6 +14,7 @@ class ConfigService;
 class ClientVersionRegistry;
 struct OtbmSettings;
 class RecentLocationsService;
+class BookmarkSlotService;
 class TechnicalItemRegistry;
 class TilesetService;
 } // namespace Services
@@ -48,6 +49,7 @@ struct UIFactoryContext {
   Brushes::BrushRegistry &brush_registry;
   Services::TilesetService &tileset_service; // For palette/tileset UI access
   const Services::TechnicalItemRegistry *technical_items = nullptr;
+  Services::BookmarkSlotService *bookmark_slots = nullptr;
 };
 
 /**

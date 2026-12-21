@@ -102,6 +102,8 @@ bool SettingsRegistry::load() {
 
   technical_items_.loadFromConfig(*config_service_);
 
+  bookmark_slots_.loadFromConfig(*config_service_);
+
   hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults();
 
   spdlog::info("Configuration and settings loaded");
@@ -125,6 +127,8 @@ void SettingsRegistry::save() {
   otbm_settings_.saveToConfig(*config_service_);
 
   technical_items_.saveToConfig(*config_service_);
+
+  bookmark_slots_.saveToConfig(*config_service_);
 
   config_service_->save();
 }

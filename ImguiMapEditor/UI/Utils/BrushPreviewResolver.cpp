@@ -73,9 +73,38 @@ ResolvedBrushPreview resolveServerItemPreview(
   if (!clientData || !spriteManager || itemId == 0) {
     return {.fallbackLabel = fallbackLabelForBrush(brush)};
   }
-  return resolveItemTypePreview(
+  auto res = resolveItemTypePreview(
       brush, clientData->getItemTypeByServerId(itemId), itemId, spriteManager,
       animate, elapsed_ms);
+  if (res.texture) {
+    res.resolvedServerId = itemId;
+  }
+  return res;
+}
+
+std::optional<uint32_t> resolveUnambiguousServerIdForClientId(
+    uint32_t clientId, const Services::ClientDataService *clientData) {
+  if (!clientData || clientId == 0) {
+    return std::nullopt;
+  }
+  const auto &store = clientData->getItemDefinitionStore();
+  const auto matches = store.findAllByClientId(clientId);
+  if (matches.empty()) {
+    return std::nullopt;
+  }
+  const auto *first = store.getItemTypeByServerId(matches.front());
+  if (!first) {
+    return std::nullopt;
+  }
+  for (uint32_t serverId : matches) {
+    const auto *def = store.getItemTypeByServerId(serverId);
+    if (!def || def->flags != first->flags || def->group != first->group ||
+        def->item_type != first->item_type ||
+        def->client_id != first->client_id) {
+      return std::nullopt;
+    }
+  }
+  return matches.front();
 }
 
 std::optional<uint16_t> fallbackServerItemId(const Brushes::IBrush &brush) {
@@ -107,6 +136,32 @@ std::optional<uint16_t> fallbackServerItemId(const Brushes::IBrush &brush) {
 
 } // namespace
 
+std::optional<uint32_t>
+ResolveBrushDisplayServerId(const Brushes::IBrush *brush,
+                            const Services::ClientDataService *clientData) {
+  if (!brush || !clientData) {
+    return std::nullopt;
+  }
+  const auto preview = brush->getPreviewDescriptor();
+  if (preview.kind == Brushes::BrushPreviewKind::ServerItem &&
+      preview.numericId != 0) {
+    if (clientData->getItemTypeByServerId(preview.numericId)) {
+      return preview.numericId;
+    }
+    return std::nullopt;
+  }
+  if (preview.kind == Brushes::BrushPreviewKind::ClientItem &&
+      preview.numericId != 0) {
+    return resolveUnambiguousServerIdForClientId(preview.numericId, clientData);
+  }
+  if (const auto fallbackId = fallbackServerItemId(*brush);
+      fallbackId.has_value() &&
+      clientData->getItemTypeByServerId(*fallbackId)) {
+    return *fallbackId;
+  }
+  return std::nullopt;
+}
+
 ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
                                          Services::ClientDataService *clientData,
                                          Services::SpriteManager *spriteManager,
@@ -130,14 +185,20 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
     if (clientData && spriteManager && preview.numericId != 0) {
       const Domain::ItemType *itemType =
           clientData->getItemTypeByClientId(preview.numericId);
+      const bool matchedByClientId = (itemType != nullptr);
       if (!itemType) {
         itemType = clientData->getItemTypeByServerId(
             static_cast<uint16_t>(preview.numericId));
       }
-      const auto resolved = resolveItemTypePreview(
+      auto resolved = resolveItemTypePreview(
           *brush, itemType, preview.numericId, spriteManager, animate,
           elapsed_ms);
       if (resolved.texture) {
+        resolved.resolvedServerId =
+            matchedByClientId
+                ? resolveUnambiguousServerIdForClientId(preview.numericId,
+                                                        clientData)
+                : std::optional<uint32_t>{itemType->server_id};
         return resolved;
       }
     }

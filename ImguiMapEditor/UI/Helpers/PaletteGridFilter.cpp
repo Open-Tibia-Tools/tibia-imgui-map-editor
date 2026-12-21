@@ -1,4 +1,5 @@
 #include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Utils/BrushPreviewResolver.h"
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/RawBrush.h"
@@ -338,15 +339,34 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
              type == Brushes::BrushType::Table ||
              type == Brushes::BrushType::Carpet ||
              type == Brushes::BrushType::Door) {
-    const uint32_t lookId = brush->getLookId();
-    const uint32_t itemId =
-        lookId != 0 ? lookId : static_cast<uint32_t>(brush->getPreviewItemId());
-    meta.sortId = itemId;
-    if (itemId > 0 && itemId <= 0xFFFFu) {
-      meta.serverId = static_cast<uint16_t>(itemId);
-      if (clientData) {
-        if (const auto *itemType = clientData->getItemTypeByServerId(itemId)) {
-          meta.clientId = static_cast<uint16_t>(itemType->client_id);
+    const auto preview = brush->getPreviewDescriptor();
+    if (preview.kind == Brushes::BrushPreviewKind::ClientItem &&
+        preview.numericId != 0) {
+      if (preview.numericId <= 0xFFFFu) {
+        meta.clientId = static_cast<uint16_t>(preview.numericId);
+      }
+      if (const auto sid = Utils::ResolveBrushDisplayServerId(brush, clientData);
+          sid.has_value() && *sid <= 0xFFFFu) {
+        meta.serverId = static_cast<uint16_t>(*sid);
+        meta.sortId = *sid;
+      } else {
+        meta.sortId = preview.numericId;
+      }
+    } else {
+      const uint32_t lookId =
+          (preview.kind == Brushes::BrushPreviewKind::ServerItem &&
+           preview.numericId != 0)
+              ? preview.numericId
+              : brush->getLookId();
+      const uint32_t itemId =
+          lookId != 0 ? lookId : static_cast<uint32_t>(brush->getPreviewItemId());
+      meta.sortId = itemId;
+      if (itemId > 0 && itemId <= 0xFFFFu) {
+        meta.serverId = static_cast<uint16_t>(itemId);
+        if (clientData) {
+          if (const auto *itemType = clientData->getItemTypeByServerId(itemId)) {
+            meta.clientId = static_cast<uint16_t>(itemType->client_id);
+          }
         }
       }
     }

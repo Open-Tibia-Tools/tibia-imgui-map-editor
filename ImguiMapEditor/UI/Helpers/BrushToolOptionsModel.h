@@ -22,6 +22,7 @@ public:
   static bool hasAutoBorderControl(const Brushes::IBrush *brush);
   static bool hasLockDoorsControl(const Brushes::IBrush *brush);
   static bool hasSpawnControls(const Brushes::IBrush *brush);
+  static bool hasDrawOnFloorBelowControl(const Brushes::IBrush *brush);
 };
 
 } // namespace MapEditor::UI

@@ -3,6 +3,10 @@ version = "1.0"
 [bindings.brush]
 BRUSH_REFRESH_CURRENT = { key = "Space", mods = ["Ctrl"] }
 BRUSH_RESTORE_LAST = { key = "Q" }
+BRUSH_SIZE_DEC = { key = "[" }
+BRUSH_SIZE_DEC_ALT = { key = "-" }
+BRUSH_SIZE_INC = { key = "]" }
+BRUSH_SIZE_INC_ALT = { key = "+" }
 BRUSH_SLOT_0 = { key = "0" }
 BRUSH_SLOT_1 = { key = "1" }
 BRUSH_SLOT_2 = { key = "2" }

@@ -166,11 +166,10 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
     }
   }
 
-  // Brush mode: paint or erase single tile.
+  // Brush mode: never fall through to selection if click is rejected.
   if (brush_controller_ && brush_controller_->hasBrush()) {
-    if (applySingleBrushClick(pos, mods, session)) {
-      return;
-    }
+    applySingleBrushClick(pos, mods, session);
+    return;
   }
 
   if (!map) return;
@@ -284,15 +283,20 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
 }
 
 void MapInputController::onLeftDragEnd(const Domain::Position &pos,
-                                       EditorSession *session) {
+                                       EditorSession *session,
+                                       std::optional<int> release_mods) {
   if (is_brush_dragging_) {
     is_brush_dragging_ = false;
     if (brush_controller_) {
+      if (pos != last_brush_pos_) { last_brush_pos_ = pos; brush_controller_->continueStroke(pos); }
       const bool placedSpawn =
           !brush_controller_->isStrokeEraseMode() &&
           brush_controller_->getCurrentBrush() &&
           brush_controller_->getCurrentBrush()->getType() == Brushes::BrushType::Spawn;
-      brush_controller_->endStroke();
+      if (release_mods.has_value())
+        brush_controller_->endStroke(static_cast<uint32_t>(*release_mods), (*release_mods & GLFW_MOD_CONTROL) != 0);
+      else
+        brush_controller_->endStroke();
       if (placedSpawn && view_settings_) view_settings_->show_spawns = true;
     }
     return;
@@ -466,7 +470,7 @@ void MapInputController::updateMagicWandPreview(
 void MapInputController::clearMagicWandPreview() noexcept { if (magic_wand_preview_cache_) magic_wand_preview_cache_->clear(); }
 const MagicWandPreview *MapInputController::getMagicWandPreview() const noexcept { return magic_wand_preview_cache_ ? &magic_wand_preview_cache_->preview : nullptr; }
 void MapInputController::cancelActiveDrag(EditorSession *session) {
-  if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->endStroke(); }
+  if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->cancelStroke(); }
   if (is_dragging_) { is_dragging_ = false; if (session) session->getPreviewService().clearPreview(); }
 }
 void MapInputController::resetInputState(EditorSession *session) {

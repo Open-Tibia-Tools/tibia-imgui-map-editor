@@ -12,6 +12,8 @@ class IngameBoxWindow;
 }
 namespace Services {
 class HotkeyRegistry;
+class BookmarkSlotService;
+class ConfigService;
 }
 namespace Brushes {
 class BrushController;
@@ -69,11 +71,18 @@ public:
     void setSelectionSettings(Domain::SelectionSettings* selection_settings) {
         selection_settings_ = selection_settings;
     }
+    void setBookmarkSlotService(Services::BookmarkSlotService* slots,
+                                Services::ConfigService* config = nullptr) {
+        bookmark_slots_ = slots;
+        config_service_ = config;
+    }
     
 private:
     void handleAction(const std::string& action);
     bool handleBrushAction(std::string_view action);
     bool handleRotationOrVariation(bool backwards);
+    bool handleBookmarkStore(size_t slot);
+    bool handleBookmarkRecall(size_t slot);
     
     Services::HotkeyRegistry& registry_;
     Services::ViewSettings& view_settings_;
@@ -82,6 +91,8 @@ private:
     MapTabManager& tab_manager_;
     Brushes::BrushController* brush_controller_ = nullptr;
     Domain::SelectionSettings* selection_settings_ = nullptr;
+    Services::BookmarkSlotService* bookmark_slots_ = nullptr;
+    Services::ConfigService* config_service_ = nullptr;
     
     ActionCallback on_save_;
     ActionCallback on_quick_search_;

@@ -38,6 +38,20 @@ void ItemDefinitionStore::ensureMetaItem(uint16_t server_id) {
   rebuildIndexes();
 }
 
+std::vector<uint32_t>
+ItemDefinitionStore::findAllByClientId(uint32_t client_id) const {
+  std::vector<uint32_t> matches;
+  if (client_id == 0) {
+    return matches;
+  }
+  for (const auto &item : items_) {
+    if (item.client_id == client_id && item.server_id > 0) {
+      matches.push_back(item.server_id);
+    }
+  }
+  return matches;
+}
+
 void ItemDefinitionStore::rebuildIndexes() {
   server_id_flat_.clear();
   client_id_flat_.clear();

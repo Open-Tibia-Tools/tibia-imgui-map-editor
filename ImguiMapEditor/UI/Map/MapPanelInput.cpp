@@ -154,7 +154,7 @@ void MapPanelInput::handleMouseZoom(MapViewCamera &camera, bool is_hovered) {
 
   if (brush_controller_ && brush_controller_->hasBrush() &&
       (isAltDown || isShiftDown) && io.MouseWheel != 0.0f) {
-    brush_controller_->adjustBrushSize(io.MouseWheel > 0.0f ? -1 : 1);
+    brush_controller_->stepBrushSize(io.MouseWheel > 0.0f ? -1 : 1);
     return;
   }
 

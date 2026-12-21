@@ -1,4 +1,6 @@
 #include "BrushesPanel.h"
+#include "Domain/HotkeyActionIds.h"
+#include "Services/HotkeyRegistry.h"
 #include "Brushes/BrushController.h"
 #include "IconsFontAwesome6.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
@@ -95,14 +97,35 @@ namespace {
 } // namespace
 
 BrushesPanel::BrushesPanel(Brushes::BrushController *controller,
-                           PaletteWindowManager *paletteManager)
-    : controller_(controller), palette_manager_(paletteManager) {}
+                           PaletteWindowManager *paletteManager,
+                           const Services::HotkeyRegistry *hotkeys)
+    : controller_(controller), palette_manager_(paletteManager),
+      hotkeys_(hotkeys) {}
+
+namespace {
+std::string withShortcut(const char *label,
+                         const Services::HotkeyRegistry *hotkeys,
+                         const char *actionId) {
+  if (!hotkeys || !actionId) {
+    return label;
+  }
+  const auto *binding = hotkeys->findByAction(actionId);
+  if (!binding) {
+    return label;
+  }
+  const std::string key = Services::HotkeyRegistry::formatShortcut(*binding);
+  if (key.empty()) {
+    return label;
+  }
+  return std::string(label) + " (" + key + ")";
+}
+} // namespace
 
 void BrushesPanel::Render() {
   selected_brush_ = resolveSelectedBrushId(controller_);
 
   Utils::RenderToggleButton(
-      ICON_FA_PAINTBRUSH, selected_brush_ == 0, "Paint ground tiles (G)",
+      ICON_FA_PAINTBRUSH, selected_brush_ == 0, "Paint ground tiles",
       [this]() {
         selected_brush_ = 0;
         if (palette_manager_) {
@@ -114,7 +137,7 @@ void BrushesPanel::Render() {
   ImGui::SameLine();
 
   Utils::RenderToggleButton(
-      ICON_FA_PEN, selected_brush_ == 1, "Paint raw items (walls, objects) (R)",
+      ICON_FA_PEN, selected_brush_ == 1, "Paint raw items (walls, objects)",
       [this]() {
         selected_brush_ = 1;
         if (palette_manager_) {
@@ -126,7 +149,7 @@ void BrushesPanel::Render() {
   ImGui::SameLine();
 
   Utils::RenderToggleButton(
-      ICON_FA_LOCATION_DOT, selected_brush_ == 2, "Place spawn points (S)",
+      ICON_FA_LOCATION_DOT, selected_brush_ == 2, "Place spawn points",
       [this]() {
         selected_brush_ = 2;
         if (controller_) {
@@ -183,7 +206,7 @@ void BrushesPanel::Render() {
 
   Utils::RenderToggleButton(
       ICON_FA_ERASER, selected_brush_ == 7,
-      "Eraser - remove items from tiles (E)",
+      "Eraser - remove items from tiles",
       [this]() {
         selected_brush_ = 7;
         if (controller_) {
@@ -193,8 +216,10 @@ void BrushesPanel::Render() {
       " Eraser");
   ImGui::SameLine();
 
+  const std::string houseTip = withShortcut(
+      "House - assign tiles to houses", hotkeys_, Domain::Actions::PALETTE_HOUSE);
   Utils::RenderToggleButton(
-      ICON_FA_HOUSE, selected_brush_ == 8, "House - assign tiles to houses (H)",
+      ICON_FA_HOUSE, selected_brush_ == 8, houseTip.c_str(),
       [this]() {
         selected_brush_ = 8;
         if (controller_) {
@@ -204,9 +229,11 @@ void BrushesPanel::Render() {
       " House");
   ImGui::SameLine();
 
+  const std::string wpTip =
+      withShortcut("Waypoint - place navigation waypoints", hotkeys_,
+                   Domain::Actions::PALETTE_WAYPOINT);
   Utils::RenderToggleButton(
-      ICON_FA_LOCATION_PIN, selected_brush_ == 9,
-      "Waypoint - place navigation waypoints (W)",
+      ICON_FA_LOCATION_PIN, selected_brush_ == 9, wpTip.c_str(),
       [this]() {
         selected_brush_ = 9;
         if (controller_) {

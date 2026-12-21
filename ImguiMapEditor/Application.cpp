@@ -157,7 +157,8 @@ void Application::initializeUIComponents() {
       .brush_controller = brush_system_->getController(),
       .brush_registry = brush_system_->getRegistry(),
       .tileset_service = brush_system_->getTilesetService(),
-      .technical_items = &settings_registry_->getTechnicalItems()};
+      .technical_items = &settings_registry_->getTechnicalItems(),
+      .bookmark_slots = &settings_registry_->getBookmarkSlots()};
 
   ui_ = UIFactory::create(ctx);
 }

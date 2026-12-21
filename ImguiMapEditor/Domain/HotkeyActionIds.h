@@ -79,5 +79,9 @@ inline constexpr const char* BRUSH_VARIATION_PREV        = "BRUSH_VARIATION_PREV
 inline constexpr const char* BRUSH_VARIATION_NEXT        = "BRUSH_VARIATION_NEXT";
 inline constexpr const char* TOGGLE_AUTOBORDER           = "TOGGLE_AUTOBORDER";
 inline constexpr const char* FLOOD_FILL_GROUND           = "FLOOD_FILL_GROUND";
+inline constexpr const char* BRUSH_SIZE_INC              = "BRUSH_SIZE_INC";
+inline constexpr const char* BRUSH_SIZE_DEC              = "BRUSH_SIZE_DEC";
+inline constexpr const char* BRUSH_SIZE_INC_ALT          = "BRUSH_SIZE_INC_ALT";
+inline constexpr const char* BRUSH_SIZE_DEC_ALT          = "BRUSH_SIZE_DEC_ALT";
 
 } // namespace MapEditor::Domain::Actions

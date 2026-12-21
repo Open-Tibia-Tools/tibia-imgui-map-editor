@@ -169,6 +169,10 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({BRUSH_VARIATION_NEXT, GLFW_KEY_X, 0, "brush"});
     registry.registerBinding({TOGGLE_AUTOBORDER, GLFW_KEY_A, 0, "brush"});
     registry.registerBinding({FLOOD_FILL_GROUND, GLFW_KEY_D, GLFW_MOD_CONTROL, "brush"});
+    registry.registerBinding({BRUSH_SIZE_INC, GLFW_KEY_RIGHT_BRACKET, 0, "brush"});
+    registry.registerBinding({BRUSH_SIZE_DEC, GLFW_KEY_LEFT_BRACKET, 0, "brush"});
+    registry.registerBinding({BRUSH_SIZE_INC_ALT, GLFW_KEY_EQUAL, 0, "brush"});
+    registry.registerBinding({BRUSH_SIZE_DEC_ALT, GLFW_KEY_MINUS, 0, "brush"});
 
     for (int slot = 0; slot < 10; ++slot) {
         const auto slot_suffix = std::to_string(slot);

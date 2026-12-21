@@ -337,14 +337,19 @@ void MapPanelInput::handleDragRelease(
     if (input_controller && session) {
       spdlog::debug("[DRAG] Calling onLeftDragEnd at ({},{},{})", end_tile.x,
                     end_tile.y, end_tile.z);
-      input_controller->onLeftDragEnd(end_tile, session);
+      const ImGuiIO &io = ImGui::GetIO();
+      const int live_mods =
+          (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
+          (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
+          (io.KeyAlt ? GLFW_MOD_ALT : 0);
+      input_controller->onLeftDragEnd(end_tile, session, live_mods);
     }
   } else if (input_controller && session && !handled_click_on_down_) {
     if (drag_started_with_brush_ && !smart_pick_chord) {
       // Single-click brush stroke
       input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_,
                                         session);
-      input_controller->onLeftDragEnd(drag_start_tile_, session);
+      input_controller->onLeftDragEnd(drag_start_tile_, session, mods_at_down_);
     } else {
       // Single click deferred from mouse-down (already-selected item or Shift+Click)
       const glm::vec2 click_tile_screen = camera.tileToScreen(drag_start_tile_);

@@ -62,4 +62,9 @@ bool BrushToolOptionsModel::hasSpawnControls(const Brushes::IBrush *brush) {
   return isCreatureToolMode(brush);
 }
 
+bool BrushToolOptionsModel::hasDrawOnFloorBelowControl(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Ground;
+}
+
 } // namespace MapEditor::UI

@@ -7,6 +7,10 @@ namespace Brushes {
 class BrushController;
 }
 
+namespace Services {
+class HotkeyRegistry;
+}
+
 namespace UI {
 class PaletteWindowManager;
 namespace Ribbon {
@@ -18,7 +22,8 @@ namespace Ribbon {
 class BrushesPanel : public IRibbonPanel {
 public:
   explicit BrushesPanel(Brushes::BrushController *controller,
-                        PaletteWindowManager *paletteManager = nullptr);
+                        PaletteWindowManager *paletteManager = nullptr,
+                        const Services::HotkeyRegistry *hotkeys = nullptr);
   ~BrushesPanel() override = default;
 
   // IRibbonPanel interface
@@ -29,6 +34,7 @@ public:
 private:
   Brushes::BrushController *controller_;
   PaletteWindowManager *palette_manager_ = nullptr;
+  const Services::HotkeyRegistry *hotkeys_ = nullptr;
   int selected_brush_ = 0;
 };
 

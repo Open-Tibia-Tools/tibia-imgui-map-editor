@@ -204,77 +204,6 @@ void BrushSettingsPanel::renderMainTools() {
   }
 }
 
-void BrushSettingsPanel::renderSize() {
-  const auto *activeBrush = controller_->getCurrentBrush();
-  if (!BrushToolOptionsModel::hasBrushSizeControls(activeBrush)) {
-    return;
-  }
-
-  if (ImGui::CollapsingHeader("Size", ImGuiTreeNodeFlags_DefaultOpen)) {
-    bool exact = service_->isExactBrushSize();
-    int sizeX = service_->getBrushSizeX();
-    int sizeY = service_->getBrushSizeY();
-
-    // Row X
-    ImGui::PushID("exact_toggle");
-    if (exact) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
-    }
-    if (ImGui::Button(ICON_FA_BULLSEYE, ImVec2(26, 26))) {
-      service_->setExactBrushSize(!exact);
-    }
-    if (exact) {
-      ImGui::PopStyleColor(3);
-    }
-    ImGui::SetItemTooltip("Toggle exact size (bullseye)");
-    ImGui::PopID();
-
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("X");
-    ImGui::SameLine();
-
-    int minVal = exact ? 1 : 0;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
-    if (ImGui::SliderInt("##SizeX", &sizeX, minVal, 15)) {
-      service_->setBrushSizeX(sizeX);
-    }
-    ImGui::SameLine();
-    ImGui::Text("%d", service_->getEffectiveAxisSpanX());
-
-    // Row Y
-    bool aspectLocked = service_->isBrushAspectRatioLocked();
-    ImGui::PushID("aspect_toggle");
-    if (aspectLocked) {
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.6f, 0.2f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
-    }
-    if (ImGui::Button(aspectLocked ? ICON_FA_LINK : ICON_FA_LINK_SLASH, ImVec2(26, 26))) {
-      service_->setBrushAspectRatioLocked(!aspectLocked);
-    }
-    if (aspectLocked) {
-      ImGui::PopStyleColor(3);
-    }
-    ImGui::SetItemTooltip("Toggle aspect ratio lock");
-    ImGui::PopID();
-
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Y");
-    ImGui::SameLine();
-
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
-    if (ImGui::SliderInt("##SizeY", &sizeY, minVal, 15)) {
-      service_->setBrushSizeY(sizeY);
-    }
-    ImGui::SameLine();
-    ImGui::Text("%d", service_->getEffectiveAxisSpanY());
-  }
-}
-
 void BrushSettingsPanel::renderOther() {
   const auto *activeBrush = controller_->getCurrentBrush();
   const bool showThickness = BrushToolOptionsModel::hasThicknessControl(activeBrush);
@@ -286,9 +215,12 @@ void BrushSettingsPanel::renderOther() {
   const bool showPreviewBorder = BrushToolOptionsModel::hasPreviewBorderControl(activeBrush);
   const bool showAutoBorder = BrushToolOptionsModel::hasAutoBorderControl(activeBrush);
   const bool showLockDoors = BrushToolOptionsModel::hasLockDoorsControl(activeBrush);
+  const bool showDrawBelow =
+      BrushToolOptionsModel::hasDrawOnFloorBelowControl(activeBrush);
 
   if (!showThickness && !showRandomizeDoodads && !showRawLikeSimone &&
-      !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors) {
+      !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors &&
+      !showDrawBelow) {
     return;
   }
 
@@ -309,7 +241,8 @@ void BrushSettingsPanel::renderOther() {
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.3f, 0.7f, 0.3f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.1f, 0.5f, 0.1f, 1.0f));
       }
-      if (ImGui::Button(ICON_FA_PAINTBRUSH, ImVec2(26, 26))) {
+      const float frameH = ImGui::GetFrameHeight();
+      if (ImGui::Button(ICON_FA_PAINTBRUSH, ImVec2(frameH, frameH))) {
         service_->setUseCustomThickness(!customThickness);
       }
       if (customThickness) {
@@ -383,7 +316,7 @@ void BrushSettingsPanel::renderOther() {
     // --- Part 2: Separator ---
     const bool hasCheckboxes = showRandomizeDoodads || showRawLikeSimone ||
                                showSpawn || showPreviewBorder ||
-                               showAutoBorder || showLockDoors;
+                               showAutoBorder || showLockDoors || showDrawBelow;
     if (hasNumericInputs && hasCheckboxes) {
       ImGui::Spacing();
       ImGui::Separator();
@@ -420,6 +353,58 @@ void BrushSettingsPanel::renderOther() {
       bool autoBorder = service_->getAutoBorder();
       if (ImGui::Checkbox("Automated Bordering (A)", &autoBorder)) {
         service_->setAutoBorder(autoBorder);
+      }
+    }
+
+    if (showDrawBelow) {
+      bool drawBelow = service_->isDrawOnFloorBelow();
+      if (ImGui::Checkbox("Draw on floor below", &drawBelow)) {
+        service_->setDrawOnFloorBelow(drawBelow);
+      }
+      ImGui::SameLine();
+      const float frameH = ImGui::GetFrameHeight();
+      ImGui::BeginDisabled(!drawBelow);
+      if (ImGui::Button(ICON_FA_GEAR "##floor_below_cfg", ImVec2(frameH, frameH))) {
+        ImGui::OpenPopup("FloorBelowOffsetPopup");
+      }
+      ImGui::EndDisabled();
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("Configure floor-below X/Y offset");
+      }
+      if (ImGui::BeginPopup("FloorBelowOffsetPopup")) {
+        ImGui::TextUnformatted("Floor Below Offset");
+        ImGui::Separator();
+        int ox = service_->getFloorBelowOffsetX();
+        int oy = service_->getFloorBelowOffsetY();
+        ImGui::SetNextItemWidth(96.0f);
+        if (ImGui::InputInt("X Offset (-1 to 1)", &ox, 1, 1)) {
+          service_->setFloorBelowOffsetX(std::clamp(ox, -1, 1));
+        }
+        ImGui::SetNextItemWidth(96.0f);
+        if (ImGui::InputInt("Y Offset (-1 to 1)", &oy, 1, 1)) {
+          service_->setFloorBelowOffsetY(std::clamp(oy, -1, 1));
+        }
+        ImGui::Spacing();
+        const ImGuiStyle &style = ImGui::GetStyle();
+        const char *resetLabel = "Reset (-1, -1)";
+        const char *closeLabel = "Close";
+        const float btnW = std::max(ImGui::CalcTextSize(resetLabel).x,
+                                    ImGui::CalcTextSize(closeLabel).x) +
+                           style.FramePadding.x * 2.0f;
+        const float clusterW = btnW * 2.0f + style.ItemSpacing.x;
+        const float availW = ImGui::GetContentRegionAvail().x;
+        if (availW > clusterW) {
+          ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availW - clusterW));
+        }
+        if (ImGui::Button(resetLabel, ImVec2(btnW, frameH))) {
+          service_->setFloorBelowOffsetX(-1);
+          service_->setFloorBelowOffsetY(-1);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(closeLabel, ImVec2(btnW, frameH))) {
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
       }
     }
 

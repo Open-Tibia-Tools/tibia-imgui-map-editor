@@ -77,6 +77,8 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
       *components.ingame_box_window, ctx.tab_manager);
   components.hotkey_controller->setBrushController(&ctx.brush_controller);
   components.hotkey_controller->setSelectionSettings(&ctx.selection_settings);
+  components.hotkey_controller->setBookmarkSlotService(ctx.bookmark_slots,
+                                                       &ctx.config);
 
   components.menu_bar = std::make_unique<Presentation::MenuBar>(
       ctx.view_settings, ctx.selection_settings, components.map_panel.get(),
@@ -156,7 +158,8 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.menu_bar->loadBundledMenuBar();
 
   auto brushes_panel = std::make_unique<UI::Ribbon::BrushesPanel>(
-      &ctx.brush_controller, components.palette_window_manager.get());
+      &ctx.brush_controller, components.palette_window_manager.get(),
+      &ctx.hotkey_registry);
 
   // Create PalettesPanel with window manager and app settings
   auto palettes_panel = std::make_unique<UI::Ribbon::PalettesPanel>(

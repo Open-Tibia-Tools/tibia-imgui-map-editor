@@ -22,8 +22,13 @@ struct ResolvedBrushPreview {
   bool isCreature = false;
   bool isItem = false;
   uint32_t previewId = 0;
+  std::optional<uint32_t> resolvedServerId;
   std::string fallbackLabel;
 };
+
+[[nodiscard]] std::optional<uint32_t>
+ResolveBrushDisplayServerId(const Brushes::IBrush *brush,
+                            const Services::ClientDataService *clientData);
 
 ResolvedBrushPreview
 ResolveBrushPreview(const Brushes::IBrush *brush,

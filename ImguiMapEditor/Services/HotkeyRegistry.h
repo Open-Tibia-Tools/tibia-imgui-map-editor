@@ -62,7 +62,7 @@ public:
     void clear() { bindings_.clear(); }
     
     /**
-     * Create registry with default bindings (from current Hotkeys.h values).
+     * Create registry with default bindings (matching data/hotkeys.toml).
      */
     static HotkeyRegistry createDefaults();
     

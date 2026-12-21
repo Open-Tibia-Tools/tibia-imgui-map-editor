@@ -67,6 +67,9 @@ public:
             client_id));
   }
 
+  [[nodiscard]] std::vector<uint32_t>
+  findAllByClientId(uint32_t client_id) const;
+
   void clear();
   void setBorderBaseGroundId(uint32_t server_id, uint16_t base_ground_id);
   void ensureMetaItem(uint16_t server_id);

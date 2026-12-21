@@ -6,12 +6,16 @@
 #include "Application/MapTabManager.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/Item.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
+#include "Services/BookmarkSlotService.h"
+#include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapPanel.h"
@@ -37,6 +41,10 @@ constexpr std::string_view kToggleAutoborderAction{"TOGGLE_AUTOBORDER"};
 constexpr std::string_view kFloodFillGroundAction{"FLOOD_FILL_GROUND"};
 constexpr std::string_view kBrushSlotPrefix{"BRUSH_SLOT_"};
 constexpr std::string_view kBrushStoreSlotPrefix{"BRUSH_STORE_SLOT_"};
+constexpr std::string_view kBrushSizeIncAction{"BRUSH_SIZE_INC"};
+constexpr std::string_view kBrushSizeDecAction{"BRUSH_SIZE_DEC"};
+constexpr std::string_view kBrushSizeIncAltAction{"BRUSH_SIZE_INC_ALT"};
+constexpr std::string_view kBrushSizeDecAltAction{"BRUSH_SIZE_DEC_ALT"};
 
 std::optional<size_t> parseBrushSlotIndex(std::string_view action,
                                           std::string_view prefix) {
@@ -183,17 +191,92 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return true;
     }
 
-    if (const auto slot = parseBrushSlotIndex(action, kBrushSlotPrefix)) {
-        brush_controller_->recallBrushSlot(*slot);
+    if (action == kBrushSizeIncAction || action == kBrushSizeIncAltAction) {
+        brush_controller_->stepBrushSize(1);
         return true;
+    }
+
+    if (action == kBrushSizeDecAction || action == kBrushSizeDecAltAction) {
+        brush_controller_->stepBrushSize(-1);
+        return true;
+    }
+
+    if (const auto slot = parseBrushSlotIndex(action, kBrushSlotPrefix)) {
+        return handleBookmarkRecall(*slot);
     }
 
     if (const auto slot = parseBrushSlotIndex(action, kBrushStoreSlotPrefix)) {
-        brush_controller_->storeBrushSlot(*slot);
-        return true;
+        return handleBookmarkStore(*slot);
     }
 
     return false;
+}
+
+bool HotkeyController::handleBookmarkStore(size_t slot) {
+    if (brush_controller_ && brush_controller_->hasBrush()) {
+        brush_controller_->storeBrushSlot(slot);
+        if (bookmark_slots_) {
+            const auto *brush = brush_controller_->getCurrentBrush();
+            if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(brush)) {
+                bookmark_slots_->setRawItem(slot, static_cast<uint16_t>(raw->getItemId()));
+            } else if (brush) {
+                bookmark_slots_->setBrush(slot, brush->getName());
+            }
+            if (config_service_) {
+                bookmark_slots_->saveToConfig(*config_service_);
+                config_service_->save();
+            }
+        }
+        return true;
+    }
+    if (bookmark_slots_ && map_panel_) {
+        bookmark_slots_->setPosition(slot, map_panel_->getCameraCenter());
+        if (config_service_) {
+            bookmark_slots_->saveToConfig(*config_service_);
+            config_service_->save();
+        }
+        return true;
+    }
+    return false;
+}
+
+bool HotkeyController::handleBookmarkRecall(size_t slot) {
+    if (bookmark_slots_) {
+        const auto &entry = bookmark_slots_->get(slot);
+        if (entry.kind == Services::BookmarkSlot::Kind::Position) {
+            if (brush_controller_) {
+                brush_controller_->clearBrush();
+            }
+            if (map_panel_) {
+                map_panel_->setCameraCenter(entry.position);
+            }
+            view_settings_.current_floor = entry.position.z;
+            return true;
+        }
+        if (entry.kind == Services::BookmarkSlot::Kind::RawItem &&
+            brush_controller_) {
+            if (auto *reg = const_cast<Brushes::BrushRegistry *>(
+                    brush_controller_->getBrushRegistry())) {
+                if (auto *rb = reg->getOrCreateRAWBrush(entry.raw_item_id)) {
+                    brush_controller_->setBrush(rb);
+                    return true;
+                }
+            }
+        }
+        if (entry.kind == Services::BookmarkSlot::Kind::Brush &&
+            brush_controller_) {
+            if (brush_controller_->recallBrushSlot(slot)) {
+                return true;
+            }
+            if (const auto *reg = brush_controller_->getBrushRegistry()) {
+                if (auto *b = reg->getBrush(entry.brush_name)) {
+                    brush_controller_->setBrush(b);
+                    return true;
+                }
+            }
+        }
+    }
+    return brush_controller_ ? brush_controller_->recallBrushSlot(slot) : false;
 }
 
 bool HotkeyController::handleRotationOrVariation(bool backwards) {
