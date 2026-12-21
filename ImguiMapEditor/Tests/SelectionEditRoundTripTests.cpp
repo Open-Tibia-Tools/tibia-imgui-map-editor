@@ -417,6 +417,29 @@ void testMergeMoveGroundItemAndSelectionActions() {
           "rotateSelection must update server_id, client_id, and ItemType");
   require(!hist.undo(m, nullptr, &sel).empty() && rt->getItem(2)->getServerId() == 600, "undo rotateSelection failed");
 
+  // Bug #5: 4-item cycle CW/CCW + creature direction CW/CCW + undo
+  {
+    MapEditor::Services::ClientDataService rot_cd;
+    auto mk = [](uint16_t id, uint16_t next) {
+      MapEditor::Domain::ItemDefinition d; d.server_id = id; d.client_id = id + 1000;
+      d.rotateTo = next; d.flags = MapEditor::Domain::ItemFlag::Rotatable; return d;
+    };
+    rot_cd.getMutableItemDefinitionStore().setItems({mk(800, 801), mk(801, 802), mk(802, 803), mk(803, 800)});
+    auto rmap = std::make_unique<ChunkedMap>(); rmap->createNew(16, 16, 1098);
+    EditorSession rsession(std::make_unique<MapInstance>(std::move(rmap)), 2, &rot_cd);
+    auto *rm = rsession.getMap(); auto &rsel = rsession.getSelectionService(); auto &rhist = rsession.getHistoryManager();
+    const Position cp{6, 6, 7}; auto *ct = rm->getOrCreateTile(cp);
+    auto chair = std::make_unique<Item>(800); chair->setType(rot_cd.getItemTypeByServerId(800)); chair->setClientId(1800);
+    ct->addItemDirect(std::move(chair)); ct->setCreature(std::make_unique<Creature>("Orc", 60, 2, false));
+    rsel.selectItem(rm, cp, 0); rsel.selectCreature(rm, cp);
+    require(SelectionActions::rotateSelection(rsession, true) == 2 && ct->getItem(0)->getServerId() == 801 && ct->getCreature()->direction == 3, "CW 800->801, dir 2->3 failed");
+    require(SelectionActions::rotateSelection(rsession, true) == 2 && ct->getItem(0)->getServerId() == 802 && ct->getCreature()->direction == 0, "CW 801->802, dir 3->0 failed");
+    require(SelectionActions::rotateSelection(rsession, false) == 2 && ct->getItem(0)->getServerId() == 801 && ct->getCreature()->direction == 3, "CCW 802->801, dir 0->3 failed");
+    require(SelectionActions::rotateSelection(rsession, false) == 2 && ct->getItem(0)->getServerId() == 800 && ct->getCreature()->direction == 2, "CCW 801->800, dir 3->2 failed");
+    require(SelectionActions::rotateSelection(rsession, false) == 2 && ct->getItem(0)->getServerId() == 803 && ct->getCreature()->direction == 1, "CCW 800->803, dir 2->1 failed");
+    require(!rhist.undo(rm, nullptr, &rsel).empty() && ct->getItem(0)->getServerId() == 800 && ct->getCreature()->direction == 2, "undo CCW failed");
+  }
+
   const Position gp{9, 10, 7}, bp{10, 10, 7};
   m->getOrCreateTile(gp)->setGround(makeItem(100));
   m->getOrCreateTile(bp)->addItemDirect(makeItem(400));

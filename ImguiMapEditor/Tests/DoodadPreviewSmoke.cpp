@@ -10,6 +10,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
+#include "Services/Preview/PreviewService.h"
 #include "Services/TilesetService.h"
 #include <algorithm>
 #include <array>
@@ -180,7 +181,13 @@ int main() {
     // Verify that the relative layouts are equal (meaning the chosen items did not change)
     require(layoutsEqual(firstTiles, secondTiles), "relative preview layout changed on cursor movement!");
 
-    // 3. Verify density calculation
+    // 3. Verify density calculation (grass tufts has on_blocking="false", so provide ground)
+    for (int dy = -6; dy <= 6; ++dy) {
+      for (int dx = -6; dx <= 6; ++dx) {
+        map.getOrCreateTile({60 + dx, 60 + dy, 7})
+            ->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+      }
+    }
     for (uint32_t seed = 1; seed <= 50; ++seed) {
       const auto densityLayout =
           grassTuftsBrush->buildPlacementLayout({60, 60, 7}, &settings,
@@ -191,6 +198,39 @@ int main() {
       require(tileCount <= 8,
               "RME-style doodad density exceeded expected 25/100 range");
     }
+
+    // 3b. Verify doodad preview stays visible on void tiles (marked invalid without Alt) while commit stays blocked
+    {
+      auto modProvider = previewFactory.createProvider(grassTufts, &settings, &map);
+      require(modProvider != nullptr && modProvider->isActive(),
+              "modifier preview provider missing");
+      const MapEditor::Domain::Position voidPos{100, 100, 7};
+      modProvider->updateCursorPosition(voidPos);
+      const auto &withoutAltTiles = modProvider->getTiles();
+      require(countLayoutTiles(withoutAltTiles) > 0,
+              "doodad preview must remain visible on void tiles without Alt");
+      for (const auto &t : withoutAltTiles) {
+        require(t.is_invalid,
+                "blocked void doodad preview tiles without Alt must be marked is_invalid");
+      }
+
+      controller.setBrush(grassTufts);
+      require(!controller.applyBrush(voidPos, 0),
+              "non-blocking grass tufts commit on void without Alt must remain blocked");
+      require(!map.getTile(voidPos),
+              "blocked void tile must remain unplaced without Alt");
+
+      modProvider->updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+      const auto &withAltTiles = modProvider->getTiles();
+      require(countLayoutTiles(withAltTiles) > 0,
+              "updateModifiers(Alt) must keep preview visible on void tiles");
+      for (const auto &t : withAltTiles) {
+        require(!t.is_invalid,
+                "updateModifiers(Alt) must clear is_invalid on void tiles");
+      }
+      require(controller.applyBrush(voidPos, MapEditor::Brushes::Modifiers::Alt),
+              "grass tufts commit on void with Alt must succeed");
+    }
     settings.setStandardSize(0);
 
     // 4. Verify controller painting and notification
@@ -199,6 +239,130 @@ int main() {
     require(controller.applyBrush(position), "waterfall paint failed");
     require(containsPosition(notifiedMutations, position),
             "doodad paint did not notify affected tile mutation");
+
+    // 5. Bug #4: FullTile ground (without Unpassable) must NOT block on_blocking="false" doodads
+    {
+      MapEditor::Domain::ItemType fullTileGround;
+      fullTileGround.server_id = 4526;
+      fullTileGround.client_id = 4526;
+      fullTileGround.group = MapEditor::Domain::ItemGroup::Ground;
+      fullTileGround.flags = MapEditor::Domain::ItemFlag::FullTile;
+
+      MapEditor::Domain::ItemType unpassableWall;
+      unpassableWall.server_id = 1025;
+      unpassableWall.client_id = 1025;
+      unpassableWall.flags = MapEditor::Domain::ItemFlag::Unpassable;
+
+      MapEditor::Domain::ChunkedMap blockMap;
+      blockMap.createNew(32, 32, 1098);
+      for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+          auto g = std::make_unique<MapEditor::Domain::Item>(4526);
+          g->setType(&fullTileGround);
+          blockMap.getOrCreateTile({10 + dx, 10 + dy, 7})->setGround(std::move(g));
+        }
+      }
+      settings.setStandardSize(0);
+      auto grassPreview = previewFactory.createProvider(grassTufts, &settings, &blockMap);
+      grassPreview->updateCursorPosition({10, 10, 7});
+      require(!grassPreview->getTiles().empty(),
+              "grass tufts preview must NOT be blocked by ItemFlag::FullTile ground");
+
+      MapEditor::Domain::History::HistoryManager blockHist;
+      MapEditor::Brushes::BrushController blockCtrl;
+      blockCtrl.initialize(&blockMap, &blockHist, nullptr);
+      blockCtrl.setBrushRegistry(&registry);
+      blockCtrl.setBrushSettingsService(&settings);
+      blockCtrl.setBrush(grassTufts);
+      require(blockCtrl.applyBrush({10, 10, 7}, 0),
+              "grass tufts must paint on FullTile ground without Alt");
+
+      // Unpassable item blocks without Alt and succeeds with Alt
+      auto blocker = std::make_unique<MapEditor::Domain::Item>(1025);
+      blocker->setType(&unpassableWall);
+      blockMap.getTile({12, 10, 7})->addItemDirect(std::move(blocker));
+      require(!blockCtrl.applyBrush({12, 10, 7}, 0),
+              "grass tufts must be blocked by ItemFlag::Unpassable without Alt");
+      require(blockCtrl.applyBrush({12, 10, 7}, MapEditor::Brushes::Modifiers::Alt),
+              "grass tufts must paint over Unpassable item with Alt");
+    }
+
+    // 6. Bug #5: Z/X variation cycling in scatter mode preserves exact previous/next seed & layout
+    {
+      MapEditor::Domain::ChunkedMap varMap;
+      varMap.createNew(32, 32, 1098);
+      for (int dy = -6; dy <= 6; ++dy) {
+        for (int dx = -6; dx <= 6; ++dx) {
+          varMap.getOrCreateTile({16 + dx, 16 + dy, 7})
+              ->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+        }
+      }
+      settings.setExactBrushSize(true);
+      settings.setBrushSizeX(4);
+      settings.setBrushSizeY(4);
+      MapEditor::Domain::History::HistoryManager varHist;
+      MapEditor::Services::Preview::PreviewService varPreview;
+      MapEditor::Brushes::BrushController varCtrl;
+      varCtrl.initialize(&varMap, &varHist, nullptr);
+      varCtrl.setBrushRegistry(&registry);
+      varCtrl.setBrushSettingsService(&settings);
+      varCtrl.setPreviewFactory(&previewFactory);
+      varCtrl.setPreviewService(&varPreview);
+      varCtrl.setBrush(grassTufts);
+      varPreview.updateCursor({16, 16, 7});
+
+      const auto tiles0 = varPreview.getPreviewTiles();
+      const auto seed0 = varPreview.getCurrentSeed();
+      varCtrl.cycleBrushVariation(1); // 0 -> 1
+      const auto tiles1 = varPreview.getPreviewTiles();
+      const auto seed1 = varPreview.getCurrentSeed();
+      varCtrl.cycleBrushVariation(1); // 1 -> 2
+      (void)varPreview.getPreviewTiles();
+      varCtrl.cycleBrushVariation(-1); // 2 -> 1
+      const auto tiles1Back = varPreview.getPreviewTiles();
+      const auto seed1Back = varPreview.getCurrentSeed();
+      varCtrl.cycleBrushVariation(-1); // 1 -> 0
+      const auto tiles0Back = varPreview.getPreviewTiles();
+      const auto seed0Back = varPreview.getCurrentSeed();
+
+      require(seed0.has_value() && seed1.has_value() && seed1Back == seed1 &&
+                  seed0Back == seed0,
+              "Z/X variation cycling must keep previewNonce_ stable and restore exact seeds");
+      require(layoutsEqual(tiles1, tiles1Back) && layoutsEqual(tiles0, tiles0Back),
+              "Z/X variation cycling must deterministically restore previous/next scatter layouts");
+
+      // Randomize Doodads advances variation_ without changing previewNonce_ so Z returns to placed variant
+      settings.setRandomizeDoodads(true);
+      varCtrl.cycleBrushVariation(1); // 0 -> 1
+      varCtrl.cycleBrushVariation(1); // 1 -> 2
+      const auto placedTiles = varPreview.getPreviewTiles();
+      const auto placedSeed = varPreview.getCurrentSeed();
+      require(varCtrl.applyBrush({16, 16, 7}),
+              "randomize doodads placement on walkable ground failed");
+      const auto nextTiles = varPreview.getPreviewTiles();
+      const auto nextSeed = varPreview.getCurrentSeed();
+      require(nextSeed.has_value() && nextSeed != placedSeed,
+              "randomize doodads must advance to a new variant seed after placement");
+
+      varCtrl.cycleBrushVariation(-1); // back to placed (2)
+      require(varPreview.getCurrentSeed() == placedSeed &&
+                  layoutsEqual(varPreview.getPreviewTiles(), placedTiles),
+              "pressing Z after randomize-on-place must restore the EXACT placed variant");
+      varCtrl.cycleBrushVariation(1); // forward to next (3)
+      require(varPreview.getCurrentSeed() == nextSeed &&
+                  layoutsEqual(varPreview.getPreviewTiles(), nextTiles),
+              "pressing X must return to the newly generated variant");
+
+      // Switching brush away and back preserves deterministic nonce (1337u) + variation
+      varCtrl.setBrush(waterfall);
+      varCtrl.setBrush(grassTufts);
+      varPreview.updateCursor({16, 16, 7});
+      varCtrl.cycleBrushVariation(-1); // back to placed (2)
+      require(varPreview.getCurrentSeed() == placedSeed &&
+                  layoutsEqual(varPreview.getPreviewTiles(), placedTiles),
+              "switching brush away and back then pressing Z must still restore the placed variant");
+      settings.setRandomizeDoodads(false);
+    }
 
     std::cout << "DoodadPreviewSmoke passed\n";
     return 0;

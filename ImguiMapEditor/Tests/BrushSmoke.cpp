@@ -3,14 +3,21 @@
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
+#include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Application/EditorSession.h"
 #include "Controllers/MapInputController.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/House.h"
+#include "Domain/Zones/CanaryZoneStore.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -32,10 +39,12 @@
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/IPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Preview/RawBrushPreviewProvider.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TilesetService.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -87,8 +96,19 @@ int main() {
             "brush slot recall hotkey binding is missing");
     require(hotkeys.findByAction("BRUSH_STORE_SLOT_0") != nullptr,
             "brush slot store hotkey binding is missing");
-    require(hotkeys.findByAction("ROTATE_ITEM") != nullptr,
-            "rotate-item hotkey binding is missing");
+    require(hotkeys.findByAction("ROTATE_ITEM") == nullptr,
+            "redundant ROTATE_ITEM action should be removed");
+    require(hotkeys.findByKey(GLFW_KEY_R, 0) == nullptr,
+            "R hotkey should no longer be bound to ROTATE_ITEM");
+    require(hotkeys.findByKey(GLFW_KEY_Z, 0) != nullptr &&
+                hotkeys.findByKey(GLFW_KEY_Z, 0)->action_id ==
+                    "BRUSH_VARIATION_PREV",
+            "Z hotkey must bind to BRUSH_VARIATION_PREV");
+    require(hotkeys.findByKey(GLFW_KEY_X, 0) != nullptr &&
+                hotkeys.findByKey(GLFW_KEY_X, 0)->action_id ==
+                    "BRUSH_VARIATION_NEXT",
+            "X hotkey must bind to BRUSH_VARIATION_NEXT");
+    requireRotateItemAtForwardBackwardAndTopDown();
     require(MapEditor::Brushes::parseDoorType("hatch window") ==
                 DoorType::HatchWindow,
             "RME hatch window door spelling did not parse");

@@ -196,7 +196,7 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
           controller.applyBrush(h3) && controller.applyBrush(h4), "wall paint failed for alternation test");
 
   controller.setBrush(archwayBrush);
-  require(controller.applyBrush(h1), "archway h1 paint failed");
+  require(!controller.applyBrush(h1), "archway on pole end h1 must be a no-op");
   require(controller.applyBrush(h2), "archway h2 paint failed");
   require(controller.applyBrush(h3), "archway h3 paint failed");
   require(controller.applyBrush(h4), "archway h4 paint failed");

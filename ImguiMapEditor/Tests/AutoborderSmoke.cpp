@@ -184,6 +184,8 @@ void requireBatchedVsSequentialPlanParity(
 
 } // namespace
 
+#include "AutoborderSmokePhase1.h"
+
 int main() {
   try {
     const fs::path sourceRoot = AUTOBORDER_SMOKE_SOURCE_DIR;
@@ -407,6 +409,8 @@ int main() {
             "5-variant ground preview/commit");
       }
     }
+
+    requireAutoborderPhase1Parity();
 
     std::cout << "Autoborder smoke passed\n";
     return 0;

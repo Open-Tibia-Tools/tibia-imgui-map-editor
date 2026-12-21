@@ -104,6 +104,18 @@ int main() {
       require(composites[0].tiles[0].dx == 5 && composites[0].tiles[0].dy == 5 && composites[0].tiles[0].dz == 1, "composite tile offset invalid");
     }
 
+    // 5. Test omitted thickness defaults to 0.0f (not 1.0f)
+    {
+      MapEditor::Brushes::BrushRegistry registry;
+      pugi::xml_document doc;
+      require(doc.load_string("<brush type=\"doodad\"><item id=\"1000\" chance=\"10\"/></brush>"), "xml load failed");
+
+      MapEditor::IO::parseDoodadBrush(doc.child("brush"), "default_thickness", 1000, "test.xml", registry);
+      auto *brush = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(registry.getBrush("default_thickness"));
+      require(brush != nullptr, "failed to parse brush");
+      require(brush->getThickness() == 0.0f, "omitted thickness must default to 0.0f");
+    }
+
     std::cout << "DoodadXmlSmoke passed\n";
     return 0;
   } catch (const std::exception &e) {

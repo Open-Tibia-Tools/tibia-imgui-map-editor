@@ -198,26 +198,34 @@ void requireRedirectsAndHateFlags(ChunkedMap &map, BrushRegistry &registry,
     tile->addItemDirect(makeOwnedItem(registry, *groundBrush, 351));
   }
 
-  // Redirects: WallDecorationBrush (mossy wall) redirects connections to WallBrush (stone wall)
+  // WallDecorationBrush without <friend> must NOT act as wildcard connection.
   map.getTile(pos1)->addItemDirect(makeOwnedItem(registry, brush, brush.getWallItemForAlign(WallAlign::Vertical)));
   map.getTile(pos2)->addItemDirect(makeOwnedItem(registry, mossyWallDeco, mossyWallDeco.getWallItemForAlign(WallAlign::Vertical)));
-
-  // Rebuild pos1. Since mossy wall is a redirect friend, pos1 should detect pos2 as a connected wall.
+  require(!brush.connectsTo(&mossyWallDeco),
+          "Wall brush must not wildcard-connect to WallDecorationBrush");
   brush.rebuildTile(map, pos1);
-  // Rebuilt item on pos1 should align vertically (North-South connection) instead of horizontal/alone fallback
-  require(tileContainsItemId(*map.getTile(pos1), brush.getWallItemForAlign(WallAlign::Vertical)),
-          "Wall brush did not connect to redirect friend decoration brush");
+  require(!tileContainsItemId(*map.getTile(pos1), brush.getWallItemForAlign(WallAlign::Vertical)),
+          "Wall brush unexpectedly connected to WallDecorationBrush");
 
-  // Hate flags: Add a hate item to pos2 and verify it breaks connection
-  const auto hateItems = brush.getWallHateMeItems();
-  if (!hateItems.empty()) {
-    const uint16_t hateItem = *hateItems.begin();
-    map.getTile(pos2)->addItemDirect(std::make_unique<Item>(hateItem));
-    brush.rebuildTile(map, pos1);
-    // Connection should be broken, so pos1 falls back to horizontal/alone
-    require(!tileContainsItemId(*map.getTile(pos1), brush.getWallItemForAlign(WallAlign::Vertical)),
-            "Wall brush connection was not broken by wall-hate-me item");
-  }
+  // Positive friend/redirect connection between two real WallBrushes.
+  WallBrush friendWall("friend_wall", brush.getWallItemForAlign(WallAlign::Vertical), registry);
+  friendWall.addWallItem(WallAlign::Vertical, brush.getWallItemForAlign(WallAlign::Vertical), 10);
+  friendWall.addFriendName(brush.getName());
+  map.getTile(pos2)->removeItemsIf([](const Item *) { return true; });
+  map.getTile(pos2)->addItemDirect(makeOwnedItem(registry, *groundBrush, 351));
+  map.getTile(pos2)->addItemDirect(makeOwnedItem(registry, friendWall, friendWall.getWallItemForAlign(WallAlign::Vertical)));
+  require(brush.connectsTo(&friendWall), "Wall brush should connect to friend WallBrush");
+  brush.rebuildTile(map, pos1);
+  require(tileContainsItemId(*map.getTile(pos1), brush.getWallItemForAlign(WallAlign::Vertical)),
+          "Wall brush did not connect to friend WallBrush");
+
+  // Hate flags: Add a hate item to pos2 and verify it breaks connection (guaranteed non-empty).
+  constexpr uint16_t kSyntheticHateItem = 64999;
+  brush.addWallHateMeItem(kSyntheticHateItem);
+  map.getTile(pos2)->addItemDirect(std::make_unique<Item>(kSyntheticHateItem));
+  brush.rebuildTile(map, pos1);
+  require(!tileContainsItemId(*map.getTile(pos1), brush.getWallItemForAlign(WallAlign::Vertical)),
+          "Wall brush connection was not broken by wall-hate-me item");
 }
 
 void requireDoors(ChunkedMap &map, BrushRegistry &registry,
@@ -400,6 +408,8 @@ void requireWallPerformance(ChunkedMap &map, BrushRegistry &registry,
 
 } // namespace
 
+#include "WallBrushSmokePhase1.h"
+
 int main() {
   try {
     const fs::path sourceRoot = WALL_SMOKE_SOURCE_DIR;
@@ -448,6 +458,9 @@ int main() {
 
     // 7. Performance (1,000-tile drag)
     requireWallPerformance(map, registry, *stoneWall, groundBrush);
+
+    // 8. Phase 1 parity suite
+    requireWallBrushPhase1Parity();
 
     std::cout << "WallBrushSmoke passed\n";
     return 0;

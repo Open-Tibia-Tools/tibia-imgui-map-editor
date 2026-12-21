@@ -260,6 +260,7 @@ set(SERVICES_SOURCES
     Services/StoragePaths.cpp
     Services/ConfigService.cpp
     Services/BrushSettingsService.cpp
+    Services/BrushSettingsPersistence.cpp
     Services/ClientVersionRegistry.cpp
     Services/ClientVersionPersistence.cpp
     Services/ClientSignatureDetector.cpp
@@ -278,6 +279,7 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPathfinder.cpp
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
+    Services/Autoborder/AutoborderResolvers.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
     Services/SecondaryClientData.cpp
@@ -310,6 +312,7 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
     Services/Map/MapEditingService.cpp
+    Services/Map/GroundFloodFill.cpp
     # Phase 0: Lookup Table Services
     Services/Brushes/BorderLookupService.cpp
     Services/Brushes/WallLookupService.cpp
@@ -440,6 +443,7 @@ set(APPLICATION_SOURCES
     Application/Selection/MagicWandPreviewContour.cpp
     Application/Selection/MagicWandUnifiedMask.cpp
     Application/Selection/SelectionActions.cpp
+    Application/Selection/SelectionRotateAction.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
     Application/UIFactory.cpp
@@ -500,13 +504,14 @@ set(BRUSHES_SOURCES
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
     Brushes/Types/GroundBorderUpdater.cpp
+    Brushes/Types/GroundSpecificCases.cpp
     Brushes/Types/DoodadBrush.cpp
+    Brushes/Types/DoodadBrushApplyOps.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
     Brushes/Types/WallBrushRebuild.cpp
     Brushes/Types/WallBrushDoor.cpp
-    Brushes/Types/WallBrushPreview.cpp
     Brushes/Types/WallDecorationBrush.cpp
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp
@@ -639,6 +644,7 @@ add_tme_test(DoodadPlanningSmoke Tests/DoodadPlanningSmoke.cpp SOURCE_DIR_MACRO 
 add_tme_test(DoodadBorderSmoke Tests/DoodadBorderSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadContextSmoke Tests/DoodadContextSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(TableSmoke Tests/TableSmoke.cpp SOURCE_DIR_MACRO TABLE_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(WallBrushSmoke Tests/WallBrushSmoke.cpp SOURCE_DIR_MACRO WALL_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)

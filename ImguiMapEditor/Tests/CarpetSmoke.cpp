@@ -319,6 +319,8 @@ void requireUndoRedoRoundTrip(
 
 } // namespace
 
+#include "CarpetSmokePhase1.h"
+
 int main() {
   try {
     const fs::path sourceRoot = CARPET_SMOKE_SOURCE_DIR;
@@ -368,6 +370,9 @@ int main() {
 
     // ─── Section 9: undo / redo ───────────────────────────────────────
     requireUndoRedoRoundTrip(map, history, *carpetBrush, {300, 300, 7});
+
+    // ─── Section 10: Phase 1 parity suite ─────────────────────────────
+    requireCarpetPhase1Parity();
 
     std::cout << "CarpetSmoke passed\n";
     return 0;

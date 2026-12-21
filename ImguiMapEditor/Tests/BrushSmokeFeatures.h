@@ -178,11 +178,139 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
     const auto *t = map.getTile(p);
     require(t != nullptr && tileContainsItemId(*t, 9002), "RAW item 9002 missing on expanded brush tile");
   }
+
+  // Test 9 (Bug #3): Ground-type RawBrush + Alt replaces only matching ground brush / raw id / empty
+  {
+    MapEditor::Brushes::BrushRegistry altReg;
+    MapEditor::Services::ClientDataService clientData;
+    MapEditor::Domain::ItemType rawA; rawA.server_id = 9001; rawA.client_id = 9001; rawA.group = MapEditor::Domain::ItemGroup::Ground;
+    MapEditor::Domain::ItemType rawB; rawB.server_id = 9008; rawB.client_id = 9008; rawB.group = MapEditor::Domain::ItemGroup::Ground;
+    MapEditor::Domain::ItemType brushedType; brushedType.server_id = 9010; brushedType.client_id = 9010; brushedType.group = MapEditor::Domain::ItemGroup::Ground;
+    clientData.getMutableItemDefinitionStore().setItems({rawA, rawB, brushedType});
+    altReg.setClientDataService(&clientData);
+
+    auto gbPtr = std::make_unique<MapEditor::Brushes::GroundBrush>("alt_cave", 9010, altReg);
+    gbPtr->addGroundItem(9010, 10);
+    auto *gb = gbPtr.get();
+    altReg.addBrush(std::move(gbPtr));
+
+    auto *rawBRush = dynamic_cast<MapEditor::Brushes::RawBrush *>(altReg.getOrCreateRAWBrush(9008));
+    rawBRush->setCachedType(clientData.getItemTypeByServerId(9008));
+
+    MapEditor::Domain::ChunkedMap altMap;
+    altMap.createNew(16, 16, 1098);
+    MapEditor::Domain::History::HistoryManager altHist;
+    MapEditor::Services::BrushSettingsService altSettings;
+    altSettings.setStandardSize(0);
+    MapEditor::Brushes::BrushController altCtrl;
+    altCtrl.initialize(&altMap, &altHist, &clientData);
+    altCtrl.setBrushRegistry(&altReg);
+    altCtrl.setBrushSettingsService(&altSettings);
+    altCtrl.setBrush(rawBRush);
+
+    auto resetAltTiles = [&]() {
+      altMap.getOrCreateTile({1, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9010));
+      altMap.getTile({1, 1, 7})->setGroundBrushId(altReg.getBrushId(gb));
+      altMap.getOrCreateTile({2, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9001));
+      altMap.getTile({2, 1, 7})->setGroundBrushId(MapEditor::Brushes::InvalidBrushId);
+      altMap.getOrCreateTile({3, 1, 7})->removeGround();
+    };
+
+    // Start on brushed 9010
+    resetAltTiles();
+    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+    altCtrl.continueStroke({1, 1, 7});
+    altCtrl.continueStroke({2, 1, 7});
+    altCtrl.continueStroke({3, 1, 7});
+    altCtrl.endStroke();
+    require(altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9008 &&
+                altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001 &&
+                !altMap.getTile({3, 1, 7})->hasGround(),
+            "ground RawBrush+Alt starting on brushed ground must replace only that brush");
+
+    // Start on unbrushed RAW 9001
+    resetAltTiles();
+    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+    altCtrl.continueStroke({2, 1, 7});
+    altCtrl.continueStroke({1, 1, 7});
+    altCtrl.continueStroke({3, 1, 7});
+    altCtrl.endStroke();
+    require(altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9008 &&
+                altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
+                !altMap.getTile({3, 1, 7})->hasGround(),
+            "ground RawBrush+Alt starting on raw ground must replace only matching raw ground");
+
+    // Start on empty
+    resetAltTiles();
+    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+    altCtrl.continueStroke({3, 1, 7});
+    altCtrl.continueStroke({1, 1, 7});
+    altCtrl.continueStroke({2, 1, 7});
+    altCtrl.endStroke();
+    require(altMap.getTile({3, 1, 7})->getGround()->getServerId() == 9008 &&
+                altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
+                altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001,
+            "ground RawBrush+Alt starting on empty must replace only empty tiles");
+
+    // RawBrushPreviewProvider filters ground tiles when Alt is held
+    resetAltTiles();
+    altSettings.setBrushSizeAxes(3, 1);
+    MapEditor::Services::Preview::RawBrushPreviewProvider rawPreview(
+        9008, 1, &altSettings, &altMap, &altReg, &clientData);
+    rawPreview.updateCursorPosition({2, 1, 7});
+    rawPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+    const auto &filtered = rawPreview.getTiles();
+    require(filtered.size() == 1 && filtered.front().relativePosition == MapEditor::Domain::Position{0, 0, 0},
+            "RawBrushPreviewProvider with Alt must filter preview tiles to matching raw ground");
+  }
+}
+
+void requireRotateItemAtForwardBackwardAndTopDown() {
+  MapEditor::Services::ClientDataService clientData;
+  auto makeRot = [](uint16_t id, uint16_t next) {
+    MapEditor::Domain::ItemType t;
+    t.server_id = id;
+    t.client_id = id + 1000;
+    t.rotateTo = next;
+    if (next != 0) t.flags = MapEditor::Domain::ItemFlag::Rotatable;
+    return t;
+  };
+  clientData.getMutableItemDefinitionStore().setItems({
+      makeRot(700, 701),
+      makeRot(701, 702),
+      makeRot(702, 703),
+      makeRot(703, 700),
+      makeRot(750, 0),
+  });
+  MapEditor::Domain::ChunkedMap map;
+  map.createNew(16, 16, 1098);
+  MapEditor::Domain::History::HistoryManager history;
+  MapEditor::Brushes::BrushRegistry reg;
+  MapEditor::Brushes::BrushController ctrl;
+  ctrl.initialize(&map, &history, &clientData);
+  ctrl.setBrushRegistry(&reg);
+
+  const MapEditor::Domain::Position pos{4, 4, 7};
+  auto *tile = map.getOrCreateTile(pos);
+  auto rotItem = std::make_unique<MapEditor::Domain::Item>(700);
+  rotItem->setType(clientData.getItemTypeByServerId(700));
+  auto staticTop = std::make_unique<MapEditor::Domain::Item>(750);
+  staticTop->setType(clientData.getItemTypeByServerId(750));
+  tile->addItemDirect(std::move(rotItem));
+  tile->addItemDirect(std::move(staticTop));
+
+  require(ctrl.rotateItemAt(pos, nullptr, false) && tile->getItem(0)->getServerId() == 701,
+          "rotateItemAt must skip non-rotatable top item and rotate forward (700->701)");
+  require(ctrl.rotateItemAt(pos, nullptr, true) && tile->getItem(0)->getServerId() == 700,
+          "rotateItemAt backwards must restore 701->700");
+  require(ctrl.rotateItemAt(pos, nullptr, true) && tile->getItem(0)->getServerId() == 703,
+          "rotateItemAt backwards must wrap 700->703");
 }
 
 void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
   MapEditor::Brushes::BrushRegistry registry;
   MapEditor::Services::BrushSettingsService brushSettings;
+  brushSettings.setDoodadBrushEraseLike(true);
 
   auto grassPtr = std::make_unique<MapEditor::Brushes::DoodadBrush>(
       "grass turfs", 400, registry, false);
@@ -209,6 +337,7 @@ void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
   controller.setBrushSettingsService(&brushSettings);
 
   const MapEditor::Domain::Position pos{8, 8, 7};
+  map.getOrCreateTile(pos)->setGround(std::make_unique<MapEditor::Domain::Item>(100));
   controller.setBrush(fireBrush);
   require(controller.applyBrush(pos), "fire doodad paint failed");
   controller.setBrush(grassBrush);

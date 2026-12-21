@@ -8,6 +8,8 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/PreviewService.h"
 #include "Domain/History/HistoryManager.h"
 #include <iostream>
 #include <stdexcept>
@@ -35,23 +37,25 @@ int main() {
     MapEditor::Domain::ChunkedMap map;
     map.createNew(32, 32, 1098);
 
-    // 1. Verify variation mapping 1-to-1 (no variants flattening)
+    // 1. Verify variation mapping: single-alt exposes all variants, multi-alt exposes alternatives
     {
       MapEditor::Brushes::DoodadBrush brush("var_test", 100, registry, false);
       require(brush.getMaxVariation() == 0, "initial variation max should be 0");
-      
+      require(brush.getAlternativeCount() == 0, "initial alternative count should be 0");
+
       MapEditor::Brushes::DoodadAlternative alt1;
       alt1.addSingleItem({.itemId = 100, .chance = 10});
       alt1.addSingleItem({.itemId = 101, .chance = 10});
       brush.addAlternative(std::move(alt1));
-      
-      // Max variation should be 1 (exactly the number of alternatives)
-      require(brush.getMaxVariation() == 1, "max variation after 1 alt should be 1");
-      
+
+      require(brush.getAlternativeCount() == 1, "alternative count after 1 alt should be 1");
+      require(brush.getMaxVariation() == 2, "max variation after 1 alt with 2 singles should be 2");
+
       MapEditor::Brushes::DoodadAlternative alt2;
       alt2.addSingleItem({.itemId = 200, .chance = 10});
       brush.addAlternative(std::move(alt2));
-      
+
+      require(brush.getAlternativeCount() == 2, "alternative count after 2 alts should be 2");
       require(brush.getMaxVariation() == 2, "max variation after 2 alts should be 2");
     }
 
@@ -118,6 +122,64 @@ int main() {
     require(!controller.applyBrush(dupPos), "second doodad placement should have been skipped");
     const auto *dupTile2 = map.getTile(dupPos);
     require(dupTile2 != nullptr && dupTile2->getItemCount() == 1, "doodad was duplicated or modified on existing tile");
+
+    // 3. Verify doodadBrushEraseLike (false erases any doodad; true erases matching only)
+    auto otherDoodadPtr = std::make_unique<MapEditor::Brushes::DoodadBrush>("other_doodad", 401, registry, false);
+    MapEditor::Brushes::DoodadAlternative otherAlt;
+    otherAlt.addSingleItem({.itemId = 401, .chance = 10});
+    otherDoodadPtr->addAlternative(std::move(otherAlt));
+    auto &otherDoodad = *otherDoodadPtr;
+    registry.addBrush(std::move(otherDoodadPtr));
+
+    const MapEditor::Domain::Position erasePos{2, 2, 7};
+    auto *eTile = map.getOrCreateTile(erasePos);
+    eTile->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+    eTile->addItem(makeOwnedItem(registry, grassTufts, 400));
+    eTile->addItem(makeOwnedItem(registry, otherDoodad, 401));
+
+    settings.setDoodadBrushEraseLike(true);
+    controller.setBrush(&grassTufts);
+    require(controller.eraseBrush(erasePos), "matching-only erase should remove grassTufts");
+    require(eTile->getItemCount() == 1 && eTile->getItem(0)->getServerId() == 401,
+            "doodadBrushEraseLike=true must preserve other doodad");
+
+    eTile->addItem(makeOwnedItem(registry, grassTufts, 400));
+    settings.setDoodadBrushEraseLike(false);
+    require(controller.eraseBrush(erasePos), "erase-all doodads should erase both");
+    require(eTile->getItemCount() == 0,
+            "doodadBrushEraseLike=false must erase all doodad brush items");
+
+    // 4. Verify randomizeDoodads keeps vs regenerates preview seed across stamps
+    MapEditor::Services::Preview::BrushPreviewFactory previewFactory;
+    MapEditor::Services::Preview::PreviewService previewService;
+    controller.setPreviewFactory(&previewFactory);
+    controller.setPreviewService(&previewService);
+    controller.setBrush(&grassTufts);
+
+    const MapEditor::Domain::Position seedPos1{5, 5, 7};
+    const MapEditor::Domain::Position seedPos2{6, 5, 7};
+    map.getOrCreateTile(seedPos1)->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+    map.getOrCreateTile(seedPos2)->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+    previewService.updateCursor(seedPos1);
+    const auto seedBefore = previewService.getCurrentSeed();
+    require(seedBefore.has_value(), "preview seed should exist before stamp");
+
+    settings.setRandomizeDoodads(false);
+    require(controller.applyBrush(seedPos1), "stamp with randomizeDoodads=false failed");
+    require(previewService.getCurrentSeed() == seedBefore,
+            "randomizeDoodads=false must keep preview seed stable after stamp");
+
+    settings.setRandomizeDoodads(true);
+    require(controller.applyBrush(seedPos2), "stamp with randomizeDoodads=true failed");
+    const auto seedAfterRandomize = previewService.getCurrentSeed();
+    require(seedAfterRandomize != seedBefore,
+            "randomizeDoodads=true must regenerate preview seed after stamp");
+    controller.cycleBrushVariation(-1);
+    require(previewService.getCurrentSeed() == seedBefore,
+            "pressing Z after randomizeDoodads stamp must restore placed variant seed");
+    require(controller.eraseBrush(seedPos2), "erase after randomizeDoodads stamp failed");
+    require(previewService.getCurrentSeed() == seedBefore,
+            "erasing doodad with randomizeDoodads=true must not scramble preview seed");
 
     std::cout << "DoodadContextSmoke passed\n";
     return 0;

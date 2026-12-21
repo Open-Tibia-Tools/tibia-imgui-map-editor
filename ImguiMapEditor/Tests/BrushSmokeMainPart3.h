@@ -230,30 +230,176 @@
     require(controller.applyBrush(erasePos), "eraser test house paint failed");
     auto *eraseTile = map.getTile(erasePos);
     require(eraseTile != nullptr, "eraser test tile missing");
+    eraseTile->setHouseExitHouseId(99);
+    eraseTile->setCreature(std::make_unique<MapEditor::Domain::Creature>("Rat"));
 
-    // Manually add a border item to verify it is preserved by the eraser
-    auto borderItem = std::make_unique<MapEditor::Domain::Item>(9003);
-    static MapEditor::Domain::ItemType borderType;
-    borderType.server_id = 9003;
-    borderType.client_id = 9003;
-    borderType.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom;
-    borderType.always_on_top_order = 1;
-    borderItem->setType(&borderType);
-    eraseTile->addItem(std::move(borderItem));
+    map.setZoneStore(std::make_unique<MapEditor::Domain::CanaryZoneStore>());
+    auto *canaryZones = map.getCanaryZoneStore();
+    require(canaryZones != nullptr, "canary zone store setup failed");
+    canaryZones->addZone(7, "eraser-zone");
+    canaryZones->addZoneId(erasePos, 7);
+    require(map.getZoneStore()->hasDataAt(erasePos), "zone store entry missing");
 
+    // Complex item (actionId != 0) must be preserved when leaveUniqueItems=true
+    auto complexItem = std::make_unique<MapEditor::Domain::Item>(9002);
+    complexItem->setActionId(100);
+    eraseTile->addItem(std::move(complexItem));
+
+    // Use a real registered border item from a loaded GroundBrush
+    uint16_t registeredBorderId = 0;
+    if (auto *sandGb = dynamic_cast<MapEditor::Brushes::GroundBrush *>(sandBrush)) {
+      for (const auto &rule : sandGb->getBorderRules()) {
+        for (size_t e = 0; e < 14 && registeredBorderId == 0; ++e) {
+          registeredBorderId = static_cast<uint16_t>(
+              rule.block.getPrimaryItem(static_cast<EdgeType>(e)));
+        }
+        if (registeredBorderId != 0) break;
+      }
+    }
+    require(registeredBorderId != 0 && registry.isRegisteredBorderItem(registeredBorderId),
+            "failed to locate a registered border item for eraser test");
+    eraseTile->addItem(std::make_unique<MapEditor::Domain::Item>(registeredBorderId));
+
+    // Normal EraserBrush::draw() preserves ground, complex item, registered border,
+    // and ALL metadata/zone store data.
+    settings.setEraserLeaveUniqueItems(true);
     controller.activateEraserBrush();
-    require(controller.applyBrush(erasePos), "eraser brush paint failed");
-    require(eraseTile->getGround() != nullptr && eraseTile->getItemCount() == 1 &&
-                eraseTile->getItem(0)->getServerId() == 9003 &&
-                !eraseTile->hasSpawn() &&
-                !eraseTile->hasFlag(MapEditor::Domain::TileFlag::ProtectionZone) &&
-                eraseTile->getHouseId() == 0 &&
-                map.getWaypointAt(erasePos) == nullptr,
-            "eraser brush did not clear painted tile state while preserving borders");
-    eraseTile->clearItems();
-    auto smartRes = controller.resolveBrushFromTile(*eraseTile, PickMode::Smart);
-    require(smartRes.has_value() && smartRes->brush == groundBrush,
-            "erased tile should resolve to ground brush");
+    {
+      MapEditor::Brushes::DrawContext eraserCtx;
+      eraserCtx.brushRegistry = &registry;
+      eraserCtx.brushSettings = &settings;
+      controller.getEraserBrush()->draw(map, eraseTile, eraserCtx);
+    }
+    require(eraseTile->getGround() != nullptr, "normal erase must preserve ground");
+    require(!tileContainsItemId(*eraseTile, 2160), "normal erase must remove plain RAW item");
+    require(tileContainsItemId(*eraseTile, 9002), "normal erase must preserve complex item");
+    require(tileContainsItemId(*eraseTile, registeredBorderId),
+            "normal erase must preserve registered border item");
+    require(eraseTile->hasSpawn() && eraseTile->hasCreature() &&
+                eraseTile->hasFlag(MapEditor::Domain::TileFlag::ProtectionZone) &&
+                eraseTile->getHouseId() == 99 && eraseTile->getHouseExitHouseId() == 99 &&
+                map.getWaypointAt(erasePos) != nullptr &&
+                map.getZoneStore()->hasDataAt(erasePos),
+            "normal erase must preserve spawn/creature/flags/house/exit/waypoint/zones");
+
+    // Ctrl super-undraw removes plain border AND plain ground, preserving complex & metadata.
+    require(controller.eraseBrush(erasePos), "eraser brush super-undraw failed");
+    require(eraseTile->getGround() == nullptr, "super-undraw must remove plain ground");
+    require(!tileContainsItemId(*eraseTile, registeredBorderId),
+            "super-undraw must remove plain border item");
+    require(tileContainsItemId(*eraseTile, 9002), "super-undraw must preserve complex item");
+    require(eraseTile->hasSpawn() && eraseTile->hasCreature() &&
+                eraseTile->hasFlag(MapEditor::Domain::TileFlag::ProtectionZone) &&
+                eraseTile->getHouseId() == 99 && eraseTile->getHouseExitHouseId() == 99 &&
+                map.getWaypointAt(erasePos) != nullptr &&
+                map.getZoneStore()->hasDataAt(erasePos),
+            "super-undraw must preserve spawn/creature/flags/house/exit/waypoint/zones");
+
+    // EraserResolver must rebuild adjacent WallBrush when erasing via AutoborderEngine.
+    {
+      const MapEditor::Domain::Position wA{10, 40, 7};
+      const MapEditor::Domain::Position wB{9, 40, 7};
+      controller.setBrush(groundBrush);
+      require(controller.applyBrush(wA) && controller.applyBrush(wB), "eraser resolver ground failed");
+      controller.setBrush(doorWallBrush);
+      require(controller.applyBrush(wA) && controller.applyBrush(wB), "eraser resolver walls failed");
+      const uint16_t horizBefore = map.getTile(wA)->getItem(0)->getServerId();
+      MapEditor::Services::Autoborder::AutoborderEngine eraserEngine;
+      MapEditor::Services::Autoborder::PlacementIntent eraseIntent;
+      eraseIntent.brush = controller.getEraserBrush();
+      eraseIntent.mode = MapEditor::Services::Autoborder::PlacementMode::Draw;
+      eraseIntent.positions = {wB};
+      eraseIntent.context.brushRegistry = &registry;
+      eraseIntent.context.brushSettings = &settings;
+      auto diffs = eraserEngine.plan(map, eraseIntent);
+      require(!diffs.empty(), "EraserResolver plan must emit diffs");
+      MapEditor::Services::Autoborder::applyTileDiffs(map, std::move(diffs));
+      const auto *afterWall = map.getTile(wA);
+      require(afterWall && afterWall->getItemCount() > 0 &&
+                  afterWall->getItem(0)->getServerId() != horizBefore,
+              "EraserResolver did not rebuild surviving neighbor wall");
+    }
+
+    // Phase 1 RawBrush + TilesetXmlReader validation tests
+    {
+      MapEditor::Domain::ChunkedMap rawMap;
+      rawMap.createNew(16, 16, 1098);
+      MapEditor::Domain::History::HistoryManager rawHist;
+      MapEditor::Services::BrushSettingsService rawSettings;
+      rawSettings.setStandardSize(0);
+      MapEditor::Brushes::BrushController rawCtrl;
+      rawCtrl.initialize(&rawMap, &rawHist, nullptr);
+      rawCtrl.setBrushRegistry(&registry);
+      rawCtrl.setBrushSettingsService(&rawSettings);
+
+      const MapEditor::Domain::Position rPos{4, 4, 7};
+      rawCtrl.setBrush(groundBrush);
+      require(rawCtrl.applyBrush(rPos), "raw reset fixture ground failed");
+      require(rawMap.getTile(rPos)->getGroundBrushId() != MapEditor::Brushes::InvalidBrushId,
+              "fixture ground must have valid groundBrushId");
+      auto *rawGnd = dynamic_cast<MapEditor::Brushes::RawBrush *>(registry.getOrCreateRAWBrush(9101));
+      MapEditor::Domain::ItemType rawGndType;
+      rawGndType.server_id = 9101;
+      rawGndType.client_id = 9101;
+      rawGndType.group = MapEditor::Domain::ItemGroup::Ground;
+      rawGnd->setCachedType(&rawGndType);
+      rawCtrl.setBrush(rawGnd);
+      require(rawCtrl.applyBrush(rPos), "raw ground overwrite failed");
+      require(rawMap.getTile(rPos)->getGroundBrushId() == MapEditor::Brushes::InvalidBrushId,
+              "replacing brushed ground with RAW ground must reset groundBrushId");
+
+      // rawLikeSimone == false stacks top_order == 2 items
+      auto *b2a = dynamic_cast<MapEditor::Brushes::RawBrush *>(registry.getOrCreateRAWBrush(9102));
+      auto *b2b = dynamic_cast<MapEditor::Brushes::RawBrush *>(registry.getOrCreateRAWBrush(9103));
+      MapEditor::Domain::ItemType b2tA, b2tB;
+      b2tA.server_id = 9102; b2tA.client_id = 9102;
+      b2tA.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom; b2tA.always_on_top_order = 2;
+      b2tB.server_id = 9103; b2tB.client_id = 9103;
+      b2tB.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom; b2tB.always_on_top_order = 2;
+      b2a->setCachedType(&b2tA); b2b->setCachedType(&b2tB);
+      rawSettings.setRawLikeSimone(false);
+      rawCtrl.setBrush(b2a);
+      require(rawCtrl.applyBrush(rPos), "b2a apply failed");
+      rawCtrl.setBrush(b2b);
+      require(rawCtrl.applyBrush(rPos), "b2b apply failed");
+      require(tileContainsItemId(*rawMap.getTile(rPos), 9102) &&
+                  tileContainsItemId(*rawMap.getTile(rPos), 9103),
+              "rawLikeSimone=false must stack order-2 items");
+
+      // Multi-tile erase with empty center still erases occupied outer tile
+      const MapEditor::Domain::Position emptyCenter{10, 10, 7};
+      const MapEditor::Domain::Position occupiedOuter{11, 10, 7};
+      auto *rawPlain = dynamic_cast<MapEditor::Brushes::RawBrush *>(registry.getOrCreateRAWBrush(9104));
+      MapEditor::Domain::ItemType rawPlainType;
+      rawPlainType.server_id = 9104; rawPlainType.client_id = 9104;
+      rawPlain->setCachedType(&rawPlainType);
+      rawCtrl.setBrush(rawPlain);
+      rawSettings.setStandardSize(0);
+      require(rawCtrl.applyBrush(occupiedOuter), "outer raw paint failed");
+      rawSettings.setStandardSize(2);
+      require(rawCtrl.eraseBrush(emptyCenter), "multi-tile erase with null center must erase outer tile");
+      require(!tileContainsItemId(*rawMap.getTile(occupiedOuter), 9104),
+              "occupied outer tile was not erased when center was empty");
+
+      // No-op undraw does not mark map changed
+      rawMap.clearChanges();
+      rawPlain->undraw(rawMap, rawMap.getTile(rPos));
+      require(!rawMap.hasChanges(), "RawBrush::undraw no-op must not mark map changed");
+
+      // TilesetXmlReader rejects fromid > toid and id > 65535
+      MapEditor::Brushes::BrushRegistry badReg;
+      MapEditor::Domain::Tileset::TilesetRegistry badTs;
+      MapEditor::IO::TilesetXmlReader badReader(badReg, badTs);
+      const fs::path badPath = tempDir / "bad_ranges.xml";
+      writeTextFile(badPath,
+                    "<tileset name=\"BadRanges\">"
+                    "<item fromid=\"500\" toid=\"400\"/><item id=\"70000\"/><item id=\"1000\"/>"
+                    "</tileset>");
+      require(badReader.loadTilesetFile(badPath), "bad_ranges tileset load failed");
+      auto *loadedBad = badTs.getTileset("BadRanges");
+      require(loadedBad != nullptr && loadedBad->size() == 1,
+              "TilesetXmlReader must reject fromid>toid and id>65535");
+    }
 
     const fs::path housesXml = tempDir / "houses.xml";
     require(MapEditor::IO::HouseXmlWriter::write(housesXml, map),

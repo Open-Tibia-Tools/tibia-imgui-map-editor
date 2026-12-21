@@ -153,13 +153,40 @@
             "terrain/autoborder interaction did not create border items");
 
     const MapEditor::Domain::Position optionalPos{22, 20, 7};
+    const MapEditor::Domain::Position optionalNeighborPos{22, 19, 7};
+    const MapEditor::Domain::Position optionalVoidPos{23, 19, 7};
+    const MapEditor::Domain::Position isolatedPos{25, 25, 7};
     auto *optionalGroundBrush =
-        findBrush(registry, "wooden floor", MapBrushType::Ground);
-    require(optionalGroundBrush != nullptr,
-            "optional-border ground brush lookup failed");
+        findBrush(registry, "mountain", MapBrushType::Ground);
+    require(optionalGroundBrush != nullptr &&
+                dynamic_cast<MapEditor::Brushes::GroundBrush *>(optionalGroundBrush)
+                    ->hasOptionalBorderRule(),
+            "optional-border ground brush (mountain) lookup failed");
+
+    controller.activateOptionalBorderBrush();
+    require(!controller.getOptionalBorderBrush()->canDraw(map, isolatedPos),
+            "optional border canDraw must return false with no optional neighbor");
+
     controller.setBrush(optionalGroundBrush);
+    require(controller.applyBrush(optionalNeighborPos),
+            "optional-border neighbor ground paint failed");
+    require(!controller.getOptionalBorderBrush()->canDraw(map, optionalNeighborPos),
+            "optional border canDraw must return false on self-optional ground");
+    require(controller.getOptionalBorderBrush()->canDraw(map, optionalVoidPos),
+            "optional border canDraw must return true on void adjacent to optional ground");
+    {
+      auto optProvider = previewFactory.createProvider(
+          controller.getOptionalBorderBrush(), &settings, &map, &registry);
+      require(optProvider != nullptr && optProvider->isActive(),
+              "optional border preview provider missing");
+      optProvider->updateCursorPosition(optionalVoidPos);
+      require(!optProvider->getTiles().empty(),
+              "optional border AutoborderBrushPreviewProvider must emit preview tiles");
+    }
+
+    controller.setBrush(groundBrush);
     require(controller.applyBrush(optionalPos),
-            "optional-border ground paint failed");
+            "optional-border center ground paint failed");
     auto *optionalTile = map.getTile(optionalPos);
     require(optionalTile != nullptr && optionalTile->hasGround(),
             "optional-border test tile has no ground");
