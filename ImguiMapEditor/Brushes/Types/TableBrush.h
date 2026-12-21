@@ -34,6 +34,9 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile, bool autoBorder);
   bool ownsItem(const Domain::Item *item) const override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 

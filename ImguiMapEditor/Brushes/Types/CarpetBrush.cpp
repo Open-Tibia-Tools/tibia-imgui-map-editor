@@ -43,11 +43,23 @@ void CarpetBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
 }
 
 void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  undraw(map, tile, true);
+}
+
+void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                         const DrawContext &ctx) {
+  undraw(map, tile, !ctx.brushSettings || ctx.brushSettings->getAutoBorder());
+}
+
+void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                         bool autoBorder) {
   if (!tile) {
     return;
   }
   eraseFromTile(*tile);
-  rebuildAround(map, tile->getPosition());
+  if (autoBorder) {
+    rebuildAround(map, tile->getPosition());
+  }
   map.markChanged();
 }
 
@@ -69,8 +81,7 @@ void CarpetBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
 
 void CarpetBrush::addAlignedItem(EdgeType align, uint16_t itemId,
                                  uint32_t chance) {
-  itemsByEdge_[static_cast<size_t>(align)].emplace_back(itemId,
-                                                        chance == 0 ? 1u : chance);
+  itemsByEdge_[static_cast<size_t>(align)].emplace_back(itemId, chance);
   ownedItemIds_.insert(itemId);
   registry_.registerItemBinding(itemId, this);
   if (lookId_ == 0) {
@@ -79,14 +90,46 @@ void CarpetBrush::addAlignedItem(EdgeType align, uint16_t itemId,
 }
 
 uint16_t CarpetBrush::getPreviewItemId() const {
-  const auto center = selectItem(EdgeType::Center);
-  return center != 0 ? center : lookId_;
+  const auto &centerItems = itemsByEdge_[static_cast<size_t>(EdgeType::Center)];
+  if (!centerItems.empty() && centerItems.front().first != 0) {
+    return centerItems.front().first;
+  }
+  if (lookId_ != 0) {
+    return static_cast<uint16_t>(lookId_);
+  }
+  for (size_t i = 1; i < kEdgeTypeCount; ++i) {
+    if (!itemsByEdge_[i].empty() && itemsByEdge_[i].front().first != 0) {
+      return itemsByEdge_[i].front().first;
+    }
+  }
+  return 0;
+}
+
+bool CarpetBrush::isAnyCarpetItem(const Domain::Item *item) const {
+  if (!item) {
+    return false;
+  }
+  if (ownsItem(item)) {
+    return true;
+  }
+  for (auto *brush :
+       registry_.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
+    if (brush && brush->getType() == BrushType::Carpet) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void CarpetBrush::eraseAnyCarpetFromTile(Domain::Tile &tile) const {
+  tile.removeItemsIf(
+      [this](const Domain::Item *item) { return isAnyCarpetItem(item); });
 }
 
 void CarpetBrush::placeCenterTile(Domain::Tile &tile,
                                   const DrawContext &ctx) const {
-  eraseFromTile(tile);
-  const auto centerId = selectItem(EdgeType::Center, ctx.rng);
+  eraseAnyCarpetFromTile(tile);
+  const auto centerId = selectItemWithFallback(EdgeType::Center, ctx.rng);
   if (centerId != 0) {
     tile.addItem(Types::createTypedItem(ctx, centerId));
   }
@@ -98,9 +141,32 @@ void CarpetBrush::eraseFromTile(Domain::Tile &tile) const {
 
 void CarpetBrush::rebuildAround(Domain::ChunkedMap &map,
                                 const Domain::Position &center) const {
+  std::vector<const CarpetBrush *> carpets;
   for (int dy = -1; dy <= 1; ++dy) {
     for (int dx = -1; dx <= 1; ++dx) {
-      rebuildTile(map, {center.x + dx, center.y + dy, center.z});
+      const Domain::Position pos{center.x + dx, center.y + dy, center.z};
+      const auto *tile = map.getTile(pos);
+      if (!tile) {
+        continue;
+      }
+      carpets.clear();
+      carpets.push_back(this);
+      for (const auto &item : tile->getItems()) {
+        if (!item) {
+          continue;
+        }
+        for (auto *b : registry_.getBrushesForItem(
+                 static_cast<uint16_t>(item->getServerId()))) {
+          if (const auto *cb = dynamic_cast<const CarpetBrush *>(b);
+              cb && std::find(carpets.begin(), carpets.end(), cb) ==
+                        carpets.end()) {
+            carpets.push_back(cb);
+          }
+        }
+      }
+      for (const auto *cb : carpets) {
+        cb->rebuildTile(map, pos);
+      }
     }
   }
 }
@@ -109,6 +175,24 @@ uint16_t CarpetBrush::selectItem(EdgeType align, std::mt19937 *rng) const {
   return Helpers::selectWeightedItem(
       itemsByEdge_[static_cast<size_t>(align)],
       rng ? *rng : registry_.getRng());
+}
+
+uint16_t CarpetBrush::selectItemWithFallback(EdgeType align,
+                                             std::mt19937 *rng) const {
+  if (const auto id = selectItem(align, rng); id != 0) {
+    return id;
+  }
+  if (align != EdgeType::Center) {
+    if (const auto id = selectItem(EdgeType::Center, rng); id != 0) {
+      return id;
+    }
+  }
+  for (size_t i = 1; i < kEdgeTypeCount; ++i) {
+    if (const auto id = selectItem(static_cast<EdgeType>(i), rng); id != 0) {
+      return id;
+    }
+  }
+  return 0;
 }
 
 std::vector<CarpetBrush::PlannedItem>
@@ -139,9 +223,10 @@ CarpetBrush::planTile(const Domain::ChunkedMap &map,
   }
 
   // RME's fallback: if the lookup produced nothing useful, default to a
-  // center item so the tile is never empty when it should hold carpet.
+  // center item (or first non-empty slot) so the tile is never wiped.
   if (plan.empty()) {
-    if (const auto id = selectItem(EdgeType::Center, rng); id != 0) {
+    if (const auto id = selectItemWithFallback(EdgeType::Center, rng);
+        id != 0) {
       plan.push_back(PlannedItem{.itemId = id, .alignment = EdgeType::Center});
     }
   }
@@ -151,6 +236,9 @@ CarpetBrush::planTile(const Domain::ChunkedMap &map,
 
 void CarpetBrush::applyTilePlan(Domain::Tile &tile,
                                 const std::vector<PlannedItem> &plan) const {
+  if (plan.empty()) {
+    return;
+  }
   auto ownedItems = Helpers::collectOwnedItems(tile, *this);
   const auto ownerBrushId = registry_.getBrushId(this);
 

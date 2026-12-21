@@ -41,6 +41,9 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile, bool autoBorder);
   bool ownsItem(const Domain::Item *item) const override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
@@ -49,6 +52,8 @@ public:
 
   void placeCenterTile(Domain::Tile &tile, const DrawContext &ctx) const;
   void eraseFromTile(Domain::Tile &tile) const;
+  void eraseAnyCarpetFromTile(Domain::Tile &tile) const;
+  [[nodiscard]] bool isAnyCarpetItem(const Domain::Item *item) const;
   void rebuildAround(Domain::ChunkedMap &map,
                      const Domain::Position &center) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
@@ -93,6 +98,8 @@ public:
 
 private:
   uint16_t selectItem(EdgeType align, std::mt19937 *rng = nullptr) const;
+  uint16_t selectItemWithFallback(EdgeType align,
+                                  std::mt19937 *rng = nullptr) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 
   BrushRegistry &registry_;

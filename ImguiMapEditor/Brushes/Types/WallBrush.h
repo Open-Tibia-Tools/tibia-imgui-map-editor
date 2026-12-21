@@ -37,6 +37,8 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
   bool ownsItem(const Domain::Item *item) const override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
   void collectDoorItemIds(DoorType type, std::vector<uint16_t> &out) const;
@@ -56,11 +58,7 @@ public:
                    std::mt19937 *rng = nullptr) const;
   DirectPlacementResult placeWallTile(Domain::Tile &tile,
                                       const DrawContext &ctx) const;
-  void eraseFromTile(Domain::Tile &tile) const;
-  std::vector<Services::Preview::PreviewTileData>
-  buildPreviewTiles(const Domain::ChunkedMap &map,
-                    const Domain::Position &anchor,
-                    std::span<const std::pair<int, int>> offsets) const;
+  bool eraseFromTile(Domain::Tile &tile) const;
 
   [[nodiscard]] std::optional<uint16_t>
   previewDoorItem(const Domain::Tile &tile, DoorType type, bool open,
@@ -69,14 +67,16 @@ public:
                     bool preferLocked) const;
   bool applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile, DoorType type,
                  bool open, bool preferLocked,
-                 BrushId ownerBrushId = InvalidBrushId) const;
+                 BrushId ownerBrushId = InvalidBrushId,
+                 bool autoAssignDoorId = false) const;
   bool removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                   const Domain::Item *preferredItem = nullptr) const;
   bool switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                   const Domain::Item *preferredItem,
                   bool preferLocked) const;
   std::optional<WallAlign> getAlignmentForItem(uint16_t itemId) const;
-  uint16_t getWallItemForAlign(WallAlign align) const;
+  uint16_t getWallItemForAlign(WallAlign align,
+                               std::mt19937 *rng = nullptr) const;
   std::optional<uint16_t> findNextWallVariant(uint16_t currentItemId) const;
   std::optional<DoorNode> getDoorItemForAlign(WallAlign align, DoorType type,
                                               bool open,
@@ -105,6 +105,7 @@ public:
   static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,
                                                    BrushRegistry &registry);
   bool connectsTo(const IBrush *brush) const;
+  [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const;
   const std::unordered_set<uint16_t> &getWallHateMeItems() const {
     return wallHateMeItems_;
   }
@@ -146,7 +147,9 @@ private:
 
   void updateConsecutiveDecorations(
       Domain::Tile &tile, Domain::Item *baseItem,
-      const std::function<uint16_t(const WallBrush &, const Domain::Item &)> &resolveItemId) const;
+      const std::function<std::optional<uint16_t>(const WallBrush &,
+                                                  const Domain::Item &)>
+          &resolveItemId) const;
 
   bool isWallGroupItem(uint16_t itemId) const;
   std::optional<WallAlign> findAlignmentForItem(uint16_t itemId) const;

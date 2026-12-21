@@ -41,7 +41,7 @@ EdgeType parseEdgeName(std::string_view name) {
 // TableAlign Conversions
 // ═══════════════════════════════════════════════════════════════════════════
 
-TableAlign parseTableAlign(std::string_view name) {
+std::optional<TableAlign> tryParseTableAlign(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, TableAlign>, 7> kMap = {{
       {"alone", TableAlign::Alone},
       {"east", TableAlign::East},
@@ -55,7 +55,11 @@ TableAlign parseTableAlign(std::string_view name) {
       [](const auto& entry, std::string_view key) { return entry.first < key; });
   if (it != kMap.end() && it->first == name) return it->second;
   spdlog::warn("[BrushEnums] Unknown table align: {}", name);
-  return TableAlign::Alone;
+  return std::nullopt;
+}
+
+TableAlign parseTableAlign(std::string_view name) {
+  return tryParseTableAlign(name).value_or(TableAlign::Alone);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

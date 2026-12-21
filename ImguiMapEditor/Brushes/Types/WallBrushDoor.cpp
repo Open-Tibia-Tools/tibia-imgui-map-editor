@@ -3,14 +3,48 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include <algorithm>
+#include <array>
 #include <functional>
 
 namespace MapEditor::Brushes {
 
 namespace {
+
+bool isRealDoorType(DoorType type) noexcept {
+  return type == DoorType::Normal || type == DoorType::NormalAlt ||
+         type == DoorType::Locked || type == DoorType::Quest ||
+         type == DoorType::Magic;
+}
+
+uint8_t findEmptyDoorId(const Domain::ChunkedMap &map,
+                        const Domain::House &house) {
+  std::array<bool, 256> used{};
+  used[0] = true;
+  for (const auto &pos : house.tiles) {
+    const auto *t = map.getTile(pos);
+    if (!t) {
+      continue;
+    }
+    for (const auto &item : t->getItems()) {
+      if (item) {
+        const uint32_t did = item->getDoorId();
+        if (did > 0 && did < used.size()) {
+          used[did] = true;
+        }
+      }
+    }
+  }
+  for (size_t id = 1; id < used.size(); ++id) {
+    if (!used[id]) {
+      return static_cast<uint8_t>(id);
+    }
+  }
+  return 0;
+}
 
 Domain::Item *resolveDoorItem(Domain::Tile &tile,
                               const Domain::Item *preferredItem,
@@ -110,10 +144,8 @@ bool WallBrush::canApplyDoor(const Domain::Tile &tile, DoorType type, bool open,
 
 bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                           DoorType type, bool open, bool preferLocked,
-                          BrushId ownerBrushId) const {
-  const auto pos = tile.getPosition();
-  const auto resolvedOwnerBrushId =
-      ownerBrushId != InvalidBrushId ? ownerBrushId : registry_.getBrushId(this);
+                          BrushId ownerBrushId,
+                          bool autoAssignDoorId) const {
   auto *baseWallItem = [&]() -> Domain::Item * {
     Domain::Item *fallback = nullptr;
     for (const auto &item : tile.getItems()) {
@@ -234,14 +266,39 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
     }
   }
 
-  Types::updateItemVisuals(*baseWallItem, registry_,
-                           static_cast<uint16_t>(baseDoor->getItem()),
-                           resolvedOwnerBrushId);
+  const auto targetBrushId =
+      ownerBrushId != InvalidBrushId
+          ? ownerBrushId
+          : (baseWallItem->getOwnerBrushId() != InvalidBrushId
+                 ? baseWallItem->getOwnerBrushId()
+                 : registry_.getBrushId(this));
+  const auto newDoorItemId = static_cast<uint16_t>(baseDoor->getItem());
+  const bool itemChanged =
+      baseWallItem->getServerId() != newDoorItemId ||
+      baseWallItem->getOwnerBrushId() != targetBrushId;
+  if (itemChanged) {
+    Types::updateItemVisuals(*baseWallItem, registry_, newDoorItemId,
+                             targetBrushId);
+  }
+
+  bool doorIdAssigned = false;
+  if (autoAssignDoorId && tile.isHouseTile() && isRealDoorType(type) &&
+      baseWallItem->getDoorId() == 0) {
+    if (auto *house = const_cast<Domain::ChunkedMap &>(map).getHouse(
+            tile.getHouseId())) {
+      if (const uint8_t freeDoorId = findEmptyDoorId(map, *house);
+          freeDoorId != 0) {
+        baseWallItem->setDoorId(freeDoorId);
+        doorIdAssigned = true;
+      }
+    }
+  }
 
   updateConsecutiveDecorations(
       tile, baseWallItem,
       [alignment = *alignment, type, open, preferLocked](
-          const WallBrush &decorationBrush, const Domain::Item &) -> uint16_t {
+          const WallBrush &decorationBrush, const Domain::Item &)
+          -> std::optional<uint16_t> {
         if (const auto decorationDoor =
                 decorationBrush.getDoorItemForAlign(alignment, type, open,
                                                     preferLocked);
@@ -249,12 +306,15 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
           return static_cast<uint16_t>(decorationDoor->getItem());
         }
 
-        return 0;
+        return std::nullopt;
       });
 
-  tile.markDirty();
-  map.markChanged();
-  return true;
+  if (itemChanged || doorIdAssigned) {
+    tile.markDirty();
+    map.markChanged();
+    return true;
+  }
+  return false;
 }
 
 bool WallBrush::removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
@@ -284,8 +344,9 @@ bool WallBrush::removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   updateConsecutiveDecorations(
       tile, targetItem,
       [alignment](const WallBrush &decorationBrush,
-                  const Domain::Item &) -> uint16_t {
-        return decorationBrush.getWallItemForAlign(alignment);
+                  const Domain::Item &) -> std::optional<uint16_t> {
+        const auto id = decorationBrush.getWallItemForAlign(alignment);
+        return id != 0 ? std::optional<uint16_t>(id) : std::nullopt;
       });
 
   tile.markDirty();
@@ -322,7 +383,8 @@ bool WallBrush::switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   updateConsecutiveDecorations(
       tile, targetItem,
       [alignment, replacement, preferLocked](const WallBrush &decorationBrush,
-                                             const Domain::Item &) -> uint16_t {
+                                             const Domain::Item &)
+          -> std::optional<uint16_t> {
         if (const auto decorationDoor =
                 decorationBrush.getDoorItemForAlign(alignment, replacement->type,
                                                     replacement->isOpen,
@@ -331,7 +393,7 @@ bool WallBrush::switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
           return static_cast<uint16_t>(decorationDoor->getItem());
         }
 
-        return 0;
+        return std::nullopt;
       });
 
   tile.markDirty();
@@ -373,7 +435,7 @@ std::optional<DoorNode> WallBrush::selectDoorItem(WallAlign align,
       }
 
       const int rank = (door.isOpen == open)
-                           ? ((!preferLocked || door.isLocked) ? 3 : 2)
+                           ? ((open || door.isLocked == preferLocked) ? 3 : 2)
                            : 1;
       if (rank > bestRank) {
         bestMatch = door;

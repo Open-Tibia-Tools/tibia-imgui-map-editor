@@ -17,6 +17,8 @@ public:
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
+  [[nodiscard]] bool canUndraw(const Domain::ChunkedMap &map,
+                               const Domain::Position &pos) const;
 
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;

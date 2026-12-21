@@ -13,29 +13,90 @@
 #include <cctype>
 #include <functional>
 #include <unordered_set>
-#include <iostream>
 
 namespace MapEditor::Brushes {
 
 extern const std::array<std::tuple<int, int, WallNeighbor>, 4> kWallNeighbors;
 
+void WallBrush::updateConsecutiveDecorations(
+    Domain::Tile &tile, Domain::Item *baseItem,
+    const std::function<std::optional<uint16_t>(const WallBrush &,
+                                                const Domain::Item &)>
+        &resolveItemId) const {
+  if (!baseItem) {
+    return;
+  }
+
+  size_t baseIndex = tile.getItemCount();
+  for (size_t index = 0; index < tile.getItemCount(); ++index) {
+    if (tile.getItem(index) == baseItem) {
+      baseIndex = index;
+      break;
+    }
+  }
+  if (baseIndex == tile.getItemCount()) {
+    return;
+  }
+
+  std::vector<const Domain::Item *> itemsToRemove;
+  for (size_t index = baseIndex + 1; index < tile.getItemCount(); ++index) {
+    auto *item = tile.getItem(index);
+    if (!item) {
+      continue;
+    }
+    const auto *decorationBrush =
+        WallBrush::resolveWallBrushForItem(*item, registry_);
+    if (!decorationBrush ||
+        decorationBrush->getType() != BrushType::WallDecoration) {
+      break;
+    }
+    const auto itemId = resolveItemId(*decorationBrush, *item);
+    if (!itemId.has_value()) {
+      continue;
+    }
+    if (*itemId != 0) {
+      const auto ownerBrushId = item->getOwnerBrushId() != InvalidBrushId
+                                    ? item->getOwnerBrushId()
+                                    : registry_.getBrushId(decorationBrush);
+      Types::updateItemVisuals(*item, registry_, *itemId, ownerBrushId);
+      continue;
+    }
+    itemsToRemove.push_back(item);
+  }
+
+  if (!itemsToRemove.empty()) {
+    tile.removeItemsIf([&itemsToRemove](const Domain::Item *item) {
+      return std::find(itemsToRemove.begin(), itemsToRemove.end(), item) !=
+             itemsToRemove.end();
+    });
+  }
+}
+
 void WallBrush::rebuildTile(Domain::ChunkedMap &map,
                             const Domain::Position &pos,
                             std::mt19937 *rng) const {
+  if (getType() == BrushType::WallDecoration) {
+    return;
+  }
+
   auto *tile = map.getTile(pos);
   if (!tile || !tileHasWallGroup(tile)) {
     return;
   }
 
-  DoorType currentDoorType = DoorType::Undefined;
-  bool isOpen = false;
-  bool isLocked = false;
-  std::optional<WallAlign> currentAlignment;
-  BrushId currentOwnerBrushId = registry_.getBrushId(this);
-  Domain::Item *baseItem = nullptr;
-  std::vector<Domain::Item *> duplicateBaseItems;
+  struct BaseWallEntry {
+    Domain::Item *item = nullptr;
+    const WallBrush *brush = nullptr;
+    DoorType doorType = DoorType::Undefined;
+    bool isOpen = false;
+    bool isLocked = false;
+    std::optional<WallAlign> alignment;
+    BrushId ownerBrushId = InvalidBrushId;
+  };
+
+  std::vector<BaseWallEntry> baseWalls;
   for (const auto &item : tile->getItems()) {
-    if (!item) {
+    if (!item || isWallHateMeItem(static_cast<uint16_t>(item->getServerId()))) {
       continue;
     }
 
@@ -45,133 +106,137 @@ void WallBrush::rebuildTile(Domain::ChunkedMap &map,
       continue;
     }
 
-    if (!baseItem) {
-      baseItem = item.get();
-      currentAlignment = findAlignmentForItem(item->getServerId());
-    } else {
-      duplicateBaseItems.push_back(item.get());
+    const auto itemId = static_cast<uint16_t>(item->getServerId());
+    auto align = itemBrush->findAlignmentForItem(itemId);
+    if (!align.has_value()) {
+      align = findAlignmentForItem(itemId);
+    }
+    if (align == WallAlign::Untouchable) {
+      continue;
     }
 
-    if (const auto door = findDoorForItem(item->getServerId())) {
-      currentDoorType = door->type;
-      isOpen = door->isOpen;
-      isLocked = door->isLocked;
-      currentAlignment = door->alignment;
-      if (item->getOwnerBrushId() != InvalidBrushId) {
-        currentOwnerBrushId = item->getOwnerBrushId();
-      }
+    BaseWallEntry entry;
+    entry.item = item.get();
+    entry.brush = itemBrush;
+    entry.alignment = align;
+    entry.ownerBrushId = item->getOwnerBrushId() != InvalidBrushId
+                             ? item->getOwnerBrushId()
+                             : registry_.getBrushId(itemBrush);
+
+    auto door = itemBrush->findDoorForItem(itemId);
+    if (!door.has_value()) {
+      door = findDoorForItem(itemId);
     }
+    if (door.has_value()) {
+      entry.doorType = door->type;
+      entry.isOpen = door->isOpen;
+      entry.isLocked = door->isLocked;
+      entry.alignment = door->alignment;
+    }
+    baseWalls.push_back(entry);
   }
 
-  if (!baseItem) {
+  if (baseWalls.empty()) {
     return;
-  }
-
-  if (pos == Domain::Position{118, 27, 7}) {
-    std::cout << "[DEBUG] rebuildTile called on (118, 27, 7)\n";
   }
 
   // Compute neighbor bitmask (same encoding as RME: N=1, W=2, E=4, S=8)
   WallNeighbor neighbors = WallNeighbor::None;
   for (const auto &[dx, dy, bit] : kWallNeighbors) {
     const auto *neighborTile = map.getTile(pos.x + dx, pos.y + dy, pos.z);
-    const bool hasWall = tileHasWallGroup(neighborTile);
-    if (pos == Domain::Position{118, 27, 7}) {
-      std::cout << "  Neighbor dx=" << dx << " dy=" << dy << " hasWall=" << hasWall << "\n";
-    }
-    if (hasWall) {
+    if (tileHasWallGroup(neighborTile)) {
       neighbors |= bit;
     }
   }
 
   // Two-pass alignment: try full table first, then half table (RME parity)
-  static const Services::Brushes::WallLookupService lookupService;
+  const Services::Brushes::WallLookupService lookupService;
   const auto fullAlign = lookupService.getFullType(neighbors);
   const auto halfAlign = lookupService.getHalfType(neighbors);
 
-  auto resolvedAlignment = fullAlign;
-  uint16_t replacementId = 0;
+  bool anyDirty = false;
+  for (const auto &entry : baseWalls) {
+    const WallBrush *targetBrush = entry.brush ? entry.brush : this;
+    auto resolvedAlignment = fullAlign;
+    uint16_t replacementId = 0;
 
-  if (currentDoorType != DoorType::Undefined) {
-    if (currentAlignment && (*currentAlignment == fullAlign || *currentAlignment == halfAlign) && baseItem) {
-      replacementId = baseItem->getServerId();
-      resolvedAlignment = *currentAlignment;
-    } else {
-      if (currentAlignment) {
-        if (const auto door =
-                selectDoorItem(*currentAlignment, currentDoorType, isOpen, isLocked)) {
-          replacementId = static_cast<uint16_t>(door->getItem());
-          resolvedAlignment = *currentAlignment;
+    if (entry.doorType != DoorType::Undefined) {
+      if (entry.alignment &&
+          (*entry.alignment == fullAlign || *entry.alignment == halfAlign)) {
+        replacementId = static_cast<uint16_t>(entry.item->getServerId());
+        resolvedAlignment = *entry.alignment;
+      } else {
+        if (entry.alignment) {
+          if (const auto door = targetBrush->selectDoorItem(
+                  *entry.alignment, entry.doorType, entry.isOpen,
+                  entry.isLocked)) {
+            replacementId = static_cast<uint16_t>(door->getItem());
+            resolvedAlignment = *entry.alignment;
+          }
         }
-      }
-
-      if (replacementId == 0) {
-        if (const auto door =
-                selectDoorItem(fullAlign, currentDoorType, isOpen, isLocked)) {
-          replacementId = static_cast<uint16_t>(door->getItem());
-          resolvedAlignment = fullAlign;
+        if (replacementId == 0) {
+          if (const auto door = targetBrush->selectDoorItem(
+                  fullAlign, entry.doorType, entry.isOpen, entry.isLocked)) {
+            replacementId = static_cast<uint16_t>(door->getItem());
+            resolvedAlignment = fullAlign;
+          }
         }
-      }
-
-      // Half table fallback for doors
-      if (replacementId == 0 && halfAlign != fullAlign) {
-        if (const auto door =
-                selectDoorItem(halfAlign, currentDoorType, isOpen, isLocked)) {
-          replacementId = static_cast<uint16_t>(door->getItem());
-          resolvedAlignment = halfAlign;
+        if (replacementId == 0 && halfAlign != fullAlign) {
+          if (const auto door = targetBrush->selectDoorItem(
+                  halfAlign, entry.doorType, entry.isOpen, entry.isLocked)) {
+            replacementId = static_cast<uint16_t>(door->getItem());
+            resolvedAlignment = halfAlign;
+          }
         }
       }
     }
-  }
 
-  // Wall item selection with two-pass fallback
-  if (replacementId == 0) {
-    replacementId = selectWallItem(fullAlign, rng);
-    resolvedAlignment = fullAlign;
-  }
-  if (replacementId == 0 && halfAlign != fullAlign) {
-    replacementId = selectWallItem(halfAlign, rng);
-    resolvedAlignment = halfAlign;
-  }
-  if (replacementId == 0) {
-    replacementId = selectWallItem(WallAlign::Horizontal, rng);
-    resolvedAlignment = WallAlign::Horizontal;
-  }
+    if (replacementId == 0) {
+      replacementId = targetBrush->selectWallItem(fullAlign, rng);
+      resolvedAlignment = fullAlign;
+    }
+    if (replacementId == 0 && halfAlign != fullAlign) {
+      replacementId = targetBrush->selectWallItem(halfAlign, rng);
+      resolvedAlignment = halfAlign;
+    }
+    if (replacementId == 0) {
+      replacementId = targetBrush->selectWallItem(WallAlign::Horizontal, rng);
+      resolvedAlignment = WallAlign::Horizontal;
+    }
 
-  if (replacementId == 0) {
-    return;
-  }
+    if (replacementId == 0) {
+      continue;
+    }
 
-  Types::updateItemVisuals(*baseItem, registry_, replacementId,
-                           currentOwnerBrushId);
+    if (entry.item->getServerId() != replacementId ||
+        entry.item->getOwnerBrushId() != entry.ownerBrushId) {
+      Types::updateItemVisuals(*entry.item, registry_, replacementId,
+                               entry.ownerBrushId);
+      anyDirty = true;
+    }
 
-  updateConsecutiveDecorations(
-      *tile, baseItem,
-      [resolvedAlignment, currentDoorType, isOpen, isLocked](
-          const WallBrush &decorationBrush, const Domain::Item &) -> uint16_t {
-        if (currentDoorType != DoorType::Undefined) {
-          if (const auto decorationDoor =
-                  decorationBrush.getDoorItemForAlign(resolvedAlignment,
-                                                      currentDoorType, isOpen,
-                                                      isLocked);
-              decorationDoor.has_value()) {
-            return static_cast<uint16_t>(decorationDoor->getItem());
+    targetBrush->updateConsecutiveDecorations(
+        *tile, entry.item,
+        [resolvedAlignment, doorType = entry.doorType, isOpen = entry.isOpen,
+         isLocked = entry.isLocked](const WallBrush &decorationBrush,
+                                    const Domain::Item &)
+            -> std::optional<uint16_t> {
+          if (doorType != DoorType::Undefined) {
+            if (const auto decorationDoor =
+                    decorationBrush.getDoorItemForAlign(
+                        resolvedAlignment, doorType, isOpen, isLocked);
+                decorationDoor.has_value()) {
+              return static_cast<uint16_t>(decorationDoor->getItem());
+            }
+            return std::nullopt;
           }
-
-          return 0;
-        }
-
-        return decorationBrush.getWallItemForAlign(resolvedAlignment);
-      });
-
-  if (!duplicateBaseItems.empty()) {
-    tile->removeItemsIf([&duplicateBaseItems](const Domain::Item *item) {
-      return std::find(duplicateBaseItems.begin(), duplicateBaseItems.end(),
-                       item) != duplicateBaseItems.end();
-    });
+          return decorationBrush.getWallItemForAlign(resolvedAlignment);
+        });
   }
 
-  tile->markDirty();
+  if (anyDirty) {
+    tile->markDirty();
+  }
 }
 
 bool WallBrush::connectsTo(const IBrush *brush) const {
@@ -182,11 +247,6 @@ bool WallBrush::connectsTo(const IBrush *brush) const {
   const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
   if (!wallBrush) {
     return false;
-  }
-
-  // Wall decoration brushes connect to any wall brush
-  if (getType() == BrushType::WallDecoration || wallBrush->getType() == BrushType::WallDecoration) {
-    return true;
   }
 
   // Redirect friends (bidirectional)
@@ -207,19 +267,21 @@ bool WallBrush::tileHasWallGroup(const Domain::Tile *tile) const {
     return false;
   }
 
+  bool found = false;
   for (const auto &item : tile->getItems()) {
     if (!item) {
       continue;
     }
-    // WallHateMe items break wall connections
-    if (wallHateMeItems_.contains(item->getServerId())) {
-      continue;
+    const auto itemId = static_cast<uint16_t>(item->getServerId());
+    // WallHateMe items break wall connections across the whole tile
+    if (isWallHateMeItem(itemId)) {
+      return false;
     }
-    if (isWallGroupItem(item->getServerId())) {
-      return true;
+    if (isWallGroupItem(itemId)) {
+      found = true;
     }
   }
-  return false;
+  return found;
 }
 
 } // namespace MapEditor::Brushes

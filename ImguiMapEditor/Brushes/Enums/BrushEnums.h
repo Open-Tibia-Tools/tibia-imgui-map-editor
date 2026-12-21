@@ -9,6 +9,7 @@
 
 #include "Utils/EnumFlags.h"
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -174,6 +175,7 @@ EdgeType parseEdgeName(std::string_view name);
 /**
  * Parse table alignment from XML attribute to TableAlign.
  */
+std::optional<TableAlign> tryParseTableAlign(std::string_view name);
 TableAlign parseTableAlign(std::string_view name);
 
 /**

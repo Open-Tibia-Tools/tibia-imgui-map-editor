@@ -43,11 +43,23 @@ void TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
 }
 
 void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  undraw(map, tile, true);
+}
+
+void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                        const DrawContext &ctx) {
+  undraw(map, tile, !ctx.brushSettings || ctx.brushSettings->getAutoBorder());
+}
+
+void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                        bool autoBorder) {
   if (!tile) {
     return;
   }
   eraseFromTile(*tile);
-  rebuildAround(map, tile->getPosition());
+  if (autoBorder) {
+    rebuildAround(map, tile->getPosition());
+  }
   map.markChanged();
 }
 
@@ -69,8 +81,7 @@ void TableBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
 
 void TableBrush::addAlignedItem(TableAlign align, uint16_t itemId,
                                 uint32_t chance) {
-  itemsByAlign_[static_cast<size_t>(align)].emplace_back(itemId,
-                                                         chance == 0 ? 1u : chance);
+  itemsByAlign_[static_cast<size_t>(align)].emplace_back(itemId, chance);
   ownedItemIds_.insert(itemId);
   registry_.registerItemBinding(itemId, this);
   if (lookId_ == 0) {
@@ -79,8 +90,19 @@ void TableBrush::addAlignedItem(TableAlign align, uint16_t itemId,
 }
 
 uint16_t TableBrush::getPreviewItemId() const {
-  const auto horizontal = selectItem(TableAlign::Horizontal);
-  return horizontal != 0 ? horizontal : lookId_;
+  const auto &horiz = itemsByAlign_[static_cast<size_t>(TableAlign::Horizontal)];
+  if (!horiz.empty() && horiz.front().first != 0) {
+    return horiz.front().first;
+  }
+  if (lookId_ != 0) {
+    return static_cast<uint16_t>(lookId_);
+  }
+  for (size_t i = 0; i < kTableAlignCount; ++i) {
+    if (!itemsByAlign_[i].empty() && itemsByAlign_[i].front().first != 0) {
+      return itemsByAlign_[i].front().first;
+    }
+  }
+  return 0;
 }
 
 void TableBrush::placeAloneTile(Domain::Tile &tile,

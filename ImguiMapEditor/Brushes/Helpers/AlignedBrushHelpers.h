@@ -93,8 +93,7 @@ collectOwnedItems(Domain::Tile &tile, const IBrush &brush) {
 
 /**
  * Pick a weighted-random item id from a list of (id, weight) pairs.
- * Treats a 0 weight as weight 1 (matches the existing CarpetBrush/TableBrush
- * behaviour). Returns 0 if the list is empty.
+ * Entries with weight 0 are skipped (returns 0 if no positive weight exists).
  */
 [[nodiscard]] inline uint16_t
 selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items, std::mt19937 &rng) {
@@ -102,12 +101,21 @@ selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items, std:
     return 0;
   }
   std::vector<uint32_t> weights;
+  std::vector<uint16_t> ids;
   weights.reserve(items.size());
-  for (const auto &[_, w] : items) {
-    weights.push_back(w == 0 ? 1u : w);
+  ids.reserve(items.size());
+  for (const auto &[id, w] : items) {
+    if (w == 0) {
+      continue;
+    }
+    weights.push_back(w);
+    ids.push_back(id);
+  }
+  if (weights.empty()) {
+    return 0;
   }
   const auto index = WeightedSelection::select(rng, weights);
-  return index ? items[*index].first : items.front().first;
+  return index ? ids[*index] : ids.front();
 }
 
 } // namespace MapEditor::Brushes::Helpers

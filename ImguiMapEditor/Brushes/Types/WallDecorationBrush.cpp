@@ -6,60 +6,124 @@
 
 namespace MapEditor::Brushes {
 
-void WallDecorationBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
-                               const DrawContext &ctx) {
-  if (!tile) {
-    return;
+uint16_t WallDecorationBrush::getPreviewItemId() const {
+  if (const auto id = getWallItemForAlign(WallAlign::Horizontal); id != 0) {
+    return id;
+  }
+  for (size_t i = 0; i < kWallAlignCount; ++i) {
+    if (const auto id = getWallItemForAlign(static_cast<WallAlign>(i));
+        id != 0) {
+      return id;
+    }
+  }
+  return getLookId();
+}
+
+bool WallDecorationBrush::applyToTile(Domain::Tile &tile,
+                                      const DrawContext &ctx) const {
+  bool hasMatchingBase = false;
+  for (size_t index = 0; index < tile.getItemCount(); ++index) {
+    const auto *item = tile.getItem(index);
+    if (!item) {
+      continue;
+    }
+    const auto *baseBrush =
+        WallBrush::resolveWallBrushForItem(*item, getBrushRegistry());
+    if (baseBrush && baseBrush->getType() != BrushType::WallDecoration &&
+        baseBrush->getAlignmentForItem(static_cast<uint16_t>(item->getServerId()))
+            .has_value()) {
+      hasMatchingBase = true;
+      break;
+    }
   }
 
-  tile->removeItemsIf([this](const Domain::Item *item) { return ownsItem(item); });
+  const bool removedExisting =
+      tile.removeItemsIf([this](const Domain::Item *item) {
+        return ownsItem(item);
+      }) > 0;
+  if (!hasMatchingBase) {
+    if (removedExisting) {
+      tile.markDirty();
+    }
+    return removedExisting;
+  }
 
-  for (size_t index = 0; index < tile->getItemCount(); ++index) {
-    auto *item = tile->getItem(index);
+  bool insertedAny = false;
+  for (size_t index = 0; index < tile.getItemCount(); ++index) {
+    auto *item = tile.getItem(index);
     if (!item) {
       continue;
     }
 
-    const auto *baseBrush = WallBrush::resolveWallBrushForItem(*item, getBrushRegistry());
+    const auto *baseBrush =
+        WallBrush::resolveWallBrushForItem(*item, getBrushRegistry());
     if (!baseBrush || baseBrush->getType() == BrushType::WallDecoration) {
       continue;
     }
 
-    const auto alignment = baseBrush->getAlignmentForItem(item->getServerId());
+    const auto alignment =
+        baseBrush->getAlignmentForItem(static_cast<uint16_t>(item->getServerId()));
     if (!alignment.has_value()) {
       continue;
     }
 
     uint16_t decorationId = 0;
-    if (const auto door = baseBrush->findDoorForItem(item->getServerId());
+    if (const auto door =
+            baseBrush->findDoorForItem(static_cast<uint16_t>(item->getServerId()));
         door.has_value()) {
-      if (const auto decorationDoor =
-              getDoorItemForAlign(*alignment, door->type, door->isOpen,
-                                  door->isLocked);
+      if (const auto decorationDoor = getDoorItemForAlign(
+              *alignment, door->type, door->isOpen, door->isLocked);
           decorationDoor.has_value()) {
         decorationId = static_cast<uint16_t>(decorationDoor->getItem());
       }
     } else {
-      decorationId = getWallItemForAlign(*alignment);
+      decorationId = getWallItemForAlign(*alignment, ctx.rng);
     }
 
     if (decorationId == 0) {
       continue;
     }
 
-    tile->insertItem(index + 1, Types::createTypedItem(ctx, decorationId));
+    tile.insertItem(index + 1, Types::createTypedItem(ctx, decorationId));
+    insertedAny = true;
     ++index;
   }
-  map.markChanged();
+
+  if (removedExisting || insertedAny) {
+    tile.markDirty();
+    return true;
+  }
+  return false;
+}
+
+bool WallDecorationBrush::removeFromTile(Domain::Tile &tile) const {
+  const bool removed =
+      tile.removeItemsIf([this](const Domain::Item *item) {
+        return ownsItem(item);
+      }) > 0;
+  if (removed) {
+    tile.markDirty();
+  }
+  return removed;
+}
+
+void WallDecorationBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                               const DrawContext &ctx) {
+  if (!tile) {
+    return;
+  }
+  if (applyToTile(*tile, ctx)) {
+    map.markChanged();
+  }
 }
 
 void WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile) {
     return;
   }
-
-  tile->removeItemsIf([this](const Domain::Item *item) { return ownsItem(item); });
-  map.markChanged();
+  if (removeFromTile(*tile)) {
+    map.markChanged();
+  }
 }
 
 } // namespace MapEditor::Brushes
