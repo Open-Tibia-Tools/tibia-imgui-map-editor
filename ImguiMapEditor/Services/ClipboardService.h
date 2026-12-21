@@ -9,6 +9,7 @@ class BrushRegistry;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class IZoneClipboardPayload;
 namespace History {
 class HistoryManager;
 }
@@ -37,6 +38,7 @@ public:
     std::function<void(const std::vector<Domain::Position> &)>
         on_borderize_tiles;
     std::vector<Domain::Position> *out_affected_tiles = nullptr;
+    const Domain::IZoneClipboardPayload *zone_payload = nullptr;
   };
 
   explicit ClipboardService(Domain::CopyBuffer &buffer);

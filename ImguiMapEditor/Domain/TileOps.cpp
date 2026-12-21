@@ -30,8 +30,7 @@ bool Tile::hasSerializableContent() const noexcept {
   if (!extra_) {
     return false;
   }
-  if (!extra_->zone_ids.empty() || extra_->spawn != nullptr ||
-      extra_->creature != nullptr) {
+  if (extra_->spawn != nullptr || extra_->creature != nullptr) {
     return true;
   }
   return extra_->opaque_data && extra_->opaque_data->hasContent();
@@ -116,7 +115,6 @@ std::unique_ptr<Tile> Tile::clone() const {
     dst.no_logout_brush_id = extra_->no_logout_brush_id;
     dst.pvp_zone_brush_id = extra_->pvp_zone_brush_id;
     dst.refresh_brush_id = extra_->refresh_brush_id;
-    dst.zone_ids = extra_->zone_ids;
     if (extra_->spawn) dst.spawn = std::make_unique<Spawn>(*extra_->spawn);
     if (extra_->creature) dst.creature = std::make_unique<Creature>(*extra_->creature);
     if (extra_->opaque_data) dst.opaque_data = std::make_unique<InvalidZoneState>(*extra_->opaque_data);
@@ -133,7 +131,6 @@ bool Tile::hasSameState(const Tile *other) const {
   if (position_ != other->position_ || flags_ != other->flags_ ||
       house_id_ != other->house_id_ ||
       optional_border_ != other->optional_border_ ||
-      getZoneIds() != other->getZoneIds() ||
       getGroundBrushId() != other->getGroundBrushId() ||
       getOptionalBorderBrushId() != other->getOptionalBorderBrushId() ||
       getSpawnBrushId() != other->getSpawnBrushId() ||
@@ -182,7 +179,8 @@ bool Tile::hasSameState(const Tile *other) const {
   const Spawn *s1 = getSpawn();
   const Spawn *s2 = other->getSpawn();
   if (s1 || s2) {
-    if (!s1 || !s2 || s1->radius != s2->radius)
+    if (!s1 || !s2 || s1->radius != s2->radius || s1->kinds != s2->kinds ||
+        s1->npc_radius != s2->npc_radius)
       return false;
   }
 
@@ -192,7 +190,8 @@ bool Tile::hasSameState(const Tile *other) const {
     if (!c1 || !c2)
       return false;
     if (c1->name != c2->name || c1->spawn_time != c2->spawn_time ||
-        c1->direction != c2->direction || c1->is_npc != c2->is_npc) {
+        c1->direction != c2->direction || c1->is_npc != c2->is_npc ||
+        c1->weight != c2->weight || c1->alternatives != c2->alternatives) {
       return false;
     }
     const auto &o1 = c1->outfit;

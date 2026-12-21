@@ -7,8 +7,13 @@ void CopyBuffer::setTiles(std::vector<CopiedTile> tiles) {
     tiles_ = std::move(tiles);
 }
 
+void CopyBuffer::setZonePayload(std::unique_ptr<IZoneClipboardPayload> payload) {
+    zone_payload_ = std::move(payload);
+}
+
 void CopyBuffer::clear() {
     tiles_.clear();
+    zone_payload_.reset();
 }
 
 int32_t CopyBuffer::getWidth() const {

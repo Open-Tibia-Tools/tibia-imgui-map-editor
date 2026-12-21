@@ -7,6 +7,7 @@
 #include "../Position.h"
 #include "../Selection/ISelectionSnapshotProvider.h"
 #include "../Selection/SelectionSnapshot.h"
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <optional>
@@ -47,6 +48,15 @@ public:
      * Record a tile and its 8 direct neighbors' BEFORE states.
      */
     void recordTileAndNeighborsBefore(ChunkedMap* map, const Position& pos);
+
+    void recordWaypointBefore(ChunkedMap* map, const std::string& name);
+    void recordTownBefore(ChunkedMap* map, uint32_t townId);
+    void recordHouseExitBefore(ChunkedMap* map, uint32_t houseId);
+    void recordHouseBefore(ChunkedMap* map, uint32_t houseId);
+    void recordZonePositionBefore(ChunkedMap* map, const Position& pos);
+    void recordZonePositionsBefore(ChunkedMap* map, std::span<const Position> positions);
+    void recordZoneMetadataBefore(ChunkedMap* map);
+    void addZoneDelta(std::unique_ptr<IZoneDelta> delta);
     
     /**
      * End operation and push to history.
@@ -138,6 +148,12 @@ private:
     std::string current_description_;
     ActionType current_type_ = ActionType::Other;
     std::unordered_map<Position, TileSnapshot, PositionHash> before_states_;
+    std::unordered_map<std::string, std::optional<Position>> before_waypoints_;
+    std::unordered_map<uint32_t, std::optional<TownState>> before_towns_;
+    std::unordered_map<uint32_t, Position> before_house_exits_;
+    std::unordered_map<uint32_t, std::optional<HouseSnapshot>> before_houses_;
+    IZoneStore* recording_zone_store_ = nullptr;
+    std::vector<std::unique_ptr<IZoneDelta>> pending_zone_deltas_;
     
     // Selection state for current operation (optional)
     std::optional<Domain::Selection::SelectionSnapshot> selection_before_;

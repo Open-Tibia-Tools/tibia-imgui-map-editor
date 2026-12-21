@@ -18,6 +18,28 @@ void HistoryEntry::addAfterSnapshot(TileSnapshot snapshot) {
     afterSnapshots_.push_back(std::move(snapshot));
 }
 
+void HistoryEntry::addWaypointDelta(WaypointDelta delta) {
+    waypoint_deltas_.push_back(std::move(delta));
+}
+
+void HistoryEntry::addTownDelta(TownDelta delta) {
+    town_deltas_.push_back(std::move(delta));
+}
+
+void HistoryEntry::addHouseExitDelta(HouseExitDelta delta) {
+    house_exit_deltas_.push_back(std::move(delta));
+}
+
+void HistoryEntry::addHouseLifecycleDelta(HouseLifecycleDelta delta) {
+    house_lifecycle_deltas_.push_back(std::move(delta));
+}
+
+void HistoryEntry::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
+    if (delta && delta->changed()) {
+        zone_deltas_.push_back(std::move(delta));
+    }
+}
+
 void HistoryEntry::compress(bool enable) {
     if (!enable || compressed_) return;
     
@@ -61,7 +83,78 @@ void resolveItemTypesRecursive(Item* item, const ItemDefinitionStore* itemStore)
         resolveItemTypesRecursive(child.get(), itemStore);
     }
 }
+
+void applyHouseSnapshot(ChunkedMap* map, const HouseSnapshot& snap) {
+    if (!map) return;
+    House* house = map->getHouse(snap.id);
+    if (!house) {
+        auto created = std::make_unique<House>(snap.id);
+        house = created.get();
+        map->addHouse(std::move(created));
+    }
+    house->name = snap.name;
+    house->entry_position = snap.entry_position;
+    house->rent = snap.rent;
+    house->town_id = snap.town_id;
+    house->is_guildhall = snap.is_guildhall;
+    house->client_id = snap.client_id;
+    house->beds = snap.beds;
+    map->markChanged();
 }
+
+void applyMetadataBeforeTiles(ChunkedMap* map,
+                              const std::vector<HouseLifecycleDelta>& houses,
+                              bool isUndo) {
+    if (!map) return;
+    for (const auto& delta : houses) {
+        const auto& target = isUndo ? delta.before : delta.after;
+        if (target.has_value()) {
+            applyHouseSnapshot(map, *target);
+        }
+    }
+}
+
+void applyMetadataAfterTiles(ChunkedMap* map,
+                             const std::vector<HouseExitDelta>& houseExits,
+                             const std::vector<TownDelta>& towns,
+                             const std::vector<WaypointDelta>& waypoints,
+                             const std::vector<HouseLifecycleDelta>& houses,
+                             bool isUndo) {
+    if (!map) return;
+    for (const auto& delta : houseExits) {
+        if (House* house = map->getHouse(delta.house_id)) {
+            house->entry_position = isUndo ? delta.before : delta.after;
+            map->markChanged();
+        }
+    }
+    for (const auto& delta : towns) {
+        const auto& target = isUndo ? delta.before : delta.after;
+        if (target.has_value()) {
+            if (map->getTown(delta.id)) {
+                map->updateTown(delta.id, target->name, target->temple_position);
+            } else {
+                map->addTown(delta.id, target->name, target->temple_position);
+            }
+        } else {
+            map->removeTown(delta.id);
+        }
+    }
+    for (const auto& delta : waypoints) {
+        const auto& target = isUndo ? delta.before : delta.after;
+        if (target.has_value()) {
+            map->upsertWaypoint(delta.name, *target);
+        } else {
+            map->removeWaypointByName(delta.name);
+        }
+    }
+    for (const auto& delta : houses) {
+        const auto& target = isUndo ? delta.before : delta.after;
+        if (!target.has_value()) {
+            map->removeHouse(delta.house_id);
+        }
+    }
+}
+} // namespace
 
 void HistoryEntry::applySnapshots(ChunkedMap* map, 
                                    const std::vector<TileSnapshot>& snapshots,
@@ -80,6 +173,9 @@ void HistoryEntry::applySnapshots(ChunkedMap* map,
         // Restore tile
         auto tile = snapshot.restore();
         const Position& pos = snapshot.getPosition();
+        const Tile* existing = map->getTile(pos);
+        const uint32_t oldHouseId = existing ? existing->getHouseId() : 0u;
+        const uint32_t newHouseId = tile ? tile->getHouseId() : 0u;
         
         if (tile) {
             // CRITICAL: Resolve ItemTypes for all items in this tile
@@ -102,13 +198,33 @@ void HistoryEntry::applySnapshots(ChunkedMap* map,
             // Remove tile (snapshot was empty)
             map->removeTile(pos);
         }
+
+        if (oldHouseId != newHouseId) {
+            if (oldHouseId != 0) {
+                map->removeHouseTile(oldHouseId, pos);
+            }
+            if (newHouseId != 0) {
+                map->addHouseTile(newHouseId, pos);
+            }
+        }
     }
 }
 
 void HistoryEntry::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
                         Selection::ISelectionSnapshotProvider* selection) {
-    // Restore tile states
+    applyMetadataBeforeTiles(map, house_lifecycle_deltas_, true);
     applySnapshots(map, beforeSnapshots_, beforeOriginalSizes_, itemStore);
+    applyMetadataAfterTiles(map, house_exit_deltas_, town_deltas_,
+                            waypoint_deltas_, house_lifecycle_deltas_, true);
+    if (map && map->getZoneStore()) {
+        auto* store = map->getZoneStore();
+        for (const auto& delta : zone_deltas_) {
+            if (delta && delta->systemId() == store->systemId()) {
+                delta->applyUndo(*store);
+                map->markChanged();
+            }
+        }
+    }
     
     // Restore selection state if captured
     if (selection && selection_before_.has_value()) {
@@ -118,8 +234,19 @@ void HistoryEntry::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
 
 void HistoryEntry::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
                         Selection::ISelectionSnapshotProvider* selection) {
-    // Restore tile states
+    applyMetadataBeforeTiles(map, house_lifecycle_deltas_, false);
     applySnapshots(map, afterSnapshots_, afterOriginalSizes_, itemStore);
+    applyMetadataAfterTiles(map, house_exit_deltas_, town_deltas_,
+                            waypoint_deltas_, house_lifecycle_deltas_, false);
+    if (map && map->getZoneStore()) {
+        auto* store = map->getZoneStore();
+        for (const auto& delta : zone_deltas_) {
+            if (delta && delta->systemId() == store->systemId()) {
+                delta->applyRedo(*store);
+                map->markChanged();
+            }
+        }
+    }
     
     // Restore selection state if captured
     if (selection && selection_after_.has_value()) {
@@ -132,6 +259,11 @@ std::vector<Position> HistoryEntry::getAffectedPositions() const {
     positions.reserve(beforeSnapshots_.size());
     for (const auto& s : beforeSnapshots_) {
         positions.push_back(s.getPosition());
+    }
+    for (const auto& d : zone_deltas_) {
+        if (d) {
+            d->appendAffectedPositions(positions);
+        }
     }
     return positions;
 }
@@ -149,6 +281,13 @@ size_t HistoryEntry::memsize() const {
     
     size += beforeOriginalSizes_.capacity() * sizeof(size_t);
     size += afterOriginalSizes_.capacity() * sizeof(size_t);
+    for (const auto& d : waypoint_deltas_) size += d.memsize();
+    for (const auto& d : town_deltas_) size += d.memsize();
+    for (const auto& d : house_exit_deltas_) size += d.memsize();
+    for (const auto& d : house_lifecycle_deltas_) size += d.memsize();
+    for (const auto& d : zone_deltas_) {
+        if (d) size += d->memsize();
+    }
     
     return size;
 }

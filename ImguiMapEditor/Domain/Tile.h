@@ -53,8 +53,8 @@ inline bool hasFlag(TileFlag flags, TileFlag flag) {
 
 /**
  * Lazily allocated metadata for rare per-tile editor properties (brush owner
- * IDs, OTBM 5 zones, spawns, creatures, opaque OTBM payloads).
- * Keeps hot Tile instances compact (72 bytes vs 192+ bytes) for huge maps.
+ * IDs, spawns, creatures, opaque OTBM payloads).
+ * Keeps hot Tile instances compact for huge maps.
  */
 struct TileExtraData {
   Brushes::BrushId ground_brush_id = Brushes::InvalidBrushId;
@@ -71,7 +71,6 @@ struct TileExtraData {
   Brushes::BrushId pvp_zone_brush_id = Brushes::InvalidBrushId;
   Brushes::BrushId refresh_brush_id = Brushes::InvalidBrushId;
 
-  std::vector<uint16_t> zone_ids;
   std::unique_ptr<Spawn> spawn;
   std::unique_ptr<Creature> creature;
   std::unique_ptr<InvalidZoneState> opaque_data;
@@ -174,16 +173,6 @@ public:
     if (house_id_ != id) { house_id_ = id; markDirty(); }
   }
   bool isHouseTile() const { return house_id_ != 0; }
-
-  // OTBM 5 zone IDs
-  void addZoneId(uint16_t zone_id);
-  void removeZoneId(uint16_t zone_id);
-  [[nodiscard]] bool hasZoneId(uint16_t zone_id) const;
-  [[nodiscard]] bool hasZones() const {
-    return extra_ && !extra_->zone_ids.empty();
-  }
-  [[nodiscard]] const std::vector<uint16_t> &getZoneIds() const;
-  void clearZoneIds();
 
   bool hasOptionalBorder() const { return optional_border_; }
   void setOptionalBorder(bool enabled) { optional_border_ = enabled; }

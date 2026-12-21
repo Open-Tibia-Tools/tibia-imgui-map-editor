@@ -1,6 +1,7 @@
 #pragma once
 #include "Tile.h"
 #include "Position.h"
+#include "Zones/IZoneClipboardPayload.h"
 #include <vector>
 #include <memory>
 
@@ -28,6 +29,11 @@ public:
     
     void setTiles(std::vector<CopiedTile> tiles);
     const std::vector<CopiedTile>& getTiles() const { return tiles_; }
+
+    void setZonePayload(std::unique_ptr<IZoneClipboardPayload> payload);
+    const IZoneClipboardPayload* getZonePayload() const noexcept {
+      return zone_payload_.get();
+    }
     
     void clear();
     bool empty() const { return tiles_.empty(); }
@@ -41,6 +47,7 @@ public:
     
 private:
     std::vector<CopiedTile> tiles_;
+    std::unique_ptr<IZoneClipboardPayload> zone_payload_;
 };
 
 } // namespace MapEditor::Domain

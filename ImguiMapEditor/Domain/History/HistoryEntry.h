@@ -2,10 +2,13 @@
 #include "TileSnapshot.h"
 #include "TileSnapshotCodec.h"
 #include "HistoryConfig.h"
+#include "MapMetadataDeltas.h"
 #include "../ChunkedMap.h"
 #include "../Position.h"
 #include "../Selection/ISelectionSnapshotProvider.h"
 #include "../Selection/SelectionSnapshot.h"
+#include "../Zones/IZoneDelta.h"
+#include <memory>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -87,10 +90,20 @@ public:
      */
     size_t memsize() const;
     
+    void addWaypointDelta(WaypointDelta delta);
+    void addTownDelta(TownDelta delta);
+    void addHouseExitDelta(HouseExitDelta delta);
+    void addHouseLifecycleDelta(HouseLifecycleDelta delta);
+    void addZoneDelta(std::unique_ptr<IZoneDelta> delta);
+
     /**
      * Check if entry has any changes.
      */
-    bool hasChanges() const { return !beforeSnapshots_.empty(); }
+    bool hasChanges() const {
+        return !beforeSnapshots_.empty() || !waypoint_deltas_.empty() ||
+               !town_deltas_.empty() || !house_exit_deltas_.empty() ||
+               !house_lifecycle_deltas_.empty() || !zone_deltas_.empty();
+    }
     
     /**
      * Get number of affected tiles.
@@ -140,6 +153,12 @@ private:
     // Selection state (optional - only set if selection changed during operation)
     std::optional<Domain::Selection::SelectionSnapshot> selection_before_;
     std::optional<Domain::Selection::SelectionSnapshot> selection_after_;
+
+    std::vector<WaypointDelta> waypoint_deltas_;
+    std::vector<TownDelta> town_deltas_;
+    std::vector<HouseExitDelta> house_exit_deltas_;
+    std::vector<HouseLifecycleDelta> house_lifecycle_deltas_;
+    std::vector<std::unique_ptr<IZoneDelta>> zone_deltas_;
 };
 
 } // namespace MapEditor::Domain::History

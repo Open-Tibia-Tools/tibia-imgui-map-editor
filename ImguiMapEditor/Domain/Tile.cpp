@@ -242,51 +242,6 @@ void Tile::removeFlag(TileFlag flag) {
   if (next != flags_) { flags_ = next; markDirty(); }
 }
 
-void Tile::addZoneId(uint16_t zone_id) {
-  if (zone_id == 0) {
-    return;
-  }
-  auto &zids = ensureExtra().zone_ids;
-  auto it = std::lower_bound(zids.begin(), zids.end(), zone_id);
-  if (it == zids.end() || *it != zone_id) {
-    if (zids.size() >= 65535u) {
-      return;
-    }
-    zids.insert(it, zone_id);
-    markDirty();
-  }
-}
-
-void Tile::removeZoneId(uint16_t zone_id) {
-  if (!extra_)
-    return;
-  auto &zids = extra_->zone_ids;
-  auto it = std::lower_bound(zids.begin(), zids.end(), zone_id);
-  if (it != zids.end() && *it == zone_id) {
-    zids.erase(it);
-    markDirty();
-  }
-}
-
-bool Tile::hasZoneId(uint16_t zone_id) const {
-  if (!extra_ || zone_id == 0)
-    return false;
-  const auto &zids = extra_->zone_ids;
-  return std::binary_search(zids.begin(), zids.end(), zone_id);
-}
-
-const std::vector<uint16_t> &Tile::getZoneIds() const {
-  static const std::vector<uint16_t> empty;
-  return extra_ ? extra_->zone_ids : empty;
-}
-
-void Tile::clearZoneIds() {
-  if (extra_ && !extra_->zone_ids.empty()) {
-    extra_->zone_ids.clear();
-    markDirty();
-  }
-}
-
 void Tile::markDirty() {
   if (parent_chunk_) {
     parent_chunk_->setDirty(true);

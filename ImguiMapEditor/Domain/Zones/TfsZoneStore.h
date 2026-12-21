@@ -1,0 +1,102 @@
+#pragma once
+
+#include "../MapFormatProfile.h"
+#include "IZoneStore.h"
+#include "TileZoneStoreBase.h"
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace MapEditor::Domain {
+
+class TfsZoneClipboardPayload final : public IZoneClipboardPayload {
+public:
+  explicit TfsZoneClipboardPayload(std::vector<RelativeZoneEntry> entries)
+      : entries_(std::move(entries)) {}
+
+  [[nodiscard]] std::string_view systemId() const noexcept override {
+    return ZoneSystems::kTfs;
+  }
+  [[nodiscard]] std::unique_ptr<IZoneClipboardPayload> clone() const override {
+    return std::make_unique<TfsZoneClipboardPayload>(entries_);
+  }
+  [[nodiscard]] bool empty() const noexcept override { return entries_.empty(); }
+  [[nodiscard]] const std::vector<RelativeZoneEntry> &entries() const noexcept {
+    return entries_;
+  }
+
+private:
+  std::vector<RelativeZoneEntry> entries_;
+};
+
+class TfsZoneDelta final : public IZoneDelta {
+public:
+  explicit TfsZoneDelta(std::vector<TileZoneChange> changes)
+      : tile_changes_(std::move(changes)) {}
+
+  [[nodiscard]] std::string_view systemId() const noexcept override {
+    return ZoneSystems::kTfs;
+  }
+  void applyUndo(IZoneStore &store) const override;
+  void applyRedo(IZoneStore &store) const override;
+  [[nodiscard]] bool changed() const noexcept override {
+    return !tile_changes_.empty();
+  }
+  [[nodiscard]] size_t memsize() const noexcept override;
+  void appendAffectedPositions(std::vector<Position> &out) const override;
+
+private:
+  std::vector<TileZoneChange> tile_changes_;
+};
+
+class TfsZoneStore final : public IZoneStore {
+public:
+  [[nodiscard]] std::string_view systemId() const noexcept override {
+    return ZoneSystems::kTfs;
+  }
+  [[nodiscard]] std::unique_ptr<IZoneStore> clone() const override;
+  void clear() override { index_.clear(); }
+  [[nodiscard]] bool empty() const noexcept override { return index_.empty(); }
+  [[nodiscard]] bool hasDataAt(const Position &pos) const noexcept override {
+    return index_.hasDataAt(pos);
+  }
+
+  // Tile assignments (pure numeric IDs 1..65535, no names or XML sidecars)
+  bool addZoneId(const Position &pos, uint16_t zone_id);
+  bool removeZoneId(const Position &pos, uint16_t zone_id);
+  bool setZoneIds(const Position &pos, std::span<const uint16_t> zone_ids);
+  bool clearTile(const Position &pos);
+  [[nodiscard]] bool hasZoneId(const Position &pos, uint16_t zone_id) const noexcept;
+  [[nodiscard]] const std::vector<uint16_t> &getZoneIds(const Position &pos) const noexcept;
+  [[nodiscard]] size_t getTileCount(uint16_t zone_id) const noexcept;
+  [[nodiscard]] std::vector<uint16_t> getUsedZoneIds() const;
+  [[nodiscard]] const TileZoneStoreBase &spatialIndex() const noexcept {
+    return index_;
+  }
+
+  // IZoneStore
+  [[nodiscard]] std::unique_ptr<IZoneClipboardPayload>
+  extractClipboardPayload(std::span<const Position> positions,
+                          const Position &origin) const override;
+  bool applyClipboardPayload(const IZoneClipboardPayload &payload,
+                             const Position &target_origin,
+                             bool replace_existing) override;
+  void clearPositions(std::span<const Position> positions) override;
+
+  void beginHistoryRecording() override;
+  void recordPositionsBefore(std::span<const Position> positions) override;
+  void recordMetadataBefore() override {}
+  [[nodiscard]] std::unique_ptr<IZoneDelta> finishHistoryRecording() override;
+  void cancelHistoryRecording() override;
+
+  void collectOverlayPrimitives(
+      int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
+      std::vector<ZoneOverlayPrimitive> &out) const override;
+
+private:
+  TileZoneStoreBase index_;
+  bool recording_ = false;
+  std::unordered_map<Position, std::vector<uint16_t>> recorded_positions_;
+};
+
+} // namespace MapEditor::Domain

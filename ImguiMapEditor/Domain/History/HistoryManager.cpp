@@ -18,6 +18,12 @@ void HistoryManager::beginOperation(const std::string& description, ActionType t
     current_description_ = description;
     current_type_ = type;
     before_states_.clear();
+    before_waypoints_.clear();
+    before_towns_.clear();
+    before_house_exits_.clear();
+    before_houses_.clear();
+    recording_zone_store_ = nullptr;
+    pending_zone_deltas_.clear();
     
     // Capture selection state before operation (if provided)
     if (selection) {
@@ -56,6 +62,93 @@ void HistoryManager::recordTileAndNeighborsBefore(ChunkedMap* map, const Positio
     }
 }
 
+namespace {
+HouseSnapshot snapshotHouse(const House& house) {
+    return HouseSnapshot{
+        .id = house.id,
+        .name = house.name,
+        .entry_position = house.entry_position,
+        .rent = house.rent,
+        .town_id = house.town_id,
+        .is_guildhall = house.is_guildhall,
+        .client_id = house.client_id,
+        .beds = house.beds,
+    };
+}
+} // namespace
+
+void HistoryManager::recordWaypointBefore(ChunkedMap* map, const std::string& name) {
+    if (!operation_active_ || !map || name.empty()) return;
+    if (before_waypoints_.contains(name)) return;
+    const auto* wp = map->getWaypointByName(name);
+    before_waypoints_.emplace(name, wp ? std::optional<Position>(wp->position) : std::nullopt);
+}
+
+void HistoryManager::recordTownBefore(ChunkedMap* map, uint32_t townId) {
+    if (!operation_active_ || !map || townId == 0) return;
+    if (before_towns_.contains(townId)) return;
+    const auto* town = map->getTown(townId);
+    before_towns_.emplace(
+        townId,
+        town ? std::optional<TownState>(TownState{town->name, town->temple_position})
+             : std::nullopt);
+}
+
+void HistoryManager::recordHouseExitBefore(ChunkedMap* map, uint32_t houseId) {
+    if (!operation_active_ || !map || houseId == 0) return;
+    if (before_house_exits_.contains(houseId)) return;
+    if (const auto* house = map->getHouse(houseId)) {
+        before_house_exits_.emplace(houseId, house->entry_position);
+    }
+}
+
+void HistoryManager::recordHouseBefore(ChunkedMap* map, uint32_t houseId) {
+    if (!operation_active_ || !map || houseId == 0) return;
+    if (before_houses_.contains(houseId)) return;
+    const auto* house = map->getHouse(houseId);
+    before_houses_.emplace(
+        houseId,
+        house ? std::optional<HouseSnapshot>(snapshotHouse(*house)) : std::nullopt);
+}
+
+void HistoryManager::recordZonePositionBefore(ChunkedMap* map, const Position& pos) {
+    const Position arr[1] = {pos};
+    recordZonePositionsBefore(map, arr);
+}
+
+void HistoryManager::recordZonePositionsBefore(ChunkedMap* map, std::span<const Position> positions) {
+    if (!operation_active_ || !map || positions.empty()) return;
+    auto* store = map->getZoneStore();
+    if (!store) return;
+    if (recording_zone_store_ != store) {
+        if (recording_zone_store_) {
+            recording_zone_store_->cancelHistoryRecording();
+        }
+        recording_zone_store_ = store;
+        recording_zone_store_->beginHistoryRecording();
+    }
+    recording_zone_store_->recordPositionsBefore(positions);
+}
+
+void HistoryManager::recordZoneMetadataBefore(ChunkedMap* map) {
+    if (!operation_active_ || !map) return;
+    auto* store = map->getZoneStore();
+    if (!store) return;
+    if (recording_zone_store_ != store) {
+        if (recording_zone_store_) {
+            recording_zone_store_->cancelHistoryRecording();
+        }
+        recording_zone_store_ = store;
+        recording_zone_store_->beginHistoryRecording();
+    }
+    recording_zone_store_->recordMetadataBefore();
+}
+
+void HistoryManager::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
+    if (!operation_active_ || !delta || !delta->changed()) return;
+    pending_zone_deltas_.push_back(std::move(delta));
+}
+
 void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection) {
     if (!operation_active_) {
         spdlog::warn("[History] endOperation called without active operation");
@@ -75,7 +168,58 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
             entry->addAfterSnapshot(std::move(after_snapshot));
         }
     }
+
+    for (const auto& [name, beforePos] : before_waypoints_) {
+        const auto* wp = map ? map->getWaypointByName(name) : nullptr;
+        WaypointDelta delta{name, beforePos,
+                            wp ? std::optional<Position>(wp->position) : std::nullopt};
+        if (delta.changed()) {
+            entry->addWaypointDelta(std::move(delta));
+        }
+    }
+    for (const auto& [townId, beforeTown] : before_towns_) {
+        const auto* town = map ? map->getTown(townId) : nullptr;
+        TownDelta delta{
+            townId, beforeTown,
+            town ? std::optional<TownState>(TownState{town->name, town->temple_position})
+                 : std::nullopt};
+        if (delta.changed()) {
+            entry->addTownDelta(std::move(delta));
+        }
+    }
+    for (const auto& [houseId, beforeExit] : before_house_exits_) {
+        if (const auto* house = map ? map->getHouse(houseId) : nullptr) {
+            HouseExitDelta delta{houseId, beforeExit, house->entry_position};
+            if (delta.changed()) {
+                entry->addHouseExitDelta(delta);
+            }
+        }
+    }
+    for (const auto& [houseId, beforeHouse] : before_houses_) {
+        const auto* house = map ? map->getHouse(houseId) : nullptr;
+        HouseLifecycleDelta delta{
+            houseId, beforeHouse,
+            house ? std::optional<HouseSnapshot>(snapshotHouse(*house)) : std::nullopt};
+        if (delta.changed()) {
+            entry->addHouseLifecycleDelta(std::move(delta));
+        }
+    }
     
+    if (recording_zone_store_) {
+        if (map && map->getZoneStore() == recording_zone_store_) {
+            if (auto delta = recording_zone_store_->finishHistoryRecording()) {
+                entry->addZoneDelta(std::move(delta));
+            }
+        } else {
+            recording_zone_store_->cancelHistoryRecording();
+        }
+        recording_zone_store_ = nullptr;
+    }
+    for (auto& delta : pending_zone_deltas_) {
+        entry->addZoneDelta(std::move(delta));
+    }
+    pending_zone_deltas_.clear();
+
     // Add selection snapshots if captured
     if (selection_before_.has_value()) {
         entry->setSelectionBefore(*selection_before_);
@@ -89,6 +233,10 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
         // No actual changes occurred (all recorded tiles were identical)
         operation_active_ = false;
         before_states_.clear();
+        before_waypoints_.clear();
+        before_towns_.clear();
+        before_house_exits_.clear();
+        before_houses_.clear();
         selection_before_.reset();
         return;
     }
@@ -99,14 +247,31 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
     // Reset state
     operation_active_ = false;
     before_states_.clear();
+    before_waypoints_.clear();
+    before_towns_.clear();
+    before_house_exits_.clear();
+    before_houses_.clear();
+    recording_zone_store_ = nullptr;
+    pending_zone_deltas_.clear();
     selection_before_.reset();
     
     spdlog::debug("[History] End operation: {}", current_description_);
 }
 
 void HistoryManager::cancelOperation() {
+    if (recording_zone_store_) {
+        recording_zone_store_->cancelHistoryRecording();
+        recording_zone_store_ = nullptr;
+    }
+    pending_zone_deltas_.clear();
     operation_active_ = false;
     before_states_.clear();
+    before_waypoints_.clear();
+    before_towns_.clear();
+    before_house_exits_.clear();
+    before_houses_.clear();
+    recording_zone_store_ = nullptr;
+    pending_zone_deltas_.clear();
     selection_before_.reset();
     spdlog::debug("[History] Operation canceled");
 }

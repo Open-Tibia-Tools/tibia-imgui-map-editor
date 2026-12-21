@@ -1,0 +1,49 @@
+#pragma once
+
+#include "../Position.h"
+#include "IZoneClipboardPayload.h"
+#include "IZoneDelta.h"
+#include "ZoneOverlayPrimitive.h"
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace MapEditor::Domain {
+
+class IZoneStore {
+public:
+  virtual ~IZoneStore() = default;
+
+  [[nodiscard]] virtual std::string_view systemId() const noexcept = 0;
+  [[nodiscard]] virtual std::unique_ptr<IZoneStore> clone() const = 0;
+  virtual void clear() = 0;
+  [[nodiscard]] virtual bool empty() const noexcept = 0;
+  [[nodiscard]] virtual bool hasDataAt(const Position &pos) const noexcept = 0;
+
+  // Clipboard / move transfer
+  [[nodiscard]] virtual std::unique_ptr<IZoneClipboardPayload>
+  extractClipboardPayload(std::span<const Position> positions,
+                          const Position &origin) const = 0;
+  virtual bool applyClipboardPayload(const IZoneClipboardPayload &payload,
+                                     const Position &target_origin,
+                                     bool replace_existing) = 0;
+  virtual void clearPositions(std::span<const Position> positions) = 0;
+
+  // Polymorphic HistoryManager undo/redo hooks
+  virtual void beginHistoryRecording() = 0;
+  virtual void recordPositionsBefore(std::span<const Position> positions) = 0;
+  virtual void recordMetadataBefore() = 0;
+  [[nodiscard]] virtual std::unique_ptr<IZoneDelta>
+  finishHistoryRecording() = 0;
+  virtual void cancelHistoryRecording() = 0;
+
+  // Generic rendering primitives
+  virtual void
+  collectOverlayPrimitives(int32_t min_x, int32_t min_y, int32_t max_x,
+                           int32_t max_y, int16_t floor,
+                           std::vector<ZoneOverlayPrimitive> &out) const = 0;
+};
+
+} // namespace MapEditor::Domain

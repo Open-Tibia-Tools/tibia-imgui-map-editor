@@ -3,7 +3,9 @@
 #include "Core/Config.h"
 #include "Core/FlatHashMap.h"
 #include "House.h"
+#include "MapFormatProfile.h"
 #include "Tile.h"
+#include "Zones/IZoneStore.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -15,6 +17,9 @@
 
 namespace MapEditor {
 namespace Domain {
+
+class CanaryZoneStore;
+class TfsZoneStore;
 
 /**
  * Spatial index for a single floor level using a 2-level flat superchunk page
@@ -283,14 +288,31 @@ public:
   const std::string &getWaypointFile() const { return waypoint_file_; }
   bool isCompressed() const { return is_compressed_; }
 
-  // ========== Zones (OTBM 5) ==========
+  // ========== Format Profile & Pluggable Zones ==========
+  [[nodiscard]] const MapFormatProfile &getFormatProfile() const noexcept {
+    return format_profile_;
+  }
+  void setFormatProfile(const MapFormatProfile &profile) {
+    format_profile_ = profile;
+    version_.otbm_version = profile.otbm_version;
+    markChanged();
+  }
+  [[nodiscard]] IZoneStore *getZoneStore() noexcept { return zone_store_.get(); }
+  [[nodiscard]] const IZoneStore *getZoneStore() const noexcept {
+    return zone_store_.get();
+  }
+  void setZoneStore(std::unique_ptr<IZoneStore> store);
+  [[nodiscard]] CanaryZoneStore *getCanaryZoneStore() noexcept;
+  [[nodiscard]] const CanaryZoneStore *getCanaryZoneStore() const noexcept;
+  [[nodiscard]] TfsZoneStore *getTfsZoneStore() noexcept;
+  [[nodiscard]] const TfsZoneStore *getTfsZoneStore() const noexcept;
+
+  // Canary zone convenience forwarding helpers (backed by CanaryZoneStore)
   void addZone(uint16_t id, const std::string &name);
   void removeZone(uint16_t id);
   [[nodiscard]] std::string getZoneName(uint16_t id) const;
   [[nodiscard]] const std::unordered_map<uint16_t, std::string> &
-  getZones() const {
-    return zones_;
-  }
+  getZones() const;
   void clearZones();
 
   // ========== Creation ==========
@@ -329,6 +351,7 @@ public:
 
   // ========== Houses ==========
   void addHouse(std::unique_ptr<House> house);
+  bool removeHouse(uint32_t id);
   House *getHouse(uint32_t id);
   bool addHouseTile(uint32_t house_id, const Position &pos);
   bool removeHouseTile(uint32_t house_id, const Position &pos);
@@ -348,6 +371,7 @@ public:
   const MapVersion &getVersion() const { return version_; }
   void setVersion(const MapVersion &v) {
     version_ = v;
+    format_profile_.otbm_version = v.otbm_version;
     markChanged();
   }
 
@@ -402,7 +426,8 @@ private:
   bool is_compressed_ = false;
   uint32_t client_version_ = 0;
 
-  std::unordered_map<uint16_t, std::string> zones_;
+  MapFormatProfile format_profile_;
+  std::unique_ptr<IZoneStore> zone_store_;
   std::vector<Town> towns_;
   std::vector<Waypoint> waypoints_;
   std::unordered_map<std::string, size_t> waypoint_name_lookup_;

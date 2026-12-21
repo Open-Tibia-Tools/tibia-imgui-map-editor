@@ -13,6 +13,8 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
+#include "Services/Map/MapEditingZones.h"
+#include "Services/TileMetadataTransfer.h"
 
 namespace MapEditor::Services {
 
@@ -130,11 +132,14 @@ bool MapEditingService::moveItems(
                                  &selection_service);
 
   recordAffectedBefore(plan, map, history_manager, will_borderize);
+  MapEditingZones::recordZoneMoveBefore(map, history_manager,
+                                        plan.ground_sources, dx, dy, dz);
 
   MoveResult result;
   result.kept_entries = std::move(plan.kept_entries);
   executeMoves(plan, dx, dy, dz, options.merge_move, options.brush_registry, map,
                result);
+  MapEditingZones::transferMovedZones(map, result.moved_grounds, dx, dy, dz);
 
   if (!result.has_moves) {
     history_manager.cancelOperation();
@@ -269,6 +274,11 @@ void MapEditingService::executeMoves(
     auto ground = from_tile->removeGround();
     if (ground) {
       to_tile->setGround(std::move(ground));
+      if (from_tile != to_tile) {
+        TileMetadata::clearGroundMetadata(*to_tile);
+        TileMetadata::copyGroundMetadata(*from_tile, *to_tile);
+        TileMetadata::clearGroundMetadata(*from_tile);
+      }
       result.moved_grounds.push_back(to_pos);
       result.actual_affected.insert(from_pos);
       result.actual_affected.insert(to_pos);

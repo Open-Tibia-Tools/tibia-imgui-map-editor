@@ -139,7 +139,8 @@ void ChunkedMap::clear() {
   waypoint_file_.clear();
   is_compressed_ = false;
   client_version_ = 0;
-  zones_.clear();
+  zone_store_.reset();
+  format_profile_ = {};
   towns_.clear();
   waypoints_.clear();
   waypoint_name_lookup_.clear();
@@ -166,7 +167,8 @@ std::unique_ptr<ChunkedMap> ChunkedMap::clone() const {
   cloned->is_compressed_ = is_compressed_;
   cloned->client_version_ = client_version_;
   cloned->version_ = version_;
-  cloned->zones_ = zones_;
+  cloned->format_profile_ = format_profile_;
+  cloned->zone_store_ = zone_store_ ? zone_store_->clone() : nullptr;
 
   // Deep copy all tiles using Tile::clone()
   for (int16_t z = FLOOR_MIN; z <= FLOOR_MAX; ++z) {
@@ -267,6 +269,11 @@ void ChunkedMap::createNew(uint16_t width, uint16_t height,
   version_.otbm_version = otbm_version;
   version_.items_major_version = items_major;
   version_.items_minor_version = items_minor;
+  format_profile_.otbm_version = otbm_version;
+  format_profile_.spawn_mode =
+      (otbm_version == 4u) ? SpawnStorageMode::SplitMonsterNpc
+                           : SpawnStorageMode::Unified;
+  format_profile_.zone_system_id.clear();
   descriptions_.clear();
   if (!description.empty()) {
     descriptions_.push_back(description);
@@ -406,6 +413,14 @@ void ChunkedMap::addHouse(std::unique_ptr<House> house) {
   }
 }
 
+bool ChunkedMap::removeHouse(uint32_t id) {
+  if (houses_.erase(id) > 0) {
+    markChanged();
+    return true;
+  }
+  return false;
+}
+
 House *ChunkedMap::getHouse(uint32_t id) {
   auto it = houses_.find(id);
   return (it != houses_.end()) ? it->second.get() : nullptr;
@@ -436,32 +451,6 @@ bool ChunkedMap::removeHouseTile(uint32_t house_id, const Position &pos) {
   }
   markChanged();
   return true;
-}
-
-void ChunkedMap::addZone(uint16_t id, const std::string &name) {
-  if (id == 0 || name.empty()) {
-    return;
-  }
-  zones_[id] = name;
-  markChanged();
-}
-
-void ChunkedMap::removeZone(uint16_t id) {
-  if (zones_.erase(id) > 0) {
-    markChanged();
-  }
-}
-
-std::string ChunkedMap::getZoneName(uint16_t id) const {
-  auto it = zones_.find(id);
-  return (it != zones_.end()) ? it->second : std::string{};
-}
-
-void ChunkedMap::clearZones() {
-  if (!zones_.empty()) {
-    zones_.clear();
-    markChanged();
-  }
 }
 
 } // namespace Domain

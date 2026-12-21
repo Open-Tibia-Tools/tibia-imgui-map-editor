@@ -230,19 +230,14 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     for (const auto& item : items) {
         serializeItem(data_, item.get());
     }
-    
-    // Zone IDs (OTBM 5)
-    const auto& zone_ids = tile->getZoneIds();
-    write(data_, static_cast<uint16_t>(zone_ids.size()));
-    for (uint16_t zid : zone_ids) {
-        write(data_, zid);
-    }
 
     // Spawn
     const Spawn* spawn = tile->getSpawn();
     write(data_, static_cast<uint8_t>(spawn ? 1 : 0));
     if (spawn) {
         write(data_, spawn->radius);  // Use public member
+        write(data_, static_cast<uint8_t>(spawn->kinds));
+        write(data_, spawn->npc_radius);
     }
     
     // Creature
@@ -253,6 +248,12 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         write(data_, creature->spawn_time);
         write(data_, creature->direction);
         write(data_, static_cast<uint8_t>(creature->is_npc ? 1 : 0));
+        write(data_, creature->weight);
+        write(data_, static_cast<uint16_t>(creature->alternatives.size()));
+        for (const auto& alt : creature->alternatives) {
+            writeString(data_, alt.name);
+            write(data_, alt.weight);
+        }
         write(data_, creature->outfit.lookType);
         write(data_, creature->outfit.lookItem);
         write(data_, creature->outfit.lookHead);
@@ -338,18 +339,14 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         auto item = deserializeItem(ptr);
         tile->addItemDirect(std::move(item));  // Direct append, no sorting
     }
-    
-    // Zone IDs (OTBM 5)
-    uint16_t zone_count = read<uint16_t>(ptr);
-    for (uint16_t i = 0; i < zone_count; ++i) {
-        tile->addZoneId(read<uint16_t>(ptr));
-    }
 
     // Spawn
     uint8_t has_spawn = read<uint8_t>(ptr);
     if (has_spawn) {
         int32_t radius = read<int32_t>(ptr);
-        auto spawn = std::make_unique<Spawn>(pos, radius);
+        auto kinds = static_cast<SpawnKind>(read<uint8_t>(ptr));
+        int32_t npc_radius = read<int32_t>(ptr);
+        auto spawn = std::make_unique<Spawn>(pos, radius, kinds, npc_radius);
         tile->setSpawn(std::move(spawn));
     }
     
@@ -361,6 +358,14 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         int32_t direction = read<int32_t>(ptr);
         bool is_npc = read<uint8_t>(ptr) != 0;
         auto creature = std::make_unique<Creature>(name, spawn_time, direction, is_npc);
+        creature->weight = read<uint32_t>(ptr);
+        uint16_t alt_count = read<uint16_t>(ptr);
+        creature->alternatives.reserve(alt_count);
+        for (uint16_t i = 0; i < alt_count; ++i) {
+            std::string alt_name = readString(ptr);
+            uint32_t alt_weight = read<uint32_t>(ptr);
+            creature->alternatives.push_back(CreatureAlternative{std::move(alt_name), alt_weight});
+        }
         creature->outfit.lookType = read<uint16_t>(ptr);
         creature->outfit.lookItem = read<uint16_t>(ptr);
         creature->outfit.lookHead = read<uint16_t>(ptr);
