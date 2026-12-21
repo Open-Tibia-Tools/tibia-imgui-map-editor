@@ -32,6 +32,7 @@ private:
     
     // Editable values
     int radius_ = 1;
+    int npc_radius_ = 0;
 };
 
 } // namespace MapEditor::UI

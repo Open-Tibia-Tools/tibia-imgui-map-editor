@@ -1,0 +1,35 @@
+#pragma once
+
+#include "Domain/Tile.h"
+#include "Utils/TileFlagClusters.h"
+#include <cstdint>
+#include <imgui.h>
+#include <vector>
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+class ICoordinateTransformer;
+} // namespace MapEditor::Domain
+
+namespace MapEditor::Rendering {
+
+class TileFlagOverlay {
+public:
+  TileFlagOverlay() = default;
+
+  void render(ImDrawList *draw_list,
+              const Domain::ICoordinateTransformer &camera,
+              const Domain::ChunkedMap *map, int16_t floor,
+              bool show_special_tiles, bool show_zone_borders);
+
+  static void drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl, ImVec2 br,
+                                Domain::TileFlag flags);
+
+private:
+  std::vector<Domain::Chunk *> chunk_buffer_;
+  std::vector<Utils::VisibleFlagTile> visible_tiles_;
+  std::vector<uint8_t> mask_grid_;
+  Utils::TileFlagClusters cluster_finder_;
+};
+
+} // namespace MapEditor::Rendering

@@ -53,18 +53,20 @@ void SpawnLabelOverlay::renderFromCollector(
 
     // Render spawn RADIUS BORDERS using spawn_radii (may include spawns outside
     // viewport whose radius extends into the visible area)
-    for (const auto &spawn_entry : collector->spawn_radii) {
-      if (spawn_entry.floor != floor)
-        continue;
+    if (settings.show_spawn_radius) {
+      for (const auto &spawn_entry : collector->spawn_radii) {
+        if (spawn_entry.floor != floor)
+          continue;
 
-      // Create position from spawn_radii entry
-      Domain::Position spawn_pos(spawn_entry.center_x, spawn_entry.center_y,
-                                 spawn_entry.floor);
+        // Create position from spawn_radii entry
+        Domain::Position spawn_pos(spawn_entry.center_x, spawn_entry.center_y,
+                                   spawn_entry.floor);
 
-      // Render solid border around spawn radius + Creature Count Badge
-      renderRadiusBorder(draw_list, spawn_pos, spawn_entry.radius, camera_pos,
-                         viewport_pos, viewport_size, zoom,
-                         spawn_entry.creature_count);
+        // Render solid border around spawn radius + Creature Count Badge
+        renderRadiusBorder(draw_list, spawn_pos, spawn_entry.radius, camera_pos,
+                           viewport_pos, viewport_size, zoom,
+                           spawn_entry.creature_count);
+      }
     }
   }
 

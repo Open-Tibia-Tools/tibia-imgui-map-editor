@@ -1,7 +1,9 @@
 #include "SpawnTintPass.h"
+#include "Core/Config.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include <algorithm>
 #include <cmath>
 
 namespace MapEditor {
@@ -76,7 +78,7 @@ void SpawnTintPass::collectVisibleSpawns(const Domain::ChunkedMap &map,
   }
 
   // EXTENDED area for spawns whose radius extends into viewport
-  constexpr int kMaxSpawnRadius = 15;
+  constexpr int kMaxSpawnRadius = Config::Spawn::MAX_RADIUS;
   VisibleBounds spawn_bounds = bounds.withFloorOffset(kMaxSpawnRadius);
 
   buffer.clear();
@@ -96,30 +98,37 @@ void SpawnTintPass::collectVisibleSpawns(const Domain::ChunkedMap &map,
 
       auto spawn = tile->getSpawn();
       if (spawn) {
-        // OPTIMIZED: Use chunk-based creature counting instead of O(r²) tile lookups
-        // Calculate chunks that overlap spawn radius
         int32_t r = spawn->radius;
         int32_t cx = tile->getX();
         int32_t cy = tile->getY();
         int16_t cz = tile->getZ();
 
-        // Convert spawn bounds to chunk coordinates (>> 5 = / 32)
         int32_t min_chunk_x = (cx - r) >> 5;
         int32_t max_chunk_x = (cx + r) >> 5;
         int32_t min_chunk_y = (cy - r) >> 5;
         int32_t max_chunk_y = (cy + r) >> 5;
 
-        // Sum creature counts from overlapping chunks - O(k) where k ≈ 1-4
+        // Exact tile-bounded creature count inside [cx-r..cx+r] x [cy-r..cy+r]
         int32_t creature_count = 0;
         for (int32_t chunk_y = min_chunk_y; chunk_y <= max_chunk_y; ++chunk_y) {
           for (int32_t chunk_x = min_chunk_x; chunk_x <= max_chunk_x; ++chunk_x) {
-            // PROFILER OPTIMIZATION 2025-02-15:
-            // Replaced getVisibleChunks() inside loop with direct O(1) chunk access.
-            // Avoids vector allocation and bounds calculations in hot loop.
             const auto radius_chunk = map.getChunk(chunk_x, chunk_y, cz);
-            if (radius_chunk) {
-              creature_count += radius_chunk->getCreatureCount();
+            if (!radius_chunk) {
+              continue;
             }
+            const int32_t base_x = chunk_x << 5;
+            const int32_t base_y = chunk_y << 5;
+            const int32_t local_min_x = std::max(0, (cx - r) - base_x);
+            const int32_t local_max_x = std::min(32, (cx + r) - base_x + 1);
+            const int32_t local_min_y = std::max(0, (cy - r) - base_y);
+            const int32_t local_max_y = std::min(32, (cy + r) - base_y + 1);
+            radius_chunk->forEachTileInRegion(
+                local_min_x, local_min_y, local_max_x, local_max_y,
+                [&creature_count](const Domain::Tile *t) {
+                  if (t && t->hasCreature()) {
+                    ++creature_count;
+                  }
+                });
           }
         }
 

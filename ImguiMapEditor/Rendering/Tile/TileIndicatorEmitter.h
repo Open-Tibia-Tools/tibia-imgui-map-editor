@@ -98,7 +98,7 @@ inline void emitTilePostIndicators(SpriteEmitter &emitter,
     emitGpuTileIndicator(emitter, screen_x, screen_y, size,
                          Core::TileIndicatorType::InvalidZone, alpha, false);
   }
-  if (tile.getHouseExitHouseId() != 0) {
+  if (tile.isHouseExit()) {
     emitGpuTileIndicator(emitter, screen_x, screen_y, size,
                          Core::TileIndicatorType::HouseEntry, alpha, false);
   }

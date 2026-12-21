@@ -133,6 +133,7 @@ void CallbackMediator::wireAll(Context &ctx) {
 void CallbackMediator::wireInputCallbacks(Context &ctx) {
   if (!ctx.input_controller) return;
   ctx.input_controller->setViewSettings(ctx.view_settings);
+  ctx.input_controller->setNotifyCallback(ctx.on_notification);
   if (ctx.version_manager) {
     ctx.input_controller->setSpriteManager(ctx.version_manager->getSpriteManager());
   }

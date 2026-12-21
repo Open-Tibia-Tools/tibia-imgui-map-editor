@@ -252,6 +252,7 @@ items = [
   { action = "SHOW_CREATURE_TIMERS", name = "Show Spawn Timers", icon = "clock", help = "Show monster spawn timers on the map." },
   { action = "SHOW_SPAWNS", name = "Show spawns", hotkey = "S", icon = "fire", help = "Show spawns on the map." },
   { action = "SHOW_SPECIAL", name = "Show special", hotkey = "E", icon = "star", help = "Show special tiles on the map, like PZ." },
+  { action = "SHOW_ZONE_BORDERS", name = "Show Zone Borders (imgui)", icon = "border-all", help = "Show connected outer borders around special tile flag zones (PZ, NoPvP, NoLogout, PvP)." },
   { action = "SHOW_HOUSES", name = "Show houses", hotkey = "Ctrl+H", icon = "house", help = "Show houses on the map." },
   { action = "SHOW_ZONES", name = "Show zones", hotkey = "Shift+Z", icon = "vector-square", help = "Show OTBM 5 zones (Canary / Crystal Server) as colored areas." },
   { action = "SHOW_PATHING", name = "Show pathing", hotkey = "O", icon = "route", help = "Show blocking tiles." },

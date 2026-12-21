@@ -6,6 +6,7 @@
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
 #include "Services/Selection/SelectionService.h"
 
@@ -17,6 +18,7 @@ OverlayManager::OverlayManager() {
   status_overlay_ = std::make_unique<StatusOverlay>();
   selection_overlay_ = std::make_unique<SelectionOverlay>();
   preview_overlay_ = std::make_unique<PreviewOverlay>();
+  tile_flag_overlay_ = std::make_unique<TileFlagOverlay>();
   zone_overlay_ = std::make_unique<ZoneOverlay>();
   overlay_renderer_ = std::make_unique<OverlayRenderer>();
 }
@@ -49,6 +51,10 @@ SelectionOverlay &OverlayManager::getSelectionOverlay() {
 
 PreviewOverlay &OverlayManager::getPreviewOverlay() {
   return *preview_overlay_;
+}
+
+TileFlagOverlay &OverlayManager::getTileFlagOverlay() {
+  return *tile_flag_overlay_;
 }
 
 ZoneOverlay &OverlayManager::getZoneOverlay() { return *zone_overlay_; }

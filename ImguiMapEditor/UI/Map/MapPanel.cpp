@@ -11,6 +11,7 @@
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
+#include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -322,6 +323,11 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
           *view_settings_, camera_.getViewportPos(), camera_.getViewportSize(),
           camera_.getCameraPosition(), camera_.getZoom(),
           camera_.getCurrentFloor(), overlay_collector);
+
+      overlay_manager_->getTileFlagOverlay().render(
+          draw_list, camera_, map, camera_.getCurrentFloor(),
+          view_settings_->show_special_tiles && !view_settings_->show_as_minimap,
+          view_settings_->show_zone_borders);
 
       const bool is_zone_brush_active =
           brush_controller_ && brush_controller_->getCurrentBrush() &&

@@ -389,50 +389,55 @@ void BrowseTileWindow::render(bool *p_visible) {
 }
 
 void BrowseTileWindow::renderTileProperties() {
-  // Zone flags at top (ribbon style)
   Domain::TileFlag flags = current_tile_->getFlags();
-  bool pz = Domain::hasFlag(flags, Domain::TileFlag::ProtectionZone);
-  bool no_pvp = Domain::hasFlag(flags, Domain::TileFlag::NoPvp);
-  bool no_logout = Domain::hasFlag(flags, Domain::TileFlag::NoLogout);
-  bool pvp_zone = Domain::hasFlag(flags, Domain::TileFlag::PvpZone);
+  const ImVec4 green = SC::SAVED;
+  const ImVec4 red = SC::DANGER;
+  const float btnSide = ImGui::GetFrameHeight();
+  const ImVec2 btnSize(btnSide, btnSide);
+  const bool canEdit = map_ && session_ && current_tile_->hasGround();
 
-  ImVec4 green = SC::SAVED;
-  ImVec4 red = SC::DANGER;
+  auto drawFlagToggle = [&](const char *id, const char *icon,
+                            Domain::TileFlag flag, const char *label) {
+    const bool active = Domain::hasFlag(flags, flag);
+    ImGui::PushID(id);
+    if (!canEdit) ImGui::BeginDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Text, active ? green : red);
+    if (ImGui::Button(icon, btnSize) && canEdit) {
+      if (Domain::Tile *mutTile = map_->getTile(current_pos_)) {
+        auto &history = session_->getHistoryManager();
+        history.beginOperation(std::string("Toggle ") + label,
+                               Domain::History::ActionType::Properties, nullptr);
+        history.recordTileBefore(current_pos_, mutTile);
+        if (active) {
+          mutTile->removeFlag(flag);
+          mutTile->setZoneBrushId(flag, Brushes::InvalidBrushId);
+        } else {
+          mutTile->addFlag(flag);
+        }
+        history.endOperation(map_, nullptr);
+        const Domain::Position posArr[1] = {current_pos_};
+        session_->notifyTilesMutated(posArr);
+        flags = mutTile->getFlags();
+      }
+    }
+    ImGui::PopStyleColor();
+    if (!canEdit) ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("%s: %s%s", label, active ? "Yes" : "No",
+                        canEdit ? " (click to toggle)" : " (requires ground)");
+    }
+    ImGui::PopID();
+  };
 
   ImGui::Spacing();
-
-  ImGui::PushStyleColor(ImGuiCol_Text, pz ? green : red);
-  ImGui::Button(ICON_FA_SHIELD);
-  ImGui::PopStyleColor();
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Protection Zone: %s", pz ? "Yes" : "No");
-  }
-
+  drawFlagToggle("pz", ICON_FA_SHIELD, Domain::TileFlag::ProtectionZone, "Protection Zone");
   ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Text, no_pvp ? green : red);
-  ImGui::Button(ICON_FA_HAND);
-  ImGui::PopStyleColor();
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("No PvP: %s", no_pvp ? "Yes" : "No");
-  }
-
+  drawFlagToggle("nopvp", ICON_FA_HAND, Domain::TileFlag::NoPvp, "No PvP");
   ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Text, no_logout ? green : red);
-  ImGui::Button(ICON_FA_DOOR_CLOSED);
-  ImGui::PopStyleColor();
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("No Logout: %s", no_logout ? "Yes" : "No");
-  }
-
+  drawFlagToggle("nologout", ICON_FA_DOOR_CLOSED, Domain::TileFlag::NoLogout, "No Logout");
   ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Text, pvp_zone ? green : red);
-  ImGui::Button(ICON_FA_SKULL);
-  ImGui::PopStyleColor();
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("PvP Zone: %s", pvp_zone ? "Yes" : "No");
-  }
+  drawFlagToggle("pvp", ICON_FA_SKULL, Domain::TileFlag::PvpZone, "PvP Zone");
 
-  // Associations
   if (current_tile_->isHouseTile()) {
     ImGui::Text("House: %u", current_tile_->getHouseId());
   } else {

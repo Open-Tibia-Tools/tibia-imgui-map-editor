@@ -380,6 +380,13 @@ void CallbackMediator::wireCleanupCallbacks(Context &ctx) {
       ctx.trigger_house_items_cleanup();
     }
   });
+
+  ctx.menu_bar->setCleanInvalidZonesCallback([ctx]() {
+    auto *session = ctx.tab_manager->getActiveSession();
+    if (session && session->getMap() && ctx.trigger_invalid_zones_cleanup) {
+      ctx.trigger_invalid_zones_cleanup();
+    }
+  });
 }
 
 void CallbackMediator::wireSearchCallbacks(Context &ctx) {

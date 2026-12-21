@@ -154,6 +154,7 @@ public:
     std::function<void(int)> request_close_tab;
     std::function<void()> trigger_invalid_items_cleanup;
     std::function<void()> trigger_house_items_cleanup;
+    std::function<void()> trigger_invalid_zones_cleanup;
 
     // MapOperationHandler callbacks (captures complex types via std::function)
     // NOTE: MapRenderer not included - caller uses

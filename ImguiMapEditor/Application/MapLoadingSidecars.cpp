@@ -1,4 +1,5 @@
 #include "MapLoadingService.h"
+#include "Domain/Creature.h"
 #include "Domain/Tile.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/MapFormatDetector.h"
@@ -129,6 +130,7 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
       !spawn_res.path.empty() &&
       toLowerCopy(IO::fromUtf8Path(spawn_res.path.filename())).ends_with("-monster.xml");
 
+  int monsters_loaded = 0;
   if (!spawn_res.path.empty()) {
     if (spawn_res.used_fallback) {
       if (monster_named && map.getMonsterFile().empty()) {
@@ -149,7 +151,28 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
                       IO::fromUtf8Path(spawn_res.path), res.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);
+    } else {
+      monsters_loaded = res.creatures_loaded;
     }
+  }
+
+  // Synthesize placeholder CreatureTypes for creatures referenced by sidecars
+  // that are absent from the loaded creature XML definitions.
+  if (client_data_service_ && (npcs_loaded > 0 || monsters_loaded > 0)) {
+    map.forEachTile([this](const Domain::Tile *tile) {
+      const auto *c = tile ? tile->getCreature() : nullptr;
+      if (!c) {
+        return;
+      }
+      if (!client_data_service_->getCreatureType(c->name, c->is_npc)) {
+        client_data_service_->addMissingCreatureType(c->name, c->is_npc);
+      }
+      for (const auto &alt : c->alternatives) {
+        if (!client_data_service_->getCreatureType(alt.name, false)) {
+          client_data_service_->addMissingCreatureType(alt.name, false);
+        }
+      }
+    });
   }
 
   // 2. Houses
@@ -223,10 +246,29 @@ bool MapLoadingService::tryLoadCreatures(
                       map_dir, client_path, load)) {
     return true;
   }
+  const bool local_monsters = tryLoadResource(
+      std::filesystem::path("creatures") / "monsters.xml", map_dir, client_path,
+      load);
+  const bool local_npcs = tryLoadResource(
+      std::filesystem::path("creatures") / "npcs.xml", map_dir, client_path,
+      load);
+  if (local_monsters || local_npcs) {
+    return true;
+  }
   if (!version_data_path.empty()) {
     auto version_file = version_data_path / "creatures" / "creatures.xml";
-    if (std::filesystem::exists(version_file) && load(version_file)) {
+    if (fileExists(version_file) && load(version_file)) {
       spdlog::info("Loaded creatures.xml from version data folder");
+      return true;
+    }
+    const auto version_monsters =
+        version_data_path / "creatures" / "monsters.xml";
+    const auto version_npcs = version_data_path / "creatures" / "npcs.xml";
+    const bool loaded_monsters =
+        fileExists(version_monsters) && load(version_monsters);
+    const bool loaded_npcs = fileExists(version_npcs) && load(version_npcs);
+    if (loaded_monsters || loaded_npcs) {
+      spdlog::info("Loaded split creatures XML from version data folder");
       return true;
     }
   }

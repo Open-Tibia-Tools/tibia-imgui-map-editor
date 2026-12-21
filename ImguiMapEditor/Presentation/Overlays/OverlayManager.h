@@ -23,6 +23,7 @@ class OverlayRenderer;
 class OverlaySpriteCache;
 struct OverlayCollector;
 class PreviewOverlay;
+class TileFlagOverlay;
 class ZoneOverlay;
 } // namespace Rendering
 namespace Domain {
@@ -63,6 +64,7 @@ public:
   StatusOverlay &getStatusOverlay();
   SelectionOverlay &getSelectionOverlay();
   PreviewOverlay &getPreviewOverlay();
+  TileFlagOverlay &getTileFlagOverlay();
   ZoneOverlay &getZoneOverlay();
   OverlayRenderer &getOverlayRenderer();
 
@@ -91,6 +93,7 @@ private:
   std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;
+  std::unique_ptr<TileFlagOverlay> tile_flag_overlay_;
   std::unique_ptr<ZoneOverlay> zone_overlay_;
   std::unique_ptr<OverlayRenderer> overlay_renderer_;
 

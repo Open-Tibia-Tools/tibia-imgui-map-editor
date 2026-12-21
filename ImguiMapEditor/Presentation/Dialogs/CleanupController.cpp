@@ -30,12 +30,21 @@ void CleanupController::requestCleanup(CleanupType type,
               "WARNING: This action CANNOT be undone!";
     break;
 
+  case CleanupType::InvalidZones:
+    title = "Cleanup Invalid Zones";
+    message = "This will remove preserved invalid tile flags, opaque OTBM tile "
+              "fragments, and special zone flags on groundless tiles.\n\n"
+              "WARNING: This action CANNOT be undone!";
+    break;
+
   case CleanupType::None:
     return;
   }
 
   if (title && message) {
-    dialog->show(title, message, "Remove Items");
+    const char *btn =
+        (type == CleanupType::InvalidZones) ? "Clean Zones" : "Remove Items";
+    dialog->show(title, message, btn);
   }
 }
 
@@ -62,7 +71,7 @@ void CleanupController::processResult(const Context &ctx) {
     return;
   }
 
-  if (!ctx.client_data) {
+  if (pending_ != CleanupType::InvalidZones && !ctx.client_data) {
     spdlog::error("No client_data_service for cleanup operation");
     pending_ = CleanupType::None;
     return;
@@ -90,6 +99,16 @@ void CleanupController::processResult(const Context &ctx) {
                  cleanup_result.items_removed);
     showSuccess("Removed " + std::to_string(cleanup_result.items_removed) +
                 " moveable items from house tiles");
+    break;
+
+  case CleanupType::InvalidZones:
+    spdlog::info("Running cleanInvalidZones...");
+    cleanup_result =
+        Services::MapCleanupService::cleanInvalidZones(*session->getMap());
+    spdlog::info("cleanInvalidZones: cleaned {} invalid zone entries",
+                 cleanup_result.items_removed);
+    showSuccess("Cleaned " + std::to_string(cleanup_result.items_removed) +
+                " invalid zone entries");
     break;
 
   case CleanupType::None:

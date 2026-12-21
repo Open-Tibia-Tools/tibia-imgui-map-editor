@@ -209,6 +209,8 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
            context.tile->hasSpawn();
   case BrushPickMode::House:
     return context.tile->isHouseTile();
+  case BrushPickMode::HouseExit:
+    return context.tile->isHouseExit();
   case BrushPickMode::Raw:
   case BrushPickMode::Wall:
   case BrushPickMode::Carpet:
@@ -219,7 +221,6 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
   case BrushPickMode::Collection:
     return true;
   case BrushPickMode::Smart:
-  case BrushPickMode::HouseExit:
   case BrushPickMode::Waypoint:
   case BrushPickMode::OptionalBorder:
   case BrushPickMode::ProtectionZone:

@@ -165,7 +165,7 @@ public:
 
   void setClientDataService(Services::ClientDataService *client_data);
   void setSpriteManager(Services::SpriteManager *sprite_manager) noexcept;
-  void setViewSettings(const Services::ViewSettings *view_settings) noexcept {
+  void setViewSettings(Services::ViewSettings *view_settings) noexcept {
     view_settings_ = view_settings;
   }
   void setBrushSystem(Brushes::BrushSystem *brush_system) noexcept {
@@ -174,6 +174,8 @@ public:
   void setBrushController(Brushes::BrushController *brush_controller) noexcept {
     brush_controller_ = brush_controller;
   }
+  using NotifyCallback = std::function<void(int, const std::string &)>;
+  void setNotifyCallback(NotifyCallback cb) { notify_callback_ = std::move(cb); }
   void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept {
     last_item_anim_ms_ = item_ms;
     last_creature_anim_ms_ = creature_ms;
@@ -196,12 +198,15 @@ private:
   buildPickContext(const Domain::Position &pos, float zoom,
                    int64_t anim_time_ms, bool allow_lazy_decode,
                    const EditorSession *session = nullptr) const;
+  bool applySingleBrushClick(const Domain::Position &pos, int mods,
+                             EditorSession *session);
 
   Domain::SelectionSettings &settings_;
   Services::ClientDataService *client_data_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
-  const Services::ViewSettings *view_settings_ = nullptr;
+  Services::ViewSettings *view_settings_ = nullptr;
   Brushes::BrushSystem *brush_system_ = nullptr;
+  NotifyCallback notify_callback_;
 
   std::unique_ptr<ISelectionStrategy> current_strategy_;
   bool strategy_is_pixel_perfect_ = false;

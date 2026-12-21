@@ -81,6 +81,7 @@ public:
     void setEditTownsCallback(ActionCallback cb) { on_edit_towns_ = std::move(cb); }
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
     void setCleanInvalidItemsCallback(ActionCallback cb) { on_clean_invalid_items_ = std::move(cb); }
+    void setCleanInvalidZonesCallback(ActionCallback cb) { on_clean_invalid_zones_ = std::move(cb); }
     void setCleanHouseItemsCallback(ActionCallback cb) { on_clean_house_items_ = std::move(cb); }
     void setConvertToServerIdCallback(ActionCallback cb) { on_convert_to_server_id_ = std::move(cb); }
     void setConvertToClientIdCallback(ActionCallback cb) { on_convert_to_client_id_ = std::move(cb); }
@@ -183,6 +184,7 @@ private:
     ActionCallback on_edit_towns_;
     ActionCallback on_map_properties_;
     ActionCallback on_clean_invalid_items_;
+    ActionCallback on_clean_invalid_zones_;
     ActionCallback on_clean_house_items_;
     ActionCallback on_convert_to_server_id_;
     ActionCallback on_convert_to_client_id_;

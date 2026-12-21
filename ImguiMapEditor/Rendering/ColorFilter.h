@@ -34,35 +34,12 @@ public:
    * @param current_house_id Currently selected house (for highlighting)
    * @return TileColor with RGB values 0.0-1.0
    */
-  static TileColor calculateGroundColor(const Domain::Tile &tile,
-                                        const Services::ViewSettings &settings,
+  static TileColor calculateGroundColor(const Domain::Tile & /*tile*/,
+                                        const Services::ViewSettings & /*settings*/,
                                         uint32_t /*current_house_id*/ = 0) {
-    TileColor color(1.0f, 1.0f, 1.0f);
-
-    // Blocking & House overlays are evaluated on GPU via tile_batch/sprite_batch
-    // uniforms (zero chunk VBO rebuilds, zero double-tinting).
-    if (settings.show_special_tiles && isPZ(tile)) {
-      color.r /= 2.0f; // Green-ish for PZ
-      color.b /= 2.0f;
-    }
-
-    // PVP Zone (orange-ish)
-    if (settings.show_special_tiles && isPvpZone(tile)) {
-      color.g = color.r / 4.0f;
-      color.b *= (2.0f / 3.0f);
-    }
-
-    // No Logout (red-ish)
-    if (settings.show_special_tiles && isNoLogout(tile)) {
-      color.b /= 2.0f;
-    }
-
-    // No PVP (magenta-ish)
-    if (settings.show_special_tiles && isNoPvp(tile)) {
-      color.g /= 2.0f;
-    }
-
-    return color;
+    // Blocking, house, and special tile flag overlays are rendered cleanly
+    // outside chunk VBO vertices (GPU uniforms / TileFlagOverlay).
+    return TileColor(1.0f, 1.0f, 1.0f);
   }
 
   /**

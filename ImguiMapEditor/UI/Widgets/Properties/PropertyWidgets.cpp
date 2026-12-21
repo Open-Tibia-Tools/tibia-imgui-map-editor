@@ -1,3 +1,4 @@
+#include "Core/Config.h"
 #include "PropertyWidgets.h"
 #include "Domain/FluidColorMap.h"
 #include <imgui.h>
@@ -204,10 +205,10 @@ bool PropertyWidgets::inputSpawnRadius(int& radius, int max_radius) {
 bool PropertyWidgets::inputSpawnTime(int& seconds) {
     bool changed = ImGui::InputInt("Spawn Time (s)", &seconds);
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Respawn time in seconds (10-86400)");
+        ImGui::SetTooltip("Respawn time in seconds (1-86400)");
     }
-    if (seconds < 10) seconds = 10;
-    if (seconds > 86400) seconds = 86400;
+    if (seconds < Config::Spawn::MIN_SPAWN_TIME) seconds = Config::Spawn::MIN_SPAWN_TIME;
+    if (seconds > Config::Spawn::MAX_SPAWN_TIME) seconds = Config::Spawn::MAX_SPAWN_TIME;
     return changed;
 }
 

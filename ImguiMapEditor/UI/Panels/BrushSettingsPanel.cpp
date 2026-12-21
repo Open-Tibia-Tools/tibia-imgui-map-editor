@@ -7,6 +7,8 @@
 #include "IconsFontAwesome6.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/CreatureBrush.h"
+#include "Core/Config.h"
 #include "Services/BrushSettingsService.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/IconTextureCache.h"
@@ -340,7 +342,27 @@ void BrushSettingsPanel::renderOther() {
       ImGui::SetCursorPosX(alignX);
       ImGui::SetNextItemWidth(120.0f);
       if (ImGui::InputInt("##Spawntime", &spawnTime, 10, 60)) {
-        service_->setDefaultSpawnTime(std::clamp(spawnTime, 0, 86400));
+        service_->setDefaultSpawnTime(
+            std::clamp(spawnTime, Config::Spawn::MIN_SPAWN_TIME,
+                       Config::Spawn::MAX_SPAWN_TIME));
+      }
+
+      if (const auto *creatureBrush =
+              dynamic_cast<const Brushes::CreatureBrush *>(activeBrush);
+          creatureBrush && !creatureBrush->isNpc() &&
+          controller_->mapUsesSplitSpawns()) {
+        int weight = service_->getDefaultCreatureWeight();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Weight");
+
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(alignX);
+        ImGui::SetNextItemWidth(120.0f);
+        if (ImGui::InputInt("##CreatureWeight", &weight, 10, 50)) {
+          service_->setDefaultCreatureWeight(
+              std::clamp(weight, Config::Spawn::MIN_CREATURE_WEIGHT,
+                         Config::Spawn::MAX_CREATURE_WEIGHT));
+        }
       }
 
       int spawnSize = service_->getDefaultSpawnRadius();

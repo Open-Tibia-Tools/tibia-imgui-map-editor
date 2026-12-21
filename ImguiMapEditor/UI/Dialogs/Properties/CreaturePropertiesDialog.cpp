@@ -36,9 +36,9 @@ void CreaturePropertiesDialog::renderContent() {
     
     // Spawn Time
     ImGui::InputInt("Spawn Time (s)", &spawn_time_);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Respawn time in seconds (10-86400)");
-    if (spawn_time_ < 10) spawn_time_ = 10;
-    if (spawn_time_ > 86400) spawn_time_ = 86400;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Respawn time in seconds (1-86400)");
+    if (spawn_time_ < Config::Spawn::MIN_SPAWN_TIME) spawn_time_ = Config::Spawn::MIN_SPAWN_TIME;
+    if (spawn_time_ > Config::Spawn::MAX_SPAWN_TIME) spawn_time_ = Config::Spawn::MAX_SPAWN_TIME;
 
     // Show as minutes:seconds
     int minutes = spawn_time_ / 60;

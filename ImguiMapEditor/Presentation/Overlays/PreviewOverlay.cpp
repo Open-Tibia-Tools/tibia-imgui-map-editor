@@ -4,6 +4,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "OutfitOverlay.h"
+#include "TileFlagOverlay.h"
+#include "Core/Config.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
@@ -90,29 +92,32 @@ void PreviewOverlay::render(
                viewFloor, cameraPos, viewportPos, viewportSize, zoom, tileTint,
                map, animTicks, animateItems, animateCreatures);
 
-    if (!drawOutlineBorder) {
-      continue;
-    }
-
     const auto &rel = tile.relativePosition;
     const ImVec2 topLeft(screenPos.x, screenPos.y);
     const ImVec2 topRight(screenPos.x + tileSizePx, screenPos.y);
     const ImVec2 bottomLeft(screenPos.x, screenPos.y + tileSizePx);
     const ImVec2 bottomRight(screenPos.x + tileSizePx,
                              screenPos.y + tileSizePx);
-
-    if (!hasRelativeTile(rel.x, rel.y - 1, rel.z)) {
-      drawList->AddLine(topLeft, topRight, tileTint, outlineThickness);
+    if (tile.zone_color != 0) {
+      auto sameZone = [&tiles, &tile](int x, int y, int z) {
+        return std::any_of(tiles.begin(), tiles.end(), [&](const auto &c) {
+          return c.relativePosition.x == x && c.relativePosition.y == y &&
+                 c.relativePosition.z == z && c.zone_color == tile.zone_color;
+        });
+      };
+      const ImU32 zBorder = IM_COL32((tile.zone_color >> 16) & 0xFF,
+                                     (tile.zone_color >> 8) & 0xFF,
+                                     tile.zone_color & 0xFF, 220);
+      if (!sameZone(rel.x, rel.y - 1, rel.z)) drawList->AddLine(topLeft, topRight, zBorder, 1.5f);
+      if (!sameZone(rel.x + 1, rel.y, rel.z)) drawList->AddLine(topRight, bottomRight, zBorder, 1.5f);
+      if (!sameZone(rel.x, rel.y + 1, rel.z)) drawList->AddLine(bottomLeft, bottomRight, zBorder, 1.5f);
+      if (!sameZone(rel.x - 1, rel.y, rel.z)) drawList->AddLine(topLeft, bottomLeft, zBorder, 1.5f);
     }
-    if (!hasRelativeTile(rel.x + 1, rel.y, rel.z)) {
-      drawList->AddLine(topRight, bottomRight, tileTint, outlineThickness);
-    }
-    if (!hasRelativeTile(rel.x, rel.y + 1, rel.z)) {
-      drawList->AddLine(bottomLeft, bottomRight, tileTint, outlineThickness);
-    }
-    if (!hasRelativeTile(rel.x - 1, rel.y, rel.z)) {
-      drawList->AddLine(topLeft, bottomLeft, tileTint, outlineThickness);
-    }
+    if (!drawOutlineBorder) continue;
+    if (!hasRelativeTile(rel.x, rel.y - 1, rel.z)) drawList->AddLine(topLeft, topRight, tileTint, outlineThickness);
+    if (!hasRelativeTile(rel.x + 1, rel.y, rel.z)) drawList->AddLine(topRight, bottomRight, tileTint, outlineThickness);
+    if (!hasRelativeTile(rel.x, rel.y + 1, rel.z)) drawList->AddLine(bottomLeft, bottomRight, tileTint, outlineThickness);
+    if (!hasRelativeTile(rel.x - 1, rel.y, rel.z)) drawList->AddLine(topLeft, bottomLeft, tileTint, outlineThickness);
   }
 }
 
@@ -178,10 +183,18 @@ void PreviewOverlay::renderTile(
   }
 
   if (tile.creature_name.has_value() && clientData) {
-    const Domain::CreatureType *creatureType =
-        clientData->getCreatureType(tile.creature_name.value());
-    if (creatureType && (creatureType->outfit.lookType > 0 ||
-                         creatureType->outfit.lookItem > 0)) {
+    const Domain::Outfit *outfit = nullptr;
+    if (tile.creature_outfit.has_value() &&
+        (tile.creature_outfit->lookType > 0 ||
+         tile.creature_outfit->lookItem > 0)) {
+      outfit = &*tile.creature_outfit;
+    } else if (const Domain::CreatureType *creatureType =
+                   clientData->getCreatureType(tile.creature_name.value());
+               creatureType && (creatureType->outfit.lookType > 0 ||
+                                creatureType->outfit.lookItem > 0)) {
+      outfit = &creatureType->outfit;
+    }
+    if (outfit) {
       glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                          viewportPos, viewportSize, zoom);
       const float clampedElev = std::min(accumulatedElevation, maxElev);
@@ -189,7 +202,7 @@ void PreviewOverlay::renderTile(
       screenPos.y -= clampedElev;
       static OutfitOverlay s_outfit_renderer;
       s_outfit_renderer.render(
-          drawList, creatureType->outfit, clientData, spriteManager,
+          drawList, *outfit, clientData, spriteManager,
           spriteCache, screenPos, zoom, tile.creature_direction, 0, tintColor,
           animateCreatures && animTicks != nullptr,
           animTicks ? animTicks->creature_ms : 0);
@@ -210,14 +223,14 @@ void PreviewOverlay::renderTile(
   if (tile.has_spawn) {
     glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                        viewportPos, viewportSize, zoom);
-    ImU32 magentaBorder = IM_COL32(255, 0, 255, 200);
+    const ImU32 spawnBorder = Config::Colors::SPAWN_RADIUS_BORDER;
     int radius = tile.spawn_radius;
     float spawnWidth = (radius * 2 + 1) * tileSizePx;
     float topLeftX = screenPos.x - (radius * tileSizePx);
     float topLeftY = screenPos.y - (radius * tileSizePx);
     drawList->AddRect(ImVec2(topLeftX, topLeftY),
                       ImVec2(topLeftX + spawnWidth, topLeftY + spawnWidth),
-                      magentaBorder, 0.0f, 0, 2.0f);
+                      spawnBorder, 0.0f, 0, 2.0f);
     UI::drawMapTileIndicator(
         drawList, Core::TileIndicatorType::Spawn,
         ImVec2(screenPos.x, screenPos.y),
@@ -227,28 +240,36 @@ void PreviewOverlay::renderTile(
   if (tile.indicator_type != Core::TileIndicatorType::None) {
     glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                        viewportPos, viewportSize, zoom);
-    UI::drawMapTileIndicator(
-        drawList, tile.indicator_type, ImVec2(screenPos.x, screenPos.y),
+    const ImVec2 tl(screenPos.x, screenPos.y);
+    const ImVec2 br(screenPos.x + tileSizePx, screenPos.y + tileSizePx);
+    if (tile.is_invalid) {
+      drawList->AddRectFilled(tl, br, IM_COL32(255, 48, 48, 110));
+      drawList->AddRect(tl, br, IM_COL32(255, 64, 64, 220), 0.0f, 0, 1.5f);
+    }
+    UI::drawMapTileIndicator(drawList, tile.indicator_type, tl, br,
+                             tile.is_invalid ? 0.45f : 0.9f);
+  }
+  if (tile.preview_flags != Domain::TileFlag::None) {
+    glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                       viewportPos, viewportSize, zoom);
+    TileFlagOverlay::drawTileFlagsWash(
+        drawList, ImVec2(screenPos.x, screenPos.y),
         ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
-        tile.is_invalid ? 0.45f : 0.9f);
+        tile.preview_flags);
   }
   if (tile.zone_color != 0) {
     glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                        viewportPos, viewportSize, zoom);
-    ImU32 fillColor = IM_COL32((tile.zone_color >> 16) & 0xFF,
-                               (tile.zone_color >> 8) & 0xFF,
-                               tile.zone_color & 0xFF,
-                               (tile.zone_color >> 24) & 0xFF);
-    drawList->AddRectFilled(
-        ImVec2(screenPos.x, screenPos.y),
-        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx), fillColor);
-    ImU32 borderColor = IM_COL32((tile.zone_color >> 16) & 0xFF,
-                                 (tile.zone_color >> 8) & 0xFF,
-                                 tile.zone_color & 0xFF, 200);
-    drawList->AddRect(
-        ImVec2(screenPos.x, screenPos.y),
-        ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx), borderColor,
-        0.0f, 0, 1.0f);
+    const ImU32 fillColor = tile.is_invalid
+                                ? IM_COL32(255, 48, 48, 110)
+                                : IM_COL32((tile.zone_color >> 16) & 0xFF,
+                                           (tile.zone_color >> 8) & 0xFF,
+                                           tile.zone_color & 0xFF,
+                                           (tile.zone_color >> 24) & 0xFF);
+    drawList->AddRectFilled(ImVec2(screenPos.x, screenPos.y),
+                            ImVec2(screenPos.x + tileSizePx,
+                                   screenPos.y + tileSizePx),
+                            fillColor);
   }
 }
 

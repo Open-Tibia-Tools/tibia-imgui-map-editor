@@ -149,6 +149,7 @@ void MapContextMenu::renderBrushSelectionActions(
       BrushOption{ICON_FA_LAYER_GROUP " Select Groundbrush", BrushPickMode::Ground},
       BrushOption{ICON_FA_BOXES_STACKED " Select Collection", BrushPickMode::Collection},
       BrushOption{ICON_FA_HOUSE " Select House", BrushPickMode::House},
+      BrushOption{ICON_FA_RIGHT_FROM_BRACKET " Select House Exit", BrushPickMode::HouseExit},
   };
 
   const auto brush_context = buildBrushMenuContext(session, current_tile_, position_);

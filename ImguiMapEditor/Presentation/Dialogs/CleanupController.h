@@ -15,7 +15,7 @@ namespace MapEditor::Presentation {
  */
 class CleanupController {
 public:
-  enum class CleanupType { None, InvalidItems, HouseItems };
+  enum class CleanupType { None, InvalidItems, HouseItems, InvalidZones };
 
   struct Context {
     AppLogic::MapTabManager *tab_manager = nullptr;

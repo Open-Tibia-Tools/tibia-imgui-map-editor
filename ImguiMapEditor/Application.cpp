@@ -226,18 +226,9 @@ void Application::wireCallbacks() {
           },
       .open_client_config_callback = [this]() { openClientConfiguration(); },
       .request_close_tab = [this](int index) { requestCloseTab(index); },
-      .trigger_invalid_items_cleanup =
-          [this]() {
-            dialogs_.cleanup_controller.requestCleanup(
-                Presentation::CleanupController::CleanupType::InvalidItems,
-                &dialogs_.cleanup_confirm);
-          },
-      .trigger_house_items_cleanup =
-          [this]() {
-            dialogs_.cleanup_controller.requestCleanup(
-                Presentation::CleanupController::CleanupType::HouseItems,
-                &dialogs_.cleanup_confirm);
-          },
+      .trigger_invalid_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidItems, &dialogs_.cleanup_confirm); },
+      .trigger_house_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::HouseItems, &dialogs_.cleanup_confirm); },
+      .trigger_invalid_zones_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidZones, &dialogs_.cleanup_confirm); },
       // MapOperationHandler callbacks
       .on_map_loaded =
           [this](auto map, auto client_data, auto sprite_manager,

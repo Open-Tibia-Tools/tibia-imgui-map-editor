@@ -175,6 +175,7 @@ void MenuBar::registerActions() {
     // === Map ===
     bindCallback("EDIT_TOWNS", on_edit_towns_, hasSession, EDIT_TOWNS);
     bindCallback("MAP_CLEANUP", on_clean_invalid_items_, hasSession);
+    bindCallback("MAP_CLEAN_INVALID_ZONES", on_clean_invalid_zones_, hasSession);
     bindCallback("MAP_PROPERTIES", on_map_properties_, hasSession, MAP_PROPERTIES);
     bindCallback("CLEAN_HOUSE_ITEMS", on_clean_house_items_, hasSession);
     bindCallback("CONVERT_TO_SERVER_ID", on_convert_to_server_id_, hasSession);
@@ -307,6 +308,7 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_CREATURES", &view_settings_.show_creatures, SHOW_CREATURES);
     bindToggle("SHOW_SPAWNS", &view_settings_.show_spawns, SHOW_SPAWNS);
     bindToggle("SHOW_SPECIAL", &view_settings_.show_special_tiles, SHOW_SPECIAL);
+    bindToggle("SHOW_ZONE_BORDERS", &view_settings_.show_zone_borders);
     bindToggle("SHOW_HOUSES", &view_settings_.show_houses, SHOW_HOUSES);
     bindToggle("EXT_HOUSE_SHADER", &view_settings_.ext_house_shader);
     bindToggle("EXT_PATHING_SHADER", &view_settings_.ext_pathing_shader);

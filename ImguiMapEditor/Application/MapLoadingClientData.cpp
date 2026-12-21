@@ -232,14 +232,16 @@ bool MapLoadingService::loadClientData(
     }
     for (const auto &creature : client_data_service_->getCreatures()) {
       if (!creature) continue;
-      auto *existingBrush = brush_registry_.getBrushForCreature(creature->name);
+      auto *existingBrush =
+          brush_registry_.getBrushForCreature(creature->name, creature->is_npc);
       if (!existingBrush) {
         auto brush = std::make_unique<MapEditor::Brushes::CreatureBrush>(
-            creature->name, creature->outfit);
+            creature->name, creature->outfit, creature->is_npc);
         existingBrush = brush.get();
         brush_registry_.addBrush(std::move(brush));
       }
-      brush_registry_.registerCreatureBinding(creature->name, existingBrush);
+      brush_registry_.registerCreatureBinding(creature->name, existingBrush,
+                                              creature->is_npc);
     }
   }
 

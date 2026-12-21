@@ -5,8 +5,11 @@
 #include "Application/Selection/PixelPerfectSelectionStrategy.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
+#include "Application/MapOperationHandler.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
+#include "Brushes/Types/HouseExitBrush.h"
+#include <format>
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -165,15 +168,7 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
 
   // Brush mode: paint or erase single tile.
   if (brush_controller_ && brush_controller_->hasBrush()) {
-    const auto modifiers = static_cast<uint32_t>(mods);
-    const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
-    const bool applied = erase_mode
-                             ? brush_controller_->eraseBrush(pos, modifiers)
-                             : brush_controller_->applyBrush(pos, modifiers);
-    if (applied) {
-      if (!brushOwnsDirtyNotification(brush_controller_)) {
-        session->setModified(true);
-      }
+    if (applySingleBrushClick(pos, mods, session)) {
       return;
     }
   }
@@ -231,6 +226,39 @@ bool MapInputController::isSomethingSelectedAt(const Domain::Position &pos,
          findSelectedLowerFloorTile(selection, pos, view).has_value();
 }
 
+bool MapInputController::applySingleBrushClick(const Domain::Position &pos,
+                                               int mods,
+                                               EditorSession *session) {
+  const auto modifiers = static_cast<uint32_t>(mods);
+  const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
+  const auto *brush = brush_controller_->getCurrentBrush();
+  const bool applied = erase_mode
+                           ? brush_controller_->eraseBrush(pos, modifiers)
+                           : brush_controller_->applyBrush(pos, modifiers);
+  if (!erase_mode && brush && brush->getType() == Brushes::BrushType::HouseExit &&
+      notify_callback_) {
+    const auto *hb = static_cast<const Brushes::HouseExitBrush *>(brush);
+    if (applied) {
+      notify_callback_(static_cast<int>(MapOperationHandler::NotificationType::Success),
+                       std::format("Set house #{} exit to ({}, {}, {}).", hb->getHouseId(), pos.x, pos.y, pos.z));
+    } else if (const Domain::ChunkedMap *map = session ? session->getMap() : nullptr) {
+      const auto reason = hb->diagnoseDraw(*map, pos);
+      if (reason != Brushes::HouseExitRejectReason::None) {
+        notify_callback_(static_cast<int>(MapOperationHandler::NotificationType::Warning),
+                         Brushes::HouseExitBrush::rejectReasonMessage(reason));
+      }
+    }
+  }
+  if (applied) {
+    if (!erase_mode && brush && brush->getType() == Brushes::BrushType::Spawn && view_settings_) {
+      view_settings_->show_spawns = true;
+    }
+    if (!brushOwnsDirtyNotification(brush_controller_)) session->setModified(true);
+    return true;
+  }
+  return false;
+}
+
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
                                          EditorSession *session) {
   if (!session) return;
@@ -239,9 +267,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
     const auto modifiers = static_cast<uint32_t>(mods);
     const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
     if (const auto *brush = brush_controller_->getCurrentBrush(); brush && !brush->isDraggable()) {
-      const bool changed = erase_mode ? brush_controller_->eraseBrush(pos, modifiers)
-                                      : brush_controller_->applyBrush(pos, modifiers);
-      if (changed && !brushOwnsDirtyNotification(brush_controller_)) session->setModified(true);
+      applySingleBrushClick(pos, mods, session);
       return;
     }
     is_brush_dragging_ = true;
@@ -261,7 +287,14 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
                                        EditorSession *session) {
   if (is_brush_dragging_) {
     is_brush_dragging_ = false;
-    if (brush_controller_) brush_controller_->endStroke();
+    if (brush_controller_) {
+      const bool placedSpawn =
+          !brush_controller_->isStrokeEraseMode() &&
+          brush_controller_->getCurrentBrush() &&
+          brush_controller_->getCurrentBrush()->getType() == Brushes::BrushType::Spawn;
+      brush_controller_->endStroke();
+      if (placedSpawn && view_settings_) view_settings_->show_spawns = true;
+    }
     return;
   }
   if (!session || !is_dragging_) return;
@@ -430,58 +463,33 @@ void MapInputController::updateMagicWandPreview(
       settings_.magic_wand_constrain_to_room, *magic_wand_preview_cache_);
 }
 
-void MapInputController::clearMagicWandPreview() noexcept {
-  if (magic_wand_preview_cache_) magic_wand_preview_cache_->clear();
-}
-
-const MagicWandPreview *MapInputController::getMagicWandPreview() const noexcept {
-  return magic_wand_preview_cache_ ? &magic_wand_preview_cache_->preview : nullptr;
-}
-
+void MapInputController::clearMagicWandPreview() noexcept { if (magic_wand_preview_cache_) magic_wand_preview_cache_->clear(); }
+const MagicWandPreview *MapInputController::getMagicWandPreview() const noexcept { return magic_wand_preview_cache_ ? &magic_wand_preview_cache_->preview : nullptr; }
 void MapInputController::cancelActiveDrag(EditorSession *session) {
   if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->endStroke(); }
   if (is_dragging_) { is_dragging_ = false; if (session) session->getPreviewService().clearPreview(); }
 }
-
 void MapInputController::resetInputState(EditorSession *session) {
   cancelActiveDrag(session);
   show_context_menu_ = false;
   hover_target_ = HoverTargetInfo::invalid();
   clearMagicWandPreview();
 }
-
-void MapInputController::updateHoverTarget(const Domain::Position &pos,
-                                           const glm::vec2 &pixel_offset,
-                                           EditorSession *session, float zoom,
-                                           int64_t anim_time_ms) {
-  if (!session || !session->getMap() || !settings_.hover_highlight ||
-      hasBrush() || is_dragging_ || is_brush_dragging_) {
-    hover_target_ = HoverTargetInfo::invalid();
-    return;
+void MapInputController::updateHoverTarget(const Domain::Position &pos, const glm::vec2 &pixel_offset,
+                                           EditorSession *session, float zoom, int64_t anim_time_ms) {
+  if (!session || !session->getMap() || !settings_.hover_highlight || hasBrush() || is_dragging_ || is_brush_dragging_) {
+    hover_target_ = HoverTargetInfo::invalid(); return;
   }
   ensureCorrectStrategy(session);
-  hover_target_ = current_strategy_->pickHoverTarget(
-      session->getMap(), pos, pixel_offset,
-      buildPickContext(pos, zoom, anim_time_ms, false, session));
+  hover_target_ = current_strategy_->pickHoverTarget(session->getMap(), pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, false, session));
 }
-
-void MapInputController::onMouseMove(const Domain::Position &pos,
-                                     EditorSession *session) {
-  if (!is_brush_dragging_ || !brush_controller_ || !session) return;
-  if (pos == last_brush_pos_) return;
+void MapInputController::onMouseMove(const Domain::Position &pos, EditorSession *session) {
+  if (!is_brush_dragging_ || !brush_controller_ || !session || pos == last_brush_pos_) return;
   last_brush_pos_ = pos;
   brush_controller_->continueStroke(pos);
-  if (!brushOwnsDirtyNotification(brush_controller_)) {
-    session->setModified(true);
-  }
+  if (!brushOwnsDirtyNotification(brush_controller_)) session->setModified(true);
 }
-
-bool MapInputController::hasBrush() const {
-  return brush_controller_ && brush_controller_->hasBrush();
-}
-
-bool MapInputController::toggleSelectionTool() {
-  return brush_controller_ && brush_controller_->toggleSelectionTool();
-}
+bool MapInputController::hasBrush() const { return brush_controller_ && brush_controller_->hasBrush(); }
+bool MapInputController::toggleSelectionTool() { return brush_controller_ && brush_controller_->toggleSelectionTool(); }
 
 } // namespace MapEditor::AppLogic
