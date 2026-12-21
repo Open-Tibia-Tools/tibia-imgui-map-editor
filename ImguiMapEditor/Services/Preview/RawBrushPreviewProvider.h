@@ -52,6 +52,14 @@ public:
 
   // Regeneration support for brush size changes
   void regenerate() override;
+  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
+    customPositions_ = std::move(positions);
+    needsRegen_ = true;
+  }
+  void clearCustomFootprintOverride() override {
+    customPositions_.clear();
+    needsRegen_ = true;
+  }
 
 private:
   uint32_t itemId_;
@@ -61,6 +69,7 @@ private:
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
   const ClientDataService *clientData_ = nullptr;
   uint32_t modifiers_ = 0;
+  std::vector<Domain::Position> customPositions_;
   Domain::Position anchor_{0, 0, 0};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;

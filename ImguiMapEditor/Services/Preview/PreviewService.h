@@ -105,6 +105,9 @@ public:
      */
     void invalidate();
 
+    void setCustomFootprintOverride(std::vector<Domain::Position> positions);
+    void clearCustomFootprintOverride();
+
     /**
      * Get the current deterministic seed from the active provider.
      * Providers that produce preview results deterministically from a seed

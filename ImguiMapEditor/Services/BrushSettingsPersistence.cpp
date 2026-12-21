@@ -29,6 +29,9 @@ constexpr const char *kDefaultSpawnRadiusKey = "brush.default_spawn_radius";
 constexpr const char *kDefaultSpawnTimeKey = "brush.default_spawn_time";
 constexpr const char *kDefaultCreatureWeightKey =
     "brush.default_creature_weight";
+constexpr const char *kDrawOnFloorBelowKey = "brush.draw_on_floor_below";
+constexpr const char *kFloorBelowOffsetXKey = "brush.floor_below_offset_x";
+constexpr const char *kFloorBelowOffsetYKey = "brush.floor_below_offset_y";
 
 } // namespace
 
@@ -66,6 +69,11 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
                                  Config::Spawn::DEFAULT_CREATURE_WEIGHT),
                  Config::Spawn::MIN_CREATURE_WEIGHT,
                  Config::Spawn::MAX_CREATURE_WEIGHT);
+  draw_on_floor_below_ = config.get<bool>(kDrawOnFloorBelowKey, false);
+  floor_below_offset_x_ =
+      std::clamp(config.get<int>(kFloorBelowOffsetXKey, -1), -1, 1);
+  floor_below_offset_y_ =
+      std::clamp(config.get<int>(kFloorBelowOffsetYKey, -1), -1, 1);
   notifyChanged();
 }
 
@@ -89,6 +97,9 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kDefaultSpawnRadiusKey, default_spawn_radius_);
   config.set(kDefaultSpawnTimeKey, default_spawn_time_);
   config.set(kDefaultCreatureWeightKey, default_creature_weight_);
+  config.set(kDrawOnFloorBelowKey, draw_on_floor_below_);
+  config.set(kFloorBelowOffsetXKey, floor_below_offset_x_);
+  config.set(kFloorBelowOffsetYKey, floor_below_offset_y_);
 }
 
 } // namespace MapEditor::Services

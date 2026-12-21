@@ -23,7 +23,7 @@ Domain::Position ZoneBrushPreviewProvider::getAnchorPosition() const {
 }
 
 bool ZoneBrushPreviewProvider::checkSettingsChanged() const {
-  if (singleTileOnly_) {
+  if (!customPositions_.empty() || singleTileOnly_) {
     return false;
   }
   if (!brushSettings_) {
@@ -48,7 +48,8 @@ PreviewBounds ZoneBrushPreviewProvider::getBounds() const { return bounds_; }
 
 void ZoneBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
-  if (brush_ && map_ && (!hasCursor_ || cursor != anchor_)) {
+  if (((brush_ && map_) || !customPositions_.empty()) &&
+      (!hasCursor_ || cursor != anchor_)) {
     hasCursor_ = true;
     needsRegen_ = true;
   }
@@ -70,7 +71,12 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   // Get brush offsets from settings service, or use single tile
   std::vector<std::pair<int, int>> offsets;
 
-  if (singleTileOnly_) {
+  if (!customPositions_.empty()) {
+    offsets.reserve(customPositions_.size());
+    for (const auto &p : customPositions_) {
+      offsets.emplace_back(p.x - anchor_.x, p.y - anchor_.y);
+    }
+  } else if (singleTileOnly_) {
     offsets.emplace_back(0, 0);
   } else if (brushSettings_) {
     offsets = brushSettings_->getBrushOffsets();

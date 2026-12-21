@@ -27,7 +27,7 @@ Domain::Position RawBrushPreviewProvider::getAnchorPosition() const {
 }
 
 bool RawBrushPreviewProvider::checkSettingsChanged() const {
-  if (!brushSettings_) {
+  if (!customPositions_.empty() || !brushSettings_) {
     return false;
   }
   auto offsets = brushSettings_->getBrushOffsets();
@@ -57,7 +57,8 @@ void RawBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
-    if ((modifiers_ & Brushes::Modifiers::Alt) != 0) {
+    if ((modifiers_ & Brushes::Modifiers::Alt) != 0 ||
+        !customPositions_.empty()) {
       needsRegen_ = true;
     }
   }
@@ -84,6 +85,13 @@ void RawBrushPreviewProvider::buildPreview() const {
 
   auto offsets = brushSettings_ ? brushSettings_->getBrushOffsets()
                                 : std::vector<std::pair<int, int>>{{0, 0}};
+  if (!customPositions_.empty()) {
+    offsets.clear();
+    offsets.reserve(customPositions_.size());
+    for (const auto &p : customPositions_) {
+      offsets.emplace_back(p.x - anchor_.x, p.y - anchor_.y);
+    }
+  }
 
   // Cache actual offsets for change detection
   cachedOffsets_ = offsets;

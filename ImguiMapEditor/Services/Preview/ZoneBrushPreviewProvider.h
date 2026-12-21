@@ -38,6 +38,14 @@ public:
   void updateCursorPosition(const Domain::Position &cursor) override;
 
   void regenerate() override;
+  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
+    customPositions_ = std::move(positions);
+    needsRegen_ = true;
+  }
+  void clearCustomFootprintOverride() override {
+    customPositions_.clear();
+    needsRegen_ = true;
+  }
 
 private:
   uint32_t color_;
@@ -48,6 +56,7 @@ private:
   const Domain::ChunkedMap *map_ = nullptr;
   bool hasCursor_ = false;
   Domain::Position anchor_{0, 0, 0};
+  std::vector<Domain::Position> customPositions_;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = false;

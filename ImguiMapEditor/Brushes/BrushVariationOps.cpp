@@ -52,6 +52,9 @@ bool BrushController::applyBrush(const Domain::Position &pos,
   case BrushActionFamily::DoodadLike:
     paintDoodadRecordedPosition(pos, modifiers);
     break;
+  case BrushActionFamily::GeometricDrag:
+    paintExpandedCenter(pos, modifiers);
+    break;
   }
 
   const bool changed = !paintedPositions_.empty();
@@ -95,6 +98,7 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
   switch (getActionFamily()) {
   case BrushActionFamily::GroundLike:
   case BrushActionFamily::WallLike:
+  case BrushActionFamily::GeometricDrag:
     eraseExpandedCenter(pos);
     break;
   case BrushActionFamily::DoorLike:
@@ -230,6 +234,28 @@ void BrushController::adjustBrushSize(int delta) {
     return;
   }
 
+  setBrushSize(brushSize_ + delta);
+}
+
+void BrushController::stepBrushSize(int delta) {
+  if (delta == 0) {
+    return;
+  }
+  if (currentBrush_ && (currentBrush_->getType() == BrushType::Creature ||
+                        currentBrush_->getType() == BrushType::Spawn)) {
+    adjustBrushSize(delta);
+    return;
+  }
+  if (brushSettingsService_) {
+    if (brushSettingsService_->isExactBrushSize()) {
+      brushSettingsService_->adjustSize(delta);
+    } else if (delta > 0) {
+      brushSettingsService_->increaseSize();
+    } else {
+      brushSettingsService_->decreaseSize();
+    }
+    return;
+  }
   setBrushSize(brushSize_ + delta);
 }
 

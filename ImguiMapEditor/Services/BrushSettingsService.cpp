@@ -404,6 +404,26 @@ void BrushSettingsService::setDefaultCreatureWeight(int weight) {
   notifyChanged();
 }
 
+void BrushSettingsService::setDrawOnFloorBelow(bool enabled) {
+  if (draw_on_floor_below_ == enabled) return;
+  draw_on_floor_below_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setFloorBelowOffsetX(int offset) {
+  offset = std::clamp(offset, -1, 1);
+  if (floor_below_offset_x_ == offset) return;
+  floor_below_offset_x_ = offset;
+  notifyChanged();
+}
+
+void BrushSettingsService::setFloorBelowOffsetY(int offset) {
+  offset = std::clamp(offset, -1, 1);
+  if (floor_below_offset_y_ == offset) return;
+  floor_below_offset_y_ = offset;
+  notifyChanged();
+}
+
 int BrushSettingsService::normalizeAxisValue(int value) const {
   return MapEditor::Services::normalizeAxisValue(value, exact_);
 }

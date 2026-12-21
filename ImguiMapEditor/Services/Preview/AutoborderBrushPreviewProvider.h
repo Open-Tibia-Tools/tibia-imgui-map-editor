@@ -36,6 +36,14 @@ public:
   PreviewStyle getStyle() const override;
 
   void regenerate() override { needsRegen_ = true; }
+  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
+    customPositions_ = std::move(positions);
+    needsRegen_ = true;
+  }
+  void clearCustomFootprintOverride() override {
+    customPositions_.clear();
+    needsRegen_ = true;
+  }
 
 private:
   void buildPreview() const;
@@ -50,6 +58,7 @@ private:
 
   Domain::Position anchor_{0, 0, 0};
   uint32_t modifiers_ = 0;
+  std::vector<Domain::Position> customPositions_;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;

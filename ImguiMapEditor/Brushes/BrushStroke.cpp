@@ -1,4 +1,6 @@
 #include "BrushController.h"
+#include "BrushDragShapes.h"
+#include "BrushFloorBelowOps.h"
 #include "BrushRegistry.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
@@ -36,6 +38,13 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
   strokeActive_ = true;
   strokeEraseMode_ = eraseMode;
   strokeModifiers_ = modifiers;
+  geometricDragActive_ =
+      ((modifiers & Modifiers::Shift) != 0) &&
+      supportsGeometricDrag(currentBrush_) &&
+      !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, modifiers,
+                              eraseMode);
+  geometricDragStart_.reset();
+  geometricDragCurrent_.reset();
   paintedPositions_.clear();
   lastStrokePos_.reset();
   spdlog::debug("[BrushController] Started {} stroke",
@@ -107,12 +116,18 @@ void BrushController::continueStroke(const Domain::Position &pos) {
   case BrushActionFamily::SpawnRect:
     continueSpawnRectStroke(pos);
     break;
+  case BrushActionFamily::GeometricDrag:
+    continueGeometricDragStroke(pos);
+    break;
   }
 }
 
 BrushController::BrushActionFamily BrushController::getActionFamily() const {
   if (!currentBrush_) {
     return BrushActionFamily::PointLike;
+  }
+  if (geometricDragActive_) {
+    return BrushActionFamily::GeometricDrag;
   }
 
   switch (currentBrush_->getType()) {
@@ -156,6 +171,7 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
   case BrushActionFamily::DoorLike:
   case BrushActionFamily::PointLike:
   case BrushActionFamily::SpawnRect:
+  case BrushActionFamily::GeometricDrag:
   case BrushActionFamily::DoodadLike:
     return {center};
   case BrushActionFamily::WallLike: {
@@ -385,116 +401,6 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   recordSpecialBrushBefore(pos, true);
   currentBrush_->undraw(*map_, tile, intent.context);
   notifyTilesMutated({pos});
-}
-
-void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
-                                                  uint32_t modifiers) {
-  if (!map_ || !historyManager_) {
-    return;
-  }
-
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
-  if (!doodadBrush) {
-    paintRecordedPosition(pos, modifiers);
-    return;
-  }
-
-  const bool forcePlace = Modifiers::isForcePlace(modifiers);
-  std::optional<uint32_t> seed;
-  if (previewService_) {
-    seed = previewService_->getCurrentSeed();
-  }
-  if (!seed) {
-    seed = DoodadPlacementPlanner::buildSeed(
-        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_),
-        forcePlace);
-  }
-  const auto plan = doodadBrush->buildPlacementPlan(
-      pos, brushSettingsService_, static_cast<size_t>(variation_), map_,
-      forcePlace, *seed);
-  if (plan.layout.empty()) {
-    return;
-  }
-
-  for (const auto &affectedPosition : plan.affectedPositions) {
-    historyManager_->recordTileBefore(affectedPosition,
-                                      map_->getTile(affectedPosition));
-  }
-
-  auto key = std::make_tuple(pos.x, pos.y, pos.z);
-  paintedPositions_.insert(key);
-
-  for (const auto &layoutTile : plan.layout) {
-    const Domain::Position absolutePosition(
-        pos.x + layoutTile.relativePosition.x, pos.y + layoutTile.relativePosition.y,
-        static_cast<int16_t>(pos.z + layoutTile.relativePosition.z));
-    paintedPositions_.insert(std::make_tuple(absolutePosition.x, absolutePosition.y,
-                                            absolutePosition.z));
-  }
-
-  auto ctx = createDrawContext(modifiers);
-  ctx.isDragging = strokeActive_;
-  doodadBrush->applyPlacementPlan(*map_, pos, plan, ctx);
-  notifyTilesMutated(plan.affectedPositions);
-
-  if (brushSettingsService_ &&
-      brushSettingsService_->getRandomizeDoodads()) {
-    cycleBrushVariation(1);
-  }
-}
-
-void BrushController::eraseDoodadRecordedPosition(const Domain::Position &pos,
-                                                  uint32_t modifiers) {
-  if (!map_ || !historyManager_) {
-    return;
-  }
-
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
-  if (!doodadBrush) {
-    eraseRecordedPosition(pos);
-    return;
-  }
-
-  const DoodadBrush::EraseOptions eraseOptions{
-      .matchingBrushOnly = brushSettingsService_ &&
-                           brushSettingsService_->getDoodadBrushEraseLike(),
-      .preserveComplexItems =
-          !brushSettingsService_ ||
-          brushSettingsService_->getEraserLeaveUniqueItems()};
-  const auto forcePlace = Modifiers::isForcePlace(modifiers);
-  std::optional<uint32_t> seed;
-  if (previewService_) {
-    seed = previewService_->getCurrentSeed();
-  }
-  if (!seed) {
-    seed = DoodadPlacementPlanner::buildSeed(
-        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_),
-        forcePlace);
-  }
-  const auto plan = doodadBrush->buildErasePlan(
-      pos, brushSettingsService_, static_cast<size_t>(variation_), map_,
-      forcePlace, *seed, eraseOptions);
-  if (plan.positions.empty()) {
-    return;
-  }
-
-  for (const auto &affectedPosition : plan.affectedPositions) {
-    historyManager_->recordTileBefore(affectedPosition,
-                                      map_->getTile(affectedPosition));
-  }
-
-  const bool autoBorder =
-      !brushSettingsService_ || brushSettingsService_->getAutoBorder();
-  const bool mutated =
-      doodadBrush->applyErasePlan(*map_, plan, eraseOptions, autoBorder);
-  if (mutated) {
-    paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-    for (const auto &absolutePosition : plan.positions) {
-      paintedPositions_.insert(std::make_tuple(
-          absolutePosition.x, absolutePosition.y, absolutePosition.z));
-    }
-    notifyTilesMutated(plan.affectedPositions);
-  }
 }
 
 } // namespace MapEditor::Brushes

@@ -125,10 +125,16 @@ void AutoborderBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
 const std::vector<PreviewTileData> &
 AutoborderBrushPreviewProvider::getTiles() const {
   if (brushSettings_) {
-    const bool forceSquare = brush_ && (brush_->getType() == ::MapEditor::Brushes::BrushType::Spawn);
-    auto offsets = brushSettings_->getBrushOffsets(forceSquare);
     const bool autoBorder = brushSettings_->getAutoBorder();
-    if (offsets != cachedOffsets_ || autoBorder != cachedAutoBorder_) {
+    if (customPositions_.empty()) {
+      const bool forceSquare =
+          brush_ && (brush_->getType() == ::MapEditor::Brushes::BrushType::Spawn);
+      auto offsets = brushSettings_->getBrushOffsets(forceSquare);
+      if (offsets != cachedOffsets_ || autoBorder != cachedAutoBorder_) {
+        needsRegen_ = true;
+        cachedAutoBorder_ = autoBorder;
+      }
+    } else if (autoBorder != cachedAutoBorder_) {
       needsRegen_ = true;
       cachedAutoBorder_ = autoBorder;
     }
@@ -148,6 +154,9 @@ PreviewStyle AutoborderBrushPreviewProvider::getStyle() const {
 
 std::vector<Domain::Position>
 AutoborderBrushPreviewProvider::getPlacementPositions() const {
+  if (!customPositions_.empty()) {
+    return customPositions_;
+  }
   std::vector<Domain::Position> positions;
   if (!brushSettings_ || !brush_) {
     positions.push_back(anchor_);

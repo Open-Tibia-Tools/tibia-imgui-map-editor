@@ -149,6 +149,19 @@ public:
     return default_creature_weight_;
   }
 
+  void setDrawOnFloorBelow(bool enabled);
+  [[nodiscard]] bool isDrawOnFloorBelow() const {
+    return draw_on_floor_below_;
+  }
+  void setFloorBelowOffsetX(int offset);
+  [[nodiscard]] int getFloorBelowOffsetX() const {
+    return floor_below_offset_x_;
+  }
+  void setFloorBelowOffsetY(int offset);
+  [[nodiscard]] int getFloorBelowOffsetY() const {
+    return floor_below_offset_y_;
+  }
+
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
 
@@ -176,6 +189,9 @@ private:
   int default_spawn_radius_ = 3;
   int default_spawn_time_ = 60;
   int default_creature_weight_ = Config::Spawn::DEFAULT_CREATURE_WEIGHT;
+  bool draw_on_floor_below_ = false;
+  int floor_below_offset_x_ = -1;
+  int floor_below_offset_y_ = -1;
 
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;

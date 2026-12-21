@@ -363,7 +363,6 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
                               const Domain::Position &pos,
                               std::mt19937 *rng) const {
   auto *tile = map.getTile(pos);
-  bool createdTile = false;
   if (!tile || !tile->hasGround()) {
     bool canBuildOuterZilch = false;
     for (int dy = -1; dy <= 1; ++dy) {
@@ -381,15 +380,25 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
     }
 
     if (!canBuildOuterZilch) {
-      if (tile && tile->hasOptionalBorder()) {
-        tile->setOptionalBorder(false);
-        tile->setOptionalBorderBrushId(InvalidBrushId);
-        tile->removeItemsIf([this](const Domain::Item *item) {
-          return item && registry_.isRegisteredBorderItem(
-                             static_cast<uint16_t>(item->getServerId()));
-        });
-        tile->markDirty();
-        if (tile->isEmpty()) {
+      if (tile) {
+        bool changed = false;
+        if (tile->hasOptionalBorder()) {
+          tile->setOptionalBorder(false);
+          tile->setOptionalBorderBrushId(InvalidBrushId);
+          changed = true;
+        }
+        if (tile->removeItemsIf([this](const Domain::Item *item) {
+              return item && registry_.isRegisteredBorderItem(
+                                 static_cast<uint16_t>(item->getServerId()));
+            }) > 0) {
+          changed = true;
+        }
+        if (changed) {
+          tile->markDirty();
+        }
+        if (!tile->hasSerializableContent() && !tile->hasOptionalBorder() &&
+            !tile->isHouseExit() &&
+            tile->getWaypointBrushId() == InvalidBrushId) {
           map.removeTile(pos);
         }
       }
@@ -398,7 +407,6 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
 
     if (!tile) {
       tile = map.getOrCreateTile(pos);
-      createdTile = tile != nullptr;
     }
 
     if (!tile) {
@@ -409,7 +417,9 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
   const auto *brush = resolveGroundBrush(registry_, *tile);
   (brush ? brush : this)->updateBorderItems(map, *tile, rng);
 
-  if (createdTile && tile->isEmpty()) {
+  if (!tile->hasGround() && !tile->hasSerializableContent() &&
+      !tile->hasOptionalBorder() && !tile->isHouseExit() &&
+      tile->getWaypointBrushId() == InvalidBrushId) {
     map.removeTile(pos);
   }
 }

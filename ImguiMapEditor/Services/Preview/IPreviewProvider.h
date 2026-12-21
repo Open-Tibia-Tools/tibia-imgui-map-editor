@@ -88,6 +88,11 @@ public:
      */
     virtual void invalidate() { regenerate(); }
 
+    virtual void setCustomFootprintOverride(std::vector<Domain::Position> positions) {
+        (void)positions;
+    }
+    virtual void clearCustomFootprintOverride() {}
+
     /**
      * Get the current deterministic seed used by the preview.
      * Providers that use seeded randomness should return the seed

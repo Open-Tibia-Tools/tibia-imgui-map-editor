@@ -209,7 +209,9 @@ public:
   /**
    * End the current stroke and push batch action.
    */
-  void endStroke();
+  void endStroke(std::optional<uint32_t> releaseModifiers = std::nullopt,
+                 std::optional<bool> releaseEraseMode = std::nullopt);
+  void cancelStroke();
 
   bool refreshCurrentBrush();
   void cycleBrushVariation(int delta);
@@ -219,6 +221,7 @@ public:
   float getBrushThickness() const;
 
   void adjustBrushSize(int delta);
+  void stepBrushSize(int delta);
   void toggleAutoBorder();
   bool storeBrushSlot(size_t slot);
   bool recallBrushSlot(size_t slot);
@@ -415,6 +418,7 @@ private:
     DoodadLike,
     PointLike,
     SpawnRect,
+    GeometricDrag,
   };
   BrushActionFamily getActionFamily() const;
   static bool isSingleTileHistoryBrush(const IBrush *brush) noexcept;
@@ -438,6 +442,8 @@ private:
   void continuePointLikeStroke(const Domain::Position &pos);
   void continueSpawnRectStroke(const Domain::Position &pos);
   bool finishSpawnRectStroke();
+  void continueGeometricDragStroke(const Domain::Position &pos);
+  bool finishGeometricDragStroke(bool eraseMode, uint32_t modifiers);
   void paintDoodadRecordedPosition(const Domain::Position &pos,
                                    uint32_t modifiers);
   void eraseDoodadRecordedPosition(const Domain::Position &pos,
@@ -477,6 +483,9 @@ private:
   mutable DrawContext::AltGroundReplaceState altReplaceState_;
   std::optional<Domain::Position> spawnDragStart_;
   std::optional<Domain::Position> spawnDragCurrent_;
+  bool geometricDragActive_ = false;
+  std::optional<Domain::Position> geometricDragStart_;
+  std::optional<Domain::Position> geometricDragCurrent_;
 };
 
 } // namespace MapEditor::Brushes

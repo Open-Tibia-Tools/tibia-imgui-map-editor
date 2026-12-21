@@ -1,4 +1,5 @@
 #include "BrushController.h"
+#include "BrushFloorBelowOps.h"
 #include "BrushRegistry.h"
 #include "Core/Config.h"
 #include "Services/Autoborder/AutoborderEngine.h"
@@ -45,28 +46,6 @@ bool isAltGroundReplaceBrush(const IBrush *brush,
   return false;
 }
 
-std::pair<Domain::Position, int>
-computeSpawnDragRect(const Domain::Position &start,
-                     const Domain::Position &current,
-                     const Services::BrushSettingsService *settings) {
-  if (current.x == start.x && current.y == start.y) {
-    const int defRadius = settings ? settings->getDefaultSpawnRadius()
-                                   : Config::Spawn::DEFAULT_RADIUS;
-    return {start, std::clamp(defRadius, Config::Spawn::MIN_RADIUS,
-                              Config::Spawn::MAX_RADIUS)};
-  }
-  const int32_t minX = std::min(start.x, current.x);
-  const int32_t maxX = std::max(start.x, current.x);
-  const int32_t minY = std::min(start.y, current.y);
-  const int32_t maxY = std::max(start.y, current.y);
-  const Domain::Position center{(minX + maxX) / 2, (minY + maxY) / 2, start.z};
-  const int32_t halfExtent = ((maxX - minX) / 2 + (maxY - minY) / 2) / 2;
-  const int radius = std::clamp(static_cast<int>(halfExtent),
-                                Config::Spawn::MIN_RADIUS,
-                                Config::Spawn::MAX_RADIUS);
-  return {center, radius};
-}
-
 } // namespace
 
 bool BrushController::isSingleTileHistoryBrush(const IBrush *brush) noexcept {
@@ -87,6 +66,26 @@ bool BrushController::isSingleTileHistoryBrush(const IBrush *brush) noexcept {
 
 void BrushController::paintExpandedCenter(const Domain::Position &center,
                                           uint32_t modifiers) {
+  if (map_ && historyManager_ &&
+      shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, modifiers,
+                              false)) {
+    if (const auto *gb = dynamic_cast<const GroundBrush *>(currentBrush_)) {
+      const auto expanded = getBrushPositionsForCenter(center);
+      const auto ctx = createDrawContext(modifiers, false);
+      std::vector<Domain::Position> mutated;
+      if (applyGroundFloorBelow(
+              *map_, *historyManager_, registry_, *gb, expanded, ctx,
+              brushSettingsService_->getFloorBelowOffsetX(),
+              brushSettingsService_->getFloorBelowOffsetY(),
+              brushSettingsService_->getAutoBorder(), mutated)) {
+        for (const auto &p : expanded) {
+          paintedPositions_.insert(std::make_tuple(p.x, p.y, p.z));
+        }
+        notifyTilesMutated(mutated);
+      }
+      return;
+    }
+  }
   if (map_ && isAltGroundReplaceBrush(currentBrush_, clientData_) &&
       (modifiers & Modifiers::Alt) != 0 && !altReplaceState_.active) {
     altReplaceState_ =
@@ -193,6 +192,23 @@ void BrushController::continueGroundLikeStroke(const Domain::Position &pos) {
   if (!uniquePositions.empty()) {
     if (strokeEraseMode_) {
       eraseRecordedPositions(uniquePositions);
+    } else if (map_ && historyManager_ &&
+               shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_,
+                                       strokeModifiers_, false)) {
+      if (const auto *gb = dynamic_cast<const GroundBrush *>(currentBrush_)) {
+        const auto ctx = createDrawContext(strokeModifiers_, false);
+        std::vector<Domain::Position> mutated;
+        if (applyGroundFloorBelow(
+                *map_, *historyManager_, registry_, *gb, uniquePositions, ctx,
+                brushSettingsService_->getFloorBelowOffsetX(),
+                brushSettingsService_->getFloorBelowOffsetY(),
+                brushSettingsService_->getAutoBorder(), mutated)) {
+          for (const auto &p : uniquePositions) {
+            paintedPositions_.insert(std::make_tuple(p.x, p.y, p.z));
+          }
+          notifyTilesMutated(mutated);
+        }
+      }
     } else {
       paintRecordedPositions(uniquePositions, strokeModifiers_);
     }
@@ -355,60 +371,71 @@ void BrushController::continuePointLikeStroke(const Domain::Position &pos) {
   continueDoorLikeStroke(pos);
 }
 
-void BrushController::continueSpawnRectStroke(const Domain::Position &pos) {
-  if (strokeEraseMode_) {
-    eraseRecordedPosition(pos);
-    lastStrokePos_ = pos;
-    return;
+void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
+                                                  uint32_t modifiers) {
+  if (!map_ || !historyManager_) return;
+  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
+  if (!doodadBrush) { paintRecordedPosition(pos, modifiers); return; }
+  const bool forcePlace = Modifiers::isForcePlace(modifiers);
+  auto seed = previewService_ ? previewService_->getCurrentSeed() : std::nullopt;
+  if (!seed) {
+    seed = DoodadPlacementPlanner::buildSeed(
+        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_), forcePlace);
   }
-  if (!spawnDragStart_.has_value()) {
-    spawnDragStart_ = pos;
+  const auto plan = doodadBrush->buildPlacementPlan(
+      pos, brushSettingsService_, static_cast<size_t>(variation_), map_, forcePlace, *seed);
+  if (plan.layout.empty()) return;
+  for (const auto &ap : plan.affectedPositions) {
+    historyManager_->recordTileBefore(ap, map_->getTile(ap));
   }
-  spawnDragCurrent_ = pos;
-  const auto [center, radius] = computeSpawnDragRect(
-      *spawnDragStart_, *spawnDragCurrent_, brushSettingsService_);
-  if (previewService_) {
-    if (auto *spawnPreview =
-            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
-                previewService_->getProvider())) {
-      spawnPreview->setDragOverride(center, radius);
-    }
+  paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+  for (const auto &lt : plan.layout) {
+    paintedPositions_.insert(std::make_tuple(
+        pos.x + lt.relativePosition.x, pos.y + lt.relativePosition.y,
+        static_cast<int16_t>(pos.z + lt.relativePosition.z)));
   }
-  lastStrokePos_ = pos;
+  auto ctx = createDrawContext(modifiers);
+  ctx.isDragging = strokeActive_;
+  doodadBrush->applyPlacementPlan(*map_, pos, plan, ctx);
+  notifyTilesMutated(plan.affectedPositions);
+  if (brushSettingsService_ && brushSettingsService_->getRandomizeDoodads()) {
+    cycleBrushVariation(1);
+  }
 }
 
-bool BrushController::finishSpawnRectStroke() {
-  if (previewService_) {
-    if (auto *spawnPreview =
-            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
-                previewService_->getProvider())) {
-      spawnPreview->clearDragOverride();
+void BrushController::eraseDoodadRecordedPosition(const Domain::Position &pos,
+                                                  uint32_t modifiers) {
+  if (!map_ || !historyManager_) return;
+  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
+  if (!doodadBrush) { eraseRecordedPosition(pos); return; }
+  const DoodadBrush::EraseOptions eraseOptions{
+      .matchingBrushOnly = brushSettingsService_ && brushSettingsService_->getDoodadBrushEraseLike(),
+      .preserveComplexItems = !brushSettingsService_ || brushSettingsService_->getEraserLeaveUniqueItems()};
+  const bool forcePlace = Modifiers::isForcePlace(modifiers);
+  auto seed = previewService_ ? previewService_->getCurrentSeed() : std::nullopt;
+  if (!seed) {
+    seed = DoodadPlacementPlanner::buildSeed(
+        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_), forcePlace);
+  }
+  const auto plan = doodadBrush->buildErasePlan(
+      pos, brushSettingsService_, static_cast<size_t>(variation_), map_, forcePlace, *seed, eraseOptions);
+  if (plan.positions.empty()) return;
+  for (const auto &ap : plan.affectedPositions) {
+    historyManager_->recordTileBefore(ap, map_->getTile(ap));
+  }
+  const bool autoBorder = !brushSettingsService_ || brushSettingsService_->getAutoBorder();
+  if (doodadBrush->applyErasePlan(*map_, plan, eraseOptions, autoBorder)) {
+    paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+    for (const auto &ap : plan.positions) {
+      paintedPositions_.insert(std::make_tuple(ap.x, ap.y, ap.z));
     }
+    notifyTilesMutated(plan.affectedPositions);
   }
-  if (!spawnDragStart_.has_value() || !map_ || !historyManager_) {
-    return false;
-  }
-  const Domain::Position endPos =
-      spawnDragCurrent_.has_value() ? *spawnDragCurrent_ : *spawnDragStart_;
-  const auto [center, radius] =
-      computeSpawnDragRect(*spawnDragStart_, endPos, brushSettingsService_);
-  if (!spawnBrush_.canDraw(*map_, center)) {
-    return false;
-  }
-  historyManager_->recordTileBefore(center, map_->getTile(center));
-  Domain::Tile *tile = map_->getOrCreateTile(center);
-  if (!tile) {
-    return false;
-  }
-  const auto ctx = createDrawContext(strokeModifiers_, false);
-  spawnBrush_.drawWithRadius(*map_, tile, ctx, radius);
-  paintedPositions_.insert(std::make_tuple(center.x, center.y, center.z));
-  notifyTilesMutated({center});
-  return true;
 }
 
 void BrushController::resetStrokeState() {
   if (previewService_) {
+    previewService_->clearCustomFootprintOverride();
     if (auto *spawnPreview =
             dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
                 previewService_->getProvider())) {
@@ -418,6 +445,9 @@ void BrushController::resetStrokeState() {
   altReplaceState_ = {};
   strokeActive_ = false;
   strokeEraseMode_ = false;
+  geometricDragActive_ = false;
+  geometricDragStart_.reset();
+  geometricDragCurrent_.reset();
   paintedPositions_.clear();
   lastStrokePos_.reset();
   spawnDragStart_.reset();
@@ -425,14 +455,30 @@ void BrushController::resetStrokeState() {
   strokeModifiers_ = 0;
 }
 
-void BrushController::endStroke() {
+void BrushController::cancelStroke() {
+  if (!strokeActive_ || !historyManager_) { resetStrokeState(); return; }
+  const bool deferredSpawn =
+      currentBrush_ && currentBrush_->getType() == BrushType::Spawn && !strokeEraseMode_;
+  if (geometricDragActive_ || deferredSpawn) {
+    historyManager_->cancelOperation();
+    resetStrokeState();
+    return;
+  }
+  endStroke();
+}
+
+void BrushController::endStroke(std::optional<uint32_t> releaseModifiers,
+                                std::optional<bool> releaseEraseMode) {
   if (!strokeActive_ || !historyManager_) {
     resetStrokeState();
     return;
   }
 
-  if (currentBrush_ && currentBrush_->getType() == BrushType::Spawn &&
-      !strokeEraseMode_) {
+  if (geometricDragActive_) {
+    finishGeometricDragStroke(releaseEraseMode.value_or(strokeEraseMode_),
+                              releaseModifiers.value_or(strokeModifiers_));
+  } else if (currentBrush_ && currentBrush_->getType() == BrushType::Spawn &&
+             !strokeEraseMode_) {
     finishSpawnRectStroke();
   }
 
@@ -446,46 +492,6 @@ void BrushController::endStroke() {
   }
 
   resetStrokeState();
-}
-
-std::vector<Domain::Position>
-BrushController::getLinePositions(const Domain::Position &from,
-                                  const Domain::Position &to) const {
-
-  std::vector<Domain::Position> positions;
-
-  int32_t x0 = from.x, y0 = from.y;
-  int32_t x1 = to.x, y1 = to.y;
-  int16_t z = from.z;
-
-  int32_t dx = std::abs(x1 - x0);
-  int32_t dy = -std::abs(y1 - y0);
-  int32_t sx = x0 < x1 ? 1 : -1;
-  int32_t sy = y0 < y1 ? 1 : -1;
-  int32_t err = dx + dy;
-
-  while (true) {
-    positions.push_back({x0, y0, z});
-
-    if (x0 == x1 && y0 == y1)
-      break;
-
-    int32_t e2 = 2 * err;
-    if (e2 >= dy) {
-      if (x0 == x1)
-        break;
-      err += dy;
-      x0 += sx;
-    }
-    if (e2 <= dx) {
-      if (y0 == y1)
-        break;
-      err += dx;
-      y0 += sy;
-    }
-  }
-
-  return positions;
 }
 
 } // namespace MapEditor::Brushes

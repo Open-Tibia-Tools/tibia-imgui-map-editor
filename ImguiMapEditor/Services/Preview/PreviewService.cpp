@@ -74,6 +74,18 @@ void PreviewService::invalidate() {
     }
 }
 
+void PreviewService::setCustomFootprintOverride(std::vector<Domain::Position> positions) {
+    if (provider_) {
+        provider_->setCustomFootprintOverride(std::move(positions));
+    }
+}
+
+void PreviewService::clearCustomFootprintOverride() {
+    if (provider_) {
+        provider_->clearCustomFootprintOverride();
+    }
+}
+
 std::optional<uint32_t> PreviewService::getCurrentSeed() const {
     if (provider_) {
         return provider_->getCurrentSeed();
