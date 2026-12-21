@@ -99,8 +99,11 @@ set(DOMAIN_SOURCES
     Domain/MapInstance.cpp
     Domain/Chunk.cpp
     Domain/ChunkedMap.cpp
+    Domain/ChunkedMapEntities.cpp
     Domain/ChunkedMapZones.cpp
+    Domain/HouseMetrics.cpp
     Domain/Zones/TileZoneStoreBase.cpp
+    Domain/Zones/TileZoneStoreClusters.cpp
     Domain/Zones/CanaryZoneStore.cpp
     Domain/Zones/TfsZoneStore.cpp
     Domain/CopyBuffer.cpp
@@ -308,6 +311,7 @@ set(SERVICES_SOURCES
     Services/ClipboardServicePaste.cpp
     Services/MapMergeService.cpp
     Services/SettingsRegistry.cpp
+    Services/TechnicalItemRegistry.cpp
     Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
@@ -328,8 +332,8 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
     UI/Dialogs/ConfirmationDialog.cpp
-    UI/Dialogs/EditTownsDialog.cpp
-    UI/Dialogs/EditTownsDialogState.cpp
+    UI/Dialogs/EditHouseDialog.cpp
+    UI/Dialogs/EditTownDialog.cpp
     UI/Dialogs/ExportMinimapDialog.cpp
     UI/Dialogs/Import/ImportMapDialog.cpp
     UI/Dialogs/Import/ImportMonstersDialog.cpp
@@ -358,6 +362,7 @@ set(UI_SOURCES
     UI/Panels/BrushSettingsPanel.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
+    UI/Panels/Zones/CanaryZonePanelModals.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
@@ -386,9 +391,12 @@ set(UI_SOURCES
     UI/Widgets/Properties/PropertyWidgets.cpp
     UI/Widgets/SearchResultsWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
+    UI/Widgets/PaletteEntityCard.cpp
+    UI/Widgets/EntityListToolbar.cpp
     UI/Widgets/PaletteToolbar.cpp
     UI/Widgets/PaletteTooltipCard.cpp
     UI/Widgets/PaletteTooltipPainter.cpp
+    UI/Widgets/TileIndicatorPainter.cpp
     UI/Widgets/TilesetGridWidget.cpp
     UI/Widgets/TilesetGridRender.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
@@ -399,7 +407,16 @@ set(UI_SOURCES
     UI/Windows/MinimapWindow.cpp
     UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
+    UI/Windows/PaletteWindowRender.cpp
     UI/Windows/PaletteWindowManager.cpp
+    UI/Windows/Palettes/AllItemsPaletteView.cpp
+    UI/Windows/Palettes/ZonePaletteView.cpp
+    UI/Windows/Palettes/HousePaletteView.cpp
+    UI/Windows/Palettes/HousePaletteViewFooter.cpp
+    UI/Windows/Palettes/WaypointPaletteView.cpp
+    UI/Windows/Palettes/TownPaletteView.cpp
+    UI/Windows/Palettes/HardcodedPaletteFactory.cpp
+    UI/Utils/BrushIndicatorResolver.cpp
     UI/Utils/BrushPreviewResolver.cpp
     UI/Utils/PreviewUtils.cpp
 )
@@ -469,7 +486,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp
     Presentation/Overlays/OutfitOverlay.cpp
-    Presentation/Overlays/WaypointOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
@@ -482,7 +498,6 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
-    Presentation/Dialogs/TownPickController.cpp
     Presentation/Dialogs/ClientConfigurationAsync.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
     Presentation/Dialogs/ClientConfigurationSync.cpp
@@ -498,6 +513,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushDoorOps.cpp
     Brushes/BrushStroke.cpp
     Brushes/BrushStrokeModes.cpp
+    Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Types/RawBrush.cpp
@@ -524,6 +540,8 @@ set(BRUSHES_SOURCES
     Brushes/Types/HouseExitBrush.cpp
     Brushes/Types/OptionalBorderBrush.cpp
     Brushes/Types/WaypointBrush.cpp
+    Brushes/Types/TownTempleBrush.cpp
+    Brushes/Types/ZoneBrush.cpp
     # Phase 0: Enumerations
     Brushes/Enums/BrushEnums.cpp
     # Phase 0: Data Structures
@@ -687,6 +705,10 @@ add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBA
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
+add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)
+add_tme_test(PaletteHardcodedTests Tests/PaletteHardcodedTests.cpp LABELS core ui)
+add_tme_test(EntityPalettesAndBrushesTests Tests/EntityPalettesAndBrushesTests.cpp LABELS core brush ui)
+add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
