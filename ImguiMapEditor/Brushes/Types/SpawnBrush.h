@@ -29,8 +29,12 @@ public:
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   uint32_t getLookId() const override { return 0; } // No item preview
 
+  [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos) const override;
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
+  void drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
+                      const DrawContext &ctx, int radius);
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   // Spawn-specific

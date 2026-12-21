@@ -157,10 +157,6 @@ std::optional<ResolvedBrushSelection> BrushController::selectHouseExitBrush(
       return tile.getHouseExitHouseId();
     }
 
-    if (tile.getHouseId() != 0) {
-      return tile.getHouseId();
-    }
-
     if (!map_) {
       return 0;
     }

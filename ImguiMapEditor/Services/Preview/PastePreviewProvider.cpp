@@ -79,6 +79,8 @@ void PastePreviewProvider::buildPreview() {
       }
     }
 
+    previewTile.preview_flags = ct.tile->getFlags();
+
     if (!previewTile.empty()) {
       if (first) {
         bounds_.minX = bounds_.maxX = ct.relative_pos.x;

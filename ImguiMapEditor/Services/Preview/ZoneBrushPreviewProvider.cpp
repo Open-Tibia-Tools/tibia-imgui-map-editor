@@ -1,13 +1,16 @@
 #include "ZoneBrushPreviewProvider.h"
+#include "Brushes/Core/IBrush.h"
 #include "Services/BrushSettingsService.h"
 
 namespace MapEditor::Services::Preview {
 
 ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
     uint32_t color, const BrushSettingsService *brushSettings,
-    bool singleTileOnly, Core::TileIndicatorType indicator)
+    bool singleTileOnly, Core::TileIndicatorType indicator,
+    const Brushes::IBrush *brush, const Domain::ChunkedMap *map)
     : color_(color), brushSettings_(brushSettings),
-      singleTileOnly_(singleTileOnly), indicator_(indicator) {
+      singleTileOnly_(singleTileOnly), indicator_(indicator),
+      brush_(brush), map_(map) {
   buildPreview();
 }
 
@@ -45,6 +48,10 @@ PreviewBounds ZoneBrushPreviewProvider::getBounds() const { return bounds_; }
 
 void ZoneBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
+  if (brush_ && map_ && (!hasCursor_ || cursor != anchor_)) {
+    hasCursor_ = true;
+    needsRegen_ = true;
+  }
   anchor_ = cursor;
 }
 
@@ -78,6 +85,10 @@ void ZoneBrushPreviewProvider::buildPreview() const {
     PreviewTileData tile(dx, dy, 0);
     tile.zone_color = color_;
     tile.indicator_type = indicator_;
+    if (brush_ && map_ && hasCursor_) {
+      tile.is_invalid = !brush_->canDraw(
+          *map_, Domain::Position{anchor_.x + dx, anchor_.y + dy, anchor_.z});
+    }
     tiles_.push_back(std::move(tile));
 
     bounds_.expand(dx, dy, 0);

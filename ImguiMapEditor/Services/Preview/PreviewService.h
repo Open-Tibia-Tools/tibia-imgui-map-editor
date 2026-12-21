@@ -113,6 +113,8 @@ public:
      */
     std::optional<uint32_t> getCurrentSeed() const;
 
+    IPreviewProvider* getProvider() const noexcept { return provider_.get(); }
+
 private:
     std::unique_ptr<IPreviewProvider> provider_;
     

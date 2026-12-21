@@ -1,4 +1,5 @@
 #include "BrushRegistry.h"
+#include "Types/CreatureBrush.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
@@ -158,6 +159,7 @@ void BrushRegistry::clear() {
     item_bindings_.clear();
     item_bindings_all_.clear();
     creature_bindings_.clear();
+    npc_creature_bindings_.clear();
     border_templates_.clear();
     border_item_metadata_.clear();
     wall_hate_me_items_.clear();
@@ -184,6 +186,44 @@ std::vector<IBrush*> BrushRegistry::getAllBrushes() const {
         }
     }
     return result;
+}
+
+void BrushRegistry::registerCreatureBinding(const std::string &creatureName,
+                                            IBrush *brush) {
+    if (!brush || creatureName.empty()) {
+        return;
+    }
+    const auto *cb = dynamic_cast<const CreatureBrush *>(brush);
+    registerCreatureBinding(creatureName, brush, cb && cb->isNpc());
+}
+
+void BrushRegistry::registerCreatureBinding(const std::string &creatureName,
+                                            IBrush *brush, bool isNpc) {
+    if (!brush || creatureName.empty()) {
+        return;
+    }
+    auto &target = isNpc ? npc_creature_bindings_ : creature_bindings_;
+    target[normalizeKey(creatureName)] = brush;
+}
+
+IBrush *BrushRegistry::getBrushForCreature(
+    const std::string &creatureName) const {
+    const std::string key = normalizeKey(creatureName);
+    if (auto it = creature_bindings_.find(key); it != creature_bindings_.end()) {
+        return it->second;
+    }
+    if (auto it = npc_creature_bindings_.find(key);
+        it != npc_creature_bindings_.end()) {
+        return it->second;
+    }
+    return nullptr;
+}
+
+IBrush *BrushRegistry::getBrushForCreature(const std::string &creatureName,
+                                           bool isNpc) const {
+    const auto &target = isNpc ? npc_creature_bindings_ : creature_bindings_;
+    auto it = target.find(normalizeKey(creatureName));
+    return it != target.end() ? it->second : nullptr;
 }
 
 } // namespace MapEditor::Brushes

@@ -1,10 +1,12 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
+#include "Core/Config.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Preview/SpawnPreviewProvider.h"
 #include "Types/BrushUtils.h"
 #include "Types/DoodadBrush.h"
 #include "Types/DoodadPlacementPlanner.h"
@@ -13,6 +15,8 @@
 #include "Types/RawBrush.h"
 #include "Types/WallBrush.h"
 #include "Domain/ItemType.h"
+#include <algorithm>
+#include <cstdlib>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
@@ -41,7 +45,45 @@ bool isAltGroundReplaceBrush(const IBrush *brush,
   return false;
 }
 
+std::pair<Domain::Position, int>
+computeSpawnDragRect(const Domain::Position &start,
+                     const Domain::Position &current,
+                     const Services::BrushSettingsService *settings) {
+  if (current.x == start.x && current.y == start.y) {
+    const int defRadius = settings ? settings->getDefaultSpawnRadius()
+                                   : Config::Spawn::DEFAULT_RADIUS;
+    return {start, std::clamp(defRadius, Config::Spawn::MIN_RADIUS,
+                              Config::Spawn::MAX_RADIUS)};
+  }
+  const int32_t minX = std::min(start.x, current.x);
+  const int32_t maxX = std::max(start.x, current.x);
+  const int32_t minY = std::min(start.y, current.y);
+  const int32_t maxY = std::max(start.y, current.y);
+  const Domain::Position center{(minX + maxX) / 2, (minY + maxY) / 2, start.z};
+  const int32_t halfExtent = ((maxX - minX) / 2 + (maxY - minY) / 2) / 2;
+  const int radius = std::clamp(static_cast<int>(halfExtent),
+                                Config::Spawn::MIN_RADIUS,
+                                Config::Spawn::MAX_RADIUS);
+  return {center, radius};
+}
+
 } // namespace
+
+bool BrushController::isSingleTileHistoryBrush(const IBrush *brush) noexcept {
+  if (!brush) {
+    return false;
+  }
+  switch (brush->getType()) {
+  case BrushType::Raw:
+  case BrushType::Flag:
+  case BrushType::Zone:
+  case BrushType::Creature:
+  case BrushType::Spawn:
+    return true;
+  default:
+    return false;
+  }
+}
 
 void BrushController::paintExpandedCenter(const Domain::Position &center,
                                           uint32_t modifiers) {
@@ -85,7 +127,7 @@ bool BrushController::eraseRecordedPositions(
   }
 
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
-    const bool isRaw = currentBrush_->getType() == BrushType::Raw;
+    const bool singleTile = isSingleTileHistoryBrush(currentBrush_);
     auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
     std::vector<Domain::Position> mutated;
     mutated.reserve(intent.positions.size());
@@ -94,7 +136,7 @@ bool BrushController::eraseRecordedPositions(
       if (!tile) {
         continue;
       }
-      if (isRaw) {
+      if (singleTile) {
         historyManager_->recordTileBefore(pos, tile);
       } else {
         historyManager_->recordTileAndNeighborsBefore(map_, pos);
@@ -256,6 +298,9 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
 }
 
 void BrushController::continueDoorLikeStroke(const Domain::Position &pos) {
+  if (!currentBrush_->isDraggable() && lastStrokePos_.has_value()) {
+    return;
+  }
   if (!lastStrokePos_.has_value()) {
     if (strokeEraseMode_) {
       eraseRecordedPosition(pos);
@@ -310,12 +355,73 @@ void BrushController::continuePointLikeStroke(const Domain::Position &pos) {
   continueDoorLikeStroke(pos);
 }
 
+void BrushController::continueSpawnRectStroke(const Domain::Position &pos) {
+  if (strokeEraseMode_) {
+    eraseRecordedPosition(pos);
+    lastStrokePos_ = pos;
+    return;
+  }
+  if (!spawnDragStart_.has_value()) {
+    spawnDragStart_ = pos;
+  }
+  spawnDragCurrent_ = pos;
+  const auto [center, radius] = computeSpawnDragRect(
+      *spawnDragStart_, *spawnDragCurrent_, brushSettingsService_);
+  if (previewService_) {
+    if (auto *spawnPreview =
+            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
+                previewService_->getProvider())) {
+      spawnPreview->setDragOverride(center, radius);
+    }
+  }
+  lastStrokePos_ = pos;
+}
+
+bool BrushController::finishSpawnRectStroke() {
+  if (previewService_) {
+    if (auto *spawnPreview =
+            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
+                previewService_->getProvider())) {
+      spawnPreview->clearDragOverride();
+    }
+  }
+  if (!spawnDragStart_.has_value() || !map_ || !historyManager_) {
+    return false;
+  }
+  const Domain::Position endPos =
+      spawnDragCurrent_.has_value() ? *spawnDragCurrent_ : *spawnDragStart_;
+  const auto [center, radius] =
+      computeSpawnDragRect(*spawnDragStart_, endPos, brushSettingsService_);
+  if (!spawnBrush_.canDraw(*map_, center)) {
+    return false;
+  }
+  historyManager_->recordTileBefore(center, map_->getTile(center));
+  Domain::Tile *tile = map_->getOrCreateTile(center);
+  if (!tile) {
+    return false;
+  }
+  const auto ctx = createDrawContext(strokeModifiers_, false);
+  spawnBrush_.drawWithRadius(*map_, tile, ctx, radius);
+  paintedPositions_.insert(std::make_tuple(center.x, center.y, center.z));
+  notifyTilesMutated({center});
+  return true;
+}
+
 void BrushController::resetStrokeState() {
+  if (previewService_) {
+    if (auto *spawnPreview =
+            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
+                previewService_->getProvider())) {
+      spawnPreview->clearDragOverride();
+    }
+  }
   altReplaceState_ = {};
   strokeActive_ = false;
   strokeEraseMode_ = false;
   paintedPositions_.clear();
   lastStrokePos_.reset();
+  spawnDragStart_.reset();
+  spawnDragCurrent_.reset();
   strokeModifiers_ = 0;
 }
 
@@ -323,6 +429,11 @@ void BrushController::endStroke() {
   if (!strokeActive_ || !historyManager_) {
     resetStrokeState();
     return;
+  }
+
+  if (currentBrush_ && currentBrush_->getType() == BrushType::Spawn &&
+      !strokeEraseMode_) {
+    finishSpawnRectStroke();
   }
 
   if (!paintedPositions_.empty()) {

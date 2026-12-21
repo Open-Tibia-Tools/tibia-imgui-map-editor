@@ -8,9 +8,15 @@ namespace MapEditor::Brushes {
 FlagBrush::FlagBrush(Domain::TileFlag flag, const std::string &name)
     : flag_(flag), name_(name) {}
 
+bool FlagBrush::canDraw(const Domain::ChunkedMap &map,
+                        const Domain::Position &pos) const {
+  const Domain::Tile *tile = map.getTile(pos);
+  return tile != nullptr && tile->hasGround();
+}
+
 void FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
-  if (!tile)
+  if (!tile || !tile->hasGround())
     return;
 
   // Add the flag to this tile

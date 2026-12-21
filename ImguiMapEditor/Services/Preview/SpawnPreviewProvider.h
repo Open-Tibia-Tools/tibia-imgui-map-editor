@@ -34,9 +34,15 @@ public:
   // Regeneration support
   void regenerate() override;
 
+  void setDragOverride(const Domain::Position &center, int radius);
+  void clearDragOverride();
+
 private:
   const BrushSettingsService *brushSettings_ = nullptr;
   Domain::Position anchor_{0, 0, 0};
+  bool hasDragOverride_ = false;
+  Domain::Position dragCenter_{0, 0, 0};
+  int dragRadius_ = kDefaultSpawnRadius;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;

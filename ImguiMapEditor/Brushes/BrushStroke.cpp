@@ -104,6 +104,9 @@ void BrushController::continueStroke(const Domain::Position &pos) {
   case BrushActionFamily::PointLike:
     continuePointLikeStroke(pos);
     break;
+  case BrushActionFamily::SpawnRect:
+    continueSpawnRectStroke(pos);
+    break;
   }
 }
 
@@ -130,8 +133,9 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
     return BrushActionFamily::DoorLike;
   case BrushType::Doodad:
     return BrushActionFamily::DoodadLike;
-  case BrushType::Creature:
   case BrushType::Spawn:
+    return BrushActionFamily::SpawnRect;
+  case BrushType::Creature:
   case BrushType::HouseExit:
   case BrushType::Waypoint:
   case BrushType::TownTemple:
@@ -151,11 +155,11 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
   switch (getActionFamily()) {
   case BrushActionFamily::DoorLike:
   case BrushActionFamily::PointLike:
+  case BrushActionFamily::SpawnRect:
   case BrushActionFamily::DoodadLike:
     return {center};
   case BrushActionFamily::WallLike: {
-    const bool forceSquare = currentBrush_ && (currentBrush_->getType() == BrushType::Spawn);
-    auto allPositions = brushSettingsService_->getBrushPositions(center, forceSquare);
+    auto allPositions = brushSettingsService_->getBrushPositions(center, false);
     if (allPositions.size() <= 1) {
       return allPositions;
     }
@@ -166,7 +170,7 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
       return allPositions;
     }
 
-    auto allOffsets = brushSettingsService_->getBrushOffsets(forceSquare);
+    auto allOffsets = brushSettingsService_->getBrushOffsets(false);
 
     auto hasOffset = [&](int dx, int dy) {
       for (const auto &[ox, oy] : allOffsets) {
@@ -196,8 +200,7 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
     break;
   }
 
-  const bool forceSquare = currentBrush_ && (currentBrush_->getType() == BrushType::Spawn);
-  return brushSettingsService_->getBrushPositions(center, forceSquare);
+  return brushSettingsService_->getBrushPositions(center, false);
 }
 
 std::vector<Domain::Position> BrushController::getPaintedStrokePositions() const {
@@ -226,7 +229,10 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
   if (currentBrush_ &&
       (currentBrush_->getType() == BrushType::Door ||
        currentBrush_->getType() == BrushType::TownTemple ||
-       currentBrush_->getType() == BrushType::HouseExit)) {
+       currentBrush_->getType() == BrushType::HouseExit ||
+       currentBrush_->getType() == BrushType::Creature ||
+       currentBrush_->getType() == BrushType::Spawn ||
+       currentBrush_->getType() == BrushType::Flag)) {
     if (!currentBrush_->canDraw(*map_, pos)) {
       return false;
     }
@@ -249,7 +255,7 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
     return true;
   }
 
-  if (currentBrush_ && currentBrush_->getType() == BrushType::Raw) {
+  if (isSingleTileHistoryBrush(currentBrush_)) {
     historyManager_->recordTileBefore(pos, map_->getTile(pos));
   } else {
     historyManager_->recordTileAndNeighborsBefore(map_, pos);
@@ -310,19 +316,25 @@ bool BrushController::paintRecordedPositions(
   }
 
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
-    const bool isRaw = currentBrush_->getType() == BrushType::Raw;
+    const bool singleTile = isSingleTileHistoryBrush(currentBrush_);
+    const bool guardFlag = currentBrush_->getType() == BrushType::Flag;
+    std::vector<Domain::Position> appliedPositions;
     for (const auto &pos : intent.positions) {
+      if (guardFlag && !currentBrush_->canDraw(*map_, pos)) {
+        continue;
+      }
       paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-      if (isRaw) {
+      if (singleTile) {
         historyManager_->recordTileBefore(pos, map_->getTile(pos));
       } else {
         historyManager_->recordTileAndNeighborsBefore(map_, pos);
       }
       recordSpecialBrushBefore(pos, false);
       paintTileDirect(pos, modifiers, specialAction);
+      appliedPositions.push_back(pos);
     }
-    notifyTilesMutated(intent.positions);
-    return true;
+    notifyTilesMutated(appliedPositions);
+    return !appliedPositions.empty();
   }
 
   return false;
@@ -365,7 +377,7 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   }
 
   paintedPositions_.insert(key);
-  if (currentBrush_->getType() == BrushType::Raw) {
+  if (isSingleTileHistoryBrush(currentBrush_)) {
     historyManager_->recordTileBefore(pos, tile);
   } else {
     historyManager_->recordTileAndNeighborsBefore(map_, pos);

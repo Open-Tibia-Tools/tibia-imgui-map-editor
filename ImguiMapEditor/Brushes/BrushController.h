@@ -227,6 +227,10 @@ public:
    * Check if currently in a stroke.
    */
   bool isInStroke() const { return strokeActive_; }
+  bool isStrokeEraseMode() const { return strokeEraseMode_; }
+  bool mapUsesSplitSpawns() const noexcept {
+    return map_ && map_->getFormatProfile().usesSplitSpawns();
+  }
 
   // Brush Size Control
   static constexpr int MIN_BRUSH_SIZE = 1;
@@ -410,8 +414,10 @@ private:
     DoorLike,
     DoodadLike,
     PointLike,
+    SpawnRect,
   };
   BrushActionFamily getActionFamily() const;
+  static bool isSingleTileHistoryBrush(const IBrush *brush) noexcept;
 
   void paintRecordedPosition(const Domain::Position &pos);
   bool paintRecordedPosition(const Domain::Position &pos, uint32_t modifiers,
@@ -430,6 +436,8 @@ private:
   void continueDoorLikeStroke(const Domain::Position &pos);
   void continueDoodadLikeStroke(const Domain::Position &pos);
   void continuePointLikeStroke(const Domain::Position &pos);
+  void continueSpawnRectStroke(const Domain::Position &pos);
+  bool finishSpawnRectStroke();
   void paintDoodadRecordedPosition(const Domain::Position &pos,
                                    uint32_t modifiers);
   void eraseDoodadRecordedPosition(const Domain::Position &pos,
@@ -467,6 +475,8 @@ private:
 
   // Alt-replace state for GroundBrush (per-stroke, replaces global)
   mutable DrawContext::AltGroundReplaceState altReplaceState_;
+  std::optional<Domain::Position> spawnDragStart_;
+  std::optional<Domain::Position> spawnDragCurrent_;
 };
 
 } // namespace MapEditor::Brushes

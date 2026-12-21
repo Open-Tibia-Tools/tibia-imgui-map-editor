@@ -3,6 +3,10 @@
 #include "Domain/Outfit.h"
 #include <string>
 
+namespace MapEditor::Services {
+class BrushSettingsService;
+} // namespace MapEditor::Services
+
 namespace MapEditor::Brushes {
 
   class CreatureBrush : public IBrush {
@@ -22,6 +26,13 @@ namespace MapEditor::Brushes {
       return BrushPreviewDescriptor::creature(outfit_);
     }
 
+    [[nodiscard]] bool canDraw(const Domain::ChunkedMap& map,
+                               const Domain::Position& pos) const override;
+    [[nodiscard]] bool
+    canDrawWithSettings(const Domain::ChunkedMap& map,
+                        const Domain::Position& pos,
+                        const Services::BrushSettingsService* settings) const;
+
     void draw(Domain::ChunkedMap& map, Domain::Tile* tile, const DrawContext& ctx) override;
     void undraw(Domain::ChunkedMap& map, Domain::Tile* tile) override;
 
@@ -29,6 +40,10 @@ namespace MapEditor::Brushes {
     void setVariation(size_t index) override { direction_ = static_cast<uint8_t>(index % 4); }
     [[nodiscard]] size_t getVariation() const override { return direction_; }
     [[nodiscard]] bool isNpc() const noexcept { return isNpc_; }
+    [[nodiscard]] const Domain::Outfit& getOutfit() const noexcept { return outfit_; }
+    void setSettingsService(Services::BrushSettingsService* settings) noexcept {
+      settings_ = settings;
+    }
 
   private:
     std::string name_;
@@ -36,6 +51,7 @@ namespace MapEditor::Brushes {
     uint8_t direction_ = 2; // 0=North, 1=East, 2=South, 3=West (default South)
     bool isNpc_ = false;
     bool hasCollection_ = false;
+    Services::BrushSettingsService* settings_ = nullptr;
   };
 
 } // namespace MapEditor::Brushes

@@ -9,18 +9,51 @@ namespace MapEditor::Brushes {
 HouseExitBrush::HouseExitBrush()
     : BrushBase("House Exit", 0, false) {}
 
-bool HouseExitBrush::canDraw(const Domain::ChunkedMap &map,
+HouseExitRejectReason
+HouseExitBrush::diagnoseDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const {
   if (houseId_ == 0) {
-    return false;
+    return HouseExitRejectReason::NoHouseSelected;
   }
   const Domain::Tile *tile = map.getTile(pos);
-  return tile && tile->hasGround() && !tile->isHouseTile();
+  if (!tile || !tile->hasGround()) {
+    return HouseExitRejectReason::NoGround;
+  }
+  if (tile->isHouseTile()) {
+    return HouseExitRejectReason::InsideHouse;
+  }
+  if (tile->isBlocking()) {
+    return HouseExitRejectReason::BlockingTile;
+  }
+  return HouseExitRejectReason::None;
+}
+
+const char *
+HouseExitBrush::rejectReasonMessage(HouseExitRejectReason reason) noexcept {
+  switch (reason) {
+  case HouseExitRejectReason::NoHouseSelected:
+    return "Select a house before setting its exit.";
+  case HouseExitRejectReason::NoGround:
+    return "House exit requires a ground tile.";
+  case HouseExitRejectReason::InsideHouse:
+    return "House exit cannot be placed inside a house.";
+  case HouseExitRejectReason::BlockingTile:
+    return "House exit cannot be placed on a blocking tile.";
+  case HouseExitRejectReason::None:
+  default:
+    return "";
+  }
+}
+
+bool HouseExitBrush::canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos) const {
+  return diagnoseDraw(map, pos) == HouseExitRejectReason::None;
 }
 
 void HouseExitBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                           const DrawContext &ctx) {
-  if (!tile || !tile->hasGround() || tile->isHouseTile() || houseId_ == 0) {
+  if (!tile || !tile->hasGround() || tile->isHouseTile() ||
+      tile->isBlocking() || houseId_ == 0) {
     return;
   }
 
@@ -28,13 +61,15 @@ void HouseExitBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     if (house->entry_position.x > 0 && house->entry_position.y > 0 &&
         house->entry_position != tile->getPosition()) {
       if (auto *previousTile = map.getTile(house->entry_position)) {
-        previousTile->setHouseExitBrushId(InvalidBrushId);
-        previousTile->setHouseExitHouseId(0);
+        if (previousTile->removeHouseExitId(houseId_) &&
+            !previousTile->isHouseExit()) {
+          previousTile->setHouseExitBrushId(InvalidBrushId);
+        }
       }
     }
     house->entry_position = tile->getPosition();
     tile->setHouseExitBrushId(ctx.ownerBrushId);
-    tile->setHouseExitHouseId(houseId_);
+    tile->addHouseExitId(houseId_);
     map.markChanged();
   }
 }
@@ -52,8 +87,9 @@ void HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (auto *house = map.getHouse(targetHouseId)) {
     if (house->entry_position == tile->getPosition()) {
       house->entry_position = {};
-      tile->setHouseExitBrushId(InvalidBrushId);
-      tile->setHouseExitHouseId(0);
+      if (tile->removeHouseExitId(targetHouseId) && !tile->isHouseExit()) {
+        tile->setHouseExitBrushId(InvalidBrushId);
+      }
       map.markChanged();
     }
   }

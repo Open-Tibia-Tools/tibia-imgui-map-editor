@@ -30,6 +30,7 @@
 #include "RawBrushPreviewProvider.h"
 #include "Services/ClientDataService.h"
 #include "SpawnPreviewProvider.h"
+#include "Utils/TileFlagColors.h"
 #include "ZoneBrushPreviewProvider.h"
 #include <spdlog/spdlog.h>
 
@@ -46,20 +47,9 @@ constexpr uint32_t packPreviewArgb(const MapEditor::Core::TileIndicatorVisual &v
 }
 
 uint32_t flagBrushPreviewColor(MapEditor::Domain::TileFlag flag) noexcept {
-  using TI = MapEditor::Core::TileIndicatorType;
-  using TF = MapEditor::Domain::TileFlag;
-  switch (flag) {
-  case TF::ProtectionZone:
-    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZonePZ));
-  case TF::NoPvp:
-    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZoneNoPvP));
-  case TF::NoLogout:
-    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZoneNoLogout));
-  case TF::PvpZone:
-    return packPreviewArgb(MapEditor::Core::getTileIndicatorVisual(TI::ZonePvP));
-  default:
-    return kFlagBrushColor;
-  }
+  const auto c = MapEditor::Utils::getTileFlagColor(flag);
+  return (0x80u << 24) | (static_cast<uint32_t>(c.r) << 16) |
+         (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
 }
 
 } // namespace
@@ -104,7 +94,8 @@ BrushPreviewFactory::createProvider(
         creatureBrush->getName());
     return std::make_unique<CreaturePreviewProvider>(
         creatureBrush->getName(), settings,
-        static_cast<uint8_t>(creatureBrush->getVariation()), creatureBrush);
+        static_cast<uint8_t>(creatureBrush->getVariation()), creatureBrush,
+        map);
   }
 
   // Spawn Brush -> SpawnPreviewProvider (shows radius circle)
@@ -162,17 +153,18 @@ BrushPreviewFactory::createProvider(
 
   if (auto *houseExitBrush =
           dynamic_cast<const Brushes::HouseExitBrush *>(brush)) {
-    (void)houseExitBrush;
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::HouseEntry);
+        0u, settings, true, Core::TileIndicatorType::HouseEntry,
+        houseExitBrush, map);
   }
 
-  // Flag Brush -> ZoneBrushPreviewProvider (Redux zone flag colors)
+  // Flag Brush -> ZoneBrushPreviewProvider (shared TileFlagColors palette)
   if (auto *flagBrush = dynamic_cast<const Brushes::FlagBrush *>(brush)) {
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "FlagBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        flagBrushPreviewColor(flagBrush->getFlag()), settings);
+        flagBrushPreviewColor(flagBrush->getFlag()), settings, false,
+        Core::TileIndicatorType::None, flagBrush, map);
   }
 
   // Eraser Brush -> ZoneBrushPreviewProvider (red for eraser)

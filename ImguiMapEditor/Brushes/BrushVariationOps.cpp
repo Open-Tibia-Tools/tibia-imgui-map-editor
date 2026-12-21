@@ -46,6 +46,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
     break;
   case BrushActionFamily::DoorLike:
   case BrushActionFamily::PointLike:
+  case BrushActionFamily::SpawnRect:
     paintRecordedPosition(pos, modifiers);
     break;
   case BrushActionFamily::DoodadLike:
@@ -98,6 +99,7 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
     break;
   case BrushActionFamily::DoorLike:
   case BrushActionFamily::PointLike:
+  case BrushActionFamily::SpawnRect:
     eraseRecordedPosition(pos);
     break;
   case BrushActionFamily::DoodadLike:

@@ -77,9 +77,13 @@ public:
   void registerItemBinding(uint16_t itemId, IBrush *brush);
   void unregisterItemBinding(uint16_t itemId, IBrush *brush);
   void registerCreatureBinding(const std::string &creatureName, IBrush *brush);
+  void registerCreatureBinding(const std::string &creatureName, IBrush *brush,
+                               bool isNpc);
   IBrush *getBrushForItem(uint16_t itemId) const;
   std::vector<IBrush *> getBrushesForItem(uint16_t itemId) const;
   IBrush *getBrushForCreature(const std::string &creatureName) const;
+  IBrush *getBrushForCreature(const std::string &creatureName,
+                              bool isNpc) const;
   IBrush *getOrCreatePlaceholderBrush(const std::string &name);
   IBrush *resolveBrushForTile(const Domain::Tile &tile) const;
   BrushId getBrushId(const IBrush *brush) const;
@@ -123,6 +127,7 @@ private:
   std::unordered_map<uint16_t, IBrush *> item_bindings_;
   std::unordered_map<uint16_t, std::vector<IBrush *>> item_bindings_all_;
   std::unordered_map<std::string, IBrush *> creature_bindings_;
+  std::unordered_map<std::string, IBrush *> npc_creature_bindings_;
   std::unordered_map<uint32_t, BorderBlock> border_templates_;
   std::unordered_map<uint16_t, BorderItemMetadata> border_item_metadata_;
   std::unordered_set<uint16_t> wall_hate_me_items_;

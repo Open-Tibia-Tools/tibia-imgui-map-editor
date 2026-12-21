@@ -1,6 +1,8 @@
 #pragma once
 #include "Core/TileIndicatorTypes.h"
+#include "Domain/Outfit.h"
 #include "Domain/Position.h"
+#include "Domain/Tile.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -42,6 +44,7 @@ struct PreviewTileData {
   // Creature name for creature drag preview (outfit looked up from
   // CreatureType)
   std::optional<std::string> creature_name;
+  std::optional<Domain::Outfit> creature_outfit;
   uint8_t creature_direction = 2; // 0=North, 1=East, 2=South, 3=West
 
   // Spawn indicator for spawn drag preview
@@ -55,6 +58,9 @@ struct PreviewTileData {
   // Optional GPU-replica tile indicator overlay (e.g., TownTempleBrush)
   Core::TileIndicatorType indicator_type = Core::TileIndicatorType::None;
 
+  // Optional tile flag wash preview (e.g., PastePreviewProvider)
+  Domain::TileFlag preview_flags = Domain::TileFlag::None;
+
   // True when placement at this tile is currently invalid (renders red tint).
   bool is_invalid = false;
 
@@ -66,7 +72,9 @@ struct PreviewTileData {
 
   bool empty() const {
     return items.empty() && !creature_name.has_value() && !has_spawn &&
-           zone_color == 0 && indicator_type == Core::TileIndicatorType::None;
+           zone_color == 0 &&
+           indicator_type == Core::TileIndicatorType::None &&
+           preview_flags == Domain::TileFlag::None;
   }
 
   void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f) {

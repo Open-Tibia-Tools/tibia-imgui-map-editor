@@ -4,7 +4,9 @@
  */
 
 #include "SpawnPreviewProvider.h"
+#include "Core/Config.h"
 #include "Services/BrushSettingsService.h"
+#include <algorithm>
 
 namespace MapEditor::Services::Preview {
 
@@ -16,17 +18,18 @@ SpawnPreviewProvider::SpawnPreviewProvider(const BrushSettingsService *brushSett
 bool SpawnPreviewProvider::isActive() const { return true; }
 
 Domain::Position SpawnPreviewProvider::getAnchorPosition() const {
-  return anchor_;
+  return hasDragOverride_ ? dragCenter_ : anchor_;
 }
 
 const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
   // Check if radius changed
-  if (brushSettings_) {
-    int currentRadius = brushSettings_->getDefaultSpawnRadius();
-    if (currentRadius != cachedRadius_) {
-      cachedRadius_ = currentRadius;
-      needsRegen_ = true;
-    }
+  const int currentRadius =
+      hasDragOverride_ ? dragRadius_
+                       : (brushSettings_ ? brushSettings_->getDefaultSpawnRadius()
+                                         : kDefaultSpawnRadius);
+  if (currentRadius != cachedRadius_) {
+    cachedRadius_ = currentRadius;
+    needsRegen_ = true;
   }
 
   if (needsRegen_) {
@@ -48,12 +51,30 @@ void SpawnPreviewProvider::regenerate() {
   needsRegen_ = false;
 }
 
+void SpawnPreviewProvider::setDragOverride(const Domain::Position &center,
+                                           int radius) {
+  hasDragOverride_ = true;
+  dragCenter_ = center;
+  dragRadius_ =
+      std::clamp(radius, Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
+  needsRegen_ = true;
+}
+
+void SpawnPreviewProvider::clearDragOverride() {
+  if (hasDragOverride_) {
+    hasDragOverride_ = false;
+    needsRegen_ = true;
+  }
+}
+
 void SpawnPreviewProvider::buildSquarePreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds();
 
   int radius = kDefaultSpawnRadius;
-  if (brushSettings_) {
+  if (hasDragOverride_) {
+    radius = dragRadius_;
+  } else if (brushSettings_) {
     radius = brushSettings_->getDefaultSpawnRadius();
   }
   cachedRadius_ = radius;

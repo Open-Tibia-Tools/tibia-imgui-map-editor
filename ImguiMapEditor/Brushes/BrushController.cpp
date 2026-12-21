@@ -8,6 +8,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
 #include "Types/GroundBrush.h"
+#include "Types/CreatureBrush.h"
 #include "Types/DoodadBrush.h"
 #include "Types/DoodadPlacementPlanner.h"
 #include "Types/WallBrush.h"
@@ -111,6 +112,9 @@ void BrushController::setBrush(IBrush *brush) {
 
   currentBrush_ = brush;
   currentBrushName_ = brush->getName();
+  if (auto *creatureBrush = dynamic_cast<CreatureBrush *>(currentBrush_)) {
+    creatureBrush->setSettingsService(brushSettingsService_);
+  }
   variation_ = static_cast<int>(currentBrush_->getVariation());
   if (currentBrush_->supportsUnboundedVariation()) {
     variation_ = std::max(0, variation_);
@@ -144,6 +148,9 @@ void BrushController::setBrushSettingsService(Services::BrushSettingsService *se
   brushSettingsService_ = service;
   spawnBrush_.setSettingsService(service);
   eraserBrush_.setSettingsService(service);
+  if (auto *creatureBrush = dynamic_cast<CreatureBrush *>(currentBrush_)) {
+    creatureBrush->setSettingsService(service);
+  }
   if (brushSettingsService_) {
     settingsListenerId_ =
         brushSettingsService_->addSettingsChangedListener([this]() {

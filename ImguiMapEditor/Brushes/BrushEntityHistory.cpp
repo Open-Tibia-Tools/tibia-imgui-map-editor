@@ -1,7 +1,9 @@
 #include "BrushController.h"
-
+#include "Brushes/Types/CreatureBrush.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
+#include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
 
 namespace MapEditor::Brushes {
@@ -74,6 +76,21 @@ void BrushController::recordSpecialBrushBefore(const Domain::Position &pos,
   }
   case BrushType::Zone: {
     historyManager_->recordZonePositionBefore(map_, pos);
+    break;
+  }
+  case BrushType::Creature: {
+    if (!eraseMode) {
+      if (const auto *cb = dynamic_cast<const CreatureBrush *>(currentBrush_)) {
+        Domain::forEachCoveringSpawn(
+            *map_, pos, Config::Spawn::MAX_RADIUS, cb->isNpc(),
+            [&](const Domain::Tile *spawnTile, const Domain::Spawn *) {
+              if (spawnTile && spawnTile->getPosition() != pos) {
+                historyManager_->recordTileBefore(spawnTile->getPosition(),
+                                                  spawnTile);
+              }
+            });
+      }
+    }
     break;
   }
   default:

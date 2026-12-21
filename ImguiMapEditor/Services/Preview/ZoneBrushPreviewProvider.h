@@ -4,6 +4,12 @@
 #include <cstdint>
 
 namespace MapEditor {
+namespace Brushes {
+class IBrush;
+}
+namespace Domain {
+class ChunkedMap;
+}
 namespace Services {
 class BrushSettingsService;
 } // namespace Services
@@ -20,7 +26,9 @@ public:
   explicit ZoneBrushPreviewProvider(
       uint32_t color, const BrushSettingsService *brushSettings,
       bool singleTileOnly = false,
-      Core::TileIndicatorType indicator = Core::TileIndicatorType::None);
+      Core::TileIndicatorType indicator = Core::TileIndicatorType::None,
+      const Brushes::IBrush *brush = nullptr,
+      const Domain::ChunkedMap *map = nullptr);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -36,6 +44,9 @@ private:
   const BrushSettingsService *brushSettings_ = nullptr;
   bool singleTileOnly_ = false;
   Core::TileIndicatorType indicator_ = Core::TileIndicatorType::None;
+  const Brushes::IBrush *brush_ = nullptr;
+  const Domain::ChunkedMap *map_ = nullptr;
+  bool hasCursor_ = false;
   Domain::Position anchor_{0, 0, 0};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
