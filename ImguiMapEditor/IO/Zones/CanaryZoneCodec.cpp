@@ -137,7 +137,9 @@ void CanaryZoneCodec::writeOtbmHeaderAttrs(
   std::string zone_file = map.getZoneFile();
   if (zone_file.empty()) {
     const auto *canary = map.getCanaryZoneStore();
-    if (canary && !canary->empty()) {
+    const bool explicit_canary =
+        map.getFormatProfile().zone_system_id == Domain::ZoneSystems::kCanary;
+    if ((canary && !canary->empty()) || explicit_canary) {
       zone_file = fromUtf8Path(otbm_path.stem()) + "-zones.xml";
     }
   }
@@ -247,7 +249,8 @@ bool CanaryZoneCodec::readSidecar(const std::filesystem::path &map_dir,
 
 bool CanaryZoneCodec::wantsSidecarWrite(const Domain::ChunkedMap &map,
                                         const Domain::IZoneStore &store) const {
-  return !map.getZoneFile().empty() || !store.empty();
+  return !map.getZoneFile().empty() || !store.empty() ||
+         map.getFormatProfile().zone_system_id == Domain::ZoneSystems::kCanary;
 }
 
 std::string

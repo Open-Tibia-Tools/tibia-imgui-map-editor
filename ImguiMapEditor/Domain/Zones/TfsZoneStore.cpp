@@ -1,4 +1,6 @@
 #include "TfsZoneStore.h"
+#include "../ChunkedMap.h"
+#include "../Tile.h"
 #include <algorithm>
 #include <string>
 #include <unordered_set>
@@ -122,16 +124,43 @@ TfsZoneStore::extractClipboardPayload(std::span<const Position> positions,
 bool TfsZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload,
                                          const Position &target_origin,
                                          bool replace_existing) {
+  return applyClipboardPayload(payload, target_origin, replace_existing, 65535,
+                               65535);
+}
+
+bool TfsZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload,
+                                         const Position &target_origin,
+                                         bool replace_existing,
+                                         int32_t max_x, int32_t max_y) {
   if (payload.systemId() != ZoneSystems::kTfs) {
     return false;
   }
   const auto &tfs_payload = static_cast<const TfsZoneClipboardPayload &>(payload);
   return index_.applyRelative(tfs_payload.entries(), target_origin,
-                              replace_existing);
+                              replace_existing, max_x, max_y);
 }
 
 void TfsZoneStore::clearPositions(std::span<const Position> positions) {
   index_.clearPositions(positions);
+}
+
+size_t TfsZoneStore::cleanInvalidEntries(const ChunkedMap &map) {
+  std::vector<Position> groundless_positions;
+  for (const auto &[pos, ids] : index_.allTileZones()) {
+    (void)ids;
+    const Tile *tile = map.getTile(pos);
+    if (!tile || !tile->hasGround()) {
+      groundless_positions.push_back(pos);
+    }
+  }
+  size_t removed = 0;
+  for (const Position &pos : groundless_positions) {
+    const size_t count = index_.getZoneIds(pos).size();
+    if (index_.clearTile(pos)) {
+      removed += count;
+    }
+  }
+  return removed;
 }
 
 void TfsZoneStore::beginHistoryRecording() {
@@ -184,14 +213,15 @@ void TfsZoneStore::collectOverlayPrimitives(
 void TfsZoneStore::collectOverlayPrimitivesForActiveZone(
     int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
     uint16_t active_zone_id, std::vector<ZoneOverlayPrimitive> &out) const {
-  std::vector<std::pair<Position, const std::vector<uint16_t> *>> visible;
-  index_.collectVisibleTiles(min_x, min_y, max_x, max_y, floor, visible);
-  if (visible.empty()) {
+  visible_scratch_.clear();
+  index_.collectVisibleTiles(min_x, min_y, max_x, max_y, floor,
+                             visible_scratch_);
+  if (visible_scratch_.empty()) {
     return;
   }
 
-  std::unordered_set<uint16_t> visible_zones;
-  for (const auto &[pos, ids] : visible) {
+  visible_zones_scratch_.clear();
+  for (const auto &[pos, ids] : visible_scratch_) {
     if (ids->empty()) {
       continue;
     }
@@ -238,24 +268,31 @@ void TfsZoneStore::collectOverlayPrimitivesForActiveZone(
         .is_active = is_active,
     });
     for (uint16_t zid : *ids) {
-      visible_zones.insert(zid);
+      visible_zones_scratch_.insert(zid);
     }
   }
 
+  emitted_label_anchors_scratch_.clear();
   const uint16_t floor_bit =
       (floor >= 0 && floor < 16) ? static_cast<uint16_t>(1u << floor) : 0;
-  for (uint16_t zid : visible_zones) {
+  for (uint16_t zid : visible_zones_scratch_) {
     if ((index_.getFloorsMaskForZone(zid) & floor_bit) == 0) {
       continue;
     }
-    const uint8_t label_alpha =
-        (active_zone_id == 0 || zid == active_zone_id) ? 255 : 190;
     for (const auto &cluster : index_.getClustersForZone(zid)) {
       if (cluster.anchor.z == floor && cluster.anchor.x >= min_x &&
           cluster.anchor.x <= max_x && cluster.anchor.y >= min_y &&
           cluster.anchor.y <= max_y) {
+        if (!emitted_label_anchors_scratch_.insert(cluster.anchor).second) {
+          continue;
+        }
         const auto &anchor_ids = index_.getZoneIds(cluster.anchor);
         if (!anchor_ids.empty()) {
+          const bool anchor_has_active =
+              active_zone_id == 0 ||
+              std::binary_search(anchor_ids.begin(), anchor_ids.end(),
+                                 active_zone_id);
+          const uint8_t label_alpha = anchor_has_active ? 255 : 190;
           out.push_back(ZoneClusterLabelPrimitive{
               cluster.anchor, formatZoneIdLabel(anchor_ids), 255, 255, 255,
               label_alpha});

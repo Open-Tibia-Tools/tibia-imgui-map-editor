@@ -208,6 +208,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({PALETTE_TOWN, GLFW_KEY_T, 0, "palette"});
     registry.registerBinding({SHOW_TECHNICAL_ITEMS, GLFW_KEY_T, GLFW_MOD_SHIFT, "overlay"});
     registry.registerBinding({SHOW_ZONES, GLFW_KEY_Z, GLFW_MOD_SHIFT, "overlay"});
+    registry.registerBinding({SHOW_WAYPOINTS, GLFW_KEY_W, GLFW_MOD_SHIFT, "overlay"});
 
     return registry;
 }

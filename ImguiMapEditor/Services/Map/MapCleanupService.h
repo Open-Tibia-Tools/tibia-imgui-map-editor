@@ -79,9 +79,19 @@ public:
 
     /**
      * Clear special tile flags (PZ, NoPvP, NoLogout, PvPZone) on tiles that
-     * have no ground item.
+     * have no ground item, and clean invalid pluggable zone store entries.
      */
     static CleanupResult cleanInvalidZones(
+        Domain::ChunkedMap& map,
+        ProgressCallback on_progress = nullptr
+    );
+
+    /**
+     * Clear orphan house tile IDs (pointing to non-existent houses), stale
+     * house exit references, and invalid House::tiles entries while preserving
+     * valid houses with town_id == 0.
+     */
+    static CleanupResult clearInvalidHouses(
         Domain::ChunkedMap& map,
         ProgressCallback on_progress = nullptr
     );

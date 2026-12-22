@@ -4,6 +4,7 @@
 #include "IZoneClipboardPayload.h"
 #include "IZoneDelta.h"
 #include "ZoneOverlayPrimitive.h"
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -11,6 +12,8 @@
 #include <vector>
 
 namespace MapEditor::Domain {
+
+class ChunkedMap;
 
 class IZoneStore {
 public:
@@ -29,7 +32,21 @@ public:
   virtual bool applyClipboardPayload(const IZoneClipboardPayload &payload,
                                      const Position &target_origin,
                                      bool replace_existing) = 0;
+  virtual bool applyClipboardPayload(const IZoneClipboardPayload &payload,
+                                     const Position &target_origin,
+                                     bool replace_existing,
+                                     int32_t max_x, int32_t max_y) {
+    (void)max_x;
+    (void)max_y;
+    return applyClipboardPayload(payload, target_origin, replace_existing);
+  }
   virtual void clearPositions(std::span<const Position> positions) = 0;
+
+  // Cleanup hook (open-closed: each zone system defines its own validity rules)
+  virtual size_t cleanInvalidEntries(const ChunkedMap &map) {
+    (void)map;
+    return 0;
+  }
 
   // Polymorphic HistoryManager undo/redo hooks
   virtual void beginHistoryRecording() = 0;

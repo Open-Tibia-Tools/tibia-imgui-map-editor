@@ -54,7 +54,7 @@ struct HouseSnapshot {
   uint32_t town_id = 0;
   bool is_guildhall = false;
   uint32_t client_id = 0;
-  uint32_t beds = 0;
+  int32_t beds = -1;
 
   bool operator==(const HouseSnapshot &) const = default;
 };

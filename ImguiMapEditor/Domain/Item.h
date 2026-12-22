@@ -172,8 +172,10 @@ public:
         return extended_ && !extended_->opaque_attributes.empty();
     }
 
-    // Check if extended attributes exist
-    bool hasExtendedAttributes() const { return extended_ != nullptr; }
+    // Check if non-empty extended attributes exist
+    [[nodiscard]] bool hasExtendedAttributes() const noexcept {
+        return hasNonEmptyExtendedAttributes();
+    }
     
     // ========== Type Lookup ==========
     
@@ -195,25 +197,56 @@ public:
     /**
      * Check if this item has any attributes that require full node serialization.
      * Items without attributes can use compact inline format in OTBM.
-     * Complex = has actionId, uniqueId, count > 1, text, teleport, door, depot, container items
+     * Complex = server_id > 0xFFFF, actionId, uniqueId, count != 1, charges,
+     * duration, tier, or any non-empty extended attribute / container content.
      */
-    bool isComplex() const {
-        // Inline attributes that make item complex
+    [[nodiscard]] bool isComplex() const noexcept {
+        // Inline attributes that require full OTBM node serialization
         if (server_id_ > 0xFFFF) return true;
         if (data_.action_id > 0 || data_.unique_id > 0) return true;
         if (data_.count != 1 || data_.charges > 0 || data_.duration > 0 || data_.tier > 0) return true;
-        
-        // Extended attributes (includes container items, generic/opaque attrs, invalid OTBM data)
-        if (extended_) return true;
-        
-        return false;
+
+        // Non-empty extended attributes (text, description, teleport, depot,
+        // door, container items, generic/opaque attrs, invalid OTBM data)
+        return hasNonEmptyExtendedAttributes();
     }
-    
+
+    /**
+     * Check if this item carries special/unique user attributes preserved by
+     * EraserBrush / DoodadBrush when "leave unique items" is enabled (RME parity).
+     * Unlike isComplex(), plain stack counts, fluid/splash subtypes, and default
+     * charges do not mark an item as unique.
+     */
+    [[nodiscard]] bool hasSpecialAttributes() const noexcept {
+        if (data_.action_id > 0 || data_.unique_id > 0 ||
+            data_.duration > 0 || data_.tier > 0) {
+            return true;
+        }
+        return hasNonEmptyExtendedAttributes();
+    }
+
     std::unique_ptr<Item> clone() const;
     bool hasSameState(const Item* other) const;
 
 private:
+    [[nodiscard]] bool hasNonEmptyExtendedAttributes() const noexcept {
+        if (!extended_) {
+            return false;
+        }
+        if ((data_.has_text && !extended_->text.empty()) ||
+            (data_.has_description && !extended_->description.empty()) ||
+            (data_.has_teleport && extended_->teleport_dest.has_value()) ||
+            (data_.has_depot && extended_->depot_id > 0) ||
+            (data_.has_door && extended_->door_id > 0)) {
+            return true;
+        }
+        return !extended_->container_items.empty() ||
+               !extended_->generic_attributes.empty() ||
+               extended_->invalid_otbm_data.has_value() ||
+               !extended_->opaque_attributes.empty();
+    }
     void ensureExtended();  // Allocate extended attributes if needed
+    void releaseExtendedIfEmpty() noexcept;
     void copyExtendedFrom(const Item& other);
     
     uint32_t server_id_ = 0;

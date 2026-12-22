@@ -70,6 +70,7 @@ inline constexpr const char* PALETTE_TOWN         = "PALETTE_TOWN";
 inline constexpr const char* SHOW_TECHNICAL_ITEMS = "SHOW_TECHNICAL_ITEMS";
 inline constexpr const char* SHOW_ZONES           = "SHOW_ZONES";
 inline constexpr const char* SHOW_TOWNS           = "SHOW_TOWNS";
+inline constexpr const char* SHOW_WAYPOINTS       = "SHOW_WAYPOINTS";
 
 // Brush actions
 inline constexpr const char* BRUSH_REFRESH_CURRENT      = "BRUSH_REFRESH_CURRENT";

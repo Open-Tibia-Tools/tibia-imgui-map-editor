@@ -22,16 +22,18 @@ public:
 
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override {
+    const auto *store = map.getCanaryZoneStore();
     const auto *tile = map.getTile(pos);
-    return tile && tile->hasGround() && active_zone_id_ != 0 &&
-           map.getCanaryZoneStore() != nullptr;
+    return store && tile && tile->hasGround() && active_zone_id_ != 0 &&
+           store->getZones().contains(active_zone_id_);
   }
 
   bool draw(Domain::ChunkedMap &map, const Domain::Position &pos,
             Domain::History::HistoryManager *history) override {
     auto *store = map.getCanaryZoneStore();
     const auto *tile = map.getTile(pos);
-    if (!store || !tile || !tile->hasGround() || active_zone_id_ == 0) {
+    if (!store || !tile || !tile->hasGround() || active_zone_id_ == 0 ||
+        !store->getZones().contains(active_zone_id_)) {
       return false;
     }
     if (history) {

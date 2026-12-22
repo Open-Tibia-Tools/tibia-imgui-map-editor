@@ -1,4 +1,6 @@
 #include "CanaryZoneStore.h"
+#include "../ChunkedMap.h"
+#include "../Tile.h"
 #include <algorithm>
 #include <cctype>
 #include <format>
@@ -110,7 +112,7 @@ uint16_t CanaryZoneStore::createZone(const std::string &name) {
   }
   for (uint32_t candidate = 1; candidate <= 0xFFFFu; ++candidate) {
     const auto id = static_cast<uint16_t>(candidate);
-    if (!zones_.contains(id)) {
+    if (!zones_.contains(id) && index_.getTileCount(id) == 0) {
       zones_[id] = name;
       return id;
     }
@@ -211,23 +213,122 @@ CanaryZoneStore::extractClipboardPayload(std::span<const Position> positions,
   if (entries.empty()) {
     return nullptr;
   }
-  return std::make_unique<CanaryZoneClipboardPayload>(std::move(entries));
+  std::unordered_map<uint16_t, std::string> defs;
+  for (const auto &[rel, ids] : entries) {
+    (void)rel;
+    for (uint16_t zid : ids) {
+      if (defs.contains(zid)) {
+        continue;
+      }
+      if (auto it = zones_.find(zid); it != zones_.end()) {
+        defs.emplace(zid, it->second);
+      }
+    }
+  }
+  return std::make_unique<CanaryZoneClipboardPayload>(std::move(entries),
+                                                      std::move(defs));
 }
 
 bool CanaryZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload,
                                             const Position &target_origin,
                                             bool replace_existing) {
+  return applyClipboardPayload(payload, target_origin, replace_existing, 65535,
+                               65535);
+}
+
+bool CanaryZoneStore::applyClipboardPayload(const IZoneClipboardPayload &payload,
+                                            const Position &target_origin,
+                                            bool replace_existing,
+                                            int32_t max_x, int32_t max_y) {
   if (payload.systemId() != ZoneSystems::kCanary) {
     return false;
   }
   const auto &canary_payload =
       static_cast<const CanaryZoneClipboardPayload &>(payload);
-  return index_.applyRelative(canary_payload.entries(), target_origin,
-                              replace_existing);
+  const int64_t bx = std::clamp<int64_t>(max_x, 0, 65535);
+  const int64_t by = std::clamp<int64_t>(max_y, 0, 65535);
+  const auto &defs = canary_payload.definitions();
+
+  std::unordered_map<uint16_t, uint16_t> id_remap;
+  std::vector<RelativeZoneEntry> remapped;
+  bool defs_changed = false;
+  for (const auto &[rel, src_ids] : canary_payload.entries()) {
+    const int64_t wx = static_cast<int64_t>(target_origin.x) + rel.x;
+    const int64_t wy = static_cast<int64_t>(target_origin.y) + rel.y;
+    const int64_t wz = static_cast<int64_t>(target_origin.z) + rel.z;
+    if (wx < 0 || wy < 0 || wx > bx || wy > by || wz < 0 || wz > 15) {
+      continue;
+    }
+    if (defs.empty()) {
+      remapped.emplace_back(rel, src_ids);
+      continue;
+    }
+    std::vector<uint16_t> dst_ids;
+    dst_ids.reserve(src_ids.size());
+    for (uint16_t zid : src_ids) {
+      if (auto it = id_remap.find(zid); it != id_remap.end()) {
+        if (it->second != 0) dst_ids.push_back(it->second);
+        continue;
+      }
+      auto dit = defs.find(zid);
+      if (dit == defs.end()) {
+        dst_ids.push_back(zid);
+        continue;
+      }
+      uint16_t dst_id = dit->second.empty() ? 0 : findZoneIdByName(dit->second);
+      if (dst_id == 0 && !dit->second.empty()) {
+        if (recording_) recordMetadataBefore();
+        dst_id = createZone(dit->second);
+        if (dst_id != 0) defs_changed = true;
+      }
+      id_remap.emplace(zid, dst_id);
+      if (dst_id != 0) dst_ids.push_back(dst_id);
+    }
+    if (!dst_ids.empty() || replace_existing) {
+      remapped.emplace_back(rel, std::move(dst_ids));
+    }
+  }
+  if (remapped.empty()) {
+    return false;
+  }
+  return index_.applyRelative(remapped, target_origin, replace_existing, max_x,
+                              max_y) ||
+         defs_changed;
 }
 
 void CanaryZoneStore::clearPositions(std::span<const Position> positions) {
   index_.clearPositions(positions);
+}
+
+size_t CanaryZoneStore::cleanInvalidEntries(const ChunkedMap &map) {
+  std::vector<Position> groundless_positions;
+  std::vector<std::pair<Position, uint16_t>> orphan_refs;
+  for (const auto &[pos, ids] : index_.allTileZones()) {
+    const Tile *tile = map.getTile(pos);
+    if (!tile || !tile->hasGround()) {
+      groundless_positions.push_back(pos);
+      continue;
+    }
+    for (uint16_t zid : ids) {
+      if (!zones_.contains(zid)) {
+        orphan_refs.emplace_back(pos, zid);
+      }
+    }
+  }
+
+  size_t removed = 0;
+  for (const Position &pos : groundless_positions) {
+    const size_t count = index_.getZoneIds(pos).size();
+    if (index_.clearTile(pos)) {
+      removed += count;
+    }
+  }
+  for (const auto &[pos, zid] : orphan_refs) {
+    if (index_.removeZoneId(pos, zid)) {
+      ++removed;
+    }
+  }
+  return removed;
 }
 
 void CanaryZoneStore::beginHistoryRecording() {
@@ -301,14 +402,15 @@ void CanaryZoneStore::collectOverlayPrimitives(
 void CanaryZoneStore::collectOverlayPrimitivesForActiveZone(
     int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
     uint16_t active_zone_id, std::vector<ZoneOverlayPrimitive> &out) const {
-  std::vector<std::pair<Position, const std::vector<uint16_t> *>> visible;
-  index_.collectVisibleTiles(min_x, min_y, max_x, max_y, floor, visible);
-  if (visible.empty()) {
+  visible_scratch_.clear();
+  index_.collectVisibleTiles(min_x, min_y, max_x, max_y, floor,
+                             visible_scratch_);
+  if (visible_scratch_.empty()) {
     return;
   }
 
-  std::unordered_set<uint16_t> visible_zones;
-  for (const auto &[pos, ids] : visible) {
+  visible_zones_scratch_.clear();
+  for (const auto &[pos, ids] : visible_scratch_) {
     if (ids->empty()) {
       continue;
     }
@@ -355,13 +457,13 @@ void CanaryZoneStore::collectOverlayPrimitivesForActiveZone(
         .is_active = is_active,
     });
     for (uint16_t zid : *ids) {
-      visible_zones.insert(zid);
+      visible_zones_scratch_.insert(zid);
     }
   }
 
   const uint16_t floor_bit =
       (floor >= 0 && floor < 16) ? static_cast<uint16_t>(1u << floor) : 0;
-  for (uint16_t zid : visible_zones) {
+  for (uint16_t zid : visible_zones_scratch_) {
     if ((index_.getFloorsMaskForZone(zid) & floor_bit) == 0) {
       continue;
     }

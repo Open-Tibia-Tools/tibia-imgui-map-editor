@@ -100,9 +100,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
     }
 
     auto readSidecar = [&](const char *label, std::string &res_field,
-                           std::string &ver_field,
-                           std::string *extra_res = nullptr,
-                           std::string *extra_ver = nullptr) -> bool {
+                           std::string &ver_field) -> bool {
       std::string value;
       if (!mapDataNode->getString(value)) {
         result.error = std::string("Truncated ") + label + " attribute string";
@@ -117,10 +115,6 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
       }
       res_field = value;
       ver_field = value;
-      if (extra_res && extra_ver) {
-        *extra_res = value;
-        *extra_ver = value;
-      }
       return true;
     };
 
@@ -180,8 +174,7 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
     }
 
     if (result.monster_file.empty() && !result.spawn_file.empty() &&
-        (result.version.has_ext_spawn_npc_file ||
-         version == static_cast<uint32_t>(OtbmVersion::V5))) {
+        result.version.has_ext_spawn_npc_file) {
       result.monster_file = result.spawn_file;
       result.version.monster_file = result.spawn_file;
     }

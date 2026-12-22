@@ -7,28 +7,37 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain {
 
 class CanaryZoneClipboardPayload final : public IZoneClipboardPayload {
 public:
-  explicit CanaryZoneClipboardPayload(std::vector<RelativeZoneEntry> entries)
-      : entries_(std::move(entries)) {}
+  explicit CanaryZoneClipboardPayload(
+      std::vector<RelativeZoneEntry> entries,
+      std::unordered_map<uint16_t, std::string> definitions = {})
+      : entries_(std::move(entries)), definitions_(std::move(definitions)) {}
 
   [[nodiscard]] std::string_view systemId() const noexcept override {
     return ZoneSystems::kCanary;
   }
   [[nodiscard]] std::unique_ptr<IZoneClipboardPayload> clone() const override {
-    return std::make_unique<CanaryZoneClipboardPayload>(entries_);
+    return std::make_unique<CanaryZoneClipboardPayload>(entries_, definitions_);
   }
   [[nodiscard]] bool empty() const noexcept override { return entries_.empty(); }
   [[nodiscard]] const std::vector<RelativeZoneEntry> &entries() const noexcept {
     return entries_;
   }
+  [[nodiscard]] const std::unordered_map<uint16_t, std::string> &
+  definitions() const noexcept {
+    return definitions_;
+  }
 
 private:
   std::vector<RelativeZoneEntry> entries_;
+  std::unordered_map<uint16_t, std::string> definitions_;
 };
 
 class CanaryZoneDelta final : public IZoneDelta {
@@ -103,7 +112,12 @@ public:
   bool applyClipboardPayload(const IZoneClipboardPayload &payload,
                              const Position &target_origin,
                              bool replace_existing) override;
+  bool applyClipboardPayload(const IZoneClipboardPayload &payload,
+                             const Position &target_origin,
+                             bool replace_existing,
+                             int32_t max_x, int32_t max_y) override;
   void clearPositions(std::span<const Position> positions) override;
+  size_t cleanInvalidEntries(const ChunkedMap &map) override;
 
   void beginHistoryRecording() override;
   void recordPositionsBefore(std::span<const Position> positions) override;
@@ -126,6 +140,10 @@ private:
   bool recording_ = false;
   std::unordered_map<Position, std::vector<uint16_t>> recorded_positions_;
   std::optional<std::unordered_map<uint16_t, std::string>> recorded_defs_;
+
+  mutable std::vector<std::pair<Position, const std::vector<uint16_t> *>>
+      visible_scratch_;
+  mutable std::unordered_set<uint16_t> visible_zones_scratch_;
 };
 
 } // namespace MapEditor::Domain

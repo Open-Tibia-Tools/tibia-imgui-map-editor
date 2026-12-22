@@ -5,6 +5,8 @@
 #include "TileZoneStoreBase.h"
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -85,7 +87,12 @@ public:
   bool applyClipboardPayload(const IZoneClipboardPayload &payload,
                              const Position &target_origin,
                              bool replace_existing) override;
+  bool applyClipboardPayload(const IZoneClipboardPayload &payload,
+                             const Position &target_origin,
+                             bool replace_existing,
+                             int32_t max_x, int32_t max_y) override;
   void clearPositions(std::span<const Position> positions) override;
+  size_t cleanInvalidEntries(const ChunkedMap &map) override;
 
   void beginHistoryRecording() override;
   void recordPositionsBefore(std::span<const Position> positions) override;
@@ -105,6 +112,11 @@ private:
   TileZoneStoreBase index_;
   bool recording_ = false;
   std::unordered_map<Position, std::vector<uint16_t>> recorded_positions_;
+
+  mutable std::vector<std::pair<Position, const std::vector<uint16_t> *>>
+      visible_scratch_;
+  mutable std::unordered_set<uint16_t> visible_zones_scratch_;
+  mutable std::unordered_set<Position> emitted_label_anchors_scratch_;
 };
 
 } // namespace MapEditor::Domain

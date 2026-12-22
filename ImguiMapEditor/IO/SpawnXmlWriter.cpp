@@ -86,19 +86,15 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
         if (!spawn) {
             continue;
         }
-        if (filter == SpawnKindFilter::MonstersOnly && !spawn->hasMonsters()) {
-            continue;
-        }
-        if (filter == SpawnKindFilter::NpcsOnly && !spawn->hasNpcs()) {
-            continue;
-        }
-
         const int32_t writeRadius =
             filter == SpawnKindFilter::NpcsOnly
                 ? spawn->effectiveRadius(true)
                 : (filter == SpawnKindFilter::MonstersOnly
-                       ? spawn->radius
+                       ? spawn->effectiveRadius(false)
                        : std::max(spawn->radius, spawn->npc_radius));
+        if (writeRadius < 1) {
+            continue;
+        }
 
         pugi::xml_node spawnNode = rootNode.append_child(spawnTag);
         spawnNode.append_attribute("centerx") = pos.x;

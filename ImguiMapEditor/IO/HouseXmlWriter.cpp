@@ -92,7 +92,7 @@ bool HouseXmlWriter::write(
         if (house->client_id > 0) {
             node.append_attribute("clientid") = house->client_id;
         }
-        if (house->beds > 0) {
+        if (house->beds >= 0) {
             node.append_attribute("beds") = house->beds;
         }
     }

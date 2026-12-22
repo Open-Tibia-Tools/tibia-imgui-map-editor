@@ -46,8 +46,12 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
         house->is_guildhall = houseNode.attribute("guildhall").as_bool();
         house->client_id = houseNode.attribute("clientid").as_uint();
 
-        const int raw_beds = houseNode.attribute("beds").as_int(0);
-        house->beds = raw_beds > 0 ? static_cast<uint32_t>(raw_beds) : 0u;
+        if (const pugi::xml_attribute beds_attr = houseNode.attribute("beds")) {
+            const int raw_beds = beds_attr.as_int(-1);
+            house->beds = raw_beds >= 0 ? static_cast<int32_t>(raw_beds) : -1;
+        } else {
+            house->beds = -1;
+        }
 
         const int entry_x = houseNode.attribute("entryx").as_int();
         const int entry_y = houseNode.attribute("entryy").as_int();
@@ -60,6 +64,10 @@ HouseXmlReader::Result HouseXmlReader::read(const std::filesystem::path& path, D
             };
             if (Domain::Tile* entry_tile = map.getTile(house->entry_position)) {
                 entry_tile->addHouseExitId(house->id);
+            } else {
+                spdlog::warn("House {} exit at ({}, {}, {}) has no tile in map",
+                             house->id, house->entry_position.x,
+                             house->entry_position.y, house->entry_position.z);
             }
         }
 

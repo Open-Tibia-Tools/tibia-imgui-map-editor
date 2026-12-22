@@ -13,41 +13,19 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
+#include "Services/Map/MapEditingMetadataHelper.h"
 #include "Services/Map/MapEditingZones.h"
 #include "Services/TileMetadataTransfer.h"
 
 namespace MapEditor::Services {
 
 using namespace Domain::Selection;
+using MapEditingDetail::appendNeighbors;
+using MapEditingDetail::isReverseDeltaBefore;
+using MapEditingDetail::offsetPosition;
+using MapEditingDetail::sortReverseDeltaOrder;
 
 namespace {
-
-Domain::Position offsetPosition(const Domain::Position &pos, int32_t dx,
-                                int32_t dy, int16_t dz) noexcept {
-  return Domain::Position{pos.x + dx, pos.y + dy,
-                          static_cast<int16_t>(pos.z + dz)};
-}
-
-void sortReverseDeltaOrder(std::vector<Domain::Position> &positions, int32_t dx,
-                           int32_t dy, int16_t dz) {
-  std::sort(positions.begin(), positions.end());
-  positions.erase(std::unique(positions.begin(), positions.end()),
-                  positions.end());
-
-  std::sort(positions.begin(), positions.end(),
-            [dx, dy, dz](const Domain::Position &a, const Domain::Position &b) {
-              const int64_t proj_a = static_cast<int64_t>(a.x) * dx +
-                                     static_cast<int64_t>(a.y) * dy +
-                                     static_cast<int64_t>(a.z) * dz;
-              const int64_t proj_b = static_cast<int64_t>(b.x) * dx +
-                                     static_cast<int64_t>(b.y) * dy +
-                                     static_cast<int64_t>(b.z) * dz;
-              if (proj_a != proj_b) {
-                return proj_a > proj_b;
-              }
-              return b < a;
-            });
-}
 
 bool isTrackedBorderItem(const Domain::Item *item,
                          const ::MapEditor::Brushes::BrushRegistry *registry) {
@@ -62,26 +40,6 @@ bool isTrackedBorderItem(const Domain::Item *item,
     }
   }
   return Services::Selection::SelectionService::isBorderLayerItem(item);
-}
-
-void appendNeighbors(const Domain::ChunkedMap &map,
-                     const std::vector<Domain::Position> &centers,
-                     std::vector<Domain::Position> &out) {
-  std::unordered_set<Domain::Position> unique_positions(out.begin(), out.end());
-  for (const auto &center : centers) {
-    for (int32_t ny = -1; ny <= 1; ++ny) {
-      for (int32_t nx = -1; nx <= 1; ++nx) {
-        const int64_t px = static_cast<int64_t>(center.x) + nx;
-        const int64_t py = static_cast<int64_t>(center.y) + ny;
-        if (px < 0 || py < 0 ||
-            (map.getWidth() > 0 && px >= static_cast<int64_t>(map.getWidth())) ||
-            (map.getHeight() > 0 && py >= static_cast<int64_t>(map.getHeight())))
-          continue;
-        const Domain::Position p{static_cast<int32_t>(px), static_cast<int32_t>(py), center.z};
-        if (unique_positions.insert(p).second) out.push_back(p);
-      }
-    }
-  }
 }
 
 } // namespace
@@ -132,8 +90,10 @@ bool MapEditingService::moveItems(
                                  &selection_service);
 
   recordAffectedBefore(plan, map, history_manager, will_borderize);
+  const auto all_ground_sources = MapEditingDetail::collectGroundMoveZoneSources(
+      *map, plan.ground_sources, plan.item_sources);
   MapEditingZones::recordZoneMoveBefore(map, history_manager,
-                                        plan.ground_sources, dx, dy, dz);
+                                        all_ground_sources, dx, dy, dz);
 
   MoveResult result;
   result.kept_entries = std::move(plan.kept_entries);
@@ -274,11 +234,7 @@ void MapEditingService::executeMoves(
     auto ground = from_tile->removeGround();
     if (ground) {
       to_tile->setGround(std::move(ground));
-      if (from_tile != to_tile) {
-        TileMetadata::clearGroundMetadata(*to_tile);
-        TileMetadata::copyGroundMetadata(*from_tile, *to_tile);
-        TileMetadata::clearGroundMetadata(*from_tile);
-      }
+      TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
       result.moved_grounds.push_back(to_pos);
       result.actual_affected.insert(from_pos);
       result.actual_affected.insert(to_pos);
@@ -343,6 +299,15 @@ void MapEditingService::executeMoves(
     }
   }
 
+  std::stable_sort(
+      pending_items.begin(), pending_items.end(),
+      [dx, dy, dz](const PendingItemMove &a, const PendingItemMove &b) {
+        if (a.from == b.from) {
+          return false;
+        }
+        return isReverseDeltaBefore(a.from, b.from, dx, dy, dz);
+      });
+
   for (auto &pending : pending_items) {
     if (!pending.item) {
       continue;
@@ -362,8 +327,22 @@ void MapEditingService::executeMoves(
     }
 
     if (type && type->isGround()) {
+      const uint16_t moved_sid = pending.item->getServerId();
       to_tile->setGround(std::move(pending.item));
-      result.moved_grounds.push_back(pending.to);
+      const bool already_transferred =
+          std::find(result.moved_grounds.begin(), result.moved_grounds.end(),
+                    pending.to) != result.moved_grounds.end();
+      Domain::Tile *from_tile = map->getTile(pending.from);
+      const bool source_ground_vacated = !from_tile || !from_tile->hasGround();
+      if (!already_transferred && source_ground_vacated) {
+        if (from_tile) {
+          TileMetadata::transferGroundMetadataOnMove(*map, *from_tile, *to_tile);
+        }
+        result.moved_grounds.push_back(pending.to);
+      } else if (!already_transferred) {
+        result.kept_entries.push_back(
+            SelectionEntry::forGround(pending.to, moved_sid));
+      }
     } else {
       recordTrackedItem(result.tracked_items[pending.to], pending.item.get());
       to_tile->addItem(std::move(pending.item));

@@ -237,13 +237,16 @@ TileZoneStoreBase::extractRelative(std::span<const Position> positions,
 
 bool TileZoneStoreBase::applyRelative(std::span<const RelativeZoneEntry> entries,
                                       const Position &target_origin,
-                                      bool replace_existing) {
+                                      bool replace_existing,
+                                      int32_t max_x, int32_t max_y) {
+  const int64_t bound_x = std::clamp<int64_t>(max_x, 0, 65535);
+  const int64_t bound_y = std::clamp<int64_t>(max_y, 0, 65535);
   bool modified = false;
   for (const auto &[rel, ids] : entries) {
     const int64_t wx = static_cast<int64_t>(target_origin.x) + rel.x;
     const int64_t wy = static_cast<int64_t>(target_origin.y) + rel.y;
     const int64_t wz = static_cast<int64_t>(target_origin.z) + rel.z;
-    if (wx < 0 || wy < 0 || wx > 65535 || wy > 65535 || wz < 0 || wz > 15) {
+    if (wx < 0 || wy < 0 || wx > bound_x || wy > bound_y || wz < 0 || wz > 15) {
       continue;
     }
     const Position world_pos{static_cast<int32_t>(wx), static_cast<int32_t>(wy),

@@ -10,6 +10,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
 #include "Utils/HashUtils.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
@@ -336,6 +337,10 @@ TileDiffList AutoborderEngine::plan(const Domain::ChunkedMap &map,
   for (const auto &pos : affected) {
     const auto *before = map.getTile(pos);
     const auto *after = scratchMap.getTile(pos);
+    if (before != nullptr && after == nullptr &&
+        Domain::hasMapMetadataAt(map, pos)) {
+      after = scratchMap.getOrCreateTile(pos);
+    }
     if (sameTileState(before, after, pos)) {
       continue;
     }

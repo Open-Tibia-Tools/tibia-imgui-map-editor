@@ -105,6 +105,11 @@ public:
     return auto_assign_door_id_;
   }
 
+  void setHouseBrushRemoveItems(bool enabled);
+  [[nodiscard]] bool getHouseBrushRemoveItems() const {
+    return house_brush_remove_items_;
+  }
+
   void setRandomizeDoodads(bool enabled);
   [[nodiscard]] bool getRandomizeDoodads() const {
     return randomize_doodads_;
@@ -179,6 +184,7 @@ private:
   bool auto_border_ = true;
   bool lock_doors_ = false;
   bool auto_assign_door_id_ = true;
+  bool house_brush_remove_items_ = false;
   bool randomize_doodads_ = false;
   bool use_custom_thickness_ = false;
   float custom_thickness_mod_ = 1.0f;

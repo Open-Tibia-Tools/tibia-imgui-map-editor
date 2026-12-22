@@ -178,6 +178,10 @@ size_t ClipboardService::commitTiles(
       }
     }
     history->recordZonePositionsBefore(map, candidate_zone_positions);
+    if (!candidate_zone_positions.empty() && options.zone_payload &&
+        !options.zone_payload->empty()) {
+      history->recordZoneMetadataBefore(map);
+    }
   }
 
   for (const auto &ct : tiles) {
@@ -247,7 +251,7 @@ size_t ClipboardService::commitTiles(
     }
 
     Services::TileMetadata::applyGroundMetadataOnPaste(
-        *ct.tile, *target_tile, options.replace_mode, ground_pasted);
+        *map, *ct.tile, *target_tile, options.replace_mode, ground_pasted);
     if (options.replace_mode || ground_pasted) {
       zone_clear_positions.push_back(world_pos);
     } else if (effective_merge && ct.tile->hasGround()) {
@@ -294,18 +298,25 @@ size_t ClipboardService::commitTiles(
     }
     if (options.zone_payload && !options.zone_payload->empty() &&
         (!effective_merge || !pasted.grounds.empty())) {
+      const int32_t max_x =
+          map->getWidth() > 0 ? static_cast<int32_t>(map->getWidth()) - 1
+                              : 65535;
+      const int32_t max_y =
+          map->getHeight() > 0 ? static_cast<int32_t>(map->getHeight()) - 1
+                               : 65535;
       if (!skipped_merge_positions.empty()) {
         auto preserved = zone_store->extractClipboardPayload(
             skipped_merge_positions, target_pos);
         zone_store->applyClipboardPayload(*options.zone_payload, target_pos,
-                                          true);
+                                          true, max_x, max_y);
         zone_store->clearPositions(skipped_merge_positions);
         if (preserved && !preserved->empty()) {
-          zone_store->applyClipboardPayload(*preserved, target_pos, true);
+          zone_store->applyClipboardPayload(*preserved, target_pos, true, max_x,
+                                            max_y);
         }
       } else {
         zone_store->applyClipboardPayload(*options.zone_payload, target_pos,
-                                          true);
+                                          true, max_x, max_y);
       }
     }
   }

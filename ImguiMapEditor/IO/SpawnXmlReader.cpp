@@ -113,12 +113,20 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                        ? Domain::SpawnKind::Npc
                        : (Domain::SpawnKind::Monster | Domain::SpawnKind::Npc));
         if (auto* existingSpawn = centerTile->getSpawn()) {
+            const bool hadMonsters = existingSpawn->hasMonsters();
+            const bool hadNpcs = existingSpawn->hasNpcs();
             existingSpawn->kinds |= incomingKind;
             if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Npc)) {
-                existingSpawn->npc_radius = std::max(existingSpawn->npc_radius, radius);
+                existingSpawn->npc_radius =
+                    hadNpcs ? std::max(existingSpawn->npc_radius, radius) : radius;
             }
             if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Monster)) {
-                existingSpawn->radius = std::max(existingSpawn->radius, radius);
+                existingSpawn->radius =
+                    hadMonsters ? std::max(existingSpawn->radius, radius) : radius;
+            } else if (!hadMonsters) {
+                existingSpawn->radius = existingSpawn->npc_radius > 0
+                                            ? existingSpawn->npc_radius
+                                            : std::max(existingSpawn->radius, radius);
             } else if (existingSpawn->radius == 0) {
                 existingSpawn->radius = radius;
             }
@@ -206,6 +214,9 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
                     const int32_t neededRadius = std::min(offsetDist, Config::Spawn::MAX_RADIUS);
                     if (is_npc && (filter == SpawnKindFilter::NpcsOnly || std::string_view(spawnTag) == "npc")) {
                         activeSpawn->npc_radius = std::max(activeSpawn->npc_radius, neededRadius);
+                        if (!activeSpawn->hasMonsters()) {
+                            activeSpawn->radius = std::max(activeSpawn->radius, neededRadius);
+                        }
                     } else {
                         activeSpawn->radius = std::max(activeSpawn->radius, neededRadius);
                         if (is_npc && activeSpawn->npc_radius > 0) {

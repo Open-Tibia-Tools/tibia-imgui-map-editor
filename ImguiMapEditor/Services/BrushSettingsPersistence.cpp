@@ -17,6 +17,8 @@ constexpr const char *kPreviewBorderKey = "brush.preview_border";
 constexpr const char *kAutoBorderKey = "brush.autoborder";
 constexpr const char *kLockDoorsKey = "brush.lock_doors";
 constexpr const char *kAutoAssignDoorIdKey = "brush.auto_assign_door_id";
+constexpr const char *kHouseBrushRemoveItemsKey =
+    "brush.house_brush_remove_items";
 constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
 constexpr const char *kUseCustomThicknessKey = "brush.use_custom_thickness";
 constexpr const char *kCustomThicknessModKey = "brush.custom_thickness_mod";
@@ -48,6 +50,8 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
   auto_border_ = config.get<bool>(kAutoBorderKey, true);
   lock_doors_ = config.get<bool>(kLockDoorsKey, false);
   auto_assign_door_id_ = config.get<bool>(kAutoAssignDoorIdKey, true);
+  house_brush_remove_items_ =
+      config.get<bool>(kHouseBrushRemoveItemsKey, false);
   randomize_doodads_ = config.get<bool>(kRandomizeDoodadsKey, false);
   use_custom_thickness_ = config.get<bool>(kUseCustomThicknessKey, false);
   custom_thickness_mod_ = std::clamp(
@@ -87,6 +91,7 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kAutoBorderKey, auto_border_);
   config.set(kLockDoorsKey, lock_doors_);
   config.set(kAutoAssignDoorIdKey, auto_assign_door_id_);
+  config.set(kHouseBrushRemoveItemsKey, house_brush_remove_items_);
   config.set(kRandomizeDoodadsKey, randomize_doodads_);
   config.set(kUseCustomThicknessKey, use_custom_thickness_);
   config.set(kCustomThicknessModKey, custom_thickness_mod_);

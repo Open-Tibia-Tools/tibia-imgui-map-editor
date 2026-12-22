@@ -100,8 +100,7 @@ void writeMapTree(
     }
 
     // External sidecar files (preserve safe relative subdirectories)
-    const bool split_spawns =
-        map.getFormatProfile().usesSplitSpawns() || !map.getNpcFile().empty();
+    const bool split_spawns = map.getFormatProfile().usesSplitSpawns();
     const std::string& primary_spawn_file =
         (split_spawns && !map.getMonsterFile().empty())
             ? map.getMonsterFile()

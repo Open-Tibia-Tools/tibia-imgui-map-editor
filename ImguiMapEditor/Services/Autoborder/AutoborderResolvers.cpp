@@ -11,8 +11,10 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
+#include <span>
 
 namespace MapEditor::Services::Autoborder {
 
@@ -47,6 +49,28 @@ findNeighborGroundBrush(const Domain::ChunkedMap &map,
   }
   return requireOptional ? nullptr : fallback;
 }
+
+void collectNonPrunablePositions(const Domain::ChunkedMap &sourceMap,
+                                 std::span<const Domain::Position> centers,
+                                 std::vector<Domain::Position> &out) {
+  out.clear();
+  for (const auto &pos : expandByOne(centers)) {
+    if (sourceMap.getTile(pos) != nullptr &&
+        Domain::hasMapMetadataAt(sourceMap, pos)) {
+      out.push_back(pos);
+    }
+  }
+}
+
+bool containsPosition(const std::vector<Domain::Position> &positions,
+                      const Domain::Position &pos) noexcept {
+  return std::find(positions.begin(), positions.end(), pos) != positions.end();
+}
+
+struct VectorClearGuard {
+  std::vector<Domain::Position> &vec;
+  ~VectorClearGuard() { vec.clear(); }
+};
 
 class WallDecorationResolver final : public AutoborderResolver {
 public:
@@ -102,6 +126,8 @@ public:
   void applyIntent(Domain::ChunkedMap &scratchMap,
                    const Domain::ChunkedMap &sourceMap,
                    const PlacementIntent &intent) const override {
+    collectNonPrunablePositions(sourceMap, intent.positions,
+                                nonPrunablePositions_);
     const auto *optBrush =
         dynamic_cast<const Brushes::OptionalBorderBrush *>(intent.brush);
     if (!optBrush) {
@@ -127,6 +153,7 @@ public:
 
   void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
                const std::vector<Domain::Position> &affected) const override {
+    VectorClearGuard clearGuard{nonPrunablePositions_};
     const auto *optBrush =
         dynamic_cast<const Brushes::OptionalBorderBrush *>(intent.brush);
     const auto *registry = intent.context.brushRegistry
@@ -150,10 +177,18 @@ public:
         gb = findNeighborGroundBrush(scratchMap, *registry, pos, false);
       }
       if (gb) {
+        const bool keepShell =
+            tile != nullptr && containsPosition(nonPrunablePositions_, pos);
         gb->rebuildTile(scratchMap, pos, intent.context.rng);
+        if (keepShell && scratchMap.getTile(pos) == nullptr) {
+          scratchMap.getOrCreateTile(pos);
+        }
       }
     }
   }
+
+private:
+  mutable std::vector<Domain::Position> nonPrunablePositions_;
 };
 
 class EraserResolver final : public AutoborderResolver {
@@ -171,6 +206,8 @@ public:
   void applyIntent(Domain::ChunkedMap &scratchMap,
                    const Domain::ChunkedMap &sourceMap,
                    const PlacementIntent &intent) const override {
+    collectNonPrunablePositions(sourceMap, intent.positions,
+                                nonPrunablePositions_);
     const auto *eraserBrush =
         dynamic_cast<const Brushes::EraserBrush *>(intent.brush);
     if (!eraserBrush) {
@@ -187,6 +224,7 @@ public:
 
   void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
                const std::vector<Domain::Position> &affected) const override {
+    VectorClearGuard clearGuard{nonPrunablePositions_};
     const auto *registry = intent.context.brushRegistry;
     if (!registry) {
       return;
@@ -254,18 +292,26 @@ public:
           (tile && tile->hasGround())
               ? Brushes::GroundBrush::resolveGroundBrush(*registry, *tile)
               : findNeighborGroundBrush(scratchMap, *registry, pos, false);
+      const bool protectedPos = containsPosition(nonPrunablePositions_, pos);
+      const bool existedBeforeRebuild = (scratchMap.getTile(pos) != nullptr);
       if (gb) {
         gb->rebuildTile(scratchMap, pos, intent.context.rng);
+        if (existedBeforeRebuild && protectedPos &&
+            scratchMap.getTile(pos) == nullptr) {
+          scratchMap.getOrCreateTile(pos);
+        }
       }
 
       if (auto *after = scratchMap.getTile(pos);
-          after && !after->hasSerializableContent() &&
-          !after->hasOptionalBorder() && after->getHouseExitHouseId() == 0 &&
-          after->getWaypointBrushId() == Brushes::InvalidBrushId) {
+          after && !protectedPos &&
+          Domain::canPruneEmptyTile(scratchMap, *after)) {
         scratchMap.removeTile(pos);
       }
     }
   }
+
+private:
+  mutable std::vector<Domain::Position> nonPrunablePositions_;
 };
 
 } // namespace

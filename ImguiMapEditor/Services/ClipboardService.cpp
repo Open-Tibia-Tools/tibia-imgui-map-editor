@@ -76,11 +76,14 @@ size_t ClipboardService::copy(
     auto partial_tile = std::make_unique<Domain::Tile>(pos);
 
     // Explicit setGround() ensures unresolved ground items stay in ground_.
+    bool copied_ground_metadata = false;
     if (group.has_ground && src_tile->hasGround()) {
       if (const Domain::Item *ground = src_tile->getGround()) {
         partial_tile->setGround(ground->clone());
-        Services::TileMetadata::copyGroundMetadata(*src_tile, *partial_tile);
+        Services::TileMetadata::copyGroundMetadataToClipboard(*src_tile,
+                                                              *partial_tile);
         copied_ground_positions.push_back(pos);
+        copied_ground_metadata = true;
       }
     }
 
@@ -97,8 +100,17 @@ size_t ClipboardService::copy(
           continue;
         if (const Domain::Item *item = src_tile->getItem(idx)) {
           const Domain::ItemType *type = item->getType();
-          if (type && type->isGround() && !partial_tile->hasGround()) partial_tile->setGround(item->clone());
-          else partial_tile->addItemDirect(item->clone());
+          if (type && type->isGround() && !partial_tile->hasGround()) {
+            partial_tile->setGround(item->clone());
+            if (!copied_ground_metadata) {
+              Services::TileMetadata::copyGroundMetadataToClipboard(
+                  *src_tile, *partial_tile);
+              copied_ground_positions.push_back(pos);
+              copied_ground_metadata = true;
+            }
+          } else {
+            partial_tile->addItemDirect(item->clone());
+          }
         }
       }
     }
@@ -200,7 +212,7 @@ size_t ClipboardService::cut(
 
     if (group.has_ground && tile->hasGround()) {
       tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(*tile);
+      Services::TileMetadata::clearGroundMetadata(*map, *tile);
       cleared_zones.push_back(pos);
       tile_modified = true;
     }

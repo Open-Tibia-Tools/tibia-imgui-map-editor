@@ -160,7 +160,9 @@ bool ChunkedMap::upsertWaypoint(const std::string &name, const Position &pos) {
     return false;
   }
   const bool is_unplaced = (pos.x == 0 && pos.y == 0 && pos.z == 0);
-  const bool is_placed = (pos.x > 0 && pos.y > 0);
+  const bool is_placed =
+      (pos.x > 0 && pos.y > 0 && pos.z >= Config::Map::MIN_FLOOR &&
+       pos.z <= Config::Map::MAX_FLOOR);
   if (!is_unplaced && !is_placed) {
     return false;
   }

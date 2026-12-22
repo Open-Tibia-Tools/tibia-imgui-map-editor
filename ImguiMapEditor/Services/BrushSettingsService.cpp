@@ -318,6 +318,14 @@ void BrushSettingsService::setAutoAssignDoorId(bool enabled) {
   notifyChanged();
 }
 
+void BrushSettingsService::setHouseBrushRemoveItems(bool enabled) {
+  if (house_brush_remove_items_ == enabled) {
+    return;
+  }
+  house_brush_remove_items_ = enabled;
+  notifyChanged();
+}
+
 void BrushSettingsService::setRandomizeDoodads(bool enabled) {
   if (randomize_doodads_ == enabled) {
     return;

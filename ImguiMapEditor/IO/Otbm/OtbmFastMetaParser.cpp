@@ -126,11 +126,10 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
   return true;
 }
 
-bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
+bool parseMapDataAttributes(FastPayload &map_data, uint32_t /*version*/,
                             Domain::ChunkedMap &map, OtbmReadResult &result) {
   auto readSidecar = [&](const char *label, std::string &res_field,
-                         std::string &ver_field, auto &&map_setter,
-                         bool is_v5_spawn = false) -> bool {
+                         std::string &ver_field, auto &&map_setter) -> bool {
     std::string value;
     if (!map_data.readString(value)) {
       result.error = std::string("Truncated ") + label + " attribute string";
@@ -144,11 +143,6 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
     map_setter(value);
     res_field = value;
     ver_field = value;
-    if (is_v5_spawn) {
-      map.setMonsterFile(value);
-      result.monster_file = value;
-      result.version.monster_file = value;
-    }
     return true;
   };
 
@@ -209,8 +203,7 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
     }
   }
   if (result.monster_file.empty() && !result.spawn_file.empty() &&
-      (result.version.has_ext_spawn_npc_file ||
-       version == static_cast<uint32_t>(OtbmVersion::V5))) {
+      result.version.has_ext_spawn_npc_file) {
     map.setMonsterFile(result.spawn_file);
     result.monster_file = result.spawn_file;
     result.version.monster_file = result.spawn_file;

@@ -1,0 +1,93 @@
+#pragma once
+
+#include "Core/Config.h"
+#include "Domain/Position.h"
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+namespace History {
+class HistoryManager;
+} // namespace History
+} // namespace MapEditor::Domain
+
+namespace MapEditor::Services {
+
+class ClientDataService;
+
+enum class SpawnIssueType : uint8_t {
+  InvalidSpawntime = 0,
+  UnknownCreature,
+  KindMismatch,
+  BlockedTile,
+  MissingTile,
+  EmptyTile,
+  UnwalkableZone
+};
+
+struct SpawnValidationSettings {
+  bool check_invalid_spawntime = true;
+  bool check_unknown_creature = true;
+  bool check_blocked_tiles = true;
+  bool check_missing_or_empty_tiles = true;
+  bool check_unwalkable_zone = true;
+  int32_t min_spawntime = Config::Spawn::MIN_SPAWN_TIME;
+  int32_t max_spawntime = Config::Spawn::MAX_SPAWN_TIME;
+};
+
+struct SpawnIssue {
+  uint32_t id = 0;
+  std::string name;
+  Domain::Position pos;
+  Domain::Position spawn_center;
+  int32_t spawntime = 0;
+  bool is_npc = false;
+  bool is_alternative = false;
+  uint32_t alternative_index = 0;
+  SpawnIssueType type = SpawnIssueType::InvalidSpawntime;
+  std::string description;
+
+  [[nodiscard]] std::string_view typeLabel() const noexcept;
+  [[nodiscard]] std::string_view kindLabel() const noexcept;
+};
+
+/**
+ * Pure map-service validator matching RME Redux SpawnValidator (7 issue types)
+ * with single and bulk undoable HistoryManager repair/removal operations.
+ */
+class SpawnValidatorService {
+public:
+  [[nodiscard]] static std::vector<SpawnIssue>
+  scanMap(const Domain::ChunkedMap &map, const ClientDataService *client_data,
+          const SpawnValidationSettings &settings = {});
+
+  static bool
+  removeIssue(Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+              const SpawnIssue &issue,
+              std::vector<Domain::Position> *out_affected = nullptr);
+
+  static size_t
+  removeIssues(Domain::ChunkedMap &map,
+               Domain::History::HistoryManager *history,
+               std::span<const SpawnIssue> issues,
+               std::vector<Domain::Position> *out_affected = nullptr);
+
+  static bool
+  fixSpawntimeIssue(Domain::ChunkedMap &map,
+                    Domain::History::HistoryManager *history,
+                    const SpawnIssue &issue, int32_t clamped_spawntime,
+                    std::vector<Domain::Position> *out_affected = nullptr);
+
+  static size_t
+  fixAllSpawntimeIssues(Domain::ChunkedMap &map,
+                        Domain::History::HistoryManager *history,
+                        std::span<const SpawnIssue> issues,
+                        int32_t min_spawntime, int32_t max_spawntime,
+                        std::vector<Domain::Position> *out_affected = nullptr);
+};
+
+} // namespace MapEditor::Services

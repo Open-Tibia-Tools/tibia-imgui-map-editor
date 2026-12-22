@@ -35,9 +35,9 @@ struct ViewSettings {
   bool animate_creatures = true; // Animate creatures in-place on tiles
   bool show_blocking = false;    // Pathing overlay
   bool show_special_tiles = true; // PZ, PVPZONE, etc.
-  bool show_zone_borders = true;  // Outer borders & PoI badges for tile flags
-  bool show_zones = true;         // OTBM 5 / TFS zones overlay
-  bool always_show_zones = false; // Always show zones regardless of selection
+  bool show_zone_borders = true;  // Outer borders for tile flags & zones (PoI badges follow show_special_tiles)
+  bool show_zones = true;         // Canary / TFS zones overlay (Shift+Z; decoupled from always_show_zones)
+  bool always_show_zones = false; // Show tile-flag overlays (PZ/NoPvP/etc.) even on empty/groundless tiles (decoupled from show_zones)
   bool show_houses = false;
   bool ext_house_shader = true;  // Extended house shader (walls/items + polish)
   bool ext_pathing_shader = true; // Extended pathing shader (stripes + walls/items)
@@ -74,7 +74,7 @@ struct ViewSettings {
   bool show_browse_tile = false;     // Browse Tile dockable window
   bool show_brush_settings = true;  // Tool Options dockable window
   bool show_search_results = false; // Search Results dockable window
-  bool show_waypoints = false;
+  bool show_waypoints = true;
   bool show_wall_hooks = false;
   bool show_wall_outline =
       false; // Orange blocking ground overlay + yellow wall lines

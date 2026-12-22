@@ -36,7 +36,7 @@ Item& Item::operator=(const Item& other) {
 }
 
 void Item::copyExtendedFrom(const Item& other) {
-    if (!other.extended_) {
+    if (!other.hasNonEmptyExtendedAttributes()) {
         extended_.reset();
         return;
     }
@@ -64,6 +64,12 @@ void Item::ensureExtended() {
     }
 }
 
+void Item::releaseExtendedIfEmpty() noexcept {
+    if (extended_ && !hasNonEmptyExtendedAttributes()) {
+        extended_.reset();
+    }
+}
+
 // ========== Extended Attributes ==========
 
 const std::string& Item::getText() const {
@@ -76,9 +82,12 @@ void Item::setText(const std::string& text) {
         ensureExtended();
         data_.has_text = 1;
         extended_->text = text;
-    } else if (extended_) {
+    } else {
         data_.has_text = 0;
-        extended_->text.clear();
+        if (extended_) {
+            extended_->text.clear();
+            releaseExtendedIfEmpty();
+        }
     }
 }
 
@@ -92,9 +101,12 @@ void Item::setDescription(const std::string& desc) {
         ensureExtended();
         data_.has_description = 1;
         extended_->description = desc;
-    } else if (extended_) {
+    } else {
         data_.has_description = 0;
-        extended_->description.clear();
+        if (extended_) {
+            extended_->description.clear();
+            releaseExtendedIfEmpty();
+        }
     }
 }
 
@@ -117,9 +129,12 @@ void Item::setDepotId(uint32_t id) {
         ensureExtended();
         data_.has_depot = 1;
         extended_->depot_id = id;
-    } else if (extended_) {
+    } else {
         data_.has_depot = 0;
-        extended_->depot_id = 0;
+        if (extended_) {
+            extended_->depot_id = 0;
+            releaseExtendedIfEmpty();
+        }
     }
 }
 
@@ -132,9 +147,12 @@ void Item::setDoorId(uint32_t id) {
         ensureExtended();
         data_.has_door = 1;
         extended_->door_id = id;
-    } else if (extended_) {
+    } else {
         data_.has_door = 0;
-        extended_->door_id = 0;
+        if (extended_) {
+            extended_->door_id = 0;
+            releaseExtendedIfEmpty();
+        }
     }
 }
 
@@ -173,6 +191,7 @@ void Item::setInvalidOtbmData(std::optional<InvalidOtbmItemData> data) {
         extended_->invalid_otbm_data = std::move(data);
     } else if (extended_) {
         extended_->invalid_otbm_data.reset();
+        releaseExtendedIfEmpty();
     }
 }
 
@@ -239,8 +258,12 @@ bool Item::hasSameState(const Item* other) const {
         return false;
     }
 
-    if (extended_ || other->extended_) {
-        if (!extended_ || !other->extended_) return false;
+    const bool has_ext1 = hasNonEmptyExtendedAttributes();
+    const bool has_ext2 = other->hasNonEmptyExtendedAttributes();
+    if (has_ext1 != has_ext2) {
+        return false;
+    }
+    if (has_ext1) {
         if (extended_->text != other->extended_->text ||
             extended_->description != other->extended_->description ||
             extended_->depot_id != other->extended_->depot_id ||

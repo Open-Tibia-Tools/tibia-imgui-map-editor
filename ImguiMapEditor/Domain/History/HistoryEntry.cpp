@@ -79,8 +79,10 @@ void resolveItemTypesRecursive(Item* item, const ItemDefinitionStore* itemStore)
         const ItemType* type = itemStore->getItemTypeByServerId(item->getServerId());
         item->setType(type);
     }
-    for (auto& child : item->getContainerItems()) {
-        resolveItemTypesRecursive(child.get(), itemStore);
+    if (item->isContainer()) {
+        for (auto& child : item->getContainerItems()) {
+            resolveItemTypesRecursive(child.get(), itemStore);
+        }
     }
 }
 
@@ -265,9 +267,17 @@ void HistoryEntry::redo(ChunkedMap* map, const ItemDefinitionStore* itemStore,
 
 std::vector<Position> HistoryEntry::getAffectedPositions() const {
     std::vector<Position> positions;
-    positions.reserve(beforeSnapshots_.size());
+    positions.reserve(beforeSnapshots_.size() + house_exit_deltas_.size() * 2);
     for (const auto& s : beforeSnapshots_) {
         positions.push_back(s.getPosition());
+    }
+    for (const auto& d : house_exit_deltas_) {
+        if (d.before.x > 0 && d.before.y > 0) {
+            positions.push_back(d.before);
+        }
+        if (d.after.x > 0 && d.after.y > 0 && d.after != d.before) {
+            positions.push_back(d.after);
+        }
     }
     for (const auto& d : zone_deltas_) {
         if (d) {

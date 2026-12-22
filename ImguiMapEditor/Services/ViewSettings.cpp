@@ -71,7 +71,7 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   minimap_update_delay_ms = std::clamp(
       config.get<int>("view.minimap_update_delay_ms", 200), 50, 5000);
   show_browse_tile = config.get<bool>("view.show_browse_tile", false);
-  show_waypoints = config.get<bool>("view.show_waypoints", false);
+  show_waypoints = config.get<bool>("view.show_waypoints", true);
   show_wall_hooks = config.get<bool>("view.show_wall_hooks", false);
   show_wall_outline = config.get<bool>("view.show_wall_outline", false);
   show_towns = config.get<bool>("view.show_towns", false);

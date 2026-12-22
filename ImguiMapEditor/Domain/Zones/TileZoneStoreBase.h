@@ -74,7 +74,8 @@ public:
   [[nodiscard]] std::vector<RelativeZoneEntry>
   extractRelative(std::span<const Position> positions, const Position &origin) const;
   bool applyRelative(std::span<const RelativeZoneEntry> entries,
-                     const Position &target_origin, bool replace_existing);
+                     const Position &target_origin, bool replace_existing,
+                     int32_t max_x = 65535, int32_t max_y = 65535);
 
   void collectVisibleTiles(
       int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y, int16_t floor,
@@ -82,10 +83,6 @@ public:
 
   // Redux-parity Golden-Ratio HSV 1024-entry LUT (zone_id 0 -> neutral gray).
   [[nodiscard]] static ZoneColor colorForId(uint16_t zone_id) noexcept;
-  [[nodiscard]] static const std::vector<ZoneColor> &pastelPalette() noexcept;
-  [[nodiscard]] static ZoneColor pastelColorForId(uint16_t zone_id) noexcept;
-  [[nodiscard]] static ZoneColor
-  averageColorForIds(std::span<const uint16_t> ids) noexcept;
   [[nodiscard]] static std::vector<ZoneCluster>
   findConnectedClusters(std::span<const Position> positions);
 

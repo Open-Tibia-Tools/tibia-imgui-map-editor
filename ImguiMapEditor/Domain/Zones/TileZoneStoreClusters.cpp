@@ -65,41 +65,6 @@ ZoneColor TileZoneStoreBase::colorForId(uint16_t zone_id) noexcept {
   return kLut[idx];
 }
 
-const std::vector<ZoneColor> &TileZoneStoreBase::pastelPalette() noexcept {
-  static const std::vector<ZoneColor> kPalette = [] {
-    std::vector<ZoneColor> out;
-    out.reserve(kColorLutSize);
-    for (size_t i = 0; i < kColorLutSize; ++i) {
-      out.push_back(colorForId(static_cast<uint16_t>(i)));
-    }
-    return out;
-  }();
-  return kPalette;
-}
-
-ZoneColor TileZoneStoreBase::pastelColorForId(uint16_t zone_id) noexcept {
-  return colorForId(zone_id);
-}
-
-ZoneColor
-TileZoneStoreBase::averageColorForIds(std::span<const uint16_t> ids) noexcept {
-  if (ids.empty()) {
-    return colorForId(0);
-  }
-  uint32_t r = 0;
-  uint32_t g = 0;
-  uint32_t b = 0;
-  for (uint16_t id : ids) {
-    const ZoneColor c = colorForId(id);
-    r += c.r;
-    g += c.g;
-    b += c.b;
-  }
-  const uint32_t n = static_cast<uint32_t>(ids.size());
-  return ZoneColor{static_cast<uint8_t>(r / n), static_cast<uint8_t>(g / n),
-                   static_cast<uint8_t>(b / n)};
-}
-
 void TileZoneStoreBase::rebuildClusterCache(uint16_t zone_id) const {
   ZoneClusterCacheEntry &entry = cluster_cache_[zone_id];
   entry.dirty = false;

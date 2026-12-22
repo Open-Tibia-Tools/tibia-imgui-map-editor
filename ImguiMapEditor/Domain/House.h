@@ -16,7 +16,7 @@ struct House {
     uint32_t town_id = 0;
     bool is_guildhall = false;
     uint32_t client_id = 0;
-    uint32_t beds = 0;
+    int32_t beds = -1;
     std::vector<Position> tiles;
 
     House(uint32_t house_id) : id(house_id) {}
