@@ -1,5 +1,10 @@
 #pragma once
+#include "Core/Config.h"
 #include "IPreviewProvider.h"
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+} // namespace MapEditor::Domain
 
 namespace MapEditor::Services {
 class BrushSettingsService;
@@ -10,18 +15,20 @@ namespace MapEditor::Services::Preview {
 /**
  * Preview provider for Spawn brush placement.
  *
- * Generates preview tiles showing spawn radius circle:
+ * Generates preview tile showing spawn radius area:
  * - Uses BrushSettingsService to get spawn radius
- * - Generates tiles in a circular pattern around cursor
- * - Each tile in radius is marked with has_spawn = true
+ * - Evaluates live placement validity when map is supplied
  */
 class SpawnPreviewProvider : public IPreviewProvider {
 public:
   /**
    * Create spawn brush preview.
    * @param brushSettings Brush settings service for spawn radius
+   * @param map Optional map for live invalid-tile detection (occupied spawn)
    */
-  explicit SpawnPreviewProvider(const BrushSettingsService *brushSettings = nullptr);
+  explicit SpawnPreviewProvider(
+      const BrushSettingsService *brushSettings = nullptr,
+      const Domain::ChunkedMap *map = nullptr);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -39,19 +46,20 @@ public:
 
 private:
   const BrushSettingsService *brushSettings_ = nullptr;
+  const Domain::ChunkedMap *map_ = nullptr;
   Domain::Position anchor_{0, 0, 0};
   bool hasDragOverride_ = false;
   Domain::Position dragCenter_{0, 0, 0};
-  int dragRadius_ = kDefaultSpawnRadius;
+  int dragRadius_ = Config::Spawn::DEFAULT_RADIUS;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
 
-  static constexpr int kDefaultSpawnRadius = 3;
+  // Cached radius & validity for change detection
+  mutable int cachedRadius_ = Config::Spawn::DEFAULT_RADIUS;
+  mutable bool cachedInvalid_ = false;
 
-  // Cached radius for change detection
-  mutable int cachedRadius_ = kDefaultSpawnRadius;
-
+  [[nodiscard]] bool isInvalidAt(const Domain::Position &pos) const;
   void buildSquarePreview() const;
 };
 

@@ -21,7 +21,7 @@ bool EraserBrush::applyErase(Domain::Tile &tile, const DrawContext &ctx,
       ctx.brushRegistry ? ctx.brushRegistry : registry_;
 
   auto isProtectedUnique = [leaveUnique](const Domain::Item *item) {
-    return leaveUnique && item && item->isComplex();
+    return leaveUnique && item && item->hasSpecialAttributes();
   };
 
   bool removedAny = false;
@@ -33,7 +33,7 @@ bool EraserBrush::applyErase(Domain::Tile &tile, const DrawContext &ctx,
         if (isProtectedUnique(item)) {
           return false;
         }
-        if (!superUndraw && registry &&
+        if (!superUndraw && leaveUnique && registry &&
             registry->isRegisteredBorderItem(
                 static_cast<uint16_t>(item->getServerId()))) {
           return false;

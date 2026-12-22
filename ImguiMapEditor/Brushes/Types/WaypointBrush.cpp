@@ -1,7 +1,9 @@
 #include "WaypointBrush.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 #include <cctype>
+#include <optional>
 #include <spdlog/spdlog.h>
 #include <string_view>
 
@@ -25,6 +27,24 @@ bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
 
 WaypointBrush::WaypointBrush() = default;
 
+bool WaypointBrush::canDraw(const Domain::ChunkedMap &map,
+                            const Domain::Position &pos) const {
+  if (waypointName_.empty()) {
+    return false;
+  }
+  if (pos.x <= 0 || pos.y <= 0 || pos.z < Config::Map::MIN_FLOOR ||
+      pos.z > Config::Map::MAX_FLOOR) {
+    return false;
+  }
+  if (map.getWidth() > 0 && pos.x > static_cast<int32_t>(map.getWidth())) {
+    return false;
+  }
+  if (map.getHeight() > 0 && pos.y > static_cast<int32_t>(map.getHeight())) {
+    return false;
+  }
+  return map.getTile(pos) != nullptr;
+}
+
 void WaypointBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   if (!tile || waypointName_.empty()) {
@@ -32,13 +52,28 @@ void WaypointBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   const Domain::Position pos = tile->getPosition();
-  if (const auto *existing = map.getWaypointByName(waypointName_)) {
-    if (existing->position.x > 0 && existing->position.y > 0 &&
-        existing->position != pos) {
-      if (auto *previousTile = map.getTile(existing->position)) {
-        previousTile->setWaypointBrushId(InvalidBrushId);
-      }
+  if (pos.x <= 0 || pos.y <= 0 || pos.z < Config::Map::MIN_FLOOR ||
+      pos.z > Config::Map::MAX_FLOOR) {
+    return;
+  }
+  if ((map.getWidth() > 0 && pos.x > static_cast<int32_t>(map.getWidth())) ||
+      (map.getHeight() > 0 && pos.y > static_cast<int32_t>(map.getHeight()))) {
+    return;
+  }
+
+  const auto *existing = map.getWaypointByName(waypointName_);
+  if (existing && existing->position == pos &&
+      existing->name == waypointName_) {
+    if (tile->getWaypointBrushId() != ctx.ownerBrushId) {
+      tile->setWaypointBrushId(ctx.ownerBrushId);
     }
+    return;
+  }
+
+  std::optional<Domain::Position> oldPos;
+  if (existing && existing->position.x > 0 && existing->position.y > 0 &&
+      existing->position != pos) {
+    oldPos = existing->position;
   }
 
   if (const auto *occupant = map.getWaypointAt(pos);
@@ -46,7 +81,16 @@ void WaypointBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     map.removeWaypointAt(pos);
   }
 
-  map.upsertWaypoint(waypointName_, pos);
+  if (!map.upsertWaypoint(waypointName_, pos)) {
+    return;
+  }
+
+  if (oldPos.has_value()) {
+    if (auto *previousTile = map.getTile(*oldPos)) {
+      previousTile->setWaypointBrushId(InvalidBrushId);
+    }
+  }
+
   tile->setWaypointBrushId(ctx.ownerBrushId);
 
   spdlog::trace("[WaypointBrush] Set waypoint '{}' at ({},{},{})",

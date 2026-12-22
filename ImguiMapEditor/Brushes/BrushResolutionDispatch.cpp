@@ -254,8 +254,6 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
       case BrushType::HouseExit:
         if (tile.getHouseExitHouseId() != 0) {
           selection->houseExitHouseId = tile.getHouseExitHouseId();
-        } else if (tile.getHouseId() != 0) {
-          selection->houseExitHouseId = tile.getHouseId();
         }
         break;
       case BrushType::Waypoint:

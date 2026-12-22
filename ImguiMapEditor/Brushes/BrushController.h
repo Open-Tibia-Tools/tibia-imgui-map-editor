@@ -30,6 +30,7 @@ class BrushRegistry;
 
 namespace MapEditor::Domain {
 class Item;
+struct MapBrushSessionState;
 }
 
 namespace MapEditor::Services {
@@ -99,6 +100,11 @@ public:
    * Clear the current brush selection.
    */
   void clearBrush();
+  bool cancelTownTempleMode();
+  void resetMapScopedBrushState();
+  void saveMapScopedBrushState(Domain::MapBrushSessionState &out) const;
+  void restoreMapScopedBrushState(const Domain::MapBrushSessionState &state,
+                                  const Domain::ChunkedMap *map);
   bool restoreLastBrush();
   bool toggleSelectionTool();
   bool canRotateItemAt(const Domain::Position &pos,
@@ -115,33 +121,18 @@ public:
                                          const Domain::Item *preferredItem = nullptr) const;
 
   /**
-   * Set preview service for brush preview updates.
+   * Set preview service / factory for brush preview updates.
    */
   void setPreviewService(Services::Preview::PreviewService *previewService);
-
-  /**
-   * Set preview factory for creating preview providers.
-   */
   void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) {
     previewFactory_ = factory;
   }
 
-  /**
-   * Rebuild the active preview provider after session-scoped dependencies
-   * change, without reactivating the current brush.
-   */
   void refreshPreviewProvider();
   void refreshPreviewOnly();
   void invalidatePreview();
 
-  /**
-   * Check if a brush is currently selected.
-   */
   bool hasBrush() const { return currentBrush_ != nullptr; }
-
-  /**
-   * Get the current brush (for queries).
-   */
   const IBrush *getCurrentBrush() const { return currentBrush_; }
 
   /**
@@ -209,7 +200,7 @@ public:
   /**
    * End the current stroke and push batch action.
    */
-  void endStroke(std::optional<uint32_t> releaseModifiers = std::nullopt,
+  bool endStroke(std::optional<uint32_t> releaseModifiers = std::nullopt,
                  std::optional<bool> releaseEraseMode = std::nullopt);
   void cancelStroke();
 
@@ -229,8 +220,8 @@ public:
   /**
    * Check if currently in a stroke.
    */
-  bool isInStroke() const { return strokeActive_; }
-  bool isStrokeEraseMode() const { return strokeEraseMode_; }
+  [[nodiscard]] bool isInStroke() const { return strokeActive_; }
+  [[nodiscard]] bool isStrokeEraseMode() const { return strokeEraseMode_; }
   bool mapUsesSplitSpawns() const noexcept {
     return map_ && map_->getFormatProfile().usesSplitSpawns();
   }
@@ -463,6 +454,7 @@ private:
   DoorBrush *getDoorBrushForType(DoorType type) const;
   std::optional<ResolvedBrushSelection> lastBrushSelection_;
   std::optional<ResolvedBrushSelection> previousBrushSelection_;
+  std::optional<ResolvedBrushSelection> townTempleReturnSelection_;
   uint64_t settingsListenerId_ = 0;
 
   // Brush resolution helper methods

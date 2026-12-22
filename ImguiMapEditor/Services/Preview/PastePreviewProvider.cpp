@@ -1,4 +1,5 @@
 #include "PastePreviewProvider.h"
+#include <algorithm>
 
 namespace MapEditor::Services::Preview {
 
@@ -71,11 +72,11 @@ void PastePreviewProvider::buildPreview() {
       }
     }
 
-    // Add spawn if present (preserve radius)
+    // Add spawn if present (preserve effective radius across split kinds)
     if (ct.tile->hasSpawn()) {
       if (const auto *spawn = ct.tile->getSpawn()) {
         previewTile.has_spawn = true;
-        previewTile.spawn_radius = spawn->radius;
+        previewTile.spawn_radius = std::max(spawn->radius, spawn->npc_radius);
       }
     }
 

@@ -5,13 +5,16 @@
 
 #include "SpawnPreviewProvider.h"
 #include "Core/Config.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include <algorithm>
 
 namespace MapEditor::Services::Preview {
 
-SpawnPreviewProvider::SpawnPreviewProvider(const BrushSettingsService *brushSettings)
-    : brushSettings_(brushSettings) {
+SpawnPreviewProvider::SpawnPreviewProvider(
+    const BrushSettingsService *brushSettings, const Domain::ChunkedMap *map)
+    : brushSettings_(brushSettings), map_(map) {
   buildSquarePreview();
 }
 
@@ -21,14 +24,24 @@ Domain::Position SpawnPreviewProvider::getAnchorPosition() const {
   return hasDragOverride_ ? dragCenter_ : anchor_;
 }
 
+bool SpawnPreviewProvider::isInvalidAt(const Domain::Position &pos) const {
+  if (!map_) {
+    return false;
+  }
+  const Domain::Tile *tile = map_->getTile(pos);
+  return tile != nullptr && tile->hasSpawn();
+}
+
 const std::vector<PreviewTileData> &SpawnPreviewProvider::getTiles() const {
-  // Check if radius changed
+  // Check if radius or placement validity changed
   const int currentRadius =
       hasDragOverride_ ? dragRadius_
                        : (brushSettings_ ? brushSettings_->getDefaultSpawnRadius()
-                                         : kDefaultSpawnRadius);
-  if (currentRadius != cachedRadius_) {
+                                         : Config::Spawn::DEFAULT_RADIUS);
+  const bool currentInvalid = isInvalidAt(getAnchorPosition());
+  if (currentRadius != cachedRadius_ || currentInvalid != cachedInvalid_) {
     cachedRadius_ = currentRadius;
+    cachedInvalid_ = currentInvalid;
     needsRegen_ = true;
   }
 
@@ -71,19 +84,21 @@ void SpawnPreviewProvider::buildSquarePreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds();
 
-  int radius = kDefaultSpawnRadius;
+  int radius = Config::Spawn::DEFAULT_RADIUS;
   if (hasDragOverride_) {
     radius = dragRadius_;
   } else if (brushSettings_) {
     radius = brushSettings_->getDefaultSpawnRadius();
   }
   cachedRadius_ = radius;
+  cachedInvalid_ = isInvalidAt(getAnchorPosition());
 
-  // Only generate CENTER tile - the renderer will draw the full border
-  // based on the spawn_radius value
+  // Only generate CENTER tile - the renderer draws the full border
+  // based on spawn_radius and tints red when is_invalid is true
   PreviewTileData center(0, 0, 0);
   center.has_spawn = true;
-  center.spawn_radius = radius; // Pass radius to renderer
+  center.spawn_radius = radius;
+  center.is_invalid = cachedInvalid_;
   tiles_.push_back(center);
 
   // Bounds cover the full spawn area

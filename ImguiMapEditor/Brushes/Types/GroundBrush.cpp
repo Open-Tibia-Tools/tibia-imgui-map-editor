@@ -6,6 +6,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
 #include "Services/ClientDataService.h"
 #include "Services/BrushSettingsService.h"
 #include <algorithm>
@@ -396,9 +397,7 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
         if (changed) {
           tile->markDirty();
         }
-        if (!tile->hasSerializableContent() && !tile->hasOptionalBorder() &&
-            !tile->isHouseExit() &&
-            tile->getWaypointBrushId() == InvalidBrushId) {
+        if (Domain::canPruneEmptyTile(map, *tile)) {
           map.removeTile(pos);
         }
       }
@@ -417,9 +416,7 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
   const auto *brush = resolveGroundBrush(registry_, *tile);
   (brush ? brush : this)->updateBorderItems(map, *tile, rng);
 
-  if (!tile->hasGround() && !tile->hasSerializableContent() &&
-      !tile->hasOptionalBorder() && !tile->isHouseExit() &&
-      tile->getWaypointBrushId() == InvalidBrushId) {
+  if (!tile->hasGround() && Domain::canPruneEmptyTile(map, *tile)) {
     map.removeTile(pos);
   }
 }

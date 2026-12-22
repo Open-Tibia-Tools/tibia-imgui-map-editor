@@ -1,5 +1,6 @@
 #include "TownTempleBrush.h"
 
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 
@@ -26,6 +27,16 @@ void TownTempleBrush::beginPickMode(PickCallback onPick,
 
 bool TownTempleBrush::canDraw(const Domain::ChunkedMap &map,
                               const Domain::Position &pos) const {
+  if (pos.x < 1 || pos.y < 1 || pos.z < Config::Map::MIN_FLOOR ||
+      pos.z > Config::Map::MAX_FLOOR) {
+    return false;
+  }
+  if (map.getWidth() > 0 && pos.x > static_cast<int32_t>(map.getWidth())) {
+    return false;
+  }
+  if (map.getHeight() > 0 && pos.y > static_cast<int32_t>(map.getHeight())) {
+    return false;
+  }
   const Domain::Tile *tile = map.getTile(pos);
   if (!tile || !tile->hasGround()) {
     return false;
@@ -42,6 +53,14 @@ void TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     return;
   }
   const Domain::Position pos = tile->getPosition();
+  if (pos.x < 1 || pos.y < 1 || pos.z < Config::Map::MIN_FLOOR ||
+      pos.z > Config::Map::MAX_FLOOR) {
+    return;
+  }
+  if ((map.getWidth() > 0 && pos.x > static_cast<int32_t>(map.getWidth())) ||
+      (map.getHeight() > 0 && pos.y > static_cast<int32_t>(map.getHeight()))) {
+    return;
+  }
   if (pickCallback_) {
     pendingPickedPos_ = pos;
     return;
@@ -50,8 +69,10 @@ void TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     return;
   }
   if (auto *town = map.getTown(townId_)) {
-    town->temple_position = pos;
-    map.markChanged();
+    if (town->temple_position != pos) {
+      town->temple_position = pos;
+      map.markChanged();
+    }
     appliedDirect_ = true;
   }
 }

@@ -143,10 +143,30 @@ computeSpawnDragRect(const Domain::Position &start,
 
 void BrushController::continueSpawnRectStroke(const Domain::Position &pos) {
   if (strokeEraseMode_) {
-    eraseRecordedPosition(pos);
+    if (lastStrokePos_.has_value() && lastStrokePos_->z == pos.z) {
+      for (const auto &p : getLinePositions(*lastStrokePos_, pos)) {
+        eraseRecordedPosition(p);
+      }
+    } else {
+      eraseRecordedPosition(pos);
+    }
     lastStrokePos_ = pos;
     return;
   }
+
+  // Redux parity (drawing_controller.cpp:59-66, 117-146):
+  // Only Shift+Drag enters SpawnRect drag sizing. Plain click/drag places a
+  // single default-radius spawn at start and does not smear or resize.
+  if ((strokeModifiers_ & Modifiers::Shift) == 0) {
+    if (!spawnDragStart_.has_value()) {
+      spawnDragStart_ = pos;
+      spawnDragCurrent_ = pos;
+      paintRecordedPosition(pos, strokeModifiers_, false);
+    }
+    lastStrokePos_ = pos;
+    return;
+  }
+
   if (!spawnDragStart_.has_value()) {
     spawnDragStart_ = pos;
   }
@@ -170,6 +190,9 @@ bool BrushController::finishSpawnRectStroke() {
                 previewService_->getProvider())) {
       spawnPreview->clearDragOverride();
     }
+  }
+  if ((strokeModifiers_ & Modifiers::Shift) == 0) {
+    return !paintedPositions_.empty();
   }
   if (!spawnDragStart_.has_value() || !map_ || !historyManager_) {
     return false;

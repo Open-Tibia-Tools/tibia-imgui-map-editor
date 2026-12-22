@@ -4,10 +4,10 @@
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
+#include "Domain/HouseMetrics.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include <algorithm>
-#include <array>
 #include <functional>
 
 namespace MapEditor::Brushes {
@@ -18,32 +18,6 @@ bool isRealDoorType(DoorType type) noexcept {
   return type == DoorType::Normal || type == DoorType::NormalAlt ||
          type == DoorType::Locked || type == DoorType::Quest ||
          type == DoorType::Magic;
-}
-
-uint8_t findEmptyDoorId(const Domain::ChunkedMap &map,
-                        const Domain::House &house) {
-  std::array<bool, 256> used{};
-  used[0] = true;
-  for (const auto &pos : house.tiles) {
-    const auto *t = map.getTile(pos);
-    if (!t) {
-      continue;
-    }
-    for (const auto &item : t->getItems()) {
-      if (item) {
-        const uint32_t did = item->getDoorId();
-        if (did > 0 && did < used.size()) {
-          used[did] = true;
-        }
-      }
-    }
-  }
-  for (size_t id = 1; id < used.size(); ++id) {
-    if (!used[id]) {
-      return static_cast<uint8_t>(id);
-    }
-  }
-  return 0;
 }
 
 Domain::Item *resolveDoorItem(Domain::Tile &tile,
@@ -284,10 +258,9 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   bool doorIdAssigned = false;
   if (autoAssignDoorId && tile.isHouseTile() && isRealDoorType(type) &&
       baseWallItem->getDoorId() == 0) {
-    if (auto *house = const_cast<Domain::ChunkedMap &>(map).getHouse(
-            tile.getHouseId())) {
-      if (const uint8_t freeDoorId = findEmptyDoorId(map, *house);
-          freeDoorId != 0) {
+    if (const auto *house = map.getHouse(tile.getHouseId())) {
+      const uint8_t freeDoorId = Domain::findEmptyHouseDoorId(map, *house);
+      if (freeDoorId != 0) {
         baseWallItem->setDoorId(freeDoorId);
         doorIdAssigned = true;
       }

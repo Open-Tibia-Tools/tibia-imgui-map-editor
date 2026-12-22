@@ -15,6 +15,8 @@ public:
   ~WaypointBrush() override = default;
 
   // IBrush interface
+  [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos) const override;
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;

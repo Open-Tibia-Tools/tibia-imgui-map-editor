@@ -21,13 +21,13 @@
 #include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/ZoneBrush.h"
 #include "Core/TileIndicatorTypes.h"
-#include "Domain/Zones/TileZoneStoreBase.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
 #include "DoorBrushPreviewProvider.h"
 #include "Domain/FluidColorMap.h"
 #include "IPreviewProvider.h"
 #include "RawBrushPreviewProvider.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "SpawnPreviewProvider.h"
 #include "Utils/TileFlagColors.h"
@@ -36,7 +36,6 @@
 
 namespace {
 
-constexpr uint32_t kFlagBrushColor = 0x80FFFF00;
 constexpr uint32_t kEraserBrushColor = 0x80FF4444;
 
 constexpr uint32_t packPreviewArgb(const MapEditor::Core::TileIndicatorVisual &v,
@@ -98,10 +97,11 @@ BrushPreviewFactory::createProvider(
         map);
   }
 
-  // Spawn Brush -> SpawnPreviewProvider (shows radius circle)
+  // Spawn Brush -> SpawnPreviewProvider (shows radius box + invalid tint)
   if (auto *spawnBrush = dynamic_cast<const Brushes::SpawnBrush *>(brush)) {
+    (void)spawnBrush;
     spdlog::debug("[BrushPreviewFactory] Creating SpawnPreviewProvider");
-    return std::make_unique<SpawnPreviewProvider>(settings);
+    return std::make_unique<SpawnPreviewProvider>(settings, map);
   }
 
   if (auto *groundBrush = dynamic_cast<const Brushes::GroundBrush *>(brush)) {
@@ -167,51 +167,59 @@ BrushPreviewFactory::createProvider(
         Core::TileIndicatorType::None, flagBrush, map);
   }
 
-  // Eraser Brush -> ZoneBrushPreviewProvider (red for eraser)
+  // Eraser Brush -> erase-aware live preview when auto-border + border preview
+  // are enabled, or semi-transparent red footprint fallback otherwise.
   if (auto *eraserBrush = dynamic_cast<const Brushes::EraserBrush *>(brush)) {
+    (void)eraserBrush;
+    const bool useLiveErasePreview =
+        map != nullptr &&
+        (!settings ||
+         (settings->getAutoBorder() && settings->getPreviewBorder()));
+    if (useLiveErasePreview) {
+      spdlog::debug("[BrushPreviewFactory] Creating "
+                    "AutoborderBrushPreviewProvider for EraserBrush");
+      return std::make_unique<AutoborderBrushPreviewProvider>(
+          brush, settings, map, registry, clientData);
+    }
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "EraserBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        kEraserBrushColor, settings); // Semi-transparent red
+        kEraserBrushColor, settings);
   }
 
-  // House Brush -> ZoneBrushPreviewProvider (Redux active house green)
+  // House Brush -> ZoneBrushPreviewProvider (Redux active house green + validity)
   if (auto *houseBrush = dynamic_cast<const Brushes::HouseBrush *>(brush)) {
-    (void)houseBrush;
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "HouseBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
         packPreviewArgb(
             Core::getTileIndicatorVisual(Core::TileIndicatorType::House)),
-        settings);
+        settings, false, Core::TileIndicatorType::None, houseBrush, map);
   }
 
-  // Waypoint Brush -> single-tile Waypoint indicator preview
+  // Waypoint Brush -> single-tile Waypoint indicator preview + validity
   if (auto *waypointBrush =
           dynamic_cast<const Brushes::WaypointBrush *>(brush)) {
-    (void)waypointBrush;
     spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
                   "WaypointBrush");
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::Waypoint);
+        0u, settings, true, Core::TileIndicatorType::Waypoint, waypointBrush,
+        map);
   }
 
-  // Town Temple Brush -> single-tile TownTemple indicator preview
-  if (dynamic_cast<const Brushes::TownTempleBrush *>(brush) != nullptr) {
+  // Town Temple Brush -> single-tile TownTemple indicator preview + validity
+  if (auto *townTempleBrush =
+          dynamic_cast<const Brushes::TownTempleBrush *>(brush)) {
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::TownTemple);
+        0u, settings, true, Core::TileIndicatorType::TownTemple,
+        townTempleBrush, map);
   }
 
-  // Zone Brush -> Golden-Ratio HSV color for active zone ID (red for clear 0)
+  // Zone Brush -> dynamic Golden-Ratio HSV color + live validity
   if (auto *zoneBrush = dynamic_cast<const Brushes::ZoneBrush *>(brush)) {
-    const uint16_t zid = zoneBrush->getZoneId();
-    uint32_t argb = kEraserBrushColor;
-    if (zid != 0) {
-      const auto c = Domain::TileZoneStoreBase::colorForId(zid);
-      argb = (0x80u << 24) | (static_cast<uint32_t>(c.r) << 16) |
-             (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
-    }
-    return std::make_unique<ZoneBrushPreviewProvider>(argb, settings, false);
+    return std::make_unique<ZoneBrushPreviewProvider>(
+        kEraserBrushColor, settings, false, Core::TileIndicatorType::None,
+        zoneBrush, map);
   }
 
   // Unknown brush type - no preview

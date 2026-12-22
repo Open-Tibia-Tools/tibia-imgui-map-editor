@@ -15,6 +15,9 @@ HouseExitBrush::diagnoseDraw(const Domain::ChunkedMap &map,
   if (houseId_ == 0) {
     return HouseExitRejectReason::NoHouseSelected;
   }
+  if (!map.getHouse(houseId_)) {
+    return HouseExitRejectReason::HouseNotFound;
+  }
   const Domain::Tile *tile = map.getTile(pos);
   if (!tile || !tile->hasGround()) {
     return HouseExitRejectReason::NoGround;
@@ -33,6 +36,8 @@ HouseExitBrush::rejectReasonMessage(HouseExitRejectReason reason) noexcept {
   switch (reason) {
   case HouseExitRejectReason::NoHouseSelected:
     return "Select a house before setting its exit.";
+  case HouseExitRejectReason::HouseNotFound:
+    return "Selected house does not exist on this map.";
   case HouseExitRejectReason::NoGround:
     return "House exit requires a ground tile.";
   case HouseExitRejectReason::InsideHouse:
@@ -84,14 +89,23 @@ void HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
     return;
   }
 
+  bool modified = false;
   if (auto *house = map.getHouse(targetHouseId)) {
     if (house->entry_position == tile->getPosition()) {
       house->entry_position = {};
-      if (tile->removeHouseExitId(targetHouseId) && !tile->isHouseExit()) {
+      modified = true;
+    }
+  }
+  if (tile->hasHouseExit(targetHouseId)) {
+    if (tile->removeHouseExitId(targetHouseId)) {
+      if (!tile->isHouseExit()) {
         tile->setHouseExitBrushId(InvalidBrushId);
       }
-      map.markChanged();
+      modified = true;
     }
+  }
+  if (modified) {
+    map.markChanged();
   }
 }
 

@@ -109,6 +109,7 @@ defaultPreviewDescriptor(BrushType type, uint32_t lookId, std::string label) {
 
 namespace Modifiers {
 constexpr uint32_t Shift = 0x0001; // Shift modifier key bitmask
+constexpr uint32_t Ctrl = 0x0002;  // Ctrl modifier key bitmask (matches GLFW_MOD_CONTROL)
 constexpr uint32_t Alt = 0x0004;   // Alt modifier key bitmask
 
 [[nodiscard]] inline constexpr bool isForcePlace(uint32_t mods) noexcept {

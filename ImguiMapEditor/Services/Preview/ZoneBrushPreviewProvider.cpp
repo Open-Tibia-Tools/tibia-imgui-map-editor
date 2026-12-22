@@ -1,8 +1,15 @@
 #include "ZoneBrushPreviewProvider.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/ZoneBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Zones/TileZoneStoreBase.h"
 #include "Services/BrushSettingsService.h"
 
 namespace MapEditor::Services::Preview {
+
+namespace {
+constexpr uint32_t kClearZoneColor = 0x80FF4444u;
+} // namespace
 
 ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
     uint32_t color, const BrushSettingsService *brushSettings,
@@ -14,8 +21,25 @@ ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
   buildPreview();
 }
 
+uint32_t ZoneBrushPreviewProvider::resolveActiveColor() const {
+  if (brush_ && brush_->getType() == Brushes::BrushType::Zone) {
+    if (const auto *zoneBrush =
+            dynamic_cast<const Brushes::ZoneBrush *>(brush_)) {
+      const uint16_t zid = zoneBrush->getZoneId();
+      if (zid == 0) {
+        return kClearZoneColor;
+      }
+      const auto c = Domain::TileZoneStoreBase::colorForId(zid);
+      return (0x80u << 24) | (static_cast<uint32_t>(c.r) << 16) |
+             (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
+    }
+  }
+  return color_;
+}
+
 bool ZoneBrushPreviewProvider::isActive() const {
-  return color_ != 0 || indicator_ != Core::TileIndicatorType::None;
+  return resolveActiveColor() != 0 ||
+         indicator_ != Core::TileIndicatorType::None;
 }
 
 Domain::Position ZoneBrushPreviewProvider::getAnchorPosition() const {
@@ -23,6 +47,17 @@ Domain::Position ZoneBrushPreviewProvider::getAnchorPosition() const {
 }
 
 bool ZoneBrushPreviewProvider::checkSettingsChanged() const {
+  if (resolveActiveColor() != cachedColor_) {
+    return true;
+  }
+  if (brush_ && map_ && hasCursor_) {
+    if (map_->getRevision() != cachedMapRevision_) {
+      return true;
+    }
+    if (brush_->canDraw(*map_, anchor_) != cachedAnchorValid_) {
+      return true;
+    }
+  }
   if (!customPositions_.empty() || singleTileOnly_) {
     return false;
   }
@@ -63,7 +98,16 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   bounds_ = PreviewBounds();
   needsRegen_ = false;
 
-  if (color_ == 0 && indicator_ == Core::TileIndicatorType::None) {
+  const uint32_t activeColor = resolveActiveColor();
+  cachedColor_ = activeColor;
+  if (map_) {
+    cachedMapRevision_ = map_->getRevision();
+  }
+  if (brush_ && map_ && hasCursor_) {
+    cachedAnchorValid_ = brush_->canDraw(*map_, anchor_);
+  }
+
+  if (activeColor == 0 && indicator_ == Core::TileIndicatorType::None) {
     cachedOffsets_.clear();
     return;
   }
@@ -89,7 +133,7 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   // Create a preview tile for each offset with zone color / indicator
   for (const auto &[dx, dy] : offsets) {
     PreviewTileData tile(dx, dy, 0);
-    tile.zone_color = color_;
+    tile.zone_color = activeColor;
     tile.indicator_type = indicator_;
     if (brush_ && map_ && hasCursor_) {
       tile.is_invalid = !brush_->canDraw(

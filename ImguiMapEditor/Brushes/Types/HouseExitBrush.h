@@ -7,6 +7,7 @@ namespace MapEditor::Brushes {
 enum class HouseExitRejectReason : uint8_t {
   None,
   NoHouseSelected,
+  HouseNotFound,
   NoGround,
   InsideHouse,
   BlockingTile,
@@ -19,6 +20,7 @@ public:
   BrushType getType() const override { return BrushType::HouseExit; }
   bool isDraggable() const override { return false; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
+  [[nodiscard]] bool canSmear() const override { return false; }
   [[nodiscard]] HouseExitRejectReason
   diagnoseDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const;

@@ -85,7 +85,10 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
       (getActionFamily() == BrushActionFamily::GroundLike ||
        getActionFamily() == BrushActionFamily::WallLike) &&
       getBrushPositionsForCenter(pos).size() > 1;
-  if (!isMultiTile && !map_->getTile(pos)) {
+  const bool allowVoidUndraw =
+      currentBrush_->getType() == BrushType::Zone ||
+      currentBrush_->getType() == BrushType::Waypoint;
+  if (!isMultiTile && !allowVoidUndraw && !map_->getTile(pos)) {
     return false;
   }
 

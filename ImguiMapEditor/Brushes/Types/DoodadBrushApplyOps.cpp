@@ -186,7 +186,7 @@ bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
   if (!item) {
     return false;
   }
-  if (options.preserveComplexItems && item->isComplex()) {
+  if (options.preserveComplexItems && item->hasSpecialAttributes()) {
     return false;
   }
   if (options.matchingBrushOnly) {

@@ -9,11 +9,34 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Utils/HashUtils.h"
+#include <algorithm>
 #include <random>
 
 namespace MapEditor::Services::Preview {
 
 namespace {
+
+constexpr uint32_t kEraserFootprintColor = 0x60FF4444u;
+constexpr uint32_t kEraserSuperFootprintColor = 0x80FF2222u;
+
+bool containsPosition(const std::vector<Domain::Position> &positions,
+                      const Domain::Position &pos) noexcept {
+  return std::find(positions.begin(), positions.end(), pos) != positions.end();
+}
+
+void appendEraserFootprintTiles(
+    const Domain::Position &anchor,
+    const std::vector<Domain::Position> &positions, uint32_t tintArgb,
+    std::vector<PreviewTileData> &tiles, PreviewBounds &bounds) {
+  tiles.reserve(positions.size());
+  for (const auto &pos : positions) {
+    PreviewTileData previewTile(pos.x - anchor.x, pos.y - anchor.y,
+                                pos.z - anchor.z);
+    previewTile.zone_color = tintArgb;
+    bounds.expand(previewTile.relativePosition);
+    tiles.push_back(std::move(previewTile));
+  }
+}
 
 void appendTileItems(PreviewTileData &previewTile, const Domain::Tile &tile) {
   if (const auto *ground = tile.getGround()) {
@@ -126,18 +149,27 @@ const std::vector<PreviewTileData> &
 AutoborderBrushPreviewProvider::getTiles() const {
   if (brushSettings_) {
     const bool autoBorder = brushSettings_->getAutoBorder();
+    const bool previewBorder = brushSettings_->getPreviewBorder();
+    const bool leaveUnique = brushSettings_->getEraserLeaveUniqueItems();
+    const bool settingsChanged =
+        autoBorder != cachedAutoBorder_ ||
+        previewBorder != cachedPreviewBorder_ ||
+        leaveUnique != cachedLeaveUnique_;
     if (customPositions_.empty()) {
       const bool forceSquare =
           brush_ && (brush_->getType() == ::MapEditor::Brushes::BrushType::Spawn);
       auto offsets = brushSettings_->getBrushOffsets(forceSquare);
-      if (offsets != cachedOffsets_ || autoBorder != cachedAutoBorder_) {
+      if (offsets != cachedOffsets_ || settingsChanged) {
         needsRegen_ = true;
-        cachedAutoBorder_ = autoBorder;
       }
-    } else if (autoBorder != cachedAutoBorder_) {
+    } else if (settingsChanged) {
       needsRegen_ = true;
-      cachedAutoBorder_ = autoBorder;
     }
+  }
+  if (map_ && brush_ &&
+      brush_->getType() == ::MapEditor::Brushes::BrushType::Eraser &&
+      map_->getRevision() != cachedMapRevision_) {
+    needsRegen_ = true;
   }
 
   if (needsRegen_) {
@@ -212,9 +244,23 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
     return;
   }
 
+  cachedMapRevision_ = map_->getRevision();
+  if (brushSettings_) {
+    cachedAutoBorder_ = brushSettings_->getAutoBorder();
+    cachedPreviewBorder_ = brushSettings_->getPreviewBorder();
+    cachedLeaveUnique_ = brushSettings_->getEraserLeaveUniqueItems();
+  }
+
+  const bool isEraser = (brush_->getType() == Brushes::BrushType::Eraser);
+  const bool isCtrlSuperErase =
+      isEraser && ((modifiers_ & Brushes::Modifiers::Ctrl) != 0u);
+  const uint32_t eraserTint =
+      isCtrlSuperErase ? kEraserSuperFootprintColor : kEraserFootprintColor;
+
   Autoborder::PlacementIntent intent;
   intent.brush = brush_;
-  intent.mode = Autoborder::PlacementMode::Draw;
+  intent.mode = isCtrlSuperErase ? Autoborder::PlacementMode::Erase
+                                 : Autoborder::PlacementMode::Draw;
   intent.context.isDragging = false;
   intent.context.modifiers = modifiers_;
   intent.context.forcePlace = Brushes::Modifiers::isForcePlace(modifiers_);
@@ -224,6 +270,13 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   intent.context.ownerBrushId =
       registry_ ? registry_->getBrushId(brush_) : Brushes::InvalidBrushId;
   intent.positions = getPlacementPositions();
+
+  if (isEraser && brushSettings_ &&
+      (!brushSettings_->getAutoBorder() || !brushSettings_->getPreviewBorder())) {
+    appendEraserFootprintTiles(anchor_, intent.positions, eraserTint, tiles_,
+                               bounds_);
+    return;
+  }
 
   Brushes::DrawContext::AltGroundReplaceState altReplace;
   if (brush_->getType() == Brushes::BrushType::Ground &&
@@ -285,22 +338,46 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   }
 
   const auto diffs = engine_.plan(*map_, intent);
-  tiles_.reserve(diffs.size());
+  tiles_.reserve(diffs.size() + (isEraser ? intent.positions.size() : 0u));
+  std::vector<Domain::Position> emittedEraserPositions;
+  if (isEraser) {
+    emittedEraserPositions.reserve(intent.positions.size());
+  }
   for (const auto &diff : diffs) {
-    if (!diff.after) {
+    const bool inEraserFootprint =
+        isEraser && containsPosition(intent.positions, diff.position);
+    if (!diff.after && !inEraserFootprint) {
       continue;
     }
 
     PreviewTileData previewTile(diff.position.x - anchor_.x,
                                 diff.position.y - anchor_.y,
                                 diff.position.z - anchor_.z);
-    appendTileItems(previewTile, *diff.after);
+    if (diff.after) {
+      appendTileItems(previewTile, *diff.after);
+    }
+    if (inEraserFootprint) {
+      previewTile.zone_color = eraserTint;
+      emittedEraserPositions.push_back(diff.position);
+    }
     if (previewTile.empty()) {
       continue;
     }
 
     bounds_.expand(previewTile.relativePosition);
     tiles_.push_back(std::move(previewTile));
+  }
+  if (isEraser) {
+    for (const auto &pos : intent.positions) {
+      if (containsPosition(emittedEraserPositions, pos)) {
+        continue;
+      }
+      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
+                                  pos.z - anchor_.z);
+      previewTile.zone_color = eraserTint;
+      bounds_.expand(previewTile.relativePosition);
+      tiles_.push_back(std::move(previewTile));
+    }
   }
   if (tiles_.empty()) {
     appendFallbackFootprintPreview(brush_, map_, anchor_, intent.positions,

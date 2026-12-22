@@ -104,6 +104,12 @@ void BrushController::setBrush(IBrush *brush) {
 
   if (currentBrush_ == &townTempleBrush_ && brush != &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
+    townTempleReturnSelection_.reset();
+  }
+
+  if (brush == &townTempleBrush_ && currentBrush_ != &townTempleBrush_) {
+    townTempleReturnSelection_ =
+        currentBrush_ ? std::optional(captureCurrentSelection()) : std::nullopt;
   }
 
   if (currentBrush_ && currentBrush_ != brush) {
@@ -201,6 +207,7 @@ void BrushController::refreshPreviewProvider() {
 void BrushController::clearBrush() {
   if (currentBrush_ == &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
+    townTempleReturnSelection_.reset();
   }
 
   if (currentBrush_) {

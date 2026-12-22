@@ -64,6 +64,9 @@ private:
   mutable bool needsRegen_ = true;
   mutable std::vector<std::pair<int, int>> cachedOffsets_;
   mutable bool cachedAutoBorder_ = true;
+  mutable bool cachedPreviewBorder_ = true;
+  mutable bool cachedLeaveUnique_ = true;
+  mutable uint32_t cachedMapRevision_ = 0;
 };
 
 } // namespace MapEditor::Services::Preview

@@ -83,7 +83,7 @@ void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
       [&](Domain::Tile *spawnTile, Domain::Spawn *spawn) {
         withinExistingSpawn = true;
         spawn->kinds |= placedKind;
-        if (isNpc_ && splitSpawns) {
+        if (isNpc_ && splitSpawns && spawn->npc_radius > 0) {
           const int32_t dist = std::max(std::abs(pos.x - spawnTile->getX()),
                                         std::abs(pos.y - spawnTile->getY()));
           const int32_t minNpcRadius = std::max(1, dist);

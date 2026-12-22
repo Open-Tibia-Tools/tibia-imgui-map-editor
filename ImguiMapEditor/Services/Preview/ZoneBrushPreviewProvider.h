@@ -62,7 +62,11 @@ private:
   mutable bool needsRegen_ = false;
 
   mutable std::vector<std::pair<int, int>> cachedOffsets_;
+  mutable uint32_t cachedColor_ = 0;
+  mutable uint32_t cachedMapRevision_ = 0;
+  mutable bool cachedAnchorValid_ = true;
 
+  [[nodiscard]] uint32_t resolveActiveColor() const;
   void buildPreview() const;
   bool checkSettingsChanged() const;
 };

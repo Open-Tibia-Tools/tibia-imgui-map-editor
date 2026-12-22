@@ -19,6 +19,10 @@ void FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   if (!tile || !tile->hasGround())
     return;
 
+  if (tile->hasFlag(flag_) && tile->getZoneBrushId(flag_) == ctx.ownerBrushId) {
+    return;
+  }
+
   // Add the flag to this tile
   tile->addFlag(flag_);
   tile->setZoneBrushId(flag_, ctx.ownerBrushId);
@@ -30,7 +34,7 @@ void FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
 }
 
 void FlagBrush::undraw(Domain::ChunkedMap& map, Domain::Tile* tile) {
-  if (!tile)
+  if (!tile || !tile->hasFlag(flag_))
     return;
 
   // Remove the flag from this tile
