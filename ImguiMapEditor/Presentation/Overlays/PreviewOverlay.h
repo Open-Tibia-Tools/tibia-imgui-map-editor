@@ -1,6 +1,7 @@
 #pragma once
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include "Domain/Position.h"
+#include "Presentation/Overlays/OutfitOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewTypes.h"
@@ -31,8 +32,8 @@ struct AnimationTicks;
  * - Multi-tile items (width/height > 1)
  * - Elevation stacking
  * - Pattern variations (pattern_x, pattern_y, pattern_z)
- * - Stackables (count → sprite index)
- * - Fluids (subtype → pattern)
+ * - Stackables (count -> sprite index)
+ * - Fluids (subtype -> pattern)
  * - Configurable ghost color tint
  */
 class PreviewOverlay {
@@ -42,6 +43,11 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *techItems) noexcept {
     technical_items_ = techItems;
+  }
+
+  void setShowSpecialTiles(bool show) noexcept { show_special_tiles_ = show; }
+  [[nodiscard]] bool showSpecialTiles() const noexcept {
+    return show_special_tiles_;
   }
 
   /**
@@ -134,7 +140,9 @@ private:
 
   // Reusable index buffer for zero-allocation diagonal tile sorting.
   std::vector<size_t> sorted_indices_;
+  OutfitOverlay outfit_renderer_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  bool show_special_tiles_ = true;
 };
 
 } // namespace MapEditor::Rendering

@@ -6,6 +6,7 @@
 
 #include "Application/MapTabManager.h"
 #include "Core/UiAnimationMode.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/SelectionMode.h"
 #include "Services/AppSettings.h"
@@ -117,6 +118,8 @@ void MenuBar::registerActions() {
         .hotkey_action_id = TOGGLE_AUTOBORDER,
     };
 
+    bindCallback("CLEAR_INVALID_HOUSES", on_clear_invalid_houses_, hasSession);
+
     bindAction("CUT", [this]() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
             tab_manager_->getClipboard().cut(*s);
@@ -177,6 +180,7 @@ void MenuBar::registerActions() {
     bindCallback("MAP_CLEANUP", on_clean_invalid_items_, hasSession);
     bindCallback("MAP_CLEAN_INVALID_ZONES", on_clean_invalid_zones_, hasSession);
     bindCallback("MAP_PROPERTIES", on_map_properties_, hasSession, MAP_PROPERTIES);
+    bindCallback("MAP_VALIDATE_SPAWNS", on_validate_spawns_, hasSession);
     bindCallback("CLEAN_HOUSE_ITEMS", on_clean_house_items_, hasSession);
     bindCallback("CONVERT_TO_SERVER_ID", on_convert_to_server_id_, hasSession);
     bindCallback("CONVERT_TO_CLIENT_ID", on_convert_to_client_id_, hasSession);
@@ -315,11 +319,15 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_TECHNICAL_ITEMS", &view_settings_.show_technical_items, SHOW_TECHNICAL_ITEMS);
     bindToggle("SHOW_INVALID_TILES", &view_settings_.show_invalid_tiles);
     bindToggle("SHOW_INVALID_ZONES", &view_settings_.show_invalid_zones);
-    bindToggle("SHOW_ZONES", &view_settings_.show_zones, SHOW_ZONES);
+    auto hasZoneSystem = [this]() {
+        auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
+        return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();
+    };
+    bindToggle("SHOW_ZONES", &view_settings_.show_zones, SHOW_ZONES, hasZoneSystem);
     bindToggle("ALWAYS_SHOW_ZONES", &view_settings_.always_show_zones);
     bindToggle("SHOW_PATHING", &view_settings_.show_blocking, SHOW_BLOCKING);
     bindToggle("SHOW_TOWNS", &view_settings_.show_towns, SHOW_TOWNS);
-    bindToggle("SHOW_WAYPOINTS", &view_settings_.show_waypoints);
+    bindToggle("SHOW_WAYPOINTS", &view_settings_.show_waypoints, SHOW_WAYPOINTS);
     bindToggle("HIGHLIGHT_ITEMS", &view_settings_.highlight_items, HIGHLIGHT_ITEMS);
     bindToggle("HIGHLIGHT_LOCKED_DOORS", &view_settings_.highlight_locked_doors, HIGHLIGHT_LOCKED);
 

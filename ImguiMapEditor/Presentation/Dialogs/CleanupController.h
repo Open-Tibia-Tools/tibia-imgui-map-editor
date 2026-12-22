@@ -15,7 +15,13 @@ namespace MapEditor::Presentation {
  */
 class CleanupController {
 public:
-  enum class CleanupType { None, InvalidItems, HouseItems, InvalidZones };
+  enum class CleanupType {
+    None,
+    InvalidItems,
+    HouseItems,
+    InvalidZones,
+    InvalidHouses
+  };
 
   struct Context {
     AppLogic::MapTabManager *tab_manager = nullptr;
@@ -30,6 +36,14 @@ public:
    * appropriate text.
    */
   void requestCleanup(CleanupType type, UI::ConfirmationDialog *dialog);
+
+  /**
+   * Request cleanup of invalid house references (orphan tile house IDs, stale
+   * exit IDs, and stale House::tiles entries).
+   */
+  void clearInvalidHouses(UI::ConfirmationDialog *dialog) {
+    requestCleanup(CleanupType::InvalidHouses, dialog);
+  }
 
   /**
    * Set the pending cleanup operation type directly (internal use).

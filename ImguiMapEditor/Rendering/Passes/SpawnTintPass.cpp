@@ -98,7 +98,7 @@ void SpawnTintPass::collectVisibleSpawns(const Domain::ChunkedMap &map,
 
       auto spawn = tile->getSpawn();
       if (spawn) {
-        int32_t r = spawn->radius;
+        const int32_t r = std::max(spawn->radius, spawn->npc_radius);
         int32_t cx = tile->getX();
         int32_t cy = tile->getY();
         int16_t cz = tile->getZ();
@@ -132,7 +132,7 @@ void SpawnTintPass::collectVisibleSpawns(const Domain::ChunkedMap &map,
           }
         }
 
-        collector.addSpawnRadius(cx, cy, cz, spawn->radius, creature_count);
+        collector.addSpawnRadius(cx, cy, cz, r, creature_count);
       }
     }
   }

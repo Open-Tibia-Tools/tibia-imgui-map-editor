@@ -65,7 +65,8 @@ void TileFlagOverlay::drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl,
 void TileFlagOverlay::render(ImDrawList *draw_list,
                              const Domain::ICoordinateTransformer &camera,
                              const Domain::ChunkedMap *map, int16_t floor,
-                             bool show_special_tiles, bool show_zone_borders) {
+                             bool show_special_tiles, bool show_zone_borders,
+                             bool always_show_zones) {
   if (!draw_list || !show_special_tiles || !map) {
     return;
   }
@@ -112,7 +113,7 @@ void TileFlagOverlay::render(ImDrawList *draw_list,
       const size_t row_off = static_cast<size_t>(wy - start_y) * grid_w;
       for (int32_t wx = cx0; wx <= cx1; ++wx) {
         const Domain::Tile *tile = chunk->getTile(wx - chunk->world_x, ly);
-        if (!tile) {
+        if (!tile || (!always_show_zones && !tile->hasGround())) {
           continue;
         }
         const uint8_t mask = Utils::toPlayableFlagMask(tile->getFlags());

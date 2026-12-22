@@ -2,18 +2,16 @@
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Domain/Creature.h"
-#include "OutfitOverlay.h"
+#include "Domain/Spawn.h"
 #include "Rendering/Utils/CoordUtils.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "UI/Core/Typography.h"
+#include <algorithm>
 #include <cmath>
 #include <format>
 
 namespace MapEditor {
 namespace Rendering {
-
-// Static outfit renderer instance for reuse
-static OutfitOverlay s_outfit_renderer;
 
 void SpawnLabelOverlay::renderFromCollector(
     ImDrawList *draw_list, const OverlayCollector *collector,
@@ -61,9 +59,16 @@ void SpawnLabelOverlay::renderFromCollector(
         // Create position from spawn_radii entry
         Domain::Position spawn_pos(spawn_entry.center_x, spawn_entry.center_y,
                                    spawn_entry.floor);
+        int32_t display_radius = spawn_entry.radius;
+        if (const Domain::Tile *spawn_tile = map->getTile(spawn_pos)) {
+          if (const Domain::Spawn *spawn = spawn_tile->getSpawn()) {
+            display_radius = std::max(
+                display_radius, std::max(spawn->radius, spawn->npc_radius));
+          }
+        }
 
         // Render solid border around spawn radius + Creature Count Badge
-        renderRadiusBorder(draw_list, spawn_pos, spawn_entry.radius, camera_pos,
+        renderRadiusBorder(draw_list, spawn_pos, display_radius, camera_pos,
                            viewport_pos, viewport_size, zoom,
                            spawn_entry.creature_count);
       }
@@ -101,8 +106,8 @@ void SpawnLabelOverlay::renderFromCollector(
         if (should_show_name) {
           glm::vec2 center(screen_pos.x + tile_size_px / 2.0f,
                            screen_pos.y + tile_size_px / 2.0f);
-          s_outfit_renderer.renderName(draw_list, creature->name, center,
-                                       tile_size_px, zoom);
+          outfit_renderer_.renderName(draw_list, creature->name, center,
+                                      tile_size_px, zoom);
         }
       }
     }

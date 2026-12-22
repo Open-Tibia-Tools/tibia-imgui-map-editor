@@ -37,12 +37,26 @@ void MainWindow::openSpawnPropertiesDialog(Domain::Spawn *spawn,
   if (!spawn)
     return;
 
-  spawn_properties_dialog_.open(spawn, pos, [this]() {
-    // Mark session as modified when spawn properties change
-    if (tab_manager_ && tab_manager_->getActiveSession()) {
-      tab_manager_->getActiveSession()->setModified(true);
-    }
-  });
+  AppLogic::EditorSession *session =
+      tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
+  Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
+  Domain::History::HistoryManager *history =
+      session ? &session->getHistoryManager() : nullptr;
+
+  spawn_properties_dialog_.open(
+      spawn, pos,
+      [this, pos]() {
+        if (!spawn_properties_dialog_.didSaveChanges()) {
+          return;
+        }
+        if (tab_manager_) {
+          if (auto *active = tab_manager_->getActiveSession()) {
+            const Domain::Position pos_list[1] = {pos};
+            active->notifyTilesMutated(pos_list);
+          }
+        }
+      },
+      map, history);
 }
 
 void MainWindow::openCreaturePropertiesDialog(

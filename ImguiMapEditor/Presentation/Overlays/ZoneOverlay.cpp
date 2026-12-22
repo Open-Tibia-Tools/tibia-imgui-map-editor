@@ -8,11 +8,19 @@
 
 namespace MapEditor::Rendering {
 
+bool ZoneOverlay::shouldRender(bool map_has_zones, bool show_zones,
+                               bool is_zone_brush_active,
+                               bool show_as_minimap, float zoom) noexcept {
+  return map_has_zones && (show_zones || is_zone_brush_active) &&
+         !show_as_minimap && zoom >= 0.1f;
+}
+
 void ZoneOverlay::render(ImDrawList *draw_list,
                          const Domain::ICoordinateTransformer &camera,
                          const Domain::ChunkedMap *map, int16_t floor,
-                         bool show_zones) {
-  if (!draw_list || !show_zones || !map) {
+                         bool show_zones, bool show_zone_borders) {
+  if (!draw_list || !map ||
+      !shouldRender(true, show_zones, false, false, camera.getZoom())) {
     return;
   }
   const auto *store = map->getZoneStore();
@@ -56,7 +64,7 @@ void ZoneOverlay::render(ImDrawList *draw_list,
             } else {
               draw_list->AddRectFilled(a, b, fill1);
             }
-            if (p.border_mask != 0 && tile_px >= 6.0f) {
+            if (show_zone_borders && p.border_mask != 0 && tile_px >= 6.0f) {
               const ImU32 edge =
                   IM_COL32(p.r, p.g, p.b, p.is_active ? 255 : 190);
               const float thick = p.is_active ? 2.5f : 2.0f;

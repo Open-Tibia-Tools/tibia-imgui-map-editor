@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Presentation/Overlays/OutfitOverlay.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
@@ -49,6 +50,7 @@ public:
 private:
   bool is_lod_active_ = false;
   const ISelectionDataProvider *selection_provider_ = nullptr;
+  OutfitOverlay outfit_renderer_;
 
   /**
    * Render solid border around spawn radius area.

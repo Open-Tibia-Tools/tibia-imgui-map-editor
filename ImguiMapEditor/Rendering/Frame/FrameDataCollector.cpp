@@ -35,10 +35,10 @@ void FrameDataCollector::collectWaypoints(
 
   for (const auto &wp : map.getWaypoints()) {
     const auto &pos = wp.position;
-    if ((pos.x == 0 && pos.y == 0 && pos.z == 0) || pos.z != floor_z)
+    if (pos.x <= 0 || pos.y <= 0 || pos.z != floor_z)
       continue;
-    if (pos.x < bounds.start_x || pos.x >= bounds.end_x ||
-        pos.y < bounds.start_y || pos.y >= bounds.end_y)
+    if (pos.x < bounds.start_x || pos.x > bounds.end_x ||
+        pos.y < bounds.start_y || pos.y > bounds.end_y)
       continue;
 
     const Domain::Tile *tile = map.getTile(pos);

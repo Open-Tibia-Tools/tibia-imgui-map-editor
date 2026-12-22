@@ -16,6 +16,7 @@ class SelectionService;
 }
 namespace Rendering {
 class GridOverlay;
+class HouseOverlay;
 class ISelectionDataProvider;
 class StatusOverlay;
 class SelectionOverlay;
@@ -61,6 +62,7 @@ public:
 
   // Accessors for specific overlays
   GridOverlay &getGridOverlay();
+  HouseOverlay &getHouseOverlay();
   StatusOverlay &getStatusOverlay();
   SelectionOverlay &getSelectionOverlay();
   PreviewOverlay &getPreviewOverlay();
@@ -90,6 +92,7 @@ public:
 
 private:
   std::unique_ptr<GridOverlay> grid_overlay_;
+  std::unique_ptr<HouseOverlay> house_overlay_;
   std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<SelectionOverlay> selection_overlay_;
   std::unique_ptr<PreviewOverlay> preview_overlay_;

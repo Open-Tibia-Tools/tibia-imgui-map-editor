@@ -37,14 +37,26 @@ void CleanupController::requestCleanup(CleanupType type,
               "WARNING: This action CANNOT be undone!";
     break;
 
+  case CleanupType::InvalidHouses:
+    title = "Clear Invalid Houses";
+    message = "This will clear orphan house tile IDs, stale house exit "
+              "references, and invalid house tile list entries.\n"
+              "Houses with No Town (town ID 0) will be preserved.\n\n"
+              "WARNING: This action CANNOT be undone!";
+    break;
+
   case CleanupType::None:
     return;
   }
 
   if (title && message) {
-    const char *btn =
-        (type == CleanupType::InvalidZones) ? "Clean Zones" : "Remove Items";
-    dialog->show(title, message, btn);
+    const char *btn = "Remove Items";
+    if (type == CleanupType::InvalidZones) {
+      btn = "Clean Zones";
+    } else if (type == CleanupType::InvalidHouses) {
+      btn = "Clear Houses";
+    }
+    dialog->show(title, message, btn, true);
   }
 }
 
@@ -71,7 +83,10 @@ void CleanupController::processResult(const Context &ctx) {
     return;
   }
 
-  if (pending_ != CleanupType::InvalidZones && !ctx.client_data) {
+  const bool needsClientData =
+      (pending_ != CleanupType::InvalidZones &&
+       pending_ != CleanupType::InvalidHouses);
+  if (needsClientData && !ctx.client_data) {
     spdlog::error("No client_data_service for cleanup operation");
     pending_ = CleanupType::None;
     return;
@@ -109,6 +124,16 @@ void CleanupController::processResult(const Context &ctx) {
                  cleanup_result.items_removed);
     showSuccess("Cleaned " + std::to_string(cleanup_result.items_removed) +
                 " invalid zone entries");
+    break;
+
+  case CleanupType::InvalidHouses:
+    spdlog::info("Running clearInvalidHouses...");
+    cleanup_result =
+        Services::MapCleanupService::clearInvalidHouses(*session->getMap());
+    spdlog::info("clearInvalidHouses: cleaned {} invalid house references",
+                 cleanup_result.items_removed);
+    showSuccess("Cleaned " + std::to_string(cleanup_result.items_removed) +
+                " invalid house references");
     break;
 
   case CleanupType::None:

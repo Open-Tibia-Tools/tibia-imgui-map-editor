@@ -2,6 +2,7 @@
 #include "Application/EditorSession.h"
 #include "Core/Config.h"
 #include "Presentation/Overlays/GridOverlay.h"
+#include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
@@ -15,6 +16,7 @@ namespace Rendering {
 
 OverlayManager::OverlayManager() {
   grid_overlay_ = std::make_unique<GridOverlay>();
+  house_overlay_ = std::make_unique<HouseOverlay>();
   status_overlay_ = std::make_unique<StatusOverlay>();
   selection_overlay_ = std::make_unique<SelectionOverlay>();
   preview_overlay_ = std::make_unique<PreviewOverlay>();
@@ -42,6 +44,8 @@ void OverlayManager::render(ImDrawList *draw_list,
 }
 
 GridOverlay &OverlayManager::getGridOverlay() { return *grid_overlay_; }
+
+HouseOverlay &OverlayManager::getHouseOverlay() { return *house_overlay_; }
 
 StatusOverlay &OverlayManager::getStatusOverlay() { return *status_overlay_; }
 

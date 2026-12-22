@@ -20,7 +20,8 @@ public:
   void render(ImDrawList *draw_list,
               const Domain::ICoordinateTransformer &camera,
               const Domain::ChunkedMap *map, int16_t floor,
-              bool show_special_tiles, bool show_zone_borders);
+              bool show_special_tiles, bool show_zone_borders,
+              bool always_show_zones = true);
 
   static void drawTileFlagsWash(ImDrawList *draw_list, ImVec2 tl, ImVec2 br,
                                 Domain::TileFlag flags);

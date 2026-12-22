@@ -11,34 +11,26 @@ namespace Rendering {
 
 /**
  * Pure algorithm class for tile/item color filtering.
- * Matches RME_Readonly's MapDrawer::DrawTile() color logic.
+ *
+ * Blocking, house, and special tile flag overlays are rendered cleanly outside
+ * chunk VBO vertices (GPU shader uniforms and TileFlagOverlay), so
+ * calculateGroundColor intentionally returns neutral white. Border inheritance
+ * and item density heat-map tinting remain here.
  *
  * CONCERN: Color calculation algorithms only. No GPU calls, no rendering.
  */
 class ColorFilter {
 public:
   /**
-   * Calculate ground color based on tile properties and view settings.
+   * Calculate ground vertex color.
    *
-   * RME Logic (from DrawTile):
-   * - Blocking: g *= 2/3, b *= 2/3
-   * - House (current): r /= 2
-   * - House (other): r /= 2, g /= 2
-   * - PZ: r /= 2, b /= 2
-   * - PVP Zone: g = r/4, b *= 2/3
-   * - No Logout: b /= 2
-   * - No PvP: g /= 2
-   *
-   * @param tile The tile being rendered
-   * @param settings View settings for toggle states
-   * @param current_house_id Currently selected house (for highlighting)
-   * @return TileColor with RGB values 0.0-1.0
+   * Returns white (1, 1, 1) because blocking, house, and tile flag overlays
+   * are applied via GPU shader uniforms and TileFlagOverlay without rebuilding
+   * chunk VBOs.
    */
   static TileColor calculateGroundColor(const Domain::Tile & /*tile*/,
                                         const Services::ViewSettings & /*settings*/,
                                         uint32_t /*current_house_id*/ = 0) {
-    // Blocking, house, and special tile flag overlays are rendered cleanly
-    // outside chunk VBO vertices (GPU uniforms / TileFlagOverlay).
     return TileColor(1.0f, 1.0f, 1.0f);
   }
 
@@ -65,47 +57,12 @@ public:
     return TileColor(1.0f, 1.0f, 1.0f);
   }
 
-private:
-  // Helper functions to check tile properties
-  static bool isBlocking(const Domain::Tile &tile) {
-    // Check if tile has blocking items
-    if (tile.hasGround()) {
-      const auto *ground = tile.getGround();
-      if (ground && ground->getType() && ground->getType()->isBlocking()) {
-        return true;
-      }
-    }
-    for (const auto &item : tile.getItems()) {
-      if (item->getType() && item->getType()->isBlocking()) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static bool isPZ(const Domain::Tile &tile) {
-    return tile.hasFlag(Domain::TileFlag::ProtectionZone);
-  }
-
-  static bool isPvpZone(const Domain::Tile &tile) {
-    return tile.hasFlag(Domain::TileFlag::PvpZone);
-  }
-
-  static bool isNoLogout(const Domain::Tile &tile) {
-    return tile.hasFlag(Domain::TileFlag::NoLogout);
-  }
-
-  static bool isNoPvp(const Domain::Tile &tile) {
-    return tile.hasFlag(Domain::TileFlag::NoPvp);
-  }
-
-public:
   /**
    * Apply item highlight color tinting based on item count.
    *
    * RME Logic (from DrawTile):
    * Uses factor array [0.75, 0.6, 0.48, 0.40, 0.33] based on item count 1-5+.
-   * Reduces R and G channels to show tile density as yellow→brown heat map.
+   * Reduces R and G channels to show tile density as yellow->brown heat map.
    * Excludes tiles where topmost item is a border.
    *
    * @param color Current tile color

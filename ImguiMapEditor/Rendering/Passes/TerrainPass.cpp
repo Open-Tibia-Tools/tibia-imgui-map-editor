@@ -220,7 +220,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
         static_cast<uint32_t>(Core::TileIndicatorType::TownTemple);
     for (const auto &town : context.map.getTowns()) {
       const auto &tp = town.temple_position;
-      if ((tp.x == 0 && tp.y == 0 && tp.z == 0) || tp.z != floor ||
+      if (tp.x <= 0 || tp.y <= 0 || tp.z != floor ||
           tp.x < floor_bounds.start_x || tp.x > floor_bounds.end_x ||
           tp.y < floor_bounds.start_y || tp.y > floor_bounds.end_y) {
         continue;
@@ -244,7 +244,7 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
         static_cast<uint32_t>(Core::TileIndicatorType::Waypoint);
     for (const auto &wp : context.map.getWaypoints()) {
       const auto &pos = wp.position;
-      if ((pos.x == 0 && pos.y == 0 && pos.z == 0) || pos.z != floor ||
+      if (pos.x <= 0 || pos.y <= 0 || pos.z != floor ||
           pos.x < floor_bounds.start_x || pos.x > floor_bounds.end_x ||
           pos.y < floor_bounds.start_y || pos.y > floor_bounds.end_y) {
         continue;
