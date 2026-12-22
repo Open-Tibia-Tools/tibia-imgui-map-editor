@@ -12,6 +12,7 @@
 #include <cctype>
 #include <format>
 #include <initializer_list>
+#include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
@@ -71,6 +72,29 @@ std::string toLowerCopy(std::string s) {
   return s;
 }
 
+bool npcSidecarHasEntries(const std::filesystem::path &path) {
+  if (!fileExists(path)) {
+    return false;
+  }
+  pugi::xml_document doc;
+  if (!doc.load_file(path.c_str())) {
+    return false;
+  }
+  const pugi::xml_node root =
+      doc.child("npcs") ? doc.child("npcs") : doc.child("spawns");
+  if (!root) {
+    return false;
+  }
+  for (pugi::xml_node spawnNode : root.children()) {
+    for (pugi::xml_node child : spawnNode.children()) {
+      if (child.type() == pugi::node_element) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
@@ -98,61 +122,87 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   const bool split_spawns =
       (detected_spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
 
-  // 1. NPCs first so mixed spawn heuristic knows whether NPC XML actually loaded NPCs.
-  const auto npc_res =
-      resolveSidecar(dir, map.getNpcFile(), {stem + "-npc.xml"}, warnings, "NPC");
-  int npcs_loaded = 0;
-  if (!npc_res.path.empty()) {
-    if (npc_res.used_fallback && map.getNpcFile().empty()) {
-      map.setNpcFile(npc_res.relative_name);
-    }
-    const auto res =
-        IO::SpawnXmlReader::read(npc_res.path, map, IO::SpawnKindFilter::NpcsOnly);
-    if (!res.success) {
-      const std::string msg = std::format("Failed to load NPC XML '{}': {}",
-                                          IO::fromUtf8Path(npc_res.path), res.error);
-      spdlog::warn("{}", msg);
-      warnings.push_back(msg);
-    } else {
-      npcs_loaded = res.creatures_loaded;
-    }
-  }
-
-  const std::string &configured_spawn =
-      (split_spawns && !map.getMonsterFile().empty()) ? map.getMonsterFile()
-                                                      : map.getSpawnFile();
-  const auto spawn_res = resolveSidecar(
-      dir, configured_spawn,
-      {stem + "-monster.xml", stem + "-spawn.xml", stem + "-spawns.xml"},
-      warnings, "spawn/monster");
-
-  const bool monster_named =
-      !spawn_res.path.empty() &&
-      toLowerCopy(IO::fromUtf8Path(spawn_res.path.filename())).ends_with("-monster.xml");
-
   int monsters_loaded = 0;
-  if (!spawn_res.path.empty()) {
-    if (spawn_res.used_fallback) {
-      if (monster_named && map.getMonsterFile().empty()) {
-        map.setMonsterFile(spawn_res.relative_name);
-      } else if (!monster_named && map.getSpawnFile().empty()) {
+  int npcs_loaded = 0;
+
+  if (!split_spawns) {
+    // Unified spawn storage: load combined spawn XML only and ignore stale npc_file.
+    const auto spawn_res = resolveSidecar(
+        dir, map.getSpawnFile(), {stem + "-spawn.xml", stem + "-spawns.xml"},
+        warnings, "spawn");
+    if (!spawn_res.path.empty()) {
+      if (spawn_res.used_fallback && map.getSpawnFile().empty()) {
         map.setSpawnFile(spawn_res.relative_name);
+      }
+      const auto res =
+          IO::SpawnXmlReader::read(spawn_res.path, map, IO::SpawnKindFilter::All);
+      if (!res.success) {
+        const std::string msg =
+            std::format("Failed to load spawn XML '{}': {}",
+                        IO::fromUtf8Path(spawn_res.path), res.error);
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+      } else {
+        monsters_loaded = res.creatures_loaded;
+      }
+    }
+  } else {
+    // Split spawn storage: resolve ExtSpawnFile fallback for monster_file, then
+    // load monster/spawn XML BEFORE NPC XML (matching RME Redux load order).
+    const std::string &configured_spawn =
+        !map.getMonsterFile().empty() ? map.getMonsterFile() : map.getSpawnFile();
+    const auto spawn_res = resolveSidecar(
+        dir, configured_spawn,
+        {stem + "-monster.xml", stem + "-spawn.xml", stem + "-spawns.xml"},
+        warnings, "spawn/monster");
+    const auto npc_res =
+        resolveSidecar(dir, map.getNpcFile(), {stem + "-npc.xml"}, warnings, "NPC");
+
+    const bool monster_named =
+        !spawn_res.path.empty() &&
+        toLowerCopy(IO::fromUtf8Path(spawn_res.path.filename())).ends_with("-monster.xml");
+    const bool npc_has_entries =
+        !npc_res.path.empty() && npcSidecarHasEntries(npc_res.path);
+
+    if (!spawn_res.path.empty()) {
+      if (map.getMonsterFile().empty() &&
+          (monster_named || !spawn_res.used_fallback)) {
+        map.setMonsterFile(spawn_res.relative_name);
+      } else if (spawn_res.used_fallback && !monster_named &&
+                 map.getSpawnFile().empty()) {
+        map.setSpawnFile(spawn_res.relative_name);
+      }
+
+      // Do not drop NPCs from a combined -spawn.xml when -npc.xml exists empty.
+      const auto filter = (monster_named || npc_has_entries)
+                              ? IO::SpawnKindFilter::MonstersOnly
+                              : IO::SpawnKindFilter::All;
+      const auto res = IO::SpawnXmlReader::read(spawn_res.path, map, filter);
+      if (!res.success) {
+        const std::string msg =
+            std::format("Failed to load spawn/monster XML '{}': {}",
+                        IO::fromUtf8Path(spawn_res.path), res.error);
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+      } else {
+        monsters_loaded = res.creatures_loaded;
       }
     }
 
-    // Do not drop NPCs from a combined -spawn.xml when -npc.xml exists empty.
-    const auto filter = (monster_named || npcs_loaded > 0)
-                            ? IO::SpawnKindFilter::MonstersOnly
-                            : IO::SpawnKindFilter::All;
-    const auto res = IO::SpawnXmlReader::read(spawn_res.path, map, filter);
-    if (!res.success) {
-      const std::string msg =
-          std::format("Failed to load spawn/monster XML '{}': {}",
-                      IO::fromUtf8Path(spawn_res.path), res.error);
-      spdlog::warn("{}", msg);
-      warnings.push_back(msg);
-    } else {
-      monsters_loaded = res.creatures_loaded;
+    if (!npc_res.path.empty()) {
+      if (npc_res.used_fallback && map.getNpcFile().empty()) {
+        map.setNpcFile(npc_res.relative_name);
+      }
+      const auto res =
+          IO::SpawnXmlReader::read(npc_res.path, map, IO::SpawnKindFilter::NpcsOnly);
+      if (!res.success) {
+        const std::string msg = std::format("Failed to load NPC XML '{}': {}",
+                                            IO::fromUtf8Path(npc_res.path), res.error);
+        spdlog::warn("{}", msg);
+        warnings.push_back(msg);
+      } else {
+        npcs_loaded = res.creatures_loaded;
+      }
     }
   }
 

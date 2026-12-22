@@ -3,6 +3,7 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
 #include <imgui.h>
+#include <string>
 #include <string_view>
 
 
@@ -54,6 +55,24 @@ inline bool RenderPasteButton(char *buffer, size_t buffer_size,
     SetTooltipOnHover(tooltip);
   }
   return false;
+}
+
+/**
+ * Drains a deferred modal popup close off Dear ImGui's OpenPopupStack when
+ * a dialog was reset outside its BeginPopupModal scope (e.g. on tab switch).
+ */
+inline void drainPendingPopupModalClose(
+    std::string &pendingTitle,
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoResize) {
+  if (pendingTitle.empty()) {
+    return;
+  }
+  if (ImGui::BeginPopupModal(pendingTitle.c_str(), nullptr, flags)) {
+    ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+  }
+  pendingTitle.clear();
 }
 
 } // namespace MapEditor::UI::Utils

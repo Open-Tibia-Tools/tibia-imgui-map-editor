@@ -88,7 +88,9 @@ void SelectedMapPanel::render() {
         renderStartupInfoRow(ICON_FA_HOUSE, "House File", "-", SC::MutedText());
       }
 
-      if (map_info_.otbm_version == 4) {
+      const bool has_split_spawns =
+          !map_info_.npc_file.empty() || !map_info_.monster_file.empty();
+      if (has_split_spawns) {
         const std::string &mon_file = !map_info_.monster_file.empty()
                                           ? map_info_.monster_file
                                           : map_info_.spawn_file;
@@ -102,12 +104,6 @@ void SelectedMapPanel::render() {
                                                          : "-",
                              !map_info_.npc_file.empty() ? SC::TextPrimary()
                                                          : SC::MutedText());
-
-        renderStartupInfoRow(ICON_FA_LAYER_GROUP, "Zone File",
-                             !map_info_.zone_file.empty() ? map_info_.zone_file
-                                                          : "-",
-                             !map_info_.zone_file.empty() ? SC::TextPrimary()
-                                                          : SC::MutedText());
       } else {
         renderStartupInfoRow(ICON_FA_SKULL, "Spawn File",
                              !map_info_.spawn_file.empty()
@@ -115,6 +111,11 @@ void SelectedMapPanel::render() {
                                  : "-",
                              !map_info_.spawn_file.empty() ? SC::TextPrimary()
                                                            : SC::MutedText());
+      }
+
+      if (!map_info_.zone_file.empty()) {
+        renderStartupInfoRow(ICON_FA_LAYER_GROUP, "Zone File",
+                             map_info_.zone_file, SC::TextPrimary());
       }
 
       if (!map_info_.is_sec) {

@@ -2,6 +2,7 @@
 #include "Core/Config.h"
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
+#include "UI/Panels/Zones/ZonePanelRegistry.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <format>
@@ -16,11 +17,26 @@ namespace SC = SemanticColors;
 void NewMapPanel::initialize(Services::ClientVersionRegistry *registry) {
   registry_ = registry;
   refreshCachedClients();
+  refreshZoneSystemOptions();
 }
 
 void NewMapPanel::reset() {
   size_touched_ = false;
   refreshCachedClients();
+  if (zone_system_options_.empty()) {
+    refreshZoneSystemOptions();
+  }
+}
+
+void NewMapPanel::refreshZoneSystemOptions() {
+  zone_system_options_.clear();
+  const auto reg = ZonePanelRegistry::createDefault();
+  for (const auto &view : reg.all()) {
+    if (view && !view->systemId().empty()) {
+      zone_system_options_.emplace_back(std::string(view->systemId()),
+                                        std::string(view->displayName()));
+    }
+  }
 }
 
 void NewMapPanel::refreshCachedClients() {
@@ -192,14 +208,19 @@ bool NewMapPanel::render(State &state) {
   }
 
   ImGui::SameLine(0, 8);
+  if (zone_system_options_.empty()) {
+    refreshZoneSystemOptions();
+  }
   const std::string &zid = state.format_profile.zone_system_id;
   const char *zone_preview = "None";
-  if (zid == Domain::ZoneSystems::kCanary) {
-    zone_preview = "Canary";
-  } else if (zid == Domain::ZoneSystems::kTfs) {
-    zone_preview = "TFS";
-  } else if (!zid.empty()) {
+  if (!zid.empty()) {
     zone_preview = zid.c_str();
+    for (const auto &[opt_id, opt_label] : zone_system_options_) {
+      if (opt_id == zid) {
+        zone_preview = opt_label.c_str();
+        break;
+      }
+    }
   }
   ImGui::SetNextItemWidth(format_w);
   if (ImGui::BeginCombo("##zonesys", zone_preview)) {
@@ -207,13 +228,14 @@ bool NewMapPanel::render(State &state) {
       state.format_profile.zone_system_id.clear();
       changed = true;
     }
-    if (ImGui::Selectable("Canary", zid == Domain::ZoneSystems::kCanary)) {
-      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kCanary);
-      changed = true;
-    }
-    if (ImGui::Selectable("TFS", zid == Domain::ZoneSystems::kTfs)) {
-      state.format_profile.zone_system_id = std::string(Domain::ZoneSystems::kTfs);
-      changed = true;
+    for (size_t i = 0; i < zone_system_options_.size(); ++i) {
+      const auto &[opt_id, opt_label] = zone_system_options_[i];
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(opt_label.c_str(), zid == opt_id)) {
+        state.format_profile.zone_system_id = opt_id;
+        changed = true;
+      }
+      ImGui::PopID();
     }
     ImGui::EndCombo();
   }

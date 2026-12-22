@@ -88,7 +88,7 @@ void NewMapDialog::render() {
     const float spacing = 10.0f;
     const float total_width = button_width * 2.0f + spacing;
     const float start_x =
-        std::max(0.0f, (ImGui::GetContentRegionAvail().x - total_width) * 0.5f);
+        std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
 
     const bool can_create =

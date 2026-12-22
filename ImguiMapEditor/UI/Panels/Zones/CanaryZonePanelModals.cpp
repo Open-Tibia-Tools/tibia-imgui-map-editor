@@ -1,10 +1,13 @@
 #include "CanaryZonePanelView.h"
 
+#include "Brushes/BrushController.h"
+#include "Brushes/Types/ZoneBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "UI/Core/Theme.h"
 #include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -33,7 +36,7 @@ void CanaryZonePanelView::requestDeleteZone(const ZonePanelContext &ctx,
   const std::string msg = std::format(
       "Delete zone '{}' (#{})?\nThis will clear {} painted tile(s).", name,
       zoneId, tileCount);
-  deleteConfirm_.show("Delete Zone", msg, ICON_FA_TRASH " Delete");
+  deleteConfirm_.show("Delete Zone", msg, ICON_FA_TRASH " Delete", true);
 }
 
 void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
@@ -103,7 +106,8 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
 
     const bool pressedEnter =
         valid && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        ImGui::IsKeyPressed(ImGuiKey_Enter);
+        (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
     if (pressedOk || pressedEnter) {
       if (ctx.history) {
         ctx.history->beginOperation(nameModalIsRename_ ? "Rename Canary zone"
@@ -150,7 +154,13 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
 
 void CanaryZonePanelView::renderModals(const ZonePanelContext &ctx,
                                        uint16_t &activeZoneId) {
-  renderNameModal(ctx, activeZoneId);
+  if (shouldOpenNameModal_) {
+    pendingCloseNameModalTitle_.clear();
+  }
+  Utils::drainPendingPopupModalClose(pendingCloseNameModalTitle_);
+  if (ctx.map) {
+    renderNameModal(ctx, activeZoneId);
+  }
 
   if (deleteConfirm_.render() == ConfirmationDialog::Result::Confirmed &&
       ctx.map && pendingDeleteZoneId_ != 0) {
@@ -173,6 +183,17 @@ void CanaryZonePanelView::renderModals(const ZonePanelContext &ctx,
           selectedZoneId_ = 0;
           selectedClusterIndex_ = -1;
           if (ctx.onActiveZoneChanged) ctx.onActiveZoneChanged(0);
+        }
+        if (ctx.brushController) {
+          if (auto *zb = ctx.brushController->getZoneBrush();
+              zb && zb->getZoneId() == delId) {
+            zb->setZoneId(0, {});
+            if (ctx.brushController->isCurrentBrush(zb)) {
+              ctx.brushController->clearBrush();
+            } else {
+              ctx.brushController->refreshPreviewProvider();
+            }
+          }
         }
         if (ctx.history) ctx.history->endOperation(ctx.map);
         if (ctx.onMapModified) ctx.onMapModified();

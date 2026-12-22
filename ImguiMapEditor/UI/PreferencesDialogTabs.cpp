@@ -179,7 +179,7 @@ const char* kOtbmTypeDescs[] = {
     "Coming soon",
     "Coming soon",
     "Coming soon",
-    "Coming soon",
+    "Pluggable Canary and TFS zone storage across OTBM 1-5",
     "OTBM binary header and format options"
 };
 const char* kOtbmReadSourceItems[] = { "OTBM", "XML" };
@@ -381,6 +381,20 @@ void PreferencesDialog::renderOtbmSettingsPanel() {
     if (renderCombo("##ws_write", &write_val, kOtbmWriteTargetItems, kOtbmWriteTargetIcons, 3))
       otbm_settings_->waypoint_write = static_cast<Domain::OtbmWriteTarget>(write_val);
     ImGui::TextDisabled("Select OTBM, XML, or Both for writing waypoints.");
+    break;
+  }
+  case 4: { // Zones
+    ImGui::TextWrapped(
+        "Zones are managed per map via its Format Profile across OTBM 1-5 "
+        "and auto-detected on load:");
+    ImGui::Spacing();
+    ImGui::BulletText(
+        "Canary: named zone definitions in -zones.xml + OTBM_TILE_ZONE nodes.");
+    ImGui::BulletText(
+        "TFS: numeric zone IDs (1-65535) stored inline via OTBM flag 0x0040.");
+    ImGui::Spacing();
+    ImGui::TextDisabled(
+        "Choose the zone system when creating a new map in the New Map dialog.");
     break;
   }
   case 5: { // Save Options

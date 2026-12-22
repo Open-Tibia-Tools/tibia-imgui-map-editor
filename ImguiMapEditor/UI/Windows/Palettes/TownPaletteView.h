@@ -25,7 +25,12 @@ public:
     return "T";
   }
 
+  void onActivated(const HardcodedPaletteContext &ctx) override;
   void onSessionUnbound() override;
+  void onMapSessionChanged() override;
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const override;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state,
+                              const Domain::ChunkedMap *map) override;
   void renderControls(const HardcodedPaletteContext &ctx,
                       bool horizontal) override;
   void renderBody(const HardcodedPaletteContext &ctx,
@@ -36,6 +41,8 @@ public:
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
 private:
+  friend struct PaletteModalDrainTestAccess;
+
   void requestDeleteTown(const HardcodedPaletteContext &ctx, uint32_t townId);
   void activateSetTemple(const HardcodedPaletteContext &ctx, uint32_t townId);
 
@@ -43,6 +50,7 @@ private:
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   uint32_t selectedTownId_ = 0;
   uint32_t pendingDeleteTownId_ = 0;
+  Brushes::BrushController *lastBrushController_ = nullptr;
 
   EditTownDialog editDialog_;
   ConfirmationDialog deleteConfirm_;

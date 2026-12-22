@@ -56,6 +56,36 @@ bool pointInRect(ImVec2 p, ImVec2 rMin, ImVec2 rMax) noexcept {
   return p.x >= rMin.x && p.x <= rMax.x && p.y >= rMin.y && p.y <= rMax.y;
 }
 
+Domain::Position largestClusterAnchor(
+    const std::vector<Domain::CachedZoneCluster> &clusters) noexcept {
+  const auto it = std::max_element(
+      clusters.begin(), clusters.end(),
+      [](const auto &a, const auto &b) { return a.tile_count < b.tile_count; });
+  return it->anchor;
+}
+
+bool clusterMatchesFilter(const Domain::CachedZoneCluster &cl, size_t idx,
+                          std::string_view needle) {
+  const std::string areaLabel = std::format("Area #{}", idx + 1);
+  const std::string areaShort = std::format("area {}", idx + 1);
+  const std::string coords =
+      std::format("[{}, {}, {}]", cl.anchor.x, cl.anchor.y, cl.anchor.z);
+  return containsInsensitive(areaLabel, needle) ||
+         containsInsensitive(areaShort, needle) ||
+         containsInsensitive(coords, needle);
+}
+
+bool anyClusterMatchesFilter(
+    const std::vector<Domain::CachedZoneCluster> &clusters,
+    std::string_view needle) {
+  for (size_t k = 0; k < clusters.size(); ++k) {
+    if (clusterMatchesFilter(clusters[k], k, needle)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 std::string_view CanaryZonePanelView::systemId() const noexcept {
@@ -66,13 +96,23 @@ std::string_view CanaryZonePanelView::displayName() const noexcept {
   return "Canary Zones";
 }
 
+std::unique_ptr<IZonePanelView> CanaryZonePanelView::clone() const {
+  return std::make_unique<CanaryZonePanelView>();
+}
+
 void CanaryZonePanelView::onSessionUnbound() {
+  if (nameModalOpen_) {
+    pendingCloseNameModalTitle_ = nameModalIsRename_
+                                      ? "Rename Zone###CanaryZoneModal"
+                                      : "Add Zone###CanaryZoneModal";
+  }
   expandedZones_.clear();
   selectedZoneId_ = 0;
   selectedClusterIndex_ = -1;
   pendingDeleteZoneId_ = 0;
   shouldOpenNameModal_ = false;
   nameModalOpen_ = false;
+  deleteConfirm_.reset();
 }
 
 void CanaryZonePanelView::selectZone(const ZonePanelContext &ctx,
@@ -117,30 +157,38 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
     return;
   }
 
+  struct FilteredZone {
+    uint16_t id = 0;
+    std::string name;
+    bool headerMatched = true;
+  };
   const std::string_view needle = trimAsciiWhitespace(filterBuffer_);
-  std::vector<std::pair<uint16_t, std::string>> filtered;
+  std::vector<FilteredZone> filtered;
   filtered.reserve(store->getZones().size());
   for (const auto &[zid, name] : store->getZones()) {
+    bool headerMatched = true;
     if (!needle.empty()) {
       const std::string idStr = std::to_string(zid);
-      if (!containsInsensitive(name, needle) &&
-          idStr.find(needle) == std::string::npos) {
+      headerMatched = containsInsensitive(name, needle) ||
+                      idStr.find(needle) != std::string::npos;
+      if (!headerMatched &&
+          !anyClusterMatchesFilter(store->getClustersForZone(zid), needle)) {
         continue;
       }
     }
-    filtered.emplace_back(zid, name);
+    filtered.push_back(FilteredZone{zid, name, headerMatched});
   }
   std::sort(filtered.begin(), filtered.end(),
-            [this](const auto &a, const auto &b) {
+            [this](const FilteredZone &a, const FilteredZone &b) {
               if (sortMode_ == EntitySortMode::DefaultAsc) {
-                return a.first < b.first;
+                return a.id < b.id;
               }
-              const int cmp = compareInsensitive(a.second, b.second);
+              const int cmp = compareInsensitive(a.name, b.name);
               if (cmp != 0) {
                 return (sortMode_ == EntitySortMode::AlphaAsc) ? (cmp < 0)
                                                                : (cmp > 0);
               }
-              return a.first < b.first;
+              return a.id < b.id;
             });
 
   if (collapseAllPending_) {
@@ -148,9 +196,9 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
     collapseAllPending_ = false;
   }
   if (expandAllPending_) {
-    for (const auto &[zid, name] : filtered) {
-      if (!store->getClustersForZone(zid).empty()) {
-        expandedZones_.insert(zid);
+    for (const auto &entry : filtered) {
+      if (!store->getClustersForZone(entry.id).empty()) {
+        expandedZones_.insert(entry.id);
       }
     }
     expandAllPending_ = false;
@@ -171,12 +219,15 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
       const float availW = std::max(32.0f, ImGui::GetContentRegionAvail().x);
 
       for (size_t rowIdx = 0; rowIdx < filtered.size(); ++rowIdx) {
-        const auto &[zid, name] = filtered[rowIdx];
+        const uint16_t zid = filtered[rowIdx].id;
+        const std::string &name = filtered[rowIdx].name;
+        const bool headerMatched = filtered[rowIdx].headerMatched;
         const auto &clusters = store->getClustersForZone(zid);
         const size_t tileCount = store->getTileCount(zid);
         const auto color = Domain::TileZoneStoreBase::colorForId(zid);
         const bool isExpanded =
-            !clusters.empty() && expandedZones_.contains(zid);
+            !clusters.empty() &&
+            (expandedZones_.contains(zid) || !needle.empty());
 
         ImGui::PushID(static_cast<int>(zid));
         const ImVec2 cMin = ImGui::GetCursorScreenPos();
@@ -201,17 +252,17 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
             !clusters.empty() && ctx.onNavigateToPosition &&
             !pointInRect(ImGui::GetIO().MousePos, chev.minPos, chev.maxPos)) {
-          ctx.onNavigateToPosition(clusters.front().anchor);
+          ctx.onNavigateToPosition(largestClusterAnchor(clusters));
         }
         if (ImGui::BeginPopupContextItem("##zone_ctx")) {
           if (ImGui::MenuItem("Select Zone Brush")) {
             selectedClusterIndex_ = -1;
             selectZone(ctx, activeZoneId, zid, name, true);
           }
-          if (ImGui::MenuItem("Go to First Area", nullptr, false,
+          if (ImGui::MenuItem("Go to Largest Area", nullptr, false,
                               !clusters.empty() &&
                                   ctx.onNavigateToPosition != nullptr)) {
-            ctx.onNavigateToPosition(clusters.front().anchor);
+            ctx.onNavigateToPosition(largestClusterAnchor(clusters));
           }
           if (!clusters.empty() &&
               ImGui::MenuItem(isExpanded ? "Collapse Areas" : "Expand Areas")) {
@@ -235,7 +286,7 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
           ImGui::EndPopup();
         }
 
-        const std::string idxText = std::format("#{}", rowIdx + 1);
+        const std::string idxText = std::format("#{}", zid);
         const std::string subtitle = std::format(
             "({} {})", clusters.size(), clusters.size() == 1 ? "area" : "areas");
         const std::string rightMeta = std::format(
@@ -266,6 +317,10 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
         if (isExpanded) {
           for (size_t k = 0; k < clusters.size(); ++k) {
             const auto &cl = clusters[k];
+            if (!needle.empty() && !headerMatched &&
+                !clusterMatchesFilter(cl, k, needle)) {
+              continue;
+            }
             ImGui::PushID(static_cast<int>(k) + 100000);
             const ImVec2 aMin = ImGui::GetCursorScreenPos();
             const ImVec2 aMax(aMin.x + availW, aMin.y + cardH);

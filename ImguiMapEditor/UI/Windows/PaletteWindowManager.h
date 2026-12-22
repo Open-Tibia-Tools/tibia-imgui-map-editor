@@ -15,6 +15,7 @@ namespace MapEditor {
 
 namespace Domain {
 class ChunkedMap;
+struct MapBrushSessionState;
 struct Position;
 namespace History {
 class HistoryManager;
@@ -70,6 +71,8 @@ public:
   void setZonePanelRegistry(ZonePanelRegistry *zonePanels);
   void setMapSession(Domain::ChunkedMap *map,
                      Domain::History::HistoryManager *history);
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state);
   void setNavigationCallback(std::function<void(const Domain::Position &)> cb);
   void setActiveHouseChangedCallback(std::function<void(uint32_t)> cb);
   void setActiveZoneChangedCallback(std::function<void(uint16_t)> cb);
@@ -93,7 +96,6 @@ public:
   isHardcodedPaletteAvailable(std::string_view hardcodedId) const noexcept;
 
   // Backward-compatible helpers
-  void openPaletteWindow(const std::string &paletteName);
   void togglePaletteWindow(const std::string &paletteName);
   [[nodiscard]] bool
   isPaletteWindowVisible(const std::string &paletteName) const;
@@ -108,6 +110,8 @@ public:
   void restoreState();
 
 private:
+  friend struct PaletteWindowManagerTestAccess;
+
   struct PendingJump {
     std::string paletteName;
     std::string tilesetName;

@@ -51,7 +51,7 @@ items = [
 name = "Edit"
 items = [
   { action = "UNDO", name = "Undo", hotkey = "Ctrl+Z", icon = "rotate-left", help = "Undo last action." },
-  { action = "REDO", name = "Redo", hotkey = "Ctrl+Shift+Z", icon = "rotate-right", help = "Redo last undid action." },
+  { action = "REDO", name = "Redo", hotkey = "Ctrl+Y", icon = "rotate-right", help = "Redo last undid action." },
   { separator = true },
   { action = "REPLACE_ITEMS", name = "Replace Items...", hotkey = "Ctrl+Shift+F", icon = "arrows-rotate", help = "Replaces all occurrences of one item with another." },
   { separator = true },
@@ -100,7 +100,7 @@ id = "editor.zoom"
 items = [
   { action = "ZOOM_IN", name = "Zoom In", hotkey = "Ctrl++", icon = "magnifying-glass-plus", help = "Increase the zoom." },
   { action = "ZOOM_OUT", name = "Zoom Out", hotkey = "Ctrl+-", icon = "magnifying-glass-minus", help = "Decrease the zoom." },
-  { action = "ZOOM_NORMAL", name = "Zoom Normal", hotkey = "Ctrl+0", icon = "magnifying-glass", help = "Normal zoom (100%)." },
+  { action = "ZOOM_NORMAL", name = "Zoom Normal", hotkey = "Ctrl+Shift+0", icon = "magnifying-glass", help = "Normal zoom (100%)." },
 ]
 
 [[menu]]
@@ -219,7 +219,7 @@ items = [
   { separator = true },
   { action = "GHOST_ITEMS", name = "Ghost loose items", hotkey = "G", icon = "ghost", help = "Ghost items (except ground)." },
   { action = "GHOST_HIGHER_FLOORS", name = "Shade higher floors", hotkey = "Ctrl+L", icon = "ghost", help = "Shade higher floors." },
-  { action = "SHOW_SHADE", name = "Show shade", hotkey = "Q", icon = "cloud", help = "Shade lower floors." },
+  { action = "SHOW_SHADE", name = "Show shade", hotkey = "F9", icon = "cloud", help = "Shade lower floors." },
   { separator = true },
   { action = "GHOST_LOWER_FLOORS", name = "Ghost Lower Floors (imgui)", hotkey = "Ctrl+Shift+L", icon = "ghost", help = "Render lower floors at reduced alpha." },
   { action = "SHOW_WALL_OUTLINES", name = "Show Wall Outlines (imgui)", icon = "border-none", help = "Draw orange blocking ground overlay and yellow wall lines." },
@@ -254,7 +254,7 @@ items = [
   { action = "SHOW_SPECIAL", name = "Show special", hotkey = "E", icon = "star", help = "Show special tiles on the map, like PZ." },
   { action = "SHOW_ZONE_BORDERS", name = "Show Zone Borders (imgui)", icon = "border-all", help = "Show connected outer borders around special tile flag zones (PZ, NoPvP, NoLogout, PvP)." },
   { action = "SHOW_HOUSES", name = "Show houses", hotkey = "Ctrl+H", icon = "house", help = "Show houses on the map." },
-  { action = "SHOW_ZONES", name = "Show zones", hotkey = "Shift+Z", icon = "vector-square", help = "Show OTBM 5 zones (Canary / Crystal Server) as colored areas." },
+  { action = "SHOW_ZONES", name = "Show zones", hotkey = "Shift+Z", icon = "vector-square", help = "Show zones (Canary / TFS on OTBM 1-5) as colored areas." },
   { action = "SHOW_PATHING", name = "Show pathing", hotkey = "O", icon = "route", help = "Show blocking tiles." },
   { action = "SHOW_TOWNS", name = "Show towns", icon = "city", help = "Show temple positions." },
   { action = "SHOW_WAYPOINTS", name = "Show waypoints", hotkey = "Shift+W", icon = "flag", help = "Show waypoints." },
@@ -307,7 +307,7 @@ items = [
 [[menu]]
 name = "Window"
 items = [
-  { action = "WIN_MINIMAP", name = "Minimap", hotkey = "M", icon = "map", help = "Displays the minimap window." },
+  { action = "WIN_MINIMAP", name = "Minimap", hotkey = "Ctrl+M", icon = "map", help = "Displays the minimap window." },
   { action = "WIN_TOOL_OPTIONS", name = "Brush Options", icon = "sliders", help = "Displays the brush options window." },
   { action = "WIN_BRUSH_ITEMS", name = "Brush Items", icon = "boxes-stacked", help = "Displays the brush items window." },
   { action = "WIN_TILE_PROPERTIES", name = "Tile Properties", icon = "list", help = "Displays the tile properties panel." },

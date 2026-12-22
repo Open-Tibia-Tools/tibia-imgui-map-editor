@@ -1,6 +1,7 @@
 #pragma once
 #include "Domain/CopyBuffer.h"
 #include "Domain/GamePreviewState.h"
+#include "Domain/MapBrushSessionState.h"
 #include "Domain/MapInstance.h"
 #include "Domain/MinimapViewState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
@@ -215,6 +216,14 @@ public:
     return browse_tile_state_;
   }
 
+  // Per-tab map-scoped brush & entity palette state (preserved across tab switches)
+  Domain::MapBrushSessionState &getMapBrushState() noexcept {
+    return map_brush_state_;
+  }
+  const Domain::MapBrushSessionState &getMapBrushState() const noexcept {
+    return map_brush_state_;
+  }
+
   // Preview service (centralized preview system)
   Services::Preview::PreviewService &getPreviewService() {
     return preview_service_;
@@ -244,6 +253,7 @@ private:
   Domain::MinimapViewState minimap_state_;
   IngamePreviewState ingame_preview_state_;
   BrowseTileState browse_tile_state_;
+  Domain::MapBrushSessionState map_brush_state_;
 
   // Preview service
   Services::Preview::PreviewService preview_service_;

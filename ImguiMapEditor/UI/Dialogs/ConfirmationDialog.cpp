@@ -1,5 +1,6 @@
 #include "ConfirmationDialog.h"
 #include "UI/Core/Theme.h"
+#include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <imgui.h>
@@ -11,14 +12,25 @@ namespace SC = SemanticColors;
 
 void ConfirmationDialog::show(const std::string& title,
                                const std::string& message,
-                               const std::string& confirm_label) {
+                               const std::string& confirm_label,
+                               bool destructive) {
+    if (pending_close_title_ == title) {
+        pending_close_title_.clear();
+    }
     title_ = title;
     message_ = message;
     confirm_label_ = confirm_label;
+    destructive_ = destructive;
     should_open_ = true;
 }
 
 ConfirmationDialog::Result ConfirmationDialog::render() {
+    Utils::drainPendingPopupModalClose(pending_close_title_);
+
+    if (!should_open_ && !is_open_) {
+        return Result::None;
+    }
+
     Result result = Result::None;
 
     if (should_open_) {
@@ -34,7 +46,8 @@ ConfirmationDialog::Result ConfirmationDialog::render() {
     if (ImGui::BeginPopupModal(title_.c_str(), nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize)) {
         // Warning icon and message
-        ImGui::TextColored(SC::WarningText(), ICON_FA_TRIANGLE_EXCLAMATION);
+        ImGui::TextColored(destructive_ ? SC::DangerText() : SC::WarningText(),
+                           ICON_FA_TRIANGLE_EXCLAMATION);
         ImGui::SameLine();
         ImGui::TextWrapped("%s", message_.c_str());
 
@@ -42,7 +55,7 @@ ConfirmationDialog::Result ConfirmationDialog::render() {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // Buttons - CTA-first: Confirm (Primary) -> Cancel
+        // Pattern A right-aligned equal-width cluster: [Confirm] [Cancel]
         const ImGuiStyle& style = ImGui::GetStyle();
         const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
         const char* cancel_label = ICON_FA_XMARK " Cancel";
@@ -54,15 +67,16 @@ ConfirmationDialog::Result ConfirmationDialog::render() {
         const float spacing = style.ItemSpacing.x;
         const float total_width = button_width * 2.0f + spacing;
         const float start_x =
-            std::max(0.0f, (ImGui::GetContentRegionAvail().x - total_width) * 0.5f);
+            std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
 
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
 
-        // Primary CTA first on left
-        ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-        ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
+        // Primary / destructive CTA first on left
+        const ImVec4 accent = destructive_ ? SC::DANGER : SC::INFO;
+        ImGui::PushStyleColor(ImGuiCol_Button, accent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(accent));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(accent));
+        ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(accent));
         if (ImGui::Button(confirm_label_.c_str(), ImVec2(button_width, 0))) {
             result = Result::Confirmed;
             ImGui::CloseCurrentPopup();

@@ -9,6 +9,7 @@ namespace MapEditor {
 
 namespace Domain {
 class ChunkedMap;
+struct MapBrushSessionState;
 struct Position;
 namespace History {
 class HistoryManager;
@@ -65,6 +66,12 @@ public:
 
   virtual void onActivated(const HardcodedPaletteContext & /*ctx*/) {}
   virtual void onSessionUnbound() {}
+  virtual void onMapSessionChanged() {}
+  virtual void
+  saveMapSessionState(Domain::MapBrushSessionState & /*out*/) const {}
+  virtual void
+  restoreMapSessionState(const Domain::MapBrushSessionState & /*state*/,
+                         const Domain::ChunkedMap * /*map*/) {}
 
   virtual void renderControls(const HardcodedPaletteContext &ctx,
                               bool horizontal) = 0;

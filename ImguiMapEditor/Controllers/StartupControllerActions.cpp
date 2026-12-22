@@ -307,7 +307,7 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
   // Create and save the map to disk
   if (map_ops_.createAndSaveNewMap(map_config, save_path)) {
     refreshRecentMapsCache();
-    handleMapSelection(save_path, 0);
+    handleMapSelection(save_path, config.selected_client_index);
   }
 }
 

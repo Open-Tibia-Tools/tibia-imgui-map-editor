@@ -369,7 +369,7 @@ ctest --test-dir build-ninja -LE gl --output-on-failure
 - Immediately after the `uint32_t flags` field, when `(flags & 0x0040) != 0`, non-zero `uint16_t` zone IDs are read/written sequentially, terminated by `uint16_t(0)`.
 - `0x0040` is stripped before calling `tile->orMapFlags(...)` so it never leaks into `Tile::flags_` or `unknownMapFlags`.
 - Pure numeric IDs `1..65535`; `zoneId == 0` clears all TFS zones on both draw and undraw; `zoneId > 0` adds on draw (requiring ground) and removes on undraw.
-- Overlays render pastel RGB rings (`r=250, g=100, b=100, step=25`), RGB-averaged when multiple zone IDs share a tile, with cluster labels formatted as `"zone id: 1/2"`.
+- Overlays intentionally share ImGui's unified Golden-Ratio HSV 1024-entry color LUT and 50/50 multi-zone split tile rendering with Canary zones (decision Option B; legacy pastel-ring helpers removed), while emitting deduplicated cluster labels formatted as `"zone id: 1/2"`.
 
 ### Split Files Added for `<= 500` Lines Compliance
 

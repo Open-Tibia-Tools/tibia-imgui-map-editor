@@ -1,14 +1,17 @@
 #include "SessionWiringService.h"
 #include "Application/ClientVersionManager.h"
+#include "Application/EditorSession.h"
 #include "Domain/ChunkedMap.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Brushes/BrushController.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
 #include "Services/SecondaryClientData.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
+#include "UI/Windows/PaletteWindowManager.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -122,6 +125,64 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
   spdlog::info("[SessionWiringService] wireResources() complete - returning "
                "active session");
   return ctx_.tab_manager->getActiveSession();
+}
+
+void SessionWiringService::handleTabSessionSwitch(
+    AppLogic::EditorSession *old_session,
+    AppLogic::EditorSession *new_session,
+    Brushes::BrushController *brush_controller,
+    UI::PaletteWindowManager *palette_window_manager,
+    Rendering::RenderingManager *rendering_manager,
+    Services::ClientDataService *client_data) {
+  if (old_session && old_session != new_session) {
+    auto &saved = old_session->getMapBrushState();
+    saved = {};
+    if (palette_window_manager) {
+      palette_window_manager->saveMapSessionState(saved);
+    }
+    if (brush_controller) {
+      brush_controller->saveMapScopedBrushState(saved);
+    }
+    old_session->getPreviewService().clearPreview();
+  }
+
+  Domain::ChunkedMap *new_map = new_session ? new_session->getMap() : nullptr;
+  Domain::History::HistoryManager *new_history =
+      new_session ? &new_session->getHistoryManager() : nullptr;
+
+  if (palette_window_manager) {
+    palette_window_manager->setMapSession(new_map, new_history);
+    if (new_session) {
+      palette_window_manager->restoreMapSessionState(
+          new_session->getMapBrushState());
+    }
+  }
+
+  if (brush_controller) {
+    brush_controller->setPreviewService(
+        new_session ? &new_session->getPreviewService() : nullptr);
+    brush_controller->initialize(new_map, new_history,
+                                 new_session ? client_data : nullptr);
+    if (new_session) {
+      brush_controller->restoreMapScopedBrushState(
+          new_session->getMapBrushState(), new_map);
+    } else {
+      brush_controller->restoreMapScopedBrushState({}, nullptr);
+    }
+  }
+
+  if (rendering_manager) {
+    uint32_t active_house_id = 0;
+    if (brush_controller && brush_controller->getCurrentBrush()) {
+      const auto type = brush_controller->getCurrentBrush()->getType();
+      if (type == Brushes::BrushType::House) {
+        active_house_id = brush_controller->getHouseBrush()->getHouseId();
+      } else if (type == Brushes::BrushType::HouseExit) {
+        active_house_id = brush_controller->getHouseExitBrush()->getHouseId();
+      }
+    }
+    rendering_manager->setCurrentHouseId(active_house_id);
+  }
 }
 
 } // namespace MapEditor

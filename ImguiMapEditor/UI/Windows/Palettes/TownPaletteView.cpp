@@ -4,6 +4,7 @@
 #include "Brushes/Types/TownTempleBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/MapBrushSessionState.h"
 #include "UI/Core/Theme.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/PaletteEntityCard.h"
@@ -66,9 +67,43 @@ bool isSetTempleActiveFor(const Brushes::BrushController *bc,
 
 const char *TownPaletteView::icon() const noexcept { return ICON_FA_CITY; }
 
-void TownPaletteView::onSessionUnbound() {
+void TownPaletteView::onActivated(const HardcodedPaletteContext &ctx) {
+  if (ctx.brushController) {
+    lastBrushController_ = ctx.brushController;
+    if (ctx.brushController->hasBrush() &&
+        ctx.brushController->getCurrentBrush() !=
+            ctx.brushController->getTownTempleBrush()) {
+      ctx.brushController->clearBrush();
+    }
+  }
+}
+
+void TownPaletteView::onMapSessionChanged() {
   selectedTownId_ = 0;
   pendingDeleteTownId_ = 0;
+  editDialog_.reset(lastBrushController_);
+  deleteConfirm_.reset();
+}
+
+void TownPaletteView::saveMapSessionState(
+    Domain::MapBrushSessionState &out) const {
+  if (selectedTownId_ != 0) {
+    out.town_id = selectedTownId_;
+  }
+}
+
+void TownPaletteView::restoreMapSessionState(
+    const Domain::MapBrushSessionState &state, const Domain::ChunkedMap *map) {
+  if (map && state.town_id != 0 && map->getTown(state.town_id) != nullptr) {
+    selectedTownId_ = state.town_id;
+  } else {
+    selectedTownId_ = 0;
+  }
+}
+
+void TownPaletteView::onSessionUnbound() {
+  onMapSessionChanged();
+  lastBrushController_ = nullptr;
 }
 
 void TownPaletteView::activateSetTemple(const HardcodedPaletteContext &ctx,
@@ -106,7 +141,7 @@ void TownPaletteView::requestDeleteTown(const HardcodedPaletteContext &ctx,
   if (houseCount > 0) {
     msg += std::format("\n{} house(s) will be reassigned to No Town.", houseCount);
   }
-  deleteConfirm_.show("Delete Town", msg, ICON_FA_TRASH " Delete");
+  deleteConfirm_.show("Delete Town", msg, ICON_FA_TRASH " Delete", true);
 }
 
 void TownPaletteView::renderControls(const HardcodedPaletteContext & /*ctx*/,
@@ -117,6 +152,9 @@ void TownPaletteView::renderControls(const HardcodedPaletteContext & /*ctx*/,
 
 void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
                                  bool /*horizontal*/) {
+  if (ctx.brushController) {
+    lastBrushController_ = ctx.brushController;
+  }
   if (!ctx.map) {
     ImGui::TextDisabled(ICON_FA_CITY " Load a map to view towns");
     return;
@@ -253,6 +291,9 @@ float TownPaletteView::footerHeight(
 }
 
 void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
+  if (ctx.brushController) {
+    lastBrushController_ = ctx.brushController;
+  }
   const bool hasMap = (ctx.map != nullptr);
   const bool hasTown = hasMap && selectedTownId_ != 0 &&
                        ctx.map->getTown(selectedTownId_) != nullptr;
@@ -316,6 +357,9 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
 }
 
 void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
+  if (ctx.brushController) {
+    lastBrushController_ = ctx.brushController;
+  }
   const auto editRes =
       editDialog_.render(ctx.map, ctx.history, ctx.brushController, ctx.onNotify);
   if (editRes.saved) {
@@ -341,6 +385,16 @@ void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     ctx.map->removeTown(delId);
     if (ctx.history) {
       ctx.history->endOperation(ctx.map);
+    }
+    if (ctx.brushController) {
+      if (auto *tb = ctx.brushController->getTownTempleBrush();
+          tb && !tb->isPickMode() && tb->getTownId() == delId) {
+        const bool wasActive = ctx.brushController->isCurrentBrush(tb);
+        tb->setTownId(0);
+        if (wasActive) {
+          ctx.brushController->clearBrush();
+        }
+      }
     }
     if (selectedTownId_ == delId) {
       selectedTownId_ = 0;

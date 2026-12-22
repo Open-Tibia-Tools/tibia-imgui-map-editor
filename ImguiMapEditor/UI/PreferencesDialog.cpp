@@ -244,42 +244,7 @@ void PreferencesDialog::renderEditorTab() {
   }
 
   renderTypographySection();
-
-  if (ImGui::CollapsingHeader(ICON_FA_PAINTBRUSH " Brushes",
-                              ImGuiTreeNodeFlags_DefaultOpen)) {
-    ImGui::Spacing();
-    if (app_settings_) {
-      static constexpr const char *kAnimModes[] = {"Off", "On Hover", "Always"};
-      int mode_idx = std::clamp(static_cast<int>(app_settings_->uiAnimationMode), 0, 2);
-      ImGui::SetNextItemWidth(220.0f);
-      if (ImGui::Combo("Palette Icon Animation", &mode_idx, kAnimModes, 3)) {
-        app_settings_->uiAnimationMode = static_cast<UiAnimationMode>(mode_idx);
-        if (on_apply_settings_) on_apply_settings_();
-      }
-      ImGui::Spacing();
-    }
-
-    if (!brush_settings_) {
-      ImGui::TextDisabled("Brush settings are unavailable.");
-    } else {
-      bool eraserLeaveUnique = brush_settings_->getEraserLeaveUniqueItems();
-      if (ImGui::Checkbox("Eraser leaves unique items", &eraserLeaveUnique)) {
-        brush_settings_->setEraserLeaveUniqueItems(eraserLeaveUnique);
-        if (on_apply_settings_) {
-          on_apply_settings_();
-        }
-      }
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Preserve complex items (containers with contents, action/unique "
-            "IDs, text, teleports, charges), borders on left-drag, and complex "
-            "ground on Ctrl-drag for Eraser and Doodad brushes.");
-      }
-    }
-
-    ImGui::Spacing();
-  }
-
+  renderBrushesSection();
   renderSelectionSection();
   renderPaletteTooltipSection();
 

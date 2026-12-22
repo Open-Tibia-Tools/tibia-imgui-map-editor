@@ -15,9 +15,24 @@
 #include "Utils/ScopedFlag.h"
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
+#include <string_view>
 
 namespace MapEditor {
 namespace AppLogic {
+
+namespace {
+
+std::unique_ptr<Domain::IZoneStore>
+createEmptyZoneStore(const IO::ZoneCodecRegistry *zone_codecs,
+                     std::string_view system_id) {
+  if (zone_codecs) {
+    return zone_codecs->createEmptyStore(system_id);
+  }
+  const auto fallback = IO::ZoneCodecRegistry::createDefault();
+  return fallback.createEmptyStore(system_id);
+}
+
+} // namespace
 
 void MapOperationHandler::handleNewMapDirect(
     const Services::NewMapConfig &config) {
@@ -72,13 +87,8 @@ bool MapOperationHandler::createAndSaveNewMap(
     profile.otbm_version = config.otbm_version;
     map->setFormatProfile(profile);
     if (profile.hasZones()) {
-      const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
-          zone_codecs_ ? nullptr
-                       : std::make_unique<IO::ZoneCodecRegistry>(
-                             IO::ZoneCodecRegistry::createDefault());
-      if (const auto *codecs = zone_codecs_ ? zone_codecs_ : owned_default.get()) {
-        map->setZoneStore(codecs->createEmptyStore(profile.zone_system_id));
-      }
+      map->setZoneStore(
+          createEmptyZoneStore(zone_codecs_, profile.zone_system_id));
     }
   }
 
@@ -95,6 +105,11 @@ bool MapOperationHandler::createAndSaveNewMap(
       });
 
   if (save_result.success) {
+    if (config.format_profile.has_value()) {
+      Domain::MapFormatProfile saved_profile = *config.format_profile;
+      saved_profile.otbm_version = config.otbm_version;
+      recordPendingCreatedProfile(save_path, saved_profile);
+    }
     spdlog::info("New map saved to: {}", save_path.string());
     config_.addRecentFile(save_path.string());
     recent_locations_.addRecentMap(save_path, 0);
@@ -197,6 +212,23 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
   }
 
   if (result.success) {
+    if (result.map) {
+      if (const auto created_profile =
+              findPendingCreatedProfile(path, /*consume=*/true);
+          created_profile.has_value()) {
+        result.map->setFormatProfile(*created_profile);
+        if (created_profile->hasZones()) {
+          const auto *cur_store = result.map->getZoneStore();
+          if (!cur_store ||
+              cur_store->systemId() != created_profile->zone_system_id) {
+            result.map->setZoneStore(createEmptyZoneStore(
+                zone_codecs_, created_profile->zone_system_id));
+          }
+        } else {
+          result.map->setZoneStore(nullptr);
+        }
+      }
+    }
     if (existing_client_data_ && version_manager_ &&
         version_manager_->hasWorkspaceMappingIntent() && result.map) {
       const auto &intent = *version_manager_->getWorkspaceMappingIntent();
@@ -213,17 +245,10 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
         return;
       }
       if (!loaded_profile.hasZones() && intent.hasZones()) {
-        const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
-            zone_codecs_ ? nullptr
-                         : std::make_unique<IO::ZoneCodecRegistry>(
-                               IO::ZoneCodecRegistry::createDefault());
-        if (const auto *codecs =
-                zone_codecs_ ? zone_codecs_ : owned_default.get()) {
-          result.map->setZoneStore(
-              codecs->createEmptyStore(intent.zone_system_id));
-          loaded_profile.zone_system_id = intent.zone_system_id;
-          result.map->setFormatProfile(loaded_profile);
-        }
+        result.map->setZoneStore(
+            createEmptyZoneStore(zone_codecs_, intent.zone_system_id));
+        loaded_profile.zone_system_id = intent.zone_system_id;
+        result.map->setFormatProfile(loaded_profile);
       }
     }
     if (!result.warnings.empty()) {
@@ -274,18 +299,6 @@ void MapOperationHandler::notify(NotificationType type,
   }
 }
 
-void MapOperationHandler::handleConvertToServerId() {
-  if (conversion_handler_) {
-    conversion_handler_->convertToServerId();
-  }
-}
-
-void MapOperationHandler::handleConvertToClientId() {
-  if (conversion_handler_) {
-    conversion_handler_->convertToClientId();
-  }
-}
-
 void MapOperationHandler::handleSecondMapOpen(
     const std::filesystem::path &path) {
   spdlog::info("Opening second map: {}", path.string());
@@ -311,9 +324,14 @@ void MapOperationHandler::handleSecondMapOpen(
                          IO::ZoneCodecRegistry::createDefault());
   const auto *codecs = zone_codecs_ ? zone_codecs_ : owned_default.get();
   std::vector<std::string> probe_warnings;
-  const Domain::MapFormatProfile incoming_profile =
+  Domain::MapFormatProfile incoming_profile =
       IO::MapFormatDetector::probeFileHeaderAndSidecars(path, header_result,
                                                         *codecs, probe_warnings);
+  const auto pending_profile =
+      findPendingCreatedProfile(path, /*consume=*/false);
+  if (pending_profile.has_value()) {
+    incoming_profile = *pending_profile;
+  }
 
   // Check compatibility with current client and workspace mapping intent
   auto compat = checkMapCompatibility(map_items_major, map_items_minor,
@@ -327,6 +345,11 @@ void MapOperationHandler::handleSecondMapOpen(
     loadMapFromPath(path, current_client_index_);
   } else {
     // Incompatible -> show compatibility popup
+    if (compat.intent_mismatch) {
+      clearPendingCreatedProfile(path);
+    } else if (pending_profile.has_value()) {
+      trackCompatPopupProfile(path);
+    }
     spdlog::warn("Map is incompatible: {}", compat.error_message);
     compat.map_name = path.stem().string();
     spdlog::info("Showing compatibility popup...");
@@ -433,6 +456,7 @@ void MapOperationHandler::requestDeferredMapLoad(
   deferred_load_path_ = path;
   deferred_load_index_ = index;
   deferred_load_ignore_signatures_ = ignore_signatures;
+  compat_popup_profile_key_.clear();
 }
 
 void MapOperationHandler::processPendingMapLoad() {
@@ -444,9 +468,10 @@ void MapOperationHandler::processPendingMapLoad() {
                deferred_load_path_.string());
   deferred_load_pending_ = false;
 
-  // Now safe to load - we're outside the render frame
+  // Now safe to load - we're outside the render frame (Force Load bypasses
+  // re-entering handleSecondMapOpen compatibility check)
   handleOpenRecentMap(deferred_load_path_, deferred_load_index_,
-                      deferred_load_ignore_signatures_);
+                      deferred_load_ignore_signatures_, true);
 }
 
 } // namespace AppLogic

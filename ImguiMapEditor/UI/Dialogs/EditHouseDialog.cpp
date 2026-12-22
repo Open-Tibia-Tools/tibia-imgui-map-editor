@@ -5,19 +5,38 @@
 #include "Domain/House.h"
 #include "UI/Core/Theme.h"
 #include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <format>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::UI {
 namespace {
 
 constexpr const char *kPopupTitle = "Edit House###EditHouseDialog";
+
+bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    const unsigned char ca =
+        static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a[i])));
+    const unsigned char cb =
+        static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b[i])));
+    if (ca != cb) {
+      return false;
+    }
+  }
+  return true;
+}
 
 } // namespace
 
@@ -34,12 +53,24 @@ void EditHouseDialog::open(const Domain::ChunkedMap &map, uint32_t houseId) {
   editGuildhall_ = house->is_guildhall;
   editClientId_ = static_cast<int>(house->client_id);
   editBeds_ = static_cast<int>(house->beds);
+  pendingCloseTitle_.clear();
   shouldOpen_ = true;
+}
+
+void EditHouseDialog::reset() {
+  if (isOpen_) {
+    pendingCloseTitle_ = kPopupTitle;
+  }
+  shouldOpen_ = false;
+  isOpen_ = false;
+  originalId_ = 0;
+  nameBuf_[0] = '\0';
 }
 
 EditHouseResult EditHouseDialog::render(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history) {
   EditHouseResult result;
+  Utils::drainPendingPopupModalClose(pendingCloseTitle_);
   if (shouldOpen_) {
     ImGui::OpenPopup(kPopupTitle);
     shouldOpen_ = false;
@@ -151,7 +182,10 @@ EditHouseResult EditHouseDialog::render(
       ImGui::SameLine();
       ImGui::SetNextItemWidth(-1.0f);
       if (ImGui::InputInt("##house_beds", &editBeds_, 0, 0)) {
-        editBeds_ = std::max(0, editBeds_);
+        editBeds_ = std::clamp(editBeds_, -1, 999);
+      }
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Bed count (-1 = unset, 0+ = explicit XML count)");
       }
 
       ImGui::TableNextRow();
@@ -165,6 +199,24 @@ EditHouseResult EditHouseDialog::render(
     const uint32_t newId = static_cast<uint32_t>(std::max(1, editId_));
     const bool idChanged = (newId != originalId_);
     const bool idTaken = idChanged && (map->getHouse(newId) != nullptr);
+    const std::string trimmedName(trimAsciiWhitespace(nameBuf_));
+    const bool nameEmpty = trimmedName.empty();
+    bool duplicateName = false;
+    if (!nameEmpty) {
+      for (const auto &[hid, hptr] : map->getHouses()) {
+        if (hptr && hid != originalId_ &&
+            equalsIgnoreCaseAscii(hptr->name, trimmedName)) {
+          duplicateName = true;
+          break;
+        }
+      }
+    }
+
+    if (nameEmpty) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION
+                         " House name cannot be empty.");
+    }
     if (idTaken) {
       ImGui::TextColored(SemanticColors::DangerText(),
                          ICON_FA_TRIANGLE_EXCLAMATION
@@ -175,9 +227,13 @@ EditHouseResult EditHouseDialog::render(
                          ICON_FA_CIRCLE_INFO
                          " Changing house ID updates all assigned tiles.");
     }
+    if (duplicateName && !nameEmpty) {
+      ImGui::TextColored(SemanticColors::WarningText(),
+                         ICON_FA_TRIANGLE_EXCLAMATION
+                         " Another house already uses this name.");
+    }
 
-    const bool canSave = !idTaken;
-    const std::string trimmedName(trimAsciiWhitespace(nameBuf_));
+    const bool canSave = !idTaken && !nameEmpty;
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -206,7 +262,8 @@ EditHouseResult EditHouseDialog::render(
 
     const bool pressedEnter =
         canSave && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        ImGui::IsKeyPressed(ImGuiKey_Enter);
+        (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+         ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
     if (pressedSave || pressedEnter) {
       if (history) {
         history->beginOperation("Edit house",
@@ -228,7 +285,7 @@ EditHouseResult EditHouseDialog::render(
         house->town_id = static_cast<uint32_t>(std::max(0, editTownId_));
         house->is_guildhall = editGuildhall_;
         house->client_id = static_cast<uint32_t>(std::max(0, editClientId_));
-        house->beds = static_cast<uint32_t>(std::max(0, editBeds_));
+        house->beds = static_cast<int32_t>(std::clamp(editBeds_, -1, 999));
         map->markChanged();
       }
       if (history) {

@@ -35,6 +35,10 @@ public:
 
   void onActivated(const HardcodedPaletteContext &ctx) override;
   void onSessionUnbound() override;
+  void onMapSessionChanged() override;
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const override;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state,
+                              const Domain::ChunkedMap *map) override;
   void renderControls(const HardcodedPaletteContext &ctx,
                       bool horizontal) override;
   void renderBody(const HardcodedPaletteContext &ctx,
@@ -57,6 +61,8 @@ private:
   int32_t selectedTownFilter_ = -1; // -1 = All Towns, 0 = No Town, >0 = Town ID
   uint32_t selectedHouseId_ = 0;
   uint32_t pendingDeleteHouseId_ = 0;
+  bool houseExitMode_ = false;
+  bool pendingActiveHouseReset_ = false;
 
   EditHouseDialog editDialog_;
   ConfirmationDialog deleteConfirm_;

@@ -4,10 +4,12 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
+#include "Domain/Zones/IZoneStore.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
 #include "Services/Preview/PastePreviewProvider.h"
+#include "Services/TileMetadataTransfer.h"
 #include <algorithm>
 #include <functional>
 #include <unordered_map>
@@ -99,9 +101,15 @@ void EditorSession::deleteSelection() {
   }
 
   std::vector<Domain::Position> affected_positions;
+  std::vector<Domain::Position> deleted_ground_positions;
   affected_positions.reserve(groups.size());
-  for (const auto &[pos, _] : groups) {
+  for (const auto &[pos, group] : groups) {
     affected_positions.push_back(pos);
+    if (group.delete_ground) {
+      if (const Domain::Tile *t = map->getTile(pos); t && t->hasGround()) {
+        deleted_ground_positions.push_back(pos);
+      }
+    }
   }
 
   auto &history = getHistoryManager();
@@ -114,6 +122,9 @@ void EditorSession::deleteSelection() {
   for (const auto &pos : affected_positions) {
     history.recordTileBefore(pos, map->getTile(pos));
   }
+  if (!deleted_ground_positions.empty()) {
+    history.recordZonePositionsBefore(map, deleted_ground_positions);
+  }
 
   for (auto &[pos, group] : groups) {
     Domain::Tile *tile = map->getTile(pos);
@@ -123,6 +134,7 @@ void EditorSession::deleteSelection() {
 
     if (group.delete_ground && tile->hasGround()) {
       tile->removeGround();
+      Services::TileMetadata::clearGroundMetadata(*map, *tile);
     }
 
     if (!group.item_indices.empty()) {
@@ -145,6 +157,12 @@ void EditorSession::deleteSelection() {
     if (group.delete_spawn && tile->hasSpawn()) {
       tile->removeSpawn();
       map->notifySpawnChange(pos, false);
+    }
+  }
+
+  if (!deleted_ground_positions.empty()) {
+    if (auto *zone_store = map->getZoneStore()) {
+      zone_store->clearPositions(deleted_ground_positions);
     }
   }
 

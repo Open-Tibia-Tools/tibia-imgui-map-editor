@@ -130,8 +130,12 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
         }
 
         // When keyboard navigation focus is visible in a non-modal panel, let
-        // ImGui handle navigation and activation keys without triggering hotkeys.
-        if (io.NavVisible && isImGuiNavControlKey(key, mods)) {
+        // ImGui handle navigation and activation keys without triggering hotkeys
+        // (except Escape when cancelling active TownTempleBrush mode).
+        const bool cancel_town_temple =
+            (key == GLFW_KEY_ESCAPE) && brush_controller_ &&
+            brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush());
+        if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_town_temple) {
             return;
         }
     }
@@ -362,9 +366,10 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == SAVE) {
         if (on_save_) on_save_();
     }
-    // Selection
+    // Selection (cancel TownTempleBrush before clearing selection, Redux parity)
     else if (action == DESELECT) {
-        if (session && !session->isPasting() &&
+        if (!(brush_controller_ && brush_controller_->cancelTownTempleMode()) &&
+            session && !session->isPasting() &&
             !(map_panel_ && map_panel_->hasActiveInteraction())) {
             session->clearSelection();
         }
@@ -475,6 +480,8 @@ void HotkeyController::handleAction(const std::string& action) {
         view_settings_.show_zones = !view_settings_.show_zones;
     } else if (action == SHOW_TOWNS) {
         view_settings_.show_towns = !view_settings_.show_towns;
+    } else if (action == SHOW_WAYPOINTS) {
+        view_settings_.show_waypoints = !view_settings_.show_waypoints;
     }
 }
 

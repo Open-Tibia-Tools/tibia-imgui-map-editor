@@ -107,9 +107,39 @@ void PaletteWindowManager::setZonePanelRegistry(ZonePanelRegistry *zonePanels) {
 
 void PaletteWindowManager::setMapSession(
     Domain::ChunkedMap *map, Domain::History::HistoryManager *history) {
+  const bool mapChanged = (map_ != map);
   map_ = map;
   history_ = history;
+  if (mapChanged) {
+    for (auto &window : windows_) {
+      window->notifyMapSessionChanged();
+    }
+  }
   pushContextToWindows();
+}
+
+void PaletteWindowManager::saveMapSessionState(
+    Domain::MapBrushSessionState &out) const {
+  for (const auto &w : windows_) {
+    if (!w->isVisible()) w->saveMapSessionState(out);
+  }
+  for (const auto &w : windows_) {
+    if (w->isVisible()) w->saveInactiveHardcodedStates(out);
+  }
+  const PaletteWindow *visibleMru = nullptr;
+  for (const auto &w : windows_) {
+    if (!w->isVisible()) continue;
+    if (w->getInstanceId() == activeWindowId_) { visibleMru = w.get(); continue; }
+    w->saveActiveHardcodedState(out);
+  }
+  if (visibleMru) visibleMru->saveActiveHardcodedState(out);
+}
+
+void PaletteWindowManager::restoreMapSessionState(
+    const Domain::MapBrushSessionState &state) {
+  for (auto &window : windows_) {
+    window->restoreMapSessionState(state, map_);
+  }
 }
 
 void PaletteWindowManager::setNavigationCallback(
@@ -337,10 +367,6 @@ bool PaletteWindowManager::arePalettesVisible() const {
 bool PaletteWindowManager::isHardcodedPaletteAvailable(
     std::string_view hardcodedId) const noexcept {
   return isHardcodedPaletteAvailableForMap(hardcodedId, map_);
-}
-
-void PaletteWindowManager::openPaletteWindow(const std::string &paletteName) {
-  showOrFocusPalette(paletteName);
 }
 
 void PaletteWindowManager::togglePaletteWindow(const std::string &paletteName) {

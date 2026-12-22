@@ -13,6 +13,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "UI/Map/MapPanel.h"
 #include "Utils/ScopedFlag.h"
+#include <cctype>
 #include <nfd.hpp>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -244,12 +245,22 @@ void MapOperationHandler::handleSaveAllMaps() {
 
 void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
                                               uint32_t index,
-                                              bool ignore_signatures) {
+                                              bool ignore_signatures,
+                                              bool skip_compat_check) {
+  pruneCancelledCompatProfile();
   pending_map_path_ = path;
 
   std::error_code ec;
   if (std::filesystem::is_directory(path, ec)) {
     handleOpenSecMapDirect(path, index);
+    return;
+  }
+
+  // When a client/workspace is already loaded, route OTBM recent-map opens
+  // through handleSecondMapOpen() so pre-load items & workspace intent checks
+  // match File -> Open (unless explicitly bypassed by Force Load).
+  if (existing_client_data_ && !ignore_signatures && !skip_compat_check) {
+    handleSecondMapOpen(path);
     return;
   }
 
@@ -378,8 +389,108 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
   }
 }
 
-// handleProjectConfigConfirmed() removed - legacy ProjectConfigDialog flow no
-// longer used
+void MapOperationHandler::handleConvertToServerId() {
+  if (conversion_handler_) {
+    conversion_handler_->convertToServerId();
+  }
+}
+
+void MapOperationHandler::handleConvertToClientId() {
+  if (conversion_handler_) {
+    conversion_handler_->convertToClientId();
+  }
+}
+
+namespace {
+
+std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
+  std::error_code ec;
+  auto norm = std::filesystem::weakly_canonical(path, ec);
+  if (ec || norm.empty()) {
+    norm = path.lexically_normal();
+  }
+  std::string key = IO::fromUtf8Path(norm);
+#ifdef _WIN32
+  for (char &c : key) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+#endif
+  return key;
+}
+
+} // namespace
+
+void MapOperationHandler::recordPendingCreatedProfile(
+    const std::filesystem::path &path,
+    const Domain::MapFormatProfile &profile) {
+  pruneCancelledCompatProfile();
+  std::error_code ec_time, ec_size;
+  const auto mtime = std::filesystem::last_write_time(path, ec_time);
+  const auto size = std::filesystem::file_size(path, ec_size);
+  if (ec_time || ec_size) {
+    return;
+  }
+  const std::string key = normalizeCreatedProfileKey(path);
+  pending_created_profiles_[key] = PendingCreatedProfile{profile, mtime, size};
+  if (compat_popup_profile_key_ == key) {
+    compat_popup_profile_key_.clear();
+  }
+}
+
+std::optional<Domain::MapFormatProfile>
+MapOperationHandler::findPendingCreatedProfile(
+    const std::filesystem::path &path, bool consume) {
+  pruneCancelledCompatProfile();
+  if (pending_created_profiles_.empty()) {
+    return std::nullopt;
+  }
+  const std::string key = normalizeCreatedProfileKey(path);
+  auto it = pending_created_profiles_.find(key);
+  if (it == pending_created_profiles_.end()) {
+    return std::nullopt;
+  }
+  std::error_code ec_time, ec_size;
+  const auto mtime = std::filesystem::last_write_time(path, ec_time);
+  const auto size = std::filesystem::file_size(path, ec_size);
+  if (ec_time || ec_size || mtime != it->second.last_write_time ||
+      size != it->second.file_size) {
+    pending_created_profiles_.erase(it);
+    if (compat_popup_profile_key_ == key) {
+      compat_popup_profile_key_.clear();
+    }
+    return std::nullopt;
+  }
+  const Domain::MapFormatProfile profile = it->second.profile;
+  if (consume) {
+    pending_created_profiles_.erase(it);
+    if (compat_popup_profile_key_ == key) {
+      compat_popup_profile_key_.clear();
+    }
+  }
+  return profile;
+}
+
+void MapOperationHandler::clearPendingCreatedProfile(
+    const std::filesystem::path &path) {
+  const std::string key = normalizeCreatedProfileKey(path);
+  pending_created_profiles_.erase(key);
+  if (compat_popup_profile_key_ == key) {
+    compat_popup_profile_key_.clear();
+  }
+}
+
+void MapOperationHandler::trackCompatPopupProfile(
+    const std::filesystem::path &path) {
+  compat_popup_profile_key_ = normalizeCreatedProfileKey(path);
+}
+
+void MapOperationHandler::pruneCancelledCompatProfile() {
+  if (!compat_popup_profile_key_.empty() && !compatibility_popup_.isOpen() &&
+      !deferred_load_pending_) {
+    pending_created_profiles_.erase(compat_popup_profile_key_);
+    compat_popup_profile_key_.clear();
+  }
+}
 
 } // namespace AppLogic
 } // namespace MapEditor

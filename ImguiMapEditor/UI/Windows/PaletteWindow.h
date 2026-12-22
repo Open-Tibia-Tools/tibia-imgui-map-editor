@@ -61,6 +61,12 @@ public:
   void setCrossPaletteBrushes(std::span<const PaletteCrossBrushEntry> brushes,
                               uint64_t version);
   void clearSessionPointers();
+  void notifyMapSessionChanged();
+  void saveInactiveHardcodedStates(Domain::MapBrushSessionState &out) const;
+  void saveActiveHardcodedState(Domain::MapBrushSessionState &out) const;
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state,
+                              const Domain::ChunkedMap *map);
 
   bool selectDynamicPalette(const std::string &paletteName);
   bool selectHardcodedPalette(std::string_view hardcodedId);
@@ -88,6 +94,7 @@ private:
   void renderDynamicBody(bool useHorizontalLayout, float controlsPanelWidth);
   void renderHardcodedBody(IHardcodedPalette &hp, bool useHorizontalLayout,
                            float controlsPanelWidth);
+  void renderHardcodedModals();
   void ensureValidSelection();
   void refreshTilesetList();
   void selectTileset(size_t index);

@@ -4,13 +4,14 @@
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
 #include <cstdint>
+#include <memory>
 
 namespace MapEditor::UI {
 
 /**
- * Hardcoded "Zone" palette hosting the pluggable ZonePanelRegistry
- * (Canary / TFS / future zone systems). Uses the app-scoped registry from
- * HardcodedPaletteContext when wired (fallback local registry for isolated tests).
+ * Hardcoded "Zone" palette hosting a per-window cloned ZonePanelRegistry
+ * (Canary / TFS / future zone systems) so multi-window palettes keep isolated
+ * modal and UI state while honoring custom registrations.
  */
 class ZonePaletteView final : public IHardcodedPalette {
 public:
@@ -26,6 +27,10 @@ public:
 
   void onActivated(const HardcodedPaletteContext &ctx) override;
   void onSessionUnbound() override;
+  void onMapSessionChanged() override;
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const override;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state,
+                              const Domain::ChunkedMap *map) override;
   void renderControls(const HardcodedPaletteContext &ctx,
                       bool horizontal) override;
   void renderBody(const HardcodedPaletteContext &ctx,
@@ -35,18 +40,18 @@ public:
   void renderFooter(const HardcodedPaletteContext &ctx) override;
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
-  [[nodiscard]] uint16_t getActiveZoneId() const noexcept {
-    return activeZoneId_;
-  }
-
 private:
+  friend struct PaletteModalDrainTestAccess;
+
+  [[nodiscard]] ZonePanelRegistry &
+  ensureRegistry(const HardcodedPaletteContext &ctx) const;
   [[nodiscard]] IZonePanelView *
   resolveView(const HardcodedPaletteContext &ctx) const;
   [[nodiscard]] static ZonePanelContext
   buildPanelContext(const HardcodedPaletteContext &ctx);
 
-  mutable ZonePanelRegistry fallbackRegistry_;
-  mutable ZonePanelRegistry *lastRegistry_ = nullptr;
+  mutable std::unique_ptr<ZonePanelRegistry> ownedRegistry_;
+  mutable const ZonePanelRegistry *clonedFromRegistry_ = nullptr;
   uint16_t activeZoneId_ = 0;
 };
 

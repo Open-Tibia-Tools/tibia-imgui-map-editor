@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Domain/Position.h"
 #include <cstdint>
 #include <functional>
+#include <string>
 
 namespace MapEditor {
 
@@ -33,7 +33,7 @@ class EditTownDialog {
 public:
   void openCreate(const Domain::ChunkedMap &map);
   void openEdit(const Domain::ChunkedMap &map, uint32_t townId);
-  void cancelPick(Brushes::BrushController *brushController);
+  void reset(Brushes::BrushController *brushController = nullptr);
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
   [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
 
@@ -43,6 +43,11 @@ public:
                         const std::function<void(int, const std::string &)> &onNotify);
 
 private:
+  friend struct PaletteModalDrainTestAccess;
+
+  void startPickFromMap(
+      Brushes::BrushController *brushController,
+      const std::function<void(int, const std::string &)> &onNotify);
   void commitSave(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *history,
                   bool updateHouses, EditTownResult &result);
@@ -63,6 +68,9 @@ private:
   int editX_ = 0;
   int editY_ = 0;
   int editZ_ = 7;
+  uint64_t pickGeneration_ = 0;
+  std::string pendingCloseTitle_;
+  std::string pendingCloseIdWarningTitle_;
 };
 
 } // namespace UI

@@ -166,6 +166,7 @@ private:
   // Tab renderers
   void renderEditorTab();
   void renderTypographySection();
+  void renderBrushesSection();
   void renderSelectionSection();
   void renderPaletteTooltipSection();
   void renderIngamePreviewSection();

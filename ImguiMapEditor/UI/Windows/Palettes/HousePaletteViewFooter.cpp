@@ -69,7 +69,7 @@ void HousePaletteView::requestDeleteHouse(const HardcodedPaletteContext &ctx,
   const std::string msg =
       std::format("Delete house '{}' (#{})?\nThis will clear {} tile(s) and its exit.",
                   displayName, house->id, tileCount);
-  deleteConfirm_.show("Delete House", msg, ICON_FA_TRASH " Delete");
+  deleteConfirm_.show("Delete House", msg, ICON_FA_TRASH " Delete", true);
 }
 
 float HousePaletteView::footerHeight(
@@ -192,6 +192,22 @@ void HousePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     ctx.map->cleanAndRemoveHouse(delId);
     if (ctx.history) {
       ctx.history->endOperation(ctx.map);
+    }
+    if (ctx.brushController) {
+      bool resetBrush = false;
+      if (auto *hb = ctx.brushController->getHouseBrush();
+          hb && hb->getHouseId() == delId) {
+        hb->setHouseId(0);
+        resetBrush = true;
+      }
+      if (auto *heb = ctx.brushController->getHouseExitBrush();
+          heb && heb->getHouseId() == delId) {
+        heb->setHouseId(0);
+        resetBrush = true;
+      }
+      if (resetBrush) {
+        ctx.brushController->invalidatePreview();
+      }
     }
     if (selectedHouseId_ == delId) {
       selectedHouseId_ = 0;

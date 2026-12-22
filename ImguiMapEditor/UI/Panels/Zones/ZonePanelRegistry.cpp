@@ -37,6 +37,16 @@ ZonePanelRegistry::find(std::string_view system_id) const noexcept {
   return nullptr;
 }
 
+std::unique_ptr<ZonePanelRegistry> ZonePanelRegistry::clone() const {
+  auto copy = std::make_unique<ZonePanelRegistry>();
+  for (const auto &v : views_) {
+    if (v) {
+      copy->registerView(v->clone());
+    }
+  }
+  return copy;
+}
+
 ZonePanelRegistry ZonePanelRegistry::createDefault() {
   ZonePanelRegistry reg;
   reg.registerView(std::make_unique<CanaryZonePanelView>());

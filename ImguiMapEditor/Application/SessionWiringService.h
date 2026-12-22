@@ -17,6 +17,12 @@ class EditorSession;
 namespace Domain {
 class ChunkedMap;
 } // namespace Domain
+namespace Brushes {
+class BrushController;
+} // namespace Brushes
+namespace UI {
+class PaletteWindowManager;
+} // namespace UI
 namespace Services {
 class ClientDataService;
 class SpriteManager;
@@ -53,6 +59,14 @@ public:
                 std::unique_ptr<Services::SpriteManager> sprite_manager,
                 const std::filesystem::path &map_path,
                 AppLogic::MapOperationHandler *map_operations);
+
+  static void handleTabSessionSwitch(
+      AppLogic::EditorSession *old_session,
+      AppLogic::EditorSession *new_session,
+      Brushes::BrushController *brush_controller,
+      UI::PaletteWindowManager *palette_window_manager,
+      Rendering::RenderingManager *rendering_manager,
+      Services::ClientDataService *client_data);
 
 private:
   Context ctx_;

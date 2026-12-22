@@ -7,6 +7,7 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/HouseMetrics.h"
+#include "Domain/MapBrushSessionState.h"
 #include "UI/Core/Theme.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/PaletteEntityCard.h"
@@ -55,14 +56,18 @@ bool hasValidPos(const Domain::Position &pos) noexcept {
   return pos.x > 0 && pos.y > 0;
 }
 
-bool isHouseBrushActive(const Brushes::BrushController *bc) noexcept {
-  return bc && bc->getCurrentBrush() &&
-         bc->getCurrentBrush()->getType() == Brushes::BrushType::House;
-}
-
-bool isHouseExitBrushActive(const Brushes::BrushController *bc) noexcept {
-  return bc && bc->getCurrentBrush() &&
-         bc->getCurrentBrush()->getType() == Brushes::BrushType::HouseExit;
+std::string formatWithCommas(uint32_t value) {
+  const std::string raw = std::to_string(value);
+  std::string out;
+  out.reserve(raw.size() + raw.size() / 3);
+  const size_t len = raw.size();
+  for (size_t i = 0; i < len; ++i) {
+    if (i > 0 && ((len - i) % 3) == 0) {
+      out.push_back(',');
+    }
+    out.push_back(raw[i]);
+  }
+  return out;
 }
 
 } // namespace
@@ -70,20 +75,56 @@ bool isHouseExitBrushActive(const Brushes::BrushController *bc) noexcept {
 const char *HousePaletteView::icon() const noexcept { return ICON_FA_HOUSE; }
 
 void HousePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
-  if (selectedHouseId_ != 0 && ctx.onActiveHouseChanged) {
-    ctx.onActiveHouseChanged(selectedHouseId_);
+  pendingActiveHouseReset_ = false;
+  if (selectedHouseId_ != 0 && ctx.map &&
+      ctx.map->getHouse(selectedHouseId_) != nullptr) {
+    selectHouse(ctx, selectedHouseId_, true, houseExitMode_);
+    return;
+  }
+  if (ctx.onActiveHouseChanged) {
+    ctx.onActiveHouseChanged(0);
+  }
+  if (ctx.brushController && ctx.brushController->hasBrush()) {
+    ctx.brushController->clearBrush();
   }
 }
 
-void HousePaletteView::onSessionUnbound() {
+void HousePaletteView::onMapSessionChanged() {
+  filterBuffer_[0] = '\0';
   selectedTownFilter_ = -1;
   selectedHouseId_ = 0;
   pendingDeleteHouseId_ = 0;
+  houseExitMode_ = false;
+  pendingActiveHouseReset_ = true;
+  editDialog_.reset();
+  deleteConfirm_.reset();
   cachedMap_ = nullptr;
   cachedRevision_ = 0;
   cachedSqm_.clear();
   cachedFallbackSqm_.clear();
 }
+
+void HousePaletteView::saveMapSessionState(
+    Domain::MapBrushSessionState &out) const {
+  if (selectedHouseId_ != 0) {
+    out.house_id = selectedHouseId_;
+    out.house_exit_mode = houseExitMode_;
+  }
+}
+
+void HousePaletteView::restoreMapSessionState(
+    const Domain::MapBrushSessionState &state, const Domain::ChunkedMap *map) {
+  if (map && state.house_id != 0 && map->getHouse(state.house_id) != nullptr) {
+    selectedHouseId_ = state.house_id;
+    houseExitMode_ = state.house_exit_mode;
+    pendingActiveHouseReset_ = false;
+  } else {
+    selectedHouseId_ = 0;
+    houseExitMode_ = false;
+  }
+}
+
+void HousePaletteView::onSessionUnbound() { onMapSessionChanged(); }
 
 size_t HousePaletteView::getCachedSqm(const Domain::ChunkedMap &map,
                                       const Domain::House &house) const {
@@ -117,6 +158,10 @@ void HousePaletteView::selectHouse(const HardcodedPaletteContext &ctx,
                                    uint32_t houseId, bool activateBrush,
                                    bool exitMode) {
   selectedHouseId_ = houseId;
+  pendingActiveHouseReset_ = false;
+  if (activateBrush) {
+    houseExitMode_ = exitMode;
+  }
   if (ctx.brushController) {
     if (auto *hb = ctx.brushController->getHouseBrush()) {
       hb->setHouseId(houseId);
@@ -139,6 +184,12 @@ void HousePaletteView::selectHouse(const HardcodedPaletteContext &ctx,
 
 void HousePaletteView::renderControls(const HardcodedPaletteContext &ctx,
                                       bool /*horizontal*/) {
+  if (pendingActiveHouseReset_) {
+    pendingActiveHouseReset_ = false;
+    if (ctx.onActiveHouseChanged) {
+      ctx.onActiveHouseChanged(0);
+    }
+  }
   ImGui::SetNextItemWidth(-1);
   if (ctx.map) {
     std::string townLabel = "All Towns";
@@ -301,9 +352,56 @@ void HousePaletteView::renderBody(const HardcodedPaletteContext &ctx,
 
           const std::string idxText = std::format("#{}", i + 1);
           const std::string subId = std::format("ID: {}", house->id);
-          const std::string subRent = std::format("Rent: {} gp", house->rent);
-          const std::string rightMeta =
-              std::format("({} sqm)", getCachedSqm(*ctx.map, *house));
+          const std::string formattedRent = formatWithCommas(house->rent);
+          const std::string subRent =
+              std::format("Rent: {} gp", formattedRent);
+          const size_t walkableSqm = getCachedSqm(*ctx.map, *house);
+          const std::string rightMeta = std::format("({} sqm)", walkableSqm);
+
+          if (hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+            ImGui::BeginTooltip();
+            const std::string tipTitle = std::format(
+                "{} {} (#{})", house->is_guildhall ? "[GH]" : "[House]",
+                house->name.empty() ? "Unnamed House" : house->name, house->id);
+            ImGui::TextUnformatted(tipTitle.c_str());
+            std::string townName = "No Town";
+            if (house->town_id > 0) {
+              if (const auto *town = ctx.map->getTown(house->town_id)) {
+                townName = town->name.empty()
+                               ? std::format("Town {}", town->id)
+                               : town->name;
+              } else {
+                townName = std::format("Town {} (missing)", house->town_id);
+              }
+            }
+            const std::string townLine = std::format("Town: {}", townName);
+            ImGui::TextUnformatted(townLine.c_str());
+            const std::string sizeLine =
+                (house->tiles.size() != walkableSqm)
+                    ? std::format("Size: {} sqm ({} tiles)", walkableSqm,
+                                  house->tiles.size())
+                    : std::format("Size: {} sqm", walkableSqm);
+            ImGui::TextUnformatted(sizeLine.c_str());
+            const std::string rentLine =
+                std::format("Rent: {} gp", formattedRent);
+            ImGui::TextUnformatted(rentLine.c_str());
+            if (house->beds >= 0) {
+              const std::string bedsLine = std::format("Beds: {}", house->beds);
+              ImGui::TextUnformatted(bedsLine.c_str());
+            }
+            if (hasValidPos(house->entry_position)) {
+              const std::string exitLine = std::format(
+                  "Exit: ({}, {}, {})", house->entry_position.x,
+                  house->entry_position.y, house->entry_position.z);
+              ImGui::TextUnformatted(exitLine.c_str());
+            } else {
+              ImGui::TextDisabled("Exit: Not set");
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled(
+                "Double-click to go to house | Right-click for actions");
+            ImGui::EndTooltip();
+          }
 
           drawPaletteEntityCard(
               dl,

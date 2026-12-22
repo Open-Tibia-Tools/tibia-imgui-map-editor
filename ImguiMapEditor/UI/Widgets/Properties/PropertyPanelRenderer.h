@@ -1,6 +1,7 @@
 #pragma once
 #include "PropertyWidgets.h"
 #include <cstdint>
+#include <functional>
 
 namespace MapEditor {
 namespace Domain {
@@ -81,6 +82,14 @@ public:
   }
 
   /**
+   * Optional callback invoked right before applyChangesToContext() mutates
+   * the active item/spawn/creature (e.g., to record HistoryManager snapshots).
+   */
+  void setBeforeApplyCallback(std::function<void()> cb) {
+    before_apply_cb_ = std::move(cb);
+  }
+
+  /**
    * Get current panel type.
    */
   PanelType getCurrentPanelType() const { return panel_type_; }
@@ -139,6 +148,7 @@ private:
     int tele_x = 0, tele_y = 0, tele_z = 0;
     int direction = 0;
     int spawn_radius = 1;
+    int spawn_npc_radius = 0;
     int spawn_time = 60;
     char text[4096] = {0};
     OutfitEdit outfit;
@@ -150,6 +160,7 @@ private:
   bool dirty_ = false;
   bool just_applied_ = false;
   int apply_flash_frames_ = 0;
+  std::function<void()> before_apply_cb_;
 };
 
 } // namespace MapEditor::UI::Properties

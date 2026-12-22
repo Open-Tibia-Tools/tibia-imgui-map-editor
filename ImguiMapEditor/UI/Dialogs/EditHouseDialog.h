@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace MapEditor {
 
@@ -25,6 +26,7 @@ struct EditHouseResult {
 class EditHouseDialog {
 public:
   void open(const Domain::ChunkedMap &map, uint32_t houseId);
+  void reset();
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
 
   EditHouseResult render(Domain::ChunkedMap *map,
@@ -41,6 +43,7 @@ private:
   bool editGuildhall_ = false;
   int editClientId_ = 0;
   int editBeds_ = 0;
+  std::string pendingCloseTitle_;
 };
 
 } // namespace UI

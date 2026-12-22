@@ -182,13 +182,13 @@ bool MapPropertiesPanel::render(State &state) {
   renderSidecarField("House File:", "##housefile", state.house_file,
                      "External XML file for house data (e.g., map-house.xml)");
   renderSidecarField("Spawn File:", "##spawnfile", state.spawn_file,
-                     "External XML file for OTBM v1-v4 spawns (e.g., map-spawn.xml)");
+                     "External XML file for Unified spawns (e.g., map-spawn.xml)");
   renderSidecarField("Monster File:", "##monsterfile", state.monster_file,
-                     "External XML file for OTBM v5 monster spawns (e.g., map-monster.xml)");
+                     "External XML file for Split monster spawns (e.g., map-monster.xml)");
   renderSidecarField("NPC File:", "##npcfile", state.npc_file,
-                     "External XML file for OTBM v5 NPC spawns (e.g., map-npc.xml)");
+                     "External XML file for Split NPC spawns (e.g., map-npc.xml)");
   renderSidecarField("Zone File:", "##zonefile", state.zone_file,
-                     "External XML file for OTBM v5 zones (e.g., map-zones.xml)");
+                     "External XML file for Canary zones (e.g., map-zones.xml)");
   renderSidecarField("Waypoint File:", "##waypointfile", state.waypoint_file,
                      "External XML file for waypoints (e.g., map-waypoint.xml)");
 

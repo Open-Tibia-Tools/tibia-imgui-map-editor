@@ -65,6 +65,14 @@ SHOW_CREATURES = { key = "F" }
 SHOW_HOUSES = { key = "H", mods = ["Ctrl"] }
 SHOW_SPAWNS = { key = "S" }
 SHOW_SPECIAL = { key = "E" }
+SHOW_TECHNICAL_ITEMS = { key = "T", mods = ["Shift"] }
+SHOW_WAYPOINTS = { key = "W", mods = ["Shift"] }
+SHOW_ZONES = { key = "Z", mods = ["Shift"] }
+
+[bindings.palette]
+PALETTE_HOUSE = { key = "H" }
+PALETTE_TOWN = { key = "T" }
+PALETTE_WAYPOINT = { key = "W" }
 
 [bindings.preview]
 SHOW_BROWSE_TILE = { key = "B", mods = ["Ctrl"] }
@@ -85,7 +93,9 @@ GHOST_HIGHER_FLOORS = { key = "L", mods = ["Ctrl"] }
 GHOST_ITEMS = { key = "G" }
 GHOST_LOWER_FLOORS = { key = "L", mods = ["Ctrl", "Shift"] }
 SHOW_ALL_FLOORS = { key = "W", mods = ["Ctrl"] }
+SHOW_AS_MINIMAP = { key = "E", mods = ["Shift"] }
 SHOW_GRID = { key = "G", mods = ["Shift"] }
+SHOW_LIGHTING = { key = "L", mods = ["Shift"] }
 SHOW_SHADE = { key = "F9" }
 ZOOM_IN = { key = "+", mods = ["Ctrl"] }
 ZOOM_OUT = { key = "-", mods = ["Ctrl"] }

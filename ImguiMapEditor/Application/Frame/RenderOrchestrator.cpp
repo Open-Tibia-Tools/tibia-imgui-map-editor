@@ -4,6 +4,7 @@
 #include "Application/DialogContainer.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Brushes/BrushController.h"
 #include "Controllers/StartupController.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/ImGuiBackend.h"
@@ -12,6 +13,7 @@
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/MainWindow.h"
+#include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -34,6 +36,7 @@
 #include <glad/glad.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <span>
 #include <vector>
 
 // ImGuiToast integration
@@ -85,6 +88,22 @@ void RenderOrchestrator::render(Context &ctx) {
     }
 
     auto *current_map = session ? session->getMap() : nullptr;
+
+    // Derive active house highlight ID live from active House/HouseExit brush (Redux parity)
+    if (ctx.rendering_manager) {
+      uint32_t active_house_id = 0;
+      if (ctx.brush_controller) {
+        if (const auto *brush = ctx.brush_controller->getCurrentBrush()) {
+          if (brush->getType() == Brushes::BrushType::House) {
+            active_house_id = ctx.brush_controller->getHouseBrush()->getHouseId();
+          } else if (brush->getType() == Brushes::BrushType::HouseExit) {
+            active_house_id =
+                ctx.brush_controller->getHouseExitBrush()->getHouseId();
+          }
+        }
+      }
+      ctx.rendering_manager->setCurrentHouseId(active_house_id);
+    }
 
     // Render main window (Editor only now)
     ctx.main_window->renderEditor(current_map, ctx.rendering_manager,
@@ -214,6 +233,45 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
       {ctx.tab_manager, ctx.version_manager->getClientData(),
        ctx.rendering_manager, // Pass rendering_manager instead of renderer
        &dialogs.cleanup_confirm});
+
+  // Spawn Validator window (Map -> Validate Spawns...)
+  {
+    auto *active = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (!active || !active->getMap()) {
+      if (dialogs.spawn_validator_dialog.isOpen()) {
+        dialogs.spawn_validator_dialog.detachMap();
+        dialogs.spawn_validator_dialog.close();
+      }
+    } else if (dialogs.spawn_validator_dialog.isOpen()) {
+      UI::SpawnValidatorDialog::Context sv_ctx{
+          .map = active->getMap(),
+          .history = &active->getHistoryManager(),
+          .client_data =
+              ctx.version_manager ? ctx.version_manager->getClientData() : nullptr,
+          .on_jump_to_pos = [mp = ctx.map_panel](const Domain::Position &pos) {
+            if (mp) mp->setCameraCenter(pos.x, pos.y, pos.z);
+          },
+          .on_edit_spawn = [mw = ctx.main_window](Domain::Spawn *spawn,
+                                                  const Domain::Position &pos) {
+            if (mw && spawn) mw->openSpawnPropertiesDialog(spawn, pos);
+          },
+          .on_edit_creature = [mw = ctx.main_window](Domain::Creature *creature,
+                                                     const std::string &name,
+                                                     const Domain::Position &pos) {
+            if (mw && creature) mw->openCreaturePropertiesDialog(creature, name, pos);
+          },
+          .on_tiles_mutated = [active](std::span<const Domain::Position> positions) {
+            if (active && !positions.empty()) {
+              active->notifyTilesMutated(positions);
+            }
+          },
+          .on_notify = [](int type, const std::string &msg) {
+            Presentation::showNotification(type, msg);
+          },
+      };
+      dialogs.spawn_validator_dialog.render(sv_ctx);
+    }
+  }
 
   // Advanced Search dialog (Ctrl+F)
   if (ctx.advanced_search_dialog) {

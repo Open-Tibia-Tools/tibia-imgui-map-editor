@@ -25,6 +25,7 @@
 #include "Services/ViewSettings.h"
 #include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -134,6 +135,13 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
     auto *session = ctx.tab_manager->getActiveSession();
     if (session && session->getMap()) {
       ctx.map_properties->show(session->getMap());
+    }
+  });
+
+  ctx.menu_bar->setValidateSpawnsCallback([ctx]() {
+    auto *session = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (session && session->getMap() && ctx.spawn_validator) {
+      ctx.spawn_validator->open(true);
     }
   });
 
@@ -385,6 +393,13 @@ void CallbackMediator::wireCleanupCallbacks(Context &ctx) {
     auto *session = ctx.tab_manager->getActiveSession();
     if (session && session->getMap() && ctx.trigger_invalid_zones_cleanup) {
       ctx.trigger_invalid_zones_cleanup();
+    }
+  });
+
+  ctx.menu_bar->setClearInvalidHousesCallback([ctx]() {
+    auto *session = ctx.tab_manager->getActiveSession();
+    if (session && session->getMap() && ctx.trigger_invalid_houses_cleanup) {
+      ctx.trigger_invalid_houses_cleanup();
     }
   });
 }

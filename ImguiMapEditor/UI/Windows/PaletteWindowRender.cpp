@@ -210,7 +210,6 @@ void PaletteWindow::renderHardcodedBody(IHardcodedPalette &hp,
       }
     }
     ImGui::EndChild();
-    hp.renderModals(hardcodedCtx_);
     return;
   }
   renderPaletteSwitcher();
@@ -226,11 +225,69 @@ void PaletteWindow::renderHardcodedBody(IHardcodedPalette &hp,
   if (footerH > 0.0f) {
     hp.renderFooter(hardcodedCtx_);
   }
-  hp.renderModals(hardcodedCtx_);
+}
+
+void PaletteWindow::notifyMapSessionChanged() {
+  for (auto &hp : hardcodedPalettes_) {
+    if (hp) {
+      hp->onMapSessionChanged();
+    }
+  }
+}
+
+void PaletteWindow::saveInactiveHardcodedStates(
+    Domain::MapBrushSessionState &out) const {
+  for (const auto &hp : hardcodedPalettes_) {
+    if (hp && hp->id() != activeHardcodedId_) {
+      hp->saveMapSessionState(out);
+    }
+  }
+}
+
+void PaletteWindow::saveActiveHardcodedState(
+    Domain::MapBrushSessionState &out) const {
+  if (activeHardcodedId_.empty()) {
+    return;
+  }
+  if (const auto *hp = findHardcoded(activeHardcodedId_)) {
+    hp->saveMapSessionState(out);
+  }
+}
+
+void PaletteWindow::saveMapSessionState(
+    Domain::MapBrushSessionState &out) const {
+  saveInactiveHardcodedStates(out);
+  saveActiveHardcodedState(out);
+}
+
+void PaletteWindow::restoreMapSessionState(
+    const Domain::MapBrushSessionState &state, const Domain::ChunkedMap *map) {
+  for (auto &hp : hardcodedPalettes_) {
+    if (hp) {
+      hp->restoreMapSessionState(state, map);
+    }
+  }
+}
+
+void PaletteWindow::renderHardcodedModals() {
+  ImGui::PushID(static_cast<int>(instanceId_));
+  for (auto &hp : hardcodedPalettes_) {
+    if (!hp) {
+      continue;
+    }
+    ImGui::PushID(hp->id().data(), hp->id().data() + hp->id().size());
+    hp->renderModals(hardcodedCtx_);
+    ImGui::PopID();
+  }
+  ImGui::PopID();
 }
 
 bool PaletteWindow::render() {
-  if (!visible_ || !initialized_) {
+  if (!initialized_) {
+    return true;
+  }
+  if (!visible_) {
+    renderHardcodedModals();
     return true;
   }
 
@@ -259,6 +316,8 @@ bool PaletteWindow::render() {
     }
   }
   ImGui::End();
+
+  renderHardcodedModals();
 
   if (!windowOpen) {
     visible_ = false;

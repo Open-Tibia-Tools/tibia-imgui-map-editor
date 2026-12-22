@@ -224,6 +224,10 @@ void BrushesPanel::Render() {
         selected_brush_ = 8;
         if (controller_) {
           controller_->activateHouseBrush();
+          if (palette_manager_ && controller_->getHouseBrush() &&
+              controller_->getHouseBrush()->getHouseId() == 0) {
+            palette_manager_->showOrFocusPalette("hardcoded:house");
+          }
         }
       },
       " House");
@@ -238,6 +242,10 @@ void BrushesPanel::Render() {
         selected_brush_ = 9;
         if (controller_) {
           controller_->activateWaypointBrush();
+          if (palette_manager_ && controller_->getWaypointBrush() &&
+              controller_->getWaypointBrush()->getWaypointName().empty()) {
+            palette_manager_->showOrFocusPalette("hardcoded:waypoint");
+          }
         }
       },
       " Waypoint");
@@ -250,6 +258,10 @@ void BrushesPanel::Render() {
         selected_brush_ = 10;
         if (controller_) {
           controller_->activateHouseExitBrush();
+          if (palette_manager_ && controller_->getHouseExitBrush() &&
+              controller_->getHouseExitBrush()->getHouseId() == 0) {
+            palette_manager_->showOrFocusPalette("hardcoded:house");
+          }
         }
       },
       " Exit");

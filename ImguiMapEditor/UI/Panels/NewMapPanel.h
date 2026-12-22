@@ -4,6 +4,7 @@
 #include "Services/ClientVersionRegistry.h"
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -50,10 +51,12 @@ public:
 
 private:
   void refreshCachedClients();
+  void refreshZoneSystemOptions();
   bool renderClientVersionCombo(State &state);
 
   Services::ClientVersionRegistry *registry_ = nullptr;
   std::vector<ConfiguredClientOption> cached_clients_;
+  std::vector<std::pair<std::string, std::string>> zone_system_options_;
   std::string name_buffer_{"Untitled"};
   bool size_touched_ = false;
 };

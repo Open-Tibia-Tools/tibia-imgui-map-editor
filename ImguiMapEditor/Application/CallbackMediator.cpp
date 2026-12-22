@@ -10,6 +10,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
+#include "SessionWiringService.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/MainWindow.h"
@@ -431,14 +432,12 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
                               ctx.version_manager->getSpriteManager());
       ctx.browse_tile->setSelection(&session->getSelectionService());
       ctx.browse_tile->setSession(session);
-
-      // Initialize brush controller with session's map and history manager
-      if (ctx.brush_controller) {
-        ctx.brush_controller->initialize(session->getMap(),
-                                         &session->getHistoryManager(),
-                                         ctx.version_manager->getClientData());
-      }
     }
+
+    SessionWiringService::handleTabSessionSwitch(
+        old_session, session, ctx.brush_controller, ctx.palette_window_manager,
+        ctx.rendering_manager,
+        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(

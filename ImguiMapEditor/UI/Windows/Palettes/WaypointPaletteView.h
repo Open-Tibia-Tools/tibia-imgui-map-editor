@@ -26,7 +26,12 @@ public:
     return "W";
   }
 
+  void onActivated(const HardcodedPaletteContext &ctx) override;
   void onSessionUnbound() override;
+  void onMapSessionChanged() override;
+  void saveMapSessionState(Domain::MapBrushSessionState &out) const override;
+  void restoreMapSessionState(const Domain::MapBrushSessionState &state,
+                              const Domain::ChunkedMap *map) override;
   void renderControls(const HardcodedPaletteContext &ctx,
                       bool horizontal) override;
   void renderBody(const HardcodedPaletteContext &ctx,
@@ -37,6 +42,8 @@ public:
   void renderModals(const HardcodedPaletteContext &ctx) override;
 
 private:
+  friend struct PaletteModalDrainTestAccess;
+
   void selectWaypoint(const HardcodedPaletteContext &ctx,
                       const std::string &name, bool activateBrush);
   void requestDeleteWaypoint(const HardcodedPaletteContext &ctx,
@@ -47,12 +54,14 @@ private:
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;
   std::string selectedName_;
   std::string pendingDeleteName_;
+  Brushes::BrushController *lastBrushController_ = nullptr;
 
   bool shouldOpenNameModal_ = false;
   bool nameModalOpen_ = false;
   bool nameModalIsRename_ = false;
   std::string renameSourceName_;
   char nameBuf_[128] = {};
+  std::string pendingCloseNameModalTitle_;
 
   ConfirmationDialog deleteConfirm_;
 };

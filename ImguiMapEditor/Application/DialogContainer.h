@@ -8,6 +8,7 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
@@ -31,6 +32,7 @@ struct DialogContainer {
     UI::MapPropertiesDialog map_properties;
     UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
+    UI::SpawnValidatorDialog spawn_validator_dialog;
     
     // Dialog controllers (Phase 3)
     Presentation::ClientConfigurationController client_config_controller;

@@ -68,6 +68,7 @@ class PreferencesDialog;
 class MapPropertiesDialog;
 class SetOutfitDialog;
 class ConfirmationDialog;
+class SpawnValidatorDialog;
 class AdvancedSearchDialog;
 class SearchResultsWidget;
 
@@ -146,6 +147,7 @@ public:
     UI::SearchResultsWidget *search_results = nullptr;
     AppLogic::SearchController *search_controller = nullptr;
     UI::ConfirmationDialog *cleanup_confirm = nullptr;
+    UI::SpawnValidatorDialog *spawn_validator = nullptr;
 
     // Callbacks back to Application (simple types only)
     std::function<void()> quit_callback;
@@ -155,6 +157,7 @@ public:
     std::function<void()> trigger_invalid_items_cleanup;
     std::function<void()> trigger_house_items_cleanup;
     std::function<void()> trigger_invalid_zones_cleanup;
+    std::function<void()> trigger_invalid_houses_cleanup;
 
     // MapOperationHandler callbacks (captures complex types via std::function)
     // NOTE: MapRenderer not included - caller uses

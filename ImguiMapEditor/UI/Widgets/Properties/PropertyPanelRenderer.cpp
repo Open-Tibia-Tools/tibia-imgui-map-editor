@@ -1,4 +1,5 @@
 #include "PropertyPanelRenderer.h"
+#include "Core/Config.h"
 #include "PodiumPropertySection.h"
 #include "../../../Utils/StringCopy.h"
 #include "Domain/Item.h"
@@ -11,9 +12,10 @@
 #include "Rendering/Core/Texture.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "../../ext/fontawesome6/IconsFontAwesome6.h"
-#include <imgui.h>
-#include <cstring>
+#include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <imgui.h>
 #include <string>
 
 namespace MapEditor::UI::Properties {
@@ -121,6 +123,7 @@ void PropertyPanelRenderer::loadValuesFromContext() {
     
     if (spawn_) {
         edit_.spawn_radius = spawn_->radius;
+        edit_.spawn_npc_radius = spawn_->npc_radius;
     }
     
     if (creature_) {
@@ -169,7 +172,14 @@ void PropertyPanelRenderer::applyChangesToContext() {
     }
     
     if (spawn_) {
-        spawn_->radius = edit_.spawn_radius;
+        spawn_->radius = std::clamp(edit_.spawn_radius, Config::Spawn::MIN_RADIUS,
+                                    Config::Spawn::MAX_RADIUS);
+        const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
+                              spawn_->npc_radius > 0 || edit_.spawn_npc_radius > 0;
+        if (show_npc) {
+            spawn_->npc_radius = std::clamp(edit_.spawn_npc_radius, 0,
+                                            Config::Spawn::MAX_RADIUS);
+        }
     }
     
     if (creature_) {
@@ -205,6 +215,7 @@ void PropertyPanelRenderer::render() {
     
     // Auto-apply on change
     if (dirty_ && !was_dirty) {
+        if (before_apply_cb_) before_apply_cb_();
         applyChangesToContext();
         dirty_ = false;
     }
@@ -449,12 +460,27 @@ void PropertyPanelRenderer::renderPodiumSection() {
 void PropertyPanelRenderer::renderSpawnSection() {
     ImGui::Text("Spawn Point");
     ImGui::Separator();
-    
-    dirty_ |= PropertyWidgets::inputSpawnRadius(edit_.spawn_radius, 30);
-    
-    // Show spawn position if available
+    if (spawn_ && !ImGui::IsAnyItemActive()) {
+        edit_.spawn_radius = spawn_->radius;
+        edit_.spawn_npc_radius = spawn_->npc_radius;
+    }
+    dirty_ |= PropertyWidgets::inputSpawnRadius(edit_.spawn_radius, Config::Spawn::MAX_RADIUS);
     if (spawn_) {
-        ImGui::TextDisabled("Center: %d, %d, %d", 
+        const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
+                              spawn_->npc_radius > 0;
+        if (show_npc) {
+            dirty_ |= ImGui::SliderInt("NPC Radius", &edit_.spawn_npc_radius, 0,
+                                       Config::Spawn::MAX_RADIUS);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Split-spawn NPC radius (0 = inherit radius, %d-%d tiles)",
+                                  Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
+            }
+            const char* kinds = (spawn_->hasMonsters() && spawn_->hasNpcs()) ? "Monster + NPC"
+                              : (spawn_->hasMonsters() ? "Monster"
+                              : (spawn_->hasNpcs() ? "NPC" : "None"));
+            ImGui::TextDisabled("Kinds: %s", kinds);
+        }
+        ImGui::TextDisabled("Center: %d, %d, %d",
             spawn_->position.x, spawn_->position.y, spawn_->position.z);
     }
 }

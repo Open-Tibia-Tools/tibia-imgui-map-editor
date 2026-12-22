@@ -1,6 +1,7 @@
 #include "Core/Config.h"
 #include "PropertyWidgets.h"
 #include "Domain/FluidColorMap.h"
+#include <algorithm>
 #include <imgui.h>
 
 namespace MapEditor::UI::Properties {
@@ -198,7 +199,11 @@ bool PropertyWidgets::inputText(char* buffer, size_t buffer_size) {
 }
 
 bool PropertyWidgets::inputSpawnRadius(int& radius, int max_radius) {
-    bool changed = ImGui::SliderInt("Radius", &radius, 1, max_radius);
+    const int clamped_max = std::clamp(max_radius, Config::Spawn::MIN_RADIUS,
+                                       Config::Spawn::MAX_RADIUS);
+    bool changed = ImGui::SliderInt("Radius", &radius,
+                                    Config::Spawn::MIN_RADIUS, clamped_max);
+    radius = std::clamp(radius, Config::Spawn::MIN_RADIUS, clamped_max);
     return changed;
 }
 

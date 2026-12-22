@@ -134,7 +134,7 @@ void MapPanelInput::handleNormalSelectionInput(
     const Domain::Position &tile_pos, int mods, int64_t anim_time_ms) {
   ImGuiIO &io = ImGui::GetIO();
 
-  // Escape cancels active drag/box/stroke first; otherwise clears selection when focused
+  // Escape cancels active drag/box/stroke or TownTempleBrush first; otherwise clears selection when focused
   if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
     if (is_drag_selecting_) {
       if (drag_notified_ && input_controller) {
@@ -143,14 +143,21 @@ void MapPanelInput::handleNormalSelectionInput(
       clearDragState();
       return;
     }
+    if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
+      return;
+    }
     if (is_focused && !io.WantTextInput && session) {
       session->clearSelection();
       return;
     }
   }
 
-  // Double click suppresses single-click onLeftClick on this frame (I-7)
-  if (is_hovered && !is_drag_selecting_ &&
+  // Double click opens properties in selection mode only; with an active brush,
+  // allow rapid clicks to fall through to normal brush placement.
+  const bool has_active_brush =
+      (brush_controller_ && brush_controller_->hasBrush()) ||
+      (input_controller && input_controller->hasBrush());
+  if (is_hovered && !is_drag_selecting_ && !has_active_brush &&
       ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     if (input_controller && session) {
       const glm::vec2 click_tile_screen = camera.tileToScreen(tile_pos);

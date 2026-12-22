@@ -352,7 +352,21 @@ void BrowseTileWindow::render(bool *p_visible) {
         ImGui::Separator();
       }
 
+      bool history_opened = false;
+      property_renderer_.setBeforeApplyCallback([&]() {
+        if (map_ && session_) {
+          if (Domain::Tile *mut_tile = map_->getTile(current_pos_)) {
+            auto &history = session_->getHistoryManager();
+            history.beginOperation(
+                std::string("Edit ") + property_renderer_.getPanelName() + " properties",
+                Domain::History::ActionType::Properties, nullptr);
+            history.recordTileBefore(current_pos_, mut_tile);
+            history_opened = true;
+          }
+        }
+      });
       property_renderer_.render();
+      property_renderer_.setBeforeApplyCallback(nullptr);
       if (property_renderer_.consumeApplied()) {
         if (map_) {
           if (Domain::Tile *mutable_tile = map_->getTile(current_pos_)) {
@@ -360,10 +374,15 @@ void BrowseTileWindow::render(bool *p_visible) {
           }
           map_->markChanged();
         }
+        if (history_opened && session_ && map_) {
+          session_->getHistoryManager().endOperation(map_, nullptr);
+        }
         if (session_) {
           const Domain::Position pos_list[1] = {current_pos_};
           session_->notifyTilesMutated(pos_list);
         }
+      } else if (history_opened && session_) {
+        session_->getHistoryManager().cancelOperation();
       }
     }
 
@@ -394,15 +413,20 @@ void BrowseTileWindow::renderTileProperties() {
   const ImVec4 red = SC::DANGER;
   const float btnSide = ImGui::GetFrameHeight();
   const ImVec2 btnSize(btnSide, btnSide);
-  const bool canEdit = map_ && session_ && current_tile_->hasGround();
+  const bool hasGround = current_tile_->hasGround();
+  const bool isHouseTile = current_tile_->isHouseTile();
 
   auto drawFlagToggle = [&](const char *id, const char *icon,
                             Domain::TileFlag flag, const char *label) {
     const bool active = Domain::hasFlag(flags, flag);
+    const bool housePzLocked =
+        active && flag == Domain::TileFlag::ProtectionZone && isHouseTile;
+    const bool canToggle =
+        map_ && session_ && (active ? !housePzLocked : hasGround);
     ImGui::PushID(id);
-    if (!canEdit) ImGui::BeginDisabled();
+    if (!canToggle) ImGui::BeginDisabled();
     ImGui::PushStyleColor(ImGuiCol_Text, active ? green : red);
-    if (ImGui::Button(icon, btnSize) && canEdit) {
+    if (ImGui::Button(icon, btnSize) && canToggle) {
       if (Domain::Tile *mutTile = map_->getTile(current_pos_)) {
         auto &history = session_->getHistoryManager();
         history.beginOperation(std::string("Toggle ") + label,
@@ -414,6 +438,7 @@ void BrowseTileWindow::renderTileProperties() {
         } else {
           mutTile->addFlag(flag);
         }
+        map_->markChanged();
         history.endOperation(map_, nullptr);
         const Domain::Position posArr[1] = {current_pos_};
         session_->notifyTilesMutated(posArr);
@@ -421,10 +446,12 @@ void BrowseTileWindow::renderTileProperties() {
       }
     }
     ImGui::PopStyleColor();
-    if (!canEdit) ImGui::EndDisabled();
+    if (!canToggle) ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      ImGui::SetTooltip("%s: %s%s", label, active ? "Yes" : "No",
-                        canEdit ? " (click to toggle)" : " (requires ground)");
+      const char *hint = canToggle ? " (click to toggle)"
+                         : housePzLocked ? " (required by house tile)"
+                                         : " (requires ground)";
+      ImGui::SetTooltip("%s: %s%s", label, active ? "Yes" : "No", hint);
     }
     ImGui::PopID();
   };

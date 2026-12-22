@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,7 @@ public:
 
   [[nodiscard]] virtual std::string_view systemId() const noexcept = 0;
   [[nodiscard]] virtual std::string_view displayName() const noexcept = 0;
+  [[nodiscard]] virtual std::unique_ptr<IZonePanelView> clone() const = 0;
   virtual void onSessionUnbound() {}
 
   virtual void renderControls(const ZonePanelContext &ctx,

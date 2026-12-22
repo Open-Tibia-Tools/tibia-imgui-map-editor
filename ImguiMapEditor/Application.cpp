@@ -219,6 +219,7 @@ void Application::wireCallbacks() {
       .search_results = ui_.search_controller->getSearchResultsWidget(),
       .search_controller = ui_.search_controller.get(),
       .cleanup_confirm = &dialogs_.cleanup_confirm,
+      .spawn_validator = &dialogs_.spawn_validator_dialog,
       // Callbacks back to Application
       .quit_callback = [this]() { quit(); },
       .change_version_callback =
@@ -230,6 +231,7 @@ void Application::wireCallbacks() {
       .trigger_invalid_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidItems, &dialogs_.cleanup_confirm); },
       .trigger_house_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::HouseItems, &dialogs_.cleanup_confirm); },
       .trigger_invalid_zones_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidZones, &dialogs_.cleanup_confirm); },
+      .trigger_invalid_houses_cleanup = [this]() { dialogs_.cleanup_controller.clearInvalidHouses(&dialogs_.cleanup_confirm); },
       // MapOperationHandler callbacks
       .on_map_loaded =
           [this](auto map, auto client_data, auto sprite_manager,

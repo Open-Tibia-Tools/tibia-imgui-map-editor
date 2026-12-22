@@ -1,6 +1,10 @@
 #include "UI/Windows/Palettes/ZonePaletteView.h"
 
+#include "Brushes/BrushController.h"
+#include "Brushes/Types/ZoneBrush.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/MapBrushSessionState.h"
+#include "Domain/Zones/CanaryZoneStore.h"
 #include "UI/Panels/Zones/IZonePanelView.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
@@ -9,7 +13,8 @@
 namespace MapEditor::UI {
 
 ZonePaletteView::ZonePaletteView()
-    : fallbackRegistry_(ZonePanelRegistry::createDefault()) {}
+    : ownedRegistry_(
+          std::make_unique<ZonePanelRegistry>(ZonePanelRegistry::createDefault())) {}
 
 const char *ZonePaletteView::icon() const noexcept {
   return ICON_FA_VECTOR_SQUARE;
@@ -20,17 +25,27 @@ bool ZonePaletteView::isAvailable(
   return ctx.map != nullptr && ctx.map->getFormatProfile().hasZones();
 }
 
+ZonePanelRegistry &
+ZonePaletteView::ensureRegistry(const HardcodedPaletteContext &ctx) const {
+  if (ctx.zonePanelRegistry) {
+    if (!ownedRegistry_ || clonedFromRegistry_ != ctx.zonePanelRegistry) {
+      ownedRegistry_ = ctx.zonePanelRegistry->clone();
+      clonedFromRegistry_ = ctx.zonePanelRegistry;
+    }
+  } else if (!ownedRegistry_) {
+    ownedRegistry_ =
+        std::make_unique<ZonePanelRegistry>(ZonePanelRegistry::createDefault());
+    clonedFromRegistry_ = nullptr;
+  }
+  return *ownedRegistry_;
+}
+
 IZonePanelView *
 ZonePaletteView::resolveView(const HardcodedPaletteContext &ctx) const {
   if (!ctx.map || !ctx.map->getFormatProfile().hasZones()) {
     return nullptr;
   }
-  if (ctx.zonePanelRegistry) {
-    lastRegistry_ = ctx.zonePanelRegistry;
-  }
-  ZonePanelRegistry *reg =
-      ctx.zonePanelRegistry ? ctx.zonePanelRegistry : &fallbackRegistry_;
-  return reg->find(ctx.map->getFormatProfile().zone_system_id);
+  return ensureRegistry(ctx).find(ctx.map->getFormatProfile().zone_system_id);
 }
 
 ZonePanelContext
@@ -47,24 +62,88 @@ ZonePaletteView::buildPanelContext(const HardcodedPaletteContext &ctx) {
 }
 
 void ZonePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
-  if (activeZoneId_ != 0 && ctx.onActiveZoneChanged) {
-    ctx.onActiveZoneChanged(activeZoneId_);
+  if (ctx.map && ctx.map->getFormatProfile().hasZones()) {
+    if (const auto *canary = ctx.map->getCanaryZoneStore()) {
+      if (activeZoneId_ != 0 && canary->getZones().contains(activeZoneId_)) {
+        if (ctx.brushController) {
+          if (auto *zb = ctx.brushController->getZoneBrush()) {
+            zb->setZoneId(activeZoneId_, ctx.map->getZoneName(activeZoneId_));
+            ctx.brushController->activateZoneBrush();
+          }
+        }
+        if (ctx.onActiveZoneChanged) {
+          ctx.onActiveZoneChanged(activeZoneId_);
+        }
+        return;
+      }
+    } else if (ctx.map->getTfsZoneStore() != nullptr) {
+      if (activeZoneId_ > 0) {
+        if (ctx.brushController) {
+          if (auto *zb = ctx.brushController->getZoneBrush()) {
+            zb->setZoneId(activeZoneId_);
+            ctx.brushController->activateZoneBrush();
+          }
+        }
+        if (ctx.onActiveZoneChanged) {
+          ctx.onActiveZoneChanged(activeZoneId_);
+        }
+        return;
+      }
+      if (ctx.brushController) {
+        const auto *zb = ctx.brushController->getZoneBrush();
+        if (zb && ctx.brushController->isCurrentBrush(zb) &&
+            zb->getZoneId() == 0) {
+          if (ctx.onActiveZoneChanged) {
+            ctx.onActiveZoneChanged(0);
+          }
+          return;
+        }
+      }
+    }
+  }
+  if (ctx.onActiveZoneChanged) {
+    ctx.onActiveZoneChanged(0);
+  }
+  if (ctx.brushController && ctx.brushController->hasBrush()) {
+    ctx.brushController->clearBrush();
+  }
+}
+
+void ZonePaletteView::saveMapSessionState(
+    Domain::MapBrushSessionState &out) const {
+  if (activeZoneId_ != 0) {
+    out.zone_id = activeZoneId_;
+  }
+}
+
+void ZonePaletteView::restoreMapSessionState(
+    const Domain::MapBrushSessionState &state, const Domain::ChunkedMap *map) {
+  activeZoneId_ = 0;
+  if (!map || !map->getFormatProfile().hasZones()) {
+    return;
+  }
+  if (const auto *canary = map->getCanaryZoneStore()) {
+    if (state.zone_id != 0 && canary->getZones().contains(state.zone_id)) {
+      activeZoneId_ = state.zone_id;
+    }
+  } else if (map->getTfsZoneStore() != nullptr) {
+    activeZoneId_ = state.zone_id;
   }
 }
 
 void ZonePaletteView::onSessionUnbound() {
   activeZoneId_ = 0;
-  for (const std::string_view sysId : {"canary", "tfs"}) {
-    if (auto *v = fallbackRegistry_.find(sysId)) {
-      v->onSessionUnbound();
-    }
-    if (lastRegistry_) {
-      if (auto *v = lastRegistry_->find(sysId)) {
+  if (ownedRegistry_) {
+    for (const auto &v : ownedRegistry_->all()) {
+      if (v) {
         v->onSessionUnbound();
       }
     }
   }
-  lastRegistry_ = nullptr;
+}
+
+void ZonePaletteView::onMapSessionChanged() {
+  onSessionUnbound();
 }
 
 void ZonePaletteView::renderControls(const HardcodedPaletteContext &ctx,
@@ -103,11 +182,18 @@ void ZonePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
 }
 
 void ZonePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
-  auto *view = resolveView(ctx);
-  if (!view) {
-    return;
+  auto &reg = ensureRegistry(ctx);
+  auto *activeView = resolveView(ctx);
+  if (activeView) {
+    activeView->renderModals(buildPanelContext(ctx), activeZoneId_);
   }
-  view->renderModals(buildPanelContext(ctx), activeZoneId_);
+  ZonePanelContext inactiveCtx{};
+  uint16_t dummyZoneId = 0;
+  for (const auto &v : reg.all()) {
+    if (v && v.get() != activeView) {
+      v->renderModals(inactiveCtx, dummyZoneId);
+    }
+  }
 }
 
 } // namespace MapEditor::UI

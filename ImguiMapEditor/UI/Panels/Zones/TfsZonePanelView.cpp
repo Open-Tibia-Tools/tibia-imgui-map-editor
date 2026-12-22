@@ -13,16 +13,60 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::UI {
 namespace {
 
+bool containsInsensitive(std::string_view haystack, std::string_view needle) {
+  if (needle.empty()) {
+    return true;
+  }
+  auto it = std::search(haystack.begin(), haystack.end(), needle.begin(),
+                        needle.end(), [](char a, char b) {
+                          return std::tolower(static_cast<unsigned char>(a)) ==
+                                 std::tolower(static_cast<unsigned char>(b));
+                        });
+  return it != haystack.end();
+}
+
 bool pointInRect(ImVec2 p, ImVec2 rMin, ImVec2 rMax) noexcept {
   return p.x >= rMin.x && p.x <= rMax.x && p.y >= rMin.y && p.y <= rMax.y;
+}
+
+Domain::Position largestClusterAnchor(
+    const std::vector<Domain::CachedZoneCluster> &clusters) noexcept {
+  const auto it = std::max_element(
+      clusters.begin(), clusters.end(),
+      [](const auto &a, const auto &b) { return a.tile_count < b.tile_count; });
+  return it->anchor;
+}
+
+bool clusterMatchesFilter(const Domain::CachedZoneCluster &cl, size_t idx,
+                          std::string_view needle) {
+  const std::string areaLabel = std::format("Area #{}", idx + 1);
+  const std::string areaShort = std::format("area {}", idx + 1);
+  const std::string coords =
+      std::format("[{}, {}, {}]", cl.anchor.x, cl.anchor.y, cl.anchor.z);
+  return containsInsensitive(areaLabel, needle) ||
+         containsInsensitive(areaShort, needle) ||
+         containsInsensitive(coords, needle);
+}
+
+bool anyClusterMatchesFilter(
+    const std::vector<Domain::CachedZoneCluster> &clusters,
+    std::string_view needle) {
+  for (size_t k = 0; k < clusters.size(); ++k) {
+    if (clusterMatchesFilter(clusters[k], k, needle)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 } // namespace
@@ -35,10 +79,15 @@ std::string_view TfsZonePanelView::displayName() const noexcept {
   return "TFS Zones";
 }
 
+std::unique_ptr<IZonePanelView> TfsZonePanelView::clone() const {
+  return std::make_unique<TfsZonePanelView>();
+}
+
 void TfsZonePanelView::onSessionUnbound() {
   expandedZones_.clear();
   selectedClusterIndex_ = -1;
   pendingClearZoneId_ = 0;
+  clearConfirm_.reset();
 }
 
 void TfsZonePanelView::selectZoneId(const ZonePanelContext &ctx,
@@ -107,7 +156,7 @@ void TfsZonePanelView::renderControls(const ZonePanelContext &ctx,
   const auto tb = renderEntityListToolbar(
       "##tfs_zone_tb", sortMode_, filterBuffer_, sizeof(filterBuffer_),
       EntityListToolbarConfig{.showExpandCollapse = true,
-                              .searchHint = "Filter ID..."});
+                              .searchHint = "Filter ID / area..."});
   if (tb.expandAllClicked) {
     expandAllPending_ = true;
   }
@@ -124,21 +173,36 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
     return;
   }
 
+  struct FilteredTfsZone {
+    uint16_t id = 0;
+    bool headerMatched = true;
+  };
   const std::string_view needle = trimAsciiWhitespace(filterBuffer_);
-  std::vector<uint16_t> filtered;
+  std::vector<FilteredTfsZone> filtered;
   for (uint16_t zid : store->getUsedZoneIds()) {
+    bool headerMatched = true;
     if (!needle.empty()) {
       const std::string idStr = std::to_string(zid);
-      if (idStr.find(needle) == std::string::npos) {
+      const std::string zoneLabel = std::format("Zone {}", zid);
+      headerMatched = containsInsensitive(zoneLabel, needle) ||
+                      idStr.find(needle) != std::string::npos;
+      if (!headerMatched &&
+          !anyClusterMatchesFilter(store->getClustersForZone(zid), needle)) {
         continue;
       }
     }
-    filtered.push_back(zid);
+    filtered.push_back(FilteredTfsZone{zid, headerMatched});
   }
   if (sortMode_ == EntitySortMode::AlphaDesc) {
-    std::sort(filtered.begin(), filtered.end(), std::greater<uint16_t>());
+    std::sort(filtered.begin(), filtered.end(),
+              [](const FilteredTfsZone &a, const FilteredTfsZone &b) {
+                return a.id > b.id;
+              });
   } else {
-    std::sort(filtered.begin(), filtered.end());
+    std::sort(filtered.begin(), filtered.end(),
+              [](const FilteredTfsZone &a, const FilteredTfsZone &b) {
+                return a.id < b.id;
+              });
   }
 
   if (collapseAllPending_) {
@@ -146,9 +210,9 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
     collapseAllPending_ = false;
   }
   if (expandAllPending_) {
-    for (uint16_t zid : filtered) {
-      if (!store->getClustersForZone(zid).empty()) {
-        expandedZones_.insert(zid);
+    for (const auto &entry : filtered) {
+      if (!store->getClustersForZone(entry.id).empty()) {
+        expandedZones_.insert(entry.id);
       }
     }
     expandAllPending_ = false;
@@ -169,12 +233,14 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
       const float availW = std::max(32.0f, ImGui::GetContentRegionAvail().x);
 
       for (size_t rowIdx = 0; rowIdx < filtered.size(); ++rowIdx) {
-        const uint16_t zid = filtered[rowIdx];
+        const uint16_t zid = filtered[rowIdx].id;
+        const bool headerMatched = filtered[rowIdx].headerMatched;
         const auto &clusters = store->getClustersForZone(zid);
         const size_t tileCount = store->getTileCount(zid);
         const auto color = Domain::TileZoneStoreBase::colorForId(zid);
         const bool isExpanded =
-            !clusters.empty() && expandedZones_.contains(zid);
+            !clusters.empty() &&
+            (expandedZones_.contains(zid) || !needle.empty());
 
         ImGui::PushID(static_cast<int>(zid));
         const ImVec2 cMin = ImGui::GetCursorScreenPos();
@@ -196,17 +262,17 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
         if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
             !clusters.empty() && ctx.onNavigateToPosition &&
             !pointInRect(ImGui::GetIO().MousePos, chev.minPos, chev.maxPos)) {
-          ctx.onNavigateToPosition(clusters.front().anchor);
+          ctx.onNavigateToPosition(largestClusterAnchor(clusters));
         }
         if (ImGui::BeginPopupContextItem("##tfs_ctx")) {
           if (ImGui::MenuItem("Select Zone Brush")) {
             selectedClusterIndex_ = -1;
             selectZoneId(ctx, activeZoneId, zid, true);
           }
-          if (ImGui::MenuItem("Go to First Area", nullptr, false,
+          if (ImGui::MenuItem("Go to Largest Area", nullptr, false,
                               !clusters.empty() &&
                                   ctx.onNavigateToPosition != nullptr)) {
-            ctx.onNavigateToPosition(clusters.front().anchor);
+            ctx.onNavigateToPosition(largestClusterAnchor(clusters));
           }
           if (!clusters.empty() &&
               ImGui::MenuItem(isExpanded ? "Collapse Areas" : "Expand Areas")) {
@@ -220,7 +286,7 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
           ImGui::EndPopup();
         }
 
-        const std::string idxText = std::format("#{}", rowIdx + 1);
+        const std::string idxText = std::format("#{}", zid);
         const std::string title = std::format("Zone {}", zid);
         const std::string subtitle = std::format(
             "({} {})", clusters.size(), clusters.size() == 1 ? "area" : "areas");
@@ -252,6 +318,10 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
         if (isExpanded) {
           for (size_t k = 0; k < clusters.size(); ++k) {
             const auto &cl = clusters[k];
+            if (!needle.empty() && !headerMatched &&
+                !clusterMatchesFilter(cl, k, needle)) {
+              continue;
+            }
             ImGui::PushID(static_cast<int>(k) + 100000);
             const ImVec2 aMin = ImGui::GetCursorScreenPos();
             const ImVec2 aMax(aMin.x + availW, aMin.y + cardH);

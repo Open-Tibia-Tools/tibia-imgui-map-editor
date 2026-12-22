@@ -1,7 +1,7 @@
 #pragma once
 
 #include <string>
-#include <functional>
+#include <utility>
 
 namespace MapEditor {
 namespace UI {
@@ -17,18 +17,33 @@ public:
         Confirmed,  // User clicked OK/Confirm
         Cancelled   // User clicked Cancel
     };
-    
-    using ConfirmCallback = std::function<void()>;
-    
+
     /**
      * Show the confirmation dialog.
      * @param title Dialog title
      * @param message Warning message to display
      * @param confirm_label Label for confirm button (default: "OK")
+     * @param destructive Style confirm CTA in destructive red when true
      */
     void show(const std::string& title, 
               const std::string& message,
-              const std::string& confirm_label = "OK");
+              const std::string& confirm_label = "OK",
+              bool destructive = false);
+    
+    /**
+     * Reset pending/open dialog state without invoking confirmation.
+     */
+    void reset() noexcept {
+        if (is_open_ && !title_.empty()) {
+            pending_close_title_ = std::move(title_);
+        }
+        should_open_ = false;
+        is_open_ = false;
+        destructive_ = false;
+        title_.clear();
+        message_.clear();
+        confirm_label_.clear();
+    }
     
     /**
      * Render the dialog. Call every frame.
@@ -44,9 +59,11 @@ public:
 private:
     bool should_open_ = false;
     bool is_open_ = false;
+    bool destructive_ = false;
     std::string title_;
     std::string message_;
     std::string confirm_label_;
+    std::string pending_close_title_;
 };
 
 } // namespace UI

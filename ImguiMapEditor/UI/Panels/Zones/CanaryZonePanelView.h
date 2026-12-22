@@ -19,6 +19,7 @@ class CanaryZonePanelView final : public IZonePanelView {
 public:
   [[nodiscard]] std::string_view systemId() const noexcept override;
   [[nodiscard]] std::string_view displayName() const noexcept override;
+  [[nodiscard]] std::unique_ptr<IZonePanelView> clone() const override;
   void onSessionUnbound() override;
 
   void renderControls(const ZonePanelContext &ctx,
@@ -32,6 +33,8 @@ public:
                     uint16_t &activeZoneId) override;
 
 private:
+  friend struct PaletteModalDrainTestAccess;
+
   void selectZone(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                   uint16_t zoneId, const std::string &name, bool activateBrush);
   void requestDeleteZone(const ZonePanelContext &ctx, uint16_t zoneId);
@@ -52,6 +55,7 @@ private:
   char nameBuf_[128] = {};
 
   uint16_t pendingDeleteZoneId_ = 0;
+  std::string pendingCloseNameModalTitle_;
   ConfirmationDialog deleteConfirm_;
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "Application/MapTabManager.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/MapFormatProfile.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Application/MapLoadingService.h"
@@ -12,13 +13,12 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <unordered_map>
 
 namespace MapEditor {
 class ClientVersionManager;
-namespace Domain {
-struct MapFormatProfile;
-}
 namespace IO {
 class ZoneCodecRegistry;
 }
@@ -83,7 +83,8 @@ public:
   void handleSaveAsMap();   // Save as dialog
   void handleSaveAllMaps(); // Saves all open maps
   void handleOpenRecentMap(const std::filesystem::path &path, uint32_t index,
-                           bool ignore_signatures = false);
+                           bool ignore_signatures = false,
+                           bool skip_compat_check = false);
 
   /**
    * Create a new map directly and load it into the editor.
@@ -169,6 +170,13 @@ private:
   void performSave(EditorSession &session,
                    const std::filesystem::path &save_path, bool is_save_as);
   void notify(NotificationType type, const std::string &message);
+  void recordPendingCreatedProfile(const std::filesystem::path &path,
+                                   const Domain::MapFormatProfile &profile);
+  [[nodiscard]] std::optional<Domain::MapFormatProfile>
+  findPendingCreatedProfile(const std::filesystem::path &path, bool consume);
+  void clearPendingCreatedProfile(const std::filesystem::path &path);
+  void trackCompatPopupProfile(const std::filesystem::path &path);
+  void pruneCancelledCompatProfile();
 
   // Dependencies (not owned)
   Services::ConfigService &config_;
@@ -205,6 +213,17 @@ private:
   std::filesystem::path deferred_load_path_;
   uint32_t deferred_load_index_ = 0;
   bool deferred_load_ignore_signatures_ = false;
+
+  // Explicit MapFormatProfile preserved for newly created empty maps saved from
+  // StartupDialog before their initial load (e.g., empty TFS / Split maps).
+  struct PendingCreatedProfile {
+    Domain::MapFormatProfile profile;
+    std::filesystem::file_time_type last_write_time{};
+    uintmax_t file_size = 0;
+  };
+  std::unordered_map<std::string, PendingCreatedProfile>
+      pending_created_profiles_;
+  std::string compat_popup_profile_key_;
 
   // Callbacks
   MapLoadedCallback on_map_loaded_;

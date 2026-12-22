@@ -6,6 +6,7 @@
 #include "Core/Config.h"
 #include "Presentation/NotificationHelper.h"
 #include "Presentation/Overlays/GridOverlay.h"
+#include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/OverlayManager.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
@@ -195,11 +196,25 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
   const Rendering::ISelectionDataProvider *selection_provider =
       session_ ? session_->getSelectionProvider() : nullptr;
 
+  uint32_t active_house_id = 0;
+  if (brush_controller_) {
+    if (const auto *brush = brush_controller_->getCurrentBrush()) {
+      if (brush->getType() == Brushes::BrushType::House &&
+          brush_controller_->getHouseBrush()) {
+        active_house_id = brush_controller_->getHouseBrush()->getHouseId();
+      } else if (brush->getType() == Brushes::BrushType::HouseExit &&
+                 brush_controller_->getHouseExitBrush()) {
+        active_house_id = brush_controller_->getHouseExitBrush()->getHouseId();
+      }
+    }
+  }
+
   if (map && renderer) {
     // Update renderer camera
     renderer->setCameraPosition(camera_.getCameraPosition().x,
                                 camera_.getCameraPosition().y);
     renderer->setSelectionProvider(selection_provider);
+    renderer->setCurrentHouseId(active_house_id);
 
     // Push LOD state to renderer and overlays
     const bool is_lod_active =
@@ -327,16 +342,29 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
       overlay_manager_->getTileFlagOverlay().render(
           draw_list, camera_, map, camera_.getCurrentFloor(),
           view_settings_->show_special_tiles && !view_settings_->show_as_minimap,
-          view_settings_->show_zone_borders);
+          view_settings_->show_zone_borders, view_settings_->always_show_zones);
+
+      overlay_manager_->getHouseOverlay().render(
+          draw_list, camera_, map, camera_.getCurrentFloor(),
+          view_settings_->show_houses, view_settings_->show_as_minimap,
+          active_house_id);
 
       const bool is_zone_brush_active =
           brush_controller_ && brush_controller_->getCurrentBrush() &&
           brush_controller_->getCurrentBrush()->getType() ==
               Brushes::BrushType::Zone;
-      overlay_manager_->getZoneOverlay().render(
-          draw_list, camera_, map, camera_.getCurrentFloor(),
-          view_settings_->show_zones || view_settings_->always_show_zones ||
-              is_zone_brush_active);
+      auto &zone_overlay = overlay_manager_->getZoneOverlay();
+      const uint16_t live_zone_id =
+          (is_zone_brush_active && brush_controller_->getZoneBrush())
+              ? brush_controller_->getZoneBrush()->getZoneId()
+              : 0;
+      zone_overlay.setActiveZoneId(live_zone_id);
+      const bool draw_zones = Rendering::ZoneOverlay::shouldRender(
+          map->getFormatProfile().hasZones(), view_settings_->show_zones,
+          is_zone_brush_active, view_settings_->show_as_minimap,
+          camera_.getZoom());
+      zone_overlay.render(draw_list, camera_, map, camera_.getCurrentFloor(),
+                          draw_zones, view_settings_->show_zone_borders);
 
       // Drag preview via unified PreviewService
       if (input_.shouldShowDragPreview() && session_ &&
@@ -395,11 +423,16 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
         if (io.KeyShift) {
           previewModifiers |= Brushes::Modifiers::Shift;
         }
+        if (io.KeyCtrl) {
+          previewModifiers |= Brushes::Modifiers::Ctrl;
+        }
         previewService.updateModifiers(previewModifiers);
         previewService.updateCursor(mouse_tile);
         previewService.updateFractional(fracX, fracY);
 
-        overlay_manager_->getPreviewOverlay().render(
+        auto &previewOverlay = overlay_manager_->getPreviewOverlay();
+        previewOverlay.setShowSpecialTiles(view_settings_->show_special_tiles);
+        previewOverlay.render(
             draw_list, renderer ? renderer->getClientData() : nullptr,
             renderer ? renderer->getSpriteManager() : nullptr,
             renderer ? renderer->getOverlaySpriteCache() : nullptr,
