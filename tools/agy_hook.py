@@ -26,28 +26,26 @@ TEST_CMD_TOKENS = ("ctest", " -test", "pytest", "unittest", "agy_hook.py")
 BUILD_CMD_TOKENS = ("build.ps1", "cmake --build", "ninja", "build_ninja.bat")
 
 CPP_KEYWORDS = {
-    "alignas", "alignof", "assert", "catch", "class", "const", "constexpr", "consteval",
-    "constinit", "decltype", "delete", "default", "dynamic_cast", "explicit", "extern",
-    "false", "final", "float", "friend", "inline", "mutable", "namespace", "noexcept",
-    "nullptr", "operator", "override", "private", "protected", "public", "reinterpret_cast",
-    "return", "short", "sizeof", "static", "static_assert", "static_cast", "struct", "switch",
-    "template", "throw", "typedef", "typename", "using", "virtual", "while", "if", "for",
-    "else", "true", "void", "bool", "char", "uint8_t", "uint16_t", "uint32_t", "uint64_t",
-    "int8_t", "int16_t", "int32_t", "int64_t", "size_t", "double", "string", "vector",
-    "optional", "span", "string_view", "unique_ptr", "shared_ptr", "weak_ptr", "function",
-    "pair", "tuple", "array", "unordered_map", "unordered_set", "format", "begin", "end",
-    "size", "empty", "clear", "reset", "move", "forward", "swap", "clamp", "nodiscard",
+    "alignas", "alignof", "assert", "catch", "class", "const", "constexpr", "consteval", "constinit",
+    "decltype", "delete", "default", "dynamic_cast", "explicit", "extern", "false", "final", "float",
+    "friend", "inline", "mutable", "namespace", "noexcept", "nullptr", "operator", "override",
+    "private", "protected", "public", "reinterpret_cast", "return", "short", "sizeof", "static",
+    "static_assert", "static_cast", "struct", "switch", "template", "throw", "typedef", "typename",
+    "using", "virtual", "while", "if", "for", "else", "true", "void", "bool", "char", "double",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t",
+    "size_t", "string", "vector", "optional", "span", "string_view", "unique_ptr", "shared_ptr",
+    "weak_ptr", "function", "pair", "tuple", "array", "unordered_map", "unordered_set", "format",
+    "begin", "end", "size", "empty", "clear", "reset", "move", "forward", "swap", "clamp", "nodiscard",
 }
 METHOD_DECL_RE = re.compile(
-    r"(?:^\s*(?:static|virtual|explicit|constexpr|inline|\[\[nodiscard\]\])\s+.*?"
-    r"|^\s*(?:[\w:<>,&*\s]+?)\s+)([A-Za-z_]\w{4,})\s*\("
+    r"(?:^\s*(?:static|virtual|explicit|constexpr|inline|\[\[nodiscard\]\])\s+.*?|^\s*(?:[\w:<>,&*\s]+?)\s+)([A-Za-z_]\w{4,})\s*\("
 )
-FIELD_DECL_RE = re.compile(
-    r"^\s*(?:bool|int32_t|uint32_t|uint16_t|int|float|double|std::string)\s+"
-    r"([a-z_][a-z0-9_]{3,})\s*(?:=|\{)"
-)
-DOCS_MD_RE = re.compile(r"docs/[A-Za-z0-9_./-]+\.md")
-ALL_CAPS_RE = re.compile(r"^[A-Z0-9_]+$")
+FIELD_DECL_RE = re.compile(r"^\s*(?:bool|int32_t|uint32_t|uint16_t|int|float|double|std::string)\s+([a-z_][a-z0-9_]{3,})\s*(?:=|\{)")
+DOCS_MD_RE, ALL_CAPS_RE = re.compile(r"docs/[A-Za-z0-9_./-]+\.md"), re.compile(r"^[A-Z0-9_]+$")
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+ACCESS_LABEL_RE = re.compile(r"^\s*(public|private|protected)\s*:")
+CPP_LEX_RE = re.compile(r'R"([^\s()\\]*)\([\s\S]*?\)\1"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/')
+SCOPE_TOK_RE = re.compile(r"[A-Za-z_]\w*|[{}();<>*&=]")
 
 
 def sha256_short(text: str, length: int = 16) -> str:
@@ -129,10 +127,7 @@ def handle_pre_tool_use(payload: dict) -> dict:
     if not norm:
         return {}
     if "imguimapeditor/services/brushes/" in norm and norm.endswith("lookuptable.inc"):
-        return {
-            "decision": "deny",
-            "reason": "LookupTable.inc files are auto-generated. Edit tools/generate_lookup_tables.py and run it instead.",
-        }
+        return {"decision": "deny", "reason": "LookupTable.inc files are auto-generated. Edit tools/generate_lookup_tables.py and run it instead."}
     if "/imguimapeditor/ext/" in norm or norm.startswith("imguimapeditor/ext/"):
         return {"decision": "deny", "reason": "ImguiMapEditor/ext/ contains vendored third-party code. Do not edit it directly."}
     return {}
@@ -158,17 +153,15 @@ def handle_post_tool_use(payload: dict) -> dict:
             if rel not in edited:
                 edited.append(rel)
             entry["editedFiles"], entry["lastCodeEditSeq"] = edited, seq
-    elif name == "run_command" and not is_subagent(payload):
+    elif name == "run_command":
         cmd = str(args.get("CommandLine") or "").lower()
         res_txt = str(payload.get("result") or "")
         res_low = res_txt.lower()
-        if "running in the background" not in res_low and ("command exited with code 0" in res_low or res_txt == ""):
-            if "check_arch.py" in cmd:
-                entry["lastArchPassSeq"] = seq
-            if any(tok in cmd for tok in TEST_CMD_TOKENS):
-                entry["lastTestPassSeq"] = seq
-            if any(tok in cmd for tok in BUILD_CMD_TOKENS):
-                entry["lastBuildPassSeq"] = seq
+        is_bg = ("running in the background" in res_low) or ("running as a background task" in res_low)
+        if not is_bg and ("command exited with code 0" in res_low or res_txt == ""):
+            if "check_arch.py" in cmd: entry["lastArchPassSeq"] = seq
+            if any(tok in cmd for tok in TEST_CMD_TOKENS): entry["lastTestPassSeq"] = seq
+            if any(tok in cmd for tok in BUILD_CMD_TOKENS): entry["lastBuildPassSeq"] = seq
     elif name == "invoke_subagent" and str(args.get("TypeName") or "") == "plan-auditor":
         entry["lastAuditorInvokedSeq"] = seq
 
@@ -195,11 +188,71 @@ def compute_wave_signature_and_size(edited_files: list[str]) -> tuple[str, int]:
     return h.hexdigest()[:16], changed
 
 
+def strip_cpp_code(text: str) -> str:
+    def _repl(m: re.Match[str]) -> str:
+        s = m.group(0)
+        return re.sub(r"[^\n]", " ", s) if (s[0] in ('"', "'") or s.startswith('R"')) else "\n" * s.count("\n")
+    return CPP_LEX_RE.sub(_repl, text)
+
+
+def compute_public_header_lines(stripped_lines: list[str]) -> set[int]:
+    """Return 1-based line numbers in public/namespace declaration scope."""
+    public_lines: set[int] = set()
+    stack: list[list[object]] = []  # [kind ("type"|"ns"|"block"), access ("public"|"private"), parent_exposed]
+    pending: tuple[str, str] | None = None
+    in_tmpl, tmpl_angle, paren_depth, skip_kw = False, 0, 0, False
+
+    def is_exposed() -> bool:
+        return not stack or (stack[-1][0] != "block" and stack[-1][1] == "public" and bool(stack[-1][2]))
+
+    for lineno, raw_line in enumerate(stripped_lines, start=1):
+        code = raw_line.strip()
+        if not code or code.startswith("#"):
+            continue
+        if (am := ACCESS_LABEL_RE.match(code)) and stack and stack[-1][0] == "type" and paren_depth == 0:
+            stack[-1][1] = "public" if am.group(1) == "public" else "private"
+            code = code[am.end():]
+        if is_exposed() and paren_depth == 0:
+            public_lines.add(lineno)
+        for tok in SCOPE_TOK_RE.findall(code):
+            if stack and stack[-1][0] == "block":
+                if tok == "{": stack.append(["block", "private", False])
+                elif tok == "}": stack.pop()
+                continue
+            if tok == "(": paren_depth += 1
+            elif tok == ")": paren_depth = max(0, paren_depth - 1)
+            elif tok == "{":
+                kind, acc = pending or ("block", "private")
+                stack.append([kind, acc, is_exposed()])
+                pending, in_tmpl, tmpl_angle, skip_kw = None, False, 0, False
+            elif tok == "}":
+                if stack: stack.pop()
+                pending, skip_kw = None, False
+            elif tok == ";":
+                pending, in_tmpl, tmpl_angle, skip_kw = None, False, 0, False
+            elif paren_depth > 0: continue
+            elif tok == "template": in_tmpl, tmpl_angle = True, 0
+            elif in_tmpl and tok == "<": tmpl_angle += 1
+            elif in_tmpl and tok == ">":
+                tmpl_angle = max(0, tmpl_angle - 1)
+                in_tmpl = tmpl_angle > 0
+            elif tmpl_angle > 0: continue
+            elif tok in ("*", "&", "="): pending = None
+            elif skip_kw: skip_kw = False
+            elif tok in ("friend", "using"): skip_kw = True
+            elif tok == "enum": pending, skip_kw = ("block", "private"), True
+            elif tok == "class": pending = ("type", "private")
+            elif tok in ("struct", "union"): pending = ("type", "public")
+            elif tok == "namespace": pending = ("ns", "private")
+            elif pending == ("ns", "private") and (tok[0].isalpha() or tok[0] == "_"): pending = ("ns", "public")
+    return public_lines
+
+
 def extract_candidate_symbols(added_lines: list[str], header_stem: str) -> list[str]:
     found: list[str] = []
     for raw_line in added_lines:
-        s = raw_line.strip()
-        if not s or s.startswith(("#", "//", "/*", "*", "typedef ", "using ", "friend ")):
+        s = ACCESS_LABEL_RE.sub("", raw_line.strip())
+        if not s or s.startswith(("#", "//", "/*", "*", ":", ",", "typedef ", "using ", "friend ")):
             continue
         code = s.split("//", 1)[0].strip()
         if not code or any(t in code for t in ("= delete", "= default", " override", "operator")):
@@ -208,47 +261,51 @@ def extract_candidate_symbols(added_lines: list[str], header_stem: str) -> list[
             continue
         if (fm := FIELD_DECL_RE.match(code)):
             sym = fm.group(1)
-            if sym not in CPP_KEYWORDS and not ALL_CAPS_RE.match(sym):
+            if not sym.endswith("_") and sym not in CPP_KEYWORDS and not ALL_CAPS_RE.match(sym):
                 found.append(sym)
             continue
         if any(t in code for t in (".", "->", "=")) and not ("(" in code and "=" in code.split("(", 1)[1]):
             continue
         if (mm := METHOD_DECL_RE.match(code)):
             sym = mm.group(1)
-            if sym != header_stem and sym not in CPP_KEYWORDS and not ALL_CAPS_RE.match(sym) and not sym.startswith("~"):
+            if sym != header_stem and not sym.endswith("_") and sym not in CPP_KEYWORDS and not ALL_CAPS_RE.match(sym) and not sym.startswith("~"):
                 found.append(sym)
     return found
 
 
 def find_unreferenced_new_header_symbols(edited_files: list[str]) -> list[str]:
-    headers = [
-        f for f in edited_files
-        if f.startswith("ImguiMapEditor/") and f.endswith(".h")
-        and not f.startswith(("ImguiMapEditor/Tests/", "ImguiMapEditor/ext/"))
-    ]
+    headers = [f for f in edited_files if f.startswith("ImguiMapEditor/") and f.endswith(".h") and not f.startswith(("ImguiMapEditor/Tests/", "ImguiMapEditor/ext/"))]
     if not headers:
         return []
     ls = run_git(["ls-files", "--others", "--exclude-standard", "--", *headers])
     untracked = set(ls.stdout.splitlines()) if ls and ls.returncode == 0 else set()
     tracked = [h for h in headers if h not in untracked]
-    added_by_hdr: dict[str, list[str]] = {}
+    added_by_hdr: dict[str, list[tuple[int, str]]] = {}
     if tracked and (df := run_git(["diff", "--unified=0", "--", *tracked])) and df.returncode == 0:
-        cur = ""
+        cur, cur_line = "", 0
         for line in df.stdout.splitlines():
-            if line.startswith("+++ b/"):
-                cur = line[6:].strip()
-            elif line.startswith("+") and not line.startswith("+++") and cur:
-                added_by_hdr.setdefault(cur, []).append(line[1:])
-    for hdr in untracked:
-        try:
-            added_by_hdr[hdr] = (ROOT / hdr).read_text(encoding="utf-8", errors="replace").splitlines()
-        except Exception:
-            pass
-
-    candidates: list[tuple[str, str]] = []
-    seen: set[str] = set()
+            if line.startswith("+++ b/"): cur, cur_line = line[6:].strip(), 0
+            elif (hm := HUNK_RE.match(line)) and cur: cur_line = int(hm.group(1))
+            elif line.startswith("+") and not line.startswith("+++") and cur and cur_line > 0:
+                added_by_hdr.setdefault(cur, []).append((cur_line, line[1:]))
+                cur_line += 1
+    stripped_by_hdr: dict[str, str] = {}
+    public_lines_by_hdr: dict[str, set[int]] = {}
     for hdr in headers:
-        for sym in extract_candidate_symbols(added_by_hdr.get(hdr, []), Path(hdr).stem):
+        try:
+            raw_text = (ROOT / hdr).read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        stripped_by_hdr[hdr] = strip_cpp_code(raw_text)
+        public_lines_by_hdr[hdr] = compute_public_header_lines(stripped_by_hdr[hdr].splitlines())
+        if hdr in untracked:
+            added_by_hdr[hdr] = list(enumerate(raw_text.splitlines(), start=1))
+
+    candidates, seen = [], set()
+    for hdr in headers:
+        pub = public_lines_by_hdr.get(hdr, set())
+        pub_added = [text for ln, text in added_by_hdr.get(hdr, []) if ln in pub]
+        for sym in extract_candidate_symbols(pub_added, Path(hdr).stem):
             if sym not in seen and len(candidates) < MAX_HEADER_CANDIDATES:
                 seen.add(sym)
                 candidates.append((hdr, sym))
@@ -259,9 +316,7 @@ def find_unreferenced_new_header_symbols(edited_files: list[str]) -> list[str]:
     matched: dict[str, set[str]] = {}
     if SRC_ROOT.exists():
         for path in SRC_ROOT.rglob("*"):
-            if not path.is_file() or path.suffix not in (".h", ".hpp", ".cpp"):
-                continue
-            if path.relative_to(SRC_ROOT).parts[0] in ("Tests", "ext"):
+            if not path.is_file() or path.suffix not in (".h", ".hpp", ".cpp") or path.relative_to(SRC_ROOT).parts[0] in ("Tests", "ext"):
                 continue
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -272,11 +327,28 @@ def find_unreferenced_new_header_symbols(edited_files: list[str]) -> list[str]:
 
     warnings: list[str] = []
     for hdr, sym in candidates:
-        if not (matched.get(sym, set()) - {Path(hdr).stem}):
-            warnings.append(f"{hdr}: {sym}")
-            if len(warnings) >= MAX_UNREFERENCED_REPORT:
-                break
+        if matched.get(sym, set()) - {Path(hdr).stem}:
+            continue
+        if not (ROOT / hdr).with_suffix(".cpp").exists() and len(re.findall(rf"\b{re.escape(sym)}\b", stripped_by_hdr.get(hdr, ""))) >= 2:
+            continue
+        warnings.append(f"{hdr}: {sym}")
+        if len(warnings) >= MAX_UNREFERENCED_REPORT:
+            break
     return warnings
+
+
+def has_fresh_passing_ctest_log(edited_files: list[str]) -> bool:
+    log_path = ROOT / "build-ninja" / "Testing" / "Temporary" / "LastTest.log"
+    relevant = [ROOT / f for f in edited_files if any(f.endswith(s) for s in TEST_RELEVANT_SUFFIXES) and (ROOT / f).is_file()]
+    if not log_path.is_file() or not relevant:
+        return False
+    try:
+        if log_path.stat().st_mtime < max(p.stat().st_mtime for p in relevant):
+            return False
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return False
+    return (("Test Passed" in text) or ("100% tests passed" in text)) and ("Test Failed" not in text) and ("***Failed" not in text)
 
 
 def extract_recent_plan_context(transcript_path: str | None) -> tuple[list[str], bool]:
@@ -350,14 +422,11 @@ def handle_stop(payload: dict) -> dict:
     if not edited_files:
         return {"decision": "allow"}
 
-    if int(entry.get("lastArchPassSeq", 0)) < int(entry.get("lastCodeEditSeq", 0)) and any(
-        f.startswith(("ImguiMapEditor/", "tools/")) for f in edited_files
-    ):
+    if int(entry.get("lastArchPassSeq", 0)) < int(entry.get("lastCodeEditSeq", 0)) and any(f.startswith(("ImguiMapEditor/", "tools/")) for f in edited_files):
         res = subprocess.run([sys.executable, "-B", str(CHECK_ARCH)], cwd=ROOT, capture_output=True, text=True, timeout=15)
         if res.returncode == 0:
             entry["lastArchPassSeq"] = int(entry.get("seq", 0)) + 1
-            entry.pop("archFailSig", None)
-            entry.pop("archFailCount", None)
+            entry.pop("archFailSig", None); entry.pop("archFailCount", None)
             save_state(sfile, state)
         else:
             output = (res.stderr or res.stdout).strip()
@@ -366,31 +435,26 @@ def handle_stop(payload: dict) -> dict:
             entry["archFailSig"], entry["archFailCount"] = sig, count
             save_state(sfile, state)
             if count <= MAX_ARCH_RETRIES:
-                return {
-                    "decision": "continue",
-                    "reason": f"Architecture check (`python tools/check_arch.py`) failed before stopping:\n\n{output}\n\nFix these violations before finishing.",
-                }
+                return {"decision": "continue", "reason": f"Architecture check (`python tools/check_arch.py`) failed before stopping:\n\n{output}\n\nFix these violations before finishing."}
 
     if payload.get("continuationActive"):
         return {"decision": "allow"}
     wave_sig, changed_lines = compute_wave_signature_and_size(edited_files)
-    if entry.get("lastAuditedSig") == wave_sig or int(entry.get("auditCount", 0)) >= MAX_AUDITS_PER_WAVE:
-        entry["editedFiles"] = []
+    audited_after_edits = int(entry.get("lastAuditorInvokedSeq", 0)) > int(entry.get("lastCodeEditSeq", 0))
+    if audited_after_edits or entry.get("lastAuditedSig") == wave_sig or int(entry.get("auditCount", 0)) >= MAX_AUDITS_PER_WAVE:
+        entry["editedFiles"], entry["lastAuditedSig"] = [], wave_sig
         save_state(sfile, state)
         return {"decision": "allow"}
 
     stale_tests = (
         any(any(f.endswith(s) for s in TEST_RELEVANT_SUFFIXES) for f in edited_files)
         and int(entry.get("lastCodeEditSeq", 0)) > int(entry.get("lastTestPassSeq", 0))
+        and not has_fresh_passing_ctest_log(edited_files)
     )
     unreferenced = find_unreferenced_new_header_symbols(edited_files)
     recent_docs, has_active_plan = extract_recent_plan_context(payload.get("transcriptPath"))
-    use_subagent = (
-        len(edited_files) >= NONTRIVIAL_FILES_THRESHOLD or changed_lines >= NONTRIVIAL_LINES_THRESHOLD
-        or has_active_plan or bool(unreferenced)
-    )
-    entry["lastAuditedSig"] = wave_sig
-    entry["auditCount"] = int(entry.get("auditCount", 0)) + 1
+    use_subagent = len(edited_files) >= NONTRIVIAL_FILES_THRESHOLD or changed_lines >= NONTRIVIAL_LINES_THRESHOLD or has_active_plan or bool(unreferenced)
+    entry["lastAuditedSig"], entry["auditCount"] = wave_sig, int(entry.get("auditCount", 0)) + 1
     save_state(sfile, state)
     return {"decision": "continue", "reason": format_continue_reason(edited_files, recent_docs, stale_tests, unreferenced, use_subagent)}
 
