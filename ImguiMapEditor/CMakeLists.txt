@@ -306,6 +306,7 @@ set(SERVICES_SOURCES
     Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
+    Services/Map/SpawnValidatorService.cpp
     Services/Map/MapSearchService.cpp
     Services/Map/MapSearchItemDb.cpp
     Services/Map/MinimapExportService.cpp
@@ -352,6 +353,8 @@ set(UI_SOURCES
     UI/Dialogs/Startup/StartupUiHelpers.cpp
     UI/Dialogs/NewMapDialog.cpp
     UI/Dialogs/SetOutfitDialog.cpp
+    UI/Dialogs/SpawnValidatorDialog.cpp
+    UI/Dialogs/SpawnValidatorDialogPanels.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Map/MapContextMenu.cpp
@@ -380,6 +383,7 @@ set(UI_SOURCES
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
     UI/PreferencesDialog.cpp
+    UI/PreferencesDialogBrushSection.cpp
     UI/PreferencesDialogEditorSections.cpp
     UI/PreferencesDialogTabs.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
@@ -474,6 +478,7 @@ set(APPLICATION_SOURCES
 set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
+    Controllers/MapInputBrushFeedback.cpp
     Controllers/SearchController.cpp
     Controllers/StartupController.cpp
     Controllers/StartupControllerActions.cpp
@@ -493,7 +498,9 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
+    Presentation/Overlays/PreviewOverlayDraw.cpp
     Presentation/Overlays/GridOverlay.cpp
+    Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionOverlayMagicWand.cpp
     Presentation/Overlays/StatusOverlay.cpp
@@ -519,6 +526,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushResolutionDispatch.cpp
     Brushes/BrushDoorOps.cpp
     Brushes/BrushStroke.cpp
+    Brushes/BrushStrokeEraseOps.cpp
     Brushes/BrushStrokeModes.cpp
     Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
@@ -719,6 +727,9 @@ add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(Phase3BrushPolishTests Tests/Phase3BrushPolishTests.cpp SOURCE_DIR_MACRO PHASE3_TESTS_SOURCE_DIR LABELS core brush services ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
+add_tme_test(TechnicalEraserNavTests Tests/TechnicalEraserNavTests.cpp LABELS core brush io services)
+add_tme_test(TechnicalHouseParityTests Tests/TechnicalHouseParityTests.cpp LABELS core brush io services)
+add_tme_test(TechnicalZoneSpawnTests Tests/TechnicalZoneSpawnTests.cpp LABELS core brush io services ui)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

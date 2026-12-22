@@ -1,0 +1,491 @@
+#include "Application/EditorSession.h"
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/HouseBrush.h"
+#include "Brushes/Types/HouseExitBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/CopyBuffer.h"
+#include "Domain/History/HistoryManager.h"
+#include "Domain/House.h"
+#include "Domain/HouseMetrics.h"
+#include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/ItemType.h"
+#include "Domain/MapInstance.h"
+#include "Domain/Tile.h"
+#include "Domain/Zones/CanaryZoneStore.h"
+#include "IO/HouseXmlReader.h"
+#include "IO/HouseXmlWriter.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ClipboardService.h"
+#include "Services/ConfigService.h"
+#include "Services/Map/MapCleanupService.h"
+#include "Services/Map/MapEditingService.h"
+#include "Services/MapMergeService.h"
+#include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/IPreviewProvider.h"
+#include "Services/Selection/SelectionService.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace MapEditor;
+using namespace MapEditor::AppLogic;
+using namespace MapEditor::Brushes;
+using namespace MapEditor::Domain;
+using namespace MapEditor::Domain::History;
+using namespace MapEditor::Services;
+using namespace MapEditor::Services::Preview;
+using namespace MapEditor::Services::Selection;
+namespace fs = std::filesystem;
+
+void require(bool cond, const char *msg) {
+  if (!cond) throw std::runtime_error(msg);
+}
+
+struct Fixtures {
+  ItemDefinitionStore store;
+  const ItemType *ground = nullptr, *moveable = nullptr, *fixed = nullptr,
+                 *door = nullptr;
+  Fixtures() {
+    ItemType g, m, f, d;
+    g.server_id = g.client_id = 100; g.group = ItemGroup::Ground;
+    m.server_id = m.client_id = 200; m.flags = ItemFlag::Moveable;
+    f.server_id = f.client_id = 201; f.flags = ItemFlag::Unpassable;
+    d.server_id = d.client_id = 300; d.item_type = ItemTypeEnum::Door;
+    store.setItems({g, m, f, d});
+    ground = store.getItemTypeByServerId(100);
+    moveable = store.getItemTypeByServerId(200);
+    fixed = store.getItemTypeByServerId(201);
+    door = store.getItemTypeByServerId(300);
+  }
+};
+
+Tile *putGround(ChunkedMap &map, const Fixtures &fx, const Position &pos) {
+  Tile *t = map.getOrCreateTile(pos);
+  auto g = std::make_unique<Item>(100);
+  g->setType(fx.ground);
+  t->setGround(std::move(g));
+  return t;
+}
+
+Tile *putHouseTile(ChunkedMap &map, const Fixtures &fx, const Position &pos,
+                   uint32_t houseId, TileFlag extra = TileFlag::None) {
+  Tile *t = putGround(map, fx, pos);
+  t->setHouseId(houseId);
+  t->setFlags(TileFlag::ProtectionZone | extra);
+  if (map.getHouse(houseId)) map.addHouseTile(houseId, pos);
+  return t;
+}
+
+Item *addItem(Tile &tile, uint16_t sid, const ItemType *type) {
+  auto item = std::make_unique<Item>(sid);
+  item->setType(type);
+  Item *raw = item.get();
+  tile.addItemDirect(std::move(item));
+  return raw;
+}
+
+bool hasPos(const std::vector<Position> &list, const Position &p) {
+  return std::find(list.begin(), list.end(), p) != list.end();
+}
+
+std::string readText(const fs::path &path) {
+  std::ifstream ifs(path, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(ifs)),
+                     std::istreambuf_iterator<char>());
+}
+
+void recordHouseBefore(HistoryManager &hist, ChunkedMap &map, uint32_t id) {
+  hist.recordHouseBefore(&map, id);
+  for (const auto &pos : map.collectHouseTilePositions(id))
+    hist.recordTileBefore(pos, map.getTile(pos));
+}
+
+struct TestEnv {
+  ChunkedMap map;
+  HistoryManager hist;
+  BrushRegistry reg;
+  BrushSettingsService settings;
+  BrushController bc;
+  TestEnv() {
+    map.createNew(64, 64, 1098, 2, 3, 57);
+    bc.setBrushRegistry(&reg);
+    bc.setBrushSettingsService(&settings);
+    bc.initialize(&map, &hist, nullptr);
+    settings.setExactBrushSize(true);
+    settings.setBrushSizeAxes(1, 1);
+  }
+};
+
+std::unique_ptr<ChunkedMap> makeCanaryMap() {
+  auto m = std::make_unique<ChunkedMap>();
+  m->createNew(64, 64, 1525, 5, 0, 0);
+  m->setZoneStore(std::make_unique<CanaryZoneStore>());
+  return m;
+}
+
+void testHouseBrushParity(const Fixtures &fx) {
+  TestEnv env;
+  auto &[map, hist, reg, settings, bc] = env;
+  for (uint32_t id : {1u, 2u, 3u}) map.addHouse(std::make_unique<House>(id));
+  // 1. HOUSE_BRUSH_REMOVE_ITEMS default=false vs true + ConfigService persistence
+  require(!settings.getHouseBrushRemoveItems(), "remove_items default must be false");
+  const Position pItems{10, 10, 7};
+  Tile *tItems = putGround(map, fx, pItems);
+  addItem(*tItems, 200, fx.moveable);
+  addItem(*tItems, 201, fx.fixed);
+  bc.getHouseBrush()->setHouseId(1);
+  bc.activateHouseBrush();
+  require(bc.applyBrush(pItems) && tItems->hasGround() && tItems->getItemCount() == 2,
+          "remove_items=false must preserve moveable and fixed items");
+  settings.setHouseBrushRemoveItems(true);
+  require(bc.applyBrush(pItems) && tItems->hasGround() && tItems->getItemCount() == 1 &&
+              tItems->getItem(0)->getServerId() == 201,
+          "remove_items=true must strip moveable non-ground items only");
+  const fs::path cfgPath = fs::temp_directory_path() / "tme_house_cfg.toml";
+  {
+    ConfigService outCfg, inCfg;
+    outCfg.setConfigPath(cfgPath);
+    settings.saveToConfig(outCfg);
+    require(outCfg.save(), "ConfigService save failed");
+    inCfg.setConfigPath(cfgPath);
+    BrushSettingsService reloaded;
+    require(inCfg.load(), "ConfigService load failed");
+    reloaded.loadFromConfig(inCfg);
+    require(reloaded.getHouseBrushRemoveItems(), "remove_items did not persist");
+  }
+  fs::remove(cfgPath);
+  settings.setHouseBrushRemoveItems(false);
+  // 2. AUTO_ASSIGN_DOORID draw, cross-house repaint, 255-full fallback, undraw
+  settings.setAutoAssignDoorId(true);
+  const Position pD1{12, 10, 7}, pD2{13, 10, 7}, pFull{15, 10, 7};
+  Tile *tD1 = putGround(map, fx, pD1), *tD2 = putGround(map, fx, pD2);
+  addItem(*tD1, 300, fx.door);
+  addItem(*tD2, 300, fx.door);
+  bc.getHouseBrush()->setHouseId(1);
+  require(bc.applyBrush(pD1) && bc.applyBrush(pD2) &&
+              tD1->getItem(0)->getDoorId() == 1 && tD2->getItem(0)->getDoorId() == 2,
+          "AUTO_ASSIGN_DOORID must assign sequential IDs 1 and 2");
+  bc.getHouseBrush()->setHouseId(2);
+  require(bc.applyBrush(pD1) && bc.applyBrush(pD2) &&
+              tD1->getItem(0)->getDoorId() == 1 && tD2->getItem(0)->getDoorId() == 2,
+          "Cross-house repaint must assign unique IDs in target house");
+  Tile *tFull = putHouseTile(map, fx, pFull, 3);
+  for (uint32_t did = 1; did <= 255; ++did) addItem(*tFull, 300, fx.door)->setDoorId(did);
+  require(findEmptyHouseDoorId(map, *map.getHouse(3)) == 255, "Full 1..255 must return 255");
+  // 3. Cross-house undraw clears door_id & preserves non-house PZ
+  bc.getHouseBrush()->setHouseId(1);
+  require(bc.eraseBrush(pD1) && tD1->getHouseId() == 0 &&
+              !tD1->hasFlag(TileFlag::ProtectionZone) && tD1->getItem(0)->getDoorId() == 0,
+          "Cross-house undraw must clear house, PZ, and door_id");
+  const Position pPz{16, 10, 7};
+  Tile *tPz = putGround(map, fx, pPz);
+  tPz->addFlag(TileFlag::ProtectionZone);
+  const uint32_t revPz = map.getRevision();
+  require(!bc.eraseBrush(pPz) && tPz->hasFlag(TileFlag::ProtectionZone) &&
+              map.getRevision() == revPz,
+          "HouseBrush undraw must preserve non-house PZ without dirtying");
+  // 4. houseId==0 no-op guard & preview is_invalid
+  bc.getHouseBrush()->setHouseId(0);
+  const uint32_t revZero = map.getRevision();
+  require(!bc.applyBrush({18, 10, 7}) && map.getRevision() == revZero,
+          "houseId==0 draw must no-op without dirtying map");
+  BrushPreviewFactory factory;
+  auto prev = factory.createProvider(bc.getHouseBrush(), &settings, &map, &reg, nullptr);
+  require(prev != nullptr, "HouseBrush preview provider missing");
+  prev->updateCursorPosition({18, 10, 7});
+  require(!prev->getTiles().empty() && prev->getTiles()[0].is_invalid,
+          "HouseBrush preview must report is_invalid when houseId==0");
+  // 5. Shift-drag 2x2 rect + repaint House 1 -> House 2 + undo/redo
+  for (int y = 20; y <= 21; ++y)
+    for (int x = 20; x <= 21; ++x) putGround(map, fx, {x, y, 7});
+  auto dragRect = [&](uint32_t hid) {
+    bc.getHouseBrush()->setHouseId(hid);
+    bc.beginStroke(Modifiers::Shift, false);
+    bc.continueStroke({20, 20, 7});
+    bc.continueStroke({21, 21, 7});
+    return bc.endStroke(Modifiers::Shift, false);
+  };
+  require(dragRect(1) && computeHouseFloorSummary(map, *map.getHouse(1), 7).tile_count >= 4,
+          "Shift-drag rect House 1 failed");
+  const size_t h1Sqm = computeHouseWalkableSize(map, *map.getHouse(1));
+  const size_t h2Sqm = computeHouseWalkableSize(map, *map.getHouse(2));
+  require(dragRect(2) && computeHouseWalkableSize(map, *map.getHouse(1)) == h1Sqm - 4 &&
+              computeHouseWalkableSize(map, *map.getHouse(2)) == h2Sqm + 4,
+          "Shift-drag repaint House 1 -> House 2 did not sync House::tiles/SQM");
+  require(!hist.undo(&map, &fx.store).empty() &&
+              computeHouseWalkableSize(map, *map.getHouse(1)) == h1Sqm &&
+              computeHouseWalkableSize(map, *map.getHouse(2)) == h2Sqm &&
+              !hist.redo(&map, &fx.store).empty() &&
+              computeHouseWalkableSize(map, *map.getHouse(2)) == h2Sqm + 4,
+          "Undo/redo rect repaint did not sync House::tiles/SQM");
+  std::cout << "[PASS] HouseBrush settings, doors, undraw, preview, and rect\n";
+}
+
+void testHouseExitParity(const Fixtures &fx) {
+  TestEnv env;
+  auto &[map, hist, reg, settings, bc] = env;
+  (void)reg; (void)settings;
+  std::vector<Position> lastMutated;
+  bc.setTilesMutatedCallback([&](const std::vector<Position> &p) { lastMutated = p; });
+  for (uint32_t id : {1u, 2u}) map.addHouse(std::make_unique<House>(id));
+  const Position p1{10, 10, 7}, p2{11, 10, 7}, pOther{12, 10, 7};
+  for (const auto &p : {p1, p2, pOther}) putGround(map, fx, p);
+  auto *eb = bc.getHouseExitBrush();
+  require(!eb->canSmear(), "HouseExitBrush::canSmear must be false");
+  eb->setHouseId(999);
+  require(eb->diagnoseDraw(map, p1) == HouseExitRejectReason::HouseNotFound,
+          "diagnoseDraw must return HouseNotFound for missing house");
+
+  // First exit undo restores {0,0,0} and clears tile exit ID
+  eb->setHouseId(1);
+  bc.activateHouseExitBrush();
+  require(bc.applyBrush(p1) && !hist.undo(&map, &fx.store).empty() &&
+              map.getHouse(1)->entry_position == Position{} &&
+              !map.getTile(p1)->hasHouseExit(1),
+          "Undo first exit must restore {0,0,0} and clear tile exit ID");
+  // Relocation notifies both oldPos & newPos + HistoryEntry::getAffectedPositions
+  require(bc.applyBrush(p1), "Re-place exit p1 failed");
+  lastMutated.clear();
+  require(bc.applyBrush(p2) && hasPos(lastMutated, p1) && hasPos(lastMutated, p2),
+          "Exit relocation must notify both oldPos and newPos");
+  std::vector<Position> undoAffected;
+  require(!hist.undo(&map, &fx.store, nullptr, &undoAffected).empty() &&
+              hasPos(undoAffected, p1) && hasPos(undoAffected, p2),
+          "Undo exit relocation affectedPositions must include oldPos and newPos");
+  // Shared multi-house exit XML round-trip, changeHouseId, cleanAndRemoveHouse
+  eb->setHouseId(2);
+  require(bc.applyBrush(p1) && map.getTile(p1)->hasHouseExit(1) &&
+              map.getTile(p1)->hasHouseExit(2),
+          "Shared exit must hold both house IDs");
+  const fs::path xmlPath = fs::temp_directory_path() / "tme_shared_exits.xml";
+  require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter failed");
+  ChunkedMap xmlMap;
+  xmlMap.createNew(64, 64, 1098, 2, 3, 57);
+  putGround(xmlMap, fx, p1);
+  require(IO::HouseXmlReader::read(xmlPath, xmlMap).success, "HouseXmlReader failed");
+  fs::remove(xmlPath);
+  require(xmlMap.getTile(p1)->hasHouseExit(1) && xmlMap.getTile(p1)->hasHouseExit(2),
+          "Shared exits did not round-trip through XML");
+  hist.beginOperation("Change shared house id", ActionType::Properties);
+  recordHouseBefore(hist, map, 1);
+  hist.recordHouseBefore(&map, 10);
+  require(map.changeHouseId(1, 10), "changeHouseId failed");
+  hist.endOperation(&map);
+  require(map.getTile(p1)->hasHouseExit(10) && map.getTile(p1)->hasHouseExit(2) &&
+              !map.getTile(p1)->hasHouseExit(1) && !hist.undo(&map, &fx.store).empty() &&
+              map.getTile(p1)->hasHouseExit(1) && map.getTile(p1)->hasHouseExit(2),
+          "changeHouseId + undo failed on shared exit");
+  hist.beginOperation("Delete shared house", ActionType::Delete);
+  recordHouseBefore(hist, map, 1);
+  require(map.cleanAndRemoveHouse(1), "cleanAndRemoveHouse failed");
+  hist.endOperation(&map);
+  require(!map.getTile(p1)->hasHouseExit(1) && map.getTile(p1)->hasHouseExit(2) &&
+              !hist.undo(&map, &fx.store).empty() &&
+              map.getTile(p1)->hasHouseExit(1) && map.getTile(p1)->hasHouseExit(2),
+          "cleanAndRemoveHouse + undo failed on shared exit");
+  // Stale exit cleanup via undraw + no-op undraw guard
+  map.getTile(pOther)->addHouseExitId(777);
+  map.getTile(pOther)->addHouseExitId(1);
+  eb->setHouseId(777);
+  require(bc.eraseBrush(pOther) && !map.getTile(pOther)->hasHouseExit(777),
+          "undraw must clean missing-house exit ID");
+  eb->setHouseId(1);
+  require(bc.eraseBrush(pOther) && !map.getTile(pOther)->hasHouseExit(1) &&
+              map.getHouse(1)->entry_position == p1,
+          "undraw stale exit must not clear real house exit");
+  const uint32_t revNoop = map.getRevision();
+  require(!bc.eraseBrush(pOther) && map.getRevision() == revNoop,
+          "No-op exit undraw must return false without bumping revision");
+  std::cout << "[PASS] HouseExitBrush diagnostics, shared exits, undraw, and undo\n";
+}
+
+void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
+  // 1. EditorSession::deleteSelection clears flags, house, House::tiles, and zones
+  {
+    auto owned = makeCanaryMap();
+    auto *map = owned.get();
+    auto *zs = map->getCanaryZoneStore();
+    const uint16_t zid = zs->createZone("Arena");
+    map->addHouse(std::make_unique<House>(1));
+    const Position p{10, 10, 7};
+    Tile *t = putHouseTile(*map, fx, p, 1, TileFlag::NoLogout);
+    zs->addZoneId(p, zid);
+    EditorSession session(std::make_unique<MapInstance>(std::move(owned)), 1);
+    session.getSelectionService().selectTile(map, p);
+    session.deleteSelection();
+    require(!t->hasGround() && t->getFlags() == TileFlag::None && t->getHouseId() == 0 &&
+                map->getHouse(1)->tiles.empty() && !zs->hasDataAt(p),
+            "deleteSelection must clear flags, house, House::tiles, and zones");
+    require(!session.undo().empty() && t->hasGround() && t->getHouseId() == 1 &&
+                t->hasFlag(TileFlag::NoLogout) && hasPos(map->getHouse(1)->tiles, p) &&
+                zs->hasZoneId(p, zid) && !session.redo().empty() &&
+                t->getHouseId() == 0 && map->getHouse(1)->tiles.empty() && !zs->hasDataAt(p),
+            "Undo/redo deleteSelection did not sync flags, house, and zones");
+  }
+  // 2. ClipboardService copy/cut/paste/replace + cross-tab paste + moveItems
+  {
+    auto mapPtr = makeCanaryMap();
+    auto &map = *mapPtr;
+    auto *zs = map.getCanaryZoneStore();
+    const uint16_t zid = zs->createZone("Keep");
+    map.addHouse(std::make_unique<House>(1));
+    const Position pSrc{10, 10, 7}, pDst{14, 10, 7};
+    Tile *st = putHouseTile(map, fx, pSrc, 1);
+    addItem(*st, 200, fx.moveable);
+    SelectionService sel, otherSel;
+    HistoryManager hist, otherHist;
+    CopyBuffer buf;
+    ClipboardService clip(buf);
+    ClipboardService::PasteOptions opts, repOpts;
+    repOpts.replace_mode = true;
+    sel.selectTile(&map, pSrc);
+    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, opts) == 1 &&
+                map.getTile(pDst)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pDst),
+            "Same-map copy/paste must preserve house_id and sync House::tiles");
+    ChunkedMap otherMap;
+    otherMap.createNew(64, 64, 1098, 2, 3, 57);
+    require(clip.pasteAt(&otherMap, &otherSel, &otherHist, {5, 5, 7}, opts) == 1 &&
+                otherMap.getTile({5, 5, 7})->getHouseId() == 0,
+            "Cross-tab paste must not leak orphan house_id");
+    sel.clear(); sel.selectItem(&map, pSrc, 0);
+    require(clip.copy(&map, sel) == 1 && clip.pasteAt(&map, &sel, &hist, pDst, repOpts) == 1 &&
+                map.getTile(pDst)->getHouseId() == 0 && !hasPos(map.getHouse(1)->tiles, pDst),
+            "Replace paste must detach destination from House::tiles");
+    sel.clear(); sel.selectGround(&map, pSrc);
+    require(clip.cut(&map, sel, &hist) == 1 && st->getHouseId() == 0 &&
+                !hasPos(map.getHouse(1)->tiles, pSrc) &&
+                !hist.undo(&map, &fx.store, &sel).empty() && st->getHouseId() == 1 &&
+                hasPos(map.getHouse(1)->tiles, pSrc),
+            "Ground cut + undo did not sync House::tiles");
+    MapEditingService editor;
+    sel.clear(); sel.selectGround(&map, pSrc);
+    require(editor.moveItems(&map, sel, hist, 2, 0, 0) && st->getHouseId() == 0 &&
+                !hasPos(map.getHouse(1)->tiles, pSrc) &&
+                map.getTile({12, 10, 7})->getHouseId() == 1 &&
+                hasPos(map.getHouse(1)->tiles, {12, 10, 7}),
+            "moveItems did not sync House::tiles");
+    const Position pS{20, 10, 7}, pD{22, 10, 7};
+    Tile *sTile = map.getOrCreateTile(pS);
+    addItem(*sTile, 100, fx.ground);
+    sTile->setHouseId(1); sTile->addFlag(TileFlag::ProtectionZone);
+    map.addHouseTile(1, pS); zs->addZoneId(pS, zid);
+    sel.clear(); sel.selectItem(&map, pS, 0);
+    require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
+                map.getTile(pD)->getHouseId() == 1 && hasPos(map.getHouse(1)->tiles, pD) &&
+                !hasPos(map.getHouse(1)->tiles, pS) &&
+                zs->hasZoneId(pD, zid) && !zs->hasDataAt(pS),
+            "Stacked ground item move must transfer house and zone metadata");
+    // Moving stacked ground item while source keeps unselected ground_ preserves source metadata
+    const Position pKeep{24, 10, 7}, pKeepDst{26, 10, 7};
+    Tile *keepTile = putHouseTile(map, fx, pKeep, 1, TileFlag::NoLogout);
+    addItem(*keepTile, 100, fx.ground);
+    zs->addZoneId(pKeep, zid);
+    sel.clear(); sel.selectItem(&map, pKeep, 0);
+    require(editor.moveItems(&map, sel, hist, 2, 0, 0) &&
+                keepTile->hasGround() && keepTile->getHouseId() == 1 &&
+                keepTile->hasFlag(TileFlag::ProtectionZone) &&
+                keepTile->hasFlag(TileFlag::NoLogout) &&
+                hasPos(map.getHouse(1)->tiles, pKeep) && zs->hasZoneId(pKeep, zid) &&
+                map.getTile(pKeepDst)->getHouseId() == 0 &&
+                map.getTile(pKeepDst)->getFlags() == TileFlag::None &&
+                !zs->hasDataAt(pKeepDst),
+            "Stacked ground move must preserve source metadata when ground_ stays");
+  }
+  // 3. MapMergeService::merge strips orphan house/exits & detaches overwritten target
+  {
+    auto dstOwned = std::make_unique<ChunkedMap>();
+    dstOwned->createNew(64, 64, 1098, 2, 3, 57);
+    auto *dstMap = dstOwned.get();
+    auto h1 = std::make_unique<House>(1);
+    h1->entry_position = Position{21, 20, 7};
+    dstMap->addHouse(std::move(h1));
+    putHouseTile(*dstMap, fx, {20, 20, 7}, 1);
+    putGround(*dstMap, fx, {21, 20, 7})->addHouseExitId(1);
+    ChunkedMap srcMap;
+    srcMap.createNew(16, 16, 1098, 2, 3, 57);
+    putGround(srcMap, fx, {0, 0, 7})->setHouseId(5);
+    putGround(srcMap, fx, {1, 0, 7})->addHouseExitId(5);
+    EditorSession session(std::make_unique<MapInstance>(std::move(dstOwned)), 2);
+    MapMergeService merger;
+    const auto res = merger.merge(session, srcMap, {{20, 20, 0}, true});
+    require(res.success && res.tiles_merged == 2 &&
+                dstMap->getTile({20, 20, 7})->getHouseId() == 0 &&
+                !dstMap->getTile({21, 20, 7})->isHouseExit() &&
+                dstMap->getHouse(1)->tiles.empty() &&
+                dstMap->getHouse(1)->entry_position == Position{},
+            "MapMergeService must strip orphan houses/exits & detach overwritten target");
+  }
+  // 4. MapCleanupService::clearInvalidHouses (Decision #2 Option A)
+  {
+    ChunkedMap map;
+    map.createNew(64, 64, 1098, 2, 3, 57);
+    auto h0 = std::make_unique<House>(1);
+    h0->town_id = 0;
+    h0->addTile({31, 30, 7});
+    map.addHouse(std::move(h0));
+    Tile *tv = putHouseTile(map, fx, {30, 30, 7}, 1);
+    Tile *to = putHouseTile(map, fx, {32, 30, 7}, 888);
+    to->addHouseExitId(888);
+    const auto cres = MapCleanupService::clearInvalidHouses(map);
+    require(cres.items_removed == 3 && map.getHouse(1) != nullptr &&
+                map.getHouse(1)->town_id == 0 && map.getHouse(1)->tiles.size() == 1 &&
+                tv->getHouseId() == 1 && to->getHouseId() == 0 &&
+                !to->hasFlag(TileFlag::ProtectionZone) && !to->isHouseExit(),
+            "clearInvalidHouses failed Decision #2 Option A contract");
+  }
+  // 5. House::beds -1 sentinel vs explicit beds="0" XML + HistoryManager round-trip
+  {
+    ChunkedMap map, loaded;
+    map.createNew(64, 64, 1098, 2, 3, 57);
+    loaded.createNew(64, 64, 1098, 2, 3, 57);
+    auto hUnset = std::make_unique<House>(1), hZero = std::make_unique<House>(2);
+    require(hUnset->beds == -1, "House::beds must default to -1");
+    hZero->beds = 0;
+    map.addHouse(std::move(hUnset));
+    map.addHouse(std::move(hZero));
+    const fs::path xmlPath = fs::temp_directory_path() / "tme_house_beds.xml";
+    require(IO::HouseXmlWriter::write(xmlPath, map), "HouseXmlWriter beds failed");
+    const std::string xmlText = readText(xmlPath);
+    require(xmlText.find("beds=\"0\"") != std::string::npos &&
+                xmlText.find("beds=") == xmlText.rfind("beds="),
+            "XML must write beds=\"0\" and omit beds when -1");
+    require(IO::HouseXmlReader::read(xmlPath, loaded).success, "HouseXmlReader failed");
+    fs::remove(xmlPath);
+    require(loaded.getHouse(1)->beds == -1 && loaded.getHouse(2)->beds == 0,
+            "House::beds -1 and 0 did not round-trip in XML");
+    HistoryManager hist;
+    hist.beginOperation("Set beds", ActionType::Properties);
+    hist.recordHouseBefore(&loaded, 1);
+    loaded.getHouse(1)->beds = 0;
+    hist.endOperation(&loaded);
+    require(!hist.undo(&loaded, &fx.store).empty() && loaded.getHouse(1)->beds == -1 &&
+                !hist.redo(&loaded, &fx.store).empty() && loaded.getHouse(1)->beds == 0,
+            "House::beds HistoryManager undo/redo failed");
+  }
+  std::cout << "[PASS] House metadata, cleanup, merge, and beds round-trip\n";
+}
+} // namespace
+
+int main() {
+  try {
+    Fixtures fx;
+    testHouseBrushParity(fx);
+    testHouseExitParity(fx);
+    testHouseMetadataCleanupAndBeds(fx);
+    std::cout << "ALL TechnicalHouseParityTests PASSED\n";
+    return 0;
+  } catch (const std::exception &ex) {
+    std::cerr << "[FAIL] " << ex.what() << '\n';
+    return 1;
+  }
+}

@@ -1,6 +1,166 @@
 #pragma once
 
+#include <utility>
+
 namespace CreatureSpawnFlagTestParts {
+
+void testSpawnTintNpcRadiusAndAllFlags(
+    const MapEditor::Domain::ItemType *groundType) {
+  using namespace MapEditor;
+
+  // S5: SpawnTintPass uses max(radius, npc_radius) for bounds and creature count
+  {
+    Domain::ChunkedMap map;
+    const Domain::Position center{16, 16, 7};
+    auto *centerTile = map.getOrCreateTile(center);
+    centerTile->setSpawn(std::make_unique<Domain::Spawn>(
+        center, 2, Domain::SpawnKind::Monster | Domain::SpawnKind::Npc, 6));
+    map.getOrCreateTile({18, 16, 7})
+        ->setCreature(std::make_unique<Domain::Creature>("Rat", 60, 2, false));
+    map.getOrCreateTile({22, 16, 7})
+        ->setCreature(std::make_unique<Domain::Creature>("Guide", 60, 2, true));
+    map.getOrCreateTile({24, 16, 7})
+        ->setCreature(std::make_unique<Domain::Creature>("Outside", 60, 2, true));
+
+    Rendering::OverlayCollector collector;
+    Services::ViewSettings view;
+    view.show_spawns = true;
+    std::vector<Domain::Chunk *> chunkBuf;
+
+    // Viewport around center
+    Rendering::SpawnTintPass::collectVisibleSpawns(
+        map, 7, Rendering::VisibleBounds{15, 15, 17, 17}, collector, view, chunkBuf);
+    bool foundCenter = false;
+    for (const auto &entry : collector.spawn_radii) {
+      if (entry.center_x == center.x && entry.center_y == center.y) {
+        require(entry.radius == 6 && entry.creature_count == 2,
+                "S5: SpawnTintPass must use max(radius, npc_radius)==6 and count dist-6 NPC");
+        foundCenter = true;
+      }
+    }
+    require(foundCenter, "S5: SpawnTintPass did not collect shared spawn");
+
+    // Off-viewport center whose npc_radius (6) reaches visible x=22
+    collector.clear();
+    Rendering::SpawnTintPass::collectVisibleSpawns(
+        map, 7, Rendering::VisibleBounds{21, 15, 25, 17}, collector, view, chunkBuf);
+    bool foundOffVp = false;
+    for (const auto &entry : collector.spawn_radii) {
+      if (entry.center_x == center.x && entry.center_y == center.y) {
+        require(entry.radius == 6 && entry.creature_count == 2,
+                "S5: off-viewport SpawnTintPass radius/count mismatch for npc_radius > radius");
+        foundOffVp = true;
+      }
+    }
+    require(foundOffVp, "S5: off-viewport spawn with npc_radius=6 was missed");
+  }
+
+  // F2 + All 4 playable FlagBrushes (PZ, NoPvP, NoLogout, PvPZone)
+  {
+    Domain::ChunkedMap map;
+    Domain::History::HistoryManager history;
+    Brushes::BrushRegistry registry;
+    Brushes::BrushController controller;
+    controller.initialize(&map, &history, nullptr);
+    controller.setBrushRegistry(&registry);
+
+    struct FlagCase {
+      Domain::TileFlag flag;
+      void (Brushes::BrushController::*activate)();
+      Brushes::FlagBrush *(Brushes::BrushController::*getter)();
+      const char *name;
+    };
+    const FlagCase cases[] = {
+        {Domain::TileFlag::ProtectionZone, &Brushes::BrushController::activatePZBrush,
+         &Brushes::BrushController::getPZBrush, "PZ"},
+        {Domain::TileFlag::NoPvp, &Brushes::BrushController::activateNoPvpBrush,
+         &Brushes::BrushController::getNoPvpBrush, "NoPvP"},
+        {Domain::TileFlag::NoLogout, &Brushes::BrushController::activateNoLogoutBrush,
+         &Brushes::BrushController::getNoLogoutBrush, "NoLogout"},
+        {Domain::TileFlag::PvpZone, &Brushes::BrushController::activatePvpZoneBrush,
+         &Brushes::BrushController::getPvpZoneBrush, "PvPZone"},
+    };
+
+    for (int i = 0; i < 4; ++i) {
+      const auto &fc = cases[i];
+      const Domain::Position voidPos{30 + i * 2, 10, 7};
+      const Domain::Position gndPos{31 + i * 2, 10, 7};
+      putGround(map, gndPos, groundType);
+
+      (controller.*fc.activate)();
+      auto *brush = (controller.*fc.getter)();
+      require(!brush->canDraw(map, voidPos), "FlagBrush allowed void tile");
+      require(brush->canDraw(map, gndPos), "FlagBrush rejected ground tile");
+
+      Brushes::DrawContext ctx;
+      ctx.ownerBrushId = registry.getBrushId(brush);
+      auto *tile = map.getTile(gndPos);
+      map.clearChanges();
+      brush->draw(map, tile, ctx);
+      require(tile->hasFlag(fc.flag) && map.hasChanges(),
+              "FlagBrush::draw failed to set flag or mark map changed");
+
+      // F2: no-op draw with same flag & ownerBrushId must NOT bump modified state
+      map.clearChanges();
+      const uint32_t revAfterDraw = map.getRevision();
+      brush->draw(map, tile, ctx);
+      require(!map.hasChanges() && map.getRevision() == revAfterDraw,
+              "F2: FlagBrush::draw no-op mutated map modified state");
+
+      // Undraw removes flag and marks changed
+      map.clearChanges();
+      brush->undraw(map, tile);
+      require(!tile->hasFlag(fc.flag) && map.hasChanges(),
+              "FlagBrush::undraw failed to remove flag or mark changed");
+
+      // F2: no-op undraw on unflagged tile must NOT bump modified state
+      map.clearChanges();
+      const uint32_t revAfterUndraw = map.getRevision();
+      brush->undraw(map, tile);
+      require(!map.hasChanges() && map.getRevision() == revAfterUndraw,
+              "F2: FlagBrush::undraw no-op mutated map modified state");
+    }
+  }
+
+  // OTBM round-trip for all 4 playable flags + Refresh
+  {
+    Domain::ItemDefinitionStore store;
+    store.setItems({*groundType});
+
+    Domain::ChunkedMap map;
+    map.createNew(64, 64, 1098, static_cast<uint32_t>(IO::OtbmVersion::V3), 3, 57);
+    const std::pair<Domain::Position, Domain::TileFlag> flagTiles[] = {
+        {{10, 10, 7}, Domain::TileFlag::ProtectionZone},
+        {{11, 10, 7}, Domain::TileFlag::NoPvp},
+        {{12, 10, 7}, Domain::TileFlag::NoLogout},
+        {{13, 10, 7}, Domain::TileFlag::PvpZone},
+        {{14, 10, 7}, Domain::TileFlag::Refresh},
+        {{15, 10, 7},
+         Domain::TileFlag::ProtectionZone | Domain::TileFlag::NoPvp |
+             Domain::TileFlag::NoLogout | Domain::TileFlag::PvpZone |
+             Domain::TileFlag::Refresh},
+    };
+    for (const auto &[pos, flag] : flagTiles) {
+      putGround(map, pos, groundType);
+      map.getTile(pos)->setFlags(flag);
+    }
+
+    const auto otbmPath =
+        std::filesystem::temp_directory_path() / "tme_csf_flags_roundtrip.otbm";
+    const auto wRes =
+        IO::OtbmWriter::write(otbmPath, map, IO::OtbmVersion::V3, &store);
+    require(wRes.success, "Flag OTBM write failed");
+    const auto rRes = IO::OtbmReader::read(otbmPath, &store);
+    std::error_code ec;
+    std::filesystem::remove(otbmPath, ec);
+    require(rRes.success && rRes.map != nullptr, "Flag OTBM read failed");
+    for (const auto &[pos, expectedFlag] : flagTiles) {
+      const auto *rt = rRes.map->getTile(pos);
+      require(rt && rt->getFlags() == expectedFlag,
+              "Flag OTBM round-trip lost or altered TileFlag bits");
+    }
+  }
+}
 
 void testFlagBrushClustersAndCleanup(
     const MapEditor::Domain::ItemType *groundType) {

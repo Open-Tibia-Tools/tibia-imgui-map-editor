@@ -10,11 +10,14 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
 #include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "IO/CreatureXmlReader.h"
+#include "IO/Otbm/OtbmReader.h"
+#include "IO/Otbm/OtbmWriter.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
 #include "Rendering/Overlays/OverlayCollector.h"
@@ -152,17 +155,27 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   require(autoTile->getSpawn()->kinds == Domain::SpawnKind::Monster,
           "split-spawn auto-spawn should have Monster kind only");
 
-  // Placing NPC inside existing monster spawn adds Npc kind and updates npc_radius
+  // S5: Placing NPC inside existing monster spawn adds Npc kind while keeping
+  // npc_radius == 0 so effectiveRadius(true) inherits radius (4), allowing a
+  // second NPC at distance 4 inside the same spawn box.
   const Domain::Position npcNearPos{83, 80, 7};
+  const Domain::Position npcEdgePos{84, 80, 7};
   putGround(map, npcNearPos, groundType);
+  putGround(map, npcEdgePos, groundType);
   controller.setBrush(npc);
   require(controller.applyBrush(npcNearPos), "NPC inside monster spawn failed");
   require(autoTile->getSpawn()->hasMonsters() && autoTile->getSpawn()->hasNpcs(),
           "covering spawn did not accumulate Npc kind");
-  require(autoTile->getSpawn()->npc_radius >= 3,
-          "covering spawn npc_radius was not expanded");
+  require(autoTile->getSpawn()->npc_radius == 0 &&
+              autoTile->getSpawn()->effectiveRadius(true) == 4,
+          "S5: covering spawn must keep npc_radius==0 and inherit radius==4");
+  require(npc->canDraw(map, npcEdgePos) && controller.applyBrush(npcEdgePos),
+          "S5: 2nd NPC at distance 4 inside radius-4 spawn was rejected");
 
-  // Undo reverts both the placed NPC and the covering spawn's kinds/npc_radius
+  // Undo reverts both placed NPCs and restores covering spawn kinds/npc_radius
+  history.undo(&map, nullptr);
+  require(!map.getTile(npcEdgePos)->hasCreature(),
+          "undo did not remove 2nd placed NPC");
   history.undo(&map, nullptr);
   require(!map.getTile(npcNearPos)->hasCreature(),
           "undo did not remove placed NPC");
@@ -273,11 +286,11 @@ void testSpawnBrushDragCountAndXml() {
   require(!controller.getSpawnBrush()->canDraw(map, clickPos),
           "SpawnBrush::canDraw allowed overwriting existing spawn");
 
-  // Corner-to-corner drag-rect creates exactly 1 spawn centered between start and end
+  // Corner-to-corner Shift+drag rect creates 1 spawn centered between start and end
   const Domain::Position dragStart{200, 200, 7};
   const Domain::Position dragEnd{210, 210, 7};
   const Domain::Position dragCenter{205, 205, 7};
-  controller.beginStroke(0, false);
+  controller.beginStroke(Brushes::Modifiers::Shift, false);
   controller.continueStroke(dragStart);
   controller.continueStroke(dragEnd);
   controller.endStroke();
@@ -289,11 +302,11 @@ void testSpawnBrushDragCountAndXml() {
               (!map.getTile(dragEnd) || !map.getTile(dragEnd)->hasSpawn()),
           "spawn drag-rect created extra spawn at corners");
 
-  // Large drag-rect clamps radius to MAX_RADIUS (30)
+  // Large Shift+drag rect clamps radius to MAX_RADIUS (30)
   const Domain::Position clampStart{300, 300, 7};
   const Domain::Position clampEnd{400, 400, 7};
   const Domain::Position clampCenter{350, 350, 7};
-  controller.beginStroke(0, false);
+  controller.beginStroke(Brushes::Modifiers::Shift, false);
   controller.continueStroke(clampStart);
   controller.continueStroke(clampEnd);
   controller.endStroke();
@@ -417,6 +430,7 @@ int main() {
     testCreatureBrushRulesAndSplitSpawns(&groundType, &blockingType);
     testCreatureXmlAndNameCollision();
     testSpawnBrushDragCountAndXml();
+    CreatureSpawnFlagTestParts::testSpawnTintNpcRadiusAndAllFlags(&groundType);
     CreatureSpawnFlagTestParts::testFlagBrushClustersAndCleanup(&groundType);
     CreatureSpawnFlagTestParts::testHouseExitParity(&groundType, &blockingType);
 

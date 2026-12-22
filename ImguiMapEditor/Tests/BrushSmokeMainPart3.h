@@ -175,6 +175,9 @@
             "house exit reselection lost the owning house id");
 
     const MapEditor::Domain::Position waypointPos{42, 20, 7};
+    controller.setBrush(groundBrush);
+    require(controller.applyBrush(waypointPos),
+            "waypoint ground paint failed");
     controller.getWaypointBrush()->setWaypointName("smoke-waypoint");
     controller.activateWaypointBrush();
     require(controller.applyBrush(waypointPos), "waypoint brush paint failed");

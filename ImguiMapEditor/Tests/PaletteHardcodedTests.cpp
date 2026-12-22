@@ -1,10 +1,24 @@
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
+#include "Domain/Item.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/ItemType.h"
+#include "Domain/MapBrushSessionState.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Palette/Palette.h"
+#include "Domain/Tile.h"
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "Services/AppSettings.h"
+#include "Services/BrushSettingsService.h"
+#include "Tests/PaletteHardcodedTabTests.h"
+#include "Tests/PaletteModalDrainTests.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
+#include "UI/Windows/Palettes/HousePaletteView.h"
+#include "UI/Windows/Palettes/TownPaletteView.h"
+#include "UI/Windows/Palettes/WaypointPaletteView.h"
 #include "UI/Windows/Palettes/ZonePaletteView.h"
 
 #include <iostream>
@@ -142,12 +156,121 @@ void testPaletteWindowManagerMultiInstanceAndPersistence() {
   std::cout << "[PASS] PaletteWindowManager multi-instance & persistence\n";
 }
 
+void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
+  Domain::ItemDefinitionStore itemStore;
+  Domain::ItemType groundType;
+  groundType.server_id = 100;
+  groundType.client_id = 100;
+  groundType.group = Domain::ItemGroup::Ground;
+  itemStore.setItems({groundType});
+
+  Domain::ChunkedMap map;
+  map.createNew(64, 64, 1098, 2, 3, 57);
+  const Domain::Position groundPos{10, 10, 7};
+  auto *tile = map.getOrCreateTile(groundPos);
+  auto g = std::make_unique<Domain::Item>(100);
+  g->setType(itemStore.getItemTypeByServerId(100));
+  tile->setGround(std::move(g));
+  map.addTown(1, "Thais", {14, 14, 7});
+  map.upsertWaypoint("wp1", {12, 12, 7});
+
+  Domain::History::HistoryManager hist;
+  Brushes::BrushRegistry reg;
+  Services::BrushSettingsService settings;
+  Brushes::BrushController bc;
+  bc.setBrushRegistry(&reg);
+  bc.setBrushSettingsService(&settings);
+  bc.initialize(&map, &hist, nullptr);
+
+  UI::HardcodedPaletteContext ctx;
+  ctx.map = &map;
+  ctx.history = &hist;
+  ctx.brushController = &bc;
+
+  // WaypointBrush active -> switch to Towns palette -> clears foreign brush!
+  bc.getWaypointBrush()->setWaypointName("wp1");
+  bc.activateWaypointBrush();
+  require(bc.isCurrentBrush(bc.getWaypointBrush()), "WaypointBrush not active");
+
+  UI::TownPaletteView townView;
+  townView.onActivated(ctx);
+  require(!bc.hasBrush(),
+          "TownPaletteView::onActivated must clear foreign WaypointBrush");
+
+  // Click Set Temple -> apply on map -> must NOT bounce back to WaypointBrush!
+  bc.getTownTempleBrush()->setTownId(1, "Thais");
+  bc.activateTownTempleBrush();
+  require(bc.isCurrentBrush(bc.getTownTempleBrush()),
+          "TownTempleBrush not activated");
+  require(bc.applyBrush(groundPos), "TownTempleBrush apply failed");
+  require(map.getTown(1)->temple_position == groundPos && !bc.hasBrush(),
+          "TownTempleBrush completion from Towns must clear brush, not bounce to Waypoint");
+
+  // Start Set Temple again from Towns and press Esc (cancelTownTempleMode):
+  // must also leave !hasBrush() instead of restoring stale WaypointBrush!
+  bc.getTownTempleBrush()->setTownId(1, "Thais");
+  bc.activateTownTempleBrush();
+  require(bc.cancelTownTempleMode() && !bc.hasBrush(),
+          "TownTempleBrush Esc cancel from Towns must leave no active brush");
+
+  // Pick from Map started while holding FlagBrush MUST restore FlagBrush on
+  // pick AND on Esc cancel!
+  bc.activatePZBrush();
+  Domain::Position picked{};
+  bool cancelled = false;
+  bc.getTownTempleBrush()->beginPickMode(
+      [&](const Domain::Position &p) { picked = p; },
+      [&]() { cancelled = true; });
+  bc.activateTownTempleBrush();
+  require(bc.applyBrush(groundPos) && picked == groundPos && !cancelled &&
+              bc.isCurrentBrush(bc.getPZBrush()),
+          "Pick from Map must restore active FlagBrush on pick");
+
+  cancelled = false;
+  bc.getTownTempleBrush()->beginPickMode(
+      [&](const Domain::Position &p) { picked = p; },
+      [&]() { cancelled = true; });
+  bc.activateTownTempleBrush();
+  require(bc.cancelTownTempleMode() && cancelled &&
+              bc.isCurrentBrush(bc.getPZBrush()),
+          "Pick from Map Esc cancel must restore active FlagBrush");
+
+  // Other entity palettes clear foreign brush when nothing selected, and
+  // activate their own brush when a valid entity is selected.
+  UI::HousePaletteView houseView;
+  houseView.onActivated(ctx);
+  require(!bc.hasBrush(), "Empty HousePaletteView::onActivated must clear foreign brush");
+
+  bc.activatePZBrush();
+  UI::WaypointPaletteView wpView;
+  wpView.onActivated(ctx);
+  require(!bc.hasBrush(), "Empty WaypointPaletteView::onActivated must clear foreign brush");
+
+  Domain::MapBrushSessionState wpState;
+  wpState.waypoint_name = "wp1";
+  wpView.restoreMapSessionState(wpState, &map);
+  wpView.onActivated(ctx);
+  require(bc.isCurrentBrush(bc.getWaypointBrush()) &&
+              bc.getWaypointBrush()->getWaypointName() == "wp1",
+          "WaypointPaletteView::onActivated with selected waypoint must activate WaypointBrush");
+
+  std::cout << "[PASS] Palette onActivated brush clearing & TownTemple return target\n";
+}
+
 } // namespace
 
 int main() {
   try {
     testHardcodedPaletteRegistryAndZoneAvailability();
     testPaletteWindowManagerMultiInstanceAndPersistence();
+    PaletteHardcodedTestUtil::testMultiWindowSavePrecedence();
+    PaletteHardcodedTestUtil::testTabSwitchEndToEnd();
+    PaletteHardcodedTestUtil::testZonePaletteOnActivated();
+    testPaletteSwitchClearsForeignBrushAndTownTempleReturn();
+    PaletteModalDrainTestUtil::testConfirmationAndEditHouseModalDrain();
+    PaletteModalDrainTestUtil::testTwoWindowZonePaletteIsolatedModalsAndDrain();
+    PaletteModalDrainTestUtil::testTownEditDialogPickResetNoReopenOnMapB();
+    PaletteModalDrainTestUtil::testRemainingModalsAndCustomZoneClone();
     std::cout << "PaletteHardcodedTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {
