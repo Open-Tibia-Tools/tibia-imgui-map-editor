@@ -450,8 +450,11 @@ void testDrawOnFloorBelow() {
   pzTile->setGround(std::make_unique<Domain::Item>(103));
   pzTile->addFlag(Domain::TileFlag::ProtectionZone);
   require(bc.applyBrush({18, 18, 7}, 0), "Floor-below PZ punch failed");
-  pzTile = map.getTile(18, 18, 7);
-  require(pzTile && !pzTile->hasGround() && pzTile->hasFlag(Domain::TileFlag::ProtectionZone), "PZ preserved");
+  require(map.getTile(18, 18, 7) == nullptr, "PZ cleared and empty punched tile pruned");
+  require(!history.undo(&map, nullptr).empty() &&
+              map.getTile(18, 18, 7) &&
+              map.getTile(18, 18, 7)->hasFlag(Domain::TileFlag::ProtectionZone),
+          "PZ restored on undo");
   // autoBorder == true re-borderizes outer border rule on floor below
   Brushes::BorderBlock outerBlock;
   outerBlock.addItem(Brushes::EdgeType::N, 8801, 10);

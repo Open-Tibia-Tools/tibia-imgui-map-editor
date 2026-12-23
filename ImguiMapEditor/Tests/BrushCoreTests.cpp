@@ -263,11 +263,26 @@ void testListenersReentrancyAndRandomizeDefault() {
   service.setBrushSizeX(6);
   require(selfCount == 1, "Self-removing listener must fire once safely");
 
-  ConfigService config;
+  const auto tmpCfg = std::filesystem::temp_directory_path() / "tme_brush_core_cfg_test.toml";
+  struct ConfigGuard {
+    const std::filesystem::path &p;
+    ~ConfigGuard() { std::error_code ec; std::filesystem::remove(p, ec); }
+  } guard{tmpCfg};
+  std::error_code ec;
+  std::filesystem::remove(tmpCfg, ec);
   service.setRandomizeDoodads(true);
-  service.saveToConfig(config);
+  {
+    ConfigService writer;
+    writer.setConfigPath(tmpCfg);
+    service.saveToConfig(writer);
+  }
   BrushSettingsService reloaded;
-  reloaded.loadFromConfig(config);
+  {
+    ConfigService reader;
+    reader.setConfigPath(tmpCfg);
+    require(reader.load(), "BrushCoreTests temp config must load from disk");
+    reloaded.loadFromConfig(reader);
+  }
   require(reloaded.getRandomizeDoodads(),
           "randomize_doodads must round-trip through ConfigService");
 

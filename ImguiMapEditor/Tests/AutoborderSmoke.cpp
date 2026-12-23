@@ -184,8 +184,8 @@ void requireBatchedVsSequentialPlanParity(
 }
 
 } // namespace
-
 #include "AutoborderSmokePhase1.h"
+#include "AutoborderSmokeGroundParity.h"
 
 int main() {
   try {
@@ -410,8 +410,8 @@ int main() {
             "5-variant ground preview/commit");
       }
     }
-
     requireAutoborderPhase1Parity();
+    requireAutoborderGroundParity();
 
     {
       using namespace MapEditor;

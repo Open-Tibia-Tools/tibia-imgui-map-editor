@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Controllers/MapInputController.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 
 namespace {
@@ -144,6 +145,235 @@ void testTileFlagsAndZoneIdsTransfer() {
               map.getTile(mvDst)->hasFlag(TileFlag::ProtectionZone) &&
               zs->hasZoneId(mvDst, 11),
           "redo ground move must re-apply metadata transfer");
+}
+
+void testBorderSelectionIsolationAndDragParity() {
+  using namespace MapEditor::AppLogic;
+  using MapEditor::Brushes::BrushSystem;
+  using MapEditor::Brushes::EdgeType;
+  using MapEditor::Brushes::GroundBrush;
+  using MapEditor::Domain::ChunkedMap;
+  using MapEditor::Domain::Item;
+  using MapEditor::Domain::ItemDefinition;
+  using MapEditor::Domain::ItemFlag;
+  using MapEditor::Domain::ItemGroup;
+  using MapEditor::Domain::MapInstance;
+  using MapEditor::Domain::Position;
+  using MapEditor::Domain::SelectionSettings;
+  using MapEditor::Services::ClientDataService;
+
+  ClientDataService cd;
+  ItemDefinition groundDef;
+  groundDef.server_id = 100; groundDef.client_id = 1100; groundDef.group = ItemGroup::Ground;
+  ItemDefinition borderDef;
+  borderDef.server_id = 200; borderDef.client_id = 1200;
+  borderDef.flags = ItemFlag::AlwaysOnBottom; borderDef.always_on_top_order = 1;
+  ItemDefinition borderInnerDef;
+  borderInnerDef.server_id = 205; borderInnerDef.client_id = 1205;
+  borderInnerDef.flags = ItemFlag::AlwaysOnBottom; borderInnerDef.always_on_top_order = 1;
+  ItemDefinition commonDef;
+  commonDef.server_id = 300; commonDef.client_id = 1300;
+  cd.getMutableItemDefinitionStore().setItems({groundDef, borderDef, borderInnerDef, commonDef});
+
+  auto makeTyped = [&cd](uint16_t sid) {
+    auto it = std::make_unique<Item>(sid);
+    if (const auto *t = cd.getItemTypeByServerId(sid)) {
+      it->setType(t);
+      it->setClientId(t->client_id);
+    }
+    return it;
+  };
+
+  BrushSystem bs;
+  bs.getRegistry().setClientDataService(&cd);
+  bs.getSettingsService().setAutoBorder(true);
+  auto gb = std::make_unique<GroundBrush>("Grass", 100, bs.getRegistry());
+  gb->addGroundItem(100, 10);
+  GroundBrush::BorderRule rule; rule.targetNone = true; rule.outer = true;
+  for (EdgeType e : {EdgeType::N, EdgeType::E, EdgeType::S, EdgeType::W}) rule.block.addItem(e, 200, 10);
+  gb->addBorderRule(rule);
+  GroundBrush::BorderRule innerRule; innerRule.targetNone = true; innerRule.outer = false;
+  for (EdgeType e : {EdgeType::N, EdgeType::E, EdgeType::S, EdgeType::W}) innerRule.block.addItem(e, 205, 10);
+  gb->addBorderRule(innerRule);
+  bs.getRegistry().addBrush(std::move(gb));
+
+  auto mapPtr = std::make_unique<ChunkedMap>();
+  mapPtr->createNew(32, 32, 1098);
+  EditorSession session(std::make_unique<MapInstance>(std::move(mapPtr)), 1, &cd);
+  session.setBrushSystem(&bs);
+  auto *map = session.getMap();
+  auto &sel = session.getSelectionService();
+
+  const Position srcPos{10, 10, 7};
+  auto *srcTile = map->getOrCreateTile(srcPos);
+  srcTile->setGround(makeTyped(100));
+  srcTile->addItemDirect(makeTyped(200));
+
+  const Position barePos{12, 10, 7};
+  map->getOrCreateTile(barePos)->setGround(makeTyped(100));
+
+  // Destination tile surrounded by same grass so ground autoborder WOULD strip border 200 if triggered.
+  const Position dstPos{18, 10, 7};
+  for (int32_t dy = -1; dy <= 1; ++dy)
+    for (int32_t dx = -1; dx <= 1; ++dx)
+      map->getOrCreateTile({dstPos.x + dx, dstPos.y + dy, 7})->setGround(makeTyped(100));
+
+  SelectionSettings settings;
+  settings.borderize_drag = true;
+  settings.borderize_paste = true;
+  session.setSelectionSettings(&settings);
+  MapInputController input(settings, &cd);
+  input.setBrushSystem(&bs);
+
+  // 1a. Standard selection + border_is_ground=true: clicking border tile selects ground + border;
+  //     clicking bare ground tile selects ONLY ground.
+  settings.use_pixel_perfect = false;
+  settings.border_is_ground = true;
+  input.onLeftClick(srcPos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isGroundSelected(srcPos) && sel.isItemSelected(srcPos, 0),
+          "Standard + border_is_ground=true must select ground and border together");
+  sel.clear();
+  input.onLeftClick(barePos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isGroundSelected(barePos) && sel.size() == 1,
+          "clicking bare ground must select ground only");
+
+  // 1b. Standard selection + border_is_ground=false: clicking tile selects ONLY border.
+  sel.clear();
+  settings.border_is_ground = false;
+  input.onLeftClick(srcPos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isItemSelected(srcPos, 0) && !sel.isGroundSelected(srcPos) &&
+              sel.size() == 1,
+          "Standard + border_is_ground=false must select border only");
+
+  // 1c. Pixel Perfect selection EVEN WITH border_is_ground=true selects ONLY border (never ground).
+  sel.clear();
+  settings.use_pixel_perfect = true;
+  settings.border_is_ground = true;
+  input.onLeftClick(srcPos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isItemSelected(srcPos, 0) && !sel.isGroundSelected(srcPos) &&
+              sel.size() == 1,
+          "Pixel Perfect must select exact border sprite only even when border_is_ground=true");
+
+  // 2. Drag-moving ONLY the selected border item with AutoBorder ON + borderize_drag=true
+  //    must NOT wipe the moved border on destination tile.
+  input.onLeftDragStart(srcPos, 0, &session);
+  input.onLeftDragEnd(dstPos, &session);
+  const auto *movedDst = map->getTile(dstPos);
+  require(movedDst && movedDst->getItemCount() == 1 && movedDst->getItem(0)->getServerId() == 200 &&
+              srcTile->hasGround() && srcTile->getItemCount() == 0,
+          "border-only drag with AutoBorder ON must preserve moved border without ground re-borderize");
+  require(!session.getHistoryManager().undo(map, nullptr, &sel).empty(), "border-only drag undo failed");
+  require(map->getTile(srcPos) && map->getTile(srcPos)->getItemCount() == 1 &&
+              map->getTile(srcPos)->getItem(0)->getServerId() == 200 &&
+              map->getTile(dstPos)->getItemCount() == 0,
+          "border-only drag undo must restore border to source");
+  require(!session.getHistoryManager().redo(map, nullptr, &sel).empty(), "border-only drag redo failed");
+  require(map->getTile(dstPos) && map->getTile(dstPos)->getItemCount() == 1 &&
+              map->getTile(dstPos)->getItem(0)->getServerId() == 200 &&
+              map->getTile(srcPos)->getItemCount() == 0,
+          "border-only drag redo must reapply border move");
+
+  // 3. Pasting a single copied border item with AutoBorder ON must also survive without wipe.
+  CopyBuffer copyBuf;
+  ClipboardService clipboard(copyBuf);
+  sel.clear();
+  sel.selectItem(map, dstPos, 0);
+  require(clipboard.copy(map, sel) == 1, "border-only copy failed");
+  const Position pastePos{18, 9, 7}; // inside grass block
+  session.startPaste(copyBuf.getTiles(), false);
+  session.confirmPaste(pastePos, false);
+  const auto *pastedTile = map->getTile(pastePos);
+  require(pastedTile && pastedTile->getItemCount() == 1 &&
+              pastedTile->getItem(0)->getServerId() == 200,
+          "border-only paste with AutoBorder ON must preserve pasted border without ground re-borderize");
+  require(!session.getHistoryManager().undo(map, nullptr, &sel).empty() &&
+              map->getTile(pastePos)->getItemCount() == 0,
+          "border-only paste undo must remove pasted border");
+  require(!session.getHistoryManager().redo(map, nullptr, &sel).empty() &&
+              map->getTile(pastePos)->getItemCount() == 1 &&
+              map->getTile(pastePos)->getItem(0)->getServerId() == 200,
+          "border-only paste redo must restore pasted border");
+
+  auto hasItemId = [](const MapEditor::Domain::Tile *t, uint32_t sid) {
+    if (!t) return false;
+    for (const auto &it : t->getItems())
+      if (it && it->getServerId() == sid) return true;
+    return false;
+  };
+
+  // 4. Finding #1: PASTE_REPLACE with a groundless clipboard over existing ground
+  //    must punch ground and re-borderize the punched hole + surrounding ground neighbors.
+  const Position repNeighbor{18, 14, 7};
+  const Position repPos{18, 15, 7};
+  for (int32_t dy = -1; dy <= 1; ++dy)
+    for (int32_t dx = -1; dx <= 1; ++dx)
+      map->getOrCreateTile({repNeighbor.x + dx, repNeighbor.y + dy, 7})->setGround(makeTyped(100));
+  const Position commonSrc{4, 4, 7};
+  map->getOrCreateTile(commonSrc)->addItemDirect(makeTyped(300));
+  CopyBuffer commonBuf;
+  ClipboardService commonClip(commonBuf);
+  sel.clear();
+  sel.selectItem(map, commonSrc, 0);
+  require(commonClip.copy(map, sel) == 1, "groundless common item copy failed");
+  session.startPaste(commonBuf.getTiles(), true);
+  session.confirmPaste(repPos, true);
+  const auto *repTile = map->getTile(repPos);
+  require(repTile && !repTile->hasGround() && hasItemId(repTile, 300) &&
+              hasItemId(repTile, 200) && hasItemId(map->getTile(repNeighbor), 205),
+          "PASTE_REPLACE with groundless clipboard must punch ground and re-borderize neighbors");
+  require(!session.getHistoryManager().undo(map, nullptr, &sel).empty() &&
+              map->getTile(repPos) && map->getTile(repPos)->hasGround() &&
+              !hasItemId(map->getTile(repPos), 300) &&
+              !hasItemId(map->getTile(repNeighbor), 205),
+          "PASTE_REPLACE undo must restore ground and clear borders");
+  require(!session.getHistoryManager().redo(map, nullptr, &sel).empty() &&
+              map->getTile(repPos) && !map->getTile(repPos)->hasGround() &&
+              hasItemId(map->getTile(repPos), 300) &&
+              hasItemId(map->getTile(repNeighbor), 205),
+          "PASTE_REPLACE redo must reapply punch and borders");
+
+  // 5. Finding #2: untyped border item (item->getType() == nullptr) resolves via ClientDataService.
+  const Position untypedPos{10, 14, 7};
+  auto *untypedTile = map->getOrCreateTile(untypedPos);
+  untypedTile->setGround(makeTyped(100));
+  untypedTile->addItemDirect(std::make_unique<Item>(200));
+  require(untypedTile->getItem(0)->getType() == nullptr, "test setup requires untyped border item");
+  sel.clear();
+  settings.use_pixel_perfect = false;
+  settings.border_is_ground = true;
+  input.onLeftClick(untypedPos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isGroundSelected(untypedPos) && sel.isItemSelected(untypedPos, 0) &&
+              sel.size() == 2,
+          "Standard + border_is_ground=true must group untyped border item with ground via ClientDataService");
+  sel.clear();
+  settings.border_is_ground = false;
+  input.onLeftClick(untypedPos, 0, {16.0f, 16.0f}, &session);
+  require(!sel.isGroundSelected(untypedPos) && sel.isItemSelected(untypedPos, 0) &&
+              sel.size() == 1,
+          "Standard + border_is_ground=false must select untyped border only");
+  sel.clear();
+  settings.use_pixel_perfect = true;
+  settings.border_is_ground = true;
+  input.onLeftClick(untypedPos, 0, {16.0f, 16.0f}, &session);
+  require(!sel.isGroundSelected(untypedPos) && sel.isItemSelected(untypedPos, 0) &&
+              sel.size() == 1,
+          "Pixel Perfect must select untyped border only even when border_is_ground=true");
+
+  // 6. Pixel Perfect onRightClick and onDoubleClick with border_is_ground=true select border only.
+  const Position ppPos{10, 16, 7};
+  auto *ppTile = map->getOrCreateTile(ppPos);
+  ppTile->setGround(makeTyped(100));
+  ppTile->addItemDirect(makeTyped(200));
+  settings.use_pixel_perfect = true;
+  settings.border_is_ground = true;
+  sel.clear();
+  input.onRightClick(ppPos, 0, {16.0f, 16.0f}, &session);
+  require(sel.isItemSelected(ppPos, 0) && !sel.isGroundSelected(ppPos) && sel.size() == 1,
+          "Pixel Perfect onRightClick must select border only even when border_is_ground=true");
+  sel.clear();
+  input.onDoubleClick(ppPos, {16.0f, 16.0f}, &session);
+  require(sel.isItemSelected(ppPos, 0) && !sel.isGroundSelected(ppPos) && sel.size() == 1,
+          "Pixel Perfect onDoubleClick must select border only even when border_is_ground=true");
 }
 
 } // namespace

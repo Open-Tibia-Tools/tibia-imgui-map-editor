@@ -472,6 +472,7 @@ int main() {
     testAutoBorderGateAndMagicWand();
     testMergeMoveGroundItemAndSelectionActions();
     testTileFlagsAndZoneIdsTransfer();
+    testBorderSelectionIsolationAndDragParity();
     std::cout << "SelectionEditRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

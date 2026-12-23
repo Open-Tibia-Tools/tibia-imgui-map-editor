@@ -256,8 +256,10 @@ inline void requireAutoborderPhase1Parity() {
     for (int x = 1; x <= 4; ++x) {
       g1->draw(map, map.getOrCreateTile({x, 1, 7}), {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(g1)});
     }
-    // Raw ground tile should be ignored by flood fill
+    // Contiguous identical unbrushed RAW ground tiles are filled; different RAW ids stay untouched
     map.getOrCreateTile({10, 10, 7})->setGround(std::make_unique<Item>(999));
+    map.getOrCreateTile({11, 10, 7})->setGround(std::make_unique<Item>(999));
+    map.getOrCreateTile({12, 10, 7})->setGround(std::make_unique<Item>(888));
 
     Domain::History::HistoryManager hist;
     Services::BrushSettingsService settings;
@@ -266,7 +268,11 @@ inline void requireAutoborderPhase1Parity() {
     DrawContext ctx{.brushSettings = &settings, .brushRegistry = &reg, .ownerBrushId = reg.getBrushId(g2)};
 
     const auto rawRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g2, {10, 10, 7}, ctx);
-    require(!rawRes.applied, "GroundFloodFill must ignore unbrushed raw ground");
+    require(rawRes.applied && rawRes.filled_tiles == 2 &&
+                map.getTile({10, 10, 7})->getGround()->getServerId() == 601 &&
+                map.getTile({11, 10, 7})->getGround()->getServerId() == 601 &&
+                map.getTile({12, 10, 7})->getGround()->getServerId() == 888,
+            "GroundFloodFill must fill contiguous identical RAW ground and stop at different RAW id");
     const auto sameRes = Services::Map::applyGroundFloodFill(map, hist, engine, *g1, {1, 1, 7}, ctx);
     require(!sameRes.applied, "GroundFloodFill must ignore same ground brush");
 
