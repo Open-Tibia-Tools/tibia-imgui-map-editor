@@ -2237,7 +2237,7 @@
     <brush name="steel bars" type="wall" server_lookid="1545">
         <wall type="pole">
             <item id="89" chance="1" />
-        </wall> --&gt;
+        </wall>
 		<wall type="horizontal">
             <item id="1544" chance="1" />
         </wall>

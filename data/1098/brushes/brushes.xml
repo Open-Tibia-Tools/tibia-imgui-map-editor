@@ -2082,13 +2082,13 @@
             <item id="1051" chance="1000" />
         </wall>
     </brush>
-    <brush name="broken wall" type="wall" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall" type="doodad" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6281" chance="10" />
             <item id="6282" chance="10" />
         </alternate>
     </brush>
-    <brush name="broken wall 2" type="wall" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall 2" type="doodad" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6283" chance="10" />
             <item id="6284" chance="10" />
@@ -3069,8 +3069,8 @@
         <wall type="horizontal">
             <item id="6774" chance="10" />
             <item id="6786" chance="2" />
-            <door id="6795" type="normal" open="false" locked="true" />
-            <door id="6799" type="normal" open="false" />
+            <door id="6795" type="normal" open="false" />
+            <door id="6799" type="normal" open="false" locked="true" />
             <door id="6796" type="normal" open="true" />
             <door id="7056" type="locked" open="false" />
             <door id="7057" type="locked" open="true" />
@@ -3080,8 +3080,8 @@
         <wall type="vertical">
             <item id="6773" chance="10" />
             <item id="6784" chance="2" />
-            <door id="6797" type="normal" open="false" locked="true" />
-            <door id="6801" type="normal" open="false" />
+            <door id="6797" type="normal" open="false" />
+            <door id="6801" type="normal" open="false" locked="true" />
             <door id="6798" type="normal" open="true" />
             <door id="7054" type="locked" open="false" />
             <door id="7055" type="locked" open="true" />
@@ -3498,8 +3498,8 @@
     <brush name="venore wall" type="wall" server_lookid="19410">
         <wall type="horizontal">
             <item id="19410" chance="1" />
-            <door id="19840" type="normal" open="false" locked="true" />
-            <door id="19841" type="normal" open="false" />
+            <door id="19840" type="normal" open="false" />
+            <door id="19841" type="normal" open="false" locked="true" />
             <door id="19842" type="normal" open="true" />
             <door id="19843" type="locked" open="false" />
             <door id="19844" type="locked" open="true" />
@@ -3513,8 +3513,8 @@
         </wall>
         <wall type="vertical">
             <item id="19405" chance="1" />
-            <door id="19849" type="normal" open="false" locked="true" />
-            <door id="19850" type="normal" open="false" />
+            <door id="19849" type="normal" open="false" />
+            <door id="19850" type="normal" open="false" locked="true" />
             <door id="19851" type="normal" open="true" />
             <door id="19852" type="locked" open="false" />
             <door id="19853" type="locked" open="true" />
@@ -3536,8 +3536,8 @@
     <brush name="venore brick wall" type="wall" server_lookid="19485">
         <wall type="horizontal">
             <item id="19485" chance="1" />
-            <door id="19980" type="normal" open="false" locked="true" />
-            <door id="19981" type="normal" open="false" />
+            <door id="19980" type="normal" open="false" />
+            <door id="19981" type="normal" open="false" locked="true" />
             <door id="19982" type="normal" open="true" />
             <door id="19983" type="locked" open="false" />
             <door id="19984" type="locked" open="true" />
@@ -3549,8 +3549,8 @@
         </wall>
         <wall type="vertical">
             <item id="19481" chance="1" />
-            <door id="19989" type="normal" open="false" locked="true" />
-            <door id="19990" type="normal" open="false" />
+            <door id="19989" type="normal" open="false" />
+            <door id="19990" type="normal" open="false" locked="true" />
             <door id="19991" type="normal" open="true" />
             <door id="19992" type="locked" open="false" />
             <door id="19993" type="locked" open="true" />
@@ -3865,8 +3865,8 @@
     <brush name="corrupted wall2" type="wall" server_lookid="11938">
         <wall type="horizontal">
             <item id="11938" chance="1" />
-            <door id="12188" type="normal" open="false" locked="true" />
-            <door id="12189" type="normal" open="false" />
+            <door id="12188" type="normal" open="false" />
+            <door id="12189" type="normal" open="false" locked="true" />
             <door id="12190" type="normal" open="true" />
             <door id="12195" type="locked" open="false" />
             <door id="12196" type="locked" open="true" />
@@ -7170,7 +7170,7 @@
     <brush name="steel bars" type="wall" server_lookid="1545">
         <wall type="pole">
             <item id="89" chance="1" />
-        </wall> --&gt;
+        </wall>
 		<wall type="horizontal">
             <item id="1544" chance="1" />
         </wall>

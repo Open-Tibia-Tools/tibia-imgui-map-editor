@@ -2039,13 +2039,13 @@
             <item id="1051" chance="1000" />
         </wall>
     </brush>
-    <brush name="broken wall" type="wall" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall" type="doodad" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6281" chance="10" />
             <item id="6282" chance="10" />
         </alternate>
     </brush>
-    <brush name="broken wall 2" type="wall" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall 2" type="doodad" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6283" chance="10" />
             <item id="6284" chance="10" />
@@ -2749,8 +2749,8 @@
             <door id="5278" type="normal_alt" open="false" locked="true" />
             <door id="5279" type="normal_alt" open="false" />
             <door id="5280" type="normal_alt" open="true" />
-            <door id="5286" type="locked" open="false" /> --&gt;
-			<door id="5287" type="locked" open="true" /> --&gt;
+            <door id="5286" type="locked" open="false" />
+			<door id="5287" type="locked" open="true" />
 			<door id="5290" type="quest" open="false" />
             <door id="5291" type="quest" open="true" />
             <door id="5294" type="magic" open="false" />

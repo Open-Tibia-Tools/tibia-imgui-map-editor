@@ -2084,13 +2084,13 @@
             <item id="1051" chance="1000" />
         </wall>
     </brush>
-    <brush name="broken wall" type="wall" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall" type="doodad" server_lookid="6281" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6281" chance="10" />
             <item id="6282" chance="10" />
         </alternate>
     </brush>
-    <brush name="broken wall 2" type="wall" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
+    <brush name="broken wall 2" type="doodad" server_lookid="6283" draggable="true" on_blocking="false" thickness="100/100">
         <alternate>
             <item id="6283" chance="10" />
             <item id="6284" chance="10" />
@@ -7190,7 +7190,7 @@
     <brush name="steel bars" type="wall" server_lookid="1545">
         <wall type="pole">
             <item id="89" chance="1" />
-        </wall> --&gt;
+        </wall>
 		<wall type="horizontal">
             <item id="1544" chance="1" />
         </wall>
