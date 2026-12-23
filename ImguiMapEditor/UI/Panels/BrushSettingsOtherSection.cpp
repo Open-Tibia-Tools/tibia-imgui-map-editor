@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/DoodadBrush.h"
 #include "Core/Config.h"
 #include "IconsFontAwesome6.h"
 #include "Services/BrushSettingsService.h"
@@ -92,16 +93,29 @@ void BrushSettingsPanel::renderOther() {
 
   // --- Part 1: Numeric Inputs (Aligned) ---
   if (showThickness) {
+    const auto *doodadBrush =
+        dynamic_cast<const Brushes::DoodadBrush *>(activeBrush);
+    const bool thicknessEffective =
+        !activeBrush->oneSizeFitsAll() && service_->getBrushOffsets().size() > 1;
     const bool customThickness = service_->getUseCustomThickness();
     int thicknessPercent = std::clamp(
         static_cast<int>(std::round(controller_->getBrushThickness() * 100.0f)),
         0, 100);
     ImGui::PushID("thickness_reset");
     const std::string tip =
-        customThickness ? "Using custom thickness (click to use XML default)"
-                        : "Using XML default thickness (click to override)";
-    if (renderActiveSquareIconButton(ICON_FA_PAINTBRUSH, customThickness, false, tip)) {
-      service_->setUseCustomThickness(!customThickness);
+        !thicknessEffective
+            ? "Thickness applies only to multi-tile scatter doodads (size > 1x1, non-one_size)."
+            : (customThickness
+                   ? "Using custom thickness (click to use XML default)"
+                   : "Using XML default thickness (click to override)");
+    if (renderActiveSquareIconButton(ICON_FA_PAINTBRUSH, customThickness,
+                                     !thicknessEffective, tip)) {
+      const bool nextCustom = !customThickness;
+      if (nextCustom && doodadBrush) {
+        service_->setCustomThicknessMod(
+            std::clamp(doodadBrush->getThickness(), 0.0f, 1.0f));
+      }
+      service_->setUseCustomThickness(nextCustom);
     }
     ImGui::PopID();
 
@@ -109,12 +123,17 @@ void BrushSettingsPanel::renderOther() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("T");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
+    ImGui::BeginDisabled(!thicknessEffective);
+    ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::SliderInt("##Thickness", &thicknessPercent, 0, 100, "%d%%")) {
       controller_->setBrushThickness(static_cast<float>(thicknessPercent) / 100.0f);
     }
-    ImGui::SameLine();
-    ImGui::Text("%d%%", thicknessPercent);
+    ImGui::EndDisabled();
+    if (!thicknessEffective &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip(
+          "Thickness applies only to multi-tile scatter doodads (size > 1x1, non-one_size).");
+    }
   }
 
   if (showSpawn) {
@@ -177,9 +196,19 @@ void BrushSettingsPanel::renderOther() {
     if (ImGui::Checkbox("Randomize Doodads", &randomizeDoodads)) {
       service_->setRandomizeDoodads(randomizeDoodads);
     }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "After each stamp, pick a weighted random variant (excluding chance=0) "
+          "and fresh scatter seed. Press Z to step back to the exact previous stamp.");
+    }
     bool eraseLike = service_->getDoodadBrushEraseLike();
     if (ImGui::Checkbox("Erase matching doodad only", &eraseLike)) {
       service_->setDoodadBrushEraseLike(eraseLike);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "When Ctrl-erasing, remove only items belonging to the active doodad brush "
+          "instead of any doodad item (non-doodad ground/wall items are always protected).");
     }
   }
 

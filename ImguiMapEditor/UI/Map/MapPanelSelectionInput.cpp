@@ -221,7 +221,12 @@ void MapPanelInput::handleSelectionMouseDown(
     return;
   }
 
-  if (has_brush || started_with_shift_) {
+  if (has_brush && !smart_pick_chord) {
+    input_controller->onLeftDragStart(drag_start_tile_, mods_at_down_, session);
+    drag_notified_ = true;
+    return;
+  }
+  if (started_with_shift_) {
     return;
   }
 
@@ -278,7 +283,12 @@ void MapPanelInput::handleDragState(
                                           session);
         drag_notified_ = true;
       } else if (drag_notified_) {
-        input_controller->onMouseMove(current_tile, session);
+        const ImGuiIO &io = ImGui::GetIO();
+        const int live_mods =
+            (io.KeyCtrl ? GLFW_MOD_CONTROL : 0) |
+            (io.KeyShift ? GLFW_MOD_SHIFT : 0) |
+            (io.KeyAlt ? GLFW_MOD_ALT : 0);
+        input_controller->onMouseMove(current_tile, session, live_mods);
       }
     } else if (can_initiate_item_drag_ &&
                !session->getSelectionService().isEmpty()) {

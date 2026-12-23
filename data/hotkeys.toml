@@ -1,7 +1,6 @@
 version = "1.0"
 
 [bindings.brush]
-BRUSH_REFRESH_CURRENT = { key = "Space", mods = ["Ctrl"] }
 BRUSH_RESTORE_LAST = { key = "Q" }
 BRUSH_SIZE_DEC = { key = "[" }
 BRUSH_SIZE_DEC_ALT = { key = "-" }

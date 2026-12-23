@@ -24,8 +24,6 @@ constexpr const char *kAutoAssignDoorIdKey = "brush.auto_assign_door_id";
 constexpr const char *kHouseBrushRemoveItemsKey =
     "brush.house_brush_remove_items";
 constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
-constexpr const char *kUseCustomThicknessKey = "brush.use_custom_thickness";
-constexpr const char *kCustomThicknessModKey = "brush.custom_thickness_mod";
 constexpr const char *kDoodadEraseLikeKey = "brush.doodad_erase_like";
 constexpr const char *kEraserLeaveUniqueItemsKey =
     "brush.eraser_leave_unique_items";
@@ -61,9 +59,9 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
   house_brush_remove_items_ =
       config.get<bool>(kHouseBrushRemoveItemsKey, false);
   randomize_doodads_ = config.get<bool>(kRandomizeDoodadsKey, false);
-  use_custom_thickness_ = config.get<bool>(kUseCustomThicknessKey, false);
-  custom_thickness_mod_ = std::clamp(
-      config.get<float>(kCustomThicknessModKey, 1.0f), 0.0f, 1.0f);
+  // Custom thickness override is intentionally session-only (not persisted).
+  use_custom_thickness_ = false;
+  custom_thickness_mod_ = 1.0f;
   doodad_brush_erase_like_ = config.get<bool>(kDoodadEraseLikeKey, false);
   eraser_leave_unique_items_ =
       config.get<bool>(kEraserLeaveUniqueItemsKey, true);
@@ -104,8 +102,6 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kAutoAssignDoorIdKey, auto_assign_door_id_);
   config.set(kHouseBrushRemoveItemsKey, house_brush_remove_items_);
   config.set(kRandomizeDoodadsKey, randomize_doodads_);
-  config.set(kUseCustomThicknessKey, use_custom_thickness_);
-  config.set(kCustomThicknessModKey, custom_thickness_mod_);
   config.set(kDoodadEraseLikeKey, doodad_brush_erase_like_);
   config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
   config.set(kRawLikeSimoneKey, raw_like_simone_);

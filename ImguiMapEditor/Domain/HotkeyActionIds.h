@@ -73,7 +73,6 @@ inline constexpr const char* SHOW_TOWNS           = "SHOW_TOWNS";
 inline constexpr const char* SHOW_WAYPOINTS       = "SHOW_WAYPOINTS";
 
 // Brush actions
-inline constexpr const char* BRUSH_REFRESH_CURRENT      = "BRUSH_REFRESH_CURRENT";
 inline constexpr const char* BRUSH_TOGGLE_SELECTION_TOOL = "BRUSH_TOGGLE_SELECTION_TOOL";
 inline constexpr const char* BRUSH_RESTORE_LAST          = "BRUSH_RESTORE_LAST";
 inline constexpr const char* BRUSH_VARIATION_PREV        = "BRUSH_VARIATION_PREV";

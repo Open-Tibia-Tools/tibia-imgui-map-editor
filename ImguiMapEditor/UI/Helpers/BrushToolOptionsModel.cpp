@@ -50,7 +50,7 @@ bool BrushToolOptionsModel::hasAutoBorderControl(const Brushes::IBrush *brush) {
   if (!brush) {
     return false;
   }
-  return brush->needBorders();
+  return brush->needBorders() || brush->needsBorderUpdate();
 }
 
 bool BrushToolOptionsModel::hasAlwaysApplyOptionalBorderControl(

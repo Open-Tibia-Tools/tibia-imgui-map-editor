@@ -255,6 +255,9 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
           }
 
           const auto *brush = ctx.brush_controller->getCurrentBrush();
+          if (brush && ctx.palette_window_manager) {
+            ctx.palette_window_manager->jumpToBrush("", "", brush);
+          }
           return brush ? brush->getName() : std::string{};
         });
 

@@ -89,10 +89,13 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
   if (!session) return;
 
   if (brush_controller_ && brush_controller_->hasBrush()) {
+    const auto *brush = brush_controller_->getCurrentBrush();
     const auto modifiers = static_cast<uint32_t>(mods);
     const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
-    if (const auto *brush = brush_controller_->getCurrentBrush();
-        brush && !brush->isDraggable()) {
+    const bool allow_non_draggable_erase =
+        erase_mode && brush && brush->getType() == Brushes::BrushType::Doodad;
+    if (const auto *brush_chk = brush;
+        brush_chk && !brush_chk->isDraggable() && !allow_non_draggable_erase) {
       applySingleBrushClick(pos, mods, session);
       return;
     }
@@ -206,9 +209,16 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
 }
 
 void MapInputController::onMouseMove(const Domain::Position &pos,
-                                     EditorSession *session) {
-  if (!is_brush_dragging_ || !brush_controller_ || !session ||
-      pos == last_brush_pos_) {
+                                     EditorSession *session,
+                                     std::optional<int> live_mods) {
+  if (!is_brush_dragging_ || !brush_controller_ || !session) {
+    return;
+  }
+  if (live_mods.has_value()) {
+    brush_controller_->updateStrokeModifiers(
+        static_cast<uint32_t>(*live_mods));
+  }
+  if (pos == last_brush_pos_) {
     return;
   }
   last_brush_pos_ = pos;

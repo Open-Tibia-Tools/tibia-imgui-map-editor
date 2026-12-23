@@ -33,7 +33,6 @@ namespace AppLogic {
 
 namespace {
 
-constexpr std::string_view kBrushRefreshAction{"BRUSH_REFRESH_CURRENT"};
 constexpr std::string_view kBrushToggleSelectionAction{"BRUSH_TOGGLE_SELECTION_TOOL"};
 constexpr std::string_view kBrushRestoreAction{"BRUSH_RESTORE_LAST"};
 constexpr std::string_view kBrushVariationPrevAction{"BRUSH_VARIATION_PREV"};
@@ -141,6 +140,21 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
         }
     }
 
+    constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
+    const int primary_mods = mods & kPrimaryMods;
+    if ((key == GLFW_KEY_Z || key == GLFW_KEY_X) && primary_mods == GLFW_MOD_SHIFT &&
+        brush_controller_ && brush_controller_->getCurrentBrush() &&
+        brush_controller_->getCurrentBrush()->getType() == Brushes::BrushType::Doodad) {
+        auto *session = tab_manager_.getActiveSession();
+        if (!session || session->getSelectionService().isEmpty()) {
+            brush_controller_->cycleDoodadVariantInPlace(key == GLFW_KEY_Z ? -1 : 1);
+            return;
+        }
+    }
+    if (key == GLFW_KEY_SPACE && (primary_mods & GLFW_MOD_CONTROL) != 0) {
+        return;
+    }
+
     // Look up action by key combination
     const auto* binding = registry_.findByKey(key, mods);
     if (!binding) {
@@ -164,10 +178,6 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return false;
     }
 
-    if (action == kBrushRefreshAction) {
-        brush_controller_->refreshPreviewOnly();
-        return true;
-    }
     if (action == kBrushToggleSelectionAction) {
         brush_controller_->toggleSelectionTool();
         return true;
@@ -306,7 +316,7 @@ bool HotkeyController::handleRotationOrVariation(bool backwards) {
         }
     }
 
-    if (map_panel_ && brush_controller_) {
+    if (map_panel_ && map_panel_->isViewportHovered() && brush_controller_) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const auto pos = map_panel_->screenToTile({mouse.x, mouse.y});
         if (brush_controller_->rotateItemAt(pos, nullptr, backwards) &&
@@ -396,15 +406,10 @@ void HotkeyController::handleAction(const std::string& action) {
         view_settings_.zoomReset();
     }
     // Display toggles
-    else if (action == SHOW_GRID) {
-        view_settings_.show_grid = !view_settings_.show_grid;
-    } else if (action == GHOST_ITEMS) {
-        view_settings_.ghost_items = !view_settings_.ghost_items;
-    } else if (action == GHOST_HIGHER) {
-        view_settings_.ghost_higher_floors = !view_settings_.ghost_higher_floors;
-    } else if (action == GHOST_LOWER) {
-        view_settings_.ghost_lower_floors = !view_settings_.ghost_lower_floors;
-    } else if (action == SHOW_ALL_FLOORS) {
+    else if (action == SHOW_GRID) { view_settings_.show_grid = !view_settings_.show_grid; }
+    else if (action == GHOST_ITEMS) { view_settings_.ghost_items = !view_settings_.ghost_items; }
+    else if (action == GHOST_HIGHER) { view_settings_.ghost_higher_floors = !view_settings_.ghost_higher_floors; }
+    else if (action == GHOST_LOWER) { view_settings_.ghost_lower_floors = !view_settings_.ghost_lower_floors; } else if (action == SHOW_ALL_FLOORS) {
         view_settings_.show_all_floors = !view_settings_.show_all_floors;
         if (!view_settings_.show_all_floors && selection_settings_) {
             selection_settings_->floor_scope =
@@ -416,21 +421,13 @@ void HotkeyController::handleAction(const std::string& action) {
         view_settings_.map_lighting_enabled = !view_settings_.map_lighting_enabled;
     }
     // Overlay toggles
-    else if (action == SHOW_SPAWNS) {
-        view_settings_.show_spawns = !view_settings_.show_spawns;
-    } else if (action == SHOW_CREATURES) {
-        view_settings_.show_creatures = !view_settings_.show_creatures;
-    } else if (action == SHOW_BLOCKING) {
-        view_settings_.show_blocking = !view_settings_.show_blocking;
-    } else if (action == SHOW_SPECIAL) {
-        view_settings_.show_special_tiles = !view_settings_.show_special_tiles;
-    } else if (action == SHOW_HOUSES) {
-        view_settings_.show_houses = !view_settings_.show_houses;
-    } else if (action == HIGHLIGHT_ITEMS) {
-        view_settings_.highlight_items = !view_settings_.highlight_items;
-    } else if (action == HIGHLIGHT_LOCKED) {
-        view_settings_.highlight_locked_doors = !view_settings_.highlight_locked_doors;
-    }
+    else if (action == SHOW_SPAWNS) { view_settings_.show_spawns = !view_settings_.show_spawns; }
+    else if (action == SHOW_CREATURES) { view_settings_.show_creatures = !view_settings_.show_creatures; }
+    else if (action == SHOW_BLOCKING) { view_settings_.show_blocking = !view_settings_.show_blocking; }
+    else if (action == SHOW_SPECIAL) { view_settings_.show_special_tiles = !view_settings_.show_special_tiles; }
+    else if (action == SHOW_HOUSES) { view_settings_.show_houses = !view_settings_.show_houses; }
+    else if (action == HIGHLIGHT_ITEMS) { view_settings_.highlight_items = !view_settings_.highlight_items; }
+    else if (action == HIGHLIGHT_LOCKED) { view_settings_.highlight_locked_doors = !view_settings_.highlight_locked_doors; }
     // Preview
     else if (action == SHOW_INGAME_BOX) {
         view_settings_.show_ingame_box = !view_settings_.show_ingame_box;

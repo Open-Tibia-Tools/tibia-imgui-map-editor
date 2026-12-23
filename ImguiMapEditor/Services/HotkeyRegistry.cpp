@@ -162,7 +162,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({FLOOR_DOWN, GLFW_KEY_PAGE_DOWN, 0, "navigation"});
 
     // Brush actions
-    registry.registerBinding({BRUSH_REFRESH_CURRENT, GLFW_KEY_SPACE, GLFW_MOD_CONTROL, "brush"});
+    // BRUSH_REFRESH_CURRENT (Ctrl+Space) intentionally removed per user feedback
     registry.registerBinding({BRUSH_TOGGLE_SELECTION_TOOL, GLFW_KEY_SPACE, 0, "brush"});
     registry.registerBinding({BRUSH_RESTORE_LAST, GLFW_KEY_Q, 0, "brush"});
     registry.registerBinding({BRUSH_VARIATION_PREV, GLFW_KEY_Z, 0, "brush"});
@@ -221,6 +221,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
+            registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -232,6 +233,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
+            registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -252,6 +254,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::strin
         if (std::filesystem::exists(path, ec) && !ec) {
             HotkeyRegistry registry;
             if (IO::HotkeyTomlReader::load(path, registry.bindings_)) {
+                registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
                 mergeMissingBindings(registry, createDefaults());
                 return registry;
             }

@@ -62,7 +62,8 @@ public:
   void onLeftDragEnd(const Domain::Position &pos, EditorSession *session,
                      std::optional<int> release_mods = std::nullopt);
 
-  void onMouseMove(const Domain::Position &pos, EditorSession *session);
+  void onMouseMove(const Domain::Position &pos, EditorSession *session,
+                   std::optional<int> live_mods = std::nullopt);
 
   void onRightClick(const Domain::Position &pos, int mods,
                     const glm::vec2 &pixel_offset, EditorSession *session,
