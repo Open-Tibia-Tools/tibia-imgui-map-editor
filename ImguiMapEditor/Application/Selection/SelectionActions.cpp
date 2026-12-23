@@ -13,6 +13,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
+#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Utils/PositionUtils.h"
@@ -42,7 +44,7 @@ bool isTrackedBorderItem(const Domain::Item *item, const Brushes::BrushRegistry 
   const uint16_t sid = item->getServerId();
   for (auto *b : registry.getBrushesForItem(sid))
     if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b); gb && gb->isBorderItem(sid)) return true;
-  return Services::Selection::SelectionService::isBorderLayerItem(item);
+  return Services::Selection::SelectionService::isBorderLayerItem(item, registry.getClientDataService());
 }
 
 bool isWithinMapBounds(const Domain::ChunkedMap &map, int64_t x, int64_t y, int64_t z) noexcept {
@@ -148,60 +150,90 @@ void collectAlignedBrushesOnTile(
 size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
     std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles) {
-  return borderizeTiles(map, brush_system.getRegistry(), positions,
-                        out_mutated_tiles);
+    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
+    bool align_structures, bool borderize_ground) {
+  return borderizeTiles(
+      map, brush_system.getRegistry(), positions, out_mutated_tiles,
+      expand_neighbors, align_structures,
+      &brush_system.getSettingsService().getExperimentalAutoborder(),
+      borderize_ground);
 }
 
 size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
     std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles) {
-  if (positions.empty()) {
+    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
+    bool align_structures,
+    const Services::Autoborder::AutoborderExperimentalConfig
+        *experimental_config,
+    bool borderize_ground) {
+  if (positions.empty() || (!borderize_ground && !align_structures)) {
     return 0;
   }
 
-  const auto expanded = expandNeighborhood(map, positions);
-  if (expanded.empty()) {
+  std::vector<Domain::Position> targets;
+  if (expand_neighbors) {
+    targets = expandNeighborhood(map, positions);
+  } else {
+    targets.reserve(positions.size());
+    for (const auto &pos : positions) {
+      if (isWithinMapBounds(map, pos.x, pos.y, pos.z)) {
+        targets.push_back(pos);
+      }
+    }
+    targets = Utils::dedupeAndSortPositions(std::move(targets));
+  }
+  if (targets.empty()) {
     return 0;
   }
+
+  Brushes::DrawContext border_ctx;
+  border_ctx.clientData = registry.getClientDataService();
+  border_ctx.brushRegistry = &registry;
+  border_ctx.experimentalConfig = experimental_config;
 
   std::vector<const Brushes::WallBrush *> wall_brushes;
   std::vector<const Brushes::CarpetBrush *> carpet_brushes;
   std::vector<const Brushes::TableBrush *> table_brushes;
   size_t mutated_count = 0;
 
-  for (const auto &pos : expanded) {
+  for (const auto &pos : targets) {
     const Domain::Tile *before_tile = map.getTile(pos);
     std::unique_ptr<Domain::Tile> before_clone =
         before_tile ? before_tile->clone() : nullptr;
 
     // 1) Ground borders
-    const Brushes::GroundBrush *ground_brush =
-        before_tile ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
-                    : nullptr;
-    if (!ground_brush && (!before_tile || !before_tile->hasGround())) {
-      ground_brush = findNeighborGroundBrush(map, registry, pos);
-    }
-    if (ground_brush) {
-      ground_brush->rebuildTile(map, pos);
+    if (borderize_ground) {
+      const Brushes::GroundBrush *ground_brush =
+          before_tile ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
+                      : nullptr;
+      if (!ground_brush && (!before_tile || !before_tile->hasGround())) {
+        ground_brush = findNeighborGroundBrush(map, registry, pos);
+      }
+      if (ground_brush) {
+        ground_brush->rebuildTile(
+            map, pos, nullptr, experimental_config ? &border_ctx : nullptr);
+      }
     }
 
-    // 2) Wall, carpet, and table alignments
-    if (const Domain::Tile *tile = map.getTile(pos)) {
-      wall_brushes.clear();
-      carpet_brushes.clear();
-      table_brushes.clear();
-      collectAlignedBrushesOnTile(*tile, registry, wall_brushes, carpet_brushes,
-                                  table_brushes);
-      for (const auto *wb : wall_brushes) {
-        wb->rebuildTile(map, pos);
-      }
-      for (const auto *cb : carpet_brushes) {
-        cb->rebuildTile(map, pos);
-      }
-      for (const auto *tb : table_brushes) {
-        tb->rebuildTile(map, pos);
+    // 2) Wall, carpet, and table alignments (enabled for Move/Paste, skipped
+    //    for explicit Borderize Selection to match RME Redux parity)
+    if (align_structures) {
+      if (const Domain::Tile *tile = map.getTile(pos)) {
+        wall_brushes.clear();
+        carpet_brushes.clear();
+        table_brushes.clear();
+        collectAlignedBrushesOnTile(*tile, registry, wall_brushes,
+                                    carpet_brushes, table_brushes);
+        for (const auto *wb : wall_brushes) {
+          wb->rebuildTile(map, pos);
+        }
+        for (const auto *cb : carpet_brushes) {
+          cb->rebuildTile(map, pos);
+        }
+        for (const auto *tb : table_brushes) {
+          tb->rebuildTile(map, pos);
+        }
       }
     }
 
@@ -251,10 +283,11 @@ size_t SelectionActions::borderizeSelection(EditorSession &session,
 
   auto &history = session.getHistoryManager();
   history.beginOperation("Borderize selection", Domain::History::ActionType::Other, &selection);
-  for (const auto &pos : selected_positions) history.recordTileAndNeighborsBefore(map, pos);
+  for (const auto &pos : selected_positions) history.recordTileBefore(pos, map->getTile(pos));
 
   std::vector<Domain::Position> mutated;
-  const size_t changed = borderizeTiles(*map, *brush_system, selected_positions, &mutated);
+  const size_t changed = borderizeTiles(*map, *brush_system, selected_positions, &mutated,
+                                        /*expand_neighbors=*/false, /*align_structures=*/false);
   if (changed == 0) { history.cancelOperation(); return 0; }
 
   if (!tracked_items.empty()) {
@@ -313,7 +346,7 @@ size_t SelectionActions::randomizeSelection(EditorSession &session,
       continue;
     }
     const auto *gb = Brushes::GroundBrush::resolveGroundBrush(registry, *tile);
-    if (!gb) {
+    if (!gb || !gb->isReRandomizable()) {
       continue;
     }
     size_t drawable_count = 0;

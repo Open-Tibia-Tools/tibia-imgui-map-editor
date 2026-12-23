@@ -15,6 +15,10 @@ namespace Domain {
 class ChunkedMap;
 } // namespace Domain
 
+namespace Services::Autoborder {
+struct AutoborderExperimentalConfig;
+} // namespace Services::Autoborder
+
 namespace AppLogic {
 
 class EditorSession;
@@ -27,8 +31,9 @@ class EditorSession;
 class SelectionActions {
 public:
   /**
-   * Reusable in-place borderize helper for a set of tiles and their 3x3
-   * neighborhoods. Designed to run inside an active HistoryManager operation
+   * Reusable in-place borderize helper for a set of tiles (optionally expanded
+   * to their 3x3 neighborhoods and optionally realigning walls/carpets/tables).
+   * Designed to run inside an active HistoryManager operation
    * (e.g., MoveOptions::on_borderize_tiles, PasteOptions::on_borderize_tiles,
    * or borderizeSelection).
    *
@@ -37,16 +42,23 @@ public:
   static size_t borderizeTiles(
       Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
       std::span<const Domain::Position> positions,
-      std::vector<Domain::Position> *out_mutated_tiles = nullptr);
+      std::vector<Domain::Position> *out_mutated_tiles = nullptr,
+      bool expand_neighbors = true, bool align_structures = true,
+      bool borderize_ground = true);
 
   static size_t borderizeTiles(
       Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
       std::span<const Domain::Position> positions,
-      std::vector<Domain::Position> *out_mutated_tiles = nullptr);
+      std::vector<Domain::Position> *out_mutated_tiles = nullptr,
+      bool expand_neighbors = true, bool align_structures = true,
+      const Services::Autoborder::AutoborderExperimentalConfig
+          *experimental_config = nullptr,
+      bool borderize_ground = true);
 
   /**
-   * Re-borderize all selected tiles (and their 3x3 neighbors) in a single
-   * undoable HistoryManager operation.
+   * Re-borderize all selected ground tiles (without mutating unselected
+   * neighbors or realigning walls/carpets/tables) in a single undoable
+   * HistoryManager operation.
    * @return Number of mutated tiles.
    */
   static size_t borderizeSelection(EditorSession &session,

@@ -17,6 +17,10 @@ struct Creature;
 struct Spawn;
 } // namespace MapEditor::Domain
 
+namespace MapEditor::Services {
+class ClientDataService;
+} // namespace MapEditor::Services
+
 namespace MapEditor::Services::Selection {
 
 /**
@@ -96,26 +100,31 @@ public:
    * Returns true if item belongs to the ground border layer
    * (isBorder() or isOnBottom() with alwaysOnTopOrder() == 1).
    */
-  [[nodiscard]] static bool isBorderLayerItem(const Domain::Item *item) noexcept;
+  [[nodiscard]] static bool
+  isBorderLayerItem(const Domain::Item *item,
+                    const ClientDataService *client_data = nullptr) noexcept;
 
   /**
    * Select the ground item and all border-layer items on a tile.
    */
   void selectGroundAndBorders(Domain::ChunkedMap *map,
                               const Domain::Position &pos,
-                              bool clear_first = false);
+                              bool clear_first = false,
+                              const ClientDataService *client_data = nullptr);
 
   /**
    * Deselect the ground item and all border-layer items on a tile.
    */
   void deselectGroundAndBorders(Domain::ChunkedMap *map,
-                                const Domain::Position &pos);
+                                const Domain::Position &pos,
+                                const ClientDataService *client_data = nullptr);
 
   /**
    * Toggle selection of ground + all border-layer items on a tile.
    */
   void toggleGroundAndBorders(Domain::ChunkedMap *map,
-                              const Domain::Position &pos);
+                              const Domain::Position &pos,
+                              const ClientDataService *client_data = nullptr);
 
   // === Typed Single-Entity Helpers ===
 

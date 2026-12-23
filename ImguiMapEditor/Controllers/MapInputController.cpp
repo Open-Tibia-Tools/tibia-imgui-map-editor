@@ -38,35 +38,31 @@ Domain::Item *resolveMutableItem(Domain::ChunkedMap *map,
   return nullptr;
 }
 
-bool isBorderOrGroundEntry(const Domain::ChunkedMap *map,
-                           const SelectionEntry &entry,
-                           const Services::ClientDataService *client_data) {
-  if (!map || !entry.isValid()) return false;
-  if (entry.getType() == EntityType::Ground) return true;
-  if (entry.getType() != EntityType::Item) return false;
+bool isBorderLayerEntry(const Domain::ChunkedMap *map,
+                        const SelectionEntry &entry,
+                        const Services::ClientDataService *client_data) {
+  if (!map || !entry.isValid() || entry.getType() != EntityType::Item) {
+    return false;
+  }
   const Domain::Tile *tile = map->getTile(entry.getPosition());
   const Domain::Item *item = tile ? tile->getItem(entry.getStackIndex()) : nullptr;
-  if (!item) return false;
-  if (Services::Selection::SelectionService::isBorderLayerItem(item)) return true;
-  if (!item->getType() && client_data) {
-    if (const auto *t = client_data->getItemTypeByServerId(item->getServerId())) {
-      return t->isBorder() || (t->isOnBottom() && t->alwaysOnTopOrder() == 1);
-    }
-  }
-  return false;
+  return Services::Selection::SelectionService::isBorderLayerItem(item, client_data);
 }
 void applySingleEntrySelection(Services::Selection::SelectionService &selection,
                                Domain::ChunkedMap *map,
                                const SelectionEntry &entry, bool toggle,
                                bool border_is_ground,
                                const Services::ClientDataService *client_data) {
-  const bool group_border = border_is_ground && isBorderOrGroundEntry(map, entry, client_data);
+  const bool group_border = border_is_ground && isBorderLayerEntry(map, entry, client_data);
   if (toggle) {
-    if (group_border) selection.toggleGroundAndBorders(map, entry.getPosition());
+    if (group_border) selection.toggleGroundAndBorders(map, entry.getPosition(), client_data);
     else selection.toggleEntity(map, entry);
     return;
   }
-  if (group_border) { selection.selectGroundAndBorders(map, entry.getPosition(), true); return; }
+  if (group_border) {
+    selection.selectGroundAndBorders(map, entry.getPosition(), true, client_data);
+    return;
+  }
   Services::Selection::SelectionService::BatchScope batch(selection);
   selection.clear();
   selection.addEntity(entry);
@@ -193,9 +189,11 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
     return;
   }
 
+  const bool effective_border_is_ground =
+      settings_.border_is_ground && !settings_.use_pixel_perfect;
   applySingleEntrySelection(selection, map, entry,
                             (mods & GLFW_MOD_CONTROL) != 0,
-                            settings_.border_is_ground, client);
+                            effective_border_is_ground, client);
 }
 
 bool MapInputController::isSomethingSelectedAt(const Domain::Position &pos,
@@ -248,8 +246,10 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
       if (!entry.isValid()) {
         selection.clear();
       } else {
+        const bool effective_border_is_ground =
+            settings_.border_is_ground && !settings_.use_pixel_perfect;
         applySingleEntrySelection(selection, map, entry, false,
-                                  settings_.border_is_ground, client);
+                                  effective_border_is_ground, client);
         spdlog::debug("[INPUT] Right-click context selected {} at ({}, {}, {})",
                       entityTypeToString(entry.getType()), target_pos.x,
                       target_pos.y, target_pos.z);
@@ -281,8 +281,10 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
   if (!tile) return;
 
   const auto *client = client_data_ ? client_data_ : session->getClientData();
+  const bool effective_border_is_ground =
+      settings_.border_is_ground && !settings_.use_pixel_perfect;
   applySingleEntrySelection(session->getSelectionService(), map, entry, false,
-                            settings_.border_is_ground, client);
+                            effective_border_is_ground, client);
 
   switch (entry.getType()) {
   case EntityType::Spawn:

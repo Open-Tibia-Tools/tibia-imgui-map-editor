@@ -3,6 +3,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
 #include <optional>
 
 namespace MapEditor::Services::Selection {
@@ -11,18 +12,22 @@ using namespace Domain::Selection;
 
 // === BORDER_IS_GROUND ===
 
-bool SelectionService::isBorderLayerItem(const Domain::Item *item) noexcept {
+bool SelectionService::isBorderLayerItem(
+    const Domain::Item *item, const ClientDataService *client_data) noexcept {
   if (!item) {
     return false;
   }
   const Domain::ItemType *type = item->getType();
+  if (!type && client_data) {
+    type = client_data->getItemTypeByServerId(item->getServerId());
+  }
   return type && (type->isBorder() ||
                   (type->isOnBottom() && type->alwaysOnTopOrder() == 1));
 }
 
-void SelectionService::selectGroundAndBorders(Domain::ChunkedMap *map,
-                                              const Domain::Position &pos,
-                                              bool clear_first) {
+void SelectionService::selectGroundAndBorders(
+    Domain::ChunkedMap *map, const Domain::Position &pos, bool clear_first,
+    const ClientDataService *client_data) {
   if (!map) {
     if (clear_first) {
       clear();
@@ -46,14 +51,15 @@ void SelectionService::selectGroundAndBorders(Domain::ChunkedMap *map,
 
   const auto &items = tile->getItems();
   for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
-    if (isBorderLayerItem(items[i].get())) {
+    if (isBorderLayerItem(items[i].get(), client_data)) {
       addEntity(createItemEntry(pos, i, items[i].get()));
     }
   }
 }
 
-void SelectionService::deselectGroundAndBorders(Domain::ChunkedMap *map,
-                                                const Domain::Position &pos) {
+void SelectionService::deselectGroundAndBorders(
+    Domain::ChunkedMap *map, const Domain::Position &pos,
+    const ClientDataService *client_data) {
   BatchScope batch(*this);
   removeEntity(EntityId{pos, EntityType::Ground, 0});
 
@@ -67,21 +73,23 @@ void SelectionService::deselectGroundAndBorders(Domain::ChunkedMap *map,
 
   const auto &items = tile->getItems();
   for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
-    if (isBorderLayerItem(items[i].get())) {
+    if (isBorderLayerItem(items[i].get(), client_data)) {
       removeEntity(EntityId{pos, EntityType::Item, i});
     }
   }
 }
 
-void SelectionService::toggleGroundAndBorders(Domain::ChunkedMap *map,
-                                              const Domain::Position &pos) {
+void SelectionService::toggleGroundAndBorders(
+    Domain::ChunkedMap *map, const Domain::Position &pos,
+    const ClientDataService *client_data) {
   bool any_selected = isGroundSelected(pos);
 
   if (!any_selected && map) {
     if (const Domain::Tile *tile = map->getTile(pos)) {
       const auto &items = tile->getItems();
       for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
-        if (isBorderLayerItem(items[i].get()) && isItemSelected(pos, i)) {
+        if (isBorderLayerItem(items[i].get(), client_data) &&
+            isItemSelected(pos, i)) {
           any_selected = true;
           break;
         }
@@ -90,9 +98,9 @@ void SelectionService::toggleGroundAndBorders(Domain::ChunkedMap *map,
   }
 
   if (any_selected) {
-    deselectGroundAndBorders(map, pos);
+    deselectGroundAndBorders(map, pos, client_data);
   } else {
-    selectGroundAndBorders(map, pos, false);
+    selectGroundAndBorders(map, pos, false, client_data);
   }
 }
 

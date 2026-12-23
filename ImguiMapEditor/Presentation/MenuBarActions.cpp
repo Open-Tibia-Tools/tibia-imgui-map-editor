@@ -119,6 +119,8 @@ void MenuBar::registerActions() {
     };
 
     bindCallback("CLEAR_INVALID_HOUSES", on_clear_invalid_houses_, hasSession);
+    bindCallback("BORDERIZE_MAP", on_borderize_map_, hasSession);
+    bindCallback("RANDOMIZE_MAP", on_randomize_map_, hasSession);
 
     bindAction("CUT", [this]() {
         if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
@@ -195,6 +197,9 @@ void MenuBar::registerActions() {
     };
 
     bindToggle("SELECT_MODE_COMPENSATE", &selection_settings_.compensated);
+    bindToggle("BORDER_IS_GROUND", &selection_settings_.border_is_ground,
+               nullptr,
+               [this]() { return !selection_settings_.use_pixel_perfect; });
     bindRadio("SELECT_MODE_CURRENT",
               [this]() { selection_settings_.floor_scope = Scope::CurrentFloor; },
               [this]() { return selection_settings_.floor_scope == Scope::CurrentFloor; });

@@ -156,6 +156,7 @@ items = [
   { submenu = "selection.mode", name = "Selection Mode", icon = "layer-group" },
   { submenu = "selection.method", name = "Selection Method", icon = "wand-magic-sparkles" },
   { submenu = "selection.magic_wand", name = "Magic Wand Selection (Tab)", icon = "wand-magic" },
+  { action = "BORDER_IS_GROUND", name = "Treat Border as Ground (imgui)", icon = "layer-group", help = "In Standard selection, clicking a border selects ground and all borders together (auto-synced when toggling Autoborder 'A')." },
   { separator = true },
   { action = "BORDERIZE_SELECTION", name = "Borderize Selection", icon = "border-all", help = "Creates automatic borders in the entire selected area." },
   { action = "RANDOMIZE_SELECTION", name = "Randomize Selection", icon = "shuffle", help = "Randomizes the ground tiles of the selected area." },
