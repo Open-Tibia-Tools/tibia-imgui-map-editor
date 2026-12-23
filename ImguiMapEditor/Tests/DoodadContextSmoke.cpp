@@ -1,16 +1,24 @@
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
+#include "Controllers/HotkeyController.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/HotkeyRegistry.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionService.h"
+#include "Services/ViewSettings.h"
 #include "Domain/History/HistoryManager.h"
+#include "UI/Windows/IngameBoxWindow.h"
 #include <iostream>
 #include <stdexcept>
 #include <cassert>
@@ -56,7 +64,14 @@ int main() {
       brush.addAlternative(std::move(alt2));
 
       require(brush.getAlternativeCount() == 2, "alternative count after 2 alts should be 2");
-      require(brush.getMaxVariation() == 2, "max variation after 2 alts should be 2");
+      require(brush.getMaxVariation() == 3, "max variation after 2 alts (2+1 items) should flatten to 3");
+      const auto v0 = brush.buildVariantLayout(0);
+      const auto v1 = brush.buildVariantLayout(1);
+      const auto v2 = brush.buildVariantLayout(2);
+      require(!v0.empty() && v0[0].items.front().itemId == 100 &&
+                  !v1.empty() && v1[0].items.front().itemId == 101 &&
+                  !v2.empty() && v2[0].items.front().itemId == 200,
+              "flattened multi-alt buildVariantLayout must return 100, 101, 200");
     }
 
     // 2. Setup Context-picking test
@@ -180,6 +195,140 @@ int main() {
     require(controller.eraseBrush(seedPos2), "erase after randomizeDoodads stamp failed");
     require(previewService.getCurrentSeed() == seedBefore,
             "erasing doodad with randomizeDoodads=true must not scramble preview seed");
+
+    // 5. Verify 1x1 Z wrap preserves entries[0] (DoodadSeedHistory::prepend)
+    {
+      auto wrapPtr = std::make_unique<MapEditor::Brushes::DoodadBrush>("wrap_4", 10, registry, false);
+      wrapPtr->setOnBlocking(true);
+      wrapPtr->setOnDuplicate(true);
+      MapEditor::Brushes::DoodadAlternative wAlt;
+      for (uint32_t id : {10u, 11u, 12u, 13u}) wAlt.addSingleItem({.itemId = id, .chance = 10});
+      wrapPtr->addAlternative(std::move(wAlt));
+      auto *wrapBrush = wrapPtr.get();
+      registry.addBrush(std::move(wrapPtr));
+
+      settings.setStandardSize(0);
+      settings.setRandomizeDoodads(true);
+      controller.setBrush(wrapBrush);
+      previewService.updateCursor({8, 8, 7});
+      const auto initSeed = previewService.getCurrentSeed();
+      require(controller.applyBrush({8, 8, 7}), "wrap_4 randomize stamp failed");
+      const auto placedSeed = previewService.getCurrentSeed();
+      const auto placedVar = controller.getBrushVariation();
+      controller.cycleBrushVariation(-1); // back to {1337, 0}
+      require(previewService.getCurrentSeed() == initSeed && controller.getBrushVariation() == 0,
+              "Z must return to {1337, 0}");
+      controller.cycleBrushVariation(-1); // wrap-prepend {1337, 3}
+      require(controller.getBrushVariation() == 3, "Z wrap from 0 must yield variant 3");
+      controller.cycleBrushVariation(1); // X must restore original {1337, 0}
+      require(controller.getBrushVariation() == 0 && previewService.getCurrentSeed() == initSeed,
+              "X after Z wrap must NOT lose original variant 0");
+      controller.cycleBrushVariation(1); // X must restore {nonce2, placedVar}
+      require(controller.getBrushVariation() == placedVar &&
+                  previewService.getCurrentSeed() == placedSeed,
+              "second X after Z wrap must return to randomized stamp entry");
+
+      // Trace 2: Shift+X -> X -> X -> Z wrap -> X must not skip variant 1
+      auto wrap2Ptr = std::make_unique<MapEditor::Brushes::DoodadBrush>("wrap_shift", 20, registry, false);
+      MapEditor::Brushes::DoodadAlternative w2Alt;
+      for (uint32_t id : {20u, 21u, 22u, 23u}) w2Alt.addSingleItem({.itemId = id, .chance = 10});
+      wrap2Ptr->addAlternative(std::move(w2Alt));
+      auto *wrap2Brush = wrap2Ptr.get();
+      registry.addBrush(std::move(wrap2Ptr));
+      settings.setRandomizeDoodads(false);
+      controller.setBrush(wrap2Brush);
+      controller.cycleDoodadVariantInPlace(1); // 0 -> 1
+      controller.cycleBrushVariation(1);       // push 2
+      controller.cycleBrushVariation(1);       // push 3
+      controller.cycleBrushVariation(-1);      // 2
+      controller.cycleBrushVariation(-1);      // 1 (cursor=0)
+      controller.cycleBrushVariation(-1);      // wrap-prepend 0
+      require(controller.getBrushVariation() == 0, "second Z wrap must yield 0");
+      controller.cycleBrushVariation(1);       // must return to 1 (not skip to 2)
+      require(controller.getBrushVariation() == 1, "X after wrap must return to variant 1");
+    }
+
+    // 6. Multi-alt doodad with chance="0" in scatter mode (knight statue parity) + HotkeyController routing
+    {
+      auto ksPtr = std::make_unique<MapEditor::Brushes::DoodadBrush>("knight_statue_test", 1442, registry, true);
+      ksPtr->setOnBlocking(true);
+      ksPtr->setOnDuplicate(true);
+      ksPtr->setThicknessRatio(100, 100);
+      MapEditor::Brushes::DoodadAlternative a0, a1, a2, a3;
+      a0.addSingleItem({.itemId = 1442, .chance = 10});
+      a0.addSingleItem({.itemId = 1443, .chance = 0});
+      a1.addSingleItem({.itemId = 1478, .chance = 10});
+      a2.addSingleItem({.itemId = 1477, .chance = 10});
+      a3.addSingleItem({.itemId = 1476, .chance = 10});
+      ksPtr->addAlternative(std::move(a0));
+      ksPtr->addAlternative(std::move(a1));
+      ksPtr->addAlternative(std::move(a2));
+      ksPtr->addAlternative(std::move(a3));
+      auto *ksBrush = ksPtr.get();
+      registry.addBrush(std::move(ksPtr));
+
+      require(ksBrush->getScatterVariantCount() == 5,
+              "multi-alt brush with chance=0 must expose 4 alts + 1 locked zero-chance slot");
+
+      settings.setExactBrushSize(true);
+      settings.setBrushSizeAxes(3, 3);
+      controller.setBrush(ksBrush);
+      previewService.updateCursor({15, 15, 7});
+      const auto ksSeed = previewService.getCurrentSeed();
+      const auto ksTiles0 = previewService.getPreviewTiles();
+      const std::vector<uint32_t> expectedIds{1442, 1478, 1477, 1476, 1443};
+      for (size_t step = 0; step < expectedIds.size(); ++step) {
+        const auto &curTiles = previewService.getPreviewTiles();
+        require(previewService.getCurrentSeed() == ksSeed && curTiles.size() == ksTiles0.size(),
+                "scatter Shift+X must preserve seed and tile count on multi-alt doodad");
+        for (size_t i = 0; i < curTiles.size(); ++i) {
+          require(curTiles[i].relativePosition == ksTiles0[i].relativePosition &&
+                      !curTiles[i].items.empty() && curTiles[i].items[0].itemId == expectedIds[step],
+                  "multi-alt scatter Shift+X must lock expected item (incl. chance=0 1443) in place");
+        }
+        controller.cycleDoodadVariantInPlace(1);
+      }
+      require(controller.getBrushVariation() == 0, "5th Shift+X must wrap back to 0");
+
+      auto hkRegistry = MapEditor::Services::HotkeyRegistry::createDefaults();
+      MapEditor::Services::ViewSettings viewSettings;
+      viewSettings.show_zones = false;
+      MapEditor::UI::IngameBoxWindow ingameBox;
+      MapEditor::AppLogic::MapTabManager tabManager;
+      tabManager.createNewMap(32, 32, 1098);
+      MapEditor::AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr, ingameBox, tabManager);
+      hkCtrl.setBrushController(&controller);
+
+      // Doodad active + empty selection: Shift+X / Shift+Z cycle in place without toggling SHOW_ZONES
+      hkCtrl.processKey(GLFW_KEY_X, GLFW_MOD_SHIFT, true);
+      require(controller.getBrushVariation() == 1 && !viewSettings.show_zones &&
+                  previewService.getCurrentSeed() == ksSeed,
+              "processKey(Shift+X) on doodad must cycle in place without toggling SHOW_ZONES");
+      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      require(controller.getBrushVariation() == 0 && !viewSettings.show_zones &&
+                  previewService.getCurrentSeed() == ksSeed,
+              "processKey(Shift+Z) on doodad must cycle back without toggling SHOW_ZONES");
+
+      // Ctrl+Space must not fall through to plain Space (toggleSelectionTool)
+      hkCtrl.processKey(GLFW_KEY_SPACE, GLFW_MOD_CONTROL, true);
+      require(controller.getCurrentBrush() == ksBrush,
+              "processKey(Ctrl+Space) must NOT fall through to Space / clear active brush");
+
+      // Non-empty selection: Shift+Z falls through to SHOW_ZONES
+      auto *session = tabManager.getActiveSession();
+      session->getMap()->getOrCreateTile({2, 2, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+      session->getSelectionService().selectTile(session->getMap(), {2, 2, 7});
+      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      require(viewSettings.show_zones,
+              "processKey(Shift+Z) with active selection must still toggle SHOW_ZONES");
+
+      // No brush active + empty selection: Shift+Z toggles SHOW_ZONES
+      session->getSelectionService().clear();
+      controller.clearBrush();
+      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      require(!viewSettings.show_zones,
+              "processKey(Shift+Z) without doodad brush must toggle SHOW_ZONES");
+    }
 
     std::cout << "DoodadContextSmoke passed\n";
     return 0;

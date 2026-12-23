@@ -364,6 +364,99 @@ int main() {
       settings.setRandomizeDoodads(false);
     }
 
+    // 7. Shift+Z/X changes variant in place without re-randomizing scatter layout/seed
+    {
+      auto *roses = findBrush(registry, "roses", MapEditor::Brushes::BrushType::Doodad);
+      auto *cocoon = findBrush(registry, "webbed cocoon", MapEditor::Brushes::BrushType::Doodad);
+      auto sameCoords = [](const auto &lhs, const auto &rhs) {
+        if (lhs.size() != rhs.size()) return false;
+        for (size_t i = 0; i < lhs.size(); ++i) {
+          if (lhs[i].relativePosition != rhs[i].relativePosition) return false;
+        }
+        return true;
+      };
+      auto allItemsMatch = [](const auto &layout, uint32_t expectedId) {
+        if (layout.empty()) return false;
+        for (const auto &t : layout) {
+          if (t.items.empty()) return false;
+          for (const auto &it : t.items) {
+            if (it.itemId != expectedId) return false;
+          }
+        }
+        return true;
+      };
+
+      MapEditor::Domain::ChunkedMap sMap;
+      sMap.createNew(32, 32, 1098);
+      for (int dy = -6; dy <= 6; ++dy) {
+        for (int dx = -6; dx <= 6; ++dx) {
+          sMap.getOrCreateTile({16 + dx, 16 + dy, 7})
+              ->setGround(std::make_unique<MapEditor::Domain::Item>(100));
+        }
+      }
+      settings.setExactBrushSize(true);
+      settings.setBrushSizeX(5);
+      settings.setBrushSizeY(5);
+      settings.setRandomizeDoodads(false);
+
+      MapEditor::Domain::History::HistoryManager sHist;
+      MapEditor::Services::Preview::PreviewService sPreview;
+      MapEditor::Brushes::BrushController sCtrl;
+      sCtrl.initialize(&sMap, &sHist, nullptr);
+      sCtrl.setBrushRegistry(&registry);
+      sCtrl.setBrushSettingsService(&settings);
+      sCtrl.setPreviewFactory(&previewFactory);
+      sCtrl.setPreviewService(&sPreview);
+
+      sCtrl.setBrush(roses);
+      sPreview.updateCursor({16, 16, 7});
+      const auto rSeed0 = sPreview.getCurrentSeed();
+      const auto rTiles0 = sPreview.getPreviewTiles();
+      sCtrl.cycleBrushVariation(1);
+      const auto rSeed1 = sPreview.getCurrentSeed();
+      require(rSeed1 != rSeed0 && sCtrl.getBrushVariation() == 0,
+              "scatter X must reroll seed while preserving variation");
+      sCtrl.cycleBrushVariation(-1);
+      require(sPreview.getCurrentSeed() == rSeed0 &&
+                  layoutsEqual(sPreview.getPreviewTiles(), rTiles0),
+              "scatter Z must restore previous seed/layout");
+
+      sCtrl.cycleDoodadVariantInPlace(1); // alt 0 -> alt 1 (item 2762)
+      const auto rTilesV1 = sPreview.getPreviewTiles();
+      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+                  sameCoords(rTiles0, rTilesV1) && allItemsMatch(rTilesV1, 2762),
+              "Shift+X on roses must lock alt 1 (2762) without moving tiles or changing seed");
+      sCtrl.cycleDoodadVariantInPlace(1); // alt 1 -> alt 2 (item 2763)
+      const auto rTilesV2 = sPreview.getPreviewTiles();
+      require(sCtrl.getBrushVariation() == 2 && sPreview.getCurrentSeed() == rSeed0 &&
+                  sameCoords(rTiles0, rTilesV2) && allItemsMatch(rTilesV2, 2763),
+              "Shift+X on roses must lock alt 2 (2763) without moving tiles or changing seed");
+      sCtrl.cycleDoodadVariantInPlace(-1); // alt 2 -> alt 1
+      require(sCtrl.getBrushVariation() == 1 && sPreview.getCurrentSeed() == rSeed0 &&
+                  layoutsEqual(sPreview.getPreviewTiles(), rTilesV1),
+              "Shift+Z on roses must step back in place without moving tiles");
+
+      sCtrl.setBrush(cocoon);
+      sPreview.updateCursor({16, 16, 7});
+      const auto cSeed = sPreview.getCurrentSeed();
+      const auto cTiles0 = sPreview.getPreviewTiles();
+      require(allItemsMatch(cTiles0, 7536), "webbed cocoon initial scatter must show 7536");
+      sCtrl.cycleDoodadVariantInPlace(1);
+      const auto cTiles1 = sPreview.getPreviewTiles();
+      require(sPreview.getCurrentSeed() == cSeed && sameCoords(cTiles0, cTiles1) &&
+                  allItemsMatch(cTiles1, 7566),
+              "Shift+X on webbed cocoon must expose chance=0 item 7566 in place");
+      sCtrl.cycleDoodadVariantInPlace(1);
+      const auto cTiles2 = sPreview.getPreviewTiles();
+      require(sPreview.getCurrentSeed() == cSeed && sameCoords(cTiles0, cTiles2) &&
+                  allItemsMatch(cTiles2, 7586),
+              "Shift+X on webbed cocoon must expose chance=0 item 7586 in place");
+      sCtrl.cycleDoodadVariantInPlace(1);
+      require(sPreview.getCurrentSeed() == cSeed &&
+                  layoutsEqual(sPreview.getPreviewTiles(), cTiles0),
+              "Shift+X on webbed cocoon must wrap back to 7536 in place");
+    }
+
     std::cout << "DoodadPreviewSmoke passed\n";
     return 0;
   } catch (const std::exception &e) {

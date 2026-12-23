@@ -82,8 +82,8 @@ int main() {
 
     MapEditor::Brushes::BrushRegistry registry;
     const auto hotkeys = MapEditor::Services::HotkeyRegistry::createDefaults();
-    require(hotkeys.findByAction("BRUSH_REFRESH_CURRENT") != nullptr,
-            "brush refresh hotkey binding is missing");
+    require(hotkeys.findByAction("BRUSH_REFRESH_CURRENT") == nullptr,
+            "BRUSH_REFRESH_CURRENT (Ctrl+Space) should be removed");
     require(hotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,
             "brush selection-toggle hotkey binding is missing");
     require(hotkeys.findByAction("BRUSH_RESTORE_LAST") != nullptr,

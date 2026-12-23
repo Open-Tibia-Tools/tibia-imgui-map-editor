@@ -217,6 +217,8 @@ void testHotkeysCollisionFreeAndFormatting() {
     tomlRegistry.registerBinding(b);
   }
   assertNoExactDuplicates(tomlRegistry, "data/hotkeys.toml");
+  require(tomlRegistry.findByAction("BRUSH_REFRESH_CURRENT") == nullptr,
+          "data/hotkeys.toml must not bind BRUSH_REFRESH_CURRENT");
   require(tomlRegistry.findByAction("ZOOM_RESET") &&
               tomlRegistry.findByAction("ZOOM_RESET")->mods ==
                   (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
@@ -328,37 +330,37 @@ void testControllerLifecycleVariationQAndSpawnIsolation() {
   DummyBrush brushB("brush_b", BrushType::Ground, true, 3);
 
   controller.setBrush(&doodadA);
-  require(controller.getBrushVariation() == 0,
-          "Initial brush variation must be 0, not maxVar - 1");
+  require(controller.getBrushVariation() == 0, "Initial brush variation must be 0");
   require(activations == 1, "Initial setBrush fires activation once");
-
   activations = 0;
-  controller.setBrushVariation(2);
-  require(controller.getBrushVariation() == 2, "Variation should update to 2");
-  require(activations == 0, "setBrushVariation must not fire onBrushActivated");
-
+  controller.setBrushVariation(1);
+  require(controller.getBrushVariation() == 1 && activations == 0, "setBrushVariation updates without activation");
   controller.cycleBrushVariation(1);
-  require(controller.getBrushVariation() == 3,
-          "Doodad unbounded variation should increment past alternatives.size()");
-  require(activations == 0, "cycleBrushVariation must not fire onBrushActivated");
-
+  require(controller.getBrushVariation() == 2 && activations == 0, "cycleBrushVariation increments without activation");
   controller.setBrushThickness(0.25f);
   require(activations == 0, "setBrushThickness must not fire onBrushActivated");
 
+  settings.setUseCustomThickness(false);
+  settings.setExactBrushSize(true);
+  settings.setBrushSizeAxes(5, 5);
+  doodadA.setThickness(0.0f);
   DoodadBrushPreviewProvider doodadPreview(doodadA, &settings, &map);
-  (void)doodadPreview.getTiles();
+  const auto tilesBeforeThickness = doodadPreview.getTiles();
+  const uint64_t revBeforeThickness = doodadPreview.getContentRevision();
+  require(tilesBeforeThickness.size() == 1, "Omitted thickness 0.0f must place 1 tile");
   doodadA.setThickness(0.9f);
-  // getTiles() must detect thickness change and regenerate cleanly without crash
   const auto &tilesAfterThickness = doodadPreview.getTiles();
-  require(!tilesAfterThickness.empty() || doodadA.getThickness() == 0.9f,
+  require(doodadPreview.getContentRevision() > revBeforeThickness &&
+              tilesAfterThickness.size() > tilesBeforeThickness.size(),
           "DoodadBrushPreviewProvider must observe thickness updates");
+  settings.setStandardSize(0);
 
   // Switch A -> B -> A preserves A's variation and Q toggles cleanly
   controller.setBrush(&brushB);
   require(controller.getBrushVariation() == 0, "Brush B starts at variation 0");
   require(controller.restoreLastBrush(), "Q should switch back to A");
   require(controller.getCurrentBrush() == &doodadA, "Q should activate A");
-  require(controller.getBrushVariation() == 3,
+  require(controller.getBrushVariation() == 2,
           "Switching back to A must preserve A's variation");
   require(controller.restoreLastBrush(), "Second Q should switch back to B");
   require(controller.getCurrentBrush() == &brushB, "Second Q should activate B");

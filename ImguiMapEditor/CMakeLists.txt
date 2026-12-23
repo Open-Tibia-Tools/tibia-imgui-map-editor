@@ -255,7 +255,6 @@ set(IO_SOURCES
     IO/BrushXmlReader.cpp
     IO/BrushXmlReaderTypes.cpp
     IO/DoodadXmlHelper.cpp
-    IO/DoodadXmlHelper.h
 )
 
 set(SERVICES_SOURCES
@@ -536,6 +535,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushDoorOps.cpp
     Brushes/BrushStroke.cpp
     Brushes/BrushStrokeEraseOps.cpp
+    Brushes/BrushStrokeDoodadOps.cpp
     Brushes/BrushStrokeModes.cpp
     Brushes/BrushBorderArtStroke.cpp
     Brushes/BrushEntityHistory.cpp
@@ -551,6 +551,7 @@ set(BRUSHES_SOURCES
     Brushes/Types/DoodadBrush.cpp
     Brushes/Types/DoodadBrushApplyOps.cpp
     Brushes/Types/DoodadPlacementPlanner.cpp
+    Brushes/Types/DoodadPlacementPlannerEval.cpp
     Brushes/Types/DoodadRedoBorderPlanner.cpp
     Brushes/Types/WallBrush.cpp
     Brushes/Types/WallBrushRebuild.cpp
@@ -688,6 +689,7 @@ add_tme_test(DoodadXmlSmoke Tests/DoodadXmlSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMO
 add_tme_test(DoodadPlanningSmoke Tests/DoodadPlanningSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadBorderSmoke Tests/DoodadBorderSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(DoodadContextSmoke Tests/DoodadContextSmoke.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
+add_tme_test(DoodadParityTests Tests/DoodadParityTests.cpp SOURCE_DIR_MACRO DOODAD_SMOKE_SOURCE_DIR LABELS doodad)
 add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(TableSmoke Tests/TableSmoke.cpp SOURCE_DIR_MACRO TABLE_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(WallBrushSmoke Tests/WallBrushSmoke.cpp SOURCE_DIR_MACRO WALL_SMOKE_SOURCE_DIR LABELS brush)

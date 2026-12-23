@@ -141,6 +141,42 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
               "1525-CrystalServer must load both monsters and NPCs");
       require(brushes.getBrush("rope wall") != nullptr,
               "1525-CrystalServer duplicate merge check: 'rope wall' missing");
+      auto *spikes1 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("spikes"));
+      auto *spikes2 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("spikes 2"));
+      require(spikes1 != nullptr && spikes2 != nullptr,
+              "1525-CrystalServer duplicate doodad 'spikes' must register both 'spikes' and 'spikes 2'");
+      require(spikes1->isDraggable() && !spikes2->isDraggable(),
+              "1525-CrystalServer 'spikes' (draggable=true) and 'spikes 2' (draggable=false) must preserve distinct flags");
+      size_t lookIdOnlyCount = 0;
+      size_t highItemIdRefs = 0;
+      for (const auto *b : brushes.getAllBrushes()) {
+        const auto *d = dynamic_cast<const MapEditor::Brushes::DoodadBrush *>(b);
+        if (!d) continue;
+        if (d->getPreviewDescriptor().kind ==
+            MapEditor::Brushes::BrushPreviewKind::ClientItem) {
+          ++lookIdOnlyCount;
+        }
+        for (const auto &alt : d->getAlternatives()) {
+          for (const auto &s : alt.getSingleItems()) {
+            if (s.itemId >= 32768u) ++highItemIdRefs;
+          }
+          for (const auto &c : alt.getComposites()) {
+            for (const auto &t : c.tiles) {
+              for (const auto &it : t.items) {
+                if (it.itemId >= 32768u) ++highItemIdRefs;
+              }
+            }
+          }
+        }
+      }
+      require(lookIdOnlyCount >= 186,
+              "1525-CrystalServer expected >= 186 lookid-only doodads, got " +
+                  std::to_string(lookIdOnlyCount));
+      require(highItemIdRefs >= 100,
+              "1525-CrystalServer expected >= 100 doodad item refs >= 32768, got " +
+                  std::to_string(highItemIdRefs));
     } else if (verName == "1098") {
       require(sum.metaitemCount == 10,
               "1098 expected 10 <metaitem> entries (80..89), got " +
@@ -164,6 +200,36 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
           brushes.getBrush("rock wall"));
       require(rockWall != nullptr && !rockWall->getRedirectBrushes().empty(),
               "1098 'rock wall' <friend id=\"plaster wall\" redirect=\"true\"/> must resolve");
+      auto *mossy1 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("mossy stone"));
+      auto *mossy2 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("mossy stone 2"));
+      require(mossy1 != nullptr && mossy2 != nullptr &&
+                  mossy1->getAlternativeCount() == 1 &&
+                  mossy2->getAlternativeCount() == 1,
+              "1098 duplicate 'mossy stone' must split into two single-alt doodad brushes");
+      bool mossy2Adjacent = false;
+      for (const auto &ts : tilesets.getAllTilesets()) {
+        if (!ts) continue;
+        const auto &tsBrushes = ts->getBrushes();
+        for (size_t bi = 0; bi + 1 < tsBrushes.size(); ++bi) {
+          if (tsBrushes[bi] == mossy1 && tsBrushes[bi + 1] == mossy2) {
+            mossy2Adjacent = true;
+          }
+        }
+      }
+      require(mossy2Adjacent,
+              "1098 disambiguated 'mossy stone 2' must immediately follow 'mossy stone' in tileset");
+      auto *bottles = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("bottles"));
+      require(bottles != nullptr && bottles->getAlternativeCount() > 0,
+              "1098 'bottles' doodad brush missing");
+      for (const auto &alt : bottles->getAlternatives()) {
+        for (const auto &s : alt.getSingleItems()) {
+          require(!s.subtype.has_value(),
+                  "1098 'bottles' omitted subtype must remain std::nullopt (defaults to LIQUID_NONE)");
+        }
+      }
     } else if (verName == "760") {
       require(sum.metaitemCount == 0,
               "760 expected 0 <metaitem> entries, got " + std::to_string(sum.metaitemCount));

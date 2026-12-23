@@ -105,7 +105,7 @@ int main() {
       auto planForceVoid = brush.buildPlacementPlan(voidCenter, &settings, 0, &map, true, seed);
       require(planForceVoid.layout.size() == 2, "forcePlace=true must place on void tiles");
 
-      // Blocking item on ground tile is skipped unless forcePlace=true
+      // Blocking item on 1 tile rejects the ENTIRE composite atomically unless forcePlace=true
       MapEditor::Domain::ItemType blockingType;
       blockingType.server_id = 500;
       blockingType.client_id = 500;
@@ -114,9 +114,10 @@ int main() {
       blockingItem->setType(&blockingType);
       map.getTile({10, 10, 7})->addItem(std::move(blockingItem));
       auto planBlocked = brush.buildPlacementPlan(center, &settings, 0, &map, false, seed);
-      require(planBlocked.layout.size() == 1 && planBlocked.skipped.size() == 1 &&
-                  planBlocked.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::BlockingTile,
-              "unpassable item must skip with BlockingTile");
+      require(planBlocked.layout.empty() && planBlocked.skipped.size() == 2 &&
+                  planBlocked.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::BlockingTile &&
+                  planBlocked.skipped[1].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::BlockingTile,
+              "unpassable item on one composite tile must reject entire composite atomically");
       auto planForceBlocked = brush.buildPlacementPlan(center, &settings, 0, &map, true, seed);
       require(planForceBlocked.layout.size() == 2, "forcePlace=true must bypass unpassable blocking item");
       map.getTile({10, 10, 7})->clearItems();
@@ -127,13 +128,16 @@ int main() {
       dupItem->setOwnerBrushId(registry.getBrushId(&brush));
       dupTile->addItem(std::move(dupItem));
 
-      // Build plan again: center (10, 10, 7) should still place tile (0, 0)
+      // Atomic composite: duplicate on one tile rejects the entire composite
       auto planDup = brush.buildPlacementPlan(center, &settings, 0, &map, false, seed);
-      require(planDup.layout.size() == 1, "duplicate map layout should filter duplicate tile independently, remaining size: " + std::to_string(planDup.layout.size()));
-      require(planDup.layout[0].relativePosition.x == 0 && planDup.layout[0].relativePosition.y == 0, "incorrect tile remained");
-      require(planDup.skipped.size() == 1, "should report exactly 1 skip");
-      require(planDup.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::DuplicateOwnItem, "incorrect skip reason");
-      require(planDup.skipped[0].position == MapEditor::Domain::Position({11, 10, 7}), "incorrect skip position");
+      require(planDup.layout.empty(),
+              "duplicate tile must reject entire composite atomically, remaining size: " +
+                  std::to_string(planDup.layout.size()));
+      require(planDup.skipped.size() == 2,
+              "atomic composite duplicate skip must report both tiles");
+      require(planDup.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::DuplicateOwnItem &&
+                  planDup.skipped[1].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::DuplicateOwnItem,
+              "incorrect skip reason on atomic duplicate rejection");
 
       // forcePlace=true bypasses on_duplicate check
       auto planForceDup = brush.buildPlacementPlan(center, &settings, 0, &map, true, seed);
@@ -178,14 +182,20 @@ int main() {
       registry.addBrush(std::move(dzBrushPtr));
 
       auto planTop = dzBrush.buildPlacementPlan({10, 10, 0}, &settings, 0, &map, false, 1u);
-      require(planTop.layout.size() == 1 && planTop.skipped.size() == 1 &&
-                  planTop.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds,
-              "dz=-1 at z=0 must skip with OutOfBounds");
+      require(planTop.layout.empty() && planTop.skipped.size() == 2 &&
+                  planTop.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds &&
+                  planTop.skipped[1].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds,
+              "dz=-1 at z=0 must reject entire composite atomically with OutOfBounds");
+
+      auto planTopForce = dzBrush.buildPlacementPlan({10, 10, 0}, &settings, 0, &map, true, 1u);
+      require(planTopForce.layout.empty() && planTopForce.skipped.size() == 2,
+              "forcePlace=true must NOT bypass OutOfBounds on composite");
 
       auto planBot = dzBrush.buildPlacementPlan({10, 10, 15}, &settings, 0, &map, false, 1u);
-      require(planBot.layout.size() == 1 && planBot.skipped.size() == 1 &&
-                  planBot.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds,
-              "dz=+1 at z=15 must skip with OutOfBounds");
+      require(planBot.layout.empty() && planBot.skipped.size() == 2 &&
+                  planBot.skipped[0].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds &&
+                  planBot.skipped[1].reason == MapEditor::Brushes::DoodadBrush::PlacementSkipReason::OutOfBounds,
+              "dz=+1 at z=15 must reject entire composite atomically with OutOfBounds");
     }
 
     // 6. Non-mutating custom thickness modifier in scatter mode
