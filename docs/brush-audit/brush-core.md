@@ -81,7 +81,7 @@
   - `MapInputController` handles `Ctrl+Alt+Click` smart pick, `Ctrl+Click`/`Ctrl+Drag` erase, right-click clear brush + context menu, `Tab+Click` Magic Wand, `Alt+Click` Lasso (when no brush). No `Shift`-drag geometric draw mode; `onLeftDragEnd()` takes no `mods`.
   - `MapPanelInput.cpp:155-159`: `Alt+Wheel` or `Shift+Wheel` calls `brush_controller_->adjustBrushSize(io.MouseWheel > 0.0f ? -1 : 1)`.
   - `MapPanel.cpp:365-366`: updates both `previewService.updateCursor(mouse_tile)` and `previewService.updateFractional(fracX, fracY)`.
-  - `HotkeyController.cpp:141-208`: handles `ROTATE_ITEM` (`R`), `BRUSH_REFRESH_CURRENT` (`Ctrl+Space`), `BRUSH_TOGGLE_SELECTION_TOOL` (`Space`), `BRUSH_RESTORE_LAST` (`Q`), `BRUSH_VARIATION_PREV` (`Z`), `BRUSH_VARIATION_NEXT` (`X`), `TOGGLE_AUTOBORDER` (`A`), `BRUSH_SLOT_0..9` (`0..9`), `BRUSH_STORE_SLOT_0..9` (`Ctrl+0..9`).
+  - `HotkeyController.cpp:141-208` *(historical snapshot; `ROTATE_ITEM` (`R`) and `BRUSH_REFRESH_CURRENT` (`Ctrl+Space`) were later removed)*: handled `BRUSH_TOGGLE_SELECTION_TOOL` (`Space`), `BRUSH_RESTORE_LAST` (`Q`), `BRUSH_VARIATION_PREV` (`Z`), `BRUSH_VARIATION_NEXT` (`X`), `TOGGLE_AUTOBORDER` (`A`), `BRUSH_SLOT_0..9` (`0..9`), `BRUSH_STORE_SLOT_0..9` (`Ctrl+0..9`).
   - `HotkeyRegistry::findByKey()` (`HotkeyRegistry.cpp:25-41`) picks highest `std::popcount(binding.mods)` among subset matches (`(mods & binding.mods) == binding.mods`).
 - **UI Panels** (`UI/Panels/BrushSettingsPanel.h/.cpp`, `UI/Helpers/BrushToolOptionsModel.h/.cpp`, `UI/Ribbon/Panels/BrushesPanel.h/.cpp`):
   - `BrushSettingsPanel` renders Main tools (14 standard or 2 creature/spawn buttons), Size (X/Y sliders + Exact/Aspect `26x26` buttons), Other (Thickness slider + reset button, Spawntime, Spawn Size, `Place spawn with creature`, `Automated Bordering (A)`, `Preview Border`, `Lock Doors (Shift)`).
@@ -287,7 +287,7 @@
      2. Else if `brush_controller_->hasBrush()` and `(currentBrush->getMaxVariation() > 1 || currentBrush->supportsUnboundedVariation())` → `brush_controller_->cycleBrushVariation(isPrev ? -1 : +1)`.
      3. Else → `brush_controller_->rotateItemAt(hoveredTile, nullptr, isPrev)` (add `MapPanel::getHoveredTile()` accessor or pass cursor pos hook).
    - Keep `ROTATE_ITEM` (`R`) as explicit rotate (selection if non-empty, else hovered tile under cursor) so users used to `R` keep working.
-   - Change `BRUSH_REFRESH_CURRENT` (`Ctrl+Space`) to call `previewService_->regenerate()` directly instead of `refreshCurrentBrush()`.
+   - *(Superseded)* `BRUSH_REFRESH_CURRENT` (`Ctrl+Space`) / `refreshPreviewOnly()` was removed per user feedback.
 
 4. **Fix `MapInputController` click fallthrough, erase center guard, and preview/commit family parity** (`Controllers/MapInputController.cpp`, `Brushes/BrushStroke.cpp`, `Brushes/BrushStrokeModes.cpp`, `Brushes/Types/EraserBrush.h`, `Services/Preview/BrushPreviewFactory.cpp`, `Services/Autoborder/AutoborderEngine.cpp`):
    - `MapInputController::onLeftClick()` (`166-179`): always `return;` when `brush_controller_->hasBrush()` (do not fall through into selection mode when `applyBrush()` returns `false`).
