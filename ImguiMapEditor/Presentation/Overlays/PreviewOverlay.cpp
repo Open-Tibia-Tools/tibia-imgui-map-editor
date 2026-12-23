@@ -305,8 +305,12 @@ glm::vec2 PreviewOverlay::tileToScreen(const Domain::Position &pos,
                                        const glm::vec2 &viewportPos,
                                        const glm::vec2 &viewportSize,
                                        float zoom) const {
+  const float baseOffset =
+      FloorIterator::getFloorOffset(currentFloor, currentFloor);
   const float floorOffset =
-      FloorIterator::getFloorOffset(currentFloor, pos.z) * zoom;
+      (baseOffset +
+       static_cast<float>(currentFloor - pos.z) * Config::Rendering::TILE_SIZE) *
+      zoom;
   glm::vec2 localOffset(static_cast<float>(pos.x) - cameraPos.x,
                         static_cast<float>(pos.y) - cameraPos.y);
   localOffset *= Config::Rendering::TILE_SIZE * zoom;

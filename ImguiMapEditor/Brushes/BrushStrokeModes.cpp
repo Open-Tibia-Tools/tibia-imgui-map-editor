@@ -346,69 +346,8 @@ void BrushController::continueDoorLikeStroke(const Domain::Position &pos) {
   lastStrokePos_ = pos;
 }
 
-void BrushController::continueDoodadLikeStroke(const Domain::Position &pos) {
-  if (!lastStrokePos_.has_value()) {
-    if (strokeEraseMode_) {
-      eraseDoodadRecordedPosition(pos, strokeModifiers_);
-    } else {
-      paintDoodadRecordedPosition(pos, strokeModifiers_);
-    }
-    lastStrokePos_ = pos;
-    return;
-  }
-
-  for (const auto &linePos : getLinePositions(lastStrokePos_.value(), pos)) {
-    if (linePos == lastStrokePos_.value()) {
-      continue;
-    }
-    if (paintedPositions_.contains(
-            std::make_tuple(linePos.x, linePos.y, linePos.z))) {
-      continue;
-    }
-    if (strokeEraseMode_) {
-      eraseDoodadRecordedPosition(linePos, strokeModifiers_);
-    } else {
-      paintDoodadRecordedPosition(linePos, strokeModifiers_);
-    }
-  }
-
-  lastStrokePos_ = pos;
-}
-
 void BrushController::continuePointLikeStroke(const Domain::Position &pos) {
   continueDoorLikeStroke(pos);
-}
-
-void BrushController::paintDoodadRecordedPosition(const Domain::Position &pos,
-                                                  uint32_t modifiers) {
-  if (!map_ || !historyManager_) return;
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
-  if (!doodadBrush) { paintRecordedPosition(pos, modifiers); return; }
-  const bool forcePlace = Modifiers::isForcePlace(modifiers);
-  auto seed = previewService_ ? previewService_->getCurrentSeed() : std::nullopt;
-  if (!seed) {
-    seed = DoodadPlacementPlanner::buildSeed(
-        *doodadBrush, pos, brushSettingsService_, static_cast<size_t>(variation_), forcePlace);
-  }
-  const auto plan = doodadBrush->buildPlacementPlan(
-      pos, brushSettingsService_, static_cast<size_t>(variation_), map_, forcePlace, *seed);
-  if (plan.layout.empty()) return;
-  for (const auto &ap : plan.affectedPositions) {
-    historyManager_->recordTileBefore(ap, map_->getTile(ap));
-  }
-  paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-  for (const auto &lt : plan.layout) {
-    paintedPositions_.insert(std::make_tuple(
-        pos.x + lt.relativePosition.x, pos.y + lt.relativePosition.y,
-        static_cast<int16_t>(pos.z + lt.relativePosition.z)));
-  }
-  auto ctx = createDrawContext(modifiers);
-  ctx.isDragging = strokeActive_;
-  doodadBrush->applyPlacementPlan(*map_, pos, plan, ctx);
-  notifyTilesMutated(plan.affectedPositions);
-  if (brushSettingsService_ && brushSettingsService_->getRandomizeDoodads()) {
-    cycleBrushVariation(1);
-  }
 }
 
 void BrushController::resetStrokeState() {
@@ -429,6 +368,7 @@ void BrushController::resetStrokeState() {
   geometricDragStart_.reset();
   geometricDragCurrent_.reset();
   paintedPositions_.clear();
+  visitedStrokeCenters_.clear();
   lastStrokePos_.reset();
   spawnDragStart_.reset();
   spawnDragCurrent_.reset();

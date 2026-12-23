@@ -6,6 +6,7 @@
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Types/GroundBrush.h"
 #include "Types/CreatureBrush.h"
@@ -42,6 +43,8 @@ void BrushController::initialize(
 
 void BrushController::setBrushRegistry(BrushRegistry *registry) {
   registry_ = registry;
+  doodadSeedHistories_.clear();
+  doodadSeedRegistryClearEpoch_ = registry_ ? registry_->getClearEpoch() : 0;
   if (!registry_) {
     normalDoorBrush_.reset();
     normalAltDoorBrush_.reset();
@@ -168,16 +171,19 @@ void BrushController::setBrushSettingsService(Services::BrushSettingsService *se
   }
 }
 
-void BrushController::refreshPreviewOnly() {
-  if (previewService_) {
-    previewService_->regenerate();
-  }
-}
-
 void BrushController::invalidatePreview() {
   if (previewService_) {
     previewService_->invalidate();
   }
+}
+
+DoodadSeedHistory &BrushController::seedHistoryFor(const DoodadBrush *brush) {
+  const uint64_t epoch = registry_ ? registry_->getClearEpoch() : 0;
+  if (epoch != doodadSeedRegistryClearEpoch_) {
+    doodadSeedHistories_.clear();
+    doodadSeedRegistryClearEpoch_ = epoch;
+  }
+  return doodadSeedHistories_[brush];
 }
 
 void BrushController::refreshPreviewProvider() {
@@ -199,6 +205,19 @@ void BrushController::refreshPreviewProvider() {
   auto provider = previewFactory_->createProvider(
       currentBrush_, brushSettingsService_, map_, registry_, clientData_);
   if (provider) {
+    if (auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_)) {
+      auto &hist = seedHistoryFor(doodadBrush);
+      const size_t currentVar = static_cast<size_t>(std::max(0, variation_));
+      hist.ensureInitialized(1337u, currentVar);
+      if (hist.current().variation != currentVar) {
+        hist.push({.nonce = hist.current().nonce, .variation = currentVar});
+      }
+      if (auto *doodadProvider =
+              dynamic_cast<Services::Preview::DoodadBrushPreviewProvider *>(
+                  provider.get())) {
+        doodadProvider->setSeedState(hist.current().nonce, currentVar);
+      }
+    }
     previewService_->setProvider(std::move(provider));
   } else {
     previewService_->clearPreview();

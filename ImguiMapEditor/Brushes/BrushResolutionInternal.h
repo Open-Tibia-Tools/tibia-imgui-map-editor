@@ -62,6 +62,23 @@ inline IBrush *findItemBrushByType(const Domain::Tile &tile, BrushRegistry *regi
     }
   }
 
+  if (type == BrushType::Doodad) {
+    if (const auto *ground = tile.getGround()) {
+      for (auto *brush : registry->getBrushesForItem(ground->getServerId())) {
+        if (!matchesBrushType(brush, type)) {
+          continue;
+        }
+        if (collectionOnly &&
+            (!brush->visibleInPalette() || !brush->hasCollection())) {
+          continue;
+        }
+        if (brush) {
+          return brush;
+        }
+      }
+    }
+  }
+
   return nullptr;
 }
 

@@ -57,6 +57,7 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
   spawnDragStart_.reset();
   spawnDragCurrent_.reset();
   paintedPositions_.clear();
+  visitedStrokeCenters_.clear();
   lastStrokePos_.reset();
   spdlog::debug("[BrushController] Started {} stroke",
                 eraseMode ? "erase" : "draw");

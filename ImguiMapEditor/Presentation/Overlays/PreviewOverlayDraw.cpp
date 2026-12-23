@@ -1,6 +1,7 @@
 #include "PreviewOverlay.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -328,7 +329,13 @@ void PreviewOverlay::renderItem(
   pctx.tile_y = worldPos.y;
   pctx.tile_z = worldPos.z;
   pctx.has_subtype = true;
-  pctx.subtype = static_cast<uint16_t>(item.subtype);
+  if (item.explicit_subtype.has_value()) {
+    pctx.subtype = *item.explicit_subtype;
+  } else if (itemType->isFluidContainer()) {
+    pctx.subtype = Domain::LIQUID_NONE;
+  } else {
+    pctx.subtype = static_cast<uint16_t>(item.subtype);
+  }
 
   if (itemType->isHangable()) {
     pctx.hook_south |= itemType->hookSouth();

@@ -227,39 +227,4 @@ void BrushController::eraseExpandedCenter(const Domain::Position &center) {
   eraseRecordedPositions(expanded);
 }
 
-void BrushController::eraseDoodadRecordedPosition(const Domain::Position &pos,
-                                                  uint32_t modifiers) {
-  if (!map_ || !historyManager_) return;
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_);
-  if (!doodadBrush) { eraseRecordedPosition(pos); return; }
-  const DoodadBrush::EraseOptions eraseOptions{
-      .matchingBrushOnly =
-          brushSettingsService_ && brushSettingsService_->getDoodadBrushEraseLike(),
-      .preserveComplexItems =
-          !brushSettingsService_ || brushSettingsService_->getEraserLeaveUniqueItems()};
-  const bool forcePlace = Modifiers::isForcePlace(modifiers);
-  auto seed = previewService_ ? previewService_->getCurrentSeed() : std::nullopt;
-  if (!seed) {
-    seed = DoodadPlacementPlanner::buildSeed(
-        *doodadBrush, pos, brushSettingsService_,
-        static_cast<size_t>(variation_), forcePlace);
-  }
-  const auto plan = doodadBrush->buildErasePlan(
-      pos, brushSettingsService_, static_cast<size_t>(variation_), map_,
-      forcePlace, *seed, eraseOptions);
-  if (plan.positions.empty()) return;
-  for (const auto &ap : plan.affectedPositions) {
-    historyManager_->recordTileBefore(ap, map_->getTile(ap));
-  }
-  const bool autoBorder =
-      !brushSettingsService_ || brushSettingsService_->getAutoBorder();
-  if (doodadBrush->applyErasePlan(*map_, plan, eraseOptions, autoBorder)) {
-    paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-    for (const auto &ap : plan.positions) {
-      paintedPositions_.insert(std::make_tuple(ap.x, ap.y, ap.z));
-    }
-    notifyTilesMutated(plan.affectedPositions);
-  }
-}
-
 } // namespace MapEditor::Brushes

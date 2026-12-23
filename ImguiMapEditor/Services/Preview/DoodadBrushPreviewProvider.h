@@ -1,7 +1,10 @@
 #pragma once
 
 #include "IPreviewProvider.h"
+#include <cstdint>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace MapEditor::Brushes {
 class DoodadBrush;
@@ -33,10 +36,16 @@ public:
   void regenerate() override;
   void invalidate() override;
   std::optional<uint32_t> getCurrentSeed() const override;
+  [[nodiscard]] uint64_t getContentRevision() const noexcept override {
+    return contentRevision_;
+  }
+
+  void setSeedState(uint32_t nonce, size_t variation);
 
 private:
   bool checkSettingsChanged() const;
   void buildPreview() const;
+  void buildErasePreview() const;
   uint32_t buildStableSeed() const;
 
   const Brushes::DoodadBrush &brush_;
@@ -47,14 +56,21 @@ private:
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
   mutable std::vector<std::pair<int, int>> cachedOffsets_;
-  mutable uint32_t previewNonce_ = 0;
+  mutable uint32_t previewNonce_ = 1337u;
   mutable uint32_t currentSeed_ = 0;
   mutable size_t lastVariation_ = 0;
   mutable float lastThickness_ = -1.0f;
+  mutable int32_t lastThicknessNum_ = -1;
+  mutable int32_t lastThicknessDen_ = -1;
   mutable bool lastUseCustomThickness_ = false;
   mutable float lastCustomThicknessMod_ = -1.0f;
+  mutable uint32_t lastMapRevision_ = 0;
   uint32_t modifiers_ = 0;
   mutable bool lastForcePlace_ = false;
+  mutable bool lastCtrlErase_ = false;
+  mutable bool lastEraseLike_ = false;
+  mutable bool lastLeaveUnique_ = true;
+  mutable uint64_t contentRevision_ = 1;
 };
 
 } // namespace MapEditor::Services::Preview

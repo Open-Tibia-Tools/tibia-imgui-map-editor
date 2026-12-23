@@ -2,6 +2,8 @@
 #include "BrushRegistry.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Types/CarpetBrush.h"
+#include "Types/DoodadBrush.h"
 #include "Types/GroundBrush.h"
 #include "Types/WallBrush.h"
 #include "Types/DoorBrush.h"
@@ -26,10 +28,16 @@ std::optional<ResolvedBrushSelection> BrushController::makeSelection(
     displayName = brush->getName();
   }
 
+  int preservedVariation = 0;
+  if (const auto *doodad = dynamic_cast<const DoodadBrush *>(brush)) {
+    preservedVariation = static_cast<int>(doodad->getVariation());
+  }
+
   return ResolvedBrushSelection{
-      .brush = const_cast<IBrush*>(brush),
+      .brush = const_cast<IBrush *>(brush),
       .mode = selectionMode,
-      .displayName = std::move(displayName)
+      .displayName = std::move(displayName),
+      .variation = preservedVariation,
   };
 }
 
@@ -68,12 +76,28 @@ std::optional<ResolvedBrushSelection> BrushController::selectPreferredBrushByTyp
   if (auto selection =
           selectBrushById(preferredItem->getOwnerBrushId(), selectionMode);
       selection && matchesBrushType(selection->brush, type)) {
+    if (const auto *doodad = dynamic_cast<const DoodadBrush *>(selection->brush)) {
+      if (const auto varIdx =
+              doodad->findVariantIndexForItem(preferredItem->getServerId())) {
+        selection->variation = static_cast<int>(*varIdx);
+      }
+    }
     return selection;
   }
 
   for (auto *brush : registry_->getBrushesForItem(preferredItem->getServerId())) {
     if (matchesBrushType(brush, type)) {
-      return makeSelection(brush, selectionMode);
+      auto selection = makeSelection(brush, selectionMode);
+      if (selection) {
+        if (const auto *doodad =
+                dynamic_cast<const DoodadBrush *>(selection->brush)) {
+          if (const auto varIdx =
+                  doodad->findVariantIndexForItem(preferredItem->getServerId())) {
+            selection->variation = static_cast<int>(*varIdx);
+          }
+        }
+      }
+      return selection;
     }
   }
 

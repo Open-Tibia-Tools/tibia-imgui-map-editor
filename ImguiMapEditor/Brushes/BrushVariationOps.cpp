@@ -4,6 +4,7 @@
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/GroundFloodFill.h"
+#include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Types/CarpetBrush.h"
 #include "Types/DoodadBrush.h"
@@ -33,6 +34,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
                                   Domain::History::ActionType::Draw, nullptr);
   altReplaceState_ = {};
   paintedPositions_.clear();
+  visitedStrokeCenters_.clear();
   lastStrokePos_.reset();
 
   switch (getActionFamily()) {
@@ -73,6 +75,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
   }
   altReplaceState_ = {};
   paintedPositions_.clear();
+  visitedStrokeCenters_.clear();
   lastStrokePos_.reset();
   finishSpecialBrushAfter(changed);
 
@@ -107,7 +110,8 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
   }
   const bool allowVoidUndraw =
       currentBrush_->getType() == BrushType::Zone ||
-      currentBrush_->getType() == BrushType::Waypoint || borderArtErase;
+      currentBrush_->getType() == BrushType::Waypoint ||
+      getActionFamily() == BrushActionFamily::DoodadLike || borderArtErase;
   if (!isMultiTile && !allowVoidUndraw && !map_->getTile(pos)) {
     return false;
   }
@@ -116,6 +120,7 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
                                   Domain::History::ActionType::Delete, nullptr);
   strokeModifiers_ = modifiers;
   paintedPositions_.clear();
+  visitedStrokeCenters_.clear();
   lastStrokePos_.reset();
 
   switch (getActionFamily()) {
@@ -165,6 +170,11 @@ void BrushController::cycleBrushVariation(int delta) {
     return;
   }
 
+  if (currentBrush_->getType() == BrushType::Doodad) {
+    cycleDoodadBrushVariation(delta);
+    return;
+  }
+
   if (currentBrush_->supportsUnboundedVariation()) {
     variation_ = std::max(0, variation_ + delta);
     currentBrush_->setVariation(static_cast<size_t>(variation_));
@@ -194,6 +204,22 @@ void BrushController::setBrushVariation(int variation) {
   variation_ = std::max(0, variation);
   if (currentBrush_) {
     currentBrush_->setVariation(static_cast<size_t>(variation_));
+    if (auto *doodadBrush = dynamic_cast<DoodadBrush *>(currentBrush_)) {
+      auto &hist = seedHistoryFor(doodadBrush);
+      const size_t currentVar = static_cast<size_t>(variation_);
+      hist.ensureInitialized(1337u, currentVar);
+      if (hist.current().variation != currentVar) {
+        hist.push({.nonce = hist.current().nonce, .variation = currentVar});
+      }
+      if (previewService_) {
+        if (auto *doodadProvider =
+                dynamic_cast<Services::Preview::DoodadBrushPreviewProvider *>(
+                    previewService_->getProvider())) {
+          doodadProvider->setSeedState(hist.current().nonce, currentVar);
+          return;
+        }
+      }
+    }
   }
   invalidatePreview();
 }

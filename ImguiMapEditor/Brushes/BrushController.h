@@ -3,6 +3,7 @@
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/FlagBrush.h"
+#include "Brushes/Types/DoodadSeedHistory.h"
 #include "Brushes/Types/DoorBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Brushes/Types/HouseBrush.h"
@@ -25,6 +26,7 @@
 #include <vector>
 
 namespace MapEditor::Brushes {
+class DoodadBrush;
 class BrushRegistry;
 }
 
@@ -77,28 +79,9 @@ public:
 
   void setBrushRegistry(BrushRegistry *registry);
   [[nodiscard]] const BrushRegistry *getBrushRegistry() const { return registry_; }
-
-  /**
-   * Set the current brush.
-   * Uses BrushPreviewFactory to create appropriate preview provider.
-   * @param brush The brush to activate (non-owning pointer)
-   */
   void setBrush(IBrush *brush);
-
-  /**
-   * Set callback for when brush is activated (to clear selection).
-   */
-  void setOnBrushActivatedCallback(OnBrushActivatedCallback callback) {
-    onBrushActivated_ = std::move(callback);
-  }
-
-  void setTilesMutatedCallback(TilesMutatedCallback callback) {
-    onTilesMutated_ = std::move(callback);
-  }
-
-  /**
-   * Clear the current brush selection.
-   */
+  void setOnBrushActivatedCallback(OnBrushActivatedCallback callback) { onBrushActivated_ = std::move(callback); }
+  void setTilesMutatedCallback(TilesMutatedCallback callback) { onTilesMutated_ = std::move(callback); }
   void clearBrush();
   bool cancelTownTempleMode();
   void resetMapScopedBrushState();
@@ -129,7 +112,6 @@ public:
   }
 
   void refreshPreviewProvider();
-  void refreshPreviewOnly();
   void invalidatePreview();
 
   bool hasBrush() const { return currentBrush_ != nullptr; }
@@ -196,19 +178,17 @@ public:
    * Add a position to the current stroke.
    */
   void continueStroke(const Domain::Position &pos);
-
-  /**
-   * End the current stroke and push batch action.
-   */
+  void updateStrokeModifiers(uint32_t modifiers);
   bool endStroke(std::optional<uint32_t> releaseModifiers = std::nullopt,
                  std::optional<bool> releaseEraseMode = std::nullopt);
   void cancelStroke();
-
   bool refreshCurrentBrush();
+  void rerollDoodadPreview();
   [[nodiscard]] bool isSeedSteppingActive() const noexcept;
   [[nodiscard]] bool canStepPreviewSeedBack() const noexcept;
   bool stepPreviewSeed(int delta);
   void cycleBrushVariation(int delta);
+  void cycleDoodadVariantInPlace(int delta);
   int getBrushVariation() const { return variation_; }
   void setBrushVariation(int variation);
   void setBrushThickness(float thickness);
@@ -396,6 +376,12 @@ private:
   };
   std::unordered_set<std::tuple<int32_t, int32_t, int16_t>, PositionHash>
       paintedPositions_;
+  std::unordered_set<std::tuple<int32_t, int32_t, int16_t>, PositionHash>
+      visitedStrokeCenters_;
+  std::unordered_map<const DoodadBrush *, DoodadSeedHistory> doodadSeedHistories_;
+  uint64_t doodadSeedRegistryClearEpoch_ = 0;
+  DoodadSeedHistory &seedHistoryFor(const DoodadBrush *brush);
+  void cycleDoodadBrushVariation(int delta);
 
   // Track last position within current stroke for line interpolation
   std::optional<Domain::Position> lastStrokePos_;
