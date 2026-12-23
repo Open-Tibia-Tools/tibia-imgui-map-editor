@@ -50,6 +50,18 @@ std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
         makeSelection(
             findItemBrushByType(tile, registry_, BrushType::Wall),
             BrushPickMode::Wall)));
+  case BrushPickMode::WallDecoration:
+    return chooseFirst(
+        selectPreferredBrushByType(BrushType::WallDecoration,
+                                   BrushPickMode::WallDecoration,
+                                   preferredItem),
+        chooseFirst(
+        makeSelection(
+            findOwnedItemBrushByType(tile, registry_, BrushType::WallDecoration),
+            BrushPickMode::WallDecoration),
+        makeSelection(
+            findItemBrushByType(tile, registry_, BrushType::WallDecoration),
+            BrushPickMode::WallDecoration)));
   case BrushPickMode::Carpet:
     return chooseFirst(
         selectPreferredBrushByType(BrushType::Carpet,
@@ -208,8 +220,9 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
   }
 
   if (preferredItem) {
-    for (const auto candidate : {BrushType::Wall, BrushType::Doodad,
-                                 BrushType::Table, BrushType::Carpet}) {
+    for (const auto candidate : {BrushType::Wall, BrushType::WallDecoration,
+                                 BrushType::Doodad, BrushType::Table,
+                                 BrushType::Carpet}) {
       if (auto selection =
               selectPreferredBrushByType(candidate, BrushPickMode::Smart, preferredItem)) {
         return selection;
@@ -217,8 +230,9 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
     }
   }
 
-  for (const auto candidate : {BrushType::Wall, BrushType::Doodad,
-                               BrushType::Table, BrushType::Carpet}) {
+  for (const auto candidate : {BrushType::Wall, BrushType::WallDecoration,
+                               BrushType::Doodad, BrushType::Table,
+                               BrushType::Carpet}) {
     if (auto *brush = findOwnedItemBrushByType(tile, registry_, candidate)) {
       return makeSelection(brush, BrushPickMode::Smart);
     }

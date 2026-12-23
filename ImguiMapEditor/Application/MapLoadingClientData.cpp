@@ -224,10 +224,32 @@ bool MapLoadingService::loadClientData(
 
   if (client_data_service_) {
     for (const auto *brush : brush_registry_.getAllBrushes()) {
-      if (const auto *wall_brush = dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush)) {
-        wall_brush->forEachDoorTogglePair([&](uint16_t a, uint16_t b) {
-          client_data_service_->registerDoorTogglePair(a, b);
+      if (const auto *wall_brush =
+              dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush);
+          wall_brush &&
+          wall_brush->getType() == MapEditor::Brushes::BrushType::Wall) {
+        wall_brush->forEachDoorTogglePair([&](uint16_t from_id, uint16_t to_id) {
+          client_data_service_->registerDoorToggleMapping(from_id, to_id);
         });
+        std::vector<uint16_t> owned_wall_ids;
+        wall_brush->collectOwnedItemIds(owned_wall_ids);
+        for (const uint16_t wid : owned_wall_ids) {
+          if (const auto align = wall_brush->getAlignmentForItem(wid)) {
+            uint8_t fb = 0u;
+            if (*align == MapEditor::Brushes::WallAlign::Horizontal ||
+                *align == MapEditor::Brushes::WallAlign::SouthT ||
+                *align == MapEditor::Brushes::WallAlign::NorthT) {
+              fb = 1u;
+            } else if (*align == MapEditor::Brushes::WallAlign::Vertical ||
+                       *align == MapEditor::Brushes::WallAlign::WestT ||
+                       *align == MapEditor::Brushes::WallAlign::EastT) {
+              fb = 2u;
+            }
+            if (fb != 0u) {
+              client_data_service_->registerWallHookFallback(wid, fb);
+            }
+          }
+        }
       }
     }
     for (const auto &creature : client_data_service_->getCreatures()) {

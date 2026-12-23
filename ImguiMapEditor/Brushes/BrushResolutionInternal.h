@@ -17,17 +17,7 @@ namespace MapEditor::Brushes {
 
 
 inline bool matchesBrushType(const IBrush *brush, BrushType type) {
-  if (!brush) {
-    return false;
-  }
-
-  const auto brushType = brush->getType();
-  if (type == BrushType::Wall) {
-    return brushType == BrushType::Wall ||
-           brushType == BrushType::WallDecoration;
-  }
-
-  return brushType == type;
+  return brush != nullptr && brush->getType() == type;
 }
 
 inline const Domain::Item *getTopTileItem(const Domain::Tile &tile) {
@@ -115,6 +105,35 @@ inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile, BrushRegistry 
   return nullptr;
 }
 
+inline DoorType getDoorTypeForItem(const Domain::Item &item, BrushRegistry *registry) {
+  if (!registry) {
+    return DoorType::Undefined;
+  }
+
+  if (item.getOwnerBrushId() != InvalidBrushId) {
+    if (const auto *ownerWall =
+            dynamic_cast<const WallBrush *>(registry->getBrushById(item.getOwnerBrushId()));
+        ownerWall && ownerWall->getType() != BrushType::WallDecoration) {
+      if (auto door = ownerWall->findDoorForItem(item.getServerId())) {
+        return door->type;
+      }
+    }
+  }
+
+  for (auto *brush : registry->getBrushesForItem(item.getServerId())) {
+    auto *wallBrush = dynamic_cast<WallBrush *>(brush);
+    if (!wallBrush || wallBrush->getType() == BrushType::WallDecoration) {
+      continue;
+    }
+
+    if (auto door = wallBrush->findDoorForItem(item.getServerId())) {
+      return door->type;
+    }
+  }
+
+  return DoorType::Undefined;
+}
+
 inline DoorType getDoorTypeForTile(const Domain::Tile &tile, BrushRegistry *registry) {
   if (!registry) {
     return DoorType::Undefined;
@@ -126,34 +145,9 @@ inline DoorType getDoorTypeForTile(const Domain::Tile &tile, BrushRegistry *regi
       continue;
     }
 
-    for (auto *brush : registry->getBrushesForItem(item->getServerId())) {
-      auto *wallBrush = dynamic_cast<WallBrush *>(brush);
-      if (!wallBrush) {
-        continue;
-      }
-
-      if (auto door = wallBrush->findDoorForItem(item->getServerId())) {
-        return door->type;
-      }
-    }
-  }
-
-  return DoorType::Undefined;
-}
-
-inline DoorType getDoorTypeForItem(const Domain::Item &item, BrushRegistry *registry) {
-  if (!registry) {
-    return DoorType::Undefined;
-  }
-
-  for (auto *brush : registry->getBrushesForItem(item.getServerId())) {
-    auto *wallBrush = dynamic_cast<WallBrush *>(brush);
-    if (!wallBrush) {
-      continue;
-    }
-
-    if (auto door = wallBrush->findDoorForItem(item.getServerId())) {
-      return door->type;
+    if (const auto type = getDoorTypeForItem(*item, registry);
+        type != DoorType::Undefined) {
+      return type;
     }
   }
 

@@ -126,4 +126,9 @@ void WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   }
 }
 
+void WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                                 const DrawContext &) {
+  undraw(map, tile);
+}
+
 } // namespace MapEditor::Brushes

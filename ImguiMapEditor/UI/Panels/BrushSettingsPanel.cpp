@@ -32,8 +32,11 @@ void BrushSettingsPanel::render(bool *p_visible) {
   // Stable ImGui ID is BrushSettings, displayed title is "Brush settings"
   if (ImGui::Begin("Brush settings###BrushSettings", p_visible)) {
     renderMainTools();
-    ImGui::Separator();
-    renderSize();
+    if (BrushToolOptionsModel::hasBrushSizeControls(
+            controller_ ? controller_->getCurrentBrush() : nullptr)) {
+      ImGui::Separator();
+      renderSize();
+    }
     ImGui::Separator();
     renderOther();
     if (BrushToolOptionsModel::hasExperimentalAutoborderControls(

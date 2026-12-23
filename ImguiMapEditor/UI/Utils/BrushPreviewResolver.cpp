@@ -125,7 +125,11 @@ std::optional<uint16_t> fallbackServerItemId(const Brushes::IBrush &brush) {
   }
   if (auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(&brush)) {
     const auto lookId = static_cast<uint16_t>(doorBrush->getLookId());
-    return lookId != 0 ? std::optional<uint16_t>{lookId} : std::nullopt;
+    if (lookId != 0) {
+      return lookId;
+    }
+    const auto fallbackId = doorBrush->getFallbackItemId();
+    return fallbackId != 0 ? std::optional<uint16_t>{fallbackId} : std::nullopt;
   }
   if (const auto lookId = static_cast<uint16_t>(brush.getLookId());
       lookId != 0) {

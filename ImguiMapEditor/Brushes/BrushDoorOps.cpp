@@ -71,7 +71,23 @@ bool BrushController::canSwitchDoorAt(const Domain::Position &pos,
 
   auto *tile = map_->getTile(pos);
   const auto resolved = resolveDoorTarget(tile, registry_, preferredItem);
-  return resolved.wallBrush != nullptr && resolved.item != nullptr;
+  if (!resolved.wallBrush || !resolved.item) {
+    return false;
+  }
+  const auto itemId = static_cast<uint16_t>(resolved.item->getServerId());
+  const auto currentDoor = resolved.wallBrush->findDoorForItem(itemId);
+  if (!currentDoor) {
+    return false;
+  }
+  const auto align =
+      resolved.wallBrush->getAlignmentForItem(itemId).value_or(
+          currentDoor->alignment);
+  const bool preferLocked =
+      brushSettingsService_ && brushSettingsService_->getLockDoors();
+  const auto replacement = resolved.wallBrush->getDoorItemForAlign(
+      align, currentDoor->type, !currentDoor->isOpen, preferLocked);
+  return replacement.has_value() && replacement->isOpen != currentDoor->isOpen &&
+         replacement->getItem() != 0 && replacement->getItem() != itemId;
 }
 
 bool BrushController::switchDoorAt(const Domain::Position &pos,
@@ -131,11 +147,8 @@ bool BrushController::canRotateItemAt(const Domain::Position &pos,
   }
 
   const auto *tile = map_->getTile(pos);
-  if (registry_) {
-    const auto doorTarget = resolveDoorTarget(tile, registry_, preferredItem);
-    if (doorTarget.wallBrush && doorTarget.item) {
-      return true;
-    }
+  if (canSwitchDoorAt(pos, preferredItem)) {
+    return true;
   }
   const auto *item = resolveTileItem(tile, preferredItem);
   const auto *type = item ? item->getType() : nullptr;

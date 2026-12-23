@@ -1,6 +1,7 @@
 #include "DoorBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -65,18 +66,7 @@ bool DoorBrush::canDraw(const Domain::ChunkedMap &map,
 bool DoorBrush::canUndraw(const Domain::ChunkedMap &map,
                           const Domain::Position &pos) const {
   const auto *tile = map.getTile(pos);
-  const auto *wallBrush = findWallBrush(tile);
-  if (!tile || !wallBrush) {
-    return false;
-  }
-  for (const auto &item : tile->getItems()) {
-    if (item &&
-        wallBrush->findDoorForItem(static_cast<uint16_t>(item->getServerId()))
-            .has_value()) {
-      return true;
-    }
-  }
-  return false;
+  return findWallBrushWithDoor(tile) != nullptr;
 }
 
 void DoorBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
@@ -100,16 +90,26 @@ void DoorBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
 }
 
 void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  undraw(map, tile, DrawContext{});
+}
+
+void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                       const DrawContext &ctx) {
   if (!tile) {
     return;
   }
 
-  if (auto *wallBrush = findWallBrush(tile)) {
-    wallBrush->removeDoor(map, *tile);
+  bool wasHateMe = false;
+  if (auto *wallBrush = findWallBrushWithDoor(tile, &wasHateMe)) {
+    if (wallBrush->removeDoor(map, *tile) && wasHateMe &&
+        (!ctx.brushSettings || ctx.brushSettings->getAutoBorder())) {
+      wallBrush->rebuildAround(map, tile->getPosition());
+    }
   }
 }
 
-uint16_t DoorBrush::resolvePreviewItemId(const Domain::Tile &tile,
+uint16_t DoorBrush::resolvePreviewItemId(const Domain::ChunkedMap &map,
+                                         const Domain::Tile &tile,
                                          bool forceOpen,
                                          bool preferLocked) const {
   const auto *wallBrush = findWallBrush(&tile);
@@ -120,7 +120,8 @@ uint16_t DoorBrush::resolvePreviewItemId(const Domain::Tile &tile,
   const bool open =
       computeTargetOpenState(tile, *wallBrush, open_, forceOpen);
   const bool locked = (doorType_ == DoorType::Locked) || preferLocked;
-  return wallBrush->previewDoorItem(tile, doorType_, open, locked).value_or(0);
+  return wallBrush->previewDoorItem(tile, doorType_, open, locked, &map)
+      .value_or(0);
 }
 
 uint16_t DoorBrush::getFallbackItemId() const {
@@ -176,26 +177,36 @@ void DoorBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
   }
 }
 
+WallBrush *DoorBrush::findWallBrushWithDoor(const Domain::Tile *tile,
+                                            bool *outWasHateMe) const {
+  if (outWasHateMe) {
+    *outWasHateMe = false;
+  }
+  if (!tile) {
+    return nullptr;
+  }
+  const auto resolved =
+      resolveDoorTarget(const_cast<Domain::Tile *>(tile), &registry_, nullptr);
+  if (resolved.wallBrush && resolved.item && outWasHateMe) {
+    *outWasHateMe = resolved.wallBrush->isWallHateMeItem(
+        static_cast<uint16_t>(resolved.item->getServerId()));
+  }
+  return resolved.wallBrush;
+}
+
 WallBrush *DoorBrush::findWallBrush(const Domain::Tile *tile) const {
   if (!tile) {
     return nullptr;
   }
 
   auto *firstWall = static_cast<WallBrush *>(nullptr);
-  auto *fallbackDeco = static_cast<WallBrush *>(nullptr);
   for (const auto &item : tile->getItems()) {
     if (!item) {
       continue;
     }
 
     auto consider = [&](WallBrush *candidate) -> WallBrush * {
-      if (!candidate) {
-        return nullptr;
-      }
-      if (candidate->getType() == BrushType::WallDecoration) {
-        if (!fallbackDeco) {
-          fallbackDeco = candidate;
-        }
+      if (!candidate || candidate->getType() == BrushType::WallDecoration) {
         return nullptr;
       }
       if (!firstWall) {
@@ -225,7 +236,7 @@ WallBrush *DoorBrush::findWallBrush(const Domain::Tile *tile) const {
     }
   }
 
-  return firstWall ? firstWall : fallbackDeco;
+  return firstWall;
 }
 
 } // namespace MapEditor::Brushes

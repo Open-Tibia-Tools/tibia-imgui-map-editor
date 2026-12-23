@@ -83,9 +83,14 @@ void applyPerTileIntent(Domain::ChunkedMap &scratchMap,
   for (const auto &pos : intent.positions) {
     if (intent.mode == PlacementMode::Draw) {
       if (!brush->canDraw(sourceMap, pos)) continue;
+      const bool existedBefore = (scratchMap.getTile(pos) != nullptr);
       if (auto *tile = scratchMap.getOrCreateTile(pos)) {
         if constexpr (std::is_same_v<decltype(drawFn(*brush, *tile, intent.context)), bool>) {
-          if (drawFn(*brush, *tile, intent.context) && appliedOut) appliedOut->push_back(pos);
+          if (drawFn(*brush, *tile, intent.context)) {
+            if (appliedOut) appliedOut->push_back(pos);
+          } else if (!existedBefore) {
+            scratchMap.removeTile(pos);
+          }
         } else {
           drawFn(*brush, *tile, intent.context);
           if (appliedOut) appliedOut->push_back(pos);
@@ -93,7 +98,12 @@ void applyPerTileIntent(Domain::ChunkedMap &scratchMap,
       }
       continue;
     }
-    if (auto *tile = getOrCloneTile(scratchMap, sourceMap, pos)) brush->eraseFromTile(*tile);
+    if (auto *tile = getOrCloneTile(scratchMap, sourceMap, pos)) {
+      brush->eraseFromTile(*tile);
+      if (Domain::canPruneEmptyTile(scratchMap, *tile)) {
+        scratchMap.removeTile(pos);
+      }
+    }
   }
 }
 
@@ -151,8 +161,8 @@ public:
         dynamic_cast<const MapEditor::Brushes::WallBrush *>(intent.brush);
     applyPerTileIntent(
         scratchMap, sourceMap, intent, wallBrush,
-        [](const auto &b, Domain::Tile &t, const auto &ctx) {
-          b.placeWallTile(t, ctx);
+        [](const auto &b, Domain::Tile &t, const auto &ctx) -> bool {
+          return b.placeWallTile(t, ctx).changed;
         },
         appliedOut);
   }

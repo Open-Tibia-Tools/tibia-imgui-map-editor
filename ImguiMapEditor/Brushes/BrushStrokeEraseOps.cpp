@@ -33,6 +33,15 @@ bool hasVoidUndrawTarget(const Domain::ChunkedMap &map, BrushType type,
   return false;
 }
 
+void appendNeighborhood3x3(const Domain::Position &pos,
+                           std::vector<Domain::Position> &out) {
+  for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+      out.emplace_back(pos.x + dx, pos.y + dy, pos.z);
+    }
+  }
+}
+
 } // namespace
 
 void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
@@ -116,7 +125,14 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
 
   if (mutated) {
     paintedPositions_.insert(key);
-    notifyTilesMutated({pos});
+    if (currentBrush_ && currentBrush_->getType() == BrushType::Door) {
+      std::vector<Domain::Position> dirty;
+      dirty.reserve(9);
+      appendNeighborhood3x3(pos, dirty);
+      notifyTilesMutated(dirty);
+    } else {
+      notifyTilesMutated({pos});
+    }
   }
 }
 
@@ -165,6 +181,7 @@ bool BrushController::eraseRecordedPositions(
     const BrushType brushType = currentBrush_->getType();
     const bool voidAllowed = allowsVoidUndraw(brushType);
     auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
+    const auto *doorBrush = dynamic_cast<const DoorBrush *>(currentBrush_);
     std::vector<Domain::Position> mutated;
     mutated.reserve(intent.positions.size());
     for (const auto &pos : intent.positions) {
@@ -181,6 +198,10 @@ bool BrushController::eraseRecordedPositions(
           paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
           mutated.push_back(pos);
         }
+        continue;
+      }
+
+      if (doorBrush && !doorBrush->canUndraw(*map_, pos)) {
         continue;
       }
 
@@ -209,7 +230,11 @@ bool BrushController::eraseRecordedPositions(
                                  !beforeSnap->hasSameState(afterTile);
         if (tileChanged) {
           paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-          mutated.push_back(pos);
+          if (brushType == BrushType::Door) {
+            appendNeighborhood3x3(pos, mutated);
+          } else {
+            mutated.push_back(pos);
+          }
         }
       }
     }

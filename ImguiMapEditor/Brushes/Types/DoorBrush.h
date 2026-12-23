@@ -23,18 +23,23 @@ public:
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 
   void setOpen(bool open) { open_ = open; }
   [[nodiscard]] DoorType getDoorType() const noexcept { return doorType_; }
   [[nodiscard]] bool isOpen() const noexcept { return open_; }
-  [[nodiscard]] uint16_t resolvePreviewItemId(const Domain::Tile &tile,
+  [[nodiscard]] uint16_t resolvePreviewItemId(const Domain::ChunkedMap &map,
+                                                const Domain::Tile &tile,
                                                 bool forceOpen,
                                                 bool preferLocked) const;
   [[nodiscard]] uint16_t getFallbackItemId() const;
 
 private:
   WallBrush *findWallBrush(const Domain::Tile *tile) const;
+  WallBrush *findWallBrushWithDoor(const Domain::Tile *tile,
+                                   bool *outWasHateMe = nullptr) const;
 
   DoorType doorType_;
   BrushRegistry &registry_;

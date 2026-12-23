@@ -56,9 +56,18 @@ inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
       return nullptr;
     }
 
+    if (item->getOwnerBrushId() != InvalidBrushId) {
+      if (const auto *ownerWall = dynamic_cast<const WallBrush *>(
+              registry->getBrushById(item->getOwnerBrushId()));
+          ownerWall && ownerWall->getType() != BrushType::WallDecoration &&
+          ownerWall->findDoorForItem(item->getServerId()).has_value()) {
+        return ownerWall;
+      }
+    }
+
     for (const auto *brush : registry->getBrushesForItem(item->getServerId())) {
       const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
-      if (wallBrush &&
+      if (wallBrush && wallBrush->getType() != BrushType::WallDecoration &&
           wallBrush->findDoorForItem(item->getServerId()).has_value()) {
         return wallBrush;
       }
@@ -76,8 +85,9 @@ inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
       if (const auto *wallBrush = resolveItem(item.get())) {
         return {.wallBrush = wallBrush, .item = item.get()};
       }
-      break;
+      return {};
     }
+    return {};
   }
 
   for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend(); ++it) {

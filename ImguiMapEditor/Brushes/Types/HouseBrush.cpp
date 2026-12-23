@@ -1,4 +1,6 @@
 #include "HouseBrush.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
 #include "Domain/HouseMetrics.h"
@@ -83,10 +85,30 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
           continue;
         }
         const auto *type = resolveItemType(item.get(), ctx.clientData);
-        if (type && type->isDoor() && item->getDoorId() == 0) {
-          item->setDoorId(Domain::findEmptyHouseDoorId(map, *house));
-          tile->markDirty();
+        if (!type || !type->isDoor() || item->getDoorId() != 0) {
+          continue;
         }
+        if (ctx.brushRegistry) {
+          if (const auto *wb = WallBrush::resolveWallBrushForItem(
+                  *item, const_cast<BrushRegistry &>(*ctx.brushRegistry))) {
+            if (wb->getType() == BrushType::WallDecoration) {
+              continue;
+            }
+            if (const auto door = wb->findDoorForItem(
+                    static_cast<uint16_t>(item->getServerId()))) {
+              const DoorType dt = door->type;
+              const bool isReal =
+                  dt == DoorType::Normal || dt == DoorType::NormalAlt ||
+                  dt == DoorType::Locked || dt == DoorType::Quest ||
+                  dt == DoorType::Magic;
+              if (!isReal) {
+                continue;
+              }
+            }
+          }
+        }
+        item->setDoorId(Domain::findEmptyHouseDoorId(map, *house));
+        tile->markDirty();
       }
     }
   }

@@ -162,6 +162,7 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
   std::vector<Domain::Position> affected_tiles;
   Services::MapEditingService::MoveOptions opts{};
   opts.merge_move = settings_.merge_move;
+  opts.brush_registry = bs ? &bs->getRegistry() : nullptr;
   const bool auto_border_enabled =
       bs != nullptr && bs->getSettingsService().getAutoBorder();
   opts.borderize_drag = settings_.borderize_drag && auto_border_enabled;

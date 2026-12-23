@@ -142,6 +142,7 @@ void MapContextMenu::renderBrushSelectionActions(
       BrushOption{ICON_FA_FIRE " Select Spawn", BrushPickMode::Spawn},
       BrushOption{ICON_FA_CUBE " Select RAW", BrushPickMode::Raw},
       BrushOption{ICON_FA_DUNGEON " Select Wallbrush", BrushPickMode::Wall},
+      BrushOption{ICON_FA_PAINT_ROLLER " Select Wall Decoration", BrushPickMode::WallDecoration},
       BrushOption{ICON_FA_RUG " Select Carpetbrush", BrushPickMode::Carpet},
       BrushOption{ICON_FA_TABLE " Select Tablebrush", BrushPickMode::Table},
       BrushOption{ICON_FA_TREE " Select Doodadbrush", BrushPickMode::Doodad},

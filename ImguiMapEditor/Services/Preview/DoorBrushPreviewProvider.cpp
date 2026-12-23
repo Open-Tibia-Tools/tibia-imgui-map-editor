@@ -41,6 +41,10 @@ DoorBrushPreviewProvider::getTiles() const {
     cachedLockDoors_ = lockDoors;
     needsRegen_ = true;
   }
+  if (map_ && map_->getRevision() != cachedMapRevision_) {
+    cachedMapRevision_ = map_->getRevision();
+    needsRegen_ = true;
+  }
 
   if (needsRegen_) {
     buildPreview();
@@ -62,13 +66,15 @@ void DoorBrushPreviewProvider::buildPreview() const {
   if (!brush_ || !map_) {
     return;
   }
+  cachedMapRevision_ = map_->getRevision();
 
   const bool forceOpen = (modifiers_ & Brushes::Modifiers::Alt) != 0;
   const bool preferLocked = brushSettings_ && brushSettings_->getLockDoors();
   const Domain::Tile *tile = map_->getTile(anchor_);
 
   const uint16_t previewItemId =
-      tile ? brush_->resolvePreviewItemId(*tile, forceOpen, preferLocked) : 0;
+      tile ? brush_->resolvePreviewItemId(*map_, *tile, forceOpen, preferLocked)
+           : 0;
   if (previewItemId != 0) {
     PreviewTileData previewTile(0, 0, 0);
     previewTile.addItem(previewItemId);

@@ -61,6 +61,7 @@ Brushes::BrushPickMode toBrushPickMode(UI::BrushPickMode mode) {
   case UI::BrushPickMode::Collection: return Brushes::BrushPickMode::Collection;
   case UI::BrushPickMode::Door: return Brushes::BrushPickMode::Door;
   case UI::BrushPickMode::Wall: return Brushes::BrushPickMode::Wall;
+  case UI::BrushPickMode::WallDecoration: return Brushes::BrushPickMode::WallDecoration;
   case UI::BrushPickMode::Carpet: return Brushes::BrushPickMode::Carpet;
   case UI::BrushPickMode::Table: return Brushes::BrushPickMode::Table;
   case UI::BrushPickMode::Creature: return Brushes::BrushPickMode::Creature;

@@ -202,7 +202,21 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
   }
 
   for (const auto wallNode : node.children("wall")) {
-    const auto align = parseWallType(wallNode.attribute("type").as_string());
+    const auto wallTypeStr =
+        std::string_view(wallNode.attribute("type").as_string());
+    const auto alignOpt = tryParseWallType(wallTypeStr);
+    if (!alignOpt.has_value()) {
+      spdlog::warn(
+          "[BrushXmlReader] Skipping unknown <wall type='{}'> in wall brush '{}'",
+          wallTypeStr, name);
+      continue;
+    }
+    const auto align = *alignOpt;
+    if (wallNode.child("alternate")) {
+      spdlog::warn(
+          "[BrushXmlReader] Unsupported <alternate> inside <wall type='{}'> in wall brush '{}'",
+          wallTypeStr, name);
+    }
 
     for (const auto itemNode : wallNode.children("item")) {
       const auto itemId = parseItemId(itemNode);
@@ -224,10 +238,6 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
       const bool isLocked = doorNode.attribute("locked").as_bool(false);
       const bool hate = doorNode.attribute("hate").as_bool(false);
 
-      if (hate) {
-        brush->addWallHateMeItem(itemId);
-      }
-
       // Expand shortcut types into individual door entries
       auto addDoor = [&](DoorType type) {
         DoorNode entry;
@@ -242,6 +252,7 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
         brush->addDoorItem(align, std::move(entry));
       };
 
+      bool addedAny = false;
       if (typeStr == "any door") {
         addDoor(DoorType::Normal);
         addDoor(DoorType::NormalAlt);
@@ -249,9 +260,11 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
         addDoor(DoorType::Quest);
         addDoor(DoorType::Magic);
         addDoor(DoorType::Archway);
+        addedAny = true;
       } else if (typeStr == "any window") {
         addDoor(DoorType::Window);
         addDoor(DoorType::HatchWindow);
+        addedAny = true;
       } else if (typeStr == "any") {
         addDoor(DoorType::Normal);
         addDoor(DoorType::NormalAlt);
@@ -261,13 +274,19 @@ inline void parseWallLikeBrush(const pugi::xml_node &node, const std::string &na
         addDoor(DoorType::Archway);
         addDoor(DoorType::Window);
         addDoor(DoorType::HatchWindow);
+        addedAny = true;
       } else {
         const auto doorType = parseDoorType(typeStr);
         if (doorType != DoorType::Undefined) {
           addDoor(doorType);
+          addedAny = true;
         } else {
           spdlog::warn("[BrushXmlReader] Skipping unknown door type '{}' in wall brush '{}'", typeStr, name);
         }
+      }
+
+      if (addedAny && hate) {
+        brush->addWallHateMeItem(itemId);
       }
     }
   }

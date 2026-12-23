@@ -182,6 +182,7 @@ TableAlign parseTableAlign(std::string_view name);
  * Parse wall type from XML attribute to WallAlign.
  * Handles spaced strings like "east T", "north end"
  */
+std::optional<WallAlign> tryParseWallType(std::string_view name);
 WallAlign parseWallType(std::string_view name);
 
 /**

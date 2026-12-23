@@ -7,6 +7,7 @@
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -212,6 +213,7 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
         const_cast<Brushes::IBrush *>(brush_)->undraw(scratchMap, tempTile,
                                                       localIntent.context);
         appendTileItemsHelper(previewTile, *tempTile);
+        previewTile.replace_map_hooks = true;
       }
       previewTile.zone_color = kDirectCtrlEraseColor;
       bounds_.expand(previewTile.relativePosition);
@@ -238,12 +240,21 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
     if (!tempTile) {
       continue;
     }
-    const_cast<Brushes::IBrush *>(brush_)->draw(scratchMap, tempTile,
-                                                localIntent.context);
+    if (brush_->getType() == Brushes::BrushType::WallDecoration) {
+      const auto *decoBrush =
+          dynamic_cast<const Brushes::WallDecorationBrush *>(brush_);
+      if (!decoBrush || !decoBrush->applyToTile(*tempTile, localIntent.context)) {
+        continue;
+      }
+    } else {
+      const_cast<Brushes::IBrush *>(brush_)->draw(scratchMap, tempTile,
+                                                  localIntent.context);
+    }
 
     PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                 pos.z - anchor_.z);
     appendTileItemsHelper(previewTile, *tempTile);
+    previewTile.replace_map_hooks = true;
     if (!previewTile.empty()) {
       bounds_.expand(previewTile.relativePosition);
       tiles_.push_back(std::move(previewTile));

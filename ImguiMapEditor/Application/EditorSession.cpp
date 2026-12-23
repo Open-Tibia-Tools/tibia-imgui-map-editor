@@ -1,6 +1,7 @@
 #include "EditorSession.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushSystem.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
@@ -122,8 +123,46 @@ void EditorSession::deleteSelection() {
 
   selection_service_->clear();
 
+  const bool auto_border_walls =
+      brush_system_ && brush_system_->getSettingsService().getAutoBorder();
+  bool deleted_any_wall = false;
+  if (auto_border_walls) {
+    auto &registry = brush_system_->getRegistry();
+    for (const auto &[pos, group] : groups) {
+      if (group.item_indices.empty()) {
+        continue;
+      }
+      const Domain::Tile *tile = map->getTile(pos);
+      if (!tile) {
+        continue;
+      }
+      for (uint32_t idx : group.item_indices) {
+        if (idx >= tile->getItemCount()) {
+          continue;
+        }
+        const auto *item = tile->getItem(idx);
+        if (!item) {
+          continue;
+        }
+        const auto *wb =
+            Brushes::WallBrush::resolveWallBrushForItem(*item, registry);
+        if (wb && wb->getType() == Brushes::BrushType::Wall) {
+          deleted_any_wall = true;
+          break;
+        }
+      }
+      if (deleted_any_wall) {
+        break;
+      }
+    }
+  }
+
   for (const auto &pos : affected_positions) {
-    history.recordTileBefore(pos, map->getTile(pos));
+    if (deleted_any_wall) {
+      history.recordTileAndNeighborsBefore(map, pos);
+    } else {
+      history.recordTileBefore(pos, map->getTile(pos));
+    }
   }
   if (!deleted_ground_positions.empty()) {
     history.recordZonePositionsBefore(map, deleted_ground_positions);
@@ -167,6 +206,16 @@ void EditorSession::deleteSelection() {
     if (auto *zone_store = map->getZoneStore()) {
       zone_store->clearPositions(deleted_ground_positions);
     }
+  }
+
+  if (deleted_any_wall && brush_system_) {
+    std::vector<Domain::Position> rebuilt_tiles;
+    SelectionActions::borderizeTiles(*map, *brush_system_, affected_positions,
+                                     &rebuilt_tiles, /*expand_neighbors=*/true,
+                                     /*align_structures=*/true,
+                                     /*borderize_ground=*/false);
+    affected_positions.insert(affected_positions.end(), rebuilt_tiles.begin(),
+                              rebuilt_tiles.end());
   }
 
   history.endOperation(map, selection_service_.get());
@@ -253,6 +302,7 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
   opts.merge_paste =
       !opts.replace_mode && selection_settings_ && selection_settings_->merge_paste;
   opts.select_pasted = true;
+  opts.brush_registry = brush_system_ ? &brush_system_->getRegistry() : nullptr;
   const bool auto_border_enabled =
       brush_system_ != nullptr &&
       brush_system_->getSettingsService().getAutoBorder();

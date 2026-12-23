@@ -111,9 +111,12 @@ public:
         return item_store_.getItemTypeByClientId(client_id);
     }
 
+    void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
     [[nodiscard]] static uint16_t resolveOpenedHoleId(uint16_t server_id) noexcept;
+    void registerWallHookFallback(uint16_t server_id, uint8_t pattern);
+    [[nodiscard]] uint8_t getWallHookFallback(uint16_t server_id) const noexcept;
 
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
     const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
@@ -169,6 +172,7 @@ private:
     // Item type storage
     Domain::ItemDefinitionStore item_store_;
     std::unordered_map<uint16_t, uint16_t> door_toggle_map_;
+    std::vector<uint8_t> wall_hook_fallback_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
     std::unordered_map<uint32_t, size_t> server_item_fragment_index_;
     std::vector<IO::ClientItem> client_item_fragments_;

@@ -66,7 +66,7 @@ TableAlign parseTableAlign(std::string_view name) {
 // WallAlign Conversions (handles spaced strings like "east T")
 // ═══════════════════════════════════════════════════════════════════════════
 
-WallAlign parseWallType(std::string_view name) {
+std::optional<WallAlign> tryParseWallType(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, WallAlign>, 18> kMap = {{
       {"corner", WallAlign::Corner},
       {"east T", WallAlign::EastT},
@@ -90,6 +90,13 @@ WallAlign parseWallType(std::string_view name) {
   auto it = std::lower_bound(kMap.begin(), kMap.end(), name,
       [](const auto& entry, std::string_view key) { return entry.first < key; });
   if (it != kMap.end() && it->first == name) return it->second;
+  return std::nullopt;
+}
+
+WallAlign parseWallType(std::string_view name) {
+  if (const auto align = tryParseWallType(name)) {
+    return *align;
+  }
   spdlog::warn("[BrushEnums] Unknown wall type: {}", name);
   return WallAlign::Pole;
 }

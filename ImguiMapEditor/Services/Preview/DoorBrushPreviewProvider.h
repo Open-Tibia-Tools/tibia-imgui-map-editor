@@ -43,6 +43,7 @@ private:
   Domain::Position anchor_{0, 0, 0};
   uint32_t modifiers_ = 0;
   mutable bool cachedLockDoors_ = false;
+  mutable uint64_t cachedMapRevision_ = 0;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;

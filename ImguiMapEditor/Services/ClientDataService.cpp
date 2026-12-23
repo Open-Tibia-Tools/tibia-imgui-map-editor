@@ -322,6 +322,7 @@ bool ClientDataService::loadItemData(
 void ClientDataService::clear() {
   item_store_.clear();
   door_toggle_map_.clear();
+  wall_hook_fallback_.clear();
   server_item_fragments_.clear();
   server_item_fragment_index_.clear();
   client_item_fragments_.clear();
@@ -378,12 +379,13 @@ ClientDataService::getOutfits() const {
   return outfits_by_id_cache_;
 }
 
+void ClientDataService::registerDoorToggleMapping(uint16_t from_id, uint16_t to_id) {
+  if (from_id != 0 && to_id != 0 && from_id != to_id) door_toggle_map_.try_emplace(from_id, to_id);
+}
+
 void ClientDataService::registerDoorTogglePair(uint16_t id_a, uint16_t id_b) {
-  if (id_a == 0 || id_b == 0 || id_a == id_b) {
-    return;
-  }
-  door_toggle_map_.try_emplace(id_a, id_b);
-  door_toggle_map_.try_emplace(id_b, id_a);
+  registerDoorToggleMapping(id_a, id_b);
+  registerDoorToggleMapping(id_b, id_a);
 }
 
 uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
@@ -424,6 +426,16 @@ uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
     }
   }
   return 0;
+}
+
+void ClientDataService::registerWallHookFallback(uint16_t server_id, uint8_t pattern) {
+  if (server_id == 0 || (pattern != 1u && pattern != 2u)) return;
+  if (server_id >= wall_hook_fallback_.size()) wall_hook_fallback_.resize(static_cast<size_t>(server_id) + 1u, 0u);
+  if (wall_hook_fallback_[server_id] == 0u) wall_hook_fallback_[server_id] = pattern;
+}
+
+uint8_t ClientDataService::getWallHookFallback(uint16_t server_id) const noexcept {
+  return (server_id < wall_hook_fallback_.size()) ? wall_hook_fallback_[server_id] : 0u;
 }
 
 uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) noexcept {

@@ -43,9 +43,69 @@ Domain::Item *resolveDoorItem(Domain::Tile &tile,
 
 } // namespace
 
-std::optional<uint16_t> WallBrush::previewDoorItem(const Domain::Tile &tile,
-                                                    DoorType type, bool open,
-                                                    bool preferLocked) const {
+std::optional<DoorNode>
+WallBrush::selectArchwayDoor(WallAlign align, const Domain::Position &pos,
+                             const Domain::ChunkedMap *map) const {
+  if (!map) {
+    return std::nullopt;
+  }
+
+  std::vector<DoorNode> archways;
+  visitWallRedirectChain([&](const WallBrush &brush) {
+    const auto &doors = brush.doorNodes_[static_cast<size_t>(align)];
+    for (const auto &door : doors) {
+      if (door.type == DoorType::Archway) {
+        archways.push_back(door);
+      }
+    }
+    return false;
+  });
+
+  if (archways.size() < 2) {
+    return std::nullopt;
+  }
+
+  const auto &firstArch = archways[0];
+  const auto &secondArch = archways[1];
+  auto tileHasArch = [](const Domain::Tile *t, const DoorNode &arch) -> bool {
+    if (!t) {
+      return false;
+    }
+    for (const auto &item : t->getItems()) {
+      if (item && std::find(arch.items.begin(), arch.items.end(),
+                            item->getServerId()) != arch.items.end()) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (align == WallAlign::Horizontal) {
+    if (tileHasArch(map->getTile(pos.x - 1, pos.y, pos.z), firstArch)) {
+      return secondArch;
+    }
+    if (tileHasArch(map->getTile(pos.x + 1, pos.y, pos.z), secondArch)) {
+      return firstArch;
+    }
+    return firstArch;
+  }
+
+  if (align == WallAlign::Vertical) {
+    if (tileHasArch(map->getTile(pos.x, pos.y - 1, pos.z), firstArch)) {
+      return secondArch;
+    }
+    if (tileHasArch(map->getTile(pos.x, pos.y + 1, pos.z), secondArch)) {
+      return firstArch;
+    }
+    return firstArch;
+  }
+
+  return firstArch;
+}
+
+std::optional<uint16_t> WallBrush::previewDoorItem(
+    const Domain::Tile &tile, DoorType type, bool open, bool preferLocked,
+    const Domain::ChunkedMap *map) const {
   const Domain::Item *fallback = nullptr;
   const Domain::Item *baseWallItem = nullptr;
   for (const auto &item : tile.getItems()) {
@@ -83,7 +143,12 @@ std::optional<uint16_t> WallBrush::previewDoorItem(const Domain::Tile &tile,
     return std::nullopt;
   }
 
-  const auto door = selectDoorItem(*alignment, type, open, preferLocked);
+  auto door = selectDoorItem(*alignment, type, open, preferLocked);
+  if (type == DoorType::Archway && map) {
+    if (const auto arch = selectArchwayDoor(*alignment, tile.getPosition(), map)) {
+      door = arch;
+    }
+  }
   if (!door || door->getItem() == 0) {
     return std::nullopt;
   }
@@ -162,81 +227,8 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   }
 
   if (type == DoorType::Archway) {
-    std::vector<DoorNode> archways;
-    visitWallRedirectChain([&](const WallBrush &brush) {
-      const auto &doors = brush.doorNodes_[static_cast<size_t>(*alignment)];
-      for (const auto &door : doors) {
-        if (door.type == DoorType::Archway) {
-          archways.push_back(door);
-        }
-      }
-      return false;
-    });
-
-    if (archways.size() >= 2) {
-      const auto firstArch = archways[0];
-      const auto secondArch = archways[1];
-      const auto &pos = tile.getPosition();
-
-      baseDoor = firstArch;
-
-      if (*alignment == WallAlign::Horizontal) {
-        const auto *westTile = map.getTile(pos.x - 1, pos.y, pos.z);
-        bool westIsFirst = false;
-        if (westTile) {
-          for (const auto &item : westTile->getItems()) {
-            if (item && std::find(firstArch.items.begin(), firstArch.items.end(), item->getServerId()) != firstArch.items.end()) {
-              westIsFirst = true;
-              break;
-            }
-          }
-        }
-        if (westIsFirst) {
-          baseDoor = secondArch;
-        } else {
-          const auto *eastTile = map.getTile(pos.x + 1, pos.y, pos.z);
-          bool eastIsSecond = false;
-          if (eastTile) {
-            for (const auto &item : eastTile->getItems()) {
-              if (item && std::find(secondArch.items.begin(), secondArch.items.end(), item->getServerId()) != secondArch.items.end()) {
-                eastIsSecond = true;
-                break;
-              }
-            }
-          }
-          if (eastIsSecond) {
-            baseDoor = firstArch;
-          }
-        }
-      } else if (*alignment == WallAlign::Vertical) {
-        const auto *northTile = map.getTile(pos.x, pos.y - 1, pos.z);
-        bool northIsFirst = false;
-        if (northTile) {
-          for (const auto &item : northTile->getItems()) {
-            if (item && std::find(firstArch.items.begin(), firstArch.items.end(), item->getServerId()) != firstArch.items.end()) {
-              northIsFirst = true;
-              break;
-            }
-          }
-        }
-        if (northIsFirst) {
-          baseDoor = secondArch;
-        } else {
-          const auto *southTile = map.getTile(pos.x, pos.y + 1, pos.z);
-          bool southIsSecond = false;
-          if (southTile) {
-            for (const auto &item : southTile->getItems()) {
-              if (item && std::find(secondArch.items.begin(), secondArch.items.end(), item->getServerId()) != secondArch.items.end()) {
-                southIsSecond = true;
-                break;
-              }
-            }
-          }
-          if (southIsSecond) {
-            baseDoor = firstArch;
-          }
-        }
-      }
+    if (const auto arch = selectArchwayDoor(*alignment, tile.getPosition(), &map)) {
+      baseDoor = arch;
     }
   }
 
@@ -255,19 +247,24 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                              targetBrushId);
   }
 
-  bool doorIdAssigned = false;
-  if (autoAssignDoorId && tile.isHouseTile() && isRealDoorType(type) &&
-      baseWallItem->getDoorId() == 0) {
+  bool doorIdChanged = false;
+  if (!isRealDoorType(type)) {
+    if (baseWallItem->getDoorId() != 0) {
+      baseWallItem->setDoorId(0);
+      doorIdChanged = true;
+    }
+  } else if (autoAssignDoorId && tile.isHouseTile() &&
+             baseWallItem->getDoorId() == 0) {
     if (const auto *house = map.getHouse(tile.getHouseId())) {
       const uint8_t freeDoorId = Domain::findEmptyHouseDoorId(map, *house);
       if (freeDoorId != 0) {
         baseWallItem->setDoorId(freeDoorId);
-        doorIdAssigned = true;
+        doorIdChanged = true;
       }
     }
   }
 
-  updateConsecutiveDecorations(
+  const bool decoChanged = updateConsecutiveDecorations(
       tile, baseWallItem,
       [alignment = *alignment, type, open, preferLocked](
           const WallBrush &decorationBrush, const Domain::Item &)
@@ -282,7 +279,7 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
         return std::nullopt;
       });
 
-  if (itemChanged || doorIdAssigned) {
+  if (itemChanged || doorIdChanged || decoChanged) {
     tile.markDirty();
     map.markChanged();
     return true;
@@ -313,6 +310,9 @@ bool WallBrush::removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
                                 ? targetItem->getOwnerBrushId()
                                 : registry_.getBrushId(this);
   Types::updateItemVisuals(*targetItem, registry_, replacementId, ownerBrushId);
+  if (targetItem->getDoorId() != 0) {
+    targetItem->setDoorId(0);
+  }
 
   updateConsecutiveDecorations(
       tile, targetItem,
@@ -345,7 +345,9 @@ bool WallBrush::switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
       findAlignmentForItem(targetItem->getServerId()).value_or(currentDoor->alignment);
   const auto replacement =
       selectDoorItem(alignment, currentDoor->type, !currentDoor->isOpen, preferLocked);
-  if (!replacement || replacement->getItem() == 0) {
+  if (!replacement || replacement->isOpen == currentDoor->isOpen ||
+      replacement->getItem() == 0 ||
+      replacement->getItem() == targetItem->getServerId()) {
     return false;
   }
 

@@ -28,6 +28,7 @@ enum class BrushPickMode : uint8_t {
     Collection,
     Door,
     Wall,
+    WallDecoration,
     Carpet,
     Table,
     Creature,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include <cstdint>
@@ -78,6 +79,9 @@ private:
   struct TrackedItemRef {
     const Domain::Item *ptr = nullptr;
     uint16_t server_id = 0;
+    ::MapEditor::Brushes::BrushId owner_brush_id =
+        ::MapEditor::Brushes::InvalidBrushId;
+    bool is_wall_item = false;
   };
 
   struct TrackedTileItems {
@@ -125,7 +129,8 @@ private:
   static void updateSelectionAfterMove(
       const Domain::ChunkedMap *map,
       Services::Selection::SelectionService &selection_service,
-      const MoveResult &result);
+      const MoveResult &result,
+      const ::MapEditor::Brushes::BrushRegistry *brush_registry);
 };
 
 } // namespace MapEditor::Services

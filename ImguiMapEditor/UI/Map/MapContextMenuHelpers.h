@@ -171,6 +171,7 @@ inline const Domain::Item *getPreferredBrushItem(BrushPickMode mode,
   case BrushPickMode::Ground:
     return context.ground_item;
   case BrushPickMode::Wall:
+  case BrushPickMode::WallDecoration:
   case BrushPickMode::Door:
   case BrushPickMode::Carpet:
   case BrushPickMode::Table:
@@ -213,6 +214,7 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
     return context.tile->isHouseExit();
   case BrushPickMode::Raw:
   case BrushPickMode::Wall:
+  case BrushPickMode::WallDecoration:
   case BrushPickMode::Carpet:
   case BrushPickMode::Table:
   case BrushPickMode::Doodad:

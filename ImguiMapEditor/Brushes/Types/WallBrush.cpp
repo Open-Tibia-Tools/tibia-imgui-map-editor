@@ -5,9 +5,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
 #include "Services/BrushSettingsService.h"
-#include "Services/Brushes/WallLookupService.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -36,7 +34,7 @@ extern const std::array<std::tuple<int, int, WallNeighbor>, 4> kWallNeighbors{{
 }};
 
 const WallBrush *WallBrush::resolveWallBrushForItem(const Domain::Item &item,
-                                                     BrushRegistry &registry) {
+                                                     const BrushRegistry &registry) {
   if (item.getOwnerBrushId() != InvalidBrushId) {
     if (const auto *brush =
             dynamic_cast<const WallBrush *>(registry.getBrushById(item.getOwnerBrushId()))) {
@@ -99,66 +97,88 @@ void WallBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
 WallBrush::DirectPlacementResult
 WallBrush::placeWallTile(Domain::Tile &tile, const DrawContext &ctx) const {
   if (ctx.specialAction) {
+    // Pass 1: toggle any non-decoration wall brush door on tile.
+    bool sawDoor = false;
     for (const auto &item : tile.getItems()) {
       if (!item) {
         continue;
       }
-
       const auto *itemBrush = resolveWallBrushForItem(*item, registry_);
-      if (itemBrush != this) {
+      if (!itemBrush || itemBrush->getType() == BrushType::WallDecoration) {
         continue;
       }
+      const auto itemId = static_cast<uint16_t>(item->getServerId());
+      const auto door = itemBrush->findDoorForItem(itemId);
+      if (!door.has_value()) {
+        continue;
+      }
+      sawDoor = true;
+      const bool preferLocked =
+          ctx.brushSettings && ctx.brushSettings->getLockDoors();
+      const auto align =
+          itemBrush->findAlignmentForItem(itemId).value_or(door->alignment);
+      const auto toggled = itemBrush->selectDoorItem(
+          align, door->type, !door->isOpen, preferLocked);
+      if (!toggled || toggled->isOpen == door->isOpen ||
+          toggled->getItem() == 0 || toggled->getItem() == itemId) {
+        continue;
+      }
+      const auto ownerId = item->getOwnerBrushId() != InvalidBrushId
+                               ? item->getOwnerBrushId()
+                               : registry_.getBrushId(itemBrush);
+      Types::updateItemVisuals(
+          *item, registry_, static_cast<uint16_t>(toggled->getItem()), ownerId);
+      itemBrush->updateConsecutiveDecorations(
+          tile, item.get(),
+          [align, toggled, preferLocked](const WallBrush &deco,
+                                         const Domain::Item &)
+              -> std::optional<uint16_t> {
+            if (const auto dd = deco.getDoorItemForAlign(
+                    align, toggled->type, toggled->isOpen, preferLocked)) {
+              return static_cast<uint16_t>(dd->getItem());
+            }
+            return std::nullopt;
+          });
+      tile.markDirty();
+      return {.changed = true, .requiresRebuild = false};
+    }
 
-      if (const auto door = findDoorForItem(item->getServerId())) {
-        const bool preferLocked =
-            ctx.brushSettings && ctx.brushSettings->getLockDoors();
-        const auto align = findAlignmentForItem(item->getServerId())
-                               .value_or(door->alignment);
-        const auto toggled =
-            selectDoorItem(align, door->type, !door->isOpen, preferLocked);
-        if (!toggled || toggled->getItem() == 0) {
-          return {};
-        }
-        const auto ownerId = item->getOwnerBrushId() != InvalidBrushId
-                                 ? item->getOwnerBrushId()
-                                 : registry_.getBrushId(this);
-        Types::updateItemVisuals(*item, registry_,
-                                 static_cast<uint16_t>(toggled->getItem()),
-                                 ownerId);
-        updateConsecutiveDecorations(
+    // Pass 2: cycle variant on any non-decoration wall item via its own brush.
+    bool sawWall = false;
+    for (const auto &item : tile.getItems()) {
+      if (!item) {
+        continue;
+      }
+      const auto *itemBrush = resolveWallBrushForItem(*item, registry_);
+      if (!itemBrush || itemBrush->getType() == BrushType::WallDecoration) {
+        continue;
+      }
+      sawWall = true;
+      const auto itemId = static_cast<uint16_t>(item->getServerId());
+      const auto replacementId = itemBrush->findNextWallVariant(itemId);
+      if (!replacementId.has_value() || *replacementId == itemId) {
+        continue;
+      }
+      const auto ownerId = item->getOwnerBrushId() != InvalidBrushId
+                               ? item->getOwnerBrushId()
+                               : registry_.getBrushId(itemBrush);
+      Types::updateItemVisuals(*item, registry_, *replacementId, ownerId);
+      if (const auto align = itemBrush->findAlignmentForItem(*replacementId)) {
+        itemBrush->updateConsecutiveDecorations(
             tile, item.get(),
-            [align, toggled, preferLocked](const WallBrush &deco,
-                                           const Domain::Item &)
+            [align = *align, rng = ctx.rng](const WallBrush &deco,
+                                            const Domain::Item &)
                 -> std::optional<uint16_t> {
-              if (const auto dd = deco.getDoorItemForAlign(
-                      align, toggled->type, toggled->isOpen, preferLocked)) {
-                return static_cast<uint16_t>(dd->getItem());
-              }
-              return std::nullopt;
-            });
-        tile.markDirty();
-        return {.changed = true, .requiresRebuild = false};
-      }
-
-      const auto replacementId = findNextWallVariant(item->getServerId());
-      if (!replacementId.has_value()) {
-        return {};
-      }
-
-      Types::updateItemVisuals(*item, registry_, *replacementId,
-                               ctx.ownerBrushId != InvalidBrushId
-                                   ? ctx.ownerBrushId
-                                   : item->getOwnerBrushId());
-      if (const auto align = findAlignmentForItem(*replacementId)) {
-        updateConsecutiveDecorations(
-            tile, item.get(),
-            [align = *align](const WallBrush &deco,
-                             const Domain::Item &) -> std::optional<uint16_t> {
-              return deco.getWallItemForAlign(align);
+              const uint16_t id = deco.getWallItemForAlign(align, rng);
+              return id != 0 ? std::optional<uint16_t>(id) : std::nullopt;
             });
       }
       tile.markDirty();
       return {.changed = true, .requiresRebuild = false};
+    }
+
+    if (sawDoor || sawWall) {
+      return {};
     }
   }
 
@@ -194,7 +214,13 @@ bool WallBrush::eraseFromTile(Domain::Tile &tile) const {
 }
 
 bool WallBrush::ownsItem(const Domain::Item *item) const {
-  return item && ownedItemIds_.contains(item->getServerId());
+  if (!item) {
+    return false;
+  }
+  const uint16_t itemId = static_cast<uint16_t>(item->getServerId());
+  return visitWallRedirectChain([itemId](const WallBrush &brush) {
+    return brush.ownedItemIds_.contains(itemId);
+  });
 }
 
 void WallBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
@@ -339,19 +365,6 @@ void WallBrush::rebuildTiles(
   }
 }
 
-void WallBrush::rebuildNeighbors(Domain::ChunkedMap &map,
-                                 const Domain::Position &center) const {
-  for (int dy = -1; dy <= 1; ++dy) {
-    for (int dx = -1; dx <= 1; ++dx) {
-      if (dx == 0 && dy == 0) {
-        continue;
-      }
-
-      rebuildTile(map, {center.x + dx, center.y + dy, center.z});
-    }
-  }
-}
-
 const std::vector<const WallBrush *> &WallBrush::getRedirectBrushes() const {
   const uint64_t registryEpoch = registry_.getMutationEpoch();
   if (!redirectBrushesCacheDirty_ && cachedRegistryEpoch_ == registryEpoch) {
@@ -381,7 +394,8 @@ const std::vector<const WallBrush *> &WallBrush::getRedirectBrushes() const {
 bool WallBrush::isWallGroupItem(uint16_t itemId) const {
   for (auto *brush : registry_.getBrushesForItem(itemId)) {
     auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
-    if (wallBrush && connectsTo(wallBrush)) {
+    if (wallBrush && wallBrush->getType() != BrushType::WallDecoration &&
+        connectsTo(wallBrush)) {
       return true;
     }
   }
@@ -440,19 +454,6 @@ std::optional<uint16_t> WallBrush::findNextWallVariant(uint16_t currentItemId) c
   }
 
   return *nextIt;
-}
-
-std::optional<WallAlign>
-WallBrush::findTileAlignment(const Domain::Tile &tile) const {
-  for (const auto &item : tile.getItems()) {
-    if (!item) {
-      continue;
-    }
-    if (const auto alignment = findAlignmentForItem(item->getServerId())) {
-      return alignment;
-    }
-  }
-  return std::nullopt;
 }
 
 uint16_t WallBrush::selectWallItem(WallAlign align, std::mt19937 *rng) const {

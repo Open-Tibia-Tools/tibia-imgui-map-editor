@@ -5,6 +5,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -115,7 +116,8 @@ bool MapEditingService::moveItems(
 
   // Update selection BEFORE endOperation so Undo/Redo AFTER snapshot captures
   // the final moved (and post-borderize) positions and stack indices.
-  updateSelectionAfterMove(map, selection_service, result);
+  updateSelectionAfterMove(map, selection_service, result,
+                           options.brush_registry);
   history_manager.endOperation(map, &selection_service);
 
   if (options.out_affected_tiles) {
@@ -209,7 +211,12 @@ void MapEditingService::executeMoves(
     if (isTrackedBorderItem(item, brush_registry)) {
       ++tracked.border_counts[sid];
     } else {
-      tracked.non_borders.push_back({item, sid});
+      const bool isWall =
+          brush_registry &&
+          ::MapEditor::Brushes::WallBrush::resolveWallBrushForItem(
+              *item, *brush_registry) != nullptr;
+      tracked.non_borders.push_back(
+          {item, sid, item->getOwnerBrushId(), isWall});
     }
   };
   // 1. Ground moves in reverse-delta order so adjacent tiles vacate cleanly
@@ -418,7 +425,8 @@ void MapEditingService::executeMoves(
 void MapEditingService::updateSelectionAfterMove(
     const Domain::ChunkedMap *map,
     Services::Selection::SelectionService &selection_service,
-    const MoveResult &result) {
+    const MoveResult &result,
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry) {
   Services::Selection::SelectionService::BatchScope batch(selection_service);
   selection_service.clear();
 
@@ -438,8 +446,21 @@ void MapEditingService::updateSelectionAfterMove(
       const Domain::Item *item = items[idx].get();
       if (!item) continue;
       const uint16_t sid = item->getServerId();
+      const bool isBorder = isTrackedBorderItem(item, brush_registry);
+      const bool isWallNow =
+          brush_registry &&
+          ::MapEditor::Brushes::WallBrush::resolveWallBrushForItem(
+              *item, *brush_registry) != nullptr;
       auto match = std::find_if(tracked.non_borders.begin(), tracked.non_borders.end(),
-          [item, sid](const TrackedItemRef &ref) { return ref.ptr == item && ref.server_id == sid; });
+          [item, sid, isBorder, isWallNow](const TrackedItemRef &ref) {
+            if (ref.ptr != item) return false;
+            if (ref.server_id == sid) return true;
+            if (isBorder) return false;
+            if (ref.owner_brush_id != ::MapEditor::Brushes::InvalidBrushId) {
+              return item->getOwnerBrushId() == ref.owner_brush_id;
+            }
+            return ref.is_wall_item && isWallNow;
+          });
       if (match != tracked.non_borders.end()) {
         selection_service.addEntity(SelectionEntry::forItem(pos, idx, sid));
         tracked.non_borders.erase(match);

@@ -62,7 +62,8 @@ public:
 
   [[nodiscard]] std::optional<uint16_t>
   previewDoorItem(const Domain::Tile &tile, DoorType type, bool open,
-                  bool preferLocked) const;
+                  bool preferLocked,
+                  const Domain::ChunkedMap *map = nullptr) const;
   bool canApplyDoor(const Domain::Tile &tile, DoorType type, bool open,
                     bool preferLocked) const;
   bool applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile, DoorType type,
@@ -84,26 +85,38 @@ public:
   std::optional<DoorNode> findDoorForItem(uint16_t itemId) const;
   template <typename Fn>
   void forEachDoorTogglePair(Fn &&fn) const {
-    for (size_t align_idx = 0; align_idx < kWallAlignCount; ++align_idx) {
-      const auto align = static_cast<WallAlign>(align_idx);
-      for (const auto &door : doorNodes_[align_idx]) {
-        const auto target = selectDoorItem(align, door.type, !door.isOpen, door.isLocked);
-        if (!target || target->getItem() == 0) {
-          continue;
-        }
-        const uint16_t target_id = static_cast<uint16_t>(target->getItem());
-        for (const uint32_t item_id : door.items) {
-          if (item_id > 0 && item_id <= 0xFFFFu && item_id != target_id) {
-            std::invoke(fn, static_cast<uint16_t>(item_id), target_id);
+    auto emitPass = [&](bool lockedPass) {
+      for (size_t align_idx = 0; align_idx < kWallAlignCount; ++align_idx) {
+        const auto align = static_cast<WallAlign>(align_idx);
+        for (const auto &door : doorNodes_[align_idx]) {
+          if (door.isLocked != lockedPass) {
+            continue;
+          }
+          const bool preferLocked = lockedPass;
+          const auto target =
+              selectDoorItem(align, door.type, !door.isOpen, preferLocked);
+          if (!target || target->getItem() == 0 ||
+              target->isOpen == door.isOpen) {
+            continue;
+          }
+          const uint16_t target_id = static_cast<uint16_t>(target->getItem());
+          for (const uint32_t item_id : door.items) {
+            if (item_id > 0 && item_id <= 0xFFFFu && item_id != target_id) {
+              std::invoke(fn, static_cast<uint16_t>(item_id), target_id);
+            }
           }
         }
       }
-    }
+    };
+    // Pass 1: unlocked & open doors first so open -> unlocked closed wins.
+    emitPass(false);
+    // Pass 2: locked closed doors map one-way locked -> open.
+    emitPass(true);
   }
   const std::vector<const WallBrush *> &getRedirectBrushes() const;
   BrushRegistry &getBrushRegistry() const { return registry_; }
   static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,
-                                                   BrushRegistry &registry);
+                                                   const BrushRegistry &registry);
   bool connectsTo(const IBrush *brush) const;
   [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const;
   const std::unordered_set<uint16_t> &getWallHateMeItems() const {
@@ -145,20 +158,21 @@ private:
     return false;
   }
 
-  void updateConsecutiveDecorations(
+  bool updateConsecutiveDecorations(
       Domain::Tile &tile, Domain::Item *baseItem,
       const std::function<std::optional<uint16_t>(const WallBrush &,
                                                   const Domain::Item &)>
           &resolveItemId) const;
 
   bool isWallGroupItem(uint16_t itemId) const;
+  bool isHateItemForGroup(uint16_t itemId) const;
   std::optional<WallAlign> findAlignmentForItem(uint16_t itemId) const;
-  std::optional<WallAlign> findTileAlignment(const Domain::Tile &tile) const;
   uint16_t selectWallItem(WallAlign align, std::mt19937 *rng = nullptr) const;
   std::optional<DoorNode> selectDoorItem(WallAlign align, DoorType type,
                                          bool open, bool preferLocked) const;
-  void rebuildNeighbors(Domain::ChunkedMap &map,
-                        const Domain::Position &center) const;
+  std::optional<DoorNode> selectArchwayDoor(WallAlign align,
+                                            const Domain::Position &pos,
+                                            const Domain::ChunkedMap *map) const;
   bool tileHasWallGroup(const Domain::Tile *tile) const;
 
   BrushRegistry &registry_;
