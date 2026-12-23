@@ -50,6 +50,10 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   intent.context = createDrawContext(strokeModifiers_);
   intent.mode = Services::Autoborder::PlacementMode::Erase;
   intent.positions = {pos};
+  intent.experimentalConfig = intent.context.experimentalConfig;
+  intent.seed = (previewService_ && previewService_->getCurrentSeed().has_value())
+                    ? *previewService_->getCurrentSeed()
+                    : 0u;
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
@@ -141,6 +145,10 @@ bool BrushController::eraseRecordedPositions(
   intent.context = createDrawContext(strokeModifiers_);
   intent.mode = Services::Autoborder::PlacementMode::Erase;
   intent.positions = std::move(deduped);
+  intent.experimentalConfig = intent.context.experimentalConfig;
+  intent.seed = (previewService_ && previewService_->getCurrentSeed().has_value())
+                    ? *previewService_->getCurrentSeed()
+                    : 0u;
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);

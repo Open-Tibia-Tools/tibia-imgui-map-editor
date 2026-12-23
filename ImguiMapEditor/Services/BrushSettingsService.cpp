@@ -17,7 +17,7 @@ constexpr double kEllipseEpsilon = 0.005;
 [[nodiscard]] int normalizeAxisValue(int value, bool exact) {
   const int minValue = exact ? BrushSettingsService::MIN_EXACT_AXIS_SIZE
                              : BrushSettingsService::MIN_RADIUS_AXIS_SIZE;
-  return std::clamp(value, minValue, BrushSettingsService::MAX_AXIS_SIZE);
+  return std::clamp(value, minValue, BrushSettingsService::maxAxisSize(exact));
 }
 
 [[nodiscard]] int nextSizeFrom(int current) {
@@ -161,7 +161,7 @@ void BrushSettingsService::adjustSize(int delta) {
   }
 
   const int minValue = exact_ ? MIN_EXACT_AXIS_SIZE : MIN_RADIUS_AXIS_SIZE;
-  const int maxValue = MAX_AXIS_SIZE;
+  const int maxValue = maxAxisSize(exact_);
 
   int actualDelta = delta;
   if (delta < 0) {
@@ -232,8 +232,8 @@ BrushFootprint BrushSettingsService::getBrushFootprint(bool forceSquare) const {
       return;
     }
 
-    minOffset = -(span - 1);
-    maxOffset = 0;
+    minOffset = -(span / 2);
+    maxOffset = (span / 2) - 1;
   };
 
   assignAxis(footprint.span_x, footprint.min_offset_x,
@@ -302,83 +302,81 @@ void BrushSettingsService::toggleAutoBorder() {
   setAutoBorder(!auto_border_);
 }
 
+void BrushSettingsService::setAlwaysApplyOptionalBorder(bool enabled) {
+  if (always_apply_optional_border_ == enabled) return;
+  always_apply_optional_border_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setProtectWalls(bool enabled) {
+  if (protect_walls_ == enabled) return;
+  protect_walls_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setProtectMountains(bool enabled) {
+  if (protect_mountains_ == enabled) return;
+  protect_mountains_ = enabled;
+  notifyChanged();
+}
+
 void BrushSettingsService::setLockDoors(bool enabled) {
-  if (lock_doors_ == enabled) {
-    return;
-  }
+  if (lock_doors_ == enabled) return;
   lock_doors_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setAutoAssignDoorId(bool enabled) {
-  if (auto_assign_door_id_ == enabled) {
-    return;
-  }
+  if (auto_assign_door_id_ == enabled) return;
   auto_assign_door_id_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setHouseBrushRemoveItems(bool enabled) {
-  if (house_brush_remove_items_ == enabled) {
-    return;
-  }
+  if (house_brush_remove_items_ == enabled) return;
   house_brush_remove_items_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setRandomizeDoodads(bool enabled) {
-  if (randomize_doodads_ == enabled) {
-    return;
-  }
+  if (randomize_doodads_ == enabled) return;
   randomize_doodads_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setUseCustomThickness(bool enabled) {
-  if (use_custom_thickness_ == enabled) {
-    return;
-  }
+  if (use_custom_thickness_ == enabled) return;
   use_custom_thickness_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setCustomThicknessMod(float value) {
   const float clamped = std::clamp(value, 0.0f, 1.0f);
-  if (custom_thickness_mod_ == clamped) {
-    return;
-  }
+  if (custom_thickness_mod_ == clamped) return;
   custom_thickness_mod_ = clamped;
   notifyChanged();
 }
 
 void BrushSettingsService::setDoodadBrushEraseLike(bool enabled) {
-  if (doodad_brush_erase_like_ == enabled) {
-    return;
-  }
+  if (doodad_brush_erase_like_ == enabled) return;
   doodad_brush_erase_like_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setEraserLeaveUniqueItems(bool enabled) {
-  if (eraser_leave_unique_items_ == enabled) {
-    return;
-  }
+  if (eraser_leave_unique_items_ == enabled) return;
   eraser_leave_unique_items_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setRawLikeSimone(bool enabled) {
-  if (raw_like_simone_ == enabled) {
-    return;
-  }
+  if (raw_like_simone_ == enabled) return;
   raw_like_simone_ = enabled;
   notifyChanged();
 }
 
 void BrushSettingsService::setAutoCreateSpawn(bool enabled) {
-  if (auto_create_spawn_ == enabled) {
-    return;
-  }
+  if (auto_create_spawn_ == enabled) return;
   auto_create_spawn_ = enabled;
   notifyChanged();
 }
@@ -429,6 +427,10 @@ void BrushSettingsService::setFloorBelowOffsetY(int offset) {
   offset = std::clamp(offset, -1, 1);
   if (floor_below_offset_y_ == offset) return;
   floor_below_offset_y_ = offset;
+  notifyChanged();
+}
+
+void BrushSettingsService::notifyExperimentalAutoborderChanged() {
   notifyChanged();
 }
 

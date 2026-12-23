@@ -6,9 +6,14 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
+#include "Domain/Zones/IZoneStore.h"
 #include "Services/BrushSettingsService.h"
+#include "Services/TileMetadataTransfer.h"
 #include "Types/GroundBrush.h"
+#include "Utils/HashUtils.h"
 #include <algorithm>
+#include <random>
 #include <set>
 
 namespace MapEditor::Brushes {
@@ -55,6 +60,23 @@ bool shouldDrawOnFloorBelow(const IBrush *brush,
          settings->isDrawOnFloorBelow();
 }
 
+uint32_t buildFloorBelowRngSeed(
+    const IBrush &brush, const DrawContext &ctx,
+    std::span<const Domain::Position> sortedBelowPositions,
+    uint32_t seedNonce) noexcept {
+  uint32_t seed = Utils::kFnvOffsetBasis;
+  Utils::mixSeed(seed, seedNonce);
+  Utils::mixSeed(seed, brush.getName());
+  Utils::mixSeed(seed, static_cast<uint32_t>(brush.getType()));
+  Utils::mixSeed(seed, ctx.modifiers);
+  for (const auto &p : sortedBelowPositions) {
+    Utils::mixSeed(seed, static_cast<uint32_t>(p.x));
+    Utils::mixSeed(seed, static_cast<uint32_t>(p.y));
+    Utils::mixSeed(seed, static_cast<uint32_t>(p.z));
+  }
+  return seed;
+}
+
 bool applyGroundFloorBelow(Domain::ChunkedMap &map,
                            Domain::History::HistoryManager &history,
                            const BrushRegistry *registry,
@@ -62,7 +84,8 @@ bool applyGroundFloorBelow(Domain::ChunkedMap &map,
                            const std::vector<Domain::Position> &footprintTiles,
                            const DrawContext &ctx, int offsetX, int offsetY,
                            bool autoBorder,
-                           std::vector<Domain::Position> &mutatedOut) {
+                           std::vector<Domain::Position> &mutatedOut,
+                           uint32_t seedNonce) {
   if (footprintTiles.empty()) {
     return false;
   }
@@ -99,8 +122,32 @@ bool applyGroundFloorBelow(Domain::ChunkedMap &map,
     history.recordTileBefore(p, map.getTile(p));
   }
 
+  std::vector<Domain::Position> punchCandidates;
+  punchCandidates.reserve(currentSet.size());
+  for (const auto &pos : currentSet) {
+    if (const Domain::Tile *t = map.getTile(pos); t && t->hasGround()) {
+      punchCandidates.push_back(pos);
+    }
+  }
+  if (!punchCandidates.empty()) {
+    history.recordZonePositionsBefore(&map, punchCandidates);
+  }
+
+  const std::vector<Domain::Position> sortedBelow(belowSet.begin(),
+                                                  belowSet.end());
+  DrawContext localCtx = ctx;
+  if (!localCtx.activeStrokeBrush) {
+    localCtx.activeStrokeBrush = &brush;
+  }
+  std::mt19937 localRng;
+  if (!localCtx.rng) {
+    localRng.seed(
+        buildFloorBelowRngSeed(brush, localCtx, sortedBelow, seedNonce));
+    localCtx.rng = &localRng;
+  }
+
   // 1. Draw ground on floor below (z + 1).
-  for (const auto &belowPos : belowSet) {
+  for (const auto &belowPos : sortedBelow) {
     Domain::Tile *tile = map.getOrCreateTile(belowPos);
     if (!tile) {
       continue;
@@ -108,45 +155,65 @@ bool applyGroundFloorBelow(Domain::ChunkedMap &map,
     if (autoBorder) {
       removeRegisteredBorders(*tile, registry);
     }
-    brush.placeGroundTile(*tile, ctx);
+    brush.placeGroundTile(*tile, localCtx);
     map.markChanged();
   }
 
-  // 2. Punch out ground and borders on current floor (z).
+  // 2. Punch out ground, ground metadata, and borders on current floor (z).
   std::vector<Domain::Position> erasedCurrent;
+  erasedCurrent.reserve(punchCandidates.size());
   for (const auto &pos : currentSet) {
     Domain::Tile *tile = map.getTile(pos);
     if (!tile || !tile->hasGround()) {
       continue;
     }
     removeRegisteredBorders(*tile, registry);
+    Services::TileMetadata::clearGroundMetadata(map, *tile);
     tile->removeGround();
     tile->setGroundBrushId(InvalidBrushId);
     tile->setOptionalBorder(false);
     tile->setOptionalBorderBrushId(InvalidBrushId);
     tile->markDirty();
-    if (!tile->hasSerializableContent() && !tile->hasOptionalBorder() &&
-        !tile->isHouseExit() && tile->getWaypointBrushId() == InvalidBrushId) {
-      map.removeTile(pos);
-    }
     map.markChanged();
     erasedCurrent.push_back(pos);
   }
 
-  // 3. Re-borderize affected areas on both floors.
-  if (autoBorder) {
-    std::set<Domain::Position> borderTargets;
-    for (const auto &p : belowSet) {
-      addWithNeighbors(map, p, borderTargets);
+  if (!erasedCurrent.empty()) {
+    if (auto *zoneStore = map.getZoneStore()) {
+      zoneStore->clearPositions(erasedCurrent);
     }
+    for (const auto &pos : erasedCurrent) {
+      if (const Domain::Tile *tile = map.getTile(pos);
+          tile && Domain::canPruneEmptyTile(map, *tile)) {
+        map.removeTile(pos);
+      }
+    }
+  }
+
+  // 3. Re-borderize affected areas on both floors.
+  // Rebuild z+1 before z so localCtx.rng matches z+1 preview bit-for-bit.
+  if (autoBorder) {
+    localCtx.autoApplyOptionalBorder =
+        localCtx.brushSettings &&
+        localCtx.brushSettings->getAlwaysApplyOptionalBorder();
+    std::set<Domain::Position> belowBorderTargets;
+    for (const auto &p : sortedBelow) {
+      addWithNeighbors(map, p, belowBorderTargets);
+    }
+    for (const auto &p : belowBorderTargets) {
+      brush.rebuildTile(map, p, localCtx);
+    }
+
+    localCtx.autoApplyOptionalBorder = false;
+    std::set<Domain::Position> currentBorderTargets;
     for (const auto &p : erasedCurrent) {
-      addWithNeighbors(map, p, borderTargets);
+      addWithNeighbors(map, p, currentBorderTargets);
     }
     for (const auto &p : currentSet) {
-      addWithNeighbors(map, p, borderTargets);
+      addWithNeighbors(map, p, currentBorderTargets);
     }
-    for (const auto &p : borderTargets) {
-      brush.rebuildTile(map, p);
+    for (const auto &p : currentBorderTargets) {
+      brush.rebuildTile(map, p, localCtx);
     }
   }
 

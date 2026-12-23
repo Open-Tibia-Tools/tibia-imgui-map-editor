@@ -1,7 +1,11 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
+#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Map/GroundFloodFill.h"
+#include "Services/Preview/PreviewService.h"
+#include "Types/CarpetBrush.h"
 #include "Types/DoodadBrush.h"
 #include "Types/GroundBrush.h"
 #include "Types/RawBrush.h"
@@ -18,12 +22,12 @@ bool BrushController::applyBrush(const Domain::Position &pos,
     return false;
   }
 
-  strokeModifiers_ = modifiers;
-
   if (strokeActive_) {
     continueStroke(pos);
     return true;
   }
+
+  strokeModifiers_ = modifiers;
 
   historyManager_->beginOperation("Brush: " + currentBrushName_,
                                   Domain::History::ActionType::Draw, nullptr);
@@ -60,9 +64,14 @@ bool BrushController::applyBrush(const Domain::Position &pos,
   const bool changed = !paintedPositions_.empty();
   if (changed) {
     historyManager_->endOperation(map_, nullptr);
+    maybeRerollFeatheringSeed(false, modifiers);
   } else {
     historyManager_->cancelOperation();
   }
+  if (previewService_) {
+    previewService_->setLatchedAltReplace(std::nullopt);
+  }
+  altReplaceState_ = {};
   paintedPositions_.clear();
   lastStrokePos_.reset();
   finishSpecialBrushAfter(changed);
@@ -85,9 +94,20 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
       (getActionFamily() == BrushActionFamily::GroundLike ||
        getActionFamily() == BrushActionFamily::WallLike) &&
       getBrushPositionsForCenter(pos).size() > 1;
+  bool borderArtErase = false;
+  if (brushSettingsService_ &&
+      brushSettingsService_->getExperimentalAutoborder().enable_border_art) {
+    if (currentBrush_->getType() == BrushType::Ground) {
+      borderArtErase = true;
+    } else if (currentBrush_->getType() == BrushType::Carpet) {
+      const auto *cb = dynamic_cast<const CarpetBrush *>(currentBrush_);
+      borderArtErase =
+          cb != nullptr && Services::Autoborder::supportsDualGridCarpet(*cb);
+    }
+  }
   const bool allowVoidUndraw =
       currentBrush_->getType() == BrushType::Zone ||
-      currentBrush_->getType() == BrushType::Waypoint;
+      currentBrush_->getType() == BrushType::Waypoint || borderArtErase;
   if (!isMultiTile && !allowVoidUndraw && !map_->getTile(pos)) {
     return false;
   }
@@ -121,6 +141,10 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
     historyManager_->cancelOperation();
   }
 
+  if (previewService_) {
+    previewService_->setLatchedAltReplace(std::nullopt);
+  }
+  altReplaceState_ = {};
   paintedPositions_.clear();
   lastStrokePos_.reset();
   finishSpecialBrushAfter(changed);
@@ -198,7 +222,11 @@ float BrushController::getBrushThickness() const {
   return 1.0f;
 }
 
-bool BrushController::floodFillAt(const Domain::Position &pos) {
+bool BrushController::floodFillAt(const Domain::Position &pos,
+                                  bool *outCapped) {
+  if (outCapped) {
+    *outCapped = false;
+  }
   if (!map_ || !historyManager_ || !registry_ || !currentBrush_) {
     return false;
   }
@@ -208,7 +236,11 @@ bool BrushController::floodFillAt(const Domain::Position &pos) {
   }
   auto ctx = createDrawContext(0, false);
   const auto result = Services::Map::applyGroundFloodFill(
-      *map_, *historyManager_, autoborderEngine_, *groundBrush, pos, ctx);
+      *map_, *historyManager_, autoborderEngine_, *groundBrush, pos, ctx,
+      16384, ctx.experimentalConfig);
+  if (outCapped) {
+    *outCapped = result.capped;
+  }
   if (result.applied) {
     notifyTilesMutated(result.changed_positions);
   }

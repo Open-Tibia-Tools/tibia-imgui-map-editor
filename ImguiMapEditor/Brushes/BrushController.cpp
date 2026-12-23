@@ -101,6 +101,7 @@ void BrushController::setBrush(IBrush *brush) {
     clearBrush();
     return;
   }
+  resetBorderArtStrokeState();
 
   if (currentBrush_ == &townTempleBrush_ && brush != &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
@@ -205,6 +206,7 @@ void BrushController::refreshPreviewProvider() {
 }
 
 void BrushController::clearBrush() {
+  resetBorderArtStrokeState();
   if (currentBrush_ == &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
     townTempleReturnSelection_.reset();

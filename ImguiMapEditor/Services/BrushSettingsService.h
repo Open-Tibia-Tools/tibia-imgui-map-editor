@@ -2,6 +2,7 @@
 
 #include "Core/Config.h"
 #include "Domain/Position.h"
+#include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -39,7 +40,12 @@ class BrushSettingsService {
 public:
   static constexpr int MIN_RADIUS_AXIS_SIZE = 0;
   static constexpr int MIN_EXACT_AXIS_SIZE = 1;
-  static constexpr int MAX_AXIS_SIZE = 15;
+  static constexpr int MAX_EXACT_AXIS_SIZE = 100;
+  static constexpr int MAX_RADIUS_AXIS_SIZE = 50;
+  static constexpr int MAX_AXIS_SIZE = MAX_EXACT_AXIS_SIZE;
+  [[nodiscard]] static constexpr int maxAxisSize(bool exact) noexcept {
+    return exact ? MAX_EXACT_AXIS_SIZE : MAX_RADIUS_AXIS_SIZE;
+  }
   static constexpr int MIN_SPAWN_RADIUS = Config::Spawn::MIN_RADIUS;
   static constexpr int MAX_SPAWN_RADIUS = Config::Spawn::MAX_RADIUS;
   static constexpr std::array<int, 7> LEGACY_SIZE_PROGRESSION{0, 1, 2, 4, 6,
@@ -96,6 +102,15 @@ public:
   void setAutoBorder(bool enabled);
   [[nodiscard]] bool getAutoBorder() const { return auto_border_; }
   void toggleAutoBorder();
+
+  void setAlwaysApplyOptionalBorder(bool enabled);
+  [[nodiscard]] bool getAlwaysApplyOptionalBorder() const {
+    return always_apply_optional_border_;
+  }
+  void setProtectWalls(bool enabled);
+  [[nodiscard]] bool getProtectWalls() const { return protect_walls_; }
+  void setProtectMountains(bool enabled);
+  [[nodiscard]] bool getProtectMountains() const { return protect_mountains_; }
 
   void setLockDoors(bool enabled);
   [[nodiscard]] bool getLockDoors() const { return lock_doors_; }
@@ -167,6 +182,16 @@ public:
     return floor_below_offset_y_;
   }
 
+  [[nodiscard]] const Autoborder::AutoborderExperimentalConfig &
+  getExperimentalAutoborder() const noexcept {
+    return experimental_autoborder_;
+  }
+  [[nodiscard]] Autoborder::AutoborderExperimentalConfig &
+  getMutableExperimentalAutoborder() noexcept {
+    return experimental_autoborder_;
+  }
+  void notifyExperimentalAutoborderChanged();
+
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
 
@@ -182,6 +207,9 @@ private:
 
   bool preview_border_ = true;
   bool auto_border_ = true;
+  bool always_apply_optional_border_ = false;
+  bool protect_walls_ = false;
+  bool protect_mountains_ = false;
   bool lock_doors_ = false;
   bool auto_assign_door_id_ = true;
   bool house_brush_remove_items_ = false;
@@ -198,6 +226,9 @@ private:
   bool draw_on_floor_below_ = false;
   int floor_below_offset_x_ = -1;
   int floor_below_offset_y_ = -1;
+
+  // Session-only experimental autoborder flags (intentionally not persisted).
+  Autoborder::AutoborderExperimentalConfig experimental_autoborder_;
 
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;

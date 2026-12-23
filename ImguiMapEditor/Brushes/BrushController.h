@@ -173,7 +173,7 @@ public:
    */
   bool applyBrush(const Domain::Position &pos);
   bool applyBrush(const Domain::Position &pos, uint32_t modifiers);
-  bool floodFillAt(const Domain::Position &pos);
+  bool floodFillAt(const Domain::Position &pos, bool *outCapped = nullptr);
 
   /**
    * Erase at a position using current brush.
@@ -205,6 +205,9 @@ public:
   void cancelStroke();
 
   bool refreshCurrentBrush();
+  [[nodiscard]] bool isSeedSteppingActive() const noexcept;
+  [[nodiscard]] bool canStepPreviewSeedBack() const noexcept;
+  bool stepPreviewSeed(int delta);
   void cycleBrushVariation(int delta);
   int getBrushVariation() const { return variation_; }
   void setBrushVariation(int variation);
@@ -418,15 +421,22 @@ private:
   bool paintRecordedPosition(const Domain::Position &pos, uint32_t modifiers,
                              bool specialAction = false);
   bool paintRecordedPositions(std::span<const Domain::Position> positions,
-                              uint32_t modifiers, bool specialAction = false);
+                              uint32_t modifiers, bool specialAction = false,
+                              std::optional<Domain::Position> anchorPos = std::nullopt);
   void eraseRecordedPosition(const Domain::Position &pos);
   bool eraseRecordedPositions(std::span<const Domain::Position> positions);
-  [[nodiscard]] std::vector<Domain::Position>
-  getBrushPositionsForCenter(const Domain::Position &center) const;
+  [[nodiscard]] std::vector<Domain::Position> getBrushPositionsForCenter(const Domain::Position &center) const;
   [[nodiscard]] std::vector<Domain::Position> getPaintedStrokePositions() const;
   void paintExpandedCenter(const Domain::Position &center, uint32_t modifiers);
   void eraseExpandedCenter(const Domain::Position &center);
   void continueGroundLikeStroke(const Domain::Position &pos);
+  [[nodiscard]] bool isBorderArtActive(uint32_t modifiers, bool eraseMode) const noexcept;
+  [[nodiscard]] bool isSmartAutoFeatherActive(uint32_t modifiers, bool eraseMode) const noexcept;
+  void paintBorderArtClick(const Domain::Position &center, uint32_t modifiers);
+  void continueBorderArtStroke(const Domain::Position &pos);
+  void continueSmartAutoFeatherStroke(const Domain::Position &pos);
+  void resetBorderArtStrokeState();
+  void maybeRerollFeatheringSeed(bool eraseMode, uint32_t modifiers);
   void continueWallLikeStroke(const Domain::Position &pos);
   void continueDoorLikeStroke(const Domain::Position &pos);
   void continueDoodadLikeStroke(const Domain::Position &pos);
@@ -434,7 +444,7 @@ private:
   void continueSpawnRectStroke(const Domain::Position &pos);
   bool finishSpawnRectStroke();
   void continueGeometricDragStroke(const Domain::Position &pos);
-  bool finishGeometricDragStroke(bool eraseMode, uint32_t modifiers);
+  bool finishGeometricDragStroke();
   void paintDoodadRecordedPosition(const Domain::Position &pos,
                                    uint32_t modifiers);
   void eraseDoodadRecordedPosition(const Domain::Position &pos,
@@ -471,8 +481,13 @@ private:
   std::optional<ResolvedBrushSelection> selectCollectionBrush(const Domain::Tile &tile, const Domain::Item *preferredItem) const;
   std::optional<ResolvedBrushSelection> selectSpecificMode(const Domain::Tile &tile, BrushPickMode pickMode, const Domain::Item *preferredItem) const;
 
-  // Alt-replace state for GroundBrush (per-stroke, replaces global)
+  // Alt-replace state for GroundBrush (per-stroke)
   mutable DrawContext::AltGroundReplaceState altReplaceState_;
+  struct BorderArtStrokeState;
+  struct BorderArtStrokeDeleter {
+    void operator()(BorderArtStrokeState *ptr) const noexcept;
+  };
+  std::unique_ptr<BorderArtStrokeState, BorderArtStrokeDeleter> borderArtStroke_;
   std::optional<Domain::Position> spawnDragStart_;
   std::optional<Domain::Position> spawnDragCurrent_;
   bool geometricDragActive_ = false;

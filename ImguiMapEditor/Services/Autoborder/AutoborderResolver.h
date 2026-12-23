@@ -21,7 +21,8 @@ public:
 
   virtual void applyIntent(Domain::ChunkedMap &scratchMap,
                            const Domain::ChunkedMap &sourceMap,
-                           const PlacementIntent &intent) const = 0;
+                           const PlacementIntent &intent,
+                           std::vector<Domain::Position> *appliedOut = nullptr) const = 0;
 
   virtual void resolve(Domain::ChunkedMap &scratchMap,
                        const PlacementIntent &intent,

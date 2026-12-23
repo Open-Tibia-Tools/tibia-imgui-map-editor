@@ -4,12 +4,16 @@
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <queue>
 #include <spdlog/spdlog.h>
 
@@ -61,10 +65,20 @@ std::vector<Domain::Position> collectGroundFloodFill(
       match_empty ? nullptr
                   : Brushes::GroundBrush::resolveGroundBrush(registry,
                                                              *start_tile);
+  const uint16_t target_raw_id =
+      (!match_empty && !target_brush)
+          ? static_cast<uint16_t>(start_tile->getGround()->getServerId())
+          : uint16_t{0};
 
-  // Clicking on the same ground brush or on unbrushed raw ground is a no-op.
-  if (!match_empty && (!target_brush || target_brush == &brush)) {
-    return {};
+  // Clicking on the same ground brush (or an item already owned by it) is a no-op.
+  if (!match_empty) {
+    if (target_brush == &brush) {
+      return {};
+    }
+    if (!target_brush &&
+        (target_raw_id == 0 || brush.ownsItem(start_tile->getGround()))) {
+      return {};
+    }
   }
 
   std::vector<Domain::Position> result;
@@ -95,13 +109,21 @@ std::vector<Domain::Position> collectGroundFloodFill(
     result.push_back(pos);
 
     for (const auto &[dx, dy] : kCardinalDirs) {
-      const int32_t nx = pos.x + dx;
-      const int32_t ny = pos.y + dy;
+      const int64_t nx64 = static_cast<int64_t>(pos.x) + dx;
+      const int64_t ny64 = static_cast<int64_t>(pos.y) + dy;
+      if (nx64 < std::numeric_limits<int32_t>::min() ||
+          nx64 > std::numeric_limits<int32_t>::max() ||
+          ny64 < std::numeric_limits<int32_t>::min() ||
+          ny64 > std::numeric_limits<int32_t>::max()) {
+        continue;
+      }
+      const int32_t nx = static_cast<int32_t>(nx64);
+      const int32_t ny = static_cast<int32_t>(ny64);
       if (!withinMapBounds(map, nx, ny, start_pos.z)) {
         continue;
       }
-      if (std::abs(nx - start_pos.x) > kFloodFillRadius ||
-          std::abs(ny - start_pos.y) > kFloodFillRadius) {
+      if (std::abs(nx64 - static_cast<int64_t>(start_pos.x)) > kFloodFillRadius ||
+          std::abs(ny64 - static_cast<int64_t>(start_pos.y)) > kFloodFillRadius) {
         continue;
       }
 
@@ -115,12 +137,21 @@ std::vector<Domain::Position> collectGroundFloodFill(
         if (nt && nt->hasGround()) {
           continue;
         }
-      } else {
+      } else if (target_brush != nullptr) {
         if (!nt || !nt->hasGround()) {
           continue;
         }
         if (Brushes::GroundBrush::resolveGroundBrush(registry, *nt) !=
             target_brush) {
+          continue;
+        }
+      } else {
+        if (!nt || !nt->hasGround()) {
+          continue;
+        }
+        if (Brushes::GroundBrush::resolveGroundBrush(registry, *nt) != nullptr ||
+            static_cast<uint16_t>(nt->getGround()->getServerId()) !=
+                target_raw_id) {
           continue;
         }
       }
@@ -136,7 +167,8 @@ GroundFloodFillResult applyGroundFloodFill(
     Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
     const Autoborder::AutoborderEngine &engine,
     const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
-    const Brushes::DrawContext &ctx, size_t max_tiles) {
+    const Brushes::DrawContext &ctx, size_t max_tiles,
+    const Autoborder::AutoborderExperimentalConfig *experimentalConfig) {
   GroundFloodFillResult out;
   if (!ctx.brushRegistry) {
     return out;
@@ -155,6 +187,12 @@ GroundFloodFillResult applyGroundFloodFill(
                  max_tiles, start_pos.x, start_pos.y, start_pos.z);
   }
 
+  Autoborder::AutoborderExperimentalConfig floodExpCfg;
+  if (const Autoborder::AutoborderExperimentalConfig *effectiveExperimental =
+          experimentalConfig ? experimentalConfig : ctx.experimentalConfig) {
+    floodExpCfg.z_order_mode = effectiveExperimental->z_order_mode;
+  }
+
   Autoborder::PlacementIntent intent;
   intent.brush = &brush;
   intent.mode = Autoborder::PlacementMode::Draw;
@@ -162,6 +200,10 @@ GroundFloodFillResult applyGroundFloodFill(
   intent.context.modifiers &= ~Brushes::Modifiers::Alt;
   intent.context.altReplace = nullptr;
   intent.context.ownerBrushId = ctx.brushRegistry->getBrushId(&brush);
+  intent.context.experimentalConfig = &floodExpCfg;
+  intent.context.activeStrokeBrush = &brush;
+  intent.experimentalConfig = &floodExpCfg;
+  intent.skipFeathering = true;
   intent.positions = positions;
 
   history.beginOperation("Flood fill: " + brush.getName(),

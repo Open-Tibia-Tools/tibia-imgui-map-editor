@@ -18,11 +18,15 @@ struct Position;
 namespace MapEditor::Services {
 class BrushSettingsService;
 class ClientDataService;
+namespace Autoborder {
+struct AutoborderExperimentalConfig;
+} // namespace Autoborder
 } // namespace MapEditor::Services
 
 namespace MapEditor::Brushes {
 
 class BrushRegistry;
+class IBrush;
 
 // ============================================================================
 // Brush Type Enumeration
@@ -126,6 +130,9 @@ struct DrawContext {
   bool isDragging = false; // Part of a drag stroke
   bool specialAction = false; // wx-style single-tile special click behavior
   bool forcePlace = false; // Ignore blocking/duplicate checks
+  bool autoApplyOptionalBorder = false; // GroundBrush Draw only when enabled
+  bool protectWalls = false;
+  bool protectMountains = false;
   Services::BrushSettingsService *brushSettings = nullptr; // For spawn settings
   const Services::ClientDataService *clientData = nullptr;
   const BrushRegistry *brushRegistry = nullptr;
@@ -138,6 +145,9 @@ struct DrawContext {
     uint16_t replaceRawGroundId = 0;
   };
   mutable AltGroundReplaceState* altReplace = nullptr;
+  const Services::Autoborder::AutoborderExperimentalConfig *experimentalConfig =
+      nullptr;
+  const IBrush *activeStrokeBrush = nullptr;
 };
 
 // ============================================================================

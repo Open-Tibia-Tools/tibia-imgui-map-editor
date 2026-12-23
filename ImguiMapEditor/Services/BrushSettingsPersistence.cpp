@@ -15,6 +15,10 @@ constexpr const char *kBrushExactKey = "brush.exact_size";
 constexpr const char *kBrushAspectLockedKey = "brush.aspect_locked";
 constexpr const char *kPreviewBorderKey = "brush.preview_border";
 constexpr const char *kAutoBorderKey = "brush.autoborder";
+constexpr const char *kAlwaysApplyOptionalBorderKey =
+    "brush.always_apply_optional_border";
+constexpr const char *kProtectWallsKey = "brush.protect_walls";
+constexpr const char *kProtectMountainsKey = "brush.protect_mountains";
 constexpr const char *kLockDoorsKey = "brush.lock_doors";
 constexpr const char *kAutoAssignDoorIdKey = "brush.auto_assign_door_id";
 constexpr const char *kHouseBrushRemoveItemsKey =
@@ -48,6 +52,10 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
                 : normalizeAxisValue(config.get<int>(kBrushSizeYKey, 1));
   preview_border_ = config.get<bool>(kPreviewBorderKey, true);
   auto_border_ = config.get<bool>(kAutoBorderKey, true);
+  always_apply_optional_border_ =
+      config.get<bool>(kAlwaysApplyOptionalBorderKey, false);
+  protect_walls_ = config.get<bool>(kProtectWallsKey, false);
+  protect_mountains_ = config.get<bool>(kProtectMountainsKey, false);
   lock_doors_ = config.get<bool>(kLockDoorsKey, false);
   auto_assign_door_id_ = config.get<bool>(kAutoAssignDoorIdKey, true);
   house_brush_remove_items_ =
@@ -89,6 +97,9 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kBrushAspectLockedKey, aspect_locked_);
   config.set(kPreviewBorderKey, preview_border_);
   config.set(kAutoBorderKey, auto_border_);
+  config.set(kAlwaysApplyOptionalBorderKey, always_apply_optional_border_);
+  config.set(kProtectWallsKey, protect_walls_);
+  config.set(kProtectMountainsKey, protect_mountains_);
   config.set(kLockDoorsKey, lock_doors_);
   config.set(kAutoAssignDoorIdKey, auto_assign_door_id_);
   config.set(kHouseBrushRemoveItemsKey, house_brush_remove_items_);

@@ -222,6 +222,26 @@ void BrushController::continueGeometricDragStroke(const Domain::Position &pos) {
   }
   if (!geometricDragStart_.has_value()) {
     geometricDragStart_ = pos;
+    if (!strokeEraseMode_ && (strokeModifiers_ & Modifiers::Alt) != 0 &&
+        !altReplaceState_.active && map_) {
+      bool isGroundReplace = (currentBrush_->getType() == BrushType::Ground);
+      if (!isGroundReplace && currentBrush_->getType() == BrushType::Raw) {
+        if (const auto *raw = dynamic_cast<const RawBrush *>(currentBrush_)) {
+          const Domain::ItemType *type = raw->getCachedType();
+          if (!type && clientData_) {
+            type = clientData_->getItemTypeByServerId(raw->getItemId());
+          }
+          isGroundReplace = type && type->isGround();
+        }
+      }
+      if (isGroundReplace) {
+        altReplaceState_ = Types::captureAltGroundReplaceState(
+            registry_, map_->getTile(*geometricDragStart_));
+        if (previewService_) {
+          previewService_->setLatchedAltReplace(altReplaceState_);
+        }
+      }
+    }
   }
   geometricDragCurrent_ = pos;
   const auto shape = brushSettingsService_
@@ -235,8 +255,7 @@ void BrushController::continueGeometricDragStroke(const Domain::Position &pos) {
   lastStrokePos_ = pos;
 }
 
-bool BrushController::finishGeometricDragStroke(bool eraseMode,
-                                                  uint32_t modifiers) {
+bool BrushController::finishGeometricDragStroke() {
   if (previewService_) {
     previewService_->clearCustomFootprintOverride();
   }
@@ -255,11 +274,14 @@ bool BrushController::finishGeometricDragStroke(bool eraseMode,
   if (tiles.drawTiles.empty()) {
     return false;
   }
-  strokeModifiers_ = modifiers;
-  if (eraseMode) {
+  // Latch Ctrl/Alt modifiers captured at stroke start so releasing a modifier
+  // key slightly before LMB never flips Erase->Draw or Alt-Replace->Overwrite.
+  const bool latchedEraseMode = strokeEraseMode_;
+  const uint32_t latchedModifiers = strokeModifiers_;
+  if (latchedEraseMode) {
     return eraseRecordedPositions(tiles.drawTiles);
   }
-  if ((modifiers & Modifiers::Alt) != 0 && !altReplaceState_.active) {
+  if ((latchedModifiers & Modifiers::Alt) != 0 && !altReplaceState_.active) {
     bool isGroundReplace = (currentBrush_->getType() == BrushType::Ground);
     if (!isGroundReplace && currentBrush_->getType() == BrushType::Raw) {
       if (const auto *raw = dynamic_cast<const RawBrush *>(currentBrush_)) {
@@ -275,7 +297,7 @@ bool BrushController::finishGeometricDragStroke(bool eraseMode,
           registry_, map_->getTile(*geometricDragStart_));
     }
   }
-  return paintRecordedPositions(tiles.drawTiles, modifiers);
+  return paintRecordedPositions(tiles.drawTiles, latchedModifiers, false, endPos);
 }
 
 std::vector<Domain::Position>
