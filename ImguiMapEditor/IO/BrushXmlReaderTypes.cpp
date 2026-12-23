@@ -43,8 +43,22 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
   if (created || node.attribute("z-order")) {
     brush->setZOrder(node.attribute("z-order").as_int(0));
   }
+  if (const auto soloAttr = node.attribute("solo_optional")) {
+    brush->setSoloOptionalBorder(soloAttr.as_bool(false));
+  }
+  if (const auto randAttr = node.attribute("randomize")) {
+    brush->setRandomize(randAttr.as_bool(true));
+  }
 
-  for (const auto itemNode : node.children("item")) {
+  auto hasBorderItemChild = [](const pugi::xml_node &el) {
+    for (const auto c : el.children()) {
+      if (equalsIgnoreCaseAscii(c.name(), "borderitem")) return true;
+    }
+    return false;
+  };
+
+  for (const auto itemNode : node.children()) {
+    if (!equalsIgnoreCaseAscii(itemNode.name(), "item")) continue;
     const auto itemId = parseItemId(itemNode);
     if (itemId != 0) {
       brush->addGroundItem(itemId, parseChance(itemNode));
@@ -54,13 +68,28 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
   for (const auto childNode : node.children()) {
     const auto childName = std::string_view(childNode.name());
 
-    if (childName == "border") {
+    if (equalsIgnoreCaseAscii(childName, "border")) {
+      const bool hasInlineItems = hasBorderItemChild(childNode);
+      const auto idAttr = childNode.attribute("id");
+      const auto geAttr = childNode.attribute("ground_equivalent");
+      if (!hasInlineItems && !idAttr && !geAttr) {
+        spdlog::warn("[BrushXmlReader] Skipping <border> with no id, ground_equivalent, or borderitem in ground brush '{}'",
+                     name);
+        continue;
+      }
+
       GroundBrush::BorderRule rule =
           parseInlineBorderRule(childNode, *deps_.brushRegistry);
-      if (!childNode.child("borderitem")) {
-        const auto borderId = childNode.attribute("id").as_uint(0);
-        if (const auto *templateBlock =
-                deps_.brushRegistry->getBorderTemplate(borderId)) {
+      if (!hasInlineItems && idAttr) {
+        const auto borderId = idAttr.as_uint(0);
+        if (borderId != 0) {
+          const auto *templateBlock =
+              deps_.brushRegistry->getBorderTemplate(borderId);
+          if (!templateBlock) {
+            spdlog::warn("[BrushXmlReader] Unknown border template id {} in ground brush '{}'; skipping border rule",
+                         borderId, name);
+            continue;
+          }
           auto mergedBlock = *templateBlock;
           mergedBlock.setGroundEquivalent(
               childNode.attribute("ground_equivalent")
@@ -72,28 +101,59 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
         }
       }
       brush->addBorderRule(std::move(rule));
-    } else if (childName == "optional") {
-      if (childNode.attribute("ground_equivalent") || childNode.child("borderitem")) {
-        auto rule = parseInlineBorderRule(childNode, *deps_.brushRegistry);
-        brush->setOptionalBorder(std::move(rule.block),
-                                 node.attribute("solo_optional").as_bool(false));
-      } else if (const auto borderId = childNode.attribute("id").as_uint(0);
-                 const auto *templateBlock =
-                     deps_.brushRegistry->getBorderTemplate(borderId)) {
-        brush->setOptionalBorder(*templateBlock,
-                                  node.attribute("solo_optional").as_bool(false));
+    } else if (equalsIgnoreCaseAscii(childName, "optional")) {
+      if (brush->hasOptionalBorderRule()) {
+        spdlog::warn("[BrushXmlReader] Duplicate <optional> border in ground brush '{}'; replacing previous optional border",
+                     name);
       }
-    } else if (childName == "friend") {
+      const bool soloOpt = node.attribute("solo_optional")
+                               ? node.attribute("solo_optional").as_bool(false)
+                               : brush->usesSoloOptionalBorder();
+      const bool hasInlineItems = hasBorderItemChild(childNode);
+      if (hasInlineItems) {
+        auto rule = parseInlineBorderRule(childNode, *deps_.brushRegistry);
+        rule.block.setOptional(true);
+        brush->setOptionalBorder(std::move(rule.block), soloOpt);
+      } else if (const auto idAttr = childNode.attribute("id")) {
+        const auto borderId = idAttr.as_uint(0);
+        if (borderId == 0) {
+          spdlog::warn("[BrushXmlReader] Skipping <optional> with invalid template id 0 in ground brush '{}'",
+                       name);
+        } else if (const auto *templateBlock =
+                       deps_.brushRegistry->getBorderTemplate(borderId)) {
+          auto rule = parseInlineBorderRule(childNode, *deps_.brushRegistry);
+          auto mergedBlock = *templateBlock;
+          mergedBlock.setOptional(true);
+          mergedBlock.setGroundEquivalent(
+              childNode.attribute("ground_equivalent")
+                  .as_uint(templateBlock->getGroundEquivalent()));
+          for (const auto &specificCase : rule.block.getSpecificCases()) {
+            mergedBlock.addSpecificCase(specificCase);
+          }
+          brush->setOptionalBorder(std::move(mergedBlock), soloOpt);
+        } else {
+          spdlog::warn("[BrushXmlReader] Unknown optional border template id {} in ground brush '{}'",
+                       borderId, name);
+        }
+      } else if (childNode.attribute("ground_equivalent")) {
+        auto rule = parseInlineBorderRule(childNode, *deps_.brushRegistry);
+        rule.block.setOptional(true);
+        brush->setOptionalBorder(std::move(rule.block), soloOpt);
+      } else {
+        spdlog::warn("[BrushXmlReader] Skipping <optional> with no id or borderitem in ground brush '{}'",
+                     name);
+      }
+    } else if (equalsIgnoreCaseAscii(childName, "friend")) {
       if (const auto ref = readFriendOrEnemyRef(childNode); !ref.empty()) {
         brush->addFriend(ref);
       }
-    } else if (childName == "enemy") {
+    } else if (equalsIgnoreCaseAscii(childName, "enemy")) {
       if (const auto ref = readFriendOrEnemyRef(childNode); !ref.empty()) {
         brush->addEnemy(ref);
       }
-    } else if (childName == "clear_borders") {
+    } else if (equalsIgnoreCaseAscii(childName, "clear_borders")) {
       brush->clearBorderRules();
-    } else if (childName == "clear_friends") {
+    } else if (equalsIgnoreCaseAscii(childName, "clear_friends")) {
       brush->clearFriends();
     }
   }

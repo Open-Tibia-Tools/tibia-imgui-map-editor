@@ -17,7 +17,19 @@ uint32_t BorderLookupService::getBorderTypes(TileNeighbor neighbors) const noexc
   return kBorderLookupTable[static_cast<uint8_t>(neighbors)];
 }
 
-std::vector<EdgeType> BorderLookupService::unpack(uint32_t packed) noexcept {
+BorderLookupService::UnpackedEdges
+BorderLookupService::unpackFast(uint32_t packed) noexcept {
+  UnpackedEdges out{};
+  for (int i = 0; i < 4; ++i) {
+    const auto edge = static_cast<EdgeType>((packed >> (i * 8)) & 0xFFu);
+    if (edge != EdgeType::None) {
+      out.edges[out.count++] = edge;
+    }
+  }
+  return out;
+}
+
+std::vector<EdgeType> BorderLookupService::unpack(uint32_t packed) {
   return ::MapEditor::Brushes::unpackEdgeTypes(packed);
 }
 

@@ -118,6 +118,11 @@ void MaterialsXmlReader::processBordersNode(const pugi::xml_node &node,
       if (borderId == 0) {
         continue;
       }
+      if (brushRegistry_.getBorderTemplate(borderId) != nullptr) {
+        spdlog::warn("[MaterialsXmlReader] Duplicate border template id {} in {}; keeping existing",
+                     borderId, file.filename().string());
+        continue;
+      }
 
       Brushes::BorderBlock block;
       block.setGroup(borderNode.attribute("group").as_uint(0));

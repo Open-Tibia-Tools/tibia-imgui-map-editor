@@ -39,6 +39,7 @@ public:
     EdgeType alignment = EdgeType::None;
     uint16_t groundEquivalent = 0;
     bool isOptional = false;
+    uint32_t primaryTemplateId = 0;
   };
 
   BrushRegistry() noexcept;
@@ -97,6 +98,7 @@ public:
   void registerWallHateMeItem(uint16_t itemId);
   [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const noexcept;
   [[nodiscard]] bool isRegisteredBorderItem(uint16_t itemId) const;
+  [[nodiscard]] bool isOptionalBorderItem(uint16_t itemId) const;
   void registerBorderBlockMetadata(const BorderBlock &border);
   void registerBorderItemMetadata(uint16_t itemId,
                                   BorderItemMetadata metadata);

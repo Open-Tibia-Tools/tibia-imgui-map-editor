@@ -22,6 +22,10 @@ void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
     if (id == 0) {
         return;
     }
+    if (border_templates_.contains(id)) {
+        spdlog::warn("[BrushRegistry] Duplicate border template id {}; keeping existing template", id);
+        return;
+    }
 
     border.setTemplateId(id);
     registerBorderBlockMetadata(border);
@@ -47,7 +51,8 @@ void BrushRegistry::registerBorderBlockMetadata(const BorderBlock &border) {
                     .group = border.getGroup(),
                     .alignment = edge,
                     .groundEquivalent = groundEquivalent,
-                    .isOptional = border.isOptional()});
+                    .isOptional = border.isOptional(),
+                    .primaryTemplateId = border.getTemplateId()});
         }
     }
 }
@@ -64,7 +69,15 @@ void BrushRegistry::registerBorderItemMetadata(uint16_t itemId,
         return;
     }
 
-    if (it->second.group == 0 && metadata.group != 0) {
+    const bool sameOrUnassignedTemplate =
+        it->second.primaryTemplateId == 0 ||
+        metadata.primaryTemplateId == 0 ||
+        it->second.primaryTemplateId == metadata.primaryTemplateId;
+    if (it->second.primaryTemplateId == 0 && metadata.primaryTemplateId != 0) {
+        it->second.primaryTemplateId = metadata.primaryTemplateId;
+    }
+    if (sameOrUnassignedTemplate && it->second.group == 0 &&
+        metadata.group != 0) {
         it->second.group = metadata.group;
     }
     if (it->second.alignment == EdgeType::None &&
@@ -146,6 +159,31 @@ bool BrushRegistry::isRegisteredBorderItem(uint16_t itemId) const {
         if (const auto *gb = dynamic_cast<const GroundBrush *>(brush);
             gb && gb->isBorderItem(itemId)) {
             return true;
+        }
+    }
+    return false;
+}
+
+bool BrushRegistry::isOptionalBorderItem(uint16_t itemId) const {
+    if (itemId == 0) {
+        return false;
+    }
+    if (const auto *meta = getBorderItemMetadata(itemId);
+        meta && meta->isOptional) {
+        return true;
+    }
+    for (auto *brush : getBrushesForItem(itemId)) {
+        const auto *gb = dynamic_cast<const GroundBrush *>(brush);
+        if (!gb || !gb->getOptionalBorder().has_value()) {
+            continue;
+        }
+        const auto &opt = *gb->getOptionalBorder();
+        for (size_t i = 0; i < BorderBlock::kEdgeTypeCount; ++i) {
+            for (const auto &[id, _] : opt.getItems(static_cast<EdgeType>(i))) {
+                if (id == itemId) {
+                    return true;
+                }
+            }
         }
     }
     return false;

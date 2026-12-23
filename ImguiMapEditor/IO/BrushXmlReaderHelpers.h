@@ -41,6 +41,12 @@ acquireBrushForMerge(BrushRegistry &registry, const std::string &name,
       return {nullptr, false};
     }
     auto *typed = static_cast<TBrush *>(existing);
+    if constexpr (requires(TBrush *b, uint32_t id) { b->setLookId(id); }) {
+      if (const auto serverLookId = node.attribute("server_lookid").as_uint(0);
+          serverLookId != 0) {
+        typed->setLookId(serverLookId);
+      }
+    }
     if (const auto desc = parsePreviewDescriptor(node); desc.isExplicit()) {
       typed->setPreviewDescriptor(desc);
     }
@@ -62,13 +68,28 @@ inline GroundBrush::BorderRule parseInlineBorderRule(const pugi::xml_node &borde
                                               BrushRegistry &registry) {
   GroundBrush::BorderRule rule;
   const auto align = std::string_view(borderNode.attribute("align").as_string());
-  rule.outer = align.empty() || align == "outer";
+  rule.outer = !equalsIgnoreCaseAscii(align, "inner");
   rule.superBorder = borderNode.attribute("super").as_bool(false);
   rule.targetName = borderNode.attribute("to").as_string();
-  rule.targetNone = rule.targetName == "none";
+  rule.targetNone = equalsIgnoreCaseAscii(rule.targetName, "none");
   rule.block.setGroundEquivalent(borderNode.attribute("ground_equivalent").as_uint(0));
 
-  for (const auto borderItem : borderNode.children("borderitem")) {
+  auto collectEdgeVariants = [](const BorderBlock &block, EdgeType edge) {
+    std::vector<uint32_t> variants;
+    for (const auto &entry : block.getItems(edge)) {
+      const uint32_t itemId = entry.first;
+      if (itemId != 0 &&
+          std::find(variants.begin(), variants.end(), itemId) == variants.end()) {
+        variants.push_back(itemId);
+      }
+    }
+    return variants;
+  };
+
+  for (const auto borderItem : borderNode.children()) {
+    if (!equalsIgnoreCaseAscii(borderItem.name(), "borderitem")) {
+      continue;
+    }
     const auto edge = parseEdgeName(borderItem.attribute("edge").as_string());
     const auto itemId = parseItemId(borderItem);
     if (edge != EdgeType::None && itemId != 0) {
@@ -76,57 +97,84 @@ inline GroundBrush::BorderRule parseInlineBorderRule(const pugi::xml_node &borde
     }
   }
 
-  for (const auto specificNode : borderNode.children("specific")) {
+  for (const auto specificNode : borderNode.children()) {
+    if (!equalsIgnoreCaseAscii(specificNode.name(), "specific")) {
+      continue;
+    }
     SpecificCaseBlock specificCase;
     specificCase.setKeepBorder(specificNode.attribute("keep_border").as_bool(false));
+    bool hasInvalidCondition = false;
 
-    for (const auto conditionsNode : specificNode.children("conditions")) {
+    for (const auto conditionsNode : specificNode.children()) {
+      if (!equalsIgnoreCaseAscii(conditionsNode.name(), "conditions")) {
+        continue;
+      }
       for (const auto matchNode : conditionsNode.children()) {
         const auto nodeName = std::string_view(matchNode.name());
-        if (nodeName == "match_border") {
+        if (equalsIgnoreCaseAscii(nodeName, "match_border")) {
           const auto borderId = matchNode.attribute("id").as_uint(0);
           const auto edge = parseEdgeName(matchNode.attribute("edge").as_string());
-          if (const auto *templateBlock = registry.getBorderTemplate(borderId);
-              templateBlock && edge != EdgeType::None) {
-            specificCase.addMatchItem(templateBlock->getPrimaryItem(edge));
+          const auto *templateBlock = registry.getBorderTemplate(borderId);
+          auto variants = (templateBlock && edge != EdgeType::None)
+                              ? collectEdgeVariants(*templateBlock, edge)
+                              : std::vector<uint32_t>{};
+          if (variants.empty()) {
+            spdlog::warn("[BrushXmlReader] Invalid <match_border id='{}' edge='{}'> in <specific>; discarding block",
+                         borderId, matchNode.attribute("edge").as_string());
+            hasInvalidCondition = true;
+          } else {
+            specificCase.addMatchBorderVariants(std::move(variants));
           }
-        } else if (nodeName == "match_group") {
+        } else if (equalsIgnoreCaseAscii(nodeName, "match_group")) {
           const auto matchGroup = matchNode.attribute("group").as_uint(0);
           const auto edge = parseEdgeName(matchNode.attribute("edge").as_string());
-          if (matchGroup != 0 && edge != EdgeType::None) {
-            specificCase.setMatchGroup(matchGroup, edge);
+          if (matchGroup == 0 || edge == EdgeType::None) {
+            spdlog::warn("[BrushXmlReader] Invalid <match_group group='{}' edge='{}'> in <specific>; discarding block",
+                         matchGroup, matchNode.attribute("edge").as_string());
+            hasInvalidCondition = true;
+          } else {
+            specificCase.addMatchGroup(matchGroup, edge);
           }
-        } else if (nodeName == "match_item") {
-          specificCase.setMatchGroup(0, EdgeType::None);
-          specificCase.addMatchItem(matchNode.attribute("id").as_uint(0));
+        } else if (equalsIgnoreCaseAscii(nodeName, "match_item")) {
+          const auto itemId = matchNode.attribute("id").as_uint(0);
+          if (itemId == 0) {
+            spdlog::warn("[BrushXmlReader] Invalid <match_item id='0'> in <specific>; discarding block");
+            hasInvalidCondition = true;
+          } else {
+            specificCase.addMatchItem(itemId);
+          }
         }
       }
     }
 
-    for (const auto actionsNode : specificNode.children("actions")) {
+    for (const auto actionsNode : specificNode.children()) {
+      if (!equalsIgnoreCaseAscii(actionsNode.name(), "actions")) {
+        continue;
+      }
       for (const auto actionNode : actionsNode.children()) {
         const auto nodeName = std::string_view(actionNode.name());
-        if (nodeName == "replace_border") {
+        if (equalsIgnoreCaseAscii(nodeName, "replace_border")) {
           const auto borderId = actionNode.attribute("id").as_uint(0);
           const auto edge = parseEdgeName(actionNode.attribute("edge").as_string());
           const auto withId = actionNode.attribute("with").as_uint(0);
           if (const auto *templateBlock = registry.getBorderTemplate(borderId);
               templateBlock && edge != EdgeType::None && withId != 0) {
-            specificCase.setReplaceAction(templateBlock->getPrimaryItem(edge), withId);
+            specificCase.addReplaceBorderAction(
+                collectEdgeVariants(*templateBlock, edge), withId);
           }
-        } else if (nodeName == "replace_item") {
+        } else if (equalsIgnoreCaseAscii(nodeName, "replace_item")) {
           const auto toReplaceId = actionNode.attribute("id").as_uint(0);
           const auto withId = actionNode.attribute("with").as_uint(0);
           if (toReplaceId != 0 && withId != 0) {
-            specificCase.setReplaceAction(toReplaceId, withId);
+            specificCase.addReplaceAction(toReplaceId, withId);
           }
-        } else if (nodeName == "delete_borders") {
+        } else if (equalsIgnoreCaseAscii(nodeName, "delete_borders")) {
           specificCase.setDeleteAll(true);
         }
       }
     }
 
-    if (specificCase.getRequiredMatchCount() > 0) {
+    if (!hasInvalidCondition && specificCase.getRequiredMatchCount() > 0) {
       rule.block.addSpecificCase(std::move(specificCase));
     }
   }

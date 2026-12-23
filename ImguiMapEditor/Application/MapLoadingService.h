@@ -78,7 +78,7 @@ public:
 
   MapLoadingService(Services::ClientVersionRegistry &version_registry,
                     Services::ViewSettings &view_settings,
-                    Brushes::BrushRegistry &brush_registry,
+                    MapEditor::Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
                     const OtbmSettings &otbm_settings,
                     const IO::ZoneCodecRegistry *zone_codecs = nullptr);

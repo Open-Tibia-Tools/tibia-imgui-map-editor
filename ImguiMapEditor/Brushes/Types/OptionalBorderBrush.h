@@ -12,11 +12,20 @@ public:
 
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
+  [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
+                             const Domain::Position &pos,
+                             bool forcePlace) const;
+  [[nodiscard]] static bool canApplyToTile(const BrushRegistry &registry,
+                                           const Domain::ChunkedMap &map,
+                                           const Domain::Position &pos,
+                                           bool forcePlace);
   bool applyToTile(Domain::Tile &tile, BrushId ownerBrushId) const;
   bool removeFromTile(Domain::Tile &tile) const;
   void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
 
   void setBrushRegistry(const BrushRegistry *registry) { registry_ = registry; }
   [[nodiscard]] const BrushRegistry *getBrushRegistry() const noexcept {

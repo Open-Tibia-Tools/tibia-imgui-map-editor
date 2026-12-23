@@ -109,17 +109,18 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
 
   const uint32_t lookId = node.attribute("server_lookid").as_uint(0);
 
-  if (typeStr == "ground" || typeStr == "border") {
+  if (equalsIgnoreCaseAscii(typeStr, "ground") ||
+      equalsIgnoreCaseAscii(typeStr, "border")) {
     parseGroundBrush(node, name, lookId, sourceFile);
-  } else if (typeStr == "wall") {
+  } else if (equalsIgnoreCaseAscii(typeStr, "wall")) {
     parseWallBrush(node, name, lookId, sourceFile);
-  } else if (typeStr == "wall decoration") {
+  } else if (equalsIgnoreCaseAscii(typeStr, "wall decoration")) {
     parseWallDecorationBrush(node, name, lookId, sourceFile);
-  } else if (typeStr == "doodad") {
+  } else if (equalsIgnoreCaseAscii(typeStr, "doodad")) {
     parseDoodadBrush(node, name, lookId, sourceFile);
-  } else if (typeStr == "table") {
+  } else if (equalsIgnoreCaseAscii(typeStr, "table")) {
     parseTableBrush(node, name, lookId, sourceFile);
-  } else if (typeStr == "carpet") {
+  } else if (equalsIgnoreCaseAscii(typeStr, "carpet")) {
     parseCarpetBrush(node, name, lookId, sourceFile);
   } else {
     spdlog::debug("[BrushXmlReader] Unsupported brush type '{}' for '{}'",

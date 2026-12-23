@@ -72,12 +72,52 @@ void BorderBlock::addSpecificCase(SpecificCaseBlock specificCase) {
 void SpecificCaseBlock::addMatchItem(uint32_t itemId) {
   if (itemId != 0) {
     itemsToMatch_.push_back(itemId);
+    itemConditions_.push_back(ItemCondition{{itemId}});
   }
 }
 
-void SpecificCaseBlock::setReplaceAction(uint32_t toReplaceId, uint32_t withId) {
-  toReplaceId_ = toReplaceId;
-  withId_ = withId;
+void SpecificCaseBlock::addMatchBorderVariants(
+    std::vector<uint32_t> candidateIds) {
+  std::erase(candidateIds, 0u);
+  if (candidateIds.empty()) {
+    return;
+  }
+  for (uint32_t id : candidateIds) {
+    itemsToMatch_.push_back(id);
+  }
+  itemConditions_.push_back(ItemCondition{std::move(candidateIds)});
+}
+
+void SpecificCaseBlock::addMatchGroup(uint32_t matchGroup, EdgeType alignment) {
+  if (matchGroup != 0 && alignment != EdgeType::None) {
+    groupConditions_.push_back(GroupCondition{matchGroup, alignment});
+  }
+}
+
+void SpecificCaseBlock::setMatchGroup(uint32_t matchGroup, EdgeType alignment) {
+  groupConditions_.clear();
+  addMatchGroup(matchGroup, alignment);
+}
+
+void SpecificCaseBlock::addReplaceAction(uint32_t toReplaceId,
+                                         uint32_t withId) {
+  if (toReplaceId != 0 && withId != 0) {
+    replaceActions_.push_back(ReplaceAction{{toReplaceId}, withId});
+  }
+}
+
+void SpecificCaseBlock::addReplaceBorderAction(
+    std::vector<uint32_t> toReplaceIds, uint32_t withId) {
+  std::erase(toReplaceIds, 0u);
+  if (!toReplaceIds.empty() && withId != 0) {
+    replaceActions_.push_back(ReplaceAction{std::move(toReplaceIds), withId});
+  }
+}
+
+void SpecificCaseBlock::setReplaceAction(uint32_t toReplaceId,
+                                         uint32_t withId) {
+  replaceActions_.clear();
+  addReplaceAction(toReplaceId, withId);
 }
 
 } // namespace MapEditor::Brushes

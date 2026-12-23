@@ -9,6 +9,8 @@
 
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace MapEditor {
@@ -26,6 +28,21 @@ using ::MapEditor::Brushes::TileNeighbor;
  */
 class BorderLookupService {
 public:
+  struct UnpackedEdges {
+    std::array<EdgeType, 4> edges{};
+    uint8_t count = 0;
+
+    [[nodiscard]] const EdgeType *begin() const noexcept { return edges.data(); }
+    [[nodiscard]] const EdgeType *end() const noexcept {
+      return edges.data() + count;
+    }
+    [[nodiscard]] bool empty() const noexcept { return count == 0; }
+    [[nodiscard]] size_t size() const noexcept { return count; }
+    [[nodiscard]] EdgeType operator[](size_t index) const noexcept {
+      return edges[index];
+    }
+  };
+
   BorderLookupService();
 
   /**
@@ -37,11 +54,16 @@ public:
   [[nodiscard]] uint32_t getBorderTypes(TileNeighbor neighbors) const noexcept;
 
   /**
+   * Unpack border types from packed value with zero heap allocations.
+   */
+  [[nodiscard]] static UnpackedEdges unpackFast(uint32_t packed) noexcept;
+
+  /**
    * Unpack border types from packed value.
    * @param packed The packed border value
-   * @return Vector of 1-4 EdgeType values (excludes None)
+   * @return Vector of 0-4 EdgeType values (excludes None)
    */
-  static std::vector<EdgeType> unpack(uint32_t packed) noexcept;
+  static std::vector<EdgeType> unpack(uint32_t packed);
 
 };
 

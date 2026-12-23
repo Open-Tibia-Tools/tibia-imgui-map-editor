@@ -396,12 +396,6 @@ IBrush* BrushRegistry::resolveBrushForTile(const Domain::Tile& tile) const {
         }
     }
 
-    if (tile.getOptionalBorderBrushId() != InvalidBrushId) {
-        if (auto* brush = getBrushById(tile.getOptionalBorderBrushId())) {
-            return brush;
-        }
-    }
-
     for (const auto flag : {Domain::TileFlag::ProtectionZone, Domain::TileFlag::NoPvp,
                             Domain::TileFlag::NoLogout, Domain::TileFlag::PvpZone,
                             Domain::TileFlag::Refresh}) {
@@ -435,6 +429,12 @@ IBrush* BrushRegistry::resolveBrushForTile(const Domain::Tile& tile) const {
 
     if (const auto* ground = tile.getGround()) {
         if (auto* brush = getBrushForItem(ground->getServerId())) {
+            return brush;
+        }
+    }
+
+    if (tile.getOptionalBorderBrushId() != InvalidBrushId) {
+        if (auto* brush = getBrushById(tile.getOptionalBorderBrushId())) {
             return brush;
         }
     }

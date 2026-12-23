@@ -20,32 +20,69 @@ namespace MapEditor::Brushes {
  */
 class SpecificCaseBlock {
 public:
+  struct GroupCondition {
+    uint32_t group = 0;
+    EdgeType alignment = EdgeType::None;
+  };
+
+  struct ItemCondition {
+    std::vector<uint32_t> candidateIds;
+  };
+
+  struct ReplaceAction {
+    std::vector<uint32_t> toReplaceIds;
+    uint32_t withId = 0;
+  };
+
   void addMatchItem(uint32_t itemId);
-  void setMatchGroup(uint32_t matchGroup, EdgeType alignment) {
-    matchGroup_ = matchGroup;
-    groupMatchAlignment_ = alignment;
-  }
+  void addMatchBorderVariants(std::vector<uint32_t> candidateIds);
+  void addMatchGroup(uint32_t matchGroup, EdgeType alignment);
+  void setMatchGroup(uint32_t matchGroup, EdgeType alignment);
+  void addReplaceAction(uint32_t toReplaceId, uint32_t withId);
+  void addReplaceBorderAction(std::vector<uint32_t> toReplaceIds,
+                              uint32_t withId);
   void setReplaceAction(uint32_t toReplaceId, uint32_t withId);
   void setDeleteAll(bool value) { deleteAll_ = value; }
   void setKeepBorder(bool value) { keepBorder_ = value; }
 
   const std::vector<uint32_t> &getItemsToMatch() const { return itemsToMatch_; }
-  uint32_t getMatchGroup() const { return matchGroup_; }
-  EdgeType getGroupMatchAlignment() const { return groupMatchAlignment_; }
-  size_t getRequiredMatchCount() const {
-    return itemsToMatch_.size() + (matchGroup_ != 0 ? 1u : 0u);
+  const std::vector<ItemCondition> &getItemConditions() const {
+    return itemConditions_;
   }
-  uint32_t getToReplaceId() const { return toReplaceId_; }
-  uint32_t getWithId() const { return withId_; }
+  const std::vector<GroupCondition> &getGroupConditions() const {
+    return groupConditions_;
+  }
+  const std::vector<ReplaceAction> &getReplaceActions() const {
+    return replaceActions_;
+  }
+  uint32_t getMatchGroup() const {
+    return groupConditions_.empty() ? 0u : groupConditions_.front().group;
+  }
+  EdgeType getGroupMatchAlignment() const {
+    return groupConditions_.empty() ? EdgeType::None
+                                    : groupConditions_.front().alignment;
+  }
+  size_t getRequiredMatchCount() const {
+    return itemConditions_.size() + groupConditions_.size();
+  }
+  uint32_t getToReplaceId() const {
+    if (replaceActions_.empty() ||
+        replaceActions_.front().toReplaceIds.empty()) {
+      return 0;
+    }
+    return replaceActions_.front().toReplaceIds.front();
+  }
+  uint32_t getWithId() const {
+    return replaceActions_.empty() ? 0u : replaceActions_.front().withId;
+  }
   bool isDeleteAll() const { return deleteAll_; }
   bool keepBorder() const { return keepBorder_; }
 
 private:
   std::vector<uint32_t> itemsToMatch_;
-  uint32_t matchGroup_ = 0;
-  EdgeType groupMatchAlignment_ = EdgeType::None;
-  uint32_t toReplaceId_ = 0;
-  uint32_t withId_ = 0;
+  std::vector<ItemCondition> itemConditions_;
+  std::vector<GroupCondition> groupConditions_;
+  std::vector<ReplaceAction> replaceActions_;
   bool deleteAll_ = false;
   bool keepBorder_ = false;
 };

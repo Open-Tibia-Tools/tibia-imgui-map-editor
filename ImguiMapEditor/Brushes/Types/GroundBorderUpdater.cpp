@@ -1,44 +1,50 @@
 #include "GroundBrush.h"
 
 #include "Brushes/BrushRegistry.h"
-#include "BrushUtils.h"
-#include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/Enums/BrushEnums.h"
-#include "Services/Brushes/BorderLookupService.h"
-#include "Services/ClientDataService.h"
+#include "BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "GroundBorderEnhancements.h"
+#include "OptionalBorderBrush.h"
+#include "Services/Autoborder/AutoborderExperimentalConfig.h"
+#include "Services/Brushes/BorderLookupService.h"
+#include "Services/ClientDataService.h"
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <optional>
 #include <ranges>
+#include <tuple>
 
 namespace MapEditor::Brushes {
 
 namespace {
 
-struct NeighborState {
-    bool visited = false;
-    const GroundBrush *brush = nullptr;
-    bool blocksBorder = false;
+constexpr int kForceOnTopZOrder = 1000000;
+constexpr int kForceUnderneathZOrder = std::numeric_limits<int>::min() + 1;
+
+struct NeighborOffset {
+  int dx;
+  int dy;
+  TileNeighbor bit;
 };
 
-struct BorderCluster {
-    TileNeighbor alignment = TileNeighbor::None;
-    int zOrder = 0;
-    const BorderBlock *block = nullptr;
-    const GroundBrush *ownerBrush = nullptr;
+struct NeighborState {
+  bool visited = false;
+  const GroundBrush *brush = nullptr;
+  bool blocksBorder = false;
 };
 
 struct ResolvedBorderRule {
-    const BorderBlock *block = nullptr;
-    const GroundBrush *ownerBrush = nullptr;
-    int zOrder = 0;
+  const BorderBlock *block = nullptr;
+  const GroundBrush *ownerBrush = nullptr;
+  int zOrder = 0;
 };
 
-constexpr std::array<std::tuple<int, int, TileNeighbor>, 8> kNeighborOffsets{{
+constexpr std::array<NeighborOffset, 8> kNeighborOffsets{{
     {-1, -1, TileNeighbor::Northwest},
     {0, -1, TileNeighbor::North},
     {1, -1, TileNeighbor::Northeast},
@@ -49,286 +55,266 @@ constexpr std::array<std::tuple<int, int, TileNeighbor>, 8> kNeighborOffsets{{
     {1, 1, TileNeighbor::Southeast},
 }};
 
+bool hasBorderRule(const GroundBrush *brush, bool outerRule) {
+  return brush &&
+         std::ranges::any_of(brush->getBorderRules(),
+                             [outerRule](const GroundBrush::BorderRule &r) {
+                               return r.outer == outerRule;
+                             });
+}
+
+bool hasZilchBorderRule(const GroundBrush *brush, bool outerRule) {
+  return brush &&
+         std::ranges::any_of(brush->getBorderRules(),
+                             [outerRule](const GroundBrush::BorderRule &r) {
+                               return r.outer == outerRule && r.targetNone;
+                             });
+}
+
+const GroundBrush::BorderRule *findRule(const GroundBrush *brush,
+                                        bool outerRule,
+                                        const GroundBrush *other) {
+  if (!brush) {
+    return nullptr;
+  }
+  for (const auto &rule : brush->getBorderRules()) {
+    if (rule.outer != outerRule) {
+      continue;
+    }
+    if (!other) {
+      if (rule.targetNone) {
+        return &rule;
+      }
+      continue;
+    }
+    if (rule.targetNone) {
+      continue;
+    }
+    const auto &targetName = rule.normalizedTargetName;
+    if (targetName.empty() || targetName == other->getNormalizedName() ||
+        targetName == "all") {
+      return &rule;
+    }
+  }
+  return nullptr;
+}
+
+int effectiveZOrder(
+    const GroundBrush *brush,
+    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const DrawContext *ctx) noexcept {
+  if (!brush) {
+    return 0;
+  }
+  if (expCfg && ctx && ctx->activeStrokeBrush == brush) {
+    using Mode = Services::Autoborder::ZOrderOverrideMode;
+    if (expCfg->z_order_mode == Mode::ForceActiveBrushOnTop) {
+      return kForceOnTopZOrder;
+    }
+    if (expCfg->z_order_mode == Mode::ForceActiveBrushUnderneath) {
+      return kForceUnderneathZOrder;
+    }
+  }
+  return brush->getZOrder();
+}
+
+bool neighborBeatsCenterZ(
+    const GroundBrush *centerBrush, const GroundBrush *neighborBrush,
+    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const DrawContext *ctx) noexcept {
+  return effectiveZOrder(centerBrush, expCfg, ctx) <
+         effectiveZOrder(neighborBrush, expCfg, ctx);
+}
+
+std::optional<ResolvedBorderRule> resolveRuleTo(
+    const GroundBrush *centerBrush, const GroundBrush *neighborBrush,
+    const Services::Autoborder::AutoborderExperimentalConfig *expCfg,
+    const DrawContext *ctx) {
+  if (!centerBrush) {
+    if (neighborBrush && hasZilchBorderRule(neighborBrush, true)) {
+      if (const auto *rule = findRule(neighborBrush, true, nullptr)) {
+        return ResolvedBorderRule{&rule->block, neighborBrush,
+                                  effectiveZOrder(neighborBrush, expCfg, ctx)};
+      }
+    }
+    return std::nullopt;
+  }
+  if (!neighborBrush) {
+    if (!hasZilchBorderRule(centerBrush, false)) {
+      return std::nullopt;
+    }
+    if (const auto *rule = findRule(centerBrush, false, nullptr)) {
+      return ResolvedBorderRule{&rule->block, centerBrush, kVoidInnerZOrder};
+    }
+    return std::nullopt;
+  }
+  const int neighborEffZ = effectiveZOrder(neighborBrush, expCfg, ctx);
+  if (neighborBeatsCenterZ(centerBrush, neighborBrush, expCfg, ctx) &&
+      hasBorderRule(neighborBrush, true)) {
+    if (const auto *inner = findRule(centerBrush, false, neighborBrush)) {
+      return ResolvedBorderRule{&inner->block, centerBrush, neighborEffZ};
+    }
+    if (const auto *outer = findRule(neighborBrush, true, centerBrush)) {
+      return ResolvedBorderRule{&outer->block, neighborBrush, neighborEffZ};
+    }
+    return std::nullopt;
+  }
+  if (const auto *inner = findRule(centerBrush, false, neighborBrush)) {
+    return ResolvedBorderRule{&inner->block, centerBrush, neighborEffZ};
+  }
+  return std::nullopt;
+}
+
+void appendCluster(std::vector<GroundBorderCluster> &clusters,
+                   TileNeighbor alignment, int zOrder, const BorderBlock *block,
+                   const GroundBrush *ownerBrush) {
+  if (alignment == TileNeighbor::None || !block) {
+    return;
+  }
+
+  const uint32_t templateId = block->getTemplateId();
+  if (auto it = std::ranges::find_if(
+          clusters,
+          [block, templateId](const GroundBorderCluster &cluster) {
+            return (templateId != 0 && cluster.block &&
+                    cluster.block->getTemplateId() == templateId) ||
+                   cluster.block == block;
+          });
+      it != clusters.end()) {
+    it->alignment |= alignment;
+    const bool hasSource = std::ranges::any_of(
+        it->sourceBlocks, [block, ownerBrush](const GroundBorderClusterSource &src) {
+          return src.block == block && src.ownerBrush == ownerBrush;
+        });
+    if (!hasSource) {
+      it->sourceBlocks.push_back({block, ownerBrush});
+    }
+    // Symmetric void-merge: preserve non-void zOrder, block, and ownerBrush together.
+    if (it->zOrder == kVoidInnerZOrder && zOrder != kVoidInnerZOrder) {
+      it->zOrder = zOrder;
+      it->block = block;
+      if (ownerBrush) {
+        it->ownerBrush = ownerBrush;
+      }
+    } else if (zOrder != kVoidInnerZOrder && zOrder > it->zOrder) {
+      it->zOrder = zOrder;
+      it->block = block;
+      if (ownerBrush) {
+        it->ownerBrush = ownerBrush;
+      }
+    }
+    return;
+  }
+
+  GroundBorderCluster cluster;
+  cluster.alignment = alignment;
+  cluster.zOrder = zOrder;
+  cluster.block = block;
+  cluster.ownerBrush = ownerBrush;
+  cluster.sourceBlocks.push_back({block, ownerBrush});
+  clusters.push_back(std::move(cluster));
+}
+
+void setItemIdPreservingOwner(const BrushRegistry &registry, Domain::Tile &tile,
+                              Domain::Item *item, uint16_t itemId) {
+  if (!item || itemId == 0) {
+    return;
+  }
+  item->setServerId(itemId);
+  if (const auto *cd = registry.getClientDataService()) {
+    if (const auto *t = cd->getItemTypeByServerId(itemId)) {
+      item->setType(t);
+      item->setClientId(t->client_id);
+    }
+  }
+  tile.markDirty();
+}
+
 } // namespace
 
-void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
-                                    Domain::Tile &tile,
-                                    std::mt19937 *rng) const {
+void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
+                                    std::mt19937 *rng,
+                                    const DrawContext *ctx) const {
+  const auto *expCfg = ctx ? ctx->experimentalConfig : nullptr;
   const auto pos = tile.getPosition();
   const auto *borderBrush = GroundBrush::resolveGroundBrush(registry_, tile);
   const bool unbrushedGround = tile.hasGround() && !borderBrush;
+
+  // Clean stale borders before unbrushedGround early return.
+  tile.removeItemsIf([this](const Domain::Item *item) {
+    return item && registry_.isRegisteredBorderItem(
+                       static_cast<uint16_t>(item->getServerId()));
+  });
+
+  if (!tile.hasOptionalBorder() && ctx && ctx->autoApplyOptionalBorder &&
+      tile.hasGround() &&
+      (!borderBrush || !borderBrush->hasOptionalBorderRule()) &&
+      OptionalBorderBrush::canApplyToTile(registry_, map, pos, false)) {
+    tile.setOptionalBorder(true);
+    tile.markDirty();
+  }
+
   if (unbrushedGround && !tile.hasOptionalBorder()) {
     return;
   }
 
-  const auto isBorderItemOnAnyBrush = [this](uint16_t itemId) {
-    for (auto *b : registry_.getBrushesForItem(itemId)) {
-      if (const auto *gb = dynamic_cast<const GroundBrush *>(b);
-          gb && gb->isBorderItem(itemId)) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const auto resolveTypeById = [this](uint16_t itemId) -> const Domain::ItemType * {
-    const auto *cd = registry_.getClientDataService();
-    return cd ? cd->getItemTypeByServerId(itemId) : nullptr;
-  };
-  const auto resolveItemType = [&](const Domain::Item *item) -> const Domain::ItemType * {
-    if (!item) return nullptr;
-    if (const auto *t = item->getType()) return t;
-    return resolveTypeById(item->getServerId());
-  };
-  const auto getBorderBaseGroundId = [&](const Domain::Item *item) -> uint16_t {
-    const auto *t = resolveItemType(item);
-    return (t && t->isGround()) ? t->border_base_ground_id : uint16_t{0};
-  };
-  const auto setItemIdPreservingOwner = [&](Domain::Item *item, uint16_t itemId) {
-    if (!item || itemId == 0) return;
-    item->setServerId(itemId);
-    if (const auto *t = resolveTypeById(itemId)) {
-      item->setType(t);
-      item->setClientId(t->client_id);
-    }
-  };
-  const auto makeBorderCtx = [&](const GroundBrush *ownerBrush) {
-    DrawContext borderCtx;
-    borderCtx.clientData = registry_.getClientDataService();
-    borderCtx.brushRegistry = &registry_;
-    borderCtx.ownerBrushId = registry_.getBrushId(ownerBrush);
-    return borderCtx;
-  };
-
-  tile.removeItemsIf([&](const Domain::Item *item) {
-    return item && isBorderItemOnAnyBrush(static_cast<uint16_t>(item->getServerId()));
-  });
-
-  // Reset ground-equivalent border variants (e.g. 364 -> 101) before recalculating.
   if (auto *ground = tile.getGround(); ground && !ground->isInvalidOtbmItem()) {
-    if (const uint16_t baseId = getBorderBaseGroundId(ground); baseId != 0) {
-      setItemIdPreservingOwner(ground, baseId);
+    if (const uint16_t baseId = resolveBorderBaseGroundId(registry_, ground);
+        baseId != 0) {
+      setItemIdPreservingOwner(registry_, tile, ground, baseId);
     }
   }
 
-  const auto hasBorderRule = [](const GroundBrush *brush, bool outerRule) {
-    return brush && std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &r) { return r.outer == outerRule; });
-  };
-  const auto hasZilchBorderRule = [](const GroundBrush *brush, bool outerRule) {
-    return brush && std::ranges::any_of(brush->borderRules_, [outerRule](const BorderRule &r) { return r.outer == outerRule && r.targetNone; });
-  };
-  const auto findRule = [](const GroundBrush *brush, bool outerRule,
-                           const GroundBrush *other) -> const BorderRule * {
-    if (!brush) return nullptr;
-    const auto otherName = other ? GroundBrush::normalizeName(other->getName()) : std::string{};
-    for (const auto &rule : brush->borderRules_) {
-      if (rule.outer != outerRule) continue;
-      if (!other) {
-        if (rule.targetNone) return &rule;
-        continue;
-      }
-      if (rule.targetNone) continue;
-      const auto targetName = GroundBrush::normalizeName(rule.targetName);
-      if (targetName.empty() || targetName == otherName || targetName == "all") return &rule;
-    }
-    return nullptr;
-  };
-
-  const auto resolveRuleTo = [&](const GroundBrush *centerBrush,
-                                  const GroundBrush *neighborBrush)
-      -> std::optional<ResolvedBorderRule> {
-    if (!centerBrush) {
-      if (neighborBrush && hasZilchBorderRule(neighborBrush, true)) {
-        if (const auto *rule = findRule(neighborBrush, true, nullptr)) {
-          return ResolvedBorderRule{
-              .block = &rule->block,
-              .ownerBrush = neighborBrush,
-              .zOrder = neighborBrush->getZOrder(),
-          };
-        }
-      }
-      return std::nullopt;
-    }
-
-    if (!neighborBrush) {
-      if (!hasZilchBorderRule(centerBrush, false)) {
-        return std::nullopt;
-      }
-      if (const auto *rule = findRule(centerBrush, false, nullptr)) {
-        return ResolvedBorderRule{
-            .block = &rule->block,
-            .ownerBrush = centerBrush,
-            .zOrder = -1000,
-        };
-      }
-      return std::nullopt;
-    }
-
-    if (centerBrush->getZOrder() < neighborBrush->getZOrder() &&
-        hasBorderRule(neighborBrush, true)) {
-      if (const auto *centerInnerRule =
-              findRule(centerBrush, false, neighborBrush)) {
-        return ResolvedBorderRule{
-            .block = &centerInnerRule->block,
-            .ownerBrush = centerBrush,
-            .zOrder = neighborBrush->getZOrder(),
-        };
-      }
-
-      if (const auto *neighborOuterRule =
-              findRule(neighborBrush, true, centerBrush)) {
-        return ResolvedBorderRule{
-            .block = &neighborOuterRule->block,
-            .ownerBrush = neighborBrush,
-            .zOrder = neighborBrush->getZOrder(),
-        };
-      }
-
-      return std::nullopt;
-    }
-
-    if (const auto *centerInnerRule =
-            findRule(centerBrush, false, neighborBrush)) {
-      return ResolvedBorderRule{
-          .block = &centerInnerRule->block,
-          .ownerBrush = centerBrush,
-          .zOrder = neighborBrush->getZOrder(),
-      };
-    }
-
-    return std::nullopt;
-  };
-
-  const auto appendCluster = [](std::vector<BorderCluster> &clusters,
-                                TileNeighbor alignment, int zOrder,
-                                const BorderBlock *block,
-                                const GroundBrush *ownerBrush) {
-    if (alignment == TileNeighbor::None || !block) {
-      return;
-    }
-
-    const uint32_t templateId = block->getTemplateId();
-    if (auto it = std::ranges::find_if(
-            clusters,
-            [block, templateId](const BorderCluster &cluster) {
-              return (templateId != 0 && cluster.block &&
-                      cluster.block->getTemplateId() == templateId) ||
-                     cluster.block == block;
-            });
-        it != clusters.end()) {
-      it->alignment |= alignment;
-      if (it->zOrder != -1000 && zOrder != -1000) {
-        it->zOrder = std::max(it->zOrder, zOrder);
-      }
-      return;
-    }
-
-    clusters.push_back(BorderCluster{
-        .alignment = alignment,
-        .zOrder = zOrder,
-        .block = block,
-        .ownerBrush = ownerBrush,
-    });
-  };
-
-  const auto addEdgeItems = [&](const BorderBlock &block, EdgeType edge,
-                                const GroundBrush *ownerBrush) {
-    if (!block.hasItemsFor(edge)) return false;
-    const auto itemId = static_cast<uint16_t>(
-        block.getRandomItem(edge, rng ? *rng : registry_.getRng()));
-    if (itemId == 0) return false;
-
-    // Ground-equivalent border variants replace tile->ground instead of stacking.
-    if (auto *ground = tile.getGround(); ground && !ground->isInvalidOtbmItem()) {
-      const auto *borderType = resolveTypeById(itemId);
-      const uint16_t borderBaseId =
-          (borderType && borderType->isGround()) ? borderType->border_base_ground_id : uint16_t{0};
-      if (borderBaseId != 0 &&
-          (ground->getServerId() == borderBaseId || getBorderBaseGroundId(ground) == borderBaseId)) {
-        setItemIdPreservingOwner(ground, itemId);
-        return true;
-      }
-    }
-
-    tile.insertItem(0, Types::createTypedItem(makeBorderCtx(ownerBrush), itemId));
-    return true;
-  };
-
-  const auto addEdgeWithFallback = [&](const BorderBlock &block, EdgeType edge,
-                                       const GroundBrush *ownerBrush) {
-    if (addEdgeItems(block, edge, ownerBrush)) return;
-    static constexpr std::array<std::tuple<EdgeType, EdgeType, EdgeType>, 4> kFallbacks{{
-        {EdgeType::DNW, EdgeType::W, EdgeType::N},
-        {EdgeType::DNE, EdgeType::E, EdgeType::N},
-        {EdgeType::DSW, EdgeType::S, EdgeType::W},
-        {EdgeType::DSE, EdgeType::S, EdgeType::E},
-    }};
-    for (const auto &[diag, h1, h2] : kFallbacks) {
-      if (edge == diag) {
-        if (block.hasItemsFor(h1)) {
-          addEdgeItems(block, h1, ownerBrush);
-        }
-        if (block.hasItemsFor(h2)) {
-          addEdgeItems(block, h2, ownerBrush);
-        }
-        return;
-      }
-    }
-  };
-
-  std::array<NeighborState, kNeighborOffsets.size()> neighbors {};
-  for (size_t index = 0; index < kNeighborOffsets.size(); ++index) {
-    const auto &[dx, dy, _] = kNeighborOffsets[index];
-    const auto *neighborTile = map.getTile(pos.x + dx, pos.y + dy, pos.z);
+  std::array<NeighborState, kNeighborOffsets.size()> neighbors{};
+  for (size_t i = 0; i < kNeighborOffsets.size(); ++i) {
+    const auto &off = kNeighborOffsets[i];
+    const auto *neighborTile = map.getTile(pos.x + off.dx, pos.y + off.dy, pos.z);
     if (!neighborTile) {
       continue;
     }
-
-    neighbors[index].brush = GroundBrush::resolveGroundBrush(registry_, *neighborTile);
-    neighbors[index].blocksBorder =
-        neighborTile->hasGround() && !neighbors[index].brush;
+    neighbors[i].brush = GroundBrush::resolveGroundBrush(registry_, *neighborTile);
+    neighbors[i].blocksBorder =
+        neighborTile->hasGround() && !neighbors[i].brush;
   }
 
-  std::vector<BorderCluster> clusters;
+  std::vector<GroundBorderCluster> clusters;
   clusters.reserve(8);
-
   bool addedOptionalCluster = false;
-  for (size_t index = 0; index < neighbors.size(); ++index) {
-    if (neighbors[index].visited) {
+
+  for (size_t i = 0; i < neighbors.size(); ++i) {
+    if (neighbors[i].visited) {
+      continue;
+    }
+    if (neighbors[i].blocksBorder) {
+      neighbors[i].visited = true;
       continue;
     }
 
-    if (neighbors[index].blocksBorder) {
-      neighbors[index].visited = true;
-      continue;
-    }
-
-    const auto *other = neighbors[index].brush;
+    const auto *other = neighbors[i].brush;
     TileNeighbor alignment = TileNeighbor::None;
-    for (size_t probe = index; probe < neighbors.size(); ++probe) {
-      if (!neighbors[probe].visited && !neighbors[probe].blocksBorder &&
-          neighbors[probe].brush == other) {
-        neighbors[probe].visited = true;
-        alignment |= std::get<2>(kNeighborOffsets[probe]);
+    for (size_t j = i; j < neighbors.size(); ++j) {
+      if (!neighbors[j].visited && !neighbors[j].blocksBorder &&
+          neighbors[j].brush == other) {
+        neighbors[j].visited = true;
+        alignment |= kNeighborOffsets[j].bit;
       }
     }
 
-    if (alignment == TileNeighbor::None) {
-      continue;
-    }
-
-    if (other == borderBrush) {
+    if (alignment == TileNeighbor::None || other == borderBrush) {
       continue;
     }
 
     if (other) {
-      bool onlyOptionalBorder = false;
-      if (borderBrush &&
+      bool onlyOptional = false;
+      const bool hostile =
+          borderBrush &&
+          (other->isEnemyOf(borderBrush) || borderBrush->isEnemyOf(other));
+      if (borderBrush && !hostile &&
           (other->connectsTo(borderBrush) || borderBrush->connectsTo(other))) {
         if (!other->hasOptionalBorderRule()) {
           continue;
         }
-        onlyOptionalBorder = true;
+        onlyOptional = true;
       }
 
       if (tile.hasOptionalBorder() && other->optionalBorder_) {
@@ -336,18 +322,19 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
                       &*other->optionalBorder_, other);
         addedOptionalCluster = true;
         if (other->usesSoloOptionalBorder()) {
-          onlyOptionalBorder = true;
+          onlyOptional = true;
         }
       }
 
-      if (onlyOptionalBorder || unbrushedGround) {
+      if (onlyOptional || unbrushedGround) {
         continue;
       }
     } else if (unbrushedGround) {
       continue;
     }
 
-    if (const auto resolved = resolveRuleTo(borderBrush, other)) {
+    if (const auto resolved =
+            resolveRuleTo(borderBrush, other, expCfg, ctx)) {
       appendCluster(clusters, alignment, resolved->zOrder, resolved->block,
                     resolved->ownerBrush);
     }
@@ -359,32 +346,128 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map,
     tile.markDirty();
   }
 
-  std::ranges::sort(clusters, [](const BorderCluster &lhs,
-                                 const BorderCluster &rhs) {
-    return lhs.zOrder < rhs.zOrder;
-  });
+  using ZMode = Services::Autoborder::ZOrderOverrideMode;
+  const IBrush *activeBrush =
+      (expCfg && expCfg->z_order_mode == ZMode::ForceActiveBrushOnTop && ctx)
+          ? ctx->activeStrokeBrush
+          : nullptr;
+
+  std::ranges::stable_sort(
+      clusters, [this, activeBrush](const GroundBorderCluster &lhs,
+                                    const GroundBorderCluster &rhs) {
+        if (lhs.zOrder != rhs.zOrder) {
+          return lhs.zOrder < rhs.zOrder;
+        }
+        if (activeBrush) {
+          const bool lhsActive = (lhs.ownerBrush == activeBrush);
+          const bool rhsActive = (rhs.ownerBrush == activeBrush);
+          if (lhsActive != rhsActive) {
+            return !lhsActive && rhsActive;
+          }
+        }
+        const uint32_t lhsTpl = lhs.block ? lhs.block->getTemplateId() : 0u;
+        const uint32_t rhsTpl = rhs.block ? rhs.block->getTemplateId() : 0u;
+        if (lhsTpl != rhsTpl) {
+          return lhsTpl < rhsTpl;
+        }
+        return registry_.getBrushId(lhs.ownerBrush) <
+               registry_.getBrushId(rhs.ownerBrush);
+      });
+
+  applySmartBorderClusterEnhancements(clusters);
 
   std::vector<SpecificCaseWorkItem> specificCases;
   for (const auto &cluster : clusters) {
-    if (!cluster.block) {
-      continue;
-    }
-    for (const auto &specificCase : cluster.block->getSpecificCases()) {
-      const bool alreadyQueued = std::ranges::any_of(
-          specificCases, [&specificCase](const SpecificCaseWorkItem &item) {
-            return item.specificCase == &specificCase;
-          });
-      if (!alreadyQueued) {
-        specificCases.push_back(
-            {.specificCase = &specificCase, .ownerBrush = cluster.ownerBrush});
+    for (const auto &src : cluster.sourceBlocks) {
+      if (!src.block) {
+        continue;
+      }
+      const GroundBrush *srcOwner = src.ownerBrush ? src.ownerBrush : cluster.ownerBrush;
+      for (const auto &sc : src.block->getSpecificCases()) {
+        if (std::ranges::none_of(specificCases, [&sc](const SpecificCaseWorkItem &w) {
+              return w.specificCase == &sc;
+            })) {
+          specificCases.push_back({&sc, srcOwner});
+        }
       }
     }
   }
 
+  std::array<uint16_t, 32> emittedIds{};
+  uint8_t emittedCount = 0;
+  auto addEdgeItems = [&](const BorderBlock &block, EdgeType edge,
+                          const GroundBrush *ownerBrush, bool dedupe) -> bool {
+    if (!block.hasItemsFor(edge)) {
+      return false;
+    }
+    const auto itemId = static_cast<uint16_t>(
+        block.getRandomItem(edge, rng ? *rng : registry_.getRng()));
+    if (itemId == 0) {
+      return false;
+    }
+    if (dedupe &&
+        std::find(emittedIds.begin(), emittedIds.begin() + emittedCount,
+                  itemId) != emittedIds.begin() + emittedCount) {
+      return true;
+    }
+
+    if (auto *ground = tile.getGround(); ground && !ground->isInvalidOtbmItem()) {
+      const uint16_t baseId = resolveBorderBaseGroundId(registry_, itemId);
+      if (baseId != 0 &&
+          (ground->getServerId() == baseId ||
+           resolveBorderBaseGroundId(registry_, ground) == baseId)) {
+        setItemIdPreservingOwner(registry_, tile, ground, itemId);
+        if (emittedCount < emittedIds.size()) emittedIds[emittedCount++] = itemId;
+        return true;
+      }
+    }
+
+    DrawContext borderCtx;
+    borderCtx.clientData = registry_.getClientDataService();
+    borderCtx.brushRegistry = &registry_;
+    borderCtx.ownerBrushId = registry_.getBrushId(ownerBrush);
+    tile.insertItem(0, Types::createTypedItem(borderCtx, itemId));
+    if (emittedCount < emittedIds.size()) emittedIds[emittedCount++] = itemId;
+    return true;
+  };
+
+  auto addEdgeWithFallback = [&](const BorderBlock &block, EdgeType edge,
+                                 const GroundBrush *ownerBrush) {
+    if (addEdgeItems(block, edge, ownerBrush, false)) {
+      return;
+    }
+    static constexpr std::array<std::tuple<EdgeType, EdgeType, EdgeType>, 4>
+        kFallbacks{{
+            {EdgeType::DNW, EdgeType::W, EdgeType::N},
+            {EdgeType::DNE, EdgeType::E, EdgeType::N},
+            {EdgeType::DSW, EdgeType::S, EdgeType::W},
+            {EdgeType::DSE, EdgeType::S, EdgeType::E},
+        }};
+    for (const auto &[diag, h1, h2] : kFallbacks) {
+      if (edge == diag) {
+        if (block.hasItemsFor(h1)) addEdgeItems(block, h1, ownerBrush, true);
+        if (block.hasItemsFor(h2)) addEdgeItems(block, h2, ownerBrush, true);
+        return;
+      }
+    }
+  };
+
   const Services::Brushes::BorderLookupService borderLookupService;
   for (auto it = clusters.rbegin(); it != clusters.rend(); ++it) {
+    std::array<EdgeType, 4> curvedEdges{};
+    uint8_t curvedCount = 0;
+    if (tryResolveCurvedNarrowEdges(*it->block, it->alignment, curvedEdges,
+                                    curvedCount,
+                                    registry_.getClientDataService(),
+                                    it->ownerBrush, it->sourceBlocks)) {
+      for (uint8_t ei = 0; ei < curvedCount; ++ei) {
+        addEdgeWithFallback(*it->block, curvedEdges[ei], it->ownerBrush);
+      }
+      continue;
+    }
     const auto packed = borderLookupService.getBorderTypes(it->alignment);
-    for (const auto edge : Services::Brushes::BorderLookupService::unpack(packed)) {
+    for (const auto edge :
+         Services::Brushes::BorderLookupService::unpackFast(packed)) {
       addEdgeWithFallback(*it->block, edge, it->ownerBrush);
     }
   }

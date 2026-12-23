@@ -16,6 +16,30 @@
 namespace MapEditor {
 namespace Services {
 
+namespace {
+
+size_t reconstructOptionalBorderFlags(
+    Domain::ChunkedMap &map,
+    const ::MapEditor::Brushes::BrushRegistry &registry) {
+  size_t reconstructed = 0;
+  map.forEachTileMutable([&](Domain::Tile *tile) {
+    if (!tile || tile->hasOptionalBorder()) {
+      return;
+    }
+    for (const auto &item : tile->getItems()) {
+      if (item && registry.isOptionalBorderItem(
+                      static_cast<uint16_t>(item->getServerId()))) {
+        tile->setOptionalBorder(true);
+        ++reconstructed;
+        break;
+      }
+    }
+  });
+  return reconstructed;
+}
+
+} // namespace
+
 MapLoadingService::MapLoadingService(ClientVersionRegistry &version_registry,
                                      ViewSettings &view_settings,
                                      ::MapEditor::Brushes::BrushRegistry &brush_registry,
@@ -137,6 +161,13 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *current_map_, result.warnings);
 
+  if (const size_t opt_count =
+          reconstructOptionalBorderFlags(*current_map_, brush_registry_);
+      opt_count > 0) {
+    spdlog::debug("[MapLoadingService] Reconstructed optional border flags on {} tiles",
+                  opt_count);
+  }
+
   // Cache sprites for performance
   if (client_data_service_ && sprite_manager_) {
     size_t cached =
@@ -241,6 +272,13 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *loaded_map, result.warnings);
 
+  if (const size_t opt_count =
+          reconstructOptionalBorderFlags(*loaded_map, brush_registry_);
+      opt_count > 0) {
+    spdlog::debug("[MapLoadingService] Reconstructed optional border flags on {} tiles",
+                  opt_count);
+  }
+
   spdlog::info("Map loaded: {} tiles, version {}", otbm_result.tile_count,
                map_version.client_version);
 
@@ -286,6 +324,13 @@ MapLoadingService::loadSecMapCore(const std::filesystem::path &directory,
   }
 
   current_map_->setName(directory.filename().string());
+
+  if (const size_t opt_count =
+          reconstructOptionalBorderFlags(*current_map_, brush_registry_);
+      opt_count > 0) {
+    spdlog::debug("[MapLoadingService] Reconstructed optional border flags on {} SEC tiles",
+                  opt_count);
+  }
 
   result.camera_center = findCameraCenter();
   result.map = std::move(current_map_);
