@@ -1,6 +1,8 @@
 #include "BrushToolOptionsModel.h"
 
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Services/Autoborder/DualGridBorderPlanner.h"
 
 namespace MapEditor::UI {
 
@@ -51,6 +53,21 @@ bool BrushToolOptionsModel::hasAutoBorderControl(const Brushes::IBrush *brush) {
   return brush->needBorders();
 }
 
+bool BrushToolOptionsModel::hasAlwaysApplyOptionalBorderControl(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Ground;
+}
+
+bool BrushToolOptionsModel::hasStructureProtectionControls(
+    const Brushes::IBrush *brush) {
+  if (!brush) {
+    return false;
+  }
+  const auto type = brush->getType();
+  return type == Brushes::BrushType::Ground ||
+         type == Brushes::BrushType::Carpet;
+}
+
 bool BrushToolOptionsModel::hasLockDoorsControl(const Brushes::IBrush *brush) {
   if (!brush) {
     return false;
@@ -65,6 +82,43 @@ bool BrushToolOptionsModel::hasSpawnControls(const Brushes::IBrush *brush) {
 bool BrushToolOptionsModel::hasDrawOnFloorBelowControl(
     const Brushes::IBrush *brush) {
   return brush && brush->getType() == Brushes::BrushType::Ground;
+}
+
+bool BrushToolOptionsModel::hasExperimentalGroundOnlyControls(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Ground;
+}
+
+bool BrushToolOptionsModel::hasExperimentalFeatheringControls(
+    const Brushes::IBrush *brush) {
+  if (!brush) {
+    return false;
+  }
+  const auto type = brush->getType();
+  return type == Brushes::BrushType::Ground ||
+         type == Brushes::BrushType::Carpet;
+}
+
+bool BrushToolOptionsModel::hasExperimentalBorderArtControls(
+    const Brushes::IBrush *brush) {
+  if (!brush) {
+    return false;
+  }
+  if (brush->getType() == Brushes::BrushType::Ground) {
+    return true;
+  }
+  if (brush->getType() == Brushes::BrushType::Carpet) {
+    const auto *carpet = dynamic_cast<const Brushes::CarpetBrush *>(brush);
+    return carpet != nullptr &&
+           Services::Autoborder::supportsDualGridCarpet(*carpet);
+  }
+  return false;
+}
+
+bool BrushToolOptionsModel::hasExperimentalAutoborderControls(
+    const Brushes::IBrush *brush) {
+  return hasExperimentalFeatheringControls(brush) ||
+         hasExperimentalBorderArtControls(brush);
 }
 
 } // namespace MapEditor::UI

@@ -26,7 +26,7 @@ enum class PreviewStyle {
 struct PreviewItemData {
   uint32_t itemId = 0;          // Server item ID
   uint16_t subtype = 0;         // Stack count or fluid type
-  float elevationOffset = 0.0f; // Accumulated elevation for stacked items
+  float elevationOffset = 0.0f; // Accumulated elevation (unzoomed world px)
 
   PreviewItemData() = default;
   PreviewItemData(uint32_t id, uint16_t sub = 0, float elev = 0.0f)
@@ -64,6 +64,9 @@ struct PreviewTileData {
   // True when placement at this tile is currently invalid (renders red tint).
   bool is_invalid = false;
 
+  // True when Draw-on-floor-below punches a hole on this floor-z tile.
+  bool is_floor_below_punch = false;
+
   PreviewTileData() = default;
   explicit PreviewTileData(const Domain::Position &pos)
       : relativePosition(pos) {}
@@ -74,7 +77,8 @@ struct PreviewTileData {
     return items.empty() && !creature_name.has_value() && !has_spawn &&
            zone_color == 0 &&
            indicator_type == Core::TileIndicatorType::None &&
-           preview_flags == Domain::TileFlag::None;
+           preview_flags == Domain::TileFlag::None &&
+           !is_floor_below_punch;
   }
 
   void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f) {

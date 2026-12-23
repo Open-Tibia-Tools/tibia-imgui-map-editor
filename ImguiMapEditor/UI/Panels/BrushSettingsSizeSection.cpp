@@ -127,9 +127,13 @@ void BrushSettingsPanel::renderSize() {
   ImGui::SameLine();
 
   const int minVal = exact ? 1 : 0;
+  const int maxVal = Services::BrushSettingsService::maxAxisSize(exact);
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
-  if (ImGui::SliderInt("##SizeX", &sizeX, minVal, 15)) {
+  if (ImGui::SliderInt("##SizeX", &sizeX, minVal, maxVal)) {
     service_->setBrushSizeX(sizeX);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Brush axis size (Ctrl+Click to enter an exact number)");
   }
   ImGui::SameLine();
   ImGui::Text("%d", service_->getEffectiveAxisSpanX());
@@ -152,8 +156,11 @@ void BrushSettingsPanel::renderSize() {
   ImGui::SameLine();
 
   ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 40.0f);
-  if (ImGui::SliderInt("##SizeY", &sizeY, minVal, 15)) {
+  if (ImGui::SliderInt("##SizeY", &sizeY, minVal, maxVal)) {
     service_->setBrushSizeY(sizeY);
+  }
+  if (ImGui::IsItemHovered()) {
+    ImGui::SetTooltip("Brush axis size (Ctrl+Click to enter an exact number)");
   }
   ImGui::SameLine();
   ImGui::Text("%d", service_->getEffectiveAxisSpanY());

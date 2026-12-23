@@ -430,18 +430,20 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
         previewService.updateCursor(mouse_tile);
         previewService.updateFractional(fracX, fracY);
 
+        const auto &previewTiles = previewService.getPreviewTiles();
+        const uint64_t previewRev = previewService.getContentRevision();
         auto &previewOverlay = overlay_manager_->getPreviewOverlay();
         previewOverlay.setShowSpecialTiles(view_settings_->show_special_tiles);
         previewOverlay.render(
             draw_list, renderer ? renderer->getClientData() : nullptr,
             renderer ? renderer->getSpriteManager() : nullptr,
             renderer ? renderer->getOverlaySpriteCache() : nullptr,
-            previewService.getPreviewTiles(),
+            previewTiles,
             previewService.getAnchorPosition(), camera_.getCameraPosition(),
             camera_.getViewportPos(), camera_.getViewportSize(),
             camera_.getZoom(), previewService.getStyle(), map, anim_ticks,
             view_settings_->animate_items, view_settings_->animate_creatures,
-            camera_.getCurrentFloor());
+            camera_.getCurrentFloor(), previewRev);
       }
     }
   }

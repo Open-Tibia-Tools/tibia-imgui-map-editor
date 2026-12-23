@@ -84,6 +84,7 @@ public:
   // Viewport info
   glm::vec2 getViewportSize() const { return camera_.getViewportSize(); }
   glm::vec2 getViewportPos() const { return camera_.getViewportPos(); }
+  [[nodiscard]] bool isViewportHovered() const noexcept { return is_hovered_; }
 
   // Coordinate transforms (delegates to MapViewCamera)
   Domain::Position screenToTile(const glm::vec2 &screen_pos) const {

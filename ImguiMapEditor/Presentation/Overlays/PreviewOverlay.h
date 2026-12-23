@@ -4,6 +4,7 @@
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
+#include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewTypes.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -76,7 +77,7 @@ public:
               const Domain::ChunkedMap *map = nullptr,
               const AnimationTicks *animTicks = nullptr,
               bool animateItems = false, bool animateCreatures = false,
-              int currentFloor = -1);
+              int currentFloor = -1, uint64_t previewRevision = 0);
 
   /**
    * Render tiles within specified bounds only (culling).
@@ -95,19 +96,39 @@ public:
                const Domain::ChunkedMap *map = nullptr,
                const AnimationTicks *animTicks = nullptr,
                bool animateItems = false, bool animateCreatures = false,
-               int currentFloor = -1);
+               int currentFloor = -1, uint64_t previewRevision = 0);
 
 private:
-  void renderTile(ImDrawList *drawList, Services::ClientDataService *clientData,
-                  Services::SpriteManager *spriteManager,
-                  OverlaySpriteCache *spriteCache,
-                  const Services::Preview::PreviewTileData &tile,
-                  const Domain::Position &worldPos, int currentFloor,
-                  const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-                  const glm::vec2 &viewportSize, float zoom, ImU32 tintColor,
-                  const Domain::ChunkedMap *map,
-                  const AnimationTicks *animTicks, bool animateItems,
-                  bool animateCreatures);
+  void renderTileSprites(ImDrawList *drawList,
+                         Services::ClientDataService *clientData,
+                         Services::SpriteManager *spriteManager,
+                         OverlaySpriteCache *spriteCache,
+                         const Services::Preview::PreviewTileData &tile,
+                         const Domain::Position &worldPos, int currentFloor,
+                         const glm::vec2 &cameraPos,
+                         const glm::vec2 &viewportPos,
+                         const glm::vec2 &viewportSize, float zoom,
+                         ImU32 tintColor, const Domain::ChunkedMap *map,
+                         const AnimationTicks *animTicks, bool animateItems,
+                         bool animateCreatures);
+
+  void renderTileOverlays(ImDrawList *drawList,
+                          const Services::Preview::PreviewTileData &tile,
+                          const Domain::Position &worldPos, int currentFloor,
+                          const glm::vec2 &cameraPos,
+                          const glm::vec2 &viewportPos,
+                          const glm::vec2 &viewportSize, float zoom) const;
+
+  void renderOccluderTile(ImDrawList *drawList,
+                          Services::ClientDataService *clientData,
+                          OverlaySpriteCache *spriteCache,
+                          const Domain::Tile &tile,
+                          const Domain::Position &worldPos, int currentFloor,
+                          const glm::vec2 &cameraPos,
+                          const glm::vec2 &viewportPos,
+                          const glm::vec2 &viewportSize, float zoom,
+                          const Domain::ChunkedMap *map,
+                          const AnimationTicks *animTicks, bool animateItems);
 
   void renderItem(ImDrawList *drawList, Services::ClientDataService *clientData,
                   OverlaySpriteCache *spriteCache,
@@ -117,7 +138,7 @@ private:
                   const glm::vec2 &viewportPos, const glm::vec2 &viewportSize,
                   float zoom, ImU32 tintColor, const Domain::ChunkedMap *map,
                   const AnimationTicks *animTicks, bool animateItems,
-                  bool applyElevation = true);
+                  bool applyElevation = true, bool clipToCoveredCells = false);
 
   /**
    * Convert tile position to screen coordinates.
@@ -138,8 +159,39 @@ private:
   bool isInViewport(const glm::vec2 &screenPos, const glm::vec2 &viewportPos,
                     const glm::vec2 &viewportSize, float tileSizePx) const;
 
-  // Reusable index buffer for zero-allocation diagonal tile sorting.
+  struct TileLookupSlot {
+    uint64_t key = 0;
+    uint32_t gen = 0;
+    uint32_t zone_color = 0;
+    bool is_invalid = false;
+  };
+
+  void rebuildTileLookup(
+      const std::vector<Services::Preview::PreviewTileData> &tiles);
+  [[nodiscard]] const TileLookupSlot *findRelativeTile(int32_t x, int32_t y,
+                                                       int32_t z) const noexcept;
+
+  struct RenderEntry {
+    bool isOccluder = false;
+    size_t index = 0;
+    Domain::Position worldPos{};
+  };
+
+  // Reusable buffers for zero-allocation diagonal tile sorting & O(1) lookups.
   std::vector<size_t> sorted_indices_;
+  std::vector<RenderEntry> render_entries_;
+  std::vector<TileLookupSlot> tile_lookup_;
+  Services::Preview::PreviewOcclusionScratch occlusion_scratch_;
+  uint32_t lookup_gen_ = 0;
+  bool has_cached_frame_ = false;
+  uint64_t cached_preview_revision_ = 0;
+  const Services::Preview::PreviewTileData *cached_tiles_ptr_ = nullptr;
+  size_t cached_tiles_size_ = 0;
+  Domain::Position cached_anchor_{0, 0, 0};
+  const Domain::ChunkedMap *cached_map_ = nullptr;
+  uint32_t cached_map_revision_ = 0;
+  const Services::ClientDataService *cached_client_data_ = nullptr;
+  const Services::TechnicalItemRegistry *cached_tech_items_ = nullptr;
   OutfitOverlay outfit_renderer_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   bool show_special_tiles_ = true;

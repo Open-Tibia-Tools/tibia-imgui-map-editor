@@ -51,6 +51,7 @@ private:
   void renderMainTools();
   void renderSize();
   void renderOther();
+  void renderExperimental();
 
   void selectCreatureTool();
 };

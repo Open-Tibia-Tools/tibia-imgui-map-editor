@@ -20,9 +20,15 @@ public:
   static bool hasRawLikeSimoneControl(const Brushes::IBrush *brush);
   static bool hasPreviewBorderControl(const Brushes::IBrush *brush);
   static bool hasAutoBorderControl(const Brushes::IBrush *brush);
+  static bool hasAlwaysApplyOptionalBorderControl(const Brushes::IBrush *brush);
+  static bool hasStructureProtectionControls(const Brushes::IBrush *brush);
   static bool hasLockDoorsControl(const Brushes::IBrush *brush);
   static bool hasSpawnControls(const Brushes::IBrush *brush);
   static bool hasDrawOnFloorBelowControl(const Brushes::IBrush *brush);
+  static bool hasExperimentalAutoborderControls(const Brushes::IBrush *brush);
+  static bool hasExperimentalGroundOnlyControls(const Brushes::IBrush *brush);
+  static bool hasExperimentalFeatheringControls(const Brushes::IBrush *brush);
+  static bool hasExperimentalBorderArtControls(const Brushes::IBrush *brush);
 };
 
 } // namespace MapEditor::UI

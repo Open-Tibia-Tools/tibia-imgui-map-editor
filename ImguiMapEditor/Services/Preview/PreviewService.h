@@ -105,6 +105,27 @@ public:
      */
     void invalidate();
 
+    /**
+     * Advance the deterministic preview seed and trigger regeneration.
+     */
+    void rerollSeed();
+
+    /**
+     * Step deterministic preview seed history backwards (delta < 0) or forwards (delta > 0).
+     */
+    bool stepSeedHistory(int delta);
+
+    /**
+     * Check whether the active provider can step back to an earlier seed.
+     */
+    [[nodiscard]] bool canStepSeedBack() const noexcept;
+
+    /**
+     * Latch Alt-replace target state on active preview provider during strokes.
+     */
+    void setLatchedAltReplace(
+        std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state);
+
     void setCustomFootprintOverride(std::vector<Domain::Position> positions);
     void clearCustomFootprintOverride();
 
@@ -115,11 +136,13 @@ public:
      * @return Seed value, or std::nullopt if provider doesn't support it
      */
     std::optional<uint32_t> getCurrentSeed() const;
+    [[nodiscard]] uint64_t getContentRevision() const noexcept;
 
     IPreviewProvider* getProvider() const noexcept { return provider_.get(); }
 
 private:
     std::unique_ptr<IPreviewProvider> provider_;
+    uint64_t providerGeneration_ = 1;
     
     // Empty tiles returned when no provider
     static const std::vector<PreviewTileData> EMPTY_TILES;

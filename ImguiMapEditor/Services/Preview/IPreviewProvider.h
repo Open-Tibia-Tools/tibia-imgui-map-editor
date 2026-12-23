@@ -1,4 +1,5 @@
 #pragma once
+#include "Brushes/Core/IBrush.h"
 #include "PreviewTypes.h"
 #include <cstdint>
 #include <optional>
@@ -88,6 +89,37 @@ public:
      */
     virtual void invalidate() { regenerate(); }
 
+    /**
+     * Advance any deterministic randomization seed and refresh preview.
+     */
+    virtual void rerollSeed() { regenerate(); }
+
+    /**
+     * Step deterministic seed history backwards (delta < 0) or forwards (delta > 0).
+     * @return true if the seed changed, false if already at the start of history.
+     */
+    virtual bool stepSeedHistory(int delta) {
+        if (delta > 0) {
+            rerollSeed();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Check whether stepping backwards in seed history is currently possible.
+     */
+    virtual bool canStepSeedBack() const noexcept { return false; }
+
+    /**
+     * Latch Alt-replace ground target during an active stroke or Shift+Alt drag.
+     * Pass std::nullopt to return to live cursor-based Alt detection.
+     */
+    virtual void setLatchedAltReplace(
+        std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state) {
+        (void)state;
+    }
+
     virtual void setCustomFootprintOverride(std::vector<Domain::Position> positions) {
         (void)positions;
     }
@@ -101,6 +133,12 @@ public:
      * @return Seed value, or std::nullopt if not applicable
      */
     virtual std::optional<uint32_t> getCurrentSeed() const { return std::nullopt; }
+
+    /**
+     * Monotonically increasing revision bumped whenever getTiles() content
+     * changes. Return 0 if this provider does not track revisions.
+     */
+    virtual uint64_t getContentRevision() const noexcept { return 0; }
 };
 
 } // namespace MapEditor::Services::Preview

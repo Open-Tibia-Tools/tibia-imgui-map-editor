@@ -19,7 +19,52 @@
 
 namespace MapEditor::Rendering {
 
-void PreviewOverlay::renderTile(
+namespace {
+
+int classifyItemTypeLayer(const Domain::ItemType *type) noexcept {
+  if (!type) return 2;
+  if (type->isGround()) return 0;
+  if (type->isOnBottom()) return 1;
+  if (type->isOnTop()) return 3;
+  return 2;
+}
+
+void emitClippedToCoveredCells(
+    ImDrawList *drawList, ImTextureID texId, float drawX, float drawY, float w,
+    float h, ImU32 tintColor, const glm::vec2 &anchorScreenPos,
+    const Domain::Position &worldPos, float tileSizePx,
+    const Services::Preview::PreviewOcclusionScratch &scratch) {
+  if (w <= 0.0f || h <= 0.0f || tileSizePx <= 0.0f) return;
+  const float eps = std::min(0.5f, tileSizePx * 0.1f);
+  const int32_t txMin =
+      worldPos.x + static_cast<int32_t>(std::floor((drawX + eps - anchorScreenPos.x) / tileSizePx));
+  const int32_t txMax =
+      worldPos.x + static_cast<int32_t>(std::floor((drawX + w - eps - anchorScreenPos.x) / tileSizePx));
+  const int32_t tyMin =
+      worldPos.y + static_cast<int32_t>(std::floor((drawY + eps - anchorScreenPos.y) / tileSizePx));
+  const int32_t tyMax =
+      worldPos.y + static_cast<int32_t>(std::floor((drawY + h - eps - anchorScreenPos.y) / tileSizePx));
+  if (txMax < txMin || tyMax < tyMin || (txMax - txMin) > 8 || (tyMax - tyMin) > 8) return;
+  for (int32_t ty = tyMin; ty <= tyMax; ++ty) {
+    for (int32_t tx = txMin; tx <= txMax; ++tx) {
+      if (!scratch.isCoveredCellOccludedBy(tx, ty, worldPos.z, worldPos.x, worldPos.y)) continue;
+      const float cx0 = std::round(anchorScreenPos.x + static_cast<float>(tx - worldPos.x) * tileSizePx);
+      const float cx1 = std::round(anchorScreenPos.x + static_cast<float>(tx + 1 - worldPos.x) * tileSizePx);
+      const float cy0 = std::round(anchorScreenPos.y + static_cast<float>(ty - worldPos.y) * tileSizePx);
+      const float cy1 = std::round(anchorScreenPos.y + static_cast<float>(ty + 1 - worldPos.y) * tileSizePx);
+      const float rx0 = std::max(drawX, cx0), rx1 = std::min(drawX + w, cx1);
+      const float ry0 = std::max(drawY, cy0), ry1 = std::min(drawY + h, cy1);
+      if (rx1 <= rx0 || ry1 <= ry0) continue;
+      drawList->AddImage(texId, ImVec2(rx0, ry0), ImVec2(rx1, ry1),
+                         ImVec2((rx0 - drawX) / w, (ry0 - drawY) / h),
+                         ImVec2((rx1 - drawX) / w, (ry1 - drawY) / h), tintColor);
+    }
+  }
+}
+
+} // namespace
+
+void PreviewOverlay::renderTileSprites(
     ImDrawList *drawList, Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
     const Services::Preview::PreviewTileData &tile,
@@ -29,7 +74,6 @@ void PreviewOverlay::renderTile(
     const Domain::ChunkedMap *map, const AnimationTicks *animTicks,
     bool animateItems, bool animateCreatures) {
   float accumulatedElevation = 0.0f;
-  const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
 
   auto classifyLayer = [clientData](const Services::Preview::PreviewItemData &item) {
@@ -37,19 +81,7 @@ void PreviewOverlay::renderTile(
         (clientData && item.itemId != 0)
             ? clientData->getItemTypeByServerId(item.itemId)
             : nullptr;
-    if (!type) {
-      return 2; // Common fallback
-    }
-    if (type->isGround()) {
-      return 0;
-    }
-    if (type->isOnBottom()) {
-      return 1;
-    }
-    if (type->isOnTop()) {
-      return 3;
-    }
-    return 2;
+    return classifyItemTypeLayer(type);
   };
 
   // Render Ground (0) -> OnBottom (1) -> Common (2) before Creature, then OnTop (3).
@@ -100,6 +132,74 @@ void PreviewOverlay::renderTile(
                  false);
     }
   }
+}
+
+void PreviewOverlay::renderOccluderTile(
+    ImDrawList *drawList, Services::ClientDataService *clientData,
+    OverlaySpriteCache *spriteCache, const Domain::Tile &tile,
+    const Domain::Position &worldPos, int currentFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems) {
+  const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
+  float accumulatedElevation = 0.0f;
+
+  auto isDrawableOccluder = [&](const Domain::ItemType *type) {
+    return type && type->isValidForRendering() && !type->sprite_ids.empty() &&
+           UI::Utils::resolveItemIndicator(type, clientData, technical_items_) ==
+               Core::TileIndicatorType::None;
+  };
+  auto resolveType = [clientData](const Domain::Item *item) {
+    if (!item) return static_cast<const Domain::ItemType *>(nullptr);
+    if (const auto *t = item->getType()) return t;
+    return clientData->getItemTypeByServerId(item->getServerId());
+  };
+  auto drawOrAdvance = [&](const Domain::Item *item, const Domain::ItemType *type,
+                           bool applyElev) {
+    if (!isDrawableOccluder(type)) return;
+    const int32_t elevPx =
+        applyElev ? static_cast<int32_t>(std::lround(accumulatedElevation / zoom)) : 0;
+    if (Services::Preview::itemOverlapsCoveredCells(*type, worldPos, elevPx,
+                                                    occlusion_scratch_)) {
+      Services::Preview::PreviewItemData pItem(item->getServerId(), item->getSubtype());
+      renderItem(drawList, clientData, spriteCache, pItem, worldPos, currentFloor,
+                 accumulatedElevation, cameraPos, viewportPos, viewportSize, zoom,
+                 IM_COL32_WHITE, map, animTicks, animateItems, applyElev, true);
+    } else if (applyElev && type->hasElevation()) {
+      accumulatedElevation =
+          std::min(maxElev, accumulatedElevation + static_cast<float>(type->elevation) * zoom);
+    }
+  };
+
+  if (const auto *ground = tile.getGround()) {
+    if (const auto *type = resolveType(ground)) drawOrAdvance(ground, type, true);
+  }
+  const auto &items = tile.getItems();
+  for (int layer = 1; layer <= 2; ++layer) {
+    for (const auto &item : items) {
+      const auto *type = resolveType(item.get());
+      if (type && classifyItemTypeLayer(type) == layer) drawOrAdvance(item.get(), type, true);
+    }
+  }
+  float zeroElevation = 0.0f;
+  for (const auto &item : items) {
+    const auto *type = resolveType(item.get());
+    if (type && classifyItemTypeLayer(type) == 3 && isDrawableOccluder(type) &&
+        Services::Preview::itemOverlapsCoveredCells(*type, worldPos, 0, occlusion_scratch_)) {
+      Services::Preview::PreviewItemData pItem(item->getServerId(), item->getSubtype());
+      renderItem(drawList, clientData, spriteCache, pItem, worldPos, currentFloor,
+                 zeroElevation, cameraPos, viewportPos, viewportSize, zoom,
+                 IM_COL32_WHITE, map, animTicks, animateItems, false, true);
+    }
+  }
+}
+
+void PreviewOverlay::renderTileOverlays(
+    ImDrawList *drawList, const Services::Preview::PreviewTileData &tile,
+    const Domain::Position &worldPos, int currentFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom) const {
+  const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
 
   if (tile.has_spawn) {
     glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
@@ -163,6 +263,16 @@ void PreviewOverlay::renderTile(
                                    screenPos.y + tileSizePx),
                             fillColor);
   }
+  if (tile.is_floor_below_punch) {
+    const glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
+                                             viewportPos, viewportSize, zoom);
+    const ImVec2 tl(screenPos.x + 1.0f, screenPos.y + 1.0f);
+    const ImVec2 br(screenPos.x + tileSizePx - 1.0f,
+                    screenPos.y + tileSizePx - 1.0f);
+    drawList->AddRectFilled(tl, br, IM_COL32(0, 210, 235, 55));
+    drawList->AddRect(tl, br, IM_COL32(0, 225, 245, 220), 0.0f, 0, 2.0f);
+    drawList->AddLine(tl, br, IM_COL32(0, 225, 245, 140), 1.0f);
+  }
 }
 
 void PreviewOverlay::renderItem(
@@ -173,7 +283,8 @@ void PreviewOverlay::renderItem(
     float &accumulatedElevation, const glm::vec2 &cameraPos,
     const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
     ImU32 tintColor, const Domain::ChunkedMap *map,
-    const AnimationTicks *animTicks, bool animateItems, bool applyElevation) {
+    const AnimationTicks *animTicks, bool animateItems, bool applyElevation,
+    bool clipToCoveredCells) {
   if (item.itemId == 0) {
     return;
   }
@@ -201,7 +312,7 @@ void PreviewOverlay::renderItem(
   const float maxElev = Config::Rendering::MAX_TILE_ELEVATION * zoom;
   const float elevOffset =
       applyElevation
-          ? std::min(accumulatedElevation + item.elevationOffset, maxElev)
+          ? std::min(accumulatedElevation + item.elevationOffset * zoom, maxElev)
           : 0.0f;
 
   const int width = std::max(1, static_cast<int>(itemType->width));
@@ -330,9 +441,15 @@ void PreviewOverlay::renderItem(
           const float h = static_cast<float>(tex->getHeight()) * zoom;
           const float drawX = std::round(cellSeX - w);
           const float drawY = std::round(cellSeY - h);
-          drawList->AddImage((ImTextureID)(intptr_t)tex->id(),
-                             ImVec2(drawX, drawY), ImVec2(drawX + w, drawY + h),
-                             ImVec2(0, 0), ImVec2(1, 1), tintColor);
+          if (clipToCoveredCells) {
+            emitClippedToCoveredCells(
+                drawList, (ImTextureID)(intptr_t)tex->id(), drawX, drawY, w, h,
+                tintColor, screenPos, worldPos, tileSizePx, occlusion_scratch_);
+          } else {
+            drawList->AddImage((ImTextureID)(intptr_t)tex->id(),
+                               ImVec2(drawX, drawY), ImVec2(drawX + w, drawY + h),
+                               ImVec2(0, 0), ImVec2(1, 1), tintColor);
+          }
         }
       }
       xOff += static_cast<float>(colWidths[cx]) * zoom;
