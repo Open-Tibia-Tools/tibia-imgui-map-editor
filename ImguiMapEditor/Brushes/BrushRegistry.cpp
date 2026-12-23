@@ -172,6 +172,26 @@ void BrushRegistry::setClientDataService(Services::ClientDataService* clientData
     }
 }
 
+namespace {
+
+int brushBindingPriority(BrushType type) noexcept {
+    switch (type) {
+    case BrushType::Ground:
+    case BrushType::Wall:
+    case BrushType::WallDecoration:
+    case BrushType::Table:
+    case BrushType::Carpet:
+    case BrushType::Door:
+        return 3;
+    case BrushType::Raw:
+        return 1;
+    default:
+        return 2;
+    }
+}
+
+} // namespace
+
 void BrushRegistry::registerItemBinding(uint16_t itemId, IBrush* brush) {
     if (!brush || itemId == 0) {
         return;
@@ -184,8 +204,8 @@ void BrushRegistry::registerItemBinding(uint16_t itemId, IBrush* brush) {
 
     auto it = item_bindings_.find(itemId);
     if (it == item_bindings_.end() || it->second == nullptr ||
-        it->second->getType() == BrushType::Raw ||
-        brush->getType() != BrushType::Raw) {
+        brushBindingPriority(brush->getType()) >=
+            brushBindingPriority(it->second->getType())) {
         item_bindings_[itemId] = brush;
     }
 }

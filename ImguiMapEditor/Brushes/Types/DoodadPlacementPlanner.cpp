@@ -3,6 +3,8 @@
 #include "BrushUtils.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/DoodadRedoBorderPlanner.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
@@ -12,10 +14,12 @@
 #include "Utils/HashUtils.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <numeric>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace MapEditor::Brushes {
 
@@ -35,14 +39,6 @@ uint32_t totalCompositeChance(const DoodadAlternative &alternative) {
                          [](uint32_t sum, const CompositeItem &item) {
                            return sum + item.chance;
                          });
-}
-
-uint64_t encodeSkipKey(const Domain::Position &position,
-                       DoodadBrush::PlacementSkipReason reason) {
-  auto key = static_cast<uint64_t>(std::hash<Domain::Position>{}(position));
-  key ^= static_cast<uint64_t>(reason) + 0x9e3779b97f4a7c15ull +
-         (key << 6) + (key >> 2);
-  return key;
 }
 
 Domain::Position absolutePosition(const Domain::Position &center,
@@ -66,6 +62,9 @@ void appendLayoutTile(DoodadBrush::DoodadLayout &layout,
 
   existing->items.insert(existing->items.end(), tile.items.begin(),
                          tile.items.end());
+  if (tile.composite_group_id != 0 && existing->composite_group_id == 0) {
+    existing->composite_group_id = tile.composite_group_id;
+  }
 }
 
 std::vector<std::pair<int, int>>
@@ -83,8 +82,8 @@ getAnchors(bool oneSize,
 }
 
 DoodadBrush::DoodadLayout
-buildSingleCandidate(const DoodadAlternative &alternative, std::mt19937 &rng, int anchorX,
-                     int anchorY) {
+buildSingleCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
+                     int anchorX, int anchorY) {
   DoodadBrush::DoodadLayout candidate;
   const auto item = alternative.selectRandomSingle(rng);
   if (item.itemId == 0) {
@@ -92,14 +91,15 @@ buildSingleCandidate(const DoodadAlternative &alternative, std::mt19937 &rng, in
   }
 
   Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
-  tile.addItem(item.itemId, static_cast<uint16_t>(item.subtype));
+  tile.composite_group_id = 0;
+  tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
   candidate.push_back(std::move(tile));
   return candidate;
 }
 
 DoodadBrush::DoodadLayout
-buildCompositeCandidate(const DoodadAlternative &alternative, std::mt19937 &rng, int anchorX,
-                        int anchorY) {
+buildCompositeCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
+                        int anchorX, int anchorY, uint16_t groupId) {
   DoodadBrush::DoodadLayout candidate;
   const auto *composite = alternative.selectRandomComposite(rng);
   if (!composite) {
@@ -109,53 +109,203 @@ buildCompositeCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
   for (const auto &offset : composite->tiles) {
     Services::Preview::PreviewTileData tile(anchorX + offset.dx,
                                             anchorY + offset.dy, offset.dz);
+    tile.composite_group_id = groupId;
     for (const auto &item : offset.items) {
       if (item.itemId != 0) {
-        tile.addItem(item.itemId, static_cast<uint16_t>(item.subtype));
+        tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
       }
     }
-    appendLayoutTile(candidate, std::move(tile));
+    if (!tile.items.empty()) {
+      appendLayoutTile(candidate, std::move(tile));
+    }
   }
 
   return candidate;
 }
 
 DoodadBrush::DoodadLayout
-buildRandomCandidate(const DoodadAlternative &alternative, std::mt19937 &rng, uint32_t singleChance,
-                     uint32_t compositeChance, int anchorX, int anchorY) {
+buildRandomCandidate(const DoodadAlternative &alternative, std::mt19937 &rng,
+                     uint32_t singleChance, uint32_t compositeChance,
+                     int anchorX, int anchorY, uint16_t nextGroupId,
+                     bool &usedComposite) {
   const auto totalChance = singleChance + compositeChance;
-  const bool useComposite =
+  if (totalChance == 0) {
+    const size_t singleCount = alternative.getSingleItems().size();
+    const size_t compCount = alternative.getComposites().size();
+    const size_t totalItems = singleCount + compCount;
+    if (totalItems == 0) {
+      usedComposite = false;
+      return {};
+    }
+    const size_t pick = WeightedSelection::randomRange(
+        rng, 0, static_cast<uint32_t>(totalItems - 1));
+    if (pick < singleCount) {
+      usedComposite = false;
+      const auto &item = alternative.getSingleItems()[pick];
+      if (item.itemId == 0) return {};
+      DoodadBrush::DoodadLayout candidate;
+      Services::Preview::PreviewTileData tile(anchorX, anchorY, 0);
+      tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+      candidate.push_back(std::move(tile));
+      return candidate;
+    }
+    usedComposite = true;
+    DoodadBrush::DoodadLayout candidate;
+    for (const auto &offset : alternative.getComposites()[pick - singleCount].tiles) {
+      Services::Preview::PreviewTileData tile(anchorX + offset.dx,
+                                              anchorY + offset.dy, offset.dz);
+      tile.composite_group_id = nextGroupId;
+      for (const auto &item : offset.items) {
+        if (item.itemId != 0) {
+          tile.addItem(item.itemId, item.subtype.value_or(0), 0.0f, item.subtype);
+        }
+      }
+      if (!tile.items.empty()) {
+        appendLayoutTile(candidate, std::move(tile));
+      }
+    }
+    return candidate;
+  }
+  usedComposite =
       compositeChance > 0 &&
       (singleChance == 0 ||
        WeightedSelection::randomRange(rng, 1, totalChance) > singleChance);
-  return useComposite ? buildCompositeCandidate(alternative, rng, anchorX, anchorY)
-                      : buildSingleCandidate(alternative, rng, anchorX, anchorY);
+  return usedComposite
+             ? buildCompositeCandidate(alternative, rng, anchorX, anchorY,
+                                       nextGroupId)
+             : buildSingleCandidate(alternative, rng, anchorX, anchorY);
 }
 
-int calculateObjectCount(size_t area, float thickness, std::mt19937 &rng) {
-  const auto objectRange =
-      static_cast<uint32_t>(static_cast<float>(std::max<size_t>(1, area)) *
-                            std::max(0.0f, thickness));
-  return static_cast<int>(
-      std::max<uint32_t>(1, objectRange +
-                                WeightedSelection::randomRange(rng, 0, objectRange)));
+int calculateObjectCount(size_t area, const DoodadBrush &brush,
+                         const Services::BrushSettingsService *brushSettings,
+                         std::mt19937 &rng) {
+  const size_t safeArea = std::max<size_t>(1, area);
+  uint32_t objectRange = 0;
+
+  if (brushSettings && brushSettings->getUseCustomThickness()) {
+    const float customMod =
+        std::clamp(brushSettings->getCustomThicknessMod(), 0.0f, 1.0f);
+    objectRange = static_cast<uint32_t>(
+        std::floor(static_cast<double>(safeArea) * customMod + 1e-4));
+  } else if (const int32_t den = brush.getThicknessDenominator(); den > 0) {
+    const int32_t num = std::max<int32_t>(0, brush.getThicknessNumerator());
+    const int32_t safeDen = std::max<int32_t>(num, den);
+    objectRange = static_cast<uint32_t>(
+        (static_cast<uint64_t>(safeArea) * static_cast<uint64_t>(num)) /
+        static_cast<uint64_t>(safeDen));
+  } else {
+    const float thickness = std::clamp(brush.getThickness(), 0.0f, 1.0f);
+    objectRange = static_cast<uint32_t>(
+        std::floor(static_cast<double>(safeArea) * thickness + 1e-4));
+  }
+
+  const uint32_t rolled = std::max<uint32_t>(
+      1u, objectRange + WeightedSelection::randomRange(rng, 0, objectRange));
+  return static_cast<int>(std::min<uint64_t>(safeArea, rolled));
 }
 
-void appendSkip(std::vector<DoodadBrush::PlacementSkip> &skipped,
-                std::unordered_set<uint64_t> &skippedKeys,
-                const Domain::Position &position,
-                DoodadBrush::PlacementSkipReason reason) {
-  if (skippedKeys.insert(encodeSkipKey(position, reason)).second) {
-    skipped.push_back({.position = position, .reason = reason});
+template <typename Visitor>
+void forEachExtraZeroChanceMultiAlt(const DoodadBrush &brush, Visitor &&visit) {
+  const auto &alts = brush.getAlternatives();
+  size_t posCount = 0;
+  for (const auto &alt : alts) {
+    for (const auto &s : alt.getSingleItems()) {
+      if (s.chance > 0) ++posCount;
+    }
+    for (const auto &c : alt.getComposites()) {
+      if (c.chance > 0) ++posCount;
+    }
+  }
+  size_t flatIndex = posCount;
+  size_t extraIndex = 0;
+  for (const auto &alt : alts) {
+    const bool multi = (alt.getSingleItems().size() + alt.getComposites().size()) > 1;
+    for (const auto &s : alt.getSingleItems()) {
+      if (s.chance == 0) {
+        if (multi && !visit(extraIndex++, flatIndex)) return;
+        ++flatIndex;
+      }
+    }
+  }
+  for (const auto &alt : alts) {
+    const bool multi = (alt.getSingleItems().size() + alt.getComposites().size()) > 1;
+    for (const auto &c : alt.getComposites()) {
+      if (c.chance == 0) {
+        if (multi && !visit(extraIndex++, flatIndex)) return;
+        ++flatIndex;
+      }
+    }
   }
 }
 
-std::vector<Domain::Position>
-dedupeAndSort(std::vector<Domain::Position> positions) {
-  return Utils::dedupeAndSortPositions(std::move(positions));
+} // namespace
+
+size_t DoodadPlacementPlanner::getScatterVariantCount(
+    const DoodadBrush &brush) noexcept {
+  const auto &alts = brush.getAlternatives();
+  if (alts.empty()) {
+    return 0;
+  }
+  if (alts.size() > 1) {
+    size_t extraZeroChance = 0;
+    forEachExtraZeroChanceMultiAlt(brush, [&](size_t, size_t) {
+      ++extraZeroChance;
+      return true;
+    });
+    return alts.size() + extraZeroChance;
+  }
+  const size_t total = brush.getTotalVariants();
+  if (total <= 1) {
+    return total;
+  }
+  size_t weightedCount = 0;
+  for (const auto &s : alts[0].getSingleItems()) {
+    if (s.chance > 0) ++weightedCount;
+  }
+  for (const auto &c : alts[0].getComposites()) {
+    if (c.chance > 0) ++weightedCount;
+  }
+  return weightedCount >= 2 ? (total + 1) : total;
 }
 
-} // namespace
+DoodadPlacementPlanner::ScatterVariantSelection
+DoodadPlacementPlanner::resolveScatterVariant(const DoodadBrush &brush,
+                                              size_t variation) noexcept {
+  ScatterVariantSelection sel;
+  const auto &alts = brush.getAlternatives();
+  if (alts.empty()) {
+    return sel;
+  }
+  if (alts.size() > 1) {
+    const size_t count = getScatterVariantCount(brush);
+    const size_t mode = count > 0 ? (variation % count) : 0;
+    if (mode < alts.size()) {
+      sel.altIndex = mode;
+      return sel;
+    }
+    const size_t targetExtra = mode - alts.size();
+    forEachExtraZeroChanceMultiAlt(brush, [&](size_t extraIdx, size_t flatIdx) {
+      if (extraIdx == targetExtra) {
+        sel.lockedVariantIndex = flatIdx;
+        return false;
+      }
+      return true;
+    });
+    return sel;
+  }
+  const size_t total = brush.getTotalVariants();
+  if (total > 1) {
+    const size_t count = getScatterVariantCount(brush);
+    const size_t mode = count > 0 ? (variation % count) : 0;
+    if (count > total) {
+      sel.lockedVariantIndex =
+          (mode > 0) ? std::optional<size_t>(mode - 1) : std::nullopt;
+    } else {
+      sel.lockedVariantIndex = mode;
+    }
+  }
+  return sel;
+}
 
 bool tileIsBlockingForDoodad(const Domain::Tile *tile) {
   if (!tile || (!tile->hasGround() && tile->getItemCount() == 0)) {
@@ -164,55 +314,47 @@ bool tileIsBlockingForDoodad(const Domain::Tile *tile) {
   return Types::tileHasBlockingContents(tile);
 }
 
+bool isNonDecoWallBrushItem(const BrushRegistry &registry, uint16_t serverId) {
+  if (serverId == 0) {
+    return false;
+  }
+  for (auto *brush : registry.getBrushesForItem(serverId)) {
+    if (const auto *wb = dynamic_cast<const WallBrush *>(brush);
+        wb && wb->getType() != BrushType::WallDecoration) {
+      return true;
+    }
+  }
+  return false;
+}
+
 DoodadBrush::PlacementPlan DoodadPlacementPlanner::buildPlan(
     const Request &request) {
-  uint32_t seedVal = request.seed ? *request.seed : buildSeed(request.brush, request.center, request.brushSettings, request.preferredVariation, request.forcePlace);
-  auto rawStamp = generateRawStamp(request.brush, request.brushSettings, request.preferredVariation, seedVal);
+  const uint32_t seedVal =
+      request.seed
+          ? *request.seed
+          : buildSeed(request.brush, request.center, request.brushSettings,
+                      request.preferredVariation, request.forcePlace);
+  const auto rawStamp =
+      generateRawStamp(request.brush, request.brushSettings,
+                       request.preferredVariation, seedVal);
+  auto eval = evaluateRawStamp(request, rawStamp);
 
   DoodadBrush::PlacementPlan plan;
-  std::unordered_set<int64_t> occupiedAbs;
-
-  for (const auto &tile : rawStamp) {
-    const int32_t absZ =
-        static_cast<int32_t>(request.center.z) + tile.relativePosition.z;
-    const Domain::Position absPos{
-        request.center.x + tile.relativePosition.x,
-        request.center.y + tile.relativePosition.y,
-        static_cast<int16_t>(absZ)};
-    if (absZ < Config::Map::MIN_FLOOR || absZ > Config::Map::MAX_FLOOR) {
-      plan.skipped.push_back(
-          {.position = absPos,
-           .reason = DoodadBrush::PlacementSkipReason::OutOfBounds});
-      continue;
-    }
-
-    if (request.map) {
-      const auto *targetTile = request.map->getTile(absPos);
-      if (!request.forcePlace && !request.brush.onBlocking_ &&
-          tileIsBlockingForDoodad(targetTile)) {
-        plan.skipped.push_back(
-            {.position = absPos,
-             .reason = DoodadBrush::PlacementSkipReason::BlockingTile});
-        continue;
-      }
-      if (!request.forcePlace && !request.brush.onDuplicate_ &&
-          request.brush.tileHasOwnItem(targetTile)) {
-        plan.skipped.push_back(
-            {.position = absPos,
-             .reason = DoodadBrush::PlacementSkipReason::DuplicateOwnItem});
-        continue;
-      }
-    }
-
-    if (occupiedAbs.insert(encodeDoodadPosition(absPos)).second) {
-      plan.layout.push_back(tile);
+  for (size_t i = 0; i < eval.rawStamp.size(); ++i) {
+    const auto &tile = eval.rawStamp[i];
+    if (eval.tileSkips[i].has_value()) {
+      plan.skipped.push_back({
+          .position = absolutePosition(request.center, tile.relativePosition),
+          .reason = *eval.tileSkips[i],
+      });
     } else {
-      plan.skipped.push_back({.position = absPos, .reason = DoodadBrush::PlacementSkipReason::OccupiedInPlan});
+      plan.layout.push_back(tile);
     }
   }
 
   plan.redoTouches = buildRedoTouches(request, plan.layout);
-  plan.affectedPositions = buildAffectedPositions(request, plan.layout, plan.redoTouches);
+  plan.affectedPositions =
+      buildAffectedPositions(request, plan.layout, plan.redoTouches);
   return plan;
 }
 
@@ -230,70 +372,83 @@ DoodadPlacementPlanner::generateRawStamp(
     rng.seed(rd());
   }
 
-  const auto anchors = getAnchors(brush.isOneSize(), brushSettings);
+  auto anchors = getAnchors(brush.isOneSize(), brushSettings);
   const auto scatterMode = !brush.isOneSize() && anchors.size() > 1;
-  if (!scatterMode && brush.getAlternativeCount() == 1 &&
-      brush.getTotalVariants() > 1) {
+  if (!scatterMode && brush.getTotalVariants() > 0) {
     const auto &[anchorX, anchorY] = anchors.front();
     return brush.buildVariantLayout(preferredVariation, anchorX, anchorY);
   }
 
-  const size_t altIndex = brush.getAlternativeCount() > 1
-                              ? (preferredVariation % brush.getAlternativeCount())
-                              : preferredVariation;
-  const auto *alternative = brush.selectAlternative(altIndex);
+  const auto scatterSel = resolveScatterVariant(brush, preferredVariation);
+  const auto *alternative = brush.selectAlternative(scatterSel.altIndex);
   if (!alternative) {
     return {};
   }
+  const std::optional<size_t> lockedVariantIndex = scatterSel.lockedVariantIndex;
 
   const auto singleChance = totalSingleChance(*alternative);
   const auto compositeChance = totalCompositeChance(*alternative);
-  const float effectiveThickness =
-      (brushSettings && brushSettings->getUseCustomThickness())
-          ? brushSettings->getCustomThicknessMod()
-          : brush.getThickness();
 
   DoodadBrush::DoodadLayout rawStamp;
-  std::unordered_set<int64_t> occupied;
+  std::unordered_set<Domain::Position> occupied;
+  uint16_t nextGroupId = 1;
 
-  if (scatterMode) {
-    const auto objectCount =
-        calculateObjectCount(anchors.size(), effectiveThickness, rng);
-    for (int objectIndex = 0; objectIndex < objectCount; ++objectIndex) {
-      const auto anchorIndex = WeightedSelection::randomRange(rng, 0, static_cast<uint32_t>(anchors.size() - 1));
-      const auto &[anchorX, anchorY] = anchors[anchorIndex];
-      auto candidate = buildRandomCandidate(*alternative, rng, singleChance, compositeChance, anchorX, anchorY);
-      
-      bool overlap = false;
-      for (const auto &tile : candidate) {
-        if (occupied.contains(encodeDoodadPosition(tile.relativePosition))) {
-          overlap = true;
-          break;
+  auto tryCommitCandidate = [&](int anchorX, int anchorY) -> bool {
+    bool usedComposite = false;
+    auto candidate = lockedVariantIndex.has_value()
+                         ? brush.buildVariantLayout(*lockedVariantIndex,
+                                                    anchorX, anchorY)
+                         : buildRandomCandidate(*alternative, rng, singleChance,
+                                                compositeChance, anchorX,
+                                                anchorY, nextGroupId,
+                                                usedComposite);
+    if (lockedVariantIndex.has_value()) {
+      for (auto &tile : candidate) {
+        if (tile.composite_group_id != 0) {
+          tile.composite_group_id = nextGroupId;
+          usedComposite = true;
         }
       }
-      if (!overlap) {
-        for (const auto &tile : candidate) {
-          occupied.insert(encodeDoodadPosition(tile.relativePosition));
-          appendLayoutTile(rawStamp, tile);
-        }
+    }
+    if (candidate.empty()) {
+      return false;
+    }
+    for (const auto &tile : candidate) {
+      if (occupied.contains(tile.relativePosition)) {
+        return false;
+      }
+    }
+    for (auto &tile : candidate) {
+      occupied.insert(tile.relativePosition);
+      appendLayoutTile(rawStamp, std::move(tile));
+    }
+    if (usedComposite && nextGroupId < UINT16_MAX) {
+      ++nextGroupId;
+    }
+    return true;
+  };
+
+  if (scatterMode) {
+    const int objectCount =
+        calculateObjectCount(anchors.size(), brush, brushSettings, rng);
+    // Portable Fisher-Yates shuffle guarantees O(N) full-density scatter.
+    for (size_t i = anchors.size(); i > 1; --i) {
+      const auto j = WeightedSelection::randomRange(
+          rng, 0, static_cast<uint32_t>(i - 1));
+      std::swap(anchors[i - 1], anchors[j]);
+    }
+    int placedCount = 0;
+    for (const auto &[anchorX, anchorY] : anchors) {
+      if (placedCount >= objectCount) {
+        break;
+      }
+      if (tryCommitCandidate(anchorX, anchorY)) {
+        ++placedCount;
       }
     }
   } else {
     for (const auto &[anchorX, anchorY] : anchors) {
-      auto candidate = buildRandomCandidate(*alternative, rng, singleChance, compositeChance, anchorX, anchorY);
-      bool overlap = false;
-      for (const auto &tile : candidate) {
-        if (occupied.contains(encodeDoodadPosition(tile.relativePosition))) {
-          overlap = true;
-          break;
-        }
-      }
-      if (!overlap) {
-        for (const auto &tile : candidate) {
-          occupied.insert(encodeDoodadPosition(tile.relativePosition));
-          appendLayoutTile(rawStamp, tile);
-        }
-      }
+      (void)tryCommitCandidate(anchorX, anchorY);
     }
   }
   return rawStamp;
@@ -313,7 +468,6 @@ uint32_t DoodadPlacementPlanner::buildSeed(
   Utils::mixSeed(seed, static_cast<uint32_t>(center.x));
   Utils::mixSeed(seed, static_cast<uint32_t>(center.y));
   Utils::mixSeed(seed, static_cast<uint32_t>(center.z));
-  Utils::mixSeed(seed, static_cast<uint32_t>(preferredVariation));
   Utils::mixSeed(seed, forcePlace ? 1u : 0u);
 
   const auto anchors = getAnchors(brush.isOneSize(), brushSettings);
@@ -324,65 +478,6 @@ uint32_t DoodadPlacementPlanner::buildSeed(
   }
 
   return seed;
-}
-
-std::vector<DoodadRedoBorderTouch> DoodadPlacementPlanner::buildRedoTouches(
-    const Request &request, const DoodadBrush::DoodadLayout &layout) {
-  if (!request.brush.redoBorders_) {
-    return {};
-  }
-
-  std::vector<DoodadRedoBorderTouch> touches;
-  std::unordered_map<Domain::Position, size_t> touchIndexes;
-  const auto *clientData = request.brush.registry_.getClientDataService();
-
-  for (const auto &layoutTile : layout) {
-    const auto absolute = absolutePosition(request.center,
-                                           layoutTile.relativePosition);
-    for (const auto &item : layoutTile.items) {
-      if (item.itemId == 0) {
-        continue;
-      }
-
-      const auto [it, inserted] =
-          touchIndexes.emplace(absolute, touches.size());
-      if (inserted) {
-        touches.push_back({.position = absolute});
-      }
-
-      const Domain::ItemType *itemType =
-          clientData
-              ? clientData->getItemTypeByServerId(
-                    static_cast<uint16_t>(item.itemId))
-              : nullptr;
-      auto &touch = touches[it->second];
-      if (itemType && itemType->isGround()) {
-        touch.placedGround = true;
-      } else if (itemType && itemType->isWall()) {
-        touch.placedWall = true;
-      }
-    }
-  }
-
-  return touches;
-}
-
-std::vector<Domain::Position> DoodadPlacementPlanner::buildAffectedPositions(
-    const Request &request, const DoodadBrush::DoodadLayout &layout,
-    const std::vector<DoodadRedoBorderTouch> &redoTouches) {
-  std::vector<Domain::Position> positions;
-  positions.reserve(layout.size() + redoTouches.size() * 9);
-
-  for (const auto &layoutTile : layout) {
-    positions.push_back(
-        absolutePosition(request.center, layoutTile.relativePosition));
-  }
-
-  for (const auto &position : buildDoodadRedoBorderPositions(redoTouches)) {
-    positions.push_back(position);
-  }
-
-  return dedupeAndSort(std::move(positions));
 }
 
 } // namespace MapEditor::Brushes

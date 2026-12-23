@@ -3,10 +3,17 @@
 #include "Brushes/Types/DoodadBrush.h"
 #include <optional>
 #include <random>
+#include <vector>
+
+namespace MapEditor::Services {
+class ClientDataService;
+}
 
 namespace MapEditor::Brushes {
 
 [[nodiscard]] bool tileIsBlockingForDoodad(const Domain::Tile *tile);
+[[nodiscard]] bool isNonDecoWallBrushItem(const BrushRegistry &registry,
+                                          uint16_t serverId);
 
 class DoodadPlacementPlanner {
 public:
@@ -18,7 +25,23 @@ public:
     const Domain::ChunkedMap *map = nullptr;
     bool forcePlace = false;
     std::optional<uint32_t> seed;
+    const Services::ClientDataService *clientData = nullptr;
   };
+
+  struct RawStampEvaluation {
+    DoodadBrush::DoodadLayout rawStamp;
+    std::vector<std::optional<DoodadBrush::PlacementSkipReason>> tileSkips;
+  };
+
+  struct ScatterVariantSelection {
+    size_t altIndex = 0;
+    std::optional<size_t> lockedVariantIndex;
+  };
+
+  [[nodiscard]] static size_t
+  getScatterVariantCount(const DoodadBrush &brush) noexcept;
+  [[nodiscard]] static ScatterVariantSelection
+  resolveScatterVariant(const DoodadBrush &brush, size_t variation) noexcept;
 
   static DoodadBrush::DoodadLayout generateRawStamp(
       const DoodadBrush &brush,
@@ -26,18 +49,16 @@ public:
       size_t preferredVariation,
       std::optional<uint32_t> seed);
 
+  static RawStampEvaluation evaluateRawStamp(
+      const Request &request,
+      const DoodadBrush::DoodadLayout &rawStamp);
+
   static DoodadBrush::DoodadLayout build(const Request &request);
   static DoodadBrush::PlacementPlan buildPlan(const Request &request);
   static uint32_t
   buildSeed(const DoodadBrush &brush, const Domain::Position &center,
             const Services::BrushSettingsService *brushSettings,
             size_t preferredVariation, bool forcePlace);
-
-private:
-  struct LayoutBuildResult {
-    DoodadBrush::DoodadLayout layout;
-    std::vector<DoodadBrush::PlacementSkip> skipped;
-  };
 
 private:
   static std::vector<DoodadRedoBorderTouch>

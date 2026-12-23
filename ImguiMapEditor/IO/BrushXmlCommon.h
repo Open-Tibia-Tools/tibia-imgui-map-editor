@@ -4,10 +4,13 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <pugixml.hpp>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -48,34 +51,97 @@ inline std::optional<int32_t> parseInt(std::string_view text) {
   return value;
 }
 
-inline std::optional<float> parseThicknessValue(std::string_view thickness) {
+inline std::string_view trimAsciiWhitespace(std::string_view text) {
+  while (!text.empty() &&
+         std::isspace(static_cast<unsigned char>(text.front()))) {
+    text.remove_prefix(1);
+  }
+  while (!text.empty() &&
+         std::isspace(static_cast<unsigned char>(text.back()))) {
+    text.remove_suffix(1);
+  }
+  return text;
+}
+
+struct ParsedThickness {
+  int32_t numerator = 0;
+  int32_t denominator = 0;
+  float ratio = 0.0f;
+};
+
+inline std::optional<ParsedThickness>
+parseThicknessRatio(std::string_view rawThickness) {
+  const std::string_view thickness = trimAsciiWhitespace(rawThickness);
   if (thickness.empty()) {
     return std::nullopt;
   }
 
   if (const auto slash = thickness.find('/'); slash != std::string_view::npos) {
-    const auto numerator = parseInt(thickness.substr(0, slash));
-    const auto denominator = parseInt(thickness.substr(slash + 1));
-    if (!numerator || !denominator) {
+    const auto numText = trimAsciiWhitespace(thickness.substr(0, slash));
+    const auto denText = trimAsciiWhitespace(thickness.substr(slash + 1));
+    const auto numerator = parseInt(numText);
+    const auto denominator = parseInt(denText);
+    if (!numerator || !denominator || *denominator <= 0) {
+      spdlog::warn("[BrushXmlCommon] Invalid thickness ratio '{}'", thickness);
       return std::nullopt;
     }
 
-    const auto safeNumerator = std::max(0, *numerator);
-    const auto safeDenominator = std::max(1, *denominator);
-    return static_cast<float>(safeNumerator) /
-           static_cast<float>(safeDenominator);
+    int32_t safeNumerator = *numerator;
+    if (safeNumerator < 0) {
+      spdlog::warn("[BrushXmlCommon] Clamping negative thickness '{}' to 0",
+                   thickness);
+      safeNumerator = 0;
+    }
+    int32_t safeDenominator = *denominator;
+    if (safeNumerator > safeDenominator) {
+      spdlog::warn(
+          "[BrushXmlCommon] Thickness '{}' exceeds 1.0; clamping to 1.0",
+          thickness);
+      safeDenominator = safeNumerator;
+    }
+    return ParsedThickness{
+        .numerator = safeNumerator,
+        .denominator = safeDenominator,
+        .ratio = static_cast<float>(safeNumerator) /
+                 static_cast<float>(safeDenominator),
+    };
+  }
+
+  if (thickness.find('.') != std::string_view::npos) {
+    std::string buf(thickness);
+    char *end = nullptr;
+    const float parsed = std::strtof(buf.c_str(), &end);
+    if (end != buf.c_str() + buf.size() || !std::isfinite(parsed)) {
+      spdlog::warn("[BrushXmlCommon] Invalid float thickness '{}'", thickness);
+      return std::nullopt;
+    }
+    float clamped = parsed;
+    if (clamped < 0.0f || clamped > 1.0f) {
+      spdlog::warn("[BrushXmlCommon] Clamping thickness '{}' to [0.0, 1.0]",
+                   thickness);
+      clamped = std::clamp(clamped, 0.0f, 1.0f);
+    }
+    const auto num = static_cast<int32_t>(std::lround(clamped * 1000.0f));
+    return ParsedThickness{.numerator = num, .denominator = 1000, .ratio = clamped};
   }
 
   const auto value = parseInt(thickness);
   if (!value) {
+    spdlog::warn("[BrushXmlCommon] Invalid thickness value '{}'", thickness);
     return std::nullopt;
   }
 
-  if (*value <= 1) {
-    return static_cast<float>(*value);
+  int32_t clamped = *value;
+  if (clamped < 0 || clamped > 100) {
+    spdlog::warn("[BrushXmlCommon] Clamping thickness '{}' to [0, 100]%",
+                 thickness);
+    clamped = std::clamp(clamped, 0, 100);
   }
-
-  return static_cast<float>(*value) / 100.0f;
+  return ParsedThickness{
+      .numerator = clamped,
+      .denominator = 100,
+      .ratio = static_cast<float>(clamped) / 100.0f,
+  };
 }
 
 inline bool readBoolAttribute(const pugi::xml_node &node, const char *name,

@@ -2,6 +2,7 @@
 #include "Services/ClientDataService.h"
 
 #include "../Brushes/BrushRegistry.h"
+#include "../Brushes/Types/DoodadBrush.h"
 #include "../IO/MaterialsXmlReader.h"
 #include "../IO/PaletteXmlReader.h"
 #include "../IO/TilesetXmlReader.h"
@@ -9,9 +10,93 @@
 #include "Brushes/CarpetLookupService.h"
 #include "Brushes/TableLookupService.h"
 #include "Brushes/WallLookupService.h"
+#include <algorithm>
+#include <set>
 #include <spdlog/spdlog.h>
+#include <string>
 
 namespace MapEditor::Services {
+
+namespace {
+
+void logDoodadDataDiagnostics(const ::MapEditor::Brushes::BrushRegistry &registry,
+                              const ClientDataService &clientData) {
+  size_t totalDoodads = 0;
+  size_t disambiguatedAliases = 0;
+  size_t unresolvedLookIds = 0;
+  size_t fluidWithoutSubtypeCount = 0;
+
+  for (const auto *brush : registry.getAllBrushes()) {
+    const auto *doodad =
+        dynamic_cast<const ::MapEditor::Brushes::DoodadBrush *>(brush);
+    if (!doodad) {
+      continue;
+    }
+    ++totalDoodads;
+    disambiguatedAliases +=
+        registry.getDuplicateBrushAliases(doodad->getName()).size();
+
+    const auto desc = doodad->getPreviewDescriptor();
+    if (desc.isExplicit()) {
+      const bool resolved =
+          (desc.kind == ::MapEditor::Brushes::BrushPreviewKind::ServerItem)
+              ? (clientData.getItemTypeByServerId(
+                     static_cast<uint16_t>(desc.numericId)) != nullptr)
+              : (desc.kind == ::MapEditor::Brushes::BrushPreviewKind::ClientItem
+                     ? (clientData.getItemTypeByClientId(
+                            static_cast<uint16_t>(desc.numericId)) != nullptr)
+                     : true);
+      if (!resolved) {
+        ++unresolvedLookIds;
+        spdlog::warn(
+            "[DoodadDiagnostics] Doodad '{}' has unresolved lookid/server_lookid={}",
+            doodad->getName(), desc.numericId);
+      }
+    }
+
+    std::set<uint32_t> fluidIds;
+    auto checkItem = [&](const ::MapEditor::Brushes::SingleItem &item) {
+      if (item.subtype.has_value() || item.itemId == 0) {
+        return;
+      }
+      if (const auto *type =
+              clientData.getItemTypeByServerId(static_cast<uint16_t>(item.itemId));
+          type && type->isFluidContainer()) {
+        fluidIds.insert(item.itemId);
+      }
+    };
+    for (const auto &alt : doodad->getAlternatives()) {
+      for (const auto &single : alt.getSingleItems()) {
+        checkItem(single);
+      }
+      for (const auto &comp : alt.getComposites()) {
+        for (const auto &tile : comp.tiles) {
+          for (const auto &item : tile.items) {
+            checkItem(item);
+          }
+        }
+      }
+    }
+    if (!fluidIds.empty()) {
+      fluidWithoutSubtypeCount += fluidIds.size();
+      std::string ids;
+      for (const uint32_t id : fluidIds) {
+        if (!ids.empty()) ids += ", ";
+        ids += std::to_string(id);
+      }
+      spdlog::warn(
+          "[DoodadDiagnostics] Doodad '{}' has {} fluid item(s) without subtype (ids: {}); defaulting to empty (LIQUID_NONE)",
+          doodad->getName(), fluidIds.size(), ids);
+    }
+  }
+
+  spdlog::info(
+      "[DoodadDiagnostics] Checked {} doodad brush(es): {} duplicate alias(es), {} unresolved lookId(s), {} fluid item(s) defaulting to empty",
+      totalDoodads, disambiguatedAliases, unresolvedLookIds,
+      fluidWithoutSubtypeCount);
+}
+
+} // namespace
 
 TilesetService::TilesetService(MapEditor::Brushes::BrushRegistry &brushRegistry)
     : brushRegistry_(brushRegistry),
@@ -124,6 +209,7 @@ bool TilesetService::loadMaterials(const std::filesystem::path &dataPath) {
   if (loaded_ && clientData_) {
     brushRegistry_.bindGroundEquivalentIds(
         clientData_->getMutableItemDefinitionStore());
+    logDoodadDataDiagnostics(brushRegistry_, *clientData_);
   }
   return loaded_;
 }

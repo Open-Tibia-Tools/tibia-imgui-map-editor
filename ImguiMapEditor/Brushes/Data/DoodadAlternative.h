@@ -5,8 +5,9 @@
  */
 
 #include <cstdint>
-#include <vector>
+#include <optional>
 #include <random>
+#include <vector>
 
 
 namespace MapEditor::Brushes {
@@ -17,7 +18,7 @@ namespace MapEditor::Brushes {
 struct SingleItem {
   uint32_t itemId = 0;
   uint32_t chance = 1;
-  uint32_t subtype = 1; // For stackables or items with subtypes
+  std::optional<uint16_t> subtype; // Explicit subtype/count; nullopt preserves item default (e.g. LIQUID_NONE)
 };
 
 /**

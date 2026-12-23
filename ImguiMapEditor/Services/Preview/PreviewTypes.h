@@ -27,10 +27,13 @@ struct PreviewItemData {
   uint32_t itemId = 0;          // Server item ID
   uint16_t subtype = 0;         // Stack count or fluid type
   float elevationOffset = 0.0f; // Accumulated elevation (unzoomed world px)
+  std::optional<uint16_t> explicit_subtype;
 
   PreviewItemData() = default;
-  PreviewItemData(uint32_t id, uint16_t sub = 0, float elev = 0.0f)
-      : itemId(id), subtype(sub), elevationOffset(elev) {}
+  PreviewItemData(uint32_t id, uint16_t sub = 0, float elev = 0.0f,
+                  std::optional<uint16_t> explicitSub = std::nullopt)
+      : itemId(id), subtype(sub), elevationOffset(elev),
+        explicit_subtype(explicitSub) {}
 };
 
 /**
@@ -67,6 +70,9 @@ struct PreviewTileData {
   // True when Draw-on-floor-below punches a hole on this floor-z tile.
   bool is_floor_below_punch = false;
 
+  // Non-zero for tiles belonging to the same composite stamp instance.
+  uint16_t composite_group_id = 0;
+
   PreviewTileData() = default;
   explicit PreviewTileData(const Domain::Position &pos)
       : relativePosition(pos) {}
@@ -81,8 +87,9 @@ struct PreviewTileData {
            !is_floor_below_punch;
   }
 
-  void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f) {
-    items.emplace_back(itemId, subtype, elevation);
+  void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f,
+               std::optional<uint16_t> explicitSubtype = std::nullopt) {
+    items.emplace_back(itemId, subtype, elevation, explicitSubtype);
   }
 };
 

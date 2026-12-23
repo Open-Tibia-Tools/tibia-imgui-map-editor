@@ -189,6 +189,22 @@ bool BrushRegistry::isOptionalBorderItem(uint16_t itemId) const {
     return false;
 }
 
+void BrushRegistry::registerDuplicateBrushAlias(const std::string &baseName,
+                                                const std::string &aliasName) {
+    if (baseName.empty() || aliasName.empty()) return;
+    auto &aliases = duplicate_brush_aliases_[normalizeKey(baseName)];
+    if (std::find(aliases.begin(), aliases.end(), aliasName) == aliases.end()) {
+        aliases.push_back(aliasName);
+    }
+}
+
+std::vector<std::string>
+BrushRegistry::getDuplicateBrushAliases(const std::string &baseName) const {
+    const auto it = duplicate_brush_aliases_.find(normalizeKey(baseName));
+    return it == duplicate_brush_aliases_.end() ? std::vector<std::string>{}
+                                                : it->second;
+}
+
 void BrushRegistry::clear() {
     named_brushes_.clear();
     raw_brushes_.clear();
@@ -204,8 +220,10 @@ void BrushRegistry::clear() {
     brush_ids_.clear();
     brushes_by_id_.clear();
     brush_ids_by_name_.clear();
+    duplicate_brush_aliases_.clear();
     nextBrushId_ = 1;
     ++brush_mutation_epoch_;
+    ++brush_clear_epoch_;
 }
 
 std::vector<IBrush*> BrushRegistry::getAllBrushes() const {

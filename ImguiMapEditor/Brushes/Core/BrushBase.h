@@ -28,6 +28,7 @@ public:
     
     const std::string& getName() const override { return name_; }
     uint32_t getLookId() const override { return lookId_; }
+    void setLookId(uint32_t id) noexcept { lookId_ = id; }
     bool isDraggable() const override { return draggable_; }
     bool visibleInPalette() const override { return visible_; }
     void flagAsVisible() override { visible_ = true; }

@@ -121,6 +121,24 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
           if (brush->getType() == BrushType::Placeholder) {
             recordPlaceholder(brushName);
           }
+          for (const auto &aliasName :
+               brush_registry_.getDuplicateBrushAliases(brushName)) {
+            if (IBrush *aliasBrush = brush_registry_.getBrush(aliasName)) {
+              const auto &existingEntries = tileset.getEntries();
+              const bool alreadyPresent = std::any_of(
+                  existingEntries.begin(), existingEntries.end(),
+                  [aliasBrush](const TilesetEntry &entry) {
+                    return isBrush(entry) && getBrush(entry) == aliasBrush;
+                  });
+              if (!alreadyPresent) {
+                markBrushMetadata(aliasBrush, collectionTileset);
+                tileset.addBrush(aliasBrush);
+                spdlog::info(
+                    "[TilesetXmlReader] Added disambiguated duplicate brush '{}' next to '{}' in tileset '{}'",
+                    aliasName, brushName, tileset.getName());
+              }
+            }
+          }
         } else {
           IBrush *ptr = brush_registry_.getOrCreatePlaceholderBrush(brushName);
           markBrushMetadata(ptr, collectionTileset);

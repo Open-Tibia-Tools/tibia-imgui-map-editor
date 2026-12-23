@@ -7,6 +7,7 @@
 #include "Utils/PositionUtils.h"
 #include <cstdint>
 #include <optional>
+#include <random>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -60,9 +61,14 @@ public:
     return alternatives_.size();
   }
   [[nodiscard]] size_t getTotalVariants() const noexcept;
+  [[nodiscard]] size_t getScatterVariantCount() const noexcept;
   [[nodiscard]] DoodadLayout buildVariantLayout(size_t variantIndex,
                                                 int anchorX = 0,
                                                 int anchorY = 0) const;
+  [[nodiscard]] std::optional<size_t>
+  selectWeightedVariantIndex(std::mt19937 &rng) const;
+  [[nodiscard]] std::optional<size_t>
+  findVariantIndexForItem(uint16_t serverId) const;
   void setVariation(size_t index) override { activeVariation_ = index; }
 
   [[nodiscard]] const DoodadAlternative *getAlternative(size_t index) const {
@@ -78,6 +84,8 @@ public:
             const DrawContext &ctx) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
   void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
+  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               EraseOptions options, bool autoBorder = true);
   bool applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
                       EraseOptions options, bool autoBorder = true) const;
@@ -90,21 +98,26 @@ public:
   void setRedoBorders(bool value) { redoBorders_ = value; }
   void setOneSize(bool value) { oneSize_ = value; }
   void setRemoveOptionalBorder(bool value) { removeOptionalBorder_ = value; }
-  void setThickness(float value) { thickness_ = value; }
+  void setThickness(float value);
+  void setThicknessRatio(int32_t numerator, int32_t denominator);
   [[nodiscard]] float getThickness() const { return thickness_; }
+  [[nodiscard]] int32_t getThicknessNumerator() const noexcept {
+    return thicknessNumerator_;
+  }
+  [[nodiscard]] int32_t getThicknessDenominator() const noexcept {
+    return thicknessDenominator_;
+  }
   [[nodiscard]] bool isOneSize() const { return oneSize_; }
   [[nodiscard]] bool isOnBlocking() const noexcept { return onBlocking_; }
   [[nodiscard]] bool removesOptionalBorder() const {
     return removeOptionalBorder_;
   }
   [[nodiscard]] size_t getVariation() const override { return activeVariation_; }
+  [[nodiscard]] bool tileHasOwnItem(const Domain::Tile *tile) const;
+  [[nodiscard]] bool shouldEraseDoodadItem(const Domain::Item *item,
+                                           EraseOptions options) const;
 
   uint16_t getPreviewItemId() const override;
-  DoodadLayout buildPreviewTiles(const Domain::Position &anchor,
-                                 const Services::BrushSettingsService *brushSettings,
-                                 const Domain::ChunkedMap *map = nullptr,
-                                 std::optional<uint32_t> seed = std::nullopt,
-                                 bool forcePlace = false) const;
   DoodadLayout buildPlacementLayout(const Domain::Position &center,
                                     const Services::BrushSettingsService *brushSettings,
                                     size_t preferredVariation,
@@ -144,27 +157,19 @@ private:
   friend class DoodadPlacementPlanner;
 
   const DoodadAlternative *selectAlternative(size_t preferredIndex) const;
-  bool tileHasOwnItem(const Domain::Tile *tile) const;
-  bool shouldEraseDoodadItem(const Domain::Item *item,
-                             EraseOptions options) const;
 
   BrushRegistry &registry_;
   std::vector<DoodadAlternative> alternatives_;
   std::unordered_set<uint16_t> ownedItemIds_;
   size_t activeVariation_ = 0;
   float thickness_ = 0.0f;
+  int32_t thicknessNumerator_ = 0;
+  int32_t thicknessDenominator_ = 0;
   bool onBlocking_ = false;
   bool onDuplicate_ = false;
   bool redoBorders_ = false;
   bool oneSize_ = false;
   bool removeOptionalBorder_ = false;
 };
-
-inline int64_t encodeDoodadPosition(const Domain::Position &position) {
-  const uint64_t ux = static_cast<uint16_t>(static_cast<int16_t>(position.x));
-  const uint64_t uy = static_cast<uint16_t>(static_cast<int16_t>(position.y));
-  const uint64_t uz = static_cast<uint16_t>(position.z);
-  return static_cast<int64_t>((ux << 48) | (uy << 32) | uz);
-}
 
 } // namespace MapEditor::Brushes

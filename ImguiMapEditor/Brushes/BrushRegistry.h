@@ -77,6 +77,10 @@ public:
 
   void registerItemBinding(uint16_t itemId, IBrush *brush);
   void unregisterItemBinding(uint16_t itemId, IBrush *brush);
+  void registerDuplicateBrushAlias(const std::string &baseName,
+                                   const std::string &aliasName);
+  [[nodiscard]] std::vector<std::string>
+  getDuplicateBrushAliases(const std::string &baseName) const;
   void registerCreatureBinding(const std::string &creatureName, IBrush *brush);
   void registerCreatureBinding(const std::string &creatureName, IBrush *brush,
                                bool isNpc);
@@ -115,6 +119,10 @@ public:
     return brush_mutation_epoch_;
   }
 
+  [[nodiscard]] uint64_t getClearEpoch() const noexcept {
+    return brush_clear_epoch_;
+  }
+
   std::vector<IBrush *> getAllBrushes() const;
 
 private:
@@ -136,8 +144,10 @@ private:
   std::unordered_map<const IBrush *, BrushId> brush_ids_;
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
   std::unordered_map<std::string, BrushId> brush_ids_by_name_;
+  std::unordered_map<std::string, std::vector<std::string>> duplicate_brush_aliases_;
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
+  uint64_t brush_clear_epoch_ = 1;
   Services::ClientDataService *clientData_ = nullptr;
   std::mt19937 rng_;
 };
