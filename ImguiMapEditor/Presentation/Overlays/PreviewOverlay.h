@@ -138,7 +138,10 @@ private:
                   const glm::vec2 &viewportPos, const glm::vec2 &viewportSize,
                   float zoom, ImU32 tintColor, const Domain::ChunkedMap *map,
                   const AnimationTicks *animTicks, bool animateItems,
-                  bool applyElevation = true, bool clipToCoveredCells = false);
+                  bool applyElevation = true, bool clipToCoveredCells = false,
+                  bool previewHookSouth = false, bool previewHookEast = false,
+                  uint8_t previewWallFallback = 0,
+                  bool replaceMapHooks = false);
 
   /**
    * Convert tile position to screen coordinates.

@@ -12,6 +12,7 @@
 #include "Services/SecondaryClientConstants.h"
 #include "Services/SecondaryClientData.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include <algorithm>
 #include <cmath>
 #include <spdlog/spdlog.h>
@@ -143,8 +144,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
   // 1. Determine hooks (south/east)
   // 2. Identify OnTop items (to avoid re-scanning later)
   // 3. Check ground hooks first
-  bool tile_has_hook_south = false;
-  bool tile_has_hook_east = false;
+  ResolvedTileHooks tile_hooks;
   const TileRenderMeta tile_meta{tile.getHouseId(), tile.isHouseTile(),
                                  tileHasNonTechBlocking(tile, client_data_, technical_items_)};
 
@@ -155,10 +155,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       if (!type && client_data_) {
         type = client_data_->getItemTypeByServerId(ground->getServerId());
       }
-      if (type) {
-        tile_has_hook_south |= type->hookSouth();
-        tile_has_hook_east |= type->hookEast();
-      }
+      tile_hooks.accumulate(type, ground->getServerId(), client_data_);
     }
 
     // Queue ground first - delegate to GroundRenderer
@@ -220,20 +217,20 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       render_cache_.push_back({item.get(), type, idx});
 
       if (type) {
-        tile_has_hook_south |= type->hookSouth();
-        tile_has_hook_east |= type->hookEast();
+        tile_hooks.accumulate(type, item->getServerId(), client_data_);
 
         if (type->isOnTop()) {
           on_top_item_cache_.push_back({item.get(), type, idx});
         }
       }
     }
+    tile_hooks.finalize();
 
     item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
                             tile_y, tile_z, anim_ticks, ground_color,
                             item_alpha, isItemSelected, view_settings_,
                             missing_sprites, &accumulated_elevation,
-                            tile_has_hook_south, tile_has_hook_east,
+                            tile_hooks.hook_south, tile_hooks.hook_east,
                             check_tooltips, &tile_needs_tooltip, &tile_meta);
   } else {
     on_top_item_cache_.clear();
@@ -273,7 +270,7 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       TileColor item_color = ground_color;
       if (is_sel) { item_color.r *= 0.5f; item_color.g *= 0.5f; item_color.b *= 0.5f; }
       const uint32_t rf = buildSpriteRenderFlags(false, false, entry.type->isBlocking(), tile_meta.is_house_tile, is_sel);
-      item_renderer_.queueWithColor(entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b, item_alpha, nullptr, entry.item, 0, tile_has_hook_south, tile_has_hook_east, rf, tile_meta.house_id);
+      item_renderer_.queueWithColor(entry.type, screen_x, screen_y, size, tile_x, tile_y, tile_z, anim_ticks, missing_sprites, item_color.r, item_color.g, item_color.b, item_alpha, nullptr, entry.item, 0, tile_hooks.hook_south, tile_hooks.hook_east, rf, tile_meta.house_id);
     }
     if (check_tooltips && !tile_needs_tooltip && OverlayCollector::needsTooltip(entry.item)) {
       tile_needs_tooltip = true;

@@ -70,6 +70,10 @@ struct PreviewTileData {
   // True when Draw-on-floor-below punches a hole on this floor-z tile.
   bool is_floor_below_punch = false;
 
+  // True when this preview tile represents a full replacement/erase snapshot
+  // (do not merge hook flags from the underlying map tile).
+  bool replace_map_hooks = false;
+
   // Non-zero for tiles belonging to the same composite stamp instance.
   uint16_t composite_group_id = 0;
 

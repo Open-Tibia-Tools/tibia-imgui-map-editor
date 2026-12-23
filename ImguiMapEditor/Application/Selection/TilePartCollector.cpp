@@ -6,6 +6,7 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -199,15 +200,15 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
                                    bool &out_defer_common,
                                    bool &out_hook_south, bool &out_hook_east,
                                    float &out_creature_elev) {
-  out_hook_south = false;
-  out_hook_east = false;
+  Rendering::ResolvedTileHooks hooks;
   out_ground = tile.hasGround() ? tile.getGround() : nullptr;
   out_ground_type = lookupItemType(out_ground, client_data_);
   out_ground_in_stage_d = false;
   bool has_blocking_multi = false;
+  if (out_ground) {
+    hooks.accumulate(out_ground_type, out_ground->getServerId(), client_data_);
+  }
   if (out_ground_type) {
-    out_hook_south |= out_ground_type->hookSouth();
-    out_hook_east |= out_ground_type->hookEast();
     out_ground_in_stage_d = isBlockingMultiTileCommon(out_ground_type, dims_);
   }
 
@@ -222,10 +223,7 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
     const Domain::Item *item = items[idx].get();
     if (!item) continue;
     const Domain::ItemType *type = lookupItemType(item, client_data_);
-    if (type) {
-      out_hook_south |= type->hookSouth();
-      out_hook_east |= type->hookEast();
-    }
+    hooks.accumulate(type, item->getServerId(), client_data_);
     if (type && type->isOnTop()) {
       on_top_.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
@@ -234,6 +232,9 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
       raw_common_.push_back({item, type, idx});
     }
   }
+  hooks.finalize();
+  out_hook_south = hooks.hook_south;
+  out_hook_east = hooks.hook_east;
 
   float accum = 0.0f;
   if (out_ground && !out_ground_in_stage_d && out_ground_type &&

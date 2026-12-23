@@ -3,6 +3,7 @@
 #include "Domain/Chunk.h"
 #include "Rendering/ColorFilter.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileOcclusionRules.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
@@ -152,16 +153,14 @@ void TileRenderer::queueChunk(
            slot.tile_y >= sel_min_y_ && slot.tile_y <= sel_max_y_ &&
            floor_z >= sel_min_z_ && floor_z <= sel_max_z_);
 
+      ResolvedTileHooks hooks;
       if (tile.hasGround()) {
         if (const auto *ground = tile.getGround()) {
           const auto *gtype = ground->getType();
           if (!gtype && client_data_) {
             gtype = client_data_->getItemTypeByServerId(ground->getServerId());
           }
-          if (gtype) {
-            slot.hook_south |= gtype->hookSouth();
-            slot.hook_east |= gtype->hookEast();
-          }
+          hooks.accumulate(gtype, ground->getServerId(), client_data_);
         }
       }
 
@@ -202,10 +201,7 @@ void TileRenderer::queueChunk(
         if (!type && client_data_) {
           type = client_data_->getItemTypeByServerId(item->getServerId());
         }
-        if (type) {
-          slot.hook_south |= type->hookSouth();
-          slot.hook_east |= type->hookEast();
-        }
+        hooks.accumulate(type, item->getServerId(), client_data_);
         if (type && type->isOnBottom()) {
           diag_bottom_cache_.push_back({item.get(), type, idx});
         } else if (type && type->isOnTop()) {
@@ -217,6 +213,9 @@ void TileRenderer::queueChunk(
           }
         }
       }
+      hooks.finalize();
+      slot.hook_south = hooks.hook_south;
+      slot.hook_east = hooks.hook_east;
       slot.bottom_count = diag_bottom_cache_.size() - slot.bottom_begin;
       slot.common_count = diag_common_cache_.size() - slot.common_begin;
       slot.on_top_count = diag_on_top_cache_.size() - slot.on_top_begin;

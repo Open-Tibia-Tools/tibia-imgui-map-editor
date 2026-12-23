@@ -10,6 +10,7 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "Utils/PatternCalculator.h"
@@ -85,6 +86,13 @@ void PreviewOverlay::renderTileSprites(
     return classifyItemTypeLayer(type);
   };
 
+  ResolvedTileHooks previewHooks;
+  for (const auto &it : tile.items) {
+    const auto *type = (clientData && it.itemId != 0) ? clientData->getItemTypeByServerId(it.itemId) : nullptr;
+    previewHooks.accumulate(type, it.itemId, clientData);
+  }
+  const bool replaceMapHooks = tile.replace_map_hooks;
+
   // Render Ground (0) -> OnBottom (1) -> Common (2) before Creature, then OnTop (3).
   for (int layer = 0; layer <= 2; ++layer) {
     for (const auto &item : tile.items) {
@@ -92,7 +100,8 @@ void PreviewOverlay::renderTileSprites(
         renderItem(drawList, clientData, spriteCache, item, worldPos,
                    currentFloor, accumulatedElevation, cameraPos, viewportPos,
                    viewportSize, zoom, tintColor, map, animTicks, animateItems,
-                   true);
+                   true, false, previewHooks.hook_south, previewHooks.hook_east,
+                   previewHooks.wall_hook_fallback, replaceMapHooks);
       }
     }
   }
@@ -130,7 +139,8 @@ void PreviewOverlay::renderTileSprites(
       renderItem(drawList, clientData, spriteCache, item, worldPos,
                  currentFloor, zeroElevation, cameraPos, viewportPos,
                  viewportSize, zoom, tintColor, map, animTicks, animateItems,
-                 false);
+                 false, false, previewHooks.hook_south, previewHooks.hook_east,
+                 previewHooks.wall_hook_fallback, replaceMapHooks);
     }
   }
 }
@@ -285,7 +295,8 @@ void PreviewOverlay::renderItem(
     const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
     ImU32 tintColor, const Domain::ChunkedMap *map,
     const AnimationTicks *animTicks, bool animateItems, bool applyElevation,
-    bool clipToCoveredCells) {
+    bool clipToCoveredCells, bool previewHookSouth, bool previewHookEast,
+    uint8_t previewWallFallback, bool replaceMapHooks) {
   if (item.itemId == 0) {
     return;
   }
@@ -338,31 +349,24 @@ void PreviewOverlay::renderItem(
   }
 
   if (itemType->isHangable()) {
-    pctx.hook_south |= itemType->hookSouth();
-    pctx.hook_east |= itemType->hookEast();
-    if (map) {
+    ResolvedTileHooks hooks;
+    hooks.hook_south = itemType->hookSouth() || previewHookSouth;
+    hooks.hook_east = itemType->hookEast() || previewHookEast;
+    hooks.wall_hook_fallback = previewWallFallback;
+    if (!replaceMapHooks && map) {
       if (const auto *mapTile = map->getTile(worldPos)) {
         auto checkHook = [&](const Domain::Item *ti) {
-          if (!ti) {
-            return;
-          }
-          const auto *t = ti->getType();
-          if (!t) {
-            t = clientData->getItemTypeByServerId(ti->getServerId());
-          }
-          if (t) {
-            pctx.hook_south |= t->hookSouth();
-            pctx.hook_east |= t->hookEast();
-          }
+          if (!ti) return;
+          const auto *t = ti->getType() ? ti->getType() : clientData->getItemTypeByServerId(ti->getServerId());
+          hooks.accumulate(t, ti->getServerId(), clientData);
         };
-        if (mapTile->hasGround()) {
-          checkHook(mapTile->getGround());
-        }
-        for (const auto &ti : mapTile->getItems()) {
-          checkHook(ti.get());
-        }
+        if (mapTile->hasGround()) checkHook(mapTile->getGround());
+        for (const auto &ti : mapTile->getItems()) checkHook(ti.get());
       }
     }
+    pctx.hook_south = hooks.hook_south;
+    pctx.hook_east = hooks.hook_east;
+    pctx.fallback_wall_pattern = hooks.wall_hook_fallback;
   }
 
   const auto pat = Utils::calculateMapPattern(*itemType, pctx);

@@ -7,6 +7,7 @@
 #include "IO/ISpriteSource.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -343,12 +344,14 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
   common_items.reserve(items.size());
   on_top.reserve(items.size());
 
+  Rendering::ResolvedTileHooks hooks;
   const Domain::Item *ground = tile->hasGround() ? tile->getGround() : nullptr;
   const Domain::ItemType *ground_type = resolveItemType(ground);
   bool ground_in_stage_d = false;
+  if (ground) {
+    hooks.accumulate(ground_type, ground->getServerId(), client_data_);
+  }
   if (ground_type) {
-    hook_south |= ground_type->hookSouth();
-    hook_east |= ground_type->hookEast();
     if (isBlockingMultiTileCommon(ground_type)) {
       ground_in_stage_d = true;
     }
@@ -371,10 +374,7 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       continue;
     }
     const Domain::ItemType *type = resolveItemType(item);
-    if (type) {
-      hook_south |= type->hookSouth();
-      hook_east |= type->hookEast();
-    }
+    hooks.accumulate(type, item->getServerId(), client_data_);
     if (type && type->isOnTop()) {
       on_top.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
@@ -383,6 +383,9 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
       raw_common.push_back({item, type, idx});
     }
   }
+  hooks.finalize();
+  hook_south = hooks.hook_south;
+  hook_east = hooks.hook_east;
 
   // Pass 2: compute forward cumulative elevation (Ground -> OnBottom -> Common -> Creature).
   float accumulated_elevation = 0.0f;

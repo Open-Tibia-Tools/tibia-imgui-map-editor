@@ -7,6 +7,7 @@
 #include "Rendering/Animation/CreatureAnimation.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileColor.h"
+#include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileOcclusionRules.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewPathfinder.h"
@@ -226,14 +227,14 @@ void IngamePreviewRenderer::renderFloorTiles(
       slot.on_top_begin = on_top_items_.size();
 
       if (tile) {
+        ResolvedTileHooks hooks;
         slot.ground = tile->getGround();
         slot.gtype = resolvePreviewItemType(slot.ground, slot.tile_opened, client_data_);
         slot.tile_ground_is_flat =
             (slot.ground == nullptr) ||
             (slot.gtype != nullptr && isSingleTileSurface(slot.gtype, sprite_manager_));
-        if (slot.gtype) {
-          slot.hook_south |= slot.gtype->hookSouth();
-          slot.hook_east |= slot.gtype->hookEast();
+        if (slot.ground) {
+          hooks.accumulate(slot.gtype, slot.ground->getServerId(), client_data_);
         }
         bool has_blocking_multi = false;
         // Defense-in-depth: if a non-ground blocking multi-tile common item
@@ -252,8 +253,7 @@ void IngamePreviewRenderer::renderFloorTiles(
           if (!item) continue;
           const Domain::ItemType *type = resolvePreviewItemType(item, slot.tile_opened, client_data_);
           if (!type || !type->isValidForRendering()) continue;
-          slot.hook_south |= type->hookSouth();
-          slot.hook_east |= type->hookEast();
+          hooks.accumulate(type, item->getServerId(), client_data_);
           if (type->isOnBottom()) {
             if (slot.tile_ground_is_flat && type->isBorder() &&
                 isSingleTileSurface(type, sprite_manager_)) {
@@ -273,6 +273,9 @@ void IngamePreviewRenderer::renderFloorTiles(
             }
           }
         }
+        hooks.finalize();
+        slot.hook_south = hooks.hook_south;
+        slot.hook_east = hooks.hook_east;
         slot.defer_common_after_creatures =
             has_blocking_multi && !draw_player_here && !tile->hasCreature();
       }
@@ -376,14 +379,24 @@ void IngamePreviewRenderer::drawTileGround(
   if (!tile_ground_is_flat) return;
 
   float elev = 0.0f;
-  bool hook_south = false, hook_east = false;
+  ResolvedTileHooks hooks;
   if (ground) {
-    hook_south |= gtype->hookSouth();
-    hook_east |= gtype->hookEast();
+    hooks.accumulate(gtype, ground->getServerId(), client_data_);
+  }
+  for (const auto &item_ptr : tile.getItems()) {
+    const Domain::Item *item = item_ptr.get();
+    if (!item) continue;
+    const Domain::ItemType *type = resolvePreviewItemType(item, tile_opened, client_data_);
+    if (!type || !type->isValidForRendering()) continue;
+    hooks.accumulate(type, item->getServerId(), client_data_);
+  }
+  hooks.finalize();
+  if (ground) {
     if (collect_lighting) recordItemLight(gtype, px, py, elev);
     preview_item_renderer_.queueWithColor(
         gtype, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
-        1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, 0, hook_south, hook_east);
+        1.0f, 1.0f, 1.0f, tile_alpha, &elev, ground, 0, hooks.hook_south,
+        hooks.hook_east);
   }
 
   for (const auto &item_ptr : tile.getItems()) {
@@ -392,12 +405,11 @@ void IngamePreviewRenderer::drawTileGround(
     const Domain::ItemType *type = resolvePreviewItemType(item, tile_opened, client_data_);
     if (!type || !type->isValidForRendering()) continue;
     if (type->isOnBottom() && type->isBorder() && isSingleTileSurface(type, sprite_manager_)) {
-      hook_south |= type->hookSouth();
-      hook_east |= type->hookEast();
       if (collect_lighting) recordItemLight(type, px, py, elev);
       preview_item_renderer_.queueWithColor(
           type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,
-          1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, 0, hook_south, hook_east);
+          1.0f, 1.0f, 1.0f, tile_alpha, &elev, item, 0, hooks.hook_south,
+          hooks.hook_east);
     }
   }
 }
