@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -71,6 +72,11 @@ public:
                             const glm::vec2 &current_screen,
                             const Domain::ICoordinateTransformer &camera,
                             AppLogic::SelectionOperationMode mode);
+
+  void renderCursorBadge(ImDrawList *draw_list,
+                         const glm::vec2 &cursor_screen,
+                         const Domain::ICoordinateTransformer &camera,
+                         std::string_view text, uint32_t accent_color_argb);
 
   /**
    * Render a subtle Pixel-Perfect hover target outline when hover_highlight is ON.

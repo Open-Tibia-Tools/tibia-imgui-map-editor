@@ -308,6 +308,8 @@ set(SERVICES_SOURCES
     Services/Preview/DoodadBrushPreviewProvider.cpp
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
+    Services/Preview/WallSwapPreviewProvider.cpp
+    Services/Preview/WallPushPullPreviewProvider.cpp
     Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
@@ -326,6 +328,8 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionServiceEntities.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/GroundFloodFill.cpp
+    Services/Map/WallMaterialSwap.cpp
+    Services/Map/WallPushPull.cpp
     Services/Map/MapBorderizeService.cpp
     # Phase 0: Lookup Table Services
     Services/Brushes/BorderLookupService.cpp
@@ -507,6 +511,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/PreviewOverlayDraw.cpp
+    Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
     Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
@@ -538,6 +543,8 @@ set(BRUSHES_SOURCES
     Brushes/BrushStrokeDoodadOps.cpp
     Brushes/BrushStrokeModes.cpp
     Brushes/BrushBorderArtStroke.cpp
+    Brushes/WallHollowStroke.cpp
+    Brushes/WallUxModes.cpp
     Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp

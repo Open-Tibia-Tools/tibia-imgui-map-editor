@@ -61,6 +61,7 @@ bool BrushController::isSingleTileHistoryBrush(const IBrush *brush) noexcept {
   case BrushType::Waypoint:
   case BrushType::Creature:
   case BrushType::Spawn:
+  case BrushType::WallDecoration:
     return true;
   default:
     return false;
@@ -189,25 +190,22 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
   if (borderArtStroke_) { resetBorderArtStrokeState(); }
   if (isSmartAutoFeatherActive(strokeModifiers_, strokeEraseMode_)) { continueSmartAutoFeatherStroke(pos); return; }
   const bool altPressed = (strokeModifiers_ & Modifiers::Alt) != 0;
-  const bool wallVariantShift =
-      !strokeEraseMode_ && altPressed && currentBrush_ &&
-      currentBrush_->getType() == BrushType::Wall &&
-      getBrushPositionsForCenter(pos).size() == 1;
-
-  if (wallVariantShift) {
-    paintRecordedPosition(pos, strokeModifiers_, true);
-    lastStrokePos_ = pos;
-    return;
-  }
-
   auto linePositions = !lastStrokePos_.has_value()
                            ? std::vector<Domain::Position>{pos}
                            : getLinePositions(lastStrokePos_.value(), pos);
 
+  // Size > 1 WallBrush uses hollow union drag (carves interior walls on the fly).
+  if (!strokeEraseMode_ && !altPressed && currentBrush_ &&
+      currentBrush_->getType() == BrushType::Wall && brushSettingsService_ &&
+      brushSettingsService_->getBrushPositions(pos, false).size() > 1) {
+    if (continueWallHollowUnionStroke(linePositions, pos)) {
+      return;
+    }
+  }
+
   const bool collapseWallFootprint =
       !strokeEraseMode_ && altPressed && currentBrush_ &&
-      (currentBrush_->getType() == BrushType::Wall ||
-       currentBrush_->getType() == BrushType::WallDecoration);
+      currentBrush_->getType() == BrushType::WallDecoration;
   std::vector<Domain::Position> newPositions;
   for (const auto &linePos : linePositions) {
     std::vector<Domain::Position> footprint = collapseWallFootprint
@@ -293,7 +291,8 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
         }
       }
       if (!brushSettingsService_ || brushSettingsService_->getAutoBorder()) {
-        if (auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_)) {
+        if (auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_);
+            wallBrush && wallBrush->getType() == BrushType::Wall) {
           for (const auto &p : intent.positions) wallBrush->rebuildAround(*map_, p);
         }
       }
@@ -362,6 +361,8 @@ void BrushController::resetStrokeState() {
   }
   altReplaceState_ = {};
   resetBorderArtStrokeState();
+  resetWallHollowStrokeState();
+  cancelWallPushPullStroke();
   strokeActive_ = false;
   strokeEraseMode_ = false;
   geometricDragActive_ = false;
@@ -380,7 +381,7 @@ void BrushController::cancelStroke() {
   const bool deferredSpawn =
       currentBrush_ && currentBrush_->getType() == BrushType::Spawn &&
       !strokeEraseMode_ && ((strokeModifiers_ & Modifiers::Shift) != 0);
-  if (geometricDragActive_ || deferredSpawn) {
+  if (geometricDragActive_ || deferredSpawn || isWallPushPullActive()) {
     historyManager_->cancelOperation();
     resetStrokeState();
     return;
@@ -395,7 +396,9 @@ bool BrushController::endStroke(std::optional<uint32_t> releaseModifiers,
     return false;
   }
 
-  if (geometricDragActive_) {
+  if (isWallPushPullActive()) {
+    finishWallPushPullStroke();
+  } else if (geometricDragActive_) {
     finishGeometricDragStroke();
   } else if (currentBrush_ && currentBrush_->getType() == BrushType::Spawn &&
              !strokeEraseMode_ && ((strokeModifiers_ & Modifiers::Shift) != 0)) {

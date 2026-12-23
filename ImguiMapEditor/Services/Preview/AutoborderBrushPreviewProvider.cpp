@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/WallHollowStroke.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -191,33 +192,7 @@ AutoborderBrushPreviewProvider::getPlacementPositions() const {
   const bool isWallLikePerimeter =
       brush_->getType() == Brushes::BrushType::Wall;
   if (isWallLikePerimeter && offsets.size() > 1) {
-    int minDx = offsets.front().first, maxDx = minDx;
-    int minDy = offsets.front().second, maxDy = minDy;
-    for (const auto &[ox, oy] : offsets) {
-      minDx = std::min(minDx, ox); maxDx = std::max(maxDx, ox);
-      minDy = std::min(minDy, oy); maxDy = std::max(maxDy, oy);
-    }
-    const size_t w = static_cast<size_t>(maxDx - minDx + 1);
-    const size_t h = static_cast<size_t>(maxDy - minDy + 1);
-    std::vector<uint8_t> mask(w * h, 0u);
-    for (const auto &[ox, oy] : offsets) {
-      mask[static_cast<size_t>(oy - minDy) * w + static_cast<size_t>(ox - minDx)] = 1u;
-    }
-    auto hasOffset = [&](int dx, int dy) noexcept -> bool {
-      if (dx < minDx || dx > maxDx || dy < minDy || dy > maxDy) return false;
-      return mask[static_cast<size_t>(dy - minDy) * w + static_cast<size_t>(dx - minDx)] != 0u;
-    };
-    positions.reserve(offsets.size());
-    for (const auto &[dx, dy] : offsets) {
-      if (!hasOffset(dx - 1, dy) || !hasOffset(dx + 1, dy) ||
-          !hasOffset(dx, dy - 1) || !hasOffset(dx, dy + 1)) {
-        positions.emplace_back(anchor_.x + dx, anchor_.y + dy, anchor_.z);
-      }
-    }
-    if (positions.empty()) {
-      positions.push_back(anchor_);
-    }
-    return positions;
+    return Brushes::computeOuterBoundary8FromOffsets(anchor_, offsets);
   }
 
   positions.reserve(offsets.size());
@@ -265,11 +240,17 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   const bool isEraser = (brushType == Brushes::BrushType::Eraser);
   const bool isCtrl = (modifiers_ & Brushes::Modifiers::Ctrl) != 0u;
   const bool isAlt = (modifiers_ & Brushes::Modifiers::Alt) != 0u;
+  const bool isShift = (modifiers_ & Brushes::Modifiers::Shift) != 0u;
   const bool isEraseMode = isCtrl;
+  const bool isWallAltClick =
+      (!isEraseMode && !isShift && brushType == Brushes::BrushType::Wall &&
+       isAlt);
   const uint32_t eraserTint =
       isCtrl ? kEraserSuperFootprintColor : kEraserFootprintColor;
 
-  std::vector<Domain::Position> positions = getPlacementPositions();
+  std::vector<Domain::Position> positions =
+      isWallAltClick ? std::vector<Domain::Position>{anchor_}
+                     : getPlacementPositions();
 
   const bool floorBelowActive =
       brushType == Brushes::BrushType::Ground && brushSettings_ &&
@@ -311,6 +292,7 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   intent.anchorPos = anchor_;
   intent.context.isDragging = false;
   intent.context.modifiers = modifiers_;
+  intent.context.specialAction = isWallAltClick;
   intent.context.forcePlace =
       (brushType == Brushes::BrushType::OptionalBorder)
           ? ((modifiers_ & Brushes::Modifiers::Alt) != 0u)
@@ -405,6 +387,7 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
                                 diff.position.z - anchor_.z);
     if (diff.after) {
       appendTileItems(previewTile, *diff.after);
+      previewTile.replace_map_hooks = true;
     }
     if (inFootprint) {
       if (showFootprintOverlay) {

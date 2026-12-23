@@ -3,10 +3,26 @@
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Position.h"
 #include "Services/BrushSettingsService.h"
+#include <cstddef>
+#include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
 namespace MapEditor::Brushes {
+
+struct BrushCursorBadge {
+  std::string text;
+  uint32_t accentColorArgb = 0xFF82E1FFu;
+};
+
+struct GeometricDragMetrics {
+  Domain::Position start{0, 0, 0};
+  Domain::Position end{0, 0, 0};
+  int32_t width = 0;
+  int32_t height = 0;
+  size_t tileCount = 0;
+};
 
 struct DragShapeTiles {
   std::vector<Domain::Position> drawTiles;
@@ -17,6 +33,10 @@ struct DragShapeTiles {
 [[nodiscard]] DragShapeTiles
 computeGeometricDragTiles(const IBrush &brush, Services::BrushShape shape,
                           Domain::Position start, Domain::Position end);
+
+[[nodiscard]] GeometricDragMetrics
+computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
+                            Domain::Position start, Domain::Position end);
 
 [[nodiscard]] std::pair<Domain::Position, int>
 computeSpawnDragRect(const Domain::Position &start,

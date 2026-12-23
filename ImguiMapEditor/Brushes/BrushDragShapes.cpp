@@ -119,6 +119,20 @@ DragShapeTiles computeGeometricDragTiles(const IBrush &brush,
   return result;
 }
 
+GeometricDragMetrics
+computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
+                            Domain::Position start, Domain::Position end) {
+  const Domain::Position clampedEnd = clampDragEnd(start, end);
+  GeometricDragMetrics metrics;
+  metrics.start = start;
+  metrics.end = clampedEnd;
+  metrics.width = std::abs(clampedEnd.x - start.x) + 1;
+  metrics.height = std::abs(clampedEnd.y - start.y) + 1;
+  metrics.tileCount =
+      computeGeometricDragTiles(brush, shape, start, clampedEnd).drawTiles.size();
+  return metrics;
+}
+
 std::pair<Domain::Position, int>
 computeSpawnDragRect(const Domain::Position &start,
                      const Domain::Position &current,

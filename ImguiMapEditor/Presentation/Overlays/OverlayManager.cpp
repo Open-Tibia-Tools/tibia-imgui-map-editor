@@ -1,6 +1,7 @@
 #include "OverlayManager.h"
 #include "Application/EditorSession.h"
 #include "Core/Config.h"
+#include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
@@ -15,6 +16,7 @@ namespace MapEditor {
 namespace Rendering {
 
 OverlayManager::OverlayManager() {
+  door_indicator_overlay_ = std::make_unique<DoorIndicatorOverlay>();
   grid_overlay_ = std::make_unique<GridOverlay>();
   house_overlay_ = std::make_unique<HouseOverlay>();
   status_overlay_ = std::make_unique<StatusOverlay>();
@@ -41,6 +43,10 @@ void OverlayManager::render(ImDrawList *draw_list,
 
   // Orchestration logic can be added here.
   // Currently MapPanel orchestrates by calling get*Overlay().render(...)
+}
+
+DoorIndicatorOverlay &OverlayManager::getDoorIndicatorOverlay() {
+  return *door_indicator_overlay_;
 }
 
 GridOverlay &OverlayManager::getGridOverlay() { return *grid_overlay_; }

@@ -1,4 +1,5 @@
 #pragma once
+#include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushPickTypes.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/EraserBrush.h"
@@ -103,48 +104,21 @@ public:
   std::optional<bool> getDoorOpenStateAt(const Domain::Position &pos,
                                          const Domain::Item *preferredItem = nullptr) const;
 
-  /**
-   * Set preview service / factory for brush preview updates.
-   */
+  /** Set preview service / factory for brush preview updates. */
   void setPreviewService(Services::Preview::PreviewService *previewService);
-  void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) {
-    previewFactory_ = factory;
-  }
-
+  void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) { previewFactory_ = factory; }
   void refreshPreviewProvider();
   void invalidatePreview();
-
   bool hasBrush() const { return currentBrush_ != nullptr; }
   const IBrush *getCurrentBrush() const { return currentBrush_; }
-
-  /**
-   * Resolve and activate a brush from already-painted tile content.
-   * Returns false when no matching brush can be inferred.
-   */
-  bool selectBrushFromTile(const Domain::Tile &tile,
-                           BrushPickMode mode = BrushPickMode::Smart,
-                           const Domain::Item *preferredItem = nullptr);
-
-  /**
-   * Resolve the brush that would be selected from painted tile content without
-   * mutating editor selection state.
-   */
-  std::optional<ResolvedBrushSelection>
-  resolveBrushFromTile(const Domain::Tile &tile,
-                       BrushPickMode mode = BrushPickMode::Smart,
-                       const Domain::Item *preferredItem = nullptr) const;
-
-  [[nodiscard]] bool
-  canSelectBrushFromTile(const Domain::Tile &tile,
-                         BrushPickMode mode = BrushPickMode::Smart,
-                         const Domain::Item *preferredItem = nullptr) const {
+  /** Resolve and activate a brush from already-painted tile content. */
+  bool selectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr);
+  /** Resolve brush from painted tile content without mutating selection state. */
+  std::optional<ResolvedBrushSelection> resolveBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr) const;
+  [[nodiscard]] bool canSelectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr) const {
     return resolveBrushFromTile(tile, mode, preferredItem).has_value();
   }
-
-  /**
-   * Get the current brush item ID (for RAW brush compatibility).
-   * Returns nullopt if not in RAW mode.
-   */
+  /** Get the current brush item ID (for RAW brush compatibility). */
   std::optional<uint32_t> getCurrentItemId() const;
 
   /**
@@ -156,6 +130,12 @@ public:
   bool applyBrush(const Domain::Position &pos);
   bool applyBrush(const Domain::Position &pos, uint32_t modifiers);
   bool floodFillAt(const Domain::Position &pos, bool *outCapped = nullptr);
+  [[nodiscard]] bool isWallSwapPreviewActive() const noexcept;
+  bool toggleWallSwapPreview(const Domain::Position &pos);
+  bool confirmWallSwapPreview(const Domain::Position &pos, bool *outCapped = nullptr);
+  void cancelWallSwapPreview();
+  [[nodiscard]] bool isWallPushPullActive() const noexcept;
+  [[nodiscard]] std::optional<BrushCursorBadge> getActiveCursorBadge() const;
 
   /**
    * Erase at a position using current brush.
@@ -474,6 +454,20 @@ private:
     void operator()(BorderArtStrokeState *ptr) const noexcept;
   };
   std::unique_ptr<BorderArtStrokeState, BorderArtStrokeDeleter> borderArtStroke_;
+  struct WallHollowStrokeState;
+  struct WallHollowStrokeDeleter { void operator()(WallHollowStrokeState *ptr) const noexcept; };
+  std::unique_ptr<WallHollowStrokeState, WallHollowStrokeDeleter> wallHollowStroke_;
+  void resetWallHollowStrokeState();
+  bool continueWallHollowUnionStroke(const std::vector<Domain::Position> &linePositions, const Domain::Position &pos);
+  struct WallUxState;
+  struct WallUxDeleter { void operator()(WallUxState *ptr) const noexcept; };
+  mutable std::unique_ptr<WallUxState, WallUxDeleter> wallUx_;
+  WallUxState &ensureWallUxState() const;
+  bool beginWallPushPullCandidate(uint32_t modifiers, bool eraseMode);
+  void continueWallPushPullStroke(const Domain::Position &pos);
+  bool finishWallPushPullStroke();
+  void cancelWallPushPullStroke();
+  void refreshActiveWallPushPullPreview();
   std::optional<Domain::Position> spawnDragStart_;
   std::optional<Domain::Position> spawnDragCurrent_;
   bool geometricDragActive_ = false;

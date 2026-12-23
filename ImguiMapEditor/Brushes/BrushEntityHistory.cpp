@@ -135,6 +135,8 @@ bool BrushController::cancelTownTempleMode() {
 }
 
 void BrushController::resetMapScopedBrushState() {
+  cancelWallSwapPreview();
+  cancelWallPushPullStroke();
   houseBrush_.setHouseId(0);
   houseExitBrush_.setHouseId(0);
   waypointBrush_.setWaypointName("");

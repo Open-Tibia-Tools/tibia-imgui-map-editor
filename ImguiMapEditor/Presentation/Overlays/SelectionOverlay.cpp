@@ -275,6 +275,33 @@ void SelectionOverlay::renderDragDimensions(
                      modeBorderColor(mode), dim_buf);
 }
 
+void SelectionOverlay::renderCursorBadge(
+    ImDrawList *draw_list, const glm::vec2 &cursor_screen,
+    const Domain::ICoordinateTransformer &camera, std::string_view text,
+    uint32_t accent_color_argb) {
+  if (!draw_list || text.empty()) {
+    return;
+  }
+  const char *begin = text.data();
+  const char *end = begin + text.size();
+  const ImVec2 text_size = ImGui::CalcTextSize(begin, end);
+  const float box_w = text_size.x + 8.0f;
+  const float box_h = text_size.y + 4.0f;
+  const ImVec2 text_pos = clampBadgePos(
+      camera.getViewportPos(), camera.getViewportSize(),
+      cursor_screen.x + 16.0f, cursor_screen.y + 16.0f, box_w, box_h,
+      cursor_screen.y - box_h - 10.0f);
+  const ImU32 color = IM_COL32((accent_color_argb >> 16) & 0xFFu,
+                               (accent_color_argb >> 8) & 0xFFu,
+                               accent_color_argb & 0xFFu,
+                               (accent_color_argb >> 24) & 0xFFu);
+  draw_list->AddRectFilled(
+      text_pos, ImVec2(text_pos.x + box_w, text_pos.y + box_h),
+      IM_COL32(0, 0, 0, 210), 2.0f);
+  draw_list->AddText(ImVec2(text_pos.x + 4.0f, text_pos.y + 2.0f), color,
+                     begin, end);
+}
+
 void SelectionOverlay::renderHoverTarget(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const AppLogic::HoverTargetInfo &hover_target, ImU32 outline_color,

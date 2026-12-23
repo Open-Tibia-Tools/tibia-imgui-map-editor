@@ -44,7 +44,7 @@ bool BrushController::applyBrush(const Domain::Position &pos,
   case BrushActionFamily::WallLike:
     if (currentBrush_->getType() == BrushType::Wall &&
         (modifiers & Modifiers::Alt) != 0 &&
-        getBrushPositionsForCenter(pos).size() == 1) {
+        (modifiers & (Modifiers::Shift | Modifiers::Ctrl)) == 0) {
       paintRecordedPosition(pos, modifiers, true);
     } else {
       paintExpandedCenter(pos, modifiers);
@@ -255,6 +255,12 @@ bool BrushController::floodFillAt(const Domain::Position &pos,
   }
   if (!map_ || !historyManager_ || !registry_ || !currentBrush_) {
     return false;
+  }
+  if (currentBrush_->getType() == BrushType::Wall) {
+    if (strokeActive_) {
+      return false;
+    }
+    return toggleWallSwapPreview(pos);
   }
   const auto *groundBrush = dynamic_cast<const GroundBrush *>(currentBrush_);
   if (!groundBrush) {

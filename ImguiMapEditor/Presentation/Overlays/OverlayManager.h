@@ -15,6 +15,7 @@ namespace Services::Selection {
 class SelectionService;
 }
 namespace Rendering {
+class DoorIndicatorOverlay;
 class GridOverlay;
 class HouseOverlay;
 class ISelectionDataProvider;
@@ -61,6 +62,7 @@ public:
               float framerate);
 
   // Accessors for specific overlays
+  DoorIndicatorOverlay &getDoorIndicatorOverlay();
   GridOverlay &getGridOverlay();
   HouseOverlay &getHouseOverlay();
   StatusOverlay &getStatusOverlay();
@@ -91,6 +93,7 @@ public:
       const Services::TechnicalItemRegistry *techItems);
 
 private:
+  std::unique_ptr<DoorIndicatorOverlay> door_indicator_overlay_;
   std::unique_ptr<GridOverlay> grid_overlay_;
   std::unique_ptr<HouseOverlay> house_overlay_;
   std::unique_ptr<StatusOverlay> status_overlay_;

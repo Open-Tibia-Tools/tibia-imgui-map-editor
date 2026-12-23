@@ -111,6 +111,7 @@ private:
 
   void handlePasteMode(MapViewCamera &camera, AppLogic::EditorSession *session,
                        bool is_hovered);
+  void handleWallSwapMode(const MapViewCamera &camera, bool is_hovered);
 
   void handleMousePan(MapViewCamera &camera, bool is_hovered, bool is_focused);
   void handleMouseZoom(MapViewCamera &camera, bool is_hovered);

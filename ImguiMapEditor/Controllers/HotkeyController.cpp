@@ -194,19 +194,15 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         bool capped = false;
         if (map_panel_) {
             if (!map_panel_->isViewportHovered()) {
+                if (brush_controller_->isWallSwapPreviewActive()) brush_controller_->cancelWallSwapPreview();
                 return true;
             }
             const ImVec2 mouse = ImGui::GetIO().MousePos;
-            brush_controller_->floodFillAt(
-                map_panel_->screenToTile({mouse.x, mouse.y}), &capped);
+            brush_controller_->floodFillAt(map_panel_->screenToTile({mouse.x, mouse.y}), &capped);
         } else if (auto *session = tab_manager_.getActiveSession()) {
-            brush_controller_->floodFillAt(
-                resolvePasteTargetPos(map_panel_, *session), &capped);
+            brush_controller_->floodFillAt(resolvePasteTargetPos(map_panel_, *session), &capped);
         }
-        if (capped) {
-            Presentation::showWarning(
-                "Ground flood fill stopped at the 16,384-tile safety limit.");
-        }
+        if (capped) Presentation::showWarning("Flood fill stopped at the safety limit.");
         return true;
     }
     if (action == kBrushSizeIncAction || action == kBrushSizeIncAltAction) {

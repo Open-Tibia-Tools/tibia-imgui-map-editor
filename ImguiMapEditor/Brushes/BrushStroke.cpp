@@ -2,6 +2,7 @@
 #include "BrushDragShapes.h"
 #include "BrushFloorBelowOps.h"
 #include "BrushRegistry.h"
+#include "WallHollowStroke.h"
 #include "Domain/TilePrunePolicy.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
@@ -34,7 +35,9 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
     return;
 
   altReplaceState_ = {};
+  cancelWallSwapPreview();
   resetBorderArtStrokeState();
+  resetWallHollowStrokeState();
 
   historyManager_->beginOperation(
       (eraseMode ? "Erase: " : "Brush: ") + currentBrushName_,
@@ -54,6 +57,7 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
                               eraseMode);
   geometricDragStart_.reset();
   geometricDragCurrent_.reset();
+  beginWallPushPullCandidate(modifiers, eraseMode);
   spawnDragStart_.reset();
   spawnDragCurrent_.reset();
   paintedPositions_.clear();
@@ -122,6 +126,11 @@ void BrushController::notifyTilesMutated(
 void BrushController::continueStroke(const Domain::Position &pos) {
   if (!strokeActive_ || !historyManager_ || !currentBrush_)
     return;
+
+  if (isWallPushPullActive()) {
+    continueWallPushPullStroke(pos);
+    return;
+  }
 
   switch (getActionFamily()) {
   case BrushActionFamily::GroundLike:
@@ -216,33 +225,7 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
     }
 
     const auto allOffsets = brushSettingsService_->getBrushOffsets(false);
-    int minDx = allOffsets.front().first, maxDx = minDx;
-    int minDy = allOffsets.front().second, maxDy = minDy;
-    for (const auto &[ox, oy] : allOffsets) {
-      minDx = std::min(minDx, ox); maxDx = std::max(maxDx, ox);
-      minDy = std::min(minDy, oy); maxDy = std::max(maxDy, oy);
-    }
-    const size_t w = static_cast<size_t>(maxDx - minDx + 1);
-    const size_t h = static_cast<size_t>(maxDy - minDy + 1);
-    std::vector<uint8_t> mask(w * h, 0u);
-    for (const auto &[ox, oy] : allOffsets) {
-      mask[static_cast<size_t>(oy - minDy) * w + static_cast<size_t>(ox - minDx)] = 1u;
-    }
-    auto hasOffset = [&](int dx, int dy) noexcept -> bool {
-      if (dx < minDx || dx > maxDx || dy < minDy || dy > maxDy) return false;
-      return mask[static_cast<size_t>(dy - minDy) * w + static_cast<size_t>(dx - minDx)] != 0u;
-    };
-    std::vector<Domain::Position> perimeterPositions;
-    perimeterPositions.reserve(allOffsets.size());
-    for (const auto &[dx, dy] : allOffsets) {
-      if (!hasOffset(dx - 1, dy) || !hasOffset(dx + 1, dy) ||
-          !hasOffset(dx, dy - 1) || !hasOffset(dx, dy + 1)) {
-        perimeterPositions.emplace_back(center.x + dx, center.y + dy, center.z);
-      }
-    }
-    return perimeterPositions.empty()
-               ? std::vector<Domain::Position>{center}
-               : perimeterPositions;
+    return computeOuterBoundary8FromOffsets(center, allOffsets);
   }
   case BrushActionFamily::GroundLike:
     break;

@@ -5,6 +5,7 @@
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Presentation/NotificationHelper.h"
+#include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
 #include "Presentation/Overlays/OverlayManager.h"
@@ -44,11 +45,10 @@ void MapPanel::resetInputState() {
 void MapPanel::setEditorSession(AppLogic::EditorSession *session) {
   if (session_ != session) {
     resetInputState();
+    if (overlay_manager_) overlay_manager_->getDoorIndicatorOverlay().clearCache();
   }
   session_ = session;
-  if (!session_ && overlay_manager_) {
-    overlay_manager_->getStatusOverlay().clearBounds();
-  }
+  if (!session_ && overlay_manager_) overlay_manager_->getStatusOverlay().clearBounds();
   // Register SelectionOverlay as observer of SelectionService
   if (overlay_manager_) {
     overlay_manager_->bindSelectionService(
@@ -133,10 +133,10 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
     input_controller_->setAnimationTime(anim_item_ms, anim_creature_ms);
   }
 
-  // Always dispatch input while hovered, focused, captured, pasting, or
-  // finishing an active drag/box/pan/lasso interaction (even outside viewport).
-  if (is_hovered_ || canvas_active || is_focused_ ||
-      input_.hasActiveInteraction() || (session_ && session_->isPasting())) {
+  // Always dispatch input while hovered, focused, captured, pasting, or swapping walls.
+  if (is_hovered_ || canvas_active || is_focused_ || input_.hasActiveInteraction() ||
+      (session_ && session_->isPasting()) ||
+      (brush_controller_ && brush_controller_->isWallSwapPreviewActive())) {
     input_.handleInput(camera_, session_, input_controller_,
                        selection_settings_, is_hovered_, is_focused_,
                        anim_item_ms);
@@ -146,7 +146,7 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
   const bool tab_preview_active =
       input_controller_ && session_ && is_hovered_ && !io.WantTextInput &&
       !io.AppFocusLost && ImGui::IsKeyDown(ImGuiKey_Tab) &&
-      !input_.hasActiveInteraction() && !session_->isPasting();
+      !input_.hasActiveInteraction() && !session_->isPasting() && !(brush_controller_ && brush_controller_->isWallSwapPreviewActive());
   if (input_controller_) {
     const bool has_brush =
         (brush_controller_ && brush_controller_->hasBrush()) ||
@@ -349,6 +349,12 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
           view_settings_->show_houses, view_settings_->show_as_minimap,
           active_house_id);
 
+      overlay_manager_->getDoorIndicatorOverlay().render(
+          draw_list, camera_, map, renderer ? renderer->getClientData() : nullptr,
+          brush_controller_ ? brush_controller_->getBrushRegistry() : nullptr,
+          camera_.getCurrentFloor(), view_settings_->highlight_locked_doors,
+          view_settings_->show_as_minimap);
+
       const bool is_zone_brush_active =
           brush_controller_ && brush_controller_->getCurrentBrush() &&
           brush_controller_->getCurrentBrush()->getType() ==
@@ -438,12 +444,15 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
             draw_list, renderer ? renderer->getClientData() : nullptr,
             renderer ? renderer->getSpriteManager() : nullptr,
             renderer ? renderer->getOverlaySpriteCache() : nullptr,
-            previewTiles,
-            previewService.getAnchorPosition(), camera_.getCameraPosition(),
-            camera_.getViewportPos(), camera_.getViewportSize(),
-            camera_.getZoom(), previewService.getStyle(), map, anim_ticks,
-            view_settings_->animate_items, view_settings_->animate_creatures,
-            camera_.getCurrentFloor(), previewRev);
+            previewTiles, previewService.getAnchorPosition(), camera_.getCameraPosition(),
+            camera_.getViewportPos(), camera_.getViewportSize(), camera_.getZoom(),
+            previewService.getStyle(), map, anim_ticks, view_settings_->animate_items,
+            view_settings_->animate_creatures, camera_.getCurrentFloor(), previewRev);
+      }
+      if (brush_controller_ && !tab_preview_active && (is_hovered_ || brush_stroke_active || brush_controller_->isWallSwapPreviewActive())) {
+        if (const auto badge = brush_controller_->getActiveCursorBadge()) {
+          overlay_manager_->getSelectionOverlay().renderCursorBadge(draw_list, mouse_pos, camera_, badge->text, badge->accentColorArgb);
+        }
       }
     }
   }

@@ -35,6 +35,8 @@ void BrushController::initialize(
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
+  cancelWallSwapPreview();
+  cancelWallPushPullStroke();
   eraserBrush_.setBrushRegistry(registry_);
   eraserBrush_.setSettingsService(brushSettingsService_);
   spdlog::debug("[BrushController] Initialized with map, history manager, and "
@@ -105,6 +107,8 @@ void BrushController::setBrush(IBrush *brush) {
     return;
   }
   resetBorderArtStrokeState();
+  cancelWallSwapPreview();
+  cancelWallPushPullStroke();
 
   if (currentBrush_ == &townTempleBrush_ && brush != &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
@@ -164,6 +168,7 @@ void BrushController::setBrushSettingsService(Services::BrushSettingsService *se
   if (brushSettingsService_) {
     settingsListenerId_ =
         brushSettingsService_->addSettingsChangedListener([this]() {
+          refreshActiveWallPushPullPreview();
           if (previewService_) {
             previewService_->invalidate();
           }
@@ -226,6 +231,8 @@ void BrushController::refreshPreviewProvider() {
 
 void BrushController::clearBrush() {
   resetBorderArtStrokeState();
+  cancelWallSwapPreview();
+  cancelWallPushPullStroke();
   if (currentBrush_ == &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
     townTempleReturnSelection_.reset();

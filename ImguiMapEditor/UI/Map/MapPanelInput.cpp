@@ -7,6 +7,7 @@
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Domain/SelectionSettings.h"
+#include "Presentation/NotificationHelper.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,15 @@ bool MapPanelInput::handleInput(
     return true;
   }
 
+  // Handle Ctrl+D wall material swap preview intercept
+  if (brush_controller_ && brush_controller_->isWallSwapPreviewActive()) {
+    handleWallSwapMode(camera, is_hovered);
+    handleMousePan(camera, is_hovered, is_focused);
+    handleMouseZoom(camera, is_hovered);
+    handleFloorChange(camera, is_hovered, is_focused);
+    return true;
+  }
+
   // Freeze pan, zoom, and floor changes while Alt-held Lasso is active
   if (lasso_mode_ != LassoMode::Inactive) {
     handleTileSelection(camera, session, input_controller, selection_settings,
@@ -96,6 +106,28 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
     Domain::Position target_pos = camera.screenToTile(mouse_pos);
     bool replace_mode = session->isPasteReplaceMode() || io.KeyShift;
     session->confirmPaste(target_pos, replace_mode);
+  }
+}
+
+void MapPanelInput::handleWallSwapMode(const MapViewCamera &camera,
+                                       bool is_hovered) {
+  if (!brush_controller_) {
+    return;
+  }
+  const ImGuiIO &io = ImGui::GetIO();
+  if ((ImGui::IsKeyPressed(ImGuiKey_Escape) && !io.WantTextInput) ||
+      (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
+    brush_controller_->cancelWallSwapPreview();
+    return;
+  }
+  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
+    const Domain::Position target_pos = camera.screenToTile(mouse_pos);
+    bool capped = false;
+    if (brush_controller_->confirmWallSwapPreview(target_pos, &capped) && capped) {
+      Presentation::showWarning("Wall swap stopped at the safety limit (4,096 tiles / 256-tile radius).");
+    }
+    swallow_left_release_ = true;
   }
 }
 
