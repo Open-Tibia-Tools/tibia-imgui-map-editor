@@ -7,6 +7,10 @@
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include <spdlog/spdlog.h>
 
+namespace MapEditor::Brushes {
+class BrushSystem;
+} // namespace MapEditor::Brushes
+
 namespace MapEditor::Presentation {
 
 /**
@@ -20,7 +24,9 @@ public:
     InvalidItems,
     HouseItems,
     InvalidZones,
-    InvalidHouses
+    InvalidHouses,
+    BorderizeMap,
+    RandomizeMap
   };
 
   struct Context {
@@ -28,6 +34,7 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     UI::ConfirmationDialog *dialog = nullptr;
+    Brushes::BrushSystem *brush_system = nullptr;
   };
 
   /**

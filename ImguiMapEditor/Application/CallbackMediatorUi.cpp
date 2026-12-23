@@ -402,6 +402,20 @@ void CallbackMediator::wireCleanupCallbacks(Context &ctx) {
       ctx.trigger_invalid_houses_cleanup();
     }
   });
+
+  ctx.menu_bar->setBorderizeMapCallback([ctx]() {
+    auto *session = ctx.tab_manager->getActiveSession();
+    if (session && session->getMap() && ctx.trigger_borderize_map) {
+      ctx.trigger_borderize_map();
+    }
+  });
+
+  ctx.menu_bar->setRandomizeMapCallback([ctx]() {
+    auto *session = ctx.tab_manager->getActiveSession();
+    if (session && session->getMap() && ctx.trigger_randomize_map) {
+      ctx.trigger_randomize_map();
+    }
+  });
 }
 
 void CallbackMediator::wireSearchCallbacks(Context &ctx) {

@@ -232,6 +232,8 @@ void Application::wireCallbacks() {
       .trigger_house_items_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::HouseItems, &dialogs_.cleanup_confirm); },
       .trigger_invalid_zones_cleanup = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::InvalidZones, &dialogs_.cleanup_confirm); },
       .trigger_invalid_houses_cleanup = [this]() { dialogs_.cleanup_controller.clearInvalidHouses(&dialogs_.cleanup_confirm); },
+      .trigger_borderize_map = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::BorderizeMap, &dialogs_.cleanup_confirm); },
+      .trigger_randomize_map = [this]() { dialogs_.cleanup_controller.requestCleanup(Presentation::CleanupController::CleanupType::RandomizeMap, &dialogs_.cleanup_confirm); },
       // MapOperationHandler callbacks
       .on_map_loaded =
           [this](auto map, auto client_data, auto sprite_manager,
@@ -452,7 +454,8 @@ void Application::render() {
       .startup_controller = ui_.startup_controller.get(),
       // Dialogs
       .dialogs = &dialogs_,
-      // Brush system (for preview rendering)
+      // Brush system (for preview rendering and map-wide borderize/randomize)
+      .brush_system = brush_system_.get(),
       .brush_controller = &brush_system_->getController(),
       .brush_settings_panel = ui_.brush_settings_panel.get(),
       // Map operations (for compatibility popup)

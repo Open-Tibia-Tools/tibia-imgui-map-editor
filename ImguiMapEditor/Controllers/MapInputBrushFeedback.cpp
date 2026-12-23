@@ -7,6 +7,11 @@
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
 #include "Services/Map/MapEditingService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
@@ -159,8 +164,32 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
   opts.borderize_drag = settings_.borderize_drag && auto_border_enabled;
   opts.borderize_drag_threshold = settings_.borderize_drag_threshold;
   if (opts.borderize_drag) {
-    opts.on_borderize_tiles = [map, bs](const std::vector<Domain::Position> &t) {
-      SelectionActions::borderizeTiles(*map, *bs, t);
+    const auto *client = client_data_ ? client_data_ : session->getClientData();
+    bool selection_has_ground = false;
+    for (const auto &entry : selection.getAllEntries()) {
+      if (entry.getType() == Domain::Selection::EntityType::Ground) {
+        selection_has_ground = true;
+        break;
+      }
+      if (entry.getType() == Domain::Selection::EntityType::Item) {
+        const Domain::Tile *tile = map->getTile(entry.getPosition());
+        const Domain::Item *item =
+            tile ? tile->getItem(entry.getStackIndex()) : nullptr;
+        if (!item) continue;
+        const Domain::ItemType *type = item->getType();
+        if (!type && client) {
+          type = client->getItemTypeByServerId(item->getServerId());
+        }
+        if (type && type->isGround()) {
+          selection_has_ground = true;
+          break;
+        }
+      }
+    }
+    opts.on_borderize_tiles = [map, bs, selection_has_ground](
+                                  const std::vector<Domain::Position> &t) {
+      SelectionActions::borderizeTiles(*map, *bs, t, nullptr, true, true,
+                                       selection_has_ground);
     };
   }
   opts.out_affected_tiles = &affected_tiles;

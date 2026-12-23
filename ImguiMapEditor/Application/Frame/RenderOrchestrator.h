@@ -108,7 +108,8 @@ public:
     // Dialogs
     DialogContainer *dialogs = nullptr;
 
-    // Brush system (for preview rendering)
+    // Brush system (for preview rendering and map-wide borderize/randomize)
+    Brushes::BrushSystem *brush_system = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     UI::Panels::BrushSettingsPanel *brush_settings_panel = nullptr;
 

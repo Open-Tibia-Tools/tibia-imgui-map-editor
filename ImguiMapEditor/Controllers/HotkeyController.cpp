@@ -14,6 +14,7 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
+#include "Presentation/NotificationHelper.h"
 #include "Services/BookmarkSlotService.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
@@ -167,39 +168,41 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         brush_controller_->refreshPreviewOnly();
         return true;
     }
-
     if (action == kBrushToggleSelectionAction) {
         brush_controller_->toggleSelectionTool();
         return true;
     }
-
     if (action == kBrushRestoreAction) {
         brush_controller_->restoreLastBrush();
         return true;
     }
-
     if (action == kToggleAutoborderAction) {
         brush_controller_->toggleAutoBorder();
         return true;
     }
-
     if (action == kFloodFillGroundAction) {
+        bool capped = false;
         if (map_panel_) {
+            if (!map_panel_->isViewportHovered()) {
+                return true;
+            }
             const ImVec2 mouse = ImGui::GetIO().MousePos;
-            const auto pos = map_panel_->screenToTile({mouse.x, mouse.y});
-            brush_controller_->floodFillAt(pos);
+            brush_controller_->floodFillAt(
+                map_panel_->screenToTile({mouse.x, mouse.y}), &capped);
         } else if (auto *session = tab_manager_.getActiveSession()) {
             brush_controller_->floodFillAt(
-                resolvePasteTargetPos(map_panel_, *session));
+                resolvePasteTargetPos(map_panel_, *session), &capped);
+        }
+        if (capped) {
+            Presentation::showWarning(
+                "Ground flood fill stopped at the 16,384-tile safety limit.");
         }
         return true;
     }
-
     if (action == kBrushSizeIncAction || action == kBrushSizeIncAltAction) {
         brush_controller_->stepBrushSize(1);
         return true;
     }
-
     if (action == kBrushSizeDecAction || action == kBrushSizeDecAltAction) {
         brush_controller_->stepBrushSize(-1);
         return true;
@@ -287,6 +290,10 @@ bool HotkeyController::handleRotationOrVariation(bool backwards) {
     auto *session = tab_manager_.getActiveSession();
     if (session && !session->getSelectionService().isEmpty()) {
         SelectionActions::rotateSelection(*session, !backwards);
+        return true;
+    }
+
+    if (brush_controller_ && brush_controller_->stepPreviewSeed(backwards ? -1 : 1)) {
         return true;
     }
 

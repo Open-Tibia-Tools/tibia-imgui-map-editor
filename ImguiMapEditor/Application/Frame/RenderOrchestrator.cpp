@@ -232,7 +232,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
   dialogs.cleanup_controller.processResult(
       {ctx.tab_manager, ctx.version_manager->getClientData(),
        ctx.rendering_manager, // Pass rendering_manager instead of renderer
-       &dialogs.cleanup_confirm});
+       &dialogs.cleanup_confirm, ctx.brush_system});
 
   // Spawn Validator window (Map -> Validate Spawns...)
   {

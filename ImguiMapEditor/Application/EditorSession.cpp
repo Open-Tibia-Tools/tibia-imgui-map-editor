@@ -1,6 +1,8 @@
 #include "EditorSession.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushSystem.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
@@ -12,6 +14,7 @@
 #include "Services/TileMetadataTransfer.h"
 #include <algorithm>
 #include <functional>
+#include <ranges>
 #include <unordered_map>
 #include <vector>
 
@@ -257,9 +260,27 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
                          selection_settings_->borderize_paste &&
                          auto_border_enabled;
   if (opts.borderize_paste) {
+    const bool any_copied_tile_has_ground = std::ranges::any_of(
+        paste_preview_, [client = client_data_](const auto &ct) {
+          if (!ct.tile) return false;
+          if (ct.tile->hasGround()) return true;
+          for (const auto &item : ct.tile->getItems()) {
+            if (!item) continue;
+            const Domain::ItemType *type = item->getType();
+            if (!type && client) {
+              type = client->getItemTypeByServerId(item->getServerId());
+            }
+            if (type && type->isGround()) return true;
+          }
+          return false;
+        });
+    const bool borderize_ground =
+        opts.replace_mode || any_copied_tile_has_ground;
     opts.on_borderize_tiles =
-        [map, bs = brush_system_](const std::vector<Domain::Position> &tiles) {
-          SelectionActions::borderizeTiles(*map, *bs, tiles);
+        [map, bs = brush_system_,
+         borderize_ground](const std::vector<Domain::Position> &tiles) {
+          SelectionActions::borderizeTiles(*map, *bs, tiles, nullptr, true,
+                                           true, borderize_ground);
         };
   }
   opts.out_affected_tiles = &affected_tiles;

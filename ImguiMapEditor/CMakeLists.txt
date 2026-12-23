@@ -285,7 +285,11 @@ set(SERVICES_SOURCES
     Services/GamePreview/PreviewPathfinder.cpp
     Services/GamePreview/PreviewPlayerSimulator.cpp
     Services/Autoborder/AutoborderEngine.cpp
+    Services/Autoborder/AutoborderFootprintOps.cpp
+    Services/Autoborder/DualGridBorderPlanner.cpp
+    Services/Autoborder/DualGridStampPatterns.cpp
     Services/Autoborder/AutoborderResolvers.cpp
+    Services/Autoborder/StructureBarrierFilter.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
     Services/SecondaryClientData.cpp
@@ -298,6 +302,8 @@ set(SERVICES_SOURCES
     Services/Preview/DragPreviewProvider.cpp
     Services/Preview/BrushPreviewFactory.cpp
     Services/Preview/AutoborderBrushPreviewProvider.cpp
+    Services/Preview/AutoborderBrushPreviewHelpers.cpp
+    Services/Preview/PreviewOcclusionCollector.cpp
     Services/Preview/DoorBrushPreviewProvider.cpp
     Services/Preview/CreaturePreviewProvider.cpp
     Services/Preview/DoodadBrushPreviewProvider.cpp
@@ -321,6 +327,7 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionServiceEntities.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/GroundFloodFill.cpp
+    Services/Map/MapBorderizeService.cpp
     # Phase 0: Lookup Table Services
     Services/Brushes/BorderLookupService.cpp
     Services/Brushes/WallLookupService.cpp
@@ -367,6 +374,8 @@ set(UI_SOURCES
     UI/Panels/MapPropertiesPanel.cpp
     UI/Panels/BrushSettingsPanel.cpp
     UI/Panels/BrushSettingsSizeSection.cpp
+    UI/Panels/BrushSettingsOtherSection.cpp
+    UI/Panels/BrushSettingsExperimentalSection.cpp
     UI/Panels/Zones/ZonePanelRegistry.cpp
     UI/Panels/Zones/CanaryZonePanelView.cpp
     UI/Panels/Zones/CanaryZonePanelModals.cpp
@@ -528,13 +537,16 @@ set(BRUSHES_SOURCES
     Brushes/BrushStroke.cpp
     Brushes/BrushStrokeEraseOps.cpp
     Brushes/BrushStrokeModes.cpp
+    Brushes/BrushBorderArtStroke.cpp
     Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
+    Brushes/Types/GroundBrushRules.cpp
     Brushes/Types/GroundBorderUpdater.cpp
+    Brushes/Types/GroundBorderEnhancements.cpp
     Brushes/Types/GroundSpecificCases.cpp
     Brushes/Types/DoodadBrush.cpp
     Brushes/Types/DoodadBrushApplyOps.cpp
@@ -730,6 +742,10 @@ add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp S
 add_tme_test(TechnicalEraserNavTests Tests/TechnicalEraserNavTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalHouseParityTests Tests/TechnicalHouseParityTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalZoneSpawnTests Tests/TechnicalZoneSpawnTests.cpp LABELS core brush io services ui)
+add_tme_test(GroundAutoborderFixesTests Tests/GroundAutoborderFixesTests.cpp LABELS core brush io services)
+add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp LABELS core brush autoborder services)
+add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
+add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
 
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
 add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)

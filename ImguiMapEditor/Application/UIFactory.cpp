@@ -65,6 +65,16 @@ UIComponentContainer UIFactory::create(const UIFactoryContext &ctx) {
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
   components.browse_tile_window = std::make_unique<UI::BrowseTileWindow>();
   components.browse_tile_window->setTechnicalItemRegistry(ctx.technical_items);
+  auto &brush_settings = ctx.brush_system.getSettingsService();
+  brush_settings.addSettingsChangedListener(
+      [&brush_settings, &selection_settings = ctx.selection_settings,
+       last_auto_border = brush_settings.getAutoBorder()]() mutable {
+        const bool cur = brush_settings.getAutoBorder();
+        if (cur != last_auto_border) {
+          last_auto_border = cur;
+          selection_settings.border_is_ground = cur;
+        }
+      });
 
   components.icon_texture_cache = std::make_unique<UI::IconTextureCache>();
   components.icon_texture_cache->loadAll("assets/png");

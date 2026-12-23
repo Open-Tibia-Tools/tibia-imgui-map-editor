@@ -158,6 +158,8 @@ public:
     std::function<void()> trigger_house_items_cleanup;
     std::function<void()> trigger_invalid_zones_cleanup;
     std::function<void()> trigger_invalid_houses_cleanup;
+    std::function<void()> trigger_borderize_map;
+    std::function<void()> trigger_randomize_map;
 
     // MapOperationHandler callbacks (captures complex types via std::function)
     // NOTE: MapRenderer not included - caller uses
