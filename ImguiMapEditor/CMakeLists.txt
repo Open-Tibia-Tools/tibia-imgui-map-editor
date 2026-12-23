@@ -700,6 +700,8 @@ add_tme_test(DoodadParityTests Tests/DoodadParityTests.cpp SOURCE_DIR_MACRO DOOD
 add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(TableSmoke Tests/TableSmoke.cpp SOURCE_DIR_MACRO TABLE_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(WallBrushSmoke Tests/WallBrushSmoke.cpp SOURCE_DIR_MACRO WALL_SMOKE_SOURCE_DIR LABELS brush)
+add_tme_test(WallTriadParityTests Tests/WallTriadParityTests.cpp SOURCE_DIR_MACRO WALL_TRIAD_SOURCE_DIR LABELS brush)
+add_tme_test(WallUxFeaturesTests Tests/WallUxFeaturesTests.cpp SOURCE_DIR_MACRO WALL_UX_SOURCE_DIR LABELS brush)
 add_tme_test(ItemDatabaseResolverTest Tests/ItemDatabaseResolverTest.cpp LABELS items)
 add_tme_test(ChunkedMapTests Tests/ChunkedMapTests.cpp LABELS core)
 add_tme_test(HistoryManagerTests Tests/HistoryManagerTests.cpp LABELS core)

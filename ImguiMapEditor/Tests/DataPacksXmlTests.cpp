@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -139,8 +140,26 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
                   std::to_string(sum.creatureCount));
       require(sum.monsterCount > 0 && sum.npcCount > 0,
               "1525-CrystalServer must load both monsters and NPCs");
-      require(brushes.getBrush("rope wall") != nullptr,
-              "1525-CrystalServer duplicate merge check: 'rope wall' missing");
+      require(brushes.getBrush("limestone wall") != nullptr,
+              "1525-CrystalServer duplicate merge check: 'limestone wall' missing");
+      auto *plantWall = brushes.getBrush("plant wall");
+      require(plantWall != nullptr &&
+                  plantWall->getType() ==
+                      MapEditor::Brushes::BrushType::WallDecoration,
+              "1525-CrystalServer 'plant wall' must be WallDecorationBrush");
+      auto *stoneWall = dynamic_cast<MapEditor::Brushes::WallBrush *>(
+          brushes.getBrush("stone wall"));
+      require(stoneWall != nullptr, "1525-CrystalServer 'stone wall' missing");
+      const auto swUnlocked = stoneWall->getDoorItemForAlign(
+          MapEditor::Brushes::WallAlign::Horizontal,
+          MapEditor::Brushes::DoorType::Normal, false, false);
+      const auto swLocked = stoneWall->getDoorItemForAlign(
+          MapEditor::Brushes::WallAlign::Horizontal,
+          MapEditor::Brushes::DoorType::Normal, false, true);
+      require(swUnlocked && swLocked && !swUnlocked->isLocked &&
+                  swLocked->isLocked &&
+                  swUnlocked->getItem() != swLocked->getItem(),
+              "1525-CrystalServer 'stone wall' must have distinct unlocked & locked closed normal doors");
       auto *spikes1 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
           brushes.getBrush("spikes"));
       auto *spikes2 = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
@@ -228,6 +247,69 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
         for (const auto &s : alt.getSingleItems()) {
           require(!s.subtype.has_value(),
                   "1098 'bottles' omitted subtype must remain std::nullopt (defaults to LIQUID_NONE)");
+        }
+      }
+      // Verify 1098 normal closed-door locked="true" flags match items.xml.
+      const auto itemsRes = MapEditor::IO::ItemXmlReader::load(dir / "items" / "items.xml");
+      require(itemsRes.success, "Failed to load data/1098/items/items.xml");
+      std::unordered_map<uint16_t, const MapEditor::IO::XmlItemFragment *> xmlById;
+      for (const auto &frag : itemsRes.items) {
+        if (frag.server_id <= 0xFFFFu) {
+          xmlById[static_cast<uint16_t>(frag.server_id)] = &frag;
+        }
+      }
+      auto isLockedXmlDesc = [](const MapEditor::IO::XmlItemFragment *f) {
+        if (!f) return false;
+        const bool descLocked = f->description &&
+            (f->description->find("It is locked.") != std::string::npos ||
+             f->description->find("tightly closed") != std::string::npos);
+        const bool suffixLocked = f->editor_suffix &&
+            f->editor_suffix->find("(Locked)") != std::string::npos;
+        return descLocked || suffixLocked;
+      };
+      for (const uint16_t unlockedId : {uint16_t{6795}, uint16_t{6797}, uint16_t{19840}, uint16_t{19849}, uint16_t{19980}, uint16_t{19989}, uint16_t{12188}}) {
+        bool found = false;
+        for (const auto *b : brushes.getAllBrushes()) {
+          if (const auto *wb = dynamic_cast<const MapEditor::Brushes::WallBrush *>(b)) {
+            if (const auto dn = wb->findDoorForItem(unlockedId)) {
+              require(!dn->isLocked && !isLockedXmlDesc(xmlById[unlockedId]),
+                      "1098 unlocked normal door mismatch for id " + std::to_string(unlockedId));
+              found = true;
+              break;
+            }
+          }
+        }
+        require(found, "1098 missing unlocked door id " + std::to_string(unlockedId));
+      }
+      for (const uint16_t lockedId : {uint16_t{6799}, uint16_t{6801}, uint16_t{19841}, uint16_t{19850}, uint16_t{19981}, uint16_t{19990}, uint16_t{12189}}) {
+        bool found = false;
+        for (const auto *b : brushes.getAllBrushes()) {
+          if (const auto *wb = dynamic_cast<const MapEditor::Brushes::WallBrush *>(b)) {
+            if (const auto dn = wb->findDoorForItem(lockedId)) {
+              require(dn->isLocked && isLockedXmlDesc(xmlById[lockedId]),
+                      "1098 locked normal door mismatch for id " + std::to_string(lockedId));
+              found = true;
+              break;
+            }
+          }
+        }
+        require(found, "1098 missing locked door id " + std::to_string(lockedId));
+      }
+      for (const auto *b : brushes.getAllBrushes()) {
+        const auto *wb = dynamic_cast<const MapEditor::Brushes::WallBrush *>(b);
+        if (!wb) continue;
+        for (const auto &alignDoors : wb->getDoorNodes()) {
+          for (const auto &dn : alignDoors) {
+            if (dn.type != MapEditor::Brushes::DoorType::Normal || dn.isOpen || dn.isLocked) continue;
+            for (const uint32_t id : dn.items) {
+              // 1210 is unlocked in brushes.xml; 1098/items.xml erroneously groups it in fromid=1209 toid=1210.
+              if (id > 0 && id <= 0xFFFFu && id != 1210u) {
+                require(!isLockedXmlDesc(xmlById[static_cast<uint16_t>(id)]),
+                        "1098 brush '" + wb->getName() + "' has unlocked normal door id " +
+                            std::to_string(id) + " marked locked in items.xml");
+              }
+            }
+          }
         }
       }
     } else if (verName == "760") {

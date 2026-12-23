@@ -116,10 +116,6 @@ void requireWallDragPlanIncludesNeighborResolve(
   dragIntent.context.isDragging = true;
 
   auto dragDiffs = engine.plan(map, dragIntent);
-  std::cout << "[DEBUG] dragDiffs size=" << dragDiffs.size() << "\n";
-  for (const auto &diff : dragDiffs) {
-    std::cout << "  Diff pos=(" << diff.position.x << "," << diff.position.y << "," << diff.position.z << ")\n";
-  }
   require(!dragDiffs.empty(),
           std::string(label).append(" active drag produced no diffs"));
 

@@ -166,10 +166,11 @@ void requireUntouchables(ChunkedMap &map, BrushRegistry &registry,
   tile->removeItemsIf([](const Item*) { return true; });
   tile->addItemDirect(makeOwnedItem(registry, *groundBrush, 351));
 
-  // Place an untouchable wall item directly (e.g. Pole or Untouchable variant)
+  // Place an untouchable wall item directly (note: real XML packs have 0 untouchables;
+  // synthetic untouchable preservation is asserted in WallBrushSmokePhase1.h).
   const auto untouchableItem = brush.getWallItemForAlign(WallAlign::Untouchable);
   if (untouchableItem == 0) {
-    return; // Skip if untouchable item is not registered in this version
+    return;
   }
 
   tile->addItemDirect(makeOwnedItem(registry, brush, untouchableItem));

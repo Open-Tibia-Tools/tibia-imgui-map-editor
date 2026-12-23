@@ -37,6 +37,7 @@ inline void requireWallBrushPhase1Parity() {
     // 2. WallHateMe breaks neighbor connection via registry item-level check
     require(reg.isWallHateMeItem(888), "WallHateMe must register at item level in BrushRegistry");
     auto wb2Ptr = std::make_unique<WallBrush>("other_wall", 200, reg);
+    wb2Ptr->addWallItem(WallAlign::Pole, 203, 10);
     wb2Ptr->addWallItem(WallAlign::Vertical, 200, 10);
     wb2Ptr->addWallItem(WallAlign::Horizontal, 201, 10);
     wb2Ptr->addWallItem(WallAlign::WestEnd, 202, 10);
@@ -53,7 +54,7 @@ inline void requireWallBrushPhase1Parity() {
             "Friend wall without hate-me item should connect to WestEnd (202)");
     map.getTile(h2)->addItemDirect(std::make_unique<Item>(888));
     wb2->rebuildTile(map, h1);
-    require(!tileContainsItemId(*map.getTile(h1), 202),
+    require(tileContainsItemId(*map.getTile(h1), 203),
             "WallHateMe item must break wall connection");
   }
 
@@ -81,9 +82,10 @@ inline void requireWallBrushPhase1Parity() {
     dLocked.isLocked = true;
     dLocked.alignment = WallAlign::Horizontal;
     dLocked.items.push_back(352);
+    // Register locked BEFORE unlocked to catch lock-rank regressions (P0).
+    basePtr->addDoorItem(WallAlign::Horizontal, dLocked);
     basePtr->addDoorItem(WallAlign::Horizontal, dClosed);
     basePtr->addDoorItem(WallAlign::Horizontal, dOpen);
-    basePtr->addDoorItem(WallAlign::Horizontal, dLocked);
     auto *base = basePtr.get();
     reg.addBrush(std::move(basePtr));
 
