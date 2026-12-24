@@ -44194,7 +44194,7 @@
     <item id="22327" article="a" name="stone spiked club">
         <attribute key="primarytype" value="tools (objects)" />
     </item>
-    <item fromid="22328" toid="22323" article="a" name="large totem pole" />
+    <item fromid="22323" toid="22328" article="a" name="large totem pole" />
     <item fromid="22334" toid="22335" article="a" name="clay hut">
         <attribute key="primarytype" value="constructions" />
     </item>
@@ -62226,7 +62226,7 @@
     </item>
     <item id="33211" article="a" name="cornerstone" />
     <item fromid="33212" toid="33226" article="a" name="wall" />
-    <item fromid="33231" toid="33227" article="a" name="buttress" />
+    <item fromid="33227" toid="33231" article="a" name="buttress" />
     <item id="33232" article="a" name="ramp" />
     <item id="33233" article="a" name="ramp">
         <attribute key="floorchange" value="north" />

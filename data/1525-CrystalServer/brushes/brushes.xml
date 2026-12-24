@@ -6625,7 +6625,7 @@
         <carpet align="csw" id="2309" />
         <carpet align="center" id="2311" />
     </brush>
-    <brush name="new big brown table, horizontal" type="carpet" server_lookid="32972">
+    <brush name="new big brown table, horizontal" type="doodad" server_lookid="32972">
         <alternate> -- south --
 			<item id="32966" chance="10" />
         </alternate>
@@ -10736,7 +10736,7 @@
     </brush>
     <brush name="rafzan statue" type="doodad" server_lookid="17957" draggable="true" on_blocking="true" thickness="10/10">
         <alternate>
-            <item id="200237" chance="10" />
+            <item id="17957" chance="10" />
         </alternate>
         <alternate>
             <item id="17958" chance="10" />
@@ -23799,7 +23799,7 @@
         <item id="5713" chance="4" />
         <item id="5714" chance="5" />
         <item id="5715" chance="10" />
-        <item id="5716" chance="" />
+        <item id="5716" chance="1" />
         <item id="5717" chance="8" />
         <item id="5718" chance="1" />
         <item id="5719" chance="10" />

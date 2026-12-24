@@ -61,7 +61,8 @@
     <item fromid="6750" toid="6760" />
     <item fromid="6951" toid="6966" />
     <item fromid="7108" toid="7109" />
-    <item fromid="9254" toid="1024" />
+    <item id="9254" />
+    <item id="1024" />
     <item fromid="7996" toid="8005" />
     <item fromid="7912" toid="7915" />
     <item fromid="8503" toid="8506" />

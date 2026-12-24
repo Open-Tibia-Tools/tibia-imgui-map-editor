@@ -16469,7 +16469,7 @@
     </brush>
     <brush name="rafzan statue" type="doodad" server_lookid="20237" draggable="true" on_blocking="false" thickness="10/10">
         <alternate>
-            <item id="200237" chance="10" />
+            <item id="20237" chance="10" />
         </alternate>
         <alternate>
             <item id="20238" chance="10" />

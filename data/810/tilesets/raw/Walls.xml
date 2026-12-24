@@ -2,7 +2,7 @@
 <tileset name="Walls">
     <item fromid="1205" toid="1208" />
     <item fromid="1025" toid="1035" />
-    <item fromid="1205" toid="1202" />
+    <item fromid="1202" toid="1205" />
     <item fromid="1265" toid="1266" />
     <item fromid="6440" toid="6443" />
     <item fromid="6281" toid="6284" />

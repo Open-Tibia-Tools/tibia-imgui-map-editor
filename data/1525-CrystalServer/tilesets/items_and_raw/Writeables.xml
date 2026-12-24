@@ -97,7 +97,8 @@
     <item id="11426" />
     <item id="11544" />
     <item id="12540" />
-    <item fromid="5952" toid="348" />
+    <item id="5952" />
+    <item id="348" />
     <item fromid="4846" toid="5706" />
     <item id="6522" />
     <item id="8764" />
@@ -132,7 +133,7 @@
     <item fromid="2021" toid="2024" />
     <item fromid="5331" toid="5388" />
     <item fromid="11257" toid="11258" />
-    <item fromid="11318" toid="11315" />
+    <item fromid="11315" toid="11318" />
     <item id="11318" />
     <item fromid="12782" toid="12783" />
     <item id="17668" />

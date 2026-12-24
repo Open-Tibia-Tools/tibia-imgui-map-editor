@@ -6,7 +6,7 @@
     <item id="2344" />
     <item id="2345" />
     <item id="2346" />
-    <item fromid="2353" toid="23" />
+    <item id="2353" />
     <item id="2600" />
     <item id="2193" />
     <item id="2194" />
@@ -26,7 +26,7 @@
     <item id="2374" />
     <item id="2375" />
 			-- Lights --
-			<item id="2041" toid="2049" />
+			<item fromid="2041" toid="2049" />
     <item id="2051" />
     <item id="2050" />
     <item id="2053" />

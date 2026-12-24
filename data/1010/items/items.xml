@@ -21180,7 +21180,7 @@
     <item fromid="12796" toid="12797" article="a" name="wooden trunk">
         <attribute key="containerSize" value="20" />
     </item>
-    <item fromid="12799" toid="12780" article="a" name="cabinet">
+    <item fromid="12780" toid="12799" article="a" name="cabinet">
         <attribute key="containerSize" value="8" />
     </item>
     <item id="12801" article="a" name="barbecue" />
@@ -21191,7 +21191,7 @@
     <item id="12813" article="a" name="rod" />
     <item id="12814" article="a" name="rods" />
     <item id="12815" article="a" name="rod" />
-    <item fromid="12817" toid="12816" article="a" name="beam" />
+    <item fromid="12816" toid="12817" article="a" name="beam" />
     <item id="12818" article="a" name="hanging wolf" />
     <item id="12819" article="a" name="hanging deer" />
     <item id="12820" article="a" name="hanging wolf" />

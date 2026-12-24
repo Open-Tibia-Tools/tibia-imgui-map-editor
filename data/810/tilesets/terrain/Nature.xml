@@ -35,5 +35,5 @@
     <brush name="mountain top ground" />
     <brush name="rocky ground" />
     <brush name="frozen mud" />
-    <brush item="3311" />
+    <item id="3311" />
 </tileset>

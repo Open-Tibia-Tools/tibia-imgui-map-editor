@@ -21,7 +21,7 @@
     <item id="6092" />
     <item id="5946" />
     <item id="5865" />
-    <item id="6556" toid="6557" />
+    <item fromid="6556" toid="6557" />
     <item id="3252" />
     <item fromid="3254" toid="3262" />
     <item id="3263" />
@@ -34,7 +34,7 @@
     <item id="5786" />
     <item id="6123" />
     <item id="34210" />
-    <item id="2911" toid="2919" />
+    <item fromid="2911" toid="2919" />
     <item id="2921" />
     <item id="2920" />
     <item id="2923" />

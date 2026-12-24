@@ -175,6 +175,15 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
               "1525-CrystalServer duplicate doodad 'spikes' must register both 'spikes' and 'spikes 2'");
       require(spikes1->isDraggable() && !spikes2->isDraggable(),
               "1525-CrystalServer 'spikes' (draggable=true) and 'spikes 2' (draggable=false) must preserve distinct flags");
+      auto *bigBrownTable = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("new big brown table, horizontal"));
+      require(bigBrownTable != nullptr &&
+                  bigBrownTable->getAlternativeCount() == 9,
+              "1525-CrystalServer 'new big brown table, horizontal' must load as DoodadBrush with 9 alternatives");
+      auto *rafzan = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
+          brushes.getBrush("rafzan statue"));
+      require(rafzan != nullptr && rafzan->getAlternativeCount() == 2,
+              "1525-CrystalServer 'rafzan statue' must load both alternatives (17957 and 17958)");
       size_t lookIdOnlyCount = 0;
       size_t highItemIdRefs = 0;
       for (const auto *b : brushes.getAllBrushes()) {
@@ -246,6 +255,31 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
       }
       require(mossy2Adjacent,
               "1098 disambiguated 'mossy stone 2' must immediately follow 'mossy stone' in tileset");
+      {
+        auto *wallsTs = tilesets.getTilesetBySourceFile(
+            fs::absolute(dir / "tilesets" / "raw" / "Walls.xml"));
+        require(wallsTs != nullptr, "1098 tilesets/raw/Walls.xml missing");
+        for (uint16_t id = 1202; id <= 1205; ++id) {
+          auto *raw = brushes.getOrCreateRAWBrush(id);
+          const auto tsBrushes = wallsTs->getBrushes();
+          require(std::find(tsBrushes.begin(), tsBrushes.end(), raw) !=
+                      tsBrushes.end(),
+                  "1098 raw/Walls.xml missing normalized range item " +
+                      std::to_string(id));
+        }
+        auto *trinketsTs = tilesets.getTilesetBySourceFile(
+            fs::absolute(dir / "tilesets" / "items_and_raw" / "Trinkets.xml"));
+        require(trinketsTs != nullptr,
+                "1098 tilesets/items_and_raw/Trinkets.xml missing");
+        for (uint16_t id = 2041; id <= 2049; ++id) {
+          auto *raw = brushes.getOrCreateRAWBrush(id);
+          const auto tsBrushes = trinketsTs->getBrushes();
+          require(std::find(tsBrushes.begin(), tsBrushes.end(), raw) !=
+                      tsBrushes.end(),
+                  "1098 items_and_raw/Trinkets.xml missing fixed range item " +
+                      std::to_string(id));
+        }
+      }
       auto *bottles = dynamic_cast<MapEditor::Brushes::DoodadBrush *>(
           brushes.getBrush("bottles"));
       require(bottles != nullptr && bottles->getAlternativeCount() > 0,

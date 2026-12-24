@@ -2,7 +2,7 @@
 <tileset name="Nature">
     <brush name="mountain" />
     <brush name="sea" />
-    <brush item="3311" />
+    <item id="3311" />
     <brush name="grass" />
     <brush name="grass open stone pile" />
     <brush name="grass closed stone pile" />
