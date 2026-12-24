@@ -4,8 +4,10 @@
 #include "Core/Config.h"
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "IO/ISpriteSource.h"
+#include "IO/Readers/DatReaderBase.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/RenderState.h"
@@ -14,13 +16,16 @@
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
+#include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -162,6 +167,50 @@ struct OffscreenFbo {
   }
 };
 
+struct ParityPixels {
+  std::vector<uint8_t> cached;
+  std::vector<uint8_t> dynamic;
+};
+
+ParityPixels renderCachedAndDynamic(
+    Rendering::ChunkRenderingStrategy &strategy, Rendering::SpriteBatch &batch,
+    Services::SpriteManager &sprite_mgr, Rendering::RenderState &state,
+    const Rendering::AnimationTicks &ticks, const Domain::Chunk &chunk,
+    int floor_z, float floor_offset, uint64_t view_key,
+    const OffscreenFbo &fbo_cached, const OffscreenFbo &fbo_dynamic,
+    const glm::mat4 &mvp, std::vector<uint32_t> &missing, int &rendered) {
+  const glm::mat4 floor_mvp =
+      glm::translate(mvp, glm::vec3(-floor_offset, -floor_offset, 0.0f));
+
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
+  glViewport(0, 0, fbo_cached.w, fbo_cached.h);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  batch.beginTileBatch(floor_mvp, sprite_mgr.getAtlasManager(),
+                       sprite_mgr.getSpriteLUT());
+  Rendering::ChunkRenderingStrategy::Context ctx_c(
+      state, ticks, missing, rendered, floor_z, floor_offset, chunk, view_key,
+      false, false);
+  strategy.renderCached(chunk, ctx_c);
+  batch.endTileBatch();
+  glFinish();
+
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
+  glViewport(0, 0, fbo_dynamic.w, fbo_dynamic.h);
+  glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  batch.begin(mvp);
+  Rendering::ChunkRenderingStrategy::Context ctx_d(
+      state, ticks, missing, rendered, floor_z, floor_offset, chunk, view_key,
+      false, false);
+  strategy.renderDynamic(chunk, ctx_d);
+  batch.end(sprite_mgr.getAtlasManager());
+  glFinish();
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+  return {fbo_cached.readPixels(), fbo_dynamic.readPixels()};
+}
+
 void testFlatHashMapAndSet() {
   Core::FlatHashMap<uint64_t, std::unique_ptr<int>> map;
   for (uint64_t i = 1; i <= 20000; ++i) {
@@ -264,8 +313,6 @@ void testDomainStoreAndChunkedFloor() {
 }
 
 void testCachedVsDynamicPaintersParityAndCacheLifecycle() {
-  GlContextGuard gl;
-
   auto source = std::make_shared<SyntheticSpriteSource>();
   // High Tibia 15.25 sprite IDs (>100k) + >524k dynamic flat table growth test
   source->add(150001, 32, 32, 40, 120, 40);          // ground
@@ -370,35 +417,9 @@ void testCachedVsDynamicPaintersParityAndCacheLifecycle() {
     const Domain::Chunk *chunk = map.getChunk(0, 0, static_cast<int16_t>(fl));
     require(chunk != nullptr, "Missing test chunk");
 
-    // 1. Cached GPU Arena + MDI + floor_mvp translation
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_cached.fbo);
-    glViewport(0, 0, W, H);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    const glm::mat4 floor_mvp =
-        glm::translate(mvp, glm::vec3(-offset, -offset, 0.0f));
-    batch.beginTileBatch(floor_mvp, sprite_mgr.getAtlasManager(),
-                         sprite_mgr.getSpriteLUT());
-    Rendering::ChunkRenderingStrategy::Context ctx_c(
-        state, ticks, missing, rendered, fl, offset, *chunk, 1u, false);
-    strategy.renderCached(*chunk, ctx_c);
-    batch.endTileBatch();
-    glFinish();
-
-    // 2. Dynamic immediate SpriteBatch
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo_dynamic.fbo);
-    glViewport(0, 0, W, H);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    batch.begin(mvp);
-    Rendering::ChunkRenderingStrategy::Context ctx_d(
-        state, ticks, missing, rendered, fl, offset, *chunk, 1u, false);
-    strategy.renderDynamic(*chunk, ctx_d);
-    batch.end(sprite_mgr.getAtlasManager());
-    glFinish();
-
-    auto px_c = fbo_cached.readPixels();
-    auto px_d = fbo_dynamic.readPixels();
+    const auto [px_c, px_d] = renderCachedAndDynamic(
+        strategy, batch, sprite_mgr, state, ticks, *chunk, fl, offset, 1u,
+        fbo_cached, fbo_dynamic, mvp, missing, rendered);
     size_t diffs = 0;
     size_t non_black = 0;
     for (size_t i = 0; i < px_c.size(); i += 4) {
@@ -413,7 +434,6 @@ void testCachedVsDynamicPaintersParityAndCacheLifecycle() {
     require(diffs == 0, "Cached vs Dynamic Painter's parity failed on floor " +
                             std::to_string(fl) + " diffs=" + std::to_string(diffs));
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
   // Verify floor switches keep all 3 floors warm with zero rebuilds
   require(state.chunk_cache.getCacheSize() == 3,
@@ -467,13 +487,136 @@ void testCachedVsDynamicPaintersParityAndCacheLifecycle() {
   std::cout << "[PASS] Cached vs Dynamic Painter's Parity & Arena Lifecycle\n";
 }
 
+void testDualFlagOnTopRendersOnceAboveCreature() {
+  auto source = std::make_shared<SyntheticSpriteSource>();
+  source->add(500, 32, 32, 100, 100, 100, 255, false); // opaque gray ground
+  source->add(501, 32, 32, 30, 220, 40, 255, false);   // opaque green creature
+  source->add(502, 32, 32, 240, 40, 40, 128, false);   // semi-transparent red dual-flag OnTop
+
+  Services::SpriteManager sprite_mgr(source, true);
+  require(sprite_mgr.initializeAsync(2), "SpriteManager::initializeAsync failed");
+  for (uint32_t id : {500u, 501u, 502u}) {
+    require(sprite_mgr.preloadSprite(id) != nullptr,
+            "Failed to preload sprite " + std::to_string(id));
+  }
+  sprite_mgr.syncLUTWithAtlas();
+
+  Services::ClientDataService client_data;
+  IO::ClientItem outfit_dat;
+  outfit_dat.id = 50;
+  outfit_dat.width = 1;
+  outfit_dat.height = 1;
+  outfit_dat.layers = 1;
+  outfit_dat.pattern_x = 1;
+  outfit_dat.pattern_y = 1;
+  outfit_dat.pattern_z = 1;
+  outfit_dat.frames = 1;
+  outfit_dat.sprite_ids = {501};
+  client_data.registerOutfitData(outfit_dat);
+
+  Domain::ItemType ground_t, dual_ontop_t;
+  ground_t.server_id = 100;
+  ground_t.client_id = 100;
+  ground_t.group = Domain::ItemGroup::Ground;
+  ground_t.sprite_ids = {500};
+
+  dual_ontop_t.server_id = 300;
+  dual_ontop_t.client_id = 300;
+  dual_ontop_t.flags = Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::OnTop;
+  dual_ontop_t.always_on_top_order = 3;
+  dual_ontop_t.sprite_ids = {502};
+
+  Domain::ChunkedMap map;
+  // Tile (2,2) on diagonal 4 (no creature): exercises TileRenderer::queueTile + ItemRenderer::queueAll.
+  auto *t_no_creature = map.getOrCreateTile(2, 2, 7);
+  t_no_creature->emplaceGround(100, &ground_t);
+  {
+    auto it = std::make_unique<Domain::Item>(300);
+    it->setType(&dual_ontop_t);
+    t_no_creature->addItem(std::move(it));
+  }
+  // Tile (4,2) on diagonal 6 (with creature): exercises TileRendererDiagonal 4-stage path.
+  auto *t_with_creature = map.getOrCreateTile(4, 2, 7);
+  t_with_creature->emplaceGround(100, &ground_t);
+  {
+    auto it = std::make_unique<Domain::Item>(300);
+    it->setType(&dual_ontop_t);
+    t_with_creature->addItem(std::move(it));
+    auto cr = std::make_unique<Domain::Creature>();
+    cr->name = "DualFlagHero";
+    cr->outfit.lookType = 50;
+    cr->direction = 0;
+    t_with_creature->setCreature(std::move(cr));
+  }
+
+  Rendering::SpriteBatch batch;
+  require(batch.initialize(), "SpriteBatch::initialize failed");
+  Services::ViewSettings settings;
+  settings.show_creatures = true;
+  settings.animate_items = false;
+  settings.animate_creatures = false;
+
+  Rendering::TileRenderer tile_renderer(batch, sprite_mgr, &client_data, &settings);
+  Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
+  Rendering::RenderState state(&client_data);
+  Rendering::AnimationTicks ticks{};
+
+  constexpr int W = 256, H = 256;
+  OffscreenFbo fbo_cached(W, H);
+  OffscreenFbo fbo_dynamic(W, H);
+  const glm::mat4 mvp = glm::ortho(0.0f, static_cast<float>(W),
+                                   static_cast<float>(H), 0.0f, -1.0f, 1.0f);
+  const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
+  require(chunk != nullptr && chunk->getCreatureCount() == 1,
+          "Expected single creature in dual-flag test chunk");
+
+  std::vector<uint32_t> missing;
+  int rendered = 0;
+  const uint64_t vkey = Rendering::ChunkRenderingStrategy::computeViewKey(settings);
+  const auto [px_c, px_d] = renderCachedAndDynamic(
+      strategy, batch, sprite_mgr, state, ticks, *chunk, 7, 0.0f, vkey,
+      fbo_cached, fbo_dynamic, mvp, missing, rendered);
+  require(px_c == px_d,
+          "Dual-flag AlwaysOnBottom|OnTop cached vs dynamic parity failed");
+
+  auto sampleTopDown = [&](const std::vector<uint8_t> &px, int x, int y) {
+    const size_t idx = (static_cast<size_t>(H - 1 - y) * W + x) * 4u;
+    return std::array<int, 3>{px[idx + 0], px[idx + 1], px[idx + 2]};
+  };
+  auto nearRgb = [](const std::array<int, 3> &p, int r, int g, int b, int tol = 4) {
+    return std::abs(p[0] - r) <= tol && std::abs(p[1] - g) <= tol &&
+           std::abs(p[2] - b) <= tol;
+  };
+
+  // Tile (2,2): single alpha=128 red blend over gray (100,100,100) -> ~(170,70,70).
+  // Double-draw bug would produce ~(205,55,55).
+  const auto p_no_cr = sampleTopDown(px_c, 2 * 32 + 16, 2 * 32 + 16);
+  require(nearRgb(p_no_cr, 170, 70, 70),
+          "Dual-flag OnTop on creature-free diagonal must draw strictly once, got (" +
+              std::to_string(p_no_cr[0]) + "," + std::to_string(p_no_cr[1]) + "," +
+              std::to_string(p_no_cr[2]) + ")");
+
+  // Tile (4,2): single alpha=128 red blend ABOVE green creature (30,220,40) -> ~(135,130,40).
+  // Under-creature bug would produce (30,220,40); double-draw would produce ~(188,85,40).
+  const auto p_cr = sampleTopDown(px_c, 4 * 32 + 16, 2 * 32 + 16);
+  require(nearRgb(p_cr, 135, 130, 40),
+          "Dual-flag OnTop on creature-bearing diagonal must draw strictly once above creature, got (" +
+              std::to_string(p_cr[0]) + "," + std::to_string(p_cr[1]) + "," +
+              std::to_string(p_cr[2]) + ")");
+
+  require(glGetError() == GL_NO_ERROR, "OpenGL error in dual-flag OnTop parity test");
+  std::cout << "[PASS] Dual-flag AlwaysOnBottom|OnTop single Bucket-3 draw above creature (cached == dynamic)\n";
+}
+
 } // namespace
 
 int main() {
   try {
     testFlatHashMapAndSet();
     testDomainStoreAndChunkedFloor();
+    GlContextGuard gl;
     testCachedVsDynamicPaintersParityAndCacheLifecycle();
+    testDualFlagOnTopRendersOnceAboveCreature();
     std::cout << "ALL RenderCacheParityTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

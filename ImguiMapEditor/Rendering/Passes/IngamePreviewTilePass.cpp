@@ -254,7 +254,9 @@ void IngamePreviewRenderer::renderFloorTiles(
           const Domain::ItemType *type = resolvePreviewItemType(item, slot.tile_opened, client_data_);
           if (!type || !type->isValidForRendering()) continue;
           hooks.accumulate(type, item->getServerId(), client_data_);
-          if (type->isOnBottom()) {
+          if (type->isOnTop()) {
+            on_top_items_.push_back({item, type});
+          } else if (type->isOnBottom()) {
             if (slot.tile_ground_is_flat && type->isBorder() &&
                 isSingleTileSurface(type, sprite_manager_)) {
               if (type->hasElevation()) {
@@ -264,8 +266,6 @@ void IngamePreviewRenderer::renderFloorTiles(
             } else {
               bottom_items_.push_back({item, type});
             }
-          } else if (type->isOnTop()) {
-            on_top_items_.push_back({item, type});
           } else {
             common_items_.push_back({item, type});
             if (isBlockingMultiTileCommon(type, sprite_manager_)) {
@@ -404,7 +404,8 @@ void IngamePreviewRenderer::drawTileGround(
     if (!item) continue;
     const Domain::ItemType *type = resolvePreviewItemType(item, tile_opened, client_data_);
     if (!type || !type->isValidForRendering()) continue;
-    if (type->isOnBottom() && type->isBorder() && isSingleTileSurface(type, sprite_manager_)) {
+    if (!type->isOnTop() && type->isOnBottom() && type->isBorder() &&
+        isSingleTileSurface(type, sprite_manager_)) {
       if (collect_lighting) recordItemLight(type, px, py, elev);
       preview_item_renderer_.queueWithColor(
           type, px, py, kTileSizeF, tx, ty, z, anim_ticks, missing_sprites_,

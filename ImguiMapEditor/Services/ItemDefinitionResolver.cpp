@@ -52,6 +52,60 @@ ItemGroup datGroup(const IO::ClientItem &dat) {
   return ItemGroup::None;
 }
 
+void mergeXmlStackingOverride(Domain::ItemType &item,
+                              const IO::XmlItemFragment &xml) {
+  if (xml.is_alwaysontop.has_value()) {
+    if (xml.is_alwaysontop.value()) {
+      if (item.hasFlag(ItemFlag::OnTop) || item.always_on_top_order == 3) {
+        setFlag(item, ItemFlag::AlwaysOnBottom, false);
+        setFlag(item, ItemFlag::OnTop, true);
+        item.always_on_top_order = 3;
+      } else {
+        setFlag(item, ItemFlag::AlwaysOnBottom, true);
+        setFlag(item, ItemFlag::OnTop, false);
+        if (item.always_on_top_order == 0) {
+          item.always_on_top_order = 2;
+        }
+      }
+    } else {
+      setFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setFlag(item, ItemFlag::OnTop, false);
+      item.always_on_top_order = 0;
+    }
+  }
+  if (xml.top_order.has_value()) {
+    const int8_t clamped = std::clamp<int8_t>(xml.top_order.value(), 0, 3);
+    item.always_on_top_order = clamped;
+    if (clamped == 0) {
+      setFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setFlag(item, ItemFlag::OnTop, false);
+    } else if (clamped == 3) {
+      setFlag(item, ItemFlag::AlwaysOnBottom, false);
+      setFlag(item, ItemFlag::OnTop, true);
+    } else {
+      setFlag(item, ItemFlag::AlwaysOnBottom, true);
+      setFlag(item, ItemFlag::OnTop, false);
+    }
+  }
+}
+
+void mergeXmlFloorChangeOverride(Domain::ItemType &item,
+                                 const IO::XmlItemFragment &xml) {
+  if (xml.floor_change.has_value()) {
+    item.floor_change = xml.floor_change.value();
+    setFlag(item, ItemFlag::FloorChange, item.floor_change);
+  }
+  if (xml.floor_change_down.has_value()) item.floor_change_down = xml.floor_change_down.value();
+  if (xml.floor_change_north.has_value()) item.floor_change_north = xml.floor_change_north.value();
+  if (xml.floor_change_south.has_value()) item.floor_change_south = xml.floor_change_south.value();
+  if (xml.floor_change_east.has_value()) item.floor_change_east = xml.floor_change_east.value();
+  if (xml.floor_change_west.has_value()) item.floor_change_west = xml.floor_change_west.value();
+  if (xml.floor_change_north_ex.has_value()) item.floor_change_north_ex = xml.floor_change_north_ex.value();
+  if (xml.floor_change_south_ex.has_value()) item.floor_change_south_ex = xml.floor_change_south_ex.value();
+  if (xml.floor_change_east_ex.has_value()) item.floor_change_east_ex = xml.floor_change_east_ex.value();
+  if (xml.floor_change_west_ex.has_value()) item.floor_change_west_ex = xml.floor_change_west_ex.value();
+}
+
 } // namespace
 
 std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
@@ -215,13 +269,16 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   item.frame_durations = dat.frame_durations;
   item.total_duration = dat.total_duration;
   
-  // Stacking order (AlwaysOnTopOrder)
+  // Stacking order (AlwaysOnTopOrder):
+  //   1 = GroundBorder / clip, 2 = OnBottom / bottom, 3 = OnTop / top
   if (item.always_on_top_order == 0) {
-      if (dat.is_on_bottom) {
-          item.always_on_top_order = 1; // Default border order if not OTB stackorder
-      } else if (dat.is_on_top) {
-          item.always_on_top_order = 3;
-      }
+    if (dat.is_ground_border) {
+      item.always_on_top_order = 1;
+    } else if (dat.is_on_bottom) {
+      item.always_on_top_order = 2;
+    } else if (dat.is_on_top) {
+      item.always_on_top_order = 3;
+    }
   }
 
   // Final visual/gameplay flags from DAT OR'ed into final flags
@@ -382,9 +439,7 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     }
     // Note: XML walkstack controls creature stacking, not DAT/OTB BlockPathfinder.
     // Preserve the resolved BlockPathfinder flag here.
-    if (xml.is_alwaysontop.has_value()) {
-        setFlag(item, ItemFlag::AlwaysOnBottom, xml.is_alwaysontop.value());
-    }
+    mergeXmlStackingOverride(item, xml);
     if (xml.force_use.has_value()) {
         setFlag(item, ItemFlag::ForceUse, xml.force_use.value());
     }
@@ -394,21 +449,7 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     if (xml.full_tile.has_value()) {
         setFlag(item, ItemFlag::FullTile, xml.full_tile.value());
     }
-    
-    // Floor change overrides
-    if (xml.floor_change.has_value()) {
-        item.floor_change = xml.floor_change.value();
-        setFlag(item, ItemFlag::FloorChange, item.floor_change);
-    }
-    if (xml.floor_change_down.has_value()) item.floor_change_down = xml.floor_change_down.value();
-    if (xml.floor_change_north.has_value()) item.floor_change_north = xml.floor_change_north.value();
-    if (xml.floor_change_south.has_value()) item.floor_change_south = xml.floor_change_south.value();
-    if (xml.floor_change_east.has_value()) item.floor_change_east = xml.floor_change_east.value();
-    if (xml.floor_change_west.has_value()) item.floor_change_west = xml.floor_change_west.value();
-    if (xml.floor_change_north_ex.has_value()) item.floor_change_north_ex = xml.floor_change_north_ex.value();
-    if (xml.floor_change_south_ex.has_value()) item.floor_change_south_ex = xml.floor_change_south_ex.value();
-    if (xml.floor_change_east_ex.has_value()) item.floor_change_east_ex = xml.floor_change_east_ex.value();
-    if (xml.floor_change_west_ex.has_value()) item.floor_change_west_ex = xml.floor_change_west_ex.value();
+    mergeXmlFloorChangeOverride(item, xml);
     
     if (xml.slot_position.has_value()) {
         item.slot_position = xml.slot_position.value();
@@ -436,6 +477,21 @@ void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
     item.item_type = ItemTypeEnum::Key;
   } else if (item.group == ItemGroup::Podium) {
     item.item_type = ItemTypeEnum::Podium;
+  }
+
+  // Enforce strictly disjoint AlwaysOnBottom (orders 1..2) vs OnTop (order 3)
+  // across OTB+DAT, SRV+DAT, DAT-only, and Protobuf-only pipelines.
+  item.always_on_top_order =
+      std::clamp<int8_t>(item.always_on_top_order, 0, 3);
+  if (item.always_on_top_order == 3 ||
+      (item.always_on_top_order == 0 && item.hasFlag(ItemFlag::OnTop))) {
+    item.flags = (item.flags | ItemFlag::OnTop) & ~ItemFlag::AlwaysOnBottom;
+    item.always_on_top_order = 3;
+  } else if (item.always_on_top_order == 1 || item.always_on_top_order == 2) {
+    item.flags = (item.flags | ItemFlag::AlwaysOnBottom) & ~ItemFlag::OnTop;
+  } else if (item.hasFlag(ItemFlag::AlwaysOnBottom)) {
+    item.flags = (item.flags | ItemFlag::AlwaysOnBottom) & ~ItemFlag::OnTop;
+    item.always_on_top_order = 2;
   }
 
   // Ensure logical dependencies are set correctly

@@ -4,15 +4,76 @@
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/Brushes/WallLookupService.h"
 #include <algorithm>
 #include <array>
 #include <functional>
+#include <tuple>
 
 namespace MapEditor::Brushes {
 
 extern const std::array<std::tuple<int, int, WallNeighbor>, 4> kWallNeighbors;
+
+void WallBrush::updateWallItemVisualsKeepingOrder(
+    Domain::Tile &tile, Domain::Item *wallItem, const BrushRegistry &registry,
+    uint16_t newId, BrushId ownerBrushId) {
+  if (!wallItem) {
+    return;
+  }
+
+  const auto oldTier = Domain::getItemStackTier(wallItem->getType());
+  Types::updateItemVisuals(*wallItem, registry, newId, ownerBrushId);
+  const auto newTier = Domain::getItemStackTier(wallItem->getType());
+
+  if (oldTier == newTier) {
+    tile.markDirty();
+    return;
+  }
+
+  size_t baseIndex = tile.getItemCount();
+  for (size_t i = 0; i < tile.getItemCount(); ++i) {
+    if (tile.getItem(i) == wallItem) {
+      baseIndex = i;
+      break;
+    }
+  }
+  if (baseIndex >= tile.getItemCount()) {
+    tile.markDirty();
+    return;
+  }
+
+  auto extractedBase = tile.removeItem(baseIndex);
+  std::vector<std::unique_ptr<Domain::Item>> extractedDecos;
+  while (baseIndex < tile.getItemCount()) {
+    const auto *nextItem = tile.getItem(baseIndex);
+    if (!nextItem) {
+      break;
+    }
+    const auto *decoBrush =
+        WallBrush::resolveWallBrushForItem(*nextItem, registry);
+    if (!decoBrush || decoBrush->getType() != BrushType::WallDecoration) {
+      break;
+    }
+    extractedDecos.push_back(tile.removeItem(baseIndex));
+  }
+
+  const Domain::Item *basePtr = extractedBase.get();
+  tile.addStackedItem(std::move(extractedBase));
+
+  size_t insertIdx = tile.getItemCount();
+  for (size_t i = 0; i < tile.getItemCount(); ++i) {
+    if (tile.getItem(i) == basePtr) {
+      insertIdx = i + 1;
+      break;
+    }
+  }
+  for (auto &deco : extractedDecos) {
+    tile.insertItem(insertIdx++, std::move(deco));
+  }
+  tile.markDirty();
+}
 
 bool WallBrush::updateConsecutiveDecorations(
     Domain::Tile &tile, Domain::Item *baseItem,
@@ -207,8 +268,8 @@ void WallBrush::rebuildTile(Domain::ChunkedMap &map,
 
     if (entry.item->getServerId() != replacementId ||
         entry.item->getOwnerBrushId() != entry.ownerBrushId) {
-      Types::updateItemVisuals(*entry.item, registry_, replacementId,
-                               entry.ownerBrushId);
+      updateWallItemVisualsKeepingOrder(*tile, entry.item, registry_,
+                                        replacementId, entry.ownerBrushId);
       anyDirty = true;
     }
 

@@ -1,9 +1,6 @@
 #pragma once
 #include "Brushes/Core/BrushBase.h"
-namespace MapEditor::Domain {
-    class ItemDefinition;
-    using ItemType = ItemDefinition;
-}
+#include "Domain/ItemType.h"
 
 namespace MapEditor::Brushes {
 
@@ -59,6 +56,16 @@ public:
      * Set the cached ItemType for efficiency.
      */
     void setCachedType(const Domain::ItemType* type) { cachedType_ = type; }
+
+    /**
+     * Return true iff `type` qualifies for Simone-style RAW replacement
+     * (non-OnTop `AlwaysOnBottom` item with `alwaysOnTopOrder() == 2`).
+     */
+    [[nodiscard]] static bool
+    isSimoneReplaceable(const Domain::ItemType* type) noexcept {
+        return type && !type->isOnTop() && type->isOnBottom() &&
+               type->alwaysOnTopOrder() == 2;
+    }
     
 private:
     uint16_t itemId_;

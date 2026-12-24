@@ -1,5 +1,10 @@
 #pragma once
+#include "Brushes/Core/IBrush.h"
 #include "IPreviewProvider.h"
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace MapEditor {
 namespace Brushes {
@@ -23,8 +28,8 @@ namespace Preview {
  *
  * Generates preview tiles based on current brush settings:
  * - Uses BrushSettingsService to get brush positions
- * - Each position gets a copy of the item
- * - Supports regeneration when brush size/shape changes
+ * - Simulates Tile::addItem / rawLikeSimone / Ctrl-erase on hovered map tiles
+ * - Supports regeneration when brush size/shape, map revision, or modifiers change
  */
 class RawBrushPreviewProvider : public IPreviewProvider {
 public:
@@ -49,6 +54,12 @@ public:
   void updateCursorPosition(const Domain::Position &cursor) override;
   void updateModifiers(uint32_t modifiers) override;
   PreviewStyle getStyle() const override;
+  void setLatchedAltReplace(
+      std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+          state) override;
+  uint64_t getContentRevision() const noexcept override {
+    return contentRevision_;
+  }
 
   // Regeneration support for brush size changes
   void regenerate() override;
@@ -69,17 +80,23 @@ private:
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
   const ClientDataService *clientData_ = nullptr;
   uint32_t modifiers_ = 0;
+  std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+      latchedAltReplace_;
   std::vector<Domain::Position> customPositions_;
   Domain::Position anchor_{0, 0, 0};
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = false;
+  mutable uint64_t cachedSettingsRevision_ = 0;
+  mutable uint32_t cachedMapRevision_ = 0;
+  mutable uint64_t contentRevision_ = 1;
 
   // Cached settings for change detection (actual offsets, not just count)
   mutable std::vector<std::pair<int, int>> cachedOffsets_;
 
   void buildPreview() const;
   bool checkSettingsChanged() const;
+  [[nodiscard]] bool isCursorDependent() const noexcept;
 };
 
 } // namespace Preview

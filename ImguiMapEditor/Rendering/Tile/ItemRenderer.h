@@ -273,9 +273,9 @@ void ItemRenderer::queueAll(
     bool tile_has_hook_south, bool tile_has_hook_east,
     bool check_tooltips, bool *out_has_tooltip,
     const TileRenderMeta *tile_meta) {
-  // PASS 1: OnBottom items — forward
+  // PASS 1: OnBottom items — forward (exclude OnTop so dual-flag items render strictly once in Bucket 3)
   for (const auto &entry : items) {
-    if (entry.type && entry.type->isOnBottom()) {
+    if (entry.type && entry.type->isOnBottom() && !entry.type->isOnTop()) {
       queueResolvedItem(entry, screen_x, screen_y, size, tile_x, tile_y, tile_z,
                         anim_ticks, ground_color, alpha, isSelected,
                         view_settings, missing_sprites, accumulated_elevation,

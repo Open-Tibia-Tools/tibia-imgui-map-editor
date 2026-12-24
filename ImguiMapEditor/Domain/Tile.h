@@ -123,7 +123,24 @@ public:
   size_t getItemCount() const { return items_.size(); }
   const Item *getItem(size_t index) const;
   Item *getItem(size_t index);
+  /**
+   * Insert an item on this tile: ground-typed items replace `ground_`; all
+   * non-ground items delegate to `addStackedItem`.
+   */
   void addItem(std::unique_ptr<Item> item);
+  /**
+   * Insert a non-ground item into `items_` without ever promoting it to
+   * `ground_`. `isOnBottom()` items are sorted ascending by `alwaysOnTopOrder`
+   * (FIFO within each order bucket); common and `isOnTop()` items are appended.
+   */
+  void addStackedItem(std::unique_ptr<Item> item);
+  /**
+   * Insert a border item into `items_`: `isOnTop()` borders are appended at the
+   * top of the stack (consistent with `addStackedItem`); `isOnBottom()` borders
+   * are prepended to the start of their `alwaysOnTopOrder` bucket; non-bottom,
+   * non-top borders are inserted immediately after the `isOnBottom()` prefix.
+   */
+  void addBorderItem(std::unique_ptr<Item> item);
   void insertItem(size_t index, std::unique_ptr<Item> item);
   void addItemDirect(std::unique_ptr<Item> item);
   std::unique_ptr<Item> removeItem(size_t index);

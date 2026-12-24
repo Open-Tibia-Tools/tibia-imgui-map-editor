@@ -52,7 +52,11 @@ bool matchesPropertyFilter(const Domain::ItemType& item_type,
     if (properties.full_tile && !item_type.hasFlag(Domain::ItemFlag::FullTile)) return false;
     if (properties.client_charges && !item_type.hasFlag(Domain::ItemFlag::ClientCharges)) return false;
     if (properties.animation && !item_type.hasFlag(Domain::ItemFlag::Animation)) return false;
-    if (properties.always_on_top && !item_type.hasFlag(Domain::ItemFlag::AlwaysOnBottom)) return false;
+    if (properties.always_on_top &&
+        !item_type.hasFlag(Domain::ItemFlag::AlwaysOnBottom) &&
+        !item_type.hasFlag(Domain::ItemFlag::OnTop)) {
+        return false;
+    }
     if (properties.has_light && item_type.light_level == 0) return false;
     if (properties.has_speed && item_type.speed == 0) return false;
     if (properties.decays && item_type.decayTo == 0 && !item_type.decays()) return false;

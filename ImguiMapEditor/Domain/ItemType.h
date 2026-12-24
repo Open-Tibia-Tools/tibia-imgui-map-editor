@@ -178,6 +178,17 @@ enum class ItemTypeEnum : uint8_t {
 };
 
 /**
+ * Normalized tile stack-ordering tier used to detect whether morphing an item's
+ * ID requires re-sorting within `Tile::items_`.
+ */
+struct ItemStackTier {
+  bool onBottom = false;
+  bool onTop = false;
+  int8_t order = 0;
+  bool operator==(const ItemStackTier &) const noexcept = default;
+};
+
+/**
  * Centralized, read-only item definition store structure.
  * Generated from multiple raw source fragments via ItemDefinitionResolver.
  */
@@ -383,17 +394,31 @@ public:
   bool isWall() const {
     return hasFlag(ItemFlag::Unpassable) &&
            hasFlag(ItemFlag::BlockMissiles) &&
-           !hasFlag(ItemFlag::Moveable) && always_on_top_order != 0;
+           !hasFlag(ItemFlag::Moveable) && always_on_top_order == 2;
   }
   bool hookSouth() const { return hasFlag(ItemFlag::HookSouth); }
   bool hookEast() const { return hasFlag(ItemFlag::HookEast); }
   bool isHangable() const { return hasFlag(ItemFlag::IsHangable); }
   bool decays() const { return hasFlag(ItemFlag::Decays); }
   int8_t alwaysOnTopOrder() const { return always_on_top_order; }
+
+  [[nodiscard]] ItemStackTier stackTier() const noexcept {
+    const bool onBottom = isOnBottom();
+    return ItemStackTier{
+        .onBottom = onBottom,
+        .onTop = isOnTop(),
+        .order = onBottom ? always_on_top_order : int8_t{0},
+    };
+  }
 };
 
 // Aliasing ItemType to ItemDefinition for codebase compatibility
 using ItemType = ItemDefinition;
+
+[[nodiscard]] inline ItemStackTier
+getItemStackTier(const ItemType *type) noexcept {
+  return type ? type->stackTier() : ItemStackTier{};
+}
 
 } // namespace Domain
 } // namespace MapEditor

@@ -126,10 +126,12 @@ WallBrush::placeWallTile(Domain::Tile &tile, const DrawContext &ctx) const {
       const auto ownerId = item->getOwnerBrushId() != InvalidBrushId
                                ? item->getOwnerBrushId()
                                : registry_.getBrushId(itemBrush);
-      Types::updateItemVisuals(
-          *item, registry_, static_cast<uint16_t>(toggled->getItem()), ownerId);
+      Domain::Item *targetItem = item.get();
+      updateWallItemVisualsKeepingOrder(
+          tile, targetItem, registry_, static_cast<uint16_t>(toggled->getItem()),
+          ownerId);
       itemBrush->updateConsecutiveDecorations(
-          tile, item.get(),
+          tile, targetItem,
           [align, toggled, preferLocked](const WallBrush &deco,
                                          const Domain::Item &)
               -> std::optional<uint16_t> {
@@ -162,10 +164,12 @@ WallBrush::placeWallTile(Domain::Tile &tile, const DrawContext &ctx) const {
       const auto ownerId = item->getOwnerBrushId() != InvalidBrushId
                                ? item->getOwnerBrushId()
                                : registry_.getBrushId(itemBrush);
-      Types::updateItemVisuals(*item, registry_, *replacementId, ownerId);
+      Domain::Item *targetItem = item.get();
+      updateWallItemVisualsKeepingOrder(tile, targetItem, registry_,
+                                        *replacementId, ownerId);
       if (const auto align = itemBrush->findAlignmentForItem(*replacementId)) {
         itemBrush->updateConsecutiveDecorations(
-            tile, item.get(),
+            tile, targetItem,
             [align = *align, rng = ctx.rng](const WallBrush &deco,
                                             const Domain::Item &)
                 -> std::optional<uint16_t> {

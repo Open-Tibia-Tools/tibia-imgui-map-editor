@@ -257,13 +257,23 @@ void Tile::addItem(std::unique_ptr<Item> item) {
     return;
 
   const ItemType *type = item->getType();
-  const bool is_ground = type && type->isGround();
-
-  if (is_ground) {
+  if (type && type->isGround()) {
     ground_ = std::move(*item);
     has_ground_ = true;
     setGroundBrushId(ground_.getOwnerBrushId());
-  } else if (type && type->isOnBottom()) {
+    markDirty();
+    return;
+  }
+
+  addStackedItem(std::move(item));
+}
+
+void Tile::addStackedItem(std::unique_ptr<Item> item) {
+  if (!item)
+    return;
+
+  const ItemType *type = item->getType();
+  if (type && type->isOnBottom()) {
     auto it = items_.begin();
     while (it != items_.end()) {
       const ItemType *it_type = (*it)->getType();
@@ -279,6 +289,33 @@ void Tile::addItem(std::unique_ptr<Item> item) {
   } else {
     items_.push_back(std::move(item));
   }
+  markDirty();
+}
+
+void Tile::addBorderItem(std::unique_ptr<Item> item) {
+  if (!item)
+    return;
+
+  const ItemType *type = item->getType();
+  if (type && type->isOnTop()) {
+    items_.push_back(std::move(item));
+    markDirty();
+    return;
+  }
+  const bool on_bottom = type && type->isOnBottom();
+  const int8_t order = on_bottom ? type->alwaysOnTopOrder() : 0;
+  auto it = items_.begin();
+  while (it != items_.end()) {
+    const ItemType *it_type = (*it)->getType();
+    if (!it_type || it_type->isOnTop() || !it_type->isOnBottom()) {
+      break;
+    }
+    if (on_bottom && it_type->alwaysOnTopOrder() >= order) {
+      break;
+    }
+    ++it;
+  }
+  items_.insert(it, std::move(item));
   markDirty();
 }
 

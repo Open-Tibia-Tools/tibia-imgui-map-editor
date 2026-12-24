@@ -8,6 +8,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Visibility/FloorIterator.h"
+#include "Services/Preview/PreviewInternalHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
@@ -256,7 +257,9 @@ void PreviewOverlay::emitOccluderEntryToAtlas(
       const auto *t = it->getType()
                           ? it->getType()
                           : clientData->getItemTypeByServerId(it->getServerId());
-      if (t && classifyItemLayer(t) == layer) drawOcc(it.get(), t, true);
+      if (t && Services::Preview::classifyItemRenderLayer(t) == layer) {
+        drawOcc(it.get(), t, true);
+      }
     }
   }
   for (const auto &it : occ.tile->getItems()) {
@@ -264,7 +267,9 @@ void PreviewOverlay::emitOccluderEntryToAtlas(
     const auto *t = it->getType()
                         ? it->getType()
                         : clientData->getItemTypeByServerId(it->getServerId());
-    if (t && classifyItemLayer(t) == 3) drawOcc(it.get(), t, false);
+    if (t && Services::Preview::classifyItemRenderLayer(t) == 3) {
+      drawOcc(it.get(), t, false);
+    }
   }
 }
 
@@ -315,7 +320,7 @@ void PreviewOverlay::emitPreviewTileEntryToAtlas(
   float accumElev = 0.0f;
   for (int layer = 0; layer <= 2; ++layer) {
     for (size_t i = 0; i < n; ++i) {
-      if (classifyItemLayer(types[i]) == layer) {
+      if (Services::Preview::classifyItemRenderLayer(types[i]) == layer) {
         emitLayerItem(i, accumElev, true);
       }
     }
@@ -327,7 +332,7 @@ void PreviewOverlay::emitPreviewTileEntryToAtlas(
   }
   float zeroElev = 0.0f;
   for (size_t i = 0; i < n; ++i) {
-    if (classifyItemLayer(types[i]) == 3) {
+    if (Services::Preview::classifyItemRenderLayer(types[i]) == 3) {
       emitLayerItem(i, zeroElev, false);
     }
   }

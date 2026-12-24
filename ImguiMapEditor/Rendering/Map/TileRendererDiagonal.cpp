@@ -207,10 +207,10 @@ void TileRenderer::queueChunk(
           type = client_data_->getItemTypeByServerId(item->getServerId());
         }
         hooks.accumulate(type, item->getServerId(), client_data_);
-        if (type && type->isOnBottom()) {
-          diag_bottom_cache_.push_back({item.get(), type, idx});
-        } else if (type && type->isOnTop()) {
+        if (type && type->isOnTop()) {
           diag_on_top_cache_.push_back({item.get(), type, idx});
+        } else if (type && type->isOnBottom()) {
+          diag_bottom_cache_.push_back({item.get(), type, idx});
         } else {
           diag_common_cache_.push_back({item.get(), type, idx});
           if (type && isBlockingMultiTileCommon(type, sprite_manager_)) {

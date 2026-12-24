@@ -44,8 +44,7 @@ void RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
       ctx.brushSettings ? ctx.brushSettings->getRawLikeSimone() : true;
   const bool altPressed = (ctx.modifiers & Modifiers::Alt) != 0;
 
-  if (rawLikeSimone && !altPressed && type && type->isOnBottom() &&
-      type->alwaysOnTopOrder() == 2) {
+  if (rawLikeSimone && !altPressed && isSimoneReplaceable(type)) {
     tile->removeItemsIf([&ctx](const Domain::Item *existingItem) {
       if (!existingItem) {
         return false;
@@ -55,8 +54,7 @@ void RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
         existingType = ctx.clientData->getItemTypeByServerId(
             static_cast<uint16_t>(existingItem->getServerId()));
       }
-      return existingType && existingType->isOnBottom() &&
-             existingType->alwaysOnTopOrder() == 2;
+      return isSimoneReplaceable(existingType);
     });
   }
 

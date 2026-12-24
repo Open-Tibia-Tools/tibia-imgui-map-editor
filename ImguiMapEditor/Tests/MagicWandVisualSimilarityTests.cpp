@@ -103,17 +103,17 @@ void testVenoreHouseSymmetricMatchingAndCategoryGate() {
   const ItemFlag kWinFlags = ItemFlag::Unpassable | ItemFlag::AlwaysOnBottom;
   ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems({
-      makeDef(19485, "brick wall", 101, ItemGroup::None, kWallFlags, 1),
-      makeDef(19481, "brick wall", 102, ItemGroup::None, kWallFlags, 1),
+      makeDef(19485, "brick wall", 101, ItemGroup::None, kWallFlags, 2),
+      makeDef(19481, "brick wall", 102, ItemGroup::None, kWallFlags, 2),
       makeDef(19980, "closed door", 105, ItemGroup::None, ItemFlag::Unpassable, 0, ItemTypeEnum::Door),
-      makeDef(19483, "muddy brick wall", 103, ItemGroup::None, kWallFlags, 1),
-      makeDef(19810, "small window", 104, ItemGroup::None, kWinFlags, 1),
-      makeDef(1050, "stone wall", 106, ItemGroup::None, kWallFlags, 1),
+      makeDef(19483, "muddy brick wall", 103, ItemGroup::None, kWallFlags, 2),
+      makeDef(19810, "small window", 104, ItemGroup::None, kWinFlags, 2),
+      makeDef(1050, "stone wall", 106, ItemGroup::None, kWallFlags, 2),
       makeDef(4526, "grass", 107, ItemGroup::Ground, ItemFlag::FullTile),
       makeDef(1754, "bed", 101, ItemGroup::None, ItemFlag::Unpassable, 0, ItemTypeEnum::Bed),
       makeDef(1770, "barrel", 101, ItemGroup::Container, ItemFlag::Unpassable | ItemFlag::Moveable, 0, ItemTypeEnum::Container),
       makeDef(19510, "ladder", 101, ItemGroup::None, ItemFlag::Unpassable, 0, ItemTypeEnum::None, true),
-      makeDef(1933, "mossy wall", 101, ItemGroup::None, kWallFlags, 1),
+      makeDef(1933, "mossy wall", 101, ItemGroup::None, kWallFlags, 2),
   });
   BrushRegistry registry;
   auto venore = std::make_unique<WallBrush>("venore brick wall", 19485, registry);
@@ -171,7 +171,7 @@ void testCastleStoneWallAndRailingNoGroundLeak() {
   ItemDefinition wall_def, rail_def, floor_def;
   wall_def.server_id = 1050; wall_def.client_id = 1050; wall_def.name = "stone wall";
   wall_def.flags = ItemFlag::Unpassable | ItemFlag::BlockMissiles | ItemFlag::AlwaysOnBottom;
-  wall_def.always_on_top_order = 1; wall_def.sprite_ids = {201};
+  wall_def.always_on_top_order = 2; wall_def.sprite_ids = {201};
   rail_def.server_id = 1524; rail_def.client_id = 1524; rail_def.name = "stone railing";
   rail_def.flags = ItemFlag::Unpassable; rail_def.sprite_ids = {202};
   floor_def.server_id = 406; floor_def.client_id = 406; floor_def.name = "stone tile";
@@ -213,9 +213,9 @@ void testRockWallAndMountainCliffMatching() {
   const ItemFlag kWallF = ItemFlag::Unpassable | ItemFlag::BlockMissiles | ItemFlag::AlwaysOnBottom;
   ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems({
-      mk(904, "rock wall", 601, ItemGroup::None, kWallF, 1),
-      mk(875, "mountain cliff", 602, ItemGroup::None, kWallF, 1),
-      mk(873, "mountain", 603, ItemGroup::None, kWallF, 1),
+      mk(904, "rock wall", 601, ItemGroup::None, kWallF, 2),
+      mk(875, "mountain cliff", 602, ItemGroup::None, kWallF, 2),
+      mk(873, "mountain", 603, ItemGroup::None, kWallF, 2),
       mk(919, "mountain", 604, ItemGroup::Ground, ItemFlag::FullTile, 0),
       mk(4544, "grass border", 605, ItemGroup::None, ItemFlag::AlwaysOnBottom, 1),
       mk(914, "stone archway", 606, ItemGroup::None, ItemFlag::AlwaysOnBottom, 1),
@@ -264,10 +264,10 @@ void testPreviewCacheInvalidationAndSettingsTomlRoundTrip() {
   ItemDefinition d1, d2;
   d1.server_id = 19485; d1.client_id = 19485; d1.name = "brick wall";
   d1.flags = ItemFlag::Unpassable | ItemFlag::BlockMissiles | ItemFlag::AlwaysOnBottom;
-  d1.always_on_top_order = 1; d1.sprite_ids = {301};
+  d1.always_on_top_order = 2; d1.sprite_ids = {301};
   d2.server_id = 19483; d2.client_id = 19483; d2.name = "muddy brick wall";
   d2.flags = ItemFlag::Unpassable | ItemFlag::BlockMissiles | ItemFlag::AlwaysOnBottom;
-  d2.always_on_top_order = 1; d2.sprite_ids = {302};
+  d2.always_on_top_order = 2; d2.sprite_ids = {302};
   ClientDataService cd;
   cd.getMutableItemDefinitionStore().setItems({d1, d2});
   BrushRegistry registry;
@@ -342,7 +342,7 @@ void testMultiSpriteCacheRehashSafety() {
   auto make4x4 = [](uint16_t sid, uint32_t base_sp) {
     ItemDefinition d; d.server_id = sid; d.client_id = sid; d.name = "big wall";
     d.width = 4; d.height = 4; d.flags = ItemFlag::Unpassable | ItemFlag::BlockMissiles | ItemFlag::AlwaysOnBottom;
-    d.always_on_top_order = 1;
+    d.always_on_top_order = 2;
     for (uint32_t i = 0; i < 16; ++i) d.sprite_ids.push_back(base_sp + i);
     return d;
   };

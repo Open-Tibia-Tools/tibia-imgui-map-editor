@@ -299,6 +299,12 @@ void ItemXmlReader::parseAttributes(
             item.is_walkstack = parseBoolStr(value);
         } else if (key == "alwaysontop") {
             item.is_alwaysontop = parseBoolStr(value);
+        } else if (key == "toporder") {
+            if (const auto v = parseIntSafe<uint8_t>(value); v && *v <= 3u) {
+                item.top_order = static_cast<int8_t>(*v);
+            } else {
+                warnBadNum(key, value);
+            }
         } else if (key == "forceuse") {
             item.force_use = parseBoolStr(value);
         } else if (key == "multiuse" || key == "usable" || key == "useable") {

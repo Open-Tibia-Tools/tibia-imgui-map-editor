@@ -44,7 +44,7 @@ void applyOtbmTileItemPlacement(Domain::Tile &tile, OtbmItemSlot slot,
   if (action == OtbmTileItemAction::PlaceAsGround) {
     tile.setGround(std::move(item));
   } else {
-    tile.addItemDirect(std::move(item));
+    tile.addStackedItem(std::move(item));
   }
 }
 

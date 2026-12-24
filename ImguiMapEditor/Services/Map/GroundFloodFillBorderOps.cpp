@@ -5,7 +5,9 @@
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
+#include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
@@ -110,32 +112,11 @@ uint16_t pickWeightedBorderItem(
   return firstValid;
 }
 
-} // namespace
-
-GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
-                                       const Brushes::BrushRegistry &registry,
-                                       const ClientDataService *clientData,
-                                       const GroundFillSeed &seed,
-                                       const Brushes::GroundBrush &activeBrush,
-                                       const Brushes::DrawContext &drawCtx,
-                                       const GroundFloodFillOptions *options,
-                                       size_t max_tiles) {
-  GroundFloodFillPlan out;
-  if (seed.kind != GroundFillSeed::Kind::BorderOnly || !seed.sourceBrush) {
-    return out;
-  }
-
-  const size_t maxTiles = max_tiles;
-  const int32_t maxRadius =
-      options
-          ? std::clamp<int32_t>(options->max_radius, 1,
-                                Fill::kDefaultMaxFloodRadius)
-          : Fill::kDefaultMaxFloodRadius;
-  const bool constrainToRoom = options ? options->constrain_to_room : false;
-  if (maxTiles == 0) return out;
-
-  const GroundPatchMatcher matcher(registry, clientData, seed.sourceBrush, 0,
-                                   false);
+std::vector<Domain::Position> collectBorderOnlyFillPositions(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    const ClientDataService *clientData, const GroundFillSeed &seed,
+    const GroundPatchMatcher &matcher, int32_t maxRadius, bool constrainToRoom,
+    size_t maxTiles, bool &cappedOut) {
   std::vector<Domain::Position> positions;
   std::unordered_set<Domain::Position, Fill::FillPosHash> visited;
   std::queue<Domain::Position> queue;
@@ -164,7 +145,9 @@ GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
           const Domain::Tile *o1 = map.getTile(next.x, pos.y, pos.z);
           const Domain::Tile *o2 = map.getTile(pos.x, next.y, pos.z);
           if ((o1 && Fill::isWallOrDoorTile(*o1, &registry, clientData)) ||
-              (o2 && Fill::isWallOrDoorTile(*o2, &registry, clientData))) continue;
+              (o2 && Fill::isWallOrDoorTile(*o2, &registry, clientData))) {
+            continue;
+          }
         }
         const Domain::Tile *nt = map.getTile(next);
         if (!nt || !matcher.tileHasTargetBorder(*nt)) continue;
@@ -172,11 +155,11 @@ GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
             Fill::isWallOrDoorTile(*nt, &registry, clientData)) continue;
         if (std::abs(nx64 - static_cast<int64_t>(seed.seedPos.x)) > maxRadius ||
             std::abs(ny64 - static_cast<int64_t>(seed.seedPos.y)) > maxRadius) {
-          out.capped = true;
+          cappedOut = true;
           continue;
         }
         if (positions.size() + queue.size() >= maxTiles) {
-          out.capped = true;
+          cappedOut = true;
           continue;
         }
         visited.insert(next);
@@ -186,6 +169,84 @@ GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
   }
 
   std::sort(positions.begin(), positions.end());
+  return positions;
+}
+
+bool swapBorderItemsOnTile(Domain::Tile &after,
+                           const Brushes::BrushRegistry &registry,
+                           const ClientDataService *clientData,
+                           const Brushes::GroundBrush *sourceBrush,
+                           const Brushes::GroundBrush &activeBrush,
+                           const GroundPatchMatcher &matcher,
+                           Brushes::BrushId ownerBrushId, std::mt19937 &rng) {
+  bool tileSwapped = false;
+  std::vector<size_t> resortRemoveIndices;
+  std::vector<std::unique_ptr<Domain::Item>> resortReplacements;
+  const size_t itemCount = after.getItemCount();
+  for (size_t i = 0; i < itemCount; ++i) {
+    Domain::Item *it = after.getItem(i);
+    if (!it || !matcher.itemBelongsToTargetBorder(*it)) continue;
+    const uint16_t oldId = static_cast<uint16_t>(it->getServerId());
+    const auto edge = resolveBorderItemEdge(registry, sourceBrush, oldId);
+    const auto *candidates = findTargetBorderItemsForEdge(activeBrush, edge);
+    if (!candidates) continue;
+    const uint16_t newId = pickWeightedBorderItem(*candidates, rng);
+    if (newId == 0 || newId == oldId) continue;
+    auto replacement = registry.createItem(newId);
+    if (!replacement) replacement = std::make_unique<Domain::Item>(newId);
+    const Domain::ItemType *repType =
+        replacement->getType()
+            ? replacement->getType()
+            : (clientData ? clientData->getItemTypeByServerId(newId) : nullptr);
+    if (repType && repType->isGround()) continue;
+    replacement->setOwnerBrushId(ownerBrushId);
+    if (Domain::getItemStackTier(it->getType()) ==
+        Domain::getItemStackTier(repType)) {
+      after.removeItem(i);
+      after.insertItem(i, std::move(replacement));
+    } else {
+      resortRemoveIndices.push_back(i);
+      resortReplacements.push_back(std::move(replacement));
+    }
+    tileSwapped = true;
+  }
+  for (size_t k = resortRemoveIndices.size(); k-- > 0;) {
+    after.removeItem(resortRemoveIndices[k]);
+  }
+  for (auto &rep : resortReplacements) {
+    after.addStackedItem(std::move(rep));
+  }
+  return tileSwapped;
+}
+
+} // namespace
+
+GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
+                                       const Brushes::BrushRegistry &registry,
+                                       const ClientDataService *clientData,
+                                       const GroundFillSeed &seed,
+                                       const Brushes::GroundBrush &activeBrush,
+                                       const Brushes::DrawContext &drawCtx,
+                                       const GroundFloodFillOptions *options,
+                                       size_t max_tiles) {
+  GroundFloodFillPlan out;
+  if (seed.kind != GroundFillSeed::Kind::BorderOnly || !seed.sourceBrush ||
+      max_tiles == 0) {
+    return out;
+  }
+
+  const int32_t maxRadius =
+      options
+          ? std::clamp<int32_t>(options->max_radius, 1,
+                                Fill::kDefaultMaxFloodRadius)
+          : Fill::kDefaultMaxFloodRadius;
+  const bool constrainToRoom = options ? options->constrain_to_room : false;
+
+  const GroundPatchMatcher matcher(registry, clientData, seed.sourceBrush, 0,
+                                   false);
+  const auto positions = collectBorderOnlyFillPositions(
+      map, registry, clientData, seed, matcher, maxRadius, constrainToRoom,
+      max_tiles, out.capped);
 
   uint32_t baseSeed = drawCtx.rng ? (*drawCtx.rng)() : Utils::kFnvOffsetBasis;
   Utils::mixSeed(baseSeed, activeBrush.getName());
@@ -219,25 +280,11 @@ GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
         tileChanged = true;
         anyCleared = true;
       }
-    } else {
-      const size_t itemCount = after->getItemCount();
-      for (size_t i = 0; i < itemCount; ++i) {
-        Domain::Item *it = after->getItem(i);
-        if (!it || !matcher.itemBelongsToTargetBorder(*it)) continue;
-        const uint16_t oldId = static_cast<uint16_t>(it->getServerId());
-        const auto edge = resolveBorderItemEdge(registry, seed.sourceBrush, oldId);
-        const auto *candidates = findTargetBorderItemsForEdge(activeBrush, edge);
-        if (!candidates) continue;
-        const uint16_t newId = pickWeightedBorderItem(*candidates, rng);
-        if (newId == 0 || newId == oldId) continue;
-        auto replacement = registry.createItem(newId);
-        if (!replacement) replacement = std::make_unique<Domain::Item>(newId);
-        replacement->setOwnerBrushId(ownerBrushId);
-        after->removeItem(i);
-        after->insertItem(i, std::move(replacement));
-        tileChanged = true;
-        anySwapped = true;
-      }
+    } else if (swapBorderItemsOnTile(*after, registry, clientData,
+                                     seed.sourceBrush, activeBrush, matcher,
+                                     ownerBrushId, rng)) {
+      tileChanged = true;
+      anySwapped = true;
     }
     if (tileChanged && !before->hasSameState(after.get())) {
       after->markDirty();

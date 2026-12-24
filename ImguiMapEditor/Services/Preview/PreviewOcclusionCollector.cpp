@@ -5,6 +5,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
 #include <algorithm>
@@ -83,22 +84,6 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
   table = std::move(next);
 }
 
-[[nodiscard]] int classifyLayer(const Domain::ItemDefinition *type) noexcept {
-  if (!type) {
-    return 2;
-  }
-  if (type->isGround()) {
-    return 0;
-  }
-  if (type->isOnBottom()) {
-    return 1;
-  }
-  if (type->isOnTop()) {
-    return 3;
-  }
-  return 2;
-}
-
 [[nodiscard]] bool isDrawableOccluderType(const Domain::ItemDefinition *type,
                                           const ClientDataService *clientData,
                                           const TechnicalItemRegistry *techItems) noexcept {
@@ -114,19 +99,6 @@ void growAndRehash(std::vector<Slot> &table, uint32_t gen, size_t targetCap) {
          Core::TileIndicatorType::None;
 }
 
-[[nodiscard]] const Domain::ItemDefinition *
-resolveTileItemType(const Domain::Item *item,
-                    const ClientDataService *clientData) {
-  if (!item) {
-    return nullptr;
-  }
-  if (const auto *type = item->getType()) {
-    return type;
-  }
-  return clientData ? clientData->getItemTypeByServerId(item->getServerId())
-                    : nullptr;
-}
-
 [[nodiscard]] bool tileHasActiveOccluder(const Domain::Tile &tile,
                                          const Domain::Position &pos,
                                          const ClientDataService *clientData,
@@ -137,7 +109,7 @@ resolveTileItemType(const Domain::Item *item,
   int32_t elevPx = 0;
 
   if (const auto *ground = tile.getGround()) {
-    if (const auto *type = resolveTileItemType(ground, clientData);
+    if (const auto *type = resolveItemType(ground, clientData);
         isDrawableOccluderType(type, clientData, techItems)) {
       if (itemOverlapsCoveredCells(*type, pos, 0, scratch)) return true;
       if (type->hasElevation()) {
@@ -156,9 +128,9 @@ resolveTileItemType(const Domain::Item *item,
       if (!item) {
         continue;
       }
-      const auto *type = resolveTileItemType(item.get(), clientData);
+      const auto *type = resolveItemType(item.get(), clientData);
       if (!isDrawableOccluderType(type, clientData, techItems) ||
-          classifyLayer(type) != layer) {
+          classifyItemRenderLayer(type) != layer) {
         continue;
       }
       if (itemOverlapsCoveredCells(*type, pos, elevPx, scratch)) return true;
@@ -172,8 +144,8 @@ resolveTileItemType(const Domain::Item *item,
     if (!item) {
       continue;
     }
-    const auto *type = resolveTileItemType(item.get(), clientData);
-    if (!type || classifyLayer(type) != 3) {
+    const auto *type = resolveItemType(item.get(), clientData);
+    if (!type || classifyItemRenderLayer(type) != 3) {
       continue;
     }
     if (isDrawableOccluderType(type, clientData, techItems) &&
@@ -437,7 +409,7 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
     for (const auto &item : tile.items) {
       const auto *t = item.itemId != 0 ? clientData->getItemTypeByServerId(item.itemId) : nullptr;
       if (t && isDrawableOccluderType(t, clientData, technicalItems))
-        resolved[rCount++] = {t, classifyLayer(t), item.elevationOffset};
+        resolved[rCount++] = {t, classifyItemRenderLayer(t), item.elevationOffset};
     }
     for (int layer = 0; layer <= 2; ++layer) {
       for (size_t i = 0; i < rCount; ++i) {

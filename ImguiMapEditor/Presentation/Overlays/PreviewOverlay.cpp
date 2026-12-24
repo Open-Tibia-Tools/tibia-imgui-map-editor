@@ -113,22 +113,6 @@ PreviewOverlay::findRelativeTile(int32_t x, int32_t y,
   return nullptr;
 }
 
-int PreviewOverlay::classifyItemLayer(const Domain::ItemType *type) noexcept {
-  if (!type) {
-    return 2;
-  }
-  if (type->isGround()) {
-    return 0;
-  }
-  if (type->isOnBottom()) {
-    return 1;
-  }
-  if (type->isOnTop()) {
-    return 3;
-  }
-  return 2;
-}
-
 PreviewOverlay::ItemPatternLayout PreviewOverlay::resolveItemPatternLayout(
     const Services::Preview::PreviewItemData &item,
     const Domain::ItemType &itemType, const Domain::Position &worldPos,

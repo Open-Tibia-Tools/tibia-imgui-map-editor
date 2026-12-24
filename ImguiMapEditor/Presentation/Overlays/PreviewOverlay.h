@@ -103,9 +103,6 @@ private:
         static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f);
   }
 
-  [[nodiscard]] static int
-  classifyItemLayer(const Domain::ItemType *type) noexcept;
-
   [[nodiscard]] static ItemPatternLayout resolveItemPatternLayout(
       const Services::Preview::PreviewItemData &item,
       const Domain::ItemType &itemType, const Domain::Position &worldPos,

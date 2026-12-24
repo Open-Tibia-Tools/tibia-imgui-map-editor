@@ -9,6 +9,7 @@
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/TileHookUtils.h"
+#include "Services/Preview/PreviewInternalHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include <algorithm>
@@ -86,7 +87,7 @@ void PreviewOverlay::renderTileSprites(
   // Render Ground (0) -> OnBottom (1) -> Common (2) before Creature, then OnTop (3).
   for (int layer = 0; layer <= 2; ++layer) {
     for (size_t i = 0; i < itemCount; ++i) {
-      if (classifyItemLayer(types[i]) == layer) {
+      if (Services::Preview::classifyItemRenderLayer(types[i]) == layer) {
         renderItem(drawList, clientData, spriteCache, tile.items[i], worldPos,
                    currentFloor, accumulatedElevation, cameraPos, viewportPos,
                    viewportSize, zoom, tintColor, map, animTicks, animateItems,
@@ -125,7 +126,7 @@ void PreviewOverlay::renderTileSprites(
   // OnTop items render above creatures with zero elevation shift (TileRenderer parity).
   float zeroElevation = 0.0f;
   for (size_t i = 0; i < itemCount; ++i) {
-    if (classifyItemLayer(types[i]) == 3) {
+    if (Services::Preview::classifyItemRenderLayer(types[i]) == 3) {
       renderItem(drawList, clientData, spriteCache, tile.items[i], worldPos,
                  currentFloor, zeroElevation, cameraPos, viewportPos,
                  viewportSize, zoom, tintColor, map, animTicks, animateItems,
@@ -180,13 +181,16 @@ void PreviewOverlay::renderOccluderTile(
   for (int layer = 1; layer <= 2; ++layer) {
     for (const auto &item : items) {
       const auto *type = resolveType(item.get());
-      if (type && classifyItemLayer(type) == layer) drawOrAdvance(item.get(), type, true);
+      if (type && Services::Preview::classifyItemRenderLayer(type) == layer) {
+        drawOrAdvance(item.get(), type, true);
+      }
     }
   }
   float zeroElevation = 0.0f;
   for (const auto &item : items) {
     const auto *type = resolveType(item.get());
-    if (type && classifyItemLayer(type) == 3 && isDrawableOccluder(type) &&
+    if (type && Services::Preview::classifyItemRenderLayer(type) == 3 &&
+        isDrawableOccluder(type) &&
         Services::Preview::itemOverlapsCoveredCells(*type, worldPos, 0, occlusion_scratch_)) {
       Services::Preview::PreviewItemData pItem(item->getServerId(), item->getSubtype());
       renderItem(drawList, clientData, spriteCache, pItem, worldPos, currentFloor,

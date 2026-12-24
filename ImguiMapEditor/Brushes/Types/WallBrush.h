@@ -117,6 +117,11 @@ public:
   BrushRegistry &getBrushRegistry() const { return registry_; }
   static const WallBrush *resolveWallBrushForItem(const Domain::Item &item,
                                                    const BrushRegistry &registry);
+  static void updateWallItemVisualsKeepingOrder(Domain::Tile &tile,
+                                                Domain::Item *wallItem,
+                                                const BrushRegistry &registry,
+                                                uint16_t newId,
+                                                BrushId ownerBrushId);
   bool connectsTo(const IBrush *brush) const;
   [[nodiscard]] bool isWallHateMeItem(uint16_t itemId) const;
   const std::unordered_set<uint16_t> &getWallHateMeItems() const {

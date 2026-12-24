@@ -1,7 +1,6 @@
 #include "WallMaterialSwap.h"
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -207,16 +206,20 @@ WallComponentResult collectConnectedWallComponent(
     std::mt19937 tileRng(tileSeed);
 
     bool tileChanged = false;
+    std::vector<Domain::Item *> tileItems;
+    tileItems.reserve(tile->getItemCount());
     for (const auto &item : tile->getItems()) {
-      if (!item) {
-        continue;
+      if (item) {
+        tileItems.push_back(item.get());
       }
+    }
+    for (Domain::Item *item : tileItems) {
       const auto *itemBrush = Fill::resolveBaseWallBrush(*item, registry);
       if (!itemBrush || itemBrush == &targetBrush) {
         continue;
       }
       if (sourceBrushFilter && itemBrush != sourceBrushFilter &&
-          !sourceBrushFilter->ownsItem(item.get())) {
+          !sourceBrushFilter->ownsItem(item)) {
         continue;
       }
       const uint16_t sid = static_cast<uint16_t>(item->getServerId());
@@ -227,8 +230,8 @@ WallComponentResult collectConnectedWallComponent(
             mapDoorItem(*itemBrush, targetBrush, align, *origDoor, sid);
         if (newId != 0) {
           if (newId != sid || item->getOwnerBrushId() != targetBrushId) {
-            Brushes::Types::updateItemVisuals(*item, registry, newId,
-                                              targetBrushId);
+            Brushes::WallBrush::updateWallItemVisualsKeepingOrder(
+                *tile, item, registry, newId, targetBrushId);
             tileChanged = true;
             ++plan.swappedDoors;
           }
@@ -244,8 +247,8 @@ WallComponentResult collectConnectedWallComponent(
         }
         if (newId != 0) {
           if (newId != sid || item->getOwnerBrushId() != targetBrushId) {
-            Brushes::Types::updateItemVisuals(*item, registry, newId,
-                                              targetBrushId);
+            Brushes::WallBrush::updateWallItemVisualsKeepingOrder(
+                *tile, item, registry, newId, targetBrushId);
             tileChanged = true;
             ++plan.swappedWalls;
           }

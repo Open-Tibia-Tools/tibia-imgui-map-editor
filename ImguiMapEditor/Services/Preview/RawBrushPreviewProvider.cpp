@@ -1,14 +1,204 @@
 #include "RawBrushPreviewProvider.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace MapEditor {
 namespace Services {
 namespace Preview {
+
+namespace {
+
+constexpr size_t kMaxSimulatedTiles = 512u;
+
+struct KeptItem {
+  const Domain::Item *item = nullptr;
+  const Domain::ItemType *type = nullptr;
+};
+
+std::optional<uint16_t>
+placedExplicitSubtype(const Domain::ItemType *type, uint16_t subtype) noexcept {
+  if (type && (type->isFluidContainer() || type->isSplash())) {
+    return subtype;
+  }
+  return std::nullopt;
+}
+
+void appendExistingItem(PreviewTileData &previewTile,
+                        const Domain::Item &item) {
+  const uint16_t sub = static_cast<uint16_t>(item.getSubtype());
+  previewTile.addItem(item.getServerId(), sub, 0.0f, sub);
+}
+
+void copyCreatureToPreview(PreviewTileData &previewTile,
+                           const Domain::Creature *creature) {
+  if (!creature) {
+    return;
+  }
+  previewTile.creature_name = creature->name;
+  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
+    previewTile.creature_outfit = creature->outfit;
+  }
+  previewTile.creature_direction = static_cast<uint8_t>(creature->direction);
+}
+
+PreviewTileData buildSimulatedEraseTile(int dx, int dy,
+                                        const Domain::Tile *existing,
+                                        uint32_t itemId) {
+  PreviewTileData previewTile(dx, dy, 0);
+  previewTile.zone_color = kCtrlEraseFootprintColor;
+  if (!existing) {
+    return previewTile;
+  }
+
+  bool mutated = existing->hasGround() && existing->getGround() &&
+                 existing->getGround()->getServerId() == itemId;
+  if (!mutated) {
+    for (const auto &item : existing->getItems()) {
+      if (item && item->getServerId() == itemId) {
+        mutated = true;
+        break;
+      }
+    }
+  }
+  if (!mutated) {
+    return previewTile;
+  }
+
+  previewTile.is_erase_preview = true;
+  previewTile.replace_map_hooks = true;
+  if (const auto *ground = existing->getGround();
+      ground && ground->getServerId() != itemId) {
+    appendExistingItem(previewTile, *ground);
+  }
+  for (const auto &item : existing->getItems()) {
+    if (item && item->getServerId() != itemId) {
+      appendExistingItem(previewTile, *item);
+    }
+  }
+  copyCreatureToPreview(previewTile, existing->getCreature());
+  return previewTile;
+}
+
+PreviewTileData buildSimulatedDrawTile(int dx, int dy,
+                                       const Domain::Tile *existing,
+                                       uint32_t itemId, uint16_t subtype,
+                                       const Domain::ItemType *type,
+                                       bool applyRawLikeSimone,
+                                       const ClientDataService *clientData,
+                                       std::vector<KeptItem> &keptItems) {
+  const auto placedSub = placedExplicitSubtype(type, subtype);
+  if (!existing || !type) {
+    PreviewTileData previewTile(dx, dy, 0);
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    return previewTile;
+  }
+
+  if (type->isGround()) {
+    PreviewTileData previewTile(dx, dy, 0);
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    if (!existing->getItems().empty() || existing->hasCreature()) {
+      for (const auto &item : existing->getItems()) {
+        if (item) {
+          appendExistingItem(previewTile, *item);
+        }
+      }
+      copyCreatureToPreview(previewTile, existing->getCreature());
+      previewTile.replace_map_hooks = true;
+    }
+    return previewTile;
+  }
+
+  const int newLayer = classifyItemRenderLayer(type);
+  const bool newOnTop = (newLayer == 3);
+  const bool newOnBottom = (newLayer == 1);
+  const int8_t newOrder = type->alwaysOnTopOrder();
+
+  keptItems.clear();
+  bool simoneReplacedAny = false;
+  bool hasExistingOnTop = false;
+  bool existingHasElevation = false;
+  if (const auto *groundType =
+          resolveItemType(existing->getGround(), clientData);
+      groundType && groundType->hasElevation()) {
+    existingHasElevation = true;
+  }
+  for (const auto &itemPtr : existing->getItems()) {
+    if (!itemPtr) {
+      continue;
+    }
+    const Domain::ItemType *itType = resolveItemType(itemPtr.get(), clientData);
+    if (applyRawLikeSimone && Brushes::RawBrush::isSimoneReplaceable(itType)) {
+      simoneReplacedAny = true;
+      continue;
+    }
+    if (classifyItemRenderLayer(itType) == 3) {
+      hasExistingOnTop = true;
+    }
+    if (itType && itType->hasElevation()) {
+      existingHasElevation = true;
+    }
+    keptItems.push_back({itemPtr.get(), itType});
+  }
+
+  size_t insertIdx = keptItems.size();
+  if (newOnBottom) {
+    insertIdx = 0;
+    while (insertIdx < keptItems.size()) {
+      const Domain::ItemType *itType = keptItems[insertIdx].type;
+      if (classifyItemRenderLayer(itType) != 1) {
+        break;
+      }
+      if (newOrder < itType->alwaysOnTopOrder()) {
+        break;
+      }
+      ++insertIdx;
+    }
+  }
+
+  const bool existingHasHigherRenderLayer =
+      newOnTop ? false
+               : (newOnBottom
+                      ? (insertIdx < keptItems.size() || existing->hasCreature())
+                      : (hasExistingOnTop || existing->hasCreature()));
+
+  if (!simoneReplacedAny && !existingHasHigherRenderLayer &&
+      !existingHasElevation) {
+    PreviewTileData previewTile(dx, dy, 0);
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    return previewTile;
+  }
+
+  PreviewTileData previewTile(dx, dy, 0);
+  if (const auto *ground = existing->getGround()) {
+    appendExistingItem(previewTile, *ground);
+  }
+  for (size_t i = 0; i < keptItems.size(); ++i) {
+    if (i == insertIdx) {
+      previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    }
+    appendExistingItem(previewTile, *keptItems[i].item);
+  }
+  if (insertIdx == keptItems.size()) {
+    previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+  }
+  copyCreatureToPreview(previewTile, existing->getCreature());
+  previewTile.replace_map_hooks = true;
+  return previewTile;
+}
+
+} // namespace
 
 RawBrushPreviewProvider::RawBrushPreviewProvider(
     uint32_t itemId, uint16_t subtype, const BrushSettingsService *brushSettings,
@@ -27,15 +217,21 @@ Domain::Position RawBrushPreviewProvider::getAnchorPosition() const {
 }
 
 bool RawBrushPreviewProvider::checkSettingsChanged() const {
+  if (brushSettings_ &&
+      brushSettings_->getRevision() != cachedSettingsRevision_) {
+    return true;
+  }
+  if (map_ && map_->getRevision() != cachedMapRevision_) {
+    return true;
+  }
   if (!customPositions_.empty() || !brushSettings_) {
     return false;
   }
-  auto offsets = brushSettings_->getBrushOffsets();
-  return offsets != cachedOffsets_;
+  return brushSettings_->getBrushOffsets() != cachedOffsets_;
 }
 
 const std::vector<PreviewTileData> &RawBrushPreviewProvider::getTiles() const {
-  // Check if brush settings changed since last build
+  // Check if brush settings or map changed since last build
   if (checkSettingsChanged()) {
     needsRegen_ = true;
   }
@@ -53,12 +249,37 @@ PreviewStyle RawBrushPreviewProvider::getStyle() const {
   return PreviewStyle::Ghost;
 }
 
+bool RawBrushPreviewProvider::isCursorDependent() const noexcept {
+  if (!customPositions_.empty()) {
+    return true;
+  }
+  if (!map_ || itemId_ == 0) {
+    return false;
+  }
+  if (cachedOffsets_.size() <= kMaxSimulatedTiles) {
+    return true;
+  }
+  if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0u) {
+    return false;
+  }
+  const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0u;
+  const bool useLatchedAlt =
+      latchedAltReplace_.has_value() && latchedAltReplace_->active;
+  if (!altActive && !useLatchedAlt) {
+    return false;
+  }
+  const Domain::ItemType *type =
+      clientData_
+          ? clientData_->getItemTypeByServerId(static_cast<uint16_t>(itemId_))
+          : nullptr;
+  return type != nullptr && type->isGround();
+}
+
 void RawBrushPreviewProvider::updateCursorPosition(
     const Domain::Position &cursor) {
   if (cursor != anchor_) {
     anchor_ = cursor;
-    if ((modifiers_ & Brushes::Modifiers::Alt) != 0 ||
-        !customPositions_.empty()) {
+    if (isCursorDependent()) {
       needsRegen_ = true;
     }
   }
@@ -71,12 +292,26 @@ void RawBrushPreviewProvider::updateModifiers(uint32_t modifiers) {
   }
 }
 
+void RawBrushPreviewProvider::setLatchedAltReplace(
+    std::optional<Brushes::DrawContext::AltGroundReplaceState> state) {
+  if (!altReplaceEquals(latchedAltReplace_, state)) {
+    latchedAltReplace_ = state;
+    needsRegen_ = true;
+  }
+}
+
 void RawBrushPreviewProvider::regenerate() { buildPreview(); }
 
 void RawBrushPreviewProvider::buildPreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;
+  cachedMapRevision_ = map_ ? map_->getRevision() : 0u;
+  cachedSettingsRevision_ =
+      brushSettings_ ? brushSettings_->getRevision() : 0u;
+  if (++contentRevision_ == 0) {
+    contentRevision_ = 1;
+  }
 
   if (itemId_ == 0) {
     cachedOffsets_.clear();
@@ -96,30 +331,68 @@ void RawBrushPreviewProvider::buildPreview() const {
   // Cache actual offsets for change detection
   cachedOffsets_ = offsets;
 
+  const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
   const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0;
+  const bool useLatchedAlt =
+      latchedAltReplace_.has_value() && latchedAltReplace_->active;
   const Domain::ItemType *type =
       clientData_
           ? clientData_->getItemTypeByServerId(static_cast<uint16_t>(itemId_))
           : nullptr;
+  const bool isGroundItem = (type != nullptr && type->isGround());
   const bool filterAltGround =
-      altActive && map_ != nullptr && type != nullptr && type->isGround();
+      !isCtrlErase && map_ != nullptr && isGroundItem &&
+      (altActive || useLatchedAlt);
 
   Brushes::DrawContext::AltGroundReplaceState altReplace;
   Brushes::DrawContext filterCtx;
   if (filterAltGround) {
-    altReplace = Brushes::Types::captureAltGroundReplaceState(
-        registry_, map_->getTile(anchor_));
-    filterCtx.modifiers = modifiers_;
+    altReplace = useLatchedAlt
+                     ? *latchedAltReplace_
+                     : Brushes::Types::captureAltGroundReplaceState(
+                           registry_, map_->getTile(anchor_));
+    filterCtx.modifiers = modifiers_ | Brushes::Modifiers::Alt;
     filterCtx.altReplace = &altReplace;
     filterCtx.brushRegistry = registry_;
   }
 
+  const bool withinSimulationCap = offsets.size() <= kMaxSimulatedTiles;
+  const bool rawLikeSimone =
+      brushSettings_ ? brushSettings_->getRawLikeSimone() : true;
+  const bool applyRawLikeSimone =
+      !isCtrlErase && rawLikeSimone && !altActive &&
+      Brushes::RawBrush::isSimoneReplaceable(type);
+  const auto placedSub = placedExplicitSubtype(type, subtype_);
+
+  std::vector<KeptItem> keptItems;
+  if (withinSimulationCap && map_ != nullptr) {
+    keptItems.reserve(16);
+  }
+  tiles_.reserve(offsets.size());
+
   for (const auto &[dx, dy] : offsets) {
+    const Domain::Position pos{anchor_.x + dx, anchor_.y + dy, anchor_.z};
+    const Domain::Tile *existing =
+        (map_ != nullptr && (filterAltGround || withinSimulationCap))
+            ? map_->getTile(pos)
+            : nullptr;
+
+    if (isCtrlErase) {
+      PreviewTileData tile =
+          withinSimulationCap
+              ? buildSimulatedEraseTile(dx, dy, existing, itemId_)
+              : PreviewTileData(dx, dy, 0);
+      if (!withinSimulationCap) {
+        tile.zone_color = kCtrlEraseFootprintColor;
+      }
+      bounds_.expand(dx, dy, 0);
+      tiles_.push_back(std::move(tile));
+      continue;
+    }
+
     if (filterAltGround) {
-      const Domain::Position pos{anchor_.x + dx, anchor_.y + dy, anchor_.z};
-      const Domain::Tile *tile = map_->getTile(pos);
-      if (tile) {
-        if (Brushes::Types::shouldSkipAltGroundPlacement(registry_, *tile,
+      if (existing) {
+        if (Brushes::Types::shouldSkipAltGroundPlacement(registry_, *existing,
                                                          filterCtx)) {
           continue;
         }
@@ -128,15 +401,22 @@ void RawBrushPreviewProvider::buildPreview() const {
       }
     }
 
-    PreviewTileData tile(dx, dy, 0); // Relative position
-    tile.addItem(itemId_, subtype_);
-    tiles_.push_back(std::move(tile));
+    if (withinSimulationCap && map_ != nullptr && type != nullptr) {
+      tiles_.push_back(buildSimulatedDrawTile(dx, dy, existing, itemId_,
+                                              subtype_, type,
+                                              applyRawLikeSimone, clientData_,
+                                              keptItems));
+    } else {
+      PreviewTileData tile(dx, dy, 0);
+      tile.addItem(itemId_, subtype_, 0.0f, placedSub);
+      tiles_.push_back(std::move(tile));
+    }
     bounds_.expand(dx, dy, 0);
   }
 
-  if (tiles_.empty()) {
+  if (tiles_.empty() && !isCtrlErase && !filterAltGround) {
     PreviewTileData fallback(0, 0, 0);
-    fallback.addItem(itemId_, subtype_);
+    fallback.addItem(itemId_, subtype_, 0.0f, placedSub);
     tiles_.push_back(std::move(fallback));
     bounds_.expand(0, 0, 0);
   }

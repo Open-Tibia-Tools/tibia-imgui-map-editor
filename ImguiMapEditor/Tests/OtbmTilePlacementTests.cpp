@@ -390,6 +390,118 @@ void testZonesFlagsEmptyTileAndNonV4Ground(const fs::path &dir,
           "Empty tile must be skipped and non-V4 ground_id > 0xFFFF must emit warning");
 }
 
+void testOtbmLoadTopOrderSortAndGroundChildSafety(const fs::path &dir) {
+  ItemDefinitionStore store;
+  auto mk = [](uint32_t sid, ItemGroup grp, ItemFlag flags = ItemFlag::None,
+               int8_t order = 0, uint16_t base = 0) {
+    ItemType it;
+    it.server_id = sid;
+    it.client_id = sid;
+    it.group = grp;
+    it.flags = flags;
+    it.always_on_top_order = order;
+    it.border_base_ground_id = base;
+    return it;
+  };
+  store.setItems({
+      mk(101, ItemGroup::Ground, ItemFlag::FullTile, 0, 0),
+      mk(364, ItemGroup::Ground, ItemFlag::FullTile | ItemFlag::AlwaysOnBottom, 1, 101),
+      mk(3140, ItemGroup::Ground, ItemFlag::FullTile | ItemFlag::AlwaysOnBottom, 1, 0),
+      mk(4793, ItemGroup::None, ItemFlag::AlwaysOnBottom, 1, 0),
+      mk(4464, ItemGroup::None, ItemFlag::AlwaysOnBottom, 2, 0),
+      mk(2001, ItemGroup::None, ItemFlag::None, 0, 0),
+      mk(3001, ItemGroup::None, ItemFlag::OnTop, 3, 0),
+  });
+
+  const fs::path p = dir / "load_toporder_sort.otbm";
+  {
+    NodeFileWriteHandle w(p, "OTBM");
+    writeMinimalHeader(w, OtbmVersion::V2);
+    startTileArea(w, 50, 50, 7);
+
+    // (50,50): inverted [4464(ord=2), 4793(ord=1)] heals to [4793, 4464]
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(0); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(4464); w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(4793); w.endNode();
+    w.endNode();
+
+    // (51,50): mixed [common 2001, OnTop 3001, ord=2 4464, ord=1 4793] -> [4793, 4464, 2001, 3001]
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(1); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(101);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(2001); w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(3001); w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(4464); w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(4793); w.endNode();
+    w.endNode();
+
+    // (52,50): complex ground 101 + ord=2 4464 + ground-typed equiv border 364(ord=1)
+    // must NOT overwrite complex ground AND must sort 364 before 4464 in items_.
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(2); w.writeU8(0);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item));
+    w.writeU16(101);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::ActionId)); w.writeU16(77);
+    w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(4464); w.endNode();
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(364); w.endNode();
+    w.endNode();
+
+    // (53,50): non-ground inline 2001 + ground child 101 keeps !hasGround(), items=[2001, 101]
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(3); w.writeU8(0);
+    w.writeU8(static_cast<uint8_t>(OtbmAttribute::Item)); w.writeU16(2001);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(101); w.endNode();
+    w.endNode();
+
+    // (54,50): standalone void ground-typed border 3140 stays in items_, !hasGround()
+    w.startNode(static_cast<uint8_t>(OtbmNode::Tile));
+    w.writeU8(4); w.writeU8(0);
+    w.startNode(static_cast<uint8_t>(OtbmNode::Item)); w.writeU16(3140); w.endNode();
+    w.endNode();
+
+    w.endNode(); // TileArea
+    writeMinimalFooter(w);
+  }
+
+  const auto res = OtbmReader::read(p, &store);
+  require(res.success && res.map, "load_toporder_sort read failed: " + res.error);
+
+  const auto *t0 = res.map->getTile(Position{50, 50, 7});
+  require(t0 && t0->getItemCount() == 2 &&
+              t0->getItem(0)->getServerId() == 4793 &&
+              t0->getItem(1)->getServerId() == 4464,
+          "OTBM load must heal inverted [4464(ord=2), 4793(ord=1)] to [4793, 4464]");
+
+  const auto *t1 = res.map->getTile(Position{51, 50, 7});
+  require(t1 && t1->getItemCount() == 4 &&
+              t1->getItem(0)->getServerId() == 4793 &&
+              t1->getItem(1)->getServerId() == 4464 &&
+              t1->getItem(2)->getServerId() == 2001 &&
+              t1->getItem(3)->getServerId() == 3001,
+          "OTBM load must sort ord=1 < ord=2 before common and OnTop items");
+
+  const auto *t2 = res.map->getTile(Position{52, 50, 7});
+  require(t2 && t2->hasGround() && t2->getGround()->getServerId() == 101 &&
+              t2->getGround()->getActionId() == 77 && t2->getItemCount() == 2 &&
+              t2->getItem(0)->getServerId() == 364 &&
+              t2->getItem(1)->getServerId() == 4464,
+          "OTBM load must sort ground-typed border 364 before 4464 without overwriting complex ground");
+
+  const auto *t3 = res.map->getTile(Position{53, 50, 7});
+  require(t3 && !t3->hasGround() && t3->getItemCount() == 2 &&
+              t3->getItem(0)->getServerId() == 2001 &&
+              t3->getItem(1)->getServerId() == 101,
+          "OTBM load must keep ground child 101 in items_ after inline 2001");
+
+  const auto *t4 = res.map->getTile(Position{54, 50, 7});
+  require(t4 && !t4->hasGround() && t4->getItemCount() == 1 &&
+              t4->getItem(0)->getServerId() == 3140,
+          "OTBM load must keep standalone void border 3140 in items_");
+}
+
 } // namespace
 
 int main() {
@@ -401,6 +513,7 @@ int main() {
     testInvalidInlineNoDoubleWriteAndUnknownChild(tmp.path, store);
     testHouseCoordsAndUnknownItemsV1V2(tmp.path, store);
     testZonesFlagsEmptyTileAndNonV4Ground(tmp.path, store);
+    testOtbmLoadTopOrderSortAndGroundChildSafety(tmp.path);
     std::cout << "OtbmTilePlacementTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

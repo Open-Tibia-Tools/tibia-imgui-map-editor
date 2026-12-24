@@ -210,6 +210,7 @@ struct XmlItemFragment {
     std::optional<bool> blocks_projectile;
     std::optional<bool> is_walkstack;
     std::optional<bool> is_alwaysontop;
+    std::optional<int8_t> top_order;
     std::optional<bool> force_use;
     std::optional<bool> useable;
     std::optional<bool> full_tile;

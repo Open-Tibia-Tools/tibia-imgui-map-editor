@@ -243,8 +243,8 @@ bool WallBrush::applyDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
       baseWallItem->getServerId() != newDoorItemId ||
       baseWallItem->getOwnerBrushId() != targetBrushId;
   if (itemChanged) {
-    Types::updateItemVisuals(*baseWallItem, registry_, newDoorItemId,
-                             targetBrushId);
+    updateWallItemVisualsKeepingOrder(tile, baseWallItem, registry_,
+                                      newDoorItemId, targetBrushId);
   }
 
   bool doorIdChanged = false;
@@ -309,7 +309,8 @@ bool WallBrush::removeDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   const auto ownerBrushId = targetItem->getOwnerBrushId() != InvalidBrushId
                                 ? targetItem->getOwnerBrushId()
                                 : registry_.getBrushId(this);
-  Types::updateItemVisuals(*targetItem, registry_, replacementId, ownerBrushId);
+  updateWallItemVisualsKeepingOrder(tile, targetItem, registry_, replacementId,
+                                    ownerBrushId);
   if (targetItem->getDoorId() != 0) {
     targetItem->setDoorId(0);
   }
@@ -352,8 +353,8 @@ bool WallBrush::switchDoor(Domain::ChunkedMap &map, Domain::Tile &tile,
   }
 
   const auto replacementId = static_cast<uint16_t>(replacement->getItem());
-  Types::updateItemVisuals(*targetItem, registry_, replacementId,
-                           targetItem->getOwnerBrushId());
+  updateWallItemVisualsKeepingOrder(tile, targetItem, registry_, replacementId,
+                                    targetItem->getOwnerBrushId());
 
   updateConsecutiveDecorations(
       tile, targetItem,
