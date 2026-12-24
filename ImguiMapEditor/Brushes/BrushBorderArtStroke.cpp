@@ -10,7 +10,6 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/PreviewService.h"
 #include "Types/BrushUtils.h"
-#include "Types/CarpetBrush.h"
 #include <unordered_set>
 
 namespace MapEditor::Brushes {
@@ -34,16 +33,11 @@ bool BrushController::isBorderArtActive(uint32_t modifiers, bool eraseMode,
   if (!exp.enable_border_art) {
     return false;
   }
-  const BrushType type = currentBrush_->getType();
-  if (type == BrushType::Ground) {
+  if (currentBrush_->getType() == BrushType::Ground) {
     return !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_,
                                    modifiers, eraseMode);
   }
-  if (type == BrushType::Carpet) {
-    const auto *cb = dynamic_cast<const CarpetBrush *>(currentBrush_);
-    return cb != nullptr && Services::Autoborder::supportsDualGridCarpet(*cb);
-  }
-  return false;
+  return Services::Autoborder::supportsDualGridBrush(currentBrush_);
 }
 
 bool BrushController::isSmartAutoFeatherActive(uint32_t modifiers,
@@ -53,7 +47,8 @@ bool BrushController::isSmartAutoFeatherActive(uint32_t modifiers,
     return false;
   }
   const BrushType type = currentBrush_->getType();
-  if (type != BrushType::Ground && type != BrushType::Carpet) {
+  if (type != BrushType::Ground && type != BrushType::Carpet &&
+      type != BrushType::Border) {
     return false;
   }
   if (type == BrushType::Ground &&
@@ -141,7 +136,7 @@ void BrushController::continueSmartAutoFeatherStroke(
     intent.anchorPos = anchor;
     intent.skipFeathering = true;
     intent.skipStructureFilter = true;
-    populateCarpetStackScope(intent);
+    populateStrokeScope(intent);
 
     std::vector<Domain::Position> changedPositions;
     const auto result = Services::Autoborder::applyPlannedIntentWithHistory(
@@ -213,12 +208,10 @@ bool BrushController::isSeedSteppingActive() const noexcept {
       return !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, 0,
                                      false);
     }
-    if (type == BrushType::Carpet) {
-      const auto *cb = dynamic_cast<const CarpetBrush *>(currentBrush_);
-      return cb != nullptr && Services::Autoborder::supportsDualGridCarpet(*cb);
-    }
+    return Services::Autoborder::supportsDualGridBrush(currentBrush_);
   }
-  return (type == BrushType::Ground || type == BrushType::Carpet) &&
+  return (type == BrushType::Ground || type == BrushType::Carpet ||
+          type == BrushType::Border) &&
          brushSettingsService_->getAutoBorder() && exp.enable_edge_feathering &&
          exp.edge_feathering_strength > 0.0f &&
          !(type == BrushType::Ground &&
@@ -243,7 +236,8 @@ void BrushController::maybeRerollFeatheringSeed(bool eraseMode,
   const BrushType type =
       currentBrush_ ? currentBrush_->getType() : BrushType::Raw;
   const bool featherBrush =
-      type == BrushType::Ground || type == BrushType::Carpet;
+      type == BrushType::Ground || type == BrushType::Carpet ||
+      type == BrushType::Border;
   if (eraseMode || !previewService_ || !brushSettingsService_ ||
       !brushSettingsService_->getAutoBorder() || !featherBrush ||
       (type == BrushType::Ground &&

@@ -98,17 +98,8 @@ bool hasCutBorderizableContent(
       if (!registry) {
         continue;
       }
-      const bool is_aligned =
-          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
-              item, *registry, ::MapEditor::Brushes::BrushType::Wall) !=
-              nullptr ||
-          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
-              item, *registry, ::MapEditor::Brushes::BrushType::Carpet) !=
-              nullptr ||
-          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
-              item, *registry, ::MapEditor::Brushes::BrushType::Table) !=
-              nullptr;
-      if (is_aligned) {
+      if (::MapEditor::Brushes::Helpers::isItemAlignedStructure(item,
+                                                                *registry)) {
         return true;
       }
     }

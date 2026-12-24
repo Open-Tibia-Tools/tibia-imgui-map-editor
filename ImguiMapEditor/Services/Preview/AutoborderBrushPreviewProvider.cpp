@@ -4,7 +4,6 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
-#include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/Types/RawBrush.h"
@@ -12,6 +11,7 @@
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
@@ -25,20 +25,6 @@
 namespace MapEditor::Services::Preview {
 
 namespace {
-
-bool altReplaceEquals(
-    const std::optional<Brushes::DrawContext::AltGroundReplaceState> &a,
-    const std::optional<Brushes::DrawContext::AltGroundReplaceState> &b) noexcept {
-  if (a.has_value() != b.has_value()) {
-    return false;
-  }
-  if (!a.has_value()) {
-    return true;
-  }
-  return a->active == b->active && a->emptyOnly == b->emptyOnly &&
-         a->replaceBrush == b->replaceBrush &&
-         a->replaceRawGroundId == b->replaceRawGroundId;
-}
 
 bool canDrawOptionalBorder(const ::MapEditor::Brushes::IBrush *brush,
                            const Domain::ChunkedMap &map,
@@ -280,7 +266,7 @@ void AutoborderBrushPreviewProvider::emitPlannedDiffs(
   for (const auto &diff : diffs) {
     const bool inFootprint = markIfInFootprint(diff.position);
     if (!diff.after && !inFootprint && !options.isEraseMode &&
-        !options.isEraser) {
+        !options.isEraser && !options.emitNullAfterReplacement) {
       continue;
     }
 
@@ -289,6 +275,9 @@ void AutoborderBrushPreviewProvider::emitPlannedDiffs(
                                 diff.position.z - anchor_.z);
     if (diff.after) {
       appendTileItems(previewTile, *diff.after);
+      previewTile.replace_map_hooks = true;
+    } else if (options.emitNullAfterReplacement) {
+      previewTile.is_erase_preview = true;
       previewTile.replace_map_hooks = true;
     }
     if (options.isEraseMode || options.isEraser) {
@@ -390,14 +379,9 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       (brushType == Brushes::BrushType::Ground)
           ? dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_)
           : nullptr;
-  const auto *carpetBrush =
-      (brushType == Brushes::BrushType::Carpet)
-          ? dynamic_cast<const ::MapEditor::Brushes::CarpetBrush *>(brush_)
-          : nullptr;
   const bool borderArtActive =
-      expCfg && expCfg->enable_border_art &&
-      ((brushType == Brushes::BrushType::Ground && !floorBelowActive) ||
-       (carpetBrush && Autoborder::supportsDualGridCarpet(*carpetBrush)));
+      expCfg && expCfg->enable_border_art && !floorBelowActive &&
+      Autoborder::supportsDualGridBrush(brush_);
   const bool isTableAltReplace =
       !isEraseMode && isAlt && brushType == Brushes::BrushType::Table;
 
@@ -446,7 +430,8 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       brushType != Brushes::BrushType::OptionalBorder && !borderArtActive;
   const bool structureProtectionActive =
       (brushType == Brushes::BrushType::Ground ||
-       brushType == Brushes::BrushType::Carpet) &&
+       brushType == Brushes::BrushType::Carpet ||
+       brushType == Brushes::BrushType::Border) &&
       (intent.context.protectWalls || intent.context.protectMountains);
   if (useDirectDraw) {
     buildDirectDrawPreview(intent, isEraseMode);
@@ -464,6 +449,8 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       .showFootprintOverlay = isEraser || isEraseMode,
       .isOptBorderDraw =
           (brushType == Brushes::BrushType::OptionalBorder) && !isEraseMode,
+      .emitNullAfterReplacement =
+          (brushType == Brushes::BrushType::Border) && !isEraseMode,
       .footprintTint = isEraser ? eraserTint : kCtrlEraseFootprintColor,
   };
 
@@ -480,7 +467,8 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   emitRemainingFootprint(sortedFootprint, emittedMask, intent, emitOptions);
 
   if (tiles_.empty() && !isEraseMode && !altReplaceActive &&
-      !isTableAltReplace && !borderArtActive && !structureProtectionActive) {
+      !isTableAltReplace && !borderArtActive && !structureProtectionActive &&
+      brushType != Brushes::BrushType::Border) {
     appendFallbackFootprintPreview(intent.positions);
   }
 }

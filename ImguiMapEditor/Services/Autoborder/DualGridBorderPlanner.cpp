@@ -1,10 +1,12 @@
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 
-#include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -216,7 +218,8 @@ TileDiffList executeDualGridPlan(
     bool isSharp, bool noStacked, bool effectiveInner, bool placeGroundUnderRim, bool allowCore,
     bool includeUnchangedPlanned, const HasEdgeFn &hasEdge, const DecodeFn &decodeExisting,
     const HasCoreFn &hasExistingCore, ApplyFn &&applyTile,
-    std::optional<Domain::Position> anchorPos = std::nullopt) {
+    std::optional<Domain::Position> anchorPos = std::nullopt,
+    bool emitsSolidCore = true) {
   const int16_t z = vertices.front().z;
   const int64_t refX = vertices.front().x, refY = vertices.front().y;
   std::set<Coord2D> verts;
@@ -294,8 +297,11 @@ TileDiffList executeDualGridPlan(
   TileDiffList diffs; diffs.reserve(planned.size());
   for (auto &entry : planned) {
     const Domain::Tile *before = baseMap.getTile(entry.pos);
+    const bool keepUnchanged =
+        includeUnchangedPlanned &&
+        (entry.plan.edgeCount > 0 || (emitsSolidCore && entry.plan.solidGround));
     if (autoBorderFuse && !fusePlannedTile(before, entry, sharpOuter, noStacked, effectiveInner, placeGroundUnderRim, allowCore, hasEdge, decodeExisting, hasExistingCore)) {
-      if (includeUnchangedPlanned && before) diffs.push_back(TileDiff{.position = entry.pos, .after = before->clone()});
+      if (keepUnchanged && before) diffs.push_back(TileDiff{.position = entry.pos, .after = before->clone()});
       continue;
     }
     auto tile = before ? before->clone() : std::make_unique<Domain::Tile>(entry.pos);
@@ -303,7 +309,7 @@ TileDiffList executeDualGridPlan(
     auto localCtx = makeLocalCtx(ctx, tileRng, &brush);
     applyTile(before, *tile, entry.plan, autoBorderFuse, tileRng, localCtx);
     if (tile && Domain::canPruneEmptyTile(baseMap, *tile)) tile.reset();
-    if ((!before && !tile) || (!includeUnchangedPlanned && before && tile && before->hasSameState(tile.get()))) continue;
+    if ((!before && !tile) || (!keepUnchanged && before && tile && before->hasSameState(tile.get()))) continue;
     diffs.push_back(TileDiff{.position = entry.pos, .after = std::move(tile)});
   }
   return diffs;
@@ -329,12 +335,12 @@ void emitUniquePlanEdges(const TileArtPlan &plan, PickFn &&pickId, AddFn &&addIt
   return false;
 }
 [[nodiscard]] uint16_t pickCarpetItem(const Brushes::CarpetBrush &brush, EdgeType edge, std::mt19937 &rng) {
-  const auto &items = brush.getItemsForEdge(edge);
-  if (items.empty()) return 0;
-  std::vector<uint32_t> weights; weights.reserve(items.size());
-  for (const auto &[id, chance] : items) weights.push_back(chance > 0 ? chance : 1u);
-  const auto idx = Brushes::WeightedSelection::select(rng, weights);
-  return idx ? items[*idx].first : items.front().first;
+  return Brushes::Helpers::selectWeightedItem(brush.getItemsForEdge(edge), rng);
+}
+[[nodiscard]] uint16_t pickBorderItem(const Brushes::BorderBrush &brush, EdgeType edge, std::mt19937 &rng) {
+  const auto edgeIdx = static_cast<size_t>(edge);
+  if (edgeIdx >= Brushes::BorderBrush::kEdgeTypeCount) return 0;
+  return Brushes::Helpers::selectWeightedItem(brush.getItemsByEdge()[edgeIdx], rng);
 }
 [[nodiscard]] bool tileHasCarpetCenter(const Domain::Tile &tile, const Brushes::CarpetBrush &brush) {
   const auto &centers = brush.getItemsForEdge(EdgeType::Center);
@@ -393,7 +399,125 @@ TileDiffList plan25DCliffBorderArt(
   return diffs;
 }
 
+void rebuildStrippedForeignBorders(
+    const Domain::ChunkedMap &baseMap, const Brushes::DrawContext &ctx,
+    uint32_t seed, bool includeUnchangedPlanned,
+    const std::vector<Domain::Position> &replaceSeedPositions,
+    const std::vector<const Brushes::BorderBrush *> &strippedForeignBorders,
+    TileDiffList &diffs) {
+  auto affected = expandByOne(replaceSeedPositions);
+  const auto baseAffected = affected;
+  for (const auto *fb : strippedForeignBorders) {
+    auto expanded = baseAffected;
+    fb->expandStraightRunAffected(baseMap, expanded);
+    affected.insert(affected.end(), expanded.begin(), expanded.end());
+  }
+  affected = Utils::dedupeAndSortPositions(std::move(affected));
+  std::erase_if(affected, [&baseMap](const Domain::Position &p) {
+    return !isInBounds(baseMap, p.x, p.y, p.z);
+  });
+  if (affected.empty()) {
+    return;
+  }
+
+  const auto readPositions = expandByOne(expandByOne(affected));
+  Domain::ChunkedMap scratchMap;
+  for (const auto &pos : readPositions) {
+    if (const auto *t = baseMap.getTile(pos)) {
+      scratchMap.setTile(pos, t->clone());
+    }
+  }
+  for (const auto &d : diffs) {
+    if (d.after) {
+      scratchMap.setTile(d.position, d.after->clone());
+    } else {
+      scratchMap.removeTile(d.position);
+    }
+  }
+
+  std::mt19937 rebuildRng(seed != 0u ? seed : Utils::kFnvOffsetBasis);
+  Brushes::DrawContext rebuildCtx = ctx;
+  rebuildCtx.rng = &rebuildRng;
+  rebuildCtx.modifiers &= ~Brushes::Modifiers::Alt;
+  for (const auto *fb : strippedForeignBorders) {
+    fb->rebuildTilesSimultaneous(scratchMap, affected, &rebuildRng, &rebuildCtx,
+                                 {});
+  }
+
+  std::unordered_map<Domain::Position, size_t> diffIndex;
+  diffIndex.reserve(diffs.size());
+  for (size_t i = 0; i < diffs.size(); ++i) {
+    diffIndex.emplace(diffs[i].position, i);
+  }
+  std::vector<uint8_t> removeDiff(diffs.size(), 0u);
+  bool anyRemoved = false;
+
+  for (const auto &pos : affected) {
+    const auto *before = baseMap.getTile(pos);
+    const auto *after = scratchMap.getTile(pos);
+    if (before && !after && Domain::hasMapMetadataAt(baseMap, pos)) {
+      after = scratchMap.getOrCreateTile(pos);
+    }
+    if (after && Domain::canPruneEmptyTile(baseMap, *after)) {
+      after = nullptr;
+    }
+    const bool unchanged =
+        (before == nullptr && after == nullptr) ||
+        (before != nullptr && after != nullptr && before->hasSameState(after));
+    if (const auto it = diffIndex.find(pos); it != diffIndex.end()) {
+      if ((!before && !after) || (unchanged && !includeUnchangedPlanned)) {
+        removeDiff[it->second] = 1u;
+        anyRemoved = true;
+      } else {
+        diffs[it->second].after = after ? after->clone() : nullptr;
+      }
+    } else if (!unchanged) {
+      diffs.push_back(
+          TileDiff{.position = pos, .after = after ? after->clone() : nullptr});
+    }
+  }
+
+  if (anyRemoved) {
+    size_t writeIdx = 0;
+    for (size_t i = 0; i < diffs.size(); ++i) {
+      if (i < removeDiff.size() && removeDiff[i] != 0u) {
+        continue;
+      }
+      if (writeIdx != i) {
+        diffs[writeIdx] = std::move(diffs[i]);
+      }
+      ++writeIdx;
+    }
+    diffs.resize(writeIdx);
+  }
+
+  std::sort(diffs.begin(), diffs.end(),
+            [](const TileDiff &a, const TileDiff &b) {
+              return a.position < b.position;
+            });
+}
+
 } // namespace
+
+bool supportsDualGridBrush(const Brushes::IBrush *brush) noexcept {
+  if (!brush) {
+    return false;
+  }
+  switch (brush->getType()) {
+  case Brushes::BrushType::Ground:
+    return true;
+  case Brushes::BrushType::Carpet: {
+    const auto *cb = dynamic_cast<const Brushes::CarpetBrush *>(brush);
+    return cb != nullptr && supportsDualGridCarpet(*cb);
+  }
+  case Brushes::BrushType::Border: {
+    const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(brush);
+    return bb != nullptr && supportsDualGridBorder(*bb);
+  }
+  default:
+    return false;
+  }
+}
 
 TileDiffList planDualGridBorderArtFromVertices(
     const Domain::ChunkedMap &baseMap, const Brushes::GroundBrush &brush, std::span<const Domain::Position> vertices,
@@ -429,7 +553,10 @@ TileDiffList planDualGridBorderArtFromVertices(
                       }
                     }
                   }
-                  if (t && !t->isGround() && t->isOnBottom()) tile.addItem(std::move(item)); else tile.insertItem(0, std::move(item));
+                  Brushes::Helpers::insertItemRespectingProps(
+                      tile, std::move(item),
+                      Brushes::Helpers::AlignedInsertLayer::Border,
+                      localCtx.brushRegistry);
                 }
               });
         };
@@ -469,8 +596,10 @@ TileDiffList planDualGridCarpetArtFromVertices(
         auto addCarpet = [&](uint16_t sid) {
           if (sid == 0) return;
           if (auto item = Brushes::Types::createTypedItem(localCtx, sid)) {
-            if (const auto *t = item->getType(); t && t->isGround()) tile.insertItem(0, std::move(item));
-            else tile.addItem(std::move(item));
+            Brushes::Helpers::insertItemRespectingProps(
+                tile, std::move(item),
+                Brushes::Helpers::AlignedInsertLayer::Carpet,
+                localCtx.brushRegistry);
           }
         };
         if (plan.solidGround) { brush.eraseFromTile(tile); addCarpet(pickCarpetItem(brush, EdgeType::Center, rng)); }
@@ -489,6 +618,83 @@ TileDiffList planDualGridCarpetArt(
   if (!supportsDualGridCarpet(brush)) return {};
   const auto verts = resolveInputVertices(positions, expCfg, seed);
   return verts.empty() ? TileDiffList{} : planDualGridCarpetArtFromVertices(baseMap, brush, verts, expCfg, ctx, seed, includeUnchangedPlanned, anchorPos);
+}
+
+TileDiffList planDualGridBorderBrushArtFromVertices(
+    const Domain::ChunkedMap &baseMap, const Brushes::BorderBrush &brush, std::span<const Domain::Position> vertices,
+    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
+  if (vertices.empty() || !supportsDualGridBorder(brush)) return {};
+  const bool effectiveInner =
+      (expCfg.border_art_invert_inner_outer != Brushes::BorderBrush::isInvertEdgesActive(ctx));
+  std::vector<Domain::Position> replaceSeedPositions;
+  std::vector<const Brushes::BorderBrush *> strippedForeignBorders;
+  auto diffs = executeDualGridPlan(
+      baseMap, brush, vertices, seed, ctx,
+      expCfg.border_art_edge_style == BorderArtEdgeStyle::SharpJagged, expCfg.border_art_no_stacked_diagonals,
+      effectiveInner, false, false, includeUnchangedPlanned,
+      [&brush](EdgeType e) noexcept {
+        const auto idx = static_cast<size_t>(e);
+        return idx < Brushes::BorderBrush::kEdgeTypeCount && !brush.getItemsByEdge()[idx].empty();
+      },
+      [&brush](const Domain::Tile &t, bool sj) noexcept { return decodeTileBorderBrushMask(t, brush, sj); },
+      [](const Domain::Tile &) noexcept { return false; },
+      [&brush, &replaceSeedPositions, &strippedForeignBorders](
+          const Domain::Tile * /*before*/, Domain::Tile &tile, const TileArtPlan &plan,
+          bool /*autoBorderFuse*/, std::mt19937 &rng, Brushes::DrawContext &localCtx) {
+        auto addBorder = [&](uint16_t sid) {
+          if (sid == 0) return;
+          if (auto item = Brushes::Types::createTypedItem(localCtx, sid)) {
+            Brushes::Helpers::insertItemRespectingProps(
+                tile, std::move(item),
+                Brushes::Helpers::AlignedInsertLayer::Border,
+                localCtx.brushRegistry);
+          }
+        };
+        if (plan.solidGround || plan.clearOwnBorders) {
+          brush.eraseFromTile(tile);
+          return;
+        }
+        if (plan.edgeCount > 0 && Brushes::BorderBrush::isReplaceMode(localCtx) && localCtx.brushRegistry) {
+          const auto *reg = localCtx.brushRegistry;
+          std::vector<const Brushes::BorderBrush *> tileForeign;
+          Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::BorderBrush>(
+              tile, *reg, Brushes::BrushType::Border, &brush, tileForeign);
+          for (const auto *bb : tileForeign) {
+            if (std::find(strippedForeignBorders.begin(),
+                          strippedForeignBorders.end(),
+                          bb) == strippedForeignBorders.end()) {
+              strippedForeignBorders.push_back(bb);
+            }
+          }
+          tile.removeItemsIf([&brush, reg](const Domain::Item *item) {
+            if (!item || brush.ownsItem(item)) return false;
+            return Brushes::Helpers::isItemBorderBrushOwned(item, *reg) ||
+                   Brushes::Helpers::isItemGroundBorder(item, *reg);
+          });
+          if (!tileForeign.empty()) {
+            replaceSeedPositions.push_back(tile.getPosition());
+          }
+        }
+        brush.eraseFromTile(tile);
+        emitUniquePlanEdges(plan, [&brush, &rng](EdgeType e) { return pickBorderItem(brush, e, rng); }, addBorder);
+      }, anchorPos, /*emitsSolidCore=*/false);
+
+  if (!strippedForeignBorders.empty() && !replaceSeedPositions.empty()) {
+    rebuildStrippedForeignBorders(baseMap, ctx, seed, includeUnchangedPlanned,
+                                  replaceSeedPositions, strippedForeignBorders,
+                                  diffs);
+  }
+  return diffs;
+}
+
+TileDiffList planDualGridBorderBrushArt(
+    const Domain::ChunkedMap &baseMap, const Brushes::BorderBrush &brush, std::span<const Domain::Position> positions,
+    const AutoborderExperimentalConfig &expCfg, const Brushes::DrawContext &ctx, uint32_t seed,
+    bool includeUnchangedPlanned, std::optional<Domain::Position> anchorPos) {
+  if (!supportsDualGridBorder(brush)) return {};
+  const auto verts = resolveInputVertices(positions, expCfg, seed);
+  return verts.empty() ? TileDiffList{} : planDualGridBorderBrushArtFromVertices(baseMap, brush, verts, expCfg, ctx, seed, includeUnchangedPlanned, anchorPos);
 }
 
 } // namespace MapEditor::Services::Autoborder

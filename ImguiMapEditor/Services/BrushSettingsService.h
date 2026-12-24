@@ -162,6 +162,16 @@ public:
     return carpet_stack_mode_;
   }
 
+  void setBorderBrushInvertEdges(bool enabled);
+  [[nodiscard]] bool getBorderBrushInvertEdges() const noexcept {
+    return border_brush_invert_edges_;
+  }
+
+  void setBorderBrushMergeWithGround(bool enabled);
+  [[nodiscard]] bool getBorderBrushMergeWithGround() const noexcept {
+    return border_brush_merge_with_ground_;
+  }
+
   void setEraserLeaveUniqueItems(bool enabled);
   [[nodiscard]] bool getEraserLeaveUniqueItems() const noexcept {
     return eraser_leave_unique_items_;
@@ -250,6 +260,8 @@ private:
   bool doodad_brush_erase_like_ = true;
   bool carpet_brush_erase_like_ = true;
   bool carpet_stack_mode_ = true;
+  bool border_brush_invert_edges_ = false;
+  bool border_brush_merge_with_ground_ = true;
   bool eraser_leave_unique_items_ = true;
   bool raw_like_simone_ = true;
   bool auto_create_spawn_ = false;

@@ -44,6 +44,7 @@ enum class BrushType {
   WallDecoration, // Wall overlay decorations
   Table,          // Table-like objects with alignment
   Carpet,         // Carpet tiles with alignment
+  Border,         // Standalone border brush generated from borders.xml
   Door,           // Door items (subset of wall)
   Creature,       // Creature placement
   Spawn,          // Spawn point placement

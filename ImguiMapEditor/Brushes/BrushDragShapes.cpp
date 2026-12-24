@@ -38,6 +38,7 @@ bool supportsGeometricDrag(const IBrush *brush) noexcept {
   case BrushType::Wall:
   case BrushType::Table:
   case BrushType::Carpet:
+  case BrushType::Border:
   case BrushType::House:
   case BrushType::Flag:
   case BrushType::Zone:

@@ -108,14 +108,7 @@ DeleteBorderizeFlags inspectDeletedBorderizableContent(
       if (flags.any_borderizable) {
         continue;
       }
-      const bool is_aligned =
-          Brushes::Helpers::resolveAlignedBrushForItem(
-              item, registry, Brushes::BrushType::Wall) != nullptr ||
-          Brushes::Helpers::resolveAlignedBrushForItem(
-              item, registry, Brushes::BrushType::Carpet) != nullptr ||
-          Brushes::Helpers::resolveAlignedBrushForItem(
-              item, registry, Brushes::BrushType::Table) != nullptr;
-      if (is_aligned) {
+      if (Brushes::Helpers::isItemAlignedStructure(item, registry)) {
         flags.any_borderizable = true;
       }
     }

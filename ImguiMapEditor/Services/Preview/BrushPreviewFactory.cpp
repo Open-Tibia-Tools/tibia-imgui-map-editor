@@ -2,23 +2,17 @@
 #include "AutoborderBrushPreviewProvider.h"
 #include "MultiItemBrushPreviewProvider.h"
 #include "PreviewTypes.h"
-#include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoorBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/FlagBrush.h"
-#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
-#include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
-#include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/TownTempleBrush.h"
 #include "Brushes/Types/WaypointBrush.h"
-#include "Brushes/Types/WallBrush.h"
-#include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/ZoneBrush.h"
 #include "Core/TileIndicatorTypes.h"
 #include "CreaturePreviewProvider.h"
@@ -104,35 +98,18 @@ BrushPreviewFactory::createProvider(
     return std::make_unique<SpawnPreviewProvider>(settings, map);
   }
 
-  if (auto *groundBrush = dynamic_cast<const Brushes::GroundBrush *>(brush)) {
-    (void)groundBrush;
+  switch (brush->getType()) {
+  case Brushes::BrushType::Ground:
+  case Brushes::BrushType::WallDecoration:
+  case Brushes::BrushType::Wall:
+  case Brushes::BrushType::Carpet:
+  case Brushes::BrushType::Border:
+  case Brushes::BrushType::Table:
+  case Brushes::BrushType::OptionalBorder:
     return std::make_unique<AutoborderBrushPreviewProvider>(
         brush, settings, map, registry, clientData);
-  }
-
-  if (auto *wallDecoBrush =
-          dynamic_cast<const Brushes::WallDecorationBrush *>(brush)) {
-    (void)wallDecoBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(
-        brush, settings, map, registry, clientData);
-  }
-
-  if (auto *wallBrush = dynamic_cast<const Brushes::WallBrush *>(brush)) {
-    (void)wallBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(
-        brush, settings, map, registry, clientData);
-  }
-
-  if (auto *carpetBrush = dynamic_cast<const Brushes::CarpetBrush *>(brush)) {
-    (void)carpetBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(
-        brush, settings, map, registry, clientData);
-  }
-
-  if (auto *tableBrush = dynamic_cast<const Brushes::TableBrush *>(brush)) {
-    (void)tableBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(
-        brush, settings, map, registry, clientData);
+  default:
+    break;
   }
 
   if (auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(brush)) {
@@ -142,13 +119,6 @@ BrushPreviewFactory::createProvider(
   if (auto *doodadBrush = dynamic_cast<const Brushes::DoodadBrush *>(brush)) {
     return std::make_unique<DoodadBrushPreviewProvider>(*doodadBrush, settings,
                                                         map);
-  }
-
-  if (auto *optionalBrush =
-          dynamic_cast<const Brushes::OptionalBorderBrush *>(brush)) {
-    (void)optionalBrush;
-    return std::make_unique<AutoborderBrushPreviewProvider>(
-        brush, settings, map, registry, clientData);
   }
 
   if (auto *houseExitBrush =

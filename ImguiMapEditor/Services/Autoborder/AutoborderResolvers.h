@@ -40,6 +40,7 @@ void rebuildGroundPreservingMetadata(
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createOptionalBorderResolver();
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createEraserResolver();
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createCarpetResolver();
+[[nodiscard]] std::unique_ptr<AutoborderResolver> createBorderResolver();
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createTableResolver();
 
 } // namespace MapEditor::Services::Autoborder

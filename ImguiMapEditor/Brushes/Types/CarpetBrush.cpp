@@ -190,8 +190,8 @@ bool CarpetBrush::placeStackedTile(Domain::Tile &tile,
   const DrawContext localCtx =
       Helpers::resolveAlignedDrawContext(registry_, this, ctx);
   Helpers::insertItemRespectingProps(
-      tile, Types::createTypedItem(localCtx, centerId), true,
-      localCtx.brushRegistry);
+      tile, Types::createTypedItem(localCtx, centerId),
+      Helpers::AlignedInsertLayer::Carpet, localCtx.brushRegistry);
   return true;
 }
 
@@ -228,7 +228,8 @@ bool CarpetBrush::placeCenterTile(Domain::Tile &tile,
         firstCarpet->getOwnerBrushId() != myOwnerId ||
         !ownsItem(firstCarpet)) {
       Helpers::updateItemVisualsKeepingOrder(
-          tile, firstCarpet, registry_, centerId, myOwnerId, true);
+          tile, firstCarpet, registry_, centerId, myOwnerId,
+          Helpers::AlignedInsertLayer::Carpet);
     }
     return true;
   }
@@ -236,8 +237,8 @@ bool CarpetBrush::placeCenterTile(Domain::Tile &tile,
   const DrawContext localCtx =
       Helpers::resolveAlignedDrawContext(registry_, this, ctx);
   Helpers::insertItemRespectingProps(
-      tile, Types::createTypedItem(localCtx, centerId), true,
-      localCtx.brushRegistry);
+      tile, Types::createTypedItem(localCtx, centerId),
+      Helpers::AlignedInsertLayer::Carpet, localCtx.brushRegistry);
   return true;
 }
 

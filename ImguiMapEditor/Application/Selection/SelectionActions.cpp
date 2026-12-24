@@ -4,6 +4,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/TableBrush.h"
@@ -14,6 +15,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -80,47 +82,152 @@ collectBorderizeTargets(const Domain::ChunkedMap &map,
   return Utils::dedupeAndSortPositions(std::move(targets));
 }
 
-void rebuildTileStructures(
-    Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
-    const Domain::Position &pos, bool is_base_target, bool carpet_stack_mode,
-    const std::vector<const Brushes::CarpetBrush *> &seed_carpets,
-    const Brushes::DrawContext &border_ctx,
-    std::vector<const Brushes::WallBrush *> &wall_brushes,
-    std::vector<const Brushes::CarpetBrush *> &carpet_brushes,
-    std::vector<const Brushes::TableBrush *> &table_brushes) {
-  const Domain::Tile *tile = map.getTile(pos);
+struct StructureRebuildContext {
+  Domain::ChunkedMap &map;
+  Brushes::BrushRegistry &registry;
+  const Brushes::DrawContext &border_ctx;
+  bool carpet_stack_mode = false;
+  const std::vector<const Brushes::CarpetBrush *> &seed_carpets;
+  std::vector<const Brushes::WallBrush *> wall_brushes;
+  std::vector<const Brushes::CarpetBrush *> carpet_brushes;
+  std::vector<const Brushes::TableBrush *> table_brushes;
+};
+
+struct ExpandedBorderizeTargets {
+  std::vector<Domain::Position> targets;
+  std::vector<Domain::Position> base_targets;
+  std::vector<Domain::Position> carpet_targets;
+  std::vector<Domain::Position> border_targets;
+  std::vector<const Brushes::CarpetBrush *> seed_carpets;
+  std::vector<const Brushes::BorderBrush *> seed_borders;
+  bool has_straight_run_expansion = false;
+};
+
+ExpandedBorderizeTargets expandAlignedBorderizeTargets(
+    const Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    std::vector<Domain::Position> initial_targets, bool align_structures,
+    bool carpet_stack_mode) {
+  ExpandedBorderizeTargets out;
+  out.targets = std::move(initial_targets);
+  if (!align_structures) {
+    return out;
+  }
+
+  for (const auto &pos : out.targets) {
+    if (const Domain::Tile *tile = map.getTile(pos)) {
+      if (!carpet_stack_mode) {
+        Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::CarpetBrush>(
+            *tile, registry, Brushes::BrushType::Carpet, nullptr,
+            out.seed_carpets);
+      }
+      Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::BorderBrush>(
+          *tile, registry, Brushes::BrushType::Border, nullptr,
+          out.seed_borders);
+    }
+  }
+  if (out.seed_carpets.empty() && out.seed_borders.empty()) {
+    return out;
+  }
+
+  out.base_targets = out.targets;
+  if (!out.seed_carpets.empty()) {
+    out.carpet_targets = out.base_targets;
+    Brushes::expandCarpetStraightRunsForTiles(
+        map, &registry, out.base_targets, nullptr, true, out.carpet_targets);
+    out.targets.insert(out.targets.end(), out.carpet_targets.begin(),
+                       out.carpet_targets.end());
+  }
+  if (!out.seed_borders.empty()) {
+    out.border_targets = out.base_targets;
+    Brushes::expandBorderStraightRunsForTiles(
+        map, &registry, out.base_targets, nullptr, true, out.border_targets);
+    out.targets.insert(out.targets.end(), out.border_targets.begin(),
+                       out.border_targets.end());
+  }
+  out.targets = Utils::dedupeAndSortPositions(std::move(out.targets));
+  out.has_straight_run_expansion = (out.targets.size() > out.base_targets.size());
+  return out;
+}
+
+void rebuildTileStructures(StructureRebuildContext &ctx,
+                           const Domain::Position &pos, bool is_base_target,
+                           bool is_carpet_target) {
+  const Domain::Tile *tile = ctx.map.getTile(pos);
   if (!tile) {
     return;
   }
   if (!is_base_target) {
-    if (!carpet_stack_mode) {
-      for (const auto *cb : seed_carpets) {
-        cb->rebuildTile(map, pos, nullptr, &border_ctx);
+    if (!ctx.carpet_stack_mode && is_carpet_target) {
+      for (const auto *cb : ctx.seed_carpets) {
+        cb->rebuildTile(ctx.map, pos, nullptr, &ctx.border_ctx);
       }
     }
     return;
   }
 
-  wall_brushes.clear();
-  carpet_brushes.clear();
-  table_brushes.clear();
+  ctx.wall_brushes.clear();
+  ctx.carpet_brushes.clear();
+  ctx.table_brushes.clear();
   Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::WallBrush>(
-      *tile, registry, Brushes::BrushType::Wall, nullptr, wall_brushes);
-  if (!carpet_stack_mode) {
+      *tile, ctx.registry, Brushes::BrushType::Wall, nullptr, ctx.wall_brushes);
+  if (!ctx.carpet_stack_mode) {
     Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::CarpetBrush>(
-        *tile, registry, Brushes::BrushType::Carpet, nullptr, carpet_brushes);
+        *tile, ctx.registry, Brushes::BrushType::Carpet, nullptr,
+        ctx.carpet_brushes);
   }
   Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::TableBrush>(
-      *tile, registry, Brushes::BrushType::Table, nullptr, table_brushes);
+      *tile, ctx.registry, Brushes::BrushType::Table, nullptr,
+      ctx.table_brushes);
 
-  for (const auto *wb : wall_brushes) {
-    wb->rebuildTile(map, pos);
+  for (const auto *wb : ctx.wall_brushes) {
+    wb->rebuildTile(ctx.map, pos);
   }
-  for (const auto *cb : carpet_brushes) {
-    cb->rebuildTile(map, pos, nullptr, &border_ctx);
+  for (const auto *cb : ctx.carpet_brushes) {
+    cb->rebuildTile(ctx.map, pos, nullptr, &ctx.border_ctx);
   }
-  for (const auto *tb : table_brushes) {
-    tb->rebuildTile(map, pos, nullptr, &border_ctx);
+  for (const auto *tb : ctx.table_brushes) {
+    tb->rebuildTile(ctx.map, pos, nullptr, &ctx.border_ctx);
+  }
+}
+
+void rebuildBorderBrushesSimultaneous(
+    Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const ExpandedBorderizeTargets &plan,
+    const Brushes::DrawContext &border_ctx) {
+  if (plan.seed_borders.empty() || plan.border_targets.empty()) {
+    return;
+  }
+
+  std::unordered_map<const Brushes::BorderBrush *,
+                     std::vector<Domain::Position>>
+      positions_by_border;
+  std::vector<const Brushes::BorderBrush *> tile_borders;
+  for (const auto &pos : plan.border_targets) {
+    const Domain::Tile *tile = map.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+    const bool is_base_target =
+        !plan.has_straight_run_expansion ||
+        std::binary_search(plan.base_targets.begin(), plan.base_targets.end(),
+                           pos);
+    tile_borders.clear();
+    Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::BorderBrush>(
+        *tile, registry, Brushes::BrushType::Border, nullptr, tile_borders);
+    for (const auto *bb : tile_borders) {
+      if (is_base_target ||
+          std::find(plan.seed_borders.begin(), plan.seed_borders.end(), bb) !=
+              plan.seed_borders.end()) {
+        positions_by_border[bb].push_back(pos);
+      }
+    }
+  }
+
+  for (const auto *bb : plan.seed_borders) {
+    if (const auto it = positions_by_border.find(bb);
+        it != positions_by_border.end() && !it->second.empty()) {
+      bb->rebuildTilesSimultaneous(map, it->second, nullptr, &border_ctx);
+    }
   }
 }
 
@@ -137,8 +244,9 @@ size_t borderizeTilesImpl(
     return 0;
   }
 
-  auto targets = collectBorderizeTargets(map, positions, expand_neighbors);
-  if (targets.empty()) {
+  auto initial_targets =
+      collectBorderizeTargets(map, positions, expand_neighbors);
+  if (initial_targets.empty()) {
     return 0;
   }
 
@@ -150,71 +258,80 @@ size_t borderizeTilesImpl(
 
   const bool carpet_stack_mode =
       brush_settings && brush_settings->getCarpetStackMode();
-
-  std::vector<Domain::Position> base_targets;
-  std::vector<const Brushes::CarpetBrush *> seed_carpets;
-  bool has_straight_run_expansion = false;
-  if (align_structures && !carpet_stack_mode) {
-    for (const auto &pos : targets) {
-      if (const Domain::Tile *tile = map.getTile(pos)) {
-        Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::CarpetBrush>(
-            *tile, registry, Brushes::BrushType::Carpet, nullptr, seed_carpets);
-      }
-    }
-    if (!seed_carpets.empty()) {
-      base_targets = targets;
-      Brushes::expandCarpetStraightRunsForTiles(map, &registry, base_targets,
-                                                nullptr, true, targets);
-      has_straight_run_expansion = (targets.size() > base_targets.size());
-    }
-  }
+  const auto plan = expandAlignedBorderizeTargets(
+      map, registry, std::move(initial_targets), align_structures,
+      carpet_stack_mode);
 
   if (history) {
-    for (const auto &pos : targets) {
+    for (const auto &pos : plan.targets) {
       if (Utils::isWithinMapBounds(map, pos)) {
         history->recordTileBefore(pos, map.getTile(pos));
       }
     }
   }
 
-  std::vector<const Brushes::WallBrush *> wall_brushes;
-  std::vector<const Brushes::CarpetBrush *> carpet_brushes;
-  std::vector<const Brushes::TableBrush *> table_brushes;
-  size_t mutated_count = 0;
-
-  for (const auto &pos : targets) {
-    const bool is_base_target =
-        !has_straight_run_expansion ||
-        std::binary_search(base_targets.begin(), base_targets.end(), pos);
+  std::vector<std::unique_ptr<Domain::Tile>> before_clones;
+  before_clones.reserve(plan.targets.size());
+  for (const auto &pos : plan.targets) {
     const Domain::Tile *before_tile = map.getTile(pos);
-    std::unique_ptr<Domain::Tile> before_clone =
-        before_tile ? before_tile->clone() : nullptr;
+    before_clones.push_back(before_tile ? before_tile->clone() : nullptr);
+  }
+
+  StructureRebuildContext rebuild_ctx{
+      .map = map,
+      .registry = registry,
+      .border_ctx = border_ctx,
+      .carpet_stack_mode = carpet_stack_mode,
+      .seed_carpets = plan.seed_carpets,
+  };
+
+  for (const auto &pos : plan.targets) {
+    const bool is_base_target =
+        !plan.has_straight_run_expansion ||
+        std::binary_search(plan.base_targets.begin(), plan.base_targets.end(),
+                           pos);
 
     if (borderize_ground && is_base_target) {
+      const Domain::Tile *tile = map.getTile(pos);
       const Brushes::GroundBrush *ground_brush =
-          before_tile
-              ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
-              : nullptr;
-      if (!ground_brush && (!before_tile || !before_tile->hasGround())) {
+          tile ? Brushes::GroundBrush::resolveGroundBrush(registry, *tile)
+               : nullptr;
+      if (!ground_brush && (!tile || !tile->hasGround())) {
         ground_brush = findNeighborGroundBrush(map, registry, pos);
       }
       if (ground_brush) {
-        ground_brush->rebuildTile(
-            map, pos, nullptr, experimental_config ? &border_ctx : nullptr);
+        ground_brush->rebuildTile(map, pos, nullptr, &border_ctx);
       }
     }
 
     if (align_structures) {
-      rebuildTileStructures(map, registry, pos, is_base_target,
-                            carpet_stack_mode, seed_carpets, border_ctx,
-                            wall_brushes, carpet_brushes, table_brushes);
+      const bool is_carpet_target =
+          is_base_target ||
+          (!plan.carpet_targets.empty() &&
+           std::binary_search(plan.carpet_targets.begin(),
+                              plan.carpet_targets.end(), pos));
+      rebuildTileStructures(rebuild_ctx, pos, is_base_target, is_carpet_target);
     }
+  }
 
+  if (align_structures) {
+    rebuildBorderBrushesSimultaneous(map, registry, plan, border_ctx);
+  }
+
+  size_t mutated_count = 0;
+  for (size_t i = 0; i < plan.targets.size(); ++i) {
+    const auto &pos = plan.targets[i];
     const Domain::Tile *after_tile = map.getTile(pos);
-    if (!sameTileState(before_clone.get(), after_tile)) {
-      ++mutated_count;
-      if (out_mutated_tiles) {
-        out_mutated_tiles->push_back(pos);
+    if (!sameTileState(before_clones[i].get(), after_tile)) {
+      if (after_tile && Domain::canPruneEmptyTile(map, *after_tile)) {
+        map.removeTile(pos);
+        after_tile = map.getTile(pos);
+      }
+      if (!sameTileState(before_clones[i].get(), after_tile)) {
+        ++mutated_count;
+        if (out_mutated_tiles) {
+          out_mutated_tiles->push_back(pos);
+        }
       }
     }
   }

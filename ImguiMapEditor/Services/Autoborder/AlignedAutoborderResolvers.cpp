@@ -2,6 +2,8 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Helpers/AlignedRunHelpers.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/TableBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -15,9 +17,9 @@
 
 namespace MapEditor::Services::Autoborder {
 
-namespace {
+namespace Brushes = ::MapEditor::Brushes;
 
-constexpr int32_t kMaxStraightRunWalkSteps = 64;
+namespace {
 
 template <typename T>
 void appendUniquePtr(std::vector<const T *> &out, const T *ptr) {
@@ -31,13 +33,6 @@ void expandStraightRunsInScope(std::span<const Domain::Position> sortedScope,
   if (affected.empty() || sortedScope.empty()) {
     return;
   }
-  constexpr uint8_t kHorizRunMask =
-      static_cast<uint8_t>(Brushes::TileNeighbor::West) |
-      static_cast<uint8_t>(Brushes::TileNeighbor::East);
-  constexpr uint8_t kVertRunMask =
-      static_cast<uint8_t>(Brushes::TileNeighbor::North) |
-      static_cast<uint8_t>(Brushes::TileNeighbor::South);
-
   auto inScope = [sortedScope](const Domain::Position &p) noexcept -> bool {
     return std::binary_search(sortedScope.begin(), sortedScope.end(), p);
   };
@@ -50,26 +45,7 @@ void expandStraightRunsInScope(std::span<const Domain::Position> sortedScope,
     }
     return mask;
   };
-
-  const std::vector<Domain::Position> seeds = affected;
-  auto walk = [&](const Domain::Position &seed, int32_t dx, int32_t dy,
-                  uint8_t runMask) {
-    for (int32_t step = 1; step <= kMaxStraightRunWalkSteps; ++step) {
-      const Domain::Position p{seed.x + dx * step, seed.y + dy * step, seed.z};
-      if (!inScope(p) || scopeMask(p) != runMask) {
-        break;
-      }
-      affected.push_back(p);
-    }
-  };
-
-  for (const auto &seed : seeds) {
-    walk(seed, -1, 0, kHorizRunMask);
-    walk(seed, 1, 0, kHorizRunMask);
-    walk(seed, 0, -1, kVertRunMask);
-    walk(seed, 0, 1, kVertRunMask);
-  }
-  affected = Utils::dedupeAndSortPositions(std::move(affected));
+  Brushes::Helpers::expandStraightRunPositions(affected, inScope, scopeMask);
 }
 
 class CarpetResolver final : public AutoborderResolver {
@@ -314,6 +290,142 @@ public:
   }
 };
 
+class BorderResolver final : public AutoborderResolver {
+public:
+  [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
+    return dynamic_cast<const Brushes::BorderBrush *>(intent.brush) != nullptr;
+  }
+
+  [[nodiscard]] std::vector<Domain::Position>
+  expandAffectedPositions(const Domain::ChunkedMap &sourceMap,
+                          const PlacementIntent &intent) const override {
+    const auto *borderBrush =
+        dynamic_cast<const Brushes::BorderBrush *>(intent.brush);
+    if (!borderBrush) {
+      return {};
+    }
+
+    auto affected = expandByOne(intent.positions);
+    const bool touchesForeign =
+        intent.mode == PlacementMode::Draw &&
+        Brushes::BorderBrush::isReplaceMode(intent.context);
+    Brushes::expandBorderStraightRunsForTiles(
+        sourceMap, intent.context.brushRegistry, intent.positions, borderBrush,
+        touchesForeign, affected);
+    return affected;
+  }
+
+  [[nodiscard]] std::vector<Domain::Position>
+  expandReadPositions(
+      const PlacementIntent & /*intent*/,
+      const std::vector<Domain::Position> &affected) const override {
+    return expandByOne(expandByOne(affected));
+  }
+
+  void applyAndResolve(
+      Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
+      const PlacementIntent &intent,
+      const std::vector<Domain::Position> &affected,
+      std::vector<Domain::Position> *appliedOut = nullptr) const override {
+    const auto *borderBrush =
+        dynamic_cast<const Brushes::BorderBrush *>(intent.brush);
+    if (!borderBrush) {
+      return;
+    }
+
+    const auto *registry = intent.context.brushRegistry;
+    const bool isReplace =
+        intent.mode == PlacementMode::Draw &&
+        Brushes::BorderBrush::isReplaceMode(intent.context);
+
+    std::vector<Domain::Position> virtualPresence;
+    if (intent.mode == PlacementMode::Draw) {
+      virtualPresence.reserve(intent.stackScope.size() +
+                              intent.positions.size());
+      virtualPresence.insert(virtualPresence.end(), intent.stackScope.begin(),
+                             intent.stackScope.end());
+      for (const auto &pos : intent.positions) {
+        if (borderBrush->canDraw(sourceMap, pos)) {
+          virtualPresence.push_back(pos);
+        }
+      }
+      virtualPresence =
+          Utils::dedupeAndSortPositions(std::move(virtualPresence));
+    }
+
+    bool mutatedAny = false;
+    std::vector<const Brushes::BorderBrush *> touchedForeignBorders;
+    std::vector<const Brushes::BorderBrush *> tileForeign;
+
+    for (const auto &pos : intent.positions) {
+      if (intent.mode == PlacementMode::Draw) {
+        if (!borderBrush->canDraw(sourceMap, pos)) {
+          continue;
+        }
+        if (borderBrush->isHollowAt(scratchMap, pos, virtualPresence)) {
+          if (auto *tile = scratchMap.getTile(pos);
+              tile && borderBrush->eraseFromTile(*tile)) {
+            mutatedAny = true;
+            if (Domain::canPruneEmptyTile(sourceMap, *tile)) {
+              scratchMap.removeTile(pos);
+            }
+          }
+          continue;
+        }
+        const bool existedBefore = (scratchMap.getTile(pos) != nullptr);
+        if (auto *tile = scratchMap.getOrCreateTile(pos)) {
+          tileForeign.clear();
+          if (existedBefore && isReplace && registry) {
+            Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::BorderBrush>(
+                *tile, *registry, Brushes::BrushType::Border, borderBrush,
+                tileForeign);
+          }
+          if (borderBrush->placeTile(*tile, intent.context)) {
+            mutatedAny = true;
+            for (const auto *bb : tileForeign) {
+              appendUniquePtr(touchedForeignBorders, bb);
+            }
+            if (appliedOut) {
+              appliedOut->push_back(pos);
+            }
+          } else if (!existedBefore &&
+                     Domain::canPruneEmptyTile(sourceMap, *tile)) {
+            scratchMap.removeTile(pos);
+          }
+        }
+        continue;
+      }
+
+      if (auto *tile = getOrCloneTile(scratchMap, sourceMap, pos)) {
+        if (borderBrush->eraseFromTile(*tile)) {
+          mutatedAny = true;
+          if (Domain::canPruneEmptyTile(sourceMap, *tile)) {
+            scratchMap.removeTile(pos);
+          }
+        }
+      }
+    }
+
+    if (!mutatedAny) {
+      return;
+    }
+
+    borderBrush->rebuildTilesSimultaneous(scratchMap, affected,
+                                          intent.context.rng, &intent.context,
+                                          virtualPresence);
+    for (const auto *bb : touchedForeignBorders) {
+      bb->rebuildTilesSimultaneous(scratchMap, affected, intent.context.rng,
+                                   &intent.context, {});
+    }
+    for (const auto &pos : affected) {
+      if (const auto *tile = scratchMap.getTile(pos);
+          tile && Domain::canPruneEmptyTile(sourceMap, *tile)) {
+        scratchMap.removeTile(pos);
+      }
+    }
+  }
+};
+
 } // namespace
 
 bool resolveCarpetStackMode(const PlacementIntent &intent) noexcept {
@@ -365,6 +477,10 @@ std::unique_ptr<AutoborderResolver> createCarpetResolver() {
 
 std::unique_ptr<AutoborderResolver> createTableResolver() {
   return std::make_unique<TableResolver>();
+}
+
+std::unique_ptr<AutoborderResolver> createBorderResolver() {
+  return std::make_unique<BorderResolver>();
 }
 
 } // namespace MapEditor::Services::Autoborder

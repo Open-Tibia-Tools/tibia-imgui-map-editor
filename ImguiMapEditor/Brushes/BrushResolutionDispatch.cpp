@@ -17,72 +17,55 @@ namespace MapEditor::Brushes {
 std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
     const Domain::Tile &tile, BrushPickMode pickMode,
     const Domain::Item *preferredItem) const {
+  const auto selectItemBrushMode =
+      [&](BrushType type) -> std::optional<ResolvedBrushSelection> {
+    return chooseFirst(
+        selectPreferredBrushByType(type, pickMode, preferredItem),
+        chooseFirst(
+            makeSelection(findOwnedItemBrushByType(tile, registry_, type),
+                          pickMode),
+            makeSelection(findItemBrushByType(tile, registry_, type),
+                          pickMode)));
+  };
+  const auto selectTileFlagMode =
+      [&](Domain::TileFlag flag) -> std::optional<ResolvedBrushSelection> {
+    if (!tile.hasFlag(flag)) {
+      return std::nullopt;
+    }
+    return chooseFirst(selectBrushById(tile.getZoneBrushId(flag), pickMode),
+                       selectFlagBrush(flag));
+  };
+
   switch (pickMode) {
   case BrushPickMode::Smart:
     return std::nullopt;
   case BrushPickMode::Raw:
     return selectRawBrush(tile, preferredItem);
   case BrushPickMode::Ground:
-    return selectGroundBrush(tile);
+    if (auto selection = selectGroundBrush(tile)) {
+      return selection;
+    }
+    if (auto grounds = resolveGroundBrushesFromTile(tile, preferredItem);
+        !grounds.empty()) {
+      return makeSelection(grounds.front(), BrushPickMode::Ground);
+    }
+    return std::nullopt;
   case BrushPickMode::Doodad:
-    return chooseFirst(
-        selectPreferredBrushByType(BrushType::Doodad, BrushPickMode::Doodad,
-                                   preferredItem),
-        chooseFirst(
-            makeSelection(
-                findOwnedItemBrushByType(tile, registry_, BrushType::Doodad),
-                BrushPickMode::Doodad),
-            makeSelection(
-                findItemBrushByType(tile, registry_, BrushType::Doodad),
-                BrushPickMode::Doodad)));
+    return selectItemBrushMode(BrushType::Doodad);
   case BrushPickMode::Collection:
     return selectCollectionBrush(tile, preferredItem);
   case BrushPickMode::Door:
     return selectDoorBrush(tile, preferredItem);
   case BrushPickMode::Wall:
-    return chooseFirst(
-        selectPreferredBrushByType(BrushType::Wall, BrushPickMode::Wall,
-                                   preferredItem),
-        chooseFirst(
-            makeSelection(
-                findOwnedItemBrushByType(tile, registry_, BrushType::Wall),
-                BrushPickMode::Wall),
-            makeSelection(findItemBrushByType(tile, registry_, BrushType::Wall),
-                          BrushPickMode::Wall)));
+    return selectItemBrushMode(BrushType::Wall);
   case BrushPickMode::WallDecoration:
-    return chooseFirst(
-        selectPreferredBrushByType(BrushType::WallDecoration,
-                                   BrushPickMode::WallDecoration,
-                                   preferredItem),
-        chooseFirst(makeSelection(findOwnedItemBrushByType(
-                                      tile, registry_,
-                                      BrushType::WallDecoration),
-                                  BrushPickMode::WallDecoration),
-                    makeSelection(findItemBrushByType(tile, registry_,
-                                                      BrushType::WallDecoration),
-                                  BrushPickMode::WallDecoration)));
+    return selectItemBrushMode(BrushType::WallDecoration);
   case BrushPickMode::Carpet:
-    return chooseFirst(
-        selectPreferredBrushByType(BrushType::Carpet, BrushPickMode::Carpet,
-                                   preferredItem),
-        chooseFirst(
-            makeSelection(
-                findOwnedItemBrushByType(tile, registry_, BrushType::Carpet),
-                BrushPickMode::Carpet),
-            makeSelection(
-                findItemBrushByType(tile, registry_, BrushType::Carpet),
-                BrushPickMode::Carpet)));
+    return selectItemBrushMode(BrushType::Carpet);
+  case BrushPickMode::Border:
+    return selectBorderBrush(tile, preferredItem);
   case BrushPickMode::Table:
-    return chooseFirst(
-        selectPreferredBrushByType(BrushType::Table, BrushPickMode::Table,
-                                   preferredItem),
-        chooseFirst(
-            makeSelection(
-                findOwnedItemBrushByType(tile, registry_, BrushType::Table),
-                BrushPickMode::Table),
-            makeSelection(
-                findItemBrushByType(tile, registry_, BrushType::Table),
-                BrushPickMode::Table)));
+    return selectItemBrushMode(BrushType::Table);
   case BrushPickMode::Creature:
     if (tile.getCreatureBrushId() != InvalidBrushId) {
       return selectBrushById(tile.getCreatureBrushId(),
@@ -126,37 +109,13 @@ std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
   case BrushPickMode::OptionalBorder:
     return selectOptionalBorderBrush(tile);
   case BrushPickMode::ProtectionZone:
-    return tile.hasFlag(Domain::TileFlag::ProtectionZone)
-               ? chooseFirst(
-                     selectBrushById(tile.getZoneBrushId(
-                                         Domain::TileFlag::ProtectionZone),
-                                     BrushPickMode::ProtectionZone),
-                     selectFlagBrush(Domain::TileFlag::ProtectionZone))
-               : std::nullopt;
+    return selectTileFlagMode(Domain::TileFlag::ProtectionZone);
   case BrushPickMode::NoPvp:
-    return tile.hasFlag(Domain::TileFlag::NoPvp)
-               ? chooseFirst(
-                     selectBrushById(
-                         tile.getZoneBrushId(Domain::TileFlag::NoPvp),
-                         BrushPickMode::NoPvp),
-                     selectFlagBrush(Domain::TileFlag::NoPvp))
-               : std::nullopt;
+    return selectTileFlagMode(Domain::TileFlag::NoPvp);
   case BrushPickMode::NoLogout:
-    return tile.hasFlag(Domain::TileFlag::NoLogout)
-               ? chooseFirst(
-                     selectBrushById(
-                         tile.getZoneBrushId(Domain::TileFlag::NoLogout),
-                         BrushPickMode::NoLogout),
-                     selectFlagBrush(Domain::TileFlag::NoLogout))
-               : std::nullopt;
+    return selectTileFlagMode(Domain::TileFlag::NoLogout);
   case BrushPickMode::PvpZone:
-    return tile.hasFlag(Domain::TileFlag::PvpZone)
-               ? chooseFirst(
-                     selectBrushById(
-                         tile.getZoneBrushId(Domain::TileFlag::PvpZone),
-                         BrushPickMode::PvpZone),
-                     selectFlagBrush(Domain::TileFlag::PvpZone))
-               : std::nullopt;
+    return selectTileFlagMode(Domain::TileFlag::PvpZone);
   }
 
   return std::nullopt;

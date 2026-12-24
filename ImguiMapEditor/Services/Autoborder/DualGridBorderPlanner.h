@@ -10,9 +10,11 @@
 
 namespace MapEditor::Brushes {
 class BorderBlock;
+class BorderBrush;
 class CarpetBrush;
 struct DrawContext;
 class GroundBrush;
+class IBrush;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
@@ -56,6 +58,17 @@ is25DCliffGroundBrush(const ::MapEditor::Brushes::GroundBrush &brush) noexcept;
 [[nodiscard]] bool
 supportsDualGridCarpet(const ::MapEditor::Brushes::CarpetBrush &brush) noexcept;
 
+[[nodiscard]] bool
+supportsDualGridBorder(const ::MapEditor::Brushes::BorderBrush &brush) noexcept;
+
+/**
+ * Returns true iff `brush` supports 45-deg dual-grid border art
+ * (`GroundBrush`, or `CarpetBrush`/`BorderBrush` with all 4 diagonal edges
+ * defined).
+ */
+[[nodiscard]] bool
+supportsDualGridBrush(const ::MapEditor::Brushes::IBrush *brush) noexcept;
+
 /**
  * Decodes existing border items of `block` on `tile` into either a 4-bit
  * corner mask (`sharpJagged == false`) or 8-bit packed `edgeMask | (corner<<4)`
@@ -68,6 +81,10 @@ supportsDualGridCarpet(const ::MapEditor::Brushes::CarpetBrush &brush) noexcept;
 [[nodiscard]] uint8_t decodeTileCarpetMask(const Domain::Tile &tile,
                                            const ::MapEditor::Brushes::CarpetBrush &brush,
                                            bool sharpJagged) noexcept;
+
+[[nodiscard]] uint8_t decodeTileBorderBrushMask(const Domain::Tile &tile,
+                                                const ::MapEditor::Brushes::BorderBrush &brush,
+                                                bool sharpJagged) noexcept;
 
 /**
  * Generates cursor-relative procedural dual-grid vertices for Detail Stamp
@@ -130,6 +147,26 @@ supportsDualGridCarpet(const ::MapEditor::Brushes::CarpetBrush &brush) noexcept;
 
 [[nodiscard]] TileDiffList planDualGridCarpetArtErase(
     const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::CarpetBrush &brush,
+    std::span<const Domain::Position> positions);
+
+[[nodiscard]] TileDiffList planDualGridBorderBrushArtFromVertices(
+    const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::BorderBrush &brush,
+    std::span<const Domain::Position> vertices,
+    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
+    bool includeUnchangedPlanned = false,
+    std::optional<Domain::Position> anchorPos = std::nullopt);
+
+[[nodiscard]] TileDiffList planDualGridBorderBrushArt(
+    const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::BorderBrush &brush,
+    std::span<const Domain::Position> positions,
+    const AutoborderExperimentalConfig &expCfg,
+    const ::MapEditor::Brushes::DrawContext &ctx, uint32_t seed,
+    bool includeUnchangedPlanned = false,
+    std::optional<Domain::Position> anchorPos = std::nullopt);
+
+[[nodiscard]] TileDiffList planDualGridBorderBrushArtErase(
+    const Domain::ChunkedMap &baseMap, const ::MapEditor::Brushes::BorderBrush &brush,
     std::span<const Domain::Position> positions);
 
 } // namespace MapEditor::Services::Autoborder

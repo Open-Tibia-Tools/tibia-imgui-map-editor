@@ -17,6 +17,7 @@ enum class BrushPickMode : uint8_t {
   Wall,
   WallDecoration,
   Carpet,
+  Border,
   Table,
   Creature,
   Spawn,

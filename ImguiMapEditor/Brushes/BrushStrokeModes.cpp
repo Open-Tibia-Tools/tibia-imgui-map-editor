@@ -5,7 +5,6 @@
 #include "Domain/ItemType.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
-#include "Services/Autoborder/StructureBarrierFilter.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
@@ -65,11 +64,21 @@ bool BrushController::isSingleTileHistoryBrush(const IBrush *brush) noexcept {
   }
 }
 
-void BrushController::populateCarpetStackScope(
+void BrushController::populateStrokeScope(
     Services::Autoborder::PlacementIntent &intent) const {
-  if (!intent.brush || intent.brush->getType() != BrushType::Carpet ||
-      intent.mode != Services::Autoborder::PlacementMode::Draw ||
-      !CarpetBrush::isEffectiveStackMode(intent.context)) {
+  if (!intent.brush ||
+      intent.mode != Services::Autoborder::PlacementMode::Draw) {
+    return;
+  }
+  const BrushType type = intent.brush->getType();
+  const bool needsCarpetScope =
+      type == BrushType::Carpet &&
+      CarpetBrush::isEffectiveStackMode(intent.context);
+  const bool needsBorderScope =
+      type == BrushType::Border &&
+      (!intent.context.brushSettings ||
+       intent.context.brushSettings->getAutoBorder());
+  if (!needsCarpetScope && !needsBorderScope) {
     return;
   }
   intent.stackScope = getPaintedStrokePositions();
@@ -211,7 +220,7 @@ void BrushController::continueGroundLikeStroke(const Domain::Position &pos) {
 
 void BrushController::applyWallLikeBatch(std::vector<Domain::Position> batch,
                                          const Domain::Position &anchor,
-                                         bool isCarpetDraw, bool protectWalls,
+                                         bool protectWalls,
                                          bool protectMountains,
                                          uint32_t previewSeed) {
   if (batch.empty() || !map_ || !historyManager_ || !currentBrush_) {
@@ -229,16 +238,10 @@ void BrushController::applyWallLikeBatch(std::vector<Domain::Position> batch,
   intent.experimentalConfig = intent.context.experimentalConfig;
   intent.seed = previewSeed;
   intent.anchorPos = anchor;
-  if (isCarpetDraw && (protectWalls || protectMountains)) {
-    intent.positions = Services::Autoborder::filterProtectedPositions(
-        *map_, currentBrush_, anchor, intent.positions, intent.context,
-        protectWalls, protectMountains);
-    if (intent.positions.empty()) {
-      return;
-    }
-    intent.skipStructureFilter = true;
+  if (!applyStructureProtectionFilter(intent)) {
+    return;
   }
-  populateCarpetStackScope(intent);
+  populateStrokeScope(intent);
 
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult =
@@ -326,11 +329,14 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
     return;
   }
 
-  const bool isCarpetDraw =
-      !strokeEraseMode_ && currentBrush_->getType() == BrushType::Carpet;
-  const bool protectWalls = isCarpetDraw && brushSettingsService_ &&
+  const bool supportsStructureProtection =
+      !strokeEraseMode_ && (currentBrush_->getType() == BrushType::Carpet ||
+                            currentBrush_->getType() == BrushType::Border);
+  const bool protectWalls = supportsStructureProtection &&
+                            brushSettingsService_ &&
                             brushSettingsService_->getProtectWalls();
-  const bool protectMountains = isCarpetDraw && brushSettingsService_ &&
+  const bool protectMountains = supportsStructureProtection &&
+                                brushSettingsService_ &&
                                 brushSettingsService_->getProtectMountains();
   const uint32_t previewSeed =
       (previewService_ && previewService_->getCurrentSeed().has_value())
@@ -345,12 +351,12 @@ void BrushController::continueWallLikeStroke(const Domain::Position &pos) {
           fresh.push_back(p);
         }
       }
-      applyWallLikeBatch(std::move(fresh), linePos, isCarpetDraw, protectWalls,
+      applyWallLikeBatch(std::move(fresh), linePos, protectWalls,
                          protectMountains, previewSeed);
     }
   } else {
-    applyWallLikeBatch(std::move(uniqueNewPositions), pos, isCarpetDraw,
-                       protectWalls, protectMountains, previewSeed);
+    applyWallLikeBatch(std::move(uniqueNewPositions), pos, protectWalls,
+                       protectMountains, previewSeed);
   }
 
   lastStrokePos_ = pos;

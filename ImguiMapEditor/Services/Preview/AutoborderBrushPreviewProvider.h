@@ -116,6 +116,7 @@ private:
     bool isEraser = false;
     bool showFootprintOverlay = false;
     bool isOptBorderDraw = false;
+    bool emitNullAfterReplacement = false;
     uint32_t footprintTint = 0;
   };
 
@@ -151,7 +152,6 @@ private:
   static constexpr size_t kMaxSeedHistory = 64;
   static constexpr uint32_t kEraserFootprintColor = 0x60FF4444u;
   static constexpr uint32_t kEraserSuperFootprintColor = 0x80FF2222u;
-  static constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
   static constexpr uint32_t kOptionalBorderColor = 0x80D7C45Au;
 
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;

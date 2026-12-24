@@ -147,6 +147,7 @@ public:
   [[nodiscard]] uint32_t getTemplateId() const noexcept { return templateId_; }
   void setOptional(bool optional) { isOptional_ = optional; }
   [[nodiscard]] bool isOptional() const noexcept { return isOptional_; }
+  [[nodiscard]] uint32_t getFirstItemId() const noexcept { return firstItemId_; }
 
   void addSpecificCase(SpecificCaseBlock specificCase);
   const std::vector<SpecificCaseBlock> &getSpecificCases() const {
@@ -164,6 +165,7 @@ private:
   uint32_t groundEquivalent_ = 0;
   uint16_t group_ = 0;
   uint32_t templateId_ = 0;
+  uint32_t firstItemId_ = 0;
   bool isOptional_ = false;
 
   std::vector<SpecificCaseBlock> specificCases_;

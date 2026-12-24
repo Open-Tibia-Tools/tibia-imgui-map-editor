@@ -39,6 +39,24 @@ equalsIgnoreCaseAscii(std::string_view lhs, std::string_view rhs) noexcept {
   return true;
 }
 
+[[nodiscard]] inline int compareIgnoreCaseAscii(std::string_view a,
+                                                std::string_view b) noexcept {
+  const size_t minLen = a.size() < b.size() ? a.size() : b.size();
+  for (size_t i = 0; i < minLen; ++i) {
+    const unsigned char ca =
+        static_cast<unsigned char>(toLowerAsciiChar(a[i]));
+    const unsigned char cb =
+        static_cast<unsigned char>(toLowerAsciiChar(b[i]));
+    if (ca != cb) {
+      return ca < cb ? -1 : 1;
+    }
+  }
+  if (a.size() != b.size()) {
+    return a.size() < b.size() ? -1 : 1;
+  }
+  return 0;
+}
+
 [[nodiscard]] inline bool toLowerAsciiInto(std::string_view input,
                                            std::span<char> buffer,
                                            std::string_view &out) noexcept {

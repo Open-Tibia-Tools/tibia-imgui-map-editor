@@ -26,6 +26,9 @@ class ClientDataService;
 
 namespace MapEditor::Brushes {
 
+class BorderBrush;
+class GroundBrush;
+
 /**
  * Central registry for all brushes.
  * Manages brush ownership and lookup.
@@ -111,6 +114,10 @@ public:
   void registerBorderItemMetadata(uint16_t itemId,
                                   BorderItemMetadata metadata);
   const BorderBlock *getBorderTemplate(uint32_t id) const;
+  [[nodiscard]] BorderBrush *getBorderBrush(uint32_t borderId) const noexcept;
+  [[nodiscard]] std::vector<GroundBrush *>
+  getGroundBrushesUsingBorder(uint32_t borderId,
+                              uint16_t fallbackServerId = 0) const;
   const BorderItemMetadata *getBorderItemMetadata(uint16_t itemId) const;
   void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const;
 
@@ -159,6 +166,7 @@ private:
   std::unordered_map<std::string, IBrush *> creature_bindings_;
   std::unordered_map<std::string, IBrush *> npc_creature_bindings_;
   std::unordered_map<uint32_t, BorderBlock> border_templates_;
+  std::unordered_map<uint32_t, BorderBrush *> border_brushes_by_id_;
   std::unordered_map<uint16_t, BorderItemMetadata> border_item_metadata_;
   mutable std::vector<uint8_t> registered_border_cache_;
   std::unordered_set<uint16_t> wall_hate_me_items_;

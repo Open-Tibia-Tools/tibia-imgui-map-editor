@@ -27,6 +27,10 @@ constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
 constexpr const char *kDoodadEraseLikeKey = "brush.doodad_erase_like";
 constexpr const char *kCarpetEraseLikeKey = "brush.carpet_erase_like";
 constexpr const char *kCarpetStackModeKey = "brush.carpet_stack_mode";
+constexpr const char *kBorderBrushInvertEdgesKey =
+    "brush.border_brush_invert_edges";
+constexpr const char *kBorderBrushMergeWithGroundKey =
+    "brush.border_brush_merge_with_ground";
 constexpr const char *kEraserLeaveUniqueItemsKey =
     "brush.eraser_leave_unique_items";
 constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
@@ -67,6 +71,10 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
   doodad_brush_erase_like_ = config.get<bool>(kDoodadEraseLikeKey, true);
   carpet_brush_erase_like_ = config.get<bool>(kCarpetEraseLikeKey, true);
   carpet_stack_mode_ = config.get<bool>(kCarpetStackModeKey, true);
+  border_brush_invert_edges_ =
+      config.get<bool>(kBorderBrushInvertEdgesKey, false);
+  border_brush_merge_with_ground_ =
+      config.get<bool>(kBorderBrushMergeWithGroundKey, true);
   eraser_leave_unique_items_ =
       config.get<bool>(kEraserLeaveUniqueItemsKey, true);
   raw_like_simone_ = config.get<bool>(kRawLikeSimoneKey, true);
@@ -110,6 +118,8 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kDoodadEraseLikeKey, doodad_brush_erase_like_);
   config.set(kCarpetEraseLikeKey, carpet_brush_erase_like_);
   config.set(kCarpetStackModeKey, carpet_stack_mode_);
+  config.set(kBorderBrushInvertEdgesKey, border_brush_invert_edges_);
+  config.set(kBorderBrushMergeWithGroundKey, border_brush_merge_with_ground_);
   config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
   config.set(kRawLikeSimoneKey, raw_like_simone_);
   config.set(kAutoCreateSpawnKey, auto_create_spawn_);

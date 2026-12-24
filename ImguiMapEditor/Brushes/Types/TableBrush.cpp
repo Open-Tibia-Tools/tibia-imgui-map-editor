@@ -182,7 +182,8 @@ bool TableBrush::placeAloneTile(Domain::Tile &tile,
         continue;
       }
       Helpers::updateItemVisualsKeepingOrder(
-          tile, itemPtr, registry_, replacementId, myOwnerId, false);
+          tile, itemPtr, registry_, replacementId, myOwnerId,
+          Helpers::AlignedInsertLayer::Table);
       swappedAny = true;
     }
     return swappedAny;
@@ -205,7 +206,8 @@ bool TableBrush::placeAloneTile(Domain::Tile &tile,
         continue;
       }
       Helpers::updateItemVisualsKeepingOrder(
-          tile, owned, registry_, itemId, myOwnerId, false);
+          tile, owned, registry_, itemId, myOwnerId,
+          Helpers::AlignedInsertLayer::Table);
       mutated = true;
     }
     return mutated;
@@ -213,8 +215,8 @@ bool TableBrush::placeAloneTile(Domain::Tile &tile,
   const DrawContext localCtx =
       Helpers::resolveAlignedDrawContext(registry_, this, ctx);
   Helpers::insertItemRespectingProps(
-      tile, Types::createTypedItem(localCtx, itemId), false,
-      localCtx.brushRegistry);
+      tile, Types::createTypedItem(localCtx, itemId),
+      Helpers::AlignedInsertLayer::Table, localCtx.brushRegistry);
   return true;
 }
 
@@ -308,7 +310,8 @@ void TableBrush::rebuildTile(Domain::ChunkedMap &map,
       continue;
     }
     Helpers::updateItemVisualsKeepingOrder(
-        *tile, owned, registry_, itemId, ownerBrushId, false);
+        *tile, owned, registry_, itemId, ownerBrushId,
+        Helpers::AlignedInsertLayer::Table);
   }
 }
 

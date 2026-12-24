@@ -5,6 +5,7 @@
 #include "DualGridBorderPlanner.h"
 #include "StructureBarrierFilter.h"
 
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -208,6 +209,21 @@ std::optional<TileDiffList> tryPlanDualGridBorderArt(
     }
   }
 
+  if (const auto *borderBrush =
+          dynamic_cast<const Brushes::BorderBrush *>(localIntent.brush);
+      borderBrush && supportsDualGridBorder(*borderBrush)) {
+    if (localIntent.mode == PlacementMode::Draw) {
+      return planDualGridBorderBrushArt(
+          map, *borderBrush, localIntent.positions, *effectiveExpCfg,
+          localIntent.context, featureSeed, includeUnchangedFootprint,
+          localIntent.anchorPos);
+    }
+    if (localIntent.mode == PlacementMode::Erase) {
+      return planDualGridBorderBrushArtErase(map, *borderBrush,
+                                             localIntent.positions);
+    }
+  }
+
   return std::nullopt;
 }
 
@@ -286,6 +302,7 @@ AutoborderEngine::AutoborderEngine() {
   resolvers_.push_back(std::make_unique<WallResolver>());
   resolvers_.push_back(std::make_unique<GroundResolver>());
   resolvers_.push_back(createCarpetResolver());
+  resolvers_.push_back(createBorderResolver());
   resolvers_.push_back(createTableResolver());
   resolvers_.push_back(createOptionalBorderResolver());
   resolvers_.push_back(createEraserResolver());
@@ -299,20 +316,9 @@ bool AutoborderEngine::canPlan(const PlacementIntent &intent) const {
       intent.brush->getType() == Brushes::BrushType::OptionalBorder;
   const AutoborderExperimentalConfig *effectiveExpCfg =
       resolveEffectiveExpCfg(intent);
-  bool isDualGridBorderArt = false;
-  if (intent.brush && effectiveExpCfg != nullptr &&
-      effectiveExpCfg->enable_border_art) {
-    const auto bt = intent.brush->getType();
-    if (bt == Brushes::BrushType::Ground) {
-      isDualGridBorderArt = true;
-    } else if (bt == Brushes::BrushType::Carpet) {
-      if (const auto *cb =
-              dynamic_cast<const Brushes::CarpetBrush *>(intent.brush);
-          cb && supportsDualGridCarpet(*cb)) {
-        isDualGridBorderArt = true;
-      }
-    }
-  }
+  const bool isDualGridBorderArt =
+      effectiveExpCfg != nullptr && effectiveExpCfg->enable_border_art &&
+      supportsDualGridBrush(intent.brush);
   if (!isOptionalBorder && !isDualGridBorderArt &&
       intent.context.brushSettings &&
       !intent.context.brushSettings->getAutoBorder()) {
@@ -360,10 +366,12 @@ TileDiffList AutoborderEngine::planInternal(
 
   const auto brushType = localIntent.brush ? localIntent.brush->getType()
                                            : Brushes::BrushType::Raw;
-  const bool isGroundOrCarpet =
+  const bool supportsFeathering =
       localIntent.brush &&
       (brushType == Brushes::BrushType::Ground ||
-       brushType == Brushes::BrushType::Carpet);
+       brushType == Brushes::BrushType::Carpet ||
+       brushType == Brushes::BrushType::Border);
+  const bool supportsStructureProtection = supportsFeathering;
   const auto *groundBrushPtr =
       dynamic_cast<const Brushes::GroundBrush *>(localIntent.brush);
   const auto *carpetBrushPtr =
@@ -376,7 +384,7 @@ TileDiffList AutoborderEngine::planInternal(
       localIntent.context.brushSettings != nullptr &&
       localIntent.context.brushSettings->getAutoBorder() &&
       localIntent.context.brushSettings->getAlwaysApplyOptionalBorder();
-  if (localIntent.mode == PlacementMode::Draw && isGroundOrCarpet &&
+  if (localIntent.mode == PlacementMode::Draw && supportsStructureProtection &&
       localIntent.context.brushSettings != nullptr) {
     localIntent.context.protectWalls =
         localIntent.context.brushSettings->getProtectWalls();
@@ -384,7 +392,7 @@ TileDiffList AutoborderEngine::planInternal(
         localIntent.context.brushSettings->getProtectMountains();
   }
   const bool applyProtection =
-      localIntent.mode == PlacementMode::Draw && isGroundOrCarpet &&
+      localIntent.mode == PlacementMode::Draw && supportsStructureProtection &&
       (localIntent.context.protectWalls ||
        localIntent.context.protectMountains);
 
@@ -397,7 +405,7 @@ TileDiffList AutoborderEngine::planInternal(
   const Domain::Position anchor =
       localIntent.anchorPos.value_or(computeCentroidAnchor(localIntent.positions));
   if (!localIntent.skipFeathering && localIntent.mode == PlacementMode::Draw &&
-      isGroundOrCarpet && effectiveExpCfg != nullptr &&
+      supportsFeathering && effectiveExpCfg != nullptr &&
       effectiveExpCfg->enable_edge_feathering &&
       effectiveExpCfg->edge_feathering_strength > 0.0f) {
     localIntent.positions = applyOrganicFeathering(

@@ -395,6 +395,18 @@ void BrushSettingsService::setCarpetStackMode(bool enabled) {
   notifyChanged();
 }
 
+void BrushSettingsService::setBorderBrushInvertEdges(bool enabled) {
+  if (border_brush_invert_edges_ == enabled) return;
+  border_brush_invert_edges_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setBorderBrushMergeWithGround(bool enabled) {
+  if (border_brush_merge_with_ground_ == enabled) return;
+  border_brush_merge_with_ground_ = enabled;
+  notifyChanged();
+}
+
 void BrushSettingsService::setEraserLeaveUniqueItems(bool enabled) {
   if (eraser_leave_unique_items_ == enabled) return;
   eraser_leave_unique_items_ = enabled;

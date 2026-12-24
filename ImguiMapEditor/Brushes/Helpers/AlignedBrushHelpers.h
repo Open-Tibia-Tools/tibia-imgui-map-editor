@@ -169,30 +169,49 @@ resolveAlignedDrawContext(const BrushRegistry &registry, const IBrush *brush,
                           const DrawContext &ctx) noexcept;
 
 /**
- * Insert a carpet or table item while keeping tabletop props and furniture
- * stacked above it.
+ * Non-bottom insertion layer for aligned items placed underneath general props
+ * and furniture (`Border < Carpet < Table < props < OnTop`).
+ */
+enum class AlignedInsertLayer : uint8_t {
+  Border,
+  Carpet,
+  Table,
+};
+
+/**
+ * Insert a border, carpet, or table item while keeping tabletop props and
+ * furniture stacked above it.
  *
- * - Ground or `AlwaysOnBottom` items delegate to `tile.addItem(...)` to
- *   preserve `Tile::items_` bottom-prefix sorting.
- * - Non-bottom carpets slide immediately after the `isOnBottom()` prefix (and
- *   any existing carpets) so they sit under tables, furniture, and props.
- * - Non-bottom tables slide after the `isOnBottom()` prefix and any carpets or
- *   tables, stopping before non-carpet/non-table props and moveable items.
+ * - `AlwaysOnBottom` and `OnTop` items delegate to `tile.addStackedItem(...)`
+ *   (non-ground stack insertion preserving `Tile::items_` bottom-prefix sorting
+ *   and `OnTop` tail placement).
+ * - Non-bottom `AlignedInsertLayer::Border` items slide after the
+ *   `isOnBottom()` prefix and any existing non-bottom borders, stopping before
+ *   carpets, tables, props, and `OnTop` items.
+ * - Non-bottom `AlignedInsertLayer::Carpet` items slide after the
+ *   `isOnBottom()` prefix, non-bottom borders, and any existing carpets (FIFO
+ *   for stacked carpets), stopping before tables, props, and `OnTop` items.
+ * - Non-bottom `AlignedInsertLayer::Table` items slide after the
+ *   `isOnBottom()` prefix, non-bottom borders, carpets, and tables, stopping
+ *   before non-aligned props, moveable items, and `OnTop` items.
  */
 void insertItemRespectingProps(Domain::Tile &tile,
                                std::unique_ptr<Domain::Item> item,
-                               bool isCarpet, const BrushRegistry *registry);
+                               AlignedInsertLayer layer,
+                               const BrushRegistry *registry);
 
 /**
- * Update an item's visuals in place, re-sorting it within `tile` if its
- * `AlwaysOnBottom` flag or `alwaysOnTopOrder` changed, and always marking the
- * tile dirty. Refuses to morph a stacked item into a ground-typed item so
- * `tile.items_` never holds ground items and `targetItem` never dangles.
+ * Update an item's visuals in place, re-sorting it within `tile` via
+ * `addStackedItem` or `insertItemRespectingProps(..., layer, ...)` whenever its
+ * `Domain::ItemStackTier` (`AlwaysOnBottom`, `OnTop`, `alwaysOnTopOrder`)
+ * changes, and always marking the tile dirty. Refuses to morph a stacked item
+ * into a ground-typed item so `tile.items_` never holds ground items and
+ * `targetItem` never dangles.
  */
 void updateItemVisualsKeepingOrder(Domain::Tile &tile,
                                    Domain::Item *targetItem,
                                    const BrushRegistry &registry,
                                    uint16_t newId, BrushId ownerBrushId,
-                                   bool isCarpet);
+                                   AlignedInsertLayer layer);
 
 } // namespace MapEditor::Brushes::Helpers

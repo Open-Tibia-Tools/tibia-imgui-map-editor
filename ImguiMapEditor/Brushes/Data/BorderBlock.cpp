@@ -13,6 +13,9 @@ void BorderBlock::addItem(EdgeType edge, uint32_t itemId, uint32_t chance) {
   auto idx = static_cast<size_t>(edge);
   if (idx < kEdgeTypeCount) {
     items_[idx].emplace_back(itemId, chance);
+    if (firstItemId_ == 0 && itemId != 0) {
+      firstItemId_ = itemId;
+    }
   }
 }
 

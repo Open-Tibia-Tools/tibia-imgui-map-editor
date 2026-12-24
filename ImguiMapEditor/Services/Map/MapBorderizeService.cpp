@@ -128,6 +128,7 @@ size_t MapBorderizeService::borderizeMap(
   candidates = Utils::dedupeAndSortPositions(std::move(candidates));
 
   Brushes::DrawContext border_ctx;
+  border_ctx.brushSettings = brush_settings;
   border_ctx.clientData =
       client_data ? client_data : registry.getClientDataService();
   border_ctx.brushRegistry = &registry;
@@ -153,7 +154,8 @@ size_t MapBorderizeService::borderizeMap(
     std::unique_ptr<Domain::Tile> before_clone =
         before_tile ? before_tile->clone() : nullptr;
 
-    ground_brush->rebuildTile(map, pos, nullptr, exp_cfg ? &border_ctx : nullptr);
+    ground_brush->rebuildTile(
+        map, pos, nullptr, brush_settings ? &border_ctx : nullptr);
 
     const Domain::Tile *after_tile = map.getTile(pos);
     if (!sameTileState(before_clone.get(), after_tile)) {

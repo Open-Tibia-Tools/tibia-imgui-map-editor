@@ -6,7 +6,6 @@
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
-#include "Types/CarpetBrush.h"
 #include "Types/DoodadBrush.h"
 #include "Types/GroundBrush.h"
 #include "Types/RawBrush.h"
@@ -97,17 +96,10 @@ bool BrushController::eraseBrush(const Domain::Position &pos,
       (getActionFamily() == BrushActionFamily::GroundLike ||
        getActionFamily() == BrushActionFamily::WallLike) &&
       getBrushPositionsForCenter(pos).size() > 1;
-  bool borderArtErase = false;
-  if (brushSettingsService_ &&
-      brushSettingsService_->getExperimentalAutoborder().enable_border_art) {
-    if (currentBrush_->getType() == BrushType::Ground) {
-      borderArtErase = true;
-    } else if (currentBrush_->getType() == BrushType::Carpet) {
-      const auto *cb = dynamic_cast<const CarpetBrush *>(currentBrush_);
-      borderArtErase =
-          cb != nullptr && Services::Autoborder::supportsDualGridCarpet(*cb);
-    }
-  }
+  const bool borderArtErase =
+      brushSettingsService_ &&
+      brushSettingsService_->getExperimentalAutoborder().enable_border_art &&
+      Services::Autoborder::supportsDualGridBrush(currentBrush_);
   const bool allowVoidUndraw =
       currentBrush_->getType() == BrushType::Zone ||
       currentBrush_->getType() == BrushType::Waypoint ||

@@ -6,11 +6,12 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Types/BorderBrush.h"
 #include "Types/GroundBrush.h"
 #include "Types/PlaceholderBrush.h"
 #include "Types/RawBrush.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <limits>
 #include <spdlog/spdlog.h>
 
@@ -29,7 +30,31 @@ void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
 
     border.setTemplateId(id);
     registerBorderBlockMetadata(border);
-    border_templates_[id] = std::move(border);
+    auto [insertedIt, _] = border_templates_.emplace(id, std::move(border));
+    const BorderBlock &stored = insertedIt->second;
+
+    auto borderBrush = std::make_unique<BorderBrush>(id, *this);
+    bool hasAnyItem = false;
+    for (size_t index = 1; index < BorderBlock::kEdgeTypeCount; ++index) {
+        const auto edge = static_cast<EdgeType>(index);
+        for (const auto &[itemId, chance] : stored.getItems(edge)) {
+            if (itemId == 0 || itemId > std::numeric_limits<uint16_t>::max()) {
+                continue;
+            }
+            borderBrush->addAlignedItem(edge, static_cast<uint16_t>(itemId),
+                                        chance);
+            hasAnyItem = true;
+        }
+    }
+    if (hasAnyItem) {
+        if (const uint16_t firstId = asUint16OrZero(stored.getFirstItemId());
+            firstId != 0) {
+            borderBrush->setFirstInsertedItemId(firstId);
+        }
+        BorderBrush *rawPtr = borderBrush.get();
+        addBrush(std::move(borderBrush));
+        border_brushes_by_id_[id] = rawPtr;
+    }
 }
 
 void BrushRegistry::registerBorderBlockMetadata(const BorderBlock &border) {
@@ -130,6 +155,63 @@ const BorderBlock* BrushRegistry::getBorderTemplate(uint32_t id) const {
     return it != border_templates_.end() ? &it->second : nullptr;
 }
 
+BorderBrush *BrushRegistry::getBorderBrush(uint32_t borderId) const noexcept {
+    const auto it = border_brushes_by_id_.find(borderId);
+    return it != border_brushes_by_id_.end() ? it->second : nullptr;
+}
+
+std::vector<GroundBrush *> BrushRegistry::getGroundBrushesUsingBorder(
+    uint32_t borderId, uint16_t fallbackServerId) const {
+    if (borderId == 0 && fallbackServerId == 0) {
+        return {};
+    }
+
+    std::vector<GroundBrush *> matches;
+    for (const auto &[_, brush] : named_brushes_) {
+        auto *gb = dynamic_cast<GroundBrush *>(brush.get());
+        if (!gb || gb->getName().empty()) {
+            continue;
+        }
+        bool usesBorder = false;
+        if (borderId != 0) {
+            for (const auto &rule : gb->getBorderRules()) {
+                if (rule.block.getTemplateId() == borderId) {
+                    usesBorder = true;
+                    break;
+                }
+            }
+            if (!usesBorder) {
+                if (const auto &opt = gb->getOptionalBorder();
+                    opt.has_value() && opt->getTemplateId() == borderId) {
+                    usesBorder = true;
+                }
+            }
+        }
+        if (!usesBorder && fallbackServerId != 0 &&
+            gb->isBorderItem(fallbackServerId)) {
+            usesBorder = true;
+        }
+        if (usesBorder) {
+            matches.push_back(gb);
+        }
+    }
+
+    std::sort(matches.begin(), matches.end(),
+              [](const GroundBrush *a, const GroundBrush *b) {
+                  const int cmp = Utils::compareIgnoreCaseAscii(a->getName(),
+                                                                b->getName());
+                  if (cmp != 0) {
+                      return cmp < 0;
+                  }
+                  if (a->getName() != b->getName()) {
+                      return a->getName() < b->getName();
+                  }
+                  return a < b;
+              });
+    matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
+    return matches;
+}
+
 const BrushRegistry::BorderItemMetadata *
 BrushRegistry::getBorderItemMetadata(uint16_t itemId) const {
     if (const auto it = border_item_metadata_.find(itemId);
@@ -228,6 +310,7 @@ void BrushRegistry::clear() {
     creature_bindings_.clear();
     npc_creature_bindings_.clear();
     border_templates_.clear();
+    border_brushes_by_id_.clear();
     border_item_metadata_.clear();
     registered_border_cache_.clear();
     wall_hate_me_items_.clear();

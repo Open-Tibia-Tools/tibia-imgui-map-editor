@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -237,18 +238,17 @@ public:
           sourceMap, intent.context.brushRegistry, intent.positions, nullptr,
           true, affected);
     }
+    Brushes::expandBorderStraightRunsForTiles(
+        sourceMap, intent.context.brushRegistry, intent.positions, nullptr,
+        true, affected);
     return affected;
   }
 
   [[nodiscard]] std::vector<Domain::Position>
   expandReadPositions(
-      const PlacementIntent &intent,
+      const PlacementIntent & /*intent*/,
       const std::vector<Domain::Position> &affected) const override {
-    const bool carpetStackMode =
-        intent.context.brushSettings &&
-        intent.context.brushSettings->getCarpetStackMode();
-    return carpetStackMode ? expandByOne(affected)
-                           : expandByOne(expandByOne(affected));
+    return expandByOne(expandByOne(affected));
   }
 
   void applyAndResolve(
@@ -291,6 +291,18 @@ public:
     const bool carpetStackMode =
         intent.context.brushSettings &&
         intent.context.brushSettings->getCarpetStackMode();
+    std::vector<const Brushes::BorderBrush *> borders;
+    for (const auto &pos : affected) {
+      if (const auto *tile = scratchMap.getTile(pos)) {
+        Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::BorderBrush>(
+            *tile, *registry, Brushes::BrushType::Border, nullptr, borders);
+      }
+    }
+    for (const auto *bb : borders) {
+      bb->rebuildTilesSimultaneous(scratchMap, affected, intent.context.rng,
+                                   &intent.context);
+    }
+
     std::vector<const Brushes::WallBrush *> walls;
     std::vector<const Brushes::TableBrush *> tables;
     std::vector<const Brushes::CarpetBrush *> carpets;

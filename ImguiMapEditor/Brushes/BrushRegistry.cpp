@@ -7,6 +7,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemFactory.h"
+#include "Types/BorderBrush.h"
 #include "Types/CreatureBrush.h"
 #include "Types/PlaceholderBrush.h"
 #include "Types/RawBrush.h"
@@ -317,6 +318,15 @@ void BrushRegistry::unregisterAllBindingsForBrush(IBrush *brush) {
     }
   }
 
+  for (auto it = border_brushes_by_id_.begin();
+       it != border_brushes_by_id_.end();) {
+    if (it->second == brush) {
+      it = border_brushes_by_id_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
   external_brushes_.erase(
       std::remove(external_brushes_.begin(), external_brushes_.end(), brush),
       external_brushes_.end());
@@ -394,7 +404,8 @@ IBrush *BrushRegistry::resolveBrushForTile(const Domain::Tile &tile,
       }
 
       if (item->getOwnerBrushId() != InvalidBrushId) {
-        if (auto *brush = getBrushById(item->getOwnerBrushId())) {
+        if (auto *brush = getBrushById(item->getOwnerBrushId());
+            brush && brush->getType() != BrushType::Border) {
           return brush;
         }
       }
@@ -404,7 +415,8 @@ IBrush *BrushRegistry::resolveBrushForTile(const Domain::Tile &tile,
         continue;
       }
 
-      const bool isBorder = Helpers::isItemGroundBorder(item, *this);
+      const bool isBorder = Helpers::isItemGroundBorder(item, *this) ||
+                            Helpers::isItemBorderBrushOwned(item, *this);
       for (auto *brush : getRegisteredBrushesForItem(sid)) {
         if (!brush || brush->getType() == BrushType::Raw) {
           continue;

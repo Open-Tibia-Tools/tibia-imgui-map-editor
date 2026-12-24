@@ -30,13 +30,14 @@ DrawContext resolveAlignedDrawContext(const BrushRegistry &registry,
 
 void insertItemRespectingProps(Domain::Tile &tile,
                                std::unique_ptr<Domain::Item> item,
-                               bool isCarpet, const BrushRegistry *registry) {
+                               AlignedInsertLayer layer,
+                               const BrushRegistry *registry) {
   if (!item) {
     return;
   }
   const Domain::ItemType *type = item->getType();
-  if (type && (type->isGround() || type->isOnBottom())) {
-    tile.addItem(std::move(item));
+  if (type && (type->isOnBottom() || type->isOnTop())) {
+    tile.addStackedItem(std::move(item));
     return;
   }
 
@@ -45,7 +46,8 @@ void insertItemRespectingProps(Domain::Tile &tile,
   while (idx < items.size()) {
     const auto *existing = items[idx].get();
     const auto *existingType = existing ? existing->getType() : nullptr;
-    if (!existingType || !existingType->isOnBottom()) {
+    if (!existingType || existingType->isOnTop() ||
+        !existingType->isOnBottom()) {
       break;
     }
     ++idx;
@@ -57,12 +59,26 @@ void insertItemRespectingProps(Domain::Tile &tile,
       ++idx;
       continue;
     }
+    const auto *existingType = existing->getType();
+    if (existingType && existingType->isOnTop()) {
+      break;
+    }
     if (!registry) {
       break;
     }
+    const bool existingIsBorder =
+        isItemBorderBrushOwned(existing, *registry) ||
+        isItemGroundBorder(existing, *registry);
+    if (layer == AlignedInsertLayer::Border) {
+      if (existingIsBorder) {
+        ++idx;
+        continue;
+      }
+      break;
+    }
     const bool existingIsCarpet = isItemAnyCarpet(existing, *registry);
-    if (isCarpet) {
-      if (existingIsCarpet) {
+    if (layer == AlignedInsertLayer::Carpet) {
+      if (existingIsBorder || existingIsCarpet) {
         ++idx;
         continue;
       }
@@ -71,7 +87,7 @@ void insertItemRespectingProps(Domain::Tile &tile,
     const bool existingIsTable =
         resolveAlignedBrushForItem(existing, *registry, BrushType::Table) !=
         nullptr;
-    if (existingIsCarpet || existingIsTable) {
+    if (existingIsBorder || existingIsCarpet || existingIsTable) {
       ++idx;
       continue;
     }
@@ -85,7 +101,7 @@ void updateItemVisualsKeepingOrder(Domain::Tile &tile,
                                    Domain::Item *targetItem,
                                    const BrushRegistry &registry,
                                    uint16_t newId, BrushId ownerBrushId,
-                                   bool isCarpet) {
+                                   AlignedInsertLayer layer) {
   if (!targetItem) {
     return;
   }
@@ -105,26 +121,22 @@ void updateItemVisualsKeepingOrder(Domain::Tile &tile,
     return;
   }
 
-  const auto *oldType = targetItem->getType();
-  const bool oldOnBottom = oldType && oldType->isOnBottom();
-  const int8_t oldOrder = oldOnBottom ? oldType->alwaysOnTopOrder() : 0;
+  const auto oldTier = Domain::getItemStackTier(targetItem->getType());
 
   Types::updateItemVisuals(*targetItem, registry, newId, ownerBrushId);
 
-  const auto *newType = targetItem->getType();
-  const bool newOnBottom = newType && newType->isOnBottom();
-  const int8_t newOrder = newOnBottom ? newType->alwaysOnTopOrder() : 0;
+  const auto newTier = Domain::getItemStackTier(targetItem->getType());
 
-  if (oldOnBottom != newOnBottom || (newOnBottom && oldOrder != newOrder)) {
+  if (oldTier != newTier) {
     const auto &items = tile.getItems();
     for (size_t i = 0; i < items.size(); ++i) {
       if (items[i].get() == targetItem) {
         auto extracted = tile.removeItem(i);
         if (extracted) {
-          if (newOnBottom) {
-            tile.addItem(std::move(extracted));
+          if (newTier.onBottom || newTier.onTop) {
+            tile.addStackedItem(std::move(extracted));
           } else {
-            insertItemRespectingProps(tile, std::move(extracted), isCarpet,
+            insertItemRespectingProps(tile, std::move(extracted), layer,
                                       &registry);
           }
         }

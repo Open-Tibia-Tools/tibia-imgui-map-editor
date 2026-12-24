@@ -11,6 +11,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/StructureBarrierFilter.h"
 #include "Services/BrushSettingsService.h"
@@ -196,7 +197,8 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
   localIntent.context.rng = &localRng;
   if (!isCtrlErase &&
       (brush_->getType() == Brushes::BrushType::Ground ||
-       brush_->getType() == Brushes::BrushType::Carpet) &&
+       brush_->getType() == Brushes::BrushType::Carpet ||
+       brush_->getType() == Brushes::BrushType::Border) &&
       (localIntent.context.protectWalls ||
        localIntent.context.protectMountains)) {
     localIntent.positions = Autoborder::filterProtectedPositions(
@@ -325,7 +327,8 @@ void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
 
   if (type != Brushes::BrushType::WallDecoration &&
       type != Brushes::BrushType::Ground && type != Brushes::BrushType::Wall &&
-      type != Brushes::BrushType::Carpet && type != Brushes::BrushType::Table) {
+      type != Brushes::BrushType::Carpet && type != Brushes::BrushType::Table &&
+      type != Brushes::BrushType::Border) {
     return;
   }
 

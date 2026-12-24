@@ -88,6 +88,26 @@ resolveNonRawOwner(const Domain::Item *item,
 }
 
 /**
+ * Resolve `item`'s explicit `BorderBrush` owner, or `nullptr` if not explicitly
+ * owned by a `BorderBrush`.
+ */
+[[nodiscard]] inline const IBrush *
+resolveBorderBrushOwner(const Domain::Item *item,
+                        const BrushRegistry &registry) noexcept {
+  const auto *owner = resolveNonRawOwner(item, registry);
+  return (owner && owner->getType() == BrushType::Border) ? owner : nullptr;
+}
+
+/**
+ * Return true iff `item` is explicitly owned by a `BorderBrush`.
+ */
+[[nodiscard]] inline bool
+isItemBorderBrushOwned(const Domain::Item *item,
+                       const BrushRegistry &registry) noexcept {
+  return resolveBorderBrushOwner(item, registry) != nullptr;
+}
+
+/**
  * Return true iff `item` should be treated as a ground/optional border item.
  *
  * - Explicit non-Raw owner: true ONLY when the owner is `Ground` or
@@ -180,6 +200,23 @@ resolveAlignedBrushForItem(const Domain::Item *item,
 resolveAlignedBrushForItem(const Domain::Item *item, BrushRegistry &registry,
                            BrushType expectedType) noexcept {
   return Detail::resolveAlignedBrushForItemImpl(item, registry, expectedType);
+}
+
+/**
+ * Return true iff `item` belongs to an aligned structure brush (`Wall`,
+ * `Carpet`, `Table`, or explicit `BorderBrush` ownership) whose neighbors
+ * require alignment rebuild after selection move/paste/delete.
+ */
+[[nodiscard]] inline bool
+isItemAlignedStructure(const Domain::Item *item,
+                       const BrushRegistry &registry) noexcept {
+  return resolveAlignedBrushForItem(item, registry, BrushType::Wall) !=
+             nullptr ||
+         resolveAlignedBrushForItem(item, registry, BrushType::Carpet) !=
+             nullptr ||
+         resolveAlignedBrushForItem(item, registry, BrushType::Table) !=
+             nullptr ||
+         isItemBorderBrushOwned(item, registry);
 }
 
 } // namespace MapEditor::Brushes::Helpers

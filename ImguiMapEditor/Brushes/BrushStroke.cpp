@@ -179,6 +179,7 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
   case BrushType::WallDecoration:
   case BrushType::Table:
   case BrushType::Carpet:
+  case BrushType::Border:
     return BrushActionFamily::WallLike;
   case BrushType::Door:
     return BrushActionFamily::DoorLike;
@@ -221,6 +222,7 @@ std::vector<Domain::Position> BrushController::getBrushPositionsForCenter(
 
     if (currentBrush_ &&
         (currentBrush_->getType() == BrushType::Carpet ||
+         currentBrush_->getType() == BrushType::Border ||
          currentBrush_->getType() == BrushType::Table ||
          currentBrush_->getType() == BrushType::WallDecoration)) {
       return allPositions;
@@ -264,9 +266,50 @@ uint32_t BrushController::buildDirectDrawSeed(
   return seed;
 }
 
+bool BrushController::applyStructureProtectionFilter(
+    Services::Autoborder::PlacementIntent &intent) const {
+  if (!map_ || !intent.brush || intent.positions.empty()) {
+    return !intent.positions.empty();
+  }
+  if (intent.skipStructureFilter ||
+      intent.mode != Services::Autoborder::PlacementMode::Draw ||
+      (!intent.context.protectWalls && !intent.context.protectMountains)) {
+    return true;
+  }
+  const BrushType brushType = intent.brush->getType();
+  if (brushType != BrushType::Ground && brushType != BrushType::Carpet &&
+      brushType != BrushType::Border) {
+    return true;
+  }
+  if (!intent.anchorPos.has_value()) {
+    int32_t minX = intent.positions.front().x;
+    int32_t maxX = minX;
+    int32_t minY = intent.positions.front().y;
+    int32_t maxY = minY;
+    for (const auto &p : intent.positions) {
+      minX = std::min(minX, p.x);
+      maxX = std::max(maxX, p.x);
+      minY = std::min(minY, p.y);
+      maxY = std::max(maxY, p.y);
+    }
+    intent.anchorPos = Domain::Position{minX + (maxX - minX) / 2,
+                                        minY + (maxY - minY) / 2,
+                                        intent.positions.front().z};
+  }
+  intent.positions = Services::Autoborder::filterProtectedPositions(
+      *map_, intent.brush, *intent.anchorPos, intent.positions, intent.context,
+      intent.context.protectWalls, intent.context.protectMountains);
+  intent.skipStructureFilter = true;
+  return !intent.positions.empty();
+}
+
 bool BrushController::applyDirectDrawBatch(
     Services::Autoborder::PlacementIntent &intent) {
   if (!map_ || !historyManager_ || !currentBrush_ || intent.positions.empty()) {
+    return false;
+  }
+
+  if (!applyStructureProtectionFilter(intent)) {
     return false;
   }
 
@@ -453,34 +496,10 @@ bool BrushController::paintRecordedPositions(
                     : 0u;
   intent.anchorPos = anchorPos;
 
-  const BrushType brushType = currentBrush_->getType();
-  const bool preFilterStructure =
-      (brushType == BrushType::Ground || brushType == BrushType::Carpet) &&
-      (intent.context.protectWalls || intent.context.protectMountains) &&
-      !isBorderArtActive(modifiers, false) &&
-      !isSmartAutoFeatherActive(modifiers, false);
-  if (preFilterStructure) {
-    int32_t minX = intent.positions.front().x;
-    int32_t maxX = minX;
-    int32_t minY = intent.positions.front().y;
-    int32_t maxY = minY;
-    for (const auto &p : intent.positions) {
-      minX = std::min(minX, p.x);
-      maxX = std::max(maxX, p.x);
-      minY = std::min(minY, p.y);
-      maxY = std::max(maxY, p.y);
-    }
-    const Domain::Position anchor = anchorPos.value_or(Domain::Position{
-        minX + (maxX - minX) / 2, minY + (maxY - minY) / 2,
-        intent.positions.front().z});
-    intent.anchorPos = anchor;
-    intent.positions = Services::Autoborder::filterProtectedPositions(
-        *map_, currentBrush_, anchor, intent.positions, intent.context,
-        intent.context.protectWalls, intent.context.protectMountains);
-    if (intent.positions.empty()) {
-      return false;
-    }
-    intent.skipStructureFilter = true;
+  if (!isBorderArtActive(modifiers, false) &&
+      !isSmartAutoFeatherActive(modifiers, false) &&
+      !applyStructureProtectionFilter(intent)) {
+    return false;
   }
 
   std::vector<Domain::Position> changedPositions;

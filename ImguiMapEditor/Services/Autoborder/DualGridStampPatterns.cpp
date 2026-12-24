@@ -2,6 +2,7 @@
 
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Core/Config.h"
@@ -278,6 +279,14 @@ bool supportsDualGridCarpet(const Brushes::CarpetBrush &brush) noexcept {
          !brush.getItemsForEdge(EdgeType::DSW).empty() && !brush.getItemsForEdge(EdgeType::DSE).empty();
 }
 
+bool supportsDualGridBorder(const Brushes::BorderBrush &brush) noexcept {
+  const auto &byEdge = brush.getItemsByEdge();
+  return !byEdge[static_cast<size_t>(EdgeType::DNW)].empty() &&
+         !byEdge[static_cast<size_t>(EdgeType::DNE)].empty() &&
+         !byEdge[static_cast<size_t>(EdgeType::DSW)].empty() &&
+         !byEdge[static_cast<size_t>(EdgeType::DSE)].empty();
+}
+
 uint8_t decodeTileBorderMask(const Domain::Tile &tile, const Brushes::BorderBlock &block,
                              bool sharpJagged) noexcept {
   return decodeMaskFromTile(tile, sharpJagged,
@@ -288,6 +297,29 @@ uint8_t decodeTileCarpetMask(const Domain::Tile &tile, const Brushes::CarpetBrus
                              bool sharpJagged) noexcept {
   return decodeMaskFromTile(tile, sharpJagged,
                             [&brush](EdgeType e) -> const auto & { return brush.getItemsForEdge(e); });
+}
+
+uint8_t decodeTileBorderBrushMask(const Domain::Tile &tile,
+                                  const Brushes::BorderBrush &brush,
+                                  bool sharpJagged) noexcept {
+  uint8_t mask = 0u;
+  for (const auto &item : tile.getItems()) {
+    if (!item || !brush.ownsItem(item.get())) {
+      continue;
+    }
+    const auto edge =
+        brush.findEdgeForItem(static_cast<uint16_t>(item->getServerId()));
+    if (!edge) {
+      continue;
+    }
+    for (const auto &spec : kEdgeMaskSpecs) {
+      if (spec.edge == *edge) {
+        mask |= sharpJagged ? spec.sharpMask : spec.cleanMask;
+        break;
+      }
+    }
+  }
+  return mask;
 }
 
 std::vector<Domain::Position> generateBorderArtStampVertices(
@@ -312,6 +344,12 @@ TileDiffList planDualGridBorderArtErase(const Domain::ChunkedMap &baseMap, const
 
 TileDiffList planDualGridCarpetArtErase(const Domain::ChunkedMap &baseMap, const Brushes::CarpetBrush &brush,
                                         std::span<const Domain::Position> positions) {
+  return eraseOverFootprint(baseMap, positions, false, [&brush](Domain::Tile &tile) { brush.eraseFromTile(tile); });
+}
+
+TileDiffList planDualGridBorderBrushArtErase(const Domain::ChunkedMap &baseMap,
+                                             const Brushes::BorderBrush &brush,
+                                             std::span<const Domain::Position> positions) {
   return eraseOverFootprint(baseMap, positions, false, [&brush](Domain::Tile &tile) { brush.eraseFromTile(tile); });
 }
 
