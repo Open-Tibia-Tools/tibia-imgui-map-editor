@@ -119,6 +119,7 @@ public:
     }
 
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
+    [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
 
     bool isOpen() const {
         std::lock_guard lock(mutex_);

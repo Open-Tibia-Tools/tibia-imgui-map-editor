@@ -299,6 +299,13 @@ void testCatalogAndSpriteStore(const fs::path& assetsDir) {
     require(s289 && s289->width == 64 && s289->height == 64 &&
             s289->rgba_data[(63u * 64u + 63u) * 4u + 0u] == 210,
             "Sprite 289 (64x64) pixels mismatch");
+
+    require(src.hasVisiblePixels(1), "ProtobufSpriteStore hasVisiblePixels(1) should be true");
+    require(src.hasVisiblePixels(145), "ProtobufSpriteStore hasVisiblePixels(145) should be true");
+    require(!src.hasVisiblePixels(3), "ProtobufSpriteStore blank 32x32 cell (sprite 3) must be false");
+    require(!src.hasVisiblePixels(146), "ProtobufSpriteStore blank 32x64 cell (sprite 146) must be false");
+    require(!src.hasVisiblePixels(0), "ProtobufSpriteStore hasVisiblePixels(0) must be false");
+    require(!src.hasVisiblePixels(9999), "ProtobufSpriteStore out-of-range sprite must be false");
 }
 
 void testAppearancesAndConverter(const fs::path& assetsDir) {

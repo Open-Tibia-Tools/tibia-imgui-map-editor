@@ -1,10 +1,77 @@
 #include "SprReader.h"
+#include <array>
 #include <cstring>
 #include <fstream>
+#include <span>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace IO {
+namespace {
+
+bool hasVisiblePixelsInRle(std::span<const uint8_t> compressed,
+                           bool use_transparency) noexcept {
+    const uint8_t color_bpp = use_transparency ? 4u : 3u;
+    size_t read_pos = 0;
+    size_t pixel_index = 0;
+
+    while (read_pos < compressed.size() &&
+           pixel_index < SpriteData::SPRITE_PIXELS) {
+        if (read_pos + 2 > compressed.size()) {
+            break;
+        }
+        const uint16_t transparent_count = static_cast<uint16_t>(
+            compressed[read_pos] | (compressed[read_pos + 1] << 8));
+        read_pos += 2;
+
+        if (pixel_index + transparent_count > SpriteData::SPRITE_PIXELS) {
+            break;
+        }
+        pixel_index += transparent_count;
+
+        if (pixel_index >= SpriteData::SPRITE_PIXELS) {
+            break;
+        }
+
+        if (read_pos + 2 > compressed.size()) {
+            break;
+        }
+        const uint16_t colored_count = static_cast<uint16_t>(
+            compressed[read_pos] | (compressed[read_pos + 1] << 8));
+        read_pos += 2;
+
+        if (pixel_index + colored_count > SpriteData::SPRITE_PIXELS) {
+            break;
+        }
+
+        const size_t colored_bytes =
+            static_cast<size_t>(colored_count) * color_bpp;
+        if (read_pos + colored_bytes > compressed.size()) {
+            break;
+        }
+
+        if (!use_transparency) {
+            if (colored_count > 0) {
+                return true;
+            }
+        } else {
+            for (uint16_t i = 0; i < colored_count; ++i) {
+                const uint8_t alpha =
+                    compressed[read_pos + static_cast<size_t>(i) * 4u + 3u];
+                if (alpha != 0) {
+                    return true;
+                }
+            }
+        }
+
+        read_pos += colored_bytes;
+        pixel_index += colored_count;
+    }
+
+    return false;
+}
+
+} // namespace
 
 bool SpriteData::decode(bool use_transparency) {
     if (is_decoded.load(std::memory_order_acquire)) {
@@ -270,6 +337,72 @@ std::optional<DecodedSprite> SprReader::loadDecodedSprite(uint32_t sprite_id) {
     decoded.height = static_cast<uint16_t>(SpriteData::SPRITE_SIZE);
     decoded.rgba_data = sprite->rgba_data;
     return decoded;
+}
+
+bool SprReader::hasVisiblePixels(uint32_t sprite_id) {
+    if (sprite_id == 0) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+
+    if (auto it = cache_.find(sprite_id); it != cache_.end()) {
+        const auto &spr = it->second;
+        if (!spr || spr->is_empty || spr->compressed_pixels.empty()) {
+            return false;
+        }
+        if (spr->is_decoded.load(std::memory_order_acquire)) {
+            for (size_t i = 3; i < spr->rgba_data.size(); i += 4) {
+                if (spr->rgba_data[i] != 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return hasVisiblePixelsInRle(spr->compressed_pixels, transparency_);
+    }
+
+    if (sprite_id > sprite_count_ || !file_.is_open()) {
+        return false;
+    }
+
+    const uint32_t offset = offsets_[sprite_id - 1];
+    if (offset == 0) {
+        return false;
+    }
+
+    const size_t off = static_cast<size_t>(offset);
+    if (off < min_valid_offset_ || off + 5 > file_size_) {
+        return false;
+    }
+
+    file_.seekg(static_cast<std::streamoff>(off + 3), std::ios::beg);
+    if (!file_) {
+        return false;
+    }
+
+    uint16_t size = 0;
+    file_.read(reinterpret_cast<char *>(&size), 2);
+    if (!file_ || size == 0 || off + 5 + static_cast<size_t>(size) > file_size_) {
+        return false;
+    }
+
+    if (size <= 4096u) {
+        std::array<uint8_t, 4096> stackBuf{};
+        file_.read(reinterpret_cast<char *>(stackBuf.data()), size);
+        if (!file_) {
+            return false;
+        }
+        return hasVisiblePixelsInRle(std::span<const uint8_t>(stackBuf.data(), size),
+                                     transparency_);
+    }
+
+    std::vector<uint8_t> heapBuf(size);
+    file_.read(reinterpret_cast<char *>(heapBuf.data()), size);
+    if (!file_) {
+        return false;
+    }
+    return hasVisiblePixelsInRle(heapBuf, transparency_);
 }
 
 } // namespace IO

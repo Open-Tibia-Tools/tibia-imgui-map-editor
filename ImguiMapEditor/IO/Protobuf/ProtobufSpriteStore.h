@@ -62,6 +62,7 @@ public:
     [[nodiscard]] bool isTransparent() const override { return true; }
     [[nodiscard]] std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const override;
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
+    [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
 
 private:
     struct CachedSheetSlot {

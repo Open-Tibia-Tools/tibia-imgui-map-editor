@@ -18,6 +18,7 @@ struct PaletteToolbarResult {
   bool settingsChanged = false;
   bool submitFirstMatch = false;
   bool unassignedToggled = false;
+  bool hideEmptyToggled = false;
 };
 
 /**
@@ -34,6 +35,7 @@ struct PaletteToolbarResult {
  *   7. Grid spacing popup (Compact 2px / Normal 4px / Relaxed 6px)
  *   8. Filter all tilesets and palettes toggle
  *   9. Show unassigned brushes toggle (optional, All brushes palette only)
+ *  10. Hide empty placeholder items toggle (optional, All items palette only, default ON)
  * Row 2:
  *   Search input with budgeted clear button.
  */
@@ -45,6 +47,8 @@ struct PaletteToolbarOptions {
   const char *searchTooltip = nullptr;
   bool showUnassignedToggle = false;
   bool unassignedOnly = false;
+  bool showHideEmptyToggle = false;
+  bool hideEmptyItems = true;
 };
 
 class PaletteToolbar {

@@ -249,6 +249,21 @@ void PaletteToolbar::renderActionButtonsRow(Services::AppSettings &settings,
       result.filterChanged = true;
     }
   }
+
+  // 10. Optional "Hide empty items" toggle (shown only on All items palette)
+  if (options.showHideEmptyToggle) {
+    placeNextButton();
+    const char *hideEmptyTip =
+        options.hideEmptyItems
+            ? "Hide empty placeholder items (ON - click to show empty slots)"
+            : "Hide empty placeholder items (OFF - showing empty slots)";
+    if (Utils::RenderSquareIconButton(
+            "hide_empty_items", ICON_FA_EYE_SLASH, hideEmptyTip,
+            options.hideEmptyItems, false, SemanticColors::INFO, btnSize)) {
+      result.hideEmptyToggled = true;
+      result.filterChanged = true;
+    }
+  }
 }
 
 void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,

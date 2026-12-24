@@ -260,9 +260,16 @@ void testSprReaderAndISpriteSource(const fs::path& dir) {
     require(src.getSpriteDimensions(1) == std::pair<uint16_t, uint16_t>(32, 32),
             "SprReader dimensions should be 32x32");
 
+    // Fast visibility checks BEFORE decoding/caching
+    require(src.hasVisiblePixels(1), "SprReader hasVisiblePixels(1) should be true before decode");
+    require(!src.hasVisiblePixels(2), "SprReader hasVisiblePixels(2) (offset 0) should be false");
+    require(!src.hasVisiblePixels(0), "SprReader hasVisiblePixels(0) should be false");
+    require(!src.hasVisiblePixels(99), "SprReader hasVisiblePixels(99) out-of-range should be false");
+
     const auto decoded1 = src.loadDecodedSprite(1);
     require(decoded1.has_value() && decoded1->valid() && decoded1->width == 32 && decoded1->height == 32,
             "SprReader loadDecodedSprite(1) failed");
+    require(src.hasVisiblePixels(1), "SprReader hasVisiblePixels(1) should remain true after decode");
     require(decoded1->rgba_data[0] == 0 && decoded1->rgba_data[3] == 0, "Transparent pixel mismatch");
     require(decoded1->rgba_data[8] == 10 && decoded1->rgba_data[9] == 20 &&
             decoded1->rgba_data[10] == 30 && decoded1->rgba_data[11] == 255,
@@ -272,6 +279,45 @@ void testSprReaderAndISpriteSource(const fs::path& dir) {
 
     const auto decoded0 = src.loadDecodedSprite(0);
     require(decoded0.has_value() && decoded0->valid(), "Blank sprite 0 should decode validly");
+
+    // Visibility edge cases: zero-length payload, all-zero-alpha RGBA, and opaque RGB
+    {
+        ByteWriter visSpr;
+        visSpr.u32(0x22222222u);
+        visSpr.u32(3u);
+        const uint32_t off1 = 8u + 3u * 4u; // zero-length payload (5 bytes)
+        const uint32_t off2 = off1 + 5u;    // RGBA with 1 colored pixel having alpha=0 (5 + 8 = 13 bytes)
+        const uint32_t off3 = off2 + 13u;   // RGB with 1 colored pixel (5 + 7 = 12 bytes)
+        visSpr.u32(off1);
+        visSpr.u32(off2);
+        visSpr.u32(off3);
+        // Sprite 1: size = 0
+        visSpr.u8(0xFF); visSpr.u8(0x00); visSpr.u8(0xFF);
+        visSpr.u16(0u);
+        // Sprite 2: RGBA 1 transparent + 1 colored with alpha=0
+        visSpr.u8(0xFF); visSpr.u8(0x00); visSpr.u8(0xFF);
+        visSpr.u16(8u);
+        visSpr.u16(1u); visSpr.u16(1u);
+        visSpr.u8(10); visSpr.u8(20); visSpr.u8(30); visSpr.u8(0);
+        // Sprite 3: RGB (3 bpp) 1 transparent + 1 colored
+        visSpr.u8(0xFF); visSpr.u8(0x00); visSpr.u8(0xFF);
+        visSpr.u16(7u);
+        visSpr.u16(1u); visSpr.u16(1u);
+        visSpr.u8(10); visSpr.u8(20); visSpr.u8(30);
+
+        const fs::path visPath = dir / "vis_edges.spr";
+        visSpr.writeFile(visPath);
+
+        SprReader rgbaReader;
+        require(rgbaReader.open(visPath, 0x22222222u, true, true).success, "vis RGBA open failed");
+        require(!rgbaReader.hasVisiblePixels(1), "Zero-payload sprite must have no visible pixels");
+        require(!rgbaReader.hasVisiblePixels(2), "All-zero-alpha RGBA sprite must have no visible pixels");
+
+        SprReader rgbReader;
+        require(rgbReader.open(visPath, 0x22222222u, true, false).success, "vis RGB open failed");
+        require(!rgbReader.hasVisiblePixels(1), "Zero-payload RGB sprite must have no visible pixels");
+        require(rgbReader.hasVisiblePixels(3), "Opaque RGB colored sprite must have visible pixels");
+    }
 
     // Corrupt offset (< min_valid_offset) and RLE overflow bounds checks
     ByteWriter badOffset;

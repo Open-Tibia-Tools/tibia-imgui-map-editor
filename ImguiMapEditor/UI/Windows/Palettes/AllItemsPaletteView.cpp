@@ -8,6 +8,8 @@
 #include "Rendering/Animation/ItemAnimation.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
+#include "Services/TechnicalItemRegistry.h"
+#include "UI/Helpers/AllItemsModel.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -99,10 +101,18 @@ const char *AllItemsPaletteView::icon() const noexcept {
 void AllItemsPaletteView::onSessionUnbound() {
   cachedClientData_ = nullptr;
   cachedItemCount_ = 0;
+  cachedSpriteSource_ = nullptr;
+  cachedTechnicalItems_ = nullptr;
+  cachedTechnicalVersion_ = 0;
+  cachedBrushRegistry_ = nullptr;
+  cachedNamedEpoch_ = 0;
+  emptyPlaceholderCount_ = 0;
   allItems_.clear();
   filteredIndices_.clear();
+  pendingSpriteChecks_.clear();
+  pendingSpriteCheckCursor_ = 0;
+  spriteVisibleCache_.clear();
   filterDirty_ = true;
-  lastHoveredBrush_ = nullptr;
   tooltipCard_.reset();
 }
 
@@ -110,32 +120,57 @@ void AllItemsPaletteView::rebuildSourceIfNeeded(
     const HardcodedPaletteContext &ctx) {
   const auto *cd = ctx.clientData;
   const size_t count = cd ? cd->getItemTypes().size() : 0u;
-  if (cd == cachedClientData_ && count == cachedItemCount_) {
+  IO::ISpriteSource *spriteSource = cd ? cd->getSpriteSource().get() : nullptr;
+  const auto *tech = ctx.technicalItems;
+  const uint64_t techVersion = tech ? tech->getVersion() : 0u;
+  const auto *brushReg = ctx.brushRegistry;
+  const uint64_t namedEpoch = brushReg ? brushReg->getNamedBrushEpoch() : 0u;
+
+  if (cd == cachedClientData_ && count == cachedItemCount_ &&
+      spriteSource == cachedSpriteSource_ && tech == cachedTechnicalItems_ &&
+      techVersion == cachedTechnicalVersion_ &&
+      brushReg == cachedBrushRegistry_ && namedEpoch == cachedNamedEpoch_) {
     return;
   }
   cachedClientData_ = cd;
   cachedItemCount_ = count;
+  cachedSpriteSource_ = spriteSource;
+  cachedTechnicalItems_ = tech;
+  cachedTechnicalVersion_ = techVersion;
+  cachedBrushRegistry_ = brushReg;
+  cachedNamedEpoch_ = namedEpoch;
+  ++sourceRebuildCount_;
+  emptyPlaceholderCount_ = 0;
   allItems_.clear();
   filteredIndices_.clear();
+  pendingSpriteChecks_.clear();
+  pendingSpriteCheckCursor_ = 0;
+  spriteVisibleCache_.clear();
   filterDirty_ = true;
   tooltipCard_.onListRebuilt();
 
   if (!cd) {
     return;
   }
+
   const auto &items = cd->getItemTypes();
   allItems_.reserve(items.size());
   for (const auto &item : items) {
-    if (item.server_id == 0) {
-      continue;
-    }
-    if (item.group == Domain::ItemGroup::Deprecated) {
+    if (!isAllItemsCatalogCandidate(item)) {
       continue;
     }
     ItemEntry entry;
-    entry.serverId = item.server_id;
+    entry.serverId = static_cast<uint16_t>(item.server_id);
     entry.clientId = item.client_id;
     entry.hasDecay = item.decays();
+    const EmptyPlaceholderState state =
+        classifyEmptyPlaceholderMetadata(item, cd, tech, brushReg);
+    if (state == EmptyPlaceholderState::Empty) {
+      entry.isEmptyPlaceholder = true;
+      ++emptyPlaceholderCount_;
+    } else if (state == EmptyPlaceholderState::PendingSpriteCheck) {
+      entry.needsSpriteCheck = true;
+    }
     entry.type = &item;
     if (!item.name.empty()) {
       entry.displayName = item.name;
@@ -149,6 +184,62 @@ void AllItemsPaletteView::rebuildSourceIfNeeded(
             [](const ItemEntry &a, const ItemEntry &b) {
               return a.serverId < b.serverId;
             });
+
+  for (size_t i = 0; i < allItems_.size(); ++i) {
+    if (allItems_[i].needsSpriteCheck) {
+      pendingSpriteChecks_.push_back(i);
+    }
+  }
+}
+
+void AllItemsPaletteView::drainPendingSpriteChecks(
+    IO::ISpriteSource *spriteSource, double budgetMs) {
+  if (!spriteSource) {
+    return;
+  }
+  if (pendingSpriteCheckCursor_ >= pendingSpriteChecks_.size()) {
+    pendingSpriteChecks_.clear();
+    pendingSpriteCheckCursor_ = 0;
+    spriteVisibleCache_.clear();
+    return;
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  bool anyMarkedEmpty = false;
+
+  while (pendingSpriteCheckCursor_ < pendingSpriteChecks_.size()) {
+    const size_t entryIdx = pendingSpriteChecks_[pendingSpriteCheckCursor_++];
+    if (entryIdx < allItems_.size()) {
+      auto &entry = allItems_[entryIdx];
+      if (entry.needsSpriteCheck && entry.type && !entry.isEmptyPlaceholder) {
+        entry.needsSpriteCheck = false;
+        if (!hasAnyVisibleSprite(*entry.type, spriteSource,
+                                 spriteVisibleCache_)) {
+          entry.isEmptyPlaceholder = true;
+          ++emptyPlaceholderCount_;
+          anyMarkedEmpty = true;
+        }
+      }
+    }
+
+    const double elapsedMs =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start)
+            .count();
+    if (elapsedMs >= budgetMs) {
+      break;
+    }
+  }
+
+  if (pendingSpriteCheckCursor_ >= pendingSpriteChecks_.size()) {
+    pendingSpriteChecks_.clear();
+    pendingSpriteCheckCursor_ = 0;
+    spriteVisibleCache_.clear();
+  }
+  if (anyMarkedEmpty) {
+    filterDirty_ = true;
+    tooltipCard_.onListRebuilt();
+  }
 }
 
 void AllItemsPaletteView::rebuildFiltered(
@@ -158,12 +249,18 @@ void AllItemsPaletteView::rebuildFiltered(
   if (rawFilter.empty()) {
     filteredIndices_.reserve(allItems_.size());
     for (size_t i = 0; i < allItems_.size(); ++i) {
+      if (hideEmptyItems_ && allItems_[i].isEmptyPlaceholder) {
+        continue;
+      }
       filteredIndices_.push_back(i);
     }
   } else {
     const std::string lowerQuery = toAsciiLower(rawFilter);
     for (size_t i = 0; i < allItems_.size(); ++i) {
       const auto &entry = allItems_[i];
+      if (hideEmptyItems_ && entry.isEmptyPlaceholder) {
+        continue;
+      }
       if (matchesAllItemsQuery(lowerQuery, entry.lowerName, entry.serverId,
                                entry.clientId)) {
         filteredIndices_.push_back(i);
@@ -201,6 +298,9 @@ void AllItemsPaletteView::rebuildFiltered(
 void AllItemsPaletteView::renderControls(const HardcodedPaletteContext &ctx,
                                          bool /*horizontal*/) {
   rebuildSourceIfNeeded(ctx);
+  if (ctx.clientData && !pendingSpriteChecks_.empty()) {
+    drainPendingSpriteChecks(ctx.clientData->getSpriteSource().get(), 2.0);
+  }
   Services::AppSettings &settings =
       ctx.appSettings ? *ctx.appSettings : fallbackSettings_;
 
@@ -210,10 +310,17 @@ void AllItemsPaletteView::renderControls(const HardcodedPaletteContext &ctx,
       .searchTooltip =
           "Filter all items by name, Server ID, Client ID, or wildcard (*). "
           "Press Enter to select first match, Esc to clear.",
+      .showHideEmptyToggle = true,
+      .hideEmptyItems = hideEmptyItems_,
   };
   const PaletteToolbarResult res = toolbar_.render(
       settings, filterBuffer_, sizeof(filterBuffer_), "AllItemsToolbar", options);
 
+  if (res.hideEmptyToggled) {
+    hideEmptyItems_ = !hideEmptyItems_;
+    filterDirty_ = true;
+    tooltipCard_.onListRebuilt();
+  }
   if (res.filterChanged || res.filterCleared) {
     filterDirty_ = true;
     tooltipCard_.onListRebuilt();
@@ -241,8 +348,17 @@ void AllItemsPaletteView::renderControls(const HardcodedPaletteContext &ctx,
     }
   }
 
-  ImGui::TextDisabled("%zu / %zu items", filteredIndices_.size(),
-                      allItems_.size());
+  const size_t visibleTotal =
+      hideEmptyItems_ ? (allItems_.size() - emptyPlaceholderCount_)
+                      : allItems_.size();
+  if (hideEmptyItems_ && emptyPlaceholderCount_ > 0) {
+    ImGui::TextDisabled("%zu / %zu items (%zu empty hidden)",
+                        filteredIndices_.size(), visibleTotal,
+                        emptyPlaceholderCount_);
+  } else {
+    ImGui::TextDisabled("%zu / %zu items", filteredIndices_.size(),
+                        visibleTotal);
+  }
 }
 
 void AllItemsPaletteView::renderBody(const HardcodedPaletteContext &ctx,
@@ -443,7 +559,6 @@ void AllItemsPaletteView::renderBody(const HardcodedPaletteContext &ctx,
   if (!wheelScrolled && hoveredItem) {
     hoveredBrush = ctx.brushRegistry->getOrCreateRAWBrush(hoveredItem->serverId);
   }
-  lastHoveredBrush_ = hoveredBrush;
 
   if (settings.paletteTooltipEnabled && hoveredBrush) {
     const double nowSeconds = ImGui::GetTime();

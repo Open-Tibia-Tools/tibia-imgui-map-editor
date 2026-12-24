@@ -250,4 +250,44 @@ std::optional<DecodedSprite> ProtobufSpriteStore::loadDecodedSprite(uint32_t spr
     return out;
 }
 
+bool ProtobufSpriteStore::hasVisiblePixels(uint32_t sprite_id) {
+    if (!hasSprite(sprite_id)) {
+        return false;
+    }
+
+    const auto sheet_idx = findSheetIndex(sprite_id);
+    if (!sheet_idx.has_value()) {
+        return false;
+    }
+
+    const SheetDescriptor& sheet = sheets_[*sheet_idx];
+    const uint32_t offset = sprite_id - sheet.firstSpriteId;
+    const uint32_t col = offset % sheet.columns;
+    const uint32_t row = offset / sheet.columns;
+    if (row >= sheet.rows) {
+        return false;
+    }
+
+    const std::shared_ptr<std::vector<uint8_t>> sheet_rgba = getOrDecodeSheet(*sheet_idx);
+    if (!sheet_rgba || sheet_rgba->size() < CipBmpLzma::kSheetRgbaBytes) {
+        return false;
+    }
+
+    constexpr size_t kSheetStride = static_cast<size_t>(CipBmpLzma::kSheetDimension) * 4u;
+    const size_t src_x_bytes = static_cast<size_t>(col) * sheet.width * 4u;
+    const size_t src_y_base = static_cast<size_t>(row) * sheet.height;
+    const uint8_t* data = sheet_rgba->data();
+
+    for (uint16_t y = 0; y < sheet.height; ++y) {
+        const size_t row_base = (src_y_base + y) * kSheetStride + src_x_bytes;
+        for (uint16_t x = 0; x < sheet.width; ++x) {
+            if (data[row_base + static_cast<size_t>(x) * 4u + 3u] != 0u) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 } // namespace MapEditor::IO

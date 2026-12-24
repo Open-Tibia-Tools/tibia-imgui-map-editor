@@ -35,6 +35,26 @@ public:
     [[nodiscard]] virtual bool isTransparent() const = 0;
     [[nodiscard]] virtual std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const = 0;
     [[nodiscard]] virtual std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) = 0;
+
+    /**
+     * Fast visibility check returning true if the sprite has at least one pixel
+     * with non-zero alpha. Default implementation decodes via loadDecodedSprite().
+     */
+    [[nodiscard]] virtual bool hasVisiblePixels(uint32_t sprite_id) {
+        if (sprite_id == 0) {
+            return false;
+        }
+        const auto decoded = loadDecodedSprite(sprite_id);
+        if (!decoded || !decoded->valid()) {
+            return false;
+        }
+        for (size_t i = 3; i < decoded->rgba_data.size(); i += 4) {
+            if (decoded->rgba_data[i] != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
 } // namespace MapEditor::IO

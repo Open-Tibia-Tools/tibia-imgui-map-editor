@@ -14,6 +14,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Tests/PaletteHardcodedTabTests.h"
 #include "Tests/AllBrushesPaletteTests.h"
+#include "Tests/AllItemsPaletteTests.h"
 #include "Tests/PaletteModalDrainTests.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
@@ -272,6 +273,8 @@ int main() {
     AllBrushesTestUtil::testAllBrushesShowUnassignedFilter();
     AllBrushesTestUtil::testBrushRegistryClearMaterialsPreservesExternalBrushes();
     AllBrushesTestUtil::testJumpToBrushXmlPriorityAndAllBrushesFallback();
+    AllItemsTestUtil::testAllItemsHardFilterAndPlaceholderClassification();
+    AllItemsTestUtil::testAllItemsPaletteViewDefaultOnToggleAndCaching();
     PaletteHardcodedTestUtil::testMultiWindowSavePrecedence();
     PaletteHardcodedTestUtil::testTabSwitchEndToEnd();
     PaletteHardcodedTestUtil::testZonePaletteOnActivated();

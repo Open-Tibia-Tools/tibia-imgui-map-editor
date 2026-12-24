@@ -72,6 +72,7 @@ void TechnicalItemRegistry::resetToDefaults() {
   for (auto &cat : categories_) {
     cat.rebuildSets();
   }
+  ++version_;
 }
 
 void TechnicalItemRegistry::loadFromConfig(const ConfigService &config) {
@@ -94,6 +95,7 @@ void TechnicalItemRegistry::loadFromConfig(const ConfigService &config) {
     }
     if (changed) {
       categories_[i].rebuildSets();
+      ++version_;
     }
   }
 }
@@ -168,6 +170,7 @@ void TechnicalItemRegistry::setCategoryIds(Core::TileIndicatorType type,
   categories_[idx].serverIds = std::move(serverIds);
   categories_[idx].clientIds = std::move(clientIds);
   categories_[idx].rebuildSets();
+  ++version_;
 }
 
 size_t

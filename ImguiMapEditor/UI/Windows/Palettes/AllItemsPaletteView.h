@@ -7,12 +7,25 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace MapEditor::Domain {
 class ItemDefinition;
 using ItemType = ItemDefinition;
 } // namespace MapEditor::Domain
+
+namespace MapEditor::IO {
+class ISpriteSource;
+} // namespace MapEditor::IO
+
+namespace MapEditor::Services {
+class TechnicalItemRegistry;
+} // namespace MapEditor::Services
+
+namespace MapEditor::Brushes {
+class BrushRegistry;
+} // namespace MapEditor::Brushes
 
 namespace MapEditor::UI {
 
@@ -38,20 +51,28 @@ public:
                   bool horizontal) override;
 
 private:
+  friend struct AllItemsPaletteViewTestAccess;
+
   struct ItemEntry {
     uint16_t serverId = 0;
     uint32_t clientId = 0;
     bool hasDecay = false;
+    bool isEmptyPlaceholder = false;
+    bool needsSpriteCheck = false;
     const Domain::ItemType *type = nullptr;
     std::string displayName;
     std::string lowerName;
   };
 
   void rebuildSourceIfNeeded(const HardcodedPaletteContext &ctx);
+  void drainPendingSpriteChecks(IO::ISpriteSource *spriteSource,
+                                double budgetMs = 2.0);
   void rebuildFiltered(const Services::AppSettings &settings);
 
   char filterBuffer_[128] = {};
   bool filterDirty_ = true;
+  bool hideEmptyItems_ = true;
+  size_t emptyPlaceholderCount_ = 0;
   Services::PaletteSortKey lastSortKey_ = Services::PaletteSortKey::Default;
   Services::PaletteSortDirection lastSortDir_ =
       Services::PaletteSortDirection::Ascending;
@@ -59,13 +80,21 @@ private:
 
   const Services::ClientDataService *cachedClientData_ = nullptr;
   size_t cachedItemCount_ = 0;
+  const IO::ISpriteSource *cachedSpriteSource_ = nullptr;
+  const Services::TechnicalItemRegistry *cachedTechnicalItems_ = nullptr;
+  uint64_t cachedTechnicalVersion_ = 0;
+  const Brushes::BrushRegistry *cachedBrushRegistry_ = nullptr;
+  uint64_t cachedNamedEpoch_ = 0;
+  uint64_t sourceRebuildCount_ = 0;
 
   std::vector<ItemEntry> allItems_;
   std::vector<size_t> filteredIndices_;
+  std::vector<size_t> pendingSpriteChecks_;
+  size_t pendingSpriteCheckCursor_ = 0;
+  std::unordered_map<uint32_t, bool> spriteVisibleCache_;
 
   PaletteToolbar toolbar_;
   PaletteTooltipCard tooltipCard_;
-  const Brushes::IBrush *lastHoveredBrush_ = nullptr;
   int64_t uiAnimElapsedMs_ = 0;
 };
 

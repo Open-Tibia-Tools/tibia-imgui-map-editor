@@ -48,6 +48,8 @@ public:
                       std::vector<uint32_t> serverIds,
                       std::vector<uint32_t> clientIds);
 
+  [[nodiscard]] uint64_t getVersion() const noexcept { return version_; }
+
 private:
   static constexpr size_t kCategoryCount = 4;
 
@@ -61,6 +63,7 @@ private:
   // Order defines classification precedence:
   // 0: invisible_stairs, 1: invisible_walkable, 2: invisible_walls, 3: primal_lights
   std::array<CategoryIds, kCategoryCount> categories_{};
+  uint64_t version_ = 1;
 };
 
 } // namespace MapEditor::Services

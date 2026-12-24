@@ -438,6 +438,7 @@ set(UI_SOURCES
     UI/Helpers/BrushTooltipCollector.cpp
     UI/Helpers/BrushTooltipLayout.cpp
     UI/Helpers/AllBrushesModel.cpp
+    UI/Helpers/AllItemsModel.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
     UI/Core/ThemeDark.cpp
