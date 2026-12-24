@@ -171,7 +171,7 @@ bool TilesetService::loadMaterials(const std::filesystem::path &dataPath) {
 
   tilesetRegistry_.clear();
   paletteRegistry_.clear();
-  brushRegistry_.clear();
+  brushRegistry_.clearMaterials();
   brushRegistry_.setClientDataService(clientData_);
 
   IO::MaterialsXmlReader::DataHooks hooks{

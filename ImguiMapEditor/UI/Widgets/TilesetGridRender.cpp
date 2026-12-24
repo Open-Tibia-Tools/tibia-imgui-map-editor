@@ -185,7 +185,7 @@ void TilesetGridWidget::renderGridRun(
 
   handleScrollToTarget(run, columns, rowStride);
 
-  const bool allowDragDrop = model_.canDragReorder();
+  const bool allowDragDrop = !readOnly_ && model_.canDragReorder();
   const int totalItems = static_cast<int>(run.entries.size());
   const int totalRows = (totalItems + columns - 1) / columns;
   const float runStartX = ImGui::GetCursorPosX();
@@ -281,7 +281,7 @@ void TilesetGridWidget::renderListRun(
 
   handleScrollToTarget(run, 1, rowStride);
 
-  const bool allowDragDrop = model_.canDragReorder();
+  const bool allowDragDrop = !readOnly_ && model_.canDragReorder();
   const int totalItems = static_cast<int>(run.entries.size());
   const float runStartX = ImGui::GetCursorPosX();
   ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -349,14 +349,6 @@ void TilesetGridWidget::renderListRun(
 }
 
 void TilesetGridWidget::renderBrushGrid() {
-  if (!tilesetRegistry_) {
-    tooltipCard_.reset();
-    lastHoveredBrush_ = nullptr;
-    ImGui::TextDisabled(ICON_FA_TRIANGLE_EXCLAMATION
-                        " Registry not initialized");
-    return;
-  }
-
   const bool globalSearch = isGlobalFilterActive();
   if (!globalSearch && !currentTileset_) {
     tooltipCard_.reset();

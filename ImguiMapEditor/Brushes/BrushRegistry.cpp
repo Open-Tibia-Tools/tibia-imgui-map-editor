@@ -123,6 +123,7 @@ void BrushRegistry::addBrush(std::unique_ptr<IBrush> brush) {
   brushes_by_id_[brushId] = brushPtr;
   brush_ids_by_name_[normalizedName] = brushId;
   ++brush_mutation_epoch_;
+  ++named_brush_epoch_;
 }
 
 void BrushRegistry::registerExternalBrush(IBrush *brush) {
@@ -143,6 +144,7 @@ void BrushRegistry::registerExternalBrush(IBrush *brush) {
     if (idSlot != ptrIt->second) {
       idSlot = ptrIt->second;
       ++brush_mutation_epoch_;
+      ++named_brush_epoch_;
     }
     return;
   }
@@ -156,6 +158,7 @@ void BrushRegistry::registerExternalBrush(IBrush *brush) {
     external_brushes_.push_back(brush);
   }
   ++brush_mutation_epoch_;
+  ++named_brush_epoch_;
 }
 
 IBrush *BrushRegistry::getBrush(const std::string &name) const {

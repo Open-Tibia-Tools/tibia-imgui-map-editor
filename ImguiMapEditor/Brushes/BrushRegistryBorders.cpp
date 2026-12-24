@@ -237,7 +237,18 @@ void BrushRegistry::clear() {
     duplicate_brush_aliases_.clear();
     nextBrushId_ = 1;
     ++brush_mutation_epoch_;
+    ++named_brush_epoch_;
     ++brush_clear_epoch_;
+}
+
+void BrushRegistry::clearMaterials() {
+    const std::vector<IBrush *> preservedExternal = external_brushes_;
+    clear();
+    for (IBrush *brush : preservedExternal) {
+        if (brush) {
+            registerExternalBrush(brush);
+        }
+    }
 }
 
 std::vector<IBrush*> BrushRegistry::getAllBrushes() const {
@@ -253,6 +264,17 @@ std::vector<IBrush*> BrushRegistry::getAllBrushes() const {
     for (auto *brush : external_brushes_) {
         if (brush) {
             result.push_back(brush);
+        }
+    }
+    return result;
+}
+
+std::vector<IBrush *> BrushRegistry::getNamedBrushes() const {
+    std::vector<IBrush *> result;
+    result.reserve(named_brushes_.size());
+    for (const auto &[_, brush] : named_brushes_) {
+        if (brush) {
+            result.push_back(brush.get());
         }
     }
     return result;

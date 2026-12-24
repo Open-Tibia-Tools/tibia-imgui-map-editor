@@ -3,10 +3,13 @@
 #include "Brushes/BrushRegistry.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetEntry.h"
+#include "Domain/Tileset/TilesetRegistry.h"
 #include "Services/AppSettings.h"
+#include "UI/Helpers/AllBrushesModel.h"
 #include "UI/Windows/PaletteWindow.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
 
+#include <algorithm>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::UI {
@@ -21,10 +24,14 @@ HardcodedPaletteContext PaletteWindowManager::buildHardcodedContext() const {
       .clientData = clientData_,
       .spriteManager = spriteManager_,
       .brushController = brushController_,
-      .brushRegistry = const_cast<Brushes::BrushRegistry *>(brushRegistry_),
+      .brushRegistry = sessionUnbound_
+                           ? nullptr
+                           : const_cast<Brushes::BrushRegistry *>(brushRegistry_),
       .appSettings = appSettings_,
       .technicalItems = technicalItems_,
       .zonePanelRegistry = zonePanelRegistry_,
+      .assignedTilesetBrushes = &assignedTilesetBrushes_,
+      .assignedTilesetBrushesVersion = crossPaletteVersion_,
       .onSettingsChanged = onSettingsChanged_,
       .onNavigateToPosition = onNavigateToPosition_,
       .onActiveHouseChanged = onActiveHouseChanged_,
@@ -57,6 +64,7 @@ void PaletteWindowManager::initialize(
   paletteRegistry_ = &paletteRegistry;
   if (appSettings) appSettings_ = appSettings;
   if (brushRegistry) brushRegistry_ = brushRegistry;
+  sessionUnbound_ = false;
 
   rebuildCrossPaletteIndex();
 
@@ -189,8 +197,11 @@ void PaletteWindowManager::unbindSession() {
   clientData_ = nullptr;
   spriteManager_ = nullptr;
   pendingJump_.reset();
+  sessionUnbound_ = true;
   crossPaletteBrushes_.clear();
+  assignedTilesetBrushes_.clear();
   ++crossPaletteVersion_;
+  pushContextToWindows();
   for (auto &window : windows_) {
     window->setCrossPaletteBrushes({}, crossPaletteVersion_);
     window->clearSessionPointers();
@@ -199,29 +210,42 @@ void PaletteWindowManager::unbindSession() {
 
 void PaletteWindowManager::rebuildCrossPaletteIndex() {
   crossPaletteBrushes_.clear();
-  if (!paletteRegistry_) {
-    ++crossPaletteVersion_;
-    return;
-  }
+  assignedTilesetBrushes_.clear();
 
-  for (const auto *palette : paletteRegistry_->getAllPalettes()) {
-    if (!palette) continue;
-    const std::string &paletteName = palette->getName();
-    for (const auto *tileset : palette->getTilesets()) {
-      if (!tileset) continue;
-      const std::string &tilesetName = tileset->getName();
-      for (const auto &entry : tileset->getEntries()) {
-        if (!Domain::Tileset::isBrush(entry)) continue;
-        if (auto *brush = Domain::Tileset::getBrush(entry)) {
-          crossPaletteBrushes_.push_back(PaletteCrossBrushEntry{
-              .brush = brush,
-              .paletteName = paletteName,
-              .tilesetName = tilesetName,
-          });
+  if (paletteRegistry_) {
+    for (const auto *palette : paletteRegistry_->getAllPalettes()) {
+      if (!palette) continue;
+      const std::string &paletteName = palette->getName();
+      for (const auto *tileset : palette->getTilesets()) {
+        if (!tileset) continue;
+        const std::string &tilesetName = tileset->getName();
+        for (const auto &entry : tileset->getEntries()) {
+          if (!Domain::Tileset::isBrush(entry)) continue;
+          if (auto *brush = Domain::Tileset::getBrush(entry)) {
+            assignedTilesetBrushes_.insert(brush);
+            crossPaletteBrushes_.push_back(PaletteCrossBrushEntry{
+                .brush = brush,
+                .paletteName = paletteName,
+                .tilesetName = tilesetName,
+            });
+          }
         }
       }
     }
   }
+
+  if (tilesetRegistry_) {
+    for (const auto &tileset : tilesetRegistry_->getAllTilesets()) {
+      if (!tileset) continue;
+      for (const auto &entry : tileset->getEntries()) {
+        if (!Domain::Tileset::isBrush(entry)) continue;
+        if (const auto *brush = Domain::Tileset::getBrush(entry)) {
+          assignedTilesetBrushes_.insert(brush);
+        }
+      }
+    }
+  }
+
   ++crossPaletteVersion_;
 }
 
@@ -403,6 +427,14 @@ void PaletteWindowManager::executeJumpToBrush(const std::string &paletteName,
         targetPalette = entry.paletteName;
         if (targetTileset.empty()) targetTileset = entry.tilesetName;
         break;
+      }
+    }
+    if (targetPalette.empty() && !sessionUnbound_ && isUsableXmlBrush(brush) &&
+        brushRegistry_) {
+      const auto namedBrushes = brushRegistry_->getNamedBrushes();
+      if (std::find(namedBrushes.begin(), namedBrushes.end(), brush) !=
+          namedBrushes.end()) {
+        targetPalette = std::string(kHardcodedPalettePrefix) + "all_brushes";
       }
     }
   }

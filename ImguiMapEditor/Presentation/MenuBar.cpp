@@ -340,6 +340,8 @@ void MenuBar::renderPaletteSubmenu(const char* label) {
             } kHardcodedItems[] = {
                 {"all_items", "hardcoded:all_items", ICON_FA_BOXES_STACKED " All items",
                  nullptr, nullptr, "Select the All items palette."},
+                {"all_brushes", "hardcoded:all_brushes", ICON_FA_SWATCHBOOK " All brushes",
+                 nullptr, nullptr, "Select the All brushes palette."},
                 {"house", "hardcoded:house", ICON_FA_HOUSE " House",
                  Domain::Actions::PALETTE_HOUSE, "H", "Select the House palette."},
                 {"waypoint", "hardcoded:waypoint", ICON_FA_FLAG " Waypoint",

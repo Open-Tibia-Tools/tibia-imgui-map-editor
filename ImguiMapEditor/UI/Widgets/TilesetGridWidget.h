@@ -68,6 +68,23 @@ public:
                   Services::AppSettings *appSettings = nullptr,
                   const Brushes::BrushRegistry *brushRegistry = nullptr);
 
+  void bindStandaloneContext(
+      Services::ClientDataService *clientData,
+      Services::SpriteManager *spriteManager,
+      Brushes::BrushController *brushController,
+      Services::AppSettings *appSettings,
+      const Brushes::BrushRegistry *brushRegistry,
+      const Services::TechnicalItemRegistry *technicalItems);
+
+  void setReadOnly(bool readOnly) noexcept { readOnly_ = readOnly; }
+  void setLocalFilterAllPtr(const bool *ptr) noexcept {
+    localFilterAll_ = ptr;
+  }
+  void bumpTilesetRevision() noexcept {
+    ++tilesetRevision_;
+    model_.markDirty();
+  }
+
   void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *technicalItems);
@@ -95,6 +112,9 @@ public:
 
   void render();
   void renderControlsOnly(bool vertical = true);
+  PaletteToolbarResult
+  renderControlsWithOptions(const PaletteToolbarOptions &options,
+                            const char *idScope = "PaletteToolbar");
   void renderGridOnly();
 
   [[nodiscard]] float getIconSize() const;
@@ -147,7 +167,6 @@ private:
   Brushes::BrushController *brushController_ = nullptr;
   const Brushes::BrushRegistry *brushRegistry_ = nullptr;
   const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
-  Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;
   Domain::Tileset::Tileset *currentTileset_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
   Services::AppSettings fallbackSettings_{};
@@ -156,6 +175,8 @@ private:
   std::string tilesetName_;
   char filterBuffer_[128] = "";
   uint64_t tilesetRevision_ = 0;
+  bool readOnly_ = false;
+  const bool *localFilterAll_ = nullptr;
 
   // Cross-palette shared view (non-owning view into PaletteWindowManager)
   std::span<const PaletteCrossBrushEntry> crossPaletteBrushes_{};

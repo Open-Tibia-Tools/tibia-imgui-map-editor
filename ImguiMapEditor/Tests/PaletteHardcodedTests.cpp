@@ -13,6 +13,7 @@
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Tests/PaletteHardcodedTabTests.h"
+#include "Tests/AllBrushesPaletteTests.h"
 #include "Tests/PaletteModalDrainTests.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
@@ -38,17 +39,21 @@ void require(bool cond, const std::string &msg) {
 
 void testHardcodedPaletteRegistryAndZoneAvailability() {
   const auto palettes = UI::createHardcodedPalettes();
-  require(palettes.size() == 5, "Expected 5 hardcoded palettes");
+  require(palettes.size() == 6, "Expected 6 hardcoded palettes");
 
   std::unordered_set<std::string> ids;
   for (const auto &p : palettes) {
     ids.insert(std::string(p->id()));
   }
   for (const char *expected :
-       {"all_items", "house", "waypoint", "zone", "town"}) {
+       {"all_items", "all_brushes", "house", "waypoint", "zone", "town"}) {
     require(ids.contains(expected),
             std::string("Missing hardcoded palette: ") + expected);
   }
+
+  const auto descs = UI::getHardcodedPaletteDescriptors();
+  require(descs.size() == palettes.size(),
+          "Hardcoded palette descriptors count mismatch");
 
   Domain::ChunkedMap noZonesMap;
   Domain::MapFormatProfile noZoneProfile;
@@ -263,6 +268,10 @@ int main() {
   try {
     testHardcodedPaletteRegistryAndZoneAvailability();
     testPaletteWindowManagerMultiInstanceAndPersistence();
+    AllBrushesTestUtil::testAllBrushesCatalogXmlOnlyAndStubFiltering();
+    AllBrushesTestUtil::testAllBrushesShowUnassignedFilter();
+    AllBrushesTestUtil::testBrushRegistryClearMaterialsPreservesExternalBrushes();
+    AllBrushesTestUtil::testJumpToBrushXmlPriorityAndAllBrushesFallback();
     PaletteHardcodedTestUtil::testMultiWindowSavePrecedence();
     PaletteHardcodedTestUtil::testTabSwitchEndToEnd();
     PaletteHardcodedTestUtil::testZonePaletteOnActivated();

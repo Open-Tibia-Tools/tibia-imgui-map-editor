@@ -77,6 +77,7 @@ void PaletteWindow::initialize(
       });
 
   initialized_ = true;
+  sessionUnbound_ = false;
   ensureValidSelection();
 }
 
@@ -84,7 +85,8 @@ void PaletteWindow::setBrushRegistry(
     const Brushes::BrushRegistry *brushRegistry) {
   brushRegistry_ = brushRegistry;
   hardcodedCtx_.brushRegistry =
-      const_cast<Brushes::BrushRegistry *>(brushRegistry);
+      sessionUnbound_ ? nullptr
+                      : const_cast<Brushes::BrushRegistry *>(brushRegistry);
   gridWidget_.setBrushRegistry(brushRegistry);
 }
 
@@ -100,8 +102,10 @@ void PaletteWindow::setHardcodedContext(const HardcodedPaletteContext &ctx) {
   if (!hardcodedCtx_.clientData) hardcodedCtx_.clientData = clientData_;
   if (!hardcodedCtx_.spriteManager) hardcodedCtx_.spriteManager = spriteManager_;
   if (!hardcodedCtx_.brushController) hardcodedCtx_.brushController = brushController_;
-  if (!hardcodedCtx_.brushRegistry)
-    hardcodedCtx_.brushRegistry = const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+  if (!hardcodedCtx_.brushRegistry && !sessionUnbound_) {
+    hardcodedCtx_.brushRegistry =
+        const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+  }
   if (!hardcodedCtx_.appSettings) hardcodedCtx_.appSettings = appSettings_;
   if (!hardcodedCtx_.technicalItems) hardcodedCtx_.technicalItems = technicalItems_;
   ensureValidSelection();
@@ -122,6 +126,7 @@ void PaletteWindow::setCrossPaletteBrushes(
 }
 
 void PaletteWindow::clearSessionPointers() {
+  sessionUnbound_ = true;
   clientData_ = nullptr;
   spriteManager_ = nullptr;
   palette_ = nullptr;
@@ -129,6 +134,7 @@ void PaletteWindow::clearSessionPointers() {
   hardcodedCtx_.history = nullptr;
   hardcodedCtx_.clientData = nullptr;
   hardcodedCtx_.spriteManager = nullptr;
+  hardcodedCtx_.brushRegistry = nullptr;
   for (auto &hp : hardcodedPalettes_) {
     hp->onSessionUnbound();
   }
@@ -285,6 +291,18 @@ void PaletteWindow::handleJumpToTileset(const std::string &tilesetName,
 
 void PaletteWindow::jumpToBrush(const std::string &tilesetName,
                                 const Brushes::IBrush *brush) {
+  if (!activeHardcodedId_.empty()) {
+    if (auto *hp = findHardcoded(activeHardcodedId_);
+        hp && brush && hp->jumpToBrush(hardcodedCtx_, brush)) {
+      syncedActiveBrush_ = brush;
+      if (brushController_) {
+        brushController_->setBrush(const_cast<Brushes::IBrush *>(brush));
+      }
+      focusRequested_ = true;
+    }
+    return;
+  }
+
   gridWidget_.clearFilter();
   bool switched = false;
   if (!tilesetName.empty()) {

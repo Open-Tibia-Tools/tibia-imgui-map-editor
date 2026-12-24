@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 namespace MapEditor {
 
@@ -26,6 +27,7 @@ struct AppSettings;
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
+class IBrush;
 } // namespace Brushes
 
 namespace UI {
@@ -42,6 +44,9 @@ struct HardcodedPaletteContext {
   Services::AppSettings *appSettings = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;
   ZonePanelRegistry *zonePanelRegistry = nullptr;
+  const std::unordered_set<const Brushes::IBrush *> *assignedTilesetBrushes =
+      nullptr;
+  uint64_t assignedTilesetBrushesVersion = 0;
   std::function<void()> onSettingsChanged;
   std::function<void(const Domain::Position &)> onNavigateToPosition;
   std::function<void(uint32_t)> onActiveHouseChanged;
@@ -83,6 +88,10 @@ public:
   }
   virtual void renderFooter(const HardcodedPaletteContext & /*ctx*/) {}
   virtual void renderModals(const HardcodedPaletteContext & /*ctx*/) {}
+  virtual bool jumpToBrush(const HardcodedPaletteContext & /*ctx*/,
+                           const Brushes::IBrush * /*brush*/) {
+    return false;
+  }
 };
 
 } // namespace UI

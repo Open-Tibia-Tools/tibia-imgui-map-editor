@@ -221,12 +221,31 @@ void PaletteToolbar::renderActionButtonsRow(Services::AppSettings &settings,
   // 8. Filter all tilesets and palettes (omitted on single-pool views like All items)
   if (options.showFilterAll) {
     placeNextButton();
+    bool &filterAllFlag = options.filterAllOverride
+                              ? *options.filterAllOverride
+                              : settings.paletteFilterAll;
+    const char *filterAllTip = options.filterAllTooltip
+                                   ? options.filterAllTooltip
+                                   : "Filter all tilesets and palettes";
     if (Utils::RenderSquareIconButton("filter_all", ICON_FA_FILTER,
-                                      "Filter all tilesets and palettes",
-                                      settings.paletteFilterAll, false,
+                                      filterAllTip, filterAllFlag, false,
                                       SemanticColors::INFO, btnSize)) {
-      settings.paletteFilterAll = !settings.paletteFilterAll;
-      result.settingsChanged = true;
+      filterAllFlag = !filterAllFlag;
+      if (!options.filterAllOverride) {
+        result.settingsChanged = true;
+      }
+      result.filterChanged = true;
+    }
+  }
+
+  // 9. Optional "Show unassigned" toggle (shown only on All brushes palette)
+  if (options.showUnassignedToggle) {
+    placeNextButton();
+    if (Utils::RenderSquareIconButton(
+            "show_unassigned", ICON_FA_BOX_OPEN,
+            "Show unassigned brushes (not in any XML tileset)",
+            options.unassignedOnly, false, SemanticColors::INFO, btnSize)) {
+      result.unassignedToggled = true;
       result.filterChanged = true;
     }
   }
@@ -279,10 +298,17 @@ void PaletteToolbar::renderSearchRow(Services::AppSettings &settings,
       result.filterChanged = true;
       result.filterCleared = true;
     }
-    if (options.showFilterAll && settings.paletteFilterAll) {
-      settings.paletteFilterAll = false;
-      result.settingsChanged = true;
-      result.filterChanged = true;
+    if (options.showFilterAll) {
+      bool &filterAllFlag = options.filterAllOverride
+                                ? *options.filterAllOverride
+                                : settings.paletteFilterAll;
+      if (filterAllFlag) {
+        filterAllFlag = false;
+        if (!options.filterAllOverride) {
+          result.settingsChanged = true;
+        }
+        result.filterChanged = true;
+      }
     }
   }
 

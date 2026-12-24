@@ -437,6 +437,7 @@ set(UI_SOURCES
     UI/Helpers/BrushTooltipGrids.cpp
     UI/Helpers/BrushTooltipCollector.cpp
     UI/Helpers/BrushTooltipLayout.cpp
+    UI/Helpers/AllBrushesModel.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
     UI/Core/ThemeDark.cpp
@@ -479,6 +480,7 @@ set(UI_SOURCES
     UI/Windows/PaletteWindowRender.cpp
     UI/Windows/PaletteWindowManager.cpp
     UI/Windows/Palettes/AllItemsPaletteView.cpp
+    UI/Windows/Palettes/AllBrushesPaletteView.cpp
     UI/Windows/Palettes/ZonePaletteView.cpp
     UI/Windows/Palettes/HousePaletteView.cpp
     UI/Windows/Palettes/HousePaletteViewFooter.cpp

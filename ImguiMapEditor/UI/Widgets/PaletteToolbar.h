@@ -17,6 +17,7 @@ struct PaletteToolbarResult {
   bool filterCleared = false;
   bool settingsChanged = false;
   bool submitFirstMatch = false;
+  bool unassignedToggled = false;
 };
 
 /**
@@ -32,13 +33,18 @@ struct PaletteToolbarResult {
  *   6. Decay markers toggle
  *   7. Grid spacing popup (Compact 2px / Normal 4px / Relaxed 6px)
  *   8. Filter all tilesets and palettes toggle
+ *   9. Show unassigned brushes toggle (optional, All brushes palette only)
  * Row 2:
  *   Search input with budgeted clear button.
  */
 struct PaletteToolbarOptions {
   bool showFilterAll = true;
+  const char *filterAllTooltip = nullptr;
+  bool *filterAllOverride = nullptr;
   const char *searchHint = nullptr;
   const char *searchTooltip = nullptr;
+  bool showUnassignedToggle = false;
+  bool unassignedOnly = false;
 };
 
 class PaletteToolbar {

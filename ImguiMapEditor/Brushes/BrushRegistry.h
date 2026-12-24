@@ -115,12 +115,22 @@ public:
   void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const;
 
   /**
-   * Clear all brushes from the registry.
+   * Clear all brushes from the registry (including external brushes).
    */
   void clear();
 
+  /**
+   * Clear loaded XML/material brushes and bindings while preserving externally
+   * owned built-in brushes registered by BrushController.
+   */
+  void clearMaterials();
+
   [[nodiscard]] uint64_t getMutationEpoch() const noexcept {
     return brush_mutation_epoch_;
+  }
+
+  [[nodiscard]] uint64_t getNamedBrushEpoch() const noexcept {
+    return named_brush_epoch_;
   }
 
   [[nodiscard]] uint64_t getClearEpoch() const noexcept {
@@ -128,6 +138,7 @@ public:
   }
 
   std::vector<IBrush *> getAllBrushes() const;
+  [[nodiscard]] std::vector<IBrush *> getNamedBrushes() const;
 
 private:
   static std::string normalizeKey(const std::string &value);
@@ -158,6 +169,7 @@ private:
       duplicate_brush_aliases_;
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
+  uint64_t named_brush_epoch_ = 1;
   uint64_t brush_clear_epoch_ = 1;
   Services::ClientDataService *clientData_ = nullptr;
   std::mt19937 rng_;

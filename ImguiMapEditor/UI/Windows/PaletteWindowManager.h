@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace MapEditor {
@@ -149,10 +150,12 @@ private:
   Domain::Palette::PaletteRegistry *paletteRegistry_ = nullptr;
 
   std::vector<PaletteCrossBrushEntry> crossPaletteBrushes_;
+  std::unordered_set<const Brushes::IBrush *> assignedTilesetBrushes_;
   uint64_t crossPaletteVersion_ = 0;
 
   bool renderingWindows_ = false;
   bool stateRestored_ = false;
+  bool sessionUnbound_ = false;
   uint32_t nextWindowId_ = 1;
   uint32_t activeWindowId_ = 1;
   std::optional<PendingJump> pendingJump_;

@@ -28,13 +28,12 @@ void TilesetGridWidget::initialize(
     Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager,
     Brushes::BrushController *brushController,
-    Domain::Tileset::TilesetRegistry &tilesetRegistry,
+    Domain::Tileset::TilesetRegistry & /*tilesetRegistry*/,
     Services::AppSettings *appSettings,
     const Brushes::BrushRegistry *brushRegistry) {
   clientData_ = clientData;
   spriteManager_ = spriteManager;
   brushController_ = brushController;
-  tilesetRegistry_ = &tilesetRegistry;
   if (appSettings) {
     appSettings_ = appSettings;
   }
@@ -43,6 +42,32 @@ void TilesetGridWidget::initialize(
   }
   tooltipCard_.reset();
   model_.invalidateDecayCache();
+}
+
+void TilesetGridWidget::bindStandaloneContext(
+    Services::ClientDataService *clientData,
+    Services::SpriteManager *spriteManager,
+    Brushes::BrushController *brushController,
+    Services::AppSettings *appSettings,
+    const Brushes::BrushRegistry *brushRegistry,
+    const Services::TechnicalItemRegistry *technicalItems) {
+  const bool clientChanged = (clientData_ != clientData);
+  const bool registryChanged = (brushRegistry_ != brushRegistry);
+  clientData_ = clientData;
+  spriteManager_ = spriteManager;
+  brushController_ = brushController;
+  if (appSettings) {
+    appSettings_ = appSettings;
+  }
+  brushRegistry_ = brushRegistry;
+  technicalItems_ = technicalItems;
+  if (clientChanged) {
+    model_.invalidateDecayCache();
+  }
+  if (clientChanged || registryChanged) {
+    tooltipCard_.reset();
+    model_.markDirty();
+  }
 }
 
 void TilesetGridWidget::setBrushRegistry(
@@ -127,8 +152,9 @@ bool TilesetGridWidget::hasActiveFilter() const noexcept {
 }
 
 bool TilesetGridWidget::isGlobalFilterActive() const noexcept {
-  return effectiveSettings().paletteFilterAll && hasActiveFilter() &&
-         !crossPaletteBrushes_.empty();
+  const bool filterAll =
+      localFilterAll_ ? *localFilterAll_ : effectiveSettings().paletteFilterAll;
+  return filterAll && hasActiveFilter() && !crossPaletteBrushes_.empty();
 }
 
 void TilesetGridWidget::clearFilter() {
@@ -172,8 +198,10 @@ void TilesetGridWidget::selectBrush(const Brushes::IBrush *brush, bool scrollTo,
 PaletteGridInputs TilesetGridWidget::buildModelInputs() const noexcept {
   const auto &settings = effectiveSettings();
   const std::string_view filterView(filterBuffer_);
+  const bool filterAll =
+      localFilterAll_ ? *localFilterAll_ : settings.paletteFilterAll;
   const bool globalSearch =
-      settings.paletteFilterAll && !trimAsciiWhitespace(filterView).empty() &&
+      filterAll && !trimAsciiWhitespace(filterView).empty() &&
       !crossPaletteBrushes_.empty();
 
   return PaletteGridInputs{
@@ -312,9 +340,15 @@ void TilesetGridWidget::render() {
 }
 
 void TilesetGridWidget::renderControlsOnly(bool /*vertical*/) {
+  (void)renderControlsWithOptions(PaletteToolbarOptions{}, "PaletteToolbar");
+}
+
+PaletteToolbarResult TilesetGridWidget::renderControlsWithOptions(
+    const PaletteToolbarOptions &options, const char *idScope) {
   Services::AppSettings &settings = effectiveSettings();
-  const PaletteToolbarResult res = toolbar_.render(
-      settings, filterBuffer_, sizeof(filterBuffer_), "PaletteToolbar");
+  const PaletteToolbarResult res =
+      toolbar_.render(settings, filterBuffer_, sizeof(filterBuffer_), idScope,
+                      options);
 
   if (res.filterChanged || res.filterCleared) {
     tooltipCard_.reset();
@@ -333,6 +367,7 @@ void TilesetGridWidget::renderControlsOnly(bool /*vertical*/) {
       jumpToEntry(*first);
     }
   }
+  return res;
 }
 
 void TilesetGridWidget::renderGridOnly() {

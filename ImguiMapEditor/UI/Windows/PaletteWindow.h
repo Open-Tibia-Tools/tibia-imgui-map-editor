@@ -36,7 +36,7 @@ namespace UI {
  * Unified dockable PaletteWindow (Redux 1:1 + native ImGui docking).
  * Each instance has a stable ImGui ID (`###PaletteWindow_<id>`) and a top
  * palette switcher combo covering all dynamic XML palettes and all active
- * hardcoded palettes (All items, House, Waypoint, Zone, Town).
+ * hardcoded palettes (All items, All brushes, House, Waypoint, Zone, Town).
  */
 class PaletteWindow {
 public:
@@ -115,6 +115,7 @@ private:
   Domain::Palette::Palette *palette_ = nullptr;
   bool visible_ = false;
   bool initialized_ = false;
+  bool sessionUnbound_ = false;
   bool focusRequested_ = false;
   bool wasFocusedThisFrame_ = false;
 

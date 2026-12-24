@@ -1,0 +1,387 @@
+#pragma once
+
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Data/DoodadAlternative.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/DoodadBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/TableBrush.h"
+#include "Brushes/Types/WallBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
+#include "Domain/Outfit.h"
+#include "Domain/Palette/Palette.h"
+#include "Domain/Tileset/Tileset.h"
+#include "Domain/Tileset/TilesetRegistry.h"
+#include "Services/AppSettings.h"
+#include "UI/Helpers/AllBrushesModel.h"
+#include "UI/Windows/PaletteWindow.h"
+#include "UI/Windows/PaletteWindowManager.h"
+#include "UI/Windows/Palettes/AllBrushesPaletteView.h"
+
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <unordered_set>
+
+namespace MapEditor::UI {
+
+struct AllBrushesPaletteViewTestAccess {
+  static bool isUnassignedOnly(const AllBrushesPaletteView &view) noexcept {
+    return view.unassignedOnly_;
+  }
+  static void setUnassignedOnly(AllBrushesPaletteView &view,
+                                bool unassignedOnly) noexcept {
+    view.unassignedOnly_ = unassignedOnly;
+  }
+  static Brushes::BrushType
+  getSelectedType(const AllBrushesPaletteView &view) noexcept {
+    return view.selectedType_;
+  }
+};
+
+} // namespace MapEditor::UI
+
+namespace AllBrushesTestUtil {
+
+using namespace MapEditor;
+using namespace MapEditor::Brushes;
+
+inline void requireCheck(bool cond, const std::string &msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
+  BrushRegistry reg;
+  BrushController bc;
+  bc.setBrushRegistry(&reg); // Registers Flag, Door, Spawn, House, Eraser, etc.
+
+  const uint64_t epochAfterExt = reg.getNamedBrushEpoch();
+
+  // Add one usable brush of each of the 7 XML brush types.
+  auto ground = std::make_unique<GroundBrush>("grass", 4526, reg);
+  ground->addGroundItem(4526, 100);
+  IBrush *groundPtr = ground.get();
+  reg.addBrush(std::move(ground));
+
+  // Empty forward-declaration stub (e.g., "icy mountain") must be filtered out.
+  auto stubGround = std::make_unique<GroundBrush>("icy mountain", 0, reg);
+  IBrush *stubPtr = stubGround.get();
+  reg.addBrush(std::move(stubGround));
+
+  auto wall = std::make_unique<WallBrush>("stone wall", 1025, reg);
+  wall->addWallItem(WallAlign::Horizontal, 1025, 10);
+  IBrush *wallPtr = wall.get();
+  reg.addBrush(std::move(wall));
+
+  auto wallDeco = std::make_unique<WallDecorationBrush>("plant wall", 1050, reg);
+  wallDeco->addWallItem(WallAlign::Horizontal, 1050, 10);
+  IBrush *wallDecoPtr = wallDeco.get();
+  reg.addBrush(std::move(wallDeco));
+
+  auto doodad = std::make_unique<DoodadBrush>("pine tree", 2700, reg, false);
+  DoodadAlternative alt;
+  alt.addSingleItem(SingleItem{.itemId = 2700, .chance = 10});
+  doodad->addAlternative(std::move(alt));
+  IBrush *doodadPtr = doodad.get();
+  reg.addBrush(std::move(doodad));
+
+  auto table = std::make_unique<TableBrush>("wooden table", 1614, reg);
+  table->addAlignedItem(TableAlign::Alone, 1614, 10);
+  IBrush *tablePtr = table.get();
+  reg.addBrush(std::move(table));
+
+  auto carpet = std::make_unique<CarpetBrush>("red carpet", 1790, reg);
+  carpet->addAlignedItem(EdgeType::Center, 1790, 10);
+  IBrush *carpetPtr = carpet.get();
+  reg.addBrush(std::move(carpet));
+
+  Domain::Outfit dragonOutfit{};
+  dragonOutfit.lookType = 34;
+  auto creature = std::make_unique<CreatureBrush>("Dragon", dragonOutfit, false);
+  IBrush *creaturePtr = creature.get();
+  reg.addBrush(std::move(creature));
+
+  const uint64_t epochBeforeRaw = reg.getNamedBrushEpoch();
+  requireCheck(epochBeforeRaw > epochAfterExt,
+               "addBrush must advance getNamedBrushEpoch()");
+
+  // Lazy RAW & placeholder brushes must NOT advance getNamedBrushEpoch() or enter catalog.
+  IBrush *rawPtr = reg.getOrCreateRAWBrush(4526);
+  IBrush *placeholderPtr = reg.getOrCreatePlaceholderBrush("missing_brush");
+  requireCheck(rawPtr != nullptr && placeholderPtr != nullptr,
+               "Expected RAW and placeholder brushes");
+  requireCheck(reg.getNamedBrushEpoch() == epochBeforeRaw,
+               "getOrCreateRAWBrush/Placeholder must NOT bump getNamedBrushEpoch()");
+
+  const UI::AllBrushesCatalog cat =
+      UI::buildAllBrushesCatalog(&reg, nullptr, false);
+  requireCheck(cat.buckets.size() == 7,
+               "Expected all 7 XML brush buckets, got " +
+                   std::to_string(cat.buckets.size()));
+  requireCheck(cat.totalBrushes == 7 && cat.totalUnassigned == 7,
+               "Expected exactly 7 usable XML brushes (stub, raw, placeholder, technical excluded)");
+
+  const std::array<std::pair<BrushType, IBrush *>, 7> expected{{
+      {BrushType::Ground, groundPtr},
+      {BrushType::Wall, wallPtr},
+      {BrushType::WallDecoration, wallDecoPtr},
+      {BrushType::Doodad, doodadPtr},
+      {BrushType::Table, tablePtr},
+      {BrushType::Carpet, carpetPtr},
+      {BrushType::Creature, creaturePtr},
+  }};
+
+  for (size_t i = 0; i < expected.size(); ++i) {
+    requireCheck(cat.buckets[i].type == expected[i].first,
+                 "Unexpected bucket order at index " + std::to_string(i));
+    requireCheck(cat.buckets[i].tileset != nullptr &&
+                     cat.buckets[i].tileset->size() == 1 &&
+                     cat.buckets[i].tileset->getBrushes()[0] == expected[i].second,
+                 "Bucket content mismatch at index " + std::to_string(i));
+  }
+  requireCheck(!UI::isUsableXmlBrush(stubPtr),
+               "Empty ground stub must not be marked usable");
+  requireCheck(!UI::isXmlCatalogBrushType(BrushType::Raw) &&
+                   !UI::isXmlCatalogBrushType(BrushType::Flag) &&
+                   !UI::isXmlCatalogBrushType(BrushType::Door) &&
+                   !UI::isXmlCatalogBrushType(BrushType::Spawn) &&
+                   !UI::isXmlCatalogBrushType(BrushType::House) &&
+                   !UI::isXmlCatalogBrushType(BrushType::Eraser),
+               "Technical/RAW brush types must be excluded from XML catalog");
+
+  std::cout << "[PASS] AllBrushes catalog XML-only grouping & stub filtering\n";
+}
+
+inline void testAllBrushesShowUnassignedFilter() {
+  BrushRegistry reg;
+
+  auto gAssigned = std::make_unique<GroundBrush>("grass", 4526, reg);
+  gAssigned->addGroundItem(4526, 100);
+  IBrush *gAssignedPtr = gAssigned.get();
+  reg.addBrush(std::move(gAssigned));
+
+  auto gOrphan = std::make_unique<GroundBrush>("orphan grass", 4527, reg);
+  gOrphan->addGroundItem(4527, 100);
+  IBrush *gOrphanPtr = gOrphan.get();
+  reg.addBrush(std::move(gOrphan));
+
+  auto tAssigned = std::make_unique<TableBrush>("table A", 1614, reg);
+  tAssigned->addAlignedItem(TableAlign::Alone, 1614, 10);
+  IBrush *tAssignedPtr = tAssigned.get();
+  reg.addBrush(std::move(tAssigned));
+
+  std::unordered_set<const IBrush *> assigned{gAssignedPtr, tAssignedPtr};
+
+  const auto allCat = UI::buildAllBrushesCatalog(&reg, &assigned, false);
+  requireCheck(allCat.buckets.size() == 2 && allCat.totalBrushes == 3 &&
+                   allCat.totalUnassigned == 1 &&
+                   allCat.crossEntries.size() == 3,
+               "Full catalog totals mismatch");
+
+  const auto unassignedCat = UI::buildAllBrushesCatalog(&reg, &assigned, true);
+  requireCheck(unassignedCat.buckets.size() == 2 &&
+                   unassignedCat.totalBrushes == 3 &&
+                   unassignedCat.totalUnassigned == 1,
+               "Unassigned catalog totals mismatch");
+  requireCheck(unassignedCat.buckets[0].type == BrushType::Ground &&
+                   unassignedCat.buckets[0].tileset->size() == 1 &&
+                   unassignedCat.buckets[0].tileset->getBrushes()[0] == gOrphanPtr &&
+                   unassignedCat.buckets[0].unassignedCount == 1,
+               "Ground unassigned filter should keep only orphan grass");
+  requireCheck(unassignedCat.buckets[1].type == BrushType::Table &&
+                   unassignedCat.buckets[1].tileset->isEmpty() &&
+                   unassignedCat.buckets[1].unassignedCount == 0,
+               "Table unassigned filter should show 0 brushes when all are assigned");
+  requireCheck(unassignedCat.crossEntries.size() == 1 &&
+                   unassignedCat.crossEntries[0].brush == gOrphanPtr &&
+                   unassignedCat.crossEntries[0].paletteName == "All brushes",
+               "Unassigned crossEntries must include only unassigned brushes with human-readable paletteName");
+
+  std::cout << "[PASS] AllBrushes 'Show unassigned' filter\n";
+}
+
+inline void testBrushRegistryClearMaterialsPreservesExternalBrushes() {
+  BrushRegistry reg;
+  BrushController bc;
+  bc.setBrushRegistry(&reg);
+
+  auto g = std::make_unique<GroundBrush>("grass", 4526, reg);
+  g->addGroundItem(4526, 100);
+  reg.addBrush(std::move(g));
+  requireCheck(reg.getOrCreateRAWBrush(4526) != nullptr,
+               "Expected RAW brush before clearMaterials");
+
+  const uint64_t clearEpochBefore = reg.getClearEpoch();
+  const uint64_t namedEpochBefore = reg.getNamedBrushEpoch();
+
+  reg.clearMaterials();
+
+  requireCheck(reg.getClearEpoch() == clearEpochBefore + 1,
+               "clearMaterials must advance clear epoch");
+  requireCheck(reg.getNamedBrushEpoch() > namedEpochBefore,
+               "clearMaterials must advance named brush epoch");
+  requireCheck(reg.getNamedBrushes().empty(),
+               "clearMaterials must clear XML named brushes");
+  requireCheck(reg.getBrush("grass") == nullptr,
+               "clearMaterials must remove old named brush lookup");
+
+  for (IBrush *ext : std::initializer_list<IBrush *>{
+           bc.getPZBrush(), bc.getNoPvpBrush(), bc.getNoLogoutBrush(),
+           bc.getPvpZoneBrush(), bc.getSpawnBrush(), bc.getEraserBrush(),
+           bc.getOptionalBorderBrush(), bc.getHouseBrush(),
+           bc.getHouseExitBrush(), bc.getWaypointBrush(),
+           bc.getTownTempleBrush(), bc.getZoneBrush(),
+           bc.getNormalDoorBrush(), bc.getLockedDoorBrush()}) {
+    requireCheck(ext != nullptr, "External brush pointer null");
+    const BrushId id = reg.getBrushId(ext);
+    requireCheck(id != InvalidBrushId && reg.getBrushById(id) == ext,
+                 "External brush lost its BrushRegistry ID after clearMaterials(): " +
+                     ext->getName());
+  }
+
+  std::cout << "[PASS] BrushRegistry::clearMaterials preserves external brushes\n";
+}
+
+inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
+  BrushRegistry reg;
+  BrushController bc;
+  bc.setBrushRegistry(&reg);
+
+  auto assignedGround = std::make_unique<GroundBrush>("grass", 4526, reg);
+  assignedGround->addGroundItem(4526, 100);
+  IBrush *assignedPtr = assignedGround.get();
+  reg.addBrush(std::move(assignedGround));
+
+  auto orphanWall = std::make_unique<WallBrush>("orphan wall", 1025, reg);
+  orphanWall->addWallItem(WallAlign::Horizontal, 1025, 10);
+  IBrush *orphanPtr = orphanWall.get();
+  reg.addBrush(std::move(orphanWall));
+
+  auto stubGround = std::make_unique<GroundBrush>("icy mountain", 0, reg);
+  IBrush *stubPtr = stubGround.get();
+  reg.addBrush(std::move(stubGround));
+
+  Domain::Tileset::TilesetRegistry tilesetReg;
+  auto natureTs = std::make_unique<Domain::Tileset::Tileset>("Nature");
+  natureTs->addBrush(assignedPtr);
+  Domain::Tileset::Tileset *naturePtr = natureTs.get();
+  tilesetReg.registerTileset(std::move(natureTs));
+
+  Domain::Palette::PaletteRegistry paletteReg;
+  auto terrainPal = std::make_unique<Domain::Palette::Palette>("Terrain");
+  terrainPal->addTileset(naturePtr);
+  paletteReg.registerPalette(std::move(terrainPal));
+
+  Services::AppSettings settings;
+  UI::PaletteWindowManager pwm;
+  pwm.setAppSettings(&settings);
+  pwm.initialize(nullptr, nullptr, &bc, tilesetReg, paletteReg, &settings, &reg);
+  pwm.createNewPaletteWindow("Terrain");
+
+  // 1) Brush present in XML palette -> stays on Terrain, NOT All brushes.
+  pwm.jumpToBrush("", "", assignedPtr);
+  requireCheck(pwm.isPaletteWindowVisible("Terrain") &&
+                   !pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "XML-assigned brush must jump to XML palette, not All brushes");
+
+  // 2) Orphan XML brush (not in any XML tileset) -> falls back to hardcoded:all_brushes.
+  pwm.jumpToBrush("", "", orphanPtr);
+  requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "Orphan XML brush must fall back to hardcoded:all_brushes");
+  requireCheck(bc.getCurrentBrush() == orphanPtr,
+               "Fallback jump must keep orphan brush active");
+
+  // 3) Jumping back to assigned XML brush switches back to Terrain.
+  pwm.jumpToBrush("", "", assignedPtr);
+  requireCheck(pwm.isPaletteWindowVisible("Terrain") &&
+                   !pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "Assigned XML brush must return to Terrain palette");
+
+  // 4) Technical brush (FlagBrush) and empty stub must NOT fall back to hardcoded:all_brushes.
+  pwm.jumpToBrush("", "", bc.getPZBrush());
+  requireCheck(pwm.isPaletteWindowVisible("Terrain") &&
+                   !pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "Technical FlagBrush must not jump to hardcoded:all_brushes");
+  pwm.jumpToBrush("", "", stubPtr);
+  requireCheck(pwm.isPaletteWindowVisible("Terrain") &&
+                   !pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "Empty XML stub brush must not jump to hardcoded:all_brushes");
+
+  // 5) Direct AllBrushesPaletteView::jumpToBrush:
+  //    - fails cleanly on stub (early exit) AND on usable-but-unregistered brush (relax+restore)
+  //    - keeps unassignedOnly when jumping to orphan, relaxes only on valid assigned hit
+  UI::AllBrushesPaletteView view;
+  std::unordered_set<const IBrush *> assignedSet{assignedPtr};
+  UI::HardcodedPaletteContext ctx;
+  ctx.brushRegistry = &reg;
+  ctx.brushController = &bc;
+  ctx.appSettings = &settings;
+  ctx.assignedTilesetBrushes = &assignedSet;
+  ctx.assignedTilesetBrushesVersion = 1;
+
+  GroundBrush unregisteredGround("unregistered grass", 4528, reg);
+  unregisteredGround.addGroundItem(4528, 100);
+
+  UI::AllBrushesPaletteViewTestAccess::setUnassignedOnly(view, true);
+  requireCheck(
+      !view.jumpToBrush(ctx, stubPtr) &&
+          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      "Failed jumpToBrush on stub must preserve unassignedOnly=true");
+  requireCheck(
+      !view.jumpToBrush(ctx, &unregisteredGround) &&
+          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      "Failed jumpToBrush on unregistered usable brush must restore unassignedOnly=true");
+  requireCheck(
+      view.jumpToBrush(ctx, orphanPtr) &&
+          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
+              BrushType::Wall &&
+          UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      "jumpToBrush to unassigned orphan wall must keep unassignedOnly and select Wall");
+  requireCheck(
+      view.jumpToBrush(ctx, assignedPtr) &&
+          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
+              BrushType::Ground &&
+          !UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
+      "jumpToBrush to assigned brush while unassignedOnly=true must relax filter and select Ground");
+
+  // 6) PaletteWindow::jumpToBrush failure guard + unbindSession() + re-bind round-trip.
+  pwm.jumpToBrush("", "", orphanPtr);
+  requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "Expected window on hardcoded:all_brushes");
+  auto *activeWin =
+      UI::PaletteWindowManagerTestAccess::findWindowById(pwm, pwm.getActiveWindowId());
+  requireCheck(activeWin != nullptr, "Expected active PaletteWindow");
+
+  bc.setBrush(nullptr);
+  activeWin->jumpToBrush("", stubPtr);
+  requireCheck(bc.getCurrentBrush() == nullptr,
+               "Failed PaletteWindow::jumpToBrush on stub must not mutate active brush");
+
+  pwm.unbindSession();
+  pwm.setAppSettings(&settings, {});
+  pwm.setNotifyCallback({});
+  bc.setBrush(nullptr);
+  activeWin->jumpToBrush("", orphanPtr);
+  requireCheck(bc.getCurrentBrush() == nullptr,
+               "After unbindSession() and setter pushes, hardcodedCtx_.brushRegistry must stay cleared so jumpToBrush fails");
+
+  activeWin->selectDynamicPalette("Terrain");
+  pwm.jumpToBrush("", "", orphanPtr);
+  requireCheck(!pwm.isPaletteWindowVisible("hardcoded:all_brushes"),
+               "While unbound, executeJumpToBrush must not switch onto hardcoded:all_brushes");
+
+  pwm.initialize(nullptr, nullptr, &bc, tilesetReg, paletteReg, &settings, nullptr);
+  pwm.jumpToBrush("", "", orphanPtr);
+  requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_brushes") &&
+                   bc.getCurrentBrush() == orphanPtr,
+               "After re-binding via initialize(), fallback jump to hardcoded:all_brushes must work again");
+
+  std::cout << "[PASS] PPM jumpToBrush XML priority & All brushes fallback\n";
+}
+
+} // namespace AllBrushesTestUtil
