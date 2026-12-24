@@ -1,7 +1,9 @@
 #include "ClipboardService.h"
 #include "Application/EditorSession.h"
+#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/BrushSystem.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -10,8 +12,11 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TileMetadataTransfer.h"
+#include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <unordered_map>
 
@@ -32,17 +37,83 @@ std::unordered_map<Domain::Position, TileEntityGroup> groupSelectionByTile(
   std::unordered_map<Domain::Position, TileEntityGroup> groups;
   groups.reserve(entries.size());
   for (const auto &entry : entries) {
-    if (!entry.isValid())
+    if (!entry.isValid()) {
       continue;
+    }
     auto &g = groups[entry.getPosition()];
     switch (entry.getType()) {
-    case EntityType::Ground: g.has_ground = true; break;
-    case EntityType::Item: g.item_indices.push_back(entry.getStackIndex()); break;
-    case EntityType::Creature: g.has_creature = true; break;
-    case EntityType::Spawn: g.has_spawn = true; break;
+    case EntityType::Ground:
+      g.has_ground = true;
+      break;
+    case EntityType::Item:
+      g.item_indices.push_back(entry.getStackIndex());
+      break;
+    case EntityType::Creature:
+      g.has_creature = true;
+      break;
+    case EntityType::Spawn:
+      g.has_spawn = true;
+      break;
     }
   }
   return groups;
+}
+
+bool isGroundTypedItem(const Domain::Item *item,
+                       const Services::ClientDataService *client) noexcept {
+  if (!item) {
+    return false;
+  }
+  const Domain::ItemType *type = item->getType();
+  if (!type && client) {
+    type = client->getItemTypeByServerId(item->getServerId());
+  }
+  return type && type->isGround();
+}
+
+bool hasCutBorderizableContent(
+    const Domain::ChunkedMap &map,
+    const std::unordered_map<Domain::Position, TileEntityGroup> &groups,
+    const ::MapEditor::Brushes::BrushRegistry *registry) {
+  const auto *client = registry ? registry->getClientDataService() : nullptr;
+  for (const auto &[pos, group] : groups) {
+    const Domain::Tile *tile = map.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+    if (group.has_ground && tile->hasGround()) {
+      return true;
+    }
+    for (uint32_t idx : group.item_indices) {
+      if (idx >= tile->getItemCount()) {
+        continue;
+      }
+      const Domain::Item *item = tile->getItem(idx);
+      if (!item) {
+        continue;
+      }
+      if (isGroundTypedItem(item, client)) {
+        return true;
+      }
+      if (!registry) {
+        continue;
+      }
+      const bool is_aligned =
+          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
+              item, *registry, ::MapEditor::Brushes::BrushType::Wall) !=
+              nullptr ||
+          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
+              item, *registry, ::MapEditor::Brushes::BrushType::Carpet) !=
+              nullptr ||
+          ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
+              item, *registry, ::MapEditor::Brushes::BrushType::Table) !=
+              nullptr;
+      if (is_aligned) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 } // namespace
@@ -57,8 +128,9 @@ size_t ClipboardService::copy(const EditorSession &session) {
 size_t ClipboardService::copy(
     const Domain::ChunkedMap *map,
     const Services::Selection::SelectionService &selection) {
-  if (!map || selection.isEmpty())
+  if (!map || selection.isEmpty()) {
     return 0;
+  }
 
   const Domain::Position origin = selection.getMinBound();
   auto groups = groupSelectionByTile(selection.getAllEntries());
@@ -70,8 +142,9 @@ size_t ClipboardService::copy(
 
   for (auto &[pos, group] : groups) {
     const Domain::Tile *src_tile = map->getTile(pos);
-    if (!src_tile)
+    if (!src_tile) {
       continue;
+    }
 
     auto partial_tile = std::make_unique<Domain::Tile>(pos);
 
@@ -96,8 +169,9 @@ size_t ClipboardService::copy(
 
       const size_t item_count = src_tile->getItemCount();
       for (uint32_t idx : group.item_indices) {
-        if (idx >= item_count)
+        if (idx >= item_count) {
           continue;
+        }
         if (const Domain::Item *item = src_tile->getItem(idx)) {
           const Domain::ItemType *type = item->getType();
           if (type && type->isGround() && !partial_tile->hasGround()) {
@@ -156,9 +230,26 @@ size_t ClipboardService::cut(
   std::vector<Domain::Position> local_affected;
   std::vector<Domain::Position> *affected_ptr =
       out_affected_tiles ? out_affected_tiles : &local_affected;
+
+  auto *map = session.getMap();
+  auto &selection = session.getSelectionService();
+  auto *bs = session.getBrushSystem();
+  CutOptions opts{};
+  if (map && bs && bs->getSettingsService().getAutoBorder()) {
+    opts.borderize_cut = true;
+    opts.brush_registry = &bs->getRegistry();
+    const auto *client = session.getClientData()
+                             ? session.getClientData()
+                             : bs->getRegistry().getClientDataService();
+    const bool selection_has_ground =
+        SelectionActions::selectionHasGround(*map, selection, client);
+    opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
+        *map, *bs, &session.getHistoryManager(), affected_ptr,
+        selection_has_ground);
+  }
+
   const size_t count =
-      cut(session.getMap(), session.getSelectionService(),
-          &session.getHistoryManager(), affected_ptr);
+      cut(map, selection, &session.getHistoryManager(), affected_ptr, opts);
   if (count > 0) {
     if (!affected_ptr->empty()) {
       session.notifyTilesMutated(*affected_ptr);
@@ -172,24 +263,36 @@ size_t ClipboardService::cut(
 size_t ClipboardService::cut(
     Domain::ChunkedMap *map, Services::Selection::SelectionService &selection,
     Domain::History::HistoryManager *history,
-    std::vector<Domain::Position> *out_affected_tiles) {
-  if (!map || selection.isEmpty())
+    std::vector<Domain::Position> *out_affected_tiles,
+    const CutOptions &options) {
+  if (!map || selection.isEmpty()) {
     return 0;
+  }
 
   const size_t copied_count = copy(map, selection);
-  if (copied_count == 0)
+  if (copied_count == 0) {
     return 0;
+  }
 
   auto groups = groupSelectionByTile(selection.getAllEntries());
-  if (groups.empty())
+  if (groups.empty()) {
     return 0;
+  }
+
+  const bool will_borderize =
+      options.borderize_cut && static_cast<bool>(options.on_borderize_tiles) &&
+      hasCutBorderizableContent(*map, groups, options.brush_registry);
 
   std::vector<Domain::Position> cut_ground_positions;
   if (history) {
     history->beginOperation("Cut Selection",
                             Domain::History::ActionType::Delete, &selection);
     for (const auto &[pos, group] : groups) {
-      history->recordTileBefore(pos, map->getTile(pos));
+      if (will_borderize) {
+        history->recordTileAndNeighborsBefore(map, pos);
+      } else {
+        history->recordTileBefore(pos, map->getTile(pos));
+      }
       if (group.has_ground) {
         if (const auto *t = map->getTile(pos); t && t->hasGround()) {
           cut_ground_positions.push_back(pos);
@@ -202,11 +305,14 @@ size_t ClipboardService::cut(
   }
 
   std::vector<Domain::Position> cleared_zones;
+  std::vector<Domain::Position> modified_positions;
+  modified_positions.reserve(groups.size());
   bool modified_any = false;
   for (auto &[pos, group] : groups) {
     Domain::Tile *tile = map->getTile(pos);
-    if (!tile)
+    if (!tile) {
       continue;
+    }
 
     bool tile_modified = false;
 
@@ -244,9 +350,7 @@ size_t ClipboardService::cut(
 
     if (tile_modified) {
       modified_any = true;
-      if (out_affected_tiles) {
-        out_affected_tiles->push_back(pos);
-      }
+      modified_positions.push_back(pos);
     }
   }
 
@@ -258,6 +362,10 @@ size_t ClipboardService::cut(
 
   selection.clear();
 
+  if (modified_any && will_borderize && !modified_positions.empty()) {
+    options.on_borderize_tiles(modified_positions);
+  }
+
   if (history) {
     if (modified_any) {
       history->endOperation(map, &selection);
@@ -266,13 +374,25 @@ size_t ClipboardService::cut(
     }
   }
 
+  if (out_affected_tiles && !modified_positions.empty()) {
+    if (will_borderize) {
+      Utils::appendNeighborhoodInBounds(*map, modified_positions,
+                                        *out_affected_tiles);
+    } else {
+      out_affected_tiles->insert(out_affected_tiles->end(),
+                                 modified_positions.begin(),
+                                 modified_positions.end());
+    }
+  }
+
   return copied_count;
 }
 
 size_t ClipboardService::paste(EditorSession &session,
                                const Domain::Position & /*target_pos*/) {
-  if (buffer_.empty())
+  if (buffer_.empty()) {
     return 0;
+  }
 
   session.startPaste(buffer_.getTiles(), false, buffer_.getZonePayload());
   return buffer_.size();

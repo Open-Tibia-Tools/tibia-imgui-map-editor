@@ -18,6 +18,13 @@ namespace MapEditor::Services::Map::Fill {
     const ::MapEditor::Brushes::BrushRegistry &registry,
     ::MapEditor::Brushes::BrushType brushType);
 
+[[nodiscard]] bool
+hasDrawableSurfaceItems(const ::MapEditor::Brushes::IBrush &brush) noexcept;
+
+[[nodiscard]] bool tileHasExactSurfaceBrush(
+    const Domain::Tile *tile, const ::MapEditor::Brushes::IBrush &brush,
+    const ::MapEditor::Brushes::BrushRegistry &registry);
+
 class CarpetTableFillStrategy final : public IFillStrategy {
 public:
   [[nodiscard]] bool

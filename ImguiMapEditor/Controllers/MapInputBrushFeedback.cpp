@@ -12,8 +12,6 @@
 #include "Domain/House.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -91,7 +89,9 @@ bool MapInputController::applySingleBrushClick(const Domain::Position &pos,
 
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
                                          EditorSession *session) {
-  if (!session) return;
+  if (!session) {
+    return;
+  }
 
   if (brush_controller_ && brush_controller_->hasBrush()) {
     const auto *brush = brush_controller_->getCurrentBrush();
@@ -99,8 +99,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
     const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
     const bool allow_non_draggable_erase =
         erase_mode && brush && brush->getType() == Brushes::BrushType::Doodad;
-    if (const auto *brush_chk = brush;
-        brush_chk && !brush_chk->isDraggable() && !allow_non_draggable_erase) {
+    if (brush && !brush->isDraggable() && !allow_non_draggable_erase) {
       applySingleBrushClick(pos, mods, session);
       return;
     }
@@ -150,17 +149,23 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
     }
     return;
   }
-  if (!session || !is_dragging_) return;
+  if (!session || !is_dragging_) {
+    return;
+  }
 
   is_dragging_ = false;
   auto &selection = session->getSelectionService();
   auto *map = session->getMap();
-  if (!map || selection.isEmpty()) return;
+  if (!map || selection.isEmpty()) {
+    return;
+  }
 
   const int32_t dx = pos.x - drag_start_pos_.x;
   const int32_t dy = pos.y - drag_start_pos_.y;
   const int16_t dz = static_cast<int16_t>(pos.z - drag_start_pos_.z);
-  if (dx == 0 && dy == 0 && dz == 0) return;
+  if (dx == 0 && dy == 0 && dz == 0) {
+    return;
+  }
 
   Brushes::BrushSystem *bs =
       brush_system_ ? brush_system_ : session->getBrushSystem();
@@ -174,32 +179,11 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
   opts.borderize_drag_threshold = settings_.borderize_drag_threshold;
   if (opts.borderize_drag) {
     const auto *client = client_data_ ? client_data_ : session->getClientData();
-    bool selection_has_ground = false;
-    for (const auto &entry : selection.getAllEntries()) {
-      if (entry.getType() == Domain::Selection::EntityType::Ground) {
-        selection_has_ground = true;
-        break;
-      }
-      if (entry.getType() == Domain::Selection::EntityType::Item) {
-        const Domain::Tile *tile = map->getTile(entry.getPosition());
-        const Domain::Item *item =
-            tile ? tile->getItem(entry.getStackIndex()) : nullptr;
-        if (!item) continue;
-        const Domain::ItemType *type = item->getType();
-        if (!type && client) {
-          type = client->getItemTypeByServerId(item->getServerId());
-        }
-        if (type && type->isGround()) {
-          selection_has_ground = true;
-          break;
-        }
-      }
-    }
-    opts.on_borderize_tiles = [map, bs, selection_has_ground](
-                                  const std::vector<Domain::Position> &t) {
-      SelectionActions::borderizeTiles(*map, *bs, t, nullptr, true, true,
-                                       selection_has_ground);
-    };
+    const bool selection_has_ground =
+        SelectionActions::selectionHasGround(*map, selection, client);
+    opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
+        *map, *bs, &session->getHistoryManager(), &affected_tiles,
+        selection_has_ground);
   }
   opts.out_affected_tiles = &affected_tiles;
 
@@ -236,7 +220,9 @@ void MapInputController::onMouseMove(const Domain::Position &pos,
 
 void MapInputController::clearMagicWandPreview() noexcept {
   wand_call_cache_key_.valid = false;
-  if (magic_wand_preview_cache_) magic_wand_preview_cache_->clear();
+  if (magic_wand_preview_cache_) {
+    magic_wand_preview_cache_->clear();
+  }
 }
 
 const MagicWandPreview *
@@ -350,8 +336,12 @@ void MapInputController::updateBucketPreview(
 void MapInputController::clearBucketPreview() noexcept {
   bucket_sel_cache_valid_ = false;
   bucket_sel_cache_positions_.clear();
-  if (bucket_preview_cache_) bucket_preview_cache_->clear();
-  if (brush_controller_) brush_controller_->clearBucketCursorHint();
+  if (bucket_preview_cache_) {
+    bucket_preview_cache_->clear();
+  }
+  if (brush_controller_) {
+    brush_controller_->clearBucketCursorHint();
+  }
 }
 
 const BucketPreviewData *

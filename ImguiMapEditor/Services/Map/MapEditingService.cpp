@@ -4,8 +4,6 @@
 #include <unordered_set>
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/GroundBrush.h"
-#include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -13,46 +11,19 @@
 #include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Services/Selection/SelectionService.h"
 #include "Services/Map/MapEditingMetadataHelper.h"
 #include "Services/Map/MapEditingZones.h"
+#include "Services/Selection/PostBorderizeSelectionTracker.h"
+#include "Services/Selection/SelectionService.h"
 #include "Services/TileMetadataTransfer.h"
+#include "Utils/PositionUtils.h"
 
 namespace MapEditor::Services {
 
 using namespace Domain::Selection;
-using MapEditingDetail::appendNeighbors;
 using MapEditingDetail::isReverseDeltaBefore;
 using MapEditingDetail::offsetPosition;
 using MapEditingDetail::sortReverseDeltaOrder;
-
-namespace {
-
-bool isTrackedBorderItem(const Domain::Item *item,
-                         const ::MapEditor::Brushes::BrushRegistry *registry) {
-  if (!item) return false;
-  const uint16_t sid = item->getServerId();
-  if (registry) {
-    for (auto *b : registry->getBrushesForItem(sid)) {
-      if (const auto *gb = dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(b);
-          gb && gb->isBorderItem(sid)) {
-        return true;
-      }
-    }
-  }
-  return Services::Selection::SelectionService::isBorderLayerItem(item);
-}
-
-} // namespace
-
-bool MapEditingService::isWithinMapBounds(const Domain::ChunkedMap &map,
-                                          int64_t x, int64_t y, int64_t z) noexcept {
-  if (x < 0 || y < 0 || z < Domain::ChunkedMap::FLOOR_MIN ||
-      z > Domain::ChunkedMap::FLOOR_MAX) return false;
-  if (map.getWidth() > 0 && x >= static_cast<int64_t>(map.getWidth())) return false;
-  if (map.getHeight() > 0 && y >= static_cast<int64_t>(map.getHeight())) return false;
-  return true;
-}
 
 bool MapEditingService::moveItems(
     Domain::ChunkedMap *map,
@@ -122,7 +93,8 @@ bool MapEditingService::moveItems(
 
   if (options.out_affected_tiles) {
     if (will_borderize) {
-      appendNeighbors(*map, affected_vec, *options.out_affected_tiles);
+      Utils::appendNeighborhoodInBounds(*map, affected_vec,
+                                        *options.out_affected_tiles);
     } else {
       options.out_affected_tiles->insert(options.out_affected_tiles->end(),
                                          affected_vec.begin(),
@@ -134,9 +106,8 @@ bool MapEditingService::moveItems(
 }
 
 MapEditingService::MovePlan MapEditingService::buildMovePlan(
-    const Domain::ChunkedMap &map,
-    const std::vector<SelectionEntry> &entries, int32_t dx, int32_t dy,
-    int16_t dz) {
+    const Domain::ChunkedMap &map, const std::vector<SelectionEntry> &entries,
+    int32_t dx, int32_t dy, int16_t dz) {
   MovePlan plan;
   std::unordered_set<Domain::Position> unique_sources;
 
@@ -150,7 +121,7 @@ MapEditingService::MovePlan MapEditingService::buildMovePlan(
     const int64_t dest_y = static_cast<int64_t>(from.y) + dy;
     const int64_t dest_z = static_cast<int64_t>(from.z) + dz;
 
-    if (!isWithinMapBounds(map, dest_x, dest_y, dest_z)) {
+    if (!Utils::isWithinMapBounds(map, dest_x, dest_y, dest_z)) {
       plan.kept_entries.push_back(entry);
       continue;
     }
@@ -198,29 +169,10 @@ void MapEditingService::recordAffectedBefore(
   }
 }
 
-void MapEditingService::executeMoves(
-    const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
-    const ::MapEditor::Brushes::BrushRegistry *brush_registry, Domain::ChunkedMap *map,
-    MoveResult &result) {
-  auto recordTrackedItem = [brush_registry](TrackedTileItems &tracked,
-                                            const Domain::Item *item) {
-    if (!item) {
-      return;
-    }
-    const uint16_t sid = item->getServerId();
-    if (isTrackedBorderItem(item, brush_registry)) {
-      ++tracked.border_counts[sid];
-    } else {
-      const bool isWall =
-          brush_registry &&
-          ::MapEditor::Brushes::WallBrush::resolveWallBrushForItem(
-              *item, *brush_registry) != nullptr;
-      tracked.non_borders.push_back(
-          {item, sid, item->getOwnerBrushId(), isWall});
-    }
-  };
-  // 1. Ground moves in reverse-delta order so adjacent tiles vacate cleanly
-  //    and merge_move chains never destroy colliding grounds.
+void MapEditingService::moveGrounds(const MovePlan &plan, int32_t dx,
+                                    int32_t dy, int16_t dz, bool merge_move,
+                                    Domain::ChunkedMap *map,
+                                    MoveResult &result) {
   for (const auto &from_pos : plan.ground_sources) {
     Domain::Tile *from_tile = map->getTile(from_pos);
     if (!from_tile || !from_tile->hasGround()) {
@@ -248,9 +200,14 @@ void MapEditingService::executeMoves(
       result.has_moves = true;
     }
   }
+}
 
-  // 2. Stacked item moves: Phase 1 extracts per tile (remove descending,
-  //    store ascending so stack order is preserved), Phase 2 inserts ascending.
+void MapEditingService::moveStackedItems(
+    const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry,
+    Domain::ChunkedMap *map, MoveResult &result) {
+  // Phase 1 extracts per tile (remove descending, store ascending to preserve
+  // stack order); Phase 2 inserts ascending in reverse-delta tile order.
   std::vector<PendingItemMove> pending_items;
   for (const auto &[from_pos, raw_indices] : plan.item_sources) {
     Domain::Tile *from_tile = map->getTile(from_pos);
@@ -282,9 +239,11 @@ void MapEditingService::executeMoves(
       }
       const Domain::ItemType *type = item->getType();
       const bool blocked_by_merge =
-          type && type->isGround() && merge_move && to_tile && to_tile->hasGround();
+          type && type->isGround() && merge_move && to_tile &&
+          to_tile->hasGround();
       if (!to_tile || blocked_by_merge) {
-        recordTrackedItem(result.tracked_items[from_pos], item);
+        Selection::recordTrackedItem(result.tracked_items[from_pos], item,
+                                     brush_registry);
         continue;
       }
       movable_indices.push_back(idx);
@@ -297,7 +256,6 @@ void MapEditingService::executeMoves(
     for (size_t j = movable_indices.size(); j-- > 0;) {
       extracted[j] = from_tile->removeItem(movable_indices[j]);
     }
-
     for (size_t j = 0; j < extracted.size(); ++j) {
       if (extracted[j]) {
         pending_items.push_back(
@@ -322,12 +280,14 @@ void MapEditingService::executeMoves(
     Domain::Tile *to_tile = map->getOrCreateTile(pending.to);
     const Domain::ItemType *type = pending.item->getType();
     const bool blocked_by_merge =
-        type && type->isGround() && merge_move && to_tile && to_tile->hasGround();
+        type && type->isGround() && merge_move && to_tile &&
+        to_tile->hasGround();
     if (!to_tile || blocked_by_merge) {
       if (Domain::Tile *from_tile = map->getOrCreateTile(pending.from)) {
         const size_t insert_idx =
             std::min<size_t>(pending.original_index, from_tile->getItemCount());
-        recordTrackedItem(result.tracked_items[pending.from], pending.item.get());
+        Selection::recordTrackedItem(result.tracked_items[pending.from],
+                                     pending.item.get(), brush_registry);
         from_tile->insertItem(insert_idx, std::move(pending.item));
       }
       continue;
@@ -351,7 +311,8 @@ void MapEditingService::executeMoves(
             SelectionEntry::forGround(pending.to, moved_sid));
       }
     } else {
-      recordTrackedItem(result.tracked_items[pending.to], pending.item.get());
+      Selection::recordTrackedItem(result.tracked_items[pending.to],
+                                   pending.item.get(), brush_registry);
       to_tile->addItem(std::move(pending.item));
     }
 
@@ -359,8 +320,12 @@ void MapEditingService::executeMoves(
     result.actual_affected.insert(pending.to);
     result.has_moves = true;
   }
+}
 
-  // 3. Creature moves in reverse-delta order
+void MapEditingService::moveCreatures(const MovePlan &plan, int32_t dx,
+                                      int32_t dy, int16_t dz, bool merge_move,
+                                      Domain::ChunkedMap *map,
+                                      MoveResult &result) {
   for (const auto &from_pos : plan.creature_sources) {
     Domain::Tile *from_tile = map->getTile(from_pos);
     if (!from_tile || !from_tile->hasCreature()) {
@@ -387,8 +352,12 @@ void MapEditingService::executeMoves(
       result.has_moves = true;
     }
   }
+}
 
-  // 4. Spawn moves in reverse-delta order (always notifySpawnChange!)
+void MapEditingService::moveSpawns(const MovePlan &plan, int32_t dx, int32_t dy,
+                                   int16_t dz, bool merge_move,
+                                   Domain::ChunkedMap *map,
+                                   MoveResult &result) {
   for (const auto &from_pos : plan.spawn_sources) {
     Domain::Tile *from_tile = map->getTile(from_pos);
     if (!from_tile || !from_tile->hasSpawn()) {
@@ -422,65 +391,55 @@ void MapEditingService::executeMoves(
   }
 }
 
+void MapEditingService::executeMoves(
+    const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry,
+    Domain::ChunkedMap *map, MoveResult &result) {
+  moveGrounds(plan, dx, dy, dz, merge_move, map, result);
+  moveStackedItems(plan, dx, dy, dz, merge_move, brush_registry, map, result);
+  moveCreatures(plan, dx, dy, dz, merge_move, map, result);
+  moveSpawns(plan, dx, dy, dz, merge_move, map, result);
+}
+
 void MapEditingService::updateSelectionAfterMove(
     const Domain::ChunkedMap *map,
     Services::Selection::SelectionService &selection_service,
-    const MoveResult &result,
+    MoveResult &result,
     const ::MapEditor::Brushes::BrushRegistry *brush_registry) {
   Services::Selection::SelectionService::BatchScope batch(selection_service);
   selection_service.clear();
 
-  for (const auto &entry : result.kept_entries) selection_service.addEntity(entry);
-
-  for (const auto &pos : result.moved_grounds) {
-    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasGround())
-      selection_service.addEntity(SelectionEntry::forGround(pos, tile->getGround()->getServerId()));
+  for (const auto &entry : result.kept_entries) {
+    selection_service.addEntity(entry);
   }
 
-  for (const auto &[pos, tracked_const] : result.tracked_items) {
-    const Domain::Tile *tile = map->getTile(pos);
-    if (!tile || (tracked_const.non_borders.empty() && tracked_const.border_counts.empty())) continue;
-    TrackedTileItems tracked = tracked_const;
-    const auto &items = tile->getItems();
-    for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
-      const Domain::Item *item = items[idx].get();
-      if (!item) continue;
-      const uint16_t sid = item->getServerId();
-      const bool isBorder = isTrackedBorderItem(item, brush_registry);
-      const bool isWallNow =
-          brush_registry &&
-          ::MapEditor::Brushes::WallBrush::resolveWallBrushForItem(
-              *item, *brush_registry) != nullptr;
-      auto match = std::find_if(tracked.non_borders.begin(), tracked.non_borders.end(),
-          [item, sid, isBorder, isWallNow](const TrackedItemRef &ref) {
-            if (ref.ptr != item) return false;
-            if (ref.server_id == sid) return true;
-            if (isBorder) return false;
-            if (ref.owner_brush_id != ::MapEditor::Brushes::InvalidBrushId) {
-              return item->getOwnerBrushId() == ref.owner_brush_id;
-            }
-            return ref.is_wall_item && isWallNow;
-          });
-      if (match != tracked.non_borders.end()) {
-        selection_service.addEntity(SelectionEntry::forItem(pos, idx, sid));
-        tracked.non_borders.erase(match);
-        continue;
-      }
-      if (auto it = tracked.border_counts.find(sid); it != tracked.border_counts.end() && it->second > 0) {
-        selection_service.addEntity(SelectionEntry::forItem(pos, idx, sid));
-        --it->second;
-      }
+  for (const auto &pos : result.moved_grounds) {
+    if (const Domain::Tile *tile = map->getTile(pos);
+        tile && tile->hasGround()) {
+      selection_service.addEntity(
+          SelectionEntry::forGround(pos, tile->getGround()->getServerId()));
+    }
+  }
+
+  for (auto &[pos, tracked] : result.tracked_items) {
+    if (const Domain::Tile *tile = map->getTile(pos)) {
+      Selection::reselectTrackedTileItems(pos, *tile, tracked,
+                                          selection_service, brush_registry);
     }
   }
 
   for (const auto &pos : result.moved_creatures) {
-    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasCreature())
+    if (const Domain::Tile *tile = map->getTile(pos);
+        tile && tile->hasCreature()) {
       selection_service.addEntity(SelectionEntry::forCreature(pos));
+    }
   }
 
   for (const auto &pos : result.moved_spawns) {
-    if (const Domain::Tile *tile = map->getTile(pos); tile && tile->hasSpawn())
+    if (const Domain::Tile *tile = map->getTile(pos);
+        tile && tile->hasSpawn()) {
       selection_service.addEntity(SelectionEntry::forSpawn(pos));
+    }
   }
 }
 

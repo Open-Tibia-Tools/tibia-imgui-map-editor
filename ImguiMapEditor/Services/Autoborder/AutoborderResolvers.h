@@ -5,6 +5,11 @@
 #include <span>
 #include <vector>
 
+namespace MapEditor::Brushes {
+class GroundBrush;
+struct DrawContext;
+} // namespace MapEditor::Brushes
+
 namespace MapEditor::Domain {
 class ChunkedMap;
 class Tile;
@@ -20,8 +25,21 @@ Domain::Tile *getOrCloneTile(Domain::ChunkedMap &scratchMap,
                              const Domain::ChunkedMap &sourceMap,
                              const Domain::Position &pos);
 
+void rebuildGroundPreservingMetadata(
+    Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
+    const Domain::Position &pos, const Brushes::GroundBrush &groundBrush,
+    const Brushes::DrawContext &ctx);
+
+[[nodiscard]] bool resolveCarpetStackMode(const PlacementIntent &intent) noexcept;
+
+[[nodiscard]] std::vector<Domain::Position> computeCarpetStackAffected(
+    const Domain::ChunkedMap &map, PlacementIntent &localIntent,
+    const Domain::Position &anchor, bool applyProtection);
+
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createWallDecorationResolver();
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createOptionalBorderResolver();
 [[nodiscard]] std::unique_ptr<AutoborderResolver> createEraserResolver();
+[[nodiscard]] std::unique_ptr<AutoborderResolver> createCarpetResolver();
+[[nodiscard]] std::unique_ptr<AutoborderResolver> createTableResolver();
 
 } // namespace MapEditor::Services::Autoborder

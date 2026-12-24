@@ -98,6 +98,90 @@ Domain::Position resolvePasteTargetPos(const UI::MapPanel *map_panel,
     };
 }
 
+bool handleViewAndOverlayAction(std::string_view action,
+                                Services::ViewSettings &view_settings,
+                                Domain::SelectionSettings *selection_settings,
+                                UI::MapPanel *map_panel,
+                                UI::IngameBoxWindow &ingame_box) {
+    using namespace Domain::Actions;
+
+    if (action == ZOOM_IN) {
+        view_settings.zoomIn();
+    } else if (action == ZOOM_OUT) {
+        view_settings.zoomOut();
+    } else if (action == ZOOM_RESET) {
+        view_settings.zoomReset();
+    } else if (action == SHOW_GRID) {
+        view_settings.show_grid = !view_settings.show_grid;
+    } else if (action == GHOST_ITEMS) {
+        view_settings.ghost_items = !view_settings.ghost_items;
+    } else if (action == GHOST_HIGHER) {
+        view_settings.ghost_higher_floors = !view_settings.ghost_higher_floors;
+    } else if (action == GHOST_LOWER) {
+        view_settings.ghost_lower_floors = !view_settings.ghost_lower_floors;
+    } else if (action == SHOW_ALL_FLOORS) {
+        view_settings.show_all_floors = !view_settings.show_all_floors;
+        if (!view_settings.show_all_floors && selection_settings) {
+            selection_settings->floor_scope =
+                Domain::SelectionFloorScope::CurrentFloor;
+        }
+    } else if (action == SHOW_SHADE) {
+        view_settings.show_shade = !view_settings.show_shade;
+    } else if (action == SHOW_LIGHTING) {
+        view_settings.map_lighting_enabled = !view_settings.map_lighting_enabled;
+    } else if (action == SHOW_SPAWNS) {
+        view_settings.show_spawns = !view_settings.show_spawns;
+    } else if (action == SHOW_CREATURES) {
+        view_settings.show_creatures = !view_settings.show_creatures;
+    } else if (action == SHOW_BLOCKING) {
+        view_settings.show_blocking = !view_settings.show_blocking;
+    } else if (action == SHOW_SPECIAL) {
+        view_settings.show_special_tiles = !view_settings.show_special_tiles;
+    } else if (action == SHOW_HOUSES) {
+        view_settings.show_houses = !view_settings.show_houses;
+    } else if (action == HIGHLIGHT_ITEMS) {
+        view_settings.highlight_items = !view_settings.highlight_items;
+    } else if (action == HIGHLIGHT_LOCKED) {
+        view_settings.highlight_locked_doors =
+            !view_settings.highlight_locked_doors;
+    } else if (action == SHOW_INGAME_BOX) {
+        view_settings.show_ingame_box = !view_settings.show_ingame_box;
+        ingame_box.setOpen(view_settings.show_ingame_box);
+    } else if (action == SHOW_MINIMAP) {
+        view_settings.show_minimap_window = !view_settings.show_minimap_window;
+    } else if (action == SHOW_AS_MINIMAP) {
+        view_settings.show_as_minimap = !view_settings.show_as_minimap;
+    } else if (action == SHOW_BROWSE_TILE) {
+        view_settings.show_browse_tile = !view_settings.show_browse_tile;
+    } else if (action == SHOW_TOOLTIPS) {
+        view_settings.show_tooltips = !view_settings.show_tooltips;
+    } else if (action == SHOW_PREVIEW) {
+        // Animation toggle - currently maps to same as tooltips behavior
+    } else if (action == FLOOR_UP) {
+        view_settings.floorUp();
+        if (map_panel) {
+            map_panel->setCurrentFloor(view_settings.current_floor);
+        }
+    } else if (action == FLOOR_DOWN) {
+        view_settings.floorDown();
+        if (map_panel) {
+            map_panel->setCurrentFloor(view_settings.current_floor);
+        }
+    } else if (action == SHOW_TECHNICAL_ITEMS) {
+        view_settings.show_technical_items =
+            !view_settings.show_technical_items;
+    } else if (action == SHOW_ZONES) {
+        view_settings.show_zones = !view_settings.show_zones;
+    } else if (action == SHOW_TOWNS) {
+        view_settings.show_towns = !view_settings.show_towns;
+    } else if (action == SHOW_WAYPOINTS) {
+        view_settings.show_waypoints = !view_settings.show_waypoints;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
@@ -334,6 +418,10 @@ void HotkeyController::handleAction(const std::string& action) {
     if (handleBrushAction(action)) {
         return;
     }
+    if (handleViewAndOverlayAction(action, view_settings_, selection_settings_,
+                                   map_panel_, ingame_box_)) {
+        return;
+    }
 
     using namespace Domain::Actions;
 
@@ -349,17 +437,7 @@ void HotkeyController::handleAction(const std::string& action) {
         }
     } else if (action == CUT) {
         if (session && !session->getSelectionService().isEmpty()) {
-            std::vector<Domain::Position> affected;
-            const size_t cut_count = tab_manager_.getClipboard().cut(
-                session->getMap(), session->getSelectionService(),
-                &session->getHistoryManager(), &affected);
-            if (cut_count > 0) {
-                if (!affected.empty()) {
-                    session->notifyTilesMutated(affected);
-                } else {
-                    session->setModified(true);
-                }
-            }
+            tab_manager_.getClipboard().cut(*session);
         }
     } else if (action == COPY) {
         if (session && !session->getSelectionService().isEmpty()) {
@@ -409,64 +487,6 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == QUICK_SEARCH) {
         if (on_quick_search_) on_quick_search_();
     }
-    // Zoom
-    else if (action == ZOOM_IN) {
-        view_settings_.zoomIn();
-    } else if (action == ZOOM_OUT) {
-        view_settings_.zoomOut();
-    } else if (action == ZOOM_RESET) {
-        view_settings_.zoomReset();
-    }
-    // Display toggles
-    else if (action == SHOW_GRID) { view_settings_.show_grid = !view_settings_.show_grid; }
-    else if (action == GHOST_ITEMS) { view_settings_.ghost_items = !view_settings_.ghost_items; }
-    else if (action == GHOST_HIGHER) { view_settings_.ghost_higher_floors = !view_settings_.ghost_higher_floors; }
-    else if (action == GHOST_LOWER) { view_settings_.ghost_lower_floors = !view_settings_.ghost_lower_floors; } else if (action == SHOW_ALL_FLOORS) {
-        view_settings_.show_all_floors = !view_settings_.show_all_floors;
-        if (!view_settings_.show_all_floors && selection_settings_) {
-            selection_settings_->floor_scope =
-                Domain::SelectionFloorScope::CurrentFloor;
-        }
-    } else if (action == SHOW_SHADE) {
-        view_settings_.show_shade = !view_settings_.show_shade;
-    } else if (action == SHOW_LIGHTING) {
-        view_settings_.map_lighting_enabled = !view_settings_.map_lighting_enabled;
-    }
-    // Overlay toggles
-    else if (action == SHOW_SPAWNS) { view_settings_.show_spawns = !view_settings_.show_spawns; }
-    else if (action == SHOW_CREATURES) { view_settings_.show_creatures = !view_settings_.show_creatures; }
-    else if (action == SHOW_BLOCKING) { view_settings_.show_blocking = !view_settings_.show_blocking; }
-    else if (action == SHOW_SPECIAL) { view_settings_.show_special_tiles = !view_settings_.show_special_tiles; }
-    else if (action == SHOW_HOUSES) { view_settings_.show_houses = !view_settings_.show_houses; }
-    else if (action == HIGHLIGHT_ITEMS) { view_settings_.highlight_items = !view_settings_.highlight_items; }
-    else if (action == HIGHLIGHT_LOCKED) { view_settings_.highlight_locked_doors = !view_settings_.highlight_locked_doors; }
-    // Preview
-    else if (action == SHOW_INGAME_BOX) {
-        view_settings_.show_ingame_box = !view_settings_.show_ingame_box;
-        ingame_box_.setOpen(view_settings_.show_ingame_box);
-    } else if (action == SHOW_MINIMAP) {
-        view_settings_.show_minimap_window = !view_settings_.show_minimap_window;
-    } else if (action == SHOW_AS_MINIMAP) {
-        view_settings_.show_as_minimap = !view_settings_.show_as_minimap;
-    } else if (action == SHOW_BROWSE_TILE) {
-        view_settings_.show_browse_tile = !view_settings_.show_browse_tile;
-    } else if (action == SHOW_TOOLTIPS) {
-        view_settings_.show_tooltips = !view_settings_.show_tooltips;
-    } else if (action == SHOW_PREVIEW) {
-        // Animation toggle - currently maps to same as tooltips behavior
-    }
-    // Floor navigation
-    else if (action == FLOOR_UP) {
-        view_settings_.floorUp();
-        if (map_panel_) {
-            map_panel_->setCurrentFloor(view_settings_.current_floor);
-        }
-    } else if (action == FLOOR_DOWN) {
-        view_settings_.floorDown();
-        if (map_panel_) {
-            map_panel_->setCurrentFloor(view_settings_.current_floor);
-        }
-    }
     // File operations
     else if (action == NEW_MAP) {
         if (on_new_map_) on_new_map_();
@@ -483,21 +503,13 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == MAP_PROPERTIES) {
         if (on_map_properties_) on_map_properties_();
     }
-    // Palette switching & Phase 2.0 overlays
+    // Palette switching
     else if (action == PALETTE_HOUSE) {
         if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:house");
     } else if (action == PALETTE_WAYPOINT) {
         if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:waypoint");
     } else if (action == PALETTE_TOWN) {
         if (on_open_hardcoded_palette_) on_open_hardcoded_palette_("hardcoded:town");
-    } else if (action == SHOW_TECHNICAL_ITEMS) {
-        view_settings_.show_technical_items = !view_settings_.show_technical_items;
-    } else if (action == SHOW_ZONES) {
-        view_settings_.show_zones = !view_settings_.show_zones;
-    } else if (action == SHOW_TOWNS) {
-        view_settings_.show_towns = !view_settings_.show_towns;
-    } else if (action == SHOW_WAYPOINTS) {
-        view_settings_.show_waypoints = !view_settings_.show_waypoints;
     }
 }
 

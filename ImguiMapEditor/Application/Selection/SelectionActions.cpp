@@ -3,6 +3,7 @@
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
+#include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/TableBrush.h"
@@ -16,12 +17,12 @@
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Services/Selection/PostBorderizeSelectionTracker.h"
 #include "Services/Selection/SelectionService.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <memory>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -30,49 +31,6 @@ namespace MapEditor::AppLogic {
 using namespace Domain::Selection;
 
 namespace {
-
-struct TrackedItemRef {
-  const Domain::Item *ptr = nullptr;
-  uint16_t server_id = 0;
-};
-struct TrackedTileItems {
-  std::vector<TrackedItemRef> non_borders;
-  std::unordered_map<uint16_t, uint32_t> border_counts;
-};
-bool isTrackedBorderItem(const Domain::Item *item, const Brushes::BrushRegistry &registry) {
-  if (!item) return false;
-  const uint16_t sid = item->getServerId();
-  for (auto *b : registry.getBrushesForItem(sid))
-    if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b); gb && gb->isBorderItem(sid)) return true;
-  return Services::Selection::SelectionService::isBorderLayerItem(item, registry.getClientDataService());
-}
-
-bool isWithinMapBounds(const Domain::ChunkedMap &map, int64_t x, int64_t y, int64_t z) noexcept {
-  if (x < 0 || y < 0 || z < Domain::ChunkedMap::FLOOR_MIN || z > Domain::ChunkedMap::FLOOR_MAX) return false;
-  if (map.getWidth() > 0 && x >= static_cast<int64_t>(map.getWidth())) return false;
-  if (map.getHeight() > 0 && y >= static_cast<int64_t>(map.getHeight())) return false;
-  return true;
-}
-
-std::vector<Domain::Position>
-expandNeighborhood(const Domain::ChunkedMap &map,
-                   std::span<const Domain::Position> positions) {
-  std::vector<Domain::Position> expanded;
-  expanded.reserve(positions.size() * 9);
-  for (const auto &c : positions) {
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-      for (int32_t dx = -1; dx <= 1; ++dx) {
-        const int64_t nx = static_cast<int64_t>(c.x) + dx;
-        const int64_t ny = static_cast<int64_t>(c.y) + dy;
-        if (isWithinMapBounds(map, nx, ny, c.z)) {
-          expanded.emplace_back(static_cast<int32_t>(nx),
-                                static_cast<int32_t>(ny), c.z);
-        }
-      }
-    }
-  }
-  return Utils::dedupeAndSortPositions(std::move(expanded));
-}
 
 bool sameTileState(const Domain::Tile *lhs, const Domain::Tile *rhs) {
   if (lhs == rhs) {
@@ -105,92 +63,119 @@ findNeighborGroundBrush(const Domain::ChunkedMap &map,
   return nullptr;
 }
 
-void collectAlignedBrushesOnTile(
-    const Domain::Tile &tile, const Brushes::BrushRegistry &registry,
-    std::vector<const Brushes::WallBrush *> &walls,
-    std::vector<const Brushes::CarpetBrush *> &carpets,
-    std::vector<const Brushes::TableBrush *> &tables) {
-  auto addBrush = [&](const Brushes::IBrush *brush) {
-    if (!brush) {
-      return;
+std::vector<Domain::Position>
+collectBorderizeTargets(const Domain::ChunkedMap &map,
+                        std::span<const Domain::Position> positions,
+                        bool expand_neighbors) {
+  if (expand_neighbors) {
+    return Utils::expandNeighborhoodInBounds(map, positions);
+  }
+  std::vector<Domain::Position> targets;
+  targets.reserve(positions.size());
+  for (const auto &pos : positions) {
+    if (Utils::isWithinMapBounds(map, pos)) {
+      targets.push_back(pos);
     }
-    if (const auto *wb = dynamic_cast<const Brushes::WallBrush *>(brush)) {
-      if (wb->getType() == Brushes::BrushType::Wall &&
-          std::find(walls.begin(), walls.end(), wb) == walls.end()) {
-        walls.push_back(wb);
-      }
-    } else if (const auto *cb =
-                   dynamic_cast<const Brushes::CarpetBrush *>(brush)) {
-      if (std::find(carpets.begin(), carpets.end(), cb) == carpets.end()) {
-        carpets.push_back(cb);
-      }
-    } else if (const auto *tb =
-                   dynamic_cast<const Brushes::TableBrush *>(brush)) {
-      if (std::find(tables.begin(), tables.end(), tb) == tables.end()) {
-        tables.push_back(tb);
-      }
-    }
-  };
+  }
+  return Utils::dedupeAndSortPositions(std::move(targets));
+}
 
-  for (const auto &item : tile.getItems()) {
-    if (!item) {
-      continue;
+void rebuildTileStructures(
+    Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Domain::Position &pos, bool is_base_target, bool carpet_stack_mode,
+    const std::vector<const Brushes::CarpetBrush *> &seed_carpets,
+    const Brushes::DrawContext &border_ctx,
+    std::vector<const Brushes::WallBrush *> &wall_brushes,
+    std::vector<const Brushes::CarpetBrush *> &carpet_brushes,
+    std::vector<const Brushes::TableBrush *> &table_brushes) {
+  const Domain::Tile *tile = map.getTile(pos);
+  if (!tile) {
+    return;
+  }
+  if (!is_base_target) {
+    if (!carpet_stack_mode) {
+      for (const auto *cb : seed_carpets) {
+        cb->rebuildTile(map, pos, nullptr, &border_ctx);
+      }
     }
-    if (item->getOwnerBrushId() != Brushes::InvalidBrushId) {
-      addBrush(registry.getBrushById(item->getOwnerBrushId()));
-    }
-    for (const auto *b : registry.getBrushesForItem(item->getServerId())) {
-      addBrush(b);
-    }
+    return;
+  }
+
+  wall_brushes.clear();
+  carpet_brushes.clear();
+  table_brushes.clear();
+  Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::WallBrush>(
+      *tile, registry, Brushes::BrushType::Wall, nullptr, wall_brushes);
+  if (!carpet_stack_mode) {
+    Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::CarpetBrush>(
+        *tile, registry, Brushes::BrushType::Carpet, nullptr, carpet_brushes);
+  }
+  Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::TableBrush>(
+      *tile, registry, Brushes::BrushType::Table, nullptr, table_brushes);
+
+  for (const auto *wb : wall_brushes) {
+    wb->rebuildTile(map, pos);
+  }
+  for (const auto *cb : carpet_brushes) {
+    cb->rebuildTile(map, pos, nullptr, &border_ctx);
+  }
+  for (const auto *tb : table_brushes) {
+    tb->rebuildTile(map, pos, nullptr, &border_ctx);
   }
 }
 
-} // namespace
-
-size_t SelectionActions::borderizeTiles(
-    Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
-    std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
-    bool align_structures, bool borderize_ground) {
-  return borderizeTiles(
-      map, brush_system.getRegistry(), positions, out_mutated_tiles,
-      expand_neighbors, align_structures,
-      &brush_system.getSettingsService().getExperimentalAutoborder(),
-      borderize_ground);
-}
-
-size_t SelectionActions::borderizeTiles(
+size_t borderizeTilesImpl(
     Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Services::BrushSettingsService *brush_settings,
     std::span<const Domain::Position> positions,
     std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
     bool align_structures,
     const Services::Autoborder::AutoborderExperimentalConfig
         *experimental_config,
-    bool borderize_ground) {
+    bool borderize_ground, Domain::History::HistoryManager *history) {
   if (positions.empty() || (!borderize_ground && !align_structures)) {
     return 0;
   }
 
-  std::vector<Domain::Position> targets;
-  if (expand_neighbors) {
-    targets = expandNeighborhood(map, positions);
-  } else {
-    targets.reserve(positions.size());
-    for (const auto &pos : positions) {
-      if (isWithinMapBounds(map, pos.x, pos.y, pos.z)) {
-        targets.push_back(pos);
-      }
-    }
-    targets = Utils::dedupeAndSortPositions(std::move(targets));
-  }
+  auto targets = collectBorderizeTargets(map, positions, expand_neighbors);
   if (targets.empty()) {
     return 0;
   }
 
   Brushes::DrawContext border_ctx;
+  border_ctx.brushSettings = brush_settings;
   border_ctx.clientData = registry.getClientDataService();
   border_ctx.brushRegistry = &registry;
   border_ctx.experimentalConfig = experimental_config;
+
+  const bool carpet_stack_mode =
+      brush_settings && brush_settings->getCarpetStackMode();
+
+  std::vector<Domain::Position> base_targets;
+  std::vector<const Brushes::CarpetBrush *> seed_carpets;
+  bool has_straight_run_expansion = false;
+  if (align_structures && !carpet_stack_mode) {
+    for (const auto &pos : targets) {
+      if (const Domain::Tile *tile = map.getTile(pos)) {
+        Brushes::Helpers::collectAlignedBrushesOnTile<Brushes::CarpetBrush>(
+            *tile, registry, Brushes::BrushType::Carpet, nullptr, seed_carpets);
+      }
+    }
+    if (!seed_carpets.empty()) {
+      base_targets = targets;
+      Brushes::expandCarpetStraightRunsForTiles(map, &registry, base_targets,
+                                                nullptr, true, targets);
+      has_straight_run_expansion = (targets.size() > base_targets.size());
+    }
+  }
+
+  if (history) {
+    for (const auto &pos : targets) {
+      if (Utils::isWithinMapBounds(map, pos)) {
+        history->recordTileBefore(pos, map.getTile(pos));
+      }
+    }
+  }
 
   std::vector<const Brushes::WallBrush *> wall_brushes;
   std::vector<const Brushes::CarpetBrush *> carpet_brushes;
@@ -198,15 +183,18 @@ size_t SelectionActions::borderizeTiles(
   size_t mutated_count = 0;
 
   for (const auto &pos : targets) {
+    const bool is_base_target =
+        !has_straight_run_expansion ||
+        std::binary_search(base_targets.begin(), base_targets.end(), pos);
     const Domain::Tile *before_tile = map.getTile(pos);
     std::unique_ptr<Domain::Tile> before_clone =
         before_tile ? before_tile->clone() : nullptr;
 
-    // 1) Ground borders
-    if (borderize_ground) {
+    if (borderize_ground && is_base_target) {
       const Brushes::GroundBrush *ground_brush =
-          before_tile ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
-                      : nullptr;
+          before_tile
+              ? Brushes::GroundBrush::resolveGroundBrush(registry, *before_tile)
+              : nullptr;
       if (!ground_brush && (!before_tile || !before_tile->hasGround())) {
         ground_brush = findNeighborGroundBrush(map, registry, pos);
       }
@@ -216,25 +204,10 @@ size_t SelectionActions::borderizeTiles(
       }
     }
 
-    // 2) Wall, carpet, and table alignments (enabled for Move/Paste, skipped
-    //    for explicit Borderize Selection to match RME Redux parity)
     if (align_structures) {
-      if (const Domain::Tile *tile = map.getTile(pos)) {
-        wall_brushes.clear();
-        carpet_brushes.clear();
-        table_brushes.clear();
-        collectAlignedBrushesOnTile(*tile, registry, wall_brushes,
-                                    carpet_brushes, table_brushes);
-        for (const auto *wb : wall_brushes) {
-          wb->rebuildTile(map, pos);
-        }
-        for (const auto *cb : carpet_brushes) {
-          cb->rebuildTile(map, pos);
-        }
-        for (const auto *tb : table_brushes) {
-          tb->rebuildTile(map, pos);
-        }
-      }
+      rebuildTileStructures(map, registry, pos, is_base_target,
+                            carpet_stack_mode, seed_carpets, border_ctx,
+                            wall_brushes, carpet_brushes, table_brushes);
     }
 
     const Domain::Tile *after_tile = map.getTile(pos);
@@ -247,6 +220,80 @@ size_t SelectionActions::borderizeTiles(
   }
 
   return mutated_count;
+}
+
+} // namespace
+
+size_t SelectionActions::borderizeTiles(
+    Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
+    std::span<const Domain::Position> positions,
+    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
+    bool align_structures, bool borderize_ground,
+    Domain::History::HistoryManager *history) {
+  const auto &settings = brush_system.getSettingsService();
+  return borderizeTilesImpl(
+      map, brush_system.getRegistry(), &settings, positions, out_mutated_tiles,
+      expand_neighbors, align_structures, &settings.getExperimentalAutoborder(),
+      borderize_ground, history);
+}
+
+size_t SelectionActions::borderizeTiles(
+    Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    std::span<const Domain::Position> positions,
+    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
+    bool align_structures,
+    const Services::Autoborder::AutoborderExperimentalConfig
+        *experimental_config,
+    bool borderize_ground, Domain::History::HistoryManager *history) {
+  return borderizeTilesImpl(map, registry, nullptr, positions,
+                            out_mutated_tiles, expand_neighbors,
+                            align_structures, experimental_config,
+                            borderize_ground, history);
+}
+
+std::function<void(const std::vector<Domain::Position> &)>
+SelectionActions::makeBorderizeCallback(
+    Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
+    Domain::History::HistoryManager *history,
+    std::vector<Domain::Position> *out_affected_tiles, bool borderize_ground) {
+  return [&map, &brush_system, history, out_affected_tiles,
+          borderize_ground](const std::vector<Domain::Position> &tiles) {
+    std::vector<Domain::Position> rebuilt;
+    borderizeTiles(map, brush_system, tiles, &rebuilt,
+                   /*expand_neighbors=*/true, /*align_structures=*/true,
+                   borderize_ground, history);
+    if (out_affected_tiles && !rebuilt.empty()) {
+      out_affected_tiles->insert(out_affected_tiles->end(), rebuilt.begin(),
+                                 rebuilt.end());
+    }
+  };
+}
+
+bool SelectionActions::selectionHasGround(
+    const Domain::ChunkedMap &map,
+    const Services::Selection::SelectionService &selection,
+    const Services::ClientDataService *client_data) {
+  for (const auto &entry : selection.getAllEntries()) {
+    if (entry.getType() == EntityType::Ground) {
+      return true;
+    }
+    if (entry.getType() == EntityType::Item) {
+      const Domain::Tile *tile = map.getTile(entry.getPosition());
+      const Domain::Item *item =
+          tile ? tile->getItem(entry.getStackIndex()) : nullptr;
+      if (!item) {
+        continue;
+      }
+      const Domain::ItemType *type = item->getType();
+      if (!type && client_data) {
+        type = client_data->getItemTypeByServerId(item->getServerId());
+      }
+      if (type && type->isGround()) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 size_t SelectionActions::borderizeSelection(EditorSession &session,
@@ -262,55 +309,52 @@ size_t SelectionActions::borderizeSelection(EditorSession &session,
     return 0;
   }
 
-  // Snapshot non-border items by {ptr, server_id} and border items by (server_id, count)
-  // so delete+reallocate in GroundBrush::updateBorderItems cannot ABA-match borders.
+  // Snapshot non-border items by pointer/identity and border items by
+  // (server_id, count) so delete+reallocate in GroundBrush::updateBorderItems
+  // cannot ABA-match borders.
   const auto &registry = brush_system->getRegistry();
   const auto entries = selection.getAllEntries();
-  std::unordered_map<Domain::Position, TrackedTileItems> tracked_items;
+  std::unordered_map<Domain::Position, Services::Selection::TrackedTileItems>
+      tracked_items;
   std::vector<SelectionEntry> non_item_entries;
   non_item_entries.reserve(entries.size());
   for (const auto &entry : entries) {
-    if (entry.getType() != EntityType::Item) { non_item_entries.push_back(entry); continue; }
+    if (entry.getType() != EntityType::Item) {
+      non_item_entries.push_back(entry);
+      continue;
+    }
     if (const Domain::Tile *tile = map->getTile(entry.getPosition())) {
       if (const Domain::Item *item = tile->getItem(entry.getStackIndex())) {
-        auto &tracked = tracked_items[entry.getPosition()];
-        const uint16_t sid = item->getServerId();
-        if (isTrackedBorderItem(item, registry)) ++tracked.border_counts[sid];
-        else tracked.non_borders.push_back({item, sid});
+        Services::Selection::recordTrackedItem(
+            tracked_items[entry.getPosition()], item, &registry);
       }
     }
   }
 
   auto &history = session.getHistoryManager();
-  history.beginOperation("Borderize selection", Domain::History::ActionType::Other, &selection);
-  for (const auto &pos : selected_positions) history.recordTileBefore(pos, map->getTile(pos));
+  history.beginOperation("Borderize selection",
+                         Domain::History::ActionType::Other, &selection);
 
   std::vector<Domain::Position> mutated;
-  const size_t changed = borderizeTiles(*map, *brush_system, selected_positions, &mutated,
-                                        /*expand_neighbors=*/false, /*align_structures=*/false);
-  if (changed == 0) { history.cancelOperation(); return 0; }
+  const size_t changed = borderizeTiles(
+      *map, *brush_system, selected_positions, &mutated,
+      /*expand_neighbors=*/false, /*align_structures=*/false,
+      /*borderize_ground=*/true, &history);
+  if (changed == 0) {
+    history.cancelOperation();
+    return 0;
+  }
 
   if (!tracked_items.empty()) {
     Services::Selection::SelectionService::BatchScope batch(selection);
     selection.clear();
-    for (const auto &entry : non_item_entries) selection.addEntity(entry);
+    for (const auto &entry : non_item_entries) {
+      selection.addEntity(entry);
+    }
     for (auto &[pos, tracked] : tracked_items) {
-      const Domain::Tile *tile = map->getTile(pos);
-      if (!tile) continue;
-      const auto &items = tile->getItems();
-      for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
-        const Domain::Item *item = items[idx].get();
-        if (!item) continue;
-        const uint16_t sid = item->getServerId();
-        auto match = std::find_if(tracked.non_borders.begin(), tracked.non_borders.end(),
-            [item, sid](const TrackedItemRef &ref) { return ref.ptr == item && ref.server_id == sid; });
-        if (match != tracked.non_borders.end()) {
-          selection.addEntity(SelectionEntry::forItem(pos, idx, sid));
-          tracked.non_borders.erase(match);
-        } else if (auto it = tracked.border_counts.find(sid); it != tracked.border_counts.end() && it->second > 0) {
-          selection.addEntity(SelectionEntry::forItem(pos, idx, sid));
-          --it->second;
-        }
+      if (const Domain::Tile *tile = map->getTile(pos)) {
+        Services::Selection::reselectTrackedTileItems(pos, *tile, tracked,
+                                                      selection, &registry);
       }
     }
   }
@@ -340,7 +384,9 @@ size_t SelectionActions::randomizeSelection(EditorSession &session,
   targets.reserve(selected_positions.size());
 
   for (const auto &pos : selected_positions) {
-    if (!selection.isGroundSelected(pos)) continue;
+    if (!selection.isGroundSelected(pos)) {
+      continue;
+    }
     const Domain::Tile *tile = map->getTile(pos);
     if (!tile || !tile->hasGround()) {
       continue;
@@ -410,7 +456,9 @@ size_t SelectionActions::randomizeSelection(EditorSession &session,
 
     if (client_data) {
       const auto *type = client_data->getItemTypeByServerId(new_id);
-      if (!type) continue;
+      if (!type) {
+        continue;
+      }
       ground->setServerId(new_id);
       ground->setType(type);
       ground->setClientId(type->client_id);

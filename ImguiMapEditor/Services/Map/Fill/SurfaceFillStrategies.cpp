@@ -1,16 +1,25 @@
 #include "SurfaceFillStrategies.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Domain/TilePrunePolicy.h"
+#include "Services/Autoborder/StructureBarrierFilter.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
+#include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <random>
+#include <span>
+#include <type_traits>
+#include <vector>
 
 namespace MapEditor::Services::Map::Fill {
 
@@ -20,6 +29,25 @@ constexpr size_t kMaxDecoFillTiles = 4096;
 constexpr int32_t kMaxSurfaceRadius = 128;
 constexpr int32_t kMaxDecoRadius = 256;
 
+template <typename BucketsT>
+[[nodiscard]] bool hasPositiveEntry(const BucketsT &buckets) noexcept {
+  for (const auto &bucket : buckets) {
+    for (const auto &[id, weight] : bucket) {
+      if (id != 0 && weight > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+template <typename BrushT>
+constexpr ::MapEditor::Brushes::BrushType expectedSurfaceBrushType() noexcept {
+  return std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>
+             ? ::MapEditor::Brushes::BrushType::Carpet
+             : ::MapEditor::Brushes::BrushType::Table;
+}
+
 template <typename BrushT>
 const BrushT *findBrushOnTile(
     const Domain::Tile *tile,
@@ -27,55 +55,248 @@ const BrushT *findBrushOnTile(
   if (!tile) {
     return nullptr;
   }
+  constexpr auto kExpectedType = expectedSurfaceBrushType<BrushT>();
   const auto &items = tile->getItems();
   for (auto it = items.rbegin(); it != items.rend(); ++it) {
     if (!*it) {
       continue;
     }
-    const auto ownerId = (*it)->getOwnerBrushId();
-    if (ownerId != ::MapEditor::Brushes::InvalidBrushId) {
-      if (const auto *b = dynamic_cast<const BrushT *>(
-              registry.getBrushById(ownerId));
-          b && b->ownsItem(it->get())) {
-        return b;
-      }
-    }
-    for (const auto *candidate : registry.getRegisteredBrushesForItem(
-             static_cast<uint16_t>((*it)->getServerId()))) {
-      if (const auto *b = dynamic_cast<const BrushT *>(candidate);
-          b && b->ownsItem(it->get())) {
-        return b;
-      }
+    if (const auto *b = dynamic_cast<const BrushT *>(
+            ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
+                it->get(), registry, kExpectedType));
+        b && b->ownsItem(it->get())) {
+      return b;
     }
   }
   return nullptr;
 }
 
 template <typename BrushT>
-bool tileHasExactBrush(const Domain::Tile *tile, const BrushT &brush) {
-  if (!tile) {
-    return false;
-  }
-  for (const auto &item : tile->getItems()) {
-    if (item && brush.ownsItem(item.get())) {
-      return true;
-    }
-  }
-  return false;
+std::vector<Domain::Position> collectConnectedBrushTiles(
+    const Domain::ChunkedMap &map, const BrushT &sourceBrush,
+    const ::MapEditor::Brushes::BrushRegistry &registry,
+    const Domain::Position &startPos, size_t maxTiles, int32_t maxRadius,
+    bool *outCapped) {
+  return collectBoundedCardinalRegion(
+      map, startPos, maxTiles, maxRadius,
+      [&sourceBrush, &registry](const Domain::Tile *t) {
+        return tileHasExactSurfaceBrush(t, sourceBrush, registry);
+      },
+      outCapped);
 }
 
 template <typename BrushT>
-std::vector<Domain::Position>
-collectConnectedBrushTiles(const Domain::ChunkedMap &map,
-                           const BrushT &sourceBrush,
-                           const Domain::Position &startPos, size_t maxTiles,
-                           int32_t maxRadius, bool *outCapped) {
-  return collectBoundedCardinalRegion(
-      map, startPos, maxTiles, maxRadius,
-      [&sourceBrush](const Domain::Tile *t) {
-        return tileHasExactBrush(t, sourceBrush);
-      },
-      outCapped);
+std::vector<Domain::Position> collectAlignedFillTargets(
+    const FillContext &ctx, const BrushT &targetBrush,
+    const Domain::Position &cursorPos,
+    std::span<const Domain::Position> selectionMask, FillPlan &out,
+    const BrushT *&sourceBrush, bool &swappingSource) {
+  std::vector<Domain::Position> targets;
+  if (!selectionMask.empty()) {
+    out.selectionMasked = true;
+    const auto normalized = normalizeSelectionMask(selectionMask);
+    if (!isCursorInsideSelectionMask(cursorPos, normalized)) {
+      return targets;
+    }
+    const bool protectMountains =
+        std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush> &&
+        !ctx.eraseMode && ctx.brushSettings &&
+        ctx.brushSettings->getProtectMountains();
+    for (const auto &p : normalized) {
+      if (!withinMapBounds(*ctx.map, p.x, p.y, p.z)) {
+        continue;
+      }
+      const auto *t = ctx.map->getTile(p);
+      if (!t || (!ctx.eraseMode && !t->hasGround())) {
+        continue;
+      }
+      if (protectMountains &&
+          Autoborder::isMountainStructureTile(*t, &targetBrush, ctx.registry,
+                                              ctx.clientData)) {
+        continue;
+      }
+      if (targets.size() >= kMaxSurfaceFillTiles) {
+        out.capped = true;
+        break;
+      }
+      targets.push_back(p);
+    }
+    return targets;
+  }
+
+  const auto *startTile = ctx.map->getTile(cursorPos);
+  sourceBrush = findBrushOnTile<BrushT>(startTile, *ctx.registry);
+  if (ctx.eraseMode) {
+    if (!sourceBrush) {
+      return targets;
+    }
+    return collectConnectedBrushTiles(*ctx.map, *sourceBrush, *ctx.registry,
+                                      cursorPos, kMaxSurfaceFillTiles,
+                                      kMaxSurfaceRadius, &out.capped);
+  }
+  if (sourceBrush && sourceBrush != &targetBrush) {
+    swappingSource = true;
+    return collectConnectedBrushTiles(*ctx.map, *sourceBrush, *ctx.registry,
+                                      cursorPos, kMaxSurfaceFillTiles,
+                                      kMaxSurfaceRadius, &out.capped);
+  }
+  // Unmasked Carpet/Table bucket only swaps/erases connected regions;
+  // empty-floor filling requires an explicit selection mask.
+  return targets;
+}
+
+template <typename BrushT>
+void buildAlignedFillHalos(const FillContext &ctx, const BrushT &targetBrush,
+                           const BrushT *sourceBrush,
+                           const std::vector<Domain::Position> &targets,
+                           bool stackMode,
+                           std::vector<Domain::Position> &stackScope,
+                           std::vector<Domain::Position> &rebuildHalo,
+                           std::vector<Domain::Position> &cloneHalo) {
+  constexpr bool isCarpet =
+      std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>;
+  if constexpr (isCarpet) {
+    if (stackMode) {
+      stackScope = Utils::dedupeAndSortPositions(targets);
+      rebuildHalo = stackScope;
+      cloneHalo = stackScope;
+      return;
+    }
+  }
+
+  rebuildHalo = gatherChebyshevHalo(*ctx.map, targets, 1);
+  if constexpr (isCarpet) {
+    if (ctx.autoBorder) {
+      const ::MapEditor::Brushes::CarpetBrush *primary =
+          (ctx.eraseMode && sourceBrush && sourceBrush != &targetBrush)
+              ? sourceBrush
+              : &targetBrush;
+      ::MapEditor::Brushes::expandCarpetStraightRunsForTiles(
+          *ctx.map, ctx.registry, targets, primary, true, rebuildHalo);
+    }
+  }
+  // Clone a read-only halo around rebuildHalo (radius 2 for auto-bordered
+  // carpets so straight-run endpoints see all 8 neighbors in scratch).
+  const int32_t cloneRadius = (isCarpet && ctx.autoBorder) ? 2 : 1;
+  cloneHalo = gatherChebyshevHalo(*ctx.map, rebuildHalo, cloneRadius);
+}
+
+template <typename BrushT>
+std::vector<Domain::Position> applyAlignedFillTargets(
+    const FillContext &ctx, const BrushT &targetBrush,
+    const BrushT *sourceBrush, const std::vector<Domain::Position> &targets,
+    bool swappingSource, bool selectionMasked, bool stackMode,
+    Domain::ChunkedMap &scratch,
+    const ::MapEditor::Brushes::DrawContext &drawCtx,
+    std::vector<const BrushT *> &touchedBrushes) {
+  constexpr bool isCarpet =
+      std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>;
+  constexpr auto kExpectedType = expectedSurfaceBrushType<BrushT>();
+
+  auto trackBrush = [&touchedBrushes](const BrushT *b) {
+    if (b && std::find(touchedBrushes.begin(), touchedBrushes.end(), b) ==
+                 touchedBrushes.end()) {
+      touchedBrushes.push_back(b);
+    }
+  };
+  if (!ctx.eraseMode || !sourceBrush || sourceBrush == &targetBrush) {
+    trackBrush(&targetBrush);
+  }
+  if (sourceBrush) {
+    trackBrush(sourceBrush);
+  }
+
+  const bool carpetStackDraw = isCarpet && stackMode && !ctx.eraseMode;
+  std::vector<Domain::Position> appliedTargets;
+  appliedTargets.reserve(targets.size());
+  std::vector<const BrushT *> tileBrushes;
+
+  for (const auto &pos : targets) {
+    auto *tile = scratch.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+    if (ctx.eraseMode) {
+      bool erasedOnTile = false;
+      if (sourceBrush) {
+        erasedOnTile = sourceBrush->eraseFromTile(*tile);
+      } else {
+        tileBrushes.clear();
+        ::MapEditor::Brushes::Helpers::collectAlignedBrushesOnTile<BrushT>(
+            *tile, *ctx.registry, kExpectedType, nullptr, tileBrushes);
+        for (const auto *existing : tileBrushes) {
+          trackBrush(existing);
+          erasedOnTile |= existing->eraseFromTile(*tile);
+        }
+      }
+      if (erasedOnTile) {
+        appliedTargets.push_back(pos);
+      }
+      continue;
+    }
+
+    if (swappingSource && sourceBrush) {
+      sourceBrush->eraseFromTile(*tile);
+    } else if (selectionMasked && !carpetStackDraw) {
+      tileBrushes.clear();
+      ::MapEditor::Brushes::Helpers::collectAlignedBrushesOnTile<BrushT>(
+          *tile, *ctx.registry, kExpectedType, &targetBrush, tileBrushes);
+      for (const auto *existing : tileBrushes) {
+        trackBrush(existing);
+        existing->eraseFromTile(*tile);
+      }
+    }
+
+    bool placed = false;
+    if constexpr (isCarpet) {
+      placed = carpetStackDraw ? targetBrush.placeStackedTile(*tile, drawCtx)
+                               : targetBrush.placeCenterTile(*tile, drawCtx);
+    } else {
+      placed = targetBrush.placeAloneTile(*tile, drawCtx);
+    }
+    if (placed) {
+      appliedTargets.push_back(pos);
+    }
+  }
+
+  return appliedTargets;
+}
+
+template <typename BrushT>
+void rebuildAlignedFillTiles(
+    const FillContext &ctx, const BrushT &targetBrush, bool stackMode,
+    std::span<const Domain::Position> stackScope,
+    std::span<const Domain::Position> rebuildHalo,
+    std::type_identity_t<std::span<const BrushT *const>> touchedBrushes,
+    Domain::ChunkedMap &scratch,
+    const ::MapEditor::Brushes::DrawContext &drawCtx, std::mt19937 &rng) {
+  if (!ctx.autoBorder) {
+    return;
+  }
+  constexpr bool isCarpet =
+      std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>;
+  if constexpr (isCarpet) {
+    if (stackMode) {
+      if (!ctx.eraseMode) {
+        for (const auto &pos : stackScope) {
+          targetBrush.rebuildStackedTile(scratch, pos, stackScope, &rng,
+                                         &drawCtx);
+        }
+      }
+      return;
+    }
+  }
+
+  for (const auto &pos : rebuildHalo) {
+    if (!scratch.getTile(pos)) {
+      continue;
+    }
+    for (const auto *b : touchedBrushes) {
+      ::MapEditor::Brushes::DrawContext rebuildCtx = drawCtx;
+      rebuildCtx.ownerBrushId = ctx.registry->getBrushId(b);
+      b->rebuildTile(scratch, pos, &rng, &rebuildCtx);
+    }
+  }
 }
 
 template <typename BrushT>
@@ -86,61 +307,31 @@ FillPlan planAlignedSurface(const FillContext &ctx, const BrushT &targetBrush,
   out.eraseMode = ctx.eraseMode;
   out.targetBrushName = targetBrush.getName();
 
-  bool swappingSource = false;
-  const BrushT *sourceBrush = nullptr;
-  std::vector<Domain::Position> targets;
-
-  if (!selectionMask.empty()) {
-    out.selectionMasked = true;
-    const auto normalized = normalizeSelectionMask(selectionMask);
-    if (!isCursorInsideSelectionMask(cursorPos, normalized)) {
-      return out;
-    }
-    for (const auto &p : normalized) {
-      if (!withinMapBounds(*ctx.map, p.x, p.y, p.z)) {
-        continue;
-      }
-      const auto *t = ctx.map->getTile(p);
-      if (!t || (!ctx.eraseMode && !t->hasGround())) {
-        continue;
-      }
-      if (targets.size() >= kMaxSurfaceFillTiles) {
-        out.capped = true;
-        break;
-      }
-      targets.push_back(p);
-    }
-  } else {
-    const auto *startTile = ctx.map->getTile(cursorPos);
-    sourceBrush = findBrushOnTile<BrushT>(startTile, *ctx.registry);
-    if (ctx.eraseMode) {
-      if (!sourceBrush) {
-        return out;
-      }
-      targets = collectConnectedBrushTiles(*ctx.map, *sourceBrush, cursorPos,
-                                           kMaxSurfaceFillTiles,
-                                           kMaxSurfaceRadius, &out.capped);
-    } else if (sourceBrush && sourceBrush != &targetBrush) {
-      swappingSource = true;
-      targets = collectConnectedBrushTiles(*ctx.map, *sourceBrush, cursorPos,
-                                           kMaxSurfaceFillTiles,
-                                           kMaxSurfaceRadius, &out.capped);
-    } else if (sourceBrush == &targetBrush) {
-      return out;
-    } else {
-      targets = collectRoomFloorRegion(
-          *ctx.map, ctx.registry, ctx.clientData, cursorPos,
-          kMaxSurfaceFillTiles, kMaxSurfaceRadius, true, &out.capped);
-    }
+  // Check-before-erase guard: never wipe existing carpets/tables if the target
+  // brush has no positive-chance drawable item in any bucket.
+  if (!ctx.eraseMode && !hasDrawableSurfaceItems(targetBrush)) {
+    return out;
   }
 
+  bool swappingSource = false;
+  const BrushT *sourceBrush = nullptr;
+  const auto targets = collectAlignedFillTargets(
+      ctx, targetBrush, cursorPos, selectionMask, out, sourceBrush,
+      swappingSource);
   if (targets.empty()) {
     return out;
   }
 
-  // Clone a 2-tile Chebyshev halo so rebuilding the 1-tile perimeter sees real neighbors.
-  const auto cloneHalo = gatherChebyshevHalo(*ctx.map, targets, 2);
-  const auto rebuildHalo = gatherChebyshevHalo(*ctx.map, targets, 1);
+  constexpr bool isCarpet =
+      std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>;
+  const bool stackMode =
+      isCarpet && ctx.brushSettings && ctx.brushSettings->getCarpetStackMode();
+
+  std::vector<Domain::Position> stackScope;
+  std::vector<Domain::Position> rebuildHalo;
+  std::vector<Domain::Position> cloneHalo;
+  buildAlignedFillHalos(ctx, targetBrush, sourceBrush, targets, stackMode,
+                        stackScope, rebuildHalo, cloneHalo);
 
   Domain::ChunkedMap scratch;
   for (const auto &p : cloneHalo) {
@@ -154,84 +345,29 @@ FillPlan planAlignedSurface(const FillContext &ctx, const BrushT &targetBrush,
   std::mt19937 rng(seed);
   ::MapEditor::Brushes::DrawContext drawCtx;
   drawCtx.brushRegistry = ctx.registry;
-  drawCtx.brushSettings = const_cast<BrushSettingsService *>(ctx.brushSettings);
+  drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   drawCtx.ownerBrushId = ctx.registry->getBrushId(&targetBrush);
   drawCtx.rng = &rng;
   drawCtx.experimentalConfig = ctx.experimentalConfig;
 
   std::vector<const BrushT *> touchedBrushes;
-  auto trackBrush = [&](const BrushT *b) {
-    if (b && std::find(touchedBrushes.begin(), touchedBrushes.end(), b) ==
-                 touchedBrushes.end()) {
-      touchedBrushes.push_back(b);
-    }
-  };
-  if (!ctx.eraseMode || !sourceBrush || sourceBrush == &targetBrush) {
-    trackBrush(&targetBrush);
-  }
-  if (sourceBrush) {
-    trackBrush(sourceBrush);
-  }
+  auto appliedTargets = applyAlignedFillTargets(
+      ctx, targetBrush, sourceBrush, targets, swappingSource,
+      out.selectionMasked, stackMode, scratch, drawCtx, touchedBrushes);
 
-  for (const auto &pos : targets) {
-    auto *tile = scratch.getTile(pos);
-    if (!tile) {
-      continue;
-    }
-    if (ctx.eraseMode) {
-      if (sourceBrush) {
-        sourceBrush->eraseFromTile(*tile);
-      } else {
-        // Masked erase: remove any brush of this surface type (bounded).
-        while (const auto *existing =
-                   findBrushOnTile<BrushT>(tile, *ctx.registry)) {
-          const size_t beforeCount = tile->getItemCount();
-          trackBrush(existing);
-          existing->eraseFromTile(*tile);
-          if (tile->getItemCount() == beforeCount) {
-            break;
-          }
-        }
-      }
-    } else {
-      if (swappingSource && sourceBrush) {
-        sourceBrush->eraseFromTile(*tile);
-      } else if (out.selectionMasked) {
-        while (const auto *existing =
-                   findBrushOnTile<BrushT>(tile, *ctx.registry)) {
-          if (existing == &targetBrush) {
-            break;
-          }
-          const size_t beforeCount = tile->getItemCount();
-          trackBrush(existing);
-          existing->eraseFromTile(*tile);
-          if (tile->getItemCount() == beforeCount) {
-            break;
-          }
-        }
-      }
-      if constexpr (std::is_same_v<BrushT, ::MapEditor::Brushes::CarpetBrush>) {
-        targetBrush.placeCenterTile(*tile, drawCtx);
-      } else {
-        targetBrush.placeAloneTile(*tile, drawCtx);
-      }
-    }
-  }
-
-  if (ctx.autoBorder) {
-    for (const auto &pos : rebuildHalo) {
-      if (scratch.getTile(pos)) {
-        for (const auto *b : touchedBrushes) {
-          b->rebuildTile(scratch, pos, &rng);
-        }
-      }
-    }
+  if (!appliedTargets.empty()) {
+    rebuildAlignedFillTiles(ctx, targetBrush, stackMode, stackScope,
+                            rebuildHalo, touchedBrushes, scratch, drawCtx, rng);
   }
 
   for (const auto &pos : rebuildHalo) {
     const auto *before = ctx.map->getTile(pos);
     const auto *after = scratch.getTile(pos);
+    if (after && ctx.eraseMode && before && !before->hasSameState(after) &&
+        Domain::canPruneEmptyTile(*ctx.map, *after)) {
+      after = nullptr;
+    }
     const bool differs =
         (before == nullptr) != (after == nullptr) ||
         (before && after && !before->hasSameState(after));
@@ -241,7 +377,7 @@ FillPlan planAlignedSurface(const FillContext &ctx, const BrushT &targetBrush,
     }
   }
 
-  out.affectedPositions = std::move(targets);
+  out.affectedPositions = std::move(appliedTargets);
   out.valid = !out.diffs.empty();
   if (out.valid && out.capped) {
     out.capWarning =
@@ -263,6 +399,43 @@ const ::MapEditor::Brushes::IBrush *resolveTopSurfaceBrush(
     return findBrushOnTile<::MapEditor::Brushes::TableBrush>(tile, registry);
   }
   return nullptr;
+}
+
+bool hasDrawableSurfaceItems(
+    const ::MapEditor::Brushes::IBrush &brush) noexcept {
+  if (const auto *carpet =
+          dynamic_cast<const ::MapEditor::Brushes::CarpetBrush *>(&brush)) {
+    return hasPositiveEntry(carpet->getItemsByEdge());
+  }
+  if (const auto *table =
+          dynamic_cast<const ::MapEditor::Brushes::TableBrush *>(&brush)) {
+    return hasPositiveEntry(table->getItemsByAlign());
+  }
+  return false;
+}
+
+bool tileHasExactSurfaceBrush(
+    const Domain::Tile *tile, const ::MapEditor::Brushes::IBrush &brush,
+    const ::MapEditor::Brushes::BrushRegistry &registry) {
+  if (!tile) {
+    return false;
+  }
+  const bool isCarpet =
+      brush.getType() == ::MapEditor::Brushes::BrushType::Carpet;
+  for (const auto &item : tile->getItems()) {
+    if (!item) {
+      continue;
+    }
+    if (isCarpet &&
+        ::MapEditor::Brushes::Helpers::isItemGroundBorder(item.get(),
+                                                          registry)) {
+      continue;
+    }
+    if (brush.ownsItem(item.get())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool CarpetTableFillStrategy::supports(
@@ -358,7 +531,7 @@ FillPlan WallDecorationFillStrategy::plan(
   Utils::mixSeed(baseSeed, decoBrush->getName());
   ::MapEditor::Brushes::DrawContext drawCtx;
   drawCtx.brushRegistry = ctx.registry;
-  drawCtx.brushSettings = const_cast<BrushSettingsService *>(ctx.brushSettings);
+  drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   drawCtx.ownerBrushId = ctx.registry->getBrushId(decoBrush);
 

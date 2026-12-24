@@ -1,7 +1,7 @@
 #include "EditorSession.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushSystem.h"
-#include "Brushes/Types/WallBrush.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
@@ -13,6 +13,7 @@
 #include "Services/ClipboardService.h"
 #include "Services/Preview/PastePreviewProvider.h"
 #include "Services/TileMetadataTransfer.h"
+#include "Utils/PositionUtils.h"
 #include <algorithm>
 #include <functional>
 #include <ranges>
@@ -20,6 +21,150 @@
 #include <vector>
 
 namespace MapEditor::AppLogic {
+
+namespace {
+
+struct TileDeleteGroup {
+  bool delete_ground = false;
+  std::vector<uint32_t> item_indices;
+  bool delete_creature = false;
+  bool delete_spawn = false;
+};
+
+struct DeleteBorderizeFlags {
+  bool any_borderizable = false;
+  bool has_ground = false;
+};
+
+std::unordered_map<Domain::Position, TileDeleteGroup> groupDeleteEntries(
+    const std::vector<Domain::Selection::SelectionEntry> &entries) {
+  using Domain::Selection::EntityType;
+  std::unordered_map<Domain::Position, TileDeleteGroup> groups;
+  groups.reserve(entries.size());
+
+  for (const auto &entry : entries) {
+    if (!entry.isValid()) {
+      continue;
+    }
+    auto &group = groups[entry.getPosition()];
+    switch (entry.getType()) {
+    case EntityType::Ground:
+      group.delete_ground = true;
+      break;
+    case EntityType::Item:
+      group.item_indices.push_back(entry.getStackIndex());
+      break;
+    case EntityType::Creature:
+      group.delete_creature = true;
+      break;
+    case EntityType::Spawn:
+      group.delete_spawn = true;
+      break;
+    }
+  }
+  return groups;
+}
+
+bool isGroundTypedItem(const Domain::Item *item,
+                       const Services::ClientDataService *client) noexcept {
+  if (!item) {
+    return false;
+  }
+  const Domain::ItemType *type = item->getType();
+  if (!type && client) {
+    type = client->getItemTypeByServerId(item->getServerId());
+  }
+  return type && type->isGround();
+}
+
+DeleteBorderizeFlags inspectDeletedBorderizableContent(
+    const Domain::ChunkedMap &map,
+    const std::unordered_map<Domain::Position, TileDeleteGroup> &groups,
+    const Brushes::BrushRegistry &registry,
+    const Services::ClientDataService *client) {
+  DeleteBorderizeFlags flags;
+  for (const auto &[pos, group] : groups) {
+    const Domain::Tile *tile = map.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+    if (group.delete_ground && tile->hasGround()) {
+      flags.has_ground = true;
+      flags.any_borderizable = true;
+    }
+    for (uint32_t idx : group.item_indices) {
+      if (idx >= tile->getItemCount()) {
+        continue;
+      }
+      const auto *item = tile->getItem(idx);
+      if (!item) {
+        continue;
+      }
+      if (isGroundTypedItem(item, client)) {
+        flags.has_ground = true;
+        flags.any_borderizable = true;
+        continue;
+      }
+      if (flags.any_borderizable) {
+        continue;
+      }
+      const bool is_aligned =
+          Brushes::Helpers::resolveAlignedBrushForItem(
+              item, registry, Brushes::BrushType::Wall) != nullptr ||
+          Brushes::Helpers::resolveAlignedBrushForItem(
+              item, registry, Brushes::BrushType::Carpet) != nullptr ||
+          Brushes::Helpers::resolveAlignedBrushForItem(
+              item, registry, Brushes::BrushType::Table) != nullptr;
+      if (is_aligned) {
+        flags.any_borderizable = true;
+      }
+    }
+    if (flags.has_ground && flags.any_borderizable) {
+      break;
+    }
+  }
+  return flags;
+}
+
+void applyTileDeleteGroups(
+    Domain::ChunkedMap &map,
+    std::unordered_map<Domain::Position, TileDeleteGroup> &groups) {
+  for (auto &[pos, group] : groups) {
+    Domain::Tile *tile = map.getTile(pos);
+    if (!tile) {
+      continue;
+    }
+
+    if (group.delete_ground && tile->hasGround()) {
+      tile->removeGround();
+      Services::TileMetadata::clearGroundMetadata(map, *tile);
+    }
+
+    if (!group.item_indices.empty()) {
+      std::sort(group.item_indices.begin(), group.item_indices.end(),
+                std::greater<uint32_t>{});
+      group.item_indices.erase(
+          std::unique(group.item_indices.begin(), group.item_indices.end()),
+          group.item_indices.end());
+      for (uint32_t idx : group.item_indices) {
+        if (idx < tile->getItemCount()) {
+          tile->removeItem(idx);
+        }
+      }
+    }
+
+    if (group.delete_creature && tile->hasCreature()) {
+      tile->removeCreature();
+    }
+
+    if (group.delete_spawn && tile->hasSpawn()) {
+      tile->removeSpawn();
+      map.notifySpawnChange(pos, false);
+    }
+  }
+}
+
+} // namespace
 
 EditorSession::EditorSession(std::unique_ptr<Domain::MapInstance> document,
                              SessionID session_id,
@@ -67,38 +212,7 @@ void EditorSession::deleteSelection() {
     return;
   }
 
-  struct TileDeleteGroup {
-    bool delete_ground = false;
-    std::vector<uint32_t> item_indices;
-    bool delete_creature = false;
-    bool delete_spawn = false;
-  };
-
-  using Domain::Selection::EntityType;
-  std::unordered_map<Domain::Position, TileDeleteGroup> groups;
-  groups.reserve(entries.size());
-
-  for (const auto &entry : entries) {
-    if (!entry.isValid()) {
-      continue;
-    }
-    auto &group = groups[entry.getPosition()];
-    switch (entry.getType()) {
-    case EntityType::Ground:
-      group.delete_ground = true;
-      break;
-    case EntityType::Item:
-      group.item_indices.push_back(entry.getStackIndex());
-      break;
-    case EntityType::Creature:
-      group.delete_creature = true;
-      break;
-    case EntityType::Spawn:
-      group.delete_spawn = true;
-      break;
-    }
-  }
-
+  auto groups = groupDeleteEntries(entries);
   if (groups.empty()) {
     selection_service_->clear();
     return;
@@ -120,45 +234,21 @@ void EditorSession::deleteSelection() {
   history.beginOperation("Delete selection",
                          Domain::History::ActionType::Delete,
                          selection_service_.get());
-
   selection_service_->clear();
 
-  const bool auto_border_walls =
+  const bool auto_border =
       brush_system_ && brush_system_->getSettingsService().getAutoBorder();
-  bool deleted_any_wall = false;
-  if (auto_border_walls) {
-    auto &registry = brush_system_->getRegistry();
-    for (const auto &[pos, group] : groups) {
-      if (group.item_indices.empty()) {
-        continue;
-      }
-      const Domain::Tile *tile = map->getTile(pos);
-      if (!tile) {
-        continue;
-      }
-      for (uint32_t idx : group.item_indices) {
-        if (idx >= tile->getItemCount()) {
-          continue;
-        }
-        const auto *item = tile->getItem(idx);
-        if (!item) {
-          continue;
-        }
-        const auto *wb =
-            Brushes::WallBrush::resolveWallBrushForItem(*item, registry);
-        if (wb && wb->getType() == Brushes::BrushType::Wall) {
-          deleted_any_wall = true;
-          break;
-        }
-      }
-      if (deleted_any_wall) {
-        break;
-      }
-    }
+  DeleteBorderizeFlags border_flags;
+  if (auto_border) {
+    const auto *client =
+        client_data_ ? client_data_
+                     : brush_system_->getRegistry().getClientDataService();
+    border_flags = inspectDeletedBorderizableContent(
+        *map, groups, brush_system_->getRegistry(), client);
   }
 
   for (const auto &pos : affected_positions) {
-    if (deleted_any_wall) {
+    if (border_flags.any_borderizable) {
       history.recordTileAndNeighborsBefore(map, pos);
     } else {
       history.recordTileBefore(pos, map->getTile(pos));
@@ -168,39 +258,7 @@ void EditorSession::deleteSelection() {
     history.recordZonePositionsBefore(map, deleted_ground_positions);
   }
 
-  for (auto &[pos, group] : groups) {
-    Domain::Tile *tile = map->getTile(pos);
-    if (!tile) {
-      continue;
-    }
-
-    if (group.delete_ground && tile->hasGround()) {
-      tile->removeGround();
-      Services::TileMetadata::clearGroundMetadata(*map, *tile);
-    }
-
-    if (!group.item_indices.empty()) {
-      std::sort(group.item_indices.begin(), group.item_indices.end(),
-                std::greater<uint32_t>{});
-      group.item_indices.erase(
-          std::unique(group.item_indices.begin(), group.item_indices.end()),
-          group.item_indices.end());
-      for (uint32_t idx : group.item_indices) {
-        if (idx < tile->getItemCount()) {
-          tile->removeItem(idx);
-        }
-      }
-    }
-
-    if (group.delete_creature && tile->hasCreature()) {
-      tile->removeCreature();
-    }
-
-    if (group.delete_spawn && tile->hasSpawn()) {
-      tile->removeSpawn();
-      map->notifySpawnChange(pos, false);
-    }
-  }
+  applyTileDeleteGroups(*map, groups);
 
   if (!deleted_ground_positions.empty()) {
     if (auto *zone_store = map->getZoneStore()) {
@@ -208,17 +266,20 @@ void EditorSession::deleteSelection() {
     }
   }
 
-  if (deleted_any_wall && brush_system_) {
+  if (border_flags.any_borderizable && brush_system_) {
     std::vector<Domain::Position> rebuilt_tiles;
     SelectionActions::borderizeTiles(*map, *brush_system_, affected_positions,
                                      &rebuilt_tiles, /*expand_neighbors=*/true,
                                      /*align_structures=*/true,
-                                     /*borderize_ground=*/false);
+                                     /*borderize_ground=*/border_flags.has_ground,
+                                     &history);
     affected_positions.insert(affected_positions.end(), rebuilt_tiles.begin(),
                               rebuilt_tiles.end());
   }
 
   history.endOperation(map, selection_service_.get());
+  affected_positions =
+      Utils::dedupeAndSortPositions(std::move(affected_positions));
   notifyTilesMutated(affected_positions);
 }
 
@@ -312,26 +373,24 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
   if (opts.borderize_paste) {
     const bool any_copied_tile_has_ground = std::ranges::any_of(
         paste_preview_, [client = client_data_](const auto &ct) {
-          if (!ct.tile) return false;
-          if (ct.tile->hasGround()) return true;
+          if (!ct.tile) {
+            return false;
+          }
+          if (ct.tile->hasGround()) {
+            return true;
+          }
           for (const auto &item : ct.tile->getItems()) {
-            if (!item) continue;
-            const Domain::ItemType *type = item->getType();
-            if (!type && client) {
-              type = client->getItemTypeByServerId(item->getServerId());
+            if (isGroundTypedItem(item.get(), client)) {
+              return true;
             }
-            if (type && type->isGround()) return true;
           }
           return false;
         });
     const bool borderize_ground =
         opts.replace_mode || any_copied_tile_has_ground;
-    opts.on_borderize_tiles =
-        [map, bs = brush_system_,
-         borderize_ground](const std::vector<Domain::Position> &tiles) {
-          SelectionActions::borderizeTiles(*map, *bs, tiles, nullptr, true,
-                                           true, borderize_ground);
-        };
+    opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
+        *map, *brush_system_, &document_->getHistoryManager(), &affected_tiles,
+        borderize_ground);
   }
   opts.out_affected_tiles = &affected_tiles;
   opts.zone_payload = paste_zone_payload_.get();

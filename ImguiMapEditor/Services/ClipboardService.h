@@ -29,6 +29,13 @@ class EditorSession; // Forward declaration
  */
 class ClipboardService {
 public:
+  struct CutOptions {
+    bool borderize_cut = false;
+    const ::MapEditor::Brushes::BrushRegistry *brush_registry = nullptr;
+    std::function<void(const std::vector<Domain::Position> &)>
+        on_borderize_tiles;
+  };
+
   struct PasteOptions {
     bool merge_paste = false;
     bool replace_mode = false;
@@ -73,7 +80,8 @@ public:
   size_t cut(Domain::ChunkedMap *map,
              Services::Selection::SelectionService &selection,
              Domain::History::HistoryManager *history = nullptr,
-             std::vector<Domain::Position> *out_affected_tiles = nullptr);
+             std::vector<Domain::Position> *out_affected_tiles = nullptr,
+             const CutOptions &options = {});
 
   size_t pasteAt(Domain::ChunkedMap *map,
                  Services::Selection::SelectionService *selection,

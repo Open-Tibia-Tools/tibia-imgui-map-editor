@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Core/BrushId.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Services/Selection/PostBorderizeSelectionTracker.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -76,19 +76,6 @@ private:
     std::unique_ptr<Domain::Item> item;
   };
 
-  struct TrackedItemRef {
-    const Domain::Item *ptr = nullptr;
-    uint16_t server_id = 0;
-    ::MapEditor::Brushes::BrushId owner_brush_id =
-        ::MapEditor::Brushes::InvalidBrushId;
-    bool is_wall_item = false;
-  };
-
-  struct TrackedTileItems {
-    std::vector<TrackedItemRef> non_borders;
-    std::unordered_map<uint16_t, uint32_t> border_counts;
-  };
-
   struct MovePlan {
     std::vector<Domain::Position> ground_sources;
     std::vector<Domain::Position> creature_sources;
@@ -103,14 +90,12 @@ private:
     std::vector<Domain::Position> moved_grounds;
     std::vector<Domain::Position> moved_creatures;
     std::vector<Domain::Position> moved_spawns;
-    std::unordered_map<Domain::Position, TrackedTileItems> tracked_items;
+    std::unordered_map<Domain::Position, Selection::TrackedTileItems>
+        tracked_items;
     std::vector<Domain::Selection::SelectionEntry> kept_entries;
     std::unordered_set<Domain::Position> actual_affected;
     bool has_moves = false;
   };
-
-  static bool isWithinMapBounds(const Domain::ChunkedMap &map, int64_t x,
-                                int64_t y, int64_t z) noexcept;
 
   static MovePlan
   buildMovePlan(const Domain::ChunkedMap &map,
@@ -121,15 +106,32 @@ private:
                                    Domain::History::HistoryManager &history,
                                    bool include_neighbors);
 
-  static void executeMoves(const MovePlan &plan, int32_t dx, int32_t dy,
-                           int16_t dz, bool merge_move,
-                           const ::MapEditor::Brushes::BrushRegistry *brush_registry,
-                           Domain::ChunkedMap *map, MoveResult &result);
+  static void moveGrounds(const MovePlan &plan, int32_t dx, int32_t dy,
+                          int16_t dz, bool merge_move, Domain::ChunkedMap *map,
+                          MoveResult &result);
+
+  static void moveStackedItems(
+      const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
+      const ::MapEditor::Brushes::BrushRegistry *brush_registry,
+      Domain::ChunkedMap *map, MoveResult &result);
+
+  static void moveCreatures(const MovePlan &plan, int32_t dx, int32_t dy,
+                            int16_t dz, bool merge_move,
+                            Domain::ChunkedMap *map, MoveResult &result);
+
+  static void moveSpawns(const MovePlan &plan, int32_t dx, int32_t dy,
+                         int16_t dz, bool merge_move, Domain::ChunkedMap *map,
+                         MoveResult &result);
+
+  static void executeMoves(
+      const MovePlan &plan, int32_t dx, int32_t dy, int16_t dz, bool merge_move,
+      const ::MapEditor::Brushes::BrushRegistry *brush_registry,
+      Domain::ChunkedMap *map, MoveResult &result);
 
   static void updateSelectionAfterMove(
       const Domain::ChunkedMap *map,
       Services::Selection::SelectionService &selection_service,
-      const MoveResult &result,
+      MoveResult &result,
       const ::MapEditor::Brushes::BrushRegistry *brush_registry);
 };
 

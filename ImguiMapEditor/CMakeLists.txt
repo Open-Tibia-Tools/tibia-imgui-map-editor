@@ -321,6 +321,7 @@ set(SERVICES_SOURCES
     Services/Autoborder/DualGridBorderPlanner.cpp
     Services/Autoborder/DualGridStampPatterns.cpp
     Services/Autoborder/AutoborderResolvers.cpp
+    Services/Autoborder/AlignedAutoborderResolvers.cpp
     Services/Autoborder/StructureBarrierFilter.cpp
     Services/Autoborder/PlannedMutation.cpp
     Services/Autoborder/TileDiff.cpp
@@ -358,6 +359,7 @@ set(SERVICES_SOURCES
     Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
+    Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/GroundFloodFill.cpp
     Services/Map/GroundFloodFillPlanner.cpp

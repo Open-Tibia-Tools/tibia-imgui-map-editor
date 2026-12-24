@@ -7,29 +7,31 @@
 
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
-#include "Services/BrushSettingsService.h"
-#include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "Brushes/Behaviors/WeightedSelection.h"
-#include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Tile.h"
 #include "Domain/TilePrunePolicy.h"
+#include "Services/BrushSettingsService.h"
 #include "Utils/HashUtils.h"
+#include "Utils/PositionUtils.h"
 #include <algorithm>
+#include <optional>
 #include <random>
 #include <span>
-#include <string_view>
 #include <type_traits>
+#include <utility>
 
 namespace MapEditor::Services::Autoborder {
 
 namespace {
 
-bool sameTileState(const Domain::Tile *lhs, const Domain::Tile *rhs,
-                   const Domain::Position &/*pos*/) {
-  if (lhs == rhs) return true;
-  if (!lhs || !rhs) return false;
+bool sameTileState(const Domain::Tile *lhs, const Domain::Tile *rhs) {
+  if (lhs == rhs) {
+    return true;
+  }
+  if (!lhs || !rhs) {
+    return false;
+  }
   return lhs->hasSameState(rhs);
 }
 
@@ -44,7 +46,9 @@ uint32_t deterministicSeed(const PlacementIntent &intent) noexcept {
   Utils::mixSeed(seed, intent.context.modifiers);
   Utils::mixSeed(seed, intent.context.specialAction ? 1u : 0u);
   Utils::mixSeed(seed, intent.context.forcePlace ? 1u : 0u);
-  if (intent.seed != 0) Utils::mixSeed(seed, intent.seed);
+  if (intent.seed != 0) {
+    Utils::mixSeed(seed, intent.seed);
+  }
   for (const auto &pos : intent.positions) {
     Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
     Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
@@ -53,12 +57,20 @@ uint32_t deterministicSeed(const PlacementIntent &intent) noexcept {
   return seed;
 }
 
-Domain::Position computeCentroidAnchor(std::span<const Domain::Position> pts) noexcept {
-  if (pts.empty()) return {};
-  int64_t minX = pts.front().x, maxX = minX, minY = pts.front().y, maxY = minY;
+Domain::Position
+computeCentroidAnchor(std::span<const Domain::Position> pts) noexcept {
+  if (pts.empty()) {
+    return {};
+  }
+  int64_t minX = pts.front().x;
+  int64_t maxX = minX;
+  int64_t minY = pts.front().y;
+  int64_t maxY = minY;
   for (const auto &p : pts) {
-    minX = std::min<int64_t>(minX, p.x); maxX = std::max<int64_t>(maxX, p.x);
-    minY = std::min<int64_t>(minY, p.y); maxY = std::max<int64_t>(maxY, p.y);
+    minX = std::min<int64_t>(minX, p.x);
+    maxX = std::max<int64_t>(maxX, p.x);
+    minY = std::min<int64_t>(minY, p.y);
+    maxY = std::max<int64_t>(maxY, p.y);
   }
   return {static_cast<int32_t>(minX + (maxX - minX) / 2),
           static_cast<int32_t>(minY + (maxY - minY) / 2), pts.front().z};
@@ -67,8 +79,24 @@ Domain::Position computeCentroidAnchor(std::span<const Domain::Position> pts) no
 void cloneTiles(Domain::ChunkedMap &scratchMap,
                 const Domain::ChunkedMap &sourceMap,
                 std::span<const Domain::Position> positions) {
-  for (const auto &pos : positions)
-    if (const auto *tile = sourceMap.getTile(pos)) scratchMap.setTile(pos, tile->clone());
+  for (const auto &pos : positions) {
+    if (const auto *tile = sourceMap.getTile(pos)) {
+      scratchMap.setTile(pos, tile->clone());
+    }
+  }
+}
+
+const AutoborderExperimentalConfig *
+resolveEffectiveExpCfg(const PlacementIntent &intent) noexcept {
+  if (intent.experimentalConfig) {
+    return intent.experimentalConfig;
+  }
+  if (intent.context.experimentalConfig) {
+    return intent.context.experimentalConfig;
+  }
+  return intent.context.brushSettings
+             ? &intent.context.brushSettings->getExperimentalAutoborder()
+             : nullptr;
 }
 
 template <typename BrushT, typename DrawFn>
@@ -82,25 +110,33 @@ void applyPerTileIntent(Domain::ChunkedMap &scratchMap,
   }
   for (const auto &pos : intent.positions) {
     if (intent.mode == PlacementMode::Draw) {
-      if (!brush->canDraw(sourceMap, pos)) continue;
+      if (!brush->canDraw(sourceMap, pos)) {
+        continue;
+      }
       const bool existedBefore = (scratchMap.getTile(pos) != nullptr);
       if (auto *tile = scratchMap.getOrCreateTile(pos)) {
-        if constexpr (std::is_same_v<decltype(drawFn(*brush, *tile, intent.context)), bool>) {
+        if constexpr (std::is_same_v<
+                          decltype(drawFn(*brush, *tile, intent.context)),
+                          bool>) {
           if (drawFn(*brush, *tile, intent.context)) {
-            if (appliedOut) appliedOut->push_back(pos);
+            if (appliedOut) {
+              appliedOut->push_back(pos);
+            }
           } else if (!existedBefore) {
             scratchMap.removeTile(pos);
           }
         } else {
           drawFn(*brush, *tile, intent.context);
-          if (appliedOut) appliedOut->push_back(pos);
+          if (appliedOut) {
+            appliedOut->push_back(pos);
+          }
         }
       }
       continue;
     }
     if (auto *tile = getOrCloneTile(scratchMap, sourceMap, pos)) {
       brush->eraseFromTile(*tile);
-      if (Domain::canPruneEmptyTile(scratchMap, *tile)) {
+      if (Domain::canPruneEmptyTile(sourceMap, *tile)) {
         scratchMap.removeTile(pos);
       }
     }
@@ -108,7 +144,7 @@ void applyPerTileIntent(Domain::ChunkedMap &scratchMap,
 }
 
 TileDiffList buildTileDiffs(
-    const Domain::ChunkedMap &beforeMap, Domain::ChunkedMap &afterMap,
+    const Domain::ChunkedMap &beforeMap, const Domain::ChunkedMap &afterMap,
     std::span<const Domain::Position> affected,
     const std::vector<Domain::Position> *appliedFootprint = nullptr) {
   TileDiffList diffs;
@@ -116,11 +152,7 @@ TileDiffList buildTileDiffs(
   for (const auto &pos : affected) {
     const auto *before = beforeMap.getTile(pos);
     const auto *after = afterMap.getTile(pos);
-    if (before != nullptr && after == nullptr &&
-        Domain::hasMapMetadataAt(beforeMap, pos)) {
-      after = afterMap.getOrCreateTile(pos);
-    }
-    if (sameTileState(before, after, pos)) {
+    if (sameTileState(before, after)) {
       const bool keepForPreview =
           appliedFootprint != nullptr && after != nullptr &&
           std::binary_search(appliedFootprint->begin(), appliedFootprint->end(),
@@ -138,10 +170,52 @@ TileDiffList buildTileDiffs(
   return diffs;
 }
 
+std::optional<TileDiffList> tryPlanDualGridBorderArt(
+    const Domain::ChunkedMap &map, const PlacementIntent &localIntent,
+    const AutoborderExperimentalConfig *effectiveExpCfg, uint32_t featureSeed,
+    bool includeUnchangedFootprint) {
+  if (!effectiveExpCfg || !effectiveExpCfg->enable_border_art) {
+    return std::nullopt;
+  }
+
+  if (const auto *groundBrush =
+          dynamic_cast<const Brushes::GroundBrush *>(localIntent.brush)) {
+    if (localIntent.mode == PlacementMode::Draw) {
+      return planDualGridBorderArt(
+          map, *groundBrush, localIntent.positions, *effectiveExpCfg,
+          localIntent.context, featureSeed, includeUnchangedFootprint,
+          localIntent.anchorPos);
+    }
+    if (localIntent.mode == PlacementMode::Erase) {
+      return planDualGridBorderArtErase(
+          map, *groundBrush, localIntent.positions,
+          is25DCliffGroundBrush(*groundBrush));
+    }
+  }
+
+  if (const auto *carpetBrush =
+          dynamic_cast<const Brushes::CarpetBrush *>(localIntent.brush);
+      carpetBrush && supportsDualGridCarpet(*carpetBrush)) {
+    if (localIntent.mode == PlacementMode::Draw) {
+      return planDualGridCarpetArt(
+          map, *carpetBrush, localIntent.positions, *effectiveExpCfg,
+          localIntent.context, featureSeed, includeUnchangedFootprint,
+          localIntent.anchorPos);
+    }
+    if (localIntent.mode == PlacementMode::Erase) {
+      return planDualGridCarpetArtErase(map, *carpetBrush,
+                                        localIntent.positions);
+    }
+  }
+
+  return std::nullopt;
+}
+
 class RadiusOneResolver : public AutoborderResolver {
 public:
   [[nodiscard]] std::vector<Domain::Position>
-  expandAffectedPositions(const PlacementIntent &intent) const override {
+  expandAffectedPositions(const Domain::ChunkedMap & /*sourceMap*/,
+                          const PlacementIntent &intent) const override {
     return expandByOne(intent.positions);
   }
 };
@@ -150,27 +224,23 @@ class WallResolver final : public RadiusOneResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
     return intent.brush &&
-           intent.brush->getType() == MapEditor::Brushes::BrushType::Wall;
+           intent.brush->getType() == Brushes::BrushType::Wall;
   }
 
-  void applyIntent(Domain::ChunkedMap &scratchMap,
-                   const Domain::ChunkedMap &sourceMap,
-                   const PlacementIntent &intent,
-                   std::vector<Domain::Position> *appliedOut = nullptr) const override {
+  void applyAndResolve(
+      Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
+      const PlacementIntent &intent,
+      const std::vector<Domain::Position> &affected,
+      std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *wallBrush =
-        dynamic_cast<const MapEditor::Brushes::WallBrush *>(intent.brush);
+        dynamic_cast<const Brushes::WallBrush *>(intent.brush);
     applyPerTileIntent(
         scratchMap, sourceMap, intent, wallBrush,
         [](const auto &b, Domain::Tile &t, const auto &ctx) -> bool {
           return b.placeWallTile(t, ctx).changed;
         },
         appliedOut);
-  }
 
-  void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
-               const std::vector<Domain::Position> &affected) const override {
-    const auto *wallBrush =
-        dynamic_cast<const MapEditor::Brushes::WallBrush *>(intent.brush);
     if (!wallBrush ||
         (intent.mode == PlacementMode::Draw && intent.context.specialAction)) {
       return;
@@ -182,118 +252,29 @@ public:
 class GroundResolver final : public RadiusOneResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const MapEditor::Brushes::GroundBrush *>(intent.brush) !=
-           nullptr;
+    return dynamic_cast<const Brushes::GroundBrush *>(intent.brush) != nullptr;
   }
 
-  void applyIntent(Domain::ChunkedMap &scratchMap,
-                   const Domain::ChunkedMap &sourceMap,
-                   const PlacementIntent &intent,
-                   std::vector<Domain::Position> *appliedOut = nullptr) const override {
+  void applyAndResolve(
+      Domain::ChunkedMap &scratchMap, const Domain::ChunkedMap &sourceMap,
+      const PlacementIntent &intent,
+      const std::vector<Domain::Position> &affected,
+      std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *groundBrush =
-        dynamic_cast<const MapEditor::Brushes::GroundBrush *>(intent.brush);
+        dynamic_cast<const Brushes::GroundBrush *>(intent.brush);
     applyPerTileIntent(
         scratchMap, sourceMap, intent, groundBrush,
         [](const auto &b, Domain::Tile &t, const auto &ctx) {
           return b.placeGroundTile(t, ctx);
         },
         appliedOut);
-  }
 
-  void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
-               const std::vector<Domain::Position> &affected) const override {
-    const auto *groundBrush =
-        dynamic_cast<const MapEditor::Brushes::GroundBrush *>(intent.brush);
     if (!groundBrush) {
       return;
     }
     for (const auto &pos : affected) {
-      groundBrush->rebuildTile(scratchMap, pos, intent.context);
-    }
-  }
-};
-
-class CarpetResolver final : public RadiusOneResolver {
-public:
-  [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(intent.brush) !=
-           nullptr;
-  }
-
-  void applyIntent(Domain::ChunkedMap &scratchMap,
-                   const Domain::ChunkedMap &sourceMap,
-                   const PlacementIntent &intent,
-                   std::vector<Domain::Position> *appliedOut = nullptr) const override {
-    const auto *carpetBrush =
-        dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(intent.brush);
-    applyPerTileIntent(
-        scratchMap, sourceMap, intent, carpetBrush,
-        [](const auto &b, Domain::Tile &t, const auto &ctx) {
-          b.placeCenterTile(t, ctx);
-        },
-        appliedOut);
-  }
-
-  void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
-               const std::vector<Domain::Position> &affected) const override {
-    const auto *carpetBrush =
-        dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(intent.brush);
-    if (!carpetBrush) {
-      return;
-    }
-    const auto *registry = intent.context.brushRegistry;
-    std::vector<const MapEditor::Brushes::CarpetBrush *> carpets;
-    for (const auto &pos : affected) {
-      carpets.clear();
-      carpets.push_back(carpetBrush);
-      if (registry) {
-        if (const auto *tile = scratchMap.getTile(pos)) {
-          for (const auto &item : tile->getItems()) {
-            if (!item) continue;
-            for (auto *b : registry->getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
-              if (const auto *cb = dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(b);
-                  cb && std::find(carpets.begin(), carpets.end(), cb) == carpets.end()) {
-                carpets.push_back(cb);
-              }
-            }
-          }
-        }
-      }
-      for (const auto *cb : carpets) cb->rebuildTile(scratchMap, pos, intent.context.rng);
-    }
-  }
-};
-
-class TableResolver final : public RadiusOneResolver {
-public:
-  [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const MapEditor::Brushes::TableBrush *>(intent.brush) !=
-           nullptr;
-  }
-
-  void applyIntent(Domain::ChunkedMap &scratchMap,
-                   const Domain::ChunkedMap &sourceMap,
-                   const PlacementIntent &intent,
-                   std::vector<Domain::Position> *appliedOut = nullptr) const override {
-    const auto *tableBrush =
-        dynamic_cast<const MapEditor::Brushes::TableBrush *>(intent.brush);
-    applyPerTileIntent(
-        scratchMap, sourceMap, intent, tableBrush,
-        [](const auto &b, Domain::Tile &t, const auto &ctx) {
-          b.placeAloneTile(t, ctx);
-        },
-        appliedOut);
-  }
-
-  void resolve(Domain::ChunkedMap &scratchMap, const PlacementIntent &intent,
-               const std::vector<Domain::Position> &affected) const override {
-    const auto *tableBrush =
-        dynamic_cast<const MapEditor::Brushes::TableBrush *>(intent.brush);
-    if (!tableBrush) {
-      return;
-    }
-    for (const auto &pos : affected) {
-      tableBrush->rebuildTile(scratchMap, pos, intent.context.rng);
+      rebuildGroundPreservingMetadata(scratchMap, sourceMap, pos, *groundBrush,
+                                      intent.context);
     }
   }
 };
@@ -304,8 +285,8 @@ AutoborderEngine::AutoborderEngine() {
   resolvers_.push_back(createWallDecorationResolver());
   resolvers_.push_back(std::make_unique<WallResolver>());
   resolvers_.push_back(std::make_unique<GroundResolver>());
-  resolvers_.push_back(std::make_unique<CarpetResolver>());
-  resolvers_.push_back(std::make_unique<TableResolver>());
+  resolvers_.push_back(createCarpetResolver());
+  resolvers_.push_back(createTableResolver());
   resolvers_.push_back(createOptionalBorderResolver());
   resolvers_.push_back(createEraserResolver());
 }
@@ -315,26 +296,18 @@ AutoborderEngine::~AutoborderEngine() = default;
 bool AutoborderEngine::canPlan(const PlacementIntent &intent) const {
   const bool isOptionalBorder =
       intent.brush &&
-      intent.brush->getType() == MapEditor::Brushes::BrushType::OptionalBorder;
+      intent.brush->getType() == Brushes::BrushType::OptionalBorder;
   const AutoborderExperimentalConfig *effectiveExpCfg =
-      intent.experimentalConfig
-          ? intent.experimentalConfig
-          : (intent.context.experimentalConfig
-                 ? intent.context.experimentalConfig
-                 : (intent.context.brushSettings
-                        ? &intent.context.brushSettings
-                               ->getExperimentalAutoborder()
-                        : nullptr));
+      resolveEffectiveExpCfg(intent);
   bool isDualGridBorderArt = false;
   if (intent.brush && effectiveExpCfg != nullptr &&
       effectiveExpCfg->enable_border_art) {
     const auto bt = intent.brush->getType();
-    if (bt == MapEditor::Brushes::BrushType::Ground) {
+    if (bt == Brushes::BrushType::Ground) {
       isDualGridBorderArt = true;
-    } else if (bt == MapEditor::Brushes::BrushType::Carpet) {
+    } else if (bt == Brushes::BrushType::Carpet) {
       if (const auto *cb =
-              dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(
-                  intent.brush);
+              dynamic_cast<const Brushes::CarpetBrush *>(intent.brush);
           cb && supportsDualGridCarpet(*cb)) {
         isDualGridBorderArt = true;
       }
@@ -368,9 +341,9 @@ TileDiffList AutoborderEngine::planPreview(const Domain::ChunkedMap &map,
   return planInternal(map, intent, true);
 }
 
-TileDiffList AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
-                                            const PlacementIntent &intent,
-                                            bool includeUnchangedFootprint) const {
+TileDiffList AutoborderEngine::planInternal(
+    const Domain::ChunkedMap &map, const PlacementIntent &intent,
+    bool includeUnchangedFootprint) const {
   const auto *resolver = findResolver(intent);
   if (!resolver) {
     return {};
@@ -378,25 +351,24 @@ TileDiffList AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
 
   PlacementIntent localIntent = intent;
   const AutoborderExperimentalConfig *effectiveExpCfg =
-      intent.experimentalConfig
-          ? intent.experimentalConfig
-          : (intent.context.experimentalConfig
-                 ? intent.context.experimentalConfig
-                 : (intent.context.brushSettings
-                        ? &intent.context.brushSettings
-                               ->getExperimentalAutoborder()
-                        : nullptr));
+      resolveEffectiveExpCfg(intent);
   localIntent.experimentalConfig = effectiveExpCfg;
   localIntent.context.experimentalConfig = effectiveExpCfg;
   localIntent.context.activeStrokeBrush =
       intent.context.activeStrokeBrush ? intent.context.activeStrokeBrush
                                        : intent.brush;
+
+  const auto brushType = localIntent.brush ? localIntent.brush->getType()
+                                           : Brushes::BrushType::Raw;
   const bool isGroundOrCarpet =
       localIntent.brush &&
-      (localIntent.brush->getType() == MapEditor::Brushes::BrushType::Ground ||
-       localIntent.brush->getType() == MapEditor::Brushes::BrushType::Carpet);
+      (brushType == Brushes::BrushType::Ground ||
+       brushType == Brushes::BrushType::Carpet);
   const auto *groundBrushPtr =
-      dynamic_cast<const MapEditor::Brushes::GroundBrush *>(localIntent.brush);
+      dynamic_cast<const Brushes::GroundBrush *>(localIntent.brush);
+  const auto *carpetBrushPtr =
+      dynamic_cast<const Brushes::CarpetBrush *>(localIntent.brush);
+
   const uint32_t featureSeed =
       computeWorldStableFeatureSeed(localIntent.brush, localIntent.seed);
   localIntent.context.autoApplyOptionalBorder =
@@ -413,32 +385,13 @@ TileDiffList AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
   }
   const bool applyProtection =
       localIntent.mode == PlacementMode::Draw && isGroundOrCarpet &&
-      (localIntent.context.protectWalls || localIntent.context.protectMountains);
+      (localIntent.context.protectWalls ||
+       localIntent.context.protectMountains);
 
-  if (groundBrushPtr != nullptr && effectiveExpCfg != nullptr &&
-      effectiveExpCfg->enable_border_art) {
-    if (localIntent.mode == PlacementMode::Draw)
-      return planDualGridBorderArt(map, *groundBrushPtr, localIntent.positions,
-                                   *effectiveExpCfg, localIntent.context,
-                                   featureSeed, includeUnchangedFootprint,
-                                   localIntent.anchorPos);
-    if (localIntent.mode == PlacementMode::Erase)
-      return planDualGridBorderArtErase(map, *groundBrushPtr,
-                                        localIntent.positions,
-                                        is25DCliffGroundBrush(*groundBrushPtr));
-  }
-
-  if (const auto *carpetBrush =
-          dynamic_cast<const MapEditor::Brushes::CarpetBrush *>(localIntent.brush);
-      carpetBrush != nullptr && effectiveExpCfg != nullptr &&
-      effectiveExpCfg->enable_border_art && supportsDualGridCarpet(*carpetBrush)) {
-    if (localIntent.mode == PlacementMode::Draw)
-      return planDualGridCarpetArt(map, *carpetBrush, localIntent.positions,
-                                   *effectiveExpCfg, localIntent.context,
-                                   featureSeed, includeUnchangedFootprint,
-                                   localIntent.anchorPos);
-    if (localIntent.mode == PlacementMode::Erase)
-      return planDualGridCarpetArtErase(map, *carpetBrush, localIntent.positions);
+  if (auto dualGrid = tryPlanDualGridBorderArt(
+          map, localIntent, effectiveExpCfg, featureSeed,
+          includeUnchangedFootprint)) {
+    return std::move(*dualGrid);
   }
 
   const Domain::Position anchor =
@@ -451,43 +404,57 @@ TileDiffList AutoborderEngine::planInternal(const Domain::ChunkedMap &map,
         localIntent.positions, featureSeed,
         effectiveExpCfg->edge_feathering_strength,
         effectiveExpCfg->edge_feathering_scale);
-    if (localIntent.positions.empty()) return {};
+    if (localIntent.positions.empty()) {
+      return {};
+    }
   }
   if (!localIntent.skipStructureFilter && applyProtection) {
     localIntent.positions = filterProtectedPositions(
         map, localIntent.brush, anchor, localIntent.positions,
         localIntent.context, localIntent.context.protectWalls,
         localIntent.context.protectMountains);
-    if (localIntent.positions.empty()) return {};
+    if (localIntent.positions.empty()) {
+      return {};
+    }
   }
 
-  auto affected = resolver->expandAffectedPositions(localIntent);
-  if (applyProtection) {
-    affected = filterProtectedAffectedPositions(
-        map, localIntent.brush, anchor, affected, localIntent.context,
-        localIntent.context.protectWalls, localIntent.context.protectMountains);
-    if (affected.empty()) return {};
+  const bool carpetStackMode =
+      carpetBrushPtr != nullptr && resolveCarpetStackMode(localIntent);
+  std::vector<Domain::Position> affected;
+  if (carpetStackMode) {
+    affected =
+        computeCarpetStackAffected(map, localIntent, anchor, applyProtection);
+  } else {
+    affected = resolver->expandAffectedPositions(map, localIntent);
+    if (applyProtection) {
+      affected = filterProtectedAffectedPositions(
+          map, localIntent.brush, anchor, affected, localIntent.context,
+          localIntent.context.protectWalls,
+          localIntent.context.protectMountains);
+    }
   }
-  auto readPositions = expandByOne(affected);
+  if (affected.empty()) {
+    return {};
+  }
 
+  const auto readPositions =
+      resolver->expandReadPositions(localIntent, affected);
   Domain::ChunkedMap scratchMap;
   cloneTiles(scratchMap, map, readPositions);
   std::mt19937 localRng(deterministicSeed(localIntent));
   localIntent.context.rng = &localRng;
+
   if (includeUnchangedFootprint && localIntent.mode == PlacementMode::Draw) {
     std::vector<Domain::Position> appliedPositions;
     appliedPositions.reserve(localIntent.positions.size());
-    resolver->applyIntent(scratchMap, map, localIntent, &appliedPositions);
-    resolver->resolve(scratchMap, localIntent, affected);
-    std::sort(appliedPositions.begin(), appliedPositions.end());
-    appliedPositions.erase(
-        std::unique(appliedPositions.begin(), appliedPositions.end()),
-        appliedPositions.end());
+    resolver->applyAndResolve(scratchMap, map, localIntent, affected,
+                              &appliedPositions);
+    appliedPositions =
+        Utils::dedupeAndSortPositions(std::move(appliedPositions));
     return buildTileDiffs(map, scratchMap, affected, &appliedPositions);
   }
-  resolver->applyIntent(scratchMap, map, localIntent);
-  resolver->resolve(scratchMap, localIntent, affected);
 
+  resolver->applyAndResolve(scratchMap, map, localIntent, affected);
   return buildTileDiffs(map, scratchMap, affected);
 }
 
