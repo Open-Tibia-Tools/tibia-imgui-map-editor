@@ -4,17 +4,24 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace AppLogic {
     class EditorSession;
     class ClipboardService;
 }
+namespace Brushes {
+    class IBrush;
+}
 namespace Domain {
     struct Creature;
     struct Spawn;
     class Tile;
     class Item;
+}
+namespace Services {
+    class SpriteManager;
 }
 }
 
@@ -30,6 +37,7 @@ enum class BrushPickMode : uint8_t {
     Wall,
     WallDecoration,
     Carpet,
+    Border,
     Table,
     Creature,
     Spawn,
@@ -55,6 +63,14 @@ public:
     using BrowseTileCallback = std::function<void(const Domain::Position&, uint16_t item_server_id)>;
     using SelectBrushCallback = std::function<std::string(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
     using CanSelectBrushCallback = std::function<bool(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
+    struct GroundBrushCandidate {
+        Brushes::IBrush* brush = nullptr;
+        std::string name;
+    };
+    using GetGroundBrushCandidatesCallback =
+        std::function<std::vector<GroundBrushCandidate>(const Domain::Position&, const Domain::Item*)>;
+    using SelectSpecificBrushCallback =
+        std::function<std::string(Brushes::IBrush*)>;
     using RotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
     using CanRotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
     using SwitchDoorCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
@@ -86,6 +102,16 @@ public:
     void setBrowseTileCallback(BrowseTileCallback cb) { browse_tile_callback_ = std::move(cb); }
     void setSelectBrushCallback(SelectBrushCallback cb) { select_brush_callback_ = std::move(cb); }
     void setCanSelectBrushCallback(CanSelectBrushCallback cb) { can_select_brush_callback_ = std::move(cb); }
+    void setGetGroundBrushCandidatesCallback(GetGroundBrushCandidatesCallback cb) {
+      get_ground_brush_candidates_callback_ = std::move(cb);
+      invalidateGroundCandidatesCache();
+    }
+    void setSelectSpecificBrushCallback(SelectSpecificBrushCallback cb) {
+      select_specific_brush_callback_ = std::move(cb);
+    }
+    void setSpriteManager(Services::SpriteManager* sprite_manager) {
+      sprite_manager_ = sprite_manager;
+    }
     void setRotateItemCallback(RotateItemCallback cb) { rotate_item_callback_ = std::move(cb); }
     void setCanRotateItemCallback(CanRotateItemCallback cb) { can_rotate_item_callback_ = std::move(cb); }
     void setSwitchDoorCallback(SwitchDoorCallback cb) { switch_door_callback_ = std::move(cb); }
@@ -115,17 +141,29 @@ private:
     );
     void renderNavigationActions();
     void renderBrushSelectionActions(AppLogic::EditorSession* session);
+    void renderGroundBrushSubmenu(const char* label,
+                                  AppLogic::EditorSession* session);
+    void invalidateGroundCandidatesCache() noexcept;
     
     bool is_open_ = false;
     Domain::Position position_;
     const Domain::Tile* current_tile_ = nullptr;
     const Domain::Item* selected_item_ = nullptr;
     bool has_single_selection_context_ = false;
+    std::vector<GroundBrushCandidate> ground_candidates_;
+    bool ground_candidates_valid_ = false;
+    Domain::Position ground_candidates_pos_{};
+    const Domain::Tile* ground_candidates_tile_ = nullptr;
+    const Domain::Item* ground_candidates_item_ = nullptr;
+    uint32_t ground_candidates_map_rev_ = 0;
     PropertiesCallback properties_callback_;
     GotoCallback goto_callback_;
     BrowseTileCallback browse_tile_callback_;
     SelectBrushCallback select_brush_callback_;
     CanSelectBrushCallback can_select_brush_callback_;
+    GetGroundBrushCandidatesCallback get_ground_brush_candidates_callback_;
+    SelectSpecificBrushCallback select_specific_brush_callback_;
+    Services::SpriteManager* sprite_manager_ = nullptr;
     RotateItemCallback rotate_item_callback_;
     CanRotateItemCallback can_rotate_item_callback_;
     SwitchDoorCallback switch_door_callback_;

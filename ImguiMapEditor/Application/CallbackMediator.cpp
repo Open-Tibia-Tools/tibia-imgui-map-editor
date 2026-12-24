@@ -63,6 +63,7 @@ Brushes::BrushPickMode toBrushPickMode(UI::BrushPickMode mode) {
   case UI::BrushPickMode::Wall: return Brushes::BrushPickMode::Wall;
   case UI::BrushPickMode::WallDecoration: return Brushes::BrushPickMode::WallDecoration;
   case UI::BrushPickMode::Carpet: return Brushes::BrushPickMode::Carpet;
+  case UI::BrushPickMode::Border: return Brushes::BrushPickMode::Border;
   case UI::BrushPickMode::Table: return Brushes::BrushPickMode::Table;
   case UI::BrushPickMode::Creature: return Brushes::BrushPickMode::Creature;
   case UI::BrushPickMode::Spawn: return Brushes::BrushPickMode::Spawn;
@@ -188,6 +189,327 @@ void CallbackMediator::wirePlatformCallbacks(Context &ctx) {
   });
 }
 
+namespace {
+
+void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
+  ctx.main_window->setSelectBrushCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item,
+            UI::BrushPickMode mode) -> std::string {
+        if (!ctx.tab_manager || !ctx.brush_controller) {
+          return {};
+        }
+
+        auto *session = ctx.tab_manager->getActiveSession();
+        if (!session || !session->getMap()) {
+          return {};
+        }
+
+        const auto *tile = session->getMap()->getTile(pos);
+        if (!tile) {
+          return {};
+        }
+
+        if (!ctx.brush_controller->selectBrushFromTile(
+                *tile, toBrushPickMode(mode), item)) {
+          return {};
+        }
+
+        const auto *brush = ctx.brush_controller->getCurrentBrush();
+        if (brush && ctx.palette_window_manager) {
+          ctx.palette_window_manager->jumpToBrush("", "", brush);
+        }
+        return brush ? brush->getName() : std::string{};
+      });
+
+  ctx.main_window->setCanSelectBrushCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item,
+            UI::BrushPickMode mode) -> bool {
+        if (!ctx.tab_manager || !ctx.brush_controller) {
+          return false;
+        }
+
+        auto *session = ctx.tab_manager->getActiveSession();
+        if (!session || !session->getMap()) {
+          return false;
+        }
+
+        const auto *tile = session->getMap()->getTile(pos);
+        if (!tile) {
+          return false;
+        }
+
+        return ctx.brush_controller
+            ->resolveBrushFromTile(*tile, toBrushPickMode(mode), item)
+            .has_value();
+      });
+
+  ctx.main_window->setGetGroundBrushCandidatesCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item)
+          -> std::vector<UI::MapContextMenu::GroundBrushCandidate> {
+        if (!ctx.tab_manager || !ctx.brush_controller) {
+          return {};
+        }
+        auto *session = ctx.tab_manager->getActiveSession();
+        if (!session || !session->getMap()) {
+          return {};
+        }
+        const auto *tile = session->getMap()->getTile(pos);
+        if (!tile) {
+          return {};
+        }
+        std::vector<UI::MapContextMenu::GroundBrushCandidate> out;
+        for (Brushes::IBrush *brush :
+             ctx.brush_controller->resolveGroundBrushesFromTile(*tile, item)) {
+          if (brush) {
+            out.push_back(UI::MapContextMenu::GroundBrushCandidate{
+                .brush = brush, .name = brush->getName()});
+          }
+        }
+        return out;
+      });
+
+  ctx.main_window->setSelectSpecificBrushCallback(
+      [ctx](Brushes::IBrush *brush) -> std::string {
+        if (!brush || !ctx.brush_controller) {
+          return {};
+        }
+        ctx.brush_controller->setBrush(brush);
+        const auto *active = ctx.brush_controller->getCurrentBrush();
+        if (active != brush) {
+          return {};
+        }
+        if (ctx.palette_window_manager) {
+          ctx.palette_window_manager->jumpToBrush("", "", active);
+        }
+        return active->getName();
+      });
+
+  ctx.main_window->setFillSelectionLabelCallback([ctx]() -> std::string {
+    auto *session =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (!ctx.brush_controller || !session ||
+        session->getSelectionService().isEmpty()) {
+      return {};
+    }
+    const auto *brush = ctx.brush_controller->getEffectiveBrushForFill();
+    if (brush && ctx.brush_controller->canFillBrush(brush)) {
+      return "Fill Selection with " + brush->getName();
+    }
+    return {};
+  });
+
+  ctx.main_window->setFillSelectionCallback([ctx]() -> bool {
+    auto *session =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (!ctx.brush_controller || !session ||
+        session->getSelectionService().isEmpty()) {
+      return false;
+    }
+    bool capped = false;
+    std::string summary;
+    const bool applied = ctx.brush_controller->applyFillToSelection(
+        session->getSelectionService().getPositions(), &capped, &summary);
+    if (applied && capped) {
+      Presentation::showWarning(summary + " (safety limit reached)");
+    } else if (applied && !summary.empty()) {
+      Presentation::showSuccess(summary);
+    }
+    return applied;
+  });
+}
+
+void wireMainWindowCallbacks(const CallbackMediator::Context &ctx) {
+  if (!ctx.main_window) {
+    return;
+  }
+
+  ctx.main_window->setCloseTabCallback(
+      [ctx](int index) { ctx.request_close_tab(index); });
+
+  ctx.main_window->setBrowseTileCallback(
+      [ctx](const Domain::Position &pos, uint16_t item_server_id) {
+        if (auto *session = ctx.tab_manager->getActiveSession()) {
+          ctx.view_settings->show_browse_tile = true;
+
+          // Preserve the existing context selection and only focus the
+          // browser on the requested item when one is provided.
+          if (ctx.browse_tile && item_server_id > 0) {
+            ctx.browse_tile->selectItemByServerId(item_server_id);
+          }
+        }
+      });
+
+  ctx.main_window->setRotateItemCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
+        return ctx.brush_controller &&
+               ctx.brush_controller->rotateItemAt(pos, item);
+      });
+
+  ctx.main_window->setCanRotateItemCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
+        return ctx.brush_controller &&
+               ctx.brush_controller->canRotateItemAt(pos, item);
+      });
+
+  ctx.main_window->setSwitchDoorCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
+        return ctx.brush_controller &&
+               ctx.brush_controller->switchDoorAt(pos, item);
+      });
+
+  ctx.main_window->setCanSwitchDoorCallback(
+      [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
+        return ctx.brush_controller &&
+               ctx.brush_controller->canSwitchDoorAt(pos, item);
+      });
+
+  ctx.main_window->setDoorStateCallback(
+      [ctx](const Domain::Position &pos,
+            const Domain::Item *item) -> std::optional<bool> {
+        if (!ctx.brush_controller) {
+          return std::nullopt;
+        }
+        return ctx.brush_controller->getDoorOpenStateAt(pos, item);
+      });
+
+  ctx.main_window->setSpawnPropertiesCallback(
+      [ctx](Domain::Spawn *spawn, const Domain::Position &pos) {
+        if (ctx.main_window) {
+          ctx.main_window->openSpawnPropertiesDialog(spawn, pos);
+        }
+      });
+
+  ctx.main_window->setCreaturePropertiesCallback(
+      [ctx](Domain::Creature *creature, const std::string &name,
+            const Domain::Position &creature_pos) {
+        if (ctx.main_window) {
+          ctx.main_window->openCreaturePropertiesDialog(creature, name,
+                                                        creature_pos);
+        }
+      });
+
+  wireMapContextMenuCallbacks(ctx);
+}
+
+void wireTabSessionCallbacks(
+    const CallbackMediator::Context &ctx,
+    std::shared_ptr<bool> suppressModifiedInvalidation) {
+  ctx.tab_manager->setTabChangedCallback([ctx](int old_index, int new_index) {
+    auto *old_session =
+        (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
+    if (ctx.input_controller) {
+      ctx.input_controller->resetInputState(old_session);
+      if (ctx.version_manager) {
+        ctx.input_controller->setClientDataService(
+            ctx.version_manager->getClientData());
+        ctx.input_controller->setSpriteManager(
+            ctx.version_manager->getSpriteManager());
+      }
+    }
+    if (old_session) {
+      auto &state = old_session->getViewState();
+      state.camera_x = ctx.map_panel->getCameraPosition().x;
+      state.camera_y = ctx.map_panel->getCameraPosition().y;
+      state.zoom = ctx.map_panel->getZoom();
+      state.current_floor = ctx.map_panel->getCurrentFloor();
+      state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
+      state.server_light_intensity =
+          ctx.view_settings->map_server_light_intensity;
+      state.server_light_color = ctx.view_settings->map_server_light_color;
+      state.client_ambient_percent =
+          ctx.view_settings->map_client_ambient_percent;
+      state.ambient_light = ctx.view_settings->map_ambient_light;
+      state.show_ingame_box = ctx.view_settings->show_ingame_box;
+      ctx.minimap->saveState(old_session->getMinimapState());
+      ctx.ingame_box->saveState(*old_session);
+      ctx.browse_tile->saveState(*old_session);
+    }
+
+    auto *session = ctx.tab_manager->getSession(new_index);
+    ctx.map_panel->setEditorSession(session);
+
+    if (session) {
+      session->setViewSettings(ctx.view_settings);
+      session->setSelectionSettings(
+          ctx.selection_settings
+              ? ctx.selection_settings
+              : (ctx.input_controller
+                     ? &ctx.input_controller->getSelectionSettings()
+                     : nullptr));
+      if (ctx.brush_system) {
+        session->setBrushSystem(ctx.brush_system);
+      }
+      const auto &state = session->getViewState();
+
+      if (session->getMap()) {
+        ctx.map_panel->setMapBounds(session->getMap()->getWidth(),
+                                    session->getMap()->getHeight());
+      }
+
+      ctx.map_panel->setCameraPosition(state.camera_x, state.camera_y);
+      ctx.map_panel->setZoom(state.zoom);
+      ctx.map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
+      ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
+      ctx.view_settings->map_server_light_intensity =
+          state.server_light_intensity;
+      ctx.view_settings->map_server_light_color = state.server_light_color;
+      ctx.view_settings->map_client_ambient_percent =
+          state.client_ambient_percent;
+      ctx.view_settings->map_ambient_light = state.ambient_light;
+      ctx.view_settings->show_ingame_box = state.show_ingame_box;
+      ctx.minimap->setMap(session->getMap(),
+                          ctx.version_manager->getClientData());
+      ctx.minimap->restoreState(session->getMinimapState());
+      ctx.ingame_box->restoreState(*session);
+      ctx.browse_tile->restoreState(*session);
+
+      if (ctx.search_results) {
+        ctx.search_results->setActiveMap(session->getMap());
+      }
+
+      ctx.browse_tile->setMap(session->getMap(),
+                              ctx.version_manager->getClientData(),
+                              ctx.version_manager->getSpriteManager());
+      ctx.browse_tile->setSelection(&session->getSelectionService());
+      ctx.browse_tile->setSession(session);
+    }
+
+    SessionWiringService::handleTabSessionSwitch(
+        old_session, session, ctx.brush_controller, ctx.palette_window_manager,
+        ctx.rendering_manager,
+        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
+  });
+
+  ctx.tab_manager->setSessionTilesMutatedCallback(
+      [ctx, suppressModifiedInvalidation](
+          std::span<const Domain::Position> positions) {
+        if (positions.empty() || !ctx.tab_manager) return;
+        auto *session = ctx.tab_manager->getActiveSession();
+        if (!session) return;
+        if (ctx.rendering_manager) {
+          ctx.rendering_manager->invalidateTiles(session->getID(), positions);
+        }
+        *suppressModifiedInvalidation = true;
+        session->setModified(true);
+        *suppressModifiedInvalidation = false;
+      });
+
+  ctx.tab_manager->setSessionModifiedCallback(
+      [ctx, suppressModifiedInvalidation](bool /*modified*/) {
+        if (*suppressModifiedInvalidation) return;
+        if (auto *session = ctx.tab_manager->getActiveSession()) {
+          if (ctx.rendering_manager) {
+            if (auto *state =
+                    ctx.rendering_manager->getRenderState(session->getID())) {
+              state->invalidateAll();
+            }
+          }
+        }
+      });
+}
+
+} // namespace
+
 void CallbackMediator::wireTabCallbacks(Context &ctx) {
   auto suppressModifiedInvalidation = std::make_shared<bool>(false);
 
@@ -213,159 +535,19 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
           session->setModified(true);
           *suppressModifiedInvalidation = false;
         });
-  }
 
-  // Wire MainWindow close callback
-  if (ctx.main_window) {
-    ctx.main_window->setCloseTabCallback(
-        [ctx](int index) { ctx.request_close_tab(index); });
-
-    ctx.main_window->setBrowseTileCallback(
-        [ctx](const Domain::Position &pos, uint16_t item_server_id) {
-          if (auto *session = ctx.tab_manager->getActiveSession()) {
-            ctx.view_settings->show_browse_tile = true;
-
-            // Preserve the existing context selection and only focus the
-            // browser on the requested item when one is provided.
-            if (ctx.browse_tile && item_server_id > 0) {
-              ctx.browse_tile->selectItemByServerId(item_server_id);
-            }
-          }
-        });
-
-    ctx.main_window->setSelectBrushCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item,
-              UI::BrushPickMode mode) -> std::string {
-          if (!ctx.tab_manager || !ctx.brush_controller) {
-            return {};
-          }
-
-          auto *session = ctx.tab_manager->getActiveSession();
-          if (!session || !session->getMap()) {
-            return {};
-          }
-
-          const auto *tile = session->getMap()->getTile(pos);
-          if (!tile) {
-            return {};
-          }
-
-          if (!ctx.brush_controller->selectBrushFromTile(
-                  *tile, toBrushPickMode(mode), item)) {
-            return {};
-          }
-
-          const auto *brush = ctx.brush_controller->getCurrentBrush();
-          if (brush && ctx.palette_window_manager) {
-            ctx.palette_window_manager->jumpToBrush("", "", brush);
-          }
-          return brush ? brush->getName() : std::string{};
-        });
-
-    ctx.main_window->setRotateItemCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
-          return ctx.brush_controller &&
-                 ctx.brush_controller->rotateItemAt(pos, item);
-        });
-
-    ctx.main_window->setCanRotateItemCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
-          return ctx.brush_controller &&
-                 ctx.brush_controller->canRotateItemAt(pos, item);
-        });
-
-    ctx.main_window->setSwitchDoorCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
-          return ctx.brush_controller &&
-                 ctx.brush_controller->switchDoorAt(pos, item);
-        });
-
-    ctx.main_window->setCanSwitchDoorCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
-          return ctx.brush_controller &&
-                 ctx.brush_controller->canSwitchDoorAt(pos, item);
-        });
-
-    ctx.main_window->setDoorStateCallback(
-        [ctx](const Domain::Position &pos,
-              const Domain::Item *item) -> std::optional<bool> {
-          if (!ctx.brush_controller) {
-            return std::nullopt;
-          }
-
-          return ctx.brush_controller->getDoorOpenStateAt(pos, item);
-        });
-
-    ctx.main_window->setCanSelectBrushCallback(
-        [ctx](const Domain::Position &pos, const Domain::Item *item,
-              UI::BrushPickMode mode) -> bool {
-          if (!ctx.tab_manager || !ctx.brush_controller) {
-            return false;
-          }
-
-          auto *session = ctx.tab_manager->getActiveSession();
-          if (!session || !session->getMap()) {
-            return false;
-          }
-
-          const auto *tile = session->getMap()->getTile(pos);
-          if (!tile) {
-            return false;
-          }
-
-          return ctx.brush_controller
-              ->resolveBrushFromTile(*tile, toBrushPickMode(mode), item)
-              .has_value();
-        });
-
-    ctx.main_window->setSpawnPropertiesCallback(
-        [ctx](Domain::Spawn *spawn, const Domain::Position &pos) {
-          if (ctx.main_window) {
-            ctx.main_window->openSpawnPropertiesDialog(spawn, pos);
-          }
-        });
-
-    ctx.main_window->setCreaturePropertiesCallback(
-        [ctx](Domain::Creature *creature, const std::string &name,
-              const Domain::Position &creature_pos) {
-          if (ctx.main_window) {
-            ctx.main_window->openCreaturePropertiesDialog(creature, name,
-                                                          creature_pos);
-          }
-        });
-
-    ctx.main_window->setFillSelectionLabelCallback([ctx]() -> std::string {
-      auto *session =
-          ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-      if (!ctx.brush_controller || !session ||
-          session->getSelectionService().isEmpty()) {
-        return {};
+    ctx.brush_controller->setOnBrushActivatedCallback([ctx]() {
+      if (!ctx.brush_controller || ctx.brush_controller->isBucketModeActive() ||
+          !ctx.tab_manager) {
+        return;
       }
-      const auto *brush = ctx.brush_controller->getEffectiveBrushForFill();
-      if (brush && ctx.brush_controller->canFillBrush(brush)) {
-        return "Fill Selection with " + brush->getName();
+      if (auto *session = ctx.tab_manager->getActiveSession()) {
+        session->clearSelection();
       }
-      return {};
-    });
-    ctx.main_window->setFillSelectionCallback([ctx]() -> bool {
-      auto *session =
-          ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-      if (!ctx.brush_controller || !session ||
-          session->getSelectionService().isEmpty()) {
-        return false;
-      }
-      bool capped = false;
-      std::string summary;
-      const bool applied = ctx.brush_controller->applyFillToSelection(
-          session->getSelectionService().getPositions(), &capped, &summary);
-      if (applied && capped) {
-        Presentation::showWarning(summary + " (safety limit reached)");
-      } else if (applied && !summary.empty()) {
-        Presentation::showSuccess(summary);
-      }
-      return applied;
     });
   }
+
+  wireMainWindowCallbacks(ctx);
 
   ctx.hotkey->setSaveCallback([ctx]() {
     if (ctx.map_operations) {
@@ -397,108 +579,7 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
     }
   });
 
-  // Tab change callback
-  ctx.tab_manager->setTabChangedCallback([ctx](int old_index, int new_index) {
-    auto *old_session = (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
-    if (ctx.input_controller) {
-      ctx.input_controller->resetInputState(old_session);
-      if (ctx.version_manager) {
-        ctx.input_controller->setClientDataService(ctx.version_manager->getClientData());
-        ctx.input_controller->setSpriteManager(ctx.version_manager->getSpriteManager());
-      }
-    }
-    if (old_session) {
-      auto &state = old_session->getViewState();
-      state.camera_x = ctx.map_panel->getCameraPosition().x;
-      state.camera_y = ctx.map_panel->getCameraPosition().y;
-      state.zoom = ctx.map_panel->getZoom();
-      state.current_floor = ctx.map_panel->getCurrentFloor();
-      state.lighting_enabled = ctx.view_settings->map_lighting_enabled;
-      state.server_light_intensity = ctx.view_settings->map_server_light_intensity;
-      state.server_light_color = ctx.view_settings->map_server_light_color;
-      state.client_ambient_percent = ctx.view_settings->map_client_ambient_percent;
-      state.ambient_light = ctx.view_settings->map_ambient_light;
-      state.show_ingame_box = ctx.view_settings->show_ingame_box;
-      ctx.minimap->saveState(old_session->getMinimapState());
-      ctx.ingame_box->saveState(*old_session);
-      ctx.browse_tile->saveState(*old_session);
-    }
-
-    auto *session = ctx.tab_manager->getSession(new_index);
-    ctx.map_panel->setEditorSession(session);
-
-    if (session) {
-      session->setViewSettings(ctx.view_settings);
-      session->setSelectionSettings(
-          ctx.selection_settings
-              ? ctx.selection_settings
-              : (ctx.input_controller ? &ctx.input_controller->getSelectionSettings() : nullptr));
-      if (ctx.brush_system) {
-        session->setBrushSystem(ctx.brush_system);
-      }
-      const auto &state = session->getViewState();
-
-      if (session->getMap()) {
-        ctx.map_panel->setMapBounds(session->getMap()->getWidth(),
-                                    session->getMap()->getHeight());
-      }
-
-      ctx.map_panel->setCameraPosition(state.camera_x, state.camera_y);
-      ctx.map_panel->setZoom(state.zoom);
-      ctx.map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
-      ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
-      ctx.view_settings->map_server_light_intensity = state.server_light_intensity;
-      ctx.view_settings->map_server_light_color = state.server_light_color;
-      ctx.view_settings->map_client_ambient_percent = state.client_ambient_percent;
-      ctx.view_settings->map_ambient_light = state.ambient_light;
-      ctx.view_settings->show_ingame_box = state.show_ingame_box;
-      ctx.minimap->setMap(session->getMap(),
-                          ctx.version_manager->getClientData());
-      ctx.minimap->restoreState(session->getMinimapState());
-      ctx.ingame_box->restoreState(*session);
-      ctx.browse_tile->restoreState(*session);
-
-      if (ctx.search_results) {
-          ctx.search_results->setActiveMap(session->getMap());
-      }
-
-      ctx.browse_tile->setMap(session->getMap(),
-                              ctx.version_manager->getClientData(),
-                              ctx.version_manager->getSpriteManager());
-      ctx.browse_tile->setSelection(&session->getSelectionService());
-      ctx.browse_tile->setSession(session);
-    }
-
-    SessionWiringService::handleTabSessionSwitch(
-        old_session, session, ctx.brush_controller, ctx.palette_window_manager,
-        ctx.rendering_manager,
-        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
-  });
-
-  ctx.tab_manager->setSessionTilesMutatedCallback(
-      [ctx, suppressModifiedInvalidation](std::span<const Domain::Position> positions) {
-        if (positions.empty() || !ctx.tab_manager) return;
-        auto *session = ctx.tab_manager->getActiveSession();
-        if (!session) return;
-        if (ctx.rendering_manager) {
-          ctx.rendering_manager->invalidateTiles(session->getID(), positions);
-        }
-        *suppressModifiedInvalidation = true;
-        session->setModified(true);
-        *suppressModifiedInvalidation = false;
-      });
-
-  ctx.tab_manager->setSessionModifiedCallback(
-      [ctx, suppressModifiedInvalidation](bool /*modified*/) {
-    if (*suppressModifiedInvalidation) return;
-    if (auto *session = ctx.tab_manager->getActiveSession()) {
-      if (ctx.rendering_manager) {
-        if (auto *state = ctx.rendering_manager->getRenderState(session->getID())) {
-          state->invalidateAll();
-        }
-      }
-    }
-  });
+  wireTabSessionCallbacks(ctx, std::move(suppressModifiedInvalidation));
 }
 
 } // namespace MapEditor

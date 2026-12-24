@@ -1,7 +1,6 @@
 #include "BrushToolOptionsModel.h"
 
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/Types/CarpetBrush.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 
 namespace MapEditor::UI {
@@ -65,7 +64,23 @@ bool BrushToolOptionsModel::hasStructureProtectionControls(
   }
   const auto type = brush->getType();
   return type == Brushes::BrushType::Ground ||
-         type == Brushes::BrushType::Carpet;
+         type == Brushes::BrushType::Carpet ||
+         type == Brushes::BrushType::Border;
+}
+
+bool BrushToolOptionsModel::hasBorderInvertControl(
+    const Brushes::IBrush *brush) {
+  return brush && brush->getType() == Brushes::BrushType::Border;
+}
+
+bool BrushToolOptionsModel::hasBorderGroundMergeControl(
+    const Brushes::IBrush *brush) {
+  if (!brush) {
+    return false;
+  }
+  const auto type = brush->getType();
+  return type == Brushes::BrushType::Border ||
+         type == Brushes::BrushType::Ground;
 }
 
 bool BrushToolOptionsModel::hasLockDoorsControl(const Brushes::IBrush *brush) {
@@ -96,23 +111,13 @@ bool BrushToolOptionsModel::hasExperimentalFeatheringControls(
   }
   const auto type = brush->getType();
   return type == Brushes::BrushType::Ground ||
-         type == Brushes::BrushType::Carpet;
+         type == Brushes::BrushType::Carpet ||
+         type == Brushes::BrushType::Border;
 }
 
 bool BrushToolOptionsModel::hasExperimentalBorderArtControls(
     const Brushes::IBrush *brush) {
-  if (!brush) {
-    return false;
-  }
-  if (brush->getType() == Brushes::BrushType::Ground) {
-    return true;
-  }
-  if (brush->getType() == Brushes::BrushType::Carpet) {
-    const auto *carpet = dynamic_cast<const Brushes::CarpetBrush *>(brush);
-    return carpet != nullptr &&
-           Services::Autoborder::supportsDualGridCarpet(*carpet);
-  }
-  return false;
+  return Services::Autoborder::supportsDualGridBrush(brush);
 }
 
 bool BrushToolOptionsModel::hasExperimentalAutoborderControls(

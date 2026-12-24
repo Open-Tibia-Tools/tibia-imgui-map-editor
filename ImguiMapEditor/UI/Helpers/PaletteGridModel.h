@@ -46,7 +46,7 @@ computeJustifiedGridColumns(int viewportWidth, int cellWidth,
                                    int col) noexcept;
 
 /**
- * 8-category dog-ear brush indicator classification.
+ * 9-category dog-ear brush indicator classification.
  */
 enum class PaletteDogEarCategory : uint8_t {
   Ground = 0,
@@ -57,6 +57,7 @@ enum class PaletteDogEarCategory : uint8_t {
   Table = 5,
   Carpet = 6,
   DefaultRaw = 7,
+  Border = 8,
 };
 
 [[nodiscard]] PaletteDogEarCategory

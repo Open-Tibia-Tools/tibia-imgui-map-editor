@@ -218,9 +218,9 @@ void BrushSettingsPanel::renderExperimental() {
   ImGui::SameLine(0.0f, kGap);
   const char *featherTooltip =
       canFeather
-          ? "Smart-Auto: angular cursor-relative organic edges for Ground and "
-            "Carpet brushes."
-          : "Smart-Auto is available for Ground and Carpet brushes.";
+          ? "Smart-Auto: angular cursor-relative organic edges for Ground, "
+            "Carpet, and Border brushes."
+          : "Smart-Auto is available for Ground, Carpet, and Border brushes.";
   if (renderStyledButton("Smart-Auto##ExpModeFeather", ImVec2(segW, frameH),
                          cfg.enable_edge_feathering && canFeather, !canFeather,
                          featherTooltip)) {
@@ -232,13 +232,13 @@ void BrushSettingsPanel::renderExperimental() {
   ImGui::SameLine(0.0f, kGap);
   const char *borderArtTooltip =
       canBorderArt
-          ? "Raw-Shape: diagonal dual-grid stamps for GroundBrush and "
-            "diagonal CarpetBrush. Fusion follows AutoBorder (A)."
+          ? "Raw-Shape: diagonal dual-grid stamps for Ground, diagonal Carpet, "
+            "and diagonal Border brushes. Fusion follows AutoBorder (A)."
           : (cfg.enable_border_art
-                 ? "Raw-Shape is active for Ground and diagonal Carpet "
+                 ? "Raw-Shape is active for Ground and diagonal Carpet/Border "
                    "brushes only. Click Off or Reset to clear it."
                  : "Raw-Shape is available for Ground and diagonal "
-                   "Carpet brushes only.");
+                   "Carpet/Border brushes only.");
   if (renderStyledButton("Raw-Shape##ExpModeBorderArt", ImVec2(segW, frameH),
                          cfg.enable_border_art && canBorderArt, !canBorderArt,
                          borderArtTooltip)) {

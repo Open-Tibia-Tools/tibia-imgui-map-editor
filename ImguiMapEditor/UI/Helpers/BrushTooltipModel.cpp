@@ -353,6 +353,14 @@ TooltipCardData buildBrushTooltipCardData(const TooltipBrushFacts &input) {
   size_t totalItems = 0;
   buildBrushAttributeGroups(input.primaryFlags, input.flagItems,
                             card.attributeGroups, decaying, totalItems);
+  if (!input.borderUsedBy.empty()) {
+    card.leftFields.push_back(TooltipField{
+        .label = "Used by",
+        .value = input.borderUsedBy,
+        .tone = TooltipFieldTone::Default,
+        .swatch = std::nullopt,
+    });
+  }
   appendVisualAndDecayFields(input.visual, input.decay, decaying, totalItems,
                              card.leftFields);
   TooltipDetail::populateBrushVisualGrids(input, card);

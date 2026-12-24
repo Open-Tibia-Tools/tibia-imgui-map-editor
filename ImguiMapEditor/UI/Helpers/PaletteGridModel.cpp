@@ -66,6 +66,8 @@ classifyBrushDogEarCategory(Brushes::BrushType type) noexcept {
     return PaletteDogEarCategory::Table;
   case Brushes::BrushType::Carpet:
     return PaletteDogEarCategory::Carpet;
+  case Brushes::BrushType::Border:
+    return PaletteDogEarCategory::Border;
   case Brushes::BrushType::Raw:
   case Brushes::BrushType::Creature:
   case Brushes::BrushType::Spawn:
@@ -102,6 +104,8 @@ const char *brushCategoryLabel(Brushes::BrushType type) noexcept {
     return "Table";
   case Brushes::BrushType::Carpet:
     return "Carpet";
+  case Brushes::BrushType::Border:
+    return "Border";
   case Brushes::BrushType::Door:
     return "Door";
   case Brushes::BrushType::Creature:

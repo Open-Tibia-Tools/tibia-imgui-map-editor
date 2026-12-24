@@ -78,8 +78,10 @@ void MainWindow::renderEditor(Domain::ChunkedMap *current_map,
                               const Rendering::AnimationTicks *anim_ticks) {
   auto *map_renderer =
       rendering_manager ? rendering_manager->getRenderer() : nullptr;
-  properties_dialog_.setSpriteManager(
-      map_renderer ? map_renderer->getSpriteManager() : nullptr);
+  auto *sprite_manager =
+      map_renderer ? map_renderer->getSpriteManager() : nullptr;
+  properties_dialog_.setSpriteManager(sprite_manager);
+  context_menu_.setSpriteManager(sprite_manager);
 
   // Main menu bar
   if (ImGui::BeginMainMenuBar()) {

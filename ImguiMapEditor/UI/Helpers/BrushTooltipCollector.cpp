@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoorBrush.h"
@@ -53,6 +54,7 @@ describeBrush(const Brushes::IBrush &brush) noexcept {
   case BrushType::Door:           return {"Door", Acc::Door, Bdg::None};
   case BrushType::Doodad:         return {"Doodad", Acc::Doodad, Bdg::None};
   case BrushType::Carpet:         return {"Carpet", Acc::Carpet, Bdg::None};
+  case BrushType::Border:         return {"Border", Acc::Border, Bdg::None};
   case BrushType::Table:          return {"Table", Acc::Table, Bdg::None};
   case BrushType::Creature:       return {"Creature", Acc::Default, Bdg::None};
   case BrushType::Spawn:          return {"Spawn", Acc::Default, Bdg::Spawn};
@@ -362,6 +364,83 @@ void collectDoorFacts(const Brushes::DoorBrush &db, const TooltipCollectContext 
   out.primaryItemId = fallbackPrimaryId(db, out, ctx);
 }
 
+[[nodiscard]] std::string collectBorderUsedBySummary(
+    uint32_t borderId, const Brushes::BrushRegistry *registry) {
+  if (borderId == 0 || !registry) {
+    return {};
+  }
+  const auto matches = registry->getGroundBrushesUsingBorder(borderId);
+  if (matches.empty()) {
+    return {};
+  }
+
+  std::vector<std::string> names;
+  names.reserve(matches.size());
+  std::unordered_set<std::string> seen;
+  seen.reserve(matches.size());
+  for (const auto *gb : matches) {
+    if (gb && !gb->getName().empty() && seen.insert(gb->getName()).second) {
+      names.push_back(gb->getName());
+    }
+  }
+  if (names.empty()) {
+    return {};
+  }
+
+  constexpr size_t kMaxShown = 4;
+  constexpr size_t kMaxSummaryChars = 36;
+  constexpr std::string_view kEllipsis = "...";
+
+  auto truncateName = [](const std::string &name, size_t maxLen) {
+    if (name.size() <= maxLen) {
+      return name;
+    }
+    if (maxLen <= kEllipsis.size()) {
+      return std::string(kEllipsis.substr(0, maxLen));
+    }
+    std::string out = name.substr(0, maxLen - kEllipsis.size());
+    while (!out.empty() && out.back() == ' ') {
+      out.pop_back();
+    }
+    out += kEllipsis;
+    return out;
+  };
+
+  size_t shown = 1;
+  size_t usedLen = names[0].size();
+  const size_t limit = std::min(names.size(), kMaxShown);
+  for (size_t i = 1; i < limit; ++i) {
+    const size_t nextLen = usedLen + 2 + names[i].size();
+    const size_t remaining = names.size() - (i + 1);
+    const size_t suffixLen =
+        remaining > 0 ? std::format(", +{} more", remaining).size() : 0;
+    if (nextLen + suffixLen > kMaxSummaryChars) {
+      break;
+    }
+    usedLen = nextLen;
+    shown = i + 1;
+  }
+
+  const size_t remaining = names.size() - shown;
+  const std::string suffix =
+      remaining > 0 ? std::format(", +{} more", remaining) : std::string{};
+  if (shown == 1) {
+    const size_t firstBudget =
+        kMaxSummaryChars > suffix.size() + kEllipsis.size()
+            ? (kMaxSummaryChars - suffix.size())
+            : kEllipsis.size();
+    return truncateName(names[0], firstBudget) + suffix;
+  }
+
+  std::string summary = names[0];
+  for (size_t i = 1; i < shown; ++i) {
+    summary += ", ";
+    summary += names[i];
+  }
+  summary += suffix;
+  return summary;
+}
+
 void populateSearchContext(const TooltipCollectContext &ctx,
                            TooltipBrushFacts &out) {
   if (ctx.sourcePalette.empty() && ctx.sourceTileset.empty()) return;
@@ -460,9 +539,17 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
     break;
   case BrushType::Carpet:
     if (const auto *cb = dynamic_cast<const Brushes::CarpetBrush *>(&brush)) {
-      collectAlignedFrontItems(cb->getItemsByEdge(), out.carpetAlignments, out.variantIds);
+      collectAlignedFrontItems(cb->getItemsByEdge(), out.alignedBorderItems, out.variantIds);
       const uint32_t previewId = cb->getPreviewItemId();
       out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*cb, out, ctx);
+    }
+    break;
+  case BrushType::Border:
+    if (const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(&brush)) {
+      collectAlignedFrontItems(bb->getItemsByEdge(), out.alignedBorderItems, out.variantIds);
+      const uint32_t previewId = bb->getPreviewItemId();
+      out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*bb, out, ctx);
+      out.borderUsedBy = collectBorderUsedBySummary(bb->getBorderId(), ctx.brushRegistry);
     }
     break;
   case BrushType::Table:

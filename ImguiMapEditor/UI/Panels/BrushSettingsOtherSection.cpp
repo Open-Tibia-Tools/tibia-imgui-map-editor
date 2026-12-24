@@ -176,9 +176,9 @@ void renderStructureProtectionButtons(Services::BrushSettingsService &service,
           ICON_FA_BUILDING_SHIELD "##protect_walls", protectWalls, false,
           [protectWalls]() {
             ImGui::SetTooltip(
-                "Protect Walls & Buildings (%s)\nStops ground/carpet brushes "
-                "and borders at walls, windows, and doors so they do not leak "
-                "into rooms.",
+                "Protect Walls & Buildings (%s)\nStops ground/carpet/border "
+                "brushes and auto-borders at walls, windows, and doors so they "
+                "do not leak into rooms.",
                 protectWalls ? "ON" : "OFF");
           })) {
     service.setProtectWalls(!protectWalls);
@@ -291,10 +291,15 @@ void BrushSettingsPanel::renderOther() {
       BrushToolOptionsModel::hasDrawOnFloorBelowControl(activeBrush);
   const bool showStructureProtection =
       BrushToolOptionsModel::hasStructureProtectionControls(activeBrush);
+  const bool showBorderInvert =
+      BrushToolOptionsModel::hasBorderInvertControl(activeBrush);
+  const bool showBorderGroundMerge =
+      BrushToolOptionsModel::hasBorderGroundMergeControl(activeBrush);
 
   if (!showThickness && !showRandomizeDoodads && !showRawLikeSimone &&
       !showSpawn && !showPreviewBorder && !showAutoBorder && !showLockDoors &&
-      !showDrawBelow && !showStructureProtection) {
+      !showDrawBelow && !showStructureProtection && !showBorderInvert &&
+      !showBorderGroundMerge) {
     return;
   }
 
@@ -313,7 +318,8 @@ void BrushSettingsPanel::renderOther() {
   const bool hasCheckboxes = showRandomizeDoodads || showRawLikeSimone ||
                              showSpawn || showPreviewBorder ||
                              showAutoBorder || showLockDoors ||
-                             showDrawBelow || showStructureProtection;
+                             showDrawBelow || showStructureProtection ||
+                             showBorderInvert || showBorderGroundMerge;
   if (hasNumericInputs && hasCheckboxes) {
     ImGui::Spacing();
     ImGui::Separator();
@@ -347,6 +353,36 @@ void BrushSettingsPanel::renderOther() {
 
   renderAutoBorderControls(*service_, activeBrush, showAutoBorder,
                            showStructureProtection);
+  if (showBorderInvert) {
+    bool invertEdges = service_->getBorderBrushInvertEdges();
+    if (ImGui::Checkbox("Invert border edges", &invertEdges)) {
+      service_->setBorderBrushInvertEdges(invertEdges);
+    }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "Flips border edge orientation 180 degrees (N<->S, E<->W, "
+          "inner<->outer corners).\nUseful for shoreline / water / acid border "
+          "templates.");
+    }
+  }
+  if (showBorderGroundMerge) {
+    const bool autoBorder = service_->getAutoBorder();
+    bool mergeWithGround = service_->getBorderBrushMergeWithGround();
+    ImGui::BeginDisabled(!autoBorder);
+    if (ImGui::Checkbox("Merge manual borders", &mergeWithGround)) {
+      service_->setBorderBrushMergeWithGround(mergeWithGround);
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip(
+          "Requires Automated Bordering.\n"
+          "ON: Ground auto-border merges matching manual border edges on "
+          "neighbor tiles (e.g. N + E -> DNE), preserves unrelated manual "
+          "borders, and clears matching manual borders on painted ground.\n"
+          "OFF: Ground auto-border replaces manual borders on affected "
+          "tiles.");
+    }
+  }
   if (showDrawBelow) {
     renderFloorBelowControls(*service_);
   }

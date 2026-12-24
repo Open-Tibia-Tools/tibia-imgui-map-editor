@@ -257,6 +257,8 @@ ImU32 getDogEarColor(PaletteDogEarCategory category, bool isLightTheme) noexcept
     return isLightTheme ? IM_COL32(165, 95, 30, 255) : IM_COL32(225, 145, 70, 255);
   case PaletteDogEarCategory::Carpet:
     return isLightTheme ? IM_COL32(175, 40, 195, 255) : IM_COL32(225, 90, 235, 255);
+  case PaletteDogEarCategory::Border:
+    return isLightTheme ? IM_COL32(0, 145, 165, 255) : IM_COL32(65, 215, 230, 255);
   case PaletteDogEarCategory::DefaultRaw:
   default:
     return isLightTheme ? IM_COL32(120, 125, 135, 255) : IM_COL32(150, 155, 165, 255);

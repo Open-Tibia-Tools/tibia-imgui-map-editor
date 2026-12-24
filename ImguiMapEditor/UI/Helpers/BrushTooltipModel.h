@@ -25,6 +25,7 @@ enum class TooltipCardAccent : uint8_t {
   Doodad,
   Table,
   Carpet,
+  Border,
 };
 
 enum class TooltipAttributeTone : uint8_t {
@@ -253,8 +254,9 @@ struct TooltipBrushFacts {
   std::array<uint32_t, 17> wallAlignments{};
   std::array<TooltipSpriteSpan, 17> wallAlignmentSpans{};
   std::vector<uint32_t> wallDoors;
-  std::array<uint32_t, 14> carpetAlignments{};
+  std::array<uint32_t, 14> alignedBorderItems{};
   std::array<uint32_t, 7> tableAlignments{};
+  std::string borderUsedBy;
   // Optional search / Filter-all context (empty in normal mode).
   std::string searchOriginLine;
   std::string searchHintLine;

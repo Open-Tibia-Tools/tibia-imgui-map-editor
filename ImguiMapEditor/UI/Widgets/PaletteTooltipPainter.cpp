@@ -48,6 +48,7 @@ struct ScopedDrawClipRect {
   case TooltipCardAccent::Doodad:         return PaletteDogEarCategory::Doodad;
   case TooltipCardAccent::Table:          return PaletteDogEarCategory::Table;
   case TooltipCardAccent::Carpet:         return PaletteDogEarCategory::Carpet;
+  case TooltipCardAccent::Border:         return PaletteDogEarCategory::Border;
   case TooltipCardAccent::Default:
   default:                                return PaletteDogEarCategory::DefaultRaw;
   }

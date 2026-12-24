@@ -1,6 +1,7 @@
 #include "UI/Helpers/AllBrushesModel.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Utils/AsciiStringUtils.h"
@@ -18,13 +19,14 @@ struct BucketSpec {
   const char *displayName;
 };
 
-constexpr std::array<BucketSpec, 7> kXmlBucketSpecs{{
+constexpr std::array<BucketSpec, 8> kXmlBucketSpecs{{
     {Brushes::BrushType::Ground, "Ground"},
     {Brushes::BrushType::Wall, "Wall"},
     {Brushes::BrushType::WallDecoration, "Wall Decoration"},
     {Brushes::BrushType::Doodad, "Doodad"},
     {Brushes::BrushType::Table, "Table"},
     {Brushes::BrushType::Carpet, "Carpet"},
+    {Brushes::BrushType::Border, "Borders"},
     {Brushes::BrushType::Creature, "Creature"},
 }};
 
@@ -44,18 +46,21 @@ bool compareBrushNamesAsc(const Brushes::IBrush *a,
   }
   const std::string_view na = a->getName();
   const std::string_view nb = b->getName();
-  const size_t minLen = std::min(na.size(), nb.size());
-  for (size_t i = 0; i < minLen; ++i) {
-    const char ca = Utils::toLowerAsciiChar(na[i]);
-    const char cb = Utils::toLowerAsciiChar(nb[i]);
-    if (ca != cb) {
-      return ca < cb;
-    }
-  }
-  if (na.size() != nb.size()) {
-    return na.size() < nb.size();
+  const int cmp = Utils::compareIgnoreCaseAscii(na, nb);
+  if (cmp != 0) {
+    return cmp < 0;
   }
   return na < nb;
+}
+
+bool compareBorderBrushesByIdAsc(const Brushes::IBrush *a,
+                                 const Brushes::IBrush *b) noexcept {
+  const auto *ba = dynamic_cast<const Brushes::BorderBrush *>(a);
+  const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(b);
+  if (ba && bb && ba->getBorderId() != bb->getBorderId()) {
+    return ba->getBorderId() < bb->getBorderId();
+  }
+  return compareBrushNamesAsc(a, b);
 }
 
 } // namespace
@@ -89,7 +94,8 @@ bool isUsableXmlBrush(const Brushes::IBrush *brush) noexcept {
   case Brushes::BrushType::Wall:
   case Brushes::BrushType::WallDecoration:
   case Brushes::BrushType::Table:
-  case Brushes::BrushType::Carpet: {
+  case Brushes::BrushType::Carpet:
+  case Brushes::BrushType::Border: {
     if (brush->getPreviewItemId() != 0 || brush->getLookId() != 0) {
       return true;
     }
@@ -129,7 +135,11 @@ AllBrushesCatalog buildAllBrushesCatalog(
     if (brushes.empty()) {
       continue;
     }
-    std::sort(brushes.begin(), brushes.end(), compareBrushNamesAsc);
+    if (kXmlBucketSpecs[i].type == Brushes::BrushType::Border) {
+      std::sort(brushes.begin(), brushes.end(), compareBorderBrushesByIdAsc);
+    } else {
+      std::sort(brushes.begin(), brushes.end(), compareBrushNamesAsc);
+    }
 
     AllBrushesBucket bucket;
     bucket.type = kXmlBucketSpecs[i].type;

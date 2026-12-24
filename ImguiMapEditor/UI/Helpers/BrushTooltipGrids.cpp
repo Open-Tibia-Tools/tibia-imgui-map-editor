@@ -255,7 +255,7 @@ buildWallLinearGrid(const std::array<uint32_t, 17> &w) {
 }
 
 [[nodiscard]] std::optional<TooltipSpatialGrid>
-buildCarpetGrid(const std::array<uint32_t, 14> &c) {
+buildAlignedBorderGrid(const std::array<uint32_t, 14> &c, std::string_view title) {
   if (!anyNonZero(c)) return std::nullopt;
   std::array<uint32_t, 13> bp{};
   std::copy_n(c.begin(), 13, bp.begin());
@@ -263,19 +263,19 @@ buildCarpetGrid(const std::array<uint32_t, 14> &c) {
   const bool hasEw = (c[2] != 0 || c[4] != 0);
   if (!hasDiagCorners(bp) && hasInnerCorners(bp)) {
     if (hasNs && !hasEw) {
-      return TooltipSpatialGrid{.title = "Carpet Layout", .cols = 3, .rows = 2,
+      return TooltipSpatialGrid{.title = std::string(title), .cols = 3, .rows = 2,
           .slots = {slot(c[8], "CSE", A::TopLeft), slot(c[3], "S", A::TopLeft),
                     slot(c[7], "CSW", A::TopRight), slot(c[6], "CNE", A::BottomLeft),
                     slot(c[1], "N", A::BottomLeft), slot(c[5], "CNW", A::BottomRight)}};
     }
     if (hasEw && !hasNs) {
-      return TooltipSpatialGrid{.title = "Carpet Layout", .cols = 2, .rows = 3,
+      return TooltipSpatialGrid{.title = std::string(title), .cols = 2, .rows = 3,
           .slots = {slot(c[8], "CSE", A::TopLeft), slot(c[7], "CSW", A::TopRight),
                     slot(c[2], "E", A::TopLeft), slot(c[4], "W", A::TopRight),
                     slot(c[6], "CNE", A::BottomLeft), slot(c[5], "CNW", A::BottomRight)}};
     }
   }
-  return build3x3BorderGrid("Carpet Layout", bp, c[13], "Ctr", true, true);
+  return build3x3BorderGrid(std::string(title), bp, c[13], "Ctr", true, true);
 }
 
 [[nodiscard]] std::optional<TooltipSpatialGrid>
@@ -384,13 +384,16 @@ void populateBrushVisualGrids(const TooltipBrushFacts &input,
     doors.cols = static_cast<int>(doors.slots.size());
     card.spatialGrids.push_back(std::move(doors));
   }
-  if (auto cg = buildCarpetGrid(input.carpetAlignments)) {
+  const std::string_view layoutTitle =
+      (input.accent == TooltipCardAccent::Border) ? "Border Layout"
+                                                  : "Carpet Layout";
+  if (auto cg = buildAlignedBorderGrid(input.alignedBorderItems, layoutTitle)) {
     const bool strip = (cg->cols != 3 || cg->rows != 3);
     card.spatialGrids.push_back(std::move(*cg));
     if (!strip) {
-      std::array<uint32_t, 13> carpetCorners{};
-      std::copy_n(input.carpetAlignments.begin(), 13, carpetCorners.begin());
-      if (auto c = buildSideCornersGrid(carpetCorners)) card.spatialGrids.push_back(std::move(*c));
+      std::array<uint32_t, 13> alignedCorners{};
+      std::copy_n(input.alignedBorderItems.begin(), 13, alignedCorners.begin());
+      if (auto c = buildSideCornersGrid(alignedCorners)) card.spatialGrids.push_back(std::move(*c));
     }
   }
   auto tableH = buildTableHorizontalGrid(input.tableAlignments);

@@ -2,6 +2,7 @@
 #include "UI/Utils/BrushPreviewResolver.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
@@ -331,6 +332,22 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
     meta.sortId = preview.outfit.lookType != 0
                       ? static_cast<uint32_t>(preview.outfit.lookType)
                       : static_cast<uint32_t>(preview.outfit.lookItem);
+    meta.displayName = brush->getName();
+  } else if (type == Brushes::BrushType::Border) {
+    const auto *borderBrush =
+        dynamic_cast<const Brushes::BorderBrush *>(brush);
+    const uint16_t previewId = brush->getPreviewItemId();
+    meta.sortId = borderBrush ? borderBrush->getBorderId()
+                              : static_cast<uint32_t>(previewId);
+    if (previewId != 0) {
+      meta.serverId = previewId;
+      if (clientData) {
+        if (const auto *itemType =
+                clientData->getItemTypeByServerId(previewId)) {
+          meta.clientId = static_cast<uint16_t>(itemType->client_id);
+        }
+      }
+    }
     meta.displayName = brush->getName();
   } else if (type == Brushes::BrushType::Ground ||
              type == Brushes::BrushType::Wall ||

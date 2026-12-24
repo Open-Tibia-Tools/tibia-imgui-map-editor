@@ -27,9 +27,18 @@ namespace MapEditor::UI {
 
 MapContextMenu::MapContextMenu() = default;
 
+void MapContextMenu::invalidateGroundCandidatesCache() noexcept {
+  ground_candidates_.clear();
+  ground_candidates_valid_ = false;
+  ground_candidates_tile_ = nullptr;
+  ground_candidates_item_ = nullptr;
+  ground_candidates_map_rev_ = 0;
+}
+
 void MapContextMenu::show(const Domain::Position &pos) {
   position_ = pos;
   is_open_ = true;
+  invalidateGroundCandidatesCache();
   ImGui::OpenPopup("MapContextMenu");
 }
 
@@ -65,6 +74,7 @@ void MapContextMenu::render(AppLogic::EditorSession *session,
     ImGui::EndPopup();
   } else {
     is_open_ = false;
+    invalidateGroundCandidatesCache();
   }
 }
 

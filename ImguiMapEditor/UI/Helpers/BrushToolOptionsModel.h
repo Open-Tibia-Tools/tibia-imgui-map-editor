@@ -22,6 +22,8 @@ public:
   static bool hasAutoBorderControl(const Brushes::IBrush *brush);
   static bool hasAlwaysApplyOptionalBorderControl(const Brushes::IBrush *brush);
   static bool hasStructureProtectionControls(const Brushes::IBrush *brush);
+  static bool hasBorderInvertControl(const Brushes::IBrush *brush);
+  static bool hasBorderGroundMergeControl(const Brushes::IBrush *brush);
   static bool hasLockDoorsControl(const Brushes::IBrush *brush);
   static bool hasSpawnControls(const Brushes::IBrush *brush);
   static bool hasDrawOnFloorBelowControl(const Brushes::IBrush *brush);

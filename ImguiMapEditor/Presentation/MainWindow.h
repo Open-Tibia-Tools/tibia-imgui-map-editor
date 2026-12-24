@@ -126,6 +126,16 @@ public:
     context_menu_.setCanSelectBrushCallback(std::move(callback));
   }
 
+  void setGetGroundBrushCandidatesCallback(
+      UI::MapContextMenu::GetGroundBrushCandidatesCallback callback) {
+    context_menu_.setGetGroundBrushCandidatesCallback(std::move(callback));
+  }
+
+  void setSelectSpecificBrushCallback(
+      UI::MapContextMenu::SelectSpecificBrushCallback callback) {
+    context_menu_.setSelectSpecificBrushCallback(std::move(callback));
+  }
+
   void setFillSelectionLabelCallback(
       UI::MapContextMenu::FillSelectionLabelCallback callback) {
     context_menu_.setFillSelectionLabelCallback(std::move(callback));
