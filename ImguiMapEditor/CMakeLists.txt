@@ -361,6 +361,17 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionServiceEntities.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/GroundFloodFill.cpp
+    Services/Map/GroundFloodFillPlanner.cpp
+    Services/Map/GroundFloodFillTarget.cpp
+    Services/Map/GroundFloodFillBorderOps.cpp
+    Services/Map/Fill/FillStrategyRegistry.cpp
+    Services/Map/Fill/GroundFillStrategy.cpp
+    Services/Map/Fill/WallFillStrategy.cpp
+    Services/Map/Fill/RoomOverlayFillStrategy.cpp
+    Services/Map/Fill/SurfaceFillStrategies.cpp
+    Services/Map/Fill/ScatterEraseFillStrategies.cpp
+    Services/Map/Fill/BucketRegionCollector.cpp
+    Services/Map/Fill/BucketRegionNonGround.cpp
     Services/Map/WallMaterialSwap.cpp
     Services/Map/WallPushPull.cpp
     Services/Map/MapBorderizeService.cpp

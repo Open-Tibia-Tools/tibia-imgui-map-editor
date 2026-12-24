@@ -4,6 +4,7 @@
 #include "Services/Autoborder/TileDiff.h"
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -47,14 +48,20 @@ struct WallSwapApplyResult {
 };
 
 [[nodiscard]] WallComponentResult collectConnectedWallComponent(
-    const Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const Domain::Position &startPos, const Brushes::WallBrush &targetBrush,
     size_t maxTiles = 4096);
 
 [[nodiscard]] WallSwapPlan planWallMaterialSwap(
-    const Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const Domain::Position &startPos, const Brushes::WallBrush &targetBrush,
     uint32_t seed = 0, bool autoBorder = true, size_t maxTiles = 4096);
+
+[[nodiscard]] WallSwapPlan planWallMaterialSwapForPositions(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    std::span<const Domain::Position> positions,
+    const Brushes::WallBrush &targetBrush, uint32_t seed = 0,
+    bool autoBorder = true, size_t maxTiles = 4096);
 
 WallSwapApplyResult applyWallMaterialSwap(
     Domain::ChunkedMap &map, Domain::History::HistoryManager &history,

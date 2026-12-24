@@ -7,12 +7,10 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Services/Map/Fill/FillRegionUtils.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
-#include <array>
 #include <cstdint>
-#include <limits>
-#include <queue>
 #include <random>
 #include <unordered_set>
 
@@ -21,53 +19,10 @@ namespace MapEditor::Services::Map {
 namespace {
 
 constexpr int32_t kWallSwapRadius = 256;
-constexpr std::array<std::pair<int32_t, int32_t>, 4> kCardinalDirs{{
-    {0, -1},
-    {-1, 0},
-    {1, 0},
-    {0, 1},
-}};
-
-struct PosHash {
-  size_t operator()(const Domain::Position &p) const noexcept {
-    uint32_t h = Utils::kFnvOffsetBasis;
-    Utils::mixSeed(h, static_cast<uint32_t>(p.x));
-    Utils::mixSeed(h, static_cast<uint32_t>(p.y));
-    Utils::mixSeed(h, static_cast<uint32_t>(p.z));
-    return static_cast<size_t>(h);
-  }
-};
-
-[[nodiscard]] bool withinMapBounds(const Domain::ChunkedMap &map, int32_t x,
-                                   int32_t y, int16_t z) noexcept {
-  if (z < Domain::ChunkedMap::FLOOR_MIN || z > Domain::ChunkedMap::FLOOR_MAX) {
-    return false;
-  }
-  if (x < 0 || y < 0) {
-    return false;
-  }
-  if (map.getWidth() > 0 && x >= static_cast<int32_t>(map.getWidth())) {
-    return false;
-  }
-  if (map.getHeight() > 0 && y >= static_cast<int32_t>(map.getHeight())) {
-    return false;
-  }
-  return true;
-}
-
-[[nodiscard]] const Brushes::WallBrush *
-resolveBaseWallBrush(const Domain::Item &item,
-                     Brushes::BrushRegistry &registry) {
-  const auto *wb = Brushes::WallBrush::resolveWallBrushForItem(item, registry);
-  if (!wb || wb->getType() == Brushes::BrushType::WallDecoration) {
-    return nullptr;
-  }
-  return wb;
-}
 
 [[nodiscard]] const Brushes::WallBrush *
 findSourceWallBrushOnTile(const Domain::Tile *tile,
-                          Brushes::BrushRegistry &registry) {
+                          const Brushes::BrushRegistry &registry) {
   if (!tile) {
     return nullptr;
   }
@@ -76,7 +31,7 @@ findSourceWallBrushOnTile(const Domain::Tile *tile,
     if (!*it) {
       continue;
     }
-    if (const auto *wb = resolveBaseWallBrush(**it, registry)) {
+    if (const auto *wb = Fill::resolveBaseWallBrush(**it, registry)) {
       return wb;
     }
   }
@@ -86,7 +41,7 @@ findSourceWallBrushOnTile(const Domain::Tile *tile,
 [[nodiscard]] bool
 tileContainsWallOfBrush(const Domain::Tile *tile,
                         const Brushes::WallBrush &sourceBrush,
-                        Brushes::BrushRegistry &registry) {
+                        const Brushes::BrushRegistry &registry) {
   if (!tile) {
     return false;
   }
@@ -94,7 +49,7 @@ tileContainsWallOfBrush(const Domain::Tile *tile,
     if (!item) {
       continue;
     }
-    const auto *wb = resolveBaseWallBrush(*item, registry);
+    const auto *wb = Fill::resolveBaseWallBrush(*item, registry);
     if (!wb) {
       continue;
     }
@@ -181,12 +136,12 @@ collectArchwayIds(const Brushes::WallBrush &root, Brushes::WallAlign align) {
 } // namespace
 
 WallComponentResult collectConnectedWallComponent(
-    const Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
     const Domain::Position &startPos, const Brushes::WallBrush &targetBrush,
     size_t maxTiles) {
   WallComponentResult result;
   if (maxTiles == 0 ||
-      !withinMapBounds(map, startPos.x, startPos.y, startPos.z)) {
+      !Fill::withinMapBounds(map, startPos.x, startPos.y, startPos.z)) {
     return result;
   }
 
@@ -196,96 +151,36 @@ WallComponentResult collectConnectedWallComponent(
     return result;
   }
   result.sourceBrush = sourceBrush;
-
-  std::unordered_set<Domain::Position, PosHash> visited;
-  visited.reserve(std::min<size_t>(maxTiles, 1024));
-  std::queue<Domain::Position> queue;
-  visited.insert(startPos);
-  queue.push(startPos);
-
-  while (!queue.empty()) {
-    if (result.positions.size() >= maxTiles) {
-      result.capped = true;
-      break;
-    }
-    const Domain::Position pos = queue.front();
-    queue.pop();
-    result.positions.push_back(pos);
-
-    for (const auto &[dx, dy] : kCardinalDirs) {
-      const int64_t nx64 = static_cast<int64_t>(pos.x) + dx;
-      const int64_t ny64 = static_cast<int64_t>(pos.y) + dy;
-      if (nx64 < std::numeric_limits<int32_t>::min() ||
-          nx64 > std::numeric_limits<int32_t>::max() ||
-          ny64 < std::numeric_limits<int32_t>::min() ||
-          ny64 > std::numeric_limits<int32_t>::max()) {
-        continue;
-      }
-      const int32_t nx = static_cast<int32_t>(nx64);
-      const int32_t ny = static_cast<int32_t>(ny64);
-      if (!withinMapBounds(map, nx, ny, startPos.z)) {
-        continue;
-      }
-      const Domain::Position next{nx, ny, startPos.z};
-      if (visited.contains(next)) {
-        continue;
-      }
-      if (!tileContainsWallOfBrush(map.getTile(next), *sourceBrush, registry)) {
-        continue;
-      }
-      if (std::abs(nx64 - static_cast<int64_t>(startPos.x)) > kWallSwapRadius ||
-          std::abs(ny64 - static_cast<int64_t>(startPos.y)) > kWallSwapRadius) {
-        result.capped = true;
-        continue;
-      }
-      visited.insert(next);
-      queue.push(next);
-    }
-  }
-
-  std::sort(result.positions.begin(), result.positions.end());
+  result.positions = Fill::collectBoundedCardinalRegion(
+      map, startPos, maxTiles, kWallSwapRadius,
+      [&](const Domain::Tile *t) {
+        return tileContainsWallOfBrush(t, *sourceBrush, registry);
+      },
+      &result.capped);
   return result;
 }
 
-WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
-                                  Brushes::BrushRegistry &registry,
-                                  const Domain::Position &startPos,
-                                  const Brushes::WallBrush &targetBrush,
-                                  uint32_t seed, bool autoBorder,
-                                  size_t maxTiles) {
+[[nodiscard]] WallSwapPlan buildWallSwapPlan(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    std::vector<Domain::Position> componentPositions,
+    const Brushes::WallBrush *sourceBrushFilter,
+    const Brushes::WallBrush &targetBrush, bool capped, uint32_t seed,
+    bool autoBorder) {
   WallSwapPlan plan;
   plan.targetBrush = &targetBrush;
-  auto component =
-      collectConnectedWallComponent(map, registry, startPos, targetBrush, maxTiles);
-  if (!component.sourceBrush || component.positions.empty()) {
+  plan.sourceBrush = sourceBrushFilter;
+  plan.capped = capped;
+  if (componentPositions.empty()) {
     return plan;
   }
+  plan.componentPositions = std::move(componentPositions);
 
-  plan.sourceBrush = component.sourceBrush;
-  plan.capped = component.capped;
-  plan.componentPositions = component.positions;
-
-  std::unordered_set<Domain::Position, PosHash> componentSet(
-      component.positions.begin(), component.positions.end());
+  std::unordered_set<Domain::Position, Fill::FillPosHash> componentSet(
+      plan.componentPositions.begin(), plan.componentPositions.end());
 
   // Clone a 2-tile Chebyshev halo so border rebuilds see true outer neighbors.
-  std::vector<Domain::Position> clonePositions;
-  clonePositions.reserve(component.positions.size() * 9);
-  for (const auto &p : component.positions) {
-    for (int32_t dy = -2; dy <= 2; ++dy) {
-      for (int32_t dx = -2; dx <= 2; ++dx) {
-        const Domain::Position hp{p.x + dx, p.y + dy, p.z};
-        if (withinMapBounds(map, hp.x, hp.y, hp.z)) {
-          clonePositions.push_back(hp);
-        }
-      }
-    }
-  }
-  std::sort(clonePositions.begin(), clonePositions.end());
-  clonePositions.erase(
-      std::unique(clonePositions.begin(), clonePositions.end()),
-      clonePositions.end());
-
+  const auto clonePositions =
+      Fill::gatherChebyshevHalo(map, plan.componentPositions, 2);
   Domain::ChunkedMap scratchMap;
   for (const auto &p : clonePositions) {
     if (const auto *existing = map.getTile(p)) {
@@ -294,13 +189,13 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
   }
 
   const auto targetBrushId = registry.getBrushId(&targetBrush);
-  const auto *sourceBrush = component.sourceBrush;
-
   uint32_t baseSeed = seed != 0u ? seed : Utils::kFnvOffsetBasis;
   Utils::mixSeed(baseSeed, targetBrush.getName());
-  Utils::mixSeed(baseSeed, sourceBrush->getName());
+  if (sourceBrushFilter) {
+    Utils::mixSeed(baseSeed, sourceBrushFilter->getName());
+  }
 
-  for (const auto &pos : component.positions) {
+  for (const auto &pos : plan.componentPositions) {
     auto *tile = scratchMap.getTile(pos);
     if (!tile) {
       continue;
@@ -316,9 +211,12 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
       if (!item) {
         continue;
       }
-      const auto *itemBrush = resolveBaseWallBrush(*item, registry);
-      if (!itemBrush ||
-          (itemBrush != sourceBrush && !sourceBrush->ownsItem(item.get()))) {
+      const auto *itemBrush = Fill::resolveBaseWallBrush(*item, registry);
+      if (!itemBrush || itemBrush == &targetBrush) {
+        continue;
+      }
+      if (sourceBrushFilter && itemBrush != sourceBrushFilter &&
+          !sourceBrushFilter->ownsItem(item.get())) {
         continue;
       }
       const uint16_t sid = static_cast<uint16_t>(item->getServerId());
@@ -332,8 +230,8 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
             Brushes::Types::updateItemVisuals(*item, registry, newId,
                                               targetBrushId);
             tileChanged = true;
+            ++plan.swappedDoors;
           }
-          ++plan.swappedDoors;
         } else {
           ++plan.preservedUnmappedDoors;
         }
@@ -349,8 +247,8 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
             Brushes::Types::updateItemVisuals(*item, registry, newId,
                                               targetBrushId);
             tileChanged = true;
+            ++plan.swappedWalls;
           }
-          ++plan.swappedWalls;
         }
       }
     }
@@ -359,22 +257,8 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
     }
   }
 
-  std::vector<Domain::Position> rebuildPositions;
-  rebuildPositions.reserve(component.positions.size() * 9);
-  for (const auto &p : component.positions) {
-    for (int32_t dy = -1; dy <= 1; ++dy) {
-      for (int32_t dx = -1; dx <= 1; ++dx) {
-        const Domain::Position np{p.x + dx, p.y + dy, p.z};
-        if (withinMapBounds(map, np.x, np.y, np.z)) {
-          rebuildPositions.push_back(np);
-        }
-      }
-    }
-  }
-  std::sort(rebuildPositions.begin(), rebuildPositions.end());
-  rebuildPositions.erase(
-      std::unique(rebuildPositions.begin(), rebuildPositions.end()),
-      rebuildPositions.end());
+  const auto rebuildPositions =
+      Fill::gatherChebyshevHalo(map, plan.componentPositions, 1);
 
   if (autoBorder) {
     std::mt19937 rng(baseSeed);
@@ -392,7 +276,7 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
         if (!item) {
           continue;
         }
-        const auto *wb = resolveBaseWallBrush(*item, registry);
+        const auto *wb = Fill::resolveBaseWallBrush(*item, registry);
         if (!wb || wb == &targetBrush) {
           continue;
         }
@@ -421,6 +305,65 @@ WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
 
   plan.valid = !plan.diffs.empty();
   return plan;
+}
+
+WallSwapPlan planWallMaterialSwap(const Domain::ChunkedMap &map,
+                                  const Brushes::BrushRegistry &registry,
+                                  const Domain::Position &startPos,
+                                  const Brushes::WallBrush &targetBrush,
+                                  uint32_t seed, bool autoBorder,
+                                  size_t maxTiles) {
+  auto component =
+      collectConnectedWallComponent(map, registry, startPos, targetBrush, maxTiles);
+  if (!component.sourceBrush || component.positions.empty()) {
+    WallSwapPlan empty;
+    empty.targetBrush = &targetBrush;
+    return empty;
+  }
+  return buildWallSwapPlan(map, registry, std::move(component.positions),
+                           component.sourceBrush, targetBrush, component.capped,
+                           seed, autoBorder);
+}
+
+WallSwapPlan planWallMaterialSwapForPositions(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    std::span<const Domain::Position> positions,
+    const Brushes::WallBrush &targetBrush, uint32_t seed, bool autoBorder,
+    size_t maxTiles) {
+  std::vector<Domain::Position> eligible;
+  eligible.reserve(std::min<size_t>(positions.size(), maxTiles));
+  bool capped = false;
+  for (const auto &p : positions) {
+    if (!Fill::withinMapBounds(map, p.x, p.y, p.z)) {
+      continue;
+    }
+    const auto *tile = map.getTile(p);
+    if (!tile) {
+      continue;
+    }
+    bool hasSwappable = false;
+    for (const auto &item : tile->getItems()) {
+      if (item) {
+        if (const auto *wb = Fill::resolveBaseWallBrush(*item, registry);
+            wb && wb != &targetBrush) {
+          hasSwappable = true;
+          break;
+        }
+      }
+    }
+    if (!hasSwappable) {
+      continue;
+    }
+    if (eligible.size() >= maxTiles) {
+      capped = true;
+      break;
+    }
+    eligible.push_back(p);
+  }
+  std::sort(eligible.begin(), eligible.end());
+  eligible.erase(std::unique(eligible.begin(), eligible.end()), eligible.end());
+  return buildWallSwapPlan(map, registry, std::move(eligible), nullptr,
+                           targetBrush, capped, seed, autoBorder);
 }
 
 WallSwapApplyResult applyWallMaterialSwap(

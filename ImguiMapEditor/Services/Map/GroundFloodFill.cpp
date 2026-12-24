@@ -7,9 +7,10 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderEngine.h"
-#include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/PlannedMutation.h"
-#include "Services/BrushSettingsService.h"
+#include "Services/Map/Fill/FillRegionUtils.h"
+#include "Services/Map/GroundFloodFillTarget.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -21,146 +22,360 @@ namespace MapEditor::Services::Map {
 
 namespace {
 
-constexpr int32_t kFloodFillRadius = 256;
-constexpr int32_t kFloodFillStride = 2 * kFloodFillRadius + 1;
+constexpr int32_t kInitialTierRadius = 64;
 
-constexpr std::array<std::pair<int32_t, int32_t>, 4> kCardinalDirs{{
-    {0, -1},
-    {-1, 0},
-    {1, 0},
-    {0, 1},
+constexpr std::array<std::pair<int32_t, int32_t>, 4> kDiagonalDirs{{
+    {-1, -1},
+    {1, -1},
+    {-1, 1},
+    {1, 1},
 }};
 
-[[nodiscard]] bool withinMapBounds(const Domain::ChunkedMap &map, int32_t x,
-                                   int32_t y, int16_t z) noexcept {
-  if (z < Domain::ChunkedMap::FLOOR_MIN || z > Domain::ChunkedMap::FLOOR_MAX) {
-    return false;
+struct TieredVisitedGrid {
+  int32_t originX = 0;
+  int32_t originY = 0;
+  int32_t maxRadius = 64;
+  int32_t tierRadius = 64;
+  int32_t stride = 129;
+  std::vector<uint8_t> cells;
+
+  TieredVisitedGrid(int32_t ox, int32_t oy, int32_t maxR)
+      : originX(ox), originY(oy), maxRadius(maxR),
+        tierRadius(std::min(maxR, kInitialTierRadius)),
+        stride(2 * tierRadius + 1),
+        cells(static_cast<size_t>(stride) * static_cast<size_t>(stride), 0) {}
+
+  [[nodiscard]] bool withinCurrentTier(int32_t x, int32_t y) const noexcept {
+    const int64_t dx = static_cast<int64_t>(x) - originX;
+    const int64_t dy = static_cast<int64_t>(y) - originY;
+    return std::abs(dx) <= tierRadius && std::abs(dy) <= tierRadius;
   }
-  if (x < 0 || y < 0) {
-    return false;
+
+  [[nodiscard]] bool isVisited(int32_t x, int32_t y) const noexcept {
+    if (!withinCurrentTier(x, y)) {
+      return false;
+    }
+    const size_t idx =
+        static_cast<size_t>(x - originX + tierRadius) +
+        static_cast<size_t>(y - originY + tierRadius) *
+            static_cast<size_t>(stride);
+    return cells[idx] != 0;
   }
-  if (map.getWidth() > 0 && x >= static_cast<int32_t>(map.getWidth())) {
-    return false;
+
+  void promoteToMax() {
+    if (tierRadius >= maxRadius) {
+      return;
+    }
+    const int32_t oldRadius = tierRadius;
+    const int32_t oldStride = stride;
+    const int32_t newRadius = maxRadius;
+    const int32_t newStride = 2 * newRadius + 1;
+    const int32_t offset = newRadius - oldRadius;
+
+    std::vector<uint8_t> expanded(
+        static_cast<size_t>(newStride) * static_cast<size_t>(newStride), 0);
+    for (int32_t row = 0; row < oldStride; ++row) {
+      const size_t srcOff = static_cast<size_t>(row) * static_cast<size_t>(oldStride);
+      const size_t dstOff =
+          static_cast<size_t>(row + offset) * static_cast<size_t>(newStride) +
+          static_cast<size_t>(offset);
+      std::copy_n(cells.data() + srcOff, static_cast<size_t>(oldStride),
+                  expanded.data() + dstOff);
+    }
+    cells = std::move(expanded);
+    tierRadius = newRadius;
+    stride = newStride;
   }
-  if (map.getHeight() > 0 && y >= static_cast<int32_t>(map.getHeight())) {
-    return false;
+
+  bool markVisited(int32_t x, int32_t y) {
+    if (!withinCurrentTier(x, y)) {
+      promoteToMax();
+    }
+    const size_t idx =
+        static_cast<size_t>(x - originX + tierRadius) +
+        static_cast<size_t>(y - originY + tierRadius) *
+            static_cast<size_t>(stride);
+    if (cells[idx] != 0) {
+      return false;
+    }
+    cells[idx] = 1;
+    return true;
   }
-  return true;
-}
+};
 
 } // namespace
 
-std::vector<Domain::Position> collectGroundFloodFill(
+std::vector<Domain::Position> collectGroundFloodFillForSeed(
     const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
-    const Domain::Position &start_pos, const Brushes::GroundBrush &brush,
-    size_t max_tiles) {
-  if (max_tiles == 0 ||
-      !withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
+    const GroundFillSeed &seed, const Domain::Position &radiusOrigin,
+    size_t max_tiles, bool *outCapped, const GroundFloodFillOptions *options) {
+  if (outCapped) {
+    *outCapped = false;
+  }
+  if (seed.kind != GroundFillSeed::Kind::GroundPatch || max_tiles == 0 ||
+      !Fill::withinMapBounds(map, seed.seedPos.x, seed.seedPos.y,
+                             seed.seedPos.z)) {
     return {};
   }
 
-  const Domain::Tile *start_tile = map.getTile(start_pos);
-  const bool match_empty = !start_tile || !start_tile->hasGround();
-  const Brushes::GroundBrush *target_brush =
-      match_empty ? nullptr
-                  : Brushes::GroundBrush::resolveGroundBrush(registry,
-                                                             *start_tile);
-  const uint16_t target_raw_id =
-      (!match_empty && !target_brush)
-          ? static_cast<uint16_t>(start_tile->getGround()->getServerId())
-          : uint16_t{0};
+  const int32_t maxRadius = options
+                                ? std::clamp<int32_t>(
+                                      options->max_radius, 1,
+                                      Fill::kDefaultMaxFloodRadius)
+                                : Fill::kDefaultMaxFloodRadius;
+  if (std::abs(static_cast<int64_t>(seed.seedPos.x) -
+               static_cast<int64_t>(radiusOrigin.x)) > maxRadius ||
+      std::abs(static_cast<int64_t>(seed.seedPos.y) -
+               static_cast<int64_t>(radiusOrigin.y)) > maxRadius) {
+    if (outCapped) {
+      *outCapped = true;
+    }
+    return {};
+  }
+  const bool constrainToRoom = options ? options->constrain_to_room : false;
+  const bool includeWallBoundary =
+      options ? options->include_wall_boundary_ground : true;
+  const ClientDataService *clientData =
+      options ? options->client_data : nullptr;
 
-  // Clicking on the same ground brush (or an item already owned by it) is a no-op.
-  if (!match_empty) {
-    if (target_brush == &brush) {
-      return {};
-    }
-    if (!target_brush &&
-        (target_raw_id == 0 || brush.ownsItem(start_tile->getGround()))) {
-      return {};
-    }
+  const size_t effectiveMaxTiles =
+      (seed.matchEmpty && options) ? std::min(max_tiles, options->max_empty_tiles)
+                                   : max_tiles;
+  if (effectiveMaxTiles == 0) {
+    return {};
   }
 
+  const GroundPatchMatcher matcher(registry, clientData, seed.sourceBrush,
+                                   seed.rawGroundId, seed.matchEmpty);
+
   std::vector<Domain::Position> result;
-  result.reserve(std::min<size_t>(max_tiles, 1024));
-  std::vector<uint8_t> visited(
-      static_cast<size_t>(kFloodFillStride) *
-          static_cast<size_t>(kFloodFillStride),
-      0);
-  auto markVisited = [&](int32_t x, int32_t y) -> bool {
-    const size_t idx =
-        static_cast<size_t>(x - start_pos.x + kFloodFillRadius) +
-        static_cast<size_t>(y - start_pos.y + kFloodFillRadius) *
-            static_cast<size_t>(kFloodFillStride);
-    if (visited[idx] != 0) {
-      return false;
-    }
-    visited[idx] = 1;
-    return true;
-  };
+  result.reserve(std::min<size_t>(effectiveMaxTiles, 1024));
+  TieredVisitedGrid visited(radiusOrigin.x, radiusOrigin.y, maxRadius);
   std::queue<Domain::Position> queue;
 
-  markVisited(start_pos.x, start_pos.y);
-  queue.push(start_pos);
+  visited.markVisited(seed.seedPos.x, seed.seedPos.y);
+  queue.push(seed.seedPos);
 
-  while (!queue.empty() && result.size() < max_tiles) {
+  auto tryEnqueue = [&](int64_t nx64, int64_t ny64, int16_t z,
+                        bool &hitTileCap) {
+    if (nx64 < std::numeric_limits<int32_t>::min() ||
+        nx64 > std::numeric_limits<int32_t>::max() ||
+        ny64 < std::numeric_limits<int32_t>::min() ||
+        ny64 > std::numeric_limits<int32_t>::max()) {
+      return;
+    }
+    const int32_t nx = static_cast<int32_t>(nx64);
+    const int32_t ny = static_cast<int32_t>(ny64);
+    if (!Fill::withinMapBounds(map, nx, ny, z)) {
+      return;
+    }
+    const bool outOfRadius =
+        std::abs(nx64 - static_cast<int64_t>(radiusOrigin.x)) > maxRadius ||
+        std::abs(ny64 - static_cast<int64_t>(radiusOrigin.y)) > maxRadius;
+    if (!outOfRadius && visited.isVisited(nx, ny)) {
+      return;
+    }
+    const Domain::Position next{nx, ny, z};
+    const Domain::Tile *nt = map.getTile(next);
+    if (!matcher.matchesGround(nt)) {
+      return;
+    }
+    if (constrainToRoom && nt &&
+        Fill::isWallOrDoorTile(*nt, &registry, clientData)) {
+      return;
+    }
+    if (outOfRadius) {
+      if (outCapped) {
+        *outCapped = true;
+      }
+      return;
+    }
+    if (result.size() + queue.size() >= effectiveMaxTiles) {
+      hitTileCap = true;
+      if (outCapped) {
+        *outCapped = true;
+      }
+      return;
+    }
+    if (visited.markVisited(nx, ny)) {
+      queue.push(next);
+    }
+  };
+
+  // Phase 1: 4-cardinal interior BFS (+ safe diagonal border-corner bridge for
+  // thin curved shorelines without leaking across room wall corners).
+  bool hitTileCap = false;
+  while (!queue.empty()) {
     const Domain::Position pos = queue.front();
     queue.pop();
     result.push_back(pos);
 
-    for (const auto &[dx, dy] : kCardinalDirs) {
-      const int64_t nx64 = static_cast<int64_t>(pos.x) + dx;
-      const int64_t ny64 = static_cast<int64_t>(pos.y) + dy;
-      if (nx64 < std::numeric_limits<int32_t>::min() ||
-          nx64 > std::numeric_limits<int32_t>::max() ||
-          ny64 < std::numeric_limits<int32_t>::min() ||
-          ny64 > std::numeric_limits<int32_t>::max()) {
-        continue;
-      }
-      const int32_t nx = static_cast<int32_t>(nx64);
-      const int32_t ny = static_cast<int32_t>(ny64);
-      if (!withinMapBounds(map, nx, ny, start_pos.z)) {
-        continue;
-      }
-      if (std::abs(nx64 - static_cast<int64_t>(start_pos.x)) > kFloodFillRadius ||
-          std::abs(ny64 - static_cast<int64_t>(start_pos.y)) > kFloodFillRadius) {
-        continue;
-      }
+    for (const auto &[dx, dy] : Fill::kFillCardinalDirs) {
+      tryEnqueue(static_cast<int64_t>(pos.x) + dx,
+                 static_cast<int64_t>(pos.y) + dy, seed.seedPos.z, hitTileCap);
+    }
 
-      if (!markVisited(nx, ny)) {
-        continue;
+    if (seed.sourceBrush != nullptr && !seed.matchEmpty) {
+      for (const auto &[dx, dy] : kDiagonalDirs) {
+        const int64_t nx64 = static_cast<int64_t>(pos.x) + dx;
+        const int64_t ny64 = static_cast<int64_t>(pos.y) + dy;
+        if (nx64 < std::numeric_limits<int32_t>::min() ||
+            nx64 > std::numeric_limits<int32_t>::max() ||
+            ny64 < std::numeric_limits<int32_t>::min() ||
+            ny64 > std::numeric_limits<int32_t>::max()) {
+          continue;
+        }
+        const int32_t nx = static_cast<int32_t>(nx64);
+        const int32_t ny = static_cast<int32_t>(ny64);
+        const bool diagInRadius =
+            std::abs(nx64 - static_cast<int64_t>(radiusOrigin.x)) <= maxRadius &&
+            std::abs(ny64 - static_cast<int64_t>(radiusOrigin.y)) <= maxRadius;
+        if ((diagInRadius && visited.isVisited(nx, ny)) ||
+            visited.isVisited(nx, pos.y) ||
+            visited.isVisited(pos.x, ny)) {
+          continue;
+        }
+        const Domain::Tile *o1 = map.getTile(nx, pos.y, seed.seedPos.z);
+        const Domain::Tile *o2 = map.getTile(pos.x, ny, seed.seedPos.z);
+        if (constrainToRoom &&
+            ((o1 && Fill::isWallOrDoorTile(*o1, &registry, clientData)) ||
+             (o2 && Fill::isWallOrDoorTile(*o2, &registry, clientData)))) {
+          continue;
+        }
+        const bool bridgedByBorder =
+            (o1 && matcher.tileHasTargetBorder(*o1)) ||
+            (o2 && matcher.tileHasTargetBorder(*o2));
+        if (bridgedByBorder) {
+          tryEnqueue(nx64, ny64, seed.seedPos.z, hitTileCap);
+        }
       }
+    }
+  }
 
-      const Domain::Position next{nx, ny, start_pos.z};
-      const Domain::Tile *nt = map.getTile(next);
-      if (match_empty) {
-        if (nt && nt->hasGround()) {
+  // Phase 2: Magic Wand allow_wall_boundary parity - include matching ground
+  // directly under 8-adjacent enclosing walls/doors without expanding past them.
+  if (constrainToRoom && includeWallBoundary && !seed.matchEmpty &&
+      !hitTileCap) {
+    const size_t interiorCount = result.size();
+    for (size_t i = 0; i < interiorCount; ++i) {
+      const Domain::Position &pos = result[i];
+      for (int32_t dy = -1; dy <= 1; ++dy) {
+        const int64_t ny64 = static_cast<int64_t>(pos.y) + dy;
+        if (ny64 < std::numeric_limits<int32_t>::min() ||
+            ny64 > std::numeric_limits<int32_t>::max()) {
           continue;
         }
-      } else if (target_brush != nullptr) {
-        if (!nt || !nt->hasGround()) {
-          continue;
-        }
-        if (Brushes::GroundBrush::resolveGroundBrush(registry, *nt) !=
-            target_brush) {
-          continue;
-        }
-      } else {
-        if (!nt || !nt->hasGround()) {
-          continue;
-        }
-        if (Brushes::GroundBrush::resolveGroundBrush(registry, *nt) != nullptr ||
-            static_cast<uint16_t>(nt->getGround()->getServerId()) !=
-                target_raw_id) {
-          continue;
+        for (int32_t dx = -1; dx <= 1; ++dx) {
+          if (dx == 0 && dy == 0) {
+            continue;
+          }
+          const int64_t nx64 = static_cast<int64_t>(pos.x) + dx;
+          if (nx64 < std::numeric_limits<int32_t>::min() ||
+              nx64 > std::numeric_limits<int32_t>::max()) {
+            continue;
+          }
+          const int32_t nx = static_cast<int32_t>(nx64);
+          const int32_t ny = static_cast<int32_t>(ny64);
+          if (!Fill::withinMapBounds(map, nx, ny, seed.seedPos.z)) {
+            continue;
+          }
+          const bool outOfRadius =
+              std::abs(nx64 - static_cast<int64_t>(radiusOrigin.x)) > maxRadius ||
+              std::abs(ny64 - static_cast<int64_t>(radiusOrigin.y)) > maxRadius;
+          if (!outOfRadius && visited.isVisited(nx, ny)) {
+            continue;
+          }
+          const Domain::Position next{nx, ny, seed.seedPos.z};
+          const Domain::Tile *nt = map.getTile(next);
+          if (!nt || !nt->hasGround() ||
+              !Fill::isWallOrDoorTile(*nt, &registry, clientData) ||
+              !matcher.matchesGround(nt)) {
+            continue;
+          }
+          if (outOfRadius) {
+            if (outCapped) {
+              *outCapped = true;
+            }
+            continue;
+          }
+          if (result.size() >= effectiveMaxTiles) {
+            if (outCapped) {
+              *outCapped = true;
+            }
+            return result;
+          }
+          if (visited.markVisited(nx, ny)) {
+            result.push_back(next);
+          }
         }
       }
-
-      queue.push(next);
     }
   }
 
   return result;
+}
+
+std::vector<Domain::Position> collectGroundFloodFill(
+    const Domain::ChunkedMap &map, const Brushes::BrushRegistry &registry,
+    const Domain::Position &start_pos, const Brushes::GroundBrush &brush,
+    size_t max_tiles, bool *outCapped, const GroundFloodFillOptions *options) {
+  if (outCapped) {
+    *outCapped = false;
+  }
+  if (max_tiles == 0 ||
+      !Fill::withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
+    return {};
+  }
+  const ClientDataService *clientData =
+      options ? options->client_data : nullptr;
+  const GroundFillSeed seed =
+      resolveGroundFillSeed(map, registry, clientData, start_pos, brush, options);
+  return collectGroundFloodFillForSeed(map, registry, seed, start_pos,
+                                       max_tiles, outCapped, options);
+}
+
+GroundFloodFillPlan planGroundFloodFill(
+    const Domain::ChunkedMap &map, const Autoborder::AutoborderEngine &engine,
+    const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
+    const Brushes::DrawContext &ctx, size_t max_tiles,
+    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
+    std::optional<bool> autoBorderOverride,
+    const GroundFloodFillOptions *options) {
+  if (!ctx.brushRegistry) {
+    return {};
+  }
+  if (max_tiles == 0 ||
+      !Fill::withinMapBounds(map, start_pos.x, start_pos.y, start_pos.z)) {
+    return {};
+  }
+  const ClientDataService *clientData =
+      options ? options->client_data : ctx.clientData;
+  const GroundFillSeed seed = resolveGroundFillSeed(
+      map, *ctx.brushRegistry, clientData, start_pos, brush, options);
+  if (seed.kind == GroundFillSeed::Kind::None) {
+    return {};
+  }
+  if (seed.kind == GroundFillSeed::Kind::BorderOnly) {
+    GroundFloodFillOptions effectiveOpts =
+        options ? *options : GroundFloodFillOptions{};
+    effectiveOpts.client_data = clientData;
+    return planBorderOnlyFill(map, *ctx.brushRegistry, clientData, seed, brush,
+                              ctx, &effectiveOpts, max_tiles);
+  }
+  bool capped = false;
+  auto positions = collectGroundFloodFillForSeed(
+      map, *ctx.brushRegistry, seed, start_pos, max_tiles, &capped, options);
+  if (positions.empty()) {
+    return {};
+  }
+  if (capped) {
+    spdlog::warn(
+        "[GroundFloodFill] Fill reached safety limit ({} tiles) at ({}, {}, {})",
+        positions.size(), start_pos.x, start_pos.y, start_pos.z);
+  }
+  return planGroundFillForPositions(map, engine, brush, positions, ctx,
+                                    experimentalConfig, capped,
+                                    autoBorderOverride);
 }
 
 GroundFloodFillResult applyGroundFloodFill(
@@ -168,75 +383,28 @@ GroundFloodFillResult applyGroundFloodFill(
     const Autoborder::AutoborderEngine &engine,
     const Brushes::GroundBrush &brush, const Domain::Position &start_pos,
     const Brushes::DrawContext &ctx, size_t max_tiles,
-    const Autoborder::AutoborderExperimentalConfig *experimentalConfig) {
+    const Autoborder::AutoborderExperimentalConfig *experimentalConfig,
+    const GroundFloodFillOptions *options) {
   GroundFloodFillResult out;
-  if (!ctx.brushRegistry) {
+  auto plan = planGroundFloodFill(map, engine, brush, start_pos, ctx, max_tiles,
+                                  experimentalConfig, std::nullopt, options);
+  out.capped = plan.capped;
+  if (!plan.valid || plan.diffs.empty()) {
     return out;
   }
 
-  auto positions = collectGroundFloodFill(map, *ctx.brushRegistry, start_pos,
-                                          brush, max_tiles + 1);
-  if (positions.empty()) {
-    return out;
+  out.changed_positions.reserve(plan.diffs.size());
+  for (const auto &diff : plan.diffs) {
+    out.changed_positions.push_back(diff.position);
   }
-
-  if (positions.size() > max_tiles) {
-    out.capped = true;
-    positions.resize(max_tiles);
-    spdlog::warn("[GroundFloodFill] Fill reached cap of {} tiles at ({}, {}, {})",
-                 max_tiles, start_pos.x, start_pos.y, start_pos.z);
-  }
-
-  Autoborder::AutoborderExperimentalConfig floodExpCfg;
-  if (const Autoborder::AutoborderExperimentalConfig *effectiveExperimental =
-          experimentalConfig ? experimentalConfig : ctx.experimentalConfig) {
-    floodExpCfg.z_order_mode = effectiveExperimental->z_order_mode;
-  }
-
-  Autoborder::PlacementIntent intent;
-  intent.brush = &brush;
-  intent.mode = Autoborder::PlacementMode::Draw;
-  intent.context = ctx;
-  intent.context.modifiers &= ~Brushes::Modifiers::Alt;
-  intent.context.altReplace = nullptr;
-  intent.context.ownerBrushId = ctx.brushRegistry->getBrushId(&brush);
-  intent.context.experimentalConfig = &floodExpCfg;
-  intent.context.activeStrokeBrush = &brush;
-  intent.experimentalConfig = &floodExpCfg;
-  intent.skipFeathering = true;
-  intent.positions = positions;
 
   history.beginOperation("Flood fill: " + brush.getName(),
                          Domain::History::ActionType::Draw, nullptr);
-
-  if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
-    const auto res = Autoborder::applyPlannedIntentWithHistory(
-        engine, map, history, intent, &out.changed_positions);
-    if (res != Autoborder::PlannedMutationResult::Applied) {
-      history.cancelOperation();
-      return out;
-    }
-  } else {
-    for (const auto &pos : positions) {
-      history.recordTileBefore(pos, map.getTile(pos));
-    }
-    for (const auto &pos : positions) {
-      if (auto *tile = map.getOrCreateTile(pos)) {
-        if (brush.placeGroundTile(*tile, intent.context)) {
-          out.changed_positions.push_back(pos);
-        }
-      }
-    }
-    if (out.changed_positions.empty()) {
-      history.cancelOperation();
-      return out;
-    }
-    map.markChanged();
-  }
-
+  Autoborder::applyTileDiffsWithHistory(map, history, std::move(plan.diffs));
   history.endOperation(&map, nullptr);
+
   out.applied = true;
-  out.filled_tiles = positions.size();
+  out.filled_tiles = plan.affected_positions.size();
   return out;
 }
 
