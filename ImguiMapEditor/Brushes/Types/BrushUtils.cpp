@@ -47,7 +47,7 @@ void updateItemVisuals(Domain::Item &item,
   item.setClientId(0);
 }
 
-void updateItemVisuals(Domain::Item &item, BrushRegistry &registry,
+void updateItemVisuals(Domain::Item &item, const BrushRegistry &registry,
                        uint16_t itemId, BrushId ownerBrushId) {
   updateItemVisuals(item, registry.getClientDataService(), itemId, ownerBrushId);
 }

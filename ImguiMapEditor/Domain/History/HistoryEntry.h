@@ -43,6 +43,11 @@ public:
     explicit HistoryEntry(const std::string& description, ActionType type = ActionType::Other);
     
     /**
+     * Pre-reserve snapshot vectors for batch operations.
+     */
+    void reserveTiles(size_t count);
+
+    /**
      * Add a tile snapshot (stores BEFORE state).
      */
     void addBeforeSnapshot(TileSnapshot snapshot);

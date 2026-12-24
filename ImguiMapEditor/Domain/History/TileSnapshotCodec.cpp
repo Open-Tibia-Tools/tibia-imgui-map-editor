@@ -4,17 +4,27 @@
 namespace MapEditor::Domain::History {
 
 std::vector<uint8_t> TileSnapshotCodec::compress(const std::vector<uint8_t>& data) {
+    std::vector<uint8_t> scratch;
+    return compressWithScratch(data, scratch);
+}
+
+std::vector<uint8_t> TileSnapshotCodec::compressWithScratch(
+    const std::vector<uint8_t>& data,
+    std::vector<uint8_t>& scratch
+) {
     if (data.empty()) {
         return {};
     }
     
     // LZ4 worst case: slightly larger than input
-    int max_compressed = LZ4_compressBound(static_cast<int>(data.size()));
-    std::vector<uint8_t> compressed(max_compressed);
+    const int max_compressed = LZ4_compressBound(static_cast<int>(data.size()));
+    if (scratch.size() < static_cast<size_t>(max_compressed)) {
+        scratch.resize(static_cast<size_t>(max_compressed));
+    }
     
-    int compressed_size = LZ4_compress_default(
+    const int compressed_size = LZ4_compress_default(
         reinterpret_cast<const char*>(data.data()),
-        reinterpret_cast<char*>(compressed.data()),
+        reinterpret_cast<char*>(scratch.data()),
         static_cast<int>(data.size()),
         max_compressed
     );
@@ -24,9 +34,7 @@ std::vector<uint8_t> TileSnapshotCodec::compress(const std::vector<uint8_t>& dat
         return data;
     }
     
-    compressed.resize(compressed_size);
-    compressed.shrink_to_fit();
-    return compressed;
+    return std::vector<uint8_t>(scratch.data(), scratch.data() + compressed_size);
 }
 
 std::vector<uint8_t> TileSnapshotCodec::decompress(

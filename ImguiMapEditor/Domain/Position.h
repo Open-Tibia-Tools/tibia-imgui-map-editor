@@ -95,6 +95,15 @@ private:
     }
 };
 
+struct ViewportTileBounds {
+    int32_t min_x = 0;
+    int32_t min_y = 0;
+    int32_t max_x = 0;
+    int32_t max_y = 0;
+
+    bool operator==(const ViewportTileBounds &) const noexcept = default;
+};
+
 // Floor constants
 constexpr int16_t FLOOR_MIN = 0;
 constexpr int16_t FLOOR_MAX = 15;

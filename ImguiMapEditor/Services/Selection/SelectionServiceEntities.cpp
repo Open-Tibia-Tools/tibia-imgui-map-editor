@@ -329,6 +329,7 @@ void SelectionService::notifyChanged(
   if (added.empty() && removed.empty()) {
     return;
   }
+  ++revision_;
 
   if (batch_depth_ > 0) {
     if (!observers_.empty()) {
@@ -347,6 +348,7 @@ void SelectionService::notifyChanged(
 }
 
 void SelectionService::notifyCleared() {
+  ++revision_;
   if (batch_depth_ > 0) {
     batch_cleared_ = true;
     batch_added_.clear();

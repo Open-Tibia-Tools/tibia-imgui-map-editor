@@ -58,15 +58,20 @@ public:
 
   /**
    * Add an entry to the selection.
-   * No-op if an entry with the same EntityId is already present.
+   * Returns true iff newly inserted (no-op if already present).
    */
-  void add(const SelectionEntry &entry);
+  bool add(const SelectionEntry &entry);
 
   /**
    * Remove an entry by its exact EntityId.
-   * No-op if not present.
+   * Returns true iff an entry was removed.
    */
-  void remove(const EntityId &id);
+  bool remove(const EntityId &id);
+
+  /**
+   * Pre-reserve hash table capacity for bulk selections.
+   */
+  void reserve(size_t entry_count, size_t tile_count = 0);
 
   /**
    * Remove all entries at a given position.
@@ -98,6 +103,7 @@ public:
                                          int32_t z) const noexcept;
 
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
+  [[nodiscard]] bool hasSpawns() const noexcept { return spawn_count_ > 0u; }
   [[nodiscard]] size_t uniqueTileCount() const noexcept {
     return position_index_.size();
   }
@@ -207,6 +213,7 @@ private:
   Core::FlatHashMap<ChunkKey, uint32_t, ChunkKeyHash> chunk_counts_;
 
   // Lazy dirty-tracked selection AABB
+  size_t spawn_count_ = 0;
   mutable bool bounds_dirty_ = false;
   mutable Position cached_min_{0, 0, 0};
   mutable Position cached_max_{0, 0, 0};

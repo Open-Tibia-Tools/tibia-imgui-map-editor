@@ -55,30 +55,27 @@ Texture *OverlaySpriteCache::loadSprite(uint32_t sprite_id) {
   return ptr;
 }
 
-Texture &OverlaySpriteCache::getTextureOrPlaceholder(uint32_t sprite_id) {
-  if (!placeholder_) {
-    createPlaceholder();
-  }
-
+Texture *OverlaySpriteCache::tryGetTexture(uint32_t sprite_id) {
   if (sprite_id == 0) {
-    return *placeholder_;
+    return nullptr;
   }
-
-  // Check cache
   auto it = cache_.find(sprite_id);
   if (it != cache_.end()) {
     if (auto lru_it = lru_map_.find(sprite_id); lru_it != lru_map_.end()) {
       lru_order_.splice(lru_order_.begin(), lru_order_, lru_it->second);
     }
-    return *it->second;
+    return it->second.get();
   }
+  return loadSprite(sprite_id);
+}
 
-  // Load
-  Texture *tex = loadSprite(sprite_id);
-  if (tex) {
+Texture &OverlaySpriteCache::getTextureOrPlaceholder(uint32_t sprite_id) {
+  if (Texture *tex = tryGetTexture(sprite_id)) {
     return *tex;
   }
-
+  if (!placeholder_) {
+    createPlaceholder();
+  }
   return *placeholder_;
 }
 

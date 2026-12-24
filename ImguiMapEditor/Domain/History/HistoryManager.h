@@ -40,6 +40,11 @@ public:
                         Selection::ISelectionSnapshotProvider* selection = nullptr);
     
     /**
+     * Reserve bucket capacity in active before-state map for batch operations.
+     */
+    void reserveTiles(size_t count);
+
+    /**
      * Record a tile's BEFORE state (call before modifying tile).
      */
     void recordTileBefore(const Position& pos, const Tile* tile);

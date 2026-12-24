@@ -111,60 +111,96 @@ void SelectionService::selectRegion(Domain::ChunkedMap *map, int32_t min_x,
     std::swap(min_y, max_y);
   }
 
+  const bool collect_added = !observers_.empty();
+  bool any_added = false;
   std::vector<SelectionEntry> added;
+  constexpr uint64_t kMaxReserveTiles = 65536u;
+  const uint64_t span_w =
+      static_cast<uint64_t>(static_cast<int64_t>(max_x) - min_x) + 1u;
+  const uint64_t span_h =
+      static_cast<uint64_t>(static_cast<int64_t>(max_y) - min_y) + 1u;
+  const uint64_t approx_tiles =
+      (span_h != 0u && span_w > kMaxReserveTiles / span_h) ? kMaxReserveTiles
+                                                           : (span_w * span_h);
+  if (approx_tiles > 0u) {
+    bucket_.reserve(bucket_.size() + static_cast<size_t>(approx_tiles),
+                    bucket_.uniqueTileCount() + static_cast<size_t>(approx_tiles));
+    if (collect_added) {
+      added.reserve(static_cast<size_t>(approx_tiles));
+    }
+  }
 
-  for (int32_t y = min_y; y <= max_y; ++y) {
-    for (int32_t x = min_x; x <= max_x; ++x) {
-      const Domain::Position pos{x, y, z};
-      const Domain::Tile *tile = map->getTile(pos);
-      if (!tile) {
-        continue;
-      }
-
-      if (filter.include_ground) {
-        if (const Domain::Item *ground = tile->getGround()) {
-          const SelectionEntry entry = createGroundEntry(pos, ground);
-          if (!bucket_.contains(entry.id)) {
-            bucket_.add(entry);
-            added.push_back(entry);
+  std::vector<Domain::Chunk *> chunks;
+  map->getVisibleChunks(min_x, min_y, max_x, max_y, z, chunks);
+  for (const Domain::Chunk *chunk : chunks) {
+    if (!chunk || chunk->isEmpty()) {
+      continue;
+    }
+    const int32_t lx0 = std::max<int32_t>(0, min_x - chunk->world_x);
+    const int32_t ly0 = std::max<int32_t>(0, min_y - chunk->world_y);
+    const int32_t lx1 =
+        std::min<int32_t>(Domain::Chunk::SIZE, max_x - chunk->world_x + 1);
+    const int32_t ly1 =
+        std::min<int32_t>(Domain::Chunk::SIZE, max_y - chunk->world_y + 1);
+    for (int32_t ly = ly0; ly < ly1; ++ly) {
+      for (int32_t lx = lx0; lx < lx1; ++lx) {
+        const Domain::Tile *tile = chunk->getTileUnsafe(lx, ly);
+        if (!tile) {
+          continue;
+        }
+        const Domain::Position pos{chunk->world_x + lx, chunk->world_y + ly, z};
+        if (filter.include_ground) {
+          if (const Domain::Item *ground = tile->getGround()) {
+            const SelectionEntry entry = createGroundEntry(pos, ground);
+            if (bucket_.add(entry)) {
+              any_added = true;
+              if (collect_added) {
+                added.push_back(entry);
+              }
+            }
           }
         }
-      }
-
-      if (filter.include_items) {
-        const auto &items = tile->getItems();
-        for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
-          if (!items[i]) {
-            continue;
-          }
-          const SelectionEntry entry = createItemEntry(pos, i, items[i].get());
-          if (!bucket_.contains(entry.id)) {
-            bucket_.add(entry);
-            added.push_back(entry);
+        if (filter.include_items) {
+          const auto &items = tile->getItems();
+          for (uint32_t i = 0; i < static_cast<uint32_t>(items.size()); ++i) {
+            if (!items[i]) {
+              continue;
+            }
+            const SelectionEntry entry = createItemEntry(pos, i, items[i].get());
+            if (bucket_.add(entry)) {
+              any_added = true;
+              if (collect_added) {
+                added.push_back(entry);
+              }
+            }
           }
         }
-      }
-
-      if (filter.include_creatures && tile->hasCreature()) {
-        const SelectionEntry entry = createCreatureEntry(pos);
-        if (!bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
+        if (filter.include_creatures && tile->hasCreature()) {
+          const SelectionEntry entry = createCreatureEntry(pos);
+          if (bucket_.add(entry)) {
+            any_added = true;
+            if (collect_added) {
+              added.push_back(entry);
+            }
+          }
         }
-      }
-
-      if (filter.include_spawns && tile->hasSpawn()) {
-        const SelectionEntry entry = createSpawnEntry(pos);
-        if (!bucket_.contains(entry.id)) {
-          bucket_.add(entry);
-          added.push_back(entry);
+        if (filter.include_spawns && tile->hasSpawn()) {
+          const SelectionEntry entry = createSpawnEntry(pos);
+          if (bucket_.add(entry)) {
+            any_added = true;
+            if (collect_added) {
+              added.push_back(entry);
+            }
+          }
         }
       }
     }
   }
 
-  if (!added.empty()) {
+  if (collect_added && !added.empty()) {
     notifyChanged(added, {});
+  } else if (!collect_added && any_added) {
+    ++revision_;
   }
 }
 
@@ -317,11 +353,9 @@ void SelectionService::selectSpawn(Domain::ChunkedMap *map,
 // === Direct Entity Operations ===
 
 void SelectionService::addEntity(const SelectionEntry &entry) {
-  if (!entry.isValid() || bucket_.contains(entry.id)) {
+  if (!entry.isValid() || !bucket_.add(entry)) {
     return;
   }
-
-  bucket_.add(entry);
   notifyChanged({entry}, {});
 }
 
@@ -330,7 +364,6 @@ void SelectionService::removeEntity(const EntityId &id) {
   if (!existing) {
     return;
   }
-
   const SelectionEntry removed = *existing;
   bucket_.remove(id);
   notifyChanged({}, {removed});
@@ -411,8 +444,10 @@ void SelectionService::restoreSnapshot(const SelectionSnapshot &snapshot) {
   std::vector<SelectionEntry> next_entries;
   if (!observers_.empty()) {
     next_entries = bucket_.getAllEntries();
+    notifyChanged(next_entries, prev_entries);
+  } else {
+    ++revision_;
   }
-  notifyChanged(next_entries, prev_entries);
 }
 
 // === Observer Pattern ===

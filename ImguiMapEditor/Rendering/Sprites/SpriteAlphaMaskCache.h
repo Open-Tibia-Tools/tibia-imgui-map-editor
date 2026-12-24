@@ -26,7 +26,40 @@ class SpriteAlphaMaskCache {
 public:
   static constexpr uint8_t kAlphaThreshold = 32;
   static constexpr uint8_t kTranslucentAlphaThreshold = 2;
-  static constexpr uint32_t kDirectLookupLimit = 262144u; // 256K direct entries (~3 MB max)
+  static constexpr uint32_t kDirectLookupLimit = 524288u; // 512K direct entries (covers Tibia 15.25+)
+
+  /**
+   * Direct zero-lookup view over a cached 1-bit sprite alpha mask.
+   * Valid only until the next mutating call (storeFromRgba/clear).
+   */
+  struct MaskView {
+    const uint64_t *words = nullptr;
+    uint16_t width = 0;
+    uint16_t height = 0;
+    bool empty = true;
+    bool all_opaque = false;
+
+    [[nodiscard]] bool isValid() const noexcept {
+      return width > 0 && height > 0;
+    }
+
+    [[nodiscard]] inline bool isOpaque(int px, int py) const noexcept {
+      if (empty || px < 0 || py < 0 || px >= static_cast<int>(width) ||
+          py >= static_cast<int>(height)) {
+        return false;
+      }
+      if (all_opaque) {
+        return true;
+      }
+      const size_t bit_idx = static_cast<size_t>(py) *
+                                 static_cast<size_t>(width) +
+                             static_cast<size_t>(px);
+      return (words[bit_idx >> 6] & (uint64_t{1} << (bit_idx & 63u))) != 0;
+    }
+
+    [[nodiscard]] bool isOpaqueInRadius(int px, int py,
+                                        int chebyshevRadius) const noexcept;
+  };
 
   SpriteAlphaMaskCache() = default;
   ~SpriteAlphaMaskCache() = default;
@@ -47,6 +80,11 @@ public:
    * Returns true if a mask entry (including an empty-sprite entry) is cached.
    */
   [[nodiscard]] bool hasMask(uint32_t spriteId) const noexcept;
+
+  /**
+   * Returns a zero-lookup MaskView for spriteId (invalid view if uncached).
+   */
+  [[nodiscard]] MaskView getMaskView(uint32_t spriteId) const noexcept;
 
   /**
    * O(1), zero-allocation pixel opacity query.
@@ -79,6 +117,7 @@ public:
 private:
   static constexpr uint8_t kFlagPresent = 1u << 0;
   static constexpr uint8_t kFlagEmpty = 1u << 1;
+  static constexpr uint8_t kFlagAllOpaque = 1u << 2;
 
   struct MaskEntry {
     uint32_t slab_offset = 0;

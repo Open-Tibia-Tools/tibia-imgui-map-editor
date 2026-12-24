@@ -29,12 +29,22 @@ void SelectionBucket::TileSelectionState::removeItem(uint32_t stack_index) {
   }
 }
 
-void SelectionBucket::add(const SelectionEntry &entry) {
+void SelectionBucket::reserve(size_t entry_count, size_t tile_count) {
+  if (entry_count > 0u) {
+    entries_.reserve(entry_count);
+  }
+  const size_t tcount = (tile_count > 0u) ? tile_count : entry_count;
+  if (tcount > 0u) {
+    position_index_.reserve(tcount);
+  }
+}
+
+bool SelectionBucket::add(const SelectionEntry &entry) {
   SelectionEntry normalized = entry;
   normalized.id = normalizeId(entry.id);
   auto [slot, inserted] = entries_.tryEmplace(normalized.id, normalized);
   if (!inserted) {
-    return;
+    return false;
   }
 
   auto [state, tile_inserted] =
@@ -51,6 +61,7 @@ void SelectionBucket::add(const SelectionEntry &entry) {
     break;
   case EntityType::Spawn:
     state->spawn = true;
+    ++spawn_count_;
     break;
   }
 
@@ -58,17 +69,18 @@ void SelectionBucket::add(const SelectionEntry &entry) {
     incrementChunkCount(normalized.id.position);
     updateBoundsOnAdd(normalized.id.position);
   }
+  return true;
 }
 
-void SelectionBucket::remove(const EntityId &id) {
+bool SelectionBucket::remove(const EntityId &id) {
   const EntityId normalized = normalizeId(id);
   if (!entries_.erase(normalized)) {
-    return;
+    return false;
   }
 
   TileSelectionState *state = position_index_.find(normalized.position);
   if (!state) {
-    return;
+    return true;
   }
 
   switch (normalized.type) {
@@ -83,6 +95,7 @@ void SelectionBucket::remove(const EntityId &id) {
     break;
   case EntityType::Spawn:
     state->spawn = false;
+    if (spawn_count_ > 0u) --spawn_count_;
     break;
   }
 
@@ -97,6 +110,7 @@ void SelectionBucket::remove(const EntityId &id) {
       markBoundsDirtyIfOnEdge(normalized.position);
     }
   }
+  return true;
 }
 
 void SelectionBucket::removeAllAt(const Position &pos) {
@@ -112,7 +126,9 @@ void SelectionBucket::removeAllAt(const Position &pos) {
     entries_.erase(EntityId{pos, EntityType::Creature, 0});
   }
   if (state->spawn) {
-    entries_.erase(EntityId{pos, EntityType::Spawn, 0});
+    if (entries_.erase(EntityId{pos, EntityType::Spawn, 0}) && spawn_count_ > 0u) {
+      --spawn_count_;
+    }
   }
 
   uint64_t mask = state->item_mask;
@@ -141,6 +157,7 @@ void SelectionBucket::clear() {
   entries_.clear();
   position_index_.clear();
   chunk_counts_.clear();
+  spawn_count_ = 0;
   bounds_dirty_ = false;
   cached_min_ = Position{0, 0, 0};
   cached_max_ = Position{0, 0, 0};

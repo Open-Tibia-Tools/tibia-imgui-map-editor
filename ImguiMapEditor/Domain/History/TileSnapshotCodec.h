@@ -17,6 +17,15 @@ public:
      * @return Compressed data
      */
     static std::vector<uint8_t> compress(const std::vector<uint8_t>& data);
+
+    /**
+     * Compress data using LZ4 with a reusable scratch buffer to avoid
+     * per-tile worst-case allocation and shrink_to_fit() overhead.
+     */
+    static std::vector<uint8_t> compressWithScratch(
+        const std::vector<uint8_t>& data,
+        std::vector<uint8_t>& scratch
+    );
     
     /**
      * Decompress LZ4 data.

@@ -140,18 +140,23 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
         tile_renderer_.getSelectionProvider();
     const bool has_selection =
         selection_provider && selection_provider->hasSelection();
+    const uint64_t sel_rev =
+        has_selection ? selection_provider->getSelectionRevision() : 0u;
 
     for (const VisibleChunk &vc : visible_chunks) {
       Domain::Chunk *chunk = vc.chunk;
-      const bool needs_dynamic =
+      const bool chunk_has_sel =
           has_selection &&
           selection_provider->hasSelectionInChunk(chunk->world_x >> 5,
                                                   chunk->world_y >> 5, floor);
+      // Only revision-0 providers (e.g. ForceDynamic parity mocks) bypass GPU MDI caching.
+      const bool needs_dynamic = chunk_has_sel && (sel_rev == 0u);
 
       ChunkRenderingStrategy::Context chunk_ctx(
           context.state, context.anim_ticks, context.missing_sprites_buffer,
           tiles_rendered, floor, floor_offset, *chunk, view_key,
           animate_items, animate_creatures);
+      chunk_ctx.selection_revision = chunk_has_sel ? sel_rev : 0u;
 
       if (needs_dynamic) {
         if (batch_mode == ChunkBatchMode::Tile) {

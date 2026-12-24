@@ -23,6 +23,14 @@ public:
 
   [[nodiscard]] virtual bool hasSelection() const = 0;
 
+  [[nodiscard]] virtual bool hasSelectedSpawns() const noexcept {
+    return hasSelection();
+  }
+
+  [[nodiscard]] virtual uint64_t getSelectionRevision() const noexcept {
+    return 0u;
+  }
+
   [[nodiscard]] virtual size_t getSelectionCount() const = 0;
 
   [[nodiscard]] virtual size_t getUniqueTileCount() const {

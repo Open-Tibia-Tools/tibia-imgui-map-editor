@@ -166,7 +166,8 @@ public:
       std::vector<TileInstance> &output_tiles, float alpha = 1.0f,
       std::vector<AnimatedPatch> *anim_patches = nullptr,
       std::vector<const Domain::Tile *> *tooltip_tiles = nullptr,
-      std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr);
+      std::vector<CreatureAnimatedPatch> *creature_anim_patches = nullptr,
+      bool include_selection = false);
 
   bool hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
                            int floor_z) const;

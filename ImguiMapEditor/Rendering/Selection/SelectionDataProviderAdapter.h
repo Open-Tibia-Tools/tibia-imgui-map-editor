@@ -23,6 +23,16 @@ public:
     return service_ && service_->hasSelection();
   }
 
+  bool hasSelectedSpawns() const noexcept override {
+    return service_ && service_->hasSelectedSpawns();
+  }
+
+  uint64_t getSelectionRevision() const noexcept override {
+    return (service_ && service_->hasSelection())
+               ? (service_->getRevision() + 1u)
+               : 0u;
+  }
+
   size_t getSelectionCount() const override {
     return service_ ? service_->size() : 0u;
   }

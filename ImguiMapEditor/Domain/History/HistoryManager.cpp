@@ -35,6 +35,13 @@ void HistoryManager::beginOperation(const std::string& description, ActionType t
     spdlog::debug("[History] Begin operation: {}", description);
 }
 
+void HistoryManager::reserveTiles(size_t count) {
+    if (!operation_active_ || count == 0) {
+        return;
+    }
+    before_states_.reserve(before_states_.size() + count);
+}
+
 void HistoryManager::recordTileBefore(const Position& pos, const Tile* tile) {
     if (!operation_active_) {
         spdlog::warn("[History] recordTileBefore called without active operation");
@@ -158,6 +165,7 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
     
     // Create history entry
     auto entry = std::make_unique<HistoryEntry>(current_description_, current_type_);
+    entry->reserveTiles(before_states_.size());
     
     // Add BEFORE and AFTER tile snapshots only if they changed
     for (auto& [pos, before_snapshot] : before_states_) {

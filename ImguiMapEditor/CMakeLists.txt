@@ -188,6 +188,8 @@ set(RENDERING_SOURCES
     Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
     Rendering/Overlays/OverlaySpriteCache.cpp
+    Rendering/Overlays/OverlayAtlasBatch.cpp
+    Rendering/Overlays/SilhouetteOverlayRenderer.cpp
     # ItemPreviewRenderer.cpp removed - now using unified PreviewRenderer
     Rendering/Light/LightGatherer.cpp
     Rendering/Light/LightTexture.cpp

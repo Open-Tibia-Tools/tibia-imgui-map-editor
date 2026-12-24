@@ -42,6 +42,20 @@ constexpr const char *kSelectionMagicWandVisualSimilarityKey =
     "selection.magic_wand_visual_similarity";
 constexpr const char *kSelectionMagicWandVisualSimilarityThresholdKey =
     "selection.magic_wand_visual_similarity_threshold";
+constexpr const char *kSelectionToolShortcutsPressToHoldKey =
+    "selection.tool_shortcuts_press_to_hold";
+constexpr const char *kSelectionBucketPreviewOutlineKey =
+    "selection.bucket_preview_outline";
+constexpr const char *kSelectionBucketPreviewColorKey =
+    "selection.bucket_preview_color";
+constexpr const char *kSelectionBucketPreviewHatchKey =
+    "selection.bucket_preview_hatch";
+constexpr const char *kSelectionBucketPreviewHatchOpacityKey =
+    "selection.bucket_preview_hatch_opacity";
+constexpr const char *kSelectionBucketPreviewWashKey =
+    "selection.bucket_preview_wash";
+constexpr const char *kSelectionBucketPreviewWashOpacityKey =
+    "selection.bucket_preview_wash_opacity";
 
 std::string formatHexRgba(const std::array<float, 4> &rgba) {
   auto toByte = [](float v) -> unsigned {
@@ -228,6 +242,24 @@ void SettingsRegistry::loadSelectionSettings(
   settings.magic_wand_visual_similarity_threshold = std::clamp(
       config.get<int>(kSelectionMagicWandVisualSimilarityThresholdKey, 75), 50,
       95);
+  settings.tool_shortcuts_press_to_hold =
+      config.get<bool>(kSelectionToolShortcutsPressToHoldKey, false);
+  settings.bucket_preview_outline =
+      config.get<bool>(kSelectionBucketPreviewOutlineKey, true);
+  const std::string raw_bucket_color =
+      config.get<std::string>(kSelectionBucketPreviewColorKey, "");
+  if (!parseHexRgba(raw_bucket_color, settings.bucket_preview_color)) {
+    settings.bucket_preview_color =
+        Domain::SelectionSettings::kDefaultBucketPreviewColor;
+  }
+  settings.bucket_preview_hatch =
+      config.get<bool>(kSelectionBucketPreviewHatchKey, true);
+  settings.bucket_preview_hatch_opacity = std::clamp(
+      config.get<int>(kSelectionBucketPreviewHatchOpacityKey, 25), 5, 60);
+  settings.bucket_preview_wash =
+      config.get<bool>(kSelectionBucketPreviewWashKey, false);
+  settings.bucket_preview_wash_opacity = std::clamp(
+      config.get<int>(kSelectionBucketPreviewWashOpacityKey, 12), 5, 50);
 }
 
 void SettingsRegistry::saveSelectionSettings(
@@ -261,6 +293,18 @@ void SettingsRegistry::saveSelectionSettings(
   config.set(kSelectionMagicWandVisualSimilarityThresholdKey,
              std::clamp(settings.magic_wand_visual_similarity_threshold, 50,
                         95));
+  config.set(kSelectionToolShortcutsPressToHoldKey,
+             settings.tool_shortcuts_press_to_hold);
+  config.set(kSelectionBucketPreviewOutlineKey,
+             settings.bucket_preview_outline);
+  config.set(kSelectionBucketPreviewColorKey,
+             formatHexRgba(settings.bucket_preview_color));
+  config.set(kSelectionBucketPreviewHatchKey, settings.bucket_preview_hatch);
+  config.set(kSelectionBucketPreviewHatchOpacityKey,
+             std::clamp(settings.bucket_preview_hatch_opacity, 5, 60));
+  config.set(kSelectionBucketPreviewWashKey, settings.bucket_preview_wash);
+  config.set(kSelectionBucketPreviewWashOpacityKey,
+             std::clamp(settings.bucket_preview_wash_opacity, 5, 50));
 }
 
 HotkeyRegistry &SettingsRegistry::getHotkeyRegistry() {

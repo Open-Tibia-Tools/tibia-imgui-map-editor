@@ -193,10 +193,8 @@ int brushBindingPriority(BrushType type) noexcept {
 } // namespace
 
 void BrushRegistry::registerItemBinding(uint16_t itemId, IBrush* brush) {
-    if (!brush || itemId == 0) {
-        return;
-    }
-
+    if (!brush || itemId == 0) return;
+    invalidateBorderItemCache(itemId);
     auto &allBindings = item_bindings_all_[itemId];
     if (std::find(allBindings.begin(), allBindings.end(), brush) == allBindings.end()) {
         allBindings.push_back(brush);
@@ -211,10 +209,8 @@ void BrushRegistry::registerItemBinding(uint16_t itemId, IBrush* brush) {
 }
 
 void BrushRegistry::unregisterItemBinding(uint16_t itemId, IBrush *brush) {
-    if (!brush || itemId == 0) {
-        return;
-    }
-
+    if (!brush || itemId == 0) return;
+    invalidateBorderItemCache(itemId);
     if (auto allIt = item_bindings_all_.find(itemId);
         allIt != item_bindings_all_.end()) {
         auto &allBindings = allIt->second;
@@ -308,14 +304,13 @@ IBrush* BrushRegistry::getBrushForItem(uint16_t itemId) const {
 }
 
 std::vector<IBrush*> BrushRegistry::getBrushesForItem(uint16_t itemId) const {
-    if (auto it = item_bindings_all_.find(itemId); it != item_bindings_all_.end()) {
-        return it->second;
-    }
-
-    if (auto rawIt = raw_brushes_.find(itemId); rawIt != raw_brushes_.end()) {
-        return {rawIt->second.get()};
-    }
-
+    if (auto it = item_bindings_all_.find(itemId); it != item_bindings_all_.end()) return it->second;
+    if (auto rawIt = raw_brushes_.find(itemId); rawIt != raw_brushes_.end()) return {rawIt->second.get()};
+    return {};
+}
+std::span<IBrush *const> BrushRegistry::getRegisteredBrushesForItem(uint16_t itemId) const noexcept {
+    if (auto it = item_bindings_all_.find(itemId); it != item_bindings_all_.end())
+        return {it->second.data(), it->second.size()};
     return {};
 }
 

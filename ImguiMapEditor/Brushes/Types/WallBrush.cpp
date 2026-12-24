@@ -314,18 +314,7 @@ void WallBrush::addWallHateMeItem(uint16_t itemId) {
 }
 
 bool WallBrush::isWallHateMeItem(uint16_t itemId) const {
-  if (registry_.isWallHateMeItem(itemId)) {
-    return true;
-  }
-  bool found = false;
-  visitWallRedirectChain([&](const WallBrush &brush) {
-    if (brush.wallHateMeItems_.contains(itemId)) {
-      found = true;
-      return true;
-    }
-    return false;
-  });
-  return found;
+  return registry_.isWallHateMeItem(itemId);
 }
 
 uint16_t WallBrush::getPreviewItemId() const {

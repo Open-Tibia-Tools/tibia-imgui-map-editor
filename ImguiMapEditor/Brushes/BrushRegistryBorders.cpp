@@ -62,6 +62,7 @@ void BrushRegistry::registerBorderItemMetadata(uint16_t itemId,
     if (itemId == 0) {
         return;
     }
+    invalidateBorderItemCache(itemId);
 
     auto [it, inserted] =
         border_item_metadata_.try_emplace(itemId, metadata);
@@ -152,16 +153,25 @@ bool BrushRegistry::isRegisteredBorderItem(uint16_t itemId) const {
     if (itemId == 0) {
         return false;
     }
-    if (getBorderItemMetadata(itemId) != nullptr) {
-        return true;
+    if (registered_border_cache_.size() <= itemId) {
+        registered_border_cache_.resize(65536u, 0u);
     }
-    for (auto *brush : getBrushesForItem(itemId)) {
-        if (const auto *gb = dynamic_cast<const GroundBrush *>(brush);
-            gb && gb->isBorderItem(itemId)) {
-            return true;
+    const uint8_t cached = registered_border_cache_[itemId];
+    if (cached != 0u) {
+        return cached == 2u;
+    }
+    bool found = (getBorderItemMetadata(itemId) != nullptr);
+    if (!found) {
+        for (const IBrush *brush : getRegisteredBrushesForItem(itemId)) {
+            if (brush && brush->getType() == BrushType::Ground &&
+                static_cast<const GroundBrush *>(brush)->isBorderItem(itemId)) {
+                found = true;
+                break;
+            }
         }
     }
-    return false;
+    registered_border_cache_[itemId] = found ? 2u : 1u;
+    return found;
 }
 
 bool BrushRegistry::isOptionalBorderItem(uint16_t itemId) const {
@@ -172,9 +182,12 @@ bool BrushRegistry::isOptionalBorderItem(uint16_t itemId) const {
         meta && meta->isOptional) {
         return true;
     }
-    for (auto *brush : getBrushesForItem(itemId)) {
-        const auto *gb = dynamic_cast<const GroundBrush *>(brush);
-        if (!gb || !gb->getOptionalBorder().has_value()) {
+    for (const IBrush *brush : getRegisteredBrushesForItem(itemId)) {
+        if (!brush || brush->getType() != BrushType::Ground) {
+            continue;
+        }
+        const auto *gb = static_cast<const GroundBrush *>(brush);
+        if (!gb->getOptionalBorder().has_value()) {
             continue;
         }
         const auto &opt = *gb->getOptionalBorder();
@@ -216,6 +229,7 @@ void BrushRegistry::clear() {
     npc_creature_bindings_.clear();
     border_templates_.clear();
     border_item_metadata_.clear();
+    registered_border_cache_.clear();
     wall_hate_me_items_.clear();
     brush_ids_.clear();
     brushes_by_id_.clear();

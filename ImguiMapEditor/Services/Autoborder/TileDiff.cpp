@@ -18,6 +18,7 @@ void applyTileDiffs(Domain::ChunkedMap &map, TileDiffList diffs) {
 void applyTileDiffsWithHistory(Domain::ChunkedMap &map,
                                Domain::History::HistoryManager &history,
                                TileDiffList diffs) {
+  history.reserveTiles(diffs.size());
   for (const auto &diff : diffs) {
     history.recordTileBefore(diff.position, map.getTile(diff.position));
   }

@@ -8,6 +8,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
+#include <optional>
 
 namespace MapEditor::Rendering {
 namespace {
@@ -38,9 +39,13 @@ void TileRenderer::queueChunkToTileCache(
     std::vector<TileInstance> &output_tiles, float alpha,
     std::vector<AnimatedPatch> *anim_patches,
     std::vector<const Domain::Tile *> *tooltip_tiles,
-    std::vector<CreatureAnimatedPatch> *creature_anim_patches) {
-  // Never bake 50% selection darkening into static GPU chunk VBOs.
-  ScopedSelectionClear selection_guard(*this);
+    std::vector<CreatureAnimatedPatch> *creature_anim_patches,
+    bool include_selection) {
+  // Guard static GPU chunk VBOs unless caching an explicit selection revision.
+  std::optional<ScopedSelectionClear> selection_guard;
+  if (!include_selection) {
+    selection_guard.emplace(*this);
+  }
 
   emitter_.setTileCache(&output_tiles);
   emitter_.setAnimatedPatches(anim_patches);

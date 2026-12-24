@@ -53,7 +53,7 @@ bool isWallOrDoorBarrierTile(
     }
     const auto sid = static_cast<uint16_t>(item->getServerId());
     if (registry) {
-      for (const Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
+      for (const Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(sid)) {
         if (brush && (brush->getType() == Brushes::BrushType::Wall ||
                       brush->getType() == Brushes::BrushType::Door)) {
           return true;
@@ -89,12 +89,14 @@ bool isBlockingMountainGround(
     return false;
   }
   const auto sid = static_cast<uint16_t>(ground->getServerId());
-  for (const Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
-    if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
-        gb && is25DCliffGroundBrush(*gb)) {
-      for (const auto &[id, chance] : gb->getGroundItems()) {
-        if (id == sid && chance > 0) {
-          return true;
+  for (const Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(sid)) {
+    if (brush && brush->getType() == Brushes::BrushType::Ground) {
+      const auto *gb = static_cast<const Brushes::GroundBrush *>(brush);
+      if (is25DCliffGroundBrush(*gb)) {
+        for (const auto &[id, chance] : gb->getGroundItems()) {
+          if (id == sid && chance > 0) {
+            return true;
+          }
         }
       }
     }

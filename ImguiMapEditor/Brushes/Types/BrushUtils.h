@@ -19,7 +19,7 @@ void updateItemVisuals(Domain::Item &item,
                        Services::ClientDataService *clientData,
                        uint16_t itemId, BrushId ownerBrushId);
 
-void updateItemVisuals(Domain::Item &item, BrushRegistry &registry,
+void updateItemVisuals(Domain::Item &item, const BrushRegistry &registry,
                        uint16_t itemId, BrushId ownerBrushId);
 
 bool itemBlocksPlacement(const Domain::Item *item);

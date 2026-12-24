@@ -45,6 +45,7 @@ public:
 
     uint64_t generation = 0;
     uint64_t view_key = 0;
+    uint64_t selection_revision = 0;
     uint64_t last_drawn_frame = 0;
     uint32_t chunk_version = 0;
     size_t atlas_sprite_count = 0;

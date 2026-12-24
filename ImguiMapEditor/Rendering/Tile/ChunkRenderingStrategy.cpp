@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -204,6 +205,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
         existing && existing->generation >= global_gen &&
         existing->chunk_version == c->getContentVersion() &&
         existing->view_key == view_key &&
+        existing->selection_revision == 0 &&
         (!existing->has_pending_sprites ||
          existing->atlas_sprite_count == current_atlas_count);
     if (!valid) {
@@ -235,6 +237,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
         existing && existing->generation >= global_gen &&
         existing->chunk_version == c->getContentVersion() &&
         existing->view_key == view_key &&
+        existing->selection_revision == 0 &&
         (!existing->has_pending_sprites ||
          existing->atlas_sprite_count == current_atlas_count);
     if (!valid && k < cold_count) {
@@ -269,6 +272,7 @@ void ChunkRenderingStrategy::prewarmColdChunks(
     cached->atlas_sprite_count = current_atlas_count;
     cached->chunk_version = c->getContentVersion();
     cached->view_key = view_key;
+    cached->selection_revision = 0;
     cached->generation = global_gen;
     cached->last_anim_ms = effective_ticks.global_ms;
     cached->last_creature_anim_ms = effective_ticks.creature_ms;
@@ -311,6 +315,7 @@ ChunkRenderingStrategy::renderCached(const Domain::Chunk &chunk,
       cached->generation >= cache.getGlobalGeneration() &&
       cached->chunk_version == chunk.getContentVersion() &&
       cached->view_key == ctx.view_key &&
+      cached->selection_revision == ctx.selection_revision &&
       (!cached->has_pending_sprites ||
        cached->atlas_sprite_count == current_atlas_count);
 
@@ -361,13 +366,18 @@ void ChunkRenderingStrategy::generateCachedChunk(
   const float base_world_px_y = static_cast<float>(ctx.chunk_wy) * TILE_SIZE;
 
   // ISOMETRIC DIAGONAL ITERATION (4-stage per-diagonal occlusion order)
-  // Guard against baking selection tinting into static GPU chunk VBOs.
+  // Guard static chunk VBOs unless caching an explicit selection revision.
   {
-    TileRenderer::ScopedSelectionClear selection_guard(tile_renderer_);
+    const bool include_selection = (ctx.selection_revision != 0u);
+    std::optional<TileRenderer::ScopedSelectionClear> selection_guard;
+    if (!include_selection) {
+      selection_guard.emplace(tile_renderer_);
+    }
     tile_renderer_.queueChunkToTileCache(
         chunk, ctx.floor_z, base_world_px_x, base_world_px_y, effective_ticks,
         ctx.missing_sprites, scratch, 1.0f, &cached->animated_patches,
-        &cached->tooltip_tiles, &cached->creature_animated_patches);
+        &cached->tooltip_tiles, &cached->creature_animated_patches,
+        include_selection);
   }
   ctx.tiles_rendered += chunk.getNonEmptyCount();
 
@@ -378,6 +388,7 @@ void ChunkRenderingStrategy::generateCachedChunk(
   cached->atlas_sprite_count = sprite_manager_.getAtlasSpriteCount();
   cached->chunk_version = chunk.getContentVersion();
   cached->view_key = ctx.view_key;
+  cached->selection_revision = ctx.selection_revision;
   cached->generation = cache.getGlobalGeneration();
   cached->last_anim_ms = effective_ticks.global_ms;
   cached->last_creature_anim_ms = effective_ticks.creature_ms;

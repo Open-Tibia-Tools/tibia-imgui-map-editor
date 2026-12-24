@@ -68,7 +68,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
   }
 
   const uint16_t groundId = static_cast<uint16_t>(ground->getServerId());
-  for (auto *brush : registry.getBrushesForItem(groundId)) {
+  for (auto *brush : registry.getRegisteredBrushesForItem(groundId)) {
     if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
         groundBrush && groundBrush->hasDrawableGroundItem(groundId)) {
       return groundBrush;
@@ -79,7 +79,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
   // tile->ground when loaded from OTBM without brush IDs.
   if (const uint16_t baseGroundId = resolveBorderBaseGroundId(registry, ground);
       baseGroundId != 0) {
-    for (auto *brush : registry.getBrushesForItem(baseGroundId)) {
+    for (auto *brush : registry.getRegisteredBrushesForItem(baseGroundId)) {
       if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
           groundBrush && groundBrush->hasDrawableGroundItem(baseGroundId)) {
         return groundBrush;
@@ -277,25 +277,35 @@ uint16_t GroundBrush::selectWeightedItem(
     return 0;
   }
 
-  std::vector<uint32_t> weights;
-  weights.reserve(items.size());
-  std::vector<uint16_t> ids;
-  ids.reserve(items.size());
+  uint64_t totalWeight = 0;
+  uint16_t firstNonZeroId = 0;
   for (const auto &[id, chance] : items) {
     if (chance == 0) {
       continue;
     }
-    weights.push_back(chance);
-    ids.push_back(id);
+    if (firstNonZeroId == 0) {
+      firstNonZeroId = id;
+    }
+    totalWeight += static_cast<uint64_t>(chance);
   }
 
-  if (weights.empty()) {
+  if (totalWeight == 0) {
     return 0;
   }
 
-  const auto selected =
-      WeightedSelection::select(rng ? *rng : registry_.getRng(), weights);
-  return selected ? ids[*selected] : ids.front();
+  std::uniform_int_distribution<uint64_t> dist(0, totalWeight - 1);
+  const uint64_t roll = dist(rng ? *rng : registry_.getRng());
+  uint64_t cumulative = 0;
+  for (const auto &[id, chance] : items) {
+    if (chance == 0) {
+      continue;
+    }
+    cumulative += static_cast<uint64_t>(chance);
+    if (roll < cumulative) {
+      return id;
+    }
+  }
+  return firstNonZeroId;
 }
 
 } // namespace MapEditor::Brushes

@@ -42,6 +42,11 @@ public:
   Texture &getTextureOrPlaceholder(uint32_t sprite_id);
 
   /**
+   * Get texture for a sprite ID, or nullptr if unavailable/failed to decode.
+   */
+  Texture *tryGetTexture(uint32_t sprite_id);
+
+  /**
    * Clear all cached textures.
    */
   void clearCache() {

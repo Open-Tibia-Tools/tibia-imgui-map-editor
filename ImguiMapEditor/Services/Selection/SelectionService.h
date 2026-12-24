@@ -165,7 +165,11 @@ public:
 
   [[nodiscard]] bool isEmpty() const noexcept { return bucket_.empty(); }
   [[nodiscard]] bool hasSelection() const noexcept { return !bucket_.empty(); }
+  [[nodiscard]] bool hasSelectedSpawns() const noexcept {
+    return bucket_.hasSpawns();
+  }
   [[nodiscard]] size_t size() const noexcept { return bucket_.size(); }
+  [[nodiscard]] uint64_t getRevision() const noexcept { return revision_; }
   [[nodiscard]] size_t getUniqueTileCount() const noexcept {
     return bucket_.uniqueTileCount();
   }
@@ -245,6 +249,7 @@ public:
 private:
   Domain::Selection::SelectionBucket bucket_;
   std::vector<ISelectionObserver *> observers_;
+  uint64_t revision_ = 0;
 
   // Batch notification state
   int batch_depth_ = 0;

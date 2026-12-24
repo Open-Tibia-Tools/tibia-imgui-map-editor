@@ -67,16 +67,18 @@ void SpriteAlphaMaskCache::storeFromRgba(uint32_t spriteId, uint16_t width,
     return;
   }
 
-  // Pass 1: find maximum alpha for adaptive threshold & empty-sprite fast path.
+  // Single pass: pack at default threshold if any pixel > kAlphaThreshold,
+  // tracking max_alpha and all_opaque to avoid redundant rescans and slabs.
   uint8_t max_alpha = 0;
+  bool all_above_default = true;
   const uint8_t *data = rgba.data();
   for (size_t i = 0; i < pixel_count; ++i) {
     const uint8_t a = data[i * 4u + 3u];
     if (a > max_alpha) {
       max_alpha = a;
-      if (max_alpha > kAlphaThreshold) {
-        break;
-      }
+    }
+    if (a <= kAlphaThreshold) {
+      all_above_default = false;
     }
   }
 
@@ -93,6 +95,18 @@ void SpriteAlphaMaskCache::storeFromRgba(uint32_t spriteId, uint16_t width,
     return;
   }
 
+  if (all_above_default) {
+    MaskEntry &entry = getOrCreateEntry(spriteId, is_new);
+    if (is_new) {
+      ++entry_count_;
+    }
+    entry.slab_offset = 0;
+    entry.width = width;
+    entry.height = height;
+    entry.flags = kFlagPresent | kFlagAllOpaque;
+    return;
+  }
+
   const uint8_t threshold = (max_alpha > kAlphaThreshold)
                                 ? kAlphaThreshold
                                 : kTranslucentAlphaThreshold;
@@ -100,7 +114,8 @@ void SpriteAlphaMaskCache::storeFromRgba(uint32_t spriteId, uint16_t width,
 
   const MaskEntry *existing = findEntry(spriteId);
   const size_t prev_words =
-      (existing && !existing->isEmpty())
+      (existing && !existing->isEmpty() &&
+       (existing->flags & kFlagAllOpaque) == 0)
           ? wordsForPixels(static_cast<size_t>(existing->width) *
                            static_cast<size_t>(existing->height))
           : 0u;
@@ -140,48 +155,20 @@ bool SpriteAlphaMaskCache::hasMask(uint32_t spriteId) const noexcept {
   return findEntry(spriteId) != nullptr;
 }
 
-bool SpriteAlphaMaskCache::isPixelOpaque(uint32_t spriteId, int px,
-                                         int py) const noexcept {
-  const MaskEntry *entry = findEntry(spriteId);
-  if (!entry || entry->isEmpty()) {
+bool SpriteAlphaMaskCache::MaskView::isOpaqueInRadius(
+    int px, int py, int chebyshevRadius) const noexcept {
+  if (empty || width == 0 || height == 0) {
     return false;
   }
-  if (px < 0 || py < 0 || px >= static_cast<int>(entry->width) ||
-      py >= static_cast<int>(entry->height)) {
-    return false;
-  }
-
-  const size_t bit_idx = static_cast<size_t>(py) *
-                             static_cast<size_t>(entry->width) +
-                         static_cast<size_t>(px);
-  const uint64_t word = bit_slab_[entry->slab_offset + (bit_idx >> 6)];
-  return (word & (uint64_t{1} << (bit_idx & 63u))) != 0;
-}
-
-bool SpriteAlphaMaskCache::isPixelOpaqueInRadius(
-    uint32_t spriteId, int px, int py, int chebyshevRadius) const noexcept {
-  const MaskEntry *entry = findEntry(spriteId);
-  if (!entry || entry->isEmpty()) {
-    return false;
-  }
-
   if (chebyshevRadius <= 0) {
-    if (px < 0 || py < 0 || px >= static_cast<int>(entry->width) ||
-        py >= static_cast<int>(entry->height)) {
-      return false;
-    }
-    const size_t bit_idx = static_cast<size_t>(py) *
-                               static_cast<size_t>(entry->width) +
-                           static_cast<size_t>(px);
-    return (bit_slab_[entry->slab_offset + (bit_idx >> 6)] &
-            (uint64_t{1} << (bit_idx & 63u))) != 0;
+    return isOpaque(px, py);
   }
 
   const int64_t r = static_cast<int64_t>(chebyshevRadius);
   const int64_t px64 = static_cast<int64_t>(px);
   const int64_t py64 = static_cast<int64_t>(py);
-  const int64_t w_max = static_cast<int64_t>(entry->width) - 1;
-  const int64_t h_max = static_cast<int64_t>(entry->height) - 1;
+  const int64_t w_max = static_cast<int64_t>(width) - 1;
+  const int64_t h_max = static_cast<int64_t>(height) - 1;
   const int64_t lo_x = std::max<int64_t>(0, px64 - r);
   const int64_t hi_x = std::min<int64_t>(w_max, px64 + r);
   const int64_t lo_y = std::max<int64_t>(0, py64 - r);
@@ -189,13 +176,16 @@ bool SpriteAlphaMaskCache::isPixelOpaqueInRadius(
   if (lo_x > hi_x || lo_y > hi_y) {
     return false;
   }
+  if (all_opaque) {
+    return true;
+  }
   const int min_x = static_cast<int>(lo_x);
   const int max_x = static_cast<int>(hi_x);
   const int min_y = static_cast<int>(lo_y);
   const int max_y = static_cast<int>(hi_y);
 
-  const uint64_t *slab = bit_slab_.data() + entry->slab_offset;
-  const size_t w = entry->width;
+  const uint64_t *slab = words;
+  const size_t w = width;
   for (int y = min_y; y <= max_y; ++y) {
     const size_t row_base = static_cast<size_t>(y) * w;
     const size_t start_bit = row_base + static_cast<size_t>(min_x);
@@ -233,6 +223,29 @@ bool SpriteAlphaMaskCache::isPixelOpaqueInRadius(
     }
   }
   return false;
+}
+
+SpriteAlphaMaskCache::MaskView
+SpriteAlphaMaskCache::getMaskView(uint32_t spriteId) const noexcept {
+  const MaskEntry *entry = findEntry(spriteId);
+  if (!entry) {
+    return {};
+  }
+  const bool empty = entry->isEmpty();
+  const bool all_opaque = (entry->flags & kFlagAllOpaque) != 0;
+  return MaskView{
+      (empty || all_opaque) ? nullptr : (bit_slab_.data() + entry->slab_offset),
+      entry->width, entry->height, empty, all_opaque};
+}
+
+bool SpriteAlphaMaskCache::isPixelOpaque(uint32_t spriteId, int px,
+                                         int py) const noexcept {
+  return getMaskView(spriteId).isOpaque(px, py);
+}
+
+bool SpriteAlphaMaskCache::isPixelOpaqueInRadius(
+    uint32_t spriteId, int px, int py, int chebyshevRadius) const noexcept {
+  return getMaskView(spriteId).isOpaqueInRadius(px, py, chebyshevRadius);
 }
 
 std::pair<uint16_t, uint16_t>

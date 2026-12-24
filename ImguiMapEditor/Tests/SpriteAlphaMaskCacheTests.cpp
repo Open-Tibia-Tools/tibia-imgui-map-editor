@@ -155,8 +155,8 @@ void testNonStandardDimensions() {
 void testSparseHighIds() {
   SpriteAlphaMaskCache cache;
 
-  require(SpriteAlphaMaskCache::kDirectLookupLimit == 262144u,
-          "kDirectLookupLimit should be 262144");
+  require(SpriteAlphaMaskCache::kDirectLookupLimit == 524288u,
+          "kDirectLookupLimit should be 524288");
   const uint32_t sparse_boundary = SpriteAlphaMaskCache::kDirectLookupLimit;
   const uint32_t secondary_outfit_id = 2'000'000'123u;
 

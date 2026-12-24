@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 #include <random>
+#include <span>
 
 namespace MapEditor::Domain {
 class Item;
@@ -86,6 +87,8 @@ public:
                                bool isNpc);
   IBrush *getBrushForItem(uint16_t itemId) const;
   std::vector<IBrush *> getBrushesForItem(uint16_t itemId) const;
+  [[nodiscard]] std::span<IBrush *const>
+  getRegisteredBrushesForItem(uint16_t itemId) const noexcept;
   IBrush *getBrushForCreature(const std::string &creatureName) const;
   IBrush *getBrushForCreature(const std::string &creatureName,
                               bool isNpc) const;
@@ -128,6 +131,11 @@ public:
 private:
   static std::string normalizeKey(const std::string &value);
   void unregisterAllBindingsForBrush(IBrush *brush);
+  void invalidateBorderItemCache(uint16_t itemId) noexcept {
+    if (itemId < registered_border_cache_.size()) {
+      registered_border_cache_[itemId] = 0u;
+    }
+  }
 
   // Brush ownership
   std::map<std::string, std::unique_ptr<IBrush>> named_brushes_;
@@ -140,6 +148,7 @@ private:
   std::unordered_map<std::string, IBrush *> npc_creature_bindings_;
   std::unordered_map<uint32_t, BorderBlock> border_templates_;
   std::unordered_map<uint16_t, BorderItemMetadata> border_item_metadata_;
+  mutable std::vector<uint8_t> registered_border_cache_;
   std::unordered_set<uint16_t> wall_hate_me_items_;
   std::unordered_map<const IBrush *, BrushId> brush_ids_;
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;

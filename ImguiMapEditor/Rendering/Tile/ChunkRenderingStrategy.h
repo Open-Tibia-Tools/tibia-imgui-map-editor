@@ -41,6 +41,7 @@ public:
     float chunk_screen_x;
     float chunk_screen_y;
     uint64_t view_key = 0;
+    uint64_t selection_revision = 0;
     bool animate_items = false;
     bool animate_creatures = false;
 

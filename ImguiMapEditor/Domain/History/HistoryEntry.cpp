@@ -10,6 +10,11 @@ HistoryEntry::HistoryEntry(const std::string& description, ActionType type)
     , type_(type) {
 }
 
+void HistoryEntry::reserveTiles(size_t count) {
+    beforeSnapshots_.reserve(beforeSnapshots_.size() + count);
+    afterSnapshots_.reserve(afterSnapshots_.size() + count);
+}
+
 void HistoryEntry::addBeforeSnapshot(TileSnapshot snapshot) {
     beforeSnapshots_.push_back(std::move(snapshot));
 }
@@ -43,6 +48,8 @@ void HistoryEntry::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
 void HistoryEntry::compress(bool enable) {
     if (!enable || compressed_) return;
     
+    std::vector<uint8_t> lz4Scratch;
+
     // Compress BEFORE snapshots
     beforeOriginalSizes_.reserve(beforeSnapshots_.size());
     for (auto& snapshot : beforeSnapshots_) {
@@ -50,7 +57,8 @@ void HistoryEntry::compress(bool enable) {
         beforeOriginalSizes_.push_back(original_size);
         
         if (original_size > 64) {  // Only compress if worth it
-            auto compressed = TileSnapshotCodec::compress(snapshot.data());
+            auto compressed =
+                TileSnapshotCodec::compressWithScratch(snapshot.data(), lz4Scratch);
             snapshot.setData(std::move(compressed));
         }
     }
@@ -62,7 +70,8 @@ void HistoryEntry::compress(bool enable) {
         afterOriginalSizes_.push_back(original_size);
         
         if (original_size > 64) {
-            auto compressed = TileSnapshotCodec::compress(snapshot.data());
+            auto compressed =
+                TileSnapshotCodec::compressWithScratch(snapshot.data(), lz4Scratch);
             snapshot.setData(std::move(compressed));
         }
     }
