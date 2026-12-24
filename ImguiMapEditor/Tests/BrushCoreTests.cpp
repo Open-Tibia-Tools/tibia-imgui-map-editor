@@ -1,6 +1,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -196,10 +197,9 @@ void testHotkeysCollisionFreeAndFormatting() {
   require(showShade && showShade->key == GLFW_KEY_F9 && showShade->mods == 0,
           "SHOW_SHADE must bind F9");
 
-  const auto *restoreLast = defaults.findByAction("BRUSH_RESTORE_LAST");
-  require(restoreLast && restoreLast->key == GLFW_KEY_Q &&
-              restoreLast->mods == 0,
-          "BRUSH_RESTORE_LAST must bind Q");
+  require(defaults.findByAction("BRUSH_RESTORE_LAST") == nullptr &&
+              defaults.findByKey(GLFW_KEY_Q, 0) == nullptr,
+          "BRUSH_RESTORE_LAST (Q) must be removed");
 
   require(!defaults.hasConflict(GLFW_KEY_0, GLFW_MOD_CONTROL | GLFW_MOD_ALT),
           "hasConflict must use exact modifier equality");
@@ -219,6 +219,36 @@ void testHotkeysCollisionFreeAndFormatting() {
   assertNoExactDuplicates(tomlRegistry, "data/hotkeys.toml");
   require(tomlRegistry.findByAction("BRUSH_REFRESH_CURRENT") == nullptr,
           "data/hotkeys.toml must not bind BRUSH_REFRESH_CURRENT");
+  require(tomlRegistry.findByAction("BRUSH_RESTORE_LAST") == nullptr,
+          "data/hotkeys.toml must not bind retired BRUSH_RESTORE_LAST");
+
+  // Legacy user hotkeys.toml files containing retired BRUSH_RESTORE_LAST must
+  // load cleanly while skipping the retired Q binding.
+  {
+    const auto legacyPath =
+        std::filesystem::temp_directory_path() / "tme_legacy_hotkeys_q_test.toml";
+    struct TmpGuard {
+      const std::filesystem::path &p;
+      ~TmpGuard() {
+        std::error_code ec;
+        std::filesystem::remove(p, ec);
+      }
+    } guard{legacyPath};
+    {
+      std::ofstream out(legacyPath);
+      out << "version = \"1.0\"\n"
+          << "[bindings.brush]\n"
+          << "BRUSH_RESTORE_LAST = { key = \"Q\" }\n"
+          << "SELECT_TOOL_TOGGLE = { key = \"Space\" }\n";
+    }
+    HotkeyBindingMap legacyMap;
+    require(MapEditor::IO::HotkeyTomlReader::load(legacyPath, legacyMap),
+            "Legacy hotkeys.toml with retired BRUSH_RESTORE_LAST must load");
+    require(!legacyMap.contains("BRUSH_RESTORE_LAST"),
+            "HotkeyTomlReader must skip retired BRUSH_RESTORE_LAST");
+    require(legacyMap.contains("SELECT_TOOL_TOGGLE"),
+            "HotkeyTomlReader must keep valid Space binding alongside retired entry");
+  }
   require(tomlRegistry.findByAction("ZOOM_RESET") &&
               tomlRegistry.findByAction("ZOOM_RESET")->mods ==
                   (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT),
@@ -302,7 +332,7 @@ void testListenersReentrancyAndRandomizeDefault() {
           "Destroyed BrushController must not crash settings notification");
 }
 
-void testControllerLifecycleVariationQAndSpawnIsolation() {
+void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   BrushRegistry registry;
   ChunkedMap map;
   map.createNew(32, 32, 1098);
@@ -355,21 +385,22 @@ void testControllerLifecycleVariationQAndSpawnIsolation() {
           "DoodadBrushPreviewProvider must observe thickness updates");
   settings.setStandardSize(0);
 
-  // Switch A -> B -> A preserves A's variation and Q toggles cleanly
+  // Switch A -> B -> A preserves A's variation; Space (toggleSelectionTool)
+  // toggles between Select mode and the active brush.
   controller.setBrush(&brushB);
-  require(controller.getBrushVariation() == 0, "Brush B starts at variation 0");
-  require(controller.restoreLastBrush(), "Q should switch back to A");
-  require(controller.getCurrentBrush() == &doodadA, "Q should activate A");
+  require(controller.getBrushVariation() == 0 &&
+              controller.getCurrentBrush() == &brushB,
+          "Brush B starts active at variation 0");
+  controller.setBrush(&doodadA);
   require(controller.getBrushVariation() == 2,
           "Switching back to A must preserve A's variation");
-  require(controller.restoreLastBrush(), "Second Q should switch back to B");
-  require(controller.getCurrentBrush() == &brushB, "Second Q should activate B");
 
-  controller.clearBrush();
-  require(!controller.hasBrush(), "clearBrush clears active brush");
-  require(controller.restoreLastBrush() &&
+  controller.setBrush(&brushB);
+  require(controller.toggleSelectionTool() && !controller.hasBrush(),
+          "Space should switch from brush to selection mode");
+  require(controller.toggleSelectionTool() &&
               controller.getCurrentBrush() == &brushB,
-          "Q from selection mode should restore last brush");
+          "Second Space should restore last brush from selection mode");
 
   // Spawn radius isolation from standard brush size
   settings.setExactBrushSize(false);
@@ -488,7 +519,7 @@ int main() {
     testVisibilityHelpers();
     testHotkeysCollisionFreeAndFormatting();
     testListenersReentrancyAndRandomizeDefault();
-    testControllerLifecycleVariationQAndSpawnIsolation();
+    testControllerLifecycleVariationSpaceAndSpawnIsolation();
     testOptionalSubtypeItemCreationAndRawPreview();
     std::cout << "BrushCoreTests PASSED\n";
     return 0;

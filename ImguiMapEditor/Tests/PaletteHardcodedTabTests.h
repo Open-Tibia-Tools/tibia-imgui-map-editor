@@ -252,7 +252,8 @@ inline void testTabSwitchEndToEnd() {
   requireCheck(checkDel.house_id == 0,
                "Deleted house must not restore stale HousePaletteView selection");
 
-  // Non-map-scoped FlagBrush preserved + Q (restoreLastBrush) scrubbed on B.
+  // Non-map-scoped FlagBrush preserved across tab switch; Space toggle
+  // round-trips PZBrush rather than restoring Map A's scrubbed WaypointBrush.
   Domain::MapBrushSessionState seedHouse2;
   seedHouse2.house_id = 2;
   pwm.restoreMapSessionState(seedHouse2);
@@ -261,9 +262,11 @@ inline void testTabSwitchEndToEnd() {
   bc.activatePZBrush();
   SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &pwm,
                                                nullptr, nullptr);
-  requireCheck(bc.isCurrentBrush(bc.getPZBrush()) && !bc.restoreLastBrush() &&
+  requireCheck(bc.isCurrentBrush(bc.getPZBrush()) &&
+                   bc.toggleSelectionTool() && !bc.hasBrush() &&
+                   bc.toggleSelectionTool() &&
                    bc.isCurrentBrush(bc.getPZBrush()),
-               "Q (restoreLastBrush) must be scrubbed on Map B when previous was map-scoped");
+               "FlagBrush must stay active on Map B and round-trip via Space toggle");
   SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &pwm,
                                                nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getPZBrush()) &&

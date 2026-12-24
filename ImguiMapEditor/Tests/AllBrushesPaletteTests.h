@@ -2,7 +2,9 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Data/DoodadAlternative.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -100,6 +102,24 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
   IBrush *carpetPtr = carpet.get();
   reg.addBrush(std::move(carpet));
 
+  BorderBlock borderBlk;
+  borderBlk.setTemplateId(10);
+  borderBlk.addItem(EdgeType::CNW, 4542, 10);
+  reg.registerBorderTemplate(10, borderBlk);
+  IBrush *border10Ptr = reg.getBorderBrush(10);
+
+  BorderBlock border2Blk;
+  border2Blk.setTemplateId(2);
+  border2Blk.addItem(EdgeType::CNW, 4543, 10);
+  reg.registerBorderTemplate(2, border2Blk);
+  IBrush *border2Ptr = reg.getBorderBrush(2);
+
+  BorderBlock border100Blk;
+  border100Blk.setTemplateId(100);
+  border100Blk.addItem(EdgeType::CNW, 4544, 10);
+  reg.registerBorderTemplate(100, border100Blk);
+  IBrush *border100Ptr = reg.getBorderBrush(100);
+
   Domain::Outfit dragonOutfit{};
   dragonOutfit.lookType = 34;
   auto creature = std::make_unique<CreatureBrush>("Dragon", dragonOutfit, false);
@@ -120,13 +140,13 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
 
   const UI::AllBrushesCatalog cat =
       UI::buildAllBrushesCatalog(&reg, nullptr, false);
-  requireCheck(cat.buckets.size() == 7,
-               "Expected all 7 XML brush buckets, got " +
+  requireCheck(cat.buckets.size() == 8,
+               "Expected all 8 XML brush buckets, got " +
                    std::to_string(cat.buckets.size()));
-  requireCheck(cat.totalBrushes == 7 && cat.totalUnassigned == 7,
-               "Expected exactly 7 usable XML brushes (stub, raw, placeholder, technical excluded)");
+  requireCheck(cat.totalBrushes == 10 && cat.totalUnassigned == 10,
+               "Expected exactly 10 usable XML brushes (7 standard + 3 borders; stub, raw, placeholder, technical excluded)");
 
-  const std::array<std::pair<BrushType, IBrush *>, 7> expected{{
+  const std::array<std::pair<BrushType, IBrush *>, 7> expectedSingle{{
       {BrushType::Ground, groundPtr},
       {BrushType::Wall, wallPtr},
       {BrushType::WallDecoration, wallDecoPtr},
@@ -136,13 +156,27 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
       {BrushType::Creature, creaturePtr},
   }};
 
-  for (size_t i = 0; i < expected.size(); ++i) {
-    requireCheck(cat.buckets[i].type == expected[i].first,
+  size_t singleIdx = 0;
+  for (size_t i = 0; i < cat.buckets.size(); ++i) {
+    if (cat.buckets[i].type == BrushType::Border) {
+      requireCheck(cat.buckets[i].displayName == "Borders",
+                   "Border bucket must be named 'Borders'");
+      const auto &borderBrushes = cat.buckets[i].tileset->getBrushes();
+      requireCheck(borderBrushes.size() == 3 &&
+                       borderBrushes[0] == border2Ptr &&
+                       borderBrushes[1] == border10Ptr &&
+                       borderBrushes[2] == border100Ptr,
+                   "Borders bucket must sort strictly numerically (2 < 10 < 100)");
+      continue;
+    }
+    requireCheck(cat.buckets[i].type == expectedSingle[singleIdx].first,
                  "Unexpected bucket order at index " + std::to_string(i));
     requireCheck(cat.buckets[i].tileset != nullptr &&
                      cat.buckets[i].tileset->size() == 1 &&
-                     cat.buckets[i].tileset->getBrushes()[0] == expected[i].second,
+                     cat.buckets[i].tileset->getBrushes()[0] ==
+                         expectedSingle[singleIdx].second,
                  "Bucket content mismatch at index " + std::to_string(i));
+    ++singleIdx;
   }
   requireCheck(!UI::isUsableXmlBrush(stubPtr),
                "Empty ground stub must not be marked usable");
@@ -266,6 +300,13 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   IBrush *stubPtr = stubGround.get();
   reg.addBrush(std::move(stubGround));
 
+  BorderBlock bBlk;
+  bBlk.setTemplateId(7);
+  bBlk.addItem(EdgeType::CNW, 4555, 10);
+  reg.registerBorderTemplate(7, bBlk);
+  IBrush *border7Ptr = reg.getBorderBrush(7);
+  requireCheck(border7Ptr != nullptr, "Expected BorderBrush 7");
+
   Domain::Tileset::TilesetRegistry tilesetReg;
   auto natureTs = std::make_unique<Domain::Tileset::Tileset>("Nature");
   natureTs->addBrush(assignedPtr);
@@ -348,6 +389,11 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
               BrushType::Ground &&
           !UI::AllBrushesPaletteViewTestAccess::isUnassignedOnly(view),
       "jumpToBrush to assigned brush while unassignedOnly=true must relax filter and select Ground");
+  requireCheck(
+      view.jumpToBrush(ctx, border7Ptr) &&
+          UI::AllBrushesPaletteViewTestAccess::getSelectedType(view) ==
+              BrushType::Border,
+      "jumpToBrush to BorderBrush must select Borders bucket in All brushes");
 
   // 6) PaletteWindow::jumpToBrush failure guard + unbindSession() + re-bind round-trip.
   pwm.jumpToBrush("", "", orphanPtr);

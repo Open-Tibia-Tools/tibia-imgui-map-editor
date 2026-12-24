@@ -233,21 +233,21 @@ void testAllNineRightColumnGrids() {
 
   // 5: Carpet 3x2 (NS strip), 2x3 (EW strip), 3x3 + 1x4 Side Corners
   TooltipBrushFacts cNs{.name = "NS Carpet", .kind = "Carpet", .accent = TooltipCardAccent::Carpet};
-  cNs.carpetAlignments[1] = 1; cNs.carpetAlignments[3] = 3;
-  for (size_t i = 5; i <= 8; ++i) cNs.carpetAlignments[i] = static_cast<uint32_t>(i);
+  cNs.alignedBorderItems[1] = 1; cNs.alignedBorderItems[3] = 3;
+  for (size_t i = 5; i <= 8; ++i) cNs.alignedBorderItems[i] = static_cast<uint32_t>(i);
   const auto cNsCard = buildBrushTooltipCardData(cNs);
   require(cNsCard.spatialGrids.size() == 1 && cNsCard.spatialGrids[0].cols == 3 &&
               cNsCard.spatialGrids[0].rows == 2, "Carpet 3x2 NS strip mismatch");
 
   TooltipBrushFacts cEw{.name = "EW Carpet", .kind = "Carpet", .accent = TooltipCardAccent::Carpet};
-  cEw.carpetAlignments[2] = 2; cEw.carpetAlignments[4] = 4;
-  for (size_t i = 5; i <= 8; ++i) cEw.carpetAlignments[i] = static_cast<uint32_t>(i);
+  cEw.alignedBorderItems[2] = 2; cEw.alignedBorderItems[4] = 4;
+  for (size_t i = 5; i <= 8; ++i) cEw.alignedBorderItems[i] = static_cast<uint32_t>(i);
   const auto cEwCard = buildBrushTooltipCardData(cEw);
   require(cEwCard.spatialGrids.size() == 1 && cEwCard.spatialGrids[0].cols == 2 &&
               cEwCard.spatialGrids[0].rows == 3, "Carpet 2x3 EW strip mismatch");
 
   TooltipBrushFacts cFull{.name = "Full Carpet", .kind = "Carpet", .accent = TooltipCardAccent::Carpet};
-  for (size_t i = 1; i < 14; ++i) cFull.carpetAlignments[i] = static_cast<uint32_t>(700 + i);
+  for (size_t i = 1; i < 14; ++i) cFull.alignedBorderItems[i] = static_cast<uint32_t>(700 + i);
   const auto cFullCard = buildBrushTooltipCardData(cFull);
   require(cFullCard.spatialGrids.size() == 2 && cFullCard.spatialGrids[0].cols == 3 &&
               cFullCard.spatialGrids[0].rows == 3 && cFullCard.spatialGrids[0].slots[4].tag == "Ctr" &&

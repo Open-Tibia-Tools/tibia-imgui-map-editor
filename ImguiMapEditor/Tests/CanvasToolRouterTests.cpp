@@ -1,6 +1,7 @@
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Application/Selection/BucketRegionPreview.h"
+#include "BrushActivationRotationTests.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
@@ -638,6 +639,7 @@ int main() {
     testCtrlDIgnoreUntilReleased();
     testToolShortcutsPreferenceAndHotkeyModes();
     testImGuiShortcutsAndEscapeLayering();
+    BrushActivationRotationTests::runAll();
     std::cout << "CanvasToolRouterTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

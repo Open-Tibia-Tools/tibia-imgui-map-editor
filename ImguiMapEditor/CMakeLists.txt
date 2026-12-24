@@ -625,6 +625,8 @@ set(BRUSHES_SOURCES
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp
     Brushes/Types/CarpetAlignmentOps.cpp
+    Brushes/Types/BorderBrush.cpp
+    Brushes/Types/BorderAlignmentOps.cpp
     Brushes/Types/DoorBrush.cpp
     Brushes/Types/CreatureBrush.cpp
     Brushes/Types/SpawnBrush.cpp
@@ -777,6 +779,7 @@ add_tme_test(CarpetSmoke Tests/CarpetSmoke.cpp SOURCE_DIR_MACRO CARPET_SMOKE_SOU
 add_tme_test(CarpetParityAndOwnershipTests Tests/CarpetParityAndOwnershipTests.cpp SOURCE_DIR_MACRO CARPET_PARITY_SOURCE_DIR LABELS brush)
 add_tme_test(CarpetStackAndAltModeTests Tests/CarpetStackAndAltModeTests.cpp LABELS brush)
 add_tme_test(CarpetStraightRunTests Tests/CarpetStraightRunTests.cpp SOURCE_DIR_MACRO CARPET_STRAIGHT_RUN_SOURCE_DIR LABELS brush)
+add_tme_test(BorderBrushTests Tests/BorderBrushTests.cpp LABELS core brush autoborder)
 add_tme_test(TableSmoke Tests/TableSmoke.cpp SOURCE_DIR_MACRO TABLE_SMOKE_SOURCE_DIR LABELS brush)
 add_tme_test(TableParityAndAltReplaceTests Tests/TableParityAndAltReplaceTests.cpp LABELS brush)
 add_tme_test(SurfaceBucketAlignedTests Tests/SurfaceBucketAlignedTests.cpp LABELS brush)

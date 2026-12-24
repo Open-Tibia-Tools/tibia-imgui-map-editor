@@ -86,8 +86,9 @@ int main() {
             "BRUSH_REFRESH_CURRENT (Ctrl+Space) should be removed");
     require(hotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,
             "brush selection-toggle hotkey binding is missing");
-    require(hotkeys.findByAction("BRUSH_RESTORE_LAST") != nullptr,
-            "brush previous-brush hotkey binding is missing");
+    require(hotkeys.findByAction("BRUSH_RESTORE_LAST") == nullptr &&
+                hotkeys.findByKey(GLFW_KEY_Q, 0) == nullptr,
+            "BRUSH_RESTORE_LAST (Q) hotkey binding should be removed");
     require(hotkeys.findByAction("BRUSH_VARIATION_PREV") != nullptr,
             "brush variation-prev hotkey binding is missing");
     require(hotkeys.findByAction("BRUSH_VARIATION_NEXT") != nullptr,
@@ -144,6 +145,8 @@ int main() {
     requireRealDataFrozenMudSpecificCaseMatchGroup(registry);
     requireRealDataGroundOuterZilch(registry);
     requireRawBrushPlacementAndParity(registry);
+    requireRawBrushAltGroundReplaceParity();
+    requireRawBrushSimulatedPreviewParity();
     requireDoodadCtrlEraseOnlyRemovesSelectedDoodad();
     requireSandDuneGroundEquivalentDoesNotOuterBorder(tempDir);
 

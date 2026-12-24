@@ -2,7 +2,6 @@
 
 namespace {
 void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &registry) {
-  // 1. Prepare settings and controller
   MapEditor::Services::BrushSettingsService brushSettings;
   MapEditor::Brushes::BrushController controller;
   MapEditor::Domain::History::HistoryManager history;
@@ -16,114 +15,79 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
   const MapEditor::Domain::Position pos{8, 8, 7};
   auto *tile = map.getOrCreateTile(pos);
 
-  // 2. Define mock ItemTypes
-  MapEditor::Domain::ItemType groundType;
-  groundType.server_id = 9001;
-  groundType.client_id = 9001;
-  groundType.group = MapEditor::Domain::ItemGroup::Ground;
+  auto makeType = [](uint16_t id, MapEditor::Domain::ItemGroup group,
+                     MapEditor::Domain::ItemFlag flags = MapEditor::Domain::ItemFlag::None,
+                     int8_t order = 0) {
+    MapEditor::Domain::ItemType t;
+    t.server_id = id;
+    t.client_id = id;
+    t.group = group;
+    t.flags = flags;
+    t.always_on_top_order = order;
+    return t;
+  };
+  MapEditor::Domain::ItemType groundType = makeType(9001, MapEditor::Domain::ItemGroup::Ground);
+  MapEditor::Domain::ItemType normalType = makeType(9002, MapEditor::Domain::ItemGroup::None);
+  MapEditor::Domain::ItemType bottom1Type = makeType(9003, MapEditor::Domain::ItemGroup::None,
+                                                     MapEditor::Domain::ItemFlag::AlwaysOnBottom, 1);
+  MapEditor::Domain::ItemType bottom3Type = makeType(9004, MapEditor::Domain::ItemGroup::None,
+                                                     MapEditor::Domain::ItemFlag::AlwaysOnBottom, 3);
+  MapEditor::Domain::ItemType bottom2Type = makeType(9005, MapEditor::Domain::ItemGroup::None,
+                                                     MapEditor::Domain::ItemFlag::AlwaysOnBottom, 2);
+  MapEditor::Domain::ItemType hookType = makeType(
+      9006, MapEditor::Domain::ItemGroup::None,
+      MapEditor::Domain::ItemFlag::HookSouth | MapEditor::Domain::ItemFlag::HookEast);
+  MapEditor::Domain::ItemType bottom2AltType = makeType(
+      9007, MapEditor::Domain::ItemGroup::None, MapEditor::Domain::ItemFlag::AlwaysOnBottom, 2);
 
-  MapEditor::Domain::ItemType normalType;
-  normalType.server_id = 9002;
-  normalType.client_id = 9002;
-  normalType.group = MapEditor::Domain::ItemGroup::None;
+  auto makeRaw = [&](uint16_t id, const MapEditor::Domain::ItemType *type) {
+    auto *raw = dynamic_cast<MapEditor::Brushes::RawBrush *>(registry.getOrCreateRAWBrush(id));
+    require(raw != nullptr, "failed to create RAW brush for testing");
+    raw->setCachedType(type);
+    return raw;
+  };
+  auto *groundRaw = makeRaw(9001, &groundType);
+  auto *normalRaw = makeRaw(9002, &normalType);
+  auto *bottom1Raw = makeRaw(9003, &bottom1Type);
+  auto *bottom3Raw = makeRaw(9004, &bottom3Type);
+  auto *bottom2Raw = makeRaw(9005, &bottom2Type);
+  auto *hookRaw = makeRaw(9006, &hookType);
+  auto *bottom2AltRaw = makeRaw(9007, &bottom2AltType);
 
-  MapEditor::Domain::ItemType bottom1Type;
-  bottom1Type.server_id = 9003;
-  bottom1Type.client_id = 9003;
-  bottom1Type.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom;
-  bottom1Type.always_on_top_order = 1;
-
-  MapEditor::Domain::ItemType bottom3Type;
-  bottom3Type.server_id = 9004;
-  bottom3Type.client_id = 9004;
-  bottom3Type.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom;
-  bottom3Type.always_on_top_order = 3;
-
-  MapEditor::Domain::ItemType bottom2Type;
-  bottom2Type.server_id = 9005;
-  bottom2Type.client_id = 9005;
-  bottom2Type.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom;
-  bottom2Type.always_on_top_order = 2;
-
-  MapEditor::Domain::ItemType hookType;
-  hookType.server_id = 9006;
-  hookType.client_id = 9006;
-  hookType.flags = MapEditor::Domain::ItemFlag::HookSouth | MapEditor::Domain::ItemFlag::HookEast;
-
-  // Let's register raw brushes with the registry
-  auto* groundRaw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9001));
-  auto* normalRaw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9002));
-  auto* bottom1Raw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9003));
-  auto* bottom3Raw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9004));
-  auto* bottom2Raw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9005));
-  auto* hookRaw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9006));
-
-  require(groundRaw && normalRaw && bottom1Raw && bottom3Raw && bottom2Raw && hookRaw,
-          "failed to create RAW brushes for testing");
-
-  groundRaw->setCachedType(&groundType);
-  normalRaw->setCachedType(&normalType);
-  bottom1Raw->setCachedType(&bottom1Type);
-  bottom3Raw->setCachedType(&bottom3Type);
-  bottom2Raw->setCachedType(&bottom2Type);
-  hookRaw->setCachedType(&hookType);
-
-  // Test 1: Ground-like RAW placement overwrites ground slot
+  // Test 1-2: Ground overwrites ground slot; normal item appends to tile items
   controller.setBrush(groundRaw);
-  require(controller.applyBrush(pos), "ground raw apply failed");
-  require(tile->getGround() != nullptr, "ground slot should be populated");
-  require(tile->getGround()->getServerId() == 9001, "ground server ID mismatch");
-
-  // Test 2: Normal item RAW placement appends to tile items
+  require(controller.applyBrush(pos) && tile->getGround() &&
+              tile->getGround()->getServerId() == 9001,
+          "ground raw apply failed");
   controller.setBrush(normalRaw);
-  require(controller.applyBrush(pos), "normal raw apply failed");
-  require(tile->getItemCount() == 1, "items list should have 1 item");
-  require(tile->getItem(0)->getServerId() == 9002, "item 0 server ID mismatch");
+  require(controller.applyBrush(pos) && tile->getItemCount() == 1 &&
+              tile->getItem(0)->getServerId() == 9002,
+          "normal raw apply failed");
 
-  // Test 3: Always-on-bottom items sorted by top_order
-  // Draw in order: bottom3 (order 3), then bottom1 (order 1), then bottom2 (order 2)
-  controller.setBrush(bottom3Raw);
-  require(controller.applyBrush(pos), "bottom3 raw apply failed");
-  controller.setBrush(bottom1Raw);
-  require(controller.applyBrush(pos), "bottom1 raw apply failed");
-  controller.setBrush(bottom2Raw);
-  require(controller.applyBrush(pos), "bottom2 raw apply failed");
-
-  // Items should be: bottom1 (9003, order 1), bottom2 (9005, order 2), bottom3 (9004, order 3), normal (9002)
-  require(tile->getItemCount() == 4, "tile items count mismatch after bottom items draw");
-  require(tile->getItem(0)->getServerId() == 9003, "stack order mismatch: item 0 should be order 1");
-  require(tile->getItem(1)->getServerId() == 9005, "stack order mismatch: item 1 should be order 2");
-  require(tile->getItem(2)->getServerId() == 9004, "stack order mismatch: item 2 should be order 3");
-  require(tile->getItem(3)->getServerId() == 9002, "stack order mismatch: item 3 should be normal item");
+  // Test 3: Always-on-bottom items sorted by top_order (3, 1, 2 -> [1, 2, 3, normal])
+  for (auto *b : {bottom3Raw, bottom1Raw, bottom2Raw}) {
+    controller.setBrush(b);
+    require(controller.applyBrush(pos), "bottom raw apply failed");
+  }
+  require(tile->getItemCount() == 4 &&
+              tile->getItem(0)->getServerId() == 9003 &&
+              tile->getItem(1)->getServerId() == 9005 &&
+              tile->getItem(2)->getServerId() == 9004 &&
+              tile->getItem(3)->getServerId() == 9002,
+          "stack order mismatch after always-on-bottom raw draws");
 
   // Test 4: Hook South/East item placement registers hooks on tile
   controller.setBrush(hookRaw);
-  require(controller.applyBrush(pos), "hook raw apply failed");
-  require(tile->hasHookSouth(), "tile should register hook south");
-  require(tile->hasHookEast(), "tile should register hook east");
+  require(controller.applyBrush(pos) && tile->hasHookSouth() && tile->hasHookEast(),
+          "hook raw apply failed");
 
-  // Test 5: SimOne Replace vs Stacking (top_order == 2)
-  MapEditor::Domain::ItemType bottom2AltType;
-  bottom2AltType.server_id = 9007;
-  bottom2AltType.client_id = 9007;
-  bottom2AltType.flags = MapEditor::Domain::ItemFlag::AlwaysOnBottom;
-  bottom2AltType.always_on_top_order = 2;
-
-  auto* bottom2AltRaw = dynamic_cast<MapEditor::Brushes::RawBrush*>(registry.getOrCreateRAWBrush(9007));
-  bottom2AltRaw->setCachedType(&bottom2AltType);
-
-  // rawLikeSimone is true by default, Alt modifier is false. Placing bottom2AltRaw should replace bottom2 (9005).
+  // Test 5: SimOne Replace vs Alt Stacking (top_order == 2)
   brushSettings.setRawLikeSimone(true);
   controller.setBrush(bottom2AltRaw);
   require(controller.applyBrush(pos), "bottom2alt raw apply failed");
-
-  // Verify that item 9005 (order 2) was replaced by 9007, but order 1 and 3 items and normal items remain.
-  require(!tileContainsItemId(*tile, 9005), "order 2 item 9005 should have been replaced");
-  require(tileContainsItemId(*tile, 9007), "order 2 item 9007 should be placed");
-  require(tileContainsItemId(*tile, 9003), "order 1 item should remain");
-  require(tileContainsItemId(*tile, 9004), "order 3 item should remain");
-
-  // Now, test with Alt modifier pressed (should stack instead of replace)
+  require(!tileContainsItemId(*tile, 9005) && tileContainsItemId(*tile, 9007) &&
+              tileContainsItemId(*tile, 9003) && tileContainsItemId(*tile, 9004),
+          "rawLikeSimone must replace order 2 item 9005 with 9007 while keeping orders 1 & 3");
   {
     MapEditor::Brushes::DrawContext altCtx;
     altCtx.brushRegistry = &registry;
@@ -132,37 +96,30 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
     altCtx.ownerBrushId = registry.getBrushId(bottom2Raw);
     bottom2Raw->draw(map, tile, altCtx);
   }
-  // Now both 9007 and 9005 (both order 2) should be on the tile.
-  require(tileContainsItemId(*tile, 9007), "order 2 item 9007 should still be there");
-  require(tileContainsItemId(*tile, 9005), "order 2 item 9005 should be stacked");
+  require(tileContainsItemId(*tile, 9007) && tileContainsItemId(*tile, 9005),
+          "Alt modifier must stack order 2 items");
 
-  // Test 6: RAW Erasing
-  controller.setBrush(groundRaw);
+  // Test 6-7: RAW Erasing & Smart Pick Fallback
   groundRaw->undraw(map, tile);
-  require(tile->getGround() == nullptr, "ground should be cleared after undraw");
-
   normalRaw->undraw(map, tile);
-  require(!tileContainsItemId(*tile, 9002), "normal item should be cleared after undraw");
+  require(tile->getGround() == nullptr && !tileContainsItemId(*tile, 9002),
+          "RAW undraw failed");
 
-  // Test 7: Smart Pick Fallback
-  tile->removeGround();
-  tile->removeItemsIf([](const MapEditor::Domain::Item*) { return true; });
-
+  tile->removeItemsIf([](const MapEditor::Domain::Item *) { return true; });
   controller.setBrush(groundRaw);
   controller.applyBrush(pos);
   controller.setBrush(normalRaw);
   controller.applyBrush(pos);
-
   auto selection = controller.resolveBrushFromTile(*tile, PickMode::Smart);
-  require(selection.has_value(), "smart pick should succeed");
-  require(selection->mode == MapEditor::Brushes::BrushPickMode::Raw, "resolved pick mode should be Raw");
-  require(selection->rawItemId == 9002, "resolved raw item ID should be top item (9002)");
+  require(selection.has_value() && selection->mode == MapEditor::Brushes::BrushPickMode::Raw &&
+              selection->rawItemId == 9002,
+          "smart pick must resolve top RAW item (9002)");
 
   normalRaw->undraw(map, tile);
   selection = controller.resolveBrushFromTile(*tile, PickMode::Smart);
-  require(selection.has_value(), "smart pick should succeed");
-  require(selection->mode == MapEditor::Brushes::BrushPickMode::Raw, "resolved pick mode should be Raw");
-  require(selection->rawItemId == 9001, "resolved raw item ID should fall back to ground (9001)");
+  require(selection.has_value() && selection->mode == MapEditor::Brushes::BrushPickMode::Raw &&
+              selection->rawItemId == 9001,
+          "smart pick must fall back to ground RAW item (9001)");
 
   // Test 8: RAW brush painting with expanded brush size
   const MapEditor::Domain::Position areaCenter{5, 5, 7};
@@ -170,99 +127,233 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
   brushSettings.setBrushSizeY(3);
   controller.setBrush(normalRaw);
   require(controller.applyBrush(areaCenter), "normalRaw applyBrush with size 3x3 failed");
-
-  // Check that all 9 tiles in 3x3 area around (5,5,7) have the item placed
   const auto positions = brushSettings.getBrushPositions(areaCenter);
   require(positions.size() > 1, "brush positions should expand for size 3x3");
   for (const auto &p : positions) {
     const auto *t = map.getTile(p);
     require(t != nullptr && tileContainsItemId(*t, 9002), "RAW item 9002 missing on expanded brush tile");
   }
+}
 
-  // Test 9 (Bug #3): Ground-type RawBrush + Alt replaces only matching ground brush / raw id / empty
-  {
-    MapEditor::Brushes::BrushRegistry altReg;
-    MapEditor::Services::ClientDataService clientData;
-    MapEditor::Domain::ItemType rawA; rawA.server_id = 9001; rawA.client_id = 9001; rawA.group = MapEditor::Domain::ItemGroup::Ground;
-    MapEditor::Domain::ItemType rawB; rawB.server_id = 9008; rawB.client_id = 9008; rawB.group = MapEditor::Domain::ItemGroup::Ground;
-    MapEditor::Domain::ItemType brushedType; brushedType.server_id = 9010; brushedType.client_id = 9010; brushedType.group = MapEditor::Domain::ItemGroup::Ground;
-    clientData.getMutableItemDefinitionStore().setItems({rawA, rawB, brushedType});
-    altReg.setClientDataService(&clientData);
+void requireRawBrushAltGroundReplaceParity() {
+  // Test 9: Ground-type RawBrush + Alt replaces only matching ground brush / raw id / empty
+  MapEditor::Brushes::BrushRegistry altReg;
+  MapEditor::Services::ClientDataService clientData;
+  MapEditor::Domain::ItemType rawA; rawA.server_id = 9001; rawA.client_id = 9001; rawA.group = MapEditor::Domain::ItemGroup::Ground;
+  MapEditor::Domain::ItemType rawB; rawB.server_id = 9008; rawB.client_id = 9008; rawB.group = MapEditor::Domain::ItemGroup::Ground;
+  MapEditor::Domain::ItemType brushedType; brushedType.server_id = 9010; brushedType.client_id = 9010; brushedType.group = MapEditor::Domain::ItemGroup::Ground;
+  clientData.getMutableItemDefinitionStore().setItems({rawA, rawB, brushedType});
+  altReg.setClientDataService(&clientData);
 
-    auto gbPtr = std::make_unique<MapEditor::Brushes::GroundBrush>("alt_cave", 9010, altReg);
-    gbPtr->addGroundItem(9010, 10);
-    auto *gb = gbPtr.get();
-    altReg.addBrush(std::move(gbPtr));
+  auto gbPtr = std::make_unique<MapEditor::Brushes::GroundBrush>("alt_cave", 9010, altReg);
+  gbPtr->addGroundItem(9010, 10);
+  auto *gb = gbPtr.get();
+  altReg.addBrush(std::move(gbPtr));
 
-    auto *rawBRush = dynamic_cast<MapEditor::Brushes::RawBrush *>(altReg.getOrCreateRAWBrush(9008));
-    rawBRush->setCachedType(clientData.getItemTypeByServerId(9008));
+  auto *rawBRush = dynamic_cast<MapEditor::Brushes::RawBrush *>(altReg.getOrCreateRAWBrush(9008));
+  rawBRush->setCachedType(clientData.getItemTypeByServerId(9008));
 
-    MapEditor::Domain::ChunkedMap altMap;
-    altMap.createNew(16, 16, 1098);
-    MapEditor::Domain::History::HistoryManager altHist;
-    MapEditor::Services::BrushSettingsService altSettings;
-    altSettings.setStandardSize(0);
-    MapEditor::Brushes::BrushController altCtrl;
-    altCtrl.initialize(&altMap, &altHist, &clientData);
-    altCtrl.setBrushRegistry(&altReg);
-    altCtrl.setBrushSettingsService(&altSettings);
-    altCtrl.setBrush(rawBRush);
+  MapEditor::Domain::ChunkedMap altMap;
+  altMap.createNew(16, 16, 1098);
+  MapEditor::Domain::History::HistoryManager altHist;
+  MapEditor::Services::BrushSettingsService altSettings;
+  altSettings.setStandardSize(0);
+  MapEditor::Brushes::BrushController altCtrl;
+  altCtrl.initialize(&altMap, &altHist, &clientData);
+  altCtrl.setBrushRegistry(&altReg);
+  altCtrl.setBrushSettingsService(&altSettings);
+  altCtrl.setBrush(rawBRush);
 
-    auto resetAltTiles = [&]() {
-      altMap.getOrCreateTile({1, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9010));
-      altMap.getTile({1, 1, 7})->setGroundBrushId(altReg.getBrushId(gb));
-      altMap.getOrCreateTile({2, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9001));
-      altMap.getTile({2, 1, 7})->setGroundBrushId(MapEditor::Brushes::InvalidBrushId);
-      altMap.getOrCreateTile({3, 1, 7})->removeGround();
-    };
+  auto resetAltTiles = [&]() {
+    altMap.getOrCreateTile({1, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9010));
+    altMap.getTile({1, 1, 7})->setGroundBrushId(altReg.getBrushId(gb));
+    altMap.getOrCreateTile({2, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9001));
+    altMap.getTile({2, 1, 7})->setGroundBrushId(MapEditor::Brushes::InvalidBrushId);
+    altMap.getOrCreateTile({3, 1, 7})->removeGround();
+  };
 
-    // Start on brushed 9010
-    resetAltTiles();
-    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
-    altCtrl.continueStroke({1, 1, 7});
-    altCtrl.continueStroke({2, 1, 7});
-    altCtrl.continueStroke({3, 1, 7});
-    altCtrl.endStroke();
-    require(altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9008 &&
-                altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001 &&
-                !altMap.getTile({3, 1, 7})->hasGround(),
-            "ground RawBrush+Alt starting on brushed ground must replace only that brush");
+  resetAltTiles();
+  altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+  altCtrl.continueStroke({1, 1, 7});
+  altCtrl.continueStroke({2, 1, 7});
+  altCtrl.continueStroke({3, 1, 7});
+  altCtrl.endStroke();
+  require(altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9008 &&
+              altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001 &&
+              !altMap.getTile({3, 1, 7})->hasGround(),
+          "ground RawBrush+Alt starting on brushed ground must replace only that brush");
 
-    // Start on unbrushed RAW 9001
-    resetAltTiles();
-    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
-    altCtrl.continueStroke({2, 1, 7});
-    altCtrl.continueStroke({1, 1, 7});
-    altCtrl.continueStroke({3, 1, 7});
-    altCtrl.endStroke();
-    require(altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9008 &&
-                altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
-                !altMap.getTile({3, 1, 7})->hasGround(),
-            "ground RawBrush+Alt starting on raw ground must replace only matching raw ground");
+  resetAltTiles();
+  altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+  altCtrl.continueStroke({2, 1, 7});
+  altCtrl.continueStroke({1, 1, 7});
+  altCtrl.continueStroke({3, 1, 7});
+  altCtrl.endStroke();
+  require(altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9008 &&
+              altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
+              !altMap.getTile({3, 1, 7})->hasGround(),
+          "ground RawBrush+Alt starting on raw ground must replace only matching raw ground");
 
-    // Start on empty
-    resetAltTiles();
-    altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
-    altCtrl.continueStroke({3, 1, 7});
-    altCtrl.continueStroke({1, 1, 7});
-    altCtrl.continueStroke({2, 1, 7});
-    altCtrl.endStroke();
-    require(altMap.getTile({3, 1, 7})->getGround()->getServerId() == 9008 &&
-                altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
-                altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001,
-            "ground RawBrush+Alt starting on empty must replace only empty tiles");
+  resetAltTiles();
+  altCtrl.beginStroke(MapEditor::Brushes::Modifiers::Alt, false);
+  altCtrl.continueStroke({3, 1, 7});
+  altCtrl.continueStroke({1, 1, 7});
+  altCtrl.continueStroke({2, 1, 7});
+  altCtrl.endStroke();
+  require(altMap.getTile({3, 1, 7})->getGround()->getServerId() == 9008 &&
+              altMap.getTile({1, 1, 7})->getGround()->getServerId() == 9010 &&
+              altMap.getTile({2, 1, 7})->getGround()->getServerId() == 9001,
+          "ground RawBrush+Alt starting on empty must replace only empty tiles");
 
-    // RawBrushPreviewProvider filters ground tiles when Alt is held
-    resetAltTiles();
-    altSettings.setBrushSizeAxes(3, 1);
-    MapEditor::Services::Preview::RawBrushPreviewProvider rawPreview(
-        9008, 1, &altSettings, &altMap, &altReg, &clientData);
-    rawPreview.updateCursorPosition({2, 1, 7});
-    rawPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
-    const auto &filtered = rawPreview.getTiles();
-    require(filtered.size() == 1 && filtered.front().relativePosition == MapEditor::Domain::Position{0, 0, 0},
-            "RawBrushPreviewProvider with Alt must filter preview tiles to matching raw ground");
-  }
+  resetAltTiles();
+  altSettings.setBrushSizeAxes(3, 1);
+  MapEditor::Services::Preview::RawBrushPreviewProvider rawPreview(
+      9008, 1, &altSettings, &altMap, &altReg, &clientData);
+  rawPreview.updateCursorPosition({2, 1, 7});
+  rawPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+  const auto &filtered = rawPreview.getTiles();
+  require(filtered.size() == 1 && filtered.front().relativePosition == MapEditor::Domain::Position{0, 0, 0},
+          "RawBrushPreviewProvider with Alt must filter preview tiles to matching raw ground");
+}
+
+void requireRawBrushSimulatedPreviewParity() {
+  // Test 10: RawBrushPreviewProvider simulated placement (4793 under 4464, rawLikeSimone,
+  // Ctrl-erase, revisions, and elevated-tile full-stack parity)
+  MapEditor::Services::ClientDataService simCd;
+  auto makeSim = [](uint16_t id, MapEditor::Domain::ItemGroup group,
+                    MapEditor::Domain::ItemFlag flags = MapEditor::Domain::ItemFlag::None,
+                    int8_t order = 0, uint16_t elev = 0) {
+    MapEditor::Domain::ItemType t;
+    t.server_id = id; t.client_id = id; t.group = group;
+    t.flags = flags; t.always_on_top_order = order; t.elevation = elev;
+    return t;
+  };
+  const auto kMtnFlags = MapEditor::Domain::ItemFlag::AlwaysOnBottom |
+                         MapEditor::Domain::ItemFlag::Unpassable;
+  simCd.getMutableItemDefinitionStore().setItems({
+      makeSim(100, MapEditor::Domain::ItemGroup::Ground),
+      makeSim(4793, MapEditor::Domain::ItemGroup::None, MapEditor::Domain::ItemFlag::AlwaysOnBottom, 1),
+      makeSim(4464, MapEditor::Domain::ItemGroup::None, kMtnFlags, 2),
+      makeSim(4465, MapEditor::Domain::ItemGroup::None, kMtnFlags, 2),
+      makeSim(2006, MapEditor::Domain::ItemGroup::Fluid),
+      makeSim(2595, MapEditor::Domain::ItemGroup::None, MapEditor::Domain::ItemFlag::HasElevation, 0, 8),
+      makeSim(2013, MapEditor::Domain::ItemGroup::None),
+  });
+
+  MapEditor::Brushes::BrushRegistry simReg;
+  simReg.setClientDataService(&simCd);
+  MapEditor::Services::BrushSettingsService simSettings;
+  simSettings.setStandardSize(0);
+  simSettings.setRawLikeSimone(true);
+
+  MapEditor::Domain::ChunkedMap simMap;
+  simMap.createNew(16, 16, 1525);
+  auto makeTyped = [&](uint16_t id, uint16_t sub = 0) {
+    auto item = std::make_unique<MapEditor::Domain::Item>(id, sub);
+    if (const auto *t = simCd.getItemTypeByServerId(id)) {
+      item->setType(t);
+      item->setClientId(t->client_id);
+    }
+    return item;
+  };
+
+  simMap.getOrCreateTile({5, 5, 7})->addItem(makeTyped(4464));
+  auto *t65 = simMap.getOrCreateTile({6, 5, 7});
+  t65->setGround(makeTyped(100)); t65->addItem(makeTyped(4464)); t65->addItem(makeTyped(4793));
+  auto *t85 = simMap.getOrCreateTile({8, 5, 7});
+  t85->addItem(makeTyped(4464)); t85->addItem(makeTyped(2006, 7));
+  auto *t95 = simMap.getOrCreateTile({9, 5, 7});
+  t95->setGround(makeTyped(100)); t95->addItem(makeTyped(2595)); // elevated parcel
+  auto *t105 = simMap.getOrCreateTile({10, 5, 7});
+  t105->setGround(makeTyped(100)); t105->addItem(makeTyped(2013)); // flat normal item
+
+  auto previewIds = [](const MapEditor::Services::Preview::PreviewTileData &pt) {
+    std::vector<uint32_t> ids;
+    ids.reserve(pt.items.size());
+    for (const auto &it : pt.items) ids.push_back(it.itemId);
+    return ids;
+  };
+
+  // 10a-c. RAW 4793 (order=1) over [4464], empty tile, and fluid container subtype preservation
+  MapEditor::Services::Preview::RawBrushPreviewProvider borderPreview(
+      4793, 1, &simSettings, &simMap, &simReg, &simCd);
+  const uint64_t rev0 = borderPreview.getContentRevision();
+  borderPreview.updateCursorPosition({5, 5, 7});
+  const auto &tiles55 = borderPreview.getTiles();
+  const uint64_t rev1 = borderPreview.getContentRevision();
+  require(rev1 > rev0 && tiles55.size() == 1 && tiles55[0].replace_map_hooks &&
+              previewIds(tiles55[0]) == std::vector<uint32_t>({4793u, 4464u}),
+          "RAW 4793 over [4464] must bump revision and simulate [4793, 4464]");
+
+  borderPreview.updateCursorPosition({7, 5, 7});
+  const auto &tiles75 = borderPreview.getTiles();
+  require(borderPreview.getContentRevision() > rev1 && tiles75.size() == 1 &&
+              !tiles75[0].replace_map_hooks &&
+              previewIds(tiles75[0]) == std::vector<uint32_t>({4793u}),
+          "RAW 4793 over empty tile must use bare single-item preview");
+
+  borderPreview.updateCursorPosition({8, 5, 7});
+  const auto &tiles85 = borderPreview.getTiles();
+  require(tiles85.size() == 1 && tiles85[0].replace_map_hooks &&
+              previewIds(tiles85[0]) == std::vector<uint32_t>({4793u, 4464u, 2006u}) &&
+              tiles85[0].items[2].explicit_subtype.has_value() &&
+              *tiles85[0].items[2].explicit_subtype == 7u,
+          "RAW simulated preview must preserve explicit_subtype on existing fluid items");
+
+  // 10d. rawLikeSimone order==2 replacement, Alt bypass, and settings revision invalidation
+  MapEditor::Services::Preview::RawBrushPreviewProvider mtnPreview(
+      4465, 1, &simSettings, &simMap, &simReg, &simCd);
+  mtnPreview.updateCursorPosition({6, 5, 7});
+  const auto &simoneTiles = mtnPreview.getTiles();
+  require(simoneTiles.size() == 1 && simoneTiles[0].replace_map_hooks &&
+              previewIds(simoneTiles[0]) == std::vector<uint32_t>({100u, 4793u, 4465u}),
+          "RAW 4465 with rawLikeSimone must preview replacing order==2 4464 while keeping 4793");
+
+  mtnPreview.updateModifiers(MapEditor::Brushes::Modifiers::Alt);
+  const auto &altBypassTiles = mtnPreview.getTiles();
+  require(altBypassTiles.size() == 1 && !altBypassTiles[0].replace_map_hooks &&
+              previewIds(altBypassTiles[0]) == std::vector<uint32_t>({4465u}),
+          "RAW 4465 with Alt must bypass rawLikeSimone");
+
+  mtnPreview.updateModifiers(0);
+  require(previewIds(mtnPreview.getTiles()[0]) == std::vector<uint32_t>({100u, 4793u, 4465u}),
+          "Releasing Alt must re-enable rawLikeSimone preview");
+  simSettings.setRawLikeSimone(false);
+  const auto &noSimoneTiles = mtnPreview.getTiles();
+  require(noSimoneTiles.size() == 1 && !noSimoneTiles[0].replace_map_hooks &&
+              previewIds(noSimoneTiles[0]) == std::vector<uint32_t>({4465u}),
+          "Disabling rawLikeSimone must invalidate RawBrushPreviewProvider");
+
+  // 10e. Ctrl erase preview on matching vs non-matching tile
+  borderPreview.updateCursorPosition({6, 5, 7});
+  borderPreview.updateModifiers(MapEditor::Brushes::Modifiers::Ctrl);
+  const auto &eraseHit = borderPreview.getTiles();
+  require(eraseHit.size() == 1 && eraseHit[0].is_erase_preview &&
+              eraseHit[0].replace_map_hooks && eraseHit[0].zone_color == 0x55FF4444u &&
+              previewIds(eraseHit[0]) == std::vector<uint32_t>({100u, 4464u}),
+          "RAW Ctrl-erase preview on matching tile must strip 4793 and set erase flags");
+
+  borderPreview.updateCursorPosition({5, 5, 7});
+  const auto &eraseMiss = borderPreview.getTiles();
+  require(eraseMiss.size() == 1 && !eraseMiss[0].is_erase_preview &&
+              eraseMiss[0].items.empty() && eraseMiss[0].zone_color == 0x55FF4444u,
+          "RAW Ctrl-erase preview on non-matching tile must show tint only");
+
+  // 10f. Elevated-tile parity: hovering a normal RAW item over a tile with a hasElevation() item
+  // must emit the full simulated stack (replace_map_hooks=true) so elevation does not collapse to 0px.
+  MapEditor::Services::Preview::RawBrushPreviewProvider cupPreview(
+      2013, 1, &simSettings, &simMap, &simReg, &simCd);
+  cupPreview.updateCursorPosition({9, 5, 7});
+  const auto &elevatedTiles = cupPreview.getTiles();
+  require(elevatedTiles.size() == 1 && elevatedTiles[0].replace_map_hooks &&
+              previewIds(elevatedTiles[0]) == std::vector<uint32_t>({100u, 2595u, 2013u}),
+          "RAW normal item over elevated tile must emit full simulated stack with elevated item first");
+
+  cupPreview.updateCursorPosition({10, 5, 7});
+  const auto &flatTiles = cupPreview.getTiles();
+  require(flatTiles.size() == 1 && !flatTiles[0].replace_map_hooks &&
+              previewIds(flatTiles[0]) == std::vector<uint32_t>({2013u}),
+          "RAW normal item over non-elevated normal tile must keep single-item fast path");
 }
 
 void requireRotateItemAtForwardBackwardAndTopDown() {

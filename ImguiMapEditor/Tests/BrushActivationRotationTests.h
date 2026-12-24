@@ -1,0 +1,261 @@
+#pragma once
+
+#include "Application/EditorSession.h"
+#include "Application/MapTabManager.h"
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/DoodadBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "BucketFillTestHelpers.h"
+#include "Controllers/HotkeyController.h"
+#include "Controllers/MapInputController.h"
+#include "Core/CanvasToolTypes.h"
+#include "Domain/House.h"
+#include "Domain/ItemType.h"
+#include "Domain/MapBrushSessionState.h"
+#include "Domain/SelectionSettings.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
+#include "Services/HotkeyRegistry.h"
+#include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionService.h"
+#include "Services/ViewSettings.h"
+#include "UI/Windows/IngameBoxWindow.h"
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#include <memory>
+#include <utility>
+
+namespace BrushActivationRotationTests {
+
+using namespace BucketFillTestHelpers;
+using namespace MapEditor;
+using namespace MapEditor::Core;
+
+inline void addRotatableItemType(Services::ClientDataService &cd, uint16_t id,
+                                 uint16_t rotateTo) {
+  Domain::ItemType type;
+  type.server_id = id;
+  type.client_id = id;
+  type.group = Domain::ItemGroup::None;
+  type.flags = Domain::ItemFlag::Rotatable;
+  type.rotateTo = rotateTo;
+  cd.getItemTypes().push_back(std::move(type));
+}
+
+inline void runAll() {
+  Services::ClientDataService cd;
+  {
+    Domain::ItemType ground;
+    ground.server_id = 100;
+    ground.client_id = 100;
+    ground.group = Domain::ItemGroup::Ground;
+    cd.getItemTypes().push_back(std::move(ground));
+  }
+  addRotatableItemType(cd, 1650, 1651);
+  addRotatableItemType(cd, 1651, 1652);
+  addRotatableItemType(cd, 1652, 1653);
+  addRotatableItemType(cd, 1653, 1650);
+  cd.rebuildItemIndexes();
+
+  BrushRegistry reg;
+  reg.setClientDataService(&cd);
+
+  auto chairDoodadPtr = std::make_unique<DoodadBrush>("wooden_chair", 1650, reg, false);
+  for (uint16_t id : {1650u, 1651u, 1652u, 1653u}) {
+    DoodadAlternative alt;
+    alt.addSingleItem({.itemId = id, .chance = 10});
+    chairDoodadPtr->addAlternative(std::move(alt));
+  }
+  auto *chairDoodad = chairDoodadPtr.get();
+  reg.addBrush(std::move(chairDoodadPtr));
+
+  auto g1Ptr = std::make_unique<GroundBrush>("rot_grass", 100, reg);
+  g1Ptr->addGroundItem(100, 10);
+  auto *g1 = g1Ptr.get();
+  reg.addBrush(std::move(g1Ptr));
+
+  auto g2Ptr = std::make_unique<GroundBrush>("rot_sand", 101, reg);
+  g2Ptr->addGroundItem(101, 10);
+  auto *g2 = g2Ptr.get();
+  reg.addBrush(std::move(g2Ptr));
+
+  AppLogic::MapTabManager tabManager;
+  tabManager.setClientData(&cd);
+  tabManager.createNewMap(16, 16, 1098);
+  auto *session = tabManager.getActiveSession();
+  auto *map = session->getMap();
+  const Position chairPos{5, 5, 7};
+  auto *tile = map->getOrCreateTile(chairPos);
+  tile->emplaceGround(100, cd.getItemTypeByServerId(100));
+  auto chairItem = std::make_unique<Domain::Item>(1650);
+  chairItem->setType(cd.getItemTypeByServerId(1650));
+  chairItem->setOwnerBrushId(reg.getBrushId(chairDoodad));
+  tile->addItemDirect(std::move(chairItem));
+
+  auto house = std::make_unique<Domain::House>(77);
+  house->name = "TabRestoreHouse";
+  map->addHouse(std::move(house));
+
+  Services::BrushSettingsService brushSettings;
+  brushSettings.setStandardSize(0);
+  Services::Preview::BrushPreviewFactory previewFactory;
+  BrushController ctrl;
+  ctrl.initialize(map, &session->getHistoryManager(), &cd);
+  ctrl.setBrushRegistry(&reg);
+  ctrl.setBrushSettingsService(&brushSettings);
+  ctrl.setPreviewFactory(&previewFactory);
+  ctrl.setPreviewService(&session->getPreviewService());
+  ctrl.setSelectionService(&session->getSelectionService());
+
+  // Mirror CallbackMediator::wireTabCallbacks Paint-mode selection clearing.
+  ctrl.setOnBrushActivatedCallback([&]() {
+    if (ctrl.isBucketModeActive()) {
+      return;
+    }
+    if (auto *active = tabManager.getActiveSession()) {
+      active->clearSelection();
+    }
+  });
+
+  Domain::SelectionSettings selSettings;
+  selSettings.use_pixel_perfect = false;
+  AppLogic::MapInputController inputCtrl(selSettings, &cd);
+  inputCtrl.setBrushController(&ctrl);
+
+  auto hkRegistry = Services::HotkeyRegistry::createDefaults();
+  Services::ViewSettings viewSettings;
+  UI::IngameBoxWindow ingameBox;
+  AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr, ingameBox,
+                                    tabManager);
+  hkCtrl.setBrushController(&ctrl);
+  hkCtrl.setSelectionSettings(&selSettings);
+
+  // 1) Right-click selects chair -> Select Doodadbrush clears selection and enters Paint.
+  inputCtrl.onRightClick(chairPos, 0, {1.0f, 1.0f}, session, 1.0f, 0);
+  check(!session->getSelectionService().isEmpty(),
+        "Right-click must select chair for context menu");
+  const Domain::Item *pickedChair = tile->getItem(0);
+  check(ctrl.selectBrushFromTile(*tile, BrushPickMode::Doodad, pickedChair),
+        "selectBrushFromTile(Doodad) must succeed on chair");
+  check(ctrl.getCurrentBrush() == chairDoodad &&
+            ctrl.getActiveTool() == CanvasBaseTool::Paint &&
+            session->getSelectionService().isEmpty(),
+        "Select Doodadbrush must activate Doodad in Paint mode and clear selection");
+
+  // 2) Active DoodadBrush + non-empty selection (e.g. Magic Wand):
+  //    Z/X and Shift+Z/X must cycle the brush under cursor, NOT rotate selected chair or toggle zones.
+  session->getSelectionService().selectItem(map, chairPos, 0);
+  check(!session->getSelectionService().isEmpty(), "Precondition: chair selected");
+  const int var0 = ctrl.getBrushVariation();
+  const bool zonesBefore = viewSettings.show_zones;
+
+  hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+  check(ctrl.getBrushVariation() == var0 + 1 &&
+            tile->getItem(0)->getServerId() == 1650,
+        "X in Paint mode with Doodad must advance brush variation without rotating selected chair");
+
+  hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+  check(ctrl.getBrushVariation() == var0 &&
+            tile->getItem(0)->getServerId() == 1650,
+        "Z in Paint mode with Doodad must rewind brush variation without rotating selected chair");
+
+  const auto seedBefore = session->getPreviewService().getCurrentSeed();
+  hkCtrl.processKey(GLFW_KEY_X, GLFW_MOD_SHIFT, true, false);
+  check(ctrl.getBrushVariation() == (var0 + 1) % 4 &&
+            session->getPreviewService().getCurrentSeed() == seedBefore &&
+            tile->getItem(0)->getServerId() == 1650,
+        "Shift+X with Doodad must cycle variant in-place without rotating selected chair");
+
+  hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true, false);
+  check(ctrl.getBrushVariation() == var0 &&
+            session->getPreviewService().getCurrentSeed() == seedBefore &&
+            viewSettings.show_zones == zonesBefore &&
+            tile->getItem(0)->getServerId() == 1650,
+        "Shift+Z with Doodad must cycle variant in-place without toggling zones or rotating selection");
+
+  // 3) Select mode (!hasBrush) with selected chair: X rotates CW, Z rotates CCW, Shift+Z toggles zones.
+  ctrl.clearBrush();
+  check(!ctrl.hasBrush() && !session->getSelectionService().isEmpty(),
+        "Precondition: Select mode with selected chair");
+  hkCtrl.processKey(GLFW_KEY_X, 0, true, false);
+  check(tile->getItem(0)->getServerId() == 1651,
+        "X in Select mode must rotate selected chair clockwise");
+  hkCtrl.processKey(GLFW_KEY_Z, 0, true, false);
+  check(tile->getItem(0)->getServerId() == 1650,
+        "Z in Select mode must rotate selected chair counter-clockwise");
+  hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true, false);
+  check(viewSettings.show_zones == !zonesBefore,
+        "Shift+Z in Select mode must toggle show_zones");
+  viewSettings.show_zones = zonesBefore;
+
+  // 4) Selection clearing vs Bucket/Tab preservation with onBrushActivated_ wired:
+  // 4a) Select -> setBrush (Paint) clears selection.
+  session->getSelectionService().selectGround(map, chairPos);
+  ctrl.setBrush(g1);
+  check(ctrl.getActiveTool() == CanvasBaseTool::Paint &&
+            session->getSelectionService().isEmpty(),
+        "Select -> setBrush (Paint) must clear selection");
+
+  // 4b) Select -> Space (resume Paint) clears selection.
+  ctrl.clearBrush();
+  session->getSelectionService().selectGround(map, chairPos);
+  check(ctrl.toggleSelectionTool() &&
+            ctrl.getActiveTool() == CanvasBaseTool::Paint &&
+            session->getSelectionService().isEmpty(),
+        "Select -> Space (resume Paint) must clear selection");
+
+  // 4c) Select -> toggleBucketMode() preserves selection.
+  ctrl.clearBrush();
+  session->getSelectionService().selectGround(map, chairPos);
+  check(ctrl.toggleBucketMode(true) && ctrl.isBucketModeActive() &&
+            !session->getSelectionService().isEmpty(),
+        "Select -> toggleBucketMode() must preserve selection mask");
+
+  // 4d) Bucket -> setBrush(otherBrush) preserves selection.
+  ctrl.setBrush(g2);
+  check(ctrl.isBucketModeActive() && ctrl.getCurrentBrush() == g2 &&
+            !session->getSelectionService().isEmpty(),
+        "Bucket -> setBrush(other) must preserve selection mask");
+
+  // 4e) Bucket -> Space (Select) -> Space (resume Bucket) preserves selection.
+  check(ctrl.toggleSelectionTool() &&
+            ctrl.getActiveTool() == CanvasBaseTool::Select,
+        "Space from Bucket must enter Select");
+  check(ctrl.toggleSelectionTool() && ctrl.isBucketModeActive() &&
+            !session->getSelectionService().isEmpty(),
+        "Space resuming Bucket must preserve selection mask");
+
+  // 4f) Select -> beginBucketHold() preserves selection.
+  ctrl.cancelBucketMode();
+  ctrl.clearBrush();
+  session->getSelectionService().selectGround(map, chairPos);
+  check(ctrl.beginBucketHold() && ctrl.isBucketModeActive() &&
+            !session->getSelectionService().isEmpty(),
+        "Select -> beginBucketHold() must preserve selection mask");
+  ctrl.endBucketHold();
+  check(ctrl.getActiveTool() == CanvasBaseTool::Select &&
+            !session->getSelectionService().isEmpty(),
+        "endBucketHold returning to Select must keep selection intact");
+
+  // 4g) Select -> setActiveTool(Bucket) preserves selection.
+  check(ctrl.setActiveTool(CanvasBaseTool::Bucket) &&
+            ctrl.isBucketModeActive() &&
+            !session->getSelectionService().isEmpty(),
+        "Select -> setActiveTool(Bucket) must preserve selection mask");
+
+  // 4h) Tab switch restoreMapScopedBrushState (HouseBrush) preserves selection.
+  ctrl.cancelBucketMode();
+  ctrl.clearBrush();
+  session->getSelectionService().selectGround(map, chairPos);
+  Domain::MapBrushSessionState savedState;
+  savedState.house_id = 77;
+  savedState.active_brush = Domain::ActiveMapScopedBrush::House;
+  ctrl.restoreMapScopedBrushState(savedState, map);
+  check(ctrl.isCurrentBrush(ctrl.getHouseBrush()) &&
+            !session->getSelectionService().isEmpty(),
+        "restoreMapScopedBrushState must NOT clear tab selection on tab switch");
+}
+
+} // namespace BrushActivationRotationTests

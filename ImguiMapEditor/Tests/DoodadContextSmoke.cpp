@@ -316,17 +316,23 @@ int main() {
       require(controller.getCurrentBrush() == ksBrush,
               "processKey(Ctrl+Space) must NOT fall through to Space / clear active brush");
 
-      // Non-empty selection: Shift+Z falls through to SHOW_ZONES
+      // Active DoodadBrush + non-empty selection: Shift+Z still cycles doodad in place
       auto *session = tabManager.getActiveSession();
       session->getMap()->getOrCreateTile({2, 2, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(100));
       session->getSelectionService().selectTile(session->getMap(), {2, 2, 7});
       hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
-      require(viewSettings.show_zones,
-              "processKey(Shift+Z) with active selection must still toggle SHOW_ZONES");
+      require(controller.getBrushVariation() == 4 && !viewSettings.show_zones &&
+                  previewService.getCurrentSeed() == ksSeed,
+              "processKey(Shift+Z) on active doodad with selection must cycle in place without toggling SHOW_ZONES");
 
-      // No brush active + empty selection: Shift+Z toggles SHOW_ZONES
-      session->getSelectionService().clear();
+      // Select mode + active selection: Shift+Z toggles SHOW_ZONES
       controller.clearBrush();
+      hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
+      require(viewSettings.show_zones,
+              "processKey(Shift+Z) in Select mode with active selection must toggle SHOW_ZONES");
+
+      // Select mode + empty selection: Shift+Z toggles SHOW_ZONES
+      session->getSelectionService().clear();
       hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
       require(!viewSettings.show_zones,
               "processKey(Shift+Z) without doodad brush must toggle SHOW_ZONES");
