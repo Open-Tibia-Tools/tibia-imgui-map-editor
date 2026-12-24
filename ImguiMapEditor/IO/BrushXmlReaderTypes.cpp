@@ -1,45 +1,97 @@
 /**
- * @file BrushXmlReader.cpp
- * @brief Implementation of RME-format brush XML parsing.
+ * @file BrushXmlReaderTypes.cpp
+ * @brief Type-specific brush XML parser implementations.
  */
 
 #include "BrushXmlReader.h"
 
-#include "../Brushes/BrushRegistry.h"
-#include "../Brushes/Behaviors/WeightedSelection.h"
-#include "../Brushes/Types/CarpetBrush.h"
-#include "../Brushes/Types/DoodadBrush.h"
-#include "../Brushes/Types/GroundBrush.h"
-#include "../Brushes/Types/WallDecorationBrush.h"
-#include "../Brushes/Types/TableBrush.h"
-#include "../Brushes/Types/WallBrush.h"
-#include "DoodadXmlHelper.h"
-
-#include "XmlUtils.h"
-#include <algorithm>
-#include <charconv>
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/TableBrush.h"
+#include "Brushes/Types/WallBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
+#include "IO/BrushXmlCommon.h"
+#include "IO/BrushXmlReaderHelpers.h"
+#include "IO/DoodadXmlHelper.h"
+#include <filesystem>
 #include <optional>
 #include <spdlog/spdlog.h>
-#include <system_error>
+#include <string>
 #include <string_view>
-
-#include "BrushXmlReaderHelpers.h"
 
 namespace MapEditor::IO {
 
-namespace fs = std::filesystem;
-using namespace Brushes;
+namespace {
 
-void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
-                                      const std::string &name,
-                                      uint32_t lookId,
-                                      const fs::path &sourceFile) {
-  auto [brush, created] = acquireBrushForMerge<GroundBrush>(
-      *deps_.brushRegistry, name, BrushType::Ground, node, sourceFile, lookId,
-      *deps_.brushRegistry);
+template <typename TBrush, typename ParseAlignFn>
+void parseAlignedBrush(const pugi::xml_node &node, const std::string &name,
+                       uint32_t lookId, const std::filesystem::path &sourceFile,
+                       Brushes::BrushRegistry &registry,
+                       Brushes::BrushType expectedType,
+                       std::string_view tagName, std::string_view kindLabel,
+                       ParseAlignFn &&parseAlign, size_t &loadCount) {
+  auto [brush, created] = acquireBrushForMerge<TBrush>(
+      registry, name, expectedType, node, sourceFile, lookId, registry);
+  (void)created;
   if (!brush) {
     return;
   }
+  ++loadCount;
+
+  if (hasChildIgnoreCase(node, "alternate")) {
+    spdlog::debug(
+        "[BrushXmlReader] Unsupported <alternate> child on {} brush '{}'",
+        kindLabel, name);
+  }
+
+  for (const auto childNode : node.children()) {
+    if (!equalsIgnoreCaseAscii(childNode.name(), tagName)) {
+      continue;
+    }
+    const auto alignStr =
+        std::string_view(childNode.attribute("align").as_string());
+    const auto alignOpt = parseAlign(alignStr);
+    if (!alignOpt.has_value()) {
+      spdlog::warn(
+          "[BrushXmlReader] Skipping invalid {} align '{}' in {} brush '{}'",
+          kindLabel, alignStr, kindLabel, name);
+      continue;
+    }
+    const auto align = *alignOpt;
+
+    bool hasItemChild = false;
+    for (const auto itemNode : childNode.children()) {
+      if (!equalsIgnoreCaseAscii(itemNode.name(), "item")) {
+        continue;
+      }
+      hasItemChild = true;
+      if (const auto itemId = parseItemId(itemNode); itemId != 0) {
+        brush->addAlignedItem(align, itemId, parseChance(itemNode));
+      }
+    }
+
+    if (!hasItemChild) {
+      if (const auto itemId = parseItemId(childNode); itemId != 0) {
+        brush->addAlignedItem(align, itemId, parseChance(childNode));
+      }
+    }
+  }
+}
+
+} // namespace
+
+void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
+                                      const std::string &name, uint32_t lookId,
+                                      const std::filesystem::path &sourceFile) {
+  auto [brush, created] = acquireBrushForMerge<Brushes::GroundBrush>(
+      *deps_.brushRegistry, name, Brushes::BrushType::Ground, node, sourceFile,
+      lookId, *deps_.brushRegistry);
+  if (!brush) {
+    return;
+  }
+  ++lastLoadCount_;
   if (created || node.attribute("z-order")) {
     brush->setZOrder(node.attribute("z-order").as_int(0));
   }
@@ -50,15 +102,10 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
     brush->setRandomize(randAttr.as_bool(true));
   }
 
-  auto hasBorderItemChild = [](const pugi::xml_node &el) {
-    for (const auto c : el.children()) {
-      if (equalsIgnoreCaseAscii(c.name(), "borderitem")) return true;
-    }
-    return false;
-  };
-
   for (const auto itemNode : node.children()) {
-    if (!equalsIgnoreCaseAscii(itemNode.name(), "item")) continue;
+    if (!equalsIgnoreCaseAscii(itemNode.name(), "item")) {
+      continue;
+    }
     const auto itemId = parseItemId(itemNode);
     if (itemId != 0) {
       brush->addGroundItem(itemId, parseChance(itemNode));
@@ -69,16 +116,17 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
     const auto childName = std::string_view(childNode.name());
 
     if (equalsIgnoreCaseAscii(childName, "border")) {
-      const bool hasInlineItems = hasBorderItemChild(childNode);
+      const bool hasInlineItems = hasChildIgnoreCase(childNode, "borderitem");
       const auto idAttr = childNode.attribute("id");
       const auto geAttr = childNode.attribute("ground_equivalent");
       if (!hasInlineItems && !idAttr && !geAttr) {
-        spdlog::warn("[BrushXmlReader] Skipping <border> with no id, ground_equivalent, or borderitem in ground brush '{}'",
+        spdlog::warn("[BrushXmlReader] Skipping <border> with no id, "
+                     "ground_equivalent, or borderitem in ground brush '{}'",
                      name);
         continue;
       }
 
-      GroundBrush::BorderRule rule =
+      Brushes::GroundBrush::BorderRule rule =
           parseInlineBorderRule(childNode, *deps_.brushRegistry);
       if (!hasInlineItems && idAttr) {
         const auto borderId = idAttr.as_uint(0);
@@ -86,7 +134,8 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
           const auto *templateBlock =
               deps_.brushRegistry->getBorderTemplate(borderId);
           if (!templateBlock) {
-            spdlog::warn("[BrushXmlReader] Unknown border template id {} in ground brush '{}'; skipping border rule",
+            spdlog::warn("[BrushXmlReader] Unknown border template id {} in "
+                         "ground brush '{}'; skipping border rule",
                          borderId, name);
             continue;
           }
@@ -103,13 +152,14 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
       brush->addBorderRule(std::move(rule));
     } else if (equalsIgnoreCaseAscii(childName, "optional")) {
       if (brush->hasOptionalBorderRule()) {
-        spdlog::warn("[BrushXmlReader] Duplicate <optional> border in ground brush '{}'; replacing previous optional border",
+        spdlog::warn("[BrushXmlReader] Duplicate <optional> border in ground "
+                     "brush '{}'; replacing previous optional border",
                      name);
       }
       const bool soloOpt = node.attribute("solo_optional")
                                ? node.attribute("solo_optional").as_bool(false)
                                : brush->usesSoloOptionalBorder();
-      const bool hasInlineItems = hasBorderItemChild(childNode);
+      const bool hasInlineItems = hasChildIgnoreCase(childNode, "borderitem");
       if (hasInlineItems) {
         auto rule = parseInlineBorderRule(childNode, *deps_.brushRegistry);
         rule.block.setOptional(true);
@@ -117,7 +167,8 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
       } else if (const auto idAttr = childNode.attribute("id")) {
         const auto borderId = idAttr.as_uint(0);
         if (borderId == 0) {
-          spdlog::warn("[BrushXmlReader] Skipping <optional> with invalid template id 0 in ground brush '{}'",
+          spdlog::warn("[BrushXmlReader] Skipping <optional> with invalid "
+                       "template id 0 in ground brush '{}'",
                        name);
         } else if (const auto *templateBlock =
                        deps_.brushRegistry->getBorderTemplate(borderId)) {
@@ -132,7 +183,8 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
           }
           brush->setOptionalBorder(std::move(mergedBlock), soloOpt);
         } else {
-          spdlog::warn("[BrushXmlReader] Unknown optional border template id {} in ground brush '{}'",
+          spdlog::warn("[BrushXmlReader] Unknown optional border template id "
+                       "{} in ground brush '{}'",
                        borderId, name);
         }
       } else if (childNode.attribute("ground_equivalent")) {
@@ -140,7 +192,8 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
         rule.block.setOptional(true);
         brush->setOptionalBorder(std::move(rule.block), soloOpt);
       } else {
-        spdlog::warn("[BrushXmlReader] Skipping <optional> with no id or borderitem in ground brush '{}'",
+        spdlog::warn("[BrushXmlReader] Skipping <optional> with no id or "
+                     "borderitem in ground brush '{}'",
                      name);
       }
     } else if (equalsIgnoreCaseAscii(childName, "friend")) {
@@ -161,91 +214,59 @@ void BrushXmlReader::parseGroundBrush(const pugi::xml_node &node,
 
 void BrushXmlReader::parseWallBrush(const pugi::xml_node &node,
                                     const std::string &name, uint32_t lookId,
-                                    const fs::path &sourceFile) {
-  parseWallLikeBrush<WallBrush>(node, name, lookId, sourceFile,
-                                *deps_.brushRegistry, BrushType::Wall);
+                                    const std::filesystem::path &sourceFile) {
+  if (parseWallLikeBrush<Brushes::WallBrush>(
+          node, name, lookId, sourceFile, *deps_.brushRegistry,
+          Brushes::BrushType::Wall)) {
+    ++lastLoadCount_;
+  }
 }
 
-void BrushXmlReader::parseWallDecorationBrush(const pugi::xml_node &node,
-                                              const std::string &name,
-                                              uint32_t lookId,
-                                              const fs::path &sourceFile) {
-  parseWallLikeBrush<WallDecorationBrush>(node, name, lookId, sourceFile,
-                                          *deps_.brushRegistry,
-                                          BrushType::WallDecoration);
+void BrushXmlReader::parseWallDecorationBrush(
+    const pugi::xml_node &node, const std::string &name, uint32_t lookId,
+    const std::filesystem::path &sourceFile) {
+  if (parseWallLikeBrush<Brushes::WallDecorationBrush>(
+          node, name, lookId, sourceFile, *deps_.brushRegistry,
+          Brushes::BrushType::WallDecoration)) {
+    ++lastLoadCount_;
+  }
 }
 
 void BrushXmlReader::parseDoodadBrush(const pugi::xml_node &node,
-                                      const std::string &name,
-                                      uint32_t lookId,
-                                      const fs::path &sourceFile) {
-  IO::parseDoodadBrush(node, name, lookId, sourceFile, *deps_.brushRegistry);
+                                      const std::string &name, uint32_t lookId,
+                                      const std::filesystem::path &sourceFile) {
+  if (IO::parseDoodadBrush(node, name, lookId, sourceFile,
+                           *deps_.brushRegistry)) {
+    ++lastLoadCount_;
+  }
 }
 
 void BrushXmlReader::parseTableBrush(const pugi::xml_node &node,
                                      const std::string &name, uint32_t lookId,
-                                     const fs::path &sourceFile) {
-  auto [brush, created] = acquireBrushForMerge<TableBrush>(
-      *deps_.brushRegistry, name, BrushType::Table, node, sourceFile, lookId,
-      *deps_.brushRegistry);
-  (void)created;
-  if (!brush) {
-    return;
-  }
-
-  for (const auto tableNode : node.children("table")) {
-    const auto alignOpt = tryParseTableAlign(tableNode.attribute("align").as_string());
-    if (!alignOpt) {
-      spdlog::warn("[BrushXmlReader] Skipping invalid table align in table brush '{}'", name);
-      continue;
-    }
-    const auto align = *alignOpt;
-
-    if (const auto itemId = parseItemId(tableNode); itemId != 0) {
-      brush->addAlignedItem(align, itemId, parseChance(tableNode));
-    }
-
-    for (const auto itemNode : tableNode.children("item")) {
-      const auto itemId = parseItemId(itemNode);
-      if (itemId != 0) {
-        brush->addAlignedItem(align, itemId, parseChance(itemNode));
-      }
-    }
-  }
+                                     const std::filesystem::path &sourceFile) {
+  parseAlignedBrush<Brushes::TableBrush>(
+      node, name, lookId, sourceFile, *deps_.brushRegistry,
+      Brushes::BrushType::Table, "table", "table",
+      [](std::string_view alignStr) {
+        return Brushes::tryParseTableAlign(alignStr);
+      },
+      lastLoadCount_);
 }
 
 void BrushXmlReader::parseCarpetBrush(const pugi::xml_node &node,
-                                      const std::string &name,
-                                      uint32_t lookId,
-                                      const fs::path &sourceFile) {
-  auto [brush, created] = acquireBrushForMerge<CarpetBrush>(
-      *deps_.brushRegistry, name, BrushType::Carpet, node, sourceFile, lookId,
-      *deps_.brushRegistry);
-  (void)created;
-  if (!brush) {
-    return;
-  }
-
-  if (node.child("alternate")) {
-    spdlog::debug("[BrushXmlReader] Unsupported <alternate> child on carpet brush '{}'", name);
-  }
-
-  for (const auto carpetNode : node.children("carpet")) {
-    const auto align = parseEdgeName(carpetNode.attribute("align").as_string());
-
-    if (!carpetNode.child("item")) {
-      if (const auto itemId = parseItemId(carpetNode); itemId != 0) {
-        brush->addAlignedItem(align, itemId, parseChance(carpetNode));
-      }
-    }
-
-    for (const auto itemNode : carpetNode.children("item")) {
-      const auto itemId = parseItemId(itemNode);
-      if (itemId != 0) {
-        brush->addAlignedItem(align, itemId, parseChance(itemNode));
-      }
-    }
-  }
+                                      const std::string &name, uint32_t lookId,
+                                      const std::filesystem::path &sourceFile) {
+  parseAlignedBrush<Brushes::CarpetBrush>(
+      node, name, lookId, sourceFile, *deps_.brushRegistry,
+      Brushes::BrushType::Carpet, "carpet", "carpet",
+      [](std::string_view alignStr) -> std::optional<Brushes::EdgeType> {
+        const auto edge = Brushes::parseEdgeName(alignStr);
+        if (edge == Brushes::EdgeType::None) {
+          return std::nullopt;
+        }
+        return edge;
+      },
+      lastLoadCount_);
 }
 
 } // namespace MapEditor::IO

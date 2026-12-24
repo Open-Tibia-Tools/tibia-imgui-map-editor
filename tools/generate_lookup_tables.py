@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Generate brush lookup tables from the wx RME Redux reference contracts.
+Generate brush lookup tables from reference contracts.
 
-This script vendors the reference table logic into this repo so the checked-in
-`.inc` files can be regenerated deterministically instead of being hand-edited.
+This script vendors the reference table logic (including the canonical
+D4-symmetric carpet alignment table) into this repo so the checked-in `.inc`
+files can be regenerated deterministically instead of being hand-edited.
 """
 
 from __future__ import annotations
@@ -218,27 +219,14 @@ def generate_carpet_table() -> list[int]:
             continue
 
         if n and s and w:
-            if sw and nw:
-                table[i] = EDGE_W
-            elif sw:
-                table[i] = EDGE_CSW
-            elif nw:
-                table[i] = EDGE_CNW
-            else:
-                table[i] = EDGE_W
+            table[i] = EDGE_W
             continue
-
         if n and s and e:
             table[i] = EDGE_E
             continue
-
         if n and w and e:
-            if sw:
-                table[i] = EDGE_CNW
-            else:
-                table[i] = EDGE_N
+            table[i] = EDGE_N
             continue
-
         if s and w and e:
             table[i] = EDGE_S
             continue
@@ -257,16 +245,12 @@ def generate_carpet_table() -> list[int]:
             continue
 
         if n and s:
-            if nw and sw:
+            w_side = nw or sw
+            e_side = ne or se
+            if w_side and not e_side:
                 table[i] = EDGE_W
-            elif nw:
-                table[i] = EDGE_CNW
-            elif sw:
-                table[i] = EDGE_CSW
-            elif ne:
-                table[i] = EDGE_CNE
-            elif se:
-                table[i] = EDGE_CSE
+            elif e_side and not w_side:
+                table[i] = EDGE_E
             else:
                 table[i] = EDGE_CENTER
             continue
@@ -274,89 +258,92 @@ def generate_carpet_table() -> list[int]:
         if w and e:
             n_side = nw or ne
             s_side = sw or se
-            if sw and e and w:
-                table[i] = EDGE_CSW
-            elif n_side and s_side:
-                table[i] = EDGE_CENTER
-            elif n_side:
+            if n_side and not s_side:
                 table[i] = EDGE_N
-            elif s_side:
+            elif s_side and not n_side:
                 table[i] = EDGE_S
             else:
                 table[i] = EDGE_CENTER
             continue
 
         if n:
-            if nw:
-                table[i] = EDGE_CNW
-            elif ne:
-                table[i] = EDGE_CNE
-            elif sw:
-                table[i] = EDGE_CSW
-            elif se:
-                table[i] = EDGE_CSE
-            else:
-                table[i] = EDGE_CENTER
-            continue
-
-        if s:
-            if sw:
-                table[i] = EDGE_CSW
-            elif se:
-                table[i] = EDGE_CSE
+            if nw and ne:
+                table[i] = EDGE_N
             elif nw:
                 table[i] = EDGE_CNW
             elif ne:
                 table[i] = EDGE_CNE
             else:
-                table[i] = EDGE_CSW
+                table[i] = EDGE_CENTER
             continue
 
-        if w:
-            if nw:
-                table[i] = EDGE_W
+        if s:
+            if sw and se:
+                table[i] = EDGE_S
             elif sw:
                 table[i] = EDGE_CSW
             elif se:
-                table[i] = EDGE_S
+                table[i] = EDGE_CSE
+            else:
+                table[i] = EDGE_CENTER
+            continue
+
+        if w:
+            if nw and sw:
+                table[i] = EDGE_W
+            elif nw:
+                table[i] = EDGE_CNW
+            elif sw:
+                table[i] = EDGE_CSW
             else:
                 table[i] = EDGE_CENTER
             continue
 
         if e:
-            if nw:
-                table[i] = EDGE_CNE
+            if ne and se:
+                table[i] = EDGE_E
             elif ne:
                 table[i] = EDGE_CNE
             elif se:
-                table[i] = EDGE_S
+                table[i] = EDGE_CSE
             else:
                 table[i] = EDGE_CENTER
             continue
 
-        if nw and ne:
-            table[i] = EDGE_N
-        elif sw and se:
-            table[i] = EDGE_S
-        elif nw and sw:
-            table[i] = EDGE_W
-        elif ne and se:
-            table[i] = EDGE_E
-        elif ne:
-            table[i] = EDGE_CNE
-        elif se:
-            table[i] = EDGE_CSE
-        elif sw:
-            table[i] = EDGE_CSW
+        diag_count = int(nw) + int(ne) + int(sw) + int(se)
+        if diag_count == 1:
+            if nw:
+                table[i] = EDGE_CNW
+            elif ne:
+                table[i] = EDGE_CNE
+            elif sw:
+                table[i] = EDGE_CSW
+            else:
+                table[i] = EDGE_CSE
+        elif diag_count == 2:
+            if nw and ne:
+                table[i] = EDGE_N
+            elif sw and se:
+                table[i] = EDGE_S
+            elif nw and sw:
+                table[i] = EDGE_W
+            elif ne and se:
+                table[i] = EDGE_E
+            else:
+                table[i] = EDGE_CENTER
         else:
             table[i] = EDGE_CENTER
 
     return table
 
 
-def emit_hex_array(symbol: str, table: list[int]) -> str:
+def emit_hex_array(
+    symbol: str,
+    table: list[int],
+    header_comment: str = "// AUTO-GENERATED from wx RME reference logic - DO NOT EDIT MANUALLY",
+) -> str:
     lines = [
-        "// AUTO-GENERATED from wx RME reference logic - DO NOT EDIT MANUALLY",
+        header_comment,
         "// Generated by tools/generate_lookup_tables.py",
         "",
         f"static constexpr std::array<uint32_t, {len(table)}> {symbol} = {{{{",
@@ -375,7 +362,11 @@ def emit_border_table(table: list[int]) -> str:
 
 
 def emit_carpet_table(table: list[int]) -> str:
-    return emit_hex_array("kCarpetLookupTable", table)
+    return emit_hex_array(
+        "kCarpetLookupTable",
+        table,
+        "// AUTO-GENERATED D4-symmetric carpet alignment lookup table - DO NOT EDIT MANUALLY",
+    )
 
 
 def emit_enum_array(enum_type: str, symbol: str, table: list[int]) -> list[str]:

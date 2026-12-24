@@ -4,6 +4,7 @@
  */
 
 #include "CarpetLookupService.h"
+#include <array>
 
 namespace MapEditor {
 namespace Services {
@@ -13,11 +14,12 @@ namespace Brushes {
 
 CarpetLookupService::CarpetLookupService() = default;
 
-uint32_t CarpetLookupService::getCarpetTypes(TileNeighbor neighbors) const noexcept {
+uint32_t CarpetLookupService::getCarpetTypes(
+    TileNeighbor neighbors) const noexcept {
   return kCarpetLookupTable[static_cast<uint8_t>(neighbors)];
 }
 
-std::vector<EdgeType> CarpetLookupService::unpack(uint32_t packed) noexcept {
+std::vector<EdgeType> CarpetLookupService::unpack(uint32_t packed) {
   return ::MapEditor::Brushes::unpackEdgeTypes(packed);
 }
 

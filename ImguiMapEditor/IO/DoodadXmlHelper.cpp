@@ -3,10 +3,10 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "IO/BrushXmlCommon.h"
-#include "IO/BrushXmlReader.h"
 #include <algorithm>
-#include <cctype>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <spdlog/spdlog.h>
 
@@ -14,40 +14,25 @@ namespace MapEditor::IO {
 
 namespace {
 
-bool isValidInteger(std::string_view text) {
-  text = trimAsciiWhitespace(text);
-  if (text.empty()) {
-    return false;
-  }
-  size_t start = 0;
-  if (text[0] == '-' || text[0] == '+') {
-    start = 1;
-    if (text.size() == 1) {
-      return false;
-    }
-  }
-  for (size_t i = start; i < text.size(); ++i) {
-    if (!std::isdigit(static_cast<unsigned char>(text[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-std::optional<int32_t> parseChanceAttribute(const pugi::xml_node &node,
-                                            const std::string &brushName) {
+std::optional<uint32_t> parseChanceAttribute(const pugi::xml_node &node,
+                                             const std::string &brushName) {
   const auto attr = node.attribute("chance");
-  if (!attr || !isValidInteger(attr.value())) {
+  if (!attr) {
     return std::nullopt;
   }
-  int32_t chanceVal = attr.as_int(1);
-  if (chanceVal < 0) {
-    spdlog::warn(
-        "[DoodadXmlHelper] Negative chance '{}' on '{}' clamped to 0",
-        chanceVal, brushName);
-    chanceVal = 0;
+  const auto parsed = parseInteger<int64_t>(attr.value());
+  if (!parsed) {
+    return std::nullopt;
   }
-  return chanceVal;
+  if (*parsed < 0) {
+    spdlog::warn("[DoodadXmlHelper] Negative chance '{}' on '{}' clamped to 0",
+                 *parsed, brushName);
+    return 0u;
+  }
+  if (*parsed > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+    return std::numeric_limits<uint32_t>::max();
+  }
+  return static_cast<uint32_t>(*parsed);
 }
 
 std::optional<uint16_t> parseOptionalSubtype(const pugi::xml_node &itemNode,
@@ -61,11 +46,11 @@ std::optional<uint16_t> parseOptionalSubtype(const pugi::xml_node &itemNode,
   if (!attr) {
     return std::nullopt;
   }
-  const auto parsed = parseInt(trimAsciiWhitespace(attr.value()));
+  const auto parsed = parseInteger<int32_t>(attr.value());
   if (!parsed || *parsed < 0) {
-    spdlog::warn(
-        "[DoodadXmlHelper] Invalid {} '{}' on item under '{}'; using item default",
-        attrName, attr.value(), brushName);
+    spdlog::warn("[DoodadXmlHelper] Invalid {} '{}' on item under '{}'; using "
+                 "item default",
+                 attrName, attr.value(), brushName);
     return std::nullopt;
   }
   return static_cast<uint16_t>(std::clamp(*parsed, 0, 65535));
@@ -80,23 +65,26 @@ bool parseCompositeTile(const pugi::xml_node &tileNode,
   if (!xAttr || !yAttr) {
     return false;
   }
-  if (!isValidInteger(xAttr.value()) || !isValidInteger(yAttr.value())) {
+  const auto dx = parseInteger<int32_t>(xAttr.value());
+  const auto dy = parseInteger<int32_t>(yAttr.value());
+  if (!dx || !dy) {
     return false;
   }
-  if (zAttr && !isValidInteger(zAttr.value())) {
+  int32_t dz = 0;
+  if (zAttr) {
+    const auto parsedZ = parseInteger<int32_t>(zAttr.value());
+    if (!parsedZ) {
+      return false;
+    }
+    dz = *parsedZ;
+  }
+
+  if (*dx < -32 || *dx > 32 || *dy < -32 || *dy > 32 || dz < -15 || dz > 15) {
     return false;
   }
 
-  const int32_t dx = xAttr.as_int();
-  const int32_t dy = yAttr.as_int();
-  const int32_t dz = zAttr ? zAttr.as_int() : 0;
-
-  if (dx < -32 || dx > 32 || dy < -32 || dy > 32 || dz < -15 || dz > 15) {
-    return false;
-  }
-
-  offset.dx = dx;
-  offset.dy = dy;
+  offset.dx = *dx;
+  offset.dy = *dy;
   offset.dz = dz;
   return true;
 }
@@ -110,9 +98,9 @@ Brushes::CompositeItem parseCompositeNode(const pugi::xml_node &compositeNode,
     }
     Brushes::CompositeItem::TileOffset offset;
     if (!parseCompositeTile(tileNode, offset)) {
-      spdlog::warn(
-          "[DoodadXmlHelper] Skipping malformed or out-of-range tile in composite under '{}'",
-          brushName);
+      spdlog::warn("[DoodadXmlHelper] Skipping malformed or out-of-range tile "
+                   "in composite under '{}'",
+                   brushName);
       continue;
     }
 
@@ -151,25 +139,23 @@ std::string resolveUniqueDoodadName(const std::string &baseName,
 
 } // namespace
 
-void parseDoodadBrush(const pugi::xml_node &node,
-                      const std::string &name,
-                      uint32_t lookId,
-                      const std::filesystem::path &sourceFile,
+bool parseDoodadBrush(const pugi::xml_node &node, const std::string &name,
+                      uint32_t lookId, const std::filesystem::path &sourceFile,
                       Brushes::BrushRegistry &brushRegistry) {
   std::string effectiveName = name;
   if (Brushes::IBrush *existing = brushRegistry.getBrush(name);
       existing && existing->getType() != Brushes::BrushType::Placeholder) {
     if (existing->getType() != Brushes::BrushType::Doodad) {
-      spdlog::warn(
-          "[DoodadXmlHelper] Duplicate brush '{}' in '{}' has mismatched type; keeping existing brush",
-          name, sourceFile.filename().string());
-      return;
+      spdlog::warn("[DoodadXmlHelper] Duplicate brush '{}' in '{}' has "
+                   "mismatched type; keeping existing brush",
+                   name, sourceFile.filename().string());
+      return false;
     }
     effectiveName = resolveUniqueDoodadName(name, brushRegistry);
     brushRegistry.registerDuplicateBrushAlias(name, effectiveName);
-    spdlog::warn(
-        "[DoodadXmlHelper] Duplicate doodad brush '{}' in '{}'; registering separately as '{}'",
-        name, sourceFile.filename().string(), effectiveName);
+    spdlog::warn("[DoodadXmlHelper] Duplicate doodad brush '{}' in '{}'; "
+                 "registering separately as '{}'",
+                 name, sourceFile.filename().string(), effectiveName);
   }
 
   auto owned = std::make_unique<Brushes::DoodadBrush>(
@@ -191,9 +177,9 @@ void parseDoodadBrush(const pugi::xml_node &node,
   brush->setOnDuplicate(readBoolAttribute(node, "on_duplicate", false));
 
   if (brush->removesOptionalBorder() && !brush->needsBorderUpdate()) {
-    spdlog::warn(
-        "[DoodadXmlHelper] remove_optional_border on '{}' has no effect without redo_borders/reborder",
-        effectiveName);
+    spdlog::warn("[DoodadXmlHelper] remove_optional_border on '{}' has no "
+                 "effect without redo_borders/reborder",
+                 effectiveName);
   }
 
   if (const auto thicknessAttr = node.attribute("thickness");
@@ -211,16 +197,16 @@ void parseDoodadBrush(const pugi::xml_node &node,
                           Brushes::DoodadAlternative &alternative) {
     const auto chanceOpt = parseChanceAttribute(itemNode, effectiveName);
     if (!chanceOpt) {
-      spdlog::warn(
-          "[DoodadXmlHelper] Missing or malformed chance attribute on item under '{}'",
-          effectiveName);
+      spdlog::warn("[DoodadXmlHelper] Missing or malformed chance attribute on "
+                   "item under '{}'",
+                   effectiveName);
       return;
     }
     const auto itemId = parseItemId(itemNode);
     if (itemId != 0) {
       alternative.addSingleItem({
           .itemId = itemId,
-          .chance = static_cast<uint32_t>(*chanceOpt),
+          .chance = *chanceOpt,
           .subtype = parseOptionalSubtype(itemNode, effectiveName),
       });
     }
@@ -230,14 +216,14 @@ void parseDoodadBrush(const pugi::xml_node &node,
                              Brushes::DoodadAlternative &alternative) {
     const auto chanceOpt = parseChanceAttribute(compositeNode, effectiveName);
     if (!chanceOpt) {
-      spdlog::warn(
-          "[DoodadXmlHelper] Missing or malformed chance attribute on composite under '{}'",
-          effectiveName);
+      spdlog::warn("[DoodadXmlHelper] Missing or malformed chance attribute on "
+                   "composite under '{}'",
+                   effectiveName);
       return;
     }
     auto composite = parseCompositeNode(compositeNode, effectiveName);
     if (!composite.tiles.empty()) {
-      composite.chance = static_cast<uint32_t>(*chanceOpt);
+      composite.chance = *chanceOpt;
       alternative.addComposite(std::move(composite));
     }
   };
@@ -265,6 +251,7 @@ void parseDoodadBrush(const pugi::xml_node &node,
     flushCurrent();
   };
   parseAlternativeContainer(node);
+  return true;
 }
 
 } // namespace MapEditor::IO

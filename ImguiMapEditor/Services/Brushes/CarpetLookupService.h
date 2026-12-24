@@ -5,7 +5,7 @@
  */
 
 #include "Brushes/Enums/BrushEnums.h"
-#include <array>
+#include <cstdint>
 #include <vector>
 
 namespace MapEditor {
@@ -24,7 +24,8 @@ public:
   CarpetLookupService();
 
   /**
-   * Get packed edge types for neighbor configuration.
+   * Get packed edge types for neighbor configuration using the canonical
+   * D4-symmetric 256-entry carpet alignment table.
    * @param neighbors 8-bit TileNeighbor bitmask
    * @return Packed edge types (same format as BorderLookupService)
    */
@@ -33,8 +34,7 @@ public:
   /**
    * Unpack edge types from packed value.
    */
-  static std::vector<EdgeType> unpack(uint32_t packed) noexcept;
-
+  [[nodiscard]] static std::vector<EdgeType> unpack(uint32_t packed);
 };
 
 } // namespace Brushes

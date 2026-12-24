@@ -1,18 +1,44 @@
 /**
  * @file BrushEnums.cpp
- * @brief Implementation of XML string ↔ enum conversion functions.
+ * @brief Implementation of XML string <-> enum conversion functions.
  */
 
 #include "BrushEnums.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <spdlog/spdlog.h>
+#include <string_view>
+#include <utility>
 
 namespace MapEditor::Brushes {
 
-// ═══════════════════════════════════════════════════════════════════════════
+namespace {
+
+template <typename EnumT, size_t N>
+std::optional<EnumT> lookupSortedAsciiIgnoreCase(
+    const std::array<std::pair<std::string_view, EnumT>, N> &table,
+    std::string_view name) noexcept {
+  std::array<char, 32> lowerBuf{};
+  std::string_view lowered;
+  if (!Utils::toLowerAsciiInto(name, lowerBuf, lowered)) {
+    return std::nullopt;
+  }
+  const auto it = std::lower_bound(
+      table.begin(), table.end(), lowered,
+      [](const auto &entry, std::string_view key) { return entry.first < key; });
+  if (it != table.end() && it->first == lowered) {
+    return it->second;
+  }
+  return std::nullopt;
+}
+
+} // namespace
+
+// ============================================================================
 // EdgeType Conversions
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 
 EdgeType parseEdgeName(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, EdgeType>, 13> kMap = {{
@@ -30,16 +56,16 @@ EdgeType parseEdgeName(std::string_view name) {
       {"s", EdgeType::S},
       {"w", EdgeType::W},
   }};
-  auto it = std::lower_bound(kMap.begin(), kMap.end(), name,
-      [](const auto& entry, std::string_view key) { return entry.first < key; });
-  if (it != kMap.end() && it->first == name) return it->second;
+  if (const auto match = lookupSortedAsciiIgnoreCase(kMap, name)) {
+    return *match;
+  }
   spdlog::warn("[BrushEnums] Unknown edge name: {}", name);
   return EdgeType::None;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 // TableAlign Conversions
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 
 std::optional<TableAlign> tryParseTableAlign(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, TableAlign>, 7> kMap = {{
@@ -51,9 +77,9 @@ std::optional<TableAlign> tryParseTableAlign(std::string_view name) {
       {"vertical", TableAlign::Vertical},
       {"west", TableAlign::West},
   }};
-  auto it = std::lower_bound(kMap.begin(), kMap.end(), name,
-      [](const auto& entry, std::string_view key) { return entry.first < key; });
-  if (it != kMap.end() && it->first == name) return it->second;
+  if (const auto match = lookupSortedAsciiIgnoreCase(kMap, name)) {
+    return *match;
+  }
   spdlog::warn("[BrushEnums] Unknown table align: {}", name);
   return std::nullopt;
 }
@@ -62,35 +88,32 @@ TableAlign parseTableAlign(std::string_view name) {
   return tryParseTableAlign(name).value_or(TableAlign::Alone);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 // WallAlign Conversions (handles spaced strings like "east T")
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 
 std::optional<WallAlign> tryParseWallType(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, WallAlign>, 18> kMap = {{
       {"corner", WallAlign::Corner},
-      {"east T", WallAlign::EastT},
       {"east end", WallAlign::EastEnd},
+      {"east t", WallAlign::EastT},
       {"horizontal", WallAlign::Horizontal},
       {"intersection", WallAlign::Intersection},
-      {"north T", WallAlign::NorthT},
       {"north end", WallAlign::NorthEnd},
+      {"north t", WallAlign::NorthT},
       {"northeast diagonal", WallAlign::NortheastDiagonal},
       {"northwest diagonal", WallAlign::NorthwestDiagonal},
       {"pole", WallAlign::Pole},
-      {"south T", WallAlign::SouthT},
       {"south end", WallAlign::SouthEnd},
+      {"south t", WallAlign::SouthT},
       {"southeast diagonal", WallAlign::SoutheastDiagonal},
       {"southwest diagonal", WallAlign::SouthwestDiagonal},
       {"untouchable", WallAlign::Untouchable},
       {"vertical", WallAlign::Vertical},
-      {"west T", WallAlign::WestT},
       {"west end", WallAlign::WestEnd},
+      {"west t", WallAlign::WestT},
   }};
-  auto it = std::lower_bound(kMap.begin(), kMap.end(), name,
-      [](const auto& entry, std::string_view key) { return entry.first < key; });
-  if (it != kMap.end() && it->first == name) return it->second;
-  return std::nullopt;
+  return lookupSortedAsciiIgnoreCase(kMap, name);
 }
 
 WallAlign parseWallType(std::string_view name) {
@@ -101,9 +124,9 @@ WallAlign parseWallType(std::string_view name) {
   return WallAlign::Pole;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 // DoorType Conversions
-// ═══════════════════════════════════════════════════════════════════════════
+// ============================================================================
 
 DoorType parseDoorType(std::string_view name) {
   static constexpr std::array<std::pair<std::string_view, DoorType>, 9> kMap = {{
@@ -117,9 +140,9 @@ DoorType parseDoorType(std::string_view name) {
       {"quest", DoorType::Quest},
       {"window", DoorType::Window},
   }};
-  auto it = std::lower_bound(kMap.begin(), kMap.end(), name,
-      [](const auto& entry, std::string_view key) { return entry.first < key; });
-  if (it != kMap.end() && it->first == name) return it->second;
+  if (const auto match = lookupSortedAsciiIgnoreCase(kMap, name)) {
+    return *match;
+  }
   spdlog::warn("[BrushEnums] Unknown door type: {}", name);
   return DoorType::Undefined;
 }

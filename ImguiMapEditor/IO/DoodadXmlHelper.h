@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <pugixml.hpp>
 #include <string>
@@ -10,10 +11,8 @@ class BrushRegistry;
 
 namespace MapEditor::IO {
 
-void parseDoodadBrush(const pugi::xml_node &node,
-                      const std::string &name,
-                      uint32_t lookId,
-                      const std::filesystem::path &sourceFile,
+bool parseDoodadBrush(const pugi::xml_node &node, const std::string &name,
+                      uint32_t lookId, const std::filesystem::path &sourceFile,
                       Brushes::BrushRegistry &brushRegistry);
 
 } // namespace MapEditor::IO

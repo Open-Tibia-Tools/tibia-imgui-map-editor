@@ -5,31 +5,16 @@
 
 #include "BrushXmlReader.h"
 
-#include "../Brushes/BrushRegistry.h"
-#include "../Brushes/Behaviors/WeightedSelection.h"
-#include "../Brushes/Types/CarpetBrush.h"
-#include "../Brushes/Types/DoodadBrush.h"
-#include "../Brushes/Types/GroundBrush.h"
-#include "../Brushes/Types/WallDecorationBrush.h"
-#include "../Brushes/Types/TableBrush.h"
-#include "../Brushes/Types/WallBrush.h"
-#include "DoodadXmlHelper.h"
-
+#include "BrushXmlCommon.h"
 #include "XmlUtils.h"
-#include <algorithm>
-#include <charconv>
-#include <optional>
+#include <filesystem>
 #include <spdlog/spdlog.h>
-#include <system_error>
+#include <string>
 #include <string_view>
-
-#include "BrushXmlReaderHelpers.h"
 
 namespace MapEditor::IO {
 
 namespace fs = std::filesystem;
-using namespace Brushes;
-
 
 BrushXmlReader::BrushXmlReader(Dependencies deps) : deps_(std::move(deps)) {}
 
@@ -58,8 +43,8 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
 
   lastLoadCount_ = 0;
   parseBrushesRoot(root, path);
-  spdlog::info("[BrushXmlReader] Loaded {} brushes from {}",
-               lastLoadCount_, path.filename().string());
+  spdlog::info("[BrushXmlReader] Loaded {} brushes from {}", lastLoadCount_,
+               path.filename().string());
   return true;
 }
 
@@ -82,8 +67,12 @@ void BrushXmlReader::parseBrushesRoot(const pugi::xml_node &root,
                                       const fs::path &sourceFile) {
   for (const auto child : root.children()) {
     const std::string_view nodeName = child.name();
-    if (nodeName == "brush" || nodeName == "ground" || nodeName == "wall" ||
-        nodeName == "doodad" || nodeName == "table" || nodeName == "carpet") {
+    if (equalsIgnoreCaseAscii(nodeName, "brush") ||
+        equalsIgnoreCaseAscii(nodeName, "ground") ||
+        equalsIgnoreCaseAscii(nodeName, "wall") ||
+        equalsIgnoreCaseAscii(nodeName, "doodad") ||
+        equalsIgnoreCaseAscii(nodeName, "table") ||
+        equalsIgnoreCaseAscii(nodeName, "carpet")) {
       parseBrush(child, sourceFile);
     }
   }
@@ -107,7 +96,7 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
     typeStr = node.name();
   }
 
-  const uint32_t lookId = node.attribute("server_lookid").as_uint(0);
+  const uint32_t lookId = parseItemIdAttribute(node, "server_lookid");
 
   if (equalsIgnoreCaseAscii(typeStr, "ground") ||
       equalsIgnoreCaseAscii(typeStr, "border")) {
@@ -125,10 +114,7 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
   } else {
     spdlog::debug("[BrushXmlReader] Unsupported brush type '{}' for '{}'",
                   typeStr, name);
-    return;
   }
-
-  ++lastLoadCount_;
 }
 
 } // namespace MapEditor::IO
