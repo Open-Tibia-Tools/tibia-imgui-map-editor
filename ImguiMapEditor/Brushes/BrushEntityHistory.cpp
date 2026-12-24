@@ -164,7 +164,6 @@ void BrushController::resetMapScopedBrushState() {
     sel->waypointName.reset();
     sel->zoneId.reset();
   };
-  scrubSelection(previousBrushSelection_);
   scrubSelection(lastBrushSelection_);
 
   if (wasTownTemple) {
@@ -209,6 +208,16 @@ void BrushController::saveMapScopedBrushState(
 
 void BrushController::restoreMapScopedBrushState(
     const Domain::MapBrushSessionState &state, const Domain::ChunkedMap *map) {
+  struct ScopedBoolGuard {
+    bool &flag;
+    bool prev;
+    explicit ScopedBoolGuard(bool &f) noexcept : flag(f), prev(f) {
+      flag = true;
+    }
+    ~ScopedBoolGuard() noexcept { flag = prev; }
+  };
+  const ScopedBoolGuard suppressActivation{suppressBrushActivatedCallback_};
+
   const bool wasMapScoped =
       currentBrush_ == &houseBrush_ || currentBrush_ == &houseExitBrush_ ||
       currentBrush_ == &waypointBrush_ || currentBrush_ == &zoneBrush_ ||

@@ -124,7 +124,8 @@ bool BrushController::setActiveTool(Core::CanvasBaseTool tool) {
   if (currentBrush_ == &townTempleBrush_) {
     return false;
   }
-  if (!currentBrush_ && !restoreLastBrush()) {
+  if (!currentBrush_ &&
+      !restoreLastBrushForTool(Core::CanvasBaseTool::Bucket)) {
     return false;
   }
   if (currentBrush_ == &townTempleBrush_) {
@@ -148,10 +149,14 @@ bool BrushController::toggleBucketMode(bool ignoreCtrlUntilReleased) {
     return false;
   }
   bucketHoldActive_ = false;
-  if (!currentBrush_ && !restoreLastBrush()) {
+  if (!map_) {
     return false;
   }
-  if (!map_ || currentBrush_ == &townTempleBrush_) {
+  if (!currentBrush_ &&
+      !restoreLastBrushForTool(Core::CanvasBaseTool::Bucket)) {
+    return false;
+  }
+  if (currentBrush_ == &townTempleBrush_) {
     return false;
   }
   cancelWallPushPullStroke();
@@ -177,11 +182,13 @@ bool BrushController::beginBucketHold() {
   }
   const Core::CanvasBaseTool prevTool = activeTool_;
   const Core::CanvasBaseTool prevLastTool = lastPaintOrBucketTool_;
-  if (!currentBrush_ && !restoreLastBrush()) {
+  if (!currentBrush_ &&
+      !restoreLastBrushForTool(Core::CanvasBaseTool::Bucket)) {
     return false;
   }
   lastPaintOrBucketTool_ = prevLastTool;
   if (currentBrush_ == &townTempleBrush_) {
+    activeTool_ = prevTool;
     return false;
   }
   cancelWallPushPullStroke();

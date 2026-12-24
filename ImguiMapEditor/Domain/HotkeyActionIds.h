@@ -74,7 +74,6 @@ inline constexpr const char* SHOW_WAYPOINTS       = "SHOW_WAYPOINTS";
 
 // Brush actions
 inline constexpr const char* BRUSH_TOGGLE_SELECTION_TOOL = "BRUSH_TOGGLE_SELECTION_TOOL";
-inline constexpr const char* BRUSH_RESTORE_LAST          = "BRUSH_RESTORE_LAST";
 inline constexpr const char* BRUSH_VARIATION_PREV        = "BRUSH_VARIATION_PREV";
 inline constexpr const char* BRUSH_VARIATION_NEXT        = "BRUSH_VARIATION_NEXT";
 inline constexpr const char* TOGGLE_AUTOBORDER           = "TOGGLE_AUTOBORDER";

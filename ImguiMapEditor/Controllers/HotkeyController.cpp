@@ -34,7 +34,6 @@ namespace AppLogic {
 namespace {
 
 constexpr std::string_view kBrushToggleSelectionAction{"BRUSH_TOGGLE_SELECTION_TOOL"};
-constexpr std::string_view kBrushRestoreAction{"BRUSH_RESTORE_LAST"};
 constexpr std::string_view kBrushVariationPrevAction{"BRUSH_VARIATION_PREV"};
 constexpr std::string_view kBrushVariationNextAction{"BRUSH_VARIATION_NEXT"};
 constexpr std::string_view kToggleAutoborderAction{"TOGGLE_AUTOBORDER"};
@@ -230,13 +229,11 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
     constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
     const int primary_mods = mods & kPrimaryMods;
     if ((key == GLFW_KEY_Z || key == GLFW_KEY_X) && primary_mods == GLFW_MOD_SHIFT &&
-        brush_controller_ && brush_controller_->getCurrentBrush() &&
+        brush_controller_ && !brush_controller_->isBucketModeActive() &&
+        brush_controller_->getCurrentBrush() &&
         brush_controller_->getCurrentBrush()->getType() == Brushes::BrushType::Doodad) {
-        auto *session = tab_manager_.getActiveSession();
-        if (!session || session->getSelectionService().isEmpty()) {
-            brush_controller_->cycleDoodadVariantInPlace(key == GLFW_KEY_Z ? -1 : 1);
-            return;
-        }
+        brush_controller_->cycleDoodadVariantInPlace(key == GLFW_KEY_Z ? -1 : 1);
+        return;
     }
     if (key == GLFW_KEY_SPACE && (primary_mods & GLFW_MOD_CONTROL) != 0) {
         return;
@@ -271,10 +268,6 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
 
     if (action == kBrushToggleSelectionAction) {
         brush_controller_->toggleSelectionTool();
-        return true;
-    }
-    if (action == kBrushRestoreAction) {
-        brush_controller_->restoreLastBrush();
         return true;
     }
     if (action == kToggleAutoborderAction) {
@@ -384,22 +377,27 @@ bool HotkeyController::handleBookmarkRecall(size_t slot) {
 
 bool HotkeyController::handleRotationOrVariation(bool backwards) {
     auto *session = tab_manager_.getActiveSession();
-    if (session && !session->getSelectionService().isEmpty()) {
-        SelectionActions::rotateSelection(*session, !backwards);
-        return true;
-    }
 
-    if (brush_controller_ && brush_controller_->stepPreviewSeed(backwards ? -1 : 1)) {
-        return true;
-    }
+    const bool in_paint_mode =
+        brush_controller_ && brush_controller_->hasBrush() &&
+        !brush_controller_->isBucketModeActive();
 
-    if (brush_controller_ && brush_controller_->hasBrush()) {
+    if (in_paint_mode) {
+        if (brush_controller_->stepPreviewSeed(backwards ? -1 : 1)) {
+            return true;
+        }
+
         if (const auto *brush = brush_controller_->getCurrentBrush();
             brush && (brush->supportsUnboundedVariation() ||
                       brush->getMaxVariation() > 1)) {
             brush_controller_->cycleBrushVariation(backwards ? -1 : 1);
             return true;
         }
+    }
+
+    if (session && !session->getSelectionService().isEmpty()) {
+        SelectionActions::rotateSelection(*session, !backwards);
+        return true;
     }
 
     if (map_panel_ && map_panel_->isViewportHovered() && brush_controller_) {

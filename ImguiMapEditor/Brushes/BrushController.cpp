@@ -49,7 +49,6 @@ void BrushController::setBrushRegistry(BrushRegistry *registry) {
   doodadSeedHistories_.clear();
   doodadSeedRegistryClearEpoch_ = registry_ ? registry_->getClearEpoch() : 0;
   lastBrushSelection_.reset();
-  previousBrushSelection_.reset();
   townTempleReturnSelection_.reset();
   lastBrushRegistryClearEpoch_ = doodadSeedRegistryClearEpoch_;
   if (!registry_) {
@@ -124,11 +123,6 @@ void BrushController::setBrush(IBrush *brush) {
         currentBrush_ ? std::optional(captureCurrentSelection()) : std::nullopt;
   }
 
-  if (currentBrush_ && currentBrush_ != brush &&
-      currentBrush_ != &townTempleBrush_) {
-    previousBrushSelection_ = captureCurrentSelection();
-  }
-
   currentBrush_ = brush;
   currentBrushName_ = brush->getName();
   if (auto *creatureBrush = dynamic_cast<CreatureBrush *>(currentBrush_)) {
@@ -166,7 +160,7 @@ void BrushController::setBrush(IBrush *brush) {
 
   refreshPreviewProvider();
 
-  if (onBrushActivated_) {
+  if (onBrushActivated_ && !suppressBrushActivatedCallback_) {
     onBrushActivated_();
   }
 
@@ -287,13 +281,29 @@ void BrushController::clearBrush() {
 }
 
 bool BrushController::restoreLastBrush() {
-  if (hasBrush()) {
-    return previousBrushSelection_.has_value() &&
-           applyResolvedSelection(*previousBrushSelection_);
-  }
   if (!canRestoreLastBrush()) {
     lastBrushSelection_.reset();
     return false;
+  }
+  return applyResolvedSelection(*lastBrushSelection_);
+}
+
+bool BrushController::restoreLastBrushForTool(Core::CanvasBaseTool targetTool) {
+  if (!canRestoreLastBrush()) {
+    lastBrushSelection_.reset();
+    return false;
+  }
+  if (targetTool == Core::CanvasBaseTool::Bucket) {
+    if (lastBrushSelection_->brush == &townTempleBrush_) {
+      return false;
+    }
+    const auto prevTool = activeTool_;
+    activeTool_ = Core::CanvasBaseTool::Bucket;
+    if (!applyResolvedSelection(*lastBrushSelection_)) {
+      activeTool_ = prevTool;
+      return false;
+    }
+    return true;
   }
   return applyResolvedSelection(*lastBrushSelection_);
 }
@@ -305,7 +315,7 @@ bool BrushController::toggleSelectionTool() {
   }
 
   const auto resumeTool = lastPaintOrBucketTool_;
-  if (!restoreLastBrush()) {
+  if (!restoreLastBrushForTool(resumeTool)) {
     return false;
   }
   if (resumeTool == Core::CanvasBaseTool::Bucket) {

@@ -102,7 +102,6 @@ public:
   void saveMapScopedBrushState(Domain::MapBrushSessionState &out) const;
   void restoreMapScopedBrushState(const Domain::MapBrushSessionState &state,
                                   const Domain::ChunkedMap *map);
-  bool restoreLastBrush();
   bool toggleSelectionTool();
   bool canRotateItemAt(const Domain::Position &pos,
                        const Domain::Item *preferredItem = nullptr) const;
@@ -142,6 +141,10 @@ public:
                          const Domain::Item *preferredItem = nullptr) const {
     return resolveBrushFromTile(tile, mode, preferredItem).has_value();
   }
+  /** Resolve all GroundBrush candidates associated with a tile (ground + borders). */
+  [[nodiscard]] std::vector<IBrush *>
+  resolveGroundBrushesFromTile(const Domain::Tile &tile,
+                               const Domain::Item *preferredItem = nullptr) const;
   /** Get the current brush item ID (for RAW brush compatibility). */
   std::optional<uint32_t> getCurrentItemId() const;
 
@@ -328,6 +331,7 @@ private:
 
   // Callback when brush is activated
   OnBrushActivatedCallback onBrushActivated_;
+  bool suppressBrushActivatedCallback_ = false;
   TilesMutatedCallback onTilesMutated_;
 
   // Preview service for brush preview updates
@@ -429,12 +433,13 @@ private:
       std::optional<Domain::Position> anchorPos = std::nullopt);
   void eraseRecordedPosition(const Domain::Position &pos);
   bool eraseRecordedPositions(std::span<const Domain::Position> positions);
-  void populateCarpetStackScope(
+  void populateStrokeScope(
+      Services::Autoborder::PlacementIntent &intent) const;
+  [[nodiscard]] bool applyStructureProtectionFilter(
       Services::Autoborder::PlacementIntent &intent) const;
   void applyWallLikeBatch(std::vector<Domain::Position> batch,
-                          const Domain::Position &anchor, bool isCarpetDraw,
-                          bool protectWalls, bool protectMountains,
-                          uint32_t previewSeed);
+                          const Domain::Position &anchor, bool protectWalls,
+                          bool protectMountains, uint32_t previewSeed);
   [[nodiscard]] uint32_t buildDirectDrawSeed(
       const Services::Autoborder::PlacementIntent &intent) const noexcept;
   bool applyDirectDrawBatch(Services::Autoborder::PlacementIntent &intent);
@@ -481,9 +486,9 @@ private:
   void resetStrokeState();
   [[nodiscard]] ResolvedBrushSelection captureCurrentSelection() const;
   bool applyResolvedSelection(const ResolvedBrushSelection &selection);
+  bool restoreLastBrush();
   DoorBrush *getDoorBrushForType(DoorType type) const;
   std::optional<ResolvedBrushSelection> lastBrushSelection_;
-  std::optional<ResolvedBrushSelection> previousBrushSelection_;
   std::optional<ResolvedBrushSelection> townTempleReturnSelection_;
   uint64_t lastBrushRegistryClearEpoch_ = 0;
   uint64_t settingsListenerId_ = 0;
@@ -503,6 +508,9 @@ private:
   std::optional<ResolvedBrushSelection>
   selectDoorBrush(const Domain::Tile &tile,
                   const Domain::Item *preferredItem) const;
+  std::optional<ResolvedBrushSelection>
+  selectBorderBrush(const Domain::Tile &tile,
+                    const Domain::Item *preferredItem) const;
   std::optional<ResolvedBrushSelection>
   selectGroundBrush(const Domain::Tile &tile) const;
   std::optional<ResolvedBrushSelection>
@@ -551,6 +559,7 @@ private:
   void cancelWallPushPullStroke();
   void refreshActiveWallPushPullPreview();
   const Services::Map::Fill::FillStrategyRegistry &ensureFillRegistry() const;
+  bool restoreLastBrushForTool(Core::CanvasBaseTool targetTool);
   Core::CanvasBaseTool activeTool_ = Core::CanvasBaseTool::Select;
   Core::CanvasBaseTool lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
   bool bucketHoldActive_ = false;

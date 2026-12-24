@@ -243,6 +243,10 @@ bool HotkeyTomlReader::load(const std::filesystem::path& path, Domain::HotkeyBin
                     }
                 }
 
+                if (binding.action_id == "BRUSH_RESTORE_LAST") {
+                    continue;
+                }
+
                 if (binding.action_id == "SHOW_SHADE" &&
                     binding.key == GLFW_KEY_Q && binding.mods == 0) {
                     binding.key = GLFW_KEY_F9;

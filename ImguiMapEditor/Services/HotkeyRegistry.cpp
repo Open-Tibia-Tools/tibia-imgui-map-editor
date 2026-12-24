@@ -97,6 +97,11 @@ std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding)
 
 namespace {
 
+void stripRetiredBindings(Domain::HotkeyBindingMap &bindings) {
+    bindings.erase("BRUSH_REFRESH_CURRENT");
+    bindings.erase("BRUSH_RESTORE_LAST");
+}
+
 void mergeMissingBindings(HotkeyRegistry &registry,
                           const HotkeyRegistry &defaults) {
     for (const auto &[action_id, binding] : defaults.getAllBindings()) {
@@ -163,8 +168,8 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
 
     // Brush actions
     // BRUSH_REFRESH_CURRENT (Ctrl+Space) intentionally removed per user feedback
+    // BRUSH_RESTORE_LAST (Q) intentionally removed per user feedback
     registry.registerBinding({BRUSH_TOGGLE_SELECTION_TOOL, GLFW_KEY_SPACE, 0, "brush"});
-    registry.registerBinding({BRUSH_RESTORE_LAST, GLFW_KEY_Q, 0, "brush"});
     registry.registerBinding({BRUSH_VARIATION_PREV, GLFW_KEY_Z, 0, "brush"});
     registry.registerBinding({BRUSH_VARIATION_NEXT, GLFW_KEY_X, 0, "brush"});
     registry.registerBinding({TOGGLE_AUTOBORDER, GLFW_KEY_A, 0, "brush"});
@@ -221,7 +226,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
-            registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
+            stripRetiredBindings(registry.bindings_);
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -233,7 +238,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
-            registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
+            stripRetiredBindings(registry.bindings_);
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -254,7 +259,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::strin
         if (std::filesystem::exists(path, ec) && !ec) {
             HotkeyRegistry registry;
             if (IO::HotkeyTomlReader::load(path, registry.bindings_)) {
-                registry.bindings_.erase("BRUSH_REFRESH_CURRENT");
+                stripRetiredBindings(registry.bindings_);
                 mergeMissingBindings(registry, createDefaults());
                 return registry;
             }
