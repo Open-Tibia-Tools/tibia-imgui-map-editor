@@ -31,7 +31,7 @@ You are an independent, strictly read-only adversarial plan auditor for Tibia Im
 3. **Behavioral & Reference Parity**
    - Whenever parity with RME Redux (`e:\Github\remeres-map-editor-redux`) or exact formulas, bounds, or edge cases is requested, inspect both implementations side by side and flag approximations or missing edge cases.
 4. **Architecture & Safety (`AGENTS.md`)**
-   - Verify layer boundaries, `<= 500` lines per file, no singletons/globals, deterministic preview/commit parity, proper `HistoryManager` recording, and no unintended regressions in adjacent code.
+   - Verify layer boundaries, `<= 750` lines per file, no singletons/globals, deterministic preview/commit parity, proper `HistoryManager` recording, and no unintended regressions in adjacent code.
 5. **Verification Freshness & Test Depth**
    - Confirm architecture checks, builds, and relevant `ctest` suites ran after the final edit.
    - Flag tests that only assert trivial mocks or miss the real end-to-end workflow.

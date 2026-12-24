@@ -3,11 +3,13 @@
 #include <filesystem>
 #include <format>
 #include <stdexcept>
+#include <system_error>
 #include <vector>
 #include <spdlog/spdlog.h>
 #include <stb_image.h>
 
 #include "Rendering/Core/Texture.h"
+#include "Services/StoragePaths.h"
 
 namespace MapEditor::UI {
 
@@ -88,6 +90,50 @@ void makeBackgroundTransparent(unsigned char *data, int width, int height) {
   }
 }
 
+std::vector<std::filesystem::path> buildAssetDirCandidates(
+    const std::filesystem::path &requestedDir) {
+  std::vector<std::filesystem::path> candidates;
+  const auto exeDir = Services::StoragePaths::getExecutableDir();
+  std::error_code ec;
+  const auto cwd = std::filesystem::current_path(ec);
+  const auto safeCwd = ec ? std::filesystem::path{} : cwd;
+
+  if (!exeDir.empty()) {
+    candidates.push_back(exeDir / requestedDir);
+  }
+  candidates.push_back(requestedDir);
+  if (!exeDir.empty()) {
+    candidates.push_back(exeDir / ".." / requestedDir);
+    candidates.push_back(exeDir / ".." / ".." / requestedDir);
+  }
+  if (!safeCwd.empty()) {
+    candidates.push_back(safeCwd / "assets" / "png");
+    candidates.push_back(safeCwd / ".." / "assets" / "png");
+    candidates.push_back(safeCwd / ".." / ".." / "assets" / "png");
+  }
+  return candidates;
+}
+
+std::filesystem::path resolveAssetsDirectory(
+    const std::filesystem::path &requestedDir,
+    const std::vector<std::filesystem::path> &candidates) {
+  std::error_code ec;
+  if (requestedDir.is_absolute()) {
+    if (std::filesystem::is_directory(requestedDir, ec) && !ec) {
+      return requestedDir.lexically_normal();
+    }
+    return requestedDir;
+  }
+
+  for (const auto &candidate : candidates) {
+    ec.clear();
+    if (!candidate.empty() && std::filesystem::is_directory(candidate, ec) && !ec) {
+      return candidate.lexically_normal();
+    }
+  }
+  return requestedDir;
+}
+
 } // namespace
 
 IconTextureCache::~IconTextureCache() = default;
@@ -117,25 +163,38 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       "rectangular_2", "rectangular_3", "rectangular_4", "rectangular_5",
       "rectangular_6", "rectangular_7"};
 
-  std::filesystem::path baseDir(assetsDir);
-  spdlog::info("[IconTextureCache] Loading assets from: {}", std::filesystem::absolute(baseDir).string());
+  const std::filesystem::path requestedDir(assetsDir);
+  const std::vector<std::filesystem::path> fallbackDirs =
+      buildAssetDirCandidates(requestedDir);
+  const std::filesystem::path resolvedDir =
+      resolveAssetsDirectory(requestedDir, fallbackDirs);
+  spdlog::info("[IconTextureCache] Loading assets from: {}", resolvedDir.string());
 
   auto loadIcon = [&](const std::string &iconName, bool required) {
     const std::string filename = iconName + ".png";
-    std::filesystem::path iconPath = baseDir / filename;
+    std::error_code ec;
+    std::filesystem::path iconPath = resolvedDir / filename;
 
-    // Support fallback to relative path if executed from build directory
-    if (!std::filesystem::exists(iconPath)) {
-      iconPath = std::filesystem::current_path() / "assets" / "png" / filename;
-    }
-    if (!std::filesystem::exists(iconPath)) {
-      iconPath = std::filesystem::current_path() / ".." / "assets" / "png" / filename;
+    if (!std::filesystem::is_regular_file(iconPath, ec) || ec) {
+      iconPath.clear();
+      for (const auto &dir : fallbackDirs) {
+        if (dir.empty()) {
+          continue;
+        }
+        const auto candidate = dir / filename;
+        ec.clear();
+        if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
+          iconPath = candidate.lexically_normal();
+          break;
+        }
+      }
     }
 
-    if (!std::filesystem::exists(iconPath)) {
+    if (iconPath.empty()) {
       if (required) {
         throw std::runtime_error(std::format(
-            "[IconTextureCache] Required icon asset not found: {}", filename));
+            "[IconTextureCache] Required icon asset not found: {} (searched from: {})",
+            filename, resolvedDir.string()));
       }
       spdlog::warn("[IconTextureCache] Optional icon asset not found: {}", filename);
       return;

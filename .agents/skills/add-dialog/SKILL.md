@@ -17,7 +17,7 @@ description: >-
      - Use ASCII `-`, `|`, `...` or `ICON_FA_*` icons instead of typographic Unicode glyphs (`—`, `–`, `·`, `…`, `•`) so `?` never appears under fallback fonts.
    - **Toolbar button labeling**: compact panel header toolbars and inline field action buttons use uniform square icon-only buttons (`ICON_FA_*`) with descriptive tooltips on hover (`ImGuiHoveredFlags_AllowWhenDisabled`); top-level window / Startup primary command bars with ample space use **Icon + Text** buttons.
    - **Global editor typography standard**: use **`Verdana`** as the single font family everywhere (never mix font families; ImGui default is only the headless CI fallback if `verdana.ttf` is absent), with at most **3 font sizes** differing by at most 2 pt from default (`Small = Base - 2`, `Body = Base` for all readable text/menus/toolbars/buttons/tables/inputs, `Title = Base + 2` for rare primary titles only). Use `UI/Core/Typography.h` (`Typography::ScopedFont`) tied to the single global base size — **never** call ad-hoc `ImGui::SetWindowFontScale(...)`.
-   - Keep `<= 500` lines; wrap all loops in `ImGui::PushID`/`PopID`.
+   - Keep `<= 750` lines; wrap all loops in `ImGui::PushID`/`PopID`.
 2. **Optional controller (`ImguiMapEditor/Presentation/Dialogs/`)**:
    - If the dialog triggers services, I/O, or map edits, create `MyDialogController.h` / `.cpp` with a designated-initializer `Context` struct of non-owning pointers/refs.
    - Wrap any map mutation in `Domain::History::HistoryManager`.

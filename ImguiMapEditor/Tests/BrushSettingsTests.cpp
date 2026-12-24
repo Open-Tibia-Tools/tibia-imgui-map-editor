@@ -17,6 +17,47 @@ void require(bool condition, const std::string &msg) {
   }
 }
 
+struct ScopedCurrentPath {
+  fs::path original;
+  fs::path tempRoot;
+
+  ScopedCurrentPath(const fs::path &root, const fs::path &target)
+      : original(fs::current_path()), tempRoot(root) {
+    fs::create_directories(target);
+    fs::current_path(target);
+  }
+
+  ~ScopedCurrentPath() {
+    std::error_code ec;
+    fs::current_path(original, ec);
+    ec.clear();
+    fs::remove_all(tempRoot, ec);
+  }
+};
+
+void testRelativeLoadFromNestedWorkingDir() {
+  const fs::path tempRoot = fs::temp_directory_path() / "tme_icon_cache_cwd_test";
+  const fs::path nestedCwd = tempRoot / "level1" / "level2";
+  ScopedCurrentPath guard(tempRoot, nestedCwd);
+
+  MapEditor::UI::IconTextureCache relCache;
+  relCache.loadAll("assets/png");
+
+  auto optionalBorder = relCache.getIcon("optional_border");
+  require(optionalBorder.textureId != ImTextureID{},
+          "Optional border icon should load via relative path from nested cwd");
+  require(optionalBorder.width > 0 && optionalBorder.height > 0,
+          "Optional border icon dimensions should be > 0");
+
+  auto eraser = relCache.getIcon("eraser");
+  require(eraser.textureId != ImTextureID{},
+          "Eraser icon should load via relative path from nested cwd");
+  require(eraser.width > 0 && eraser.height > 0,
+          "Eraser icon dimensions should be > 0");
+
+  std::cout << "Nested working directory icon cache fallback test OK" << std::endl;
+}
+
 void testPNGIconCacheLoading() {
   if (!glfwInit()) {
     throw std::runtime_error("Failed to initialize GLFW");
@@ -55,6 +96,8 @@ void testPNGIconCacheLoading() {
     auto pzInfo = cache.getIcon("protection_zone");
     require(pzInfo.textureId != ImTextureID{},
             "PZ icon texture should be loaded");
+
+    testRelativeLoadFromNestedWorkingDir();
 
     glfwDestroyWindow(window);
     glfwTerminate();

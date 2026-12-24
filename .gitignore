@@ -78,4 +78,8 @@ data/clients_saved.toml
 # Unorganized (auto-appended)
 # ============================================================
 /OTCLIENT_Readonly
+*.diagsession
+/imgui.ini
+/tools/mapforge/
+/.agents/skills/mapforge/
 

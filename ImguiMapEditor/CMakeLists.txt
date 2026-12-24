@@ -4,6 +4,32 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 NEW)
 endif()
 
+if((NOT DEFINED CMAKE_TOOLCHAIN_FILE OR CMAKE_TOOLCHAIN_FILE STREQUAL "") AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg.json")
+    set(_tme_vcpkg_candidates
+        "$ENV{VCPKG_ROOT}"
+        "C:/vcpkg"
+        "C:/src/vcpkg"
+        "$ENV{USERPROFILE}/vcpkg"
+        "$ENV{USERPROFILE}/source/repos/vcpkg"
+    )
+    foreach(_tme_vcpkg_root IN LISTS _tme_vcpkg_candidates)
+        if(NOT "${_tme_vcpkg_root}" STREQUAL "")
+            file(TO_CMAKE_PATH "${_tme_vcpkg_root}/scripts/buildsystems/vcpkg.cmake" _tme_vcpkg_toolchain)
+            if(EXISTS "${_tme_vcpkg_toolchain}")
+                set(CMAKE_TOOLCHAIN_FILE "${_tme_vcpkg_toolchain}" CACHE FILEPATH "Vcpkg toolchain file." FORCE)
+                message(STATUS "Auto-detected vcpkg toolchain: ${CMAKE_TOOLCHAIN_FILE}")
+                if(CMAKE_HOST_WIN32 AND (NOT DEFINED VCPKG_TARGET_TRIPLET OR VCPKG_TARGET_TRIPLET STREQUAL ""))
+                    set(VCPKG_TARGET_TRIPLET "x64-windows" CACHE STRING "Vcpkg target triplet." FORCE)
+                endif()
+                break()
+            endif()
+        endif()
+    endforeach()
+    unset(_tme_vcpkg_candidates)
+    unset(_tme_vcpkg_root)
+    unset(_tme_vcpkg_toolchain)
+endif()
+
 project(TibiaMapEditor VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -15,6 +41,11 @@ option(TME_ENABLE_IPO "Enable interprocedural optimization in optimized builds."
 option(TME_ENABLE_PCH "Enable precompiled headers for faster compilation." ON)
 option(TME_ENABLE_ARCH_OPTIMIZATIONS "Enable host-specific CPU optimizations for local optimized builds." OFF)
 option(TME_BUILD_IMGUI_DEMO "Compile Dear ImGui demo sources." OFF)
+option(TME_BUILD_TESTS "Configure unit test targets." ON)
+option(TME_BUILD_BENCHMARKS "Configure standalone benchmark targets." ON)
+option(TME_EXCLUDE_TESTS_FROM_ALL "Exclude unit tests and benchmarks from default ALL / Build Solution." OFF)
+
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 # Find packages (works with both vcpkg and Conan)
 find_package(glad CONFIG REQUIRED)
@@ -610,8 +641,15 @@ endfunction()
 
 # Shared static library so TibiaMapEditor and all tests compile the engine once
 add_library(TibiaMapEditorCore STATIC ${CORE_SOURCES})
-set_target_properties(TibiaMapEditorCore PROPERTIES UNITY_BUILD ${TME_UNITY_BUILD})
+set_target_properties(TibiaMapEditorCore PROPERTIES
+    UNITY_BUILD ${TME_UNITY_BUILD}
+    FOLDER "Engine"
+)
 apply_tme_warnings(TibiaMapEditorCore)
+
+if(NFD_LOCAL AND TARGET nfd)
+    set_target_properties(nfd PROPERTIES FOLDER "Engine")
+endif()
 
 # Keep third-party ImGui translation units warning-free
 if(MSVC)
@@ -666,15 +704,25 @@ add_executable(${PROJECT_NAME} main.cpp)
 apply_tme_warnings(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE TibiaMapEditorCore)
 set_target_properties(${PROJECT_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
+set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 
 # Tests (registered with CTest)
+if(TME_BUILD_TESTS)
 enable_testing()
 
 function(add_tme_test target_name source_file)
     cmake_parse_arguments(ARG "" "SOURCE_DIR_MACRO" "LABELS" ${ARGN})
-    add_executable(${target_name} ${source_file})
+    if(TME_EXCLUDE_TESTS_FROM_ALL)
+        add_executable(${target_name} EXCLUDE_FROM_ALL ${source_file})
+    else()
+        add_executable(${target_name} ${source_file})
+    endif()
     apply_tme_warnings(${target_name})
     target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
+    set_target_properties(${target_name} PROPERTIES FOLDER "Tests")
+    if(TME_EXCLUDE_TESTS_FROM_ALL)
+        set_target_properties(${target_name} PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+    endif()
     if(ARG_SOURCE_DIR_MACRO)
         target_compile_definitions(${target_name} PRIVATE
             ${ARG_SOURCE_DIR_MACRO}="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -757,13 +805,24 @@ add_tme_test(GroundAutoborderFixesTests Tests/GroundAutoborderFixesTests.cpp LAB
 add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
+endif()
 
+if(TME_BUILD_BENCHMARKS)
 # Standalone performance benchmark (requires local client/map dataset, not registered in CTest)
-add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    add_executable(PerformanceBenchmark EXCLUDE_FROM_ALL Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+else()
+    add_executable(PerformanceBenchmark Tests/PerformanceBenchmark.cpp Tests/PerformanceBenchmarkExtra.cpp)
+endif()
 apply_tme_warnings(PerformanceBenchmark)
 target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
+set_target_properties(PerformanceBenchmark PROPERTIES FOLDER "Benchmarks")
+if(TME_EXCLUDE_TESTS_FROM_ALL)
+    set_target_properties(PerformanceBenchmark PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
+endif()
 if(WIN32)
     target_link_libraries(PerformanceBenchmark PRIVATE psapi)
+endif()
 endif()
 
 if(TME_ENABLE_PCH)
@@ -850,10 +909,30 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMENT "Copying data files..."
 )
 
+# Copy bundled UI icon assets (assets/png, assets/Minimap)
+set(TME_ASSETS_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+if(EXISTS "${TME_ASSETS_SOURCE}")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${TME_ASSETS_SOURCE}"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/assets"
+        COMMENT "Copying bundled UI icon assets..."
+    )
+else()
+    message(WARNING "Assets directory not found at ${TME_ASSETS_SOURCE} - UI icon assets will not be copied to build output")
+endif()
+
 # Installation
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
 )
+
+if(EXISTS "${TME_ASSETS_SOURCE}")
+    install(DIRECTORY "${TME_ASSETS_SOURCE}/"
+        DESTINATION bin/assets
+    )
+endif()
 
 set(TME_RME_XML_DIR "" CACHE PATH "Optional path to external RME XML directory to include on install.")
 if(TME_RME_XML_DIR AND EXISTS "${TME_RME_XML_DIR}")

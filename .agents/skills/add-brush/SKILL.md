@@ -8,7 +8,7 @@ description: >-
 # Adding or Extending a Brush
 
 1. **Brush implementation**: add or update under `ImguiMapEditor/Brushes/Types/` implementing `IBrush` (`draw`, `undraw`, `ownsItem`, `canDraw`, `getPreviewDescriptor`).
-   - Keep large logic split into `*Ops.cpp`, `*Planner.cpp`, `*Updater.cpp` (`<= 500` lines/file).
+   - Keep large logic split into `*Ops.cpp`, `*Planner.cpp`, `*Updater.cpp` (`<= 750` lines/file).
    - If introducing a new `BrushType`, add it to `Brushes/Core/IBrush.h` and `Brushes/Enums/BrushEnums.cpp`.
 2. **Lookup tables (if needed)**: update `tools/generate_lookup_tables.py` and run:
    ```powershell

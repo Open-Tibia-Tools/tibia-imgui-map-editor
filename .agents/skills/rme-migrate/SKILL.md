@@ -28,7 +28,7 @@ Follow these steps strictly to avoid architectural drift when porting RME code.
 
 ## 4. Design & Implement Cleanly
 - Respect strict layer boundaries (zero exceptions — no allowlist file).
-- Keep files `<= 500` lines and functions `<= ~150` lines (split via `*Ops.cpp` / `*Planner.cpp` / `*Updater.cpp`).
+- Keep files `<= 750` lines and functions `<= ~150` lines (split via `*Ops.cpp` / `*Planner.cpp` / `*Updater.cpp`).
 - **Undo/redo**: wrap every map mutation in `HistoryManager` (`beginOperation` → `recordTileBefore` for every potentially mutated tile → mutate → `endOperation`), or prefer `applyPlannedIntentWithHistory()`.
 - **Preview/commit parity**: share `AutoborderEngine::plan()` between preview and commit; expose deterministic seeds via `PreviewService::getCurrentSeed()`.
 - **Lookup tables**: never edit `Services/Brushes/*LookupTable.inc` by hand; update `tools/generate_lookup_tables.py` and re-run it.

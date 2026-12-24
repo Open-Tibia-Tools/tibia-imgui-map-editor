@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  RME Standalone VS Solution Generator
+REM  TibiaMapEditor Standalone VS Solution Generator
 REM  Generates a Visual Studio 2022/2026 solution in vcproj\
 REM
 REM  This script checks ALL common prerequisites before running
@@ -18,27 +18,34 @@ set "CYAN=%ESC%[96m"
 set "RESET=%ESC%[0m"
 set "BOLD=%ESC%[1m"
 
-set "SCRIPT_DIR=%~dp0"
+REM Derive output directory from script location so %CD% does not matter
+set "IDE_DIR=%~dp0"
+if "%IDE_DIR:~-1%"=="\" set "IDE_DIR=%IDE_DIR:~0,-1%"
+for %%I in ("%IDE_DIR%\..") do set "PROJECT_ROOT=%%~fI"
 
-REM Determine output directory based on current working directory name
-set "CWD=%CD%"
-for %%F in ("%CWD%") do set "CWD_NAME=%%~nxF"
+set "WITH_TESTS=0"
+set "NO_PAUSE=0"
 
-if /i "%CWD_NAME%"=="vcproj" (
-    set "IDE_DIR=%CD%"
-    set "PROJECT_ROOT=%CD%\.."
+:parse_args
+if "%~1"=="" goto args_done
+if /i "%~1"=="--with-tests" (
+    set "WITH_TESTS=1"
+) else if /i "%~1"=="--no-pause" (
+    set "NO_PAUSE=1"
 ) else (
-    set "IDE_DIR=%CD%\vcproj"
-    set "PROJECT_ROOT=%CD%"
+    echo   %YELLOW%WARNING: Unknown argument ignored: %~1%RESET%
 )
+shift
+goto parse_args
+:args_done
 
 set "REQUIRED_CMAKE_MAJOR=3"
-set "REQUIRED_CMAKE_MINOR=28"
+set "REQUIRED_CMAKE_MINOR=25"
 set "TOTAL_STEPS=7"
 
 echo.
 echo %BOLD%%CYAN%========================================================%RESET%
-echo %BOLD%%CYAN%  RME Visual Studio Solution Generator%RESET%
+echo %BOLD%%CYAN%  TibiaMapEditor Visual Studio Solution Generator%RESET%
 echo %BOLD%%CYAN%========================================================%RESET%
 echo.
 
@@ -64,13 +71,13 @@ if %ERRORLEVEL% neq 0 (
     echo.
     echo   After installing, close this window and run this script again.
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 echo   %GREEN%OK%RESET% - CMake found.
 
 REM ==========================================================
-REM  CHECK 2: CMake version >= 3.28
+REM  CHECK 2: CMake version >= 3.25
 REM ==========================================================
 echo %BOLD%[2/%TOTAL_STEPS%] Checking CMake version ^(^>= %REQUIRED_CMAKE_MAJOR%.%REQUIRED_CMAKE_MINOR% required^)...%RESET%
 
@@ -83,7 +90,7 @@ if not defined CMAKE_VER (
     echo   %RED%ERROR: Could not determine CMake version.%RESET%
     echo   %RED%       Please reinstall CMake from: https://cmake.org/download/%RESET%
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 
@@ -110,7 +117,7 @@ if "%CMAKE_OK%"=="0" (
     echo.
     echo   After updating, close this window and run this script again.
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 echo   %GREEN%OK%RESET% - CMake %CMAKE_VER% found.
@@ -183,7 +190,7 @@ if "!VS_FOUND!"=="0" (
     echo.
     echo   After installing, close this window and run this script again.
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 echo   %GREEN%OK%RESET% - Visual Studio !VS_YEAR! found ^(version !VS_MAJOR!^): !VS_PATH!
@@ -238,7 +245,7 @@ if not defined VCPKG_DIR (
     echo.
     echo   After installing, close this window and run this script again.
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 echo   %GREEN%OK%RESET% - vcpkg found at: %VCPKG_DIR%
@@ -260,7 +267,7 @@ if not exist "%VCPKG_DIR%\vcpkg.exe" (
         echo.
         echo     %CYAN%git clone https://github.com/microsoft/vcpkg.git %VCPKG_DIR%%RESET%
         echo.
-        pause
+        call :maybe_pause
         exit /b 1
     )
 
@@ -270,7 +277,7 @@ if not exist "%VCPKG_DIR%\vcpkg.exe" (
         echo   %RED%ERROR: vcpkg bootstrap failed.%RESET%
         echo   %RED%       Please check the output above for details.%RESET%
         echo.
-        pause
+        call :maybe_pause
         exit /b 1
     )
     echo.
@@ -278,24 +285,9 @@ if not exist "%VCPKG_DIR%\vcpkg.exe" (
 echo   %GREEN%OK%RESET% - vcpkg.exe is present.
 
 REM ==========================================================
-REM  CHECK 6: vcpkg integrate install
+REM  CHECK 6: vcpkg baseline freshness
 REM ==========================================================
-echo %BOLD%[6/%TOTAL_STEPS%] Running vcpkg integrate install...%RESET%
-
-"%VCPKG_DIR%\vcpkg.exe" integrate install >nul 2>&1
-if %ERRORLEVEL% neq 0 (
-    echo   %YELLOW%WARNING: vcpkg integrate install failed.%RESET%
-    echo   %YELLOW%         This may cause issues. Try running this script%RESET%
-    echo   %YELLOW%         as Administrator if you haven't already.%RESET%
-    echo.
-) else (
-    echo   %GREEN%OK%RESET% - vcpkg integration is active.
-)
-
-REM ==========================================================
-REM  CHECK 7: vcpkg baseline freshness
-REM ==========================================================
-echo %BOLD%[7/%TOTAL_STEPS%] Checking vcpkg baseline freshness...%RESET%
+echo %BOLD%[6/%TOTAL_STEPS%] Checking vcpkg baseline freshness...%RESET%
 
 REM Parse the builtin-baseline commit hash from vcpkg.json
 set "REQUIRED_BASELINE="
@@ -330,7 +322,7 @@ if defined REQUIRED_BASELINE (
         echo.
         echo   After updating, close this window and run this script again.
         echo.
-        pause
+        call :maybe_pause
         exit /b 1
     )
 
@@ -350,7 +342,7 @@ if defined REQUIRED_BASELINE (
         echo.
         echo   After updating, close this window and run this script again.
         echo.
-        pause
+        call :maybe_pause
         exit /b 1
     )
     echo   %GREEN%OK%RESET% - vcpkg baseline %REQUIRED_BASELINE:~0,12%... is available.
@@ -360,24 +352,40 @@ if defined REQUIRED_BASELINE (
 )
 
 REM ==========================================================
-REM  Create output directory
+REM  CHECK 7: Clean stale generated project files
+REM  (Preserves vcpkg_installed, _deps, *.vcxproj.user, .vs)
 REM ==========================================================
-echo.
-echo %BOLD%Creating output directory...%RESET%
+echo %BOLD%[7/%TOTAL_STEPS%] Cleaning stale generated files in %IDE_DIR%...%RESET%
+
 if not exist "%IDE_DIR%" mkdir "%IDE_DIR%"
-echo   %GREEN%OK%RESET% - %IDE_DIR%
+if exist "%IDE_DIR%\CMakeCache.txt" del /f /q "%IDE_DIR%\CMakeCache.txt" >nul 2>&1
+if exist "%IDE_DIR%\CMakeFiles" rmdir /s /q "%IDE_DIR%\CMakeFiles" >nul 2>&1
+if exist "%IDE_DIR%\CTestTestfile.cmake" del /f /q "%IDE_DIR%\CTestTestfile.cmake" >nul 2>&1
+if exist "%IDE_DIR%\*.vcxproj" del /f /q "%IDE_DIR%\*.vcxproj" >nul 2>&1
+if exist "%IDE_DIR%\*.vcxproj.filters" del /f /q "%IDE_DIR%\*.vcxproj.filters" >nul 2>&1
+if exist "%IDE_DIR%\*.sln" del /f /q "%IDE_DIR%\*.sln" >nul 2>&1
+if exist "%IDE_DIR%\*.slnx" del /f /q "%IDE_DIR%\*.slnx" >nul 2>&1
+echo   %GREEN%OK%RESET% - Cleaned stale cache/project files ^(preserved vcpkg_installed, _deps, *.vcxproj.user, .vs^).
 
 REM ==========================================================
 REM  Generate Visual Studio solution
 REM ==========================================================
 echo.
 set "VS_GENERATOR=Visual Studio !VS_MAJOR! !VS_YEAR!"
+if "%WITH_TESTS%"=="1" (
+    set "CMAKE_TEST_ARGS=-DTME_BUILD_TESTS=ON -DTME_BUILD_BENCHMARKS=ON -DTME_EXCLUDE_TESTS_FROM_ALL=ON"
+    set "SOLUTION_MODE=editor + tests/benchmarks, excluded from default build"
+) else (
+    set "CMAKE_TEST_ARGS=-DTME_BUILD_TESTS=OFF -DTME_BUILD_BENCHMARKS=OFF"
+    set "SOLUTION_MODE=editor only"
+)
 echo %BOLD%%CYAN%========================================================%RESET%
-echo %BOLD%%CYAN%  All checks passed! Generating !VS_GENERATOR! solution...%RESET%
+echo %BOLD%%CYAN%  All checks passed. Generating !VS_GENERATOR! solution...%RESET%
+echo %BOLD%%CYAN%  Mode: !SOLUTION_MODE!%RESET%
 echo %BOLD%%CYAN%========================================================%RESET%
 echo.
 
-cmake -S "!PROJECT_ROOT!\ImguiMapEditor" -B "!IDE_DIR!" -G "!VS_GENERATOR!" -A x64 "-DCMAKE_TOOLCHAIN_FILE=!VCPKG_DIR!\scripts\buildsystems\vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows" "-DCMAKE_CONFIGURATION_TYPES=Release;RelWithDebInfo;Debug"
+cmake -S "%PROJECT_ROOT%\ImguiMapEditor" -B "%IDE_DIR%" -G "!VS_GENERATOR!" -A x64 "-DCMAKE_TOOLCHAIN_FILE=!VCPKG_DIR!/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=x64-windows" "-DCMAKE_CONFIGURATION_TYPES=Release;RelWithDebInfo;Debug" %CMAKE_TEST_ARGS%
 
 if %ERRORLEVEL% neq 0 (
     echo.
@@ -400,21 +408,30 @@ if %ERRORLEVEL% neq 0 (
     echo.
     echo   Scroll up to see the full CMake error output for details.
     echo.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 
+set "SOLUTION_FILE=%IDE_DIR%\TibiaMapEditor.sln"
+if exist "%IDE_DIR%\TibiaMapEditor.slnx" set "SOLUTION_FILE=%IDE_DIR%\TibiaMapEditor.slnx"
+
 echo.
 echo %GREEN%========================================================%RESET%
-echo %GREEN%  SUCCESS! Solution generated successfully.%RESET%
+echo %GREEN%  SUCCESS. Solution generated successfully.%RESET%
 echo %GREEN%========================================================%RESET%
 echo.
-echo   Solution file:  %BOLD%%IDE_DIR%\TibiaMapEditor.sln%RESET%
+echo   Solution file:  %BOLD%%SOLUTION_FILE%%RESET%
+echo   Mode:           %SOLUTION_MODE%
 echo   vcpkg root:     %VCPKG_DIR%
 echo.
 echo   To open the solution, run:
-echo     %CYAN%start "" "%IDE_DIR%\TibiaMapEditor.sln"%RESET%
+echo     %CYAN%start "" "%SOLUTION_FILE%"%RESET%
 echo.
-pause
+call :maybe_pause
+exit /b 0
+
+:maybe_pause
+if "%NO_PAUSE%"=="0" pause
+exit /b 0
 
 endlocal

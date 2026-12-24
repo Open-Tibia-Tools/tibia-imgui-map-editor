@@ -16,6 +16,25 @@ vcpkg is automatically integrated via CMake's manifest mode.
 
 ### Windows (Visual Studio)
 
+CMake auto-detects vcpkg via `VCPKG_ROOT` or common install locations (`C:/vcpkg`, `C:/src/vcpkg`, `%USERPROFILE%/vcpkg`, `%USERPROFILE%/source/repos/vcpkg`) when `CMAKE_TOOLCHAIN_FILE` is unset.
+
+Generate the Visual Studio solution with the helper script (editor-only by default, with `TibiaMapEditor` as the startup project):
+
+```powershell
+# Editor-only solution (TibiaMapEditor + TibiaMapEditorCore)
+vcproj\generate_vcproj.bat
+
+# Optional: include unit tests and benchmarks (excluded from default Build Solution)
+vcproj\generate_vcproj.bat --with-tests
+
+# Build RelWithDebInfo from the command line
+cmake --build vcproj --config RelWithDebInfo --parallel
+```
+
+Pass `--no-pause` for non-interactive/scripted runs.
+
+You can also configure directly with CMake:
+
 ```powershell
 # Clone the repository
 git clone https://github.com/your-repo/Imgui-MapEditor.git
@@ -118,5 +137,6 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake -DCMAKE_B
 ## Output
 
 The executable is created at:
-- **Windows**: `build/Release/TibiaMapEditor.exe`
+- **Windows (VS helper)**: `vcproj/RelWithDebInfo/TibiaMapEditor.exe` (or `Release`/`Debug`)
+- **Windows (CMake)**: `build/Release/TibiaMapEditor.exe`
 - **Linux/macOS**: `build/TibiaMapEditor`

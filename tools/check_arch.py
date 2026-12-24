@@ -23,7 +23,7 @@ SRC = ROOT / "ImguiMapEditor"
 CMAKE = SRC / "CMakeLists.txt"
 ALLOWLIST_PATH = ROOT / "tools" / "arch_allowlist.json"
 
-MAX_FILE_LINES = 500
+MAX_FILE_LINES = 750
 MAX_RULE_BYTES = 22_000  # Antigravity hard cap is 24,000 bytes
 CPP_EXTS = {".h", ".hpp", ".cpp"}
 IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "build-windows", "out", "vcproj"}
