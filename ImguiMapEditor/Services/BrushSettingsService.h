@@ -60,19 +60,19 @@ public:
   BrushSettingsService &operator=(const BrushSettingsService &) = delete;
 
   void setBrushShape(BrushShape shape);
-  [[nodiscard]] BrushShape getBrushShape() const { return shape_; }
+  [[nodiscard]] BrushShape getBrushShape() const noexcept { return shape_; }
 
   void setBrushSizeX(int size);
   void setBrushSizeY(int size);
   void setBrushSizeAxes(int sizeX, int sizeY);
-  [[nodiscard]] int getBrushSizeX() const { return size_x_; }
-  [[nodiscard]] int getBrushSizeY() const { return size_y_; }
+  [[nodiscard]] int getBrushSizeX() const noexcept { return size_x_; }
+  [[nodiscard]] int getBrushSizeY() const noexcept { return size_y_; }
 
   void setExactBrushSize(bool exact);
-  [[nodiscard]] bool isExactBrushSize() const { return exact_; }
+  [[nodiscard]] bool isExactBrushSize() const noexcept { return exact_; }
 
   void setBrushAspectRatioLocked(bool locked);
-  [[nodiscard]] bool isBrushAspectRatioLocked() const {
+  [[nodiscard]] bool isBrushAspectRatioLocked() const noexcept {
     return aspect_locked_;
   }
 
@@ -81,104 +81,127 @@ public:
   [[nodiscard]] int getStandardSize() const;
   void increaseSize();
   void decreaseSize();
-  [[nodiscard]] static std::span<const int> getStandardSizeProgression() {
+  [[nodiscard]] static std::span<const int>
+  getStandardSizeProgression() noexcept {
     return LEGACY_SIZE_PROGRESSION;
   }
 
-  [[nodiscard]] int getEffectiveWidth() const;
-  [[nodiscard]] int getEffectiveHeight() const;
-  [[nodiscard]] int getEffectiveAxisSpanX() const;
-  [[nodiscard]] int getEffectiveAxisSpanY() const;
+  [[nodiscard]] int getEffectiveWidth() const noexcept;
+  [[nodiscard]] int getEffectiveHeight() const noexcept;
+  [[nodiscard]] int getEffectiveAxisSpanX() const noexcept;
+  [[nodiscard]] int getEffectiveAxisSpanY() const noexcept;
   [[nodiscard]] BrushFootprint getBrushFootprint(bool forceSquare = false) const;
   [[nodiscard]] BrushFootprint getSquareBrushFootprint() const;
-  [[nodiscard]] std::vector<std::pair<int, int>> getBrushOffsets(bool forceSquare = false) const;
+  [[nodiscard]] std::vector<std::pair<int, int>>
+  getBrushOffsets(bool forceSquare = false) const;
   [[nodiscard]] std::vector<std::pair<int, int>> getSquareBrushOffsets() const;
   [[nodiscard]] std::vector<Domain::Position>
-  getBrushPositions(const Domain::Position &center, bool forceSquare = false) const;
+  getBrushPositions(const Domain::Position &center,
+                    bool forceSquare = false) const;
 
   void setPreviewBorder(bool enabled);
-  [[nodiscard]] bool getPreviewBorder() const { return preview_border_; }
+  [[nodiscard]] bool getPreviewBorder() const noexcept {
+    return preview_border_;
+  }
 
   void setAutoBorder(bool enabled);
-  [[nodiscard]] bool getAutoBorder() const { return auto_border_; }
+  [[nodiscard]] bool getAutoBorder() const noexcept { return auto_border_; }
   void toggleAutoBorder();
 
   void setAlwaysApplyOptionalBorder(bool enabled);
-  [[nodiscard]] bool getAlwaysApplyOptionalBorder() const {
+  [[nodiscard]] bool getAlwaysApplyOptionalBorder() const noexcept {
     return always_apply_optional_border_;
   }
   void setProtectWalls(bool enabled);
-  [[nodiscard]] bool getProtectWalls() const { return protect_walls_; }
+  [[nodiscard]] bool getProtectWalls() const noexcept { return protect_walls_; }
   void setProtectMountains(bool enabled);
-  [[nodiscard]] bool getProtectMountains() const { return protect_mountains_; }
+  [[nodiscard]] bool getProtectMountains() const noexcept {
+    return protect_mountains_;
+  }
 
   void setLockDoors(bool enabled);
-  [[nodiscard]] bool getLockDoors() const { return lock_doors_; }
+  [[nodiscard]] bool getLockDoors() const noexcept { return lock_doors_; }
 
   void setAutoAssignDoorId(bool enabled);
-  [[nodiscard]] bool getAutoAssignDoorId() const {
+  [[nodiscard]] bool getAutoAssignDoorId() const noexcept {
     return auto_assign_door_id_;
   }
 
   void setHouseBrushRemoveItems(bool enabled);
-  [[nodiscard]] bool getHouseBrushRemoveItems() const {
+  [[nodiscard]] bool getHouseBrushRemoveItems() const noexcept {
     return house_brush_remove_items_;
   }
 
   void setRandomizeDoodads(bool enabled);
-  [[nodiscard]] bool getRandomizeDoodads() const {
+  [[nodiscard]] bool getRandomizeDoodads() const noexcept {
     return randomize_doodads_;
   }
 
   void setUseCustomThickness(bool enabled);
-  [[nodiscard]] bool getUseCustomThickness() const {
+  [[nodiscard]] bool getUseCustomThickness() const noexcept {
     return use_custom_thickness_;
   }
 
   void setCustomThicknessMod(float value);
-  [[nodiscard]] float getCustomThicknessMod() const {
+  [[nodiscard]] float getCustomThicknessMod() const noexcept {
     return custom_thickness_mod_;
   }
 
   void setDoodadBrushEraseLike(bool enabled);
-  [[nodiscard]] bool getDoodadBrushEraseLike() const {
+  [[nodiscard]] bool getDoodadBrushEraseLike() const noexcept {
     return doodad_brush_erase_like_;
   }
 
+  void setCarpetBrushEraseLike(bool enabled);
+  [[nodiscard]] bool getCarpetBrushEraseLike() const noexcept {
+    return carpet_brush_erase_like_;
+  }
+
+  void setCarpetStackMode(bool enabled);
+  [[nodiscard]] bool getCarpetStackMode() const noexcept {
+    return carpet_stack_mode_;
+  }
+
   void setEraserLeaveUniqueItems(bool enabled);
-  [[nodiscard]] bool getEraserLeaveUniqueItems() const {
+  [[nodiscard]] bool getEraserLeaveUniqueItems() const noexcept {
     return eraser_leave_unique_items_;
   }
 
   void setRawLikeSimone(bool enabled);
-  [[nodiscard]] bool getRawLikeSimone() const { return raw_like_simone_; }
+  [[nodiscard]] bool getRawLikeSimone() const noexcept {
+    return raw_like_simone_;
+  }
 
   void setAutoCreateSpawn(bool enabled);
-  [[nodiscard]] bool getAutoCreateSpawn() const { return auto_create_spawn_; }
+  [[nodiscard]] bool getAutoCreateSpawn() const noexcept {
+    return auto_create_spawn_;
+  }
 
   void setDefaultSpawnRadius(int radius);
-  [[nodiscard]] int getDefaultSpawnRadius() const {
+  [[nodiscard]] int getDefaultSpawnRadius() const noexcept {
     return default_spawn_radius_;
   }
 
   void setDefaultSpawnTime(int seconds);
-  [[nodiscard]] int getDefaultSpawnTime() const { return default_spawn_time_; }
+  [[nodiscard]] int getDefaultSpawnTime() const noexcept {
+    return default_spawn_time_;
+  }
 
   void setDefaultCreatureWeight(int weight);
-  [[nodiscard]] int getDefaultCreatureWeight() const {
+  [[nodiscard]] int getDefaultCreatureWeight() const noexcept {
     return default_creature_weight_;
   }
 
   void setDrawOnFloorBelow(bool enabled);
-  [[nodiscard]] bool isDrawOnFloorBelow() const {
+  [[nodiscard]] bool isDrawOnFloorBelow() const noexcept {
     return draw_on_floor_below_;
   }
   void setFloorBelowOffsetX(int offset);
-  [[nodiscard]] int getFloorBelowOffsetX() const {
+  [[nodiscard]] int getFloorBelowOffsetX() const noexcept {
     return floor_below_offset_x_;
   }
   void setFloorBelowOffsetY(int offset);
-  [[nodiscard]] int getFloorBelowOffsetY() const {
+  [[nodiscard]] int getFloorBelowOffsetY() const noexcept {
     return floor_below_offset_y_;
   }
 
@@ -188,9 +211,17 @@ public:
   }
   [[nodiscard]] Autoborder::AutoborderExperimentalConfig &
   getMutableExperimentalAutoborder() noexcept {
+    experimental_dirty_check_ = true;
     return experimental_autoborder_;
   }
   void notifyExperimentalAutoborderChanged();
+
+  [[nodiscard]] uint64_t getRevision() const noexcept {
+    if (experimental_dirty_check_) {
+      syncExperimentalRevision();
+    }
+    return revision_;
+  }
 
   void loadFromConfig(const ConfigService &config);
   void saveToConfig(ConfigService &config) const;
@@ -216,12 +247,14 @@ private:
   bool randomize_doodads_ = false;
   bool use_custom_thickness_ = false;
   float custom_thickness_mod_ = 1.0f;
-  bool doodad_brush_erase_like_ = false;
+  bool doodad_brush_erase_like_ = true;
+  bool carpet_brush_erase_like_ = true;
+  bool carpet_stack_mode_ = true;
   bool eraser_leave_unique_items_ = true;
   bool raw_like_simone_ = true;
   bool auto_create_spawn_ = false;
-  int default_spawn_radius_ = 3;
-  int default_spawn_time_ = 60;
+  int default_spawn_radius_ = Config::Spawn::DEFAULT_RADIUS;
+  int default_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
   int default_creature_weight_ = Config::Spawn::DEFAULT_CREATURE_WEIGHT;
   bool draw_on_floor_below_ = false;
   int floor_below_offset_x_ = -1;
@@ -229,6 +262,9 @@ private:
 
   // Session-only experimental autoborder flags (intentionally not persisted).
   Autoborder::AutoborderExperimentalConfig experimental_autoborder_;
+  mutable Autoborder::AutoborderExperimentalConfig last_synced_experimental_{};
+  mutable uint64_t revision_ = 1;
+  mutable bool experimental_dirty_check_ = false;
 
   std::vector<std::pair<ListenerId, OnSettingsChangedCallback>> listeners_;
   ListenerId next_listener_id_ = 1;
@@ -236,6 +272,7 @@ private:
   [[nodiscard]] int normalizeAxisValue(int value) const;
   [[nodiscard]] int nextLegacySize() const;
   [[nodiscard]] int previousLegacySize() const;
+  void syncExperimentalRevision() const noexcept;
   void notifyChanged();
 };
 

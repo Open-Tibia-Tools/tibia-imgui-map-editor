@@ -25,6 +25,8 @@ constexpr const char *kHouseBrushRemoveItemsKey =
     "brush.house_brush_remove_items";
 constexpr const char *kRandomizeDoodadsKey = "brush.randomize_doodads";
 constexpr const char *kDoodadEraseLikeKey = "brush.doodad_erase_like";
+constexpr const char *kCarpetEraseLikeKey = "brush.carpet_erase_like";
+constexpr const char *kCarpetStackModeKey = "brush.carpet_stack_mode";
 constexpr const char *kEraserLeaveUniqueItemsKey =
     "brush.eraser_leave_unique_items";
 constexpr const char *kRawLikeSimoneKey = "brush.raw_like_simone";
@@ -62,13 +64,16 @@ void BrushSettingsService::loadFromConfig(const ConfigService &config) {
   // Custom thickness override is intentionally session-only (not persisted).
   use_custom_thickness_ = false;
   custom_thickness_mod_ = 1.0f;
-  doodad_brush_erase_like_ = config.get<bool>(kDoodadEraseLikeKey, false);
+  doodad_brush_erase_like_ = config.get<bool>(kDoodadEraseLikeKey, true);
+  carpet_brush_erase_like_ = config.get<bool>(kCarpetEraseLikeKey, true);
+  carpet_stack_mode_ = config.get<bool>(kCarpetStackModeKey, true);
   eraser_leave_unique_items_ =
       config.get<bool>(kEraserLeaveUniqueItemsKey, true);
   raw_like_simone_ = config.get<bool>(kRawLikeSimoneKey, true);
   auto_create_spawn_ = config.get<bool>(kAutoCreateSpawnKey, false);
   default_spawn_radius_ =
-      std::clamp(config.get<int>(kDefaultSpawnRadiusKey, 3),
+      std::clamp(config.get<int>(kDefaultSpawnRadiusKey,
+                                 Config::Spawn::DEFAULT_RADIUS),
                  MIN_SPAWN_RADIUS, MAX_SPAWN_RADIUS);
   default_spawn_time_ =
       std::clamp(config.get<int>(kDefaultSpawnTimeKey,
@@ -103,6 +108,8 @@ void BrushSettingsService::saveToConfig(ConfigService &config) const {
   config.set(kHouseBrushRemoveItemsKey, house_brush_remove_items_);
   config.set(kRandomizeDoodadsKey, randomize_doodads_);
   config.set(kDoodadEraseLikeKey, doodad_brush_erase_like_);
+  config.set(kCarpetEraseLikeKey, carpet_brush_erase_like_);
+  config.set(kCarpetStackModeKey, carpet_stack_mode_);
   config.set(kEraserLeaveUniqueItemsKey, eraser_leave_unique_items_);
   config.set(kRawLikeSimoneKey, raw_like_simone_);
   config.set(kAutoCreateSpawnKey, auto_create_spawn_);

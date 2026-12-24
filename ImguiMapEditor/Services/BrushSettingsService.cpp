@@ -10,7 +10,7 @@ namespace {
 
 constexpr double kEllipseEpsilon = 0.005;
 
-[[nodiscard]] int computeSpan(int value, bool exact) {
+[[nodiscard]] int computeSpan(int value, bool exact) noexcept {
   return exact ? std::max(1, value) : std::max(0, value) * 2 + 1;
 }
 
@@ -44,6 +44,24 @@ constexpr double kEllipseEpsilon = 0.005;
     return delta == 0.0 ? 0.0 : std::numeric_limits<double>::infinity();
   }
   return delta / radius;
+}
+
+[[nodiscard]] bool experimentalConfigsEqual(
+    const Autoborder::AutoborderExperimentalConfig &a,
+    const Autoborder::AutoborderExperimentalConfig &b) noexcept {
+  return a.z_order_mode == b.z_order_mode &&
+         a.enable_edge_feathering == b.enable_edge_feathering &&
+         a.edge_feathering_strength == b.edge_feathering_strength &&
+         a.edge_feathering_scale == b.edge_feathering_scale &&
+         a.edge_feathering_auto_reroll == b.edge_feathering_auto_reroll &&
+         a.enable_border_art == b.enable_border_art &&
+         a.border_art_edge_style == b.border_art_edge_style &&
+         a.border_art_stamp_pattern == b.border_art_stamp_pattern &&
+         a.border_art_allow_ground_core == b.border_art_allow_ground_core &&
+         a.border_art_auto_reroll == b.border_art_auto_reroll &&
+         a.border_art_no_stacked_diagonals ==
+             b.border_art_no_stacked_diagonals &&
+         a.border_art_invert_inner_outer == b.border_art_invert_inner_outer;
 }
 
 } // namespace
@@ -191,19 +209,19 @@ void BrushSettingsService::decreaseSize() {
   setStandardSize(previousLegacySize());
 }
 
-int BrushSettingsService::getEffectiveWidth() const {
+int BrushSettingsService::getEffectiveWidth() const noexcept {
   return getEffectiveAxisSpanX();
 }
 
-int BrushSettingsService::getEffectiveHeight() const {
+int BrushSettingsService::getEffectiveHeight() const noexcept {
   return getEffectiveAxisSpanY();
 }
 
-int BrushSettingsService::getEffectiveAxisSpanX() const {
+int BrushSettingsService::getEffectiveAxisSpanX() const noexcept {
   return computeSpan(size_x_, exact_);
 }
 
-int BrushSettingsService::getEffectiveAxisSpanY() const {
+int BrushSettingsService::getEffectiveAxisSpanY() const noexcept {
   return computeSpan(size_y_, exact_);
 }
 
@@ -247,7 +265,8 @@ BrushFootprint BrushSettingsService::getSquareBrushFootprint() const {
   return getBrushFootprint(true);
 }
 
-std::vector<std::pair<int, int>> BrushSettingsService::getBrushOffsets(bool forceSquare) const {
+std::vector<std::pair<int, int>>
+BrushSettingsService::getBrushOffsets(bool forceSquare) const {
   const auto footprint = getBrushFootprint(forceSquare);
   std::vector<std::pair<int, int>> offsets;
   offsets.reserve(static_cast<size_t>(footprint.span_x * footprint.span_y));
@@ -272,7 +291,8 @@ BrushSettingsService::getSquareBrushOffsets() const {
 }
 
 std::vector<Domain::Position>
-BrushSettingsService::getBrushPositions(const Domain::Position &center, bool forceSquare) const {
+BrushSettingsService::getBrushPositions(const Domain::Position &center,
+                                        bool forceSquare) const {
   std::vector<Domain::Position> positions;
   const auto offsets = getBrushOffsets(forceSquare);
   positions.reserve(offsets.size());
@@ -360,6 +380,18 @@ void BrushSettingsService::setCustomThicknessMod(float value) {
 void BrushSettingsService::setDoodadBrushEraseLike(bool enabled) {
   if (doodad_brush_erase_like_ == enabled) return;
   doodad_brush_erase_like_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setCarpetBrushEraseLike(bool enabled) {
+  if (carpet_brush_erase_like_ == enabled) return;
+  carpet_brush_erase_like_ = enabled;
+  notifyChanged();
+}
+
+void BrushSettingsService::setCarpetStackMode(bool enabled) {
+  if (carpet_stack_mode_ == enabled) return;
+  carpet_stack_mode_ = enabled;
   notifyChanged();
 }
 
@@ -465,7 +497,22 @@ void BrushSettingsService::removeSettingsChangedListener(ListenerId id) {
                 [id](const auto &entry) { return entry.first == id; });
 }
 
+void BrushSettingsService::syncExperimentalRevision() const noexcept {
+  if (!experimentalConfigsEqual(experimental_autoborder_,
+                                last_synced_experimental_)) {
+    if (++revision_ == 0) {
+      revision_ = 1;
+    }
+    last_synced_experimental_ = experimental_autoborder_;
+  }
+}
+
 void BrushSettingsService::notifyChanged() {
+  if (++revision_ == 0) {
+    revision_ = 1;
+  }
+  last_synced_experimental_ = experimental_autoborder_;
+  experimental_dirty_check_ = false;
   std::vector<OnSettingsChangedCallback> snapshot;
   snapshot.reserve(listeners_.size());
   for (const auto &[id, callback] : listeners_) {
