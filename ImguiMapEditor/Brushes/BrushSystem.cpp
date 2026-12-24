@@ -6,9 +6,11 @@ namespace Brushes {
 
 BrushSystem::BrushSystem()
     : tileset_service_(registry_) {
+  fill_strategy_registry_.registerDefaultStrategies();
   // Wire the settings service to the controller for multi-tile painting
   controller_.setBrushSettingsService(&settings_service_);
   controller_.setBrushRegistry(&registry_);
+  controller_.setFillStrategyRegistry(&fill_strategy_registry_);
   // Wire the preview factory for creating preview providers
   controller_.setPreviewFactory(&preview_factory_);
 }

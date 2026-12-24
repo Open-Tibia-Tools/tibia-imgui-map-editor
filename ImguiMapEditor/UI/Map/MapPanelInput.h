@@ -49,6 +49,21 @@ public:
                    bool is_hovered, bool is_focused, int64_t anim_time_ms = 0);
 
   /**
+   * Synchronize Tab (Magic Wand) and Ctrl+D (Bucket) shortcut state every frame
+   * according to SelectionSettings::tool_shortcuts_press_to_hold.
+   */
+  void syncToolShortcuts(AppLogic::EditorSession *session,
+                         const Domain::SelectionSettings *selection_settings,
+                         bool is_hovered, bool is_focused, bool any_popup_open);
+
+  [[nodiscard]] bool isMagicWandToggleActive() const noexcept {
+    return magic_wand_toggled_;
+  }
+  bool cancelMagicWandToggle() noexcept;
+  [[nodiscard]] bool isMagicWandInputActive(
+      const Domain::SelectionSettings *selection_settings) const noexcept;
+
+  /**
    * Reset all transient drag, box, lasso, pan, and context-menu state.
    * Also cancels any active drag/stroke on input_controller.
    */
@@ -63,6 +78,7 @@ public:
     return is_panning_ || is_drag_selecting_ ||
            lasso_mode_ != LassoMode::Inactive || swallow_left_release_;
   }
+  [[nodiscard]] bool isPanning() const noexcept { return is_panning_; }
 
   // Drag selection state accessors
   bool isDragSelecting() const { return is_drag_selecting_; }
@@ -111,7 +127,10 @@ private:
 
   void handlePasteMode(MapViewCamera &camera, AppLogic::EditorSession *session,
                        bool is_hovered);
-  void handleWallSwapMode(const MapViewCamera &camera, bool is_hovered);
+  void handleBucketMode(MapViewCamera &camera, AppLogic::EditorSession *session,
+                        AppLogic::MapInputController *input_controller,
+                        const Domain::SelectionSettings *selection_settings,
+                        bool is_hovered, int64_t anim_time_ms);
 
   void handleMousePan(MapViewCamera &camera, bool is_hovered, bool is_focused);
   void handleMouseZoom(MapViewCamera &camera, bool is_hovered);
@@ -207,6 +226,10 @@ private:
 
   // Brush size modifier support (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;
+  bool bucket_hold_suppressed_until_release_ = false;
+  bool bucket_hold_no_brush_notified_ = false;
+  bool was_bucket_hold_active_ = false;
+  bool magic_wand_toggled_ = false;
 };
 
 } // namespace UI

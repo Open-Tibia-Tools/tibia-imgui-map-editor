@@ -1,6 +1,7 @@
 #pragma once
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushPickTypes.h"
+#include "Core/CanvasToolTypes.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/FlagBrush.h"
@@ -43,7 +44,13 @@ class ZoneToolRegistry;
 namespace Preview {
 class PreviewService;
 class BrushPreviewFactory;
-} // namespace Preview
+}
+namespace Map::Fill {
+class FillStrategyRegistry;
+}
+namespace Selection {
+class SelectionService;
+}
 } // namespace MapEditor::Services
 
 namespace MapEditor::Brushes {
@@ -129,12 +136,46 @@ public:
    */
   bool applyBrush(const Domain::Position &pos);
   bool applyBrush(const Domain::Position &pos, uint32_t modifiers);
-  bool floodFillAt(const Domain::Position &pos, bool *outCapped = nullptr);
-  [[nodiscard]] bool isWallSwapPreviewActive() const noexcept;
-  bool toggleWallSwapPreview(const Domain::Position &pos);
-  bool confirmWallSwapPreview(const Domain::Position &pos, bool *outCapped = nullptr);
-  void cancelWallSwapPreview();
+  void setFillStrategyRegistry(
+      const Services::Map::Fill::FillStrategyRegistry *registry);
+  void setSelectionService(
+      const Services::Selection::SelectionService *selection);
+  [[nodiscard]] Core::CanvasBaseTool getActiveTool() const noexcept {
+    return activeTool_;
+  }
+  [[nodiscard]] bool isBucketModeActive() const noexcept {
+    return activeTool_ == Core::CanvasBaseTool::Bucket;
+  }
+  [[nodiscard]] bool isBucketHoldActive() const noexcept {
+    return bucketHoldActive_;
+  }
+  [[nodiscard]] bool isIgnoringBucketCtrlUntilReleased() const noexcept {
+    return bucketIgnoreCtrlUntilReleased_;
+  }
+  [[nodiscard]] uint32_t
+  resolveEffectiveBucketModifiers(uint32_t rawModifiers) noexcept;
+  void setBucketCursorHint(const std::optional<Core::CanvasCursorSpec> &spec);
+  void clearBucketCursorHint() noexcept;
+  [[nodiscard]] bool canUseBucketForCurrentBrush() const;
+  [[nodiscard]] bool canFillBrush(const IBrush *brush) const;
+  [[nodiscard]] bool canRestoreLastBrush() const noexcept;
+  [[nodiscard]] const IBrush *getEffectiveBrushForFill() const;
+  bool setActiveTool(Core::CanvasBaseTool tool);
+  bool toggleBucketMode(bool ignoreCtrlUntilReleased = false);
+  bool beginBucketHold();
+  void endBucketHold();
+  bool confirmBucketAt(const Domain::Position &pos, uint32_t modifiers = 0,
+                       bool *outCapped = nullptr,
+                       std::span<const Domain::Position> explicitMask = {},
+                       std::string *outCapWarning = nullptr,
+                       uint16_t hoveredItemId = 0);
+  void cancelBucketMode();
+  bool applyFillToSelection(
+      std::span<const Domain::Position> selectionPositions,
+      bool *outCapped = nullptr, std::string *outSummary = nullptr);
   [[nodiscard]] bool isWallPushPullActive() const noexcept;
+  [[nodiscard]] std::optional<Core::CanvasCursorSpec>
+  getActiveCursorSpec() const;
   [[nodiscard]] std::optional<BrushCursorBadge> getActiveCursorBadge() const;
 
   /**
@@ -180,49 +221,18 @@ public:
   bool storeBrushSlot(size_t slot);
   bool recallBrushSlot(size_t slot);
 
-  /**
-   * Check if currently in a stroke.
-   */
+  /** Check if currently in a stroke. */
   [[nodiscard]] bool isInStroke() const { return strokeActive_; }
   [[nodiscard]] bool isStrokeEraseMode() const { return strokeEraseMode_; }
-  bool mapUsesSplitSpawns() const noexcept {
-    return map_ && map_->getFormatProfile().usesSplitSpawns();
-  }
-
-  // Brush Size Control
+  bool mapUsesSplitSpawns() const noexcept { return map_ && map_->getFormatProfile().usesSplitSpawns(); }
   static constexpr int MIN_BRUSH_SIZE = 1;
   static constexpr int MAX_BRUSH_SIZE = 11;
-
   int getBrushSize() const { return brushSize_; }
-  void setBrushSize(int size) {
-    brushSize_ = std::clamp(size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
-  }
-
-  /**
-   * Set the brush settings service for size/shape calculations.
-   */
+  void setBrushSize(int size) { brushSize_ = std::clamp(size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE); }
   void setBrushSettingsService(Services::BrushSettingsService *service);
-
-  /**
-   * Get the brush settings service.
-   */
-  Services::BrushSettingsService *getBrushSettingsService() const {
-    return brushSettingsService_;
-  }
-
-  /**
-   * Activate the spawn brush for placing spawn points.
-   */
+  Services::BrushSettingsService *getBrushSettingsService() const { return brushSettingsService_; }
   void activateSpawnBrush();
-
-  /**
-   * Get the spawn brush instance.
-   */
   SpawnBrush *getSpawnBrush() { return &spawnBrush_; }
-
-  /**
-   * Activate a flag brush for zone painting.
-   */
   void activatePZBrush() { setBrush(&pzBrush_); }
   void activateNoPvpBrush() { setBrush(&noPvpBrush_); }
   void activateNoLogoutBrush() { setBrush(&noLogoutBrush_); }
@@ -431,6 +441,7 @@ private:
   std::optional<ResolvedBrushSelection> lastBrushSelection_;
   std::optional<ResolvedBrushSelection> previousBrushSelection_;
   std::optional<ResolvedBrushSelection> townTempleReturnSelection_;
+  uint64_t lastBrushRegistryClearEpoch_ = 0;
   uint64_t settingsListenerId_ = 0;
 
   // Brush resolution helper methods
@@ -468,6 +479,17 @@ private:
   bool finishWallPushPullStroke();
   void cancelWallPushPullStroke();
   void refreshActiveWallPushPullPreview();
+  const Services::Map::Fill::FillStrategyRegistry &ensureFillRegistry() const;
+  Core::CanvasBaseTool activeTool_ = Core::CanvasBaseTool::Select;
+  Core::CanvasBaseTool lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
+  bool bucketHoldActive_ = false;
+  bool bucketIgnoreCtrlUntilReleased_ = false;
+  Core::CanvasBaseTool bucketHoldReturnTool_ = Core::CanvasBaseTool::Paint;
+  const Services::Map::Fill::FillStrategyRegistry *fillRegistry_ = nullptr;
+  struct FillRegistryDeleter { void operator()(Services::Map::Fill::FillStrategyRegistry *ptr) const noexcept; };
+  mutable std::unique_ptr<Services::Map::Fill::FillStrategyRegistry, FillRegistryDeleter> ownedFillRegistry_;
+  const Services::Selection::SelectionService *selectionService_ = nullptr;
+  std::optional<Core::CanvasCursorSpec> bucketCursorSpec_;
   std::optional<Domain::Position> spawnDragStart_;
   std::optional<Domain::Position> spawnDragCurrent_;
   bool geometricDragActive_ = false;

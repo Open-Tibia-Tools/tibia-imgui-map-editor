@@ -66,7 +66,7 @@ void MapPanelInput::handleLassoInput(
       (camera.getCameraPosition() != lasso_start_camera_pos_) ||
       (camera.getZoom() != lasso_start_zoom_) ||
       (camera.getCurrentFloor() != lasso_start_floor_);
-  if (ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+  if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
       ImGui::IsMouseClicked(ImGuiMouseButton_Right) || !is_focused ||
       io.AppFocusLost || view_changed) {
     cancelLasso(true);
@@ -134,22 +134,15 @@ void MapPanelInput::handleNormalSelectionInput(
     const Domain::Position &tile_pos, int mods, int64_t anim_time_ms) {
   ImGuiIO &io = ImGui::GetIO();
 
-  // Escape cancels active drag/box/stroke or TownTempleBrush first; otherwise clears selection when focused
-  if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-    if (is_drag_selecting_) {
-      if (drag_notified_ && input_controller) {
-        input_controller->cancelActiveDrag(session);
-      }
-      clearDragState();
-      return;
+  // Escape here cancels only active transient drag/box/stroke gestures;
+  // TownTemple / Selection / Bucket unwind is owned by HotkeyController::DESELECT.
+  if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+      is_drag_selecting_) {
+    if (drag_notified_ && input_controller) {
+      input_controller->cancelActiveDrag(session);
     }
-    if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
-      return;
-    }
-    if (is_focused && !io.WantTextInput && session) {
-      session->clearSelection();
-      return;
-    }
+    clearDragState();
+    return;
   }
 
   // Double click opens properties in selection mode only; with an active brush,

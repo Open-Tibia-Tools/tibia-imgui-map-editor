@@ -108,6 +108,17 @@ public:
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
     return input_.hasActiveInteraction();
   }
+  [[nodiscard]] bool isMagicWandToggleActive() const noexcept {
+    return input_.isMagicWandToggleActive();
+  }
+  bool cancelMagicWandToggle() noexcept {
+    return input_.cancelMagicWandToggle();
+  }
+  void syncToolShortcuts(bool is_hovered, bool is_focused,
+                         bool any_popup_open) {
+    input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
+                             is_focused, any_popup_open);
+  }
   void setInputController(AppLogic::MapInputController *controller) {
     input_controller_ = controller;
   }
@@ -154,6 +165,11 @@ private:
   void renderBackground();
   void renderGrid();
   void renderOverlay(bool show_cursor_in_status);
+  void renderPreviewOverlay(ImDrawList *draw_list,
+                            const Domain::ChunkedMap *map,
+                            Rendering::MapRenderer *renderer,
+                            const Rendering::AnimationTicks *anim_ticks,
+                            const glm::vec2 &mouse_pos);
 
   // Sub-components (composition)
   MapViewCamera camera_;

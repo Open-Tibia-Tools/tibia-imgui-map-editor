@@ -80,17 +80,10 @@ void WorkspaceController::bindSession(
     brush_controller_.initialize(session->getMap(),
                                  &session->getHistoryManager(), client_data);
 
-    // Wire preview service
+    // Wire preview service & selection mask (selecting a brush preserves SelectionService)
     brush_controller_.setPreviewService(&session->getPreviewService());
+    brush_controller_.setSelectionService(&session->getSelectionService());
     brush_controller_.refreshPreviewProvider();
-
-    // Clear selection when brush is activated
-    brush_controller_.setOnBrushActivatedCallback(
-        [this]() {
-          if (auto *activeSession = map_panel_.getEditorSession()) {
-            activeSession->getSelectionService().clear();
-          }
-        });
   }
 }
 
@@ -124,6 +117,7 @@ void WorkspaceController::unbindSession() {
   browse_tile_window_.setSession(nullptr);
 
   // Reset controllers that hold pointers to session/client data
+  brush_controller_.setSelectionService(nullptr);
   brush_controller_.initialize(nullptr, nullptr, nullptr);
   brush_controller_.refreshPreviewProvider();
   brush_controller_.setPreviewService(nullptr);

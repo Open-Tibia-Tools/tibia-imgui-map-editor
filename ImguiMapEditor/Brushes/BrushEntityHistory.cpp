@@ -127,6 +127,8 @@ bool BrushController::cancelTownTempleMode() {
   townTempleBrush_.setTownId(0);
   if (returnSelection.has_value() &&
       returnSelection->brush != &townTempleBrush_) {
+    activeTool_ = Core::CanvasBaseTool::Paint;
+    lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
     applyResolvedSelection(*returnSelection);
   } else {
     clearBrush();
@@ -135,7 +137,7 @@ bool BrushController::cancelTownTempleMode() {
 }
 
 void BrushController::resetMapScopedBrushState() {
-  cancelWallSwapPreview();
+  cancelBucketMode();
   cancelWallPushPullStroke();
   houseBrush_.setHouseId(0);
   houseExitBrush_.setHouseId(0);

@@ -341,7 +341,6 @@ set(SERVICES_SOURCES
     Services/Preview/DoodadBrushPreviewProvider.cpp
     Services/Preview/SpawnPreviewProvider.cpp
     Services/Preview/ZoneBrushPreviewProvider.cpp
-    Services/Preview/WallSwapPreviewProvider.cpp
     Services/Preview/WallPushPullPreviewProvider.cpp
     Services/Preview/MultiItemBrushPreviewProvider.cpp
     Services/Map/MapSavingService.cpp
@@ -415,6 +414,9 @@ set(UI_SOURCES
     UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
     UI/Map/MapPanelInput.cpp
+    UI/Map/MapPanelToolShortcuts.cpp
+    UI/Map/Tools/CanvasToolRouter.cpp
+    UI/Map/Tools/CanvasCursorPresenter.cpp
     UI/Map/MapPanelSelectionInput.cpp
     UI/Map/MapViewCamera.cpp
     UI/Panels/NewMapPanel.cpp
@@ -441,6 +443,7 @@ set(UI_SOURCES
     UI/PreferencesDialog.cpp
     UI/PreferencesDialogBrushSection.cpp
     UI/PreferencesDialogEditorSections.cpp
+    UI/PreferencesDialogSelectionSection.cpp
     UI/PreferencesDialogTabs.cpp
     UI/Ribbon/Panels/BrushesPanel.cpp
     UI/Ribbon/Panels/EditPanel.cpp
@@ -593,6 +596,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushBorderArtStroke.cpp
     Brushes/WallHollowStroke.cpp
     Brushes/WallUxModes.cpp
+    Brushes/BrushBucketOps.cpp
     Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp

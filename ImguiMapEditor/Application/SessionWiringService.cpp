@@ -161,6 +161,8 @@ void SessionWiringService::handleTabSessionSwitch(
   if (brush_controller) {
     brush_controller->setPreviewService(
         new_session ? &new_session->getPreviewService() : nullptr);
+    brush_controller->setSelectionService(
+        new_session ? &new_session->getSelectionService() : nullptr);
     brush_controller->initialize(new_map, new_history,
                                  new_session ? client_data : nullptr);
     if (new_session) {

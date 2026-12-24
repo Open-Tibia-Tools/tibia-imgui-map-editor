@@ -50,7 +50,7 @@ public:
      * @param mods GLFW modifier bits
      * @param editor_active Whether the editor is in active state
      */
-    void processKey(int key, int mods, bool editor_active);
+    void processKey(int key, int mods, bool editor_active, bool is_repeat = false);
     
     // Action callbacks for operations that require Application orchestration
     void setSaveCallback(ActionCallback cb) { on_save_ = std::move(cb); }

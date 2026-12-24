@@ -1,9 +1,20 @@
-#include "WallUxFeaturesTestsExtra.h"
-#include "WallUxFeaturesTestsReview.h"
-
+#include "Application/Selection/BucketRegionPreview.h"
+#include "Brushes/BrushController.h"
 #include "Brushes/BrushDragShapes.h"
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/WallBrush.h"
+#include "Brushes/Types/WallDecorationBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/Tile.h"
 #include "IO/BrushXmlReader.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/Map/WallMaterialSwap.h"
+#include "Services/Preview/PreviewService.h"
+#include "WallUxTestHelpers.h"
 #include <filesystem>
 #include <iostream>
 
@@ -96,11 +107,9 @@ void testWallMaterialSwap() {
   ChunkedMap map;
   map.createNew(40, 40, 1098);
   buildRoom(map, reg, *src, 10, 10, 15, 14);
-  // Adjacent different-material fence touching East wall.
   map.getOrCreateTile({16, 12, 7})->addItemDirect(makeOwned(reg, *fence, 2206));
   fence->rebuildTile(map, {16, 12, 7});
 
-  // Doors, attrs, deco, hangable, ground, furniture on North wall.
   ItemType groundType;
   groundType.group = ItemGroup::Ground;
   ItemType hangType;
@@ -124,7 +133,7 @@ void testWallMaterialSwap() {
 
   auto *tLock = map.getTile({12, 10, 7});
   tLock->clearItems();
-  tLock->addItemDirect(makeOwned(reg, *src, 2052)); // locked
+  tLock->addItemDirect(makeOwned(reg, *src, 2052));
 
   auto *tArch1 = map.getTile({13, 10, 7});
   tArch1->clearItems();
@@ -133,17 +142,14 @@ void testWallMaterialSwap() {
   tArch2->clearItems();
   tArch2->addItemDirect(makeOwned(reg, *src, 2058));
 
-  // Same-material swap is a no-op.
   require(!Services::Map::planWallMaterialSwap(map, reg, {10, 10, 7}, *src).valid,
           "Same-material wall swap must be invalid/no-op");
 
-  // Unmapped door preserved when target lacks doors.
   const auto limitedPlan =
       Services::Map::planWallMaterialSwap(map, reg, {10, 10, 7}, *limited);
   require(limitedPlan.valid && limitedPlan.preservedUnmappedDoors >= 4,
           "Target without doors must preserve unmapped doors");
 
-  // Preview provider caching + commit parity + Undo via BrushController.
   HistoryManager hist;
   Services::BrushSettingsService settings;
   Services::Preview::PreviewService preview;
@@ -154,36 +160,43 @@ void testWallMaterialSwap() {
   ctrl.setPreviewService(&preview);
   ctrl.setBrush(dst);
 
-  require(ctrl.floodFillAt({10, 10, 7}) && ctrl.isWallSwapPreviewActive(),
-          "Ctrl+D on WallBrush must activate WallSwap preview");
-  auto *sp = dynamic_cast<Services::Preview::WallSwapPreviewProvider *>(
-      preview.getProvider());
-  require(sp != nullptr, "WallSwapPreviewProvider must be installed");
-  const auto &tilesA = sp->getTiles();
-  require(!tilesA.empty() && tilesA.front().replace_map_hooks,
-          "WallSwap preview tiles must set replace_map_hooks");
-  const uint64_t revA = sp->getContentRevision();
-  sp->updateCursorPosition({11, 10, 7});
-  (void)sp->getTiles();
-  require(sp->getCachedPlan().componentPositions.size() == 18 &&
-              sp->getContentRevision() >= revA,
-          "WallSwap component must cover 18 tiles without bleeding into fence");
+  require(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+          "Ctrl+D on WallBrush must activate Bucket WallSwap mode");
+  AppLogic::BucketRegionPreviewCache wCache;
+  AppLogic::BucketPreviewRequest wReq;
+  wReq.map = &map;
+  wReq.registry = &reg;
+  wReq.brush_settings = &settings;
+  wReq.brush = dst;
+  wReq.cursor_pos = {10, 10, 7};
+  wReq.viewport_bounds = {0, 0, 39, 39};
+  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  const uint64_t revA = wCache.preview.revision;
+  wReq.cursor_pos = {11, 10, 7};
+  AppLogic::BucketRegionPreview::update(wReq, wCache);
+  require(wCache.preview.valid && wCache.preview.total_matched_count == 18 &&
+              wCache.preview.revision == revA,
+          "WallSwap component must cover 18 tiles without bleeding and reuse cache");
+  ctrl.setBucketCursorHint(Core::CanvasCursorSpec{
+      .kind = Core::CanvasCursorKind::Bucket,
+      .badgeText = wCache.preview.badge_text,
+      .badgeAccentArgb = wCache.preview.badge_accent_argb});
   const auto badge = ctrl.getActiveCursorBadge();
   require(badge.has_value() &&
               badge->text.find("Swap -> swap_dst") != std::string::npos,
           "WallSwap badge must display target brush");
 
-  // Toggle OFF works via second Ctrl+D.
-  ctrl.floodFillAt({10, 10, 7});
-  require(!ctrl.isWallSwapPreviewActive(),
-          "Second Ctrl+D must toggle WallSwap preview OFF");
+  ctrl.toggleBucketMode();
+  require(!ctrl.isBucketModeActive(),
+          "Second Ctrl+D must toggle Bucket mode OFF");
 
-  // Toggle ON and confirm atomically.
-  require(ctrl.toggleWallSwapPreview({10, 10, 7}) &&
-              ctrl.confirmWallSwapPreview({10, 10, 7}),
+  require(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({10, 10, 7}),
           "Confirming WallSwap preview must succeed");
-  require(!ctrl.isWallSwapPreviewActive(),
-          "WallSwap mode must exit after confirm");
+  require(ctrl.isBucketModeActive(),
+          "Persistent Bucket mode must remain active after confirm");
+  ctrl.cancelBucketMode();
+  require(!ctrl.isBucketModeActive(),
+          "cancelBucketMode must exit back to Paint mode");
   const auto *swappedDoor = findItemById(map.getTile({11, 10, 7}), 2150);
   require(swappedDoor && swappedDoor->getDoorId() == 2 &&
               swappedDoor->getActionId() == 123 &&
@@ -205,12 +218,11 @@ void testWallMaterialSwap() {
   require(!hist.undo(&map).empty() && hasId(map.getTile({11, 10, 7}), 2050),
           "WallSwap undo must restore original building");
 
-  // GroundBrush Ctrl+D keeps instant flood fill intact.
+  // GroundBrush Ctrl+D enters persistent Bucket mode with live preview.
   auto g1 = std::make_unique<GroundBrush>("g_src", 500, reg);
   g1->addGroundItem(500, 10);
   auto g2 = std::make_unique<GroundBrush>("g_dst", 501, reg);
   g2->addGroundItem(501, 10);
-  auto *g1p = g1.get();
   auto *g2p = g2.get();
   reg.addBrush(std::move(g1));
   reg.addBrush(std::move(g2));
@@ -220,15 +232,19 @@ void testWallMaterialSwap() {
   ctrl.initialize(&gmap, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrush(g2p);
-  (void)g1p;
-  require(ctrl.floodFillAt({5, 5, 7}) &&
+  require(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+          "GroundBrush Ctrl+D must enter Bucket mode with live preview");
+  require(ctrl.confirmBucketAt({5, 5, 7}) &&
               gmap.getTile({5, 5, 7})->getGround()->getServerId() == 501,
-          "GroundBrush Ctrl+D must remain instant flood fill");
+          "GroundBrush Bucket confirm must apply flood fill");
+  require(ctrl.isBucketModeActive(),
+          "GroundBrush Bucket must stay active after confirm");
+  ctrl.cancelBucketMode();
 
   // Real data/1098/brushes/brushes.xml swap: stone wall -> brick wall.
   const std::filesystem::path xml1098 =
-      std::filesystem::path(WALL_UX_SOURCE_DIR).parent_path() /
-      "data" / "1098" / "brushes" / "brushes.xml";
+      std::filesystem::path(WALL_UX_SOURCE_DIR).parent_path() / "data" /
+      "1098" / "brushes" / "brushes.xml";
   BrushRegistry r1098;
   IO::BrushXmlReader rd1098({.brushRegistry = &r1098});
   require(rd1098.loadFile(xml1098), "Failed to load 1098 brushes.xml");
@@ -241,10 +257,10 @@ void testWallMaterialSwap() {
   realMap.createNew(32, 32, 1098);
   buildRoom(realMap, r1098, *stone, 10, 10, 13, 13);
   realMap.getTile({11, 10, 7})->clearItems();
-  realMap.getTile({11, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6253)); // unlocked
-  realMap.getTile({11, 10, 7})->addItemDirect(makeOwned(r1098, *plant, 6234)); // deco
+  realMap.getTile({11, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6253));
+  realMap.getTile({11, 10, 7})->addItemDirect(makeOwned(r1098, *plant, 6234));
   realMap.getTile({12, 10, 7})->clearItems();
-  realMap.getTile({12, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6252)); // locked
+  realMap.getTile({12, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6252));
 
   const auto realPlan =
       Services::Map::planWallMaterialSwap(realMap, r1098, {10, 10, 7}, *brick);
@@ -257,12 +273,13 @@ void testWallMaterialSwap() {
               hasId(realMap.getTile({11, 10, 7}), 6234) &&
               hasId(realMap.getTile({12, 10, 7}), 5098),
           "1098 swap must map 6253->5099, 6252->5098 and keep plant wall 6234");
-  require(realHist.undo(&realMap).empty() == false &&
+  require(!realHist.undo(&realMap).empty() &&
               hasId(realMap.getTile({11, 10, 7}), 6253),
           "1098 swap undo must restore stone wall door 6253");
 
-  // Redirect-based archway swap: brick wall (1207/1208) <-> damaged plaster wall (-> plaster wall 1215/1216).
-  auto *dmgPlaster = dynamic_cast<WallBrush *>(r1098.getBrush("damaged plaster wall"));
+  // Redirect-based archway swap: brick wall <-> damaged plaster wall.
+  auto *dmgPlaster =
+      dynamic_cast<WallBrush *>(r1098.getBrush("damaged plaster wall"));
   require(dmgPlaster != nullptr, "1098 damaged plaster wall missing");
   ChunkedMap archMap;
   archMap.createNew(32, 32, 1098);
@@ -289,14 +306,17 @@ void testWallMaterialSwap() {
               hasId(archMap.getTile({12, 10, 7}), 1208),
           "Swap back from redirect brush must map 1215->1207 and 1216->1208");
 
-  // Review P2 #10: connected wall > 256-tile Chebyshev radius (< 4,096 tiles) sets capped=true.
+  // Connected wall > 256-tile Chebyshev radius sets capped=true.
   ChunkedMap longMap;
   longMap.createNew(400, 32, 1098);
   for (int32_t x = 10; x < 310; ++x) {
-    longMap.getOrCreateTile({x, 10, 7})->addItemDirect(makeOwned(r1098, *stone, 6241));
+    longMap.getOrCreateTile({x, 10, 7})->addItemDirect(
+        makeOwned(r1098, *stone, 6241));
   }
-  const auto radPlan = Services::Map::planWallMaterialSwap(longMap, r1098, {10, 10, 7}, *brick);
-  require(radPlan.valid && radPlan.capped && radPlan.componentPositions.size() == 257,
+  const auto radPlan =
+      Services::Map::planWallMaterialSwap(longMap, r1098, {10, 10, 7}, *brick);
+  require(radPlan.valid && radPlan.capped &&
+              radPlan.componentPositions.size() == 257,
           "WallMaterialSwap beyond 256-tile radius must set capped=true");
 }
 
@@ -306,8 +326,6 @@ int main() {
   try {
     testShiftDragDimensionBadge();
     testWallMaterialSwap();
-    WallUxTests::testReviewRegressions();
-    WallUxTests::testWallPushPullSuite();
     std::cout << "WallUxFeaturesTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

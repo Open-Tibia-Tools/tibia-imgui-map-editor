@@ -63,6 +63,8 @@ public:
     using SpawnPropertiesCallback = std::function<void(Domain::Spawn*, const Domain::Position&)>;
     using CreaturePropertiesCallback =
         std::function<void(Domain::Creature*, const std::string&, const Domain::Position&)>;
+    using FillSelectionLabelCallback = std::function<std::string()>;
+    using FillSelectionCallback = std::function<bool()>;
     
     MapContextMenu();
     
@@ -95,6 +97,12 @@ public:
     void setCreaturePropertiesCallback(CreaturePropertiesCallback cb) {
       creature_properties_callback_ = std::move(cb);
     }
+    void setFillSelectionLabelCallback(FillSelectionLabelCallback cb) {
+      fill_selection_label_callback_ = std::move(cb);
+    }
+    void setFillSelectionCallback(FillSelectionCallback cb) {
+      fill_selection_callback_ = std::move(cb);
+    }
     
     bool isOpen() const { return is_open_; }
     
@@ -125,6 +133,8 @@ private:
     DoorStateCallback door_state_callback_;
     SpawnPropertiesCallback spawn_properties_callback_;
     CreaturePropertiesCallback creature_properties_callback_;
+    FillSelectionLabelCallback fill_selection_label_callback_;
+    FillSelectionCallback fill_selection_callback_;
 };
 
 } // namespace MapEditor::UI

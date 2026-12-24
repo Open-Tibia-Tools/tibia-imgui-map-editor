@@ -35,7 +35,7 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
     return;
 
   altReplaceState_ = {};
-  cancelWallSwapPreview();
+  cancelBucketMode();
   resetBorderArtStrokeState();
   resetWallHollowStrokeState();
 

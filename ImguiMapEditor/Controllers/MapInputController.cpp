@@ -1,5 +1,6 @@
 #include "MapInputController.h"
 #include "Application/EditorSession.h"
+#include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/PixelPerfectSelectionStrategy.h"
@@ -14,11 +15,13 @@
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <cmath>
 #include <spdlog/spdlog.h>
 #include <vector>
 
@@ -81,7 +84,8 @@ bool shouldPreserveContextSelection(
 MapInputController::MapInputController(Domain::SelectionSettings &settings,
                                        Services::ClientDataService *client_data)
     : settings_(settings), client_data_(client_data),
-      magic_wand_preview_cache_(std::make_unique<MagicWandPreviewCache>()) {
+      magic_wand_preview_cache_(std::make_unique<MagicWandPreviewCache>()),
+      bucket_preview_cache_(std::make_unique<BucketRegionPreviewCache>()) {
   ensureCorrectStrategy();
 }
 
@@ -105,11 +109,13 @@ void MapInputController::setClientDataService(Services::ClientDataService *clien
   client_data_ = client_data;
   current_strategy_.reset();
   clearMagicWandPreview();
+  clearBucketPreview();
   ensureCorrectStrategy();
 }
 void MapInputController::setSpriteManager(Services::SpriteManager *sprite_manager) noexcept {
   sprite_manager_ = sprite_manager;
   clearMagicWandPreview();
+  clearBucketPreview();
 }
 SelectionPickContext MapInputController::buildPickContext(
     const Domain::Position &pos, float zoom, int64_t anim_time_ms,
@@ -222,18 +228,15 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
   if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
     return;
   }
-  if (brush_controller_ && brush_controller_->hasBrush()) {
-    brush_controller_->clearBrush();
-  }
-
   auto *map = session->getMap();
   auto &selection = session->getSelectionService();
   const auto *client = client_data_ ? client_data_ : session->getClientData();
 
   Domain::Position target_pos = pos;
+  SelectionEntry entry = SelectionEntry::invalid();
   if (map) {
     ensureCorrectStrategy(session);
-    const auto entry = current_strategy_->selectAt(
+    entry = current_strategy_->selectAt(
         map, pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, true, session));
     if (entry.isValid()) target_pos = entry.getPosition();
     else if (auto lower = findSelectedLowerFloorTile(
@@ -241,8 +244,21 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
                  view_settings_ ? view_settings_ : session->getViewSettings())) {
       target_pos = *lower;
     }
+  }
 
-    if (!shouldPreserveContextSelection(selection, target_pos, entry, mods)) {
+  // Keep active brush/bucket when opening context menu over an active selection.
+  const bool preserve_brush =
+      brush_controller_ && brush_controller_->hasBrush() &&
+      !selection.isEmpty() &&
+      (brush_controller_->isBucketModeActive() ||
+       selection.hasSelectionAt(target_pos));
+  if (brush_controller_ && brush_controller_->hasBrush() && !preserve_brush) {
+    brush_controller_->clearBrush();
+  }
+
+  if (map) {
+    if (!preserve_brush &&
+        !shouldPreserveContextSelection(selection, target_pos, entry, mods)) {
       if (!entry.isValid()) {
         selection.clear();
       } else {
@@ -319,7 +335,6 @@ size_t MapInputController::onMagicWandClick(
     const glm::vec2 &pixel_offset, int mods, EditorSession *session,
     int64_t anim_time_ms) {
   if (!session || !session->getMap()) return 0;
-  if (brush_controller_ && brush_controller_->hasBrush()) brush_controller_->clearBrush();
   ensureCorrectStrategy(session);
   const auto pick_ctx = buildPickContext(pos, camera.getZoom(), anim_time_ms, true, session);
   const auto mode = (settings_.magic_wand_mode == static_cast<int>(Domain::MagicWandMode::Neighbour))
@@ -341,17 +356,60 @@ void MapInputController::updateMagicWandPreview(
   ensureCorrectStrategy(session);
   auto pick_ctx = buildPickContext(pos, camera.getZoom(), anim_time_ms, false, session);
   pick_ctx.build_hover_hatch = settings_.hover_highlight_hatch;
+  pick_ctx.extract_cpu_segments = !gpu_silhouette_enabled_;
   const auto mode = (settings_.magic_wand_mode == static_cast<int>(Domain::MagicWandMode::Neighbour))
                         ? Domain::MagicWandMode::Neighbour : Domain::MagicWandMode::Viewport;
+  const auto vp_bounds = MagicWandSelector::computeViewportBounds(camera, pos.z);
   Brushes::BrushSystem *bs = brush_system_ ? brush_system_ : session->getBrushSystem();
-  MagicWandSelector::computePreview(session->getMap(), *current_strategy_, camera, pos, pixel_offset,
-      pick_ctx, mode, additive, bs ? &bs->getRegistry() : nullptr,
-      client_data_ ? client_data_ : session->getClientData(),
+  const Brushes::BrushRegistry *reg = bs ? &bs->getRegistry() : nullptr;
+  const Services::ClientDataService *cd = client_data_ ? client_data_ : session->getClientData();
+  const auto *vs = pick_ctx.view_settings;
+
+  WandCallCacheKey key{};
+  key.valid = true;
+  key.session = session;
+  key.map = session->getMap();
+  key.client_data = cd;
+  key.map_epoch = pick_ctx.map_mutation_epoch;
+  key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
+  key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
+  key.pos = pos;
+  key.px = static_cast<int>(std::floor(pixel_offset.x));
+  key.py = static_cast<int>(std::floor(pixel_offset.y));
+  key.zoom_q = static_cast<int>(std::lround(camera.getZoom() * 100.0f));
+  key.anim_bucket = anim_time_ms / 100;
+  key.pixel_perfect = settings_.use_pixel_perfect;
+  key.hatch = settings_.hover_highlight_hatch;
+  key.show_all_floors = vs ? vs->show_all_floors : true;
+  key.show_creatures = vs ? vs->show_creatures : true;
+  key.show_spawns = vs ? vs->show_spawns : true;
+  key.vis_mode = static_cast<int>(vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
+  key.animate_items = vs ? vs->animate_items : true;
+  key.animate_creatures = vs ? vs->animate_creatures : true;
+  key.registry = reg;
+  key.registry_epoch = reg ? reg->getMutationEpoch() : 0u;
+  key.mode = static_cast<int>(mode);
+  key.floor_scope = static_cast<int>(settings_.floor_scope);
+  key.compensated = settings_.compensated;
+  key.constrain_to_room = settings_.magic_wand_constrain_to_room;
+  key.visual_similarity = settings_.magic_wand_visual_similarity;
+  key.visual_similarity_threshold = settings_.magic_wand_visual_similarity_threshold;
+  key.extract_cpu = pick_ctx.extract_cpu_segments;
+  key.vp_min_x = vp_bounds.min_x;
+  key.vp_min_y = vp_bounds.min_y;
+  key.vp_max_x = vp_bounds.max_x;
+  key.vp_max_y = vp_bounds.max_y;
+
+  if (wand_call_cache_key_ == key && magic_wand_preview_cache_->has_key) {
+    magic_wand_preview_cache_->preview.additive = additive;
+    return;
+  }
+  MagicWandSelector::computePreview(session->getMap(), *current_strategy_, pos, pixel_offset,
+      pick_ctx, mode, vp_bounds, additive, reg, cd,
       settings_.magic_wand_constrain_to_room, *magic_wand_preview_cache_);
+  wand_call_cache_key_ = key;
 }
 
-void MapInputController::clearMagicWandPreview() noexcept { if (magic_wand_preview_cache_) magic_wand_preview_cache_->clear(); }
-const MagicWandPreview *MapInputController::getMagicWandPreview() const noexcept { return magic_wand_preview_cache_ ? &magic_wand_preview_cache_->preview : nullptr; }
 void MapInputController::cancelActiveDrag(EditorSession *session) {
   if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->cancelStroke(); }
   if (is_dragging_) { is_dragging_ = false; if (session) session->getPreviewService().clearPreview(); }
@@ -360,15 +418,61 @@ void MapInputController::resetInputState(EditorSession *session) {
   cancelActiveDrag(session);
   show_context_menu_ = false;
   hover_target_ = HoverTargetInfo::invalid();
+  hover_cache_key_.valid = false;
   clearMagicWandPreview();
+  clearBucketPreview();
 }
 void MapInputController::updateHoverTarget(const Domain::Position &pos, const glm::vec2 &pixel_offset,
                                            EditorSession *session, float zoom, int64_t anim_time_ms) {
   if (!session || !session->getMap() || !settings_.hover_highlight || hasBrush() || is_dragging_ || is_brush_dragging_) {
-    hover_target_ = HoverTargetInfo::invalid(); return;
+    clearHoverTarget();
+    return;
   }
   ensureCorrectStrategy(session);
-  hover_target_ = current_strategy_->pickHoverTarget(session->getMap(), pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, false, session));
+  const auto pick_ctx = buildPickContext(pos, zoom, anim_time_ms, false, session);
+  const auto *vs = pick_ctx.view_settings;
+  PickCacheBaseKey key{};
+  key.valid = true;
+  key.session = session;
+  key.map = session->getMap();
+  key.client_data = client_data_ ? client_data_ : session->getClientData();
+  key.map_epoch = pick_ctx.map_mutation_epoch;
+  key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
+  key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
+  key.pos = pos;
+  key.px = static_cast<int>(std::floor(pixel_offset.x));
+  key.py = static_cast<int>(std::floor(pixel_offset.y));
+  key.zoom_q = static_cast<int>(std::lround(zoom * 100.0f));
+  key.anim_bucket = anim_time_ms / 100;
+  key.pixel_perfect = settings_.use_pixel_perfect;
+  key.hatch = settings_.hover_highlight_hatch;
+  key.show_all_floors = vs ? vs->show_all_floors : true;
+  key.show_creatures = vs ? vs->show_creatures : true;
+  key.show_spawns = vs ? vs->show_spawns : true;
+  key.vis_mode = static_cast<int>(vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
+  key.animate_items = vs ? vs->animate_items : true;
+  key.animate_creatures = vs ? vs->animate_creatures : true;
+  if (hover_cache_key_ == key) {
+    return;
+  }
+  hover_target_ = current_strategy_->pickHoverTarget(session->getMap(), pos, pixel_offset, pick_ctx);
+  hover_cache_key_ = key;
+}
+uint16_t MapInputController::pickPixelPerfectHoveredItemId(
+    const Domain::Position &pos, const glm::vec2 &pixel_offset,
+    EditorSession *session, float zoom, int64_t anim_time_ms) {
+  if (!settings_.use_pixel_perfect || !session || !session->getMap()) {
+    return 0;
+  }
+  ensureCorrectStrategy(session);
+  const SelectionEntry entry = current_strategy_->selectAt(
+      session->getMap(), pos, pixel_offset,
+      buildPickContext(pos, zoom, anim_time_ms, false, session));
+  if (!entry.isValid() || entry.getType() != EntityType::Item ||
+      entry.getPosition() != pos) {
+    return 0;
+  }
+  return entry.item_id;
 }
 bool MapInputController::hasBrush() const { return brush_controller_ && brush_controller_->hasBrush(); }
 bool MapInputController::toggleSelectionTool() { return brush_controller_ && brush_controller_->toggleSelectionTool(); }

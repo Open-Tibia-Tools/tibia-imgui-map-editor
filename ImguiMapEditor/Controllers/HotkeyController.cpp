@@ -113,7 +113,7 @@ HotkeyController::HotkeyController(Services::HotkeyRegistry& registry,
 {
 }
 
-void HotkeyController::processKey(int key, int mods, bool editor_active) {
+void HotkeyController::processKey(int key, int mods, bool editor_active, bool is_repeat) {
     // Only process in editor mode
     if (!editor_active) {
         return;
@@ -131,11 +131,14 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
 
         // When keyboard navigation focus is visible in a non-modal panel, let
         // ImGui handle navigation and activation keys without triggering hotkeys
-        // (except Escape when cancelling active TownTempleBrush mode).
-        const bool cancel_town_temple =
-            (key == GLFW_KEY_ESCAPE) && brush_controller_ &&
-            brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush());
-        if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_town_temple) {
+        // (except Escape when cancelling active TownTempleBrush or Bucket mode).
+        const bool cancel_special_mode =
+            (key == GLFW_KEY_ESCAPE) &&
+            ((brush_controller_ &&
+              (brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush()) ||
+               brush_controller_->isBucketModeActive())) ||
+             (map_panel_ && map_panel_->isMagicWandToggleActive()));
+        if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_special_mode) {
             return;
         }
     }
@@ -162,6 +165,10 @@ void HotkeyController::processKey(int key, int mods, bool editor_active) {
     }
 
     spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}", binding->action_id, key, mods);
+    if (is_repeat && (binding->action_id == Domain::Actions::DESELECT ||
+                      binding->action_id == kFloodFillGroundAction)) {
+        return;
+    }
     handleAction(binding->action_id);
 }
 
@@ -191,18 +198,20 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return true;
     }
     if (action == kFloodFillGroundAction) {
-        bool capped = false;
-        if (map_panel_) {
-            if (!map_panel_->isViewportHovered()) {
-                if (brush_controller_->isWallSwapPreviewActive()) brush_controller_->cancelWallSwapPreview();
-                return true;
-            }
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            brush_controller_->floodFillAt(map_panel_->screenToTile({mouse.x, mouse.y}), &capped);
-        } else if (auto *session = tab_manager_.getActiveSession()) {
-            brush_controller_->floodFillAt(resolvePasteTargetPos(map_panel_, *session), &capped);
+        if (selection_settings_ && selection_settings_->tool_shortcuts_press_to_hold) {
+            return true;
         }
-        if (capped) Presentation::showWarning("Flood fill stopped at the safety limit.");
+        if (map_panel_) {
+            map_panel_->cancelMagicWandToggle();
+        }
+        if (brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush())) {
+            return true;
+        }
+        if (!brush_controller_->hasBrush() && !brush_controller_->canRestoreLastBrush()) {
+            Presentation::showInfo("Select a brush first to use Bucket Fill.");
+            return true;
+        }
+        brush_controller_->toggleBucketMode(true);
         return true;
     }
     if (action == kBrushSizeIncAction || action == kBrushSizeIncAltAction) {
@@ -213,15 +222,12 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         brush_controller_->stepBrushSize(-1);
         return true;
     }
-
     if (const auto slot = parseBrushSlotIndex(action, kBrushSlotPrefix)) {
         return handleBookmarkRecall(*slot);
     }
-
     if (const auto slot = parseBrushSlotIndex(action, kBrushStoreSlotPrefix)) {
         return handleBookmarkStore(*slot);
     }
-
     return false;
 }
 
@@ -379,12 +385,22 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == SAVE) {
         if (on_save_) on_save_();
     }
-    // Selection (cancel TownTempleBrush before clearing selection, Redux parity)
+    // Selection: Escape clears 1 layer per press (Modal -> TownTemple -> Selection Mask -> Bucket).
     else if (action == DESELECT) {
-        if (!(brush_controller_ && brush_controller_->cancelTownTempleMode()) &&
-            session && !session->isPasting() &&
-            !(map_panel_ && map_panel_->hasActiveInteraction())) {
+        if ((session && session->isPasting()) ||
+            (map_panel_ && map_panel_->hasActiveInteraction())) {
+            return;
+        }
+        if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
+            return;
+        }
+        if (map_panel_ && map_panel_->cancelMagicWandToggle()) {
+            return;
+        }
+        if (session && !session->getSelectionService().isEmpty()) {
             session->clearSelection();
+        } else if (brush_controller_ && brush_controller_->isBucketModeActive()) {
+            brush_controller_->cancelBucketMode();
         }
     }
     // Search

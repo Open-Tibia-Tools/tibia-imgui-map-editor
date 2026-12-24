@@ -113,6 +113,17 @@ void MapContextMenu::renderClipboardActions(
     }
   }
 
+  if (has_selection && fill_selection_label_callback_ &&
+      fill_selection_callback_) {
+    const std::string fillLabel = fill_selection_label_callback_();
+    if (!fillLabel.empty()) {
+      const std::string itemLabel = std::string(ICON_FA_FILL_DRIP " ") + fillLabel;
+      if (ImGui::MenuItem(itemLabel.c_str())) {
+        fill_selection_callback_();
+      }
+    }
+  }
+
   if (has_selection || can_paste) {
     ImGui::Separator();
   }

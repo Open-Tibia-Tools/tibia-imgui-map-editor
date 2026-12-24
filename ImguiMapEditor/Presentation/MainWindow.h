@@ -126,6 +126,16 @@ public:
     context_menu_.setCanSelectBrushCallback(std::move(callback));
   }
 
+  void setFillSelectionLabelCallback(
+      UI::MapContextMenu::FillSelectionLabelCallback callback) {
+    context_menu_.setFillSelectionLabelCallback(std::move(callback));
+  }
+
+  void setFillSelectionCallback(
+      UI::MapContextMenu::FillSelectionCallback callback) {
+    context_menu_.setFillSelectionCallback(std::move(callback));
+  }
+
   // === Editor-state modal dialogs ===
   void showNewMapDialog();
   void showOpenSecDialog();

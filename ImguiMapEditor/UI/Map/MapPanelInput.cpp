@@ -17,6 +17,41 @@
 namespace MapEditor {
 namespace UI {
 
+namespace {
+
+int readGlfwModifiers(const ImGuiIO &io) noexcept {
+  int mods = 0;
+  if (io.KeyCtrl) mods |= GLFW_MOD_CONTROL;
+  if (io.KeyShift) mods |= GLFW_MOD_SHIFT;
+  if (io.KeyAlt) mods |= GLFW_MOD_ALT;
+  return mods;
+}
+
+uint32_t readBrushModifiers(const ImGuiIO &io) noexcept {
+  uint32_t mods = 0;
+  if (io.KeyCtrl) mods |= Brushes::Modifiers::Ctrl;
+  if (io.KeyShift) mods |= Brushes::Modifiers::Shift;
+  if (io.KeyAlt) mods |= Brushes::Modifiers::Alt;
+  return mods;
+}
+
+void dispatchMagicWandClick(const MapViewCamera &camera,
+                            const glm::vec2 &mouse_pos, int mods,
+                            AppLogic::MapInputController *input_controller,
+                            AppLogic::EditorSession *session,
+                            int64_t anim_time_ms) {
+  if (!input_controller || !session) {
+    return;
+  }
+  const Domain::Position tile_pos = camera.screenToTile(mouse_pos);
+  const glm::vec2 pixel_offset =
+      (mouse_pos - camera.tileToScreen(tile_pos)) / camera.getZoom();
+  input_controller->onMagicWandClick(camera, tile_pos, pixel_offset, mods,
+                                     session, anim_time_ms);
+}
+
+} // namespace
+
 void MapPanelInput::clearDragState() noexcept {
   is_drag_selecting_ = false;
   started_with_shift_ = false;
@@ -41,6 +76,13 @@ void MapPanelInput::reset(AppLogic::MapInputController *input_controller,
   lasso_left_down_ = false;
   swallow_left_release_ = false;
   show_context_menu_ = false;
+  bucket_hold_suppressed_until_release_ = false;
+  bucket_hold_no_brush_notified_ = false;
+  was_bucket_hold_active_ = false;
+  magic_wand_toggled_ = false;
+  if (brush_controller_ && brush_controller_->isBucketHoldActive()) {
+    brush_controller_->endBucketHold();
+  }
 }
 
 bool MapPanelInput::handleInput(
@@ -56,9 +98,10 @@ bool MapPanelInput::handleInput(
     return true;
   }
 
-  // Handle Ctrl+D wall material swap preview intercept
-  if (brush_controller_ && brush_controller_->isWallSwapPreviewActive()) {
-    handleWallSwapMode(camera, is_hovered);
+  // Handle persistent Bucket Fill / Material Swap mode
+  if (brush_controller_ && brush_controller_->isBucketModeActive()) {
+    handleBucketMode(camera, session, input_controller, selection_settings,
+                     is_hovered, anim_time_ms);
     handleMousePan(camera, is_hovered, is_focused);
     handleMouseZoom(camera, is_hovered);
     handleFloorChange(camera, is_hovered, is_focused);
@@ -109,23 +152,78 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
   }
 }
 
-void MapPanelInput::handleWallSwapMode(const MapViewCamera &camera,
-                                       bool is_hovered) {
+void MapPanelInput::handleBucketMode(
+    MapViewCamera &camera, AppLogic::EditorSession *session,
+    AppLogic::MapInputController *input_controller,
+    const Domain::SelectionSettings *selection_settings, bool is_hovered,
+    int64_t anim_time_ms) {
   if (!brush_controller_) {
     return;
   }
   const ImGuiIO &io = ImGui::GetIO();
-  if ((ImGui::IsKeyPressed(ImGuiKey_Escape) && !io.WantTextInput) ||
-      (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
-    brush_controller_->cancelWallSwapPreview();
+  const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
+  const int mods = readGlfwModifiers(io);
+
+  if (swallow_left_release_) {
+    if (ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
+        ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+      return;
+    }
+    swallow_left_release_ = false;
+  }
+
+  // Magic Wand override (toggled or held Tab) works seamlessly inside Bucket mode.
+  if (is_hovered && !io.WantTextInput && !io.AppFocusLost &&
+      isMagicWandInputActive(selection_settings)) {
+    if (magic_wand_toggled_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      if (session && !session->getSelectionService().isEmpty()) {
+        handleRightClickInput(camera, session, input_controller, mouse_pos,
+                              mods, anim_time_ms);
+      } else {
+        cancelMagicWandToggle();
+      }
+      return;
+    }
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && input_controller &&
+        session) {
+      swallow_left_release_ = true;
+      dispatchMagicWandClick(camera, mouse_pos, mods, input_controller, session,
+                             anim_time_ms);
+    }
     return;
   }
+
+  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (session && !session->getSelectionService().isEmpty()) {
+      handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
+                            anim_time_ms);
+    } else {
+      brush_controller_->cancelBucketMode();
+    }
+    return;
+  }
+
   if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-    const glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
     const Domain::Position target_pos = camera.screenToTile(mouse_pos);
+    const uint32_t liveMods =
+        brush_controller_->resolveEffectiveBucketModifiers(
+            readBrushModifiers(io));
+    uint16_t hoveredItemId = 0;
+    if (selection_settings && selection_settings->use_pixel_perfect &&
+        input_controller && session && camera.getZoom() > 0.0f) {
+      const glm::vec2 pixel_offset =
+          (mouse_pos - camera.tileToScreen(target_pos)) / camera.getZoom();
+      hoveredItemId = input_controller->pickPixelPerfectHoveredItemId(
+          target_pos, pixel_offset, session, camera.getZoom(), anim_time_ms);
+    }
     bool capped = false;
-    if (brush_controller_->confirmWallSwapPreview(target_pos, &capped) && capped) {
-      Presentation::showWarning("Wall swap stopped at the safety limit (4,096 tiles / 256-tile radius).");
+    std::string capWarning;
+    if (brush_controller_->confirmBucketAt(target_pos, liveMods, &capped, {},
+                                           &capWarning, hoveredItemId) &&
+        capped) {
+      Presentation::showWarning(capWarning.empty()
+                                    ? "Fill stopped at the safety limit."
+                                    : capWarning);
     }
     swallow_left_release_ = true;
   }
@@ -185,6 +283,7 @@ void MapPanelInput::handleMouseZoom(MapViewCamera &camera, bool is_hovered) {
                            ImGui::IsKeyDown(ImGuiKey_RightShift);
 
   if (brush_controller_ && brush_controller_->hasBrush() &&
+      !brush_controller_->isBucketModeActive() &&
       (isAltDown || isShiftDown) && io.MouseWheel != 0.0f) {
     brush_controller_->stepBrushSize(io.MouseWheel > 0.0f ? -1 : 1);
     return;
@@ -273,13 +372,7 @@ void MapPanelInput::handleTileSelection(
   ImGuiIO &io = ImGui::GetIO();
   glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
 
-  int mods = 0;
-  if (io.KeyCtrl)
-    mods |= GLFW_MOD_CONTROL;
-  if (io.KeyShift)
-    mods |= GLFW_MOD_SHIFT;
-  if (io.KeyAlt)
-    mods |= GLFW_MOD_ALT;
+  const int mods = readGlfwModifiers(io);
 
   current_mouse_pos_ = mouse_pos;
 
@@ -299,9 +392,14 @@ void MapPanelInput::handleTileSelection(
     swallow_left_release_ = false;
   }
 
-  // Right-click for context menu (only when idle & hovered)
+  // Right-click exits empty toggled Magic Wand first, else opens context menu.
   if (is_hovered && !is_drag_selecting_ &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (magic_wand_toggled_ &&
+        (!session || session->getSelectionService().isEmpty())) {
+      cancelMagicWandToggle();
+      return;
+    }
     handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
                           anim_time_ms);
     return;
@@ -309,22 +407,14 @@ void MapPanelInput::handleTileSelection(
 
   const Domain::Position tile_pos = camera.screenToTile(mouse_pos);
 
-  // Held Tab owns left-click in every mode (REDUX-WX parity): clears any active
-  // brush, swallows release, and runs Magic Wand selection.
+  // Active Magic Wand (toggled or held Tab) owns left-click in every mode:
+  // preserves the active brush/tool and updates selection.
   if (is_hovered && !io.WantTextInput && !io.AppFocusLost &&
-      !is_drag_selecting_ && ImGui::IsKeyDown(ImGuiKey_Tab) &&
+      !is_drag_selecting_ && isMagicWandInputActive(selection_settings) &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-    if (brush_controller_ && brush_controller_->hasBrush()) {
-      brush_controller_->clearBrush();
-    }
     swallow_left_release_ = true;
-    if (input_controller && session) {
-      const glm::vec2 tile_screen = camera.tileToScreen(tile_pos);
-      const glm::vec2 pixel_offset =
-          (mouse_pos - tile_screen) / camera.getZoom();
-      input_controller->onMagicWandClick(camera, tile_pos, pixel_offset, mods,
-                                         session, anim_time_ms);
-    }
+    dispatchMagicWandClick(camera, mouse_pos, mods, input_controller, session,
+                           anim_time_ms);
     return;
   }
 

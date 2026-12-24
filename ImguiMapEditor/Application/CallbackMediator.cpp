@@ -333,36 +333,67 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
                                                           creature_pos);
           }
         });
+
+    ctx.main_window->setFillSelectionLabelCallback([ctx]() -> std::string {
+      auto *session =
+          ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+      if (!ctx.brush_controller || !session ||
+          session->getSelectionService().isEmpty()) {
+        return {};
+      }
+      const auto *brush = ctx.brush_controller->getEffectiveBrushForFill();
+      if (brush && ctx.brush_controller->canFillBrush(brush)) {
+        return "Fill Selection with " + brush->getName();
+      }
+      return {};
+    });
+    ctx.main_window->setFillSelectionCallback([ctx]() -> bool {
+      auto *session =
+          ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+      if (!ctx.brush_controller || !session ||
+          session->getSelectionService().isEmpty()) {
+        return false;
+      }
+      bool capped = false;
+      std::string summary;
+      const bool applied = ctx.brush_controller->applyFillToSelection(
+          session->getSelectionService().getPositions(), &capped, &summary);
+      if (applied && capped) {
+        Presentation::showWarning(summary + " (safety limit reached)");
+      } else if (applied && !summary.empty()) {
+        Presentation::showSuccess(summary);
+      }
+      return applied;
+    });
   }
 
-  // Hotkey save
   ctx.hotkey->setSaveCallback([ctx]() {
-    if (ctx.map_operations)
+    if (ctx.map_operations) {
       ctx.map_operations->handleSaveMap();
+    }
   });
-
-  // Hotkey file operations
   ctx.hotkey->setNewMapCallback([ctx]() { createInstantUnnamedMap(ctx); });
   ctx.hotkey->setOpenMapCallback([ctx]() {
-    if (ctx.map_operations)
+    if (ctx.map_operations) {
       ctx.map_operations->handleOpenMap();
+    }
   });
   ctx.hotkey->setSaveAsMapCallback([ctx]() {
-    if (ctx.map_operations)
+    if (ctx.map_operations) {
       ctx.map_operations->handleSaveAsMap();
+    }
   });
   wireCloseMapLogic(ctx, [ctx](std::function<void()> cb) {
-      ctx.hotkey->setCloseMapCallback(cb);
+    ctx.hotkey->setCloseMapCallback(cb);
   });
-
-  // Hotkey map menu: Edit Towns opens the unified Town palette (1:1 Redux)
   ctx.hotkey->setEditTownsCallback([pwm = ctx.palette_window_manager]() {
-    if (pwm) pwm->showOrFocusPalette("hardcoded:town");
+    if (pwm) {
+      pwm->showOrFocusPalette("hardcoded:town");
+    }
   });
   ctx.hotkey->setMapPropertiesCallback([ctx]() {
-    auto *session = ctx.tab_manager->getActiveSession();
-    if (session && session->getMap()) {
-      ctx.map_properties->show(session->getMap());
+    if (auto *s = ctx.tab_manager->getActiveSession(); s && s->getMap()) {
+      ctx.map_properties->show(s->getMap());
     }
   });
 

@@ -5,6 +5,7 @@
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/ClientDataService.h"
+#include "Services/Map/Fill/FillStrategyRegistry.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
@@ -35,8 +36,8 @@ void BrushController::initialize(
   map_ = map;
   historyManager_ = historyManager;
   clientData_ = clientData;
-  cancelWallSwapPreview();
   cancelWallPushPullStroke();
+  cancelBucketMode();
   eraserBrush_.setBrushRegistry(registry_);
   eraserBrush_.setSettingsService(brushSettingsService_);
   spdlog::debug("[BrushController] Initialized with map, history manager, and "
@@ -47,6 +48,10 @@ void BrushController::setBrushRegistry(BrushRegistry *registry) {
   registry_ = registry;
   doodadSeedHistories_.clear();
   doodadSeedRegistryClearEpoch_ = registry_ ? registry_->getClearEpoch() : 0;
+  lastBrushSelection_.reset();
+  previousBrushSelection_.reset();
+  townTempleReturnSelection_.reset();
+  lastBrushRegistryClearEpoch_ = doodadSeedRegistryClearEpoch_;
   if (!registry_) {
     normalDoorBrush_.reset();
     normalAltDoorBrush_.reset();
@@ -107,7 +112,6 @@ void BrushController::setBrush(IBrush *brush) {
     return;
   }
   resetBorderArtStrokeState();
-  cancelWallSwapPreview();
   cancelWallPushPullStroke();
 
   if (currentBrush_ == &townTempleBrush_ && brush != &townTempleBrush_) {
@@ -120,7 +124,8 @@ void BrushController::setBrush(IBrush *brush) {
         currentBrush_ ? std::optional(captureCurrentSelection()) : std::nullopt;
   }
 
-  if (currentBrush_ && currentBrush_ != brush) {
+  if (currentBrush_ && currentBrush_ != brush &&
+      currentBrush_ != &townTempleBrush_) {
     previousBrushSelection_ = captureCurrentSelection();
   }
 
@@ -139,7 +144,25 @@ void BrushController::setBrush(IBrush *brush) {
     }
   }
   currentBrush_->setVariation(static_cast<size_t>(variation_));
-  lastBrushSelection_ = captureCurrentSelection();
+  if (currentBrush_ != &townTempleBrush_) {
+    lastBrushSelection_ = captureCurrentSelection();
+    lastBrushRegistryClearEpoch_ = registry_ ? registry_->getClearEpoch() : 0;
+  }
+  if (brush == &townTempleBrush_) {
+    bucketHoldActive_ = false;
+    activeTool_ = Core::CanvasBaseTool::Paint;
+    lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
+  } else {
+    if (bucketHoldActive_ &&
+        bucketHoldReturnTool_ == Core::CanvasBaseTool::Select) {
+      bucketHoldReturnTool_ = Core::CanvasBaseTool::Paint;
+      lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
+    }
+    if (activeTool_ == Core::CanvasBaseTool::Select) {
+      activeTool_ = Core::CanvasBaseTool::Paint;
+      lastPaintOrBucketTool_ = Core::CanvasBaseTool::Paint;
+    }
+  }
 
   refreshPreviewProvider();
 
@@ -201,6 +224,13 @@ void BrushController::refreshPreviewProvider() {
     return;
   }
 
+  if (activeTool_ == Core::CanvasBaseTool::Bucket) {
+    if (previewService_) {
+      previewService_->clearPreview();
+    }
+    return;
+  }
+
   if (!previewFactory_) {
     previewService_->clearPreview();
     spdlog::warn("[BrushController] No preview factory available");
@@ -231,17 +261,21 @@ void BrushController::refreshPreviewProvider() {
 
 void BrushController::clearBrush() {
   resetBorderArtStrokeState();
-  cancelWallSwapPreview();
   cancelWallPushPullStroke();
   if (currentBrush_ == &townTempleBrush_) {
     townTempleBrush_.cancelPendingPick();
     townTempleReturnSelection_.reset();
   }
 
-  if (currentBrush_) {
+  if (currentBrush_ && currentBrush_ != &townTempleBrush_) {
     lastBrushSelection_ = captureCurrentSelection();
+    lastBrushRegistryClearEpoch_ = registry_ ? registry_->getClearEpoch() : 0;
   }
 
+  bucketHoldActive_ = false;
+  bucketIgnoreCtrlUntilReleased_ = false;
+  bucketCursorSpec_.reset();
+  activeTool_ = Core::CanvasBaseTool::Select;
   currentBrush_ = nullptr;
   currentBrushName_.clear();
 
@@ -257,17 +291,27 @@ bool BrushController::restoreLastBrush() {
     return previousBrushSelection_.has_value() &&
            applyResolvedSelection(*previousBrushSelection_);
   }
-  return lastBrushSelection_.has_value() &&
-         applyResolvedSelection(*lastBrushSelection_);
+  if (!canRestoreLastBrush()) {
+    lastBrushSelection_.reset();
+    return false;
+  }
+  return applyResolvedSelection(*lastBrushSelection_);
 }
 
 bool BrushController::toggleSelectionTool() {
-  if (hasBrush()) {
+  if (hasBrush() || activeTool_ != Core::CanvasBaseTool::Select) {
     clearBrush();
     return true;
   }
 
-  return restoreLastBrush();
+  const auto resumeTool = lastPaintOrBucketTool_;
+  if (!restoreLastBrush()) {
+    return false;
+  }
+  if (resumeTool == Core::CanvasBaseTool::Bucket) {
+    setActiveTool(Core::CanvasBaseTool::Bucket);
+  }
+  return true;
 }
 
 void BrushController::activateSpawnBrush() {

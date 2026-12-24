@@ -11,6 +11,7 @@
 #include <functional>
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 
 namespace MapEditor {
 
@@ -25,12 +26,15 @@ struct ViewSettings;
 } // namespace Services
 namespace Brushes {
 class BrushController;
+class BrushRegistry;
 class BrushSystem;
 } // namespace Brushes
 
 namespace AppLogic {
 
 class EditorSession;
+struct BucketPreviewData;
+struct BucketRegionPreviewCache;
 struct MagicWandPreview;
 struct MagicWandPreviewCache;
 
@@ -101,6 +105,20 @@ public:
 
   [[nodiscard]] const MagicWandPreview *getMagicWandPreview() const noexcept;
 
+  /**
+   * Update the cached zero-TileDiff Ctrl+D Bucket Fill preview under cursor.
+   */
+  void updateBucketPreview(const Domain::ICoordinateTransformer &camera,
+                           const Domain::Position &pos, bool ignore_room_walls,
+                           bool erase_mode, EditorSession *session,
+                           int64_t anim_item_ms = 0,
+                           int64_t anim_creature_ms = 0,
+                           std::optional<glm::vec2> pixel_offset = std::nullopt);
+
+  void clearBucketPreview() noexcept;
+
+  [[nodiscard]] const BucketPreviewData *getBucketPreview() const noexcept;
+
   // === State Reset & Hover Target ===
 
   /**
@@ -121,7 +139,21 @@ public:
                          const glm::vec2 &pixel_offset, EditorSession *session,
                          float zoom = 0.0f, int64_t anim_time_ms = 0);
 
-  void clearHoverTarget() noexcept { hover_target_ = HoverTargetInfo::invalid(); }
+  /**
+   * 0-I/O Pixel-Perfect lookup of the hovered stack item ID at `pos`.
+   * Returns 0 when Pixel-Perfect mode is disabled or when no stack item on
+   * `pos` itself is hit.
+   */
+  [[nodiscard]] uint16_t
+  pickPixelPerfectHoveredItemId(const Domain::Position &pos,
+                                const glm::vec2 &pixel_offset,
+                                EditorSession *session, float zoom = 0.0f,
+                                int64_t anim_time_ms = 0);
+
+  void clearHoverTarget() noexcept {
+    hover_target_ = HoverTargetInfo::invalid();
+    hover_cache_key_.valid = false;
+  }
 
   [[nodiscard]] const HoverTargetInfo &getHoverTarget() const noexcept {
     return hover_target_;
@@ -182,6 +214,9 @@ public:
     last_item_anim_ms_ = item_ms;
     last_creature_anim_ms_ = creature_ms;
   }
+  void setGpuSilhouetteEnabled(bool enabled) noexcept {
+    gpu_silhouette_enabled_ = enabled;
+  }
 
   [[nodiscard]] Domain::SelectionSettings &getSelectionSettings() noexcept {
     return settings_;
@@ -228,7 +263,54 @@ private:
 
   // Hover preview target (0-I/O) and Magic Wand Tab-hold preview cache
   HoverTargetInfo hover_target_;
+  struct PickCacheBaseKey {
+    bool valid = false;
+    const EditorSession *session = nullptr;
+    const Domain::ChunkedMap *map = nullptr;
+    const Services::ClientDataService *client_data = nullptr;
+    uint64_t map_epoch = 0;
+    uint64_t sprite_gen = 0;
+    size_t mask_count = 0;
+    Domain::Position pos{};
+    int px = 0;
+    int py = 0;
+    int zoom_q = 0;
+    int64_t anim_bucket = 0;
+    bool pixel_perfect = false;
+    bool hatch = false;
+    bool show_all_floors = true;
+    bool show_creatures = true;
+    bool show_spawns = true;
+    int vis_mode = 0;
+    bool animate_items = true;
+    bool animate_creatures = true;
+
+    bool operator==(const PickCacheBaseKey &) const noexcept = default;
+  };
+  PickCacheBaseKey hover_cache_key_{};
+  struct WandCallCacheKey : PickCacheBaseKey {
+    const Brushes::BrushRegistry *registry = nullptr;
+    uint64_t registry_epoch = 0;
+    int mode = 0;
+    int floor_scope = 0;
+    bool compensated = true;
+    bool constrain_to_room = false;
+    bool visual_similarity = false;
+    int visual_similarity_threshold = 75;
+    bool extract_cpu = true;
+    int32_t vp_min_x = 0;
+    int32_t vp_min_y = 0;
+    int32_t vp_max_x = 0;
+    int32_t vp_max_y = 0;
+
+    bool operator==(const WandCallCacheKey &) const noexcept = default;
+  } wand_call_cache_key_{};
+  bool gpu_silhouette_enabled_ = false;
   std::unique_ptr<MagicWandPreviewCache> magic_wand_preview_cache_;
+  std::unique_ptr<BucketRegionPreviewCache> bucket_preview_cache_;
+  uint64_t bucket_sel_cache_rev_ = 0;
+  bool bucket_sel_cache_valid_ = false;
+  std::vector<Domain::Position> bucket_sel_cache_positions_;
   int64_t last_item_anim_ms_ = 0;
   int64_t last_creature_anim_ms_ = 0;
 

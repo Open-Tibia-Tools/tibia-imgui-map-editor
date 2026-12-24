@@ -35,7 +35,7 @@ void PlatformCallbackRouter::keyCallback(GLFWwindow* window, int key, int scanco
     if (action == GLFW_PRESS || action == GLFW_REPEAT) {
         if (s_instance->hotkey_controller_) {
             bool in_editor = s_instance->is_editor_state_ ? s_instance->is_editor_state_() : false;
-            s_instance->hotkey_controller_->processKey(key, mods, in_editor);
+            s_instance->hotkey_controller_->processKey(key, mods, in_editor, action == GLFW_REPEAT);
         }
     }
 }

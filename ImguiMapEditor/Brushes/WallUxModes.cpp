@@ -2,11 +2,9 @@
 
 #include "BrushRegistry.h"
 #include "Services/BrushSettingsService.h"
-#include "Services/Map/WallMaterialSwap.h"
 #include "Services/Map/WallPushPull.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/WallPushPullPreviewProvider.h"
-#include "Services/Preview/WallSwapPreviewProvider.h"
 #include "Types/WallBrush.h"
 #include <cstdlib>
 #include <format>
@@ -14,9 +12,6 @@
 namespace MapEditor::Brushes {
 
 struct BrushController::WallUxState {
-  bool wallSwapActive = false;
-  Domain::Position wallSwapCursor{0, 0, 0};
-
   bool pushPullArmed = false;
   bool pushPullHasOrigin = false;
   bool pushPullMoved = false;
@@ -37,98 +32,6 @@ BrushController::WallUxState &BrushController::ensureWallUxState() const {
     wallUx_.reset(new WallUxState());
   }
   return *wallUx_;
-}
-
-bool BrushController::isWallSwapPreviewActive() const noexcept {
-  return wallUx_ && wallUx_->wallSwapActive;
-}
-
-bool BrushController::toggleWallSwapPreview(const Domain::Position &pos) {
-  if (strokeActive_ || !currentBrush_ ||
-      currentBrush_->getType() != BrushType::Wall || !map_ || !registry_) {
-    return false;
-  }
-  auto &state = ensureWallUxState();
-  if (state.wallSwapActive) {
-    cancelWallSwapPreview();
-    return false;
-  }
-  const auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_);
-  if (!wallBrush) {
-    return false;
-  }
-  state.wallSwapActive = true;
-  state.wallSwapCursor = pos;
-  if (previewService_) {
-    const uint32_t seed = previewService_->getCurrentSeed().value_or(1u);
-    auto provider = std::make_unique<Services::Preview::WallSwapPreviewProvider>(
-        wallBrush, registry_, map_, brushSettingsService_, seed);
-    provider->updateCursorPosition(pos);
-    previewService_->setProvider(std::move(provider));
-  }
-  return true;
-}
-
-bool BrushController::confirmWallSwapPreview(const Domain::Position &pos,
-                                             bool *outCapped) {
-  if (outCapped) {
-    *outCapped = false;
-  }
-  if (!wallUx_ || !wallUx_->wallSwapActive || !map_ || !historyManager_ ||
-      !registry_ || !currentBrush_) {
-    return false;
-  }
-  const auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_);
-  if (!wallBrush) {
-    cancelWallSwapPreview();
-    return false;
-  }
-
-  Services::Map::WallSwapPlan computedPlan;
-  const Services::Map::WallSwapPlan *planPtr = nullptr;
-  if (previewService_) {
-    if (auto *swapPreview =
-            dynamic_cast<Services::Preview::WallSwapPreviewProvider *>(
-                previewService_->getProvider())) {
-      swapPreview->updateCursorPosition(pos);
-      planPtr = &swapPreview->getCachedPlan();
-    }
-  }
-  if (!planPtr) {
-    const bool autoBorder =
-        !brushSettingsService_ || brushSettingsService_->getAutoBorder();
-    const uint32_t seed =
-        (previewService_ && previewService_->getCurrentSeed().has_value())
-            ? *previewService_->getCurrentSeed()
-            : 1u;
-    computedPlan = Services::Map::planWallMaterialSwap(
-        *map_, *registry_, pos, *wallBrush, seed, autoBorder);
-    planPtr = &computedPlan;
-  }
-
-  if (!planPtr->valid) {
-    return false;
-  }
-
-  const auto res =
-      Services::Map::applyWallMaterialSwap(*map_, *historyManager_, *planPtr);
-  if (outCapped) {
-    *outCapped = res.capped;
-  }
-  if (res.applied) {
-    notifyTilesMutated(res.changedPositions);
-  }
-  wallUx_->wallSwapActive = false;
-  refreshPreviewProvider();
-  return res.applied;
-}
-
-void BrushController::cancelWallSwapPreview() {
-  if (!wallUx_ || !wallUx_->wallSwapActive) {
-    return;
-  }
-  wallUx_->wallSwapActive = false;
-  refreshPreviewProvider();
 }
 
 bool BrushController::isWallPushPullActive() const noexcept {
@@ -306,37 +209,13 @@ void BrushController::cancelWallPushPullStroke() {
 }
 
 std::optional<BrushCursorBadge> BrushController::getActiveCursorBadge() const {
-  if (wallUx_ && wallUx_->wallSwapActive) {
-    const Services::Map::WallSwapPlan *plan = nullptr;
-    if (previewService_) {
-      if (auto *swapPreview =
-              dynamic_cast<Services::Preview::WallSwapPreviewProvider *>(
-                  previewService_->getProvider())) {
-        plan = &swapPreview->getCachedPlan();
-      }
+  if (isBucketModeActive()) {
+    if (const auto spec = getActiveCursorSpec();
+        spec.has_value() && !spec->badgeText.empty()) {
+      return BrushCursorBadge{.text = spec->badgeText,
+                              .accentColorArgb = spec->badgeAccentArgb};
     }
-    if (plan && plan->valid && plan->targetBrush) {
-      const char *capSuffix = plan->capped ? ", capped" : "";
-      if (plan->swappedDoors > 0) {
-        return BrushCursorBadge{
-            .text = std::format(
-                "Swap -> {} ({} tiles, {} doors{}) | Click: Apply, Esc: Cancel",
-                plan->targetBrush->getName(), plan->componentPositions.size(),
-                plan->swappedDoors, capSuffix),
-            .accentColorArgb = 0xFF55D4FFu};
-      }
-      return BrushCursorBadge{
-          .text = std::format(
-              "Swap -> {} ({} tiles{}) | Click: Apply, Esc: Cancel",
-              plan->targetBrush->getName(), plan->componentPositions.size(),
-              capSuffix),
-          .accentColorArgb = 0xFF55D4FFu};
-    }
-    return BrushCursorBadge{
-        .text = std::format(
-            "Wall Swap ({}): hover another wall | Esc: Cancel",
-            currentBrushName_),
-        .accentColorArgb = 0xFFFFC864u};
+    return std::nullopt;
   }
 
   if (wallUx_ && wallUx_->pushPullArmed && wallUx_->pushPullMoved) {

@@ -1,5 +1,6 @@
 #include "MapPanel.h"
 #include "Application/EditorSession.h"
+#include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
@@ -20,6 +21,8 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/DragPreviewProvider.h"
+#include "UI/Map/Tools/CanvasCursorPresenter.h"
+#include "UI/Map/Tools/CanvasToolRouter.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cmath>
@@ -113,7 +116,7 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
 
   // Prevent Dear ImGui from hijacking Tab / Alt for UI navigation while using map
   if (!any_popup_open && !io.WantTextInput &&
-      (is_focused_ || input_.hasActiveInteraction()) &&
+      (is_focused_ || is_hovered_ || input_.hasActiveInteraction()) &&
       ImGui::TestKeyOwner(ImGuiKey_Tab, canvas_id)) {
     ImGui::SetKeyOwner(ImGuiKey_Tab, canvas_id);
   }
@@ -133,43 +136,79 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
     input_controller_->setAnimationTime(anim_item_ms, anim_creature_ms);
   }
 
-  // Always dispatch input while hovered, focused, captured, pasting, or swapping walls.
-  if (is_hovered_ || canvas_active || is_focused_ || input_.hasActiveInteraction() ||
-      (session_ && session_->isPasting()) ||
-      (brush_controller_ && brush_controller_->isWallSwapPreviewActive())) {
-    input_.handleInput(camera_, session_, input_controller_,
-                       selection_settings_, is_hovered_, is_focused_,
-                       anim_item_ms);
+  // Synchronize Tab (Magic Wand) and Ctrl+D (Bucket) shortcuts before resolving tool stack.
+  input_.syncToolShortcuts(session_, selection_settings_, is_hovered_,
+                           is_focused_, any_popup_open);
+  // Resolve orthogonal tool stack (Paste > TownTemple > MagicWand > BaseTool).
+  const auto tool_state = Tools::resolveActiveToolState({
+      .session = session_,
+      .brushController = brush_controller_,
+      .isHovered = is_hovered_,
+      .wantTextInput = io.WantTextInput,
+      .appFocusLost = io.AppFocusLost,
+      .tabDown = input_.isMagicWandInputActive(selection_settings_),
+      .hasActiveInteraction =
+          input_.isPanning() || input_.isDragSelecting() ||
+          input_.isLassoActive(),
+      .isPanning = input_.isPanning(),
+      .isLassoActive = input_.isLassoActive(),
+      .isItemDragging =
+          input_.shouldShowDragPreview() && !input_.dragStartedWithBrush(),
+      .isBoxSelecting =
+          input_.isDragSelecting() && input_.shouldShowBoxOverlay(),
+  });
+  if (is_hovered_ || canvas_active || is_focused_ ||
+      input_.hasActiveInteraction() ||
+      (!any_popup_open && tool_state.isPasteActive())) {
+    input_.handleInput(camera_, session_, input_controller_, selection_settings_,
+                       is_hovered_, is_focused_, anim_item_ms);
   }
-
-  // Magic Wand live preview (Tab held) or optional 0-I/O hover target preview
+  // Magic Wand live preview (Tab held), Bucket preview (Ctrl+D), or hover target
   const bool tab_preview_active =
-      input_controller_ && session_ && is_hovered_ && !io.WantTextInput &&
-      !io.AppFocusLost && ImGui::IsKeyDown(ImGuiKey_Tab) &&
-      !input_.hasActiveInteraction() && !session_->isPasting() && !(brush_controller_ && brush_controller_->isWallSwapPreviewActive());
+      input_controller_ && session_ && tool_state.isMagicWandActive();
+  const bool bucket_preview_active =
+      input_controller_ && session_ && !tab_preview_active &&
+      tool_state.isBucketActive() && !any_popup_open && is_hovered_ &&
+      brush_controller_ && brush_controller_->canUseBucketForCurrentBrush();
   if (input_controller_) {
     const bool has_brush =
         (brush_controller_ && brush_controller_->hasBrush()) ||
         input_controller_->hasBrush();
+    const Domain::Position tile_pos = camera_.screenToTile(mouse_pos);
+    const glm::vec2 pixel_offset =
+        (mouse_pos - camera_.tileToScreen(tile_pos)) / camera_.getZoom();
     if (tab_preview_active) {
-      const Domain::Position tile_pos = camera_.screenToTile(mouse_pos);
-      const glm::vec2 tile_screen = camera_.tileToScreen(tile_pos);
-      const glm::vec2 pixel_offset =
-          (mouse_pos - tile_screen) / camera_.getZoom();
+      input_controller_->clearBucketPreview();
+      input_controller_->setGpuSilhouetteEnabled(
+          overlay_manager_ &&
+          overlay_manager_->getSelectionOverlay().isGpuSilhouetteAvailable());
       input_controller_->updateMagicWandPreview(
           camera_, tile_pos, pixel_offset, io.KeyCtrl, session_, anim_item_ms);
       input_controller_->clearHoverTarget();
+    } else if (bucket_preview_active) {
+      input_controller_->clearMagicWandPreview();
+      input_controller_->clearHoverTarget();
+      input_controller_->setGpuSilhouetteEnabled(
+          overlay_manager_ &&
+          overlay_manager_->getSelectionOverlay().isGpuSilhouetteAvailable());
+      const uint32_t raw_mods =
+          (io.KeyCtrl ? Brushes::Modifiers::Ctrl : 0u) |
+          (io.KeyShift ? Brushes::Modifiers::Shift : 0u) |
+          (io.KeyAlt ? Brushes::Modifiers::Alt : 0u);
+      const uint32_t eff_mods =
+          brush_controller_->resolveEffectiveBucketModifiers(raw_mods);
+      input_controller_->updateBucketPreview(
+          camera_, tile_pos, (eff_mods & Brushes::Modifiers::Shift) != 0,
+          (eff_mods & Brushes::Modifiers::Ctrl) != 0, session_, anim_item_ms,
+          anim_creature_ms, pixel_offset);
     } else {
       input_controller_->clearMagicWandPreview();
+      input_controller_->clearBucketPreview();
       const bool can_hover_pick =
           session_ && selection_settings_ &&
           selection_settings_->hover_highlight && is_hovered_ && !has_brush &&
-          !input_.hasActiveInteraction() && !session_->isPasting();
+          !input_.hasActiveInteraction() && !tool_state.isPasteActive();
       if (can_hover_pick) {
-        const Domain::Position tile_pos = camera_.screenToTile(mouse_pos);
-        const glm::vec2 tile_screen = camera_.tileToScreen(tile_pos);
-        const glm::vec2 pixel_offset =
-            (mouse_pos - tile_screen) / camera_.getZoom();
         input_controller_->updateHoverTarget(tile_pos, pixel_offset, session_,
                                              camera_.getZoom(), anim_item_ms);
       } else {
@@ -210,37 +249,22 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
   }
 
   if (map && renderer) {
-    // Update renderer camera
-    renderer->setCameraPosition(camera_.getCameraPosition().x,
-                                camera_.getCameraPosition().y);
+    renderer->setCameraPosition(camera_.getCameraPosition().x, camera_.getCameraPosition().y);
     renderer->setSelectionProvider(selection_provider);
     renderer->setCurrentHouseId(active_house_id);
-
-    // Push LOD state to renderer and overlays
-    const bool is_lod_active =
-        Rendering::LODPolicy::isLodActive(camera_.getZoom());
+    const bool is_lod_active = Rendering::LODPolicy::isLodActive(camera_.getZoom());
     renderer->setLODMode(is_lod_active);
-    if (overlay_manager_) {
-      overlay_manager_->setLODMode(is_lod_active);
-    }
-
-    // Render map to framebuffer
+    if (overlay_manager_) overlay_manager_->setLODMode(is_lod_active);
     if constexpr (std::is_same_v<MapType, Domain::ChunkedMap>) {
-      renderer->render(*map, state,
-                       static_cast<int>(camera_.getViewportSize().x),
+      renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
                        static_cast<int>(camera_.getViewportSize().y),
                        anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
     }
-
-    // Display rendered texture
-    uint32_t tex_id = renderer->getTextureId();
-    if (tex_id != 0) {
-      ImGui::SetCursorScreenPos(
-          ImVec2(camera_.getViewportPos().x, camera_.getViewportPos().y));
-      ImGui::Image(
-          (void *)(intptr_t)tex_id,
-          ImVec2(camera_.getViewportSize().x, camera_.getViewportSize().y),
-          ImVec2(0, 1), ImVec2(1, 0));
+    if (uint32_t tex_id = renderer->getTextureId(); tex_id != 0) {
+      ImGui::SetCursorScreenPos(ImVec2(camera_.getViewportPos().x, camera_.getViewportPos().y));
+      ImGui::Image((void *)(intptr_t)tex_id,
+                   ImVec2(camera_.getViewportSize().x, camera_.getViewportSize().y),
+                   ImVec2(0, 1), ImVec2(1, 0));
     }
   } else {
     renderBackground();
@@ -296,6 +320,48 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
           wand_preview && wand_preview->valid) {
         selection_overlay.renderMagicWandPreview(
             draw_list, camera_, *wand_preview, mouse_pos, hover_col, hatch_col);
+      } else if (const auto *bucket_pv = input_controller_->getBucketPreview();
+                 bucket_pv && bucket_pv->valid) {
+        const bool draw_out =
+            !selection_settings_ || selection_settings_->bucket_preview_outline;
+        std::array<float, 4> bc =
+            selection_settings_
+                ? selection_settings_->bucket_preview_color
+                : Domain::SelectionSettings::kDefaultBucketPreviewColor;
+        if (bucket_pv->visual_kind == AppLogic::BucketVisualKind::EraseFill) {
+          bc = Domain::SelectionSettings::kDefaultBucketEraseColor;
+        } else if (bucket_pv->visual_kind ==
+                   AppLogic::BucketVisualKind::BorderSwap) {
+          bc = Domain::SelectionSettings::kDefaultBucketSwapColor;
+          if (selection_settings_) {
+            bc[3] = selection_settings_->bucket_preview_color[3];
+          }
+        }
+        const ImU32 b_outline =
+            ImGui::ColorConvertFloat4ToU32({bc[0], bc[1], bc[2], bc[3]});
+        const int hatch_pct = std::clamp(
+            selection_settings_
+                ? selection_settings_->bucket_preview_hatch_opacity
+                : 25,
+            5, 60);
+        const ImU32 b_hatch =
+            (!selection_settings_ || selection_settings_->bucket_preview_hatch)
+                ? ImGui::ColorConvertFloat4ToU32(
+                      {bc[0], bc[1], bc[2], static_cast<float>(hatch_pct) / 100.0f})
+                : 0u;
+        const int wash_pct = std::clamp(
+            selection_settings_
+                ? selection_settings_->bucket_preview_wash_opacity
+                : 12,
+            5, 50);
+        const ImU32 b_wash =
+            (selection_settings_ && selection_settings_->bucket_preview_wash)
+                ? ImGui::ColorConvertFloat4ToU32(
+                      {bc[0], bc[1], bc[2], static_cast<float>(wash_pct) / 100.0f})
+                : 0u;
+        selection_overlay.renderBucketPreview(draw_list, camera_, *bucket_pv,
+                                              b_outline, b_hatch, b_wash,
+                                              draw_out);
       }
     }
 
@@ -395,65 +461,36 @@ void MapPanel::renderInternal(MapType *map, Rendering::RenderState &state,
         drag_preview_active_ = false;
       }
 
-      // Unified brush / drag / paste preview (via PreviewService)
+      // Brush / drag / paste preview (via PreviewService; Bucket uses BucketRegionPreview above)
       const bool brush_stroke_active =
           input_.isDragSelecting() && input_.dragStartedWithBrush() &&
           !any_popup_open;
       const bool show_preview =
           session_ && session_->getPreviewService().hasPreview() &&
+          !any_popup_open &&
           (is_hovered_ || drag_preview_active_ || brush_stroke_active) &&
           !tab_preview_active;
       if (show_preview) {
-        const Domain::Position mouse_tile = camera_.screenToTile(mouse_pos);
-
-        // Compute fractional position within tile (0..1) for sub-tile precision
-        const float floor_offset = Rendering::FloorIterator::getFloorOffset(
-            camera_.getCurrentFloor(), camera_.getCurrentFloor());
-        const float offset_tiles = floor_offset / Config::Rendering::TILE_SIZE;
-        glm::vec2 local = mouse_pos - camera_.getViewportPos() -
-                          camera_.getViewportSize() * 0.5f;
-        local /= (Config::Rendering::TILE_SIZE * camera_.getZoom());
-        const float world_x =
-            camera_.getCameraPosition().x + local.x + offset_tiles;
-        const float world_y =
-            camera_.getCameraPosition().y + local.y + offset_tiles;
-        const float fracX = world_x - std::floor(world_x);
-        const float fracY = world_y - std::floor(world_y);
-
-        auto &previewService = session_->getPreviewService();
-        const ImGuiIO &io = ImGui::GetIO();
-        uint32_t previewModifiers = 0;
-        if (io.KeyAlt) {
-          previewModifiers |= Brushes::Modifiers::Alt;
-        }
-        if (io.KeyShift) {
-          previewModifiers |= Brushes::Modifiers::Shift;
-        }
-        if (io.KeyCtrl) {
-          previewModifiers |= Brushes::Modifiers::Ctrl;
-        }
-        previewService.updateModifiers(previewModifiers);
-        previewService.updateCursor(mouse_tile);
-        previewService.updateFractional(fracX, fracY);
-
-        const auto &previewTiles = previewService.getPreviewTiles();
-        const uint64_t previewRev = previewService.getContentRevision();
-        auto &previewOverlay = overlay_manager_->getPreviewOverlay();
-        previewOverlay.setShowSpecialTiles(view_settings_->show_special_tiles);
-        previewOverlay.render(
-            draw_list, renderer ? renderer->getClientData() : nullptr,
-            renderer ? renderer->getSpriteManager() : nullptr,
-            renderer ? renderer->getOverlaySpriteCache() : nullptr,
-            previewTiles, previewService.getAnchorPosition(), camera_.getCameraPosition(),
-            camera_.getViewportPos(), camera_.getViewportSize(), camera_.getZoom(),
-            previewService.getStyle(), map, anim_ticks, view_settings_->animate_items,
-            view_settings_->animate_creatures, camera_.getCurrentFloor(), previewRev);
+        renderPreviewOverlay(draw_list, map, renderer, anim_ticks, mouse_pos);
       }
-      if (brush_controller_ && !tab_preview_active && (is_hovered_ || brush_stroke_active || brush_controller_->isWallSwapPreviewActive())) {
-        if (const auto badge = brush_controller_->getActiveCursorBadge()) {
-          overlay_manager_->getSelectionOverlay().renderCursorBadge(draw_list, mouse_pos, camera_, badge->text, badge->accentColorArgb);
-        }
-      }
+      const auto cursor_spec = Tools::resolveCursorSpec(
+          tool_state, brush_controller_, is_hovered_, brush_stroke_active);
+      const uint16_t swatch_id =
+          (cursor_spec.has_value() &&
+           cursor_spec->kind == Core::CanvasCursorKind::Bucket &&
+           brush_controller_ &&
+           brush_controller_->canUseBucketForCurrentBrush() &&
+           brush_controller_->getCurrentBrush())
+              ? brush_controller_->getCurrentBrush()->getPreviewItemId()
+              : uint16_t{0};
+      const bool show_cursor_chip =
+          !any_popup_open && (is_hovered_ || brush_stroke_active ||
+                              tool_state.isPanning || tool_state.isLassoActive);
+      Tools::applyCanvasCursor(
+          draw_list, mouse_pos, camera_,
+          &overlay_manager_->getSelectionOverlay(), cursor_spec,
+          show_cursor_chip, renderer ? renderer->getClientData() : nullptr,
+          renderer ? renderer->getOverlaySpriteCache() : nullptr, swatch_id);
     }
   }
 
@@ -492,6 +529,51 @@ void MapPanel::renderOverlay(bool show_cursor_in_status) {
   overlay_manager_->getStatusOverlay().render(
       draw_list, camera_, selection_count, show_cursor_in_status,
       ImGui::GetIO().Framerate, unique_tile_count);
+}
+
+void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
+                                    const Domain::ChunkedMap *map,
+                                    Rendering::MapRenderer *renderer,
+                                    const Rendering::AnimationTicks *anim_ticks,
+                                    const glm::vec2 &mouse_pos) {
+  if (!session_ || !overlay_manager_ || !view_settings_) {
+    return;
+  }
+  const Domain::Position mouse_tile = camera_.screenToTile(mouse_pos);
+  const float floor_offset = Rendering::FloorIterator::getFloorOffset(
+      camera_.getCurrentFloor(), camera_.getCurrentFloor());
+  const float offset_tiles = floor_offset / Config::Rendering::TILE_SIZE;
+  glm::vec2 local = mouse_pos - camera_.getViewportPos() -
+                    camera_.getViewportSize() * 0.5f;
+  local /= (Config::Rendering::TILE_SIZE * camera_.getZoom());
+  const float world_x = camera_.getCameraPosition().x + local.x + offset_tiles;
+  const float world_y = camera_.getCameraPosition().y + local.y + offset_tiles;
+  const float fracX = world_x - std::floor(world_x);
+  const float fracY = world_y - std::floor(world_y);
+
+  auto &previewService = session_->getPreviewService();
+  const ImGuiIO &io = ImGui::GetIO();
+  uint32_t previewModifiers = 0;
+  if (io.KeyAlt) previewModifiers |= Brushes::Modifiers::Alt;
+  if (io.KeyShift) previewModifiers |= Brushes::Modifiers::Shift;
+  if (io.KeyCtrl) previewModifiers |= Brushes::Modifiers::Ctrl;
+  previewService.updateModifiers(previewModifiers);
+  previewService.updateCursor(mouse_tile);
+  previewService.updateFractional(fracX, fracY);
+
+  const auto &previewTiles = previewService.getPreviewTiles();
+  const uint64_t previewRev = previewService.getContentRevision();
+  auto &previewOverlay = overlay_manager_->getPreviewOverlay();
+  previewOverlay.setShowSpecialTiles(view_settings_->show_special_tiles);
+
+  previewOverlay.render(
+      draw_list, renderer ? renderer->getClientData() : nullptr,
+      renderer ? renderer->getSpriteManager() : nullptr,
+      renderer ? renderer->getOverlaySpriteCache() : nullptr, previewTiles,
+      previewService.getAnchorPosition(), camera_.getCameraPosition(),
+      camera_.getViewportPos(), camera_.getViewportSize(), camera_.getZoom(),
+      previewService.getStyle(), map, anim_ticks, view_settings_->animate_items,
+      view_settings_->animate_creatures, camera_.getCurrentFloor(), previewRev);
 }
 
 } // namespace UI

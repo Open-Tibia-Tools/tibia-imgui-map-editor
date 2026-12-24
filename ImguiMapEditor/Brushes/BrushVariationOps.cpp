@@ -248,37 +248,6 @@ float BrushController::getBrushThickness() const {
   return 1.0f;
 }
 
-bool BrushController::floodFillAt(const Domain::Position &pos,
-                                  bool *outCapped) {
-  if (outCapped) {
-    *outCapped = false;
-  }
-  if (!map_ || !historyManager_ || !registry_ || !currentBrush_) {
-    return false;
-  }
-  if (currentBrush_->getType() == BrushType::Wall) {
-    if (strokeActive_) {
-      return false;
-    }
-    return toggleWallSwapPreview(pos);
-  }
-  const auto *groundBrush = dynamic_cast<const GroundBrush *>(currentBrush_);
-  if (!groundBrush) {
-    return false;
-  }
-  auto ctx = createDrawContext(0, false);
-  const auto result = Services::Map::applyGroundFloodFill(
-      *map_, *historyManager_, autoborderEngine_, *groundBrush, pos, ctx,
-      16384, ctx.experimentalConfig);
-  if (outCapped) {
-    *outCapped = result.capped;
-  }
-  if (result.applied) {
-    notifyTilesMutated(result.changed_positions);
-  }
-  return result.applied;
-}
-
 void BrushController::adjustBrushSize(int delta) {
   if (delta == 0) {
     return;

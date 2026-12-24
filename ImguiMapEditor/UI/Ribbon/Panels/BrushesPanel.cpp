@@ -1,4 +1,5 @@
 #include "BrushesPanel.h"
+#include "Core/CanvasToolTypes.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Services/HotkeyRegistry.h"
 #include "Brushes/BrushController.h"
@@ -123,6 +124,58 @@ std::string withShortcut(const char *label,
 
 void BrushesPanel::Render() {
   selected_brush_ = resolveSelectedBrushId(controller_);
+  const Core::CanvasBaseTool active_tool =
+      controller_ ? controller_->getActiveTool() : Core::CanvasBaseTool::Select;
+  const bool has_usable_brush =
+      controller_ && (controller_->hasBrush() || controller_->canRestoreLastBrush());
+
+  const std::string selectTip = withShortcut(
+      "Select tool - select, move, box, lasso, Magic Wand (Tab)", hotkeys_,
+      "BRUSH_TOGGLE_SELECTION_TOOL");
+  Utils::RenderToggleButton(
+      ICON_FA_ARROW_POINTER, active_tool == Core::CanvasBaseTool::Select,
+      selectTip.c_str(),
+      [this]() {
+        if (controller_) {
+          controller_->setActiveTool(Core::CanvasBaseTool::Select);
+        }
+      },
+      " Select");
+
+  ImGui::SameLine();
+
+  Utils::RenderToggleButton(
+      ICON_FA_PEN_TO_SQUARE, active_tool == Core::CanvasBaseTool::Paint,
+      "Paint tool - draw with the active brush",
+      [this]() {
+        if (controller_) {
+          controller_->setActiveTool(Core::CanvasBaseTool::Paint);
+        }
+      },
+      " Paint", has_usable_brush, "Select a brush first to Paint");
+
+  ImGui::SameLine();
+
+  const std::string bucketTip = withShortcut(
+      "Bucket Fill / Material Swap - toggle or hold (configured in Preferences)",
+      hotkeys_, "FLOOD_FILL_GROUND");
+  Utils::RenderToggleButton(
+      ICON_FA_FILL_DRIP, active_tool == Core::CanvasBaseTool::Bucket,
+      bucketTip.c_str(),
+      [this]() {
+        if (controller_) {
+          if (controller_->isBucketModeActive()) {
+            controller_->cancelBucketMode();
+          } else {
+            controller_->setActiveTool(Core::CanvasBaseTool::Bucket);
+          }
+        }
+      },
+      " Bucket", has_usable_brush, "Select a brush first to use Bucket Fill");
+
+  ImGui::SameLine();
+  Utils::RenderSeparator();
+  ImGui::SameLine();
 
   Utils::RenderToggleButton(
       ICON_FA_PAINTBRUSH, selected_brush_ == 0, "Paint ground tiles",
