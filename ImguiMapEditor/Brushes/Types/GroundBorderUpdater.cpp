@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -242,8 +243,7 @@ void GroundBrush::updateBorderItems(Domain::ChunkedMap &map, Domain::Tile &tile,
 
   // Clean stale borders before unbrushedGround early return.
   tile.removeItemsIf([this](const Domain::Item *item) {
-    return item && registry_.isRegisteredBorderItem(
-                       static_cast<uint16_t>(item->getServerId()));
+    return Helpers::isItemGroundBorder(item, registry_);
   });
 
   if (!tile.hasOptionalBorder() && ctx && ctx->autoApplyOptionalBorder &&

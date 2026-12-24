@@ -1,6 +1,7 @@
 #include "EraserBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -13,12 +14,10 @@ EraserBrush::EraserBrush() noexcept = default;
 
 bool EraserBrush::applyErase(Domain::Tile &tile, const DrawContext &ctx,
                              bool superUndraw) const {
-  const auto *settings =
-      ctx.brushSettings ? ctx.brushSettings : settings_;
+  const auto *settings = ctx.brushSettings ? ctx.brushSettings : settings_;
   const bool leaveUnique =
       settings ? settings->getEraserLeaveUniqueItems() : true;
-  const auto *registry =
-      ctx.brushRegistry ? ctx.brushRegistry : registry_;
+  const auto *registry = ctx.brushRegistry ? ctx.brushRegistry : registry_;
 
   auto isProtectedUnique = [leaveUnique](const Domain::Item *item) {
     return leaveUnique && item && item->hasSpecialAttributes();
@@ -34,8 +33,7 @@ bool EraserBrush::applyErase(Domain::Tile &tile, const DrawContext &ctx,
           return false;
         }
         if (!superUndraw && leaveUnique && registry &&
-            registry->isRegisteredBorderItem(
-                static_cast<uint16_t>(item->getServerId()))) {
+            Helpers::isItemGroundBorder(item, *registry)) {
           return false;
         }
         return true;
@@ -79,7 +77,7 @@ void EraserBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
 
   DrawContext ctx;
   ctx.brushRegistry = registry_;
-  ctx.brushSettings = const_cast<Services::BrushSettingsService *>(settings_);
+  ctx.brushSettings = settings_;
   if (applyErase(*tile, ctx, true)) {
     map.markChanged();
     spdlog::trace("[EraserBrush] Super-erased at ({},{},{})",

@@ -1,17 +1,17 @@
 #pragma once
-#include "Brushes/Core/IBrush.h"
 #include "Brushes/Core/BrushId.h"
+#include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <random>
-#include <span>
 
 namespace MapEditor::Domain {
 class Item;
@@ -93,7 +93,8 @@ public:
   IBrush *getBrushForCreature(const std::string &creatureName,
                               bool isNpc) const;
   IBrush *getOrCreatePlaceholderBrush(const std::string &name);
-  IBrush *resolveBrushForTile(const Domain::Tile &tile) const;
+  IBrush *resolveBrushForTile(const Domain::Tile &tile,
+                              bool includeHouse = true) const;
   BrushId getBrushId(const IBrush *brush) const;
   IBrush *getBrushById(BrushId brushId) const;
 
@@ -153,7 +154,8 @@ private:
   std::unordered_map<const IBrush *, BrushId> brush_ids_;
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
   std::unordered_map<std::string, BrushId> brush_ids_by_name_;
-  std::unordered_map<std::string, std::vector<std::string>> duplicate_brush_aliases_;
+  std::unordered_map<std::string, std::vector<std::string>>
+      duplicate_brush_aliases_;
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;
   uint64_t brush_clear_epoch_ = 1;

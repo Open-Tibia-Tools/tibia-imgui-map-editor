@@ -2,7 +2,6 @@
 #include "BrushDragShapes.h"
 #include "BrushFloorBelowOps.h"
 #include "BrushRegistry.h"
-#include "WallHollowStroke.h"
 #include "Domain/TilePrunePolicy.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/Autoborder/PlannedMutation.h"
@@ -16,23 +15,23 @@
 #include "Types/GroundBrush.h"
 #include "Types/WallBrush.h"
 #include "Utils/HashUtils.h"
+#include "WallHollowStroke.h"
 #include <algorithm>
 #include <random>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::Brushes {
 
-void BrushController::beginStroke() {
-  beginStroke(0);
-}
+void BrushController::beginStroke() { beginStroke(0); }
 
 void BrushController::beginStroke(uint32_t modifiers) {
   beginStroke(modifiers, false);
 }
 
 void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
-  if (!historyManager_ || !currentBrush_)
+  if (!historyManager_ || !currentBrush_) {
     return;
+  }
 
   altReplaceState_ = {};
   cancelBucketMode();
@@ -48,11 +47,10 @@ void BrushController::beginStroke(uint32_t modifiers, bool eraseMode) {
   strokeActive_ = true;
   strokeEraseMode_ = eraseMode;
   strokeModifiers_ = modifiers;
-  geometricDragActive_ = false;
   geometricDragActive_ =
       ((modifiers & Modifiers::Shift) != 0) &&
       supportsGeometricDrag(currentBrush_) &&
-      !isBorderArtActive(modifiers, eraseMode) &&
+      !isBorderArtActive(modifiers, eraseMode, true) &&
       !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, modifiers,
                               eraseMode);
   geometricDragStart_.reset();
@@ -94,8 +92,9 @@ DrawContext BrushController::createDrawContext(uint32_t modifiers,
 void BrushController::paintTileDirect(const Domain::Position &pos,
                                       uint32_t modifiers,
                                       bool specialAction) {
-  if (!map_ || !currentBrush_)
+  if (!map_ || !currentBrush_) {
     return;
+  }
 
   if (!currentBrush_->canDraw(*map_, pos)) {
     return;
@@ -103,8 +102,9 @@ void BrushController::paintTileDirect(const Domain::Position &pos,
 
   const bool existedBefore = (map_->getTile(pos) != nullptr);
   Domain::Tile *tile = map_->getOrCreateTile(pos);
-  if (!tile)
+  if (!tile) {
     return;
+  }
 
   const auto ctx = createDrawContext(modifiers, specialAction);
   currentBrush_->draw(*map_, tile, ctx);
@@ -124,8 +124,9 @@ void BrushController::notifyTilesMutated(
 }
 
 void BrushController::continueStroke(const Domain::Position &pos) {
-  if (!strokeActive_ || !historyManager_ || !currentBrush_)
+  if (!strokeActive_ || !historyManager_ || !currentBrush_) {
     return;
+  }
 
   if (isWallPushPullActive()) {
     continueWallPushPullStroke(pos);
@@ -199,8 +200,8 @@ BrushController::BrushActionFamily BrushController::getActionFamily() const {
   return BrushActionFamily::PointLike;
 }
 
-std::vector<Domain::Position>
-BrushController::getBrushPositionsForCenter(const Domain::Position &center) const {
+std::vector<Domain::Position> BrushController::getBrushPositionsForCenter(
+    const Domain::Position &center) const {
   if (!currentBrush_ || !brushSettingsService_) {
     return {center};
   }
@@ -218,9 +219,10 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
       return allPositions;
     }
 
-    if (currentBrush_ && (currentBrush_->getType() == BrushType::Carpet ||
-                          currentBrush_->getType() == BrushType::Table ||
-                          currentBrush_->getType() == BrushType::WallDecoration)) {
+    if (currentBrush_ &&
+        (currentBrush_->getType() == BrushType::Carpet ||
+         currentBrush_->getType() == BrushType::Table ||
+         currentBrush_->getType() == BrushType::WallDecoration)) {
       return allPositions;
     }
 
@@ -234,7 +236,8 @@ BrushController::getBrushPositionsForCenter(const Domain::Position &center) cons
   return brushSettingsService_->getBrushPositions(center, false);
 }
 
-std::vector<Domain::Position> BrushController::getPaintedStrokePositions() const {
+std::vector<Domain::Position>
+BrushController::getPaintedStrokePositions() const {
   std::vector<Domain::Position> positions;
   positions.reserve(paintedPositions_.size());
   for (const auto &key : paintedPositions_) {
@@ -243,6 +246,88 @@ std::vector<Domain::Position> BrushController::getPaintedStrokePositions() const
   }
   std::sort(positions.begin(), positions.end());
   return positions;
+}
+
+uint32_t BrushController::buildDirectDrawSeed(
+    const Services::Autoborder::PlacementIntent &intent) const noexcept {
+  uint32_t seed = intent.seed != 0u ? intent.seed : Utils::kFnvOffsetBasis;
+  if (currentBrush_) {
+    Utils::mixSeed(seed, currentBrush_->getName());
+    Utils::mixSeed(seed, static_cast<uint32_t>(currentBrush_->getType()));
+  }
+  Utils::mixSeed(seed, intent.context.modifiers);
+  for (const auto &pos : intent.positions) {
+    Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
+    Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
+    Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
+  }
+  return seed;
+}
+
+bool BrushController::applyDirectDrawBatch(
+    Services::Autoborder::PlacementIntent &intent) {
+  if (!map_ || !historyManager_ || !currentBrush_ || intent.positions.empty()) {
+    return false;
+  }
+
+  const bool singleTile = isSingleTileHistoryBrush(currentBrush_);
+  auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
+  std::mt19937 localRng(buildDirectDrawSeed(intent));
+  intent.context.rng = &localRng;
+
+  std::vector<Domain::Position> appliedPositions;
+  appliedPositions.reserve(intent.positions.size());
+  for (const auto &pos : intent.positions) {
+    if (eraserBrush) {
+      auto *tile = map_->getTile(pos);
+      if (!tile) {
+        continue;
+      }
+      historyManager_->recordTileBefore(pos, tile);
+      if (eraserBrush->applyErase(*tile, intent.context, false)) {
+        map_->markChanged();
+        paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+        appliedPositions.push_back(pos);
+      }
+      continue;
+    }
+
+    if (!currentBrush_->canDraw(*map_, pos)) {
+      continue;
+    }
+    if (singleTile) {
+      historyManager_->recordTileBefore(pos, map_->getTile(pos));
+    } else {
+      historyManager_->recordTileAndNeighborsBefore(map_, pos);
+    }
+    recordSpecialBrushBefore(pos, false);
+    const auto *beforeTile = map_->getTile(pos);
+    const bool existedBefore = (beforeTile != nullptr);
+    const auto beforeSnap = beforeTile ? beforeTile->clone() : nullptr;
+    const uint32_t revBefore = map_->getRevision();
+    if (Domain::Tile *tile = map_->getOrCreateTile(pos)) {
+      currentBrush_->draw(*map_, tile, intent.context);
+      if (!existedBefore) {
+        if (const auto *created = map_->getTile(pos);
+            created && Domain::canPruneEmptyTile(*map_, *created)) {
+          map_->removeTile(pos);
+        }
+      }
+    }
+    const auto *afterTile = map_->getTile(pos);
+    const bool mutated =
+        (map_->getRevision() != revBefore) ||
+        (beforeSnap == nullptr) != (afterTile == nullptr) ||
+        (beforeSnap && afterTile && !beforeSnap->hasSameState(afterTile));
+    if (mutated) {
+      paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+      appliedPositions.push_back(pos);
+    }
+  }
+
+  intent.context.rng = nullptr;
+  notifyTilesMutated(appliedPositions);
+  return !appliedPositions.empty();
 }
 
 bool BrushController::paintRecordedPosition(const Domain::Position &pos,
@@ -282,7 +367,8 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
-  if (plannedResult != Services::Autoborder::PlannedMutationResult::Unsupported) {
+  if (plannedResult !=
+      Services::Autoborder::PlannedMutationResult::Unsupported) {
     if (plannedResult != Services::Autoborder::PlannedMutationResult::Applied) {
       return false;
     }
@@ -315,14 +401,9 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
       (map_->getRevision() != revBefore) ||
       (beforeSnap == nullptr) != (afterTile == nullptr) ||
       (beforeSnap && afterTile && !beforeSnap->hasSameState(afterTile));
-  const bool isTownPick =
-      currentBrush_ && currentBrush_->getType() == BrushType::TownTemple &&
-      townTempleBrush_.isPickMode();
-  if (!mutated && !isTownPick && currentBrush_ &&
-      (currentBrush_->getType() == BrushType::Door ||
-       currentBrush_->getType() == BrushType::Flag ||
-       currentBrush_->getType() == BrushType::Waypoint ||
-       currentBrush_->getType() == BrushType::HouseExit)) {
+  const bool isTownTemple =
+      currentBrush_ && currentBrush_->getType() == BrushType::TownTemple;
+  if (!mutated && !isTownTemple) {
     finishSpecialBrushAfter(false);
     return false;
   }
@@ -334,8 +415,8 @@ bool BrushController::paintRecordedPosition(const Domain::Position &pos,
       notifyTilesMutated({pos});
     }
   }
-  finishSpecialBrushAfter(mutated);
-  return mutated;
+  finishSpecialBrushAfter(mutated || isTownTemple);
+  return mutated || isTownTemple;
 }
 
 bool BrushController::paintRecordedPositions(
@@ -361,7 +442,8 @@ bool BrushController::paintRecordedPositions(
   intent.context = createDrawContext(modifiers, specialAction);
   if (brushSettingsService_) {
     intent.context.protectWalls = brushSettingsService_->getProtectWalls();
-    intent.context.protectMountains = brushSettingsService_->getProtectMountains();
+    intent.context.protectMountains =
+        brushSettingsService_->getProtectMountains();
   }
   intent.mode = Services::Autoborder::PlacementMode::Draw;
   intent.positions = std::move(deduped);
@@ -370,6 +452,7 @@ bool BrushController::paintRecordedPositions(
                     ? *previewService_->getCurrentSeed()
                     : 0u;
   intent.anchorPos = anchorPos;
+
   const BrushType brushType = currentBrush_->getType();
   const bool preFilterStructure =
       (brushType == BrushType::Ground || brushType == BrushType::Carpet) &&
@@ -377,95 +460,43 @@ bool BrushController::paintRecordedPositions(
       !isBorderArtActive(modifiers, false) &&
       !isSmartAutoFeatherActive(modifiers, false);
   if (preFilterStructure) {
-    int32_t minX = intent.positions.front().x, maxX = minX;
-    int32_t minY = intent.positions.front().y, maxY = minY;
+    int32_t minX = intent.positions.front().x;
+    int32_t maxX = minX;
+    int32_t minY = intent.positions.front().y;
+    int32_t maxY = minY;
     for (const auto &p : intent.positions) {
-      minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
-      minY = std::min(minY, p.y); maxY = std::max(maxY, p.y);
+      minX = std::min(minX, p.x);
+      maxX = std::max(maxX, p.x);
+      minY = std::min(minY, p.y);
+      maxY = std::max(maxY, p.y);
     }
-    const Domain::Position anchor = anchorPos.value_or(
-        Domain::Position{minX + (maxX - minX) / 2, minY + (maxY - minY) / 2, intent.positions.front().z});
+    const Domain::Position anchor = anchorPos.value_or(Domain::Position{
+        minX + (maxX - minX) / 2, minY + (maxY - minY) / 2,
+        intent.positions.front().z});
     intent.anchorPos = anchor;
     intent.positions = Services::Autoborder::filterProtectedPositions(
         *map_, currentBrush_, anchor, intent.positions, intent.context,
         intent.context.protectWalls, intent.context.protectMountains);
-    if (intent.positions.empty()) return false;
+    if (intent.positions.empty()) {
+      return false;
+    }
     intent.skipStructureFilter = true;
   }
+
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
   if (plannedResult == Services::Autoborder::PlannedMutationResult::Applied) {
-    for (const auto &pos : intent.positions)
+    for (const auto &pos : intent.positions) {
       paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+    }
     notifyTilesMutated(changedPositions);
     return true;
   }
 
-  if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
-    const bool singleTile = isSingleTileHistoryBrush(currentBrush_);
-    auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
-    uint32_t seed = intent.seed != 0u ? intent.seed : Utils::kFnvOffsetBasis;
-    Utils::mixSeed(seed, currentBrush_->getName());
-    Utils::mixSeed(seed, static_cast<uint32_t>(brushType));
-    Utils::mixSeed(seed, modifiers);
-    for (const auto &pos : intent.positions) {
-      Utils::mixSeed(seed, static_cast<uint32_t>(pos.x));
-      Utils::mixSeed(seed, static_cast<uint32_t>(pos.y));
-      Utils::mixSeed(seed, static_cast<uint32_t>(pos.z));
-    }
-    std::mt19937 localRng(seed);
-    intent.context.rng = &localRng;
-    std::vector<Domain::Position> appliedPositions;
-    appliedPositions.reserve(intent.positions.size());
-    for (const auto &pos : intent.positions) {
-      if (eraserBrush) {
-        auto *tile = map_->getTile(pos);
-        if (!tile) {
-          continue;
-        }
-        historyManager_->recordTileBefore(pos, tile);
-        if (eraserBrush->applyErase(*tile, intent.context, false)) {
-          map_->markChanged();
-          paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-          appliedPositions.push_back(pos);
-        }
-        continue;
-      }
-      if (!currentBrush_->canDraw(*map_, pos)) {
-        continue;
-      }
-      if (singleTile) {
-        historyManager_->recordTileBefore(pos, map_->getTile(pos));
-      } else {
-        historyManager_->recordTileAndNeighborsBefore(map_, pos);
-      }
-      recordSpecialBrushBefore(pos, false);
-      const auto *beforeTile = map_->getTile(pos);
-      const bool existedBefore = (beforeTile != nullptr);
-      const auto beforeSnap = beforeTile ? beforeTile->clone() : nullptr;
-      const uint32_t revBefore = map_->getRevision();
-      if (Domain::Tile *tile = map_->getOrCreateTile(pos)) {
-        currentBrush_->draw(*map_, tile, intent.context);
-        if (!existedBefore) {
-          if (const auto *created = map_->getTile(pos);
-              created && Domain::canPruneEmptyTile(*map_, *created)) {
-            map_->removeTile(pos);
-          }
-        }
-      }
-      const auto *afterTile = map_->getTile(pos);
-      const bool mutated =
-          (map_->getRevision() != revBefore) ||
-          (beforeSnap == nullptr) != (afterTile == nullptr) ||
-          (beforeSnap && afterTile && !beforeSnap->hasSameState(afterTile));
-      if (mutated) {
-        paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-        appliedPositions.push_back(pos);
-      }
-    }
-    notifyTilesMutated(appliedPositions);
-    return !appliedPositions.empty();
+  if (plannedResult ==
+      Services::Autoborder::PlannedMutationResult::Unsupported) {
+    return applyDirectDrawBatch(intent);
   }
 
   return false;

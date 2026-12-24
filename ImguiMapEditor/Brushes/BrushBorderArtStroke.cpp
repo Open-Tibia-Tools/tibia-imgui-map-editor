@@ -24,10 +24,10 @@ void BrushController::BorderArtStrokeDeleter::operator()(
   delete ptr;
 }
 
-bool BrushController::isBorderArtActive(uint32_t modifiers,
-                                        bool eraseMode) const noexcept {
+bool BrushController::isBorderArtActive(uint32_t modifiers, bool eraseMode,
+                                        bool ignoreGeometricDrag) const noexcept {
   if (!currentBrush_ || !brushSettingsService_ || eraseMode ||
-      geometricDragActive_) {
+      (!ignoreGeometricDrag && geometricDragActive_)) {
     return false;
   }
   const auto &exp = brushSettingsService_->getExperimentalAutoborder();
@@ -141,6 +141,7 @@ void BrushController::continueSmartAutoFeatherStroke(
     intent.anchorPos = anchor;
     intent.skipFeathering = true;
     intent.skipStructureFilter = true;
+    populateCarpetStackScope(intent);
 
     std::vector<Domain::Position> changedPositions;
     const auto result = Services::Autoborder::applyPlannedIntentWithHistory(
@@ -202,14 +203,15 @@ void BrushController::continueSmartAutoFeatherStroke(
 void BrushController::resetBorderArtStrokeState() { borderArtStroke_.reset(); }
 
 bool BrushController::isSeedSteppingActive() const noexcept {
-  if (!currentBrush_ || !brushSettingsService_ || !previewService_) {
+  if (!currentBrush_ || !previewService_ || !brushSettingsService_) {
     return false;
   }
-  const auto &exp = brushSettingsService_->getExperimentalAutoborder();
   const BrushType type = currentBrush_->getType();
+  const auto &exp = brushSettingsService_->getExperimentalAutoborder();
   if (exp.enable_border_art) {
     if (type == BrushType::Ground) {
-      return !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, 0, false);
+      return !shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, 0,
+                                     false);
     }
     if (type == BrushType::Carpet) {
       const auto *cb = dynamic_cast<const CarpetBrush *>(currentBrush_);
@@ -217,10 +219,11 @@ bool BrushController::isSeedSteppingActive() const noexcept {
     }
   }
   return (type == BrushType::Ground || type == BrushType::Carpet) &&
-         brushSettingsService_->getAutoBorder() &&
-         exp.enable_edge_feathering && exp.edge_feathering_strength > 0.0f &&
+         brushSettingsService_->getAutoBorder() && exp.enable_edge_feathering &&
+         exp.edge_feathering_strength > 0.0f &&
          !(type == BrushType::Ground &&
-           shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, 0, false));
+           shouldDrawOnFloorBelow(currentBrush_, brushSettingsService_, 0,
+                                  false));
 }
 
 bool BrushController::canStepPreviewSeedBack() const noexcept {

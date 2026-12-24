@@ -600,6 +600,7 @@ set(BRUSHES_SOURCES
     Brushes/BrushEntityHistory.cpp
     Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp
+    Brushes/Helpers/AlignedBrushHelpers.cpp
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp
@@ -618,6 +619,7 @@ set(BRUSHES_SOURCES
     Brushes/Types/WallDecorationBrush.cpp
     Brushes/Types/TableBrush.cpp
     Brushes/Types/CarpetBrush.cpp
+    Brushes/Types/CarpetAlignmentOps.cpp
     Brushes/Types/DoorBrush.cpp
     Brushes/Types/CreatureBrush.cpp
     Brushes/Types/SpawnBrush.cpp

@@ -4,7 +4,7 @@
  * @file AlignedBrushHelpers.h
  * @brief Shared utilities for "aligned tile" brushes (carpet, table, wall).
  *
- * Two brushes (CarpetBrush, TableBrush — and to a lesser extent WallBrush)
+ * Two brushes (CarpetBrush, TableBrush -- and to a lesser extent WallBrush)
  * share the same mechanical pattern: each owns a small set of items indexed
  * by `EdgeType`/`TableAlign`, paints a center piece, and then re-aligns the
  * 3x3 neighbourhood so that border/corner pieces appear around the painted
@@ -13,19 +13,23 @@
  * The functions in this header are deliberately *free functions* (not
  * member methods) so that the carpet and table brushes can share them
  * without an artificial base class, and so the autoborder engine and the
- * preview provider can both consume the same planner. See the
- * `docs/carpet-parity-report.md` file for the motivation.
+ * preview provider can both consume the same planner. See
+ * `docs/carpet-parity-report.md` for the motivation.
  */
 
 #include "Brushes/Behaviors/WeightedSelection.h"
-#include <random>
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Tile.h"
 #include "Domain/Item.h"
+#include "Domain/Tile.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <random>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -93,10 +97,11 @@ collectOwnedItems(Domain::Tile &tile, const IBrush &brush) {
 
 /**
  * Pick a weighted-random item id from a list of (id, weight) pairs.
- * Entries with weight 0 are skipped (returns 0 if no positive weight exists).
+ * Entries with id 0 or weight 0 are skipped (returns 0 if none exist).
  */
 [[nodiscard]] inline uint16_t
-selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items, std::mt19937 &rng) {
+selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items,
+                   std::mt19937 &rng) {
   if (items.empty()) {
     return 0;
   }
@@ -105,7 +110,7 @@ selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items, std:
   weights.reserve(items.size());
   ids.reserve(items.size());
   for (const auto &[id, w] : items) {
-    if (w == 0) {
+    if (id == 0 || w == 0) {
       continue;
     }
     weights.push_back(w);
@@ -117,5 +122,77 @@ selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items, std:
   const auto index = WeightedSelection::select(rng, weights);
   return index ? ids[*index] : ids.front();
 }
+
+/**
+ * Return the first item ID in `items` with both `id != 0` and `chance > 0`,
+ * or 0 if none exists.
+ */
+[[nodiscard]] inline uint16_t selectFirstPositiveItem(
+    const std::vector<std::pair<uint16_t, uint32_t>> &items) {
+  for (const auto &[id, w] : items) {
+    if (id != 0 && w > 0) {
+      return id;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Collect all distinct aligned brushes of type `BrushT` (matching
+ * `expectedType`) present on `tile`, excluding `exclude`, appending into `out`.
+ */
+template <typename BrushT>
+void collectAlignedBrushesOnTile(const Domain::Tile &tile,
+                                 const BrushRegistry &registry,
+                                 BrushType expectedType, const BrushT *exclude,
+                                 std::vector<const BrushT *> &out) {
+  for (const auto &item : tile.getItems()) {
+    if (!item) {
+      continue;
+    }
+    const auto *resolved =
+        resolveAlignedBrushForItem(item.get(), registry, expectedType);
+    if (const auto *typed = dynamic_cast<const BrushT *>(resolved);
+        typed && typed != exclude &&
+        std::find(out.begin(), out.end(), typed) == out.end()) {
+      out.push_back(typed);
+    }
+  }
+}
+
+/**
+ * Fill in default `brushRegistry`, `clientData`, and `ownerBrushId` fields
+ * on a copy of `ctx` for aligned-brush item creation.
+ */
+[[nodiscard]] DrawContext
+resolveAlignedDrawContext(const BrushRegistry &registry, const IBrush *brush,
+                          const DrawContext &ctx) noexcept;
+
+/**
+ * Insert a carpet or table item while keeping tabletop props and furniture
+ * stacked above it.
+ *
+ * - Ground or `AlwaysOnBottom` items delegate to `tile.addItem(...)` to
+ *   preserve `Tile::items_` bottom-prefix sorting.
+ * - Non-bottom carpets slide immediately after the `isOnBottom()` prefix (and
+ *   any existing carpets) so they sit under tables, furniture, and props.
+ * - Non-bottom tables slide after the `isOnBottom()` prefix and any carpets or
+ *   tables, stopping before non-carpet/non-table props and moveable items.
+ */
+void insertItemRespectingProps(Domain::Tile &tile,
+                               std::unique_ptr<Domain::Item> item,
+                               bool isCarpet, const BrushRegistry *registry);
+
+/**
+ * Update an item's visuals in place, re-sorting it within `tile` if its
+ * `AlwaysOnBottom` flag or `alwaysOnTopOrder` changed, and always marking the
+ * tile dirty. Refuses to morph a stacked item into a ground-typed item so
+ * `tile.items_` never holds ground items and `targetItem` never dangles.
+ */
+void updateItemVisualsKeepingOrder(Domain::Tile &tile,
+                                   Domain::Item *targetItem,
+                                   const BrushRegistry &registry,
+                                   uint16_t newId, BrushId ownerBrushId,
+                                   bool isCarpet);
 
 } // namespace MapEditor::Brushes::Helpers

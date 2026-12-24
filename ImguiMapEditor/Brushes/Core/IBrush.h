@@ -133,7 +133,7 @@ struct DrawContext {
   bool autoApplyOptionalBorder = false; // GroundBrush Draw only when enabled
   bool protectWalls = false;
   bool protectMountains = false;
-  Services::BrushSettingsService *brushSettings = nullptr; // For spawn settings
+  const Services::BrushSettingsService *brushSettings = nullptr;
   const Services::ClientDataService *clientData = nullptr;
   const BrushRegistry *brushRegistry = nullptr;
   mutable std::mt19937 *rng = nullptr;
@@ -144,7 +144,7 @@ struct DrawContext {
     const class GroundBrush *replaceBrush = nullptr;
     uint16_t replaceRawGroundId = 0;
   };
-  mutable AltGroundReplaceState* altReplace = nullptr;
+  mutable AltGroundReplaceState *altReplace = nullptr;
   const Services::Autoborder::AutoborderExperimentalConfig *experimentalConfig =
       nullptr;
   const IBrush *activeStrokeBrush = nullptr;
@@ -169,7 +169,7 @@ class IBrush {
 public:
   virtual ~IBrush() = default;
 
-  // ─── Identity ─────────────────────────────────────────────────────────
+  // --- Identity -------------------------------------------------------------
 
   /**
    * Get the brush name (used for lookup and display).
@@ -190,7 +190,8 @@ public:
    * Get a fallback server item ID suitable for preview/sorting when lookId is 0.
    */
   [[nodiscard]] virtual uint16_t getPreviewItemId() const {
-    return static_cast<uint16_t>(getLookId());
+    const uint32_t lookId = getLookId();
+    return lookId <= 0xFFFFu ? static_cast<uint16_t>(lookId) : 0u;
   }
 
   /**
@@ -200,7 +201,7 @@ public:
     return defaultPreviewDescriptor(getType(), getLookId(), getName());
   }
 
-  // ─── Capabilities ─────────────────────────────────────────────────────
+  // --- Capabilities ---------------------------------------------------------
 
   /**
    * Check if the brush can draw at the given position.
@@ -257,7 +258,7 @@ public:
    */
   [[nodiscard]] virtual bool canSmear() const { return true; }
 
-  // ─── Variations (for brushes with alternates) ─────────────────────────
+  // --- Variations (for brushes with alternates) -----------------------------
 
   /**
    * Whether variation increments can advance unbounded (e.g. scatter seeds).
@@ -282,7 +283,7 @@ public:
    */
   virtual void setVariation([[maybe_unused]] size_t index) {}
 
-  // ─── Core Operations ──────────────────────────────────────────────────
+  // --- Core Operations ------------------------------------------------------
 
   /**
    * Draw the brush at the given tile.
@@ -311,7 +312,7 @@ public:
     undraw(map, tile);
   }
 
-  // ─── Ownership (for undraw-by-brush-type) ─────────────────────────────
+  // --- Ownership (for undraw-by-brush-type) ---------------------------------
 
   /**
    * Check if this brush "owns" the given item.

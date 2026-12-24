@@ -1,22 +1,22 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
+#include "BrushResolutionInternal.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Types/GroundBrush.h"
-#include "Types/WallBrush.h"
+#include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/ClientDataService.h"
 #include "Types/DoorBrush.h"
+#include "Types/GroundBrush.h"
 #include "Types/OptionalBorderBrush.h"
 #include "Types/RawBrush.h"
-#include "Services/ClientDataService.h"
-#include "Services/Autoborder/AutoborderEngine.h"
+#include "Types/WallBrush.h"
 #include <algorithm>
-
-#include "BrushResolutionInternal.h"
 
 namespace MapEditor::Brushes {
 
 std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
-    const Domain::Tile &tile, BrushPickMode pickMode, const Domain::Item *preferredItem) const {
+    const Domain::Tile &tile, BrushPickMode pickMode,
+    const Domain::Item *preferredItem) const {
   switch (pickMode) {
   case BrushPickMode::Smart:
     return std::nullopt;
@@ -26,64 +26,63 @@ std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
     return selectGroundBrush(tile);
   case BrushPickMode::Doodad:
     return chooseFirst(
-        selectPreferredBrushByType(BrushType::Doodad,
-                                   BrushPickMode::Doodad,
+        selectPreferredBrushByType(BrushType::Doodad, BrushPickMode::Doodad,
                                    preferredItem),
         chooseFirst(
-        makeSelection(
-            findOwnedItemBrushByType(tile, registry_, BrushType::Doodad),
-            BrushPickMode::Doodad),
-        makeSelection(
-            findItemBrushByType(tile, registry_, BrushType::Doodad),
-            BrushPickMode::Doodad)));
+            makeSelection(
+                findOwnedItemBrushByType(tile, registry_, BrushType::Doodad),
+                BrushPickMode::Doodad),
+            makeSelection(
+                findItemBrushByType(tile, registry_, BrushType::Doodad),
+                BrushPickMode::Doodad)));
   case BrushPickMode::Collection:
     return selectCollectionBrush(tile, preferredItem);
   case BrushPickMode::Door:
     return selectDoorBrush(tile, preferredItem);
   case BrushPickMode::Wall:
     return chooseFirst(
-        selectPreferredBrushByType(BrushType::Wall, BrushPickMode::Wall, preferredItem),
+        selectPreferredBrushByType(BrushType::Wall, BrushPickMode::Wall,
+                                   preferredItem),
         chooseFirst(
-        makeSelection(
-            findOwnedItemBrushByType(tile, registry_, BrushType::Wall),
-            BrushPickMode::Wall),
-        makeSelection(
-            findItemBrushByType(tile, registry_, BrushType::Wall),
-            BrushPickMode::Wall)));
+            makeSelection(
+                findOwnedItemBrushByType(tile, registry_, BrushType::Wall),
+                BrushPickMode::Wall),
+            makeSelection(findItemBrushByType(tile, registry_, BrushType::Wall),
+                          BrushPickMode::Wall)));
   case BrushPickMode::WallDecoration:
     return chooseFirst(
         selectPreferredBrushByType(BrushType::WallDecoration,
                                    BrushPickMode::WallDecoration,
                                    preferredItem),
-        chooseFirst(
-        makeSelection(
-            findOwnedItemBrushByType(tile, registry_, BrushType::WallDecoration),
-            BrushPickMode::WallDecoration),
-        makeSelection(
-            findItemBrushByType(tile, registry_, BrushType::WallDecoration),
-            BrushPickMode::WallDecoration)));
+        chooseFirst(makeSelection(findOwnedItemBrushByType(
+                                      tile, registry_,
+                                      BrushType::WallDecoration),
+                                  BrushPickMode::WallDecoration),
+                    makeSelection(findItemBrushByType(tile, registry_,
+                                                      BrushType::WallDecoration),
+                                  BrushPickMode::WallDecoration)));
   case BrushPickMode::Carpet:
     return chooseFirst(
-        selectPreferredBrushByType(BrushType::Carpet,
-                                   BrushPickMode::Carpet,
+        selectPreferredBrushByType(BrushType::Carpet, BrushPickMode::Carpet,
                                    preferredItem),
         chooseFirst(
-        makeSelection(
-            findOwnedItemBrushByType(tile, registry_, BrushType::Carpet),
-            BrushPickMode::Carpet),
-        makeSelection(
-            findItemBrushByType(tile, registry_, BrushType::Carpet),
-            BrushPickMode::Carpet)));
+            makeSelection(
+                findOwnedItemBrushByType(tile, registry_, BrushType::Carpet),
+                BrushPickMode::Carpet),
+            makeSelection(
+                findItemBrushByType(tile, registry_, BrushType::Carpet),
+                BrushPickMode::Carpet)));
   case BrushPickMode::Table:
     return chooseFirst(
-        selectPreferredBrushByType(BrushType::Table, BrushPickMode::Table, preferredItem),
+        selectPreferredBrushByType(BrushType::Table, BrushPickMode::Table,
+                                   preferredItem),
         chooseFirst(
-        makeSelection(
-            findOwnedItemBrushByType(tile, registry_, BrushType::Table),
-            BrushPickMode::Table),
-        makeSelection(
-            findItemBrushByType(tile, registry_, BrushType::Table),
-            BrushPickMode::Table)));
+            makeSelection(
+                findOwnedItemBrushByType(tile, registry_, BrushType::Table),
+                BrushPickMode::Table),
+            makeSelection(
+                findItemBrushByType(tile, registry_, BrushType::Table),
+                BrushPickMode::Table)));
   case BrushPickMode::Creature:
     if (tile.getCreatureBrushId() != InvalidBrushId) {
       return selectBrushById(tile.getCreatureBrushId(),
@@ -129,10 +128,9 @@ std::optional<ResolvedBrushSelection> BrushController::selectSpecificMode(
   case BrushPickMode::ProtectionZone:
     return tile.hasFlag(Domain::TileFlag::ProtectionZone)
                ? chooseFirst(
-                     selectBrushById(
-                         tile.getZoneBrushId(
-                             Domain::TileFlag::ProtectionZone),
-                         BrushPickMode::ProtectionZone),
+                     selectBrushById(tile.getZoneBrushId(
+                                         Domain::TileFlag::ProtectionZone),
+                                     BrushPickMode::ProtectionZone),
                      selectFlagBrush(Domain::TileFlag::ProtectionZone))
                : std::nullopt;
   case BrushPickMode::NoPvp:
@@ -206,25 +204,12 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
     return selection;
   }
 
-  if (tile.isHouseTile()) {
-    if (auto selection =
-            selectBrushById(tile.getHouseBrushId(), BrushPickMode::House)) {
-      selection->houseId = tile.getHouseId();
-      return selection;
-    }
-    auto selection = makeSelection(&houseBrush_, BrushPickMode::House);
-    if (selection) {
-      selection->houseId = tile.getHouseId();
-    }
-    return selection;
-  }
-
   if (preferredItem) {
     for (const auto candidate : {BrushType::Wall, BrushType::WallDecoration,
                                  BrushType::Doodad, BrushType::Table,
                                  BrushType::Carpet}) {
-      if (auto selection =
-              selectPreferredBrushByType(candidate, BrushPickMode::Smart, preferredItem)) {
+      if (auto selection = selectPreferredBrushByType(
+              candidate, BrushPickMode::Smart, preferredItem)) {
         return selection;
       }
     }
@@ -246,7 +231,7 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
   }
 
   if (registry_) {
-    if (auto *brush = registry_->resolveBrushForTile(tile)) {
+    if (auto *brush = registry_->resolveBrushForTile(tile, false)) {
       if (brush->getType() == BrushType::Raw) {
         auto *rawBrush = static_cast<const RawBrush *>(brush);
         return ResolvedBrushSelection{
@@ -262,9 +247,6 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
       }
 
       switch (brush->getType()) {
-      case BrushType::House:
-        selection->houseId = tile.getHouseId();
-        break;
       case BrushType::HouseExit:
         if (tile.getHouseExitHouseId() != 0) {
           selection->houseExitHouseId = tile.getHouseExitHouseId();
@@ -283,14 +265,18 @@ BrushController::resolveBrushFromTile(const Domain::Tile &tile,
     }
   }
 
+  if (auto selection = selectGroundBrush(tile)) {
+    selection->mode = BrushPickMode::Smart;
+    return selection;
+  }
+
   if (auto selection = selectOptionalBorderBrush(tile)) {
     return selection;
   }
 
-  for (const auto flag : {Domain::TileFlag::ProtectionZone,
-                          Domain::TileFlag::NoPvp,
-                          Domain::TileFlag::NoLogout,
-                          Domain::TileFlag::PvpZone}) {
+  for (const auto flag :
+       {Domain::TileFlag::ProtectionZone, Domain::TileFlag::NoPvp,
+        Domain::TileFlag::NoLogout, Domain::TileFlag::PvpZone}) {
     if (tile.hasFlag(flag)) {
       if (auto selection = selectFlagBrush(flag)) {
         return selection;

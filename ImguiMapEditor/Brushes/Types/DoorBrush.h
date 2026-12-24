@@ -15,6 +15,9 @@ public:
 
   BrushType getType() const override { return BrushType::Door; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
+  [[nodiscard]] uint16_t getPreviewItemId() const override {
+    return getFallbackItemId();
+  }
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
   [[nodiscard]] bool canUndraw(const Domain::ChunkedMap &map,

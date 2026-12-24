@@ -4,17 +4,17 @@
 #include "BrushRegistry.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
-#include "Types/GroundBrush.h"
-#include "Types/WallBrush.h"
+#include "Helpers/BorderOwnershipHelpers.h"
+#include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/ClientDataService.h"
 #include "Types/DoorBrush.h"
+#include "Types/GroundBrush.h"
 #include "Types/OptionalBorderBrush.h"
 #include "Types/RawBrush.h"
-#include "Services/ClientDataService.h"
-#include "Services/Autoborder/AutoborderEngine.h"
+#include "Types/WallBrush.h"
 #include <algorithm>
 
 namespace MapEditor::Brushes {
-
 
 inline bool matchesBrushType(const IBrush *brush, BrushType type) {
   return brush != nullptr && brush->getType() == type;
@@ -27,26 +27,47 @@ inline const Domain::Item *getTopTileItem(const Domain::Tile &tile) {
   return tile.getItem(tile.getItemCount() - 1);
 }
 
-inline IBrush *findItemBrushByType(const Domain::Tile &tile, BrushRegistry *registry,
-                            BrushType type, bool collectionOnly = false) {
+inline IBrush *findItemBrushByType(const Domain::Tile &tile,
+                                   BrushRegistry *registry, BrushType type,
+                                   bool collectionOnly = false) {
   if (!registry) {
     return nullptr;
   }
 
+  auto matchesCollection = [collectionOnly](const IBrush *brush) noexcept {
+    return !collectionOnly ||
+           (brush && brush->visibleInPalette() && brush->hasCollection());
+  };
+
   for (size_t index = tile.getItemCount(); index > 0; --index) {
     const auto *item = tile.getItem(index - 1);
-    if (!item) {
+    const uint16_t sid = Helpers::tryGetServerId16(item);
+    if (sid == 0) {
       continue;
     }
 
-    for (auto *brush : registry->getBrushesForItem(item->getServerId())) {
-      if (!matchesBrushType(brush, type)) {
+    if (type == BrushType::Carpet || type == BrushType::Table) {
+      auto *resolved =
+          Helpers::resolveAlignedBrushForItem(item, *registry, type);
+      if (!resolved) {
         continue;
       }
-      if (collectionOnly && (!brush->visibleInPalette() || !brush->hasCollection())) {
+      if (matchesCollection(resolved)) {
+        return resolved;
+      }
+      if (Helpers::resolveNonRawOwner(item, *registry) != nullptr) {
         continue;
       }
-      if (brush) {
+    } else if (type == BrushType::Wall || type == BrushType::WallDecoration ||
+               type == BrushType::Doodad) {
+      if (const auto *owner = Helpers::resolveNonRawOwner(item, *registry);
+          owner && owner->getType() != type) {
+        continue;
+      }
+    }
+
+    for (auto *brush : registry->getBrushesForItem(sid)) {
+      if (matchesBrushType(brush, type) && matchesCollection(brush)) {
         return brush;
       }
     }
@@ -54,16 +75,15 @@ inline IBrush *findItemBrushByType(const Domain::Tile &tile, BrushRegistry *regi
 
   if (type == BrushType::Doodad) {
     if (const auto *ground = tile.getGround()) {
-      for (auto *brush : registry->getBrushesForItem(ground->getServerId())) {
-        if (!matchesBrushType(brush, type)) {
-          continue;
-        }
-        if (collectionOnly &&
-            (!brush->visibleInPalette() || !brush->hasCollection())) {
-          continue;
-        }
-        if (brush) {
-          return brush;
+      const auto *groundOwner = Helpers::resolveNonRawOwner(ground, *registry);
+      if (!groundOwner || groundOwner->getType() == BrushType::Doodad) {
+        if (const uint16_t groundSid = Helpers::tryGetServerId16(ground);
+            groundSid != 0) {
+          for (auto *brush : registry->getBrushesForItem(groundSid)) {
+            if (matchesBrushType(brush, type) && matchesCollection(brush)) {
+              return brush;
+            }
+          }
         }
       }
     }
@@ -72,8 +92,9 @@ inline IBrush *findItemBrushByType(const Domain::Tile &tile, BrushRegistry *regi
   return nullptr;
 }
 
-inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile, BrushRegistry *registry,
-                                 BrushType type, bool collectionOnly = false) {
+inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile,
+                                        BrushRegistry *registry, BrushType type,
+                                        bool collectionOnly = false) {
   if (!registry) {
     return nullptr;
   }
@@ -86,7 +107,8 @@ inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile, BrushRegistry 
 
     if (auto *brush = registry->getBrushById(item->getOwnerBrushId());
         matchesBrushType(brush, type)) {
-      if (!collectionOnly || (brush->visibleInPalette() && brush->hasCollection())) {
+      if (!collectionOnly ||
+          (brush->visibleInPalette() && brush->hasCollection())) {
         return brush;
       }
     }
@@ -96,7 +118,8 @@ inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile, BrushRegistry 
       ground && ground->getOwnerBrushId() != InvalidBrushId) {
     if (auto *brush = registry->getBrushById(ground->getOwnerBrushId());
         matchesBrushType(brush, type)) {
-      if (!collectionOnly || (brush->visibleInPalette() && brush->hasCollection())) {
+      if (!collectionOnly ||
+          (brush->visibleInPalette() && brush->hasCollection())) {
         return brush;
       }
     }
@@ -105,28 +128,33 @@ inline IBrush *findOwnedItemBrushByType(const Domain::Tile &tile, BrushRegistry 
   return nullptr;
 }
 
-inline DoorType getDoorTypeForItem(const Domain::Item &item, BrushRegistry *registry) {
+inline DoorType getDoorTypeForItem(const Domain::Item &item,
+                                   BrushRegistry *registry) {
   if (!registry) {
+    return DoorType::Undefined;
+  }
+  const uint16_t sid = Helpers::tryGetServerId16(&item);
+  if (sid == 0) {
     return DoorType::Undefined;
   }
 
   if (item.getOwnerBrushId() != InvalidBrushId) {
-    if (const auto *ownerWall =
-            dynamic_cast<const WallBrush *>(registry->getBrushById(item.getOwnerBrushId()));
+    if (const auto *ownerWall = dynamic_cast<const WallBrush *>(
+            registry->getBrushById(item.getOwnerBrushId()));
         ownerWall && ownerWall->getType() != BrushType::WallDecoration) {
-      if (auto door = ownerWall->findDoorForItem(item.getServerId())) {
+      if (auto door = ownerWall->findDoorForItem(sid)) {
         return door->type;
       }
     }
   }
 
-  for (auto *brush : registry->getBrushesForItem(item.getServerId())) {
+  for (auto *brush : registry->getBrushesForItem(sid)) {
     auto *wallBrush = dynamic_cast<WallBrush *>(brush);
     if (!wallBrush || wallBrush->getType() == BrushType::WallDecoration) {
       continue;
     }
 
-    if (auto door = wallBrush->findDoorForItem(item.getServerId())) {
+    if (auto door = wallBrush->findDoorForItem(sid)) {
       return door->type;
     }
   }
@@ -134,7 +162,8 @@ inline DoorType getDoorTypeForItem(const Domain::Item &item, BrushRegistry *regi
   return DoorType::Undefined;
 }
 
-inline DoorType getDoorTypeForTile(const Domain::Tile &tile, BrushRegistry *registry) {
+inline DoorType getDoorTypeForTile(const Domain::Tile &tile,
+                                   BrushRegistry *registry) {
   if (!registry) {
     return DoorType::Undefined;
   }
@@ -154,10 +183,10 @@ inline DoorType getDoorTypeForTile(const Domain::Tile &tile, BrushRegistry *regi
   return DoorType::Undefined;
 }
 
-inline std::optional<ResolvedBrushSelection> chooseFirst(std::optional<ResolvedBrushSelection> first,
-                                                  std::optional<ResolvedBrushSelection> second) {
+inline std::optional<ResolvedBrushSelection>
+chooseFirst(std::optional<ResolvedBrushSelection> first,
+            std::optional<ResolvedBrushSelection> second) {
   return first ? std::move(first) : std::move(second);
 }
-
 
 } // namespace MapEditor::Brushes

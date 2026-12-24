@@ -4,6 +4,7 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <unordered_set>
 #include <vector>
@@ -43,12 +44,16 @@ public:
   void addAlignedItem(TableAlign align, uint16_t itemId, uint32_t chance);
   uint16_t getPreviewItemId() const override;
 
-  void placeAloneTile(Domain::Tile &tile, const DrawContext &ctx) const;
-  void eraseFromTile(Domain::Tile &tile) const;
-  void rebuildAround(Domain::ChunkedMap &map,
-                     const Domain::Position &center) const;
+  bool placeAloneTile(Domain::Tile &tile, const DrawContext &ctx) const;
+  bool eraseFromTile(Domain::Tile &tile) const;
+  [[nodiscard]] std::optional<TableAlign>
+  findAlignForItem(uint16_t itemId) const noexcept;
+  void rebuildAround(Domain::ChunkedMap &map, const Domain::Position &center,
+                     std::mt19937 *rng = nullptr,
+                     const DrawContext *ctx = nullptr) const;
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
-                   std::mt19937 *rng = nullptr) const;
+                   std::mt19937 *rng = nullptr,
+                   const DrawContext *ctx = nullptr) const;
 
   [[nodiscard]] const std::vector<std::pair<uint16_t, uint32_t>> &
   getItemsForAlign(TableAlign align) const noexcept {
@@ -64,10 +69,13 @@ public:
 
 private:
   uint16_t selectItem(TableAlign align, std::mt19937 *rng = nullptr) const;
+  uint16_t selectItemWithFallback(TableAlign align,
+                                  std::mt19937 *rng = nullptr) const;
   bool tileHasBrush(const Domain::Tile *tile) const;
 
   BrushRegistry &registry_;
-  std::array<std::vector<std::pair<uint16_t, uint32_t>>, kTableAlignCount> itemsByAlign_{};
+  std::array<std::vector<std::pair<uint16_t, uint32_t>>, kTableAlignCount>
+      itemsByAlign_{};
   std::unordered_set<uint16_t> ownedItemIds_;
 };
 

@@ -5,8 +5,6 @@
 #include "Services/Autoborder/PlannedMutation.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/PreviewService.h"
-#include "Types/DoodadBrush.h"
-#include "Types/DoodadPlacementPlanner.h"
 #include "Types/DoorBrush.h"
 #include "Types/EraserBrush.h"
 #include <tuple>
@@ -44,6 +42,80 @@ void appendNeighborhood3x3(const Domain::Position &pos,
 
 } // namespace
 
+bool BrushController::applyDirectEraseTile(
+    const Domain::Position &pos, const DrawContext &ctx,
+    std::vector<Domain::Position> &outDirty) {
+  if (!map_ || !historyManager_ || !currentBrush_) {
+    return false;
+  }
+
+  const BrushType brushType = currentBrush_->getType();
+  auto *tile = map_->getTile(pos);
+  if (!tile) {
+    if (!allowsVoidUndraw(brushType) ||
+        !hasVoidUndrawTarget(*map_, brushType, pos)) {
+      return false;
+    }
+    recordSpecialBrushBefore(pos, true);
+    const uint32_t revBefore = map_->getRevision();
+    Domain::Tile voidTile(pos);
+    currentBrush_->undraw(*map_, &voidTile, ctx);
+    if (map_->getRevision() != revBefore) {
+      paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+      outDirty.push_back(pos);
+      return true;
+    }
+    return false;
+  }
+
+  if (const auto *doorBrush = dynamic_cast<const DoorBrush *>(currentBrush_);
+      doorBrush && !doorBrush->canUndraw(*map_, pos)) {
+    return false;
+  }
+
+  if (isSingleTileHistoryBrush(currentBrush_)) {
+    historyManager_->recordTileBefore(pos, tile);
+  } else {
+    historyManager_->recordTileAndNeighborsBefore(map_, pos);
+  }
+  recordSpecialBrushBefore(pos, true);
+
+  if (auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_)) {
+    if (!eraserBrush->applyErase(*tile, ctx, true)) {
+      return false;
+    }
+    if (Domain::canPruneEmptyTile(*map_, *tile)) {
+      map_->removeTile(pos);
+    }
+    map_->markChanged();
+    paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+    outDirty.push_back(pos);
+    return true;
+  }
+
+  const auto beforeSnap = tile->clone();
+  const uint32_t revBefore = map_->getRevision();
+  currentBrush_->undraw(*map_, tile, ctx);
+  const auto *afterTile = map_->getTile(pos);
+  const bool tileChanged = (map_->getRevision() != revBefore) ||
+                           (afterTile == nullptr) ||
+                           !beforeSnap->hasSameState(afterTile);
+  if (!tileChanged) {
+    return false;
+  }
+
+  if (afterTile && Domain::canPruneEmptyTile(*map_, *afterTile)) {
+    map_->removeTile(pos);
+  }
+  paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
+  if (brushType == BrushType::Door) {
+    appendNeighborhood3x3(pos, outDirty);
+  } else {
+    outDirty.push_back(pos);
+  }
+  return true;
+}
+
 void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   if (!map_ || !historyManager_ || !currentBrush_) {
     return;
@@ -66,7 +138,8 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
   std::vector<Domain::Position> changedPositions;
   const auto plannedResult = Services::Autoborder::applyPlannedIntentWithHistory(
       autoborderEngine_, *map_, *historyManager_, intent, &changedPositions);
-  if (plannedResult != Services::Autoborder::PlannedMutationResult::Unsupported) {
+  if (plannedResult !=
+      Services::Autoborder::PlannedMutationResult::Unsupported) {
     if (plannedResult != Services::Autoborder::PlannedMutationResult::Applied) {
       return;
     }
@@ -75,64 +148,9 @@ void BrushController::eraseRecordedPosition(const Domain::Position &pos) {
     return;
   }
 
-  const BrushType brushType = currentBrush_->getType();
-  auto *tile = map_->getTile(pos);
-  if (!tile) {
-    if (!allowsVoidUndraw(brushType) ||
-        !hasVoidUndrawTarget(*map_, brushType, pos)) {
-      return;
-    }
-    recordSpecialBrushBefore(pos, true);
-    const uint32_t revBefore = map_->getRevision();
-    Domain::Tile voidTile(pos);
-    currentBrush_->undraw(*map_, &voidTile, intent.context);
-    if (map_->getRevision() != revBefore) {
-      paintedPositions_.insert(key);
-      notifyTilesMutated({pos});
-    }
-    return;
-  }
-
-  if (const auto *doorBrush = dynamic_cast<const DoorBrush *>(currentBrush_);
-      doorBrush && !doorBrush->canUndraw(*map_, pos)) {
-    return;
-  }
-
-  if (isSingleTileHistoryBrush(currentBrush_)) {
-    historyManager_->recordTileBefore(pos, tile);
-  } else {
-    historyManager_->recordTileAndNeighborsBefore(map_, pos);
-  }
-  recordSpecialBrushBefore(pos, true);
-
-  bool mutated = false;
-  if (auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_)) {
-    if (eraserBrush->applyErase(*tile, intent.context, true)) {
-      if (Domain::canPruneEmptyTile(*map_, *tile)) {
-        map_->removeTile(pos);
-      }
-      map_->markChanged();
-      mutated = true;
-    }
-  } else {
-    const auto beforeSnap = tile->clone();
-    const uint32_t revBefore = map_->getRevision();
-    currentBrush_->undraw(*map_, tile, intent.context);
-    const auto *afterTile = map_->getTile(pos);
-    mutated = (map_->getRevision() != revBefore) || (afterTile == nullptr) ||
-              !beforeSnap->hasSameState(afterTile);
-  }
-
-  if (mutated) {
-    paintedPositions_.insert(key);
-    if (currentBrush_ && currentBrush_->getType() == BrushType::Door) {
-      std::vector<Domain::Position> dirty;
-      dirty.reserve(9);
-      appendNeighborhood3x3(pos, dirty);
-      notifyTilesMutated(dirty);
-    } else {
-      notifyTilesMutated({pos});
-    }
+  std::vector<Domain::Position> dirty;
+  if (applyDirectEraseTile(pos, intent.context, dirty)) {
+    notifyTilesMutated(dirty);
   }
 }
 
@@ -176,67 +194,12 @@ bool BrushController::eraseRecordedPositions(
     return true;
   }
 
-  if (plannedResult == Services::Autoborder::PlannedMutationResult::Unsupported) {
-    const bool singleTile = isSingleTileHistoryBrush(currentBrush_);
-    const BrushType brushType = currentBrush_->getType();
-    const bool voidAllowed = allowsVoidUndraw(brushType);
-    auto *eraserBrush = dynamic_cast<EraserBrush *>(currentBrush_);
-    const auto *doorBrush = dynamic_cast<const DoorBrush *>(currentBrush_);
+  if (plannedResult ==
+      Services::Autoborder::PlannedMutationResult::Unsupported) {
     std::vector<Domain::Position> mutated;
     mutated.reserve(intent.positions.size());
     for (const auto &pos : intent.positions) {
-      auto *tile = map_->getTile(pos);
-      if (!tile) {
-        if (!voidAllowed || !hasVoidUndrawTarget(*map_, brushType, pos)) {
-          continue;
-        }
-        recordSpecialBrushBefore(pos, true);
-        const uint32_t revBefore = map_->getRevision();
-        Domain::Tile voidTile(pos);
-        currentBrush_->undraw(*map_, &voidTile, intent.context);
-        if (map_->getRevision() != revBefore) {
-          paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-          mutated.push_back(pos);
-        }
-        continue;
-      }
-
-      if (doorBrush && !doorBrush->canUndraw(*map_, pos)) {
-        continue;
-      }
-
-      if (singleTile) {
-        historyManager_->recordTileBefore(pos, tile);
-      } else {
-        historyManager_->recordTileAndNeighborsBefore(map_, pos);
-      }
-      recordSpecialBrushBefore(pos, true);
-      if (eraserBrush) {
-        if (eraserBrush->applyErase(*tile, intent.context, true)) {
-          if (Domain::canPruneEmptyTile(*map_, *tile)) {
-            map_->removeTile(pos);
-          }
-          map_->markChanged();
-          paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-          mutated.push_back(pos);
-        }
-      } else {
-        const auto beforeSnap = tile->clone();
-        const uint32_t revBefore = map_->getRevision();
-        currentBrush_->undraw(*map_, tile, intent.context);
-        const auto *afterTile = map_->getTile(pos);
-        const bool tileChanged = (map_->getRevision() != revBefore) ||
-                                 (afterTile == nullptr) ||
-                                 !beforeSnap->hasSameState(afterTile);
-        if (tileChanged) {
-          paintedPositions_.insert(std::make_tuple(pos.x, pos.y, pos.z));
-          if (brushType == BrushType::Door) {
-            appendNeighborhood3x3(pos, mutated);
-          } else {
-            mutated.push_back(pos);
-          }
-        }
-      }
+      applyDirectEraseTile(pos, intent.context, mutated);
     }
     if (!mutated.empty()) {
       notifyTilesMutated(mutated);

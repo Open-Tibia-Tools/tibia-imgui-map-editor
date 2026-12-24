@@ -1,25 +1,25 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
+#include "BrushResolutionInternal.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "Helpers/BorderOwnershipHelpers.h"
+#include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/ClientDataService.h"
 #include "Types/CarpetBrush.h"
 #include "Types/DoodadBrush.h"
-#include "Types/GroundBrush.h"
-#include "Types/WallBrush.h"
 #include "Types/DoorBrush.h"
+#include "Types/GroundBrush.h"
 #include "Types/OptionalBorderBrush.h"
 #include "Types/RawBrush.h"
-#include "Services/ClientDataService.h"
-#include "Services/Autoborder/AutoborderEngine.h"
+#include "Types/WallBrush.h"
 #include <algorithm>
-
-#include "BrushResolutionInternal.h"
 
 namespace MapEditor::Brushes {
 
-
-std::optional<ResolvedBrushSelection> BrushController::makeSelection(
-    const IBrush *brush, BrushPickMode selectionMode, std::string displayName) const {
+std::optional<ResolvedBrushSelection>
+BrushController::makeSelection(const IBrush *brush, BrushPickMode selectionMode,
+                               std::string displayName) const {
   if (!brush) {
     return std::nullopt;
   }
@@ -41,8 +41,8 @@ std::optional<ResolvedBrushSelection> BrushController::makeSelection(
   };
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectFlagBrush(
-    Domain::TileFlag flag) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectFlagBrush(Domain::TileFlag flag) const {
   switch (flag) {
   case Domain::TileFlag::ProtectionZone:
     return makeSelection(&pzBrush_, BrushPickMode::ProtectionZone);
@@ -59,45 +59,88 @@ std::optional<ResolvedBrushSelection> BrushController::selectFlagBrush(
   return std::nullopt;
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectBrushById(
-    BrushId brushId, BrushPickMode selectionMode) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectBrushById(BrushId brushId,
+                                 BrushPickMode selectionMode) const {
   if (!registry_ || brushId == InvalidBrushId) {
     return std::nullopt;
   }
   return makeSelection(registry_->getBrushById(brushId), selectionMode);
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectPreferredBrushByType(
-    BrushType type, BrushPickMode selectionMode, const Domain::Item *preferredItem) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectPreferredBrushByType(BrushType type,
+                                            BrushPickMode selectionMode,
+                                            const Domain::Item *preferredItem,
+                                            bool collectionOnly) const {
   if (!preferredItem || !registry_) {
     return std::nullopt;
   }
 
-  if (auto selection =
-          selectBrushById(preferredItem->getOwnerBrushId(), selectionMode);
-      selection && matchesBrushType(selection->brush, type)) {
-    if (const auto *doodad = dynamic_cast<const DoodadBrush *>(selection->brush)) {
-      if (const auto varIdx =
-              doodad->findVariantIndexForItem(preferredItem->getServerId())) {
-        selection->variation = static_cast<int>(*varIdx);
-      }
-    }
-    return selection;
-  }
+  const auto matchesCollection =
+      [collectionOnly](const IBrush *brush) noexcept {
+        return !collectionOnly ||
+               (brush && brush->visibleInPalette() && brush->hasCollection());
+      };
 
-  for (auto *brush : registry_->getBrushesForItem(preferredItem->getServerId())) {
-    if (matchesBrushType(brush, type)) {
-      auto selection = makeSelection(brush, selectionMode);
-      if (selection) {
-        if (const auto *doodad =
-                dynamic_cast<const DoodadBrush *>(selection->brush)) {
-          if (const auto varIdx =
-                  doodad->findVariantIndexForItem(preferredItem->getServerId())) {
+  auto finalizeSelection =
+      [this, preferredItem,
+       selectionMode](IBrush *brush) -> std::optional<ResolvedBrushSelection> {
+    auto selection = makeSelection(brush, selectionMode);
+    if (selection) {
+      if (const auto *doodad =
+              dynamic_cast<const DoodadBrush *>(selection->brush)) {
+        if (const uint16_t sid = Helpers::tryGetServerId16(preferredItem);
+            sid != 0) {
+          if (const auto varIdx = doodad->findVariantIndexForItem(sid)) {
             selection->variation = static_cast<int>(*varIdx);
           }
         }
       }
-      return selection;
+    }
+    return selection;
+  };
+
+  if (type == BrushType::Carpet || type == BrushType::Table) {
+    auto *resolved =
+        Helpers::resolveAlignedBrushForItem(preferredItem, *registry_, type);
+    if (!resolved) {
+      return std::nullopt;
+    }
+    if (matchesCollection(resolved)) {
+      return makeSelection(resolved, selectionMode);
+    }
+    if (Helpers::resolveNonRawOwner(preferredItem, *registry_) != nullptr) {
+      return std::nullopt;
+    }
+    const uint16_t sid = Helpers::tryGetServerId16(preferredItem);
+    for (auto *brush : registry_->getRegisteredBrushesForItem(sid)) {
+      if (matchesBrushType(brush, type) && matchesCollection(brush)) {
+        return makeSelection(brush, selectionMode);
+      }
+    }
+    return std::nullopt;
+  }
+
+  if (const BrushId ownerId = preferredItem->getOwnerBrushId();
+      ownerId != InvalidBrushId) {
+    auto *owner = registry_->getBrushById(ownerId);
+    if (owner && matchesBrushType(owner, type)) {
+      return matchesCollection(owner) ? finalizeSelection(owner) : std::nullopt;
+    }
+    if (type != BrushType::Raw &&
+        Helpers::resolveNonRawOwner(preferredItem, *registry_) != nullptr) {
+      return std::nullopt;
+    }
+  }
+
+  const uint16_t sid = Helpers::tryGetServerId16(preferredItem);
+  if (sid == 0) {
+    return std::nullopt;
+  }
+  for (auto *brush : registry_->getBrushesForItem(sid)) {
+    if (matchesBrushType(brush, type) && matchesCollection(brush)) {
+      return finalizeSelection(brush);
     }
   }
 
@@ -125,15 +168,16 @@ std::optional<ResolvedBrushSelection> BrushController::selectDoorBrush(
     }
   }
 
-  if (auto *doorBrush = getDoorBrushForType(getDoorTypeForTile(tile, registry_))) {
+  if (auto *doorBrush =
+          getDoorBrushForType(getDoorTypeForTile(tile, registry_))) {
     return makeSelection(doorBrush, BrushPickMode::Door);
   }
 
   return std::nullopt;
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectGroundBrush(
-    const Domain::Tile &tile) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectGroundBrush(const Domain::Tile &tile) const {
   if (!registry_ || !tile.hasGround()) {
     return std::nullopt;
   }
@@ -174,8 +218,8 @@ std::optional<ResolvedBrushSelection> BrushController::selectRawBrush(
   return std::nullopt;
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectHouseExitBrush(
-    const Domain::Tile &tile) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectHouseExitBrush(const Domain::Tile &tile) const {
   auto resolveHouseId = [this, &tile]() -> uint32_t {
     if (tile.getHouseExitHouseId() != 0) {
       return tile.getHouseExitHouseId();
@@ -214,8 +258,8 @@ std::optional<ResolvedBrushSelection> BrushController::selectHouseExitBrush(
   return std::nullopt;
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectWaypointBrush(
-    const Domain::Tile &tile) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectWaypointBrush(const Domain::Tile &tile) const {
   if (tile.getWaypointBrushId() != InvalidBrushId) {
     auto selection =
         selectBrushById(tile.getWaypointBrushId(), BrushPickMode::Waypoint);
@@ -236,8 +280,8 @@ std::optional<ResolvedBrushSelection> BrushController::selectWaypointBrush(
   return std::nullopt;
 }
 
-std::optional<ResolvedBrushSelection> BrushController::selectOptionalBorderBrush(
-    const Domain::Tile &tile) const {
+std::optional<ResolvedBrushSelection>
+BrushController::selectOptionalBorderBrush(const Domain::Tile &tile) const {
   if (auto selection = selectBrushById(tile.getOptionalBorderBrushId(),
                                        BrushPickMode::OptionalBorder)) {
     return selection;
@@ -252,46 +296,20 @@ std::optional<ResolvedBrushSelection> BrushController::selectOptionalBorderBrush
 
 std::optional<ResolvedBrushSelection> BrushController::selectCollectionBrush(
     const Domain::Tile &tile, const Domain::Item *preferredItem) const {
-  if (auto selection = selectPreferredBrushByType(BrushType::Wall,
-                                                  BrushPickMode::Collection,
-                                                  preferredItem);
-      selection && selection->brush && selection->brush->visibleInPalette() &&
-      selection->brush->hasCollection()) {
-    return selection;
-  }
-  if (auto selection = selectPreferredBrushByType(BrushType::Table,
-                                                  BrushPickMode::Collection,
-                                                  preferredItem);
-      selection && selection->brush && selection->brush->visibleInPalette() &&
-      selection->brush->hasCollection()) {
-    return selection;
-  }
-  if (auto selection = selectPreferredBrushByType(BrushType::Carpet,
-                                                  BrushPickMode::Collection,
-                                                  preferredItem);
-      selection && selection->brush && selection->brush->visibleInPalette() &&
-      selection->brush->hasCollection()) {
-    return selection;
-  }
-  if (auto selection = selectPreferredBrushByType(BrushType::Doodad,
-                                                  BrushPickMode::Collection,
-                                                  preferredItem);
-      selection && selection->brush && selection->brush->visibleInPalette() &&
-      selection->brush->hasCollection()) {
-    return selection;
-  }
-  if (auto selection = selectPreferredBrushByType(BrushType::Raw,
-                                                  BrushPickMode::Collection,
-                                                  preferredItem);
-      selection && selection->brush && selection->brush->visibleInPalette() &&
-      selection->brush->hasCollection()) {
-    return selection;
+  static constexpr std::array<BrushType, 5> kCollectionTypes{
+      BrushType::Wall, BrushType::Table, BrushType::Carpet, BrushType::Doodad,
+      BrushType::Raw};
+
+  for (const auto type : kCollectionTypes) {
+    if (auto selection = selectPreferredBrushByType(
+            type, BrushPickMode::Collection, preferredItem, true)) {
+      return selection;
+    }
   }
 
   const auto selectCollectionType =
       [&](BrushType type) -> std::optional<ResolvedBrushSelection> {
-    if (auto *brush =
-            findOwnedItemBrushByType(tile, registry_, type, true)) {
+    if (auto *brush = findOwnedItemBrushByType(tile, registry_, type, true)) {
       return makeSelection(brush, BrushPickMode::Collection);
     }
     if (auto *brush = findItemBrushByType(tile, registry_, type, true)) {
@@ -300,8 +318,7 @@ std::optional<ResolvedBrushSelection> BrushController::selectCollectionBrush(
     return std::nullopt;
   };
 
-  for (const auto type : {BrushType::Wall, BrushType::Table, BrushType::Carpet,
-                          BrushType::Doodad, BrushType::Raw}) {
+  for (const auto type : kCollectionTypes) {
     if (auto selection = selectCollectionType(type)) {
       return selection;
     }

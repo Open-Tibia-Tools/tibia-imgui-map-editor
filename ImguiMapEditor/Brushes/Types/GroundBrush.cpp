@@ -1,6 +1,7 @@
 #include "GroundBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "BrushUtils.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Domain/ChunkedMap.h"
@@ -184,7 +185,8 @@ void GroundBrush::eraseFromTile(Domain::Tile &tile) const {
   }
 
   tile.removeItemsIf([this](const Domain::Item *item) {
-    return item && isBorderItem(static_cast<uint16_t>(item->getServerId()));
+    return Helpers::isItemGroundBorder(item, registry_) &&
+           isBorderItem(static_cast<uint16_t>(item->getServerId()));
   });
 }
 
@@ -239,8 +241,7 @@ void GroundBrush::rebuildTile(Domain::ChunkedMap &map,
           changed = true;
         }
         if (tile->removeItemsIf([this](const Domain::Item *item) {
-              return item && registry_.isRegisteredBorderItem(
-                                 static_cast<uint16_t>(item->getServerId()));
+              return Helpers::isItemGroundBorder(item, registry_);
             }) > 0) {
           changed = true;
         }

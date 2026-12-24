@@ -1,19 +1,19 @@
 #pragma once
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushPickTypes.h"
-#include "Core/CanvasToolTypes.h"
 #include "Brushes/Core/IBrush.h"
-#include "Brushes/Types/EraserBrush.h"
-#include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/DoodadSeedHistory.h"
 #include "Brushes/Types/DoorBrush.h"
-#include "Brushes/Types/HouseExitBrush.h"
+#include "Brushes/Types/EraserBrush.h"
+#include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseBrush.h"
+#include "Brushes/Types/HouseExitBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
 #include "Brushes/Types/TownTempleBrush.h"
 #include "Brushes/Types/WaypointBrush.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/CanvasToolTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Position.h"
@@ -86,10 +86,16 @@ public:
                   Services::ClientDataService *clientData);
 
   void setBrushRegistry(BrushRegistry *registry);
-  [[nodiscard]] const BrushRegistry *getBrushRegistry() const { return registry_; }
+  [[nodiscard]] const BrushRegistry *getBrushRegistry() const {
+    return registry_;
+  }
   void setBrush(IBrush *brush);
-  void setOnBrushActivatedCallback(OnBrushActivatedCallback callback) { onBrushActivated_ = std::move(callback); }
-  void setTilesMutatedCallback(TilesMutatedCallback callback) { onTilesMutated_ = std::move(callback); }
+  void setOnBrushActivatedCallback(OnBrushActivatedCallback callback) {
+    onBrushActivated_ = std::move(callback);
+  }
+  void setTilesMutatedCallback(TilesMutatedCallback callback) {
+    onTilesMutated_ = std::move(callback);
+  }
   void clearBrush();
   bool cancelTownTempleMode();
   void resetMapScopedBrushState();
@@ -108,21 +114,32 @@ public:
   bool switchDoorAt(const Domain::Position &pos,
                     const Domain::Item *preferredItem = nullptr);
   bool usesPreciseMutationNotifications() const;
-  std::optional<bool> getDoorOpenStateAt(const Domain::Position &pos,
-                                         const Domain::Item *preferredItem = nullptr) const;
+  std::optional<bool>
+  getDoorOpenStateAt(const Domain::Position &pos,
+                     const Domain::Item *preferredItem = nullptr) const;
 
   /** Set preview service / factory for brush preview updates. */
   void setPreviewService(Services::Preview::PreviewService *previewService);
-  void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) { previewFactory_ = factory; }
+  void setPreviewFactory(Services::Preview::BrushPreviewFactory *factory) {
+    previewFactory_ = factory;
+  }
   void refreshPreviewProvider();
   void invalidatePreview();
   bool hasBrush() const { return currentBrush_ != nullptr; }
   const IBrush *getCurrentBrush() const { return currentBrush_; }
   /** Resolve and activate a brush from already-painted tile content. */
-  bool selectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr);
+  bool selectBrushFromTile(const Domain::Tile &tile,
+                           BrushPickMode mode = BrushPickMode::Smart,
+                           const Domain::Item *preferredItem = nullptr);
   /** Resolve brush from painted tile content without mutating selection state. */
-  std::optional<ResolvedBrushSelection> resolveBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr) const;
-  [[nodiscard]] bool canSelectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode = BrushPickMode::Smart, const Domain::Item *preferredItem = nullptr) const {
+  std::optional<ResolvedBrushSelection>
+  resolveBrushFromTile(const Domain::Tile &tile,
+                       BrushPickMode mode = BrushPickMode::Smart,
+                       const Domain::Item *preferredItem = nullptr) const;
+  [[nodiscard]] bool
+  canSelectBrushFromTile(const Domain::Tile &tile,
+                         BrushPickMode mode = BrushPickMode::Smart,
+                         const Domain::Item *preferredItem = nullptr) const {
     return resolveBrushFromTile(tile, mode, preferredItem).has_value();
   }
   /** Get the current brush item ID (for RAW brush compatibility). */
@@ -224,13 +241,19 @@ public:
   /** Check if currently in a stroke. */
   [[nodiscard]] bool isInStroke() const { return strokeActive_; }
   [[nodiscard]] bool isStrokeEraseMode() const { return strokeEraseMode_; }
-  bool mapUsesSplitSpawns() const noexcept { return map_ && map_->getFormatProfile().usesSplitSpawns(); }
+  bool mapUsesSplitSpawns() const noexcept {
+    return map_ && map_->getFormatProfile().usesSplitSpawns();
+  }
   static constexpr int MIN_BRUSH_SIZE = 1;
   static constexpr int MAX_BRUSH_SIZE = 11;
   int getBrushSize() const { return brushSize_; }
-  void setBrushSize(int size) { brushSize_ = std::clamp(size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE); }
+  void setBrushSize(int size) {
+    brushSize_ = std::clamp(size, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
+  }
   void setBrushSettingsService(Services::BrushSettingsService *service);
-  Services::BrushSettingsService *getBrushSettingsService() const { return brushSettingsService_; }
+  Services::BrushSettingsService *getBrushSettingsService() const {
+    return brushSettingsService_;
+  }
   void activateSpawnBrush();
   SpawnBrush *getSpawnBrush() { return &spawnBrush_; }
   void activatePZBrush() { setBrush(&pzBrush_); }
@@ -257,7 +280,9 @@ public:
 
   void activateTownTempleBrush() { setBrush(&townTempleBrush_); }
   TownTempleBrush *getTownTempleBrush() { return &townTempleBrush_; }
-  const TownTempleBrush *getTownTempleBrush() const { return &townTempleBrush_; }
+  const TownTempleBrush *getTownTempleBrush() const {
+    return &townTempleBrush_;
+  }
 
   void setZoneToolRegistry(Services::ZoneToolRegistry *registry);
   void activateZoneBrush() { setBrush(&zoneBrush_); }
@@ -265,7 +290,9 @@ public:
   const ZoneBrush *getZoneBrush() const { return &zoneBrush_; }
 
   void activateOptionalBorderBrush() { setBrush(&optionalBorderBrush_); }
-  OptionalBorderBrush *getOptionalBorderBrush() { return &optionalBorderBrush_; }
+  OptionalBorderBrush *getOptionalBorderBrush() {
+    return &optionalBorderBrush_;
+  }
 
   void activateNormalDoorBrush();
   void activateLockedDoorBrush();
@@ -358,9 +385,9 @@ private:
   // Track positions painted in current stroke (to avoid duplicates)
   struct PositionHash {
     size_t operator()(const std::tuple<int32_t, int32_t, int16_t> &p) const {
-      const uint64_t x = static_cast<uint64_t>(std::get<0>(p)) & 0xFFFFF; // 20 bits
-      const uint64_t y = static_cast<uint64_t>(std::get<1>(p)) & 0xFFFFF; // 20 bits
-      const uint64_t z = static_cast<uint64_t>(std::get<2>(p)) & 0xFFFF;  // 16 bits
+      const uint64_t x = static_cast<uint64_t>(std::get<0>(p)) & 0xFFFFF;
+      const uint64_t y = static_cast<uint64_t>(std::get<1>(p)) & 0xFFFFF;
+      const uint64_t z = static_cast<uint64_t>(std::get<2>(p)) & 0xFFFF;
       return std::hash<uint64_t>()(x | (y << 20) | (z << 40));
     }
   };
@@ -368,7 +395,8 @@ private:
       paintedPositions_;
   std::unordered_set<std::tuple<int32_t, int32_t, int16_t>, PositionHash>
       visitedStrokeCenters_;
-  std::unordered_map<const DoodadBrush *, DoodadSeedHistory> doodadSeedHistories_;
+  std::unordered_map<const DoodadBrush *, DoodadSeedHistory>
+      doodadSeedHistories_;
   uint64_t doodadSeedRegistryClearEpoch_ = 0;
   DoodadSeedHistory &seedHistoryFor(const DoodadBrush *brush);
   void cycleDoodadBrushVariation(int delta);
@@ -393,21 +421,37 @@ private:
   BrushActionFamily getActionFamily() const;
   static bool isSingleTileHistoryBrush(const IBrush *brush) noexcept;
 
-  void paintRecordedPosition(const Domain::Position &pos);
   bool paintRecordedPosition(const Domain::Position &pos, uint32_t modifiers,
                              bool specialAction = false);
-  bool paintRecordedPositions(std::span<const Domain::Position> positions,
-                              uint32_t modifiers, bool specialAction = false,
-                              std::optional<Domain::Position> anchorPos = std::nullopt);
+  bool paintRecordedPositions(
+      std::span<const Domain::Position> positions, uint32_t modifiers,
+      bool specialAction = false,
+      std::optional<Domain::Position> anchorPos = std::nullopt);
   void eraseRecordedPosition(const Domain::Position &pos);
   bool eraseRecordedPositions(std::span<const Domain::Position> positions);
-  [[nodiscard]] std::vector<Domain::Position> getBrushPositionsForCenter(const Domain::Position &center) const;
-  [[nodiscard]] std::vector<Domain::Position> getPaintedStrokePositions() const;
+  void populateCarpetStackScope(
+      Services::Autoborder::PlacementIntent &intent) const;
+  void applyWallLikeBatch(std::vector<Domain::Position> batch,
+                          const Domain::Position &anchor, bool isCarpetDraw,
+                          bool protectWalls, bool protectMountains,
+                          uint32_t previewSeed);
+  [[nodiscard]] uint32_t buildDirectDrawSeed(
+      const Services::Autoborder::PlacementIntent &intent) const noexcept;
+  bool applyDirectDrawBatch(Services::Autoborder::PlacementIntent &intent);
+  bool applyDirectEraseTile(const Domain::Position &pos, const DrawContext &ctx,
+                            std::vector<Domain::Position> &outDirty);
+  [[nodiscard]] std::vector<Domain::Position>
+  getBrushPositionsForCenter(const Domain::Position &center) const;
+  [[nodiscard]] std::vector<Domain::Position>
+  getPaintedStrokePositions() const;
   void paintExpandedCenter(const Domain::Position &center, uint32_t modifiers);
   void eraseExpandedCenter(const Domain::Position &center);
   void continueGroundLikeStroke(const Domain::Position &pos);
-  [[nodiscard]] bool isBorderArtActive(uint32_t modifiers, bool eraseMode) const noexcept;
-  [[nodiscard]] bool isSmartAutoFeatherActive(uint32_t modifiers, bool eraseMode) const noexcept;
+  [[nodiscard]] bool
+  isBorderArtActive(uint32_t modifiers, bool eraseMode,
+                    bool ignoreGeometricDrag = false) const noexcept;
+  [[nodiscard]] bool isSmartAutoFeatherActive(uint32_t modifiers,
+                                              bool eraseMode) const noexcept;
   void paintBorderArtClick(const Domain::Position &center, uint32_t modifiers);
   void continueBorderArtStroke(const Domain::Position &pos);
   void continueSmartAutoFeatherStroke(const Domain::Position &pos);
@@ -445,18 +489,37 @@ private:
   uint64_t settingsListenerId_ = 0;
 
   // Brush resolution helper methods
-  std::optional<ResolvedBrushSelection> makeSelection(const IBrush *brush, BrushPickMode selectionMode, std::string displayName = {}) const;
-  std::optional<ResolvedBrushSelection> selectFlagBrush(Domain::TileFlag flag) const;
-  std::optional<ResolvedBrushSelection> selectBrushById(BrushId brushId, BrushPickMode selectionMode) const;
-  std::optional<ResolvedBrushSelection> selectPreferredBrushByType(BrushType type, BrushPickMode selectionMode, const Domain::Item *preferredItem) const;
-  std::optional<ResolvedBrushSelection> selectDoorBrush(const Domain::Tile &tile, const Domain::Item *preferredItem) const;
-  std::optional<ResolvedBrushSelection> selectGroundBrush(const Domain::Tile &tile) const;
-  std::optional<ResolvedBrushSelection> selectRawBrush(const Domain::Tile &tile, const Domain::Item *preferredItem) const;
-  std::optional<ResolvedBrushSelection> selectHouseExitBrush(const Domain::Tile &tile) const;
-  std::optional<ResolvedBrushSelection> selectWaypointBrush(const Domain::Tile &tile) const;
-  std::optional<ResolvedBrushSelection> selectOptionalBorderBrush(const Domain::Tile &tile) const;
-  std::optional<ResolvedBrushSelection> selectCollectionBrush(const Domain::Tile &tile, const Domain::Item *preferredItem) const;
-  std::optional<ResolvedBrushSelection> selectSpecificMode(const Domain::Tile &tile, BrushPickMode pickMode, const Domain::Item *preferredItem) const;
+  std::optional<ResolvedBrushSelection>
+  makeSelection(const IBrush *brush, BrushPickMode selectionMode,
+                std::string displayName = {}) const;
+  std::optional<ResolvedBrushSelection>
+  selectFlagBrush(Domain::TileFlag flag) const;
+  std::optional<ResolvedBrushSelection>
+  selectBrushById(BrushId brushId, BrushPickMode selectionMode) const;
+  std::optional<ResolvedBrushSelection>
+  selectPreferredBrushByType(BrushType type, BrushPickMode selectionMode,
+                             const Domain::Item *preferredItem,
+                             bool collectionOnly = false) const;
+  std::optional<ResolvedBrushSelection>
+  selectDoorBrush(const Domain::Tile &tile,
+                  const Domain::Item *preferredItem) const;
+  std::optional<ResolvedBrushSelection>
+  selectGroundBrush(const Domain::Tile &tile) const;
+  std::optional<ResolvedBrushSelection>
+  selectRawBrush(const Domain::Tile &tile,
+                 const Domain::Item *preferredItem) const;
+  std::optional<ResolvedBrushSelection>
+  selectHouseExitBrush(const Domain::Tile &tile) const;
+  std::optional<ResolvedBrushSelection>
+  selectWaypointBrush(const Domain::Tile &tile) const;
+  std::optional<ResolvedBrushSelection>
+  selectOptionalBorderBrush(const Domain::Tile &tile) const;
+  std::optional<ResolvedBrushSelection>
+  selectCollectionBrush(const Domain::Tile &tile,
+                        const Domain::Item *preferredItem) const;
+  std::optional<ResolvedBrushSelection>
+  selectSpecificMode(const Domain::Tile &tile, BrushPickMode pickMode,
+                     const Domain::Item *preferredItem) const;
 
   // Alt-replace state for GroundBrush (per-stroke)
   mutable DrawContext::AltGroundReplaceState altReplaceState_;
@@ -464,14 +527,22 @@ private:
   struct BorderArtStrokeDeleter {
     void operator()(BorderArtStrokeState *ptr) const noexcept;
   };
-  std::unique_ptr<BorderArtStrokeState, BorderArtStrokeDeleter> borderArtStroke_;
+  std::unique_ptr<BorderArtStrokeState, BorderArtStrokeDeleter>
+      borderArtStroke_;
   struct WallHollowStrokeState;
-  struct WallHollowStrokeDeleter { void operator()(WallHollowStrokeState *ptr) const noexcept; };
-  std::unique_ptr<WallHollowStrokeState, WallHollowStrokeDeleter> wallHollowStroke_;
+  struct WallHollowStrokeDeleter {
+    void operator()(WallHollowStrokeState *ptr) const noexcept;
+  };
+  std::unique_ptr<WallHollowStrokeState, WallHollowStrokeDeleter>
+      wallHollowStroke_;
   void resetWallHollowStrokeState();
-  bool continueWallHollowUnionStroke(const std::vector<Domain::Position> &linePositions, const Domain::Position &pos);
+  bool continueWallHollowUnionStroke(
+      const std::vector<Domain::Position> &linePositions,
+      const Domain::Position &pos);
   struct WallUxState;
-  struct WallUxDeleter { void operator()(WallUxState *ptr) const noexcept; };
+  struct WallUxDeleter {
+    void operator()(WallUxState *ptr) const noexcept;
+  };
   mutable std::unique_ptr<WallUxState, WallUxDeleter> wallUx_;
   WallUxState &ensureWallUxState() const;
   bool beginWallPushPullCandidate(uint32_t modifiers, bool eraseMode);
@@ -486,8 +557,12 @@ private:
   bool bucketIgnoreCtrlUntilReleased_ = false;
   Core::CanvasBaseTool bucketHoldReturnTool_ = Core::CanvasBaseTool::Paint;
   const Services::Map::Fill::FillStrategyRegistry *fillRegistry_ = nullptr;
-  struct FillRegistryDeleter { void operator()(Services::Map::Fill::FillStrategyRegistry *ptr) const noexcept; };
-  mutable std::unique_ptr<Services::Map::Fill::FillStrategyRegistry, FillRegistryDeleter> ownedFillRegistry_;
+  struct FillRegistryDeleter {
+    void operator()(Services::Map::Fill::FillStrategyRegistry *ptr) const noexcept;
+  };
+  mutable std::unique_ptr<Services::Map::Fill::FillStrategyRegistry,
+                          FillRegistryDeleter>
+      ownedFillRegistry_;
   const Services::Selection::SelectionService *selectionService_ = nullptr;
   std::optional<Core::CanvasCursorSpec> bucketCursorSpec_;
   std::optional<Domain::Position> spawnDragStart_;
