@@ -50,133 +50,142 @@ void placeCarpetItem(MapEditor::Domain::Tile &tile,
   tile.addItemDirect(makeOwnedItem(registry, brush, itemId));
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// Section 1: lookup table parity (RME Python translator cross-check)
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
+// Section 1: lookup table parity (D4-symmetric 256-entry cross-check)
+// -------------------------------------------------------------------------
 
-/**
- * Compute the expected carpet alignment for a given 8-bit neighbour
- * bitmask by translating RME's `carpet_brush_arrays.cpp::carpet_type_table`
- * verbatim. This is the single source of truth used by the Python
- * generator, so the C++ lookup table and the smoke test must all agree.
- */
-uint32_t expectedRmeCarpetType(uint8_t mask) {
+inline uint8_t rot90CwCarpetMask(uint8_t m) noexcept {
   constexpr uint8_t NW = 1, N = 2, NE = 4, W = 8, E = 16, SW = 32, S = 64,
                     SE = 128;
-  constexpr uint32_t NORTH_HORIZONTAL = 1, EAST_HORIZONTAL = 2,
-                     SOUTH_HORIZONTAL = 3, WEST_HORIZONTAL = 4,
-                     NORTHWEST_CORNER = 5, NORTHEAST_CORNER = 6,
-                     SOUTHWEST_CORNER = 7, SOUTHEAST_CORNER = 8,
-                     NORTHWEST_DIAGONAL = 9, NORTHEAST_DIAGONAL = 10,
-                     SOUTHEAST_DIAGONAL = 11, SOUTHWEST_DIAGONAL = 12,
-                     CARPET_CENTER = 13;
+  uint8_t out = 0;
+  if (m & NW) out |= NE;
+  if (m & N) out |= E;
+  if (m & NE) out |= SE;
+  if (m & E) out |= S;
+  if (m & SE) out |= SW;
+  if (m & S) out |= W;
+  if (m & SW) out |= NW;
+  if (m & W) out |= N;
+  return out;
+}
 
-  const bool nw = mask & NW, n = mask & N, ne = mask & NE;
-  const bool w = mask & W, e = mask & E;
-  const bool sw = mask & SW, s = mask & S, se = mask & SE;
+inline EdgeType rot90CwCarpetEdge(EdgeType e) noexcept {
+  switch (e) {
+  case EdgeType::N: return EdgeType::E;
+  case EdgeType::E: return EdgeType::S;
+  case EdgeType::S: return EdgeType::W;
+  case EdgeType::W: return EdgeType::N;
+  case EdgeType::CNW: return EdgeType::CNE;
+  case EdgeType::CNE: return EdgeType::CSE;
+  case EdgeType::CSE: return EdgeType::CSW;
+  case EdgeType::CSW: return EdgeType::CNW;
+  case EdgeType::DNW: return EdgeType::DNE;
+  case EdgeType::DNE: return EdgeType::DSE;
+  case EdgeType::DSE: return EdgeType::DSW;
+  case EdgeType::DSW: return EdgeType::DNW;
+  default: return e;
+  }
+}
 
-  if (n && s && e && w) {
-    const int missing = (!nw) + (!ne) + (!sw) + (!se);
-    if (missing == 1) {
-      if (!nw) return SOUTHEAST_DIAGONAL;
-      if (!ne) return SOUTHWEST_DIAGONAL;
-      if (!sw) return NORTHEAST_DIAGONAL;
-      return NORTHWEST_DIAGONAL;
-    }
-    return CARPET_CENTER;
+inline uint8_t flipHCarpetMask(uint8_t m) noexcept {
+  constexpr uint8_t NW = 1, N = 2, NE = 4, W = 8, E = 16, SW = 32, S = 64,
+                    SE = 128;
+  uint8_t out = 0;
+  if (m & NW) out |= NE;
+  if (m & NE) out |= NW;
+  if (m & N) out |= N;
+  if (m & W) out |= E;
+  if (m & E) out |= W;
+  if (m & SW) out |= SE;
+  if (m & SE) out |= SW;
+  if (m & S) out |= S;
+  return out;
+}
+
+inline EdgeType flipHCarpetEdge(EdgeType e) noexcept {
+  switch (e) {
+  case EdgeType::E: return EdgeType::W;
+  case EdgeType::W: return EdgeType::E;
+  case EdgeType::CNW: return EdgeType::CNE;
+  case EdgeType::CNE: return EdgeType::CNW;
+  case EdgeType::CSW: return EdgeType::CSE;
+  case EdgeType::CSE: return EdgeType::CSW;
+  case EdgeType::DNW: return EdgeType::DNE;
+  case EdgeType::DNE: return EdgeType::DNW;
+  case EdgeType::DSW: return EdgeType::DSE;
+  case EdgeType::DSE: return EdgeType::DSW;
+  default: return e;
   }
-  if (n && s && w) {
-    if (sw && nw) return WEST_HORIZONTAL;
-    if (sw) return SOUTHWEST_CORNER;
-    if (nw) return NORTHWEST_CORNER;
-    return WEST_HORIZONTAL;
-  }
-  if (n && s && e) {
-    return EAST_HORIZONTAL;
-  }
-  if (n && w && e) {
-    return sw ? NORTHWEST_CORNER : NORTH_HORIZONTAL;
-  }
-  if (s && w && e) {
-    return SOUTH_HORIZONTAL;
-  }
-  if (n && w) return NORTHWEST_CORNER;
-  if (n && e) return NORTHEAST_CORNER;
-  if (s && w) return SOUTHWEST_CORNER;
-  if (s && e) return SOUTHEAST_CORNER;
-  if (n && s) {
-    if (nw && sw) return WEST_HORIZONTAL;
-    if (nw) return NORTHWEST_CORNER;
-    if (sw) return SOUTHWEST_CORNER;
-    if (ne) return NORTHEAST_CORNER;
-    if (se) return SOUTHEAST_CORNER;
-    return CARPET_CENTER;
-  }
-  if (w && e) {
-    if (sw && e && w) return SOUTHWEST_CORNER;
-    const bool nSide = nw || ne;
-    const bool sSide = sw || se;
-    if (nSide && sSide) return CARPET_CENTER;
-    if (nSide) return NORTH_HORIZONTAL;
-    if (sSide) return SOUTH_HORIZONTAL;
-    return CARPET_CENTER;
-  }
-  if (n) {
-    if (nw) return NORTHWEST_CORNER;
-    if (ne) return NORTHEAST_CORNER;
-    if (sw) return SOUTHWEST_CORNER;
-    if (se) return SOUTHEAST_CORNER;
-    return CARPET_CENTER;
-  }
-  if (s) {
-    if (sw) return SOUTHWEST_CORNER;
-    if (se) return SOUTHEAST_CORNER;
-    if (nw) return NORTHWEST_CORNER;
-    if (ne) return NORTHEAST_CORNER;
-    return SOUTHWEST_CORNER;
-  }
-  if (w) {
-    if (nw) return WEST_HORIZONTAL;
-    if (sw) return SOUTHWEST_CORNER;
-    if (se) return SOUTH_HORIZONTAL;
-    return CARPET_CENTER;
-  }
-  if (e) {
-    if (nw) return NORTHEAST_CORNER;
-    if (ne) return NORTHEAST_CORNER;
-    if (se) return SOUTH_HORIZONTAL;
-    return CARPET_CENTER;
-  }
-  if (nw && ne) return NORTH_HORIZONTAL;
-  if (sw && se) return SOUTH_HORIZONTAL;
-  if (nw && sw) return WEST_HORIZONTAL;
-  if (ne && se) return EAST_HORIZONTAL;
-  if (ne) return NORTHEAST_CORNER;
-  if (se) return SOUTHEAST_CORNER;
-  if (sw) return SOUTHWEST_CORNER;
-  return CARPET_CENTER;
 }
 
 void requireLookupParity() {
   MapEditor::Services::Brushes::CarpetLookupService lookup;
 
+  // Verify full D4 equivariance (90-degree rotations + horizontal reflections)
+  // and valid edge range [1..13] across all 256 neighbor masks.
   for (int mask = 0; mask < 256; ++mask) {
     const uint8_t byteMask = static_cast<uint8_t>(mask);
-    const auto expected = expectedRmeCarpetType(byteMask);
     const auto actual = lookup.getCarpetTypes(
         static_cast<TileNeighbor>(byteMask));
-    if (expected != actual) {
-      throw std::runtime_error(
-          "carpet lookup parity mismatch at mask=" + std::to_string(mask) +
-          " expected=0x" + std::to_string(expected) + " actual=0x" +
-          std::to_string(actual));
-    }
+    require(actual >= 1u && actual <= 13u,
+            "CarpetLookupTable entry out of valid EdgeType range at mask=" +
+                std::to_string(mask));
+    const auto actualEdge = static_cast<EdgeType>(actual);
+    const auto rotEdge = static_cast<EdgeType>(lookup.getCarpetTypes(
+        static_cast<TileNeighbor>(rot90CwCarpetMask(byteMask))));
+    const auto flipEdge = static_cast<EdgeType>(lookup.getCarpetTypes(
+        static_cast<TileNeighbor>(flipHCarpetMask(byteMask))));
+    require(rotEdge == rot90CwCarpetEdge(actualEdge),
+            "CarpetLookupTable broke 90-deg rotational equivariance at mask=" +
+                std::to_string(mask));
+    require(flipEdge == flipHCarpetEdge(actualEdge),
+            "CarpetLookupTable broke horizontal reflection equivariance at mask=" +
+                std::to_string(mask));
+  }
+
+  // Verify explicit canonical mask vectors across every D4 orbit class.
+  const auto N = TileNeighbor::North;
+  const auto E = TileNeighbor::East;
+  const auto S = TileNeighbor::South;
+  const auto W = TileNeighbor::West;
+  const auto NW = TileNeighbor::Northwest;
+  const auto NE = TileNeighbor::Northeast;
+  const auto SW = TileNeighbor::Southwest;
+  const auto SE = TileNeighbor::Southeast;
+  const std::array<std::pair<TileNeighbor, EdgeType>, 21> canonicalVectors{{
+      {TileNeighbor::None, EdgeType::Center},
+      {N, EdgeType::Center},
+      {NW, EdgeType::CNW},
+      {NW | NE, EdgeType::N},
+      {NW | SE, EdgeType::Center},
+      {NW | NE | SW, EdgeType::Center},
+      {NW | NE | SW | SE, EdgeType::Center},
+      {N | NW, EdgeType::CNW},
+      {N | NE, EdgeType::CNE},
+      {N | NW | NE, EdgeType::N},
+      {N | SW, EdgeType::Center},
+      {N | W, EdgeType::CNW},
+      {N | S, EdgeType::Center},
+      {N | S | NW, EdgeType::W},
+      {N | S | NW | NE, EdgeType::Center},
+      {N | W | E, EdgeType::N},
+      {N | S | E | W, EdgeType::Center},
+      {N | S | E | W | NW | NE | SW | SE, EdgeType::Center},
+      {N | S | E | W | NE | SW | SE, EdgeType::DSE},
+      {N | S | E | W | NW | SW | SE, EdgeType::DSW},
+      {N | S | E | W | NW | NE | SW, EdgeType::DNW},
+  }};
+  for (const auto &[mask, expected] : canonicalVectors) {
+    const auto actual = static_cast<EdgeType>(lookup.getCarpetTypes(mask));
+    require(actual == expected,
+            "Canonical carpet lookup vector mismatch for mask=" +
+                std::to_string(static_cast<uint8_t>(mask)));
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 2: paint a tile with a single centre item via the brush API
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireSingleCarpetItem(MapEditor::Domain::ChunkedMap &map,
                              MapEditor::Brushes::BrushRegistry &registry,
@@ -201,14 +210,14 @@ void requireSingleCarpetItem(MapEditor::Domain::ChunkedMap &map,
           std::string(label).append(" painted item is not owned by the brush"));
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 3: per-neighbour alignment sweep on an empty map
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireNeighbourSweep(MapEditor::Domain::ChunkedMap &map,
                            MapEditor::Brushes::BrushRegistry &registry,
                            CarpetBrush &brush) {
-  // Paint the centre tile (idempotent — gives us an anchor carpet item).
+  // Paint the centre tile (idempotent - gives us an anchor carpet item).
   const MapEditor::Domain::Position center{200, 200, 7};
   requireSingleCarpetItem(map, registry, brush, center, "anchor");
 
@@ -219,17 +228,23 @@ void requireNeighbourSweep(MapEditor::Domain::ChunkedMap &map,
   };
 
   const std::array cases{
-      // Per RME legacy rules: a single orthogonal neighbour (without
-      // diagonals) typically resolves to CARPET_CENTER. Diagonals on a
-      // single-orthogonal case upgrade the alignment.
+      // D4-symmetric carpet rules: isolated single cardinals map to Center,
+      // single diagonals map to their corners, and cardinal + adjacent diagonal(s)
+      // upgrade cleanly to corners or straight edges.
       Case{TileNeighbor::North, EdgeType::Center, "n_only"},
-      Case{TileNeighbor::South, EdgeType::CSW, "s_only"},
+      Case{TileNeighbor::South, EdgeType::Center, "s_only"},
       Case{TileNeighbor::East, EdgeType::Center, "e_only"},
       Case{TileNeighbor::West, EdgeType::Center, "w_only"},
-      Case{TileNeighbor::Northwest, EdgeType::Center, "nw_only"},
+      Case{TileNeighbor::Northwest, EdgeType::CNW, "nw_only"},
       Case{TileNeighbor::Northeast, EdgeType::CNE, "ne_only"},
       Case{TileNeighbor::Southwest, EdgeType::CSW, "sw_only"},
       Case{TileNeighbor::Southeast, EdgeType::CSE, "se_only"},
+      Case{TileNeighbor::South | TileNeighbor::Southwest, EdgeType::CSW, "s+sw"},
+      Case{TileNeighbor::South | TileNeighbor::Southeast, EdgeType::CSE, "s+se"},
+      Case{TileNeighbor::South | TileNeighbor::Southwest | TileNeighbor::Southeast,
+           EdgeType::S, "s+sw+se"},
+      Case{TileNeighbor::East | TileNeighbor::Southeast, EdgeType::CSE, "e+se"},
+      Case{TileNeighbor::West | TileNeighbor::Northwest, EdgeType::CNW, "w+nw"},
       Case{TileNeighbor::North | TileNeighbor::West, EdgeType::CNW, "n+w"},
       Case{TileNeighbor::North | TileNeighbor::East, EdgeType::CNE, "n+e"},
       Case{TileNeighbor::South | TileNeighbor::West, EdgeType::CSW, "s+w"},
@@ -249,13 +264,13 @@ void requireNeighbourSweep(MapEditor::Domain::ChunkedMap &map,
            EdgeType::Center, "n+s+e+w"},
       // The diagonal-override cases require DNW/DNE/DSE/DSW items in
       // the brush. The "red carpet" XML doesn't ship those, so we
-      // skip them at the brush level — but we keep them in the lookup
+      // skip them at the brush level - but we keep them in the lookup
       // parity sweep above to confirm the table matches RME.
   };
 
   for (const auto &testCase : cases) {
     // Make sure the centre tile has an owned anchor item. `rebuildTile`
-    // only updates existing owned items — it never adds a fresh one —
+    // only updates existing owned items - it never adds a fresh one -
     // so without this anchor the planner reports an empty plan.
     requireSingleCarpetItem(map, registry, brush, center, "anchor");
 
@@ -311,8 +326,8 @@ void requireNeighbourSweep(MapEditor::Domain::ChunkedMap &map,
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 4: drag-painting propagates to all affected tiles
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 } // namespace

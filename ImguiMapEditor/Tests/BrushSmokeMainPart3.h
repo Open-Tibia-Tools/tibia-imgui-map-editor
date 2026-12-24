@@ -383,7 +383,8 @@
       require(rawCtrl.applyBrush(occupiedOuter), "outer raw paint failed");
       rawSettings.setStandardSize(2);
       require(rawCtrl.eraseBrush(emptyCenter), "multi-tile erase with null center must erase outer tile");
-      require(!tileContainsItemId(*rawMap.getTile(occupiedOuter), 9104),
+      const auto *outerAfterErase = rawMap.getTile(occupiedOuter);
+      require(!outerAfterErase || !tileContainsItemId(*outerAfterErase, 9104),
               "occupied outer tile was not erased when center was empty");
 
       // No-op undraw does not mark map changed

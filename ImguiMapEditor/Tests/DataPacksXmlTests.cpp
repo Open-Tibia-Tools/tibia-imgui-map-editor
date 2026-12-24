@@ -1,15 +1,22 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/CreatureType.h"
+#include "Domain/ItemType.h"
 #include "Domain/Palette/Palette.h"
+#include "Domain/Tile.h"
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/CreatureXmlReader.h"
 #include "IO/ItemXmlReader.h"
 #include "IO/MaterialsXmlReader.h"
+#include "Services/ClientDataService.h"
 #include "Services/ClientVersionPersistence.h"
+#include "UI/Utils/BrushPreviewResolver.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -407,6 +414,124 @@ void testClientsTemplatesAndNativeAssets(const fs::path &sourceDir, const fs::pa
   std::cout << "[PASS] clients_templates.toml & ImGui-native assets verified\n";
 }
 
+void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
+  using namespace MapEditor::Brushes;
+  using namespace MapEditor::Domain;
+
+  // 1. 760: alone-less tables (e.g. altar) paint via fallback; horizontal-less tables (counter)
+  {
+    require(fs::exists(dataRoot / "760" / "materials.xml"),
+            "Bundled data/760/materials.xml missing");
+    BrushRegistry brushes;
+    Tileset::TilesetRegistry tilesets;
+    Palette::PaletteRegistry palettes;
+    require(loadPack(dataRoot / "760", brushes, tilesets, palettes).ok,
+            "760 reload failed");
+
+    auto *altar = dynamic_cast<TableBrush *>(brushes.getBrush("altar"));
+    require(altar != nullptr, "760 'altar' TableBrush missing");
+    require(altar->getItemsForAlign(TableAlign::Alone).empty() &&
+                !altar->getItemsForAlign(TableAlign::North).empty(),
+            "760 'altar' expected alone-less with North bucket");
+    ChunkedMap map;
+    map.createNew(16, 16, 760);
+    DrawContext ctx{.brushRegistry = &brushes,
+                    .ownerBrushId = brushes.getBrushId(altar)};
+    require(altar->placeAloneTile(*map.getOrCreateTile({5, 5, 7}), ctx) &&
+                map.getTile({5, 5, 7})->getItemCount() == 1,
+            "760 alone-less 'altar' must paint via selectItemWithFallback");
+
+    auto *counter = dynamic_cast<TableBrush *>(brushes.getBrush("counter"));
+    require(counter != nullptr &&
+                counter->getItemsForAlign(TableAlign::Horizontal).empty() &&
+                !counter->getItemsForAlign(TableAlign::East).empty(),
+            "760 'counter' expected horizontal-less table brush");
+  }
+
+  // 2. 1098: 4-diagonal carpet 'ice floe' defines all 4 diagonal buckets + center
+  {
+    require(fs::exists(dataRoot / "1098" / "materials.xml"),
+            "Bundled data/1098/materials.xml missing");
+    BrushRegistry brushes;
+    Tileset::TilesetRegistry tilesets;
+    Palette::PaletteRegistry palettes;
+    require(loadPack(dataRoot / "1098", brushes, tilesets, palettes).ok,
+            "1098 reload failed");
+    auto *iceFloe = dynamic_cast<CarpetBrush *>(brushes.getBrush("ice floe"));
+    require(iceFloe != nullptr, "1098 'ice floe' CarpetBrush missing");
+    for (const EdgeType e : {EdgeType::DNW, EdgeType::DNE, EdgeType::DSE,
+                             EdgeType::DSW, EdgeType::Center}) {
+      require(!iceFloe->getItemsForEdge(e).empty(),
+              "1098 'ice floe' missing expected edge/diagonal bucket");
+    }
+  }
+
+  // 3. 1330: (tiny) carpet vs GroundBrush priority in BrushRegistry
+  {
+    require(fs::exists(dataRoot / "1330" / "materials.xml"),
+            "Bundled data/1330/materials.xml missing");
+    BrushRegistry brushes;
+    Tileset::TilesetRegistry tilesets;
+    Palette::PaletteRegistry palettes;
+    require(loadPack(dataRoot / "1330", brushes, tilesets, palettes).ok,
+            "1330 reload failed");
+    auto *seaTiny = dynamic_cast<CarpetBrush *>(brushes.getBrush("sea (tiny)"));
+    require(seaTiny != nullptr &&
+                seaTiny->getItemsForEdge(EdgeType::Center).empty() &&
+                !seaTiny->getItemsForEdge(EdgeType::S).empty(),
+            "1330 'sea (tiny)' expected center-less CarpetBrush with S bucket");
+    const uint16_t sharedBorderId =
+        seaTiny->getItemsForEdge(EdgeType::S).front().first;
+    require(brushes.isRegisteredBorderItem(sharedBorderId),
+            "1330 'sea (tiny)' S item must be a registered border item");
+    auto *primary = brushes.getBrushForItem(sharedBorderId);
+    require(primary != nullptr && primary->getType() == BrushType::Ground,
+            "1330 colliding border ID must prioritize GroundBrush over (tiny) CarpetBrush");
+  }
+
+  // 4. 1525-CrystalServer: lookid-only carpet preview resolution + (tiny) carpet vs GroundBrush priority
+  {
+    require(fs::exists(dataRoot / "1525-CrystalServer" / "materials.xml"),
+            "Bundled data/1525-CrystalServer/materials.xml missing");
+    BrushRegistry brushes;
+    Tileset::TilesetRegistry tilesets;
+    Palette::PaletteRegistry palettes;
+    require(loadPack(dataRoot / "1525-CrystalServer", brushes, tilesets, palettes).ok,
+            "1525-CrystalServer reload failed");
+
+    auto *crown =
+        dynamic_cast<CarpetBrush *>(brushes.getBrush("giant tree crown"));
+    require(crown != nullptr &&
+                crown->getPreviewDescriptor().kind ==
+                    BrushPreviewKind::ClientItem &&
+                crown->getPreviewDescriptor().numericId != 0,
+            "1525-CrystalServer 'giant tree crown' must be lookid-only ClientItem carpet");
+    const uint32_t lookCid = crown->getPreviewDescriptor().numericId;
+    MapEditor::Services::ClientDataService cd;
+    ItemDefinition realDef;
+    realDef.server_id = 40001;
+    realDef.client_id = lookCid;
+    ItemDefinition decoyDef;
+    decoyDef.server_id = lookCid;
+    decoyDef.client_id = 59999;
+    cd.getMutableItemDefinitionStore().setItems({realDef, decoyDef});
+    require(MapEditor::UI::Utils::ResolveBrushDisplayServerId(crown, &cd) ==
+                40001u,
+            "1525-CrystalServer lookid-only carpet must resolve via client_id (40001), not decoy server_id");
+
+    auto *seaTiny = dynamic_cast<CarpetBrush *>(brushes.getBrush("sea (tiny)"));
+    require(seaTiny != nullptr && !seaTiny->getItemsForEdge(EdgeType::S).empty(),
+            "1525-CrystalServer 'sea (tiny)' missing");
+    const uint16_t sharedBorderId =
+        seaTiny->getItemsForEdge(EdgeType::S).front().first;
+    auto *primary = brushes.getBrushForItem(sharedBorderId);
+    require(brushes.isRegisteredBorderItem(sharedBorderId) &&
+                primary != nullptr && primary->getType() == BrushType::Ground,
+            "1525-CrystalServer colliding border ID must prioritize GroundBrush over (tiny) CarpetBrush");
+  }
+  std::cout << "[PASS] Carpet & Table real data pack parity (760/1098/1330/1525-CrystalServer) verified\n";
+}
+
 } // namespace
 
 int main() {
@@ -416,6 +541,7 @@ int main() {
     testAll37DataPacksLoad(dataRoot);
     testOptionalBordersAndItemWarnings(dataRoot);
     testClientsTemplatesAndNativeAssets(sourceDir, dataRoot);
+    testCarpetAndTableDataPackParity(dataRoot);
     std::cout << "DataPacksXmlTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

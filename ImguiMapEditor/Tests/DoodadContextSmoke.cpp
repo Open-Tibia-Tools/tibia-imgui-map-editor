@@ -152,6 +152,8 @@ int main() {
     eTile->addItem(makeOwnedItem(registry, grassTufts, 400));
     eTile->addItem(makeOwnedItem(registry, otherDoodad, 401));
 
+    require(settings.getDoodadBrushEraseLike(),
+            "doodadBrushEraseLike must default to true");
     settings.setDoodadBrushEraseLike(true);
     controller.setBrush(&grassTufts);
     require(controller.eraseBrush(erasePos), "matching-only erase should remove grassTufts");

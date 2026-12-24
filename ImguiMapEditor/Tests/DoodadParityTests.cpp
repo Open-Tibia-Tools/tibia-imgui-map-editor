@@ -226,6 +226,8 @@ void testFullFootprintEraseVoidCenterUniqueAndOwnerProtection() {
   settings.setExactBrushSize(true);
   settings.setBrushSizeAxes(5, 5);
   settings.setAutoBorder(true);
+  require(settings.getDoodadBrushEraseLike(),
+          "doodadBrushEraseLike must default to true");
   settings.setDoodadBrushEraseLike(false);
   settings.setEraserLeaveUniqueItems(true);
 

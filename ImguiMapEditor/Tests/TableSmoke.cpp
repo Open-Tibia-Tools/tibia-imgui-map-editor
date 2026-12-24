@@ -174,7 +174,7 @@ void testAutoBorderOffUndraw() {
   require(getItemId(map, {10, 10, 7}) == 1005,
           "undraw(..., false) must not rebuild neighbor when autoBorder is off");
 
-  // Bug #6: BrushController erase stroke with autoBorder == false must NOT rebuild neighbor
+  // BrushController erase stroke with autoBorder == false must NOT rebuild neighbor
   Domain::History::HistoryManager hist;
   Services::BrushSettingsService settings;
   BrushController ctrl;
@@ -187,7 +187,7 @@ void testAutoBorderOffUndraw() {
   require(ctrl.applyBrush({11, 10, 7}), "Table re-apply failed");
   require(getItemId(map, {10, 10, 7}) == 1005, "Neighbor must be West (1005)");
   settings.setAutoBorder(false);
-  ctrl.beginStroke(0x0002, true);
+  ctrl.beginStroke(Modifiers::Ctrl, true);
   ctrl.continueStroke({11, 10, 7});
   ctrl.endStroke();
   require(getItemId(map, {11, 10, 7}) == 0,

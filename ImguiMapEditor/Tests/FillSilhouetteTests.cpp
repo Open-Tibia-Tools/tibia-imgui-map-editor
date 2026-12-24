@@ -134,7 +134,7 @@ struct TestEnv {
     wlPtr->addWallItem(Brushes::WallAlign::Horizontal, kWall, 10); wall = wlPtr.get();
     reg.addBrush(std::move(wlPtr));
     auto cPtr = std::make_unique<Brushes::CarpetBrush>("carpet", kCarpet, reg);
-    cPtr->addAlignedItem(Brushes::EdgeType::None, kCarpet, 10); carpet = cPtr.get();
+    cPtr->addAlignedItem(Brushes::EdgeType::Center, kCarpet, 10); carpet = cPtr.get();
     reg.addBrush(std::move(cPtr));
 
     sm = std::make_unique<Services::SpriteManager>(src, true);
@@ -192,6 +192,7 @@ void testCarpetVoidAndClipGuard(TestEnv &env) {
   t->emplaceGround(TestEnv::kGrass, env.cd.getItemTypeByServerId(TestEnv::kGrass));
   t->addItemDirect(env.item(TestEnv::kCarpet));
   Services::BrushSettingsService bs;
+  bs.setCarpetStackMode(false);
   AppLogic::BucketRegionPreviewCache cache;
   AppLogic::BucketPreviewRequest req;
   req.map = &map; req.registry = &env.reg; req.brush_settings = &bs;

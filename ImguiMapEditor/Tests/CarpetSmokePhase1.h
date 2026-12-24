@@ -68,9 +68,10 @@ inline void requireCarpetPhase1Parity() {
     ChunkedMap map;
     map.createNew(16, 16, 1098);
     DrawContext ctxB{.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(carpetB)};
+    carpetB->draw(map, map.getOrCreateTile({4, 5, 7}), ctxB);
     carpetB->draw(map, map.getOrCreateTile({5, 5, 7}), ctxB);
     carpetB->draw(map, map.getOrCreateTile({5, 6, 7}), ctxB);
-    // Tile (5,5,7) has South neighbor (5,6,7) -> CSW (7302)
+    // Tile (5,5,7) has West (4,5,7) + South (5,6,7) -> CSW (7302)
     require(tileItemIds(map.getTile({5, 5, 7})) == std::vector<uint16_t>{7302},
             "precondition: carpet_b at (5,5) must align to CSW (7302)");
 
@@ -120,6 +121,7 @@ inline void requireCarpetPhase1Parity() {
     ChunkedMap map;
     map.createNew(16, 16, 1098);
     DrawContext ctx{.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(carpet)};
+    carpet->draw(map, map.getOrCreateTile({4, 5, 7}), ctx);
     carpet->draw(map, map.getOrCreateTile({5, 5, 7}), ctx);
     carpet->draw(map, map.getOrCreateTile({5, 6, 7}), ctx);
     require(tileItemIds(map.getTile({5, 5, 7})) == std::vector<uint16_t>{7502},
@@ -129,7 +131,7 @@ inline void requireCarpetPhase1Parity() {
             "undraw(..., false) must skip neighbor rebuild when autoBorder is off");
   }
 
-  // 6. Bug #6: BrushController erase stroke & eraseBrush with autoBorder == false must NOT rebuild neighbors
+  // 6. BrushController erase stroke & eraseBrush with autoBorder == false must NOT rebuild neighbors
   {
     BrushRegistry reg;
     auto cPtr = std::make_unique<CarpetBrush>("ctrl_noauto_carpet", 0, reg);
@@ -151,6 +153,7 @@ inline void requireCarpetPhase1Parity() {
     Services::BrushSettingsService settings;
     settings.setStandardSize(0);
     settings.setAutoBorder(true);
+    settings.setCarpetStackMode(false);
     BrushController ctrl;
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
@@ -166,7 +169,7 @@ inline void requireCarpetPhase1Parity() {
     const auto before56 = tileItemIds(map.getTile({5, 6, 7}));
 
     settings.setAutoBorder(false);
-    ctrl.beginStroke(0x0002, true);
+    ctrl.beginStroke(Modifiers::Ctrl, true);
     ctrl.continueStroke({6, 6, 7});
     ctrl.endStroke();
     require(tileItemIds(map.getTile({6, 6, 7})).empty(),

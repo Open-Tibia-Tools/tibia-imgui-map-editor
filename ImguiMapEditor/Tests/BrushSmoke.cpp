@@ -228,8 +228,16 @@ int main() {
             "table lookup horizontal contract mismatch");
     const auto carpetSouth = MapEditor::Services::Brushes::CarpetLookupService::unpack(
         carpetLookup.getCarpetTypes(TileNeighbor::South));
-    require(carpetSouth.size() == 1 && carpetSouth.front() == EdgeType::CSW,
-            "carpet lookup south contract mismatch");
+    require(carpetSouth.size() == 1 && carpetSouth.front() == EdgeType::Center,
+            "carpet lookup south-only contract mismatch (D4 symmetric)");
+    const auto carpetSouthWest = MapEditor::Services::Brushes::CarpetLookupService::unpack(
+        carpetLookup.getCarpetTypes(TileNeighbor::South | TileNeighbor::Southwest));
+    require(carpetSouthWest.size() == 1 && carpetSouthWest.front() == EdgeType::CSW,
+            "carpet lookup S|SW contract mismatch (D4 symmetric)");
+    const auto carpetSouthEast = MapEditor::Services::Brushes::CarpetLookupService::unpack(
+        carpetLookup.getCarpetTypes(TileNeighbor::South | TileNeighbor::Southeast));
+    require(carpetSouthEast.size() == 1 && carpetSouthEast.front() == EdgeType::CSE,
+            "carpet lookup S|SE contract mismatch (D4 symmetric)");
 
     MapEditor::Brushes::BorderBlock groupedBorder;
     groupedBorder.setGroup(77);
@@ -350,6 +358,7 @@ int main() {
 
     MapEditor::Domain::History::HistoryManager history;
     MapEditor::Services::BrushSettingsService settings;
+    settings.setCarpetStackMode(false);
     MapEditor::Services::Preview::PreviewService previewService;
     MapEditor::Services::Preview::BrushPreviewFactory previewFactory;
     MapEditor::Brushes::BrushController controller;

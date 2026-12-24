@@ -3,7 +3,9 @@
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
@@ -14,7 +16,9 @@
 #include "IO/MaterialsXmlReader.h"
 #include "IO/PaletteXmlReader.h"
 #include "IO/TilesetXmlReader.h"
+#include "Services/ClientDataService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "UI/Utils/BrushPreviewResolver.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -291,6 +295,197 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
           "Collection palette must mark contained brushes with setCollection()");
 }
 
+void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
+  using namespace MapEditor::Brushes;
+  using namespace MapEditor::Domain;
+
+  // 1. Carpet invalid/missing align (EdgeType::None) rejected,
+  //    case-insensitive tags, Table use_local_id mutual exclusion,
+  //    parseItemId negative/overflow/non-int rejection, chance malformed/negative.
+  {
+    BrushRegistry reg;
+    MapEditor::IO::BrushXmlReader reader({&reg, nullptr});
+    const fs::path p = tmp / "carpet_table_hardening.xml";
+    writeFile(
+        p,
+        "<brushes>"
+        "  <brush name=\"bad_align_carpet\" type=\"carpet\" server_lookid=\"2100\">"
+        "    <carpet align=\"invalid_edge\" id=\"2101\"/>"
+        "    <carpet id=\"2102\"/>"
+        "    <carpet align=\"center\" id=\"2103\"/>"
+        "  </brush>"
+        "  <BRUSH name=\"ci_carpet\" type=\"CARPET\" server_lookid=\"2200\">"
+        "    <ALTERNATE/>"
+        "    <CARPET align=\"CENTER\"><ITEM id=\"2201\" chance=\"5\"/></CARPET>"
+        "  </BRUSH>"
+        "  <TABLE name=\"ci_table\" server_lookid=\"2300\">"
+        "    <ALTERNATE/>"
+        "    <TABLE align=\"ALONE\"><ITEM id=\"2301\" chance=\"7\"/></TABLE>"
+        "  </TABLE>"
+        "  <brush name=\"table_local_id\" type=\"table\" server_lookid=\"2400\">"
+        "    <table align=\"alone\" id=\"2401\"><item id=\"2402\" chance=\"3\"/></table>"
+        "    <table align=\"north\" id=\"2403\"/>"
+        "  </brush>"
+        "  <brush name=\"num_guard_carpet\" type=\"carpet\">"
+        "    <carpet align=\"center\">"
+        "      <item id=\"-5\" chance=\"1\"/>"
+        "      <item id=\"70000\" chance=\"1\"/>"
+        "      <item id=\"abc\" chance=\"1\"/>"
+        "      <item id=\"65535\" chance=\"notanint\"/>"
+        "      <item id=\"2502\" chance=\"-10\"/>"
+        "      <item id=\"2503\" chance=\"0\"/>"
+        "      <item id=\"2504\"/>"
+        "    </carpet>"
+        "  </brush>"
+        "</brushes>");
+    require(reader.loadFile(p), "carpet_table_hardening.xml load failed");
+
+    auto *badCb = dynamic_cast<CarpetBrush *>(reg.getBrush("bad_align_carpet"));
+    require(badCb != nullptr, "bad_align_carpet missing");
+    require(badCb->getItemsForEdge(EdgeType::None).empty(),
+            "Carpet invalid/missing align (EdgeType::None) must be rejected");
+    const auto &badCenter = badCb->getItemsForEdge(EdgeType::Center);
+    require(badCenter.size() == 1 && badCenter[0].first == 2103,
+            "Valid carpet align beside invalid entries must still load");
+    Item item2101(2101), item2102(2102);
+    require(!badCb->ownsItem(&item2101) && !badCb->ownsItem(&item2102),
+            "Rejected EdgeType::None items must not be owned by CarpetBrush");
+
+    auto *ciCb = dynamic_cast<CarpetBrush *>(reg.getBrush("ci_carpet"));
+    require(ciCb != nullptr && ciCb->getItemsForEdge(EdgeType::Center).size() == 1 &&
+                ciCb->getItemsForEdge(EdgeType::Center)[0].first == 2201 &&
+                ciCb->getItemsForEdge(EdgeType::Center)[0].second == 5u,
+            "Case-insensitive <BRUSH>/<CARPET>/<ITEM>/<ALTERNATE> failed");
+
+    auto *ciTb = dynamic_cast<TableBrush *>(reg.getBrush("ci_table"));
+    require(ciTb != nullptr && ciTb->getItemsForAlign(TableAlign::Alone).size() == 1 &&
+                ciTb->getItemsForAlign(TableAlign::Alone)[0].first == 2301 &&
+                ciTb->getItemsForAlign(TableAlign::Alone)[0].second == 7u,
+            "Case-insensitive <TABLE>/<ITEM>/<ALTERNATE> failed");
+
+    auto *locTb = dynamic_cast<TableBrush *>(reg.getBrush("table_local_id"));
+    require(locTb != nullptr, "table_local_id missing");
+    const auto &locAlone = locTb->getItemsForAlign(TableAlign::Alone);
+    const auto &locNorth = locTb->getItemsForAlign(TableAlign::North);
+    require(locAlone.size() == 1 && locAlone[0].first == 2402 &&
+                locAlone[0].second == 3u,
+            "Table use_local_id must skip parent id when <item> children exist");
+    require(locNorth.size() == 1 && locNorth[0].first == 2403 &&
+                locNorth[0].second == 1u,
+            "Table parent id must load when no <item> children exist");
+
+    auto *numCb = dynamic_cast<CarpetBrush *>(reg.getBrush("num_guard_carpet"));
+    require(numCb != nullptr, "num_guard_carpet missing");
+    const auto &nums = numCb->getItemsForEdge(EdgeType::Center);
+    require(nums.size() == 4,
+            "parseItemId must reject negative/overflow/non-int IDs");
+    require(nums[0].first == 65535 && nums[0].second == 1u,
+            "id=65535 must succeed and malformed chance must default to 1");
+    require(nums[1].first == 2502 && nums[1].second == 0u,
+            "Negative chance must clamp to 0");
+    require(nums[2].first == 2503 && nums[2].second == 0u,
+            "Explicit chance=0 must remain 0");
+    require(nums[3].first == 2504 && nums[3].second == 1u,
+            "Omitted chance must default to 1");
+  }
+
+  // 2. lastLoadCount_ accurate when brushes are skipped (reserved/mismatch/unknown)
+  {
+    BrushRegistry reg;
+    MapEditor::IO::BrushXmlReader reader({&reg, nullptr});
+    const fs::path p = tmp / "load_count_guard.xml";
+    writeFile(
+        p,
+        "<brushes>"
+        "  <brush name=\"cnt_ground\" type=\"ground\" server_lookid=\"100\"><item id=\"100\" chance=\"1\"/></brush>"
+        "  <brush name=\"ALL\" type=\"ground\"><item id=\"101\" chance=\"1\"/></brush>"
+        "  <brush name=\"cnt_ground\" type=\"wall\"><wall type=\"horizontal\"><item id=\"102\" chance=\"1\"/></wall></brush>"
+        "  <brush name=\"cnt_ground\" type=\"carpet\"><carpet align=\"center\" id=\"103\"/></brush>"
+        "  <brush name=\"cnt_ground\" type=\"table\"><table align=\"alone\" id=\"104\"/></brush>"
+        "  <brush name=\"cnt_unknown\" type=\"not_a_real_type\"/>"
+        "  <brush name=\"cnt_carpet\" type=\"carpet\"><carpet align=\"center\" id=\"105\"/></brush>"
+        "  <brush name=\"cnt_table\" type=\"table\"><table align=\"alone\" id=\"106\"/></brush>"
+        "</brushes>");
+    require(reader.loadFile(p), "load_count_guard.xml load failed");
+    require(reader.getLastLoadCount() == 3,
+            "lastLoadCount_ must count only created/merged brushes (expected 3, got " +
+                std::to_string(reader.getLastLoadCount()) + ")");
+  }
+
+  // 3. ResolveBrushDisplayServerId / ResolveBrushPreview lookid-only vs server_lookid
+  {
+    MapEditor::Services::ClientDataService cd;
+    auto mkDef = [](uint16_t sid, uint16_t cid) {
+      ItemDefinition d;
+      d.server_id = sid;
+      d.client_id = cid;
+      return d;
+    };
+    cd.getMutableItemDefinitionStore().setItems({
+        mkDef(3100, 9100),
+        mkDef(9100, 9999), // unrelated item whose server_id == lookid 9100
+        mkDef(3200, 9200),
+        mkDef(9250, 9998), // unrelated item whose server_id == missing lookid 9250
+        mkDef(3300, 9300),
+        mkDef(3301, 9301),
+    });
+
+    BrushRegistry reg;
+    MapEditor::IO::BrushXmlReader reader({&reg, &cd});
+    const fs::path p = tmp / "preview_lookid.xml";
+    writeFile(
+        p,
+        "<brushes>"
+        "  <brush name=\"lookid_match\" type=\"carpet\" lookid=\"9100\">"
+        "    <carpet align=\"center\" id=\"3200\"/>"
+        "  </brush>"
+        "  <brush name=\"lookid_missing\" type=\"carpet\" lookid=\"9250\">"
+        "    <carpet align=\"center\" id=\"3200\"/>"
+        "  </brush>"
+        "  <brush name=\"server_match\" type=\"carpet\" server_lookid=\"3300\">"
+        "    <carpet align=\"center\" id=\"3301\"/>"
+        "  </brush>"
+        "  <brush name=\"server_missing\" type=\"carpet\" server_lookid=\"3399\">"
+        "    <carpet align=\"center\" id=\"3301\"/>"
+        "  </brush>"
+        "  <brush name=\"merge_to_lookid\" type=\"carpet\" server_lookid=\"3300\">"
+        "    <carpet align=\"center\" id=\"3200\"/>"
+        "  </brush>"
+        "  <brush name=\"merge_to_lookid\" type=\"carpet\" lookid=\"9100\"/>"
+        "</brushes>");
+    require(reader.loadFile(p), "preview_lookid.xml load failed");
+
+    auto *lookMatch = reg.getBrush("lookid_match");
+    auto *lookMiss = reg.getBrush("lookid_missing");
+    auto *srvMatch = reg.getBrush("server_match");
+    auto *srvMiss = reg.getBrush("server_missing");
+    auto *merged = reg.getBrush("merge_to_lookid");
+    require(lookMatch && lookMiss && srvMatch && srvMiss && merged,
+            "preview_lookid brushes missing");
+
+    require(MapEditor::UI::Utils::ResolveBrushDisplayServerId(lookMatch, &cd) == 3100u,
+            "lookid-only carpet must resolve via client_id (3100), not unrelated server_id (9100)");
+    require(MapEditor::UI::Utils::ResolveBrushDisplayServerId(lookMiss, &cd) == 3200u,
+            "Missing lookid must fall back to center item (3200), not unrelated server_id (9250)");
+    require(MapEditor::UI::Utils::ResolveBrushDisplayServerId(srvMatch, &cd) == 3300u,
+            "server_lookid carpet must resolve server_id 3300");
+    require(MapEditor::UI::Utils::ResolveBrushDisplayServerId(srvMiss, &cd) == 3301u,
+            "Missing server_lookid must fall back to center item (3301)");
+    require(merged->getLookId() == 0 &&
+                merged->getPreviewDescriptor().kind == BrushPreviewKind::ClientItem &&
+                MapEditor::UI::Utils::ResolveBrushDisplayServerId(merged, &cd) == 3100u,
+            "Duplicate merge to lookid-only must clear stale lookId_ and resolve client_id");
+
+    const auto prevLook =
+        MapEditor::UI::Utils::ResolveBrushPreview(lookMatch, &cd, nullptr);
+    const auto prevSrv =
+        MapEditor::UI::Utils::ResolveBrushPreview(srvMatch, &cd, nullptr);
+    require(prevLook.texture == nullptr && prevLook.fallbackLabel == "lookid_match" &&
+                prevSrv.texture == nullptr && prevSrv.fallbackLabel == "server_match",
+            "Headless ResolveBrushPreview must return fallback label cleanly");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -308,6 +503,7 @@ int main() {
     testItemXmlReaderEdgeCasesAndFlags(tmp);
     testMaterialsMetaItemAndOptionalBorder(tmp);
     testTilesetCreaturePlaceholderAndCollection(tmp);
+    testCarpetTableXmlHardeningAndPreviewResolver(tmp);
 
     fs::remove_all(tmp, ec);
     std::cout << "XmlLoadersFoundationTests PASSED\n";

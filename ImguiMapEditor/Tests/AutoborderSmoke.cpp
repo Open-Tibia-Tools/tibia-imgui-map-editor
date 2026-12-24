@@ -212,6 +212,7 @@ int main() {
     MapEditor::Domain::History::HistoryManager history;
     MapEditor::Services::BrushSettingsService settings;
     settings.setStandardSize(0);
+    settings.setCarpetStackMode(false);
 
     MapEditor::Brushes::BrushController controller;
     controller.initialize(&map, &history, nullptr);

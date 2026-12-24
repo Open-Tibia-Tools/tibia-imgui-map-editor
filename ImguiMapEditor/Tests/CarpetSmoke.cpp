@@ -57,7 +57,7 @@ void requireDragPaintsAllTiles(MapEditor::Domain::ChunkedMap &map,
                                    &history) {
   MapEditor::Services::Autoborder::AutoborderEngine engine;
 
-  // Drag an L-shape (3 tiles) — verify the affected region (3x3 around
+  // Drag an L-shape (3 tiles) - verify the affected region (3x3 around
   // each painted tile) ends up with the right alignments.
   const std::array painted{MapEditor::Domain::Position{210, 210, 7},
                            MapEditor::Domain::Position{211, 210, 7},
@@ -104,9 +104,9 @@ void requireDragPaintsAllTiles(MapEditor::Domain::ChunkedMap &map,
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 5: erase removes carpet and propagates to neighbours
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireErasePropagates(MapEditor::Domain::ChunkedMap &map,
                             MapEditor::Brushes::BrushRegistry &registry,
@@ -136,9 +136,9 @@ void requireErasePropagates(MapEditor::Domain::ChunkedMap &map,
           "tile b did not re-align to centre after erasing a");
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 6: paint-on-existing converts to centre
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireCenterOnExistingRepaints(MapEditor::Domain::ChunkedMap &map,
                                      MapEditor::Brushes::BrushRegistry &registry,
@@ -164,9 +164,9 @@ void requireCenterOnExistingRepaints(MapEditor::Domain::ChunkedMap &map,
           "centre repaint on existing carpet did not yield centre alignment");
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 7: preview matches commit
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
                                 MapEditor::Brushes::BrushRegistry &registry,
@@ -186,7 +186,7 @@ void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
       &brush, &settings, &map);
   provider.updateCursorPosition(cursor);
 
-  // Snapshot the preview tiles — these are the items the preview says
+  // Snapshot the preview tiles - these are the items the preview says
   // the live map will contain *after* the commit.
   std::map<MapEditor::Domain::Position, std::vector<uint16_t>> previewItems;
   for (const auto &tile : provider.getTiles()) {
@@ -224,9 +224,8 @@ void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
   for (const auto &[absolute, expected] : previewItems) {
     const auto *liveTile = map.getTile(absolute);
     if (!liveTile) {
-      // The preview predicted a tile that the live map doesn't have.
-      // That's fine if the live map was previously empty and the
-      // commit didn't touch it. Skip the check in that case.
+      require(expected.empty(),
+              "carpet preview predicted items on a tile absent from live map");
       continue;
     }
     const auto liveIds = tileItemIds(liveTile);
@@ -235,9 +234,9 @@ void requirePreviewMatchesCommit(MapEditor::Domain::ChunkedMap &map,
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 8: context brush pick (right-click on carpet)
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireContextPick(MapEditor::Domain::ChunkedMap &map,
                         MapEditor::Brushes::BrushRegistry &registry,
@@ -263,9 +262,9 @@ void requireContextPick(MapEditor::Domain::ChunkedMap &map,
           "context pick did not flag Carpet pick mode");
 }
 
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 // Section 9: undo / redo round-trip
-// ─────────────────────────────────────────────────────────────────────────
+// -------------------------------------------------------------------------
 
 void requireUndoRedoRoundTrip(
     MapEditor::Domain::ChunkedMap &map,
@@ -328,10 +327,10 @@ int main() {
     require(fs::exists(dataPath / "materials.xml"),
             "data/1098/materials.xml is missing");
 
-    // ─── Section 1: lookup parity ─────────────────────────────────────
+    // --- Section 1: lookup parity ---------------------------------------
     requireLookupParity();
 
-    // ─── Setup: load brushes ──────────────────────────────────────────
+    // --- Setup: load brushes --------------------------------------------
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Services::TilesetService tilesetService(registry);
     require(tilesetService.loadMaterials(dataPath), "materials load failed");
@@ -343,35 +342,36 @@ int main() {
     MapEditor::Domain::ChunkedMap map;
     map.createNew(512, 512, 1098);
 
-    // ─── Section 2: single-paint places one item ──────────────────────
+    // --- Section 2: single-paint places one item ------------------------
     requireSingleCarpetItem(map, registry, *carpetBrush, {200, 200, 7},
                              "single_paint");
 
-    // ─── Section 3: neighbour sweep ───────────────────────────────────
+    // --- Section 3: neighbour sweep -------------------------------------
     requireNeighbourSweep(map, registry, *carpetBrush);
 
-    // ─── Section 4: drag painting ─────────────────────────────────────
+    // --- Section 4: drag painting ---------------------------------------
     MapEditor::Domain::History::HistoryManager history;
     requireDragPaintsAllTiles(map, registry, *carpetBrush, history);
 
-    // ─── Section 5: erase propagates ──────────────────────────────────
+    // --- Section 5: erase propagates ------------------------------------
     requireErasePropagates(map, registry, *carpetBrush);
 
-    // ─── Section 6: centre on existing repaints ───────────────────────
+    // --- Section 6: centre on existing repaints -------------------------
     requireCenterOnExistingRepaints(map, registry, *carpetBrush);
 
-    // ─── Section 7: preview matches commit ────────────────────────────
+    // --- Section 7: preview matches commit ------------------------------
     MapEditor::Services::BrushSettingsService settings;
     settings.setStandardSize(0);
+    settings.setCarpetStackMode(false);
     requirePreviewMatchesCommit(map, registry, *carpetBrush, settings);
 
-    // ─── Section 8: context pick ───────────────────────────────────────
+    // --- Section 8: context pick ----------------------------------------
     requireContextPick(map, registry, *carpetBrush);
 
-    // ─── Section 9: undo / redo ───────────────────────────────────────
+    // --- Section 9: undo / redo -----------------------------------------
     requireUndoRedoRoundTrip(map, history, *carpetBrush, {300, 300, 7});
 
-    // ─── Section 10: Phase 1 parity suite ─────────────────────────────
+    // --- Section 10: core parity suite ----------------------------------
     requireCarpetPhase1Parity();
 
     std::cout << "CarpetSmoke passed\n";

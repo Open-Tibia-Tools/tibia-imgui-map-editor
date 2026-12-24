@@ -468,6 +468,7 @@ void testSpringLoadedBucketHold() {
   HistoryManager hist;
   BrushSettingsService settings;
   settings.setAutoBorder(false);
+  settings.setCarpetStackMode(false);
   Preview::PreviewService preview;
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);

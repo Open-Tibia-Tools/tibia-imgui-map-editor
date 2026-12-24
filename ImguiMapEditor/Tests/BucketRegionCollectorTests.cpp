@@ -91,7 +91,25 @@ void testCollectorVisualKindsAccentsAndMasks() {
   map.getTile({4, 4, 7})->emplaceGround(4526, nullptr);
 
   BrushSettingsService settings;
+  check(settings.getCarpetStackMode(),
+        "BrushSettingsService must default carpetStackMode to true");
   settings.setAutoBorder(true);
+  {
+    const Position defaultStackMask[1] = {{2, 2, 7}};
+    BucketRegionResult stackCarpetRes;
+    check(BucketRegionCollector::collect(
+              {.map = &map,
+               .registry = &reg,
+               .brush_settings = &settings,
+               .brush = carpet,
+               .cursor_pos = {2, 2, 7},
+               .viewport_bounds = {0, 0, 11, 11},
+               .selection_mask = defaultStackMask},
+              stackCarpetRes) &&
+              stackCarpetRes.valid && stackCarpetRes.is_ground_like,
+          "Selection-masked Carpet fill collector must succeed with default carpetStackMode=true");
+  }
+  settings.setCarpetStackMode(false);
   Map::Fill::FillStrategyRegistry fillReg;
   fillReg.registerDefaultStrategies();
 
@@ -151,7 +169,7 @@ void testCollectorVisualKindsAccentsAndMasks() {
         "Clear Borders must use EraseFill and coral red 0xFFFF6E6E accent");
 
   BucketRegionResult carpetRes, doodadRes;
-  check(BucketRegionCollector::collect(
+  check(!BucketRegionCollector::collect(
             {.map = &map,
              .registry = &reg,
              .brush_settings = &settings,
@@ -159,9 +177,23 @@ void testCollectorVisualKindsAccentsAndMasks() {
              .cursor_pos = {2, 2, 7},
              .viewport_bounds = {0, 0, 11, 11}},
             carpetRes) &&
+            !carpetRes.valid && carpetRes.badge_accent_argb != 0u &&
+            carpetRes.badge_text.find("Carpet Swap") != std::string::npos &&
+            carpetRes.badge_text.find("Click: Apply") == std::string::npos,
+        "Unmasked Carpet collector on bare floor must refuse with Carpet Swap info badge");
+  const Position singleCarpetMask[1] = {{2, 2, 7}};
+  check(BucketRegionCollector::collect(
+            {.map = &map,
+             .registry = &reg,
+             .brush_settings = &settings,
+             .brush = carpet,
+             .cursor_pos = {2, 2, 7},
+             .viewport_bounds = {0, 0, 11, 11},
+             .selection_mask = singleCarpetMask},
+            carpetRes) &&
             carpetRes.valid && carpetRes.badge_accent_argb != 0u &&
             carpetRes.badge_text.find("Click: Apply") == std::string::npos,
-        "Carpet fill collector must populate accent and concise badge");
+        "Selection-masked Carpet fill collector must populate accent and concise badge");
   check(BucketRegionCollector::collect(
             {.map = &map,
              .registry = &reg,

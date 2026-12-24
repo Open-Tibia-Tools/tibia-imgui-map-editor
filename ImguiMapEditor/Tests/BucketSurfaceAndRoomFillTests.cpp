@@ -198,6 +198,7 @@ void testSurfaceStrategies() {
 
   HistoryManager hist;
   BrushSettingsService settings;
+  settings.setCarpetStackMode(false);
   Preview::PreviewService preview;
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);
@@ -206,10 +207,16 @@ void testSurfaceStrategies() {
   ctrl.setPreviewService(&preview);
 
   ctrl.setBrush(carpetA);
-  check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
-        "Carpet room fill must succeed");
+  check(ctrl.toggleBucketMode() && !ctrl.confirmBucketAt({4, 4, 7}) &&
+            map.getTile({4, 4, 7})->getItemCount() == 0,
+        "Unmasked Carpet Bucket on empty room floor must refuse");
+  const Position carpetMask[9] = {
+      {3, 3, 7}, {4, 3, 7}, {5, 3, 7}, {3, 4, 7}, {4, 4, 7},
+      {5, 4, 7}, {3, 5, 7}, {4, 5, 7}, {5, 5, 7}};
+  check(ctrl.confirmBucketAt({4, 4, 7}, 0, nullptr, carpetMask),
+        "Selection-masked Carpet fill must succeed");
   check(carpetA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
-        "Carpet A should fill interior");
+        "Carpet A should fill masked interior");
   ctrl.setBrush(carpetB);
   check(ctrl.isBucketModeActive(),
         "Switching brush while in Bucket mode must stay in Bucket mode");

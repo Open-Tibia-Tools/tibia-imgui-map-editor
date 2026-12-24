@@ -310,6 +310,8 @@ void requireRotateItemAtForwardBackwardAndTopDown() {
 void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
   MapEditor::Brushes::BrushRegistry registry;
   MapEditor::Services::BrushSettingsService brushSettings;
+  require(brushSettings.getDoodadBrushEraseLike(),
+          "doodadBrushEraseLike must default to true");
   brushSettings.setDoodadBrushEraseLike(true);
 
   auto grassPtr = std::make_unique<MapEditor::Brushes::DoodadBrush>(
