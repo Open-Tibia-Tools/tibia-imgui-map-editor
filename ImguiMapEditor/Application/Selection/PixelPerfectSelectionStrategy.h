@@ -1,7 +1,7 @@
 #pragma once
 #include "ISelectionStrategy.h"
+#include "Application/Selection/TilePartCollector.h"
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
-#include <cstddef>
 
 namespace MapEditor {
 namespace Services {
@@ -42,11 +42,7 @@ private:
 
   Services::ClientDataService *client_data_ = nullptr;
   mutable Rendering::SpriteAlphaMaskCache fallback_mask_cache_;
-  mutable int cached_search_range_ = 4;
-  mutable size_t cached_item_count_ = 0;
-  mutable uint64_t cached_sprite_cache_gen_ = 0;
-  mutable bool cached_check_dims_ = false;
-  mutable bool search_range_valid_ = false;
+  mutable TilePartCollector::SearchRangeCache search_range_cache_{};
 };
 
 } // namespace MapEditor::AppLogic

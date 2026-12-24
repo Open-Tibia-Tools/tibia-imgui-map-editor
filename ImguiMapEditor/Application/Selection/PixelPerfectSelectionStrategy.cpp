@@ -24,29 +24,8 @@ PixelPerfectSelectionStrategy::PixelPerfectSelectionStrategy(
 
 int PixelPerfectSelectionStrategy::computeSearchRange(
     const SelectionPickContext &ctx) const {
-  const size_t item_count =
-      client_data_ ? client_data_->getItemTypes().size() : 0u;
-  const bool check_dims =
-      (ctx.sprite_manager != nullptr) ||
-      (client_data_ && client_data_->getSpriteSource() != nullptr);
-  const uint64_t sprite_gen =
-      ctx.sprite_manager ? ctx.sprite_manager->getCacheGeneration() : 0u;
-  if (search_range_valid_ && item_count == cached_item_count_ &&
-      check_dims == cached_check_dims_ &&
-      sprite_gen == cached_sprite_cache_gen_) {
-    return cached_search_range_;
-  }
-
-  const int range = TilePartCollector::computeSearchRange(
-      client_data_, ctx.sprite_manager, 14);
-  if (item_count > 0) {
-    cached_search_range_ = range;
-    cached_item_count_ = item_count;
-    cached_check_dims_ = check_dims;
-    cached_sprite_cache_gen_ = sprite_gen;
-    search_range_valid_ = true;
-  }
-  return range;
+  return TilePartCollector::computeSearchRange(
+      client_data_, ctx.sprite_manager, 14, &search_range_cache_);
 }
 
 SelectionEntry PixelPerfectSelectionStrategy::selectAt(

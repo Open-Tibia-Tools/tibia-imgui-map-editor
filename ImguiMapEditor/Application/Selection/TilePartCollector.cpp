@@ -26,7 +26,7 @@ TilePartCollector::TilePartCollector(
     const Rendering::SpriteAlphaMaskCache *alpha_cache,
     const SelectionPickContext &ctx, Rendering::SpriteDimensionsResolver dims,
     bool show_creatures)
-    : client_data_(client_data), alpha_cache_(alpha_cache), ctx_(ctx),
+    : client_data_(client_data), alpha_cache_(alpha_cache), ctx_ptr_(&ctx),
       dims_(dims), show_creatures_(show_creatures) {
   raw_bottom_.reserve(16);
   raw_common_.reserve(16);
@@ -38,7 +38,24 @@ TilePartCollector::TilePartCollector(
 
 int TilePartCollector::computeSearchRange(
     const Services::ClientDataService *client_data,
-    const Services::SpriteManager *sprite_manager, int max_clamp) {
+    const Services::SpriteManager *sprite_manager, int max_clamp,
+    SearchRangeCache *cache) {
+  const size_t item_count = client_data ? client_data->getItemTypes().size() : 0u;
+  const void *spr_src =
+      sprite_manager
+          ? static_cast<const void *>(sprite_manager->getSpriteSource().get())
+          : (client_data
+                 ? static_cast<const void *>(client_data->getSpriteSource().get())
+                 : nullptr);
+  const uint64_t spr_gen =
+      sprite_manager ? sprite_manager->getCacheGeneration() : 0u;
+  const int eff_clamp = std::max(4, max_clamp);
+  if (cache && cache->valid && cache->client_data == client_data &&
+      cache->item_count == item_count && cache->sprite_source == spr_src &&
+      cache->sprite_cache_gen == spr_gen && cache->max_clamp == eff_clamp) {
+    return cache->range;
+  }
+
   uint32_t max_sprite_dim_px = 64u;
   uint32_t max_draw_offset_px = 64u;
   if (client_data) {
@@ -54,10 +71,23 @@ int TilePartCollector::computeSearchRange(
       max_draw_offset_px = std::max(max_draw_offset_px, std::max(off_x, off_y));
       uint32_t cell_w = 32u;
       uint32_t cell_h = 32u;
-      if (check_dims && !item.sprite_ids.empty() && item.sprite_ids[0] != 0) {
-        const auto [pw, ph] = dims.resolve(item.sprite_ids[0]);
-        cell_w = std::max<uint32_t>(32u, pw);
-        cell_h = std::max<uint32_t>(32u, ph);
+      if (check_dims) {
+        const uint32_t item_w =
+            static_cast<uint32_t>(std::max<uint8_t>(1u, item.width));
+        const uint32_t item_h =
+            static_cast<uint32_t>(std::max<uint8_t>(1u, item.height));
+        for (uint32_t sid : item.sprite_ids) {
+          if (sid == 0) continue;
+          const auto [pw, ph] = dims.resolve(sid);
+          cell_w = std::max<uint32_t>(cell_w, pw);
+          cell_h = std::max<uint32_t>(cell_h, ph);
+          if (Rendering::computeSelectionSearchRangeTiles(
+                  std::max(max_sprite_dim_px,
+                           std::max(item_w * cell_w, item_h * cell_h)),
+                  max_draw_offset_px) >= eff_clamp) {
+            break;
+          }
+        }
       }
       const uint32_t total_w =
           static_cast<uint32_t>(std::max<uint8_t>(1u, item.width)) * cell_w;
@@ -65,11 +95,26 @@ int TilePartCollector::computeSearchRange(
           static_cast<uint32_t>(std::max<uint8_t>(1u, item.height)) * cell_h;
       max_sprite_dim_px =
           std::max(max_sprite_dim_px, std::max(total_w, total_h));
+      if (Rendering::computeSelectionSearchRangeTiles(
+              max_sprite_dim_px, max_draw_offset_px) >= eff_clamp) {
+        break;
+      }
     }
   }
-  const int range = Rendering::computeSelectionSearchRangeTiles(
-      max_sprite_dim_px, max_draw_offset_px);
-  return std::clamp(range, 4, std::max(4, max_clamp));
+  const int range = std::clamp(
+      Rendering::computeSelectionSearchRangeTiles(max_sprite_dim_px,
+                                                  max_draw_offset_px),
+      4, eff_clamp);
+  if (cache) {
+    cache->valid = true;
+    cache->client_data = client_data;
+    cache->item_count = item_count;
+    cache->sprite_source = spr_src;
+    cache->sprite_cache_gen = spr_gen;
+    cache->max_clamp = eff_clamp;
+    cache->range = range;
+  }
+  return range;
 }
 
 Rendering::SpriteDimensionsResolver TilePartCollector::makeDimsResolver(
@@ -131,13 +176,57 @@ bool TilePartCollector::overlapsAabb(const Rendering::SpritePartRect &part,
          part.top < max_y;
 }
 
+bool TilePartCollector::mayItemOverlapAabb(
+    const Domain::ItemType *type, float sx, float sy, float elev, float min_x,
+    float min_y, float max_x, float max_y,
+    const Rendering::SpriteDimensionsResolver *dims,
+    float extra_pad) noexcept {
+  if (!type) return true;
+  const float pad = (dims != nullptr) ? 32.0f : 64.0f;
+  const float se_x =
+      sx + 32.0f - static_cast<float>(type->draw_offset_x) - elev + extra_pad;
+  const float se_y =
+      sy + 32.0f - static_cast<float>(type->draw_offset_y) - elev + extra_pad;
+  if (se_x <= min_x || se_y <= min_y) {
+    return false;
+  }
+  const float w_tiles = static_cast<float>(std::max<uint8_t>(1u, type->width));
+  const float h_tiles = static_cast<float>(std::max<uint8_t>(1u, type->height));
+  const float min_w = w_tiles * 32.0f + pad + extra_pad * 2.0f;
+  const float min_h = h_tiles * 32.0f + pad + extra_pad * 2.0f;
+  if ((se_x - min_w) < max_x && (se_y - min_h) < max_y) {
+    return true;
+  }
+  uint32_t cell_w = 32u, cell_h = 32u;
+  bool resolved_any = false;
+  if (dims) {
+    for (uint32_t sid : type->sprite_ids) {
+      if (sid == 0) continue;
+      const auto [pw, ph] = dims->resolve(sid);
+      if (pw > 0 && ph > 0) {
+        cell_w = std::max<uint32_t>(cell_w, pw);
+        cell_h = std::max<uint32_t>(cell_h, ph);
+        resolved_any = true;
+      }
+    }
+  }
+  if (!resolved_any) {
+    cell_w = 64u;
+    cell_h = 64u;
+  }
+  const float w = w_tiles * static_cast<float>(cell_w) + pad + extra_pad * 2.0f;
+  const float h = h_tiles * static_cast<float>(cell_h) + pad + extra_pad * 2.0f;
+  return (se_x - w) < max_x && (se_y - h) < max_y;
+}
+
 void TilePartCollector::computeItemParts(
     const Domain::Item *item, const Domain::ItemType *type,
     const Domain::Position &pos, float sx, float sy, float elev,
     bool hook_south, bool hook_east, bool fallback_frame0,
     std::vector<Rendering::SpritePartRect> &out) {
   out.clear();
-  if (!item || !type || type->sprite_ids.empty()) return;
+  if (!item || !type || type->sprite_ids.empty() || !ctx_ptr_) return;
+  const SelectionPickContext &ctx = *ctx_ptr_;
   Rendering::ItemPartGeometryParams params{
       pos.x,
       pos.y,
@@ -147,9 +236,9 @@ void TilePartCollector::computeItemParts(
       item->getSubtype(),
       hook_south,
       hook_east,
-      ctx_.anim_time_ms,
-      ctx_.view_settings ? ctx_.view_settings->animate_items : true,
-      (ctx_.zoom > 0.0f) ? ctx_.zoom : 1.0f,
+      ctx.anim_time_ms,
+      ctx.view_settings ? ctx.view_settings->animate_items : true,
+      (ctx.zoom > 0.0f) ? ctx.zoom : 1.0f,
       0u,
       sx,
       sy,
@@ -174,18 +263,19 @@ void TilePartCollector::computeCreatureParts(
     float elev, std::vector<Rendering::SpritePartRect> &out) {
   out.clear();
   const Domain::Creature *creature = tile.getCreature();
-  if (!creature) return;
+  if (!creature || !ctx_ptr_) return;
+  const SelectionPickContext &ctx = *ctx_ptr_;
   Rendering::CreaturePartGeometryParams params{
       pos.x,
       pos.y,
       pos.z,
       static_cast<uint8_t>(creature->direction),
       std::clamp(elev, 0.0f, kMaxElev),
-      ctx_.anim_time_ms,
-      (ctx_.anim_creature_ms != 0) ? ctx_.anim_creature_ms : ctx_.anim_time_ms,
-      ctx_.view_settings ? ctx_.view_settings->animate_items : true,
-      ctx_.view_settings ? ctx_.view_settings->animate_creatures : true,
-      (ctx_.zoom > 0.0f) ? ctx_.zoom : 1.0f,
+      ctx.anim_time_ms,
+      (ctx.anim_creature_ms != 0) ? ctx.anim_creature_ms : ctx.anim_time_ms,
+      ctx.view_settings ? ctx.view_settings->animate_items : true,
+      ctx.view_settings ? ctx.view_settings->animate_creatures : true,
+      (ctx.zoom > 0.0f) ? ctx.zoom : 1.0f,
       sx,
       sy,
       1.0f};
@@ -272,46 +362,6 @@ void TilePartCollector::buildSlots(const Domain::Tile &tile,
   out_creature_elev = std::min(accum, kMaxElev);
 }
 
-void TilePartCollector::visitTile(const Domain::Tile &tile,
-                                  const Domain::Position &pos, float shift_x,
-                                  float shift_y, bool fallback_frame0,
-                                  const PartVisitor &visit) {
-  const Domain::Item *ground = nullptr;
-  const Domain::ItemType *ground_type = nullptr;
-  bool ground_in_stage_d = false, defer_common = false;
-  bool hook_south = false, hook_east = false;
-  float creature_elev = 0.0f;
-  buildSlots(tile, ground, ground_type, ground_in_stage_d, defer_common,
-             hook_south, hook_east, creature_elev);
-
-  auto emitItem = [&](const ItemSlot &slot) {
-    const EntityId id = slot.is_ground
-                            ? EntityId{pos, EntityType::Ground, 0u}
-                            : EntityId{pos, EntityType::Item, slot.stack_index};
-    computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
-                     slot.elevation_before, hook_south, hook_east,
-                     fallback_frame0, tmp_parts_);
-    visit(id, tmp_parts_);
-  };
-
-  if (ground && !ground_in_stage_d) {
-    emitItem({ground, ground_type, 0u, 0.0f, true});
-  }
-  for (const auto &s : on_bottom_) emitItem(s);
-  if (!defer_common) {
-    for (const auto &s : common_items_) emitItem(s);
-  }
-  if (show_creatures_ && tile.hasCreature()) {
-    computeCreatureParts(tile, pos, shift_x, shift_y, creature_elev,
-                         tmp_parts_);
-    visit(EntityId{pos, EntityType::Creature, 0u}, tmp_parts_);
-  }
-  if (defer_common) {
-    for (const auto &s : common_items_) emitItem(s);
-  }
-  for (const auto &s : on_top_) emitItem(s);
-}
-
 void TilePartCollector::collectTileWithHit(
     const Domain::Tile &tile, const Domain::Position &pos, float shift_x,
     float shift_y, const EntityId *match_hit_id,
@@ -326,7 +376,7 @@ void TilePartCollector::collectTileWithHit(
   buildSlots(tile, ground, ground_type, ground_in_stage_d, defer_common,
              hook_south, hook_east, creature_elev);
 
-  const bool fallback_frame0 = !ctx_.allow_lazy_decode;
+  const bool fallback_frame0 = ctx_ptr_ ? !ctx_ptr_->allow_lazy_decode : true;
   bool seen_hit = (match_hit_id == nullptr);
   auto flushTmp = [&]() {
     for (const auto &p : tmp_parts_) {
@@ -350,6 +400,11 @@ void TilePartCollector::collectTileWithHit(
       return;
     }
     if (!seen_hit) return;
+    if (filter_aabb &&
+        !mayItemOverlapAabb(slot.type, shift_x, shift_y, slot.elevation_before,
+                            hit_min_x, hit_min_y, hit_max_x, hit_max_y, &dims_)) {
+      return;
+    }
     computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
                      slot.elevation_before, hook_south, hook_east,
                      fallback_frame0, tmp_parts_);

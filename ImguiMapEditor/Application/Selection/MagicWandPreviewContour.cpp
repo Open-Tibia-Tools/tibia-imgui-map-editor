@@ -32,8 +32,10 @@ bool MagicWandPreviewContour::shouldUseSilhouettes(
 void MagicWandPreviewContour::build(
     const Domain::ChunkedMap &map, const MagicWandTarget &target,
     MagicWandPreview &preview, const Services::ClientDataService *client_data,
-    const SelectionPickContext &pick_ctx) {
+    const SelectionPickContext &pick_ctx,
+    const Brushes::BrushRegistry *registry) {
   preview.silhouettes.clear();
+  preview.unified_mask = {};
   preview.use_sprite_silhouettes = false;
   if (!shouldUseSilhouettes(target, preview.entries.size(), pick_ctx)) {
     return;
@@ -64,13 +66,16 @@ void MagicWandPreviewContour::build(
       (target.kind == MagicWandTargetKind::ItemFamily &&
        target.clicked_ground_slot);
 
-  const int search_range = TilePartCollector::computeSearchRange(
-      client_data, pick_ctx.sprite_manager, 8);
+  const int search_range =
+      (pick_ctx.search_range_override > 0)
+          ? std::clamp(pick_ctx.search_range_override, 4, 8)
+          : TilePartCollector::computeSearchRange(client_data,
+                                                  pick_ctx.sprite_manager, 8);
 
   // Path A: unified multi-floor forward-painter mask with adaptive downsampling.
   if (MagicWandUnifiedMask::build(map, preview, client_data, contour_ctx,
                                   active_floor, front_z, back_z, is_ground,
-                                  search_range)) {
+                                  search_range, registry)) {
     return;
   }
 

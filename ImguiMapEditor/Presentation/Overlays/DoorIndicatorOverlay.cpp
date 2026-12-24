@@ -19,6 +19,14 @@ namespace MapEditor::Rendering {
 namespace {
 
 constexpr float kMinZoomForDoorIndicators = 0.35f;
+constexpr size_t kMaxCachedDoorChunks = 512u;
+
+[[nodiscard]] inline uint64_t packChunkKey(int32_t cx, int32_t cy,
+                                           int16_t floor) noexcept {
+  return (static_cast<uint64_t>(static_cast<uint16_t>(floor)) << 48) |
+         (static_cast<uint64_t>(static_cast<uint32_t>(cx) & 0xFFFFFFu) << 24) |
+         static_cast<uint64_t>(static_cast<uint32_t>(cy) & 0xFFFFFFu);
+}
 
 bool isRealDoorType(Brushes::DoorType type) noexcept {
   return type == Brushes::DoorType::Normal ||
@@ -62,87 +70,69 @@ void drawIconWithOutline(ImDrawList *draw_list, ImFont *font, float font_size,
 
 void DoorIndicatorOverlay::clearCache() noexcept {
   cached_map_ = nullptr;
-  cached_revision_ = 0;
   cached_floor_ = -1;
   cached_client_data_ = nullptr;
   cached_brush_registry_ = nullptr;
   cached_registry_epoch_ = 0;
   chunk_buffer_.clear();
-  cached_doors_.clear();
+  chunk_doors_.clear();
 }
 
-void DoorIndicatorOverlay::rebuildCache(
-    const Domain::ChunkedMap &map,
+void DoorIndicatorOverlay::rebuildChunkCache(
+    const Domain::Chunk &chunk, CachedChunkDoors &entry,
     const Services::ClientDataService *client_data,
-    const Brushes::BrushRegistry *brush_registry, int16_t floor) {
-  cached_map_ = &map;
-  cached_revision_ = map.getRevision();
-  cached_floor_ = floor;
-  cached_client_data_ = client_data;
-  cached_brush_registry_ = brush_registry;
-  cached_registry_epoch_ =
-      brush_registry ? brush_registry->getMutationEpoch() : 0u;
-  cached_doors_.clear();
+    const Brushes::BrushRegistry *brush_registry) {
+  entry.doors.clear();
+  entry.content_version = chunk.getContentVersion();
 
-  chunk_buffer_.clear();
-  map.getVisibleChunks(0, 0, 65535, 65535, floor, chunk_buffer_);
-
-  for (const Domain::Chunk *chunk : chunk_buffer_) {
-    if (!chunk) {
-      continue;
+  chunk.forEachTileWithCoords([&](const Domain::Tile *tile, int lx, int ly) {
+    if (!tile || tile->getItems().empty()) {
+      return;
     }
-    for (int ly = 0; ly < 32; ++ly) {
-      for (int lx = 0; lx < 32; ++lx) {
-        const Domain::Tile *tile = chunk->getTile(lx, ly);
-        if (!tile) {
-          continue;
-        }
-        const int32_t wx = chunk->world_x + lx;
-        const int32_t wy = chunk->world_y + ly;
-        for (const auto &item : tile->getItems()) {
-          if (!item) {
-            continue;
-          }
-          const uint16_t sid = static_cast<uint16_t>(item->getServerId());
-          const Domain::ItemType *type =
-              item->getType()
-                  ? item->getType()
-                  : (client_data ? client_data->getItemTypeByServerId(sid)
-                                 : nullptr);
+    const int32_t wx = chunk.world_x + lx;
+    const int32_t wy = chunk.world_y + ly;
+    for (const auto &item : tile->getItems()) {
+      if (!item) {
+        continue;
+      }
+      const uint16_t sid = static_cast<uint16_t>(item->getServerId());
+      const Domain::ItemType *type =
+          item->getType()
+              ? item->getType()
+              : (client_data ? client_data->getItemTypeByServerId(sid)
+                             : nullptr);
 
-          bool is_door =
-              type && (type->isDoor() || type->group == Domain::ItemGroup::Door);
-          std::optional<Brushes::WallAlign> align;
+      bool is_door =
+          type && (type->isDoor() || type->group == Domain::ItemGroup::Door);
+      std::optional<Brushes::WallAlign> align;
 
-          if (brush_registry) {
-            if (const auto *wb =
-                    Brushes::WallBrush::resolveWallBrushForItem(*item,
-                                                                *brush_registry)) {
-              if (wb->getType() == Brushes::BrushType::WallDecoration) {
-                is_door = false;
-              } else {
-                align = wb->getAlignmentForItem(sid);
-                if (const auto door = wb->findDoorForItem(sid)) {
-                  is_door = isRealDoorType(door->type);
-                }
-              }
+      if (brush_registry &&
+          (is_door || item->getOwnerBrushId() != Brushes::InvalidBrushId ||
+           !brush_registry->getBrushesForItem(sid).empty())) {
+        if (const auto *wb =
+                Brushes::WallBrush::resolveWallBrushForItem(*item,
+                                                            *brush_registry)) {
+          if (wb->getType() == Brushes::BrushType::WallDecoration) {
+            is_door = false;
+          } else {
+            align = wb->getAlignmentForItem(sid);
+            if (const auto door = wb->findDoorForItem(sid)) {
+              is_door = isRealDoorType(door->type);
             }
           }
-
-          if (!is_door) {
-            continue;
-          }
-
-          const bool locked = (type && type->isLocked()) ||
-                              item->getActionId() != 0 ||
-                              item->getUniqueId() != 0 ||
-                              item->getDoorId() != 0;
-          cached_doors_.push_back(
-              {wx, wy, anchorForAlignment(align), locked});
         }
       }
+
+      if (!is_door) {
+        continue;
+      }
+
+      const bool locked = (type && type->isLocked()) ||
+                          item->getActionId() != 0 ||
+                          item->getUniqueId() != 0 || item->getDoorId() != 0;
+      entry.doors.push_back({wx, wy, anchorForAlignment(align), locked});
     }
-  }
+  });
 }
 
 void DoorIndicatorOverlay::render(
@@ -167,15 +157,17 @@ void DoorIndicatorOverlay::render(
 
   const uint64_t registry_epoch =
       brush_registry ? brush_registry->getMutationEpoch() : 0u;
-  if (cached_map_ != map || cached_revision_ != map->getRevision() ||
-      cached_floor_ != floor || cached_client_data_ != client_data ||
+  if (cached_map_ != map || cached_floor_ != floor ||
+      cached_client_data_ != client_data ||
       cached_brush_registry_ != brush_registry ||
-      cached_registry_epoch_ != registry_epoch) {
-    rebuildCache(*map, client_data, brush_registry, floor);
-  }
-
-  if (cached_doors_.empty()) {
-    return;
+      cached_registry_epoch_ != registry_epoch ||
+      chunk_doors_.size() > kMaxCachedDoorChunks) {
+    chunk_doors_.clear();
+    cached_map_ = map;
+    cached_floor_ = floor;
+    cached_client_data_ = client_data;
+    cached_brush_registry_ = brush_registry;
+    cached_registry_epoch_ = registry_epoch;
   }
 
   const glm::vec2 vp_pos = camera.getViewportPos();
@@ -188,27 +180,44 @@ void DoorIndicatorOverlay::render(
   const int32_t start_y = std::max<int32_t>(0, std::min(tl_pos.y, br_pos.y) - 1);
   const int32_t end_y = std::min<int32_t>(65535, std::max(tl_pos.y, br_pos.y) + 1);
 
+  chunk_buffer_.clear();
+  map->getVisibleChunks(start_x, start_y, end_x, end_y, floor, chunk_buffer_);
+  if (chunk_buffer_.empty()) {
+    return;
+  }
+
   const float tile_px = Config::Rendering::TILE_SIZE * zoom;
   const float half_px = tile_px * 0.5f;
   const float icon_size = std::clamp(12.0f * zoom, 6.0f, 18.0f);
   const ImU32 color_locked = IM_COL32(255, 0, 0, 255);
   const ImU32 color_unlocked = IM_COL32(102, 255, 0, 255);
 
-  for (const auto &entry : cached_doors_) {
-    if (entry.x < start_x || entry.x > end_x || entry.y < start_y ||
-        entry.y > end_y) {
+  for (const Domain::Chunk *chunk : chunk_buffer_) {
+    if (!chunk) {
       continue;
     }
-    const glm::vec2 s = camera.tileToScreen({entry.x, entry.y, floor});
-    ImVec2 center(s.x + half_px, s.y + half_px);
-    if (entry.anchor == 1u) {
-      center = ImVec2(s.x, s.y + half_px);
-    } else if (entry.anchor == 2u) {
-      center = ImVec2(s.x + half_px, s.y);
+    const uint64_t key =
+        packChunkKey(chunk->world_x >> 5, chunk->world_y >> 5, floor);
+    CachedChunkDoors &chunk_entry = chunk_doors_[key];
+    if (chunk_entry.content_version != chunk->getContentVersion()) {
+      rebuildChunkCache(*chunk, chunk_entry, client_data, brush_registry);
     }
-    drawIconWithOutline(draw_list, font, icon_size, center,
-                        entry.locked ? color_locked : color_unlocked,
-                        entry.locked ? ICON_FA_LOCK : ICON_FA_LOCK_OPEN);
+    for (const auto &entry : chunk_entry.doors) {
+      if (entry.x < start_x || entry.x > end_x || entry.y < start_y ||
+          entry.y > end_y) {
+        continue;
+      }
+      const glm::vec2 s = camera.tileToScreen({entry.x, entry.y, floor});
+      ImVec2 center(s.x + half_px, s.y + half_px);
+      if (entry.anchor == 1u) {
+        center = ImVec2(s.x, s.y + half_px);
+      } else if (entry.anchor == 2u) {
+        center = ImVec2(s.x + half_px, s.y);
+      }
+      drawIconWithOutline(draw_list, font, icon_size, center,
+                          entry.locked ? color_locked : color_unlocked,
+                          entry.locked ? ICON_FA_LOCK : ICON_FA_LOCK_OPEN);
+    }
   }
 }
 

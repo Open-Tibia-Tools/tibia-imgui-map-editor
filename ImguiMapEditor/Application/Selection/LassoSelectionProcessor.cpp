@@ -48,6 +48,109 @@ bool segmentsIntersect(const glm::vec2 &a, const glm::vec2 &b,
   return false;
 }
 
+void rasterizeLassoHitMask(std::span<const glm::vec2> polygon_points,
+                           const glm::vec2 &base_origin, int32_t grid_w,
+                           int32_t grid_h, float tile_size_screen,
+                           std::vector<uint8_t> &hit_mask) {
+  hit_mask.assign(static_cast<size_t>(grid_w) * static_cast<size_t>(grid_h),
+                  0u);
+  std::vector<float> crossings;
+  crossings.reserve(64);
+  const float inv_tile = 1.0f / tile_size_screen;
+
+  auto markScanline = [&](int32_t ry, float sample_y, bool also_prev_row) {
+    crossings.clear();
+    for (size_t i = 0, j = polygon_points.size() - 1;
+         i < polygon_points.size(); j = i++) {
+      const glm::vec2 &pi = polygon_points[i];
+      const glm::vec2 &pj = polygon_points[j];
+      if ((pi.y > sample_y) != (pj.y > sample_y)) {
+        crossings.push_back(
+            (pj.x - pi.x) * (sample_y - pi.y) / (pj.y - pi.y) + pi.x);
+      }
+    }
+    if (crossings.size() < 2u) {
+      return;
+    }
+    std::sort(crossings.begin(), crossings.end());
+    uint8_t *row_ptr =
+        hit_mask.data() + static_cast<size_t>(ry) * static_cast<size_t>(grid_w);
+    uint8_t *prev_ptr =
+        (also_prev_row && ry > 0)
+            ? (hit_mask.data() +
+               static_cast<size_t>(ry - 1) * static_cast<size_t>(grid_w))
+            : nullptr;
+    for (size_t k = 0; k + 1u < crossings.size(); k += 2u) {
+      const int32_t rx0 = std::max<int32_t>(
+          0, static_cast<int32_t>(
+                 std::floor((crossings[k] - base_origin.x) * inv_tile)));
+      const int32_t rx1 = std::min<int32_t>(
+          grid_w - 1,
+          static_cast<int32_t>(
+              std::floor((crossings[k + 1u] - base_origin.x) * inv_tile)));
+      for (int32_t rx = rx0; rx <= rx1; ++rx) {
+        row_ptr[rx] = 1u;
+        if (prev_ptr) {
+          prev_ptr[rx] = 1u;
+        }
+      }
+    }
+  };
+
+  for (int32_t ry = 0; ry < grid_h; ++ry) {
+    const float ty0 = base_origin.y + static_cast<float>(ry) * tile_size_screen;
+    markScanline(ry, ty0 + tile_size_screen * 0.5f, false);
+    markScanline(ry, ty0, true);
+    if (ry + 1 == grid_h) {
+      markScanline(ry, ty0 + tile_size_screen, false);
+    }
+  }
+
+  // Mark tiles containing vertices or intersected by polygon edges.
+  for (size_t i = 0, j = polygon_points.size() - 1; i < polygon_points.size();
+       j = i++) {
+    const glm::vec2 &p0 = polygon_points[j];
+    const glm::vec2 &p1 = polygon_points[i];
+    const int32_t rx0 = std::max<int32_t>(
+        0, static_cast<int32_t>(
+               std::floor((std::min(p0.x, p1.x) - base_origin.x) * inv_tile)));
+    const int32_t rx1 = std::min<int32_t>(
+        grid_w - 1,
+        static_cast<int32_t>(
+            std::floor((std::max(p0.x, p1.x) - base_origin.x) * inv_tile)));
+    const int32_t ry0 = std::max<int32_t>(
+        0, static_cast<int32_t>(
+               std::floor((std::min(p0.y, p1.y) - base_origin.y) * inv_tile)));
+    const int32_t ry1 = std::min<int32_t>(
+        grid_h - 1,
+        static_cast<int32_t>(
+            std::floor((std::max(p0.y, p1.y) - base_origin.y) * inv_tile)));
+    for (int32_t ry = ry0; ry <= ry1; ++ry) {
+      const float ty0 =
+          base_origin.y + static_cast<float>(ry) * tile_size_screen;
+      const float ty1 = ty0 + tile_size_screen;
+      for (int32_t rx = rx0; rx <= rx1; ++rx) {
+        uint8_t &cell = hit_mask[static_cast<size_t>(ry) *
+                                     static_cast<size_t>(grid_w) +
+                                 static_cast<size_t>(rx)];
+        if (cell != 0u) {
+          continue;
+        }
+        const float tx0 =
+            base_origin.x + static_cast<float>(rx) * tile_size_screen;
+        const float tx1 = tx0 + tile_size_screen;
+        if ((p1.x >= tx0 && p1.x <= tx1 && p1.y >= ty0 && p1.y <= ty1) ||
+            segmentsIntersect(p0, p1, {tx0, ty0}, {tx1, ty0}) ||
+            segmentsIntersect(p0, p1, {tx1, ty0}, {tx1, ty1}) ||
+            segmentsIntersect(p0, p1, {tx1, ty1}, {tx0, ty1}) ||
+            segmentsIntersect(p0, p1, {tx0, ty1}, {tx0, ty0})) {
+          cell = 1u;
+        }
+      }
+    }
+  }
+}
+
 } // namespace
 
 bool LassoSelectionProcessor::isPointInPolygon(
@@ -195,19 +298,50 @@ void LassoSelectionProcessor::process(
     const int32_t f_min_y = b_min_y + shift;
     const int32_t f_max_y = b_max_y + shift + edge_pad;
 
-    auto projectTile = [&](const Domain::Position &tile_pos) -> glm::vec2 {
-      return camera.tileToScreen(Domain::Position{
-          tile_pos.x - shift, tile_pos.y - shift, current_floor});
+    const glm::vec2 base_origin = camera.tileToScreen(
+        Domain::Position{f_min_x - shift, f_min_y - shift, current_floor});
+    if (f_max_x < f_min_x || f_max_y < f_min_y || tile_size_screen <= 0.0f) {
+      continue;
+    }
+    const uint64_t span_w =
+        static_cast<uint64_t>(static_cast<int64_t>(f_max_x) - f_min_x) + 1u;
+    const uint64_t span_h =
+        static_cast<uint64_t>(static_cast<int64_t>(f_max_y) - f_min_y) + 1u;
+    constexpr uint64_t kMaxHitMaskCells = 4'194'304ull; // 4 MB max
+    const bool use_hit_mask =
+        (span_h != 0u && span_w <= kMaxHitMaskCells / span_h);
+    const int32_t grid_w = use_hit_mask ? static_cast<int32_t>(span_w) : 0;
+    const int32_t grid_h = use_hit_mask ? static_cast<int32_t>(span_h) : 0;
+
+    // Build an O(Area + V) tile hit mask when bounded; fall back to exact
+    // per-tile polygon tests on huge zoomed-out viewports to avoid OOM/overflow.
+    std::vector<uint8_t> hit_mask;
+    if (use_hit_mask) {
+      rasterizeLassoHitMask(polygon_points, base_origin, grid_w, grid_h,
+                            tile_size_screen, hit_mask);
+    }
+
+    auto isTileHit = [&](const Domain::Position &tile_pos) noexcept -> bool {
+      const int64_t rx = static_cast<int64_t>(tile_pos.x) - f_min_x;
+      const int64_t ry = static_cast<int64_t>(tile_pos.y) - f_min_y;
+      if (rx < 0 || ry < 0 || static_cast<uint64_t>(rx) >= span_w ||
+          static_cast<uint64_t>(ry) >= span_h) {
+        return false;
+      }
+      if (!use_hit_mask) {
+        const glm::vec2 tl(
+            base_origin.x + static_cast<float>(rx) * tile_size_screen,
+            base_origin.y + static_cast<float>(ry) * tile_size_screen);
+        return doesTileIntersectPolygon(tl, tile_size_screen, polygon_points);
+      }
+      return hit_mask[static_cast<size_t>(ry) * static_cast<size_t>(grid_w) +
+                      static_cast<size_t>(rx)] != 0u;
     };
 
     if (mode == SelectionMode::Subtract) {
       subtract_positions.clear();
       selection_service.forEachPositionOnFloor(z, [&](const Domain::Position &p) {
-        if (p.x < f_min_x || p.x > f_max_x || p.y < f_min_y || p.y > f_max_y) {
-          return;
-        }
-        if (doesTileIntersectPolygon(projectTile(p), tile_size_screen,
-                                     polygon_points)) {
+        if (isTileHit(p)) {
           subtract_positions.push_back(p);
         }
       });
@@ -220,22 +354,24 @@ void LassoSelectionProcessor::process(
     chunks.clear();
     map->getVisibleChunks(f_min_x, f_min_y, f_max_x, f_max_y, z, chunks);
     for (const Domain::Chunk *chunk : chunks) {
-      if (!chunk) {
+      if (!chunk || chunk->isEmpty()) {
         continue;
       }
-      chunk->forEachTile([&](const Domain::Tile *tile) {
-        if (!tile) {
-          return;
+      const int32_t lx0 = std::max<int32_t>(0, f_min_x - chunk->world_x);
+      const int32_t ly0 = std::max<int32_t>(0, f_min_y - chunk->world_y);
+      const int32_t lx1 =
+          std::min<int32_t>(Domain::Chunk::SIZE, f_max_x - chunk->world_x + 1);
+      const int32_t ly1 =
+          std::min<int32_t>(Domain::Chunk::SIZE, f_max_y - chunk->world_y + 1);
+      for (int32_t ly = ly0; ly < ly1; ++ly) {
+        for (int32_t lx = lx0; lx < lx1; ++lx) {
+          const Domain::Tile *tile = chunk->getTileUnsafe(lx, ly);
+          if (!tile) continue;
+          if (isTileHit(tile->getPosition())) {
+            selection_service.addTileEntities(tile, filter);
+          }
         }
-        const Domain::Position &p = tile->getPosition();
-        if (p.x < f_min_x || p.x > f_max_x || p.y < f_min_y || p.y > f_max_y) {
-          return;
-        }
-        if (doesTileIntersectPolygon(projectTile(p), tile_size_screen,
-                                     polygon_points)) {
-          selection_service.addTileEntities(tile, filter);
-        }
-      });
+      }
     }
   }
 }

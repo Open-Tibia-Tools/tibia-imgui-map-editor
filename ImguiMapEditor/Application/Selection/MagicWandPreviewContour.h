@@ -4,6 +4,10 @@
 
 namespace MapEditor {
 
+namespace Brushes {
+class BrushRegistry;
+}
+
 namespace Domain {
 class ChunkedMap;
 }
@@ -43,7 +47,8 @@ struct MagicWandPreviewContour {
   static void build(const Domain::ChunkedMap &map,
                     const MagicWandTarget &target, MagicWandPreview &preview,
                     const Services::ClientDataService *client_data,
-                    const SelectionPickContext &pick_ctx);
+                    const SelectionPickContext &pick_ctx,
+                    const Brushes::BrushRegistry *registry = nullptr);
 };
 
 } // namespace AppLogic

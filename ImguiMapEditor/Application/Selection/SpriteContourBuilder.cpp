@@ -2,6 +2,7 @@
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace MapEditor::AppLogic {
@@ -116,26 +117,41 @@ void SpriteContourBuilder::build(
   int tight_max_y = -1;
 
   for (const auto &part : parts) {
-    if (part.spriteId == 0 || part.texW == 0 || part.texH == 0 ||
-        !cache->hasMask(part.spriteId)) {
+    if (part.spriteId == 0 || part.texW == 0 || part.texH == 0) {
+      continue;
+    }
+    const auto view = cache->getMaskView(part.spriteId);
+    if (!view.isValid() || view.empty) {
       continue;
     }
     const int ox = static_cast<int>(std::lround(part.left)) - min_x;
     const int oy = static_cast<int>(std::lround(part.top)) - min_y;
     const int pw = static_cast<int>(part.texW);
     const int ph = static_cast<int>(part.texH);
-    for (int py = 0; py < ph; ++py) {
-      const int my = oy + py;
-      if (my < 0 || my >= height) {
-        continue;
+    const int x0 = std::max(0, ox);
+    const int y0 = std::max(0, oy);
+    const int x1 = std::min(width, ox + pw);
+    const int y1 = std::min(height, oy + ph);
+    if (x0 >= x1 || y0 >= y1) {
+      continue;
+    }
+    if (view.all_opaque) {
+      tight_min_x = std::min(tight_min_x, x0);
+      tight_min_y = std::min(tight_min_y, y0);
+      tight_max_x = std::max(tight_max_x, x1 - 1);
+      tight_max_y = std::max(tight_max_y, y1 - 1);
+      const size_t span_w = static_cast<size_t>(x1 - x0);
+      for (int my = y0; my < y1; ++my) {
+        std::memset(hit_mask.data() + static_cast<size_t>(my) * width + x0, 1u,
+                    span_w);
       }
+      continue;
+    }
+    for (int my = y0; my < y1; ++my) {
       const size_t row_off = static_cast<size_t>(my) * static_cast<size_t>(width);
-      for (int px = 0; px < pw; ++px) {
-        const int mx = ox + px;
-        if (mx < 0 || mx >= width) {
-          continue;
-        }
-        if (cache->isPixelOpaque(part.spriteId, px, py)) {
+      const int py = my - oy;
+      for (int mx = x0; mx < x1; ++mx) {
+        if (view.isOpaque(mx - ox, py)) {
           hit_mask[row_off + static_cast<size_t>(mx)] = 1u;
           tight_min_x = std::min(tight_min_x, mx);
           tight_min_y = std::min(tight_min_y, my);
@@ -156,8 +172,11 @@ void SpriteContourBuilder::build(
   if (!occluder_parts.empty()) {
     occ_mask.assign(mask_size, 0u);
     for (const auto &occ : occluder_parts) {
-      if (occ.spriteId == 0 || occ.texW == 0 || occ.texH == 0 ||
-          !cache->hasMask(occ.spriteId)) {
+      if (occ.spriteId == 0 || occ.texW == 0 || occ.texH == 0) {
+        continue;
+      }
+      const auto view = cache->getMaskView(occ.spriteId);
+      if (!view.isValid() || view.empty) {
         continue;
       }
       const int ox = static_cast<int>(std::lround(occ.left)) - min_x;
@@ -169,14 +188,23 @@ void SpriteContourBuilder::build(
       if (x0 >= x1 || y0 >= y1) {
         continue;
       }
+      if (view.all_opaque) {
+        for (int my = y0; my < y1; ++my) {
+          const size_t row_off = static_cast<size_t>(my) * static_cast<size_t>(width);
+          for (int mx = x0; mx < x1; ++mx) {
+            const size_t idx = row_off + static_cast<size_t>(mx);
+            if (hit_mask[idx] != 0u) occ_mask[idx] = 1u;
+          }
+        }
+        continue;
+      }
       for (int my = y0; my < y1; ++my) {
         const size_t row_off =
             static_cast<size_t>(my) * static_cast<size_t>(width);
         const int py = my - oy;
         for (int mx = x0; mx < x1; ++mx) {
           const size_t idx = row_off + static_cast<size_t>(mx);
-          if (hit_mask[idx] != 0u &&
-              cache->isPixelOpaque(occ.spriteId, mx - ox, py)) {
+          if (hit_mask[idx] != 0u && view.isOpaque(mx - ox, py)) {
             occ_mask[idx] = 1u;
           }
         }

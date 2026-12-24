@@ -27,7 +27,7 @@ namespace MapEditor::Services::Preview {
 inline constexpr int32_t kMaxOccluderReach = 2;
 
 // Upper bound on sprite-bearing preview tiles eligible for SE occlusion scan.
-inline constexpr size_t kMaxOccluderPreviewTiles = 16384;
+inline constexpr size_t kMaxOccluderPreviewTiles = 4096;
 
 struct PreviewOccluderTile {
   Domain::Position worldPos{};

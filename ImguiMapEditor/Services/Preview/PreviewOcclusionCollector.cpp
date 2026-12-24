@@ -418,48 +418,52 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
     int32_t maxRy = tile.creature_name.has_value() ? 1 : 0;
     int32_t elevPx = 0;
 
-    for (int layer = 0; layer <= 2; ++layer) {
-      for (const auto &item : tile.items) {
-        const auto *type = (item.itemId != 0)
-                               ? clientData->getItemTypeByServerId(item.itemId)
-                               : nullptr;
-        if (!type || classifyLayer(type) != layer ||
-            !isDrawableOccluderType(type, clientData, technicalItems)) {
-          continue;
-        }
-        const int32_t itemElev =
-            elevPx +
-            std::max<int32_t>(0, static_cast<int32_t>(std::lround(item.elevationOffset)));
-        const ItemTileReach reach = computeItemTileReach(*type, itemElev);
-        maxRx = std::max(maxRx, reach.reachX);
-        maxRy = std::max(maxRy, reach.reachY);
-        if (type->hasElevation()) {
-          elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(type->elevation));
-        }
-      }
+    // Single-pass ItemType resolution per tile (stack-buffered, zero globals).
+    struct ResolvedItem {
+      const Domain::ItemDefinition *type = nullptr;
+      int layer = 2;
+      float elevOffset = 0.0f;
+    };
+    ResolvedItem stackBuf[32];
+    std::vector<ResolvedItem> heapBuf;
+    size_t rCount = 0;
+    ResolvedItem *resolved = stackBuf;
+    if (tile.items.size() > 32) {
+      heapBuf.resize(tile.items.size());
+      resolved = heapBuf.data();
     }
     for (const auto &item : tile.items) {
-      const auto *type = (item.itemId != 0)
-                             ? clientData->getItemTypeByServerId(item.itemId)
-                             : nullptr;
-      if (!type || classifyLayer(type) != 3 ||
-          !isDrawableOccluderType(type, clientData, technicalItems)) {
-        continue;
+      const auto *t = item.itemId != 0 ? clientData->getItemTypeByServerId(item.itemId) : nullptr;
+      if (t && isDrawableOccluderType(t, clientData, technicalItems))
+        resolved[rCount++] = {t, classifyLayer(t), item.elevationOffset};
+    }
+    for (int layer = 0; layer <= 2; ++layer) {
+      for (size_t i = 0; i < rCount; ++i) {
+        if (resolved[i].layer != layer) continue;
+        const int32_t itemElev = elevPx + std::max<int32_t>(0, static_cast<int32_t>(std::lround(resolved[i].elevOffset)));
+        const ItemTileReach reach = computeItemTileReach(*resolved[i].type, itemElev);
+        maxRx = std::max(maxRx, reach.reachX); maxRy = std::max(maxRy, reach.reachY);
+        if (resolved[i].type->hasElevation()) elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(resolved[i].type->elevation));
       }
-      const ItemTileReach reach = computeItemTileReach(*type, 0);
-      maxRx = std::max(maxRx, reach.reachX);
-      maxRy = std::max(maxRy, reach.reachY);
+    }
+    for (size_t i = 0; i < rCount; ++i) {
+      if (resolved[i].layer != 3) continue;
+      const ItemTileReach reach = computeItemTileReach(*resolved[i].type, 0);
+      maxRx = std::max(maxRx, reach.reachX); maxRy = std::max(maxRy, reach.reachY);
     }
 
     const int32_t orderDiag = px + py;
-    for (int32_t dy = 0; dy <= maxRy; ++dy) {
-      for (int32_t dx = 0; dx <= maxRx; ++dx) {
+    for (int32_t dy = 0; dy <= maxRy; ++dy)
+      for (int32_t dx = 0; dx <= maxRx; ++dx)
         scratch.upsertCoveredCell(px - dx, py - dy, pz, orderDiag, px);
-      }
-    }
   }
 
   for (const auto &cell : scratch.covered_cells_) {
+    bool allPreview = true;
+    for (int32_t dy = 0; dy <= kMaxOccluderReach && allPreview; ++dy)
+      for (int32_t dx = 0; dx <= kMaxOccluderReach; ++dx)
+        if ((dx || dy) && !scratch.isPreviewTile(cell.x + dx, cell.y + dy, cell.z)) { allPreview = false; break; }
+    if (allPreview) continue;
     const auto *slot = scratch.findCoveredSlot(cell.x, cell.y, cell.z);
     if (!slot) {
       continue;

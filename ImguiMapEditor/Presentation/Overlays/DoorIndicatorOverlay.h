@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <imgui.h>
+#include <unordered_map>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -27,8 +28,8 @@ namespace MapEditor::Rendering {
  *   - Horizontal / SouthT / NorthT wall -> west border midpoint
  *   - Vertical / WestT / EastT wall     -> north border midpoint
  *   - Otherwise                         -> tile center
- * Uses revision-keyed per-floor caching so steady-state frames allocate zero
- * heap memory and perform no BrushRegistry/WallBrush lookups.
+ * Uses per-chunk content-versioned caching over visible chunks only so map
+ * edits rebuild just the touched chunk instead of scanning the entire floor.
  */
 class DoorIndicatorOverlay {
 public:
@@ -51,19 +52,23 @@ private:
     bool locked = false;
   };
 
-  void rebuildCache(const Domain::ChunkedMap &map,
-                    const Services::ClientDataService *client_data,
-                    const Brushes::BrushRegistry *brush_registry,
-                    int16_t floor);
+  struct CachedChunkDoors {
+    uint32_t content_version = 0;
+    std::vector<CachedDoorIndicator> doors;
+  };
+
+  void rebuildChunkCache(const Domain::Chunk &chunk,
+                         CachedChunkDoors &entry,
+                         const Services::ClientDataService *client_data,
+                         const Brushes::BrushRegistry *brush_registry);
 
   const Domain::ChunkedMap *cached_map_ = nullptr;
-  uint32_t cached_revision_ = 0;
   int16_t cached_floor_ = -1;
   const Services::ClientDataService *cached_client_data_ = nullptr;
   const Brushes::BrushRegistry *cached_brush_registry_ = nullptr;
   uint64_t cached_registry_epoch_ = 0;
   std::vector<Domain::Chunk *> chunk_buffer_;
-  std::vector<CachedDoorIndicator> cached_doors_;
+  std::unordered_map<uint64_t, CachedChunkDoors> chunk_doors_;
 };
 
 } // namespace MapEditor::Rendering

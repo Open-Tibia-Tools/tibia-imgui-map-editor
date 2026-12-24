@@ -3,9 +3,9 @@
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Tile.h"
 #include "Rendering/Tile/SpriteGeometry.h"
 #include <cstdint>
-#include <functional>
 #include <vector>
 
 namespace MapEditor {
@@ -46,9 +46,15 @@ public:
     uint32_t stack_index = 0;
   };
 
-  using PartVisitor = std::function<void(
-      const Domain::Selection::EntityId &id,
-      const std::vector<Rendering::SpritePartRect> &parts)>;
+  struct SearchRangeCache {
+    bool valid = false;
+    const Services::ClientDataService *client_data = nullptr;
+    size_t item_count = 0;
+    const void *sprite_source = nullptr;
+    uint64_t sprite_cache_gen = 0;
+    int max_clamp = 0;
+    int range = 4;
+  };
 
   TilePartCollector(const Services::ClientDataService *client_data,
                     const Rendering::SpriteAlphaMaskCache *alpha_cache,
@@ -64,7 +70,7 @@ public:
   [[nodiscard]] static int
   computeSearchRange(const Services::ClientDataService *client_data,
                      const Services::SpriteManager *sprite_manager,
-                     int max_clamp = 14);
+                     int max_clamp = 14, SearchRangeCache *cache = nullptr);
 
   [[nodiscard]] static const Domain::ItemType *
   lookupItemType(const Domain::Item *item,
@@ -78,9 +84,65 @@ public:
                                          float min_x, float min_y, float max_x,
                                          float max_y) noexcept;
 
-  void visitTile(const Domain::Tile &tile, const Domain::Position &pos,
-                 float shift_x, float shift_y, bool fallback_frame0,
-                 const PartVisitor &visit);
+  [[nodiscard]] static bool mayItemOverlapAabb(
+      const Domain::ItemType *type, float sx, float sy, float elev,
+      float min_x, float min_y, float max_x, float max_y,
+      const Rendering::SpriteDimensionsResolver *dims = nullptr,
+      float extra_pad = 0.0f) noexcept;
+
+  template <typename ClassifyFn, typename AabbFilterFn, typename VisitFn>
+  void visitTileClassified(const Domain::Tile &tile,
+                           const Domain::Position &pos, float shift_x,
+                           float shift_y, bool fallback_frame0,
+                           ClassifyFn &&classify, AabbFilterFn &&passes_aabb,
+                           VisitFn &&visit) {
+    const Domain::Item *ground = nullptr;
+    const Domain::ItemType *ground_type = nullptr;
+    bool ground_in_stage_d = false, defer_common = false;
+    bool hook_south = false, hook_east = false;
+    float creature_elev = 0.0f;
+    buildSlots(tile, ground, ground_type, ground_in_stage_d, defer_common,
+               hook_south, hook_east, creature_elev);
+
+    auto emitItem = [&](const ItemSlot &slot) {
+      const Domain::Selection::EntityId id =
+          slot.is_ground
+              ? Domain::Selection::EntityId{pos, Domain::Selection::EntityType::Ground, 0u}
+              : Domain::Selection::EntityId{pos, Domain::Selection::EntityType::Item, slot.stack_index};
+      const auto role = classify(id, slot.type, slot.item);
+      if (!passes_aabb(id, role, slot.type, shift_x, shift_y,
+                       slot.elevation_before, dims_)) {
+        return;
+      }
+      computeItemParts(slot.item, slot.type, pos, shift_x, shift_y,
+                       slot.elevation_before, hook_south, hook_east,
+                       fallback_frame0, tmp_parts_);
+      visit(id, role, slot.type, slot.item, tmp_parts_);
+    };
+
+    if (ground && !ground_in_stage_d) {
+      emitItem({ground, ground_type, 0u, 0.0f, true});
+    }
+    for (const auto &s : on_bottom_) emitItem(s);
+    if (!defer_common) {
+      for (const auto &s : common_items_) emitItem(s);
+    }
+    if (show_creatures_ && tile.hasCreature()) {
+      const Domain::Selection::EntityId cid{
+          pos, Domain::Selection::EntityType::Creature, 0u};
+      const auto role = classify(cid, nullptr, nullptr);
+      if (passes_aabb(cid, role, nullptr, shift_x, shift_y, creature_elev,
+                      dims_)) {
+        computeCreatureParts(tile, pos, shift_x, shift_y, creature_elev,
+                             tmp_parts_);
+        visit(cid, role, nullptr, nullptr, tmp_parts_);
+      }
+    }
+    if (defer_common) {
+      for (const auto &s : common_items_) emitItem(s);
+    }
+    for (const auto &s : on_top_) emitItem(s);
+  }
 
   void collectTileWithHit(
       const Domain::Tile &tile, const Domain::Position &pos, float shift_x,
@@ -109,7 +171,7 @@ private:
 
   const Services::ClientDataService *client_data_ = nullptr;
   const Rendering::SpriteAlphaMaskCache *alpha_cache_ = nullptr;
-  const SelectionPickContext &ctx_;
+  const SelectionPickContext *ctx_ptr_ = nullptr;
   Rendering::SpriteDimensionsResolver dims_{};
   bool show_creatures_ = true;
 

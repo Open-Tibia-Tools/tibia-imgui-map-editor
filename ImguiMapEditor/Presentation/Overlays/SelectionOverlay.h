@@ -4,6 +4,7 @@
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
+#include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -15,7 +16,9 @@
 namespace MapEditor {
 namespace AppLogic {
 class EditorSession;
+struct BucketPreviewData;
 struct MagicWandPreview;
+struct UnifiedMaskData;
 }
 
 namespace Rendering {
@@ -76,7 +79,9 @@ public:
   void renderCursorBadge(ImDrawList *draw_list,
                          const glm::vec2 &cursor_screen,
                          const Domain::ICoordinateTransformer &camera,
-                         std::string_view text, uint32_t accent_color_argb);
+                         std::string_view text, uint32_t accent_color_argb,
+                         const char *icon_glyph = nullptr,
+                         ImTextureID swatch_tex = 0);
 
   /**
    * Render a subtle Pixel-Perfect hover target outline when hover_highlight is ON.
@@ -96,6 +101,16 @@ public:
       ImU32 outline_color = IM_COL32(115, 235, 255, 235),
       ImU32 hatch_color = 0);
 
+  /**
+   * Render live Ctrl+D Bucket Fill preview sharing the GPU silhouette renderer
+   * (no inline text box; CanvasCursorPresenter owns Bucket's cursor badge).
+   */
+  void renderBucketPreview(
+      ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
+      const AppLogic::BucketPreviewData &preview,
+      ImU32 outline_color = IM_COL32(74, 232, 216, 245),
+      ImU32 hatch_color = 0, ImU32 wash_color = 0, bool draw_outline = true);
+
   // === ISelectionObserver interface ===
 
   void onSelectionChanged(
@@ -106,6 +121,9 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
+  [[nodiscard]] bool isGpuSilhouetteAvailable() {
+    return silhouette_renderer_.ensureInitialized();
+  }
 
 private:
   void renderSelectionIterative(ImDrawList *draw_list,
@@ -119,17 +137,60 @@ private:
                                int floor, float tile_screen_size);
 
   // Hoisted scratch buffers to guarantee zero per-frame allocations
-  struct WandTileSpan { int16_t z; int32_t y; int32_t x0; int32_t x1; };
-  struct WandTileEdge { int16_t z; int32_t x0; int32_t y0; int32_t x1; int32_t y1; };
+  struct PreviewTileSpan {
+    int16_t z;
+    int32_t y;
+    int32_t x0;
+    int32_t x1;
+  };
+  struct PreviewTileEdge {
+    int16_t z;
+    int32_t x0;
+    int32_t y0;
+    int32_t x1;
+    int32_t y1;
+  };
   std::vector<ImVec2> lasso_scratch_points_;
-  std::unordered_set<uint64_t> wand_preview_tile_set_;
-  std::vector<WandTileSpan> wand_preview_spans_;
-  std::vector<WandTileEdge> wand_preview_edges_;
-  uint64_t wand_preview_cached_rev_ = 0;
-  Domain::Position wand_preview_cached_origin_;
-  size_t wand_preview_cached_count_ = 0;
+  std::unordered_set<uint64_t> preview_tile_set_;
+  std::vector<PreviewTileSpan> preview_spans_;
+  std::vector<PreviewTileEdge> preview_edges_;
+  uint64_t preview_cached_rev_ = 0;
+  Domain::Position preview_cached_origin_;
+  size_t preview_cached_count_ = 0;
+  uint64_t last_mask_rev_ = 0;
+  Domain::Position last_mask_origin_{};
+  int last_mask_min_x_ = 0;
+  int last_mask_min_y_ = 0;
+  int last_mask_step_ = 0;
+  int last_mask_w_ = 0;
+  int last_mask_h_ = 0;
+  const uint8_t *last_mask_ptr_ = nullptr;
+  uint64_t mask_upload_seq_ = 0;
+
+  void emitUnifiedMaskGpu(ImDrawList *draw_list,
+                          const Domain::ICoordinateTransformer &camera,
+                          const AppLogic::UnifiedMaskData &m, float zoom,
+                          ImU32 outline_color, ImU32 halo_col,
+                          float halo_thickness, float core_thickness,
+                          ImU32 hatch_color, float hatch_thickness,
+                          ImU32 wash_color);
+  void drawTileSpanFallback(ImDrawList *draw_list,
+                            const Domain::ICoordinateTransformer &camera,
+                            const std::vector<Domain::Position> &tiles,
+                            uint64_t rev, const Domain::Position &origin,
+                            float zoom, bool snap_round, ImU32 outline_color,
+                            ImU32 halo_col, float halo_thickness,
+                            float core_thickness, ImU32 hatch_color,
+                            float hatch_thickness, ImU32 wash_color);
 
   // Dirty flag - set by observer callbacks, cleared after render
+  SilhouetteOverlayRenderer silhouette_renderer_;
+  struct SilhouetteCbPayload {
+    SilhouetteOverlayRenderer *renderer = nullptr;
+    SilhouetteDrawParams params{};
+  } silhouette_cb_payload_{};
+  static void silhouetteCallback(const ImDrawList *parent,
+                                 const ImDrawCmd *cmd);
   bool dirty_ = false;
 };
 

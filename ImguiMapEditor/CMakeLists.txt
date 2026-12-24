@@ -523,6 +523,9 @@ set(APPLICATION_SOURCES
     Application/Selection/MagicWandSelector.cpp
     Application/Selection/MagicWandPreviewContour.cpp
     Application/Selection/MagicWandUnifiedMask.cpp
+    Application/Selection/UnifiedSilhouetteMask.cpp
+    Application/Selection/UnifiedSilhouetteRaster.cpp
+    Application/Selection/BucketRegionPreview.cpp
     Application/Selection/SelectionActions.cpp
     Application/Selection/SelectionRotateAction.cpp
     Application/SessionLifecycleManager.cpp
@@ -554,6 +557,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
+    Presentation/Overlays/PreviewOverlayAtlas.cpp
     Presentation/Overlays/PreviewOverlayDraw.cpp
     Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp

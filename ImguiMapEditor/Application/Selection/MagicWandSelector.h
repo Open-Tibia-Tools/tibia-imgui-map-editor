@@ -1,5 +1,8 @@
 #pragma once
 #include "Application/Selection/ISelectionStrategy.h"
+#include "Application/Selection/TilePartCollector.h"
+#include "Application/Selection/UnifiedSilhouetteMask.h"
+#include "Core/FlatHashMap.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
@@ -57,6 +60,7 @@ struct MagicWandPreview {
   std::vector<Domain::Selection::SelectionEntry> entries;
   std::vector<Domain::Position> tiles;
   std::vector<MagicWandEntitySilhouette> silhouettes;
+  UnifiedMaskData unified_mask;
 };
 
 /**
@@ -68,14 +72,7 @@ struct MagicWandPreview {
  */
 class MagicWandSelector {
 public:
-  struct ViewportTileBounds {
-    int32_t min_x = 0;
-    int32_t min_y = 0;
-    int32_t max_x = 0;
-    int32_t max_y = 0;
-
-    bool operator==(const ViewportTileBounds &) const noexcept = default;
-  };
+  using ViewportTileBounds = Domain::ViewportTileBounds;
 
   [[nodiscard]] static ViewportTileBounds
   computeViewportBounds(const Domain::ICoordinateTransformer &camera,
@@ -174,8 +171,12 @@ struct MagicWandPreviewCache {
   bool build_hatch = false;
   int hatch_period_px = 4;
   int mask_step = 1;
+  bool extract_cpu_segments = true;
   MagicWandSelector::ViewportTileBounds bounds;
   MagicWandPreview preview;
+  Core::FlatHashSet<Domain::Selection::EntityId, Domain::Selection::EntityIdHash>
+      cached_entry_ids;
+  TilePartCollector::SearchRangeCache search_range_cache;
   uint64_t next_revision = 1;
 
   void clear() noexcept {
@@ -197,6 +198,8 @@ struct MagicWandPreviewCache {
     build_hatch = false;
     hatch_period_px = 4;
     mask_step = 1;
+    extract_cpu_segments = true;
+    cached_entry_ids.clear();
     preview = {};
   }
 };

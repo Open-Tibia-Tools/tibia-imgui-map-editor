@@ -13,7 +13,6 @@
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <cmath>
-#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::AppLogic {
@@ -179,13 +178,13 @@ void populatePreviewCache(
   const bool animate_creatures =
       pick_ctx.view_settings ? pick_ctx.view_settings->animate_creatures : true;
 
-  if (cache.has_key && cache.map == &map && cache.client_data == client_data &&
+  const bool env_match =
+      cache.has_key && cache.map == &map && cache.client_data == client_data &&
       cache.registry == registry &&
       cache.sprite_manager == pick_ctx.sprite_manager &&
       cache.map_mutation_epoch == pick_ctx.map_mutation_epoch &&
       cache.sprite_cache_generation == sprite_cache_generation &&
       cache.alpha_mask_count == alpha_mask_count &&
-      cache.seed_entity_id == hit.id && cache.click_pos == click_pos &&
       cache.mode == mode && cache.floor_scope == floor_scope &&
       cache.vis_mode == vis_mode && cache.active_floor == active_floor &&
       cache.compensated == compensated &&
@@ -197,9 +196,16 @@ void populatePreviewCache(
       cache.constrain_to_room == constrain_to_room &&
       cache.visual_similarity == visual_similarity &&
       cache.visual_similarity_threshold == visual_similarity_threshold &&
-      cache.build_hatch == build_hatch &&
-      cache.hatch_period_px == hatch_period_px &&
-      cache.mask_step == mask_step && cache.bounds == clamped) {
+      cache.extract_cpu_segments == pick_ctx.extract_cpu_segments &&
+      (!pick_ctx.extract_cpu_segments ||
+       (cache.build_hatch == build_hatch &&
+        cache.hatch_period_px == hatch_period_px)) &&
+      cache.mask_step == mask_step && cache.bounds == clamped;
+
+  if (env_match &&
+      ((cache.seed_entity_id == hit.id && cache.click_pos == click_pos) ||
+       (mode == Domain::MagicWandMode::Neighbour && cache.preview.valid &&
+        hit.isValid() && cache.cached_entry_ids.contains(hit.id)))) {
     cache.preview.additive = additive;
     return;
   }
@@ -230,8 +236,10 @@ void populatePreviewCache(
   cache.build_hatch = build_hatch;
   cache.hatch_period_px = hatch_period_px;
   cache.mask_step = mask_step;
+  cache.extract_cpu_segments = pick_ctx.extract_cpu_segments;
   cache.bounds = clamped;
 
+  cache.cached_entry_ids.clear();
   cache.preview = {};
   cache.preview.additive = additive;
   cache.preview.mode = mode;
@@ -245,13 +253,15 @@ void populatePreviewCache(
   cache.preview.origin = target.origin;
   cache.preview.target_label = target.displayLabel();
 
-  std::unordered_set<uint64_t> unique_tiles;
+  cache.cached_entry_ids.reserve(cache.preview.entries.size() * 2u);
+  Core::FlatHashSet<uint64_t> unique_tiles;
   unique_tiles.reserve(cache.preview.entries.size() * 2u);
   uint16_t floor_mask = 0u;
   cache.preview.tiles.reserve(cache.preview.entries.size());
   for (const auto &entry : cache.preview.entries) {
+    cache.cached_entry_ids.insert(entry.id);
     const Domain::Position p = entry.getPosition();
-    if (unique_tiles.insert(packZXY(p)).second) {
+    if (unique_tiles.insert(packZXY(p))) {
       cache.preview.tiles.push_back(p);
       if (p.z >= 0 && p.z < 16) {
         floor_mask |= static_cast<uint16_t>(1u << p.z);
@@ -268,8 +278,11 @@ void populatePreviewCache(
               if (a.z != b.z) return a.z < b.z;
               return (a.y != b.y) ? (a.y < b.y) : (a.x < b.x);
             });
+  SelectionPickContext contour_ctx = pick_ctx;
+  contour_ctx.search_range_override = TilePartCollector::computeSearchRange(
+      client_data, pick_ctx.sprite_manager, 8, &cache.search_range_cache);
   MagicWandPreviewContour::build(map, target, cache.preview, client_data,
-                                 pick_ctx);
+                                 contour_ctx, registry);
 }
 
 } // namespace

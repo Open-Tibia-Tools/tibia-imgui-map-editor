@@ -4,6 +4,10 @@
 
 namespace MapEditor {
 
+namespace Brushes {
+class BrushRegistry;
+}
+
 namespace Domain {
 class ChunkedMap;
 }
@@ -28,7 +32,8 @@ struct MagicWandUnifiedMask {
         const Services::ClientDataService *client_data,
         const SelectionPickContext &contour_ctx, int16_t active_floor,
         int16_t front_z, int16_t back_z, bool is_ground,
-        int search_range = 4);
+        int search_range = 4,
+        const Brushes::BrushRegistry *registry = nullptr);
 };
 
 } // namespace AppLogic

@@ -113,7 +113,7 @@ void SelectionOverlay::render(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const ISelectionDataProvider *provider, bool show_all_floors,
     Core::FloorVisibilityMode floor_visibility_mode) {
-  if (!draw_list || !provider || provider->isEmpty()) {
+  if (!draw_list || !provider || !provider->hasSelectedSpawns()) {
     return;
   }
 
@@ -278,28 +278,80 @@ void SelectionOverlay::renderDragDimensions(
 void SelectionOverlay::renderCursorBadge(
     ImDrawList *draw_list, const glm::vec2 &cursor_screen,
     const Domain::ICoordinateTransformer &camera, std::string_view text,
-    uint32_t accent_color_argb) {
-  if (!draw_list || text.empty()) {
+    uint32_t accent_color_argb, const char *icon_glyph,
+    ImTextureID swatch_tex) {
+  const bool has_text = !text.empty();
+  const bool has_swatch = (swatch_tex != 0);
+  const bool has_icon = (icon_glyph != nullptr && icon_glyph[0] != '\0');
+  if (!draw_list || (!has_text && !has_swatch && !has_icon)) {
     return;
   }
-  const char *begin = text.data();
-  const char *end = begin + text.size();
-  const ImVec2 text_size = ImGui::CalcTextSize(begin, end);
-  const float box_w = text_size.x + 8.0f;
-  const float box_h = text_size.y + 4.0f;
-  const ImVec2 text_pos = clampBadgePos(
+  const char *begin = has_text ? text.data() : nullptr;
+  const char *end = has_text ? (begin + text.size()) : nullptr;
+  const ImVec2 text_size =
+      has_text ? ImGui::CalcTextSize(begin, end) : ImVec2(0.0f, 0.0f);
+  const ImVec2 icon_size =
+      has_icon ? ImGui::CalcTextSize(icon_glyph) : ImVec2(0.0f, 0.0f);
+  constexpr float kSwatchPx = 18.0f;
+  const float pad_x = has_text ? 6.0f : 4.0f;
+  const float pad_y = has_text ? 4.0f : 2.0f;
+  constexpr float kGap = 5.0f;
+
+  float content_w = 0.0f;
+  float content_h = 0.0f;
+  auto appendItem = [&](float w, float h) {
+    if (content_w > 0.0f) {
+      content_w += kGap;
+    }
+    content_w += w;
+    content_h = std::max(content_h, h);
+  };
+  if (has_swatch) {
+    appendItem(kSwatchPx, kSwatchPx);
+  }
+  if (has_icon) {
+    appendItem(icon_size.x, icon_size.y);
+  }
+  if (has_text) {
+    appendItem(text_size.x, text_size.y);
+  }
+  const float box_w = content_w + pad_x * 2.0f;
+  const float box_h = content_h + pad_y * 2.0f;
+  const float offset = has_text ? 16.0f : 14.0f;
+  const ImVec2 pill_pos = clampBadgePos(
       camera.getViewportPos(), camera.getViewportSize(),
-      cursor_screen.x + 16.0f, cursor_screen.y + 16.0f, box_w, box_h,
+      cursor_screen.x + offset, cursor_screen.y + offset, box_w, box_h,
       cursor_screen.y - box_h - 10.0f);
-  const ImU32 color = IM_COL32((accent_color_argb >> 16) & 0xFFu,
-                               (accent_color_argb >> 8) & 0xFFu,
-                               accent_color_argb & 0xFFu,
-                               (accent_color_argb >> 24) & 0xFFu);
-  draw_list->AddRectFilled(
-      text_pos, ImVec2(text_pos.x + box_w, text_pos.y + box_h),
-      IM_COL32(0, 0, 0, 210), 2.0f);
-  draw_list->AddText(ImVec2(text_pos.x + 4.0f, text_pos.y + 2.0f), color,
-                     begin, end);
+  const ImVec2 pill_max(pill_pos.x + box_w, pill_pos.y + box_h);
+  const uint32_t r = (accent_color_argb >> 16) & 0xFFu;
+  const uint32_t g = (accent_color_argb >> 8) & 0xFFu;
+  const uint32_t b = accent_color_argb & 0xFFu;
+  const uint32_t a = (accent_color_argb >> 24) & 0xFFu;
+  const ImU32 accent = IM_COL32(r, g, b, a);
+
+  draw_list->AddRectFilled(pill_pos, pill_max, IM_COL32(18, 22, 28, 228), 4.0f);
+  draw_list->AddRect(pill_pos, pill_max, IM_COL32(r, g, b, 190), 4.0f, 0, 1.0f);
+
+  float cursor_x = pill_pos.x + pad_x;
+  const float mid_y = pill_pos.y + box_h * 0.5f;
+  if (has_swatch) {
+    const ImVec2 s0(std::floor(cursor_x), std::floor(mid_y - kSwatchPx * 0.5f));
+    const ImVec2 s1(s0.x + kSwatchPx, s0.y + kSwatchPx);
+    draw_list->AddImage(swatch_tex, s0, s1);
+    draw_list->AddRect(s0, s1, IM_COL32(255, 255, 255, 90), 1.0f, 0, 1.0f);
+    cursor_x += kSwatchPx + kGap;
+  }
+  if (has_icon) {
+    draw_list->AddText(
+        ImVec2(cursor_x, std::floor(mid_y - icon_size.y * 0.5f)),
+        IM_COL32(238, 244, 250, 255), icon_glyph);
+    cursor_x += icon_size.x + kGap;
+  }
+  if (has_text) {
+    draw_list->AddText(
+        ImVec2(cursor_x, std::floor(mid_y - text_size.y * 0.5f)), accent, begin,
+        end);
+  }
 }
 
 void SelectionOverlay::renderHoverTarget(

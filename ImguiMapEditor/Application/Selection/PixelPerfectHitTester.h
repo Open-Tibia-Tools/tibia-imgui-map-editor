@@ -84,7 +84,24 @@ private:
   Rendering::SpriteAlphaMaskCache *fallback_cache_ = nullptr;
   const SelectionPickContext &ctx_;
   Rendering::SpriteDimensionsResolver dims_{};
+  struct ItemSlot {
+    const Domain::Item *item = nullptr;
+    const Domain::ItemType *type = nullptr;
+    uint32_t stack_index = 0;
+    float elevation_before = 0.0f;
+    bool is_ground = false;
+  };
+  struct RawItem {
+    const Domain::Item *item = nullptr;
+    const Domain::ItemType *type = nullptr;
+    uint32_t stack_index = 0;
+  };
   mutable std::vector<Rendering::SpritePartRect> scratch_parts_;
+  mutable std::vector<ItemSlot> on_bottom_;
+  mutable std::vector<ItemSlot> common_items_;
+  mutable std::vector<ItemSlot> on_top_;
+  mutable std::vector<RawItem> raw_bottom_;
+  mutable std::vector<RawItem> raw_common_;
 };
 
 } // namespace AppLogic

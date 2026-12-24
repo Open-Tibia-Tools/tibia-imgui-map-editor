@@ -43,7 +43,7 @@ bool isBorderCandidate(const Domain::Item *item, const Brushes::BrushRegistry *r
 bool isOtherGroundBrushItem(const Brushes::BrushRegistry *registry, uint16_t sid,
                             const Brushes::GroundBrush *target_gb) {
   if (!registry) return false;
-  for (Brushes::IBrush *b : registry->getBrushesForItem(sid)) {
+  for (Brushes::IBrush *b : registry->getRegisteredBrushesForItem(sid)) {
     if (!b || b == target_gb || b->getType() != Brushes::BrushType::Ground) continue;
     const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
     if (!gb) continue;
@@ -57,7 +57,7 @@ bool isOtherGroundBrushItem(const Brushes::BrushRegistry *registry, uint16_t sid
 template <typename BrushT>
 const BrushT *findBrushForItem(const Brushes::BrushRegistry *registry, uint16_t item_id, Brushes::BrushType type) {
   if (!registry) return nullptr;
-  for (Brushes::IBrush *brush : registry->getBrushesForItem(item_id)) {
+  for (Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item_id)) {
     if (brush && brush->getType() == type) { if (const auto *typed = dynamic_cast<const BrushT *>(brush)) return typed; }
   }
   return nullptr;
@@ -330,7 +330,7 @@ bool MagicWandTargetResolver::tileHasWallOrDoor(
       return true;
     }
     if (!registry) continue;
-    for (Brushes::IBrush *brush : registry->getBrushesForItem(item->getServerId())) {
+    for (Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item->getServerId())) {
       if (brush && (brush->getType() == Brushes::BrushType::Wall ||
                     brush->getType() == Brushes::BrushType::Door)) {
         return true;
@@ -420,10 +420,12 @@ bool MagicWandTargetResolver::collectGroundBorderMatches(
     const Domain::Item *item = items[idx].get();
     if (!item) continue;
     const uint16_t sid = item->getServerId();
-    const bool name_match = isBorderCandidate(item, registry, client_data) &&
-                            !isOtherGroundBrushItem(registry, sid, target.ground_brush) &&
-                            nameMatchesTarget(target, getItemName(item, client_data));
-    if (target.ground_brush->isBorderItem(sid) || name_match ||
+    const bool direct_match = target.ground_brush->isBorderItem(sid);
+    const bool name_match =
+        !direct_match && isBorderCandidate(item, registry, client_data) &&
+        nameMatchesTarget(target, getItemName(item, client_data)) &&
+        !isOtherGroundBrushItem(registry, sid, target.ground_brush);
+    if (direct_match || name_match ||
         (vis_wall && visual_matcher->matchesItem(item, false)) ||
         (vis_ground && visual_matcher->matchesGroundBorderItem(item))) {
       out.push_back(SelectionEntry::forItem(pos, idx, sid));

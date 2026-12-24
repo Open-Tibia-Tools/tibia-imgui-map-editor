@@ -14,9 +14,8 @@ namespace MapEditor::Services::Preview {
  * Style for rendering preview items.
  */
 enum class PreviewStyle {
-  Ghost,   // Semi-transparent blue tint (default)
-  Outline, // Colored outline only
-  Tinted   // Custom color tint
+  Ghost,  // Semi-transparent blue tint (default for paint/paste/drag)
+  Outline // Colored outline only
 };
 
 /**

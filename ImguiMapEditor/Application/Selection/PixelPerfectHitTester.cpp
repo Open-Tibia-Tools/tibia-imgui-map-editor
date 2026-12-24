@@ -1,4 +1,5 @@
 #include "PixelPerfectHitTester.h"
+#include "Application/Selection/TilePartCollector.h"
 #include "Core/Config.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -22,25 +23,6 @@ namespace {
 
 constexpr int kFluidChebyshevRadius = 4;
 constexpr int kHangableChebyshevRadius = 2;
-
-Rendering::SpriteDimensionsResolver makeDimensionsResolver(
-    const Services::ClientDataService *client_data,
-    const Services::SpriteManager *sprite_manager,
-    const Rendering::SpriteAlphaMaskCache *fallback_cache) noexcept {
-  if (sprite_manager) {
-    return Rendering::SpriteDimensionsResolver::fromSpriteManager(
-        sprite_manager);
-  }
-  if (client_data && client_data->getSpriteSource()) {
-    return Rendering::SpriteDimensionsResolver::fromSpriteSource(
-        client_data->getSpriteSource().get());
-  }
-  if (fallback_cache) {
-    return Rendering::SpriteDimensionsResolver::fromAlphaMaskCache(
-        fallback_cache);
-  }
-  return {};
-}
 
 void computeUnionBounds(const std::vector<Rendering::SpritePartRect> &parts,
                         glm::vec2 &out_min_px, glm::vec2 &out_max_px) noexcept {
@@ -73,9 +55,14 @@ PixelPerfectHitTester::PixelPerfectHitTester(
     const SelectionPickContext &ctx)
     : client_data_(client_data), sprite_manager_(sprite_manager),
       fallback_cache_(fallback_cache), ctx_(ctx),
-      dims_(makeDimensionsResolver(client_data, sprite_manager,
-                                   fallback_cache)) {
+      dims_(TilePartCollector::makeDimsResolver(client_data, sprite_manager,
+                                                fallback_cache)) {
   scratch_parts_.reserve(16);
+  on_bottom_.reserve(16);
+  common_items_.reserve(16);
+  on_top_.reserve(8);
+  raw_bottom_.reserve(16);
+  raw_common_.reserve(16);
 }
 
 const Domain::ItemType *
@@ -98,20 +85,7 @@ PixelPerfectHitTester::resolveItemType(const Domain::Item *item) const {
 
 bool PixelPerfectHitTester::isBlockingMultiTileCommon(
     const Domain::ItemType *type) const {
-  if (!type || type->isGround() || type->isOnBottom() || type->isOnTop() ||
-      !type->isBlocking() || type->isLyingObject()) {
-    return false;
-  }
-  if (type->width > 1 || type->height > 1) {
-    return true;
-  }
-  for (uint32_t sid : type->sprite_ids) {
-    if (sid != 0) {
-      const auto [pw, ph] = dims_.resolve(sid);
-      return pw > 32u || ph > 32u;
-    }
-  }
-  return false;
+  return TilePartCollector::isBlockingMultiTileCommon(type, dims_);
 }
 
 bool PixelPerfectHitTester::isSpritePixelOpaque(uint32_t sprite_id, int px,
@@ -163,6 +137,8 @@ bool PixelPerfectHitTester::hitTestParts(
     const std::vector<Rendering::SpritePartRect> &parts,
     const glm::vec2 &local_px, int chebyshev_radius, glm::vec2 &out_min_px,
     glm::vec2 &out_max_px) const {
+  auto *cache =
+      sprite_manager_ ? &sprite_manager_->getAlphaMaskCache() : fallback_cache_;
   for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
     const auto &part = *it;
     if (part.spriteId == 0 || part.texW == 0 || part.texH == 0) {
@@ -178,6 +154,18 @@ bool PixelPerfectHitTester::hitTestParts(
       continue;
     }
 
+    if (cache) {
+      auto view = cache->getMaskView(part.spriteId);
+      if (view.isValid()) {
+        if ((chebyshev_radius > 0)
+                ? view.isOpaqueInRadius(px, py, chebyshev_radius)
+                : view.isOpaque(px, py)) {
+          computeUnionBounds(parts, out_min_px, out_max_px);
+          return true;
+        }
+        continue;
+      }
+    }
     if (isSpritePixelOpaque(part.spriteId, px, py, chebyshev_radius)) {
       computeUnionBounds(parts, out_min_px, out_max_px);
       return true;
@@ -198,6 +186,14 @@ bool PixelPerfectHitTester::hitTestItem(
 
   const float clamped_elev =
       std::clamp(elevation, 0.0f, Config::Rendering::MAX_TILE_ELEVATION);
+
+  // Conservative bbox rejection reusing TilePartCollector::mayItemOverlapAabb.
+  if (item_type && !item_type->sprite_ids.empty() &&
+      !TilePartCollector::mayItemOverlapAabb(
+          item_type, 0.0f, 0.0f, clamped_elev, local_px.x, local_px.y,
+          local_px.x, local_px.y, &dims_, 4.0f)) {
+    return false;
+  }
 
   if (!item_type || item_type->sprite_ids.empty()) {
     scratch_parts_.clear();
@@ -325,24 +321,15 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
 
   bool hook_south = false;
   bool hook_east = false;
-
-  struct ItemSlot {
-    const Domain::Item *item = nullptr;
-    const Domain::ItemType *type = nullptr;
-    uint32_t stack_index = 0;
-    float elevation_before = 0.0f;
-    bool is_ground = false;
-  };
-
-  std::vector<ItemSlot> on_bottom;
-  std::vector<ItemSlot> common_items;
-  std::vector<ItemSlot> on_top;
   bool has_blocking_multi = false;
 
+  on_bottom_.clear();
+  common_items_.clear();
+  on_top_.clear();
+  raw_bottom_.clear();
+  raw_common_.clear();
+
   const auto &items = tile->getItems();
-  on_bottom.reserve(items.size());
-  common_items.reserve(items.size());
-  on_top.reserve(items.size());
 
   Rendering::ResolvedTileHooks hooks;
   const Domain::Item *ground = tile->hasGround() ? tile->getGround() : nullptr;
@@ -357,17 +344,6 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     }
   }
 
-  // Pass 1: partition items and gather tile hook flags matching TileRendererDiagonal.
-  struct RawItem {
-    const Domain::Item *item = nullptr;
-    const Domain::ItemType *type = nullptr;
-    uint32_t stack_index = 0;
-  };
-  std::vector<RawItem> raw_bottom;
-  std::vector<RawItem> raw_common;
-  raw_bottom.reserve(items.size());
-  raw_common.reserve(items.size());
-
   for (uint32_t idx = 0; idx < static_cast<uint32_t>(items.size()); ++idx) {
     const Domain::Item *item = items[idx].get();
     if (!item) {
@@ -376,11 +352,11 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     const Domain::ItemType *type = resolveItemType(item);
     hooks.accumulate(type, item->getServerId(), client_data_);
     if (type && type->isOnTop()) {
-      on_top.push_back({item, type, idx, 0.0f, false});
+      on_top_.push_back({item, type, idx, 0.0f, false});
     } else if (type && type->isOnBottom()) {
-      raw_bottom.push_back({item, type, idx});
+      raw_bottom_.push_back({item, type, idx});
     } else {
-      raw_common.push_back({item, type, idx});
+      raw_common_.push_back({item, type, idx});
     }
   }
   hooks.finalize();
@@ -395,9 +371,9 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
         accumulated_elevation + static_cast<float>(ground_type->elevation));
   }
 
-  for (const auto &rb : raw_bottom) {
+  for (const auto &rb : raw_bottom_) {
     const float elev = std::min(accumulated_elevation, kMaxElev);
-    on_bottom.push_back({rb.item, rb.type, rb.stack_index, elev, false});
+    on_bottom_.push_back({rb.item, rb.type, rb.stack_index, elev, false});
     if (rb.type && rb.type->hasElevation()) {
       accumulated_elevation = std::min(
           kMaxElev,
@@ -407,7 +383,7 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
 
   if (ground && ground_in_stage_d) {
     const float elev = std::min(accumulated_elevation, kMaxElev);
-    common_items.push_back({ground, ground_type, 0u, elev, true});
+    common_items_.push_back({ground, ground_type, 0u, elev, true});
     has_blocking_multi = true;
     if (ground_type && ground_type->hasElevation()) {
       accumulated_elevation = std::min(
@@ -416,9 +392,9 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     }
   }
 
-  for (const auto &rc : raw_common) {
+  for (const auto &rc : raw_common_) {
     const float elev = std::min(accumulated_elevation, kMaxElev);
-    common_items.push_back({rc.item, rc.type, rc.stack_index, elev, false});
+    common_items_.push_back({rc.item, rc.type, rc.stack_index, elev, false});
     if (isBlockingMultiTileCommon(rc.type)) {
       has_blocking_multi = true;
     }
@@ -451,9 +427,9 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     return HoverTargetInfo::invalid();
   };
 
-  if (auto hit = testItemListReverse(on_top); hit.isValid()) return hit;
+  if (auto hit = testItemListReverse(on_top_); hit.isValid()) return hit;
   if (defer_common) {
-    if (auto hit = testItemListReverse(common_items); hit.isValid()) return hit;
+    if (auto hit = testItemListReverse(common_items_); hit.isValid()) return hit;
   }
   if (show_creatures && tile->hasCreature() &&
       hitTestCreature(tile->getCreature(), pos, local_px, creature_elevation,
@@ -461,9 +437,9 @@ HoverTargetInfo PixelPerfectHitTester::findHitOnTile(
     return HoverTargetInfo{SelectionEntry::forCreature(pos), min_px, max_px};
   }
   if (!defer_common) {
-    if (auto hit = testItemListReverse(common_items); hit.isValid()) return hit;
+    if (auto hit = testItemListReverse(common_items_); hit.isValid()) return hit;
   }
-  if (auto hit = testItemListReverse(on_bottom); hit.isValid()) return hit;
+  if (auto hit = testItemListReverse(on_bottom_); hit.isValid()) return hit;
   if (show_spawns && is_origin_tile && tile->hasSpawn() &&
       local_px.x >= 0.0f && local_px.x < Config::Rendering::TILE_SIZE &&
       local_px.y >= 0.0f && local_px.y < Config::Rendering::TILE_SIZE) {

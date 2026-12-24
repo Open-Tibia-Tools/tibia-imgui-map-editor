@@ -2,6 +2,7 @@
 #include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/MagicWandVisualMatcher.h"
 #include "Core/Config.h"
+#include "Services/Map/Fill/FillRegionUtils.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/SelectionSettings.h"
@@ -421,24 +422,7 @@ void collectNeighbourMatches(const Domain::ChunkedMap &map, const MagicWandTarge
 
 Bounds MagicWandMatcher::clampBounds(const Domain::ChunkedMap &map,
                                      const Bounds &raw) noexcept {
-  if (raw.min_x == 0 && raw.max_x == -1 && raw.min_y == 0 && raw.max_y == -1) {
-    return raw;
-  }
-  Bounds b{std::min(raw.min_x, raw.max_x), std::min(raw.min_y, raw.max_y),
-           std::max(raw.min_x, raw.max_x), std::max(raw.min_y, raw.max_y)};
-  const int32_t max_map_x =
-      map.getWidth() > 0 ? static_cast<int32_t>(map.getWidth()) - 1 : -1;
-  const int32_t max_map_y =
-      map.getHeight() > 0 ? static_cast<int32_t>(map.getHeight()) - 1 : -1;
-  if (b.max_x < 0 || b.max_y < 0 || (max_map_x >= 0 && b.min_x > max_map_x) ||
-      (max_map_y >= 0 && b.min_y > max_map_y)) {
-    return Bounds{0, 0, -1, -1};
-  }
-  b.min_x = max_map_x >= 0 ? std::clamp(b.min_x, 0, max_map_x) : std::max(b.min_x, 0);
-  b.max_x = max_map_x >= 0 ? std::clamp(b.max_x, 0, max_map_x) : std::max(b.max_x, 0);
-  b.min_y = max_map_y >= 0 ? std::clamp(b.min_y, 0, max_map_y) : std::max(b.min_y, 0);
-  b.max_y = max_map_y >= 0 ? std::clamp(b.max_y, 0, max_map_y) : std::max(b.max_y, 0);
-  return b;
+  return Services::Map::Fill::clampViewportBounds(map, raw);
 }
 
 MagicWandTarget MagicWandMatcher::collectMatches(
