@@ -377,25 +377,26 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
     return;
   }
 
-  size_t spriteTileCount = 0;
+  size_t coveredTileCount = 0;
   for (const auto &tile : tiles) {
     const int32_t worldZ =
         static_cast<int32_t>(anchorWorldPos.z) + tile.relativePosition.z;
     if (worldZ < Config::Map::MIN_FLOOR || worldZ > Config::Map::MAX_FLOOR) {
       continue;
     }
-    if (!tile.items.empty() || tile.creature_name.has_value()) {
-      ++spriteTileCount;
-      if (spriteTileCount > kMaxOccluderPreviewTiles) {
+    if (!tile.items.empty() || tile.creature_name.has_value() ||
+        tile.is_erase_preview) {
+      ++coveredTileCount;
+      if (coveredTileCount > kMaxOccluderPreviewTiles) {
         return;
       }
     }
   }
-  if (spriteTileCount == 0) {
+  if (coveredTileCount == 0) {
     return;
   }
 
-  scratch.ensureTableCapacities(tiles.size(), spriteTileCount * 4);
+  scratch.ensureTableCapacities(tiles.size(), coveredTileCount * 4);
   constexpr int32_t kMaxElev =
       static_cast<int32_t>(Config::Rendering::MAX_TILE_ELEVATION);
 
@@ -410,7 +411,8 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
     const int16_t pz = static_cast<int16_t>(worldZ);
     scratch.markPreviewTile(px, py, pz);
 
-    if (tile.items.empty() && !tile.creature_name.has_value()) {
+    if (tile.items.empty() && !tile.creature_name.has_value() &&
+        !tile.is_erase_preview) {
       continue;
     }
 

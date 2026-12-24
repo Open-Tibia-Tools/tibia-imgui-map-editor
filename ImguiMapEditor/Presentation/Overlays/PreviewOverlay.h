@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Config.h"
+#include "Core/FloorVisibilityMode.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/OutfitOverlay.h"
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
@@ -52,19 +53,14 @@ public:
     return show_special_tiles_;
   }
 
+  void setShowAllFloors(bool show) noexcept { show_all_floors_ = show; }
+
+  void setFloorVisibilityMode(Core::FloorVisibilityMode mode) noexcept {
+    floor_visibility_mode_ = mode;
+  }
+
   /**
    * Render all preview tiles.
-   * @param drawList ImGui draw list to render to
-   * @param clientData For item type lookup
-   * @param spriteManager For sprite textures
-   * @param tiles Preview tiles to render (relative positions)
-   * @param anchorWorldPos World position of anchor (cursor tile)
-   * @param cameraPos Camera center position
-   * @param viewportPos Screen position of viewport
-   * @param viewportSize Size of viewport in pixels
-   * @param zoom Current zoom level
-   * @param style Optional rendering style
-   * @param map For wall hook detection
    */
   void render(ImDrawList *drawList, Services::ClientDataService *clientData,
               Services::SpriteManager *spriteManager,
@@ -88,6 +84,25 @@ public:
   };
 
 private:
+  static constexpr ImU32 kInvalidTileTint = IM_COL32(255, 64, 64, 160);
+
+  [[nodiscard]] static constexpr ImU32 resolveTileTintU32(
+      const Services::Preview::PreviewTileData &tile,
+      ImU32 baseTint) noexcept {
+    if (tile.is_invalid) {
+      return kInvalidTileTint;
+    }
+    return tile.is_erase_preview ? IM_COL32_WHITE : baseTint;
+  }
+
+  [[nodiscard]] static glm::vec4 unpackImU32Tint(ImU32 color) noexcept {
+    return glm::vec4(
+        static_cast<float>((color >> IM_COL32_R_SHIFT) & 0xFFu) / 255.0f,
+        static_cast<float>((color >> IM_COL32_G_SHIFT) & 0xFFu) / 255.0f,
+        static_cast<float>((color >> IM_COL32_B_SHIFT) & 0xFFu) / 255.0f,
+        static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f);
+  }
+
   [[nodiscard]] static int
   classifyItemLayer(const Domain::ItemType *type) noexcept;
 
@@ -98,6 +113,7 @@ private:
       const AnimationTicks *animTicks, bool animateItems,
       bool previewHookSouth, bool previewHookEast, uint8_t previewWallFallback,
       bool replaceMapHooks);
+
   void renderTileSprites(ImDrawList *drawList,
                          Services::ClientDataService *clientData,
                          Services::SpriteManager *spriteManager,
@@ -143,22 +159,13 @@ private:
                   bool replaceMapHooks = false,
                   const Domain::ItemType *preResolvedType = nullptr);
 
-  /**
-   * Convert tile position to screen coordinates.
-   */
   glm::vec2 tileToScreen(const Domain::Position &pos, int currentFloor,
                          const glm::vec2 &cameraPos,
                          const glm::vec2 &viewportPos,
                          const glm::vec2 &viewportSize, float zoom) const;
 
-  /**
-   * Get tint color for preview style.
-   */
   static ImU32 getStyleColor(Services::Preview::PreviewStyle style);
 
-  /**
-   * Check if tile is within viewport bounds.
-   */
   bool isInViewport(const glm::vec2 &screenPos, const glm::vec2 &viewportPos,
                     const glm::vec2 &viewportSize, float tileSizePx) const;
 
@@ -180,6 +187,13 @@ private:
     Domain::Position worldPos{};
   };
 
+  struct CachedEraseSpan {
+    int32_t z = 0;
+    int32_t y = 0;
+    int32_t x0 = 0;
+    int32_t x1 = 0;
+  };
+
   struct CachedZoneSpan {
     int32_t z = 0;
     int32_t y = 0;
@@ -199,6 +213,30 @@ private:
     bool is_invalid = false;
   };
 
+  void resetFrameCaches();
+  void rebuildFrameCache(
+      const std::vector<Services::Preview::PreviewTileData> &tiles,
+      const Domain::Position &anchorWorldPos, int viewFloor,
+      const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
+      uint32_t mapRev, uint64_t previewRevision);
+  void rebuildEraseMaskSpans(
+      const std::vector<Services::Preview::PreviewTileData> &tiles,
+      const Domain::Position &anchorWorldPos, int viewFloor,
+      const Domain::ChunkedMap *map);
+  void renderEraseMaskPass(ImDrawList *drawList,
+                           const Domain::Position &anchorWorldPos,
+                           int viewFloor, const glm::vec2 &cameraPos,
+                           const glm::vec2 &viewportPos,
+                           const glm::vec2 &viewportSize, float zoom,
+                           float tileSizePx) const;
+  void renderZoneAndOverlayPasses(
+      ImDrawList *drawList,
+      const std::vector<Services::Preview::PreviewTileData> &tiles,
+      const Domain::Position &anchorWorldPos, int viewFloor,
+      const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+      const glm::vec2 &viewportSize, float zoom, float tileSizePx,
+      ImU32 tintColor, bool drawOutlineBorder, bool skipSpritesForLod);
+
   void rebuildPass2Caches(
       const std::vector<Services::Preview::PreviewTileData> &tiles,
       bool drawOutlineBorder);
@@ -217,6 +255,35 @@ private:
                         float thickness) const;
   static void mergeCollinearEdges(std::vector<CachedEdgeSegment> &edges);
 
+  void emitOccluderEntryToAtlas(
+      const RenderEntry &entry, const glm::vec2 &tileBasePx,
+      Services::ClientDataService *clientData,
+      Services::SpriteManager *spriteManager, const Domain::ChunkedMap *map,
+      const AnimationTicks *animTicks, bool animateItems, bool &pending);
+  void emitPreviewTileEntryToAtlas(
+      const RenderEntry &entry, const Services::Preview::PreviewTileData &tile,
+      const glm::vec2 &tileBasePx, ImU32 baseTintU,
+      Services::ClientDataService *clientData,
+      Services::SpriteManager *spriteManager, const Domain::ChunkedMap *map,
+      const AnimationTicks *animTicks, bool animateItems, bool &pending);
+  void rebuildAtlasInstances(
+      Services::ClientDataService *clientData,
+      Services::SpriteManager *spriteManager,
+      const std::vector<Services::Preview::PreviewTileData> &tiles,
+      const Domain::Position &anchorWorldPos, int viewFloor,
+      Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
+      const AnimationTicks *animTicks, bool animateItems, uint32_t mapRev,
+      uint64_t atlasVer, uint64_t sprGen, size_t sprCount, int64_t animBucket,
+      uint64_t previewRevision);
+  void renderDeferredAtlasOverlays(
+      ImDrawList *drawList, Services::ClientDataService *clientData,
+      Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
+      const std::vector<Services::Preview::PreviewTileData> &tiles,
+      const Domain::Position &anchorWorldPos, int viewFloor,
+      const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+      const glm::vec2 &viewportSize, float zoom,
+      Services::Preview::PreviewStyle style, const AnimationTicks *animTicks,
+      bool animateCreatures);
   bool tryRenderSpritesAtlasBatch(
       ImDrawList *drawList, Services::ClientDataService *clientData,
       Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
@@ -243,6 +310,8 @@ private:
   // Reusable buffers for zero-allocation diagonal tile sorting & O(1) lookups.
   std::vector<RenderEntry> render_entries_;
   std::vector<TileLookupSlot> tile_lookup_;
+  std::vector<CachedEraseSpan> cached_erase_spans_;
+  std::vector<CachedEraseSpan> erase_span_scratch_;
   std::vector<CachedZoneSpan> cached_zone_spans_;
   std::vector<CachedEdgeSegment> cached_zone_edges_;
   std::vector<CachedEdgeSegment> cached_outline_edges_;
@@ -250,6 +319,7 @@ private:
   std::vector<CachedZoneSpan> span_sort_scratch_;
   Services::Preview::PreviewOcclusionScratch occlusion_scratch_;
   uint32_t lookup_gen_ = 0;
+  size_t cached_erase_tile_count_ = 0;
   bool has_cached_frame_ = false;
   uint64_t cached_preview_revision_ = 0;
   const Services::Preview::PreviewTileData *cached_tiles_ptr_ = nullptr;
@@ -259,6 +329,10 @@ private:
   uint32_t cached_map_revision_ = 0;
   const Services::ClientDataService *cached_client_data_ = nullptr;
   const Services::TechnicalItemRegistry *cached_tech_items_ = nullptr;
+  int cached_view_floor_ = -1;
+  bool cached_show_all_floors_ = true;
+  Core::FloorVisibilityMode cached_floor_visibility_mode_ =
+      Core::FloorVisibilityMode::ClientVisible;
   struct DeferredPreviewIndicator {
     Domain::Position worldPos{};
     Core::TileIndicatorType type = Core::TileIndicatorType::None;
@@ -294,6 +368,9 @@ private:
   std::vector<AtlasCallbackPayload> atlas_cb_payloads_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   bool show_special_tiles_ = true;
+  bool show_all_floors_ = true;
+  Core::FloorVisibilityMode floor_visibility_mode_ =
+      Core::FloorVisibilityMode::ClientVisible;
 };
 
 } // namespace MapEditor::Rendering

@@ -34,6 +34,23 @@ namespace {
   return static_cast<size_t>(k);
 }
 
+[[nodiscard]] bool hasVisibleLowerFloor(const Domain::ChunkedMap &map,
+                                        const Domain::Position &worldPos,
+                                        int viewFloor, int startZ) noexcept {
+  const float tileOffset = FloorIterator::getFloorOffset(viewFloor, worldPos.z);
+  for (int lz = worldPos.z + 1; lz <= startZ; ++lz) {
+    const float lowerOffset = FloorIterator::getFloorOffset(viewFloor, lz);
+    const int32_t shift = static_cast<int32_t>(
+        std::lround((lowerOffset - tileOffset) / Config::Rendering::TILE_SIZE));
+    const Domain::Tile *below = map.getTile(
+        worldPos.x + shift, worldPos.y + shift, static_cast<int16_t>(lz));
+    if (below && !below->isEmpty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 void PreviewOverlay::rebuildTileLookup(
@@ -217,6 +234,62 @@ void PreviewOverlay::rebuildSpecialOverlays(
   }
 }
 
+void PreviewOverlay::rebuildEraseMaskSpans(
+    const std::vector<Services::Preview::PreviewTileData> &tiles,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    const Domain::ChunkedMap *map) {
+  cached_erase_spans_.clear();
+  erase_span_scratch_.clear();
+  cached_erase_tile_count_ = 0;
+
+  const FloorRange floorRange = FloorIterator::calculateRangeWithToggle(
+      viewFloor, show_all_floors_, floor_visibility_mode_);
+  for (const auto &tile : tiles) {
+    if (!tile.is_erase_preview) {
+      continue;
+    }
+    const auto &r = tile.relativePosition;
+    const Domain::Position worldPos{
+        anchorWorldPos.x + r.x, anchorWorldPos.y + r.y,
+        static_cast<int16_t>(anchorWorldPos.z + r.z)};
+    if (worldPos.z < Config::Map::MIN_FLOOR ||
+        worldPos.z > Config::Map::MAX_FLOOR) {
+      continue;
+    }
+    ++cached_erase_tile_count_;
+    if (show_all_floors_ && map && worldPos.z < floorRange.start_z &&
+        hasVisibleLowerFloor(*map, worldPos, viewFloor, floorRange.start_z)) {
+      continue;
+    }
+    erase_span_scratch_.push_back({r.z, r.y, r.x, r.x});
+  }
+  if (erase_span_scratch_.empty()) {
+    return;
+  }
+
+  std::sort(erase_span_scratch_.begin(), erase_span_scratch_.end(),
+            [](const CachedEraseSpan &a, const CachedEraseSpan &b) {
+              if (a.z != b.z) return a.z < b.z;
+              if (a.y != b.y) return a.y < b.y;
+              return a.x0 < b.x0;
+            });
+  for (const auto &cell : erase_span_scratch_) {
+    if (!cached_erase_spans_.empty()) {
+      auto &back = cached_erase_spans_.back();
+      if (back.z == cell.z && back.y == cell.y) {
+        if (cell.x0 == back.x1) {
+          continue;
+        }
+        if (cell.x0 == back.x1 + 1) {
+          back.x1 = cell.x1;
+          continue;
+        }
+      }
+    }
+    cached_erase_spans_.push_back(cell);
+  }
+}
+
 void PreviewOverlay::mergeCollinearEdges(
     std::vector<CachedEdgeSegment> &edges) {
   std::sort(edges.begin(), edges.end(),
@@ -251,46 +324,6 @@ void PreviewOverlay::mergeCollinearEdges(
     edges[w++] = cur;
   }
   edges.resize(w);
-}
-
-void PreviewOverlay::drawEdgeSegments(
-    ImDrawList *drawList, const std::vector<CachedEdgeSegment> &edges,
-    const Domain::Position &anchorWorldPos, int viewFloor,
-    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-    const glm::vec2 &viewportSize, float zoom, bool useZoneColor,
-    ImU32 fallbackColor, float thickness) const {
-  const float vpMaxX = viewportPos.x + viewportSize.x;
-  const float vpMaxY = viewportPos.y + viewportSize.y;
-  for (const auto &e : edges) {
-    const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + e.z);
-    if (wz < 0 || wz > 15) {
-      continue;
-    }
-    const glm::vec2 p0 = tileToScreen(
-        {anchorWorldPos.x + e.x0, anchorWorldPos.y + e.y0, wz}, viewFloor,
-        cameraPos, viewportPos, viewportSize, zoom);
-    const glm::vec2 p1 = tileToScreen(
-        {anchorWorldPos.x + e.x1, anchorWorldPos.y + e.y1, wz}, viewFloor,
-        cameraPos, viewportPos, viewportSize, zoom);
-    if (std::max(p0.x, p1.x) < viewportPos.x ||
-        std::min(p0.x, p1.x) > vpMaxX ||
-        std::max(p0.y, p1.y) < viewportPos.y ||
-        std::min(p0.y, p1.y) > vpMaxY) {
-      continue;
-    }
-    ImU32 lineCol = fallbackColor;
-    if (useZoneColor) {
-      lineCol = e.is_invalid
-                    ? IM_COL32(255, 64, 64, 220)
-                    : IM_COL32((e.zone_color >> 16) & 0xFFu,
-                               (e.zone_color >> 8) & 0xFFu,
-                               e.zone_color & 0xFFu, 220);
-    } else if (e.is_invalid) {
-      lineCol = IM_COL32(255, 64, 64, 160);
-    }
-    drawList->AddLine(ImVec2(p0.x, p0.y), ImVec2(p1.x, p1.y), lineCol,
-                      thickness);
-  }
 }
 
 void PreviewOverlay::ensurePass2ZoneGeometryBuilt(
@@ -388,6 +421,78 @@ void PreviewOverlay::rebuildPass2Caches(
   }
 }
 
+void PreviewOverlay::resetFrameCaches() {
+  has_cached_frame_ = false;
+  atlas_cache_valid_ = false;
+  pass2_spans_built_ = false;
+  pass2_outline_built_ = false;
+  has_any_zone_ = false;
+  cached_erase_tile_count_ = 0;
+  occlusion_scratch_.occluders.clear();
+  cached_erase_spans_.clear();
+  cached_zone_spans_.clear();
+  cached_zone_edges_.clear();
+  cached_outline_edges_.clear();
+  cached_special_overlay_indices_.clear();
+}
+
+void PreviewOverlay::rebuildFrameCache(
+    const std::vector<Services::Preview::PreviewTileData> &tiles,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    const Domain::ChunkedMap *map, Services::ClientDataService *clientData,
+    uint32_t mapRev, uint64_t previewRevision) {
+  rebuildSpecialOverlays(tiles);
+  rebuildEraseMaskSpans(tiles, anchorWorldPos, viewFloor, map);
+  Services::Preview::collectPreviewSeOccluders(
+      tiles, anchorWorldPos, map, clientData, occlusion_scratch_,
+      technical_items_);
+
+  render_entries_.clear();
+  render_entries_.reserve(tiles.size() + occlusion_scratch_.occluders.size());
+  for (size_t i = 0; i < tiles.size(); ++i) {
+    const auto &tile = tiles[i];
+    if (tile.items.empty() && !tile.creature_name.has_value()) {
+      continue;
+    }
+    const Domain::Position worldPos{
+        anchorWorldPos.x + tile.relativePosition.x,
+        anchorWorldPos.y + tile.relativePosition.y,
+        static_cast<int16_t>(anchorWorldPos.z + tile.relativePosition.z)};
+    if (worldPos.z < 0 || worldPos.z > 15) {
+      continue;
+    }
+    render_entries_.push_back(RenderEntry{false, i, worldPos});
+  }
+  for (size_t i = 0; i < occlusion_scratch_.occluders.size(); ++i) {
+    const auto &occ = occlusion_scratch_.occluders[i];
+    if (occ.tile && occ.worldPos.z >= 0 && occ.worldPos.z <= 15) {
+      render_entries_.push_back(RenderEntry{true, i, occ.worldPos});
+    }
+  }
+  std::sort(render_entries_.begin(), render_entries_.end(),
+            [](const RenderEntry &a, const RenderEntry &b) {
+              if (a.worldPos.z != b.worldPos.z) return a.worldPos.z > b.worldPos.z;
+              const int32_t da = a.worldPos.x + a.worldPos.y;
+              const int32_t db = b.worldPos.x + b.worldPos.y;
+              if (da != db) return da < db;
+              if (a.worldPos.x != b.worldPos.x) return a.worldPos.x < b.worldPos.x;
+              return a.isOccluder < b.isOccluder;
+            });
+
+  has_cached_frame_ = (previewRevision != 0);
+  cached_preview_revision_ = previewRevision;
+  cached_tiles_ptr_ = tiles.data();
+  cached_tiles_size_ = tiles.size();
+  cached_anchor_ = anchorWorldPos;
+  cached_map_ = map;
+  cached_map_revision_ = mapRev;
+  cached_client_data_ = clientData;
+  cached_tech_items_ = technical_items_;
+  cached_view_floor_ = viewFloor;
+  cached_show_all_floors_ = show_all_floors_;
+  cached_floor_visibility_mode_ = floor_visibility_mode_;
+}
+
 void PreviewOverlay::render(
     ImDrawList *drawList, Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
@@ -402,16 +507,7 @@ void PreviewOverlay::render(
     return;
   }
   if (tiles.empty()) {
-    has_cached_frame_ = false;
-    atlas_cache_valid_ = false;
-    pass2_spans_built_ = false;
-    pass2_outline_built_ = false;
-    has_any_zone_ = false;
-    occlusion_scratch_.occluders.clear();
-    cached_zone_spans_.clear();
-    cached_zone_edges_.clear();
-    cached_outline_edges_.clear();
-    cached_special_overlay_indices_.clear();
+    resetFrameCaches();
     return;
   }
 
@@ -420,7 +516,6 @@ void PreviewOverlay::render(
   const ImU32 tintColor = getStyleColor(style);
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const bool drawOutlineBorder = style == Services::Preview::PreviewStyle::Outline;
-  const float outlineThickness = std::max(1.0f, zoom * 1.5f);
 
   const uint32_t mapRev = map ? map->getRevision() : 0u;
   const bool cacheHit =
@@ -429,132 +524,62 @@ void PreviewOverlay::render(
       cached_tiles_ptr_ == tiles.data() && cached_tiles_size_ == tiles.size() &&
       cached_anchor_ == anchorWorldPos && cached_map_ == map &&
       cached_map_revision_ == mapRev && cached_client_data_ == clientData &&
-      cached_tech_items_ == technical_items_;
+      cached_tech_items_ == technical_items_ &&
+      cached_view_floor_ == viewFloor &&
+      cached_show_all_floors_ == show_all_floors_ &&
+      cached_floor_visibility_mode_ == floor_visibility_mode_;
   if (!cacheHit) {
-    rebuildSpecialOverlays(tiles);
-    Services::Preview::collectPreviewSeOccluders(
-        tiles, anchorWorldPos, map, clientData, occlusion_scratch_,
-        technical_items_);
+    rebuildFrameCache(tiles, anchorWorldPos, viewFloor, map, clientData, mapRev,
+                      previewRevision);
+  }
 
-    render_entries_.clear();
-    render_entries_.reserve(tiles.size() + occlusion_scratch_.occluders.size());
-    for (size_t i = 0; i < tiles.size(); ++i) {
-      const auto &tile = tiles[i];
-      if (tile.items.empty() && !tile.creature_name.has_value()) {
-        continue;
-      }
-      const Domain::Position worldPos{
-          anchorWorldPos.x + tile.relativePosition.x,
-          anchorWorldPos.y + tile.relativePosition.y,
-          static_cast<int16_t>(anchorWorldPos.z + tile.relativePosition.z)};
-      if (worldPos.z < 0 || worldPos.z > 15) {
-        continue;
-      }
-      render_entries_.push_back(RenderEntry{false, i, worldPos});
-    }
-    for (size_t i = 0; i < occlusion_scratch_.occluders.size(); ++i) {
-      const auto &occ = occlusion_scratch_.occluders[i];
-      if (occ.tile && occ.worldPos.z >= 0 && occ.worldPos.z <= 15) {
-        render_entries_.push_back(RenderEntry{true, i, occ.worldPos});
-      }
-    }
-    std::sort(render_entries_.begin(), render_entries_.end(),
-              [](const RenderEntry &a, const RenderEntry &b) {
-                if (a.worldPos.z != b.worldPos.z) return a.worldPos.z > b.worldPos.z;
-                const int32_t da = a.worldPos.x + a.worldPos.y;
-                const int32_t db = b.worldPos.x + b.worldPos.y;
-                if (da != db) return da < db;
-                if (a.worldPos.x != b.worldPos.x) return a.worldPos.x < b.worldPos.x;
-                return a.isOccluder < b.isOccluder;
-              });
+  // Zoomed-out large tinted fills render merged spans instead of thousands of draw calls.
+  const bool skipSpritesForLod =
+      has_any_zone_ && tileSizePx < 12.0f &&
+      (render_entries_.size() > 512u || cached_erase_tile_count_ > 512u);
 
-    has_cached_frame_ = (previewRevision != 0);
-    cached_preview_revision_ = previewRevision;
-    cached_tiles_ptr_ = tiles.data();
-    cached_tiles_size_ = tiles.size();
-    cached_anchor_ = anchorWorldPos;
-    cached_map_ = map;
-    cached_map_revision_ = mapRev;
-    cached_client_data_ = clientData;
-    cached_tech_items_ = technical_items_;
+  // Pass 0: Cached merged horizontal erase masks (skipping visible lower floors).
+  if (!skipSpritesForLod) {
+    renderEraseMaskPass(drawList, anchorWorldPos, viewFloor, cameraPos,
+                        viewportPos, viewportSize, zoom, tileSizePx);
   }
 
   // Pass 1: World-space sprites interleaved with untouched SE 2.5D occluders.
-  // Zoomed-out large tinted fills render merged spans instead of thousands of draw calls.
-  const bool skipSpritesForLod =
-      has_any_zone_ && tileSizePx < 12.0f && render_entries_.size() > 512u;
   if (!skipSpritesForLod && !render_entries_.empty()) {
-    if (!tryRenderSpritesAtlasBatch(drawList, clientData, spriteManager, spriteCache, tiles,
+    if (!tryRenderSpritesAtlasBatch(
+            drawList, clientData, spriteManager, spriteCache, tiles,
             anchorWorldPos, viewFloor, cameraPos, viewportPos, viewportSize,
-            zoom, style, map, animTicks, animateItems, animateCreatures, previewRevision, !cacheHit)) {
+            zoom, style, map, animTicks, animateItems, animateCreatures,
+            previewRevision, !cacheHit)) {
       for (const auto &entry : render_entries_) {
-        const glm::vec2 screenPos = tileToScreen(entry.worldPos, viewFloor, cameraPos, viewportPos, viewportSize, zoom);
-        if (!isInViewport(screenPos, viewportPos, viewportSize, tileSizePx * 3.0f)) continue;
+        const glm::vec2 screenPos = tileToScreen(
+            entry.worldPos, viewFloor, cameraPos, viewportPos, viewportSize,
+            zoom);
+        if (!isInViewport(screenPos, viewportPos, viewportSize,
+                          tileSizePx * 3.0f)) {
+          continue;
+        }
         if (entry.isOccluder) {
           const auto &occ = occlusion_scratch_.occluders[entry.index];
-          renderOccluderTile(drawList, clientData, spriteCache, *occ.tile, occ.worldPos, viewFloor, cameraPos, viewportPos, viewportSize, zoom, map, animTicks, animateItems);
+          renderOccluderTile(drawList, clientData, spriteCache, *occ.tile,
+                             occ.worldPos, viewFloor, cameraPos, viewportPos,
+                             viewportSize, zoom, map, animTicks, animateItems);
         } else {
           const auto &tile = tiles[entry.index];
-          const ImU32 tileTint = tile.is_invalid ? IM_COL32(255, 64, 64, 160) : tintColor;
-          renderTileSprites(drawList, clientData, spriteManager, spriteCache, tile, entry.worldPos, viewFloor, cameraPos, viewportPos, viewportSize, zoom, tileTint, map, animTicks, animateItems, animateCreatures);
+          const ImU32 tileTint = resolveTileTintU32(tile, tintColor);
+          renderTileSprites(drawList, clientData, spriteManager, spriteCache,
+                            tile, entry.worldPos, viewFloor, cameraPos,
+                            viewportPos, viewportSize, zoom, tileTint, map,
+                            animTicks, animateItems, animateCreatures);
         }
       }
     }
   }
 
-  const float vpMaxX = viewportPos.x + viewportSize.x;
-  const float vpMaxY = viewportPos.y + viewportSize.y;
-  ensurePass2ZoneGeometryBuilt(tiles, drawOutlineBorder);
-
-  // Pass 2a: Precomputed merged horizontal zone wash spans.
-  for (const auto &span : cached_zone_spans_) {
-    const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + span.z);
-    if (wz < 0 || wz > 15) continue;
-    const glm::vec2 p0 = tileToScreen(
-        {anchorWorldPos.x + span.x0, anchorWorldPos.y + span.y, wz}, viewFloor,
-        cameraPos, viewportPos, viewportSize, zoom);
-    const float spanW = static_cast<float>(span.x1 - span.x0 + 1) * tileSizePx;
-    const float vx0 = std::max(p0.x, viewportPos.x);
-    const float vy0 = std::max(p0.y, viewportPos.y);
-    const float vx1 = std::min(p0.x + spanW, vpMaxX);
-    const float vy1 = std::min(p0.y + tileSizePx, vpMaxY);
-    if (vx1 <= vx0 || vy1 <= vy0) continue;
-    ImU32 fillCol = IM_COL32(255, 48, 48, 110);
-    if (!span.is_invalid) {
-      const uint32_t rawA = (span.zone_color >> 24) & 0xFFu;
-      const uint32_t a = skipSpritesForLod ? std::max<uint32_t>(rawA, 0x4Cu) : rawA;
-      fillCol = IM_COL32((span.zone_color >> 16) & 0xFFu,
-                         (span.zone_color >> 8) & 0xFFu,
-                         span.zone_color & 0xFFu, a);
-    }
-    drawList->AddRectFilled(ImVec2(vx0, vy0), ImVec2(vx1, vy1), fillCol);
-  }
-
-  // Pass 2b: Special tile overlays only (spawns, indicators, flags, punch holes).
-  for (const size_t tileIdx : cached_special_overlay_indices_) {
-    const auto &tile = tiles[tileIdx];
-    const Domain::Position worldPos{
-        anchorWorldPos.x + tile.relativePosition.x,
-        anchorWorldPos.y + tile.relativePosition.y,
-        static_cast<int16_t>(anchorWorldPos.z + tile.relativePosition.z)};
-    if (worldPos.z < 0 || worldPos.z > 15) continue;
-    const glm::vec2 screenPos = tileToScreen(worldPos, viewFloor, cameraPos,
-                                             viewportPos, viewportSize, zoom);
-    const float cullMargin =
-        tile.has_spawn
-            ? tileSizePx * static_cast<float>(std::max(tile.spawn_radius, 0) + 1)
-            : tileSizePx * 3.0f;
-    if (!isInViewport(screenPos, viewportPos, viewportSize, cullMargin)) continue;
-    renderTileOverlays(drawList, tile, worldPos, viewFloor, cameraPos,
-                       viewportPos, viewportSize, zoom);
-  }
-
-  // Pass 2c: Precomputed zone & footprint perimeter edge segments.
-  drawEdgeSegments(drawList, cached_zone_edges_, anchorWorldPos, viewFloor,
-                   cameraPos, viewportPos, viewportSize, zoom, true, 0u, 1.5f);
-  drawEdgeSegments(drawList, cached_outline_edges_, anchorWorldPos, viewFloor,
-                   cameraPos, viewportPos, viewportSize, zoom, false, tintColor,
-                   outlineThickness);
+  renderZoneAndOverlayPasses(drawList, tiles, anchorWorldPos, viewFloor,
+                             cameraPos, viewportPos, viewportSize, zoom,
+                             tileSizePx, tintColor, drawOutlineBorder,
+                             skipSpritesForLod);
 }
 
 glm::vec2 PreviewOverlay::tileToScreen(const Domain::Position &pos,

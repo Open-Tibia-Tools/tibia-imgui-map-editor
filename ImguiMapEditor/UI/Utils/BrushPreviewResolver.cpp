@@ -1,11 +1,5 @@
 #include "BrushPreviewResolver.h"
 
-#include "Brushes/Types/CarpetBrush.h"
-#include "Brushes/Types/DoorBrush.h"
-#include "Brushes/Types/GroundBrush.h"
-#include "Brushes/Types/RawBrush.h"
-#include "Brushes/Types/TableBrush.h"
-#include "Brushes/Types/WallBrush.h"
 #include "PreviewUtils.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include <optional>
@@ -67,7 +61,7 @@ ResolvedBrushPreview resolveItemTypePreview(
 }
 
 ResolvedBrushPreview resolveServerItemPreview(
-    const Brushes::IBrush &brush, uint16_t itemId,
+    const Brushes::IBrush &brush, uint32_t itemId,
     Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, bool animate, int64_t elapsed_ms) {
   if (!clientData || !spriteManager || itemId == 0) {
@@ -107,35 +101,9 @@ std::optional<uint32_t> resolveUnambiguousServerIdForClientId(
   return matches.front();
 }
 
-std::optional<uint16_t> fallbackServerItemId(const Brushes::IBrush &brush) {
-  if (auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(&brush)) {
-    return rawBrush->getItemId();
-  }
-  if (auto *groundBrush = dynamic_cast<const Brushes::GroundBrush *>(&brush)) {
-    return groundBrush->getPreviewItemId();
-  }
-  if (auto *wallBrush = dynamic_cast<const Brushes::WallBrush *>(&brush)) {
-    return wallBrush->getPreviewItemId();
-  }
-  if (auto *carpetBrush = dynamic_cast<const Brushes::CarpetBrush *>(&brush)) {
-    return carpetBrush->getPreviewItemId();
-  }
-  if (auto *tableBrush = dynamic_cast<const Brushes::TableBrush *>(&brush)) {
-    return tableBrush->getPreviewItemId();
-  }
-  if (auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(&brush)) {
-    const auto lookId = static_cast<uint16_t>(doorBrush->getLookId());
-    if (lookId != 0) {
-      return lookId;
-    }
-    const auto fallbackId = doorBrush->getFallbackItemId();
-    return fallbackId != 0 ? std::optional<uint16_t>{fallbackId} : std::nullopt;
-  }
-  if (const auto lookId = static_cast<uint16_t>(brush.getLookId());
-      lookId != 0) {
-    return lookId;
-  }
-  return std::nullopt;
+std::optional<uint32_t> fallbackServerItemId(const Brushes::IBrush &brush) {
+  const uint16_t id = brush.getPreviewItemId();
+  return id != 0 ? std::optional<uint32_t>{id} : std::nullopt;
 }
 
 } // namespace
@@ -147,16 +115,26 @@ ResolveBrushDisplayServerId(const Brushes::IBrush *brush,
     return std::nullopt;
   }
   const auto preview = brush->getPreviewDescriptor();
-  if (preview.kind == Brushes::BrushPreviewKind::ServerItem &&
-      preview.numericId != 0) {
-    if (clientData->getItemTypeByServerId(preview.numericId)) {
+  switch (preview.kind) {
+  case Brushes::BrushPreviewKind::ServerItem:
+    if (preview.numericId != 0 &&
+        clientData->getItemTypeByServerId(preview.numericId)) {
       return preview.numericId;
     }
+    break;
+  case Brushes::BrushPreviewKind::ClientItem:
+    if (preview.numericId != 0 &&
+        clientData->getItemTypeByClientId(preview.numericId)) {
+      return resolveUnambiguousServerIdForClientId(preview.numericId,
+                                                   clientData);
+    }
+    break;
+  case Brushes::BrushPreviewKind::Symbolic:
+  case Brushes::BrushPreviewKind::ClientSprite:
+  case Brushes::BrushPreviewKind::Creature:
     return std::nullopt;
-  }
-  if (preview.kind == Brushes::BrushPreviewKind::ClientItem &&
-      preview.numericId != 0) {
-    return resolveUnambiguousServerIdForClientId(preview.numericId, clientData);
+  case Brushes::BrushPreviewKind::None:
+    break;
   }
   if (const auto fallbackId = fallbackServerItemId(*brush);
       fallbackId.has_value() &&
@@ -177,40 +155,35 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
   const auto preview = brush->getPreviewDescriptor();
   switch (preview.kind) {
   case Brushes::BrushPreviewKind::ServerItem: {
-    const auto resolved = resolveServerItemPreview(
-        *brush, static_cast<uint16_t>(preview.numericId), clientData,
-        spriteManager, animate, elapsed_ms);
-    if (resolved.texture) {
-      return resolved;
+    if (preview.numericId != 0) {
+      const auto resolved = resolveServerItemPreview(
+          *brush, preview.numericId, clientData, spriteManager, animate,
+          elapsed_ms);
+      if (resolved.texture) {
+        return resolved;
+      }
     }
-    break; // Fall through to fallbackServerItemId if missing
+    break;
   }
   case Brushes::BrushPreviewKind::ClientItem: {
     if (clientData && spriteManager && preview.numericId != 0) {
-      const Domain::ItemType *itemType =
-          clientData->getItemTypeByClientId(preview.numericId);
-      const bool matchedByClientId = (itemType != nullptr);
-      if (!itemType) {
-        itemType = clientData->getItemTypeByServerId(
-            static_cast<uint16_t>(preview.numericId));
-      }
-      auto resolved = resolveItemTypePreview(
-          *brush, itemType, preview.numericId, spriteManager, animate,
-          elapsed_ms);
-      if (resolved.texture) {
-        resolved.resolvedServerId =
-            matchedByClientId
-                ? resolveUnambiguousServerIdForClientId(preview.numericId,
-                                                        clientData)
-                : std::optional<uint32_t>{itemType->server_id};
-        return resolved;
+      if (const Domain::ItemType *itemType =
+              clientData->getItemTypeByClientId(preview.numericId)) {
+        auto resolved = resolveItemTypePreview(
+            *brush, itemType, preview.numericId, spriteManager, animate,
+            elapsed_ms);
+        if (resolved.texture) {
+          resolved.resolvedServerId = resolveUnambiguousServerIdForClientId(
+              preview.numericId, clientData);
+          return resolved;
+        }
       }
     }
     break;
   }
   case Brushes::BrushPreviewKind::ClientSprite: {
     if (!spriteManager) {
-      break;
+      return {.fallbackLabel = fallbackLabelForBrush(*brush)};
     }
     auto &texture =
         spriteManager->getOverlaySpriteCache().getTextureOrPlaceholder(
@@ -220,18 +193,17 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
             .fallbackLabel = fallbackLabelForBrush(*brush)};
   }
   case Brushes::BrushPreviewKind::Creature: {
-    if (!clientData || !spriteManager) {
-      break;
+    if (clientData && spriteManager) {
+      auto creaturePreview = GetCreaturePreview(
+          *clientData, *spriteManager, preview.outfit, animate, elapsed_ms);
+      if (creaturePreview.texture) {
+        return {.texture = creaturePreview.texture,
+                .isCreature = true,
+                .previewId = static_cast<uint32_t>(preview.outfit.lookType),
+                .fallbackLabel = fallbackLabelForBrush(*brush)};
+      }
     }
-    auto creaturePreview = GetCreaturePreview(
-        *clientData, *spriteManager, preview.outfit, animate, elapsed_ms);
-    if (creaturePreview.texture) {
-      return {.texture = creaturePreview.texture,
-              .isCreature = true,
-              .previewId = static_cast<uint32_t>(preview.outfit.lookType),
-              .fallbackLabel = fallbackLabelForBrush(*brush)};
-    }
-    break;
+    return {.fallbackLabel = fallbackLabelForBrush(*brush)};
   }
   case Brushes::BrushPreviewKind::Symbolic:
     return {.fallbackLabel = preview.label.empty()

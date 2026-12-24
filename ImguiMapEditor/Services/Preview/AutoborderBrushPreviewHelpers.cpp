@@ -1,6 +1,5 @@
 #include "AutoborderBrushPreviewProvider.h"
 
-#include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
@@ -18,8 +17,6 @@
 #include "Utils/HashUtils.h"
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
-#include <limits>
 #include <random>
 #include <set>
 #include <vector>
@@ -27,21 +24,6 @@
 namespace MapEditor::Services::Preview {
 
 namespace {
-
-constexpr uint32_t kDirectCtrlEraseColor = 0x55FF4444u;
-constexpr uint32_t kFallbackOptionalColor = 0x80D7C45Au;
-
-void appendTileItemsHelper(PreviewTileData &previewTile,
-                           const Domain::Tile &tile) {
-  if (const auto *ground = tile.getGround()) {
-    previewTile.addItem(ground->getServerId(), ground->getCount());
-  }
-  for (const auto &item : tile.getItems()) {
-    if (item) {
-      previewTile.addItem(item->getServerId(), item->getCount());
-    }
-  }
-}
 
 void cloneTileIfMissing(Domain::ChunkedMap &scratchMap,
                         const Domain::ChunkedMap &sourceMap,
@@ -66,10 +48,25 @@ void cloneNeighborhood3x3(Domain::ChunkedMap &scratchMap,
 
 } // namespace
 
+void AutoborderBrushPreviewProvider::appendTileItems(
+    PreviewTileData &previewTile, const Domain::Tile &tile) {
+  if (const auto *ground = tile.getGround()) {
+    previewTile.addItem(ground->getServerId(), ground->getCount());
+  }
+  for (const auto &item : tile.getItems()) {
+    if (item) {
+      previewTile.addItem(item->getServerId(), item->getCount());
+    }
+  }
+}
+
 void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     const std::vector<Domain::Position> &positions,
     const Autoborder::AutoborderExperimentalConfig *expCfg) const {
-  if (!brush_ || !map_ || !brushSettings_ || anchor_.z >= Config::Map::MAX_FLOOR) return;
+  if (!brush_ || !map_ || !brushSettings_ ||
+      anchor_.z >= Config::Map::MAX_FLOOR) {
+    return;
+  }
 
   const int32_t maxW = static_cast<int32_t>(map_->getWidth());
   const int32_t maxH = static_cast<int32_t>(map_->getHeight());
@@ -86,13 +83,15 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   std::set<Domain::Position> belowSet;
   for (const auto &pos : positions) {
     if (!inBounds(pos) || pos.z >= Config::Map::MAX_FLOOR) continue;
-    const Domain::Position target{pos.x + ox, pos.y + oy, static_cast<int16_t>(pos.z + 1)};
+    const Domain::Position target{pos.x + ox, pos.y + oy,
+                                  static_cast<int16_t>(pos.z + 1)};
     if (!inBounds(target)) continue;
     currentPositions.push_back(pos);
     belowSet.insert(target);
   }
   if (belowSet.empty()) return;
-  const std::vector<Domain::Position> belowPositions(belowSet.begin(), belowSet.end());
+  const std::vector<Domain::Position> belowPositions(belowSet.begin(),
+                                                     belowSet.end());
 
   tiles_.reserve(currentPositions.size() + belowPositions.size());
   for (const auto &pos : currentPositions) {
@@ -101,7 +100,8 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     bounds_.expand(punchTile.relativePosition);
     tiles_.push_back(std::move(punchTile));
   }
-  const auto *gb = dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_);
+  const auto *gb =
+      dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_);
   if (!gb) return;
 
   Autoborder::AutoborderExperimentalConfig floorBelowExpCfg;
@@ -114,13 +114,13 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   ::MapEditor::Brushes::DrawContext localCtx;
   localCtx.modifiers = modifiers_;
   localCtx.forcePlace = ::MapEditor::Brushes::Modifiers::isForcePlace(modifiers_);
-  localCtx.brushSettings = const_cast<BrushSettingsService *>(brushSettings_);
+  localCtx.brushSettings = brushSettings_;
   localCtx.brushRegistry = registry_;
   localCtx.clientData = clientData_;
   localCtx.experimentalConfig = expCfg ? &floorBelowExpCfg : nullptr;
   localCtx.activeStrokeBrush = brush_;
-  localCtx.ownerBrushId =
-      registry_ ? registry_->getBrushId(brush_) : ::MapEditor::Brushes::InvalidBrushId;
+  localCtx.ownerBrushId = registry_ ? registry_->getBrushId(brush_)
+                                    : ::MapEditor::Brushes::InvalidBrushId;
   std::mt19937 localRng(::MapEditor::Brushes::buildFloorBelowRngSeed(
       *brush_, localCtx, belowPositions, currentSeedValue()));
   localCtx.rng = &localRng;
@@ -130,13 +130,21 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   Domain::ChunkedMap scratchMap;
   if (autoBorder) {
     for (const auto &p : belowPositions) {
-      for (int32_t dy = -1; dy <= 1; ++dy)
-        for (int32_t dx = -1; dx <= 1; ++dx)
-          if (const Domain::Position n{p.x + dx, p.y + dy, p.z}; inBounds(n)) belowTargets.insert(n);
+      for (int32_t dy = -1; dy <= 1; ++dy) {
+        for (int32_t dx = -1; dx <= 1; ++dx) {
+          if (const Domain::Position n{p.x + dx, p.y + dy, p.z}; inBounds(n)) {
+            belowTargets.insert(n);
+          }
+        }
+      }
     }
-    for (const auto &p : belowTargets) cloneNeighborhood3x3(scratchMap, *map_, p);
+    for (const auto &p : belowTargets) {
+      cloneNeighborhood3x3(scratchMap, *map_, p);
+    }
   } else {
-    for (const auto &p : belowPositions) cloneTileIfMissing(scratchMap, *map_, p);
+    for (const auto &p : belowPositions) {
+      cloneTileIfMissing(scratchMap, *map_, p);
+    }
   }
 
   for (const auto &bpos : belowPositions) {
@@ -144,7 +152,8 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     if (!tile) continue;
     if (autoBorder && registry_) {
       tile->removeItemsIf([this](const Domain::Item *item) {
-        return item && registry_->isRegisteredBorderItem(static_cast<uint16_t>(item->getServerId()));
+        return item && registry_->isRegisteredBorderItem(
+                           static_cast<uint16_t>(item->getServerId()));
       });
     }
     gb->placeGroundTile(*tile, localCtx);
@@ -160,8 +169,9 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     if (!after) continue;
     const Domain::Tile *before = map_->getTile(p);
     if (!belowSet.contains(p) && before && before->hasSameState(after)) continue;
-    PreviewTileData pt(p.x - anchor_.x, p.y - anchor_.y, static_cast<int16_t>(p.z - anchor_.z));
-    appendTileItemsHelper(pt, *after);
+    PreviewTileData pt(p.x - anchor_.x, p.y - anchor_.y,
+                       static_cast<int16_t>(p.z - anchor_.z));
+    appendTileItems(pt, *after);
     if (!pt.empty()) {
       bounds_.expand(pt.relativePosition);
       tiles_.push_back(std::move(pt));
@@ -210,12 +220,21 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
       PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                   pos.z - anchor_.z);
       if (auto *tempTile = scratchMap.getTile(pos)) {
+        const auto *origTile = map_->getTile(pos);
         const_cast<Brushes::IBrush *>(brush_)->undraw(scratchMap, tempTile,
                                                       localIntent.context);
-        appendTileItemsHelper(previewTile, *tempTile);
-        previewTile.replace_map_hooks = true;
+        const auto *afterTile = scratchMap.getTile(pos);
+        const bool mutated =
+            !origTile || !afterTile || !origTile->hasSameState(afterTile);
+        if (mutated) {
+          previewTile.is_erase_preview = true;
+          previewTile.replace_map_hooks = true;
+          if (afterTile) {
+            appendTileItems(previewTile, *afterTile);
+          }
+        }
       }
-      previewTile.zone_color = kDirectCtrlEraseColor;
+      previewTile.zone_color = kCtrlEraseFootprintColor;
       bounds_.expand(previewTile.relativePosition);
       tiles_.push_back(std::move(previewTile));
       continue;
@@ -236,6 +255,7 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
     if (!brush_->canDraw(scratchMap, pos)) {
       continue;
     }
+    const bool existedBefore = (scratchMap.getTile(pos) != nullptr);
     auto *tempTile = scratchMap.getOrCreateTile(pos);
     if (!tempTile) {
       continue;
@@ -243,7 +263,8 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
     if (brush_->getType() == Brushes::BrushType::WallDecoration) {
       const auto *decoBrush =
           dynamic_cast<const Brushes::WallDecorationBrush *>(brush_);
-      if (!decoBrush || !decoBrush->applyToTile(*tempTile, localIntent.context)) {
+      if (!decoBrush ||
+          !decoBrush->applyToTile(*tempTile, localIntent.context)) {
         continue;
       }
     } else {
@@ -251,9 +272,23 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
                                                   localIntent.context);
     }
 
+    const auto *afterTile = scratchMap.getTile(pos);
+    if (!afterTile || (!existedBefore && afterTile->isEmpty())) {
+      continue;
+    }
+    const bool isTableAltReplace =
+        brush_->getType() == Brushes::BrushType::Table &&
+        (localIntent.context.modifiers & Brushes::Modifiers::Alt) != 0u;
+    if (isTableAltReplace) {
+      if (const auto *origTile = map_->getTile(pos);
+          origTile && origTile->hasSameState(afterTile)) {
+        continue;
+      }
+    }
+
     PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                 pos.z - anchor_.z);
-    appendTileItemsHelper(previewTile, *tempTile);
+    appendTileItems(previewTile, *afterTile);
     previewTile.replace_map_hooks = true;
     if (!previewTile.empty()) {
       bounds_.expand(previewTile.relativePosition);
@@ -263,7 +298,7 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
 }
 
 void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
-    const std::vector<Domain::Position> &positions, bool isErase) const {
+    const std::vector<Domain::Position> &positions) const {
   if (!brush_ || !map_) {
     return;
   }
@@ -278,25 +313,10 @@ void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
     for (const auto &pos : positions) {
       PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
                                   pos.z - anchor_.z);
-      previewTile.zone_color =
-          isErase ? kDirectCtrlEraseColor : kFallbackOptionalColor;
-      if (!isErase) {
-        previewTile.is_invalid =
-            optBrush ? !optBrush->canDraw(*map_, pos, forcePlace)
-                     : !brush_->canDraw(*map_, pos);
-      }
-      bounds_.expand(previewTile.relativePosition);
-      tiles_.push_back(std::move(previewTile));
-    }
-    return;
-  }
-
-  if (isErase) {
-    tiles_.reserve(positions.size());
-    for (const auto &pos : positions) {
-      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                  pos.z - anchor_.z);
-      previewTile.zone_color = kDirectCtrlEraseColor;
+      previewTile.zone_color = kOptionalBorderColor;
+      previewTile.is_invalid =
+          optBrush ? !optBrush->canDraw(*map_, pos, forcePlace)
+                   : !brush_->canDraw(*map_, pos);
       bounds_.expand(previewTile.relativePosition);
       tiles_.push_back(std::move(previewTile));
     }
@@ -341,30 +361,6 @@ void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
       tiles_.push_back(std::move(previewTile));
     }
   }
-}
-
-uint32_t AutoborderBrushPreviewProvider::hashExperimentalConfig(
-    const Autoborder::AutoborderExperimentalConfig &cfg) noexcept {
-  uint32_t h = Utils::kFnvOffsetBasis;
-  auto mixBool = [&h](bool v) noexcept { Utils::mixSeed(h, v ? 1u : 0u); };
-  auto mixFloat = [&h](float v) noexcept {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &v, sizeof(bits));
-    Utils::mixSeed(h, bits);
-  };
-  Utils::mixSeed(h, static_cast<uint32_t>(cfg.z_order_mode));
-  mixBool(cfg.enable_edge_feathering);
-  mixFloat(cfg.edge_feathering_strength);
-  Utils::mixSeed(h, static_cast<uint32_t>(cfg.edge_feathering_scale));
-  mixBool(cfg.edge_feathering_auto_reroll);
-  mixBool(cfg.enable_border_art);
-  Utils::mixSeed(h, static_cast<uint32_t>(cfg.border_art_edge_style));
-  Utils::mixSeed(h, static_cast<uint32_t>(cfg.border_art_stamp_pattern));
-  mixBool(cfg.border_art_allow_ground_core);
-  mixBool(cfg.border_art_auto_reroll);
-  mixBool(cfg.border_art_no_stacked_diagonals);
-  mixBool(cfg.border_art_invert_inner_outer);
-  return h;
 }
 
 } // namespace MapEditor::Services::Preview

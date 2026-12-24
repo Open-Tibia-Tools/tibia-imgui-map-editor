@@ -73,6 +73,10 @@ struct PreviewTileData {
   // (do not merge hook flags from the underlying map tile).
   bool replace_map_hooks = false;
 
+  // True when this preview tile represents an erase preview whose underlying
+  // map tile should be visually masked before drawing post-erase items.
+  bool is_erase_preview = false;
+
   // Non-zero for tiles belonging to the same composite stamp instance.
   uint16_t composite_group_id = 0;
 
@@ -87,7 +91,7 @@ struct PreviewTileData {
            zone_color == 0 &&
            indicator_type == Core::TileIndicatorType::None &&
            preview_flags == Domain::TileFlag::None &&
-           !is_floor_below_punch;
+           !is_floor_below_punch && !is_erase_preview;
   }
 
   void addItem(uint32_t itemId, uint16_t subtype = 0, float elevation = 0.0f,

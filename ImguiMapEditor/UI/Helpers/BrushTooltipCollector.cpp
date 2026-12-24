@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoorBrush.h"
@@ -227,15 +228,29 @@ void collectAlignedFrontItems(
     std::array<uint32_t, N> &outAligns, std::vector<uint32_t> &outVariants) {
   for (size_t i = 0; i < N; ++i) {
     if (byAlign[i].empty()) continue;
-    outAligns[i] = byAlign[i].front().first;
+    uint32_t picked = Brushes::Helpers::selectFirstPositiveItem(byAlign[i]);
+    if (picked == 0) {
+      for (const auto &[id, chance] : byAlign[i]) {
+        (void)chance;
+        if (id != 0) {
+          picked = id;
+          break;
+        }
+      }
+    }
+    outAligns[i] = picked;
     for (const auto &entry : byAlign[i]) appendUniqueId(outVariants, entry.first);
   }
 }
 
 void collectGroundFacts(const Brushes::GroundBrush &gb, const TooltipCollectContext &ctx,
                         TooltipBrushFacts &out) {
-  for (const auto &entry : gb.getGroundItems()) appendUniqueId(out.variantIds, entry.first);
-  out.primaryItemId = fallbackPrimaryId(gb, out, ctx);
+  const auto &groundItems = gb.getGroundItems();
+  for (const auto &entry : groundItems) appendUniqueId(out.variantIds, entry.first);
+  const uint32_t positiveId =
+      Brushes::Helpers::selectFirstPositiveItem(groundItems);
+  out.primaryItemId =
+      positiveId != 0 ? positiveId : fallbackPrimaryId(gb, out, ctx);
 
   const Brushes::GroundBrush::BorderRule *chosen = nullptr;
   std::optional<std::array<uint32_t, 13>> chosenTiles;
@@ -262,10 +277,31 @@ void collectWallFacts(const Brushes::WallBrush &wb, const TooltipCollectContext 
   const auto &walls = wb.getWallNodes();
   const auto &doors = wb.getDoorNodes();
   std::unordered_set<uint32_t> seenDoors;
+  uint32_t firstPositive = 0;
   for (size_t a = 0; a < Brushes::WallBrush::kWallAlignCount; ++a) {
     if (const auto &items = walls[a].getItems(); !items.empty()) {
-      out.wallAlignments[a] = items.front().first;
-      out.wallAlignmentSpans[a] = querySpanForItem(items.front().first, ctx);
+      uint32_t positive = 0;
+      for (const auto &[id, chance] : items) {
+        if (id != 0 && chance > 0) {
+          positive = id;
+          break;
+        }
+      }
+      if (firstPositive == 0 && positive != 0) {
+        firstPositive = positive;
+      }
+      uint32_t picked = positive;
+      if (picked == 0) {
+        for (const auto &[id, chance] : items) {
+          (void)chance;
+          if (id != 0) {
+            picked = id;
+            break;
+          }
+        }
+      }
+      out.wallAlignments[a] = picked;
+      out.wallAlignmentSpans[a] = querySpanForItem(picked, ctx);
       for (const auto &entry : items) appendUniqueId(out.variantIds, entry.first);
     }
     for (const auto &door : doors[a]) {
@@ -274,7 +310,8 @@ void collectWallFacts(const Brushes::WallBrush &wb, const TooltipCollectContext 
       }
     }
   }
-  out.primaryItemId = fallbackPrimaryId(wb, out, ctx);
+  out.primaryItemId =
+      firstPositive != 0 ? firstPositive : fallbackPrimaryId(wb, out, ctx);
 }
 
 void collectDoodadFacts(const Brushes::DoodadBrush &db, const TooltipCollectContext &ctx,
@@ -424,14 +461,15 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
   case BrushType::Carpet:
     if (const auto *cb = dynamic_cast<const Brushes::CarpetBrush *>(&brush)) {
       collectAlignedFrontItems(cb->getItemsByEdge(), out.carpetAlignments, out.variantIds);
-      const uint32_t ctr = out.carpetAlignments[static_cast<size_t>(Brushes::EdgeType::Center)];
-      out.primaryItemId = ctr != 0 ? ctr : fallbackPrimaryId(*cb, out, ctx);
+      const uint32_t previewId = cb->getPreviewItemId();
+      out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*cb, out, ctx);
     }
     break;
   case BrushType::Table:
     if (const auto *tb = dynamic_cast<const Brushes::TableBrush *>(&brush)) {
       collectAlignedFrontItems(tb->getItemsByAlign(), out.tableAlignments, out.variantIds);
-      out.primaryItemId = out.tableAlignments[0] != 0 ? out.tableAlignments[0] : fallbackPrimaryId(*tb, out, ctx);
+      const uint32_t previewId = tb->getPreviewItemId();
+      out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*tb, out, ctx);
     }
     break;
   case BrushType::Doodad:

@@ -292,7 +292,7 @@ void PreviewOverlay::renderItem(
   if (techIndicator != Core::TileIndicatorType::None) {
     const glm::vec2 screenPos = tileToScreen(worldPos, currentFloor, cameraPos,
                                              viewportPos, viewportSize, zoom);
-    const bool isInvalidTint = (tintColor == IM_COL32(255, 64, 64, 160));
+    const bool isInvalidTint = (tintColor == kInvalidTileTint);
     UI::drawMapTileIndicator(
         drawList, techIndicator, ImVec2(screenPos.x, screenPos.y),
         ImVec2(screenPos.x + tileSizePx, screenPos.y + tileSizePx),
@@ -415,6 +415,140 @@ void PreviewOverlay::renderItem(
         maxElev,
         accumulatedElevation + static_cast<float>(itemType->elevation) * zoom);
   }
+}
+
+void PreviewOverlay::drawEdgeSegments(
+    ImDrawList *drawList, const std::vector<CachedEdgeSegment> &edges,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom, bool useZoneColor,
+    ImU32 fallbackColor, float thickness) const {
+  const float vpMaxX = viewportPos.x + viewportSize.x;
+  const float vpMaxY = viewportPos.y + viewportSize.y;
+  for (const auto &e : edges) {
+    const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + e.z);
+    if (wz < 0 || wz > 15) {
+      continue;
+    }
+    const glm::vec2 p0 = tileToScreen(
+        {anchorWorldPos.x + e.x0, anchorWorldPos.y + e.y0, wz}, viewFloor,
+        cameraPos, viewportPos, viewportSize, zoom);
+    const glm::vec2 p1 = tileToScreen(
+        {anchorWorldPos.x + e.x1, anchorWorldPos.y + e.y1, wz}, viewFloor,
+        cameraPos, viewportPos, viewportSize, zoom);
+    if (std::max(p0.x, p1.x) < viewportPos.x ||
+        std::min(p0.x, p1.x) > vpMaxX ||
+        std::max(p0.y, p1.y) < viewportPos.y ||
+        std::min(p0.y, p1.y) > vpMaxY) {
+      continue;
+    }
+    ImU32 lineCol = fallbackColor;
+    if (useZoneColor) {
+      lineCol = e.is_invalid
+                    ? IM_COL32(255, 64, 64, 220)
+                    : IM_COL32((e.zone_color >> 16) & 0xFFu,
+                               (e.zone_color >> 8) & 0xFFu,
+                               e.zone_color & 0xFFu, 220);
+    } else if (e.is_invalid) {
+      lineCol = kInvalidTileTint;
+    }
+    drawList->AddLine(ImVec2(p0.x, p0.y), ImVec2(p1.x, p1.y), lineCol,
+                      thickness);
+  }
+}
+
+void PreviewOverlay::renderEraseMaskPass(
+    ImDrawList *drawList, const Domain::Position &anchorWorldPos, int viewFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom, float tileSizePx) const {
+  if (cached_erase_spans_.empty()) {
+    return;
+  }
+  const float vpMaxX = viewportPos.x + viewportSize.x;
+  const float vpMaxY = viewportPos.y + viewportSize.y;
+  const ImU32 maskColor = static_cast<ImU32>(Config::Colors::MAP_BACKGROUND);
+  for (const auto &span : cached_erase_spans_) {
+    const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + span.z);
+    if (wz < Config::Map::MIN_FLOOR || wz > Config::Map::MAX_FLOOR) {
+      continue;
+    }
+    const glm::vec2 p0 = tileToScreen(
+        {anchorWorldPos.x + span.x0, anchorWorldPos.y + span.y, wz}, viewFloor,
+        cameraPos, viewportPos, viewportSize, zoom);
+    const float spanW = static_cast<float>(span.x1 - span.x0 + 1) * tileSizePx;
+    const float vx0 = std::max(p0.x, viewportPos.x);
+    const float vy0 = std::max(p0.y, viewportPos.y);
+    const float vx1 = std::min(p0.x + spanW, vpMaxX);
+    const float vy1 = std::min(p0.y + tileSizePx, vpMaxY);
+    if (vx1 <= vx0 || vy1 <= vy0) {
+      continue;
+    }
+    drawList->AddRectFilled(ImVec2(vx0, vy0), ImVec2(vx1, vy1), maskColor);
+  }
+}
+
+void PreviewOverlay::renderZoneAndOverlayPasses(
+    ImDrawList *drawList,
+    const std::vector<Services::Preview::PreviewTileData> &tiles,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom, float tileSizePx,
+    ImU32 tintColor, bool drawOutlineBorder, bool skipSpritesForLod) {
+  ensurePass2ZoneGeometryBuilt(tiles, drawOutlineBorder);
+
+  const float vpMaxX = viewportPos.x + viewportSize.x;
+  const float vpMaxY = viewportPos.y + viewportSize.y;
+  const float outlineThickness = std::max(1.0f, zoom * 1.5f);
+
+  // Pass 2a: Precomputed merged horizontal zone wash spans.
+  for (const auto &span : cached_zone_spans_) {
+    const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + span.z);
+    if (wz < 0 || wz > 15) continue;
+    const glm::vec2 p0 = tileToScreen(
+        {anchorWorldPos.x + span.x0, anchorWorldPos.y + span.y, wz}, viewFloor,
+        cameraPos, viewportPos, viewportSize, zoom);
+    const float spanW = static_cast<float>(span.x1 - span.x0 + 1) * tileSizePx;
+    const float vx0 = std::max(p0.x, viewportPos.x);
+    const float vy0 = std::max(p0.y, viewportPos.y);
+    const float vx1 = std::min(p0.x + spanW, vpMaxX);
+    const float vy1 = std::min(p0.y + tileSizePx, vpMaxY);
+    if (vx1 <= vx0 || vy1 <= vy0) continue;
+    ImU32 fillCol = IM_COL32(255, 48, 48, 110);
+    if (!span.is_invalid) {
+      const uint32_t rawA = (span.zone_color >> 24) & 0xFFu;
+      const uint32_t a = skipSpritesForLod ? std::max<uint32_t>(rawA, 0x4Cu) : rawA;
+      fillCol = IM_COL32((span.zone_color >> 16) & 0xFFu,
+                         (span.zone_color >> 8) & 0xFFu,
+                         span.zone_color & 0xFFu, a);
+    }
+    drawList->AddRectFilled(ImVec2(vx0, vy0), ImVec2(vx1, vy1), fillCol);
+  }
+
+  // Pass 2b: Special tile overlays only (spawns, indicators, flags, punch holes).
+  for (const size_t tileIdx : cached_special_overlay_indices_) {
+    const auto &tile = tiles[tileIdx];
+    const Domain::Position worldPos{
+        anchorWorldPos.x + tile.relativePosition.x,
+        anchorWorldPos.y + tile.relativePosition.y,
+        static_cast<int16_t>(anchorWorldPos.z + tile.relativePosition.z)};
+    if (worldPos.z < 0 || worldPos.z > 15) continue;
+    const glm::vec2 screenPos = tileToScreen(worldPos, viewFloor, cameraPos,
+                                             viewportPos, viewportSize, zoom);
+    const float cullMargin =
+        tile.has_spawn
+            ? tileSizePx * static_cast<float>(std::max(tile.spawn_radius, 0) + 1)
+            : tileSizePx * 3.0f;
+    if (!isInViewport(screenPos, viewportPos, viewportSize, cullMargin)) continue;
+    renderTileOverlays(drawList, tile, worldPos, viewFloor, cameraPos,
+                       viewportPos, viewportSize, zoom);
+  }
+
+  // Pass 2c: Precomputed zone & footprint perimeter edge segments.
+  drawEdgeSegments(drawList, cached_zone_edges_, anchorWorldPos, viewFloor,
+                   cameraPos, viewportPos, viewportSize, zoom, true, 0u, 1.5f);
+  drawEdgeSegments(drawList, cached_outline_edges_, anchorWorldPos, viewFloor,
+                   cameraPos, viewportPos, viewportSize, zoom, false, tintColor,
+                   outlineThickness);
 }
 
 } // namespace MapEditor::Rendering

@@ -1,5 +1,3 @@
-// Prevent GLFW from including OpenGL headers (glad provides them)
-#define GLFW_INCLUDE_NONE
 #include "PreferencesDialog.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
@@ -37,46 +35,66 @@ void PreferencesDialog::renderBrushesSection() {
     return;
   }
 
-  bool eraserLeaveUnique = brush_settings_->getEraserLeaveUniqueItems();
-  if (ImGui::Checkbox("Eraser leaves unique items", &eraserLeaveUnique)) {
-    brush_settings_->setEraserLeaveUniqueItems(eraserLeaveUnique);
-    if (on_apply_settings_) {
-      on_apply_settings_();
+  auto renderBrushCheckbox = [&](const char *label, bool value, auto setter,
+                                 const char *tooltip) {
+    if (ImGui::Checkbox(label, &value)) {
+      (brush_settings_->*setter)(value);
+      if (on_apply_settings_) {
+        on_apply_settings_();
+      }
     }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Preserve complex items (containers with contents, action/unique "
-        "IDs, text, teleports, charges), borders on left-drag, and complex "
-        "ground on Ctrl-drag for Eraser and Doodad brushes.");
-  }
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("%s", tooltip);
+    }
+  };
 
-  bool houseRemoveItems = brush_settings_->getHouseBrushRemoveItems();
-  if (ImGui::Checkbox("House brush removes moveable items", &houseRemoveItems)) {
-    brush_settings_->setHouseBrushRemoveItems(houseRemoveItems);
-    if (on_apply_settings_) {
-      on_apply_settings_();
-    }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Automatically remove moveable non-ground items from tiles painted "
-        "with the House brush.");
-  }
+  renderBrushCheckbox(
+      "Eraser leaves unique items", brush_settings_->getEraserLeaveUniqueItems(),
+      &Services::BrushSettingsService::setEraserLeaveUniqueItems,
+      "Preserve complex items (containers with contents, action/unique "
+      "IDs, text, teleports, charges), borders on left-drag, and complex "
+      "ground on Ctrl-drag for Eraser and Doodad brushes.");
 
-  bool autoAssignDoorId = brush_settings_->getAutoAssignDoorId();
-  if (ImGui::Checkbox("Auto-assign door ID", &autoAssignDoorId)) {
-    brush_settings_->setAutoAssignDoorId(autoAssignDoorId);
-    if (on_apply_settings_) {
-      on_apply_settings_();
-    }
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip(
-        "Automatically assign unique door IDs (1-255) to doors inside houses "
-        "when painting with the House brush or placing house doors, and clear "
-        "door IDs when erasing house tiles.");
-  }
+  renderBrushCheckbox(
+      "Erase matching carpet only", brush_settings_->getCarpetBrushEraseLike(),
+      &Services::BrushSettingsService::setCarpetBrushEraseLike,
+      "ON (default): Ctrl-erasing removes only items belonging to the "
+      "active carpet brush.\n"
+      "OFF (RME legacy): Ctrl-erasing with a carpet brush removes any "
+      "carpet item on the tile.");
+
+  renderBrushCheckbox(
+      "Erase matching doodad only", brush_settings_->getDoodadBrushEraseLike(),
+      &Services::BrushSettingsService::setDoodadBrushEraseLike,
+      "ON (default): Ctrl-erasing removes only items belonging to the "
+      "active doodad brush (non-doodad ground/wall items are always "
+      "protected).\n"
+      "OFF (RME legacy): Ctrl-erasing with a doodad brush removes any "
+      "doodad item on the tile.");
+
+  renderBrushCheckbox(
+      "Stack carpets (no merge)", brush_settings_->getCarpetStackMode(),
+      &Services::BrushSettingsService::setCarpetStackMode,
+      "ON (default): Each carpet stroke builds an independent layer on top "
+      "without merging with or erasing existing carpets (Ctrl-erase peels "
+      "off the top layer).\n"
+      "OFF (RME legacy): Painting merges with same carpet and replaces "
+      "other carpets.\n"
+      "Tip: Hold Alt while painting to temporarily invert this setting.");
+
+  renderBrushCheckbox(
+      "House brush removes moveable items",
+      brush_settings_->getHouseBrushRemoveItems(),
+      &Services::BrushSettingsService::setHouseBrushRemoveItems,
+      "Automatically remove moveable non-ground items from tiles painted "
+      "with the House brush.");
+
+  renderBrushCheckbox(
+      "Auto-assign door ID", brush_settings_->getAutoAssignDoorId(),
+      &Services::BrushSettingsService::setAutoAssignDoorId,
+      "Automatically assign unique door IDs (1-255) to doors inside houses "
+      "when painting with the House brush or placing house doors, and clear "
+      "door IDs when erasing house tiles.");
 
   ImGui::Spacing();
 }

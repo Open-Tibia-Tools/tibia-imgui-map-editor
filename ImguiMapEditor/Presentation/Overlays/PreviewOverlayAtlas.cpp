@@ -202,190 +202,199 @@ void PreviewOverlay::atlasBatchCallback(const ImDrawList *,
                       p->first_instance, p->instance_count);
 }
 
-bool PreviewOverlay::tryRenderSpritesAtlasBatch(
+void PreviewOverlay::emitOccluderEntryToAtlas(
+    const RenderEntry &entry, const glm::vec2 &tileBasePx,
+    Services::ClientDataService *clientData,
+    Services::SpriteManager *spriteManager, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems, bool &pending) {
+  const auto &occ = occlusion_scratch_.occluders[entry.index];
+  if (!occ.tile) return;
+
+  float accumElev = 0.0f;
+  auto drawOcc = [&](const Domain::Item *it, const Domain::ItemType *t,
+                     bool applyElev) {
+    if (!t) return;
+    const auto techInd =
+        UI::Utils::resolveItemIndicator(t, clientData, technical_items_);
+    if (techInd != Core::TileIndicatorType::None) {
+      atlas_deferred_indicators_.push_back({occ.worldPos, techInd, false});
+      return;
+    }
+    if (!t->isValidForRendering() || t->sprite_ids.empty()) return;
+    const int32_t elevPx =
+        applyElev ? static_cast<int32_t>(std::lround(accumElev)) : 0;
+    if (Services::Preview::itemOverlapsCoveredCells(*t, occ.worldPos, elevPx,
+                                                    occlusion_scratch_)) {
+      Services::Preview::PreviewItemData pItem(it->getServerId(),
+                                               it->getSubtype());
+      Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
+      const auto layout = resolveItemPatternLayout(
+          pItem, *t, occ.worldPos, map, clientData, animTicks, animateItems,
+          false, false, 0, false);
+      emitItemToAtlas(atlas_instances_, clientData, spriteManager,
+                      technical_items_, pItem, occ.worldPos, tileBasePx,
+                      accumElev, glm::vec4(1.0f), applyElev, true, t,
+                      occlusion_scratch_, pending, outInd, layout);
+      if (outInd != Core::TileIndicatorType::None) {
+        atlas_deferred_indicators_.push_back({occ.worldPos, outInd, false});
+      }
+    } else if (applyElev && t->hasElevation()) {
+      accumElev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
+                           accumElev + static_cast<float>(t->elevation));
+    }
+  };
+
+  if (const auto *g = occ.tile->getGround()) {
+    const auto *t = g->getType()
+                        ? g->getType()
+                        : clientData->getItemTypeByServerId(g->getServerId());
+    drawOcc(g, t, true);
+  }
+  for (int layer = 1; layer <= 2; ++layer) {
+    for (const auto &it : occ.tile->getItems()) {
+      if (!it) continue;
+      const auto *t = it->getType()
+                          ? it->getType()
+                          : clientData->getItemTypeByServerId(it->getServerId());
+      if (t && classifyItemLayer(t) == layer) drawOcc(it.get(), t, true);
+    }
+  }
+  for (const auto &it : occ.tile->getItems()) {
+    if (!it) continue;
+    const auto *t = it->getType()
+                        ? it->getType()
+                        : clientData->getItemTypeByServerId(it->getServerId());
+    if (t && classifyItemLayer(t) == 3) drawOcc(it.get(), t, false);
+  }
+}
+
+void PreviewOverlay::emitPreviewTileEntryToAtlas(
+    const RenderEntry &entry, const Services::Preview::PreviewTileData &tile,
+    const glm::vec2 &tileBasePx, ImU32 baseTintU,
+    Services::ClientDataService *clientData,
+    Services::SpriteManager *spriteManager, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems, bool &pending) {
+  const glm::vec4 tileTint = unpackImU32Tint(resolveTileTintU32(tile, baseTintU));
+  const size_t n = tile.items.size();
+  std::array<const Domain::ItemType *, 32> sTypes{};
+  std::vector<const Domain::ItemType *> hTypes;
+  const Domain::ItemType **types = sTypes.data();
+  if (n > sTypes.size()) {
+    hTypes.assign(n, nullptr);
+    types = hTypes.data();
+  }
+  ResolvedTileHooks hooks;
+  for (size_t i = 0; i < n; ++i) {
+    const auto &it = tile.items[i];
+    const auto *t = (clientData && it.itemId != 0)
+                        ? clientData->getItemTypeByServerId(it.itemId)
+                        : nullptr;
+    types[i] = t;
+    hooks.accumulate(t, it.itemId, clientData);
+  }
+
+  auto emitLayerItem = [&](size_t i, float &elev, bool applyElev) {
+    Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
+    const auto layout =
+        types[i]
+            ? resolveItemPatternLayout(
+                  tile.items[i], *types[i], entry.worldPos, map, clientData,
+                  animTicks, animateItems, hooks.hook_south, hooks.hook_east,
+                  hooks.wall_hook_fallback, tile.replace_map_hooks)
+            : ItemPatternLayout{};
+    emitItemToAtlas(atlas_instances_, clientData, spriteManager,
+                    technical_items_, tile.items[i], entry.worldPos, tileBasePx,
+                    elev, tileTint, applyElev, false, types[i],
+                    occlusion_scratch_, pending, outInd, layout);
+    if (outInd != Core::TileIndicatorType::None) {
+      atlas_deferred_indicators_.push_back(
+          {entry.worldPos, outInd, tile.is_invalid});
+    }
+  };
+
+  float accumElev = 0.0f;
+  for (int layer = 0; layer <= 2; ++layer) {
+    for (size_t i = 0; i < n; ++i) {
+      if (classifyItemLayer(types[i]) == layer) {
+        emitLayerItem(i, accumElev, true);
+      }
+    }
+  }
+  if (tile.creature_name.has_value()) {
+    atlas_deferred_creatures_.push_back(
+        {entry.worldPos, entry.index, atlas_instances_.size(),
+         std::min(accumElev, Config::Rendering::MAX_TILE_ELEVATION)});
+  }
+  float zeroElev = 0.0f;
+  for (size_t i = 0; i < n; ++i) {
+    if (classifyItemLayer(types[i]) == 3) {
+      emitLayerItem(i, zeroElev, false);
+    }
+  }
+}
+
+void PreviewOverlay::rebuildAtlasInstances(
+    Services::ClientDataService *clientData,
+    Services::SpriteManager *spriteManager,
+    const std::vector<Services::Preview::PreviewTileData> &tiles,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems, uint32_t mapRev,
+    uint64_t atlasVer, uint64_t sprGen, size_t sprCount, int64_t animBucket,
+    uint64_t previewRevision) {
+  atlas_instances_.clear();
+  atlas_deferred_indicators_.clear();
+  atlas_deferred_creatures_.clear();
+  atlas_instances_.reserve(render_entries_.size() * 3u);
+
+  const ImU32 baseTintU = getStyleColor(style);
+  bool pending = false;
+  constexpr float kTs = Config::Rendering::TILE_SIZE;
+  const float viewFloorOffset =
+      FloorIterator::getFloorOffset(viewFloor, viewFloor);
+
+  for (const auto &entry : render_entries_) {
+    const float floorShift =
+        FloorIterator::getFloorOffset(viewFloor, entry.worldPos.z) -
+        viewFloorOffset;
+    const glm::vec2 tileBasePx(
+        static_cast<float>(entry.worldPos.x - anchorWorldPos.x) * kTs -
+            floorShift,
+        static_cast<float>(entry.worldPos.y - anchorWorldPos.y) * kTs -
+            floorShift);
+    if (entry.isOccluder) {
+      emitOccluderEntryToAtlas(entry, tileBasePx, clientData, spriteManager,
+                               map, animTicks, animateItems, pending);
+    } else {
+      emitPreviewTileEntryToAtlas(entry, tiles[entry.index], tileBasePx,
+                                  baseTintU, clientData, spriteManager, map,
+                                  animTicks, animateItems, pending);
+    }
+  }
+
+  atlas_batch_.uploadInstances(atlas_instances_);
+  atlas_cache_valid_ = (previewRevision != 0);
+  atlas_has_pending_sprites_ = pending;
+  atlas_cached_preview_rev_ = previewRevision;
+  atlas_cached_map_rev_ = mapRev;
+  atlas_cached_atlas_ver_ = atlasVer;
+  atlas_cached_sprite_gen_ = sprGen;
+  atlas_cached_sprite_count_ = sprCount;
+  atlas_cached_anim_bucket_ = animBucket;
+  atlas_cached_floor_ = viewFloor;
+  atlas_cached_anchor_ = anchorWorldPos;
+  atlas_cached_style_ = style;
+}
+
+void PreviewOverlay::renderDeferredAtlasOverlays(
     ImDrawList *drawList, Services::ClientDataService *clientData,
     Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
     const std::vector<Services::Preview::PreviewTileData> &tiles,
     const Domain::Position &anchorWorldPos, int viewFloor,
     const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
     const glm::vec2 &viewportSize, float zoom,
-    Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
-    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures,
-    uint64_t previewRevision, bool entriesRebuilt) {
-  if (!spriteManager || !atlas_batch_.ensureInitialized()) {
-    return false;
-  }
-  if (render_entries_.empty()) {
-    return true;
-  }
-  const uint32_t mapRev = map ? map->getRevision() : 0u;
-  const uint64_t atlasVer = spriteManager->getAtlasManager().getAtlasVersion();
-  const uint64_t sprGen = spriteManager->getCacheGeneration();
-  const size_t sprCount = spriteManager->getAtlasSpriteCount();
-  const int64_t animBucket = (animateItems && animTicks) ? (animTicks->global_ms / 100) : 0;
-
-  const bool cacheHit =
-      !entriesRebuilt && atlas_cache_valid_ && !atlas_has_pending_sprites_ &&
-      previewRevision != 0 && atlas_cached_preview_rev_ == previewRevision &&
-      atlas_cached_map_rev_ == mapRev && atlas_cached_atlas_ver_ == atlasVer &&
-      atlas_cached_sprite_gen_ == sprGen &&
-      atlas_cached_sprite_count_ == sprCount &&
-      atlas_cached_anim_bucket_ == animBucket &&
-      atlas_cached_floor_ == viewFloor &&
-      atlas_cached_anchor_ == anchorWorldPos && atlas_cached_style_ == style;
-
-  if (!cacheHit) {
-    atlas_instances_.clear();
-    atlas_deferred_indicators_.clear();
-    atlas_deferred_creatures_.clear();
-    atlas_instances_.reserve(render_entries_.size() * 3u);
-    const ImU32 baseTintU = getStyleColor(style);
-    const glm::vec4 baseTint(
-        static_cast<float>((baseTintU >> IM_COL32_R_SHIFT) & 0xFFu) / 255.0f,
-        static_cast<float>((baseTintU >> IM_COL32_G_SHIFT) & 0xFFu) / 255.0f,
-        static_cast<float>((baseTintU >> IM_COL32_B_SHIFT) & 0xFFu) / 255.0f,
-        static_cast<float>((baseTintU >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f);
-    const glm::vec4 invalidTint(1.0f, 64.0f / 255.0f, 64.0f / 255.0f, 160.0f / 255.0f);
-    bool pending = false;
-    constexpr float kTs = Config::Rendering::TILE_SIZE;
-    const float viewFloorOffset =
-        FloorIterator::getFloorOffset(viewFloor, viewFloor);
-
-    for (const auto &entry : render_entries_) {
-      const float floorShift =
-          FloorIterator::getFloorOffset(viewFloor, entry.worldPos.z) -
-          viewFloorOffset;
-      const glm::vec2 tileBasePx(
-          static_cast<float>(entry.worldPos.x - anchorWorldPos.x) * kTs - floorShift,
-          static_cast<float>(entry.worldPos.y - anchorWorldPos.y) * kTs - floorShift);
-      if (entry.isOccluder) {
-        const auto &occ = occlusion_scratch_.occluders[entry.index];
-        if (!occ.tile) continue;
-        float accumElev = 0.0f;
-        auto drawOcc = [&](const Domain::Item *it, const Domain::ItemType *t, bool applyElev) {
-          if (!t) return;
-          const auto techInd = UI::Utils::resolveItemIndicator(t, clientData, technical_items_);
-          if (techInd != Core::TileIndicatorType::None) {
-            atlas_deferred_indicators_.push_back({occ.worldPos, techInd, false});
-            return;
-          }
-          if (!t->isValidForRendering() || t->sprite_ids.empty()) return;
-          const int32_t elevPx = applyElev ? static_cast<int32_t>(std::lround(accumElev)) : 0;
-          if (Services::Preview::itemOverlapsCoveredCells(*t, occ.worldPos, elevPx, occlusion_scratch_)) {
-            Services::Preview::PreviewItemData pItem(it->getServerId(), it->getSubtype());
-            Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
-            const auto layout = resolveItemPatternLayout(
-                pItem, *t, occ.worldPos, map, clientData, animTicks,
-                animateItems, false, false, 0, false);
-            emitItemToAtlas(atlas_instances_, clientData, spriteManager,
-                            technical_items_, pItem, occ.worldPos, tileBasePx,
-                            accumElev, glm::vec4(1.0f), applyElev, true, t,
-                            occlusion_scratch_, pending, outInd, layout);
-            if (outInd != Core::TileIndicatorType::None) {
-              atlas_deferred_indicators_.push_back({occ.worldPos, outInd, false});
-            }
-          } else if (applyElev && t->hasElevation()) {
-            accumElev = std::min(Config::Rendering::MAX_TILE_ELEVATION, accumElev + static_cast<float>(t->elevation));
-          }
-        };
-        if (const auto *g = occ.tile->getGround()) {
-          const auto *t = g->getType() ? g->getType() : clientData->getItemTypeByServerId(g->getServerId());
-          drawOcc(g, t, true);
-        }
-        for (int layer = 1; layer <= 2; ++layer) {
-          for (const auto &it : occ.tile->getItems()) {
-            if (!it) continue;
-            const auto *t = it->getType() ? it->getType() : clientData->getItemTypeByServerId(it->getServerId());
-            if (t && classifyItemLayer(t) == layer) drawOcc(it.get(), t, true);
-          }
-        }
-        float zeroElev = 0.0f;
-        for (const auto &it : occ.tile->getItems()) {
-          if (!it) continue;
-          const auto *t = it->getType() ? it->getType() : clientData->getItemTypeByServerId(it->getServerId());
-          if (t && classifyItemLayer(t) == 3) drawOcc(it.get(), t, false);
-        }
-      } else {
-        const auto &tile = tiles[entry.index];
-        const glm::vec4 tileTint = tile.is_invalid ? invalidTint : baseTint;
-        const size_t n = tile.items.size();
-        std::array<const Domain::ItemType *, 32> sTypes{};
-        std::vector<const Domain::ItemType *> hTypes;
-        const Domain::ItemType **types = sTypes.data();
-        if (n > sTypes.size()) { hTypes.assign(n, nullptr); types = hTypes.data(); }
-        ResolvedTileHooks hooks;
-        for (size_t i = 0; i < n; ++i) {
-          const auto &it = tile.items[i];
-          const auto *t = (clientData && it.itemId != 0) ? clientData->getItemTypeByServerId(it.itemId) : nullptr;
-          types[i] = t;
-          hooks.accumulate(t, it.itemId, clientData);
-        }
-        float accumElev = 0.0f;
-        for (int layer = 0; layer <= 2; ++layer) {
-          for (size_t i = 0; i < n; ++i) {
-            if (classifyItemLayer(types[i]) == layer) {
-              Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
-              const auto layout = types[i]
-                  ? resolveItemPatternLayout(
-                        tile.items[i], *types[i], entry.worldPos, map,
-                        clientData, animTicks, animateItems, hooks.hook_south,
-                        hooks.hook_east, hooks.wall_hook_fallback,
-                        tile.replace_map_hooks)
-                  : ItemPatternLayout{};
-              emitItemToAtlas(atlas_instances_, clientData, spriteManager,
-                              technical_items_, tile.items[i], entry.worldPos,
-                              tileBasePx, accumElev, tileTint, true, false,
-                              types[i], occlusion_scratch_, pending, outInd,
-                              layout);
-              if (outInd != Core::TileIndicatorType::None) {
-                atlas_deferred_indicators_.push_back({entry.worldPos, outInd, tile.is_invalid});
-              }
-            }
-          }
-        }
-        if (tile.creature_name.has_value()) {
-          atlas_deferred_creatures_.push_back(
-              {entry.worldPos, entry.index, atlas_instances_.size(),
-               std::min(accumElev, Config::Rendering::MAX_TILE_ELEVATION)});
-        }
-        float zeroElev = 0.0f;
-        for (size_t i = 0; i < n; ++i) {
-          if (classifyItemLayer(types[i]) == 3) {
-            Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
-            const auto layout = types[i]
-                ? resolveItemPatternLayout(
-                      tile.items[i], *types[i], entry.worldPos, map,
-                      clientData, animTicks, animateItems, hooks.hook_south,
-                      hooks.hook_east, hooks.wall_hook_fallback,
-                      tile.replace_map_hooks)
-                : ItemPatternLayout{};
-            emitItemToAtlas(atlas_instances_, clientData, spriteManager,
-                            technical_items_, tile.items[i], entry.worldPos,
-                            tileBasePx, zeroElev, tileTint, false, false,
-                            types[i], occlusion_scratch_, pending, outInd,
-                            layout);
-            if (outInd != Core::TileIndicatorType::None) {
-              atlas_deferred_indicators_.push_back({entry.worldPos, outInd, tile.is_invalid});
-            }
-          }
-        }
-      }
-    }
-
-    atlas_batch_.uploadInstances(atlas_instances_);
-    atlas_cache_valid_ = (previewRevision != 0);
-    atlas_has_pending_sprites_ = pending;
-    atlas_cached_preview_rev_ = previewRevision;
-    atlas_cached_map_rev_ = mapRev;
-    atlas_cached_atlas_ver_ = atlasVer;
-    atlas_cached_sprite_gen_ = sprGen;
-    atlas_cached_sprite_count_ = sprCount;
-    atlas_cached_anim_bucket_ = animBucket;
-    atlas_cached_floor_ = viewFloor;
-    atlas_cached_anchor_ = anchorWorldPos;
-    atlas_cached_style_ = style;
-  }
-
+    Services::Preview::PreviewStyle style, const AnimationTicks *animTicks,
+    bool animateCreatures) {
   const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
   const size_t totalInstances = atlas_batch_.getInstanceCount();
   const glm::vec2 anchorScreenPx = tileToScreen(
@@ -416,23 +425,27 @@ bool PreviewOverlay::tryRenderSpritesAtlasBatch(
       if (!clientData || !spriteCache || cr.tileIndex >= tiles.size()) continue;
       const auto &tile = tiles[cr.tileIndex];
       if (!tile.creature_name.has_value()) continue;
-      glm::vec2 sp = tileToScreen(cr.worldPos, viewFloor, cameraPos, viewportPos, viewportSize, zoom);
+      glm::vec2 sp = tileToScreen(cr.worldPos, viewFloor, cameraPos, viewportPos,
+                                  viewportSize, zoom);
       if (!isInViewport(sp, viewportPos, viewportSize, tileSizePx * 3.0f)) continue;
       const Domain::Outfit *outfit = nullptr;
       if (tile.creature_outfit.has_value() &&
-          (tile.creature_outfit->lookType > 0 || tile.creature_outfit->lookItem > 0)) {
+          (tile.creature_outfit->lookType > 0 ||
+           tile.creature_outfit->lookItem > 0)) {
         outfit = &*tile.creature_outfit;
-      } else if (const Domain::CreatureType *ct = clientData->getCreatureType(*tile.creature_name);
+      } else if (const Domain::CreatureType *ct =
+                     clientData->getCreatureType(*tile.creature_name);
                  ct && (ct->outfit.lookType > 0 || ct->outfit.lookItem > 0)) {
         outfit = &ct->outfit;
       }
       if (!outfit) continue;
       const float elev = cr.elevationPx * zoom;
-      sp.x -= elev; sp.y -= elev;
-      const ImU32 tint = tile.is_invalid ? IM_COL32(255, 64, 64, 160) : baseTint;
-      outfit_renderer_.render(drawList, *outfit, clientData, spriteManager, spriteCache,
-                              sp, zoom, tile.creature_direction, 0, tint,
-                              animateCreatures && animTicks != nullptr,
+      sp.x -= elev;
+      sp.y -= elev;
+      const ImU32 tint = resolveTileTintU32(tile, baseTint);
+      outfit_renderer_.render(drawList, *outfit, clientData, spriteManager,
+                              spriteCache, sp, zoom, tile.creature_direction, 0,
+                              tint, animateCreatures && animTicks != nullptr,
                               animTicks ? animTicks->creature_ms : 0);
     }
     if (cursor < totalInstances) {
@@ -441,12 +454,59 @@ bool PreviewOverlay::tryRenderSpritesAtlasBatch(
     }
   }
   for (const auto &ind : atlas_deferred_indicators_) {
-    const glm::vec2 sp = tileToScreen(ind.worldPos, viewFloor, cameraPos, viewportPos, viewportSize, zoom);
+    const glm::vec2 sp = tileToScreen(ind.worldPos, viewFloor, cameraPos,
+                                      viewportPos, viewportSize, zoom);
     if (!isInViewport(sp, viewportPos, viewportSize, tileSizePx * 2.0f)) continue;
     UI::drawMapTileIndicator(drawList, ind.type, ImVec2(sp.x, sp.y),
                              ImVec2(sp.x + tileSizePx, sp.y + tileSizePx),
                              ind.isInvalid ? 0.45f : 0.60f);
   }
+}
+
+bool PreviewOverlay::tryRenderSpritesAtlasBatch(
+    ImDrawList *drawList, Services::ClientDataService *clientData,
+    Services::SpriteManager *spriteManager, OverlaySpriteCache *spriteCache,
+    const std::vector<Services::Preview::PreviewTileData> &tiles,
+    const Domain::Position &anchorWorldPos, int viewFloor,
+    const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
+    const glm::vec2 &viewportSize, float zoom,
+    Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
+    const AnimationTicks *animTicks, bool animateItems, bool animateCreatures,
+    uint64_t previewRevision, bool entriesRebuilt) {
+  if (!spriteManager || !atlas_batch_.ensureInitialized()) {
+    return false;
+  }
+  if (render_entries_.empty()) {
+    return true;
+  }
+  const uint32_t mapRev = map ? map->getRevision() : 0u;
+  const uint64_t atlasVer = spriteManager->getAtlasManager().getAtlasVersion();
+  const uint64_t sprGen = spriteManager->getCacheGeneration();
+  const size_t sprCount = spriteManager->getAtlasSpriteCount();
+  const int64_t animBucket =
+      (animateItems && animTicks) ? (animTicks->global_ms / 100) : 0;
+
+  const bool cacheHit =
+      !entriesRebuilt && atlas_cache_valid_ && !atlas_has_pending_sprites_ &&
+      previewRevision != 0 && atlas_cached_preview_rev_ == previewRevision &&
+      atlas_cached_map_rev_ == mapRev && atlas_cached_atlas_ver_ == atlasVer &&
+      atlas_cached_sprite_gen_ == sprGen &&
+      atlas_cached_sprite_count_ == sprCount &&
+      atlas_cached_anim_bucket_ == animBucket &&
+      atlas_cached_floor_ == viewFloor &&
+      atlas_cached_anchor_ == anchorWorldPos && atlas_cached_style_ == style;
+
+  if (!cacheHit) {
+    rebuildAtlasInstances(clientData, spriteManager, tiles, anchorWorldPos,
+                          viewFloor, style, map, animTicks, animateItems,
+                          mapRev, atlasVer, sprGen, sprCount, animBucket,
+                          previewRevision);
+  }
+
+  renderDeferredAtlasOverlays(drawList, clientData, spriteManager, spriteCache,
+                              tiles, anchorWorldPos, viewFloor, cameraPos,
+                              viewportPos, viewportSize, zoom, style, animTicks,
+                              animateCreatures);
   return true;
 }
 

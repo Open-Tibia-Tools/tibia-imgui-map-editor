@@ -565,6 +565,8 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
   const uint64_t previewRev = previewService.getContentRevision();
   auto &previewOverlay = overlay_manager_->getPreviewOverlay();
   previewOverlay.setShowSpecialTiles(view_settings_->show_special_tiles);
+  previewOverlay.setShowAllFloors(view_settings_->show_all_floors);
+  previewOverlay.setFloorVisibilityMode(view_settings_->floor_visibility_mode);
 
   previewOverlay.render(
       draw_list, renderer ? renderer->getClientData() : nullptr,

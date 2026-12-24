@@ -2,32 +2,29 @@
 
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/WallHollowStroke.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
+#include "Brushes/Types/RawBrush.h"
+#include "Brushes/WallHollowStroke.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Item.h"
 #include "Domain/ItemType.h"
-#include "Domain/Tile.h"
 #include "Services/Autoborder/AutoborderExperimentalConfig.h"
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include <algorithm>
+#include <array>
 #include <limits>
+#include <optional>
 #include <vector>
 
 namespace MapEditor::Services::Preview {
 
 namespace {
-
-constexpr uint32_t kEraserFootprintColor = 0x60FF4444u;
-constexpr uint32_t kEraserSuperFootprintColor = 0x80FF2222u;
-constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
-constexpr uint32_t kOptionalBorderColor = 0x80D7C45Au;
 
 bool altReplaceEquals(
     const std::optional<Brushes::DrawContext::AltGroundReplaceState> &a,
@@ -61,25 +58,88 @@ bool isGroundOrRawGroundBrush(const Brushes::IBrush *brush,
   if (brush->getType() == Brushes::BrushType::Ground) {
     return true;
   }
-  if (brush->getType() == Brushes::BrushType::Raw && clientData) {
-    const uint16_t id = brush->getPreviewItemId();
-    if (const auto *type =
-            id != 0 ? clientData->getItemTypeByServerId(id) : nullptr) {
-      return type->isGround();
+  if (const auto *rawBrush =
+          dynamic_cast<const Brushes::RawBrush *>(brush)) {
+    if (const auto *cached = rawBrush->getCachedType()) {
+      return cached->isGround();
+    }
+    const uint16_t id = rawBrush->getItemId();
+    if (clientData && id != 0) {
+      if (const auto *type = clientData->getItemTypeByServerId(id)) {
+        return type->isGround();
+      }
     }
   }
   return false;
 }
 
-void appendTileItems(PreviewTileData &previewTile, const Domain::Tile &tile) {
-  if (const auto *ground = tile.getGround()) {
-    previewTile.addItem(ground->getServerId(), ground->getCount());
+bool isBorderArtPosInBounds(const Domain::ChunkedMap &map, int64_t tx,
+                            int64_t ty, int16_t z) noexcept {
+  if (z < Config::Map::MIN_FLOOR || z > Config::Map::MAX_FLOOR ||
+      tx < std::numeric_limits<int32_t>::min() ||
+      tx > std::numeric_limits<int32_t>::max() ||
+      ty < std::numeric_limits<int32_t>::min() ||
+      ty > std::numeric_limits<int32_t>::max()) {
+    return false;
   }
-  for (const auto &item : tile.getItems()) {
-    if (item) {
-      previewTile.addItem(item->getServerId(), item->getCount());
+  const uint16_t w = map.getWidth();
+  const uint16_t h = map.getHeight();
+  return (w == 0 || h == 0) ||
+         (tx >= 0 && ty >= 0 && tx < static_cast<int64_t>(w) &&
+          ty < static_cast<int64_t>(h));
+}
+
+std::vector<Domain::Position>
+expandBorderArtEraseFootprint(const Domain::ChunkedMap &map,
+                              const std::vector<Domain::Position> &positions,
+                              bool full4x4) {
+  static constexpr std::array<std::pair<int64_t, int64_t>, 12> kDiamond{{
+      {-1, -1}, {0, -1}, {-1, 0}, {0, 0},
+      {-1, -2}, {0, -2}, {-2, -1}, {-2, 0},
+      {1, -1},  {1, 0},  {-1, 1}, {0, 1},
+  }};
+  std::vector<Domain::Position> expanded;
+  expanded.reserve(positions.size() * (full4x4 ? 16u : 12u));
+  auto tryPush = [&](int64_t tx, int64_t ty, int16_t z) {
+    if (isBorderArtPosInBounds(map, tx, ty, z)) {
+      expanded.emplace_back(static_cast<int32_t>(tx),
+                            static_cast<int32_t>(ty), z);
+    }
+  };
+  for (const auto &p : positions) {
+    if (full4x4) {
+      for (int64_t dy = -2; dy <= 1; ++dy) {
+        for (int64_t dx = -2; dx <= 1; ++dx) {
+          tryPush(static_cast<int64_t>(p.x) + dx,
+                  static_cast<int64_t>(p.y) + dy, p.z);
+        }
+      }
+    } else {
+      for (const auto &[dx, dy] : kDiamond) {
+        tryPush(static_cast<int64_t>(p.x) + dx,
+                static_cast<int64_t>(p.y) + dy, p.z);
+      }
     }
   }
+  return expanded;
+}
+
+std::vector<Domain::Position>
+buildSortedFootprintPositions(const Domain::ChunkedMap &map,
+                              const std::vector<Domain::Position> &positions,
+                              const Brushes::GroundBrush *groundBrush,
+                              bool borderArtErase) {
+  std::vector<Domain::Position> sorted;
+  if (borderArtErase) {
+    const bool full4x4 = groundBrush != nullptr &&
+                         Autoborder::is25DCliffGroundBrush(*groundBrush);
+    sorted = expandBorderArtEraseFootprint(map, positions, full4x4);
+  } else {
+    sorted = positions;
+  }
+  std::sort(sorted.begin(), sorted.end());
+  sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+  return sorted;
 }
 
 } // namespace
@@ -122,42 +182,9 @@ void AutoborderBrushPreviewProvider::setLatchedAltReplace(
 
 const std::vector<PreviewTileData> &
 AutoborderBrushPreviewProvider::getTiles() const {
-  if (brushSettings_) {
-    const auto shape = brushSettings_->getBrushShape();
-    const int sizeX = brushSettings_->getBrushSizeX();
-    const int sizeY = brushSettings_->getBrushSizeY();
-    const bool exact = brushSettings_->isExactBrushSize();
-    const bool aspectLocked = brushSettings_->isBrushAspectRatioLocked();
-    const bool autoBorder = brushSettings_->getAutoBorder();
-    const bool alwaysOptional = brushSettings_->getAlwaysApplyOptionalBorder();
-    const bool protectWalls = brushSettings_->getProtectWalls();
-    const bool protectMountains = brushSettings_->getProtectMountains();
-    const bool previewBorder = brushSettings_->getPreviewBorder();
-    const bool leaveUnique = brushSettings_->getEraserLeaveUniqueItems();
-    const bool drawBelow = brushSettings_->isDrawOnFloorBelow();
-    const int belowOx = brushSettings_->getFloorBelowOffsetX();
-    const int belowOy = brushSettings_->getFloorBelowOffsetY();
-    const uint32_t expHash =
-        hashExperimentalConfig(brushSettings_->getExperimentalAutoborder());
-    const bool footprintChanged =
-        customPositions_.empty() &&
-        (shape != cachedShape_ || sizeX != cachedSizeX_ ||
-         sizeY != cachedSizeY_ || exact != cachedExact_ ||
-         aspectLocked != cachedAspectLocked_);
-    const bool settingsChanged =
-        autoBorder != cachedAutoBorder_ ||
-        alwaysOptional != cachedAlwaysApplyOptionalBorder_ ||
-        protectWalls != cachedProtectWalls_ ||
-        protectMountains != cachedProtectMountains_ ||
-        previewBorder != cachedPreviewBorder_ ||
-        leaveUnique != cachedLeaveUnique_ ||
-        drawBelow != cachedDrawOnFloorBelow_ ||
-        belowOx != cachedFloorBelowOffsetX_ ||
-        belowOy != cachedFloorBelowOffsetY_ ||
-        expHash != cachedExpConfigHash_;
-    if (footprintChanged || settingsChanged) {
-      needsRegen_ = true;
-    }
+  if (brushSettings_ &&
+      brushSettings_->getRevision() != cachedSettingsRevision_) {
+    needsRegen_ = true;
   }
   if (map_ && map_->getRevision() != cachedMapRevision_) {
     needsRegen_ = true;
@@ -186,12 +213,8 @@ AutoborderBrushPreviewProvider::getPlacementPositions() const {
     return positions;
   }
 
-  const bool forceSquare = brush_->getType() == Brushes::BrushType::Spawn;
-  const auto offsets = brushSettings_->getBrushOffsets(forceSquare);
-
-  const bool isWallLikePerimeter =
-      brush_->getType() == Brushes::BrushType::Wall;
-  if (isWallLikePerimeter && offsets.size() > 1) {
+  const auto offsets = brushSettings_->getBrushOffsets();
+  if (brush_->getType() == Brushes::BrushType::Wall && offsets.size() > 1) {
     return Brushes::computeOuterBoundary8FromOffsets(anchor_, offsets);
   }
 
@@ -200,6 +223,134 @@ AutoborderBrushPreviewProvider::getPlacementPositions() const {
     positions.emplace_back(anchor_.x + dx, anchor_.y + dy, anchor_.z);
   }
   return positions;
+}
+
+Autoborder::PlacementIntent AutoborderBrushPreviewProvider::buildPlacementIntent(
+    std::vector<Domain::Position> positions, bool isEraseMode,
+    bool isWallAltClick,
+    const Autoborder::AutoborderExperimentalConfig *expCfg) const {
+  const auto brushType = brush_->getType();
+  Autoborder::PlacementIntent intent;
+  intent.brush = brush_;
+  intent.mode = isEraseMode ? Autoborder::PlacementMode::Erase
+                            : Autoborder::PlacementMode::Draw;
+  intent.experimentalConfig = expCfg;
+  intent.seed = currentSeedValue();
+  intent.anchorPos = anchor_;
+  intent.context.isDragging = false;
+  intent.context.modifiers = modifiers_;
+  intent.context.specialAction = isWallAltClick;
+  intent.context.forcePlace =
+      (brushType == Brushes::BrushType::OptionalBorder)
+          ? ((modifiers_ & Brushes::Modifiers::Alt) != 0u)
+          : Brushes::Modifiers::isForcePlace(modifiers_);
+  intent.context.brushSettings = brushSettings_;
+  intent.context.brushRegistry = registry_;
+  intent.context.clientData = clientData_;
+  intent.context.experimentalConfig = expCfg;
+  intent.context.activeStrokeBrush = brush_;
+  intent.context.protectWalls =
+      brushSettings_ ? brushSettings_->getProtectWalls() : false;
+  intent.context.protectMountains =
+      brushSettings_ ? brushSettings_->getProtectMountains() : false;
+  intent.context.ownerBrushId =
+      registry_ ? registry_->getBrushId(brush_) : Brushes::InvalidBrushId;
+  intent.positions = std::move(positions);
+  return intent;
+}
+
+void AutoborderBrushPreviewProvider::emitPlannedDiffs(
+    const Autoborder::TileDiffList &diffs,
+    const Autoborder::PlacementIntent &intent,
+    const std::vector<Domain::Position> &sortedFootprint,
+    std::vector<uint8_t> &emittedMask, const DiffEmitOptions &options) const {
+  auto markIfInFootprint = [&](const Domain::Position &pos) noexcept -> bool {
+    if (sortedFootprint.empty()) {
+      return false;
+    }
+    const auto it =
+        std::lower_bound(sortedFootprint.begin(), sortedFootprint.end(), pos);
+    if (it == sortedFootprint.end() || *it != pos) {
+      return false;
+    }
+    emittedMask[static_cast<size_t>(it - sortedFootprint.begin())] = 1u;
+    return true;
+  };
+
+  for (const auto &diff : diffs) {
+    const bool inFootprint = markIfInFootprint(diff.position);
+    if (!diff.after && !inFootprint && !options.isEraseMode &&
+        !options.isEraser) {
+      continue;
+    }
+
+    PreviewTileData previewTile(diff.position.x - anchor_.x,
+                                diff.position.y - anchor_.y,
+                                diff.position.z - anchor_.z);
+    if (diff.after) {
+      appendTileItems(previewTile, *diff.after);
+      previewTile.replace_map_hooks = true;
+    }
+    if (options.isEraseMode || options.isEraser) {
+      previewTile.is_erase_preview = true;
+      previewTile.replace_map_hooks = true;
+    }
+    if (inFootprint) {
+      if (options.showFootprintOverlay) {
+        previewTile.zone_color = options.footprintTint;
+      } else if (options.isOptBorderDraw &&
+                 !canDrawOptionalBorder(brush_, *map_, diff.position,
+                                        intent.context.forcePlace)) {
+        previewTile.zone_color = kOptionalBorderColor;
+        previewTile.is_invalid = true;
+      }
+    }
+    if (previewTile.empty()) {
+      continue;
+    }
+
+    bounds_.expand(previewTile.relativePosition);
+    tiles_.push_back(std::move(previewTile));
+  }
+}
+
+void AutoborderBrushPreviewProvider::emitRemainingFootprint(
+    const std::vector<Domain::Position> &sortedFootprint,
+    const std::vector<uint8_t> &emittedMask,
+    const Autoborder::PlacementIntent &intent,
+    const DiffEmitOptions &options) const {
+  if (options.showFootprintOverlay) {
+    for (size_t i = 0; i < sortedFootprint.size(); ++i) {
+      if (emittedMask[i] != 0u) {
+        continue;
+      }
+      const auto &pos = sortedFootprint[i];
+      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
+                                  pos.z - anchor_.z);
+      previewTile.zone_color = options.footprintTint;
+      bounds_.expand(previewTile.relativePosition);
+      tiles_.push_back(std::move(previewTile));
+    }
+    return;
+  }
+
+  if (!options.isOptBorderDraw) {
+    return;
+  }
+  for (size_t i = 0; i < sortedFootprint.size(); ++i) {
+    if (emittedMask[i] != 0u) {
+      continue;
+    }
+    const auto &pos = sortedFootprint[i];
+    if (!canDrawOptionalBorder(brush_, *map_, pos, intent.context.forcePlace)) {
+      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
+                                  pos.z - anchor_.z);
+      previewTile.zone_color = kOptionalBorderColor;
+      previewTile.is_invalid = true;
+      bounds_.expand(previewTile.relativePosition);
+      tiles_.push_back(std::move(previewTile));
+    }
+  }
 }
 
 void AutoborderBrushPreviewProvider::buildPreview() const {
@@ -215,26 +366,9 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   }
 
   cachedMapRevision_ = map_->getRevision();
-  const Autoborder::AutoborderExperimentalConfig *expCfg = nullptr;
-  if (brushSettings_) {
-    cachedShape_ = brushSettings_->getBrushShape();
-    cachedSizeX_ = brushSettings_->getBrushSizeX();
-    cachedSizeY_ = brushSettings_->getBrushSizeY();
-    cachedExact_ = brushSettings_->isExactBrushSize();
-    cachedAspectLocked_ = brushSettings_->isBrushAspectRatioLocked();
-    cachedAutoBorder_ = brushSettings_->getAutoBorder();
-    cachedAlwaysApplyOptionalBorder_ =
-        brushSettings_->getAlwaysApplyOptionalBorder();
-    cachedProtectWalls_ = brushSettings_->getProtectWalls();
-    cachedProtectMountains_ = brushSettings_->getProtectMountains();
-    cachedPreviewBorder_ = brushSettings_->getPreviewBorder();
-    cachedLeaveUnique_ = brushSettings_->getEraserLeaveUniqueItems();
-    cachedDrawOnFloorBelow_ = brushSettings_->isDrawOnFloorBelow();
-    cachedFloorBelowOffsetX_ = brushSettings_->getFloorBelowOffsetX();
-    cachedFloorBelowOffsetY_ = brushSettings_->getFloorBelowOffsetY();
-    expCfg = &brushSettings_->getExperimentalAutoborder();
-    cachedExpConfigHash_ = hashExperimentalConfig(*expCfg);
-  }
+  cachedSettingsRevision_ = brushSettings_ ? brushSettings_->getRevision() : 0u;
+  const Autoborder::AutoborderExperimentalConfig *expCfg =
+      brushSettings_ ? &brushSettings_->getExperimentalAutoborder() : nullptr;
 
   const auto brushType = brush_->getType();
   const bool isEraser = (brushType == Brushes::BrushType::Eraser);
@@ -248,14 +382,14 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   const uint32_t eraserTint =
       isCtrl ? kEraserSuperFootprintColor : kEraserFootprintColor;
 
-  std::vector<Domain::Position> positions =
-      isWallAltClick ? std::vector<Domain::Position>{anchor_}
-                     : getPlacementPositions();
-
   const bool floorBelowActive =
       brushType == Brushes::BrushType::Ground && brushSettings_ &&
       brushSettings_->isDrawOnFloorBelow() && !isEraseMode && !isAlt &&
       anchor_.z < Config::Map::MAX_FLOOR;
+  const auto *groundBrush =
+      (brushType == Brushes::BrushType::Ground)
+          ? dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_)
+          : nullptr;
   const auto *carpetBrush =
       (brushType == Brushes::BrushType::Carpet)
           ? dynamic_cast<const ::MapEditor::Brushes::CarpetBrush *>(brush_)
@@ -264,6 +398,12 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       expCfg && expCfg->enable_border_art &&
       ((brushType == Brushes::BrushType::Ground && !floorBelowActive) ||
        (carpetBrush && Autoborder::supportsDualGridCarpet(*carpetBrush)));
+  const bool isTableAltReplace =
+      !isEraseMode && isAlt && brushType == Brushes::BrushType::Table;
+
+  std::vector<Domain::Position> positions =
+      isWallAltClick ? std::vector<Domain::Position>{anchor_}
+                     : getPlacementPositions();
 
   if (floorBelowActive) {
     buildFloorBelowPreview(positions, expCfg);
@@ -274,50 +414,23 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       (!brushSettings_->getAutoBorder() || !brushSettings_->getPreviewBorder())) {
     tiles_.reserve(positions.size());
     for (const auto &pos : positions) {
-      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                  pos.z - anchor_.z);
-      previewTile.zone_color = eraserTint;
-      bounds_.expand(previewTile.relativePosition);
-      tiles_.push_back(std::move(previewTile));
+      PreviewTileData tile(pos.x - anchor_.x, pos.y - anchor_.y, pos.z - anchor_.z);
+      tile.zone_color = eraserTint;
+      bounds_.expand(tile.relativePosition);
+      tiles_.push_back(std::move(tile));
     }
     return;
   }
 
-  Autoborder::PlacementIntent intent;
-  intent.brush = brush_;
-  intent.mode = isEraseMode ? Autoborder::PlacementMode::Erase
-                            : Autoborder::PlacementMode::Draw;
-  intent.experimentalConfig = expCfg;
-  intent.seed = currentSeedValue();
-  intent.anchorPos = anchor_;
-  intent.context.isDragging = false;
-  intent.context.modifiers = modifiers_;
-  intent.context.specialAction = isWallAltClick;
-  intent.context.forcePlace =
-      (brushType == Brushes::BrushType::OptionalBorder)
-          ? ((modifiers_ & Brushes::Modifiers::Alt) != 0u)
-          : Brushes::Modifiers::isForcePlace(modifiers_);
-  intent.context.brushSettings =
-      const_cast<BrushSettingsService *>(brushSettings_);
-  intent.context.brushRegistry = registry_;
-  intent.context.clientData = clientData_;
-  intent.context.experimentalConfig = expCfg;
-  intent.context.activeStrokeBrush = brush_;
-  intent.context.protectWalls =
-      brushSettings_ ? brushSettings_->getProtectWalls() : false;
-  intent.context.protectMountains =
-      brushSettings_ ? brushSettings_->getProtectMountains() : false;
-  intent.context.ownerBrushId =
-      registry_ ? registry_->getBrushId(brush_) : Brushes::InvalidBrushId;
-  intent.positions = std::move(positions);
+  Autoborder::PlacementIntent intent = buildPlacementIntent(
+      std::move(positions), isEraseMode, isWallAltClick, expCfg);
 
   Brushes::DrawContext::AltGroundReplaceState altReplace;
   const bool useLatchedAlt =
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
   const bool altReplaceActive =
       !isEraseMode && !borderArtActive &&
-      isGroundOrRawGroundBrush(brush_, clientData_) &&
-      (isAlt || useLatchedAlt);
+      isGroundOrRawGroundBrush(brush_, clientData_) && (isAlt || useLatchedAlt);
   if (altReplaceActive) {
     altReplace = useLatchedAlt
                      ? *latchedAltReplace_
@@ -337,108 +450,38 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       (intent.context.protectWalls || intent.context.protectMountains);
   if (useDirectDraw) {
     buildDirectDrawPreview(intent, isEraseMode);
-    if (tiles_.empty() && !altReplaceActive && !structureProtectionActive) {
-      appendFallbackFootprintPreview(intent.positions, isEraseMode);
+    if (tiles_.empty() && !isEraseMode && !altReplaceActive &&
+        !isTableAltReplace && !structureProtectionActive) {
+      appendFallbackFootprintPreview(intent.positions);
     }
     return;
   }
 
   const auto diffs = engine_.planPreview(*map_, intent);
-  const bool showFootprintOverlay = isEraser || isEraseMode;
-  const uint32_t footprintTint = isEraser ? eraserTint : kCtrlEraseFootprintColor;
-  const bool isOptBorderDraw =
-      (brushType == Brushes::BrushType::OptionalBorder) && !isEraseMode;
-
-  tiles_.reserve(diffs.size() +
-                 ((showFootprintOverlay || isOptBorderDraw)
-                      ? intent.positions.size()
-                      : 0u));
-  std::vector<Domain::Position> sortedFootprint;
-  std::vector<uint8_t> emittedMask;
-  if (showFootprintOverlay || isOptBorderDraw) {
-    sortedFootprint = intent.positions;
-    std::sort(sortedFootprint.begin(), sortedFootprint.end());
-    sortedFootprint.erase(
-        std::unique(sortedFootprint.begin(), sortedFootprint.end()),
-        sortedFootprint.end());
-    emittedMask.assign(sortedFootprint.size(), 0u);
-  }
-  auto markIfInFootprint = [&](const Domain::Position &pos) noexcept -> bool {
-    if (sortedFootprint.empty()) {
-      return false;
-    }
-    const auto it =
-        std::lower_bound(sortedFootprint.begin(), sortedFootprint.end(), pos);
-    if (it == sortedFootprint.end() || *it != pos) {
-      return false;
-    }
-    emittedMask[static_cast<size_t>(it - sortedFootprint.begin())] = 1u;
-    return true;
+  const DiffEmitOptions emitOptions{
+      .isEraseMode = isEraseMode,
+      .isEraser = isEraser,
+      .showFootprintOverlay = isEraser || isEraseMode,
+      .isOptBorderDraw =
+          (brushType == Brushes::BrushType::OptionalBorder) && !isEraseMode,
+      .footprintTint = isEraser ? eraserTint : kCtrlEraseFootprintColor,
   };
 
-  for (const auto &diff : diffs) {
-    const bool inFootprint = markIfInFootprint(diff.position);
-    if (!diff.after && !inFootprint) {
-      continue;
-    }
-
-    PreviewTileData previewTile(diff.position.x - anchor_.x,
-                                diff.position.y - anchor_.y,
-                                diff.position.z - anchor_.z);
-    if (diff.after) {
-      appendTileItems(previewTile, *diff.after);
-      previewTile.replace_map_hooks = true;
-    }
-    if (inFootprint) {
-      if (showFootprintOverlay) {
-        previewTile.zone_color = footprintTint;
-      } else if (isOptBorderDraw &&
-                 !canDrawOptionalBorder(brush_, *map_, diff.position,
-                                        intent.context.forcePlace)) {
-        previewTile.zone_color = kOptionalBorderColor;
-        previewTile.is_invalid = true;
-      }
-    }
-    if (previewTile.empty()) {
-      continue;
-    }
-
-    bounds_.expand(previewTile.relativePosition);
-    tiles_.push_back(std::move(previewTile));
+  std::vector<Domain::Position> sortedFootprint;
+  std::vector<uint8_t> emittedMask;
+  if (emitOptions.showFootprintOverlay || emitOptions.isOptBorderDraw) {
+    sortedFootprint = buildSortedFootprintPositions(
+        *map_, intent.positions, groundBrush, borderArtActive && isEraseMode);
+    emittedMask.assign(sortedFootprint.size(), 0u);
   }
 
-  if (showFootprintOverlay) {
-    for (size_t i = 0; i < sortedFootprint.size(); ++i) {
-      if (emittedMask[i] != 0u) {
-        continue;
-      }
-      const auto &pos = sortedFootprint[i];
-      PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                  pos.z - anchor_.z);
-      previewTile.zone_color = footprintTint;
-      bounds_.expand(previewTile.relativePosition);
-      tiles_.push_back(std::move(previewTile));
-    }
-  } else if (isOptBorderDraw) {
-    for (size_t i = 0; i < sortedFootprint.size(); ++i) {
-      if (emittedMask[i] != 0u) {
-        continue;
-      }
-      const auto &pos = sortedFootprint[i];
-      if (!canDrawOptionalBorder(brush_, *map_, pos, intent.context.forcePlace)) {
-        PreviewTileData previewTile(pos.x - anchor_.x, pos.y - anchor_.y,
-                                    pos.z - anchor_.z);
-        previewTile.zone_color = kOptionalBorderColor;
-        previewTile.is_invalid = true;
-        bounds_.expand(previewTile.relativePosition);
-        tiles_.push_back(std::move(previewTile));
-      }
-    }
-  }
+  tiles_.reserve(diffs.size() + sortedFootprint.size());
+  emitPlannedDiffs(diffs, intent, sortedFootprint, emittedMask, emitOptions);
+  emitRemainingFootprint(sortedFootprint, emittedMask, intent, emitOptions);
 
-  if (tiles_.empty() && !altReplaceActive && !borderArtActive &&
-      !structureProtectionActive) {
-    appendFallbackFootprintPreview(intent.positions, isEraseMode);
+  if (tiles_.empty() && !isEraseMode && !altReplaceActive &&
+      !isTableAltReplace && !borderArtActive && !structureProtectionActive) {
+    appendFallbackFootprintPreview(intent.positions);
   }
 }
 

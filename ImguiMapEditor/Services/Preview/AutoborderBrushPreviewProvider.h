@@ -16,6 +16,7 @@ class IBrush;
 
 namespace MapEditor::Domain {
 class ChunkedMap;
+class Tile;
 }
 
 namespace MapEditor::Services {
@@ -96,9 +97,11 @@ public:
     return contentRevision_;
   }
   void setLatchedAltReplace(
-      std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> state) override;
+      std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+          state) override;
 
-  void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
+  void
+  setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
     customPositions_ = std::move(positions);
     needsRegen_ = true;
   }
@@ -108,22 +111,48 @@ public:
   }
 
 private:
+  struct DiffEmitOptions {
+    bool isEraseMode = false;
+    bool isEraser = false;
+    bool showFootprintOverlay = false;
+    bool isOptBorderDraw = false;
+    uint32_t footprintTint = 0;
+  };
+
   void buildPreview() const;
   std::vector<Domain::Position> getPlacementPositions() const;
+  Autoborder::PlacementIntent buildPlacementIntent(
+      std::vector<Domain::Position> positions, bool isEraseMode,
+      bool isWallAltClick,
+      const Autoborder::AutoborderExperimentalConfig *expCfg) const;
+  void emitPlannedDiffs(const Autoborder::TileDiffList &diffs,
+                        const Autoborder::PlacementIntent &intent,
+                        const std::vector<Domain::Position> &sortedFootprint,
+                        std::vector<uint8_t> &emittedMask,
+                        const DiffEmitOptions &options) const;
+  void emitRemainingFootprint(
+      const std::vector<Domain::Position> &sortedFootprint,
+      const std::vector<uint8_t> &emittedMask,
+      const Autoborder::PlacementIntent &intent,
+      const DiffEmitOptions &options) const;
   void buildFloorBelowPreview(
       const std::vector<Domain::Position> &positions,
       const Autoborder::AutoborderExperimentalConfig *expCfg) const;
   void buildDirectDrawPreview(const Autoborder::PlacementIntent &intent,
                               bool isCtrlErase) const;
   void appendFallbackFootprintPreview(
-      const std::vector<Domain::Position> &positions, bool isErase) const;
+      const std::vector<Domain::Position> &positions) const;
+  static void appendTileItems(PreviewTileData &previewTile,
+                              const Domain::Tile &tile);
   [[nodiscard]] uint32_t currentSeedValue() const noexcept {
     return seedHistory_.empty() ? 0u : seedHistory_[seedHistoryIndex_];
   }
-  [[nodiscard]] static uint32_t hashExperimentalConfig(
-      const Autoborder::AutoborderExperimentalConfig &cfg) noexcept;
 
   static constexpr size_t kMaxSeedHistory = 64;
+  static constexpr uint32_t kEraserFootprintColor = 0x60FF4444u;
+  static constexpr uint32_t kEraserSuperFootprintColor = 0x80FF2222u;
+  static constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
+  static constexpr uint32_t kOptionalBorderColor = 0x80D7C45Au;
 
   const ::MapEditor::Brushes::IBrush *brush_ = nullptr;
   const BrushSettingsService *brushSettings_ = nullptr;
@@ -137,27 +166,14 @@ private:
   std::vector<uint32_t> seedHistory_{0u};
   size_t seedHistoryIndex_ = 0;
   uint32_t nextSeedCounter_ = 1;
-  std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState> latchedAltReplace_;
+  std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
+      latchedAltReplace_;
   std::vector<Domain::Position> customPositions_;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
-  mutable BrushShape cachedShape_ = BrushShape::Square;
-  mutable int cachedSizeX_ = 1;
-  mutable int cachedSizeY_ = 1;
-  mutable bool cachedExact_ = true;
-  mutable bool cachedAspectLocked_ = true;
-  mutable bool cachedAutoBorder_ = true;
-  mutable bool cachedAlwaysApplyOptionalBorder_ = false;
-  mutable bool cachedProtectWalls_ = false;
-  mutable bool cachedProtectMountains_ = false;
-  mutable bool cachedPreviewBorder_ = true;
-  mutable bool cachedLeaveUnique_ = true;
-  mutable bool cachedDrawOnFloorBelow_ = false;
-  mutable int cachedFloorBelowOffsetX_ = -1;
-  mutable int cachedFloorBelowOffsetY_ = -1;
+  mutable uint64_t cachedSettingsRevision_ = 0;
   mutable uint32_t cachedMapRevision_ = 0;
-  mutable uint32_t cachedExpConfigHash_ = 0;
   mutable uint64_t contentRevision_ = 1;
 };
 
