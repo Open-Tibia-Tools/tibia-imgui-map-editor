@@ -6,6 +6,7 @@
 namespace MapEditor::Brushes {
 enum class BrushPickMode : uint8_t;
 class IBrush;
+struct ResolvedBrushSelection;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
@@ -31,6 +32,9 @@ public:
                                    Brushes::BrushPickMode mode,
                                    const Domain::Item *preferredItem,
                                    BrushActivationReason reason) = 0;
+  virtual bool selectResolvedBrush(
+      const Brushes::ResolvedBrushSelection &selection,
+      BrushActivationReason reason) = 0;
   virtual bool setBaseTool(CanvasBaseTool tool) = 0;
   virtual bool toggleSelectionTool() = 0;
   virtual bool toggleBucketMode(bool ignoreCtrlUntilReleased = false) = 0;

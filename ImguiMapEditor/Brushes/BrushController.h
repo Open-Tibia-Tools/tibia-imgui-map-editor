@@ -166,10 +166,15 @@ public:
   bool selectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode,
                            const Domain::Item *preferredItem,
                            const ModeKey &);
+  bool selectResolvedBrush(const ResolvedBrushSelection &selection,
+                           const ModeKey &);
   [[nodiscard]] std::optional<ResolvedBrushSelection>
   resolveBrushFromTile(const Domain::Tile &tile,
                        BrushPickMode mode = BrushPickMode::Smart,
                        const Domain::Item *preferredItem = nullptr) const;
+  [[nodiscard]] BrushCandidateList
+  resolveBrushesFromTile(const Domain::Tile &tile, BrushPickMode mode,
+                         const Domain::Item *preferredItem = nullptr) const;
   [[nodiscard]] bool
   canSelectBrushFromTile(const Domain::Tile &tile,
                          BrushPickMode mode = BrushPickMode::Smart,

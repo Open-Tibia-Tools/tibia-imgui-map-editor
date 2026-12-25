@@ -294,7 +294,26 @@ void DoodadBrush::addAlternative(DoodadAlternative alternative) {
 }
 
 uint16_t DoodadBrush::getPreviewItemId() const {
-  return static_cast<uint16_t>(lookId_);
+  if (lookId_ != 0 && lookId_ <= 0xFFFFu) {
+    return static_cast<uint16_t>(lookId_);
+  }
+  for (const auto &alt : alternatives_) {
+    for (const auto &single : alt.getSingleItems()) {
+      if (single.itemId != 0 && single.itemId <= 0xFFFFu) {
+        return static_cast<uint16_t>(single.itemId);
+      }
+    }
+    for (const auto &comp : alt.getComposites()) {
+      for (const auto &tile : comp.tiles) {
+        for (const auto &entry : tile.items) {
+          if (entry.itemId != 0 && entry.itemId <= 0xFFFFu) {
+            return static_cast<uint16_t>(entry.itemId);
+          }
+        }
+      }
+    }
+  }
+  return 0;
 }
 
 DoodadBrush::DoodadLayout

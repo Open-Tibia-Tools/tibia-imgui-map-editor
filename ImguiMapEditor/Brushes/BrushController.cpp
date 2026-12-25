@@ -99,11 +99,26 @@ bool BrushController::selectBrushFromTile(const Domain::Tile &tile,
   return selection.has_value() && selection_.applyResolvedSelection(*selection);
 }
 
+bool BrushController::selectResolvedBrush(
+    const ResolvedBrushSelection &selection, const ModeKey &) {
+  return selection_.applyResolvedSelection(selection);
+}
+
 std::optional<ResolvedBrushSelection>
 BrushController::resolveBrushFromTile(const Domain::Tile &tile,
                                       BrushPickMode mode,
                                       const Domain::Item *preferredItem) const {
   return BrushTileResolver::resolveBrushFromTile(
+      {.map = map_,
+       .registry = selection_.getRegistry(),
+       .builtins = builtins_.get()},
+      tile, mode, preferredItem);
+}
+
+BrushCandidateList BrushController::resolveBrushesFromTile(
+    const Domain::Tile &tile, BrushPickMode mode,
+    const Domain::Item *preferredItem) const {
+  return BrushTileResolver::resolveBrushesFromTile(
       {.map = map_,
        .registry = selection_.getRegistry(),
        .builtins = builtins_.get()},

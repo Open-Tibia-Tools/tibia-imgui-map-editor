@@ -94,15 +94,8 @@ bool CanvasModeCoordinator::activateMutableBrush(
   return true;
 }
 
-bool CanvasModeCoordinator::selectBrushFromTile(
-    const Domain::Tile &tile, Brushes::BrushPickMode mode,
-    const Domain::Item *preferredItem, Core::BrushActivationReason reason) {
-  const bool wasBucket = brushController_.isBucketMode();
-  if (!brushController_.selectBrushFromTile(tile, mode, preferredItem,
-                                            makeModeMutationKey())) {
-    return false;
-  }
-
+bool CanvasModeCoordinator::finalizeTileSelection(
+    bool wasBucket, Core::BrushActivationReason reason) {
   const auto *active = brushController_.getCurrentBrush();
   if (reason == Core::BrushActivationReason::TownTemplePick) {
     applySelectionPolicy(sessionCallbacks_, SelectionPolicy::Preserve);
@@ -112,6 +105,27 @@ bool CanvasModeCoordinator::selectBrushFromTile(
   cancelMagicWandToggle();
   applyPostActivationPolicy(active, wasBucket, reason);
   return true;
+}
+
+bool CanvasModeCoordinator::selectBrushFromTile(
+    const Domain::Tile &tile, Brushes::BrushPickMode mode,
+    const Domain::Item *preferredItem, Core::BrushActivationReason reason) {
+  const bool wasBucket = brushController_.isBucketMode();
+  if (!brushController_.selectBrushFromTile(tile, mode, preferredItem,
+                                            makeModeMutationKey())) {
+    return false;
+  }
+  return finalizeTileSelection(wasBucket, reason);
+}
+
+bool CanvasModeCoordinator::selectResolvedBrush(
+    const Brushes::ResolvedBrushSelection &selection,
+    Core::BrushActivationReason reason) {
+  const bool wasBucket = brushController_.isBucketMode();
+  if (!brushController_.selectResolvedBrush(selection, makeModeMutationKey())) {
+    return false;
+  }
+  return finalizeTileSelection(wasBucket, reason);
 }
 
 bool CanvasModeCoordinator::setBaseTool(Core::CanvasBaseTool tool) {

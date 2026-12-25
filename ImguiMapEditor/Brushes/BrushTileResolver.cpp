@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BuiltinBrushSet.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
+#include "Brushes/TileBrushCandidateCollector.h"
 #include "Brushes/TileBrushMatchers.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -320,6 +321,12 @@ DoorType BrushTileResolver::getDoorTypeForItem(const Domain::Item &item,
 DoorType BrushTileResolver::getDoorTypeForTile(const Domain::Tile &tile,
                                                const BrushRegistry *registry) {
   return TileBrushMatchers::getDoorTypeForTile(tile, registry);
+}
+
+BrushCandidateList BrushTileResolver::resolveBrushesFromTile(
+    const Context &ctx, const Domain::Tile &tile, BrushPickMode mode,
+    const Domain::Item *preferredItem) {
+  return collectBrushCandidatesFromTile(ctx, tile, mode, preferredItem);
 }
 
 std::vector<IBrush *> BrushTileResolver::resolveGroundBrushesFromTile(

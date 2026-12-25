@@ -35,6 +35,11 @@ public:
                        BrushPickMode mode = BrushPickMode::Smart,
                        const Domain::Item *preferredItem = nullptr);
 
+  [[nodiscard]] static BrushCandidateList
+  resolveBrushesFromTile(const Context &ctx, const Domain::Tile &tile,
+                         BrushPickMode mode,
+                         const Domain::Item *preferredItem = nullptr);
+
   [[nodiscard]] static std::vector<IBrush *>
   resolveGroundBrushesFromTile(const BrushRegistry *registry,
                                const Domain::Tile &tile,

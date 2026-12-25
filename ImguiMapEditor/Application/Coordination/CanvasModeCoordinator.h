@@ -46,6 +46,8 @@ public:
                            Brushes::BrushPickMode mode,
                            const Domain::Item *preferredItem,
                            Core::BrushActivationReason reason) override;
+  bool selectResolvedBrush(const Brushes::ResolvedBrushSelection &selection,
+                           Core::BrushActivationReason reason) override;
   bool setBaseTool(Core::CanvasBaseTool tool) override;
   bool toggleSelectionTool() override;
   bool toggleBucketMode(bool ignoreCtrlUntilReleased = false) override;
@@ -92,6 +94,8 @@ private:
   void applyPostActivationPolicy(const Brushes::IBrush *activeBrush,
                                  bool wasBucket,
                                  Core::BrushActivationReason reason);
+  bool finalizeTileSelection(bool wasBucket,
+                             Core::BrushActivationReason reason);
 
   Brushes::BrushController &brushController_;
   SessionModeCallbacks sessionCallbacks_;

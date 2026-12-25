@@ -603,6 +603,7 @@ set(BRUSHES_SOURCES
     Brushes/GeometricDragStroke.cpp
     Brushes/OrganicBorderStroke.cpp
     Brushes/TileActionOps.cpp
+    Brushes/TileBrushCandidateCollector.cpp
     Brushes/TileBrushMatchers.cpp
     Brushes/WallPushPullStroke.cpp
     Brushes/BrushDragShapes.cpp
