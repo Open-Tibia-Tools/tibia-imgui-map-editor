@@ -36,7 +36,6 @@ public:
   void setBrowseCallback(BrowseCallback cb) { on_browse_ = std::move(cb); }
 
 private:
-  void updateSourcePathValidation();
   void renderFileSection(float frame_h);
   void renderOffsetSection();
   void renderMergeModeSection();

@@ -1,8 +1,8 @@
 #include "SpawnXmlReader.h"
 #include "Core/Config.h"
+#include "Domain/Chunk.h"
 #include "Domain/Creature.h"
 #include "IO/BrushXmlCommon.h"
-#include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -15,31 +15,64 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 namespace MapEditor {
 namespace IO {
 
 namespace {
 
-bool fitsInt32(int64_t v) noexcept {
-    return v >= std::numeric_limits<int32_t>::min() &&
-           v <= std::numeric_limits<int32_t>::max();
-}
+enum class RootFormat : uint8_t {
+    Spawns,
+    Monsters,
+    Npcs
+};
 
-std::optional<int64_t> parseXmlInt64(const pugi::xml_attribute& attr) noexcept {
-    if (!attr) {
-        return std::nullopt;
-    }
-    return parseInteger<int64_t>(attr.value());
-}
+struct MatchedRoot {
+    pugi::xml_node node;
+    RootFormat format = RootFormat::Spawns;
+    const char* spawn_tag = "spawn";
+};
 
 struct ParsedSpawnHeader {
     Domain::Position pos;
     int32_t radius = 1;
 };
 
-std::optional<ParsedSpawnHeader> parseSpawnHeader(const pugi::xml_node& spawnNode,
-                                                  std::string_view pathUtf8) {
+[[nodiscard]] bool fitsInt32(int64_t v) noexcept {
+    return v >= std::numeric_limits<int32_t>::min() &&
+           v <= std::numeric_limits<int32_t>::max();
+}
+
+[[nodiscard]] std::optional<int64_t> parseXmlInt64(const pugi::xml_attribute& attr) noexcept {
+    if (!attr) {
+        return std::nullopt;
+    }
+    return parseInteger<int64_t>(attr.value());
+}
+
+[[nodiscard]] std::optional<MatchedRoot> findSpawnRoot(const pugi::xml_document& doc) noexcept {
+    for (const pugi::xml_node child : doc.children()) {
+        if (child.type() != pugi::node_element) {
+            continue;
+        }
+        const std::string_view name = child.name();
+        if (Utils::equalsIgnoreCaseAscii(name, "spawns")) {
+            return MatchedRoot{child, RootFormat::Spawns, "spawn"};
+        }
+        if (Utils::equalsIgnoreCaseAscii(name, "monsters")) {
+            return MatchedRoot{child, RootFormat::Monsters, "monster"};
+        }
+        if (Utils::equalsIgnoreCaseAscii(name, "npcs")) {
+            return MatchedRoot{child, RootFormat::Npcs, "npc"};
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] std::optional<ParsedSpawnHeader> parseSpawnHeader(const pugi::xml_node& spawnNode,
+                                                                std::string_view pathUtf8) {
     const auto parsedCx = parseXmlInt64(spawnNode.attribute("centerx"));
     const auto parsedCy = parseXmlInt64(spawnNode.attribute("centery"));
     const auto parsedCz = parseXmlInt64(spawnNode.attribute("centerz"));
@@ -76,48 +109,6 @@ std::optional<ParsedSpawnHeader> parseSpawnHeader(const pugi::xml_node& spawnNod
 
     return ParsedSpawnHeader{Domain::Position(centerX, centerY, centerZ), radius};
 }
-
-void ensureAndMergeSpawn(Domain::Tile& centerTile,
-                         const Domain::Position& spawnPos,
-                         int32_t radius,
-                         Domain::SpawnKind incomingKind,
-                         int& spawnsLoaded) {
-    if (auto* existingSpawn = centerTile.getSpawn()) {
-        const bool hadMonsters = existingSpawn->hasMonsters();
-        const bool hadNpcs = existingSpawn->hasNpcs();
-        existingSpawn->kinds |= incomingKind;
-        if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Npc)) {
-            existingSpawn->npc_radius =
-                hadNpcs ? std::max(existingSpawn->npc_radius, radius) : radius;
-        }
-        if (Domain::hasFlag(incomingKind, Domain::SpawnKind::Monster)) {
-            existingSpawn->radius =
-                hadMonsters ? std::max(existingSpawn->radius, radius) : radius;
-        } else if (!hadMonsters) {
-            existingSpawn->radius = existingSpawn->npc_radius > 0
-                                        ? existingSpawn->npc_radius
-                                        : std::max(existingSpawn->radius, radius);
-        } else if (existingSpawn->radius == 0) {
-            existingSpawn->radius = radius;
-        }
-        return;
-    }
-
-    const int32_t npcRad =
-        Domain::hasFlag(incomingKind, Domain::SpawnKind::Npc) ? radius : 0;
-    centerTile.setSpawn(
-        std::make_unique<Domain::Spawn>(spawnPos, radius, incomingKind, npcRad));
-    spawnsLoaded++;
-}
-
-struct ParsedCreatureEntry {
-    std::string name;
-    Domain::Position pos;
-    int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
-    int32_t direction = 2;
-    uint32_t weight = 0u;
-    bool is_npc = false;
-};
 
 int32_t parseCreatureSpawnTime(const pugi::xml_node& creatureNode,
                                std::string_view name,
@@ -168,15 +159,16 @@ uint32_t parseCreatureWeight(const pugi::xml_node& creatureNode,
     return 0u;
 }
 
-std::optional<ParsedCreatureEntry> parseCreatureEntry(const pugi::xml_node& creatureNode,
-                                                      const Domain::Position& spawnPos,
-                                                      SpawnKindFilter filter) {
-    const std::string tagName = Utils::toLowerAscii(creatureNode.name());
-    if (tagName != "monster" && tagName != "npc") {
+[[nodiscard]] std::optional<ParsedCreatureEntry> parseCreatureEntry(const pugi::xml_node& creatureNode,
+                                                                    const Domain::Position& spawnPos,
+                                                                    SpawnKindFilter filter) {
+    const std::string_view tagName = creatureNode.name();
+    const bool isMonster = Utils::equalsIgnoreCaseAscii(tagName, "monster");
+    const bool isNpc = Utils::equalsIgnoreCaseAscii(tagName, "npc");
+    if (!isMonster && !isNpc) {
         return std::nullopt;
     }
 
-    const bool isNpc = (tagName == "npc");
     if ((filter == SpawnKindFilter::MonstersOnly && isNpc) ||
         (filter == SpawnKindFilter::NpcsOnly && !isNpc)) {
         return std::nullopt;
@@ -236,31 +228,6 @@ std::optional<ParsedCreatureEntry> parseCreatureEntry(const pugi::xml_node& crea
     };
 }
 
-void expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
-                                  const Domain::Position& spawnPos,
-                                  const Domain::Position& creaturePos,
-                                  bool isNpc,
-                                  bool npcSplitContext) {
-    const int32_t offsetDist = std::max(
-        std::abs(creaturePos.x - spawnPos.x),
-        std::abs(creaturePos.y - spawnPos.y));
-    if (offsetDist <= 0) {
-        return;
-    }
-    const int32_t neededRadius = std::min(offsetDist, Config::Spawn::MAX_RADIUS);
-    if (isNpc && npcSplitContext) {
-        activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
-        if (!activeSpawn.hasMonsters()) {
-            activeSpawn.radius = std::max(activeSpawn.radius, neededRadius);
-        }
-    } else {
-        activeSpawn.radius = std::max(activeSpawn.radius, neededRadius);
-        if (isNpc && activeSpawn.npc_radius > 0) {
-            activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
-        }
-    }
-}
-
 void applyCreatureToMap(const ParsedCreatureEntry& entry,
                         Domain::ChunkedMap& map,
                         Domain::Tile& centerTile,
@@ -275,7 +242,8 @@ void applyCreatureToMap(const ParsedCreatureEntry& entry,
     }
 
     if (auto* activeSpawn = centerTile.getSpawn()) {
-        expandSpawnRadiusForCreature(*activeSpawn, spawnPos, entry.pos, entry.is_npc, npcSplitContext);
+        SpawnXmlReader::expandSpawnRadiusForCreature(
+            *activeSpawn, spawnPos, entry.pos, entry.is_npc, npcSplitContext);
     }
 
     if (creatureTile->hasCreature()) {
@@ -301,58 +269,179 @@ void applyCreatureToMap(const ParsedCreatureEntry& entry,
 
 } // namespace
 
-SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
-                                            Domain::ChunkedMap& map,
-                                            SpawnKindFilter filter) {
-    Result result;
-    const std::string pathUtf8 = Utils::fromUtf8Path(path);
+Domain::Spawn SpawnXmlReader::makeSpawn(const Domain::Position& pos,
+                                        int32_t radius,
+                                        Domain::SpawnKind kind) noexcept {
+    const int32_t npcRadius =
+        Domain::hasFlag(kind, Domain::SpawnKind::Npc) ? radius : 0;
+    return Domain::Spawn(pos, radius, kind, npcRadius);
+}
 
-    pugi::xml_document doc;
-    pugi::xml_node root = XmlUtils::loadXmlDocument(
-        path, {"spawns", "monsters", "npcs"}, doc, result.error);
-    if (!root) {
-        return result;
+bool SpawnXmlReader::mergeSpawnData(Domain::Spawn& existing,
+                                    const Domain::Spawn& incoming) noexcept {
+    const Domain::SpawnKind prevKinds = existing.kinds;
+    const int32_t prevRadius = existing.radius;
+    const int32_t prevNpcRadius = existing.npc_radius;
+
+    const bool hadMonsters = existing.hasMonsters();
+    const bool hadNpcs = existing.hasNpcs();
+
+    existing.kinds |= incoming.kinds;
+    if (incoming.hasNpcs()) {
+        const int32_t incomingNpcRadius = incoming.effectiveRadius(true);
+        existing.npc_radius =
+            hadNpcs ? std::max(existing.npc_radius, incomingNpcRadius)
+                    : incomingNpcRadius;
+    }
+    if (incoming.hasMonsters()) {
+        const int32_t incomingMonsterRadius = incoming.effectiveRadius(false);
+        existing.radius =
+            hadMonsters ? std::max(existing.radius, incomingMonsterRadius)
+                        : incomingMonsterRadius;
+    } else if (!hadMonsters) {
+        existing.radius =
+            existing.npc_radius > 0
+                ? existing.npc_radius
+                : std::max(existing.radius, incoming.radius);
+    } else if (existing.radius == 0) {
+        existing.radius = incoming.radius;
     }
 
-    const std::string_view rootName = root.name();
-    const char* spawnTag = (rootName == "monsters")
-                               ? "monster"
-                               : ((rootName == "npcs") ? "npc" : "spawn");
-    const Domain::SpawnKind incomingKind =
-        (filter == SpawnKindFilter::MonstersOnly || std::string_view(spawnTag) == "monster")
+    return existing.kinds != prevKinds || existing.radius != prevRadius ||
+           existing.npc_radius != prevNpcRadius;
+}
+
+void SpawnXmlReader::expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
+                                                  const Domain::Position& spawnPos,
+                                                  const Domain::Position& creaturePos,
+                                                  bool isNpc,
+                                                  bool npcSplitContext) noexcept {
+    const int32_t offsetDist = std::max(
+        std::abs(creaturePos.x - spawnPos.x),
+        std::abs(creaturePos.y - spawnPos.y));
+    if (offsetDist <= 0) {
+        return;
+    }
+    const int32_t neededRadius = std::min(offsetDist, Config::Spawn::MAX_RADIUS);
+    if (isNpc && npcSplitContext) {
+        activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
+        if (!activeSpawn.hasMonsters()) {
+            activeSpawn.radius = std::max(activeSpawn.radius, neededRadius);
+        }
+    } else {
+        activeSpawn.radius = std::max(activeSpawn.radius, neededRadius);
+        if (isNpc && activeSpawn.npc_radius > 0) {
+            activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
+        }
+    }
+}
+
+ParsedSpawnFile SpawnXmlReader::parseFile(const std::filesystem::path& path,
+                                          SpawnKindFilter filter) {
+    ParsedSpawnFile out;
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec) || ec) {
+        out.error = ec ? ("Failed to access file '" + Utils::toGenericUtf8Path(path) +
+                          "': " + ec.message())
+                       : ("File not found: " + Utils::toGenericUtf8Path(path));
+        return out;
+    }
+
+    pugi::xml_document doc;
+    const pugi::xml_parse_result parseResult = doc.load_file(path.c_str());
+    if (!parseResult) {
+        out.error = "XML parse error at offset " +
+                    std::to_string(parseResult.offset) + ": " +
+                    parseResult.description();
+        return out;
+    }
+
+    const auto matchedRoot = findSpawnRoot(doc);
+    if (!matchedRoot) {
+        out.error = "Invalid root node: expected <spawns>, <monsters>, <npcs>";
+        return out;
+    }
+
+    out.incoming_kind =
+        (filter == SpawnKindFilter::MonstersOnly ||
+         matchedRoot->format == RootFormat::Monsters)
             ? Domain::SpawnKind::Monster
-            : ((filter == SpawnKindFilter::NpcsOnly || std::string_view(spawnTag) == "npc")
+            : ((filter == SpawnKindFilter::NpcsOnly ||
+                matchedRoot->format == RootFormat::Npcs)
                    ? Domain::SpawnKind::Npc
                    : (Domain::SpawnKind::Monster | Domain::SpawnKind::Npc));
-    const bool npcSplitContext =
-        (filter == SpawnKindFilter::NpcsOnly || std::string_view(spawnTag) == "npc");
+    out.npc_split_context = (filter == SpawnKindFilter::NpcsOnly ||
+                             matchedRoot->format == RootFormat::Npcs);
 
-    for (pugi::xml_node spawnNode : root.children(spawnTag)) {
+    const std::string pathUtf8 = Utils::fromUtf8Path(path);
+    for (const pugi::xml_node spawnNode : matchedRoot->node.children()) {
+        if (spawnNode.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(spawnNode.name(), matchedRoot->spawn_tag)) {
+            continue;
+        }
         const auto header = parseSpawnHeader(spawnNode, pathUtf8);
         if (!header) {
             continue;
         }
 
-        auto* centerTile = map.getTile(header->pos);
+        ParsedSpawnEntry spawnEntry;
+        spawnEntry.center = header->pos;
+        spawnEntry.radius = header->radius;
+        spawnEntry.kind = out.incoming_kind;
+
+        for (const pugi::xml_node creatureNode : spawnNode.children()) {
+            if (creatureNode.type() != pugi::node_element) {
+                continue;
+            }
+            if (auto entry = parseCreatureEntry(creatureNode, header->pos, filter)) {
+                spawnEntry.creatures.push_back(std::move(*entry));
+            }
+        }
+
+        out.spawns.push_back(std::move(spawnEntry));
+    }
+
+    out.success = true;
+    return out;
+}
+
+SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
+                                            Domain::ChunkedMap& map,
+                                            SpawnKindFilter filter) {
+    Result result;
+    const ParsedSpawnFile parsed = parseFile(path, filter);
+    if (!parsed.success) {
+        result.error = parsed.error;
+        return result;
+    }
+
+    for (const auto& spawnEntry : parsed.spawns) {
+        auto* centerTile = map.getTile(spawnEntry.center);
         if (!centerTile) {
-            centerTile = map.getOrCreateTile(header->pos);
+            centerTile = map.getOrCreateTile(spawnEntry.center);
         }
         if (!centerTile) {
             spdlog::warn("SpawnXmlReader: Could not access tile for spawn at {},{},{}",
-                         header->pos.x, header->pos.y, header->pos.z);
+                         spawnEntry.center.x, spawnEntry.center.y, spawnEntry.center.z);
             continue;
         }
 
-        ensureAndMergeSpawn(*centerTile, header->pos, header->radius,
-                            incomingKind, result.spawns_loaded);
-
-        for (pugi::xml_node creatureNode : spawnNode.children()) {
-            const auto entry = parseCreatureEntry(creatureNode, header->pos, filter);
-            if (!entry) {
-                continue;
+        const Domain::Spawn incoming =
+            makeSpawn(spawnEntry.center, spawnEntry.radius, spawnEntry.kind);
+        if (auto* existingSpawn = centerTile->getSpawn()) {
+            if (mergeSpawnData(*existingSpawn, incoming)) {
+                if (auto* chunk = centerTile->getParentChunk()) {
+                    chunk->invalidateSpawns();
+                }
             }
-            applyCreatureToMap(*entry, map, *centerTile, header->pos,
-                               npcSplitContext, result.creatures_loaded);
+        } else {
+            centerTile->setSpawn(std::make_unique<Domain::Spawn>(incoming));
+            result.spawns_loaded++;
+        }
+
+        for (const auto& creatureEntry : spawnEntry.creatures) {
+            applyCreatureToMap(creatureEntry, map, *centerTile, spawnEntry.center,
+                               parsed.npc_split_context, result.creatures_loaded);
         }
     }
 

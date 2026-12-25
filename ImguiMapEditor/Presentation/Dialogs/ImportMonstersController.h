@@ -2,6 +2,7 @@
 
 #include "Domain/Position.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,7 +25,10 @@ class RenderingManager;
 
 namespace Services {
 class ClientDataService;
+namespace Selection {
+class SelectionService;
 }
+} // namespace Services
 
 namespace Presentation {
 
@@ -68,6 +72,16 @@ public:
                Domain::History::HistoryManager &history,
                const UI::ImportMonstersDialog::ImportOptions &options,
                Services::ClientDataService *client_data = nullptr);
+
+  /**
+   * Prune selection entries referencing removed/replaced spawns or creatures
+   * at `affected_positions` while preserving ground and item selections.
+   */
+  static void pruneStaleSelection(
+      Services::Selection::SelectionService &selection,
+      const Domain::ChunkedMap &map,
+      std::span<const Domain::Position> affected_positions,
+      UI::ImportMonstersDialog::MergeMode mode);
 
   /**
    * Format a structured, ASCII-safe toast summary message for `result`.

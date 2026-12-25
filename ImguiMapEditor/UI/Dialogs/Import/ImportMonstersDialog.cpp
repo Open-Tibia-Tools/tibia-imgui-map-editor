@@ -1,22 +1,13 @@
 #include "ImportMonstersDialog.h"
 
-#include <algorithm>
-#include <array>
-#include <filesystem>
-#include <system_error>
-
 #include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
-#include <nfd.hpp>
 
-#include "UI/Core/Theme.h"
+#include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
 #include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor::UI {
-
-namespace SC = SemanticColors;
 
 namespace {
 
@@ -32,50 +23,26 @@ void ImportMonstersDialog::show() {
   source_file_exists_ = false;
 }
 
-void ImportMonstersDialog::updateSourcePathValidation() {
-  if (path_buffer_ == last_checked_path_) {
-    return;
-  }
-  last_checked_path_ = path_buffer_;
-  options_.source_path = MapEditor::Utils::toUtf8Path(path_buffer_);
-  if (options_.source_path.empty()) {
-    source_file_exists_ = false;
-    return;
-  }
-  std::error_code ec;
-  source_file_exists_ =
-      std::filesystem::exists(options_.source_path, ec) &&
-      std::filesystem::is_regular_file(options_.source_path, ec) && !ec;
-}
-
 void ImportMonstersDialog::renderFileSection(float frame_h) {
-  const ImGuiStyle &style = ImGui::GetStyle();
-
   ImGui::TextUnformatted(ICON_FA_FILE " Spawns File");
   ImGui::TextDisabled(
       "Select a spawns.xml, monster.xml, or npc.xml file to import");
 
-  ImGui::SetNextItemWidth(std::max(
-      120.0f,
-      ImGui::GetContentRegionAvail().x - frame_h - style.ItemSpacing.x));
-  ImGui::InputText("##path", &path_buffer_);
-  ImGui::SameLine();
-  if (ImGui::Button(ICON_FA_FOLDER_OPEN "##BrowseSpawnsXml",
-                    ImVec2(frame_h, frame_h))) {
-    NFD::UniquePath out_path;
-    constexpr std::array<nfdfilteritem_t, 1> filters = {
-        {{"XML Files", "xml"}}};
-    if (NFD::OpenDialog(out_path, filters.data(),
-                        static_cast<nfdfiltersize_t>(filters.size())) ==
-        NFD_OKAY) {
-      path_buffer_ = out_path.get();
-      last_checked_path_.clear();
-    }
-  }
-  Utils::SetTooltipOnHover("Browse for a spawns XML file...",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
-
-  updateSourcePathValidation();
+  ImportDialogHelpers::renderFilePathPickerRow(
+      {
+          .buffer = path_buffer_,
+          .last_checked = last_checked_path_,
+          .resolved_path = options_.source_path,
+          .is_valid_file = source_file_exists_,
+      },
+      {
+          .input_id = "##path",
+          .browse_button_id = ICON_FA_FOLDER_OPEN "##BrowseSpawnsXml",
+          .browse_tooltip = "Browse for a spawns XML file...",
+          .filter_name = "XML Files",
+          .filter_spec = "xml",
+          .frame_height = frame_h,
+      });
 }
 
 void ImportMonstersDialog::renderMergeModeSection() {
@@ -107,62 +74,26 @@ void ImportMonstersDialog::renderMergeModeSection() {
 }
 
 ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float frame_h) {
-  Result result = Result::None;
-  const ImGuiStyle &style = ImGui::GetStyle();
-
-  // Pattern A right-aligned equal-width cluster: [Import] [Cancel]
-  const char *import_label = ICON_FA_FILE_IMPORT " Import";
-  const char *cancel_label = ICON_FA_XMARK " Cancel";
-  const float pad_x = style.FramePadding.x * 2.0f + 16.0f;
-  const float button_width = std::max({
-      100.0f,
-      ImGui::CalcTextSize(import_label).x + pad_x,
-      ImGui::CalcTextSize(cancel_label).x + pad_x,
+  const auto action = ImportDialogHelpers::renderImportDialogFooter({
+      .primary_label = ICON_FA_FILE_IMPORT " Import",
+      .cancel_label = ICON_FA_XMARK " Cancel",
+      .primary_tooltip = "Import spawns into the active map (Enter)",
+      .disabled_tooltip = "Select an existing XML file to import first",
+      .cancel_tooltip = "Cancel import (Esc)",
+      .can_confirm = !options_.source_path.empty() && source_file_exists_,
+      .frame_height = frame_h,
   });
-  const float total_width = button_width * 2.0f + style.ItemSpacing.x;
-  ImGui::SetCursorPosX(
-      ImGui::GetCursorPosX() +
-      std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width));
 
-  const bool can_import = !options_.source_path.empty() && source_file_exists_;
-  const bool window_focused =
-      ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-  const bool enter_confirm =
-      can_import && window_focused && !ImGui::IsAnyItemActive() &&
-      (ImGui::IsKeyPressed(ImGuiKey_Enter) ||
-       ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
-
-  ImGui::BeginDisabled(!can_import);
-  ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
-  ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-  if (ImGui::Button(import_label, ImVec2(button_width, frame_h)) ||
-      enter_confirm) {
+  if (action == ImportDialogHelpers::FooterAction::Confirmed) {
     options_.source_path = MapEditor::Utils::toUtf8Path(path_buffer_);
-    result = Result::Confirmed;
-    ImGui::CloseCurrentPopup();
     is_open_ = false;
+    return Result::Confirmed;
   }
-  ImGui::PopStyleColor(4);
-  ImGui::EndDisabled();
-  Utils::SetTooltipOnHover(
-      can_import ? "Import spawns into the active map (Enter)"
-                 : "Select an existing XML file to import first",
-      ImGuiHoveredFlags_AllowWhenDisabled);
-
-  ImGui::SameLine();
-  if (ImGui::Button(cancel_label, ImVec2(button_width, frame_h)) ||
-      (window_focused && !ImGui::IsAnyItemActive() &&
-       ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-    result = Result::Cancelled;
-    ImGui::CloseCurrentPopup();
+  if (action == ImportDialogHelpers::FooterAction::Cancelled) {
     is_open_ = false;
+    return Result::Cancelled;
   }
-  Utils::SetTooltipOnHover("Cancel import (Esc)",
-                           ImGuiHoveredFlags_AllowWhenDisabled);
-
-  return result;
+  return Result::None;
 }
 
 ImportMonstersDialog::Result ImportMonstersDialog::render() {

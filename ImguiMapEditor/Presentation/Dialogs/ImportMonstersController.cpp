@@ -4,16 +4,13 @@
 #include <cstdint>
 #include <format>
 #include <functional>
-#include <limits>
 #include <memory>
-#include <optional>
+#include <span>
 #include <string>
-#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 
 #include "Application/EditorSession.h"
@@ -22,16 +19,14 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
+#include "Domain/Selection/SelectionFilter.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "IO/BrushXmlCommon.h"
 #include "IO/SpawnXmlReader.h"
-#include "IO/XmlUtils.h"
 #include "Presentation/NotificationHelper.h"
-#include "Rendering/Frame/RenderState.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
-#include "Utils/AsciiStringUtils.h"
+#include "Services/Selection/SelectionService.h"
 #include "Utils/PathUtf8.h"
 
 namespace MapEditor::Presentation {
@@ -49,163 +44,17 @@ struct PositionHash {
 
 using PositionSet = std::unordered_set<Domain::Position, PositionHash>;
 
-struct PreScanInfo {
-  PositionSet skipped_spawn_centers;
-  PositionSet active_creature_positions;
-  PositionSet conflicting_creature_positions;
+struct ImportApplyState {
+  Domain::ChunkedMap &map;
+  Domain::History::HistoryManager &history;
+  Services::ClientDataService *client_data = nullptr;
+  MergeMode mode = MergeMode::Merge;
+  bool npc_split_context = false;
+  ImportResult &result;
+  PositionSet affected_set;
+  PositionSet imported_spawn_centers;
+  PositionSet imported_creature_positions;
 };
-
-[[nodiscard]] bool fitsInt32(int64_t value) noexcept {
-  return value >= std::numeric_limits<int32_t>::min() &&
-         value <= std::numeric_limits<int32_t>::max();
-}
-
-[[nodiscard]] std::optional<int64_t>
-parseXmlInt64(const pugi::xml_attribute &attr) noexcept {
-  if (!attr) {
-    return std::nullopt;
-  }
-  return IO::parseInteger<int64_t>(attr.value());
-}
-
-[[nodiscard]] std::optional<Domain::Position>
-parseSpawnCenter(const pugi::xml_node &spawn_node) noexcept {
-  const auto cx = parseXmlInt64(spawn_node.attribute("centerx"));
-  const auto cy = parseXmlInt64(spawn_node.attribute("centery"));
-  const auto cz = parseXmlInt64(spawn_node.attribute("centerz"));
-  const auto radius = parseXmlInt64(spawn_node.attribute("radius"));
-  if (!cx || !cy || !cz || !radius || *radius < 1 || !fitsInt32(*cx) ||
-      !fitsInt32(*cy) || *cx <= 0 || *cy <= 0 || *cz < 0 || *cz > 15) {
-    return std::nullopt;
-  }
-  return Domain::Position{static_cast<int32_t>(*cx), static_cast<int32_t>(*cy),
-                          static_cast<int16_t>(*cz)};
-}
-
-[[nodiscard]] std::optional<Domain::Position>
-parseCreaturePos(const pugi::xml_node &creature_node,
-                 const Domain::Position &center_pos) noexcept {
-  const std::string_view tag = creature_node.name();
-  if (!Utils::equalsIgnoreCaseAscii(tag, "monster") &&
-      !Utils::equalsIgnoreCaseAscii(tag, "npc")) {
-    return std::nullopt;
-  }
-  const std::string_view name = creature_node.attribute("name").value();
-  if (name.empty()) {
-    return std::nullopt;
-  }
-  const auto ox = parseXmlInt64(creature_node.attribute("x"));
-  const auto oy = parseXmlInt64(creature_node.attribute("y"));
-  if (!ox || !oy) {
-    return std::nullopt;
-  }
-  int64_t cz = center_pos.z;
-  if (const auto z_attr = creature_node.attribute("z")) {
-    const auto parsed_z = parseXmlInt64(z_attr);
-    if (!parsed_z) {
-      return std::nullopt;
-    }
-    cz = *parsed_z;
-  }
-  const int64_t cx = static_cast<int64_t>(center_pos.x) + *ox;
-  const int64_t cy = static_cast<int64_t>(center_pos.y) + *oy;
-  if (!fitsInt32(cx) || !fitsInt32(cy) || cx <= 0 || cy <= 0 || cz < 0 ||
-      cz > 15) {
-    return std::nullopt;
-  }
-  return Domain::Position{static_cast<int32_t>(cx), static_cast<int32_t>(cy),
-                          static_cast<int16_t>(cz)};
-}
-
-/**
- * Seeds `staging_map` with empty shell tiles at creature positions that exist
- * in `target_map` so IO::SpawnXmlReader preserves exact tile-existence checks
- * without cloning the target map, and captures conflict sets for SkipDuplicates.
- */
-PreScanInfo seedStagingMapFromXml(const std::filesystem::path &path,
-                                  const Domain::ChunkedMap &target_map,
-                                  MergeMode mode,
-                                  Domain::ChunkedMap &staging_map) {
-  PreScanInfo info;
-  pugi::xml_document doc;
-  std::string ignored_error;
-  const pugi::xml_node root = IO::XmlUtils::loadXmlDocument(
-      path, {"spawns", "monsters", "npcs"}, doc, ignored_error);
-  if (!root) {
-    return info;
-  }
-
-  const std::string_view root_name = root.name();
-  const char *spawn_tag =
-      (root_name == "monsters")
-          ? "monster"
-          : ((root_name == "npcs") ? "npc" : "spawn");
-
-  for (const pugi::xml_node spawn_node : root.children(spawn_tag)) {
-    const auto center_pos = parseSpawnCenter(spawn_node);
-    if (!center_pos) {
-      continue;
-    }
-
-    const Domain::Tile *existing_center = target_map.getTile(*center_pos);
-    const bool spawn_conflicts =
-        (mode == MergeMode::SkipDuplicates) && existing_center != nullptr &&
-        existing_center->hasSpawn();
-    if (spawn_conflicts) {
-      info.skipped_spawn_centers.insert(*center_pos);
-    }
-
-    for (const pugi::xml_node creature_node : spawn_node.children()) {
-      const auto creature_pos = parseCreaturePos(creature_node, *center_pos);
-      if (!creature_pos) {
-        continue;
-      }
-      if (target_map.getTile(*creature_pos) != nullptr) {
-        staging_map.getOrCreateTile(*creature_pos);
-      }
-      if (spawn_conflicts) {
-        info.conflicting_creature_positions.insert(*creature_pos);
-      } else {
-        info.active_creature_positions.insert(*creature_pos);
-      }
-    }
-  }
-  return info;
-}
-
-[[nodiscard]] bool mergeSpawnData(Domain::Spawn &existing,
-                                  const Domain::Spawn &incoming) noexcept {
-  const Domain::SpawnKind prev_kinds = existing.kinds;
-  const int32_t prev_radius = existing.radius;
-  const int32_t prev_npc_radius = existing.npc_radius;
-
-  const bool had_monsters = existing.hasMonsters();
-  const bool had_npcs = existing.hasNpcs();
-
-  existing.kinds |= incoming.kinds;
-  if (incoming.hasNpcs()) {
-    const int32_t incoming_npc_radius = incoming.effectiveRadius(true);
-    existing.npc_radius =
-        had_npcs ? std::max(existing.npc_radius, incoming_npc_radius)
-                 : incoming_npc_radius;
-  }
-  if (incoming.hasMonsters()) {
-    const int32_t incoming_monster_radius = incoming.effectiveRadius(false);
-    existing.radius =
-        had_monsters ? std::max(existing.radius, incoming_monster_radius)
-                     : incoming_monster_radius;
-  } else if (!had_monsters) {
-    existing.radius =
-        existing.npc_radius > 0
-            ? existing.npc_radius
-            : std::max(existing.radius, incoming.radius);
-  } else if (existing.radius == 0) {
-    existing.radius = incoming.radius;
-  }
-
-  return existing.kinds != prev_kinds || existing.radius != prev_radius ||
-         existing.npc_radius != prev_npc_radius;
-}
 
 void stampCreatureOutfit(Domain::Creature &creature,
                          Services::ClientDataService *client_data) {
@@ -221,10 +70,22 @@ void stampCreatureOutfit(Domain::Creature &creature,
     creature.setOutfit(ct->outfit);
   }
   for (const auto &alt : creature.alternatives) {
-    if (!client_data->getCreatureType(alt.name, false)) {
-      client_data->addMissingCreatureType(alt.name, false);
+    if (!client_data->getCreatureType(alt.name, creature.is_npc)) {
+      client_data->addMissingCreatureType(alt.name, creature.is_npc);
     }
   }
+}
+
+[[nodiscard]] bool hasCreatureVariant(
+    const Domain::Creature &existing,
+    const Domain::CreatureAlternative &candidate) noexcept {
+  if (existing.name == candidate.name && existing.weight == candidate.weight &&
+      existing.spawn_time == candidate.spawn_time &&
+      existing.direction == candidate.direction) {
+    return true;
+  }
+  return std::ranges::find(existing.alternatives, candidate) !=
+         existing.alternatives.end();
 }
 
 void recordAffectedPosition(const Domain::Position &pos,
@@ -235,25 +96,23 @@ void recordAffectedPosition(const Domain::Position &pos,
   }
 }
 
-void clearExistingSpawnsAndCreatures(Domain::ChunkedMap &map,
-                                     Domain::History::HistoryManager &history,
-                                     ImportResult &result,
-                                     PositionSet &affected_set) {
+void clearExistingSpawnsAndCreatures(ImportApplyState &state) {
   std::vector<Domain::Position> positions_to_clear;
-  map.forEachChunk([&positions_to_clear](const Domain::Chunk *chunk, int16_t) {
-    if (!chunk || (!chunk->hasSpawns() && chunk->getCreatureCount() == 0)) {
-      return;
-    }
-    chunk->forEachTile([&positions_to_clear](const Domain::Tile *tile) {
-      if (tile && (tile->hasSpawn() || tile->hasCreature())) {
-        positions_to_clear.push_back(tile->getPosition());
-      }
-    });
-  });
+  state.map.forEachChunk(
+      [&positions_to_clear](const Domain::Chunk *chunk, int16_t) {
+        if (!chunk || (!chunk->hasSpawns() && chunk->getCreatureCount() == 0)) {
+          return;
+        }
+        chunk->forEachTile([&positions_to_clear](const Domain::Tile *tile) {
+          if (tile && (tile->hasSpawn() || tile->hasCreature())) {
+            positions_to_clear.push_back(tile->getPosition());
+          }
+        });
+      });
 
-  history.reserveTiles(positions_to_clear.size());
+  state.history.reserveTiles(positions_to_clear.size());
   for (const auto &pos : positions_to_clear) {
-    Domain::Tile *tile = map.getTile(pos);
+    Domain::Tile *tile = state.map.getTile(pos);
     if (!tile) {
       continue;
     }
@@ -262,121 +121,138 @@ void clearExistingSpawnsAndCreatures(Domain::ChunkedMap &map,
     if (!has_spawn && !has_creature) {
       continue;
     }
-    history.recordTileBefore(pos, tile);
+    state.history.recordTileBefore(pos, tile);
     if (has_spawn) {
       tile->removeSpawn();
-      ++result.spawns_removed;
+      ++state.result.spawns_removed;
     }
     if (has_creature) {
       const int entries =
           1 + static_cast<int>(tile->getCreature()->alternatives.size());
       tile->removeCreature();
-      result.creatures_removed += entries;
+      state.result.creatures_removed += entries;
     }
-    recordAffectedPosition(pos, affected_set, result);
+    recordAffectedPosition(pos, state.affected_set, state.result);
   }
 }
 
-void applyStagedSpawn(const Domain::Position &pos,
-                      const Domain::Spawn &src_spawn,
-                      MergeMode mode,
-                      const PreScanInfo &pre_scan,
-                      Domain::ChunkedMap &map,
-                      Domain::History::HistoryManager &history,
-                      ImportResult &result,
-                      PositionSet &affected_set) {
-  if (mode == MergeMode::SkipDuplicates &&
-      pre_scan.skipped_spawn_centers.contains(pos)) {
-    ++result.spawns_skipped;
-    return;
-  }
-
-  Domain::Tile *existing_tile = map.getTile(pos);
-  if (existing_tile && existing_tile->hasSpawn()) {
-    if (mode == MergeMode::SkipDuplicates) {
-      ++result.spawns_skipped;
-      return;
-    }
-    Domain::Spawn merged = *existing_tile->getSpawn();
-    if (!mergeSpawnData(merged, src_spawn)) {
-      ++result.spawns_skipped;
-      return;
-    }
-    history.recordTileBefore(pos, existing_tile);
-    *existing_tile->getSpawn() = merged;
-    if (Domain::Chunk *chunk = existing_tile->getParentChunk()) {
-      chunk->invalidateSpawns();
-    }
-    existing_tile->markDirty();
-    ++result.spawns_merged;
-    recordAffectedPosition(pos, affected_set, result);
-    return;
-  }
-
-  history.recordTileBefore(pos, existing_tile);
-  Domain::Tile *dst_tile = existing_tile ? existing_tile : map.getOrCreateTile(pos);
+void applyParsedCreature(const IO::ParsedCreatureEntry &entry,
+                         ImportApplyState &state) {
+  Domain::Tile *dst_tile = state.map.getTile(entry.pos);
   if (!dst_tile) {
-    return;
-  }
-  dst_tile->setSpawn(std::make_unique<Domain::Spawn>(src_spawn));
-  ++result.spawns_imported;
-  recordAffectedPosition(pos, affected_set, result);
-}
-
-void applyStagedCreature(const Domain::Position &pos,
-                         const Domain::Creature &src_creature,
-                         MergeMode mode,
-                         const PreScanInfo &pre_scan,
-                         Domain::ChunkedMap &map,
-                         Domain::History::HistoryManager &history,
-                         Services::ClientDataService *client_data,
-                         ImportResult &result,
-                         PositionSet &affected_set) {
-  const int entry_count =
-      1 + static_cast<int>(src_creature.alternatives.size());
-
-  if (mode == MergeMode::SkipDuplicates &&
-      !pre_scan.active_creature_positions.contains(pos) &&
-      pre_scan.conflicting_creature_positions.contains(pos)) {
-    result.creatures_skipped += entry_count;
-    return;
-  }
-
-  Domain::Tile *dst_tile = map.getTile(pos);
-  if (!dst_tile) {
-    result.creatures_skipped += entry_count;
+    ++state.result.creatures_skipped;
     return;
   }
 
   if (dst_tile->hasCreature()) {
     Domain::Creature *existing = dst_tile->getCreature();
-    if (mode == MergeMode::Merge && existing && !existing->is_npc &&
-        !src_creature.is_npc) {
-      history.recordTileBefore(pos, dst_tile);
-      existing->alternatives.push_back(Domain::CreatureAlternative{
-          src_creature.name, src_creature.weight, src_creature.spawn_time,
-          src_creature.direction});
-      for (const auto &alt : src_creature.alternatives) {
-        existing->alternatives.push_back(alt);
-      }
-      stampCreatureOutfit(*existing, client_data);
-      dst_tile->markDirty();
-      result.creatures_imported += entry_count;
-      recordAffectedPosition(pos, affected_set, result);
+    const bool can_append_alternative =
+        existing && !existing->is_npc && !entry.is_npc &&
+        (state.mode == MergeMode::Merge ||
+         state.imported_creature_positions.contains(entry.pos));
+    if (!can_append_alternative) {
+      ++state.result.creatures_skipped;
       return;
     }
 
-    result.creatures_skipped += entry_count;
+    const Domain::CreatureAlternative candidate{
+        entry.name, entry.weight, entry.spawn_time, entry.direction};
+    if (state.mode == MergeMode::Merge &&
+        hasCreatureVariant(*existing, candidate)) {
+      ++state.result.creatures_skipped;
+      return;
+    }
+
+    state.history.recordTileBefore(entry.pos, dst_tile);
+    existing->alternatives.push_back(candidate);
+    stampCreatureOutfit(*existing, state.client_data);
+    dst_tile->markDirty();
+    ++state.result.creatures_imported;
+    recordAffectedPosition(entry.pos, state.affected_set, state.result);
     return;
   }
 
-  history.recordTileBefore(pos, dst_tile);
-  auto creature = std::make_unique<Domain::Creature>(src_creature);
-  creature->setPosition(pos);
-  stampCreatureOutfit(*creature, client_data);
+  state.history.recordTileBefore(entry.pos, dst_tile);
+  auto creature = std::make_unique<Domain::Creature>(
+      entry.name, entry.spawn_time, entry.direction, entry.is_npc);
+  creature->weight = entry.weight;
+  creature->setPosition(entry.pos);
+  stampCreatureOutfit(*creature, state.client_data);
   dst_tile->setCreature(std::move(creature));
-  result.creatures_imported += entry_count;
-  recordAffectedPosition(pos, affected_set, result);
+  state.imported_creature_positions.insert(entry.pos);
+  ++state.result.creatures_imported;
+  recordAffectedPosition(entry.pos, state.affected_set, state.result);
+}
+
+void applyParsedSpawn(const IO::ParsedSpawnEntry &spawn_entry,
+                      ImportApplyState &state) {
+  Domain::Tile *existing_center = state.map.getTile(spawn_entry.center);
+  const bool already_imported_center =
+      state.imported_spawn_centers.contains(spawn_entry.center);
+
+  if (state.mode == MergeMode::SkipDuplicates && existing_center &&
+      existing_center->hasSpawn() && !already_imported_center) {
+    ++state.result.spawns_skipped;
+    state.result.creatures_skipped +=
+        static_cast<int>(spawn_entry.creatures.size());
+    return;
+  }
+
+  Domain::Spawn incoming = IO::SpawnXmlReader::makeSpawn(
+      spawn_entry.center, spawn_entry.radius, spawn_entry.kind);
+  for (const auto &creature : spawn_entry.creatures) {
+    if (creature.pos == spawn_entry.center ||
+        state.map.getTile(creature.pos) != nullptr) {
+      IO::SpawnXmlReader::expandSpawnRadiusForCreature(
+          incoming, spawn_entry.center, creature.pos, creature.is_npc,
+          state.npc_split_context);
+    }
+  }
+
+  if (existing_center && existing_center->hasSpawn()) {
+    if (already_imported_center) {
+      if (IO::SpawnXmlReader::mergeSpawnData(*existing_center->getSpawn(),
+                                             incoming)) {
+        if (Domain::Chunk *chunk = existing_center->getParentChunk()) {
+          chunk->invalidateSpawns();
+        }
+        existing_center->markDirty();
+      }
+    } else {
+      Domain::Spawn merged = *existing_center->getSpawn();
+      if (!IO::SpawnXmlReader::mergeSpawnData(merged, incoming)) {
+        ++state.result.spawns_skipped;
+      } else {
+        state.history.recordTileBefore(spawn_entry.center, existing_center);
+        *existing_center->getSpawn() = merged;
+        if (Domain::Chunk *chunk = existing_center->getParentChunk()) {
+          chunk->invalidateSpawns();
+        }
+        existing_center->markDirty();
+        ++state.result.spawns_merged;
+        recordAffectedPosition(spawn_entry.center, state.affected_set,
+                               state.result);
+      }
+    }
+  } else {
+    state.history.recordTileBefore(spawn_entry.center, existing_center);
+    Domain::Tile *dst_tile = existing_center
+                                 ? existing_center
+                                 : state.map.getOrCreateTile(spawn_entry.center);
+    if (!dst_tile) {
+      state.result.creatures_skipped +=
+          static_cast<int>(spawn_entry.creatures.size());
+      return;
+    }
+    dst_tile->setSpawn(std::make_unique<Domain::Spawn>(incoming));
+    state.imported_spawn_centers.insert(spawn_entry.center);
+    ++state.result.spawns_imported;
+    recordAffectedPosition(spawn_entry.center, state.affected_set, state.result);
+  }
+
+  for (const auto &creature : spawn_entry.creatures) {
+    applyParsedCreature(creature, state);
+  }
 }
 
 [[nodiscard]] const char *historyDescriptionFor(MergeMode mode) noexcept {
@@ -404,43 +280,37 @@ ImportMonstersController::ImportResult ImportMonstersController::importSpawns(
     return result;
   }
 
-  Domain::ChunkedMap staging_map;
-  const PreScanInfo pre_scan = seedStagingMapFromXml(
-      options.source_path, map, options.merge_mode, staging_map);
-
-  const auto read_result = IO::SpawnXmlReader::read(
-      options.source_path, staging_map, IO::SpawnKindFilter::All);
-  if (!read_result.success) {
-    result.error = read_result.error;
+  const auto parsed = IO::SpawnXmlReader::parseFile(options.source_path,
+                                                    IO::SpawnKindFilter::All);
+  if (!parsed.success) {
+    result.error = parsed.error;
     return result;
   }
 
-  std::vector<const Domain::Tile *> staged_tiles;
-  staging_map.forEachTile([&staged_tiles](const Domain::Tile *tile) {
-    if (tile && (tile->hasSpawn() || tile->hasCreature())) {
-      staged_tiles.push_back(tile);
-    }
-  });
-
-  PositionSet affected_set;
-  history.beginOperation(historyDescriptionFor(options.merge_mode),
-                         Domain::History::ActionType::Spawn);
-  history.reserveTiles(staged_tiles.size());
-
-  if (options.merge_mode == MergeMode::ReplaceAll) {
-    clearExistingSpawnsAndCreatures(map, history, result, affected_set);
+  size_t estimated_tiles = parsed.spawns.size();
+  for (const auto &spawn : parsed.spawns) {
+    estimated_tiles += spawn.creatures.size();
   }
 
-  for (const Domain::Tile *src_tile : staged_tiles) {
-    const Domain::Position pos = src_tile->getPosition();
-    if (const Domain::Spawn *src_spawn = src_tile->getSpawn()) {
-      applyStagedSpawn(pos, *src_spawn, options.merge_mode, pre_scan, map,
-                       history, result, affected_set);
-    }
-    if (const Domain::Creature *src_creature = src_tile->getCreature()) {
-      applyStagedCreature(pos, *src_creature, options.merge_mode, pre_scan, map,
-                          history, client_data, result, affected_set);
-    }
+  history.beginOperation(historyDescriptionFor(options.merge_mode),
+                         Domain::History::ActionType::Spawn);
+  history.reserveTiles(estimated_tiles);
+
+  ImportApplyState state{
+      .map = map,
+      .history = history,
+      .client_data = client_data,
+      .mode = options.merge_mode,
+      .npc_split_context = parsed.npc_split_context,
+      .result = result,
+  };
+
+  if (options.merge_mode == MergeMode::ReplaceAll) {
+    clearExistingSpawnsAndCreatures(state);
+  }
+
+  for (const auto &spawn_entry : parsed.spawns) {
+    applyParsedSpawn(spawn_entry, state);
   }
 
   if (result.hasMutations()) {
@@ -459,6 +329,55 @@ ImportMonstersController::ImportResult ImportMonstersController::importSpawns(
       result.creatures_imported, result.creatures_skipped,
       result.creatures_removed);
   return result;
+}
+
+void ImportMonstersController::pruneStaleSelection(
+    Services::Selection::SelectionService &selection,
+    const Domain::ChunkedMap &map,
+    std::span<const Domain::Position> affected_positions,
+    UI::ImportMonstersDialog::MergeMode mode) {
+  if (selection.isEmpty() || affected_positions.empty()) {
+    return;
+  }
+
+  const Domain::Selection::SelectionFilter spawn_only{
+      .include_ground = false,
+      .include_items = false,
+      .include_creatures = false,
+      .include_spawns = true,
+  };
+  const Domain::Selection::SelectionFilter creature_only{
+      .include_ground = false,
+      .include_items = false,
+      .include_creatures = true,
+      .include_spawns = false,
+  };
+  const Domain::Selection::SelectionFilter spawn_and_creature{
+      .include_ground = false,
+      .include_items = false,
+      .include_creatures = true,
+      .include_spawns = true,
+  };
+
+  Services::Selection::SelectionService::BatchScope batch(selection);
+  for (const auto &pos : affected_positions) {
+    const bool spawn_sel = selection.isSpawnSelected(pos);
+    const bool creature_sel = selection.isCreatureSelected(pos);
+    if (!spawn_sel && !creature_sel) {
+      continue;
+    }
+    if (mode == MergeMode::ReplaceAll) {
+      selection.deselectAt(pos, spawn_and_creature);
+      continue;
+    }
+    const Domain::Tile *tile = map.getTile(pos);
+    if (spawn_sel && (!tile || !tile->hasSpawn())) {
+      selection.deselectAt(pos, spawn_only);
+    }
+    if (creature_sel && (!tile || !tile->hasCreature())) {
+      selection.deselectAt(pos, creature_only);
+    }
+  }
 }
 
 std::string ImportMonstersController::formatSummaryMessage(
@@ -542,15 +461,12 @@ void ImportMonstersController::processResult(const Context &ctx) {
   }
 
   if (result.hasMutations()) {
-    if (options.merge_mode == MergeMode::ReplaceAll) {
-      session->clearSelection();
-    }
+    pruneStaleSelection(session->getSelectionService(), *session->getMap(),
+                        result.affected_positions, options.merge_mode);
     session->notifyTilesMutated(result.affected_positions);
     if (ctx.rendering_manager) {
-      if (auto *state =
-              ctx.rendering_manager->getRenderState(session->getID())) {
-        state->invalidateAll();
-      }
+      ctx.rendering_manager->invalidateTiles(session->getID(),
+                                             result.affected_positions);
     }
     showSuccess(message);
   } else {

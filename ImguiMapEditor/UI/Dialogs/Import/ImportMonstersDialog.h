@@ -34,7 +34,6 @@ public:
   [[nodiscard]] bool isOpen() const { return is_open_; }
 
 private:
-  void updateSourcePathValidation();
   void renderFileSection(float frame_h);
   void renderMergeModeSection();
   Result renderFooter(float frame_h);
