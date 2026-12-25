@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 #include <variant>
@@ -160,6 +161,8 @@ public:
     // Generic Attributes
     void setGenericAttribute(const std::string& key, const ExtendedAttributes::AttributeValue& value);
     const ExtendedAttributes::AttributeValue* getGenericAttribute(const std::string& key) const;
+    [[nodiscard]] bool hasGenericAttribute(std::string_view key) const noexcept;
+    void eraseGenericAttribute(std::string_view key);
     const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>& getGenericAttributes() const;
     
     // Podium outfit helpers
@@ -195,6 +198,7 @@ public:
     // ========== Container Support ==========
     
     void addContainerItem(std::unique_ptr<Item> item);
+    void clearContainerItems() noexcept;
     const std::vector<std::unique_ptr<Item>>& getContainerItems() const;
     std::vector<std::unique_ptr<Item>>& getContainerItems();
     bool isContainer() const { return extended_ && !extended_->container_items.empty(); }

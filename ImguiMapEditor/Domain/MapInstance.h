@@ -35,9 +35,11 @@ public:
   bool canUndo() const { return history_manager_.canUndo(); }
   bool canRedo() const { return history_manager_.canRedo(); }
   std::string undo(const ItemDefinitionStore *item_store = nullptr,
-                   Selection::ISelectionSnapshotProvider *selection = nullptr);
+                   Selection::ISelectionSnapshotProvider *selection = nullptr,
+                   std::vector<Position> *out_affected = nullptr);
   std::string redo(const ItemDefinitionStore *item_store = nullptr,
-                   Selection::ISelectionSnapshotProvider *selection = nullptr);
+                   Selection::ISelectionSnapshotProvider *selection = nullptr,
+                   std::vector<Position> *out_affected = nullptr);
   History::HistoryManager &getHistoryManager() { return history_manager_; }
 
   const std::filesystem::path &getFilePath() const { return file_path_; }

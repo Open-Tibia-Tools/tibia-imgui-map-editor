@@ -241,8 +241,10 @@ inline void testXmlFlagClearOverrides() {
   requireCheck(!resolved[0].canWriteText(), "XML should clear writeable");
   requireCheck(!resolved[0].isRotatable(),
                "XML rotateTo=0 should clear rotatable");
-  requireCheck(!resolved[0].hasFlag(ItemFlag::ClientCharges),
-               "XML charges=0 should clear charges flag");
+  requireCheck(resolved[0].charges == 0,
+               "XML charges=0 should clear resolved charges");
+  requireCheck(resolved[0].hasFlag(ItemFlag::ClientCharges),
+               "XML charges=0 should stay decoupled from OTB ClientCharges flag");
 }
 
 inline void testXmlClientIdRemapUsesNewDatVisuals() {

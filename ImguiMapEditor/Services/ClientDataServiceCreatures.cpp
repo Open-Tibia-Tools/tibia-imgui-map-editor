@@ -49,6 +49,7 @@ bool ClientDataService::loadCreatureData(
       out_loaded->push_back(stored);
     }
   }
+  ++catalog_epoch_;
   spdlog::info("Loaded {} creatures from XML", result.creatures.size());
   return true;
 }
@@ -109,6 +110,7 @@ ClientDataService::addMissingCreatureType(const std::string &name, bool isNpc) {
     creature_map_[key] = ptr;
   }
   creatures_.push_back(std::move(placeholder));
+  ++catalog_epoch_;
   return ptr;
 }
 

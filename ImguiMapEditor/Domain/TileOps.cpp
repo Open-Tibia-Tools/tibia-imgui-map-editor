@@ -240,7 +240,9 @@ void Tile::setSpawn(std::unique_ptr<Spawn> spawn) {
   const bool had_spawn = hasSpawn();
   const bool has_spawn = (spawn != nullptr);
   if (has_spawn) {
-    spawn->setInstanceId(allocateEntityInstanceId());
+    if (needsEntityStamp(spawn->getInstanceId())) {
+      spawn->setInstanceId(allocateEntityInstanceId());
+    }
     ensureExtra().spawn = std::move(spawn);
   } else if (extra_) {
     extra_->spawn.reset();
@@ -278,7 +280,9 @@ void Tile::setCreature(std::unique_ptr<Creature> creature) {
   const bool had_creature = hasCreature();
   const bool has_creature = (creature != nullptr);
   if (has_creature) {
-    creature->setInstanceId(allocateEntityInstanceId());
+    if (needsEntityStamp(creature->getInstanceId())) {
+      creature->setInstanceId(allocateEntityInstanceId());
+    }
     ensureExtra().creature = std::move(creature);
   } else if (extra_) {
     extra_->creature.reset();

@@ -126,6 +126,7 @@ std::optional<Domain::ItemTypeEnum> parseItemTypeEnum(std::string_view raw) {
     if (value == "bed") return Domain::ItemTypeEnum::Bed;
     if (value == "key") return Domain::ItemTypeEnum::Key;
     if (value == "podium") return Domain::ItemTypeEnum::Podium;
+    if (value == "rune") return Domain::ItemTypeEnum::Rune;
     return std::nullopt;
 }
 

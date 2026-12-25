@@ -102,6 +102,7 @@ public:
     int getClientVersionNumber() const { return static_cast<int>(client_version_); }
     bool hasServerIdSupport() const { return max_server_id_ > 0; }
     Domain::ItemDataSource getDataSource() const { return data_source_; }
+    [[nodiscard]] uint64_t getCatalogEpoch() const noexcept { return catalog_epoch_; }
 
     const Domain::ItemDefinitionStore& getItemDefinitionStore() const { return item_store_; }
     Domain::ItemDefinitionStore& getMutableItemDefinitionStore() { return item_store_; }
@@ -148,7 +149,10 @@ public:
 
     const std::vector<Domain::ItemType>& getItemTypes() const { return item_store_.getItemTypes(); }
     std::vector<Domain::ItemType>& getItemTypes() { return item_store_.getItemTypes(); }
-    void rebuildItemIndexes() { item_store_.rebuildIndexes(); }
+    void rebuildItemIndexes() {
+        item_store_.rebuildIndexes();
+        ++catalog_epoch_;
+    }
 
     uint32_t getMaxServerId() const { return max_server_id_; }
     uint32_t getMaxClientId() const { return max_client_id_; }
@@ -171,6 +175,7 @@ private:
     uint32_t client_version_ = 0;
     uint32_t max_server_id_ = 0;
     uint32_t max_client_id_ = 0;
+    uint64_t catalog_epoch_ = 0;
     Domain::ItemDataSource data_source_ = Domain::ItemDataSource::OTB;
 
     // Item type storage

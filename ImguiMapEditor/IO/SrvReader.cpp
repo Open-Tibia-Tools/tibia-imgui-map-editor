@@ -115,6 +115,7 @@ SrvResult SrvReader::read(const std::filesystem::path& path) {
                         currentItem->item_type = Domain::ItemTypeEnum::Bed;
                     }
                     else if (flag == "rune") {
+                        currentItem->item_type = Domain::ItemTypeEnum::Rune;
                         currentItem->flags = currentItem->flags | Domain::ItemFlag::ClientCharges;
                     }
                     else if (flag == "depotlocker") {

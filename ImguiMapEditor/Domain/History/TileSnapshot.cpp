@@ -54,6 +54,7 @@ void serializeItem(std::vector<uint8_t>& buf, const Item* item) {
     write(buf, item->getServerId());
     write(buf, item->getClientId());
     write(buf, item->getOwnerBrushId());
+    write(buf, item->getInstanceId());
     
     // ItemData inline properties
     write(buf, item->getActionId());
@@ -119,9 +120,13 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
     uint32_t server_id = read<uint32_t>(ptr);
     uint32_t client_id = read<uint32_t>(ptr);
     auto owner_brush_id = read<Core::BrushId>(ptr);
+    uint64_t instance_id = read<uint64_t>(ptr);
     auto item = std::make_unique<Item>(server_id);
     item->setClientId(client_id);
     item->setOwnerBrushId(owner_brush_id);
+    if (instance_id != 0u) {
+        item->setInstanceId(instance_id);
+    }
     
     // ItemData inline properties
     item->setActionId(read<uint16_t>(ptr));
@@ -239,6 +244,7 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     const Spawn* spawn = tile->getSpawn();
     write(data_, static_cast<uint8_t>(spawn ? 1 : 0));
     if (spawn) {
+        write(data_, spawn->getInstanceId());
         write(data_, spawn->radius);  // Use public member
         write(data_, static_cast<uint8_t>(spawn->kinds));
         write(data_, spawn->npc_radius);
@@ -248,6 +254,7 @@ void TileSnapshot::serializeTile(const Tile* tile) {
     const Creature* creature = tile->getCreature();
     write(data_, static_cast<uint8_t>(creature ? 1 : 0));
     if (creature) {
+        write(data_, creature->getInstanceId());
         writeString(data_, creature->name);  // Use public member
         write(data_, creature->spawn_time);
         write(data_, creature->direction);
@@ -353,21 +360,29 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     // Spawn
     uint8_t has_spawn = read<uint8_t>(ptr);
     if (has_spawn) {
+        uint64_t spawn_instance_id = read<uint64_t>(ptr);
         int32_t radius = read<int32_t>(ptr);
         auto kinds = static_cast<SpawnKind>(read<uint8_t>(ptr));
         int32_t npc_radius = read<int32_t>(ptr);
         auto spawn = std::make_unique<Spawn>(pos, radius, kinds, npc_radius);
+        if (spawn_instance_id != 0u) {
+            spawn->setInstanceId(spawn_instance_id);
+        }
         tile->setSpawn(std::move(spawn));
     }
     
     // Creature
     uint8_t has_creature = read<uint8_t>(ptr);
     if (has_creature) {
+        uint64_t creature_instance_id = read<uint64_t>(ptr);
         std::string name = readString(ptr);
         int32_t spawn_time = read<int32_t>(ptr);
         int32_t direction = read<int32_t>(ptr);
         bool is_npc = read<uint8_t>(ptr) != 0;
         auto creature = std::make_unique<Creature>(name, spawn_time, direction, is_npc);
+        if (creature_instance_id != 0u) {
+            creature->setInstanceId(creature_instance_id);
+        }
         creature->weight = read<uint32_t>(ptr);
         uint16_t alt_count = read<uint16_t>(ptr);
         creature->alternatives.reserve(alt_count);

@@ -19,6 +19,9 @@ struct Outfit {
     uint16_t lookMountBody = 0;
     uint16_t lookMountLegs = 0;
     uint16_t lookMountFeet = 0;
+
+    [[nodiscard]] constexpr bool
+    operator==(const Outfit &) const noexcept = default;
 };
 
 } // namespace Domain

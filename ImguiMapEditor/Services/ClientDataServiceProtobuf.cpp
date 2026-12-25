@@ -141,6 +141,7 @@ ClientDataResult ClientDataService::loadProtobuf(
   result.success = true;
   loaded_ = true;
   client_version_ = client_version.getVersion();
+  ++catalog_epoch_;
 
   spdlog::info("Protobuf client loaded: {} items, {} outfits, {} sprites ({} sheets)",
                result.item_count, result.outfit_count, result.sprite_count,

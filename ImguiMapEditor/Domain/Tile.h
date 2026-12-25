@@ -291,6 +291,12 @@ private:
   [[nodiscard]] uint64_t allocateEntityInstanceId() noexcept {
     return next_entity_token_++;
   }
+  [[nodiscard]] bool needsEntityStamp(uint64_t id) const noexcept {
+    if (id == 0u) {
+      return true;
+    }
+    return (next_entity_token_ >> 32) != 0u && (id >> 32) == 0u;
+  }
   void stampItemTree(Item &item);
 
   Position position_;

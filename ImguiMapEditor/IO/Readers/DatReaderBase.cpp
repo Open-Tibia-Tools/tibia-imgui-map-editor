@@ -310,7 +310,10 @@ void DatReaderBase::readItemFlags(ClientItem& item, BinaryReader& reader) {
                 break;
 
             case CHANGER:
+                break;
+
             case PODIUM:
+                item.is_podium = true;
                 break;
 
             case USABLE:

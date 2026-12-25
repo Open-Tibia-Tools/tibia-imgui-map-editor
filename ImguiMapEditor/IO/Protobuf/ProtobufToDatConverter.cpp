@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace MapEditor::IO {
@@ -34,6 +35,21 @@ namespace {
         }
     }
     return mask;
+}
+
+[[nodiscard]] std::optional<Domain::WeaponType> convertWeaponType(PbWeaponType type) noexcept {
+    switch (type) {
+        case PbWeaponType::Sword:    return Domain::WeaponType::Sword;
+        case PbWeaponType::Axe:      return Domain::WeaponType::Axe;
+        case PbWeaponType::Club:     return Domain::WeaponType::Club;
+        case PbWeaponType::Fist:     return Domain::WeaponType::Fist;
+        case PbWeaponType::Bow:
+        case PbWeaponType::Crossbow:
+        case PbWeaponType::Throw:    return Domain::WeaponType::Distance;
+        case PbWeaponType::WandRod:  return Domain::WeaponType::Wand;
+        case PbWeaponType::NoWeapon:
+        default:                     return std::nullopt;
+    }
 }
 
 [[nodiscard]] const ProtobufFrameGroup* selectDefaultFrameGroup(const ProtobufAppearance& appearance) noexcept {
@@ -225,6 +241,12 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.wrappable = f.wrap;
     item.unwrappable = f.unwrap;
     item.top_effect = f.topeffect;
+    item.is_podium = f.showOffSocket;
+    item.is_ammo = f.ammo;
+    if (f.weaponType.has_value()) {
+        item.weapon_type = convertWeaponType(*f.weaponType);
+    }
+    item.decays = f.expire || f.expirestop || f.wearout || f.clockexpire;
     item.reverse_addons_north = f.reverseAddonsNorth;
     item.reverse_addons_east = f.reverseAddonsEast;
     item.reverse_addons_south = f.reverseAddonsSouth;

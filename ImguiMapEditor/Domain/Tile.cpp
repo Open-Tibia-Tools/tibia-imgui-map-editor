@@ -25,7 +25,9 @@ TileExtraData &Tile::ensureExtra() {
 }
 
 void Tile::stampItemTree(Item &item) {
-  item.setInstanceId(allocateEntityInstanceId());
+  if (needsEntityStamp(item.getInstanceId())) {
+    item.setInstanceId(allocateEntityInstanceId());
+  }
   if (!item.isContainer()) {
     return;
   }
@@ -47,10 +49,11 @@ void Tile::assignEntityEpoch(uint32_t epoch) {
     }
   }
   if (extra_) {
-    if (extra_->spawn) {
+    if (extra_->spawn && needsEntityStamp(extra_->spawn->getInstanceId())) {
       extra_->spawn->setInstanceId(allocateEntityInstanceId());
     }
-    if (extra_->creature) {
+    if (extra_->creature &&
+        needsEntityStamp(extra_->creature->getInstanceId())) {
       extra_->creature->setInstanceId(allocateEntityInstanceId());
     }
   }

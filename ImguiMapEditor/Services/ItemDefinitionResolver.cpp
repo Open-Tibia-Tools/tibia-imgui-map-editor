@@ -31,6 +31,9 @@ ItemGroup datGroup(const IO::ClientItem &dat) {
   if (dat.is_ground) {
     return ItemGroup::Ground;
   }
+  if (dat.is_podium) {
+    return ItemGroup::Podium;
+  }
   if (dat.is_container) {
     return ItemGroup::Container;
   }
@@ -290,8 +293,7 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::FullTile, dat.full_ground);
   enableFlag(item, ItemFlag::Animation,
           dat.animate_always || dat.has_animation_data || dat.frames > 1);
-  enableFlag(item, ItemFlag::ClientCharges,
-          dat.has_charges || dat.has_default_action || dat.default_action > 0);
+  enableFlag(item, ItemFlag::ClientCharges, dat.has_charges);
   enableFlag(item, ItemFlag::ForceUse, dat.force_use);
   
   // Custom DAT flags
@@ -313,6 +315,25 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   }
   if (dat.floor_change) {
     enableFlag(item, ItemFlag::FloorChange, true);
+  }
+  if (dat.is_podium && item.item_type == ItemTypeEnum::None) {
+    item.item_type = ItemTypeEnum::Podium;
+  }
+  if (dat.weapon_type.has_value() &&
+      *dat.weapon_type != Domain::WeaponType::None &&
+      item.weapon_type == Domain::WeaponType::None) {
+    item.weapon_type = *dat.weapon_type;
+  }
+  if (dat.is_ammo) {
+    if (item.weapon_type == Domain::WeaponType::None) {
+      item.weapon_type = Domain::WeaponType::Ammo;
+    }
+    if (item.group == ItemGroup::None) {
+      item.group = ItemGroup::Ammunition;
+    }
+  }
+  if (dat.decays && !item.hasFlag(ItemFlag::CanNotDecay)) {
+    enableFlag(item, ItemFlag::Decays, true);
   }
 
   // Handle moveability in DatOnly (where no OTB metadata exists)
@@ -392,7 +413,6 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     }
     if (xml.charges.has_value()) {
         item.charges = xml.charges.value();
-        setFlag(item, ItemFlag::ClientCharges, item.charges != 0);
     }
     if (xml.extra_chargeable.has_value()) {
         item.extra_chargeable = xml.extra_chargeable.value();
@@ -456,18 +476,20 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
 
 void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
   // Translate groups to classification types if not overridden
-  if (item.group == ItemGroup::Container) {
-    item.item_type = ItemTypeEnum::Container;
-  } else if (item.group == ItemGroup::Door) {
-    item.item_type = ItemTypeEnum::Door;
-  } else if (item.group == ItemGroup::Teleport) {
-    item.item_type = ItemTypeEnum::Teleport;
-  } else if (item.group == ItemGroup::MagicField) {
-    item.item_type = ItemTypeEnum::MagicField;
-  } else if (item.group == ItemGroup::Key) {
-    item.item_type = ItemTypeEnum::Key;
-  } else if (item.group == ItemGroup::Podium) {
-    item.item_type = ItemTypeEnum::Podium;
+  if (item.item_type == ItemTypeEnum::None) {
+    if (item.group == ItemGroup::Container) {
+      item.item_type = ItemTypeEnum::Container;
+    } else if (item.group == ItemGroup::Door) {
+      item.item_type = ItemTypeEnum::Door;
+    } else if (item.group == ItemGroup::Teleport) {
+      item.item_type = ItemTypeEnum::Teleport;
+    } else if (item.group == ItemGroup::MagicField) {
+      item.item_type = ItemTypeEnum::MagicField;
+    } else if (item.group == ItemGroup::Key) {
+      item.item_type = ItemTypeEnum::Key;
+    } else if (item.group == ItemGroup::Podium) {
+      item.item_type = ItemTypeEnum::Podium;
+    }
   }
 
   // Enforce strictly disjoint AlwaysOnBottom (orders 1..2) vs OnTop (order 3)
@@ -494,9 +516,6 @@ void ItemDefinitionResolver::normalizeResolvedItemType(Domain::ItemType &item) {
   }
   if (item.rotateTo != 0) {
     item.flags = item.flags | ItemFlag::Rotatable;
-  }
-  if (item.charges > 0) {
-    item.flags = item.flags | ItemFlag::ClientCharges;
   }
   
   // Bidirectional sync between ItemFlag::FloorChange* bits and bool fields

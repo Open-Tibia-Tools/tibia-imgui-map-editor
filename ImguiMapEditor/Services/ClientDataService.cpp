@@ -141,6 +141,7 @@ void ClientDataService::indexFragmentsAndStore(
       outfit_index_[id] = i;
     }
   }
+  ++catalog_epoch_;
 }
 
 ClientDataResult ClientDataService::load(
@@ -257,6 +258,7 @@ ClientDataResult ClientDataService::load(
   result.success = true;
   loaded_ = true;
   client_version_ = version_num;
+  ++catalog_epoch_;
 
   if (progress) progress(100, "Done");
   return result;
@@ -315,6 +317,7 @@ bool ClientDataService::loadItemData(
   item_store_.rebuildIndexes();
   max_server_id_ = item_store_.getMaxServerId();
   max_client_id_ = item_store_.getMaxClientId();
+  ++catalog_epoch_;
 
   spdlog::info("Loaded {} items from XML, merged {} with existing types",
                xml_result.items_loaded, merged_count);
@@ -350,6 +353,7 @@ void ClientDataService::clear() {
 
   loaded_ = false;
   client_version_ = 0;
+  ++catalog_epoch_;
 }
 
 const IO::ClientItem *ClientDataService::getOutfitData(uint32_t lookType) const {
@@ -488,6 +492,7 @@ void ClientDataService::registerOutfitData(IO::ClientItem outfit) {
     }
   }
   outfits_cache_dirty_ = true;
+  ++catalog_epoch_;
 }
 
 } // namespace Services

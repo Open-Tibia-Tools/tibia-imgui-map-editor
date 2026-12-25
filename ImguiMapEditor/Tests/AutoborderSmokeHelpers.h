@@ -35,7 +35,13 @@ void requireMapsMatchInRegion(const MapEditor::Domain::ChunkedMap &expected,
     for (int dx = -radius; dx <= radius; ++dx) {
       const MapEditor::Domain::Position pos{center.x + dx, center.y + dy,
                                             center.z};
-      if (snapshotTileData(expected, pos) == snapshotTileData(actual, pos)) {
+      const MapEditor::Domain::Tile *exp_tile = expected.getTile(pos);
+      const MapEditor::Domain::Tile *act_tile = actual.getTile(pos);
+      const bool same =
+          (!exp_tile && !act_tile) ||
+          (exp_tile != nullptr && act_tile != nullptr &&
+           exp_tile->hasSameState(act_tile));
+      if (same) {
         continue;
       }
 

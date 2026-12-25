@@ -28,7 +28,7 @@ Item& Item::operator=(const Item& other) {
     if (this != &other) {
         server_id_ = other.server_id_;
         client_id_ = other.client_id_;
-        instance_id_ = other.instance_id_;
+        instance_id_ = {}; // Copy-assigned items never alias source identity
         type_ = other.type_;
         data_ = other.data_;
         owner_brush_id_ = other.owner_brush_id_;
@@ -180,6 +180,32 @@ const ExtendedAttributes::AttributeValue* Item::getGenericAttribute(const std::s
     return nullptr;
 }
 
+bool Item::hasGenericAttribute(std::string_view key) const noexcept {
+    if (!extended_ || extended_->generic_attributes.empty()) {
+        return false;
+    }
+    for (const auto& entry : extended_->generic_attributes) {
+        if (entry.first == key) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void Item::eraseGenericAttribute(std::string_view key) {
+    if (!extended_ || extended_->generic_attributes.empty()) {
+        return;
+    }
+    for (auto it = extended_->generic_attributes.begin();
+         it != extended_->generic_attributes.end(); ++it) {
+        if (it->first == key) {
+            extended_->generic_attributes.erase(it);
+            releaseExtendedIfEmpty();
+            return;
+        }
+    }
+}
+
 bool Item::hasPodiumOutfit() const {
     return getGenericAttribute("podium_flags") != nullptr;
 }
@@ -222,6 +248,16 @@ void Item::addContainerItem(std::unique_ptr<Item> item) {
         ensureExtended();
         extended_->container_items.push_back(std::move(item));
     }
+}
+
+void Item::clearContainerItems() noexcept {
+    if (!extended_) {
+        return;
+    }
+    if (!extended_->container_items.empty()) {
+        extended_->container_items.clear();
+    }
+    releaseExtendedIfEmpty();
 }
 
 const std::vector<std::unique_ptr<Item>>& Item::getContainerItems() const {

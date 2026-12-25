@@ -116,32 +116,32 @@ enum class SlotPosition : uint16_t {
   TwoHand = 1 << 10
 };
 
-inline SlotPosition operator|(SlotPosition a, SlotPosition b) {
+constexpr inline SlotPosition operator|(SlotPosition a, SlotPosition b) noexcept {
   return static_cast<SlotPosition>(static_cast<uint16_t>(a) |
                                    static_cast<uint16_t>(b));
 }
 
-inline SlotPosition operator&(SlotPosition a, SlotPosition b) {
+constexpr inline SlotPosition operator&(SlotPosition a, SlotPosition b) noexcept {
   return static_cast<SlotPosition>(static_cast<uint16_t>(a) &
                                    static_cast<uint16_t>(b));
 }
 
-inline SlotPosition operator~(SlotPosition a) {
+constexpr inline SlotPosition operator~(SlotPosition a) noexcept {
   return static_cast<SlotPosition>(~static_cast<uint16_t>(a));
 }
 
-inline SlotPosition &operator|=(SlotPosition &a, SlotPosition b) {
+constexpr inline SlotPosition &operator|=(SlotPosition &a, SlotPosition b) noexcept {
   a = a | b;
   return a;
 }
 
-inline SlotPosition &operator&=(SlotPosition &a, SlotPosition b) {
+constexpr inline SlotPosition &operator&=(SlotPosition &a, SlotPosition b) noexcept {
   a = a & b;
   return a;
 }
 
 /**
- * Weapon types (from items.json weaponType)
+ * Weapon types (from items.json / items.xml / Protobuf weaponType)
  */
 enum class WeaponType : uint8_t {
   None = 0,
@@ -151,11 +151,12 @@ enum class WeaponType : uint8_t {
   Shield,
   Distance,
   Wand,
-  Ammo
+  Ammo,
+  Fist
 };
 
 /**
- * Item types (from items.json type attribute)
+ * Item types (from items.json / items.xml type attribute)
  */
 enum class ItemTypeEnum : uint8_t {
   None = 0,
@@ -168,7 +169,8 @@ enum class ItemTypeEnum : uint8_t {
   Teleport,
   Bed,
   Key,
-  Podium
+  Podium,
+  Rune
 };
 
 /**
@@ -334,6 +336,28 @@ public:
   bool isMailbox() const { return item_type == ItemTypeEnum::Mailbox; }
   bool isTrashHolder() const { return item_type == ItemTypeEnum::TrashHolder; }
   bool isBed() const { return item_type == ItemTypeEnum::Bed; }
+  [[nodiscard]] bool isRune() const noexcept {
+    return item_type == ItemTypeEnum::Rune;
+  }
+  [[nodiscard]] bool hasSlotPosition(SlotPosition mask) const noexcept {
+    return (slot_position & mask) != SlotPosition::None;
+  }
+  [[nodiscard]] bool isWeapon() const noexcept {
+    return weapon_type != WeaponType::Ammo &&
+           (weapon_type != WeaponType::None || group == ItemGroup::Weapon);
+  }
+  [[nodiscard]] bool isAmmo() const noexcept {
+    return weapon_type == WeaponType::Ammo || group == ItemGroup::Ammunition;
+  }
+  [[nodiscard]] bool isArmor() const noexcept {
+    constexpr SlotPosition kArmorSlots =
+        SlotPosition::Head | SlotPosition::Necklace | SlotPosition::Armor |
+        SlotPosition::Legs | SlotPosition::Feet | SlotPosition::Ring;
+    return hasSlotPosition(kArmorSlots) ||
+           (hasSlotPosition(SlotPosition::Ammo) &&
+            weapon_type != WeaponType::Ammo) ||
+           group == ItemGroup::Armor || armor > 0;
+  }
 
   bool isRotatable() const {
     return hasFlag(ItemFlag::Rotatable) && rotateTo != 0;

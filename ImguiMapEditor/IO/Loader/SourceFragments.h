@@ -102,6 +102,10 @@ struct DatItemFragment {
     bool usable = false;
     bool has_bones = false;
     std::array<int16_t, 8> bones_offset{};
+    bool is_podium = false;
+    bool is_ammo = false;
+    std::optional<Domain::WeaponType> weapon_type;
+    bool decays = false;
 
     // Animation data
     bool has_animation_data = false;
