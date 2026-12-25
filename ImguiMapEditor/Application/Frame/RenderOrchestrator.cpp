@@ -12,6 +12,7 @@
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
+#include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -216,7 +217,11 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
        ctx.rendering_manager, // Pass rendering_manager instead of renderer
        &dialogs.import_map});
 
-  dialogs.import_monsters.render();
+  // Import monsters/NPCs (spawns.xml) dialog
+  dialogs.import_monsters_controller.processResult(
+      {ctx.tab_manager,
+       ctx.version_manager ? ctx.version_manager->getClientData() : nullptr,
+       ctx.rendering_manager, &dialogs.import_monsters});
   {
     auto *active = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
     dialogs.export_minimap_controller.processResult(

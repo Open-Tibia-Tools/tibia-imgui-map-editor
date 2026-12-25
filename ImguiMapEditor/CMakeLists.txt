@@ -578,6 +578,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
+    Presentation/Dialogs/ImportMonstersController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/ClientConfigurationAsync.cpp
@@ -854,6 +855,7 @@ add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp L
 add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
 add_tme_test(EntityPropertyAndDialogTests Tests/EntityPropertyAndDialogTests.cpp LABELS core services ui)
+add_tme_test(ImportMonstersTests Tests/ImportMonstersTests.cpp LABELS core io ui)
 add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
 add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests.cpp LABELS core brush io services rendering)
 endif()

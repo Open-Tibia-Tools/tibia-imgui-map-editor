@@ -12,6 +12,7 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
+#include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 namespace MapEditor {
 
@@ -38,6 +39,7 @@ struct DialogContainer {
     Presentation::ClientConfigurationController client_config_controller;
     Presentation::ExportMinimapController export_minimap_controller;
     Presentation::ImportMapController import_controller;
+    Presentation::ImportMonstersController import_monsters_controller;
     Presentation::CleanupController cleanup_controller;
 };
 
