@@ -2,6 +2,7 @@
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <filesystem>
 #include <format>
@@ -28,13 +29,13 @@ bool isOtbmV5ProtobufMatch(Domain::ItemDataSource source,
 
 std::string extractFolderLeaf(const std::filesystem::path &path) {
   std::filesystem::path norm = path.lexically_normal();
-  while (norm.has_parent_path() &&
+  while (norm.has_parent_path() && norm.parent_path() != norm &&
          (norm.filename().empty() || norm.filename() == ".")) {
     norm = norm.parent_path();
   }
-  std::string folder = norm.filename().string();
+  std::string folder = Utils::fromUtf8Path(norm.filename());
   if (folder.empty()) {
-    folder = norm.string();
+    folder = Utils::fromUtf8Path(norm);
   }
   return folder;
 }
@@ -65,14 +66,14 @@ std::string formatTooltipPath(const Domain::ClientVersion &client,
     return "Client path not configured";
   }
   if (!client.getClientPath().empty()) {
-    return client.getClientPath().string();
+    return Utils::fromUtf8Path(client.getClientPath());
   }
   const auto explicit_ref =
       (client.getDataSource() == Domain::ItemDataSource::Protobuf)
           ? client.getCatalogPath()
           : client.getDatPath();
   return explicit_ref.empty() ? std::string("Explicit file paths")
-                              : explicit_ref.string();
+                              : Utils::fromUtf8Path(explicit_ref);
 }
 
 } // namespace

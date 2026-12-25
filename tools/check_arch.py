@@ -40,6 +40,16 @@ SAME_CONTROLLER_HEADER_MAP: dict[str, set[str]] = {
 LINE_COMMENT_RE = re.compile(r"//.*$")
 BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 TODO_RE = re.compile(r"\b(TODO|FIXME)\b(?!\s*\(#\d+\))")
+CPP_NON_CODE_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?\*/"
+    r'|R"([^\s()\\]{0,16})\([\s\S]*?\)\1"'
+    r'|"(?:\\[\s\S]|[^"\\\n])*"'
+    r"|(?:(?<![0-9A-Fa-f])|(?<=\bu8))'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|[0-7]{1,3}|.)|[^'\\\n])'"
+)
+NARROW_PATH_STRING_RE = re.compile(
+    r"(?<!\.)(?:\.|->)\s*(generic_)?string\s*(?:<[^>]*>)?\s*\(\s*\)"
+)
 
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
@@ -63,6 +73,19 @@ def strip_comments(text: str) -> list[str]:
     return [LINE_COMMENT_RE.sub("", line) for line in without_blocks.splitlines()]
 
 
+def strip_comments_and_strings(text: str) -> str:
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        newlines = "\n" * token.count("\n")
+        if token.startswith(("//", "/*")):
+            return " " + newlines
+        if token.startswith("'"):
+            return "''" + newlines
+        return '""' + newlines
+
+    return CPP_NON_CODE_RE.sub(_replace, text)
+
+
 def iter_source_files() -> list[Path]:
     files: list[Path] = []
     for path in sorted(SRC.rglob("*")):
@@ -83,6 +106,7 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
     missing_cmake: list[str] = []
     hpp_files: list[str] = []
     untracked_todos: list[str] = []
+    narrow_path_string: list[str] = []
     rule_size_errors: list[str] = []
     codegen_errors: list[str] = []
 
@@ -102,6 +126,15 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         for idx, raw_line in enumerate(raw_lines, start=1):
             if TODO_RE.search(raw_line):
                 untracked_todos.append(f"{rel}:{idx} (use TODO(#issue): or resolve it)")
+
+        if layer != "Tests":
+            code_only = strip_comments_and_strings(raw)
+            for match in NARROW_PATH_STRING_RE.finditer(code_only):
+                line_no = code_only.count("\n", 0, match.start()) + 1
+                method = "generic_string" if match.group(1) else "string"
+                narrow_path_string.append(
+                    f"{rel}:{line_no} (narrow .{method}(); use Utils::fromUtf8Path / Utils::toGenericUtf8Path)"
+                )
 
         if line_count > MAX_FILE_LINES:
             large_files[rel] = line_count
@@ -192,6 +225,7 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         "missing_cmake": sorted(set(missing_cmake)),
         "hpp_files": sorted(set(hpp_files)),
         "untracked_todos": sorted(set(untracked_todos)),
+        "narrow_path_string": sorted(set(narrow_path_string)),
         "rule_size_errors": rule_size_errors,
         "codegen_errors": codegen_errors,
     }
@@ -214,6 +248,7 @@ def main() -> int:
         "missing_cmake",
         "hpp_files",
         "untracked_todos",
+        "narrow_path_string",
     ):
         for item in found[key]:  # type: ignore[index]
             errors.append(f"[{key}] {item}")

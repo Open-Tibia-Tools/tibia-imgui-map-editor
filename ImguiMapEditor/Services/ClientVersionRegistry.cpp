@@ -1,6 +1,7 @@
 #include "ClientVersionRegistry.h"
 #include "ClientVersionPersistence.h"
 #include "StoragePaths.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
 #include <system_error>
@@ -16,10 +17,10 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
 
   // 1. Load built-in templates from bundled clients_templates.toml
   const auto templates_path = StoragePaths::findBundledTemplatesToml();
-  if (!templates_path.empty() && std::filesystem::exists(templates_path, ec)) {
+  if (!templates_path.empty() && std::filesystem::exists(templates_path, ec) && !ec) {
     templates_ = ClientVersionPersistence::loadTemplatesFromToml(templates_path);
     spdlog::info("Loaded {} client templates from: {}",
-                 templates_.size(), templates_path.string());
+                 templates_.size(), Utils::fromUtf8Path(templates_path));
   } else {
     spdlog::warn("Bundled clients_templates.toml not found");
   }
@@ -29,8 +30,9 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
     clients_file_path_ = StoragePaths::getClientsSavedTomlPath();
   }
 
+  ec.clear();
   if (!clients_file_path_.empty() &&
-      std::filesystem::exists(clients_file_path_, ec)) {
+      std::filesystem::exists(clients_file_path_, ec) && !ec) {
     auto [loaded_versions, loaded_default] =
         ClientVersionPersistence::loadFromToml(clients_file_path_);
     versions_ = std::move(loaded_versions);
@@ -45,7 +47,7 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
       setDefaultVersion(0);
     }
     spdlog::info("Loaded {} saved clients from: {}",
-                 versions_.size(), clients_file_path_.string());
+                 versions_.size(), Utils::fromUtf8Path(clients_file_path_));
 
     // Auto-detect missing data directories via StoragePaths
     for (auto &[index, cv] : versions_) {
@@ -64,9 +66,9 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
     return true;
   }
 
-  // No saved clients yet — fresh install, user will add them
-  spdlog::info("No saved clients found at {} — starting with empty list",
-               clients_file_path_.string());
+  // No saved clients yet - fresh install, user will add them
+  spdlog::info("No saved clients found at {} - starting with empty list",
+               Utils::fromUtf8Path(clients_file_path_));
   return true;
 }
 

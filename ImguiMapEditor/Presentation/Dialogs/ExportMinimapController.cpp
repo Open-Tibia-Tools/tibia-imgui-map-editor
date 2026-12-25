@@ -4,6 +4,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Map/MinimapExportService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
+#include "Utils/PathUtf8.h"
 #include <format>
 
 namespace MapEditor::Presentation {
@@ -30,8 +31,9 @@ void ExportMinimapController::processResult(const Context &ctx) {
     return;
   }
 
+  const std::string output_dir_utf8 = Utils::fromUtf8Path(opts.output_dir);
   if (ctx.app_settings) {
-    ctx.app_settings->minimapExportDir = opts.output_dir.string();
+    ctx.app_settings->minimapExportDir = output_dir_utf8;
     if (ctx.config) {
       ctx.app_settings->saveToConfig(*ctx.config);
       ctx.config->save();
@@ -40,7 +42,7 @@ void ExportMinimapController::processResult(const Context &ctx) {
 
   const std::string msg =
       std::format("Exported {} file(s) to {}", export_res.files_written,
-                  opts.output_dir.string());
+                  output_dir_utf8);
   showSuccess(msg);
   ctx.dialog->close();
 }

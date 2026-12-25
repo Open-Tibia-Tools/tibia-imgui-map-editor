@@ -1,5 +1,6 @@
 #include "ClientAssetDetector.h"
 #include "IO/Flags/CanonicalFlags.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <array>
@@ -376,7 +377,8 @@ DatProbeSummary probeDatConsensus(const std::filesystem::path &dat_path, uint32_
   DatProbeSummary hdr;
   std::ifstream stream(dat_path, std::ios::binary | std::ios::ate);
   if (!stream) {
-    result.warnings.push_back("Could not open DAT file for probing: " + dat_path.string());
+    result.warnings.push_back("Could not open DAT file for probing: " +
+                              Utils::fromUtf8Path(dat_path));
     return hdr;
   }
   const std::streamoff raw_size = stream.tellg();

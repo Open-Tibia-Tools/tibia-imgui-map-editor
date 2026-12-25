@@ -7,6 +7,7 @@
 #endif
 #include <stb_image.h>
 
+#include "Services/StoragePaths.h"
 #include "Utils/PathUtf8.h"
 #include <cstdint>
 #include <filesystem>
@@ -14,7 +15,6 @@
 #include <imgui.h>
 #include <limits>
 #include <spdlog/spdlog.h>
-#include <system_error>
 #include <vector>
 
 namespace MapEditor::Presentation {
@@ -25,17 +25,12 @@ bool BackgroundRenderer::tryLoad() {
   }
   load_attempted_ = true;
 
-  // Look for background.jpg in data/ folder next to executable
-  std::error_code ec;
-  const std::filesystem::path exe_path = std::filesystem::current_path(ec);
-  if (ec) {
-    return false;
-  }
-  const std::filesystem::path bg_path = exe_path / "data" / "background.jpg";
-
-  if (!std::filesystem::exists(bg_path, ec) || ec) {
-    spdlog::debug("Background image not found: {}",
-                  Utils::fromUtf8Path(bg_path));
+  // Resolve bundled background.jpg via StoragePaths so launching from an
+  // arbitrary working directory still finds the asset.
+  const std::filesystem::path bg_path =
+      Services::StoragePaths::findBundledFile("background.jpg");
+  if (bg_path.empty()) {
+    spdlog::debug("Background image not found: data/background.jpg");
     return false;
   }
 

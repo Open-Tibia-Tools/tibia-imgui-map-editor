@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <string_view>
 
 namespace MapEditor::Services {
 
@@ -15,6 +16,7 @@ public:
     static std::filesystem::path getImGuiIniPath();
     static std::filesystem::path getBundledDataDir();
     static std::filesystem::path findBundledShadersDir();
+    [[nodiscard]] static std::filesystem::path findBundledFile(std::string_view relative_path);
     static std::filesystem::path findBundledTemplatesToml();
     static std::filesystem::path findBundledHotkeysToml();
     static std::filesystem::path findBundledMenuBarToml();

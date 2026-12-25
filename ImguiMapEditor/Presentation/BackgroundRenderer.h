@@ -6,8 +6,8 @@ namespace MapEditor::Presentation {
 /**
  * Renders a background image for startup screens.
  *
- * Loads data/background.jpg on first use and stretches it to fill the viewport.
- * Gracefully handles missing files.
+ * Loads bundled data/background.jpg on first use and stretches it to fill the
+ * viewport. Gracefully handles missing files.
  */
 class BackgroundRenderer {
 public:
@@ -19,7 +19,7 @@ public:
   BackgroundRenderer &operator=(const BackgroundRenderer &) = delete;
 
   /**
-   * Attempt to load the background image from data/background.jpg.
+   * Attempt to load the bundled background.jpg image via StoragePaths.
    * Safe to call multiple times - only loads once.
    * @return true if image was loaded, false if missing or failed
    */

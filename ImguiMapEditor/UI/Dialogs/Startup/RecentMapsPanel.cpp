@@ -2,6 +2,7 @@
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <cstring>
@@ -27,7 +28,8 @@ bool RecentMapsPanel::matchesFilter(const RecentMapEntry &entry,
     return true;
   }
   return MapEditor::Utils::containsInsensitive(entry.filename, query) ||
-         MapEditor::Utils::containsInsensitive(entry.path.string(), query);
+         MapEditor::Utils::containsInsensitive(Utils::fromUtf8Path(entry.path),
+                                               query);
 }
 
 std::vector<size_t>
@@ -53,9 +55,10 @@ RecentMapsPanel::countMissing(const std::vector<RecentMapEntry> &entries) {
 std::string
 RecentMapsPanel::formatParentSubtitle(const RecentMapEntry &entry) {
   std::filesystem::path parent = entry.path.parent_path();
-  std::string folder = parent.empty() ? std::string("-") : parent.string();
+  std::string folder =
+      parent.empty() ? std::string("-") : Utils::fromUtf8Path(parent);
   if (folder.size() > 34) {
-    const std::string tail = parent.filename().string();
+    const std::string tail = Utils::fromUtf8Path(parent.filename());
     folder = tail.empty() ? folder.substr(folder.size() - 31) : (".../" + tail);
   }
   return std::format("{} | {}", folder,
@@ -90,7 +93,7 @@ void RecentMapsPanel::render(const std::vector<RecentMapEntry> &entries) {
     const bool is_selected = (selected_index_ == static_cast<int>(idx));
     const std::string subtitle = formatParentSubtitle(entry);
     const std::string tooltip =
-        entry.path.string() +
+        Utils::fromUtf8Path(entry.path) +
         (entry.exists ? "\nDouble-click to open"
                       : "\n(File not found on disk)");
 

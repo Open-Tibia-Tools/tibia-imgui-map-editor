@@ -2,6 +2,7 @@
 
 #include "IO/AtomicFile.h"
 #include "Services/StoragePaths.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -111,31 +112,32 @@ bool ConfigService::load() {
     std::error_code ec;
     if (!std::filesystem::exists(config_path_, ec) || ec) {
         spdlog::info("Config file does not exist, using defaults: {}",
-                     config_path_.string());
+                     Utils::fromUtf8Path(config_path_));
         config_ = toml::table{};
         dirty_ = false;
         return true;
     }
 
+    const std::string config_path_utf8 = Utils::fromUtf8Path(config_path_);
     try {
         std::ifstream file(config_path_, std::ios::binary);
         if (!file.is_open()) {
-            spdlog::error("Failed to open config file: {}", config_path_.string());
+            spdlog::error("Failed to open config file: {}", config_path_utf8);
             return false;
         }
 
-        config_ = toml::parse(file, config_path_.string());
+        config_ = toml::parse(file, config_path_utf8);
         dirty_ = false;
-        spdlog::info("Loaded config from: {}", config_path_.string());
+        spdlog::info("Loaded config from: {}", config_path_utf8);
         return true;
     } catch (const toml::parse_error& e) {
         spdlog::error("Failed to parse TOML config '{}': {}",
-                      config_path_.string(), e.description());
+                      config_path_utf8, e.description());
         config_ = toml::table{};
         return false;
     } catch (const std::exception& e) {
         spdlog::error("Failed to load config '{}': {}",
-                      config_path_.string(), e.what());
+                      config_path_utf8, e.what());
         config_ = toml::table{};
         return false;
     }
@@ -147,6 +149,7 @@ bool ConfigService::save() {
         return false;
     }
 
+    const std::string config_path_utf8 = Utils::fromUtf8Path(config_path_);
     try {
         std::ostringstream oss;
         constexpr auto flags =
@@ -157,16 +160,16 @@ bool ConfigService::save() {
             config_path_, oss.str(), /*create_backup=*/false);
         if (!write_result.ok) {
             spdlog::error("Failed to save config to '{}': {}",
-                          config_path_.string(), write_result.error);
+                          config_path_utf8, write_result.error);
             return false;
         }
 
         dirty_ = false;
-        spdlog::info("Saved config to: {}", config_path_.string());
+        spdlog::info("Saved config to: {}", config_path_utf8);
         return true;
     } catch (const std::exception& e) {
         spdlog::error("Failed to serialize config '{}': {}",
-                      config_path_.string(), e.what());
+                      config_path_utf8, e.what());
         return false;
     }
 }
@@ -338,9 +341,9 @@ void ConfigService::setWindowState(int width, int height, bool maximized) {
 const std::string& ConfigService::getImGuiIniPath() {
     if (imgui_ini_path_.empty()) {
         if (!config_path_.empty()) {
-            imgui_ini_path_ = (config_path_.parent_path() / "imgui.ini").string();
+            imgui_ini_path_ = Utils::fromUtf8Path(config_path_.parent_path() / "imgui.ini");
         } else {
-            imgui_ini_path_ = StoragePaths::getImGuiIniPath().string();
+            imgui_ini_path_ = Utils::fromUtf8Path(StoragePaths::getImGuiIniPath());
         }
     }
     return imgui_ini_path_;

@@ -10,6 +10,7 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "ext/imhotkey/imHotKey.h"
@@ -55,7 +56,7 @@ void PreferencesDialog::refreshSecondaryPresets() {
                                      cv->getVersion(), badge)
                        : std::format("{} [{}]", cv->getName(), badge);
     if (secondary_folder_path_[0] != '\0' &&
-        preset.folder_path == std::filesystem::path(secondary_folder_path_)) {
+        preset.folder_path == Utils::toUtf8Path(secondary_folder_path_)) {
       selected_secondary_preset_ = static_cast<int>(secondary_presets_.size());
     }
     secondary_presets_.push_back(std::move(preset));
@@ -293,7 +294,8 @@ void PreferencesDialog::renderSecondaryClientTab() {
     ImGui::Spacing();
 
     // Wrap long folder paths safely
-    ImGui::TextWrapped("Folder: %s", sec_client->getFolderPath().string().c_str());
+    ImGui::TextWrapped("Folder: %s",
+                       Utils::fromUtf8Path(sec_client->getFolderPath()).c_str());
     ImGui::Text("Version: %u.%02u", sec_client->getClientVersion() / 100,
                 sec_client->getClientVersion() % 100);
     ImGui::Text("Items: %zu", sec_client->getItemCount());
@@ -370,7 +372,7 @@ void PreferencesDialog::renderSecondaryClientTab() {
             selected_secondary_preset_ = static_cast<int>(i);
             ::MapEditor::Utils::copyTruncate(
                 secondary_folder_path_,
-                secondary_presets_[i].folder_path.string().c_str());
+                Utils::fromUtf8Path(secondary_presets_[i].folder_path));
             secondary_error_.clear();
           }
           ImGui::PopStyleColor();
@@ -437,7 +439,7 @@ void PreferencesDialog::renderSecondaryClientTab() {
       if (on_load_secondary_) {
         secondary_error_.clear();
         bool success =
-            on_load_secondary_(std::filesystem::path(secondary_folder_path_));
+            on_load_secondary_(Utils::toUtf8Path(secondary_folder_path_));
 
         if (!success) {
           secondary_error_ =

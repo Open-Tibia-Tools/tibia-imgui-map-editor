@@ -1,6 +1,7 @@
 #include "Services/RecentLocationsService.h"
 
 #include "Services/ConfigService.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <ctime>
@@ -48,7 +49,7 @@ void RecentLocationsService::loadFromConfig(const ConfigService& config) {
         }
 
         RecentEntry e;
-        e.path = *path_opt;
+        e.path = Utils::toUtf8Path(*path_opt);
         e.client_index = (*index_opt >= 0) ? static_cast<uint32_t>(*index_opt) : 0u;
         if (const auto ts_opt = (*entry)["timestamp"].value<int64_t>()) {
             e.last_used = std::chrono::system_clock::from_time_t(
@@ -69,7 +70,7 @@ void RecentLocationsService::saveToConfig(ConfigService& config) const {
     toml::array maps_array;
     for (const auto& e : recent_maps_) {
         toml::table entry;
-        entry.insert("path", e.path.string());
+        entry.insert("path", Utils::fromUtf8Path(e.path));
         entry.insert("client_index", static_cast<int64_t>(e.client_index));
         entry.insert("timestamp", static_cast<int64_t>(
             std::chrono::system_clock::to_time_t(e.last_used)));

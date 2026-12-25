@@ -1,5 +1,6 @@
 #include "MapCompatibilityPopup.h"
 #include "UI/Core/Theme.h"
+#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <imgui.h>
@@ -54,7 +55,8 @@ void MapCompatibilityPopup::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    ImGui::TextWrapped("Map: %s", map_path_.filename().string().c_str());
+    ImGui::TextWrapped("Map: %s",
+                       Utils::fromUtf8Path(map_path_.filename()).c_str());
     if (intent_mismatch) {
       ImGui::Spacing();
       ImGui::Text("Active workspace - Spawn: %s | Zones: %s",

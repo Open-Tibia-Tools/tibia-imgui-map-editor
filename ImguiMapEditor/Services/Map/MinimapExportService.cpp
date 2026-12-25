@@ -4,6 +4,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/MinimapColorTable.h"
 #include "Services/Map/MinimapTileColor.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -33,7 +34,7 @@ bool writeRgbImage(const std::filesystem::path &path,
   std::ofstream out(path, std::ios::binary);
   if (!out.is_open()) {
     if (error) {
-      *error = "Unable to open output file: " + path.string();
+      *error = "Unable to open output file: " + Utils::fromUtf8Path(path);
     }
     return false;
   }
@@ -49,7 +50,7 @@ bool writeRgbImage(const std::filesystem::path &path,
   out.flush();
   if (!ok || !out.good()) {
     if (error) {
-      *error = "Failed writing image file: " + path.string();
+      *error = "Failed writing image file: " + Utils::fromUtf8Path(path);
     }
     return false;
   }
@@ -138,7 +139,7 @@ bool MinimapExportService::saveCleanPng(const std::filesystem::path &path,
   std::ofstream out(path, std::ios::binary);
   if (!out.is_open()) {
     if (error) {
-      *error = "Unable to open output file: " + path.string();
+      *error = "Unable to open output file: " + Utils::fromUtf8Path(path);
     }
     return false;
   }
@@ -147,7 +148,7 @@ bool MinimapExportService::saveCleanPng(const std::filesystem::path &path,
   out.flush();
   if (!ok || !out.good()) {
     if (error) {
-      *error = "Failed writing PNG snapshot: " + path.string();
+      *error = "Failed writing PNG snapshot: " + Utils::fromUtf8Path(path);
     }
     return false;
   }
@@ -265,7 +266,8 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
           }
           const std::filesystem::path out_path =
               opts.output_dir /
-              std::format("{}_z{}_x{}_y{}{}", base, z, cx, cy, ext);
+              Utils::toUtf8Path(
+                  std::format("{}_z{}_x{}_y{}{}", base, z, cx, cy, ext));
           if (!writeRgbImage(out_path, opts.format, rgb.data(), cw_w, cw_h,
                              opts.jpg_quality, &result.error)) {
             return result;
@@ -296,7 +298,8 @@ MinimapExportService::exportMap(const Domain::ChunkedMap &map,
                       has_px);
       if (has_px) {
         const std::filesystem::path out_path =
-            opts.output_dir / std::format("{}_z{}{}", base, z, ext);
+            opts.output_dir /
+            Utils::toUtf8Path(std::format("{}_z{}{}", base, z, ext));
         if (!writeRgbImage(out_path, opts.format, rgb.data(),
                            static_cast<int>(full_w), static_cast<int>(full_h),
                            opts.jpg_quality, &result.error)) {

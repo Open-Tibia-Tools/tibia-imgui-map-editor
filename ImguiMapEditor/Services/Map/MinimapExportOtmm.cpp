@@ -3,6 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/MinimapColorTable.h"
 #include "Services/Map/MinimapTileColor.h"
+#include "Utils/PathUtf8.h"
 #include <array>
 #include <cstdint>
 #include <fstream>
@@ -52,11 +53,13 @@ MinimapExportResult exportMinimapOtmm(const Domain::ChunkedMap &map,
                                       const MinimapExportOptions &opts) {
   MinimapExportResult result;
   const std::string base = opts.base_name.empty() ? "minimap" : opts.base_name;
-  const std::filesystem::path out_path = opts.output_dir / (base + ".otmm");
+  const std::filesystem::path out_path =
+      opts.output_dir / Utils::toUtf8Path(base + ".otmm");
 
   std::ofstream out(out_path, std::ios::binary);
   if (!out.is_open()) {
-    result.error = "Unable to open OTMM output file: " + out_path.string();
+    result.error =
+        "Unable to open OTMM output file: " + Utils::fromUtf8Path(out_path);
     return result;
   }
 

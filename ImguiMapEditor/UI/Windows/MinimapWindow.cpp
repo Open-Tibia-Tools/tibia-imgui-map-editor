@@ -400,7 +400,7 @@ void MinimapWindow::savePngSnapshot() {
     return;
   }
 
-  std::filesystem::path target(out_path.get());
+  std::filesystem::path target = Utils::toUtf8Path(out_path.get());
   if (target.extension().empty()) {
     target.replace_extension(".png");
   }

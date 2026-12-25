@@ -112,8 +112,8 @@ bool isValidShadersDir(const std::filesystem::path& dir) {
     return std::filesystem::is_regular_file(dir / "sprite_batch.frag", ec) && !ec;
 }
 
-std::filesystem::path findBundledFile(std::string_view relative_path,
-                                      bool include_source_tree_fallbacks = false) {
+std::filesystem::path findBundledFileImpl(std::string_view relative_path,
+                                          bool include_source_tree_fallbacks = false) {
     const auto exe_dir = StoragePaths::getExecutableDir();
     const auto cwd = safeCurrentPath();
     const auto rel = Utils::toUtf8Path(relative_path);
@@ -312,8 +312,12 @@ std::filesystem::path StoragePaths::findBundledShadersDir() {
     return {};
 }
 
+std::filesystem::path StoragePaths::findBundledFile(std::string_view relative_path) {
+    return findBundledFileImpl(relative_path, false);
+}
+
 std::filesystem::path StoragePaths::findBundledTemplatesToml() {
-    return findBundledFile("clients_templates.toml", true);
+    return findBundledFileImpl("clients_templates.toml", true);
 }
 
 std::filesystem::path StoragePaths::findBundledHotkeysToml() {
