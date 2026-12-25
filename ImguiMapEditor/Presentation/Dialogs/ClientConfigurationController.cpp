@@ -358,7 +358,8 @@ bool ClientConfigurationController::saveAll() {
     if (!Services::ClientVersionPersistence::saveToToml(
             save_path, committed, draft_default_index_, &io_err)) {
         validation_error_ = io_err.empty()
-            ? std::format("Failed to write client configuration to {}.", save_path.string())
+            ? std::format("Failed to write client configuration to {}.",
+                          Utils::fromUtf8Path(save_path))
             : io_err;
         spdlog::error("ClientConfigurationController::saveAll failed: {}", validation_error_);
         return false;

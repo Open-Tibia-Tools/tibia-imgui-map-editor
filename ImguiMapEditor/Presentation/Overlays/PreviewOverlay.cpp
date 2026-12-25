@@ -282,8 +282,10 @@ void PreviewOverlay::resetFrameCaches() {
 void PreviewOverlay::rebuildFrameCache(
     const std::vector<Services::Preview::PreviewTileData> &tiles,
     const PreviewFrameCacheKey &key) {
+  const int viewFloor =
+      key.viewFloor.value_or(static_cast<int>(key.anchor.z));
   rebuildSpecialOverlays(tiles);
-  rebuildEraseMaskSpans(tiles, key.anchor, key.viewFloor, key.map);
+  rebuildEraseMaskSpans(tiles, key.anchor, viewFloor, key.map);
   Services::Preview::collectPreviewSeOccluders(
       tiles, key.anchor, key.map, key.clientData,
       frame_cache_.occlusionScratch, technical_items_);
@@ -300,7 +302,8 @@ void PreviewOverlay::rebuildFrameCache(
         key.anchor.x + tile.relativePosition.x,
         key.anchor.y + tile.relativePosition.y,
         static_cast<int16_t>(key.anchor.z + tile.relativePosition.z)};
-    if (worldPos.z < 0 || worldPos.z > 15) {
+    if (worldPos.z < Config::Map::MIN_FLOOR ||
+        worldPos.z > Config::Map::MAX_FLOOR) {
       continue;
     }
     entries.push_back(PreviewRenderEntry{false, i, worldPos});
@@ -308,7 +311,8 @@ void PreviewOverlay::rebuildFrameCache(
   const auto &occluders = frame_cache_.occlusionScratch.occluders;
   for (size_t i = 0; i < occluders.size(); ++i) {
     const auto &occ = occluders[i];
-    if (occ.tile && occ.worldPos.z >= 0 && occ.worldPos.z <= 15) {
+    if (occ.tile && occ.worldPos.z >= Config::Map::MIN_FLOOR &&
+        occ.worldPos.z <= Config::Map::MAX_FLOOR) {
       entries.push_back(PreviewRenderEntry{true, i, occ.worldPos});
     }
   }
@@ -328,47 +332,39 @@ void PreviewOverlay::rebuildFrameCache(
   frame_cache_.key = key;
 }
 
-void PreviewOverlay::render(
-    ImDrawList *drawList, Services::ClientDataService *clientData,
-    Services::SpriteManager *spriteManager,
-    Rendering::OverlaySpriteCache *spriteCache,
-    const std::vector<Services::Preview::PreviewTileData> &tiles,
-    const Domain::Position &anchorWorldPos, const glm::vec2 &cameraPos,
-    const glm::vec2 &viewportPos, const glm::vec2 &viewportSize, float zoom,
-    Services::Preview::PreviewStyle style, const Domain::ChunkedMap *map,
-    const Rendering::AnimationTicks *animTicks, bool animateItems,
-    bool animateCreatures, int currentFloor, uint64_t previewRevision) {
-  if (!drawList || !clientData || !spriteCache || !(zoom > 0.0f) ||
-      !std::isfinite(zoom)) {
+void PreviewOverlay::render(const PreviewRenderRequest &req) {
+  if (!req.drawList || !req.clientData || !req.spriteCache || !req.tiles ||
+      !(req.zoom > 0.0f) || !std::isfinite(req.zoom)) {
     return;
   }
+  const auto &tiles = *req.tiles;
   if (tiles.empty()) {
     resetFrameCaches();
     return;
   }
 
   const int viewFloor =
-      (currentFloor >= 0) ? currentFloor : static_cast<int>(anchorWorldPos.z);
-  const ImU32 tintColor = getPreviewStyleColor(style);
-  const float tileSizePx = Config::Rendering::TILE_SIZE * zoom;
+      req.currentFloor.value_or(static_cast<int>(req.anchorWorldPos.z));
+  const ImU32 tintColor = getPreviewStyleColor(req.style);
+  const float tileSizePx = Config::Rendering::TILE_SIZE * req.zoom;
   const bool drawOutlineBorder =
-      (style == Services::Preview::PreviewStyle::Outline);
+      (req.style == Services::Preview::PreviewStyle::Outline);
 
   const PreviewFrameCacheKey frameKey{
-      .previewRevision = previewRevision,
-      .tilesPtr = tiles.data(),
+      .previewRevision = req.previewRevision,
+      .providerId = req.providerId,
       .tilesSize = tiles.size(),
-      .anchor = anchorWorldPos,
-      .map = map,
-      .mapRevision = map ? map->getRevision() : 0u,
-      .clientData = clientData,
+      .anchor = req.anchorWorldPos,
+      .map = req.map,
+      .mapRevision = req.map ? req.map->getRevision() : 0u,
+      .clientData = req.clientData,
       .techItems = technical_items_,
       .viewFloor = viewFloor,
       .showAllFloors = show_all_floors_,
       .floorVisibilityMode = floor_visibility_mode_,
   };
   const bool cacheHit =
-      previewRevision != 0 && frame_cache_.valid &&
+      req.previewRevision != 0 && frame_cache_.valid &&
       frame_cache_.key == frameKey;
   if (!cacheHit) {
     rebuildFrameCache(tiles, frameKey);
@@ -382,58 +378,59 @@ void PreviewOverlay::render(
 
   // Pass 0: Cached merged horizontal erase masks (skipping visible lower floors).
   if (!skipSpritesForLod) {
-    tile_renderer_.renderEraseMaskPass(drawList, frame_cache_.eraseSpans,
-                                       anchorWorldPos, viewFloor, cameraPos,
-                                       viewportPos, viewportSize, zoom,
-                                       tileSizePx);
+    tile_renderer_.renderEraseMaskPass(req.drawList, frame_cache_.eraseSpans,
+                                       req.anchorWorldPos, viewFloor,
+                                       req.cameraPos, req.viewportPos,
+                                       req.viewportSize, req.zoom, tileSizePx);
   }
 
   // Pass 1: World-space sprites interleaved with untouched SE 2.5D occluders.
   if (!skipSpritesForLod && !frame_cache_.renderEntries.empty()) {
     const PreviewOverlayAtlasRenderer::RenderContext atlasCtx{
-        .drawList = drawList,
-        .clientData = clientData,
-        .spriteManager = spriteManager,
-        .spriteCache = spriteCache,
+        .drawList = req.drawList,
+        .clientData = req.clientData,
+        .spriteManager = req.spriteManager,
+        .spriteCache = req.spriteCache,
         .technicalItems = technical_items_,
         .tiles = tiles,
         .renderEntries = frame_cache_.renderEntries,
         .occlusionScratch = &frame_cache_.occlusionScratch,
-        .anchorWorldPos = anchorWorldPos,
+        .anchorWorldPos = req.anchorWorldPos,
         .viewFloor = viewFloor,
-        .cameraPos = cameraPos,
-        .viewportPos = viewportPos,
-        .viewportSize = viewportSize,
-        .zoom = zoom,
-        .style = style,
-        .map = map,
-        .animTicks = animTicks,
-        .animateItems = animateItems,
-        .animateCreatures = animateCreatures,
-        .previewRevision = previewRevision,
+        .cameraPos = req.cameraPos,
+        .viewportPos = req.viewportPos,
+        .viewportSize = req.viewportSize,
+        .zoom = req.zoom,
+        .style = req.style,
+        .map = req.map,
+        .animTicks = req.animTicks,
+        .animateItems = req.animateItems,
+        .animateCreatures = req.animateCreatures,
+        .previewRevision = req.previewRevision,
+        .providerId = req.providerId,
         .entriesRebuilt = !cacheHit,
     };
     if (!atlas_renderer_.tryRender(atlasCtx)) {
       const PreviewOverlayTileRenderer::EntryRenderContext tileCtx{
-          .drawList = drawList,
-          .clientData = clientData,
-          .spriteManager = spriteManager,
-          .spriteCache = spriteCache,
+          .drawList = req.drawList,
+          .clientData = req.clientData,
+          .spriteManager = req.spriteManager,
+          .spriteCache = req.spriteCache,
           .technicalItems = technical_items_,
           .tiles = tiles,
           .renderEntries = frame_cache_.renderEntries,
           .occlusionScratch = &frame_cache_.occlusionScratch,
           .viewFloor = viewFloor,
-          .cameraPos = cameraPos,
-          .viewportPos = viewportPos,
-          .viewportSize = viewportSize,
-          .zoom = zoom,
+          .cameraPos = req.cameraPos,
+          .viewportPos = req.viewportPos,
+          .viewportSize = req.viewportSize,
+          .zoom = req.zoom,
           .tileSizePx = tileSizePx,
           .baseTint = tintColor,
-          .map = map,
-          .animTicks = animTicks,
-          .animateItems = animateItems,
-          .animateCreatures = animateCreatures,
+          .map = req.map,
+          .animTicks = req.animTicks,
+          .animateItems = req.animateItems,
+          .animateCreatures = req.animateCreatures,
       };
       tile_renderer_.renderEntries(tileCtx);
     }
@@ -441,18 +438,18 @@ void PreviewOverlay::render(
 
   ensurePass2ZoneGeometryBuilt(tiles, drawOutlineBorder);
   const PreviewOverlayTileRenderer::ZoneOverlayContext zoneCtx{
-      .drawList = drawList,
+      .drawList = req.drawList,
       .tiles = tiles,
       .zoneSpans = frame_cache_.zoneSpans,
       .specialOverlayIndices = frame_cache_.specialOverlayIndices,
       .zoneEdges = frame_cache_.zoneEdges,
       .outlineEdges = frame_cache_.outlineEdges,
-      .anchorWorldPos = anchorWorldPos,
+      .anchorWorldPos = req.anchorWorldPos,
       .viewFloor = viewFloor,
-      .cameraPos = cameraPos,
-      .viewportPos = viewportPos,
-      .viewportSize = viewportSize,
-      .zoom = zoom,
+      .cameraPos = req.cameraPos,
+      .viewportPos = req.viewportPos,
+      .viewportSize = req.viewportSize,
+      .zoom = req.zoom,
       .tileSizePx = tileSizePx,
       .tintColor = tintColor,
       .showSpecialTiles = show_special_tiles_,

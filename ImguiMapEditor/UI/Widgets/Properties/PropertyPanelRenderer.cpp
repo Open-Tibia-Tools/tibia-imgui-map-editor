@@ -133,62 +133,119 @@ void PropertyPanelRenderer::loadValuesFromContext() {
 }
 
 void PropertyPanelRenderer::applyChangesToContext() {
+    bool changed = false;
     if (item_) {
-        item_->setActionId(static_cast<uint16_t>(edit_.action_id));
-        item_->setUniqueId(static_cast<uint16_t>(edit_.unique_id));
-        item_->setCount(static_cast<uint16_t>(edit_.count));
+        const auto next_aid = static_cast<uint16_t>(edit_.action_id);
+        const auto next_uid = static_cast<uint16_t>(edit_.unique_id);
+        const auto next_count = static_cast<uint16_t>(edit_.count);
+        const auto next_charges =
+            static_cast<uint16_t>(std::clamp(edit_.charges, 0, 65535));
+        const auto next_door_id = static_cast<uint32_t>(edit_.door_id);
+        const auto next_depot_id = static_cast<uint32_t>(edit_.depot_id);
+
+        if (item_->getActionId() != next_aid) {
+            item_->setActionId(next_aid);
+            changed = true;
+        }
+        if (item_->getUniqueId() != next_uid) {
+            item_->setUniqueId(next_uid);
+            changed = true;
+        }
+        if (item_->getCount() != next_count) {
+            item_->setCount(next_count);
+            changed = true;
+        }
         
         // Tier and AttributeMap are OTBM v4 (enum value 3) only, not v5 (4).
         constexpr uint32_t kOtbmVersionV4 = 3u;
         if (otbm_version_ == kOtbmVersionV4) {
-            item_->setTier(static_cast<uint8_t>(edit_.tier));
+            const auto next_tier = static_cast<uint8_t>(edit_.tier);
+            if (item_->getTier() != next_tier) {
+                item_->setTier(next_tier);
+                changed = true;
+            }
         }
         
-        item_->setCharges(static_cast<uint16_t>(std::clamp(edit_.charges, 0, 65535)));
-        item_->setDoorId(static_cast<uint32_t>(edit_.door_id));
-        item_->setDepotId(static_cast<uint32_t>(edit_.depot_id));
+        if (item_->getCharges() != next_charges) {
+            item_->setCharges(next_charges);
+            changed = true;
+        }
+        if (item_->getDoorId() != next_door_id) {
+            item_->setDoorId(next_door_id);
+            changed = true;
+        }
+        if (item_->getDepotId() != next_depot_id) {
+            item_->setDepotId(next_depot_id);
+            changed = true;
+        }
         
         // Fluid type
         if (item_type_ && (item_type_->isSplash() || item_type_->isFluidContainer())) {
-            item_->setSubtype(static_cast<uint16_t>(edit_.fluid_type));
+            const auto next_fluid = static_cast<uint16_t>(edit_.fluid_type);
+            if (item_->getSubtype() != next_fluid) {
+                item_->setSubtype(next_fluid);
+                changed = true;
+            }
         }
         
         // Teleport
         if (item_type_ && item_type_->isTeleport()) {
-            Domain::Position dest{edit_.tele_x, edit_.tele_y, static_cast<int16_t>(edit_.tele_z)};
-            item_->setTeleportDestination(dest);
+            const Domain::Position dest{edit_.tele_x, edit_.tele_y, static_cast<int16_t>(edit_.tele_z)};
+            const Domain::Position* cur_dest = item_->getTeleportDestination();
+            if (!cur_dest || *cur_dest != dest) {
+                item_->setTeleportDestination(dest);
+                changed = true;
+            }
         }
         
         // Text - save only for writeable items
-        if (panel_type_ == PanelType::Writeable) {
+        if (panel_type_ == PanelType::Writeable && item_->getText() != edit_.text) {
             item_->setText(edit_.text);
+            changed = true;
         }
 
         // Podium outfit - save only for podium items
         if (panel_type_ == PanelType::Podium) {
             applyPodiumState(*item_, edit_.direction, edit_.show_outfit,
                              edit_.show_mount, edit_.show_platform, edit_.outfit);
+            changed = true;
         }
     }
     
     if (spawn_) {
-        spawn_->radius = std::clamp(edit_.spawn_radius, Config::Spawn::MIN_RADIUS,
-                                    Config::Spawn::MAX_RADIUS);
+        const int next_radius = std::clamp(edit_.spawn_radius, Config::Spawn::MIN_RADIUS,
+                                           Config::Spawn::MAX_RADIUS);
+        if (spawn_->radius != next_radius) {
+            spawn_->radius = next_radius;
+            changed = true;
+        }
         const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
                               spawn_->npc_radius > 0 || edit_.spawn_npc_radius > 0;
         if (show_npc) {
-            spawn_->npc_radius = std::clamp(edit_.spawn_npc_radius, 0,
-                                            Config::Spawn::MAX_RADIUS);
+            const int next_npc_radius = std::clamp(edit_.spawn_npc_radius, 0,
+                                                   Config::Spawn::MAX_RADIUS);
+            if (spawn_->npc_radius != next_npc_radius) {
+                spawn_->npc_radius = next_npc_radius;
+                changed = true;
+            }
         }
     }
     
     if (creature_) {
-        creature_->spawn_time = edit_.spawn_time;
-        creature_->direction = edit_.direction;
+        if (creature_->spawn_time != edit_.spawn_time) {
+            creature_->spawn_time = edit_.spawn_time;
+            changed = true;
+        }
+        if (creature_->direction != edit_.direction) {
+            creature_->direction = edit_.direction;
+            changed = true;
+        }
     }
     
-    just_applied_ = true;
-    apply_flash_frames_ = 15;  // Flash for ~0.25s at 60fps
+    if (changed) {
+        just_applied_ = true;
+        apply_flash_frames_ = 15;  // Flash for ~0.25s at 60fps
+    }
 }
 
 void PropertyPanelRenderer::render() {
@@ -409,6 +466,7 @@ void PropertyPanelRenderer::renderDepotSection() {
             
             // Town options
             for (const auto& town : towns) {
+                ImGui::PushID(static_cast<int>(town.id));
                 bool is_selected = (static_cast<int>(town.id) == edit_.depot_id);
                 if (ImGui::Selectable(town.name.c_str(), is_selected)) {
                     edit_.depot_id = static_cast<int>(town.id);
@@ -417,6 +475,7 @@ void PropertyPanelRenderer::renderDepotSection() {
                 if (is_selected) {
                     ImGui::SetItemDefaultFocus();
                 }
+                ImGui::PopID();
             }
             ImGui::EndCombo();
         }

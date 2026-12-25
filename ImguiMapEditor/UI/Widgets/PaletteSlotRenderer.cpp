@@ -8,9 +8,10 @@
 #include "UI/Widgets/TileIndicatorPainter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <imgui.h>
 
 namespace MapEditor::UI {
@@ -449,11 +450,14 @@ void renderListRow(ImDrawList *dl, const PaletteListRowRenderSpec &spec,
   if (rightEdge <= textX + 4.0f) return;
 
   if (spec.serverId > 0) {
-    char idBuf[24];
-    const int idLen = std::snprintf(idBuf, sizeof(idBuf), "#%u", static_cast<unsigned>(spec.serverId));
+    std::array<char, 24> idBuf{};
+    const auto idRes = std::format_to_n(
+        idBuf.data(), idBuf.size() - 1, "#{}",
+        static_cast<unsigned>(spec.serverId));
+    const size_t idLen = static_cast<size_t>(idRes.out - idBuf.data());
     if (idLen > 0) {
       Typography::ScopedFont smallFont(Typography::Role::Small);
-      const std::string_view idSv(idBuf, static_cast<size_t>(idLen));
+      const std::string_view idSv(idBuf.data(), idLen);
       const float idW = calcTextWidth(idSv);
       if (rightEdge - textX > idW + 32.0f) {
         const float idX = std::floor(rightEdge - idW);

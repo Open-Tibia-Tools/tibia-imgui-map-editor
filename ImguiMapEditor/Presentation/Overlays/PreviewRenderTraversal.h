@@ -10,6 +10,7 @@
 #include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewTypes.h"
+#include "UI/Utils/BrushIndicatorResolver.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -31,6 +32,20 @@ resolvePreviewDomainItemType(const Domain::Item *item,
   }
   return clientData ? clientData->getItemTypeByServerId(item->getServerId())
                     : nullptr;
+}
+
+[[nodiscard]] inline bool isPreviewDrawableOccluderItem(
+    const Domain::ItemType *type, Services::ClientDataService *clientData,
+    const Services::TechnicalItemRegistry *techItems) {
+  return type && type->isValidForRendering() && !type->sprite_ids.empty() &&
+         UI::Utils::resolveItemIndicator(type, clientData, techItems) ==
+             Core::TileIndicatorType::None;
+}
+
+[[nodiscard]] inline Services::Preview::PreviewItemData
+makePreviewItemFromDomain(const Domain::Item &item) noexcept {
+  const uint16_t sub = static_cast<uint16_t>(item.getSubtype());
+  return Services::Preview::PreviewItemData(item.getServerId(), sub, 0.0f, sub);
 }
 
 [[nodiscard]] inline const Domain::Outfit *

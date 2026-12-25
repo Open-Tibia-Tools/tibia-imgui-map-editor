@@ -1,9 +1,8 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Services/StoragePaths.h"
 #include <algorithm>
-#include <cctype>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <string_view>
 #include <system_error>
 
@@ -47,7 +46,7 @@ void ClientConfigurationController::populateVersionData() {
         const auto& b = drafts_.at(b_idx);
         int res = 0;
         switch (sort_column_) {
-        case ClientSortColumn::Name: res = toLowerAscii(a.client.getName()).compare(toLowerAscii(b.client.getName())); break;
+        case ClientSortColumn::Name: res = Utils::compareIgnoreCaseAscii(a.client.getName(), b.client.getName()); break;
         case ClientSortColumn::Version: res = (a.client.getVersion() < b.client.getVersion()) ? -1 : (a.client.getVersion() > b.client.getVersion() ? 1 : 0); break;
         case ClientSortColumn::Type: res = static_cast<int>(a.client.getDataSource()) - static_cast<int>(b.client.getDataSource()); break;
         case ClientSortColumn::Default: res = (draft_default_index_ == b_idx ? 1 : 0) - (draft_default_index_ == a_idx ? 1 : 0); break;
@@ -106,8 +105,12 @@ void ClientConfigurationController::syncBuffersFromSelected() {
     copyStr(name_buf_, sizeof(name_buf_), cv.getName());
     copyStr(desc_buf_, sizeof(desc_buf_), cv.getDescription());
     copyResolvedPathsToBuffers(*draft, nullptr);
-    std::snprintf(dat_sig_buf_, sizeof(dat_sig_buf_), "%08X", cv.getDatSignature());
-    std::snprintf(spr_sig_buf_, sizeof(spr_sig_buf_), "%08X", cv.getSprSignature());
+    const auto dat_res = std::format_to_n(
+        dat_sig_buf_, sizeof(dat_sig_buf_) - 1, "{:08X}", cv.getDatSignature());
+    *dat_res.out = '\0';
+    const auto spr_res = std::format_to_n(
+        spr_sig_buf_, sizeof(spr_sig_buf_) - 1, "{:08X}", cv.getSprSignature());
+    *spr_res.out = '\0';
 
     otb_id_int_ = static_cast<int>(cv.getOtbVersion());
     otb_major_int_ = static_cast<int>(cv.getOtbMajor());
@@ -285,16 +288,16 @@ void ClientConfigurationController::setSelectedDataDirectory(const std::string& 
         d->client.setDataDirectory({});
         d->data_dir_origin = Services::AssetSourceOrigin::None;
     } else {
-        const auto p = normalizeNativePath(std::filesystem::path(dir));
+        const auto p = normalizeNativePath(Utils::toUtf8Path(dir));
         if (auto rel = tryRelativeToBaseDir(p, Services::StoragePaths::getBundledDataDir()); rel.has_value()) {
             d->client.setDataDirectory(*rel);
             d->data_dir_origin = Services::AssetSourceOrigin::BundledData;
         } else if (!p.is_absolute()) {
-            d->client.setDataDirectory(p.generic_string());
+            d->client.setDataDirectory(Utils::toGenericUtf8Path(p));
             d->data_dir_origin = Services::AssetSourceOrigin::BundledData;
         } else {
-            d->client.setDataDirectory(p.string());
-            d->data_dir_origin = std::filesystem::path(d->client.getDataDirectory()).is_absolute()
+            d->client.setDataDirectory(Utils::fromUtf8Path(p));
+            d->data_dir_origin = Utils::toUtf8Path(d->client.getDataDirectory()).is_absolute()
                 ? Services::AssetSourceOrigin::UserOverride : Services::AssetSourceOrigin::BundledData;
         }
     }

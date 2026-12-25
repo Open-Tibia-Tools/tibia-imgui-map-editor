@@ -10,6 +10,7 @@
 #include "Services/Preview/PreviewTypes.h"
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -65,6 +66,7 @@ public:
     bool animateItems = false;
     bool animateCreatures = false;
     uint64_t previewRevision = 0;
+    uint64_t providerId = 0;
     bool entriesRebuilt = false;
   };
 
@@ -134,12 +136,13 @@ private:
   std::vector<Rendering::SpriteInstance> atlas_instances_;
   std::vector<DeferredIndicator> deferred_indicators_;
   std::vector<DeferredCreature> deferred_creatures_;
-  CallbackPayload cb_payload_{};
-  std::vector<CallbackPayload> cb_payloads_;
+  std::deque<CallbackPayload> cb_payloads_;
+  int cb_payload_frame_ = -1;
 
   bool atlas_cache_valid_ = false;
   bool atlas_has_pending_sprites_ = false;
   uint64_t cached_preview_rev_ = 0;
+  uint64_t cached_provider_id_ = 0;
   uint32_t cached_map_rev_ = 0;
   uint64_t cached_atlas_ver_ = 0;
   uint64_t cached_sprite_gen_ = 0;

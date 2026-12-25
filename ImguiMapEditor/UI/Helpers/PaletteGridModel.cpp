@@ -1,5 +1,6 @@
 #include "UI/Helpers/PaletteGridModel.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tileset/Tileset.h"
@@ -320,7 +321,11 @@ void PaletteGridModel::rebuildNormalMode(const PaletteGridInputs &inputs,
         currentRun.separatorEntryIndex = i;
         hasStarted = true;
       } else if (Domain::Tileset::isBrush(entry)) {
-        auto *brush = Domain::Tileset::getBrush(entry);
+        auto *brush =
+            inputs.brushRegistry
+                ? inputs.brushRegistry->getBrushById(
+                      Domain::Tileset::getBrushId(entry))
+                : nullptr;
         if (!brush) {
           continue;
         }
@@ -341,7 +346,11 @@ void PaletteGridModel::rebuildNormalMode(const PaletteGridInputs &inputs,
     if (!Domain::Tileset::isBrush(entries[i])) {
       continue;
     }
-    auto *brush = Domain::Tileset::getBrush(entries[i]);
+    auto *brush =
+        inputs.brushRegistry
+            ? inputs.brushRegistry->getBrushById(
+                  Domain::Tileset::getBrushId(entries[i]))
+            : nullptr;
     if (!brush) {
       continue;
     }

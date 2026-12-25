@@ -272,14 +272,10 @@ void BrowseTileWindow::renderPropertiesColumn() {
   property_renderer_.render();
   property_renderer_.setBeforeApplyCallback(nullptr);
 
-  if (property_renderer_.consumeApplied()) {
-    (void)tx.commit();
-    if (session_) {
-      const std::array<Domain::Position, 1> pos_list = {current_pos_};
-      session_->notifyTilesMutated(pos_list);
-    }
-  } else {
-    tx.cancel();
+  const bool mutated = property_renderer_.consumeApplied();
+  if (tx.commit(mutated) && session_) {
+    const std::array<Domain::Position, 1> pos_list = {current_pos_};
+    session_->notifyTilesMutated(pos_list);
   }
 }
 

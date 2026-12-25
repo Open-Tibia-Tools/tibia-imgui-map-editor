@@ -6,8 +6,9 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
+#include <format>
 #include <imgui.h>
 
 namespace MapEditor::UI {
@@ -67,10 +68,12 @@ void renderViewSizePopupItems(Services::AppSettings &settings,
       static_cast<int>(std::lround(settings.paletteIconSize));
 
   for (const int sz : PaletteToolbar::kIconSizePresets) {
-    char label[24];
-    std::snprintf(label, sizeof(label), "%dx%d", sz, sz);
+    std::array<char, 24> label{};
+    const auto res =
+        std::format_to_n(label.data(), label.size() - 1, "{}x{}", sz, sz);
+    *res.out = '\0';
     const bool checked = (!isListMode && currentRoundedSize == sz);
-    if (ImGui::MenuItem(label, nullptr, checked)) {
+    if (ImGui::MenuItem(label.data(), nullptr, checked)) {
       const bool changed =
           isListMode || std::abs(settings.paletteIconSize - static_cast<float>(sz)) > 0.1f;
       settings.paletteViewMode = PaletteViewMode::Grid;

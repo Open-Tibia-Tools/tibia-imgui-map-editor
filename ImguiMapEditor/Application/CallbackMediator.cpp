@@ -323,16 +323,14 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
         session->getSelectionService().isEmpty()) {
       return false;
     }
-    bool capped = false;
-    std::string summary;
-    const bool applied = ctx.brush_controller->applyFillToSelection(
-        session->getSelectionService().getPositions(), &capped, &summary);
-    if (applied && capped) {
-      Presentation::showWarning(summary + " (safety limit reached)");
-    } else if (applied && !summary.empty()) {
-      Presentation::showSuccess(summary);
+    const auto fillResult = ctx.brush_controller->applyFillToSelection(
+        session->getSelectionService().getPositions());
+    if (fillResult.applied && fillResult.capped) {
+      Presentation::showWarning(fillResult.summary + " (safety limit reached)");
+    } else if (fillResult.applied && !fillResult.summary.empty()) {
+      Presentation::showSuccess(fillResult.summary);
     }
-    return applied;
+    return fillResult.applied;
   });
 }
 
@@ -515,11 +513,11 @@ void wireTabSessionCallbacks(
 
     if (ctx.mode_coordinator) {
       ctx.mode_coordinator->onTabSwitched();
+      SessionWiringService::handleTabSessionSwitch(
+          old_session, session, ctx.brush_controller, *ctx.mode_coordinator,
+          ctx.palette_window_manager, ctx.rendering_manager,
+          ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
     }
-    SessionWiringService::handleTabSessionSwitch(
-        old_session, session, ctx.brush_controller, ctx.mode_coordinator,
-        ctx.palette_window_manager, ctx.rendering_manager,
-        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(

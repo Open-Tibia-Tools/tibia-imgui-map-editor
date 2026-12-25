@@ -613,9 +613,7 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
   if (brush_controller_ && brush_controller_->isGeometricDragActive()) {
     preview_modifiers = brush_controller_->getLatchedStrokeModifiers();
   } else {
-    if (io.KeyAlt) preview_modifiers |= Brushes::Modifiers::Alt;
-    if (io.KeyShift) preview_modifiers |= Brushes::Modifiers::Shift;
-    if (io.KeyCtrl) preview_modifiers |= Brushes::Modifiers::Ctrl;
+    preview_modifiers = MapPanelInput::readBrushModifiers(io);
   }
   preview_service.updateModifiers(preview_modifiers);
   preview_service.updateCursor(mouse_tile);
@@ -628,14 +626,26 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
   preview_overlay.setShowAllFloors(view_settings_->show_all_floors);
   preview_overlay.setFloorVisibilityMode(view_settings_->floor_visibility_mode);
 
-  preview_overlay.render(
-      draw_list, renderer ? renderer->getClientData() : nullptr,
-      renderer ? renderer->getSpriteManager() : nullptr,
-      renderer ? renderer->getOverlaySpriteCache() : nullptr, preview_tiles,
-      preview_service.getAnchorPosition(), camera_.getCameraPosition(),
-      camera_.getViewportPos(), camera_.getViewportSize(), camera_.getZoom(),
-      preview_service.getStyle(), map, anim_ticks, view_settings_->animate_items,
-      view_settings_->animate_creatures, camera_.getCurrentFloor(), preview_rev);
+  preview_overlay.render(Presentation::PreviewRenderRequest{
+      .drawList = draw_list,
+      .clientData = renderer ? renderer->getClientData() : nullptr,
+      .spriteManager = renderer ? renderer->getSpriteManager() : nullptr,
+      .spriteCache = renderer ? renderer->getOverlaySpriteCache() : nullptr,
+      .tiles = &preview_tiles,
+      .anchorWorldPos = preview_service.getAnchorPosition(),
+      .cameraPos = camera_.getCameraPosition(),
+      .viewportPos = camera_.getViewportPos(),
+      .viewportSize = camera_.getViewportSize(),
+      .zoom = camera_.getZoom(),
+      .style = preview_service.getStyle(),
+      .map = map,
+      .animTicks = anim_ticks,
+      .animateItems = view_settings_->animate_items,
+      .animateCreatures = view_settings_->animate_creatures,
+      .currentFloor = camera_.getCurrentFloor(),
+      .previewRevision = preview_rev,
+      .providerId = preview_service.getProviderGeneration(),
+  });
 }
 
 } // namespace MapEditor::UI

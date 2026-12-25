@@ -623,10 +623,8 @@ bool AllItemsPaletteView::jumpToBrush(const HardcodedPaletteContext &ctx,
   if (!brush || brush->getType() != Brushes::BrushType::Raw) {
     return false;
   }
-  const auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush);
-  const uint16_t serverId =
-      rawBrush ? rawBrush->getItemId()
-               : static_cast<uint16_t>(brush->getLookId());
+  const auto *rawBrush = static_cast<const Brushes::RawBrush *>(brush);
+  const uint16_t serverId = rawBrush->getItemId();
   if (serverId == 0) {
     return false;
   }

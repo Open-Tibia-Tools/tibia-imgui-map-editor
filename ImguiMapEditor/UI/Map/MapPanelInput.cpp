@@ -206,14 +206,12 @@ void MapPanelInput::handleBucketMode(
       hoveredItemId = input_controller->pickPixelPerfectHoveredItemId(
           target_pos, pixel_offset, session, camera.getZoom(), anim_time_ms);
     }
-    bool capped = false;
-    std::string capWarning;
-    if (brush_controller_->confirmBucketAt(target_pos, liveMods, &capped, {},
-                                           &capWarning, hoveredItemId) &&
-        capped) {
-      Presentation::showWarning(capWarning.empty()
+    const auto fillResult = brush_controller_->confirmBucketAt(
+        target_pos, liveMods, {}, hoveredItemId);
+    if (fillResult.applied && fillResult.capped) {
+      Presentation::showWarning(fillResult.capWarning.empty()
                                     ? "Fill stopped at the safety limit."
-                                    : capWarning);
+                                    : fillResult.capWarning);
     }
     swallow_left_release_ = true;
   }

@@ -28,7 +28,7 @@ uint64_t packZXY(const Domain::Position &p) noexcept {
   return zx;
 }
 
-SelectionEntry pickMagicWandSeed(Domain::ChunkedMap *map,
+SelectionEntry pickMagicWandSeed(const Domain::ChunkedMap *map,
                                  const ISelectionStrategy &strategy,
                                  const Domain::Position &click_pos,
                                  const glm::vec2 &pixel_offset,
@@ -363,8 +363,7 @@ void MagicWandSelector::computePreview(
     return;
   }
   const SelectionEntry hit =
-      pickMagicWandSeed(const_cast<Domain::ChunkedMap *>(map), strategy,
-                        click_pos, pixel_offset, pick_ctx);
+      pickMagicWandSeed(map, strategy, click_pos, pixel_offset, pick_ctx);
   populatePreviewCache(*map, hit, click_pos, pick_ctx, mode, viewport_bounds,
                        additive, brush_registry, client_data, constrain_to_room,
                        cache);
@@ -383,8 +382,7 @@ void MagicWandSelector::computePreview(
     return;
   }
   const SelectionEntry hit =
-      pickMagicWandSeed(const_cast<Domain::ChunkedMap *>(map), strategy,
-                        click_pos, pixel_offset, pick_ctx);
+      pickMagicWandSeed(map, strategy, click_pos, pixel_offset, pick_ctx);
   populatePreviewCache(*map, hit, click_pos, pick_ctx, mode,
                        computeViewportBounds(camera, click_pos.z), additive,
                        brush_registry, client_data, constrain_to_room, cache);

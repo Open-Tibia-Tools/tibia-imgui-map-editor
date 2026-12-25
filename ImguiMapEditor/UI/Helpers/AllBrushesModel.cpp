@@ -154,7 +154,10 @@ AllBrushesCatalog buildAllBrushesCatalog(
         ++bucket.unassignedCount;
       }
       if (!unassignedOnly || !isAssigned) {
-        bucket.tileset->addBrush(brush);
+        if (const Core::BrushId brushId = registry->getBrushId(brush);
+            brushId != Core::InvalidBrushId) {
+          bucket.tileset->addBrushId(brushId);
+        }
         catalog.crossEntries.push_back(PaletteCrossBrushEntry{
             .brush = brush,
             .paletteName = "All brushes",

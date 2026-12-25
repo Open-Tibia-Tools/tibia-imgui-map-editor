@@ -185,11 +185,11 @@ void ClientConfigurationController::refreshDraftReadiness(ClientConfigDraft& dra
     if (!cv.getCustomItemsXmlPath().empty()) {
         const auto xml_path = normalizeNativePath(cv.getCustomItemsXmlPath());
         info.has_items_xml = isRegularFile(xml_path);
-        info.resolved_items_xml_path = xml_path.string();
+        info.resolved_items_xml_path = Utils::fromUtf8Path(xml_path);
         info.items_xml_origin = Services::AssetSourceOrigin::UserOverride;
     } else if (const auto bundled_xml = resolveBundledItemsXmlPath(cv, data_root); !bundled_xml.empty()) {
         info.has_items_xml = true;
-        info.resolved_items_xml_path = bundled_xml.string();
+        info.resolved_items_xml_path = Utils::fromUtf8Path(bundled_xml);
         info.items_xml_origin = Services::AssetSourceOrigin::BundledData;
     }
 
@@ -261,7 +261,7 @@ const Domain::ClientTemplate* ClientConfigurationController::findBestTemplateFor
     if (tpls.empty()) return nullptr;
 
     if (detailed.detected_source == Domain::ItemDataSource::Protobuf) {
-        const std::string lower_leaf = toLowerAscii(folderLeafName(client_path));
+        const std::string lower_leaf = Utils::toLowerAscii(folderLeafName(client_path));
         const Domain::ClientTemplate* latest_proto = nullptr;
         for (const auto& tpl : tpls) {
             if (tpl.data_source != Domain::ItemDataSource::Protobuf || tpl.otbm_versions.empty()) continue;

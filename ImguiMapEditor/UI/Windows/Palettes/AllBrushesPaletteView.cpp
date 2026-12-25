@@ -114,19 +114,17 @@ void AllBrushesPaletteView::selectBucket(size_t index) {
 
 std::optional<size_t> AllBrushesPaletteView::findBucketIndexForBrush(
     const Brushes::IBrush *brush) const {
-  if (!brush) {
+  if (!brush || !cachedRegistry_) {
+    return std::nullopt;
+  }
+  const Core::BrushId brushId = cachedRegistry_->getBrushId(brush);
+  if (brushId == Core::InvalidBrushId) {
     return std::nullopt;
   }
   for (size_t i = 0; i < catalog_.buckets.size(); ++i) {
     const auto *ts = catalog_.buckets[i].tileset.get();
-    if (!ts) {
-      continue;
-    }
-    for (const auto &entry : ts->getEntries()) {
-      if (Domain::Tileset::isBrush(entry) &&
-          Domain::Tileset::getBrush(entry) == brush) {
-        return i;
-      }
+    if (ts && ts->containsBrushId(brushId)) {
+      return i;
     }
   }
   return std::nullopt;

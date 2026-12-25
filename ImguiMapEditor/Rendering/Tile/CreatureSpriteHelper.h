@@ -27,8 +27,8 @@ public:
   CreatureSpriteHelper(Services::ClientDataService *client_data,
                        Services::SpriteManager *sprite_manager);
 
-  Texture *getThumbnail(const std::string &creature_name);
-  Texture *getThumbnail(const Domain::Outfit &outfit);
+  Texture *getThumbnail(const std::string &creature_name) const;
+  Texture *getThumbnail(const Domain::Outfit &outfit) const;
 
   float getRecommendedSize(const std::string &creature_name) const;
   float getRecommendedSize(const Domain::Outfit &outfit) const;

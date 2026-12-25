@@ -174,22 +174,15 @@ void PreviewOverlayAtlasRenderer::emitOccluderEntry(
   forEachOccluderTileItem(
       *occ.tile, ctx.clientData,
       [&](const Domain::Item *it, const Domain::ItemType *t, bool applyElev) {
-        const auto techInd = UI::Utils::resolveItemIndicator(
-            t, ctx.clientData, ctx.technicalItems);
-        if (techInd != Core::TileIndicatorType::None) {
-          deferred_indicators_.push_back({occ.worldPos, techInd, false});
-          return;
-        }
-        if (!t->isValidForRendering() || t->sprite_ids.empty()) {
+        if (!isPreviewDrawableOccluderItem(t, ctx.clientData,
+                                           ctx.technicalItems)) {
           return;
         }
         const int32_t elevPx =
             applyElev ? static_cast<int32_t>(std::lround(accumElev)) : 0;
         if (Services::Preview::itemOverlapsCoveredCells(
                 *t, occ.worldPos, elevPx, *ctx.occlusionScratch)) {
-          const uint16_t sub = static_cast<uint16_t>(it->getSubtype());
-          Services::Preview::PreviewItemData pItem(it->getServerId(), sub, 0.0f,
-                                                   sub);
+          const auto pItem = makePreviewItemFromDomain(*it);
           Core::TileIndicatorType outInd = Core::TileIndicatorType::None;
           const auto layout = resolvePreviewItemPatternLayout(
               pItem, *t, occ.worldPos, ctx.map, ctx.clientData, ctx.animTicks,
@@ -197,9 +190,6 @@ void PreviewOverlayAtlasRenderer::emitOccluderEntry(
           emitItemToAtlas(ctx, pItem, occ.worldPos, tileBasePx, accumElev,
                           glm::vec4(1.0f), applyElev, true, t, pending, outInd,
                           layout);
-          if (outInd != Core::TileIndicatorType::None) {
-            deferred_indicators_.push_back({occ.worldPos, outInd, false});
-          }
         } else if (applyElev && t->hasElevation()) {
           accumElev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
                                accumElev + static_cast<float>(t->elevation));
@@ -286,6 +276,7 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(const RenderContext &ctx,
   atlas_cache_valid_ = (ctx.previewRevision != 0);
   atlas_has_pending_sprites_ = pending;
   cached_preview_rev_ = ctx.previewRevision;
+  cached_provider_id_ = ctx.providerId;
   cached_map_rev_ = mapRev;
   cached_atlas_ver_ = atlasVer;
   cached_sprite_gen_ = sprGen;
@@ -305,31 +296,33 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
        static_cast<int16_t>(ctx.viewFloor)},
       ctx.viewFloor, ctx.cameraPos, ctx.viewportPos, ctx.viewportSize,
       ctx.zoom);
-  auto emitSlice = [&](size_t first, size_t count, CallbackPayload &slot) {
+  const int currentFrame = ImGui::GetFrameCount();
+  if (currentFrame != cb_payload_frame_) {
+    cb_payloads_.clear();
+    cb_payload_frame_ = currentFrame;
+  }
+
+  auto emitSlice = [&](size_t first, size_t count) {
     if (count == 0u) {
       return;
     }
-    slot = {&atlas_batch_,     &ctx.spriteManager->getAtlasManager(),
-            anchorScreenPx,    ctx.viewportPos,
-            ctx.viewportSize,  ctx.zoom,
-            first,             count};
+    auto &slot = cb_payloads_.emplace_back(CallbackPayload{
+        &atlas_batch_, &ctx.spriteManager->getAtlasManager(), anchorScreenPx,
+        ctx.viewportPos, ctx.viewportSize, ctx.zoom, first, count});
     ctx.drawList->AddCallback(&PreviewOverlayAtlasRenderer::atlasBatchCallback,
                               &slot);
     ctx.drawList->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
   };
 
   if (deferred_creatures_.empty()) {
-    emitSlice(0u, totalInstances, cb_payload_);
+    emitSlice(0u, totalInstances);
   } else {
-    cb_payloads_.clear();
-    cb_payloads_.reserve(deferred_creatures_.size() + 1u);
     const ImU32 baseTint = getPreviewStyleColor(ctx.style);
     size_t cursor = 0u;
     for (const auto &cr : deferred_creatures_) {
       if (cr.instanceIndex > cursor && cursor < totalInstances) {
         const size_t end = std::min(cr.instanceIndex, totalInstances);
-        cb_payloads_.emplace_back();
-        emitSlice(cursor, end - cursor, cb_payloads_.back());
+        emitSlice(cursor, end - cursor);
         cursor = end;
       }
       if (!ctx.clientData || !ctx.spriteCache ||
@@ -360,8 +353,7 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
           ctx.animTicks ? ctx.animTicks->creature_ms : 0);
     }
     if (cursor < totalInstances) {
-      cb_payloads_.emplace_back();
-      emitSlice(cursor, totalInstances - cursor, cb_payloads_.back());
+      emitSlice(cursor, totalInstances - cursor);
     }
   }
 
@@ -397,7 +389,8 @@ bool PreviewOverlayAtlasRenderer::tryRender(const RenderContext &ctx) {
   const bool cacheHit =
       !ctx.entriesRebuilt && atlas_cache_valid_ &&
       !atlas_has_pending_sprites_ && ctx.previewRevision != 0 &&
-      cached_preview_rev_ == ctx.previewRevision && cached_map_rev_ == mapRev &&
+      cached_preview_rev_ == ctx.previewRevision &&
+      cached_provider_id_ == ctx.providerId && cached_map_rev_ == mapRev &&
       cached_atlas_ver_ == atlasVer && cached_sprite_gen_ == sprGen &&
       cached_sprite_count_ == sprCount && cached_anim_bucket_ == animBucket &&
       cached_floor_ == ctx.viewFloor && cached_anchor_ == ctx.anchorWorldPos &&

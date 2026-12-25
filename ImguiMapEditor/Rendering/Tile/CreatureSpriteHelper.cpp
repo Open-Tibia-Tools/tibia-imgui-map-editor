@@ -13,7 +13,8 @@ CreatureSpriteHelper::CreatureSpriteHelper(
     Services::SpriteManager *sprite_manager)
     : client_data_(client_data), sprite_manager_(sprite_manager) {}
 
-Texture *CreatureSpriteHelper::getThumbnail(const std::string &creature_name) {
+Texture *
+CreatureSpriteHelper::getThumbnail(const std::string &creature_name) const {
   if (!isValid() || creature_name.empty()) {
     return nullptr;
   }
@@ -24,7 +25,7 @@ Texture *CreatureSpriteHelper::getThumbnail(const std::string &creature_name) {
   return getThumbnail(ct->outfit);
 }
 
-Texture *CreatureSpriteHelper::getThumbnail(const Domain::Outfit &outfit) {
+Texture *CreatureSpriteHelper::getThumbnail(const Domain::Outfit &outfit) const {
   if (!isValid()) {
     return nullptr;
   }
@@ -61,8 +62,7 @@ float CreatureSpriteHelper::getRecommendedSize(
   if (!client_data_ || !sprite_manager_) {
     return 32.0f;
   }
-  Texture *tex =
-      const_cast<CreatureSpriteHelper *>(this)->getThumbnail(outfit);
+  Texture *tex = getThumbnail(outfit);
   if (tex && tex->isValid()) {
     return static_cast<float>(std::max(tex->getWidth(), tex->getHeight()));
   }

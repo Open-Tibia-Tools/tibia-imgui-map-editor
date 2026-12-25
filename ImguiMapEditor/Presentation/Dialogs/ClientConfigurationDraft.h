@@ -3,7 +3,8 @@
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientAssetDetector.h"
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
@@ -112,14 +113,6 @@ struct ClientConfigDraft {
     }
 }
 
-[[nodiscard]] inline std::string toLowerAscii(std::string_view sv) {
-    std::string out(sv);
-    for (char& ch : out) {
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    }
-    return out;
-}
-
 [[nodiscard]] inline std::filesystem::path normalizeNativePath(const std::filesystem::path& p) {
     if (p.empty()) return {};
     auto norm = p.lexically_normal().make_preferred();
@@ -130,7 +123,7 @@ struct ClientConfigDraft {
 }
 
 [[nodiscard]] inline std::string formatNativePath(const std::filesystem::path& p) {
-    return normalizeNativePath(p).string();
+    return Utils::fromUtf8Path(normalizeNativePath(p));
 }
 
 [[nodiscard]] inline std::optional<std::string> tryRelativeToBaseDir(
@@ -138,7 +131,7 @@ struct ClientConfigDraft {
     const std::filesystem::path& base_dir) {
     if (child_path.empty() || base_dir.empty()) return std::nullopt;
     if (child_path.is_relative()) {
-        const std::string gen = normalizeNativePath(child_path).generic_string();
+        const std::string gen = Utils::toGenericUtf8Path(normalizeNativePath(child_path));
         if (gen.empty() || gen == "." || gen.starts_with("..")) return std::nullopt;
         return gen;
     }
@@ -156,16 +149,16 @@ struct ClientConfigDraft {
     if (ec || rel.empty()) {
         rel = norm_child.lexically_relative(norm_base);
     }
-    std::string gen = rel.generic_string();
+    std::string gen = Utils::toGenericUtf8Path(rel);
     if (!gen.empty() && gen != "." && !gen.starts_with("..")) {
         return gen;
     }
 
 #ifdef _WIN32
-    const std::string child_gen = norm_child.generic_string();
-    const std::string base_gen = norm_base.generic_string();
-    const std::string child_low = toLowerAscii(child_gen);
-    const std::string base_low = toLowerAscii(base_gen);
+    const std::string child_gen = Utils::toGenericUtf8Path(norm_child);
+    const std::string base_gen = Utils::toGenericUtf8Path(norm_base);
+    const std::string child_low = Utils::toLowerAscii(child_gen);
+    const std::string base_low = Utils::toLowerAscii(base_gen);
     if (child_low.size() > base_low.size() && child_low.starts_with(base_low) &&
         (base_low.ends_with('/') || child_low[base_low.size()] == '/')) {
         const size_t offset = base_low.ends_with('/') ? base_low.size() : (base_low.size() + 1u);
@@ -187,10 +180,10 @@ struct ClientConfigDraft {
     if (a.empty() || b.empty()) return a.empty() && b.empty();
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
-    const std::string na = normalizeNativePath(a).generic_string();
-    const std::string nb = normalizeNativePath(b).generic_string();
+    const std::string na = Utils::toGenericUtf8Path(normalizeNativePath(a));
+    const std::string nb = Utils::toGenericUtf8Path(normalizeNativePath(b));
 #ifdef _WIN32
-    return toLowerAscii(na) == toLowerAscii(nb);
+    return Utils::equalsIgnoreCaseAscii(na, nb);
 #else
     return na == nb;
 #endif
@@ -198,9 +191,9 @@ struct ClientConfigDraft {
 
 [[nodiscard]] inline std::string folderLeafName(const std::filesystem::path& folder) {
     if (folder.empty()) return {};
-    std::string leaf = folder.filename().string();
+    std::string leaf = Utils::fromUtf8Path(folder.filename());
     if (leaf.empty() && folder.has_parent_path()) {
-        leaf = folder.parent_path().filename().string();
+        leaf = Utils::fromUtf8Path(folder.parent_path().filename());
     }
     return leaf;
 }
@@ -209,21 +202,20 @@ struct ClientConfigDraft {
                                               const std::filesystem::path& client_dir) {
     const auto rel = tryRelativeToClientDir(items_db_path, client_dir);
     if (!rel.has_value()) return false;
-    std::string low = toLowerAscii(*rel);
+    std::string low = Utils::toLowerAscii(*rel);
     for (char& ch : low) if (ch == '\\') ch = '/';
     return low == "items.otb" || low == "items.srv" ||
            low == "items/items.otb" || low == "items/items.srv";
 }
 
 [[nodiscard]] inline bool isPlaceholderClientName(std::string_view raw) {
-    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front())) != 0) raw.remove_prefix(1);
-    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back())) != 0) raw.remove_suffix(1);
+    raw = Utils::trimAsciiWhitespace(raw);
     return raw.empty() || raw.starts_with("New Client");
 }
 
 [[nodiscard]] inline std::string formatDefaultNameFromTemplate(const Domain::ClientTemplate& tpl) {
     if (!tpl.name.empty()) {
-        if (std::isdigit(static_cast<unsigned char>(tpl.name.front())) != 0) {
+        if (tpl.name.front() >= '0' && tpl.name.front() <= '9') {
             return "Tibia " + tpl.name;
         }
         return tpl.name;

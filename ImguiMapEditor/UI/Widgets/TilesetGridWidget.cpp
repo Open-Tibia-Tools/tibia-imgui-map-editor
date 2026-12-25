@@ -312,16 +312,11 @@ void TilesetGridWidget::syncActiveBrushSelection() {
   selectedBrush_ = activeBrush;
   selectBrush(activeBrush, false, false);
 
-  if (hasActiveFilter() && !isGlobalFilterActive() && currentTileset_) {
-    bool inCurrentTileset = false;
-    for (const auto &entry : currentTileset_->getEntries()) {
-      if (Domain::Tileset::isBrush(entry) &&
-          Domain::Tileset::getBrush(entry) == activeBrush) {
-        inCurrentTileset = true;
-        break;
-      }
-    }
-    if (inCurrentTileset) {
+  if (hasActiveFilter() && !isGlobalFilterActive() && currentTileset_ &&
+      brushRegistry_) {
+    const Core::BrushId activeBrushId = brushRegistry_->getBrushId(activeBrush);
+    if (activeBrushId != Core::InvalidBrushId &&
+        currentTileset_->containsBrushId(activeBrushId)) {
       const auto meta =
           resolveBrushDisplayMeta(activeBrush, brushRegistry_, clientData_);
       if (!matchesPaletteFilter(meta, filterBuffer_)) {

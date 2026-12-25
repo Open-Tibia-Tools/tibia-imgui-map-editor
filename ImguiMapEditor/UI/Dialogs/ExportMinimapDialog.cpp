@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
-#include <cstdio>
 #include <filesystem>
+#include <format>
 #include <imgui.h>
 #include <nfd.hpp>
 #include <system_error>
@@ -218,9 +218,11 @@ void ExportMinimapDialog::renderAreaColumn(float body_h) {
       ImGui::Spacing();
       for (int z = 0; z <= 7; ++z) {
         ImGui::PushID(z);
-        char lbl[16];
-        std::snprintf(lbl, sizeof(lbl), "Floor %d", z);
-        ImGui::Checkbox(lbl, &options_.floors[z]);
+        std::array<char, 16> lbl{};
+        const auto res =
+            std::format_to_n(lbl.data(), lbl.size() - 1, "Floor {}", z);
+        *res.out = '\0';
+        ImGui::Checkbox(lbl.data(), &options_.floors[z]);
         ImGui::PopID();
       }
 
@@ -229,9 +231,11 @@ void ExportMinimapDialog::renderAreaColumn(float body_h) {
       ImGui::Spacing();
       for (int z = 8; z <= 15; ++z) {
         ImGui::PushID(z);
-        char lbl[16];
-        std::snprintf(lbl, sizeof(lbl), "Floor %d", z);
-        ImGui::Checkbox(lbl, &options_.floors[z]);
+        std::array<char, 16> lbl{};
+        const auto res =
+            std::format_to_n(lbl.data(), lbl.size() - 1, "Floor {}", z);
+        *res.out = '\0';
+        ImGui::Checkbox(lbl.data(), &options_.floors[z]);
         ImGui::PopID();
       }
 

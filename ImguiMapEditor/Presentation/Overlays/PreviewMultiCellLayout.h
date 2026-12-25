@@ -111,6 +111,9 @@ inline void layoutPreviewMultiCellItem(
     float seX, float seY, float cellStepScale,
     PreviewMultiCellScratch<SlotT> &scratch, ResolveFn &&resolveFn,
     EmitFn &&emitFn) {
+  if (itemType.sprite_ids.empty()) {
+    return;
+  }
   const int width = layout.width;
   const int height = layout.height;
   const int layers = layout.layers;

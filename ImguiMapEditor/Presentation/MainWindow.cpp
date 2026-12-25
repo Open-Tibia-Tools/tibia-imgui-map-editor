@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <format>
 #include <imgui.h>
+#include <limits>
 #include <optional>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -92,14 +93,23 @@ void MainWindow::openPropertiesDialog(Domain::Item *item,
       .door_id = item->getDoorId(),
   };
 
+  const uint32_t raw_server_id = item->getServerId();
+  const uint16_t clamped_server_id =
+      raw_server_id <= std::numeric_limits<uint16_t>::max()
+          ? static_cast<uint16_t>(raw_server_id)
+          : uint16_t{0};
+
   properties_dialog_.open(UI::ItemPropertiesDialog::OpenArgs{
-      .server_id = static_cast<uint16_t>(item->getServerId()),
+      .server_id = clamped_server_id,
       .container_volume = item_type ? item_type->volume : uint16_t{0},
       .is_stackable = item_type && item_type->isStackable(),
       .is_fluid = item_type &&
                   (item_type->isFluidContainer() || item_type->isSplash()),
       .is_depot = item_type && item_type->isDepot(),
       .is_door = item_type && item_type->isDoor(),
+      .is_teleport = item_type && item_type->isTeleport(),
+      .is_writable =
+          item_type && (item_type->isWriteable() || item_type->isReadable()),
       .initial_values = std::move(initial),
       .on_apply =
           [this, session_id, pos,
@@ -153,8 +163,13 @@ void MainWindow::openPropertiesDialog(Domain::Item *item,
                                   child_type->isSplash()))
                       ? std::optional<uint16_t>{child->getSubtype()}
                       : std::nullopt;
+              const uint32_t child_raw_id = child->getServerId();
+              const uint16_t child_server_id =
+                  child_raw_id <= std::numeric_limits<uint16_t>::max()
+                      ? static_cast<uint16_t>(child_raw_id)
+                      : uint16_t{0};
               out.push_back(UI::ItemPropertiesDialog::ContainerSlotView{
-                  .server_id = static_cast<uint16_t>(child->getServerId()),
+                  .server_id = child_server_id,
                   .type = child_type,
                   .subtype = sub,
               });

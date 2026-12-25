@@ -6,6 +6,7 @@
 #include "Domain/HotkeyActionIds.h"
 #include "IconsFontAwesome6.h"
 #include "Services/HotkeyRegistry.h"
+#include "UI/Helpers/BuiltinToolDescriptors.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include <array>
@@ -18,150 +19,43 @@ namespace MapEditor::UI::Ribbon {
 
 namespace {
 
-enum class RibbonBrushKind : uint8_t {
-  PaletteGround,
-  PaletteRaw,
-  Spawn,
-  ProtectionZone,
-  NoPvp,
-  NoLogout,
-  PvpZone,
-  Eraser,
-  House,
-  Waypoint,
-  HouseExit,
-  OptionalBorder,
-  DoorNormal,
-  DoorNormalAlt,
-  DoorLocked,
-  DoorQuest,
-  DoorMagic,
-  DoorArchway,
-  DoorWindow,
-  DoorHatchWindow,
-};
-
-struct RibbonBrushDescriptor {
-  RibbonBrushKind kind;
-  const char *icon;
-  const char *label;
-  const char *tooltip;
-  const char *hotkey_action = nullptr;
-  const char *palette_target = nullptr;
-};
-
-constexpr std::array<RibbonBrushDescriptor, 20> kRibbonBrushes = {{
-    {RibbonBrushKind::PaletteGround, ICON_FA_PAINTBRUSH, " Ground",
-     "Paint ground tiles", nullptr, "Terrain"},
-    {RibbonBrushKind::PaletteRaw, ICON_FA_PEN, " Raw",
-     "Paint raw items (walls, objects)", nullptr, "Raw"},
-    {RibbonBrushKind::Spawn, ICON_FA_LOCATION_DOT, " Spawn",
-     "Place spawn points"},
-    {RibbonBrushKind::ProtectionZone, ICON_FA_SHIELD_HALVED, " PZ",
-     "Protection Zone flag (PZ)"},
-    {RibbonBrushKind::NoPvp, ICON_FA_HAND, " NoPvP", "No PvP Zone flag"},
-    {RibbonBrushKind::NoLogout, ICON_FA_DOOR_CLOSED, " NoLog",
-     "No Logout Zone flag"},
-    {RibbonBrushKind::PvpZone, ICON_FA_SKULL, " PvP", "PvP Zone flag"},
-    {RibbonBrushKind::Eraser, ICON_FA_ERASER, " Eraser",
-     "Eraser - remove items from tiles"},
-    {RibbonBrushKind::House, ICON_FA_HOUSE, " House",
-     "House - assign tiles to houses", Domain::Actions::PALETTE_HOUSE,
-     "hardcoded:house"},
-    {RibbonBrushKind::Waypoint, ICON_FA_LOCATION_PIN, " Waypoint",
-     "Waypoint - place navigation waypoints", Domain::Actions::PALETTE_WAYPOINT,
-     "hardcoded:waypoint"},
-    {RibbonBrushKind::HouseExit, ICON_FA_RIGHT_FROM_BRACKET, " Exit",
-     "House exit - set the selected house entrance tile", nullptr,
-     "hardcoded:house"},
-    {RibbonBrushKind::OptionalBorder, ICON_FA_BORDER_ALL, " Opt",
-     "Optional border tool for grounds with optional overlays"},
-    {RibbonBrushKind::DoorNormal, ICON_FA_DOOR_OPEN, " Door",
-     "Normal door brush"},
-    {RibbonBrushKind::DoorNormalAlt, ICON_FA_DOOR_OPEN, " Alt",
-     "Normal Alt door brush"},
-    {RibbonBrushKind::DoorLocked, ICON_FA_KEY, " Locked", "Locked door brush"},
-    {RibbonBrushKind::DoorQuest, ICON_FA_SCROLL, " Quest", "Quest door brush"},
-    {RibbonBrushKind::DoorMagic, ICON_FA_WAND_MAGIC_SPARKLES, " Magic",
-     "Magic door brush"},
-    {RibbonBrushKind::DoorArchway, ICON_FA_ARCHWAY, " Arch", "Archway brush"},
-    {RibbonBrushKind::DoorWindow, ICON_FA_WINDOW_MAXIMIZE, " Window",
-     "Window brush"},
-    {RibbonBrushKind::DoorHatchWindow, ICON_FA_WINDOW_RESTORE, " Hatch",
-     "Hatch window brush"},
-}};
-
-[[nodiscard]] Brushes::IBrush *resolveBuiltinBrush(
-    Brushes::BrushController *controller, RibbonBrushKind kind) {
-  if (!controller) {
-    return nullptr;
-  }
-  switch (kind) {
-  case RibbonBrushKind::Spawn: return controller->getSpawnBrush();
-  case RibbonBrushKind::ProtectionZone: return controller->getPZBrush();
-  case RibbonBrushKind::NoPvp: return controller->getNoPvpBrush();
-  case RibbonBrushKind::NoLogout: return controller->getNoLogoutBrush();
-  case RibbonBrushKind::PvpZone: return controller->getPvpZoneBrush();
-  case RibbonBrushKind::Eraser: return controller->getEraserBrush();
-  case RibbonBrushKind::House: return controller->getHouseBrush();
-  case RibbonBrushKind::Waypoint: return controller->getWaypointBrush();
-  case RibbonBrushKind::HouseExit: return controller->getHouseExitBrush();
-  case RibbonBrushKind::OptionalBorder:
-    return controller->getOptionalBorderBrush();
-  case RibbonBrushKind::DoorNormal: return controller->getNormalDoorBrush();
-  case RibbonBrushKind::DoorNormalAlt:
-    return controller->getNormalAltDoorBrush();
-  case RibbonBrushKind::DoorLocked: return controller->getLockedDoorBrush();
-  case RibbonBrushKind::DoorQuest: return controller->getQuestDoorBrush();
-  case RibbonBrushKind::DoorMagic: return controller->getMagicDoorBrush();
-  case RibbonBrushKind::DoorArchway: return controller->getArchwayBrush();
-  case RibbonBrushKind::DoorWindow: return controller->getWindowBrush();
-  case RibbonBrushKind::DoorHatchWindow:
-    return controller->getHatchWindowBrush();
-  case RibbonBrushKind::PaletteGround:
-  case RibbonBrushKind::PaletteRaw:
-    return nullptr;
-  }
-  return nullptr;
-}
-
 [[nodiscard]] bool isRibbonBrushActive(Brushes::BrushController *controller,
-                                       RibbonBrushKind kind) {
+                                       BuiltinToolKind kind) {
   if (!controller) {
     return false;
   }
-  if (auto *builtin = resolveBuiltinBrush(controller, kind)) {
+  if (auto *builtin = resolveBuiltinToolBrush(controller, kind)) {
     return controller->isCurrentBrush(builtin);
   }
   const auto *current = controller->getCurrentBrush();
   if (!current) {
     return false;
   }
-  if (kind == RibbonBrushKind::PaletteGround) {
+  if (kind == BuiltinToolKind::PaletteGround) {
     return current->getType() == Brushes::BrushType::Ground;
   }
-  if (kind == RibbonBrushKind::PaletteRaw) {
+  if (kind == BuiltinToolKind::PaletteRaw) {
     return current->getType() == Brushes::BrushType::Raw;
   }
   return false;
 }
 
 [[nodiscard]] bool needsTargetPaletteFocus(Brushes::BrushController *controller,
-                                           RibbonBrushKind kind) {
+                                           BuiltinToolKind kind) {
   if (!controller) {
     return false;
   }
   switch (kind) {
-  case RibbonBrushKind::PaletteGround:
-  case RibbonBrushKind::PaletteRaw:
+  case BuiltinToolKind::PaletteGround:
+  case BuiltinToolKind::PaletteRaw:
     return true;
-  case RibbonBrushKind::House:
+  case BuiltinToolKind::House:
     return controller->getHouseBrush() &&
            controller->getHouseBrush()->getHouseId() == 0;
-  case RibbonBrushKind::HouseExit:
+  case BuiltinToolKind::HouseExit:
     return controller->getHouseExitBrush() &&
            controller->getHouseExitBrush()->getHouseId() == 0;
-  case RibbonBrushKind::Waypoint:
+  case BuiltinToolKind::Waypoint:
     return controller->getWaypointBrush() &&
            controller->getWaypointBrush()->getWaypointName().empty();
   default:
@@ -249,22 +143,22 @@ void BrushesPanel::renderToolButtons() {
 
 void BrushesPanel::renderBrushButtons() {
   std::array<char, 128> tip_buf{};
-  for (size_t i = 0; i < kRibbonBrushes.size(); ++i) {
-    const auto &desc = kRibbonBrushes[i];
+  for (size_t i = 0; i < kBuiltinToolDescriptors.size(); ++i) {
+    const auto &desc = kBuiltinToolDescriptors[i];
     if (i > 0) {
       ImGui::SameLine();
     }
     ImGui::PushID(static_cast<int>(i));
     const char *tip_cstr =
         desc.hotkey_action
-            ? formatTooltipWithShortcut(tip_buf, desc.tooltip, hotkeys_,
+            ? formatTooltipWithShortcut(tip_buf, desc.ribbon_tooltip, hotkeys_,
                                         desc.hotkey_action)
-            : desc.tooltip;
+            : desc.ribbon_tooltip;
     const bool active = isRibbonBrushActive(controller_, desc.kind);
     Utils::RenderToggleButton(
-        desc.icon, active, tip_cstr,
+        desc.ribbon_icon, active, tip_cstr,
         [this, desc]() {
-          if (auto *builtin = resolveBuiltinBrush(controller_, desc.kind);
+          if (auto *builtin = resolveBuiltinToolBrush(controller_, desc.kind);
               builtin && mode_coordinator_) {
             mode_coordinator_->activateBrush(
                 builtin, Core::BrushActivationReason::UserPick);
@@ -274,7 +168,7 @@ void BrushesPanel::renderBrushButtons() {
             palette_manager_->showOrFocusPalette(desc.palette_target);
           }
         },
-        desc.label);
+        desc.ribbon_label);
     ImGui::PopID();
   }
 }

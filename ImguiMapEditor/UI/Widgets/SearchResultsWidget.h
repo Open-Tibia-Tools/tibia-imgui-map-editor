@@ -1,6 +1,8 @@
 #pragma once
 #include "Domain/Search/MapSearchResult.h"
+#include "Utils/StringCopy.h"
 #include <imgui.h>
+#include <string_view>
 #include <vector>
 #include <functional>
 #include <string>
@@ -51,7 +53,10 @@ public:
     
     void setResults(const std::vector<Domain::Search::MapSearchResult>& results);
     void setSearching(bool searching) { is_searching_ = searching; }
-    void setSearchBuffer(const char* query) { snprintf(search_buffer_, sizeof(search_buffer_), "%s", query); }
+    void setSearchBuffer(const char* query) {
+        MapEditor::Utils::copyTruncate(
+            search_buffer_, query ? std::string_view{query} : std::string_view{});
+    }
     void clear();
     void invalidateFilter();
     size_t getResultCount() const { return total_results_; }

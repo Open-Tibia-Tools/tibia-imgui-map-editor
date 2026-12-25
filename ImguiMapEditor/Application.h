@@ -136,12 +136,12 @@ private:
   CallbackMediator callback_mediator_;
   RenderOrchestrator render_orchestrator_;
 
-  // UI components & controllers
-  UIComponentContainer ui_;
-
-  // Brush system
+  // Brush system & canvas mode authority (must outlive ui_ and dialogs_)
   std::unique_ptr<Brushes::BrushSystem> brush_system_;
   std::unique_ptr<AppLogic::CanvasModeCoordinator> mode_coordinator_;
+
+  // UI components & controllers
+  UIComponentContainer ui_;
 
   // Dialogs & controllers
   DialogContainer dialogs_;

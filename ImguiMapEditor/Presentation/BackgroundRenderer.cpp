@@ -7,9 +7,15 @@
 #endif
 #include <stb_image.h>
 
+#include "Utils/PathUtf8.h"
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <imgui.h>
+#include <limits>
 #include <spdlog/spdlog.h>
+#include <system_error>
+#include <vector>
 
 namespace MapEditor {
 namespace Rendering {
@@ -21,18 +27,48 @@ bool BackgroundRenderer::tryLoad() {
   load_attempted_ = true;
 
   // Look for background.jpg in data/ folder next to executable
-  std::filesystem::path exe_path = std::filesystem::current_path();
-  std::filesystem::path bg_path = exe_path / "data" / "background.jpg";
+  std::error_code ec;
+  const std::filesystem::path exe_path = std::filesystem::current_path(ec);
+  if (ec) {
+    return false;
+  }
+  const std::filesystem::path bg_path = exe_path / "data" / "background.jpg";
 
-  if (!std::filesystem::exists(bg_path)) {
-    spdlog::debug("Background image not found: {}", bg_path.string());
+  if (!std::filesystem::exists(bg_path, ec) || ec) {
+    spdlog::debug("Background image not found: {}",
+                  Utils::fromUtf8Path(bg_path));
     return false;
   }
 
-  // Load image with stb_image
-  int width, height, channels;
-  unsigned char *data =
-      stbi_load(bg_path.string().c_str(), &width, &height, &channels, 4);
+  std::ifstream file(bg_path, std::ios::binary | std::ios::ate);
+  if (!file.is_open()) {
+    spdlog::warn("Failed to open background image: {}",
+                 Utils::fromUtf8Path(bg_path));
+    return false;
+  }
+  const std::streampos end_pos = file.tellg();
+  if (end_pos <= 0 ||
+      end_pos > static_cast<std::streampos>(std::numeric_limits<int>::max())) {
+    spdlog::warn("Invalid background image size: {}",
+                 Utils::fromUtf8Path(bg_path));
+    return false;
+  }
+  std::vector<stbi_uc> bytes(static_cast<size_t>(end_pos));
+  file.seekg(0, std::ios::beg);
+  if (!file.read(reinterpret_cast<char *>(bytes.data()),
+                 static_cast<std::streamsize>(bytes.size()))) {
+    spdlog::warn("Failed to read background image: {}",
+                 Utils::fromUtf8Path(bg_path));
+    return false;
+  }
+
+  // Load image from memory so non-ASCII Windows paths work reliably
+  int width = 0;
+  int height = 0;
+  int channels = 0;
+  unsigned char *data = stbi_load_from_memory(
+      bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels,
+      4);
 
   if (!data) {
     spdlog::warn("Failed to load background image: {}", stbi_failure_reason());
@@ -62,7 +98,8 @@ void BackgroundRenderer::render() {
   ImDrawList *draw_list = ImGui::GetBackgroundDrawList();
 
   // Stretch image to fill entire viewport
-  ImTextureID tex_id = (ImTextureID)(intptr_t)texture_.id();
+  const ImTextureID tex_id =
+      static_cast<ImTextureID>(static_cast<uintptr_t>(texture_.id()));
   ImVec2 p_min(0.0f, 0.0f);
   ImVec2 p_max(viewport_size.x, viewport_size.y);
   draw_list->AddImage(tex_id, p_min, p_max);

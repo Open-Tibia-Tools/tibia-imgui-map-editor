@@ -87,10 +87,8 @@ void PreviewOverlayTileRenderer::renderOccluderTile(
       tile, ctx.clientData,
       [&](const Domain::Item *item, const Domain::ItemType *type,
           bool applyElev) {
-        if (!type->isValidForRendering() || type->sprite_ids.empty() ||
-            UI::Utils::resolveItemIndicator(type, ctx.clientData,
-                                            ctx.technicalItems) !=
-                Core::TileIndicatorType::None) {
+        if (!isPreviewDrawableOccluderItem(type, ctx.clientData,
+                                           ctx.technicalItems)) {
           return;
         }
         const int32_t elevPx =
@@ -100,9 +98,7 @@ void PreviewOverlayTileRenderer::renderOccluderTile(
                 : 0;
         if (Services::Preview::itemOverlapsCoveredCells(
                 *type, worldPos, elevPx, *ctx.occlusionScratch)) {
-          const uint16_t sub = static_cast<uint16_t>(item->getSubtype());
-          Services::Preview::PreviewItemData pItem(item->getServerId(), sub,
-                                                   0.0f, sub);
+          const auto pItem = makePreviewItemFromDomain(*item);
           renderItem(ctx, pItem, worldPos, accumulatedElevation, IM_COL32_WHITE,
                      applyElev, true, false, false, 0, false, type);
         } else if (applyElev && type->hasElevation()) {
@@ -286,7 +282,7 @@ void PreviewOverlayTileRenderer::drawEdgeSegments(
   const float vpMaxY = viewportPos.y + viewportSize.y;
   for (const auto &e : edges) {
     const int16_t wz = static_cast<int16_t>(anchorWorldPos.z + e.z);
-    if (wz < 0 || wz > 15) {
+    if (wz < Config::Map::MIN_FLOOR || wz > Config::Map::MAX_FLOOR) {
       continue;
     }
     const glm::vec2 p0 = previewTileToScreen(
@@ -356,7 +352,7 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
   // Pass 2a: Precomputed merged horizontal zone wash spans.
   for (const auto &span : ctx.zoneSpans) {
     const int16_t wz = static_cast<int16_t>(ctx.anchorWorldPos.z + span.z);
-    if (wz < 0 || wz > 15) {
+    if (wz < Config::Map::MIN_FLOOR || wz > Config::Map::MAX_FLOOR) {
       continue;
     }
     const glm::vec2 p0 = previewTileToScreen(
@@ -391,7 +387,8 @@ void PreviewOverlayTileRenderer::renderZoneAndOverlayPasses(
         ctx.anchorWorldPos.x + tile.relativePosition.x,
         ctx.anchorWorldPos.y + tile.relativePosition.y,
         static_cast<int16_t>(ctx.anchorWorldPos.z + tile.relativePosition.z)};
-    if (worldPos.z < 0 || worldPos.z > 15) {
+    if (worldPos.z < Config::Map::MIN_FLOOR ||
+        worldPos.z > Config::Map::MAX_FLOOR) {
       continue;
     }
     const glm::vec2 screenPos =

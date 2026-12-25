@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Brushes/BrushPickTypes.h"
+#include "Core/BrushModeKey.h"
 #include "Core/CanvasToolTypes.h"
 #include "Core/ICanvasModeService.h"
 #include <functional>
@@ -83,6 +84,9 @@ public:
   void onTabSwitched() override;
 
 private:
+  [[nodiscard]] static Core::BrushModeKey makeModeMutationKey() noexcept {
+    return Core::BrushModeKey{};
+  }
   [[nodiscard]] bool isSessionPasting() const noexcept;
   [[nodiscard]] bool hasSessionSelection() const noexcept;
   void applyPostActivationPolicy(const Brushes::IBrush *activeBrush,

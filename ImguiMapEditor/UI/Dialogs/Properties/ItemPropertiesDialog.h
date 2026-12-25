@@ -2,11 +2,11 @@
 
 #include "BasePropertiesDialog.h"
 #include "Services/Map/EntityPropertyService.h"
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -48,6 +48,8 @@ public:
     bool is_fluid = false;
     bool is_depot = false;
     bool is_door = false;
+    bool is_teleport = false;
+    bool is_writable = false;
     Services::Map::ItemPropertyEdit initial_values{};
     ApplyCallback on_apply;
     RemoveContainerItemCallback on_remove_container_item;
@@ -97,6 +99,8 @@ private:
   bool is_fluid_ = false;
   bool is_depot_ = false;
   bool is_door_ = false;
+  bool is_teleport_ = false;
+  bool is_writable_ = false;
 
   // Editable values
   int action_id_ = 0;
@@ -106,7 +110,7 @@ private:
   int tier_ = 0;
   int depot_id_ = 0;
   int fluid_type_ = 0;
-  std::array<char, 256> text_buffer_{};
+  std::string text_;
   bool has_teleport_ = false;
   int tele_x_ = 0;
   int tele_y_ = 0;
@@ -114,7 +118,7 @@ private:
   int door_id_ = 0;
 
   // Container tab state
-  int selected_slot_ = -1;
+  std::optional<size_t> selected_slot_;
   std::vector<ContainerSlotView> container_slots_;
 };
 

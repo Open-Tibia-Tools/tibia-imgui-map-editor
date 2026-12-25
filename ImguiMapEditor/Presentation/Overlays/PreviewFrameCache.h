@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/FlatHashMap.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/Position.h"
 #include "Presentation/Overlays/PreviewOverlayTypes.h"
@@ -7,6 +8,7 @@
 #include "Services/Preview/PreviewTypes.h"
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -22,14 +24,14 @@ namespace MapEditor::Presentation {
 
 struct PreviewFrameCacheKey {
   uint64_t previewRevision = 0;
-  const Services::Preview::PreviewTileData *tilesPtr = nullptr;
+  uint64_t providerId = 0;
   size_t tilesSize = 0;
   Domain::Position anchor{0, 0, 0};
   const Domain::ChunkedMap *map = nullptr;
   uint32_t mapRevision = 0;
   const Services::ClientDataService *clientData = nullptr;
   const Services::TechnicalItemRegistry *techItems = nullptr;
-  int viewFloor = -1;
+  std::optional<int> viewFloor;
   bool showAllFloors = true;
   Core::FloorVisibilityMode floorVisibilityMode =
       Core::FloorVisibilityMode::ClientVisible;
@@ -60,12 +62,7 @@ struct PreviewTileLookupTable {
   }
 
   [[nodiscard]] static size_t hashKey(uint64_t k) noexcept {
-    k ^= k >> 33;
-    k *= 0xff51afd7ed558ccdULL;
-    k ^= k >> 33;
-    k *= 0xc4ceb9fe1a85ec53ULL;
-    k ^= k >> 33;
-    return static_cast<size_t>(k);
+    return static_cast<size_t>(Core::splitMix64(k));
   }
 
   void rebuild(const std::vector<Services::Preview::PreviewTileData> &tiles) {

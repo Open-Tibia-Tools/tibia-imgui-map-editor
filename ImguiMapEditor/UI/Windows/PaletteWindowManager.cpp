@@ -220,7 +220,7 @@ void PaletteWindowManager::rebuildCrossPaletteIndex() {
   crossPaletteBrushes_.clear();
   assignedTilesetBrushes_.clear();
 
-  if (paletteRegistry_) {
+  if (paletteRegistry_ && brushRegistry_) {
     for (const auto *palette : paletteRegistry_->getAllPalettes()) {
       if (!palette) continue;
       const std::string &paletteName = palette->getName();
@@ -229,7 +229,8 @@ void PaletteWindowManager::rebuildCrossPaletteIndex() {
         const std::string &tilesetName = tileset->getName();
         for (const auto &entry : tileset->getEntries()) {
           if (!Domain::Tileset::isBrush(entry)) continue;
-          if (auto *brush = Domain::Tileset::getBrush(entry)) {
+          if (auto *brush = brushRegistry_->getBrushById(
+                  Domain::Tileset::getBrushId(entry))) {
             assignedTilesetBrushes_.insert(brush);
             crossPaletteBrushes_.push_back(PaletteCrossBrushEntry{
                 .brush = brush,
@@ -242,12 +243,13 @@ void PaletteWindowManager::rebuildCrossPaletteIndex() {
     }
   }
 
-  if (tilesetRegistry_) {
+  if (tilesetRegistry_ && brushRegistry_) {
     for (const auto &tileset : tilesetRegistry_->getAllTilesets()) {
       if (!tileset) continue;
       for (const auto &entry : tileset->getEntries()) {
         if (!Domain::Tileset::isBrush(entry)) continue;
-        if (const auto *brush = Domain::Tileset::getBrush(entry)) {
+        if (const auto *brush = brushRegistry_->getBrushById(
+                Domain::Tileset::getBrushId(entry))) {
           assignedTilesetBrushes_.insert(brush);
         }
       }

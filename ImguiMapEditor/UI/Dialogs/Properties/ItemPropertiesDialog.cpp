@@ -7,27 +7,24 @@
 #include "UI/Widgets/Properties/PropertyWidgets.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <imgui.h>
+#include <limits>
+#include <misc/cpp/imgui_stdlib.h>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 
 namespace MapEditor::UI {
 
 namespace {
 
-template <size_t N>
-void copyTextToArray(std::array<char, N> &dst, std::string_view src) noexcept {
-  static_assert(N > 0);
-  const size_t len = std::min(src.size(), N - 1);
-  std::copy_n(src.data(), len, dst.data());
-  dst[len] = '\0';
-}
+constexpr int kMaxUint16Attr = std::numeric_limits<uint16_t>::max();
+constexpr int kMaxUint8Attr = std::numeric_limits<uint8_t>::max();
+constexpr int kMinStackCount = 1;
+constexpr int kMaxStackCount = 100;
 
 } // namespace
 
@@ -40,12 +37,14 @@ void ItemPropertiesDialog::open(OpenArgs args) {
   is_fluid_ = args.is_fluid;
   is_depot_ = args.is_depot;
   is_door_ = args.is_door;
+  is_teleport_ = args.is_teleport;
+  is_writable_ = args.is_writable;
   on_apply_ = std::move(args.on_apply);
   on_remove_container_item_ = std::move(args.on_remove_container_item);
   read_container_slots_ = std::move(args.read_container_slots);
   is_target_alive_ = std::move(args.is_target_alive);
   save_callback_ = std::move(args.on_saved);
-  selected_slot_ = -1;
+  selected_slot_.reset();
   container_slots_.clear();
   setEditValues(args.initial_values);
   is_open_ = true;
@@ -53,14 +52,15 @@ void ItemPropertiesDialog::open(OpenArgs args) {
 
 void ItemPropertiesDialog::setEditValues(
     const Services::Map::ItemPropertyEdit &edit) {
-  action_id_ = std::clamp(static_cast<int>(edit.action_id), 0, 65535);
-  unique_id_ = std::clamp(static_cast<int>(edit.unique_id), 0, 65535);
-  count_ = std::clamp(static_cast<int>(edit.count), 1, 100);
-  charges_ = std::clamp(static_cast<int>(edit.charges), 0, 65535);
-  tier_ = std::clamp(static_cast<int>(edit.tier), 0, 255);
-  depot_id_ = std::clamp(static_cast<int>(edit.depot_id), 0, 65535);
+  action_id_ = std::clamp(static_cast<int>(edit.action_id), 0, kMaxUint16Attr);
+  unique_id_ = std::clamp(static_cast<int>(edit.unique_id), 0, kMaxUint16Attr);
+  count_ =
+      std::clamp(static_cast<int>(edit.count), kMinStackCount, kMaxStackCount);
+  charges_ = std::clamp(static_cast<int>(edit.charges), 0, kMaxUint16Attr);
+  tier_ = std::clamp(static_cast<int>(edit.tier), 0, kMaxUint8Attr);
+  depot_id_ = std::clamp(static_cast<int>(edit.depot_id), 0, kMaxUint16Attr);
   fluid_type_ = static_cast<int>(edit.fluid_type);
-  copyTextToArray(text_buffer_, edit.text);
+  text_ = edit.text;
   has_teleport_ = edit.teleport_dest.has_value();
   if (edit.teleport_dest.has_value()) {
     tele_x_ = std::max(0, edit.teleport_dest->x);
@@ -73,7 +73,7 @@ void ItemPropertiesDialog::setEditValues(
     tele_y_ = 0;
     tele_z_ = static_cast<int>(Config::Map::GROUND_LAYER);
   }
-  door_id_ = std::clamp(static_cast<int>(edit.door_id), 0, 255);
+  door_id_ = std::clamp(static_cast<int>(edit.door_id), 0, kMaxUint8Attr);
 }
 
 Services::Map::ItemPropertyEdit ItemPropertiesDialog::getEditValues() const {
@@ -88,16 +88,21 @@ Services::Map::ItemPropertyEdit ItemPropertiesDialog::getEditValues() const {
     };
   }
   return Services::Map::ItemPropertyEdit{
-      .action_id = static_cast<uint16_t>(std::clamp(action_id_, 0, 65535)),
-      .unique_id = static_cast<uint16_t>(std::clamp(unique_id_, 0, 65535)),
-      .count = static_cast<uint16_t>(std::clamp(count_, 1, 100)),
-      .charges = static_cast<uint16_t>(std::clamp(charges_, 0, 65535)),
-      .tier = static_cast<uint8_t>(std::clamp(tier_, 0, 255)),
-      .depot_id = static_cast<uint32_t>(std::clamp(depot_id_, 0, 65535)),
-      .fluid_type = static_cast<uint16_t>(std::clamp(fluid_type_, 0, 65535)),
-      .text = std::string(text_buffer_.data()),
+      .action_id =
+          static_cast<uint16_t>(std::clamp(action_id_, 0, kMaxUint16Attr)),
+      .unique_id =
+          static_cast<uint16_t>(std::clamp(unique_id_, 0, kMaxUint16Attr)),
+      .count = static_cast<uint16_t>(
+          std::clamp(count_, kMinStackCount, kMaxStackCount)),
+      .charges = static_cast<uint16_t>(std::clamp(charges_, 0, kMaxUint16Attr)),
+      .tier = static_cast<uint8_t>(std::clamp(tier_, 0, kMaxUint8Attr)),
+      .depot_id =
+          static_cast<uint32_t>(std::clamp(depot_id_, 0, kMaxUint16Attr)),
+      .fluid_type =
+          static_cast<uint16_t>(std::clamp(fluid_type_, 0, kMaxUint16Attr)),
+      .text = text_,
       .teleport_dest = teleport_dest,
-      .door_id = static_cast<uint32_t>(std::clamp(door_id_, 0, 255)),
+      .door_id = static_cast<uint32_t>(std::clamp(door_id_, 0, kMaxUint8Attr)),
   };
 }
 
@@ -114,11 +119,11 @@ bool ItemPropertiesDialog::removeContainerItemAt(size_t index) {
     is_open_ = false;
     return false;
   }
-  if (result.applied) {
-    if (selected_slot_ == static_cast<int>(index)) {
-      selected_slot_ = -1;
-    } else if (selected_slot_ > static_cast<int>(index)) {
-      --selected_slot_;
+  if (result.applied && selected_slot_.has_value()) {
+    if (*selected_slot_ == index) {
+      selected_slot_.reset();
+    } else if (*selected_slot_ > index) {
+      --(*selected_slot_);
     }
   }
   return result.applied;
@@ -129,49 +134,53 @@ void ItemPropertiesDialog::renderPropertiesTab() {
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip("Script identifier (AID) - Used for scripts and events");
   }
-  action_id_ = std::clamp(action_id_, 0, 65535);
+  action_id_ = std::clamp(action_id_, 0, kMaxUint16Attr);
 
   ImGui::InputInt("Unique ID", &unique_id_);
   if (ImGui::IsItemHovered()) {
     ImGui::SetTooltip(
         "Global identifier (UID) - Must be unique across the entire map");
   }
-  unique_id_ = std::clamp(unique_id_, 0, 65535);
+  unique_id_ = std::clamp(unique_id_, 0, kMaxUint16Attr);
 
   if (is_stackable_) {
     ImGui::InputInt("Count", &count_);
-    count_ = std::clamp(count_, 1, 100);
+    count_ = std::clamp(count_, kMinStackCount, kMaxStackCount);
   }
   if (is_fluid_) {
     Properties::PropertyWidgets::inputFluidType(fluid_type_);
   }
 
   ImGui::InputInt("Charges", &charges_);
-  charges_ = std::clamp(charges_, 0, 65535);
+  charges_ = std::clamp(charges_, 0, kMaxUint16Attr);
 
   ImGui::InputInt("Tier", &tier_);
-  tier_ = std::clamp(tier_, 0, 255);
+  tier_ = std::clamp(tier_, 0, kMaxUint8Attr);
 
   if (is_depot_) {
     ImGui::InputInt("Depot ID", &depot_id_);
-    depot_id_ = std::clamp(depot_id_, 0, 65535);
+    depot_id_ = std::clamp(depot_id_, 0, kMaxUint16Attr);
   }
 
-  ImGui::InputTextMultiline("Text", text_buffer_.data(), text_buffer_.size());
+  if (is_writable_) {
+    ImGui::InputTextMultiline("Text", &text_);
+  }
 
-  ImGui::Checkbox("Teleport Destination", &has_teleport_);
-  if (has_teleport_) {
-    ImGui::PushItemWidth(80);
-    ImGui::InputInt("##tele_x", &tele_x_);
-    ImGui::SameLine();
-    ImGui::InputInt("##tele_y", &tele_y_);
-    ImGui::SameLine();
-    ImGui::InputInt("##tele_z", &tele_z_);
-    ImGui::PopItemWidth();
-    tele_x_ = std::max(0, tele_x_);
-    tele_y_ = std::max(0, tele_y_);
-    tele_z_ = std::clamp(tele_z_, static_cast<int>(Config::Map::MIN_FLOOR),
-                         static_cast<int>(Config::Map::MAX_FLOOR));
+  if (is_teleport_) {
+    ImGui::Checkbox("Teleport Destination", &has_teleport_);
+    if (has_teleport_) {
+      ImGui::PushItemWidth(80);
+      ImGui::InputInt("##tele_x", &tele_x_);
+      ImGui::SameLine();
+      ImGui::InputInt("##tele_y", &tele_y_);
+      ImGui::SameLine();
+      ImGui::InputInt("##tele_z", &tele_z_);
+      ImGui::PopItemWidth();
+      tele_x_ = std::max(0, tele_x_);
+      tele_y_ = std::max(0, tele_y_);
+      tele_z_ = std::clamp(tele_z_, static_cast<int>(Config::Map::MIN_FLOOR),
+                           static_cast<int>(Config::Map::MAX_FLOOR));
+    }
   }
 
   if (is_door_) {
@@ -179,7 +188,7 @@ void ItemPropertiesDialog::renderPropertiesTab() {
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("Links key items to this door (0-255)");
     }
-    door_id_ = std::clamp(door_id_, 0, 255);
+    door_id_ = std::clamp(door_id_, 0, kMaxUint8Attr);
   }
 }
 
@@ -262,11 +271,15 @@ void ItemPropertiesDialog::renderContentsTab() {
 
     const ContainerSlotView *slot =
         (i < container_slots_.size()) ? &container_slots_[i] : nullptr;
-    const bool selected = (selected_slot_ == static_cast<int>(i));
+    const bool selected = selected_slot_.has_value() && *selected_slot_ == i;
 
     ImGui::PushID(static_cast<int>(i));
     if (renderSlotButton(slot, kSlotSize, selected)) {
-      selected_slot_ = selected ? -1 : static_cast<int>(i);
+      if (selected) {
+        selected_slot_.reset();
+      } else {
+        selected_slot_ = i;
+      }
     }
 
     if (slot && ImGui::BeginPopupContextItem()) {

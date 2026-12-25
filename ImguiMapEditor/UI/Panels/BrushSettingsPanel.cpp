@@ -18,73 +18,11 @@
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
+#include "UI/Helpers/BuiltinToolDescriptors.h"
 
 namespace MapEditor::UI::Panels {
 
 namespace {
-
-enum class MainToolKind : uint8_t {
-  OptionalBorder,
-  Eraser,
-  ProtectionZone,
-  NoPvp,
-  NoLogout,
-  PvpZone,
-  NormalDoor,
-  LockedDoor,
-  MagicDoor,
-  QuestDoor,
-  NormalAltDoor,
-  HatchWindow,
-  Window,
-  Archway,
-};
-
-struct MainToolDescriptor {
-  MainToolKind kind;
-  const char *iconName;
-  const char *buttonId;
-  const char *tooltip;
-};
-
-constexpr std::array<MainToolDescriptor, 14> kMainToolDescriptors{{
-    {MainToolKind::OptionalBorder, "optional_border", "##optional_border", "Optional Border"},
-    {MainToolKind::Eraser, "eraser", "##eraser", "Eraser"},
-    {MainToolKind::ProtectionZone, "protection_zone", "##protection_zone", "Protection Zone"},
-    {MainToolKind::NoPvp, "no_pvp", "##no_pvp", "No PvP Zone"},
-    {MainToolKind::NoLogout, "no_logout", "##no_logout", "No Logout Zone"},
-    {MainToolKind::PvpZone, "pvp_zone", "##pvp_zone", "PvP Zone"},
-    {MainToolKind::NormalDoor, "door_normal", "##door_normal", "Normal Door"},
-    {MainToolKind::LockedDoor, "door_locked", "##door_locked", "Locked Door"},
-    {MainToolKind::MagicDoor, "door_magic", "##door_magic", "Magic Door"},
-    {MainToolKind::QuestDoor, "door_quest", "##door_quest", "Quest Door"},
-    {MainToolKind::NormalAltDoor, "door_normal_alt", "##door_normal_alt", "Normal Alt Door"},
-    {MainToolKind::HatchWindow, "window_hatch", "##window_hatch", "Hatch Window"},
-    {MainToolKind::Window, "window_normal", "##window_normal", "Window"},
-    {MainToolKind::Archway, "door_archway", "##door_archway", "Archway"},
-}};
-
-[[nodiscard]] Brushes::IBrush *
-resolveMainToolBrush(Brushes::BrushController &controller,
-                     MainToolKind kind) noexcept {
-  switch (kind) {
-  case MainToolKind::OptionalBorder: return controller.getOptionalBorderBrush();
-  case MainToolKind::Eraser:         return controller.getEraserBrush();
-  case MainToolKind::ProtectionZone: return controller.getPZBrush();
-  case MainToolKind::NoPvp:          return controller.getNoPvpBrush();
-  case MainToolKind::NoLogout:       return controller.getNoLogoutBrush();
-  case MainToolKind::PvpZone:        return controller.getPvpZoneBrush();
-  case MainToolKind::NormalDoor:     return controller.getNormalDoorBrush();
-  case MainToolKind::LockedDoor:     return controller.getLockedDoorBrush();
-  case MainToolKind::MagicDoor:      return controller.getMagicDoorBrush();
-  case MainToolKind::QuestDoor:      return controller.getQuestDoorBrush();
-  case MainToolKind::NormalAltDoor:  return controller.getNormalAltDoorBrush();
-  case MainToolKind::HatchWindow:    return controller.getHatchWindowBrush();
-  case MainToolKind::Window:         return controller.getWindowBrush();
-  case MainToolKind::Archway:        return controller.getArchwayBrush();
-  }
-  return nullptr;
-}
 
 void pushToolButtonColors(bool isSelected) {
   if (isSelected) {
@@ -205,8 +143,8 @@ void BrushSettingsPanel::renderCreatureToolButtons(
 
 void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
   int totalTools = 0;
-  for (const auto &tool : kMainToolDescriptors) {
-    if (resolveMainToolBrush(*controller_, tool.kind) != nullptr) {
+  for (const BuiltinToolKind kind : kSettingsStandardToolOrder) {
+    if (resolveBuiltinToolBrush(controller_, kind) != nullptr) {
       ++totalTools;
     }
   }
@@ -228,9 +166,11 @@ void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
     ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
   }
 
-  for (const auto &tool : kMainToolDescriptors) {
-    Brushes::IBrush *brush = resolveMainToolBrush(*controller_, tool.kind);
-    if (!brush) {
+  for (const BuiltinToolKind kind : kSettingsStandardToolOrder) {
+    const BuiltinToolDescriptor *tool = findBuiltinToolDescriptor(kind);
+    Brushes::IBrush *brush = resolveBuiltinToolBrush(controller_, kind);
+    if (!tool || !tool->settings_icon_name || !tool->settings_button_id ||
+        !brush) {
       continue;
     }
 
@@ -238,13 +178,13 @@ void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
     centerToolButtonInCell(buttonSize);
 
     const bool isSelected = controller_->isCurrentBrush(brush);
-    const auto icon = iconCache_ ? iconCache_->getIcon(tool.iconName)
+    const auto icon = iconCache_ ? iconCache_->getIcon(tool->settings_icon_name)
                                  : UI::IconTextureCache::IconInfo{};
     pushToolButtonColors(isSelected);
-    ImGui::PushID(tool.iconName);
+    ImGui::PushID(tool->settings_icon_name);
 
     if (icon.textureId != ImTextureID{}) {
-      if (ImGui::ImageButton(tool.buttonId, icon.textureId,
+      if (ImGui::ImageButton(tool->settings_button_id, icon.textureId,
                              ImVec2(buttonSize, buttonSize)) &&
           modeCoordinator_) {
         modeCoordinator_->activateBrush(brush,
@@ -252,7 +192,8 @@ void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
       }
     } else {
       const ImVec2 bMin = ImGui::GetCursorScreenPos();
-      if (ImGui::Button(tool.buttonId, ImVec2(buttonSize, buttonSize)) &&
+      if (ImGui::Button(tool->settings_button_id,
+                        ImVec2(buttonSize, buttonSize)) &&
           modeCoordinator_) {
         modeCoordinator_->activateBrush(brush,
                                         Core::BrushActivationReason::UserPick);
@@ -263,7 +204,7 @@ void BrushSettingsPanel::renderStandardToolGrid(float buttonSize) {
                           ImVec2(bMin.x + buttonSize, bMin.y + buttonSize));
       }
     }
-    ImGui::SetItemTooltip("%s", tool.tooltip);
+    ImGui::SetItemTooltip("%s", tool->settings_tooltip);
 
     ImGui::PopStyleColor(3);
     ImGui::PopID();
@@ -280,8 +221,9 @@ void BrushSettingsPanel::renderMainTools() {
   }
 
   const auto *activeBrush = controller_->getCurrentBrush();
-  if (const auto *creatureBrush =
-          dynamic_cast<const Brushes::CreatureBrush *>(activeBrush)) {
+  if (activeBrush && activeBrush->getType() == Brushes::BrushType::Creature) {
+    const auto *creatureBrush =
+        static_cast<const Brushes::CreatureBrush *>(activeBrush);
     const std::string &name = creatureBrush->getName();
     const bool isNpc = creatureBrush->isNpc();
     if (lastCreatureBrushName_ != name || lastCreatureBrushIsNpc_ != isNpc) {
@@ -321,10 +263,12 @@ void BrushSettingsPanel::selectCreatureTool() {
   }
   // Search the registry for any CreatureBrush to use as default
   for (auto *brush : registry_->getAllBrushes()) {
-    if (auto *creatureBrush = dynamic_cast<Brushes::CreatureBrush *>(brush)) {
+    if (brush && brush->getType() == Brushes::BrushType::Creature) {
+      const auto *creatureBrush =
+          static_cast<const Brushes::CreatureBrush *>(brush);
       lastCreatureBrushName_ = creatureBrush->getName();
       lastCreatureBrushIsNpc_ = creatureBrush->isNpc();
-      activate(creatureBrush);
+      activate(brush);
       break;
     }
   }

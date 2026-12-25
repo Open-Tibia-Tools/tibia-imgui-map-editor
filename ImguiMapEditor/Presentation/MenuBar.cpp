@@ -19,6 +19,7 @@
 #include "Services/StoragePaths.h"
 #include "UI/Core/Theme.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor {
@@ -58,12 +59,12 @@ bool MenuBar::loadBundledMenuBar() {
     }
     if (!result.success) {
         spdlog::error("[MenuBar] Failed to load '{}': {}; using fallback menu.",
-                      path.string(), result.error);
+                      Utils::fromUtf8Path(path), result.error);
         return false;
     }
 
     spdlog::info("[MenuBar] Loaded {} top-level menus from '{}'.",
-                 result.definition.menus.size(), path.string());
+                 result.definition.menus.size(), Utils::fromUtf8Path(path));
     setDefinition(std::move(result.definition));
     return true;
 }
@@ -272,8 +273,8 @@ void MenuBar::renderRecentFilesSubmenu(const char* label) {
         const auto& recent_maps = recent_service_->getRecentMaps();
         int i = 0;
         for (const auto& entry : recent_maps | std::views::take(10)) {
-            const std::string filename = entry.path.filename().string();
-            const std::string full_path = entry.path.string();
+            const std::string filename = Utils::fromUtf8Path(entry.path.filename());
+            const std::string full_path = Utils::fromUtf8Path(entry.path);
 
             ImGui::PushID(i++);
             if (ImGui::MenuItem(filename.c_str()) && on_open_recent_) {

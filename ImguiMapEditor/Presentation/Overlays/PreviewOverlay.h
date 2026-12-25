@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <optional>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -29,6 +30,28 @@ struct AnimationTicks;
 }
 
 namespace MapEditor::Presentation {
+
+struct PreviewRenderRequest {
+  ImDrawList *drawList = nullptr;
+  Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  Rendering::OverlaySpriteCache *spriteCache = nullptr;
+  const std::vector<Services::Preview::PreviewTileData> *tiles = nullptr;
+  Domain::Position anchorWorldPos{};
+  glm::vec2 cameraPos{0.0f};
+  glm::vec2 viewportPos{0.0f};
+  glm::vec2 viewportSize{0.0f};
+  float zoom = 1.0f;
+  Services::Preview::PreviewStyle style =
+      Services::Preview::PreviewStyle::Ghost;
+  const Domain::ChunkedMap *map = nullptr;
+  const Rendering::AnimationTicks *animTicks = nullptr;
+  bool animateItems = false;
+  bool animateCreatures = false;
+  std::optional<int> currentFloor;
+  uint64_t previewRevision = 0;
+  uint64_t providerId = 0;
+};
 
 /**
  * Unified ImGui preview renderer facade for all preview types.
@@ -62,19 +85,7 @@ public:
   /**
    * Render all preview tiles.
    */
-  void render(ImDrawList *drawList, Services::ClientDataService *clientData,
-              Services::SpriteManager *spriteManager,
-              Rendering::OverlaySpriteCache *spriteCache,
-              const std::vector<Services::Preview::PreviewTileData> &tiles,
-              const Domain::Position &anchorWorldPos,
-              const glm::vec2 &cameraPos, const glm::vec2 &viewportPos,
-              const glm::vec2 &viewportSize, float zoom,
-              Services::Preview::PreviewStyle style =
-                  Services::Preview::PreviewStyle::Ghost,
-              const Domain::ChunkedMap *map = nullptr,
-              const Rendering::AnimationTicks *animTicks = nullptr,
-              bool animateItems = false, bool animateCreatures = false,
-              int currentFloor = -1, uint64_t previewRevision = 0);
+  void render(const PreviewRenderRequest &req);
 
 private:
   void resetFrameCaches();

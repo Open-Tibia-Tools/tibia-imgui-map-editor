@@ -133,7 +133,7 @@ void SessionWiringService::handleTabSessionSwitch(
     AppLogic::EditorSession *old_session,
     AppLogic::EditorSession *new_session,
     Brushes::BrushController *brush_controller,
-    Core::ICanvasModeService *mode_service,
+    Core::ICanvasModeService &mode_service,
     UI::PaletteWindowManager *palette_window_manager,
     Rendering::RenderingManager *rendering_manager,
     Services::ClientDataService *client_data) {
@@ -168,13 +168,11 @@ void SessionWiringService::handleTabSessionSwitch(
         new_session ? &new_session->getSelectionService() : nullptr);
     brush_controller->initialize(new_map, new_history,
                                  new_session ? client_data : nullptr);
-    if (mode_service) {
-      if (new_session) {
-        mode_service->restoreMapScopedBrushState(
-            new_session->getMapBrushState(), new_map);
-      } else {
-        mode_service->resetMapScopedBrushState();
-      }
+    if (new_session) {
+      mode_service.restoreMapScopedBrushState(new_session->getMapBrushState(),
+                                              new_map);
+    } else {
+      mode_service.resetMapScopedBrushState();
     }
   }
 

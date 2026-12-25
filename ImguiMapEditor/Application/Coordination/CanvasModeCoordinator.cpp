@@ -196,7 +196,7 @@ bool CanvasModeCoordinator::toggleBucketMode(bool ignoreCtrlUntilReleased) {
   if (brushController_.getSelectedBrush() == nullptr) {
     return false;
   }
-  const bool entered = brushController_.toggleBucketMode(
+  const bool entered = brushController_.enterBucketMode(
       makeModeMutationKey(), ignoreCtrlUntilReleased);
   if (entered) {
     cancelMagicWandToggle();

@@ -4,8 +4,9 @@
 #include "Application/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
+#include <format>
 
 namespace MapEditor {
 namespace Rendering {
@@ -373,25 +374,29 @@ void SelectionOverlay::renderMagicWandPreview(
                          hatch_thickness, wash_col);
   }
 
-  char badge_buf[192];
+  std::array<char, 192> badge_buf{};
   const char *mode_str = preview.additive ? "[Add/Toggle]" : "[Replace]";
   if (preview.floor_count > 1u) {
-    std::snprintf(badge_buf, sizeof(badge_buf),
-                  "Magic Wand %s: %zu tiles (%zu) [%zu floors] - %s", mode_str,
-                  preview.tiles.size(), preview.entries.size(),
-                  preview.floor_count, preview.target_label.c_str());
+    const auto res = std::format_to_n(
+        badge_buf.data(), badge_buf.size() - 1,
+        "Magic Wand {}: {} tiles ({}) [{} floors] - {}", mode_str,
+        preview.tiles.size(), preview.entries.size(), preview.floor_count,
+        preview.target_label);
+    *res.out = '\0';
   } else {
-    std::snprintf(badge_buf, sizeof(badge_buf),
-                  "Magic Wand %s: %zu tiles (%zu) - %s", mode_str,
-                  preview.tiles.size(), preview.entries.size(),
-                  preview.target_label.c_str());
+    const auto res = std::format_to_n(
+        badge_buf.data(), badge_buf.size() - 1,
+        "Magic Wand {}: {} tiles ({}) - {}", mode_str, preview.tiles.size(),
+        preview.entries.size(), preview.target_label);
+    *res.out = '\0';
   }
   const uint32_t outline_argb =
       (static_cast<uint32_t>((outline_color >> IM_COL32_A_SHIFT) & 0xFFu) << 24) |
       (static_cast<uint32_t>((outline_color >> IM_COL32_R_SHIFT) & 0xFFu) << 16) |
       (static_cast<uint32_t>((outline_color >> IM_COL32_G_SHIFT) & 0xFFu) << 8) |
       static_cast<uint32_t>((outline_color >> IM_COL32_B_SHIFT) & 0xFFu);
-  renderCursorBadge(draw_list, mouse_screen, camera, badge_buf, outline_argb);
+  renderCursorBadge(draw_list, mouse_screen, camera, badge_buf.data(),
+                    outline_argb);
 }
 
 void SelectionOverlay::renderBucketPreview(

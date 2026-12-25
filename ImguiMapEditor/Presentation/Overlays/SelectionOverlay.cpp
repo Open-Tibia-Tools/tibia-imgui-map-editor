@@ -4,8 +4,9 @@
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdio>
+#include <format>
 
 namespace MapEditor {
 namespace Rendering {
@@ -254,12 +255,13 @@ void SelectionOverlay::renderDragDimensions(
       1;
   const int64_t total = width * height;
 
-  char dim_buf[96];
-  std::snprintf(dim_buf, sizeof(dim_buf), "%lldx%lld (%lld) %s",
-                static_cast<long long>(width), static_cast<long long>(height),
-                static_cast<long long>(total), modeBadgeLabel(mode));
+  std::array<char, 96> dim_buf{};
+  const auto fmt_res = std::format_to_n(
+      dim_buf.data(), dim_buf.size() - 1, "{}x{} ({}) {}", width, height, total,
+      modeBadgeLabel(mode));
+  *fmt_res.out = '\0';
 
-  const ImVec2 text_size = ImGui::CalcTextSize(dim_buf);
+  const ImVec2 text_size = ImGui::CalcTextSize(dim_buf.data(), fmt_res.out);
   const float box_w = text_size.x + 6.0f;
   const float box_h = text_size.y + 4.0f;
   const ImVec2 text_pos = clampBadgePos(
@@ -272,7 +274,7 @@ void SelectionOverlay::renderDragDimensions(
       ImVec2(text_pos.x + box_w, text_pos.y + box_h),
       IM_COL32(0, 0, 0, 210), 2.0f);
   draw_list->AddText(ImVec2(text_pos.x + 3.0f, text_pos.y + 2.0f),
-                     modeBorderColor(mode), dim_buf);
+                     modeBorderColor(mode), dim_buf.data(), fmt_res.out);
 }
 
 void SelectionOverlay::renderCursorBadge(
@@ -426,9 +428,11 @@ void SelectionOverlay::renderHoverTarget(
         std::floor(origin.x + hover_target.rect_min_local_px.x * zoom);
     const float tag_y =
         std::floor(origin.y + hover_target.rect_min_local_px.y * zoom);
-    char floor_buf[16];
-    std::snprintf(floor_buf, sizeof(floor_buf), "Z%d", static_cast<int>(pos.z));
-    const ImVec2 tag_size = ImGui::CalcTextSize(floor_buf);
+    std::array<char, 16> floor_buf{};
+    const auto fmt_res = std::format_to_n(floor_buf.data(), floor_buf.size() - 1,
+                                          "Z{}", static_cast<int>(pos.z));
+    *fmt_res.out = '\0';
+    const ImVec2 tag_size = ImGui::CalcTextSize(floor_buf.data(), fmt_res.out);
     const float box_w = tag_size.x + 4.0f;
     const float box_h = tag_size.y + 2.0f;
     const float desired_y = tag_y - box_h - 1.0f;
@@ -439,7 +443,7 @@ void SelectionOverlay::renderHoverTarget(
         tag_pos, ImVec2(tag_pos.x + box_w, tag_pos.y + box_h),
         IM_COL32(0, 0, 0, 200), 2.0f);
     draw_list->AddText(ImVec2(tag_pos.x + 2.0f, tag_pos.y + 1.0f),
-                       core_color, floor_buf);
+                       core_color, floor_buf.data(), fmt_res.out);
   }
 }
 

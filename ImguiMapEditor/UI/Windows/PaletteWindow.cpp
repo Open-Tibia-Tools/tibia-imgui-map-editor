@@ -8,6 +8,7 @@
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/TilesetXmlWriter.h"
 #include "UI/Windows/Palettes/HardcodedPaletteFactory.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <format>
@@ -66,12 +67,13 @@ void PaletteWindow::initialize(
 
   auto *tilesetReg = tilesetRegistry_;
   gridWidget_.setOnTilesetModified(
-      [tilesetReg](const Domain::Tileset::Tileset &tileset) {
+      [this, tilesetReg](const Domain::Tileset::Tileset &tileset) {
         if (!tilesetReg) return;
         auto *resolved =
             tilesetReg->getTilesetBySourceFile(tileset.getSourceFile());
         if (!resolved || resolved->getSourceFile().empty()) return;
-        if (IO::TilesetXmlWriter::write(resolved->getSourceFile(), *resolved)) {
+        if (IO::TilesetXmlWriter::write(resolved->getSourceFile(), *resolved,
+                                        brushRegistry_)) {
           resolved->clearDirty();
         } else {
           spdlog::error("[PaletteWindow] Failed to save tileset '{}'",
@@ -362,23 +364,22 @@ std::string PaletteWindow::getTilesetDisplayLabel(size_t index) const {
   }
   const auto *ts = getTilesetAt(index);
   const auto stem = (ts && !ts->getSourceFile().empty())
-                        ? ts->getSourceFile().stem().string()
+                        ? MapEditor::Utils::fromUtf8Path(
+                              ts->getSourceFile().stem())
                         : std::format("{}", index);
   return std::format("{} [{}]##tileset_{}", name, stem, index);
 }
 
 std::optional<size_t>
 PaletteWindow::findTilesetIndexForBrush(const Brushes::IBrush *brush) const {
-  if (!brush || !palette_) return std::nullopt;
+  if (!brush || !palette_ || !brushRegistry_) return std::nullopt;
+  const Core::BrushId brushId = brushRegistry_->getBrushId(brush);
+  if (brushId == Core::InvalidBrushId) return std::nullopt;
   const auto &tilesets = palette_->getTilesets();
   for (size_t i = 0; i < tilesets.size(); ++i) {
     const auto *ts = tilesets[i];
-    if (!ts) continue;
-    for (const auto &entry : ts->getEntries()) {
-      if (Domain::Tileset::isBrush(entry) &&
-          Domain::Tileset::getBrush(entry) == brush) {
-        return i;
-      }
+    if (ts && ts->containsBrushId(brushId)) {
+      return i;
     }
   }
   return std::nullopt;
