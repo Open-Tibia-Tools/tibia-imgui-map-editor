@@ -3,6 +3,7 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
+#include "Tests/ContextMenuBrushCandidatesTests.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -341,6 +342,8 @@ int main() {
       require(!viewSettings.show_zones,
               "processKey(Shift+Z) without doodad brush must toggle SHOW_ZONES");
     }
+
+    ContextMenuCandidatesTest::runAll();
 
     std::cout << "DoodadContextSmoke passed\n";
     return 0;
