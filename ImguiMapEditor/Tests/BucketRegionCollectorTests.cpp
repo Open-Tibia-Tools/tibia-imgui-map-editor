@@ -637,7 +637,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     AppLogic::CanvasModeCoordinator mode(ctrl);
     ::TestHarness::setTestBrush(ctrl, snow);
     check(mode.toggleBucketMode() &&
-              ctrl.confirmBucketAt({5, 5, 7}, 0, nullptr, {}, nullptr, 4542),
+              ctrl.confirmBucketAt({5, 5, 7}, 0, {}, 4542),
           "Border at (5,5) must run border-only swap without jumping to (6,6)");
     check(map.getTile({5, 5, 7})->getItem(0)->getServerId() == 4737 &&
               map.getTile({6, 6, 7})->getGround()->getServerId() == 4526,
@@ -647,7 +647,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     map.getOrCreateTile({5, 5, 7})->addItemDirect(std::make_unique<Item>(4542));
     g2->emplaceGround(101, nullptr);
     g2->addItemDirect(std::make_unique<Item>(4542));
-    check(ctrl.confirmBucketAt({5, 5, 7}, 0, nullptr, {}, nullptr, 4542) &&
+    check(ctrl.confirmBucketAt({5, 5, 7}, 0, {}, 4542) &&
               map.getTile({5, 5, 7})->getItem(0)->getServerId() == 4737 &&
               map.getTile({6, 6, 7})->getItem(0)->getServerId() == 4542,
           "Border-only BFS must NOT leak diagonally across wall corner");
@@ -673,7 +673,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     AppLogic::CanvasModeCoordinator mode(ctrl);
     ::TestHarness::setTestBrush(ctrl, grass);
     check(mode.toggleBucketMode(), "Enter grass Bucket");
-    check(!ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, {}, nullptr, 4542) &&
+    check(!ctrl.confirmBucketAt({3, 3, 7}, 0, {}, 4542) &&
               solo->getItem(0)->getServerId() == 4542,
           "Holding grass on its own shared-template border must be a no-op");
 
@@ -683,7 +683,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     map.getOrCreateTile({7, 7, 7})->emplaceGround(293, nullptr);
     map.getOrCreateTile({8, 7, 7})->emplaceGround(4526, nullptr);
     ::TestHarness::setTestBrush(ctrl, sand);
-    check(ctrl.confirmBucketAt({8, 8, 7}, 0, nullptr, {}, nullptr, 4542) &&
+    check(ctrl.confirmBucketAt({8, 8, 7}, 0, {}, 4542) &&
               map.getTile({8, 7, 7})->getGround()->getServerId() == 231 &&
               map.getTile({7, 7, 7})->getGround()->getServerId() == 293,
           "Cardinal grass neighbor must beat diagonal grass pitfall neighbor");

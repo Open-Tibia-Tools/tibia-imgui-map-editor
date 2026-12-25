@@ -75,7 +75,7 @@ inline void runAll(const fs::path &tmp) {
 
     std::vector<uint16_t> ids;
     for (const auto &entry : ts->getEntries()) {
-      if (const auto *b = Tileset::getBrush(entry)) {
+      if (const auto *b = reg.getBrushById(Tileset::getBrushId(entry))) {
         if (const auto *rb = dynamic_cast<const RawBrush *>(b)) {
           ids.push_back(static_cast<uint16_t>(rb->getItemId()));
         }
@@ -193,7 +193,7 @@ inline void runAll(const fs::path &tmp) {
     Palette::PaletteRegistry palReg;
     MapEditor::IO::TilesetXmlReader tsReader(reg, tsReg);
     requireExtra(tsReader.loadTilesetFile(tsPath), "Unicode tileset load failed");
-    MapEditor::IO::PaletteXmlReader palReader(tsReg, palReg);
+    MapEditor::IO::PaletteXmlReader palReader(tsReg, palReg, &reg);
     requireExtra(palReader.load(palPath), "Unicode PaletteXmlReader load failed");
     const auto *pal = palReg.getPalette("UniPal");
     requireExtra(pal != nullptr && pal->getTilesetCount() == 1,
@@ -269,7 +269,8 @@ inline void runAll(const fs::path &tmp) {
     requireExtra(pending.size() == 4u,
                  "Expected 4 pending placeholders across A6Col and A6Norm");
     const size_t resolved =
-        MapEditor::IO::TilesetXmlReader::resolvePendingPlaceholders(pending, reg);
+        MapEditor::IO::TilesetXmlReader::resolvePendingPlaceholders(
+            pending, tsReg, reg);
     requireExtra(resolved == 4u && pending.empty(),
                  "resolvePendingPlaceholders must resolve all 4 placeholders");
     requireExtra(colOnlyPtr->hasCollection() && sharedPtr->hasCollection(),

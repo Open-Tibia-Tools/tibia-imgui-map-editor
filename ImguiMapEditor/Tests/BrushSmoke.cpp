@@ -185,7 +185,8 @@ int main() {
           continue;
         }
 
-        const auto *brush = MapEditor::Domain::Tileset::getBrush(entry);
+        const auto brushId = MapEditor::Domain::Tileset::getBrushId(entry);
+        const auto *brush = registry.getBrushById(brushId);
         require(brush != nullptr, "tileset brush entry was null after load");
         [[maybe_unused]] const auto brushType = brush->getType();
         [[maybe_unused]] const auto &brushName = brush->getName();
@@ -272,9 +273,12 @@ int main() {
       require(MapEditor::Domain::Tileset::isBrush(
                   placeholderTileset->getEntries().front()),
               "placeholder tileset did not register a brush entry");
-      require(MapEditor::Domain::Tileset::getBrush(
-                      placeholderTileset->getEntries().front())
-                      ->getType() == MapEditor::Brushes::BrushType::Placeholder,
+      const auto *placeholderEntryBrush = placeholderRegistry.getBrushById(
+          MapEditor::Domain::Tileset::getBrushId(
+              placeholderTileset->getEntries().front()));
+      require(placeholderEntryBrush != nullptr &&
+                  placeholderEntryBrush->getType() ==
+                      MapEditor::Brushes::BrushType::Placeholder,
               "placeholder tileset entry was not a placeholder brush");
 
       auto deferredBrush = std::make_unique<MapEditor::Brushes::GroundBrush>(
@@ -287,8 +291,9 @@ int main() {
       require(placeholderReader.loadTilesetFile(resolveTriggerPath),
               "placeholder resolve trigger load failed");
 
-      const auto *resolvedBrush = MapEditor::Domain::Tileset::getBrush(
-          placeholderTileset->getEntries().front());
+      const auto *resolvedBrush = placeholderRegistry.getBrushById(
+          MapEditor::Domain::Tileset::getBrushId(
+              placeholderTileset->getEntries().front()));
       require(resolvedBrush != nullptr &&
                   resolvedBrush->getType() !=
                       MapEditor::Brushes::BrushType::Placeholder &&

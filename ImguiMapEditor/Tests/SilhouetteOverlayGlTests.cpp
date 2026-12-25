@@ -487,11 +487,23 @@ void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
         (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
             ? dl->CmdBuffer.Size - 1
             : dl->CmdBuffer.Size;
-    overlay.render(dl, &cd, nullptr, &spriteCache, tiles, {5, 5, 7},
-                   glm::vec2(5.0f, 5.0f), glm::vec2(0.0f, 0.0f),
-                   glm::vec2(512.0f, 512.0f), 1.0f,
-                   Services::Preview::PreviewStyle::Ghost, &map, nullptr, false,
-                   false, 7, 1u);
+    overlay.render(Presentation::PreviewRenderRequest{
+        .drawList = dl,
+        .clientData = &cd,
+        .spriteManager = nullptr,
+        .spriteCache = &spriteCache,
+        .tiles = &tiles,
+        .anchorWorldPos = {5, 5, 7},
+        .cameraPos = glm::vec2(5.0f, 5.0f),
+        .viewportPos = glm::vec2(0.0f, 0.0f),
+        .viewportSize = glm::vec2(512.0f, 512.0f),
+        .zoom = 1.0f,
+        .style = Services::Preview::PreviewStyle::Ghost,
+        .map = &map,
+        .currentFloor = 7,
+        .previewRevision = 1u,
+        .providerId = 1u,
+    });
     for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
       const ImDrawCmd &cmd = dl->CmdBuffer[i];
       if (cmd.UserCallback != nullptr || cmd.ElemCount == 0u) continue;
@@ -528,11 +540,23 @@ void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
           (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
               ? dl->CmdBuffer.Size - 1
               : dl->CmdBuffer.Size;
-      overlay.render(dl, &cd, &spriteMgr, &spriteCache, cTiles, {15, 15, 7},
-                     glm::vec2(15.0f, 15.0f), glm::vec2(0.0f, 0.0f),
-                     glm::vec2(512.0f, 512.0f), 1.0f,
-                     Services::Preview::PreviewStyle::Ghost, &map, nullptr,
-                     false, false, 7, rev);
+      overlay.render(Presentation::PreviewRenderRequest{
+          .drawList = dl,
+          .clientData = &cd,
+          .spriteManager = &spriteMgr,
+          .spriteCache = &spriteCache,
+          .tiles = &cTiles,
+          .anchorWorldPos = {15, 15, 7},
+          .cameraPos = glm::vec2(15.0f, 15.0f),
+          .viewportPos = glm::vec2(0.0f, 0.0f),
+          .viewportSize = glm::vec2(512.0f, 512.0f),
+          .zoom = 1.0f,
+          .style = Services::Preview::PreviewStyle::Ghost,
+          .map = &map,
+          .currentFloor = 7,
+          .previewRevision = rev,
+          .providerId = isNpc ? 2u : 3u,
+      });
       for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
         const ImDrawCmd &cmd = dl->CmdBuffer[i];
         if (cmd.UserCallback != nullptr || cmd.ElemCount == 0u) continue;
@@ -556,6 +580,144 @@ void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
           "GL error in PreviewOverlayDraw Layer-3 fluid & creature_is_npc test");
 }
 
+void testPreviewOverlayAtlasLayer3FluidOccluder(
+    const std::filesystem::path &shadersDir) {
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(128.0f, 128.0f));
+
+  auto src = std::make_shared<SolidSpriteSource>();
+  src->add(100, 90, 90, 90);    // Ground preview sprite
+  src->add(200, 10, 10, 10);    // Fluid index 0 (LIQUID_NONE)
+  src->add(201, 20, 20, 220);   // Fluid index 1 (LIQUID_WATER)
+  src->add(202, 220, 20, 20);   // Fluid index 2 (LIQUID_BLOOD)
+  src->add(203, 140, 80, 20);
+  src->add(204, 20, 200, 20);
+  src->add(205, 220, 220, 20);
+  src->add(206, 240, 240, 240);
+  src->add(207, 180, 20, 200);
+
+  Services::ClientDataService cd;
+  Domain::ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = Domain::ItemGroup::Ground;
+  groundDef.sprite_ids = {100};
+
+  Domain::ItemDefinition fluidOnTop{};
+  fluidOnTop.server_id = 500;
+  fluidOnTop.client_id = 500;
+  fluidOnTop.group = Domain::ItemGroup::Fluid;
+  fluidOnTop.flags = Domain::ItemFlag::OnTop;
+  fluidOnTop.pattern_x = 4;
+  fluidOnTop.pattern_y = 2;
+  fluidOnTop.draw_offset_x = 8;
+  fluidOnTop.draw_offset_y = 8;
+  fluidOnTop.sprite_ids = {200, 201, 202, 203, 204, 205, 206, 207};
+  cd.getMutableItemDefinitionStore().setItems({groundDef, fluidOnTop});
+
+  Services::SpriteManager spriteMgr(src, true);
+  require(spriteMgr.initializeAsync(1), "SpriteManager::initializeAsync failed");
+  require(spriteMgr.preloadSprite(100) != nullptr &&
+              spriteMgr.preloadSprite(200) != nullptr &&
+              spriteMgr.preloadSprite(202) != nullptr,
+          "Failed to preload fluid occluder sprites into SpriteManager atlas");
+  spriteMgr.syncLUTWithAtlas();
+
+  Domain::ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  auto *occTile = map.getOrCreateTile({6, 6, 7});
+  auto fluidItem = std::make_unique<Domain::Item>(500, Domain::LIQUID_BLOOD);
+  fluidItem->setType(cd.getItemTypeByServerId(500));
+  occTile->addItemDirect(std::move(fluidItem));
+
+  Rendering::OverlaySpriteCache spriteCache(src);
+  Presentation::PreviewOverlay overlay;
+  overlay.setShaderDirectory(shadersDir);
+
+  std::vector<Services::Preview::PreviewTileData> tiles;
+  Services::Preview::PreviewTileData prevTile(0, 0, 0);
+  prevTile.addItem(100);
+  tiles.push_back(std::move(prevTile));
+
+  // Issue two atlas preview renders in the SAME ImGui frame to simultaneously
+  // verify Layer-3 explicit_subtype fluid occlusion on the GPU atlas path and
+  // deque-backed ImDrawList callback payload stability across multiple calls.
+  TestHarness::runImGuiFrame([&] {
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    overlay.render(Presentation::PreviewRenderRequest{
+        .drawList = dl,
+        .clientData = &cd,
+        .spriteManager = &spriteMgr,
+        .spriteCache = &spriteCache,
+        .tiles = &tiles,
+        .anchorWorldPos = {5, 5, 7},
+        .cameraPos = glm::vec2(5.0f, 5.0f),
+        .viewportPos = glm::vec2(0.0f, 0.0f),
+        .viewportSize = glm::vec2(128.0f, 128.0f),
+        .zoom = 1.0f,
+        .style = Services::Preview::PreviewStyle::Ghost,
+        .map = &map,
+        .currentFloor = 7,
+        .previewRevision = 10u,
+        .providerId = 4u,
+    });
+    overlay.render(Presentation::PreviewRenderRequest{
+        .drawList = dl,
+        .clientData = &cd,
+        .spriteManager = &spriteMgr,
+        .spriteCache = &spriteCache,
+        .tiles = &tiles,
+        .anchorWorldPos = {5, 5, 7},
+        .cameraPos = glm::vec2(7.0f, 5.0f),
+        .viewportPos = glm::vec2(0.0f, 0.0f),
+        .viewportSize = glm::vec2(128.0f, 128.0f),
+        .zoom = 1.0f,
+        .style = Services::Preview::PreviewStyle::Ghost,
+        .map = &map,
+        .currentFloor = 7,
+        .previewRevision = 10u,
+        .providerId = 4u,
+    });
+  });
+
+  OffscreenFbo fbo(128, 128);
+  fbo.clear(0.0f, 0.0f, 0.0f, 1.0f);
+  ImDrawData *dd = ImGui::GetDrawData();
+  require(dd != nullptr, "Expected ImDrawData after ImGui::Render()");
+  size_t atlasCallbacks = 0;
+  for (int i = 0; i < dd->CmdListsCount; ++i) {
+    const ImDrawList *cmdList = dd->CmdLists[i];
+    for (int j = 0; j < cmdList->CmdBuffer.Size; ++j) {
+      const ImDrawCmd &cmd = cmdList->CmdBuffer[j];
+      if (cmd.UserCallback != nullptr &&
+          cmd.UserCallback != ImDrawCallback_ResetRenderState) {
+        cmd.UserCallback(cmdList, &cmd);
+        ++atlasCallbacks;
+      }
+    }
+  }
+  require(atlasCallbacks >= 2u,
+          "Expected >= 2 GPU atlas callbacks for two PreviewOverlay::render calls");
+  require(glGetError() == GL_NO_ERROR,
+          "GL error after executing PreviewOverlayAtlasRenderer callbacks");
+
+  const auto px = fbo.readRgba();
+  auto sampleTop = [&](int x, int y_top) {
+    const int y_gl = 127 - y_top;
+    const size_t idx = (static_cast<size_t>(y_gl) * 128u + x) * 4u;
+    return std::array<uint8_t, 4>{px[idx], px[idx + 1], px[idx + 2], px[idx + 3]};
+  };
+  // Call 1 places tile (5,5) at [64..96, 64..96]; SE fluid occluder overlaps [88..96, 88..96].
+  const auto occ1 = sampleTop(92, 92);
+  require(occ1[0] > 180u && occ1[1] < 50u && occ1[2] < 50u,
+          "Atlas Layer-3 OnTop fluid occluder must render LIQUID_BLOOD (red), got " +
+              std::to_string(occ1[0]) + "," + std::to_string(occ1[1]) + "," +
+              std::to_string(occ1[2]));
+  // Call 2 shifts camera +2 tiles right -> tile (5,5) at [0..32, 64..96], occluder at [24..32, 88..96].
+  const auto occ2 = sampleTop(28, 92);
+  require(occ2[0] > 180u && occ2[1] < 50u && occ2[2] < 50u,
+          "Second PreviewOverlay::render in same ImGui frame must keep intact callback payload");
+}
+
 } // namespace
 
 int main() {
@@ -567,6 +729,7 @@ int main() {
     testSilhouetteOverlayRendererWithSampler(shadersDir);
     testOverlayAtlasBatchAndTerrainSelectionParity(shadersDir);
     testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(shadersDir);
+    testPreviewOverlayAtlasLayer3FluidOccluder(shadersDir);
     std::cout << "SilhouetteOverlayGlTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

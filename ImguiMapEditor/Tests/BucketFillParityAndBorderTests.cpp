@@ -168,7 +168,7 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
     ::TestHarness::setTestBrush(ctrl, g2p);
     check(mode.toggleBucketMode(), "Enter Ground Bucket");
     const Position mask[1] = {{2, 2, 7}};
-    check(!ctrl.confirmBucketAt({8, 8, 7}, 0, nullptr, mask),
+    check(!ctrl.confirmBucketAt({8, 8, 7}, 0, mask),
           "Outside explicit mask click must return false");
     const auto liveSel = sel.getPositions();
     Map::Fill::BucketRegionResult liveRes;
@@ -384,12 +384,12 @@ void testGroundBucketBorderChainingAndShoreline() {
           "Undo must restore sea tile");
 
     ::TestHarness::setTestBrush(ctrl, sand);
-    check(ctrl.confirmBucketAt({4, 4, 7}, 0, nullptr, {}, nullptr, 4650) &&
+    check(ctrl.confirmBucketAt({4, 4, 7}, 0, {}, 4650) &&
               map.getTile({4, 3, 7})->getGround()->getServerId() == 231 &&
               map.getTile({4, 4, 7})->getGround()->getServerId() == 4526,
           "Pixel-Perfect hoveredItemId=4650 with sand must replace sea only");
     check(!hist.undo(&map).empty(), "Undo sand-on-sea");
-    check(ctrl.confirmBucketAt({4, 4, 7}, 0, nullptr, {}, nullptr, 0) &&
+    check(ctrl.confirmBucketAt({4, 4, 7}, 0, {}, 0) &&
               map.getTile({4, 4, 7})->getGround()->getServerId() == 231 &&
               map.getTile({5, 4, 7})->getGround()->getServerId() == 231 &&
               map.getTile({4, 3, 7})->getGround()->getServerId() == 4608,
@@ -472,7 +472,7 @@ void testGroundBucketBorderChainingAndShoreline() {
               swapRes.badge_accent_argb == 0xFFFFC857u &&
               swapRes.badge_text.find("Border Swap") != std::string::npos,
           "Pure border strip with snow brush must show Border Swap badge");
-    check(ctrl.confirmBucketAt({4, 5, 7}, 0, nullptr, {}, nullptr, 4544),
+    check(ctrl.confirmBucketAt({4, 5, 7}, 0, {}, 4544).applied,
           "Border-only swap must apply");
     check(map.getTile({2, 5, 7})->getGround()->getServerId() == 101 &&
               map.getTile({2, 5, 7})->getItem(0)->getServerId() == 4737 &&
@@ -504,7 +504,7 @@ void testGroundBucketBorderChainingAndShoreline() {
               clearRes.badge_accent_argb == 0xFFFF6E6Eu &&
               clearRes.badge_text.find("Clear Borders") != std::string::npos,
           "Pure border strip on matching earth ground must show Clear Borders");
-    check(ctrl.confirmBucketAt({4, 5, 7}, 0, nullptr, {}, nullptr, 4544) &&
+    check(ctrl.confirmBucketAt({4, 5, 7}, 0, {}, 4544) &&
               map.getTile({2, 5, 7})->getItemCount() == 0 &&
               map.getTile({3, 5, 7})->getItemCount() == 0 &&
               map.getTile({4, 5, 7})->getItemCount() == 0 &&

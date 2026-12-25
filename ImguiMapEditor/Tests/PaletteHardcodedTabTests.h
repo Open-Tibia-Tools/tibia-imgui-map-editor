@@ -103,7 +103,7 @@ inline void testMultiWindowSavePrecedence() {
   pwm.initialize(nullptr, nullptr, &bc, tilesetReg, paletteReg, &appSettings,
                  &reg);
 
-  SessionWiringService::handleTabSessionSwitch(nullptr, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(nullptr, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
 
   const uint32_t w1Id = pwm.createNewPaletteWindow("hardcoded:house");
@@ -125,14 +125,14 @@ inline void testMultiWindowSavePrecedence() {
   w2->setVisible(false);
   mode.resetMapScopedBrushState();
   mode.setBaseTool(Core::CanvasBaseTool::Select);
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(sessionA.getMapBrushState().house_id == 2,
                "Closed MRU palette window overwrote visible window house selection");
 
   // 2) Visible MRU window showing dynamic "Terrain" (inactive HousePaletteView)
   //    must NOT overwrite visible w1 actively displaying hardcoded:house.
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   w2->setVisible(true);
   pwm.showOrFocusPalette("Terrain");
@@ -144,20 +144,20 @@ inline void testMultiWindowSavePrecedence() {
   w2->restoreMapSessionState(sHouse1, sessionA.getMap());
   mode.resetMapScopedBrushState();
   mode.setBaseTool(Core::CanvasBaseTool::Select);
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(sessionA.getMapBrushState().house_id == 2,
                "Inactive hidden palette inside MRU window overwrote displayed palette");
 
   // 3) Visible MRU window actively displaying hardcoded:house beats non-MRU w1.
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   w2->selectHardcodedPalette("house");
   w1->restoreMapSessionState(sHouse2, sessionA.getMap());
   w2->restoreMapSessionState(sHouse1, sessionA.getMap());
   mode.resetMapScopedBrushState();
   mode.setBaseTool(Core::CanvasBaseTool::Select);
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(sessionA.getMapBrushState().house_id == 1,
                "Visible MRU window displaying House should take precedence");
@@ -191,7 +191,7 @@ inline void testTabSwitchEndToEnd() {
                  &reg);
   pwm.createNewPaletteWindow("hardcoded:house");
 
-  SessionWiringService::handleTabSessionSwitch(nullptr, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(nullptr, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
 
   // Seed Map A entity palettes + active HouseBrush #1.
@@ -205,14 +205,14 @@ inline void testTabSwitchEndToEnd() {
   ::TestHarness::setTestBrush(bc, bc.getHouseBrush());
 
   // Switch A -> B: dead id=0 HouseBrush cleared + Space restore scrubbed.
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(!bc.hasBrush() && bc.getHouseBrush()->getHouseId() == 0 &&
                    !mode.toggleSelectionTool() && !bc.hasBrush(),
                "Switching to fresh Map B must clear HouseBrush and Space restore");
 
   // Switch B -> A: HouseBrush #1 and entity palettes restore.
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getHouseBrush()) &&
                    bc.getHouseBrush()->getHouseId() == 1,
@@ -226,14 +226,14 @@ inline void testTabSwitchEndToEnd() {
   // HouseExit mode across tabs A -> B -> A.
   bc.getHouseExitBrush()->setHouseId(1);
   ::TestHarness::setTestBrush(bc, bc.getHouseExitBrush());
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(sessionA.getMapBrushState().house_exit_mode &&
                    sessionA.getMapBrushState().active_brush ==
                        Domain::ActiveMapScopedBrush::HouseExit &&
                    !bc.hasBrush() && bc.getHouseExitBrush()->getHouseId() == 0,
                "HouseExit must save on A and clear on fresh Map B");
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getHouseExitBrush()) &&
                    bc.getHouseExitBrush()->getHouseId() == 1,
@@ -244,10 +244,10 @@ inline void testTabSwitchEndToEnd() {
                "HousePaletteView must restore house_exit_mode on Map A");
 
   // Deleted house on Map A must not restore stale ID or brush.
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   sessionA.getMap()->removeHouse(1);
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(!bc.hasBrush() && bc.getHouseBrush()->getHouseId() == 0 &&
                    bc.getHouseExitBrush()->getHouseId() == 0,
@@ -265,14 +265,14 @@ inline void testTabSwitchEndToEnd() {
   bc.getWaypointBrush()->setWaypointName("wpA");
   ::TestHarness::setTestBrush(bc, bc.getWaypointBrush());
   ::TestHarness::setTestBrush(bc, bc.getPZBrush());
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getPZBrush()) &&
                    mode.toggleSelectionTool() && !bc.hasBrush() &&
                    mode.toggleSelectionTool() &&
                    bc.isCurrentBrush(bc.getPZBrush()),
                "FlagBrush must stay active on Map B and round-trip via Space toggle");
-  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionB, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getPZBrush()) &&
                    bc.getHouseBrush()->getHouseId() == 2,
@@ -281,32 +281,32 @@ inline void testTabSwitchEndToEnd() {
   // Canary -> TFS -> Canary zones + TFS Erase (0) preservation.
   bc.getZoneBrush()->setZoneId(7, "BossA");
   ::TestHarness::setTestBrush(bc, bc.getZoneBrush());
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionC, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionC, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(!bc.hasBrush(),
                "Canary ZoneBrush must clear when switching to fresh TFS map");
   bc.getZoneBrush()->setZoneId(0, "Clear Zones");
   ::TestHarness::setTestBrush(bc, bc.getZoneBrush());
-  SessionWiringService::handleTabSessionSwitch(&sessionC, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionC, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getZoneBrush()) &&
                    bc.getZoneBrush()->getZoneId() == 7,
                "Switching TFS -> Canary must restore Canary ZoneBrush #7");
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionC, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionC, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(bc.isCurrentBrush(bc.getZoneBrush()) &&
                    bc.getZoneBrush()->getZoneId() == 0,
                "Switching Canary -> TFS must preserve TFS Erase (0) ZoneBrush");
 
   // TownTempleBrush active during tab switch: clean cancel + no stale return.
-  SessionWiringService::handleTabSessionSwitch(&sessionC, &sessionA, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionC, &sessionA, &bc, mode,
                                                &pwm, nullptr, nullptr);
   ::TestHarness::setTestBrush(bc, bc.getPZBrush());
   bool pickCancelled = false;
   bc.getTownTempleBrush()->beginPickMode(
       [](const Domain::Position &) {}, [&]() { pickCancelled = true; });
   ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
-  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, &mode,
+  SessionWiringService::handleTabSessionSwitch(&sessionA, &sessionB, &bc, mode,
                                                &pwm, nullptr, nullptr);
   requireCheck(pickCancelled && !bc.hasBrush() &&
                    bc.getTownTempleBrush()->getTownId() == 0 &&

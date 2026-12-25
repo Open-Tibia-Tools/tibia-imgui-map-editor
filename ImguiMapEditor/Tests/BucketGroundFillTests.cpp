@@ -64,10 +64,8 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
     AppLogic::CanvasModeCoordinator mode(ctrl);
     ::TestHarness::setTestBrush(ctrl, g2p);
     check(mode.toggleBucketMode(), "Enter Bucket for 80x80 uncapped test");
-    bool capped = true;
-    std::string capWarning;
-    check(ctrl.confirmBucketAt({40, 40, 7}, 0, &capped, {}, &capWarning) &&
-              !capped && capWarning.empty() &&
+    const auto fill80 = ctrl.confirmBucketAt({40, 40, 7});
+    check(fill80 && !fill80.capped && fill80.capWarning.empty() &&
               map.getTile({0, 0, 7})->getGround()->getServerId() == 101 &&
               map.getTile({79, 79, 7})->getGround()->getServerId() == 101,
           "80x80 ground fill must succeed completely uncapped");
@@ -140,7 +138,7 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
               cache.region.source_surface_brush == c1p,
           "Stacked carpet hover move must rebuild for top brush on B");
     const Position outsideMask[1] = {{6, 6, 7}};
-    check(!ctrl.confirmBucketAt({3, 2, 7}, Modifiers::Ctrl, nullptr, outsideMask),
+    check(!ctrl.confirmBucketAt({3, 2, 7}, Modifiers::Ctrl, outsideMask),
           "Click outside explicit mask must fail");
     check(ctrl.isIgnoringBucketCtrlUntilReleased() &&
               (ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
@@ -286,7 +284,8 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
             map.getTile({4, 4, 7})->getGround()->getServerId() == 100,
         "Moving from Room A floor onto door must replan, block, and no-op");
 
-  check(ctrl.confirmBucketAt({4, 4, 7}), "Apply room-constrained Room A fill");
+  check(ctrl.confirmBucketAt({4, 4, 7}).applied,
+        "Apply room-constrained Room A fill");
   for (int32_t y = 3; y <= 5; ++y) {
     for (int32_t x = 3; x <= 5; ++x) {
       check(map.getTile({x, y, 7})->getGround()->getServerId() == 300,
@@ -323,7 +322,8 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
     rw->setType(&rawWallType);
     map.getTile({4, y, 7})->addItemDirect(std::move(rw));
   }
-  check(ctrl.confirmBucketAt({3, 4, 7}), "Apply fill left of raw wall");
+  check(ctrl.confirmBucketAt({3, 4, 7}).applied,
+        "Apply fill left of raw wall");
   check(map.getTile({3, 4, 7})->getGround()->getServerId() == 300 &&
             map.getTile({4, 4, 7})->getGround()->getServerId() == 300 &&
             map.getTile({5, 4, 7})->getGround()->getServerId() == 100,
@@ -338,7 +338,7 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
   check(rShift.valid &&
             rShift.badge_text.find("Fill (All)") != std::string::npos,
         "Shift modifier must switch badge to Fill (All)");
-  check(ctrl.confirmBucketAt({4, 4, 7}, Modifiers::Shift),
+  check(ctrl.confirmBucketAt({4, 4, 7}, Modifiers::Shift).applied,
         "Shift-confirm must fill across Room A and Room B");
   check(map.getTile({4, 4, 7})->getGround()->getServerId() == 300 &&
             map.getTile({8, 4, 7})->getGround()->getServerId() == 300 &&
@@ -388,10 +388,8 @@ void testLargeGroundFillAndEmptyCap() {
             bigRes.tiles.size() == 16384 && bigRes.is_ground_like,
         "128x128 Ground Bucket preview must be uncapped (16,384 tiles)");
 
-  bool capped = true;
-  std::string capWarning;
-  check(ctrl.confirmBucketAt({64, 64, 7}, 0, &capped, {}, &capWarning) &&
-            !capped && capWarning.empty(),
+  const auto bigFill = ctrl.confirmBucketAt({64, 64, 7});
+  check(bigFill && !bigFill.capped && bigFill.capWarning.empty(),
         "128x128 confirmBucketAt must succeed uncapped");
   check(map.getTile({0, 0, 7})->getGround()->getServerId() == 200 &&
             map.getTile({127, 127, 7})->getGround()->getServerId() == 200,
@@ -410,10 +408,9 @@ void testLargeGroundFillAndEmptyCap() {
   ctrl.initialize(&emptyMap, &emptyHist, nullptr);
   ::TestHarness::setTestBrush(ctrl, dst);
   check(mode.toggleBucketMode(), "Enter Bucket on empty 140x140 map");
-  bool emptyCapped = false;
-  std::string emptyWarning;
-  check(ctrl.confirmBucketAt({70, 70, 7}, 0, &emptyCapped, {}, &emptyWarning) &&
-            emptyCapped && emptyWarning.find("16,384-tile") != std::string::npos,
+  const auto emptyFill = ctrl.confirmBucketAt({70, 70, 7});
+  check(emptyFill && emptyFill.capped &&
+            emptyFill.capWarning.find("16,384-tile") != std::string::npos,
         "Empty-void fill on 140x140 map must cap at 16,384 tiles with warning");
 
   ChunkedMap stripMap;
@@ -425,11 +422,9 @@ void testLargeGroundFillAndEmptyCap() {
   ctrl.initialize(&stripMap, &stripHist, nullptr);
   ::TestHarness::setTestBrush(ctrl, dst);
   check(mode.toggleBucketMode(), "Enter Bucket on 512-radius strip");
-  bool radiusCapped = false;
-  std::string radiusWarning;
-  check(ctrl.confirmBucketAt({1, 2, 7}, 0, &radiusCapped, {}, &radiusWarning) &&
-            radiusCapped &&
-            radiusWarning.find("65,536 tiles / 512-tile radius") !=
+  const auto radiusFill = ctrl.confirmBucketAt({1, 2, 7});
+  check(radiusFill && radiusFill.capped &&
+            radiusFill.capWarning.find("65,536 tiles / 512-tile radius") !=
                 std::string::npos,
         "512-tile radius cap must report both tile and radius limits");
 }

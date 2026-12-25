@@ -162,11 +162,11 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
     if (cat.buckets[i].type == BrushType::Border) {
       requireCheck(cat.buckets[i].displayName == "Borders",
                    "Border bucket must be named 'Borders'");
-      const auto &borderBrushes = cat.buckets[i].tileset->getBrushes();
-      requireCheck(borderBrushes.size() == 3 &&
-                       borderBrushes[0] == border2Ptr &&
-                       borderBrushes[1] == border10Ptr &&
-                       borderBrushes[2] == border100Ptr,
+      const auto borderIds = cat.buckets[i].tileset->getBrushIds();
+      requireCheck(borderIds.size() == 3 &&
+                       borderIds[0] == reg.getBrushId(border2Ptr) &&
+                       borderIds[1] == reg.getBrushId(border10Ptr) &&
+                       borderIds[2] == reg.getBrushId(border100Ptr),
                    "Borders bucket must sort strictly numerically (2 < 10 < 100)");
       continue;
     }
@@ -174,8 +174,8 @@ inline void testAllBrushesCatalogXmlOnlyAndStubFiltering() {
                  "Unexpected bucket order at index " + std::to_string(i));
     requireCheck(cat.buckets[i].tileset != nullptr &&
                      cat.buckets[i].tileset->size() == 1 &&
-                     cat.buckets[i].tileset->getBrushes()[0] ==
-                         expectedSingle[singleIdx].second,
+                     cat.buckets[i].tileset->getBrushIds()[0] ==
+                         reg.getBrushId(expectedSingle[singleIdx].second),
                  "Bucket content mismatch at index " + std::to_string(i));
     ++singleIdx;
   }
@@ -225,7 +225,8 @@ inline void testAllBrushesShowUnassignedFilter() {
                "Unassigned catalog totals mismatch");
   requireCheck(unassignedCat.buckets[0].type == BrushType::Ground &&
                    unassignedCat.buckets[0].tileset->size() == 1 &&
-                   unassignedCat.buckets[0].tileset->getBrushes()[0] == gOrphanPtr &&
+                   unassignedCat.buckets[0].tileset->getBrushIds()[0] ==
+                       reg.getBrushId(gOrphanPtr) &&
                    unassignedCat.buckets[0].unassignedCount == 1,
                "Ground unassigned filter should keep only orphan grass");
   requireCheck(unassignedCat.buckets[1].type == BrushType::Table &&
@@ -310,7 +311,7 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
 
   Domain::Tileset::TilesetRegistry tilesetReg;
   auto natureTs = std::make_unique<Domain::Tileset::Tileset>("Nature");
-  natureTs->addBrush(assignedPtr);
+  natureTs->addBrushId(reg.getBrushId(assignedPtr));
   Domain::Tileset::Tileset *naturePtr = natureTs.get();
   tilesetReg.registerTileset(std::move(natureTs));
 

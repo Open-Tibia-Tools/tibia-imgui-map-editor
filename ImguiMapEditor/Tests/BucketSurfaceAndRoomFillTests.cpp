@@ -90,7 +90,8 @@ void testRoomOverlayStrategies() {
             hRes) &&
             hRes.tiles.size() == 9,
         "HouseBucket must collect all 9 room tiles after houseId change");
-  check(ctrl.confirmBucketAt({4, 4, 7}), "HouseBucket confirm must succeed");
+  check(ctrl.confirmBucketAt({4, 4, 7}).applied,
+        "HouseBucket confirm must succeed");
   check(map.getTile({4, 4, 7})->getHouseId() == 42 &&
             map.getTile({2, 2, 7})->getHouseId() == 0 &&
             map.getTile({10, 4, 7})->getHouseId() == 0 &&
@@ -217,14 +218,15 @@ void testSurfaceStrategies() {
   const Position carpetMask[9] = {
       {3, 3, 7}, {4, 3, 7}, {5, 3, 7}, {3, 4, 7}, {4, 4, 7},
       {5, 4, 7}, {3, 5, 7}, {4, 5, 7}, {5, 5, 7}};
-  check(ctrl.confirmBucketAt({4, 4, 7}, 0, nullptr, carpetMask),
+  check(ctrl.confirmBucketAt({4, 4, 7}, 0, carpetMask).applied,
         "Selection-masked Carpet fill must succeed");
   check(carpetA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
         "Carpet A should fill masked interior");
   ::TestHarness::setTestBrush(ctrl, carpetB);
   check(ctrl.isBucketMode(),
         "Switching brush while in Bucket mode must stay in Bucket mode");
-  check(ctrl.confirmBucketAt({4, 4, 7}), "Carpet swap A -> B must succeed");
+  check(ctrl.confirmBucketAt({4, 4, 7}).applied,
+        "Carpet swap A -> B must succeed");
   check(carpetB->ownsItem(map.getTile({3, 3, 7})->getItem(0)) &&
             !carpetA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
         "Carpet B should replace Carpet A cleanly");
@@ -234,7 +236,7 @@ void testSurfaceStrategies() {
 
   ::TestHarness::setTestBrush(ctrl, tableA);
   const Position tableMask[2] = {{3, 4, 7}, {4, 4, 7}};
-  check(ctrl.confirmBucketAt({3, 4, 7}, 0, nullptr, tableMask),
+  check(ctrl.confirmBucketAt({3, 4, 7}, 0, tableMask).applied,
         "Table selection-masked fill must succeed");
   const auto *tTile = map.getTile({3, 4, 7});
   check(tableA->ownsItem(tTile->getItem(tTile->getItemCount() - 1)),
@@ -299,7 +301,8 @@ void testScatterAndEraserStrategies() {
             dRes) &&
             dRes.valid && dRes.tiles.size() == 25,
         "Doodad Bucket preview must collect all 25 room floor tiles");
-  check(ctrl.confirmBucketAt({5, 5, 7}), "Doodad scatter apply must succeed");
+  check(ctrl.confirmBucketAt({5, 5, 7}).applied,
+        "Doodad scatter apply must succeed");
   size_t placed = 0;
   for (const auto &p : dRes.tiles) {
     if (doodad->tileHasOwnItem(map.getTile(p))) {
@@ -377,7 +380,7 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
               rB.valid && rB.erase_mode && !rB.super_erase &&
               rB.total_matched_count == 2 && rB.source_match_item_id == 5555,
           "Eraser preview on B must switch target to top sword 5555");
-    check(ctrl.confirmBucketAt({2, 2, 7}), "Confirm Eraser at A");
+    check(ctrl.confirmBucketAt({2, 2, 7}).applied, "Confirm Eraser at A");
     check(a->getItemCount() == 1 && a->getItem(0)->getServerId() == 5555 &&
               b->getItemCount() == 1 && b->getItem(0)->getServerId() == 5555,
           "Non-masked Eraser fill must erase only matched 6666 item");
@@ -414,7 +417,7 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
     AppLogic::CanvasModeCoordinator mode(ctrl);
     ::TestHarness::setTestBrush(ctrl, d);
     check(mode.toggleBucketMode(), "Enter Doodad Bucket");
-    check(ctrl.confirmBucketAt({4, 4, 7}, Modifiers::Ctrl),
+    check(ctrl.confirmBucketAt({4, 4, 7}, Modifiers::Ctrl).applied,
           "Doodad Ctrl-erase must succeed");
     for (int32_t y = 2; y <= 6; ++y) {
       for (int32_t x = 2; x <= 6; ++x) {

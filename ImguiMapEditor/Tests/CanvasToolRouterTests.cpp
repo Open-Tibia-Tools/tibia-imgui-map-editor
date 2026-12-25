@@ -217,7 +217,8 @@ void testStyleASelectionMaskAndContextMenuFill() {
   check(pvIn && pvIn->valid && !pvIn->outside_selection_mask &&
             pvIn->total_matched_count == 3,
         "Hovering inside live mask must preview exactly 3 masked tiles");
-  check(ctrl.confirmBucketAt({2, 5, 7}), "Confirm inside mask must succeed");
+  check(ctrl.confirmBucketAt({2, 5, 7}).applied,
+        "Confirm inside mask must succeed");
   check(map.getTile({2, 5, 7})->getGround()->getServerId() == 201 &&
             map.getTile({3, 5, 7})->getGround()->getServerId() == 201 &&
             map.getTile({3, 5, 6})->getGround()->getServerId() == 201 &&
@@ -251,7 +252,7 @@ void testStyleASelectionMaskAndContextMenuFill() {
             maskRes) &&
             maskRes.outside_selection_mask,
         "Explicit mask must flag outside_selection_mask when hovering outside");
-  check(!ctrl.confirmBucketAt({6, 5, 7}, 0, nullptr, explicitMask) &&
+  check(!ctrl.confirmBucketAt({6, 5, 7}, 0, explicitMask) &&
             map.getTile({6, 5, 7})->getGround()->getServerId() == 200,
         "Clicking outside explicit mask must be a safe no-op");
 
@@ -260,9 +261,8 @@ void testStyleASelectionMaskAndContextMenuFill() {
   check(ctrl.getActiveTool() == CanvasBaseTool::Select &&
             ctrl.getEffectiveBrushForFill() == dst,
         "getEffectiveBrushForFill must remember last brush in Select mode");
-  std::string summary;
-  check(ctrl.applyFillToSelection(selection.getPositions(), nullptr, &summary) &&
-            !summary.empty() &&
+  const auto fillSelRes = ctrl.applyFillToSelection(selection.getPositions());
+  check(fillSelRes && !fillSelRes.summary.empty() &&
             map.getTile({2, 5, 7})->getGround()->getServerId() == 201 &&
             map.getTile({3, 5, 6})->getGround()->getServerId() == 201 &&
             map.getTile({1, 5, 7})->getGround()->getServerId() == 200,
@@ -306,7 +306,7 @@ void testMultiFloorWallSwapSelectionMask() {
   check(mode.toggleBucketMode(), "Enter Bucket");
 
   const Position mask[2] = {{3, 3, 7}, {3, 3, 6}};
-  check(ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, mask),
+  check(ctrl.confirmBucketAt({3, 3, 7}, 0, mask).applied,
         "Multi-floor masked wall swap must succeed");
   check(dst->ownsItem(map.getTile({3, 3, 7})->getItem(0)) &&
             dst->ownsItem(map.getTile({3, 3, 6})->getItem(0)) &&

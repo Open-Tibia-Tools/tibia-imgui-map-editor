@@ -22,6 +22,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
+#include "Tests/TestBrushModeHelper.h"
 #include <memory>
 #include <stdexcept>
 

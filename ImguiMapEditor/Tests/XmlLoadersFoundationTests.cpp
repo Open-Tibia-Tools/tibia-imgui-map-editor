@@ -285,9 +285,10 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
   require(tReader.loadTilesetFile(inlineFile), "inline creature tileset load failed");
 
   auto *props = tilesets.getTilesetBySourceFile(fs::absolute(colFile));
-  require(props && !props->getBrushes().empty(), "Props tileset empty");
-  auto *resolved = props->getBrushes().front();
-  require(resolved->getType() == MapEditor::Brushes::BrushType::Creature,
+  require(props && !props->getBrushIds().empty(), "Props tileset empty");
+  auto *resolved = brushes.getBrushById(props->getBrushIds().front());
+  require(resolved != nullptr &&
+              resolved->getType() == MapEditor::Brushes::BrushType::Creature,
           "creature placeholder must prefer getBrushForCreature over same-named doodad");
   require(resolved->hasCollection(),
           "tilesets/collections/ must mark brush as collection");
@@ -298,7 +299,7 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
               merchant->getPreviewDescriptor().outfit.lookItem == 2148,
           "inline creature must preserve isNpc, lookitem, and creature binding");
 
-  MapEditor::IO::PaletteXmlReader pReader(tilesets, palettes);
+  MapEditor::IO::PaletteXmlReader pReader(tilesets, palettes, &brushes);
   require(pReader.load(palFile), "palette load failed");
   require(merchant->hasCollection(),
           "Collection palette must mark contained brushes with setCollection()");

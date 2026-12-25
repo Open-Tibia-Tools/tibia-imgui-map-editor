@@ -240,11 +240,13 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
                   mossy2->getAlternativeCount() == 1,
               "1098 duplicate 'mossy stone' must split into two single-alt doodad brushes");
       bool mossy2Adjacent = false;
+      const auto mossy1Id = brushes.getBrushId(mossy1);
+      const auto mossy2Id = brushes.getBrushId(mossy2);
       for (const auto &ts : tilesets.getAllTilesets()) {
         if (!ts) continue;
-        const auto &tsBrushes = ts->getBrushes();
-        for (size_t bi = 0; bi + 1 < tsBrushes.size(); ++bi) {
-          if (tsBrushes[bi] == mossy1 && tsBrushes[bi + 1] == mossy2) {
+        const auto tsBrushIds = ts->getBrushIds();
+        for (size_t bi = 0; bi + 1 < tsBrushIds.size(); ++bi) {
+          if (tsBrushIds[bi] == mossy1Id && tsBrushIds[bi + 1] == mossy2Id) {
             mossy2Adjacent = true;
           }
         }
@@ -257,9 +259,7 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
         require(wallsTs != nullptr, "1098 tilesets/raw/Walls.xml missing");
         for (uint16_t id = 1202; id <= 1205; ++id) {
           auto *raw = brushes.getOrCreateRAWBrush(id);
-          const auto tsBrushes = wallsTs->getBrushes();
-          require(std::find(tsBrushes.begin(), tsBrushes.end(), raw) !=
-                      tsBrushes.end(),
+          require(wallsTs->containsBrushId(brushes.getBrushId(raw)),
                   "1098 raw/Walls.xml missing normalized range item " +
                       std::to_string(id));
         }
@@ -269,9 +269,7 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
                 "1098 tilesets/items_and_raw/Trinkets.xml missing");
         for (uint16_t id = 2041; id <= 2049; ++id) {
           auto *raw = brushes.getOrCreateRAWBrush(id);
-          const auto tsBrushes = trinketsTs->getBrushes();
-          require(std::find(tsBrushes.begin(), tsBrushes.end(), raw) !=
-                      tsBrushes.end(),
+          require(trinketsTs->containsBrushId(brushes.getBrushId(raw)),
                   "1098 items_and_raw/Trinkets.xml missing fixed range item " +
                       std::to_string(id));
         }
@@ -571,7 +569,7 @@ void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
             "1525-CrystalServer 'Monsters' tileset missing or empty");
     size_t npcBrushCount = 0;
     for (const auto &entry : npcsTs->getEntries()) {
-      if (const auto *b = Tileset::getBrush(entry)) {
+      if (const auto *b = brushes.getBrushById(Tileset::getBrushId(entry))) {
         if (const auto *cb = dynamic_cast<const CreatureBrush *>(b)) {
           require(cb->isNpc(),
                   "1525-CrystalServer NPCs tileset entry must resolve to an NPC CreatureBrush: " +
@@ -582,7 +580,7 @@ void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
     }
     size_t monBrushCount = 0;
     for (const auto &entry : monsTs->getEntries()) {
-      if (const auto *b = Tileset::getBrush(entry)) {
+      if (const auto *b = brushes.getBrushById(Tileset::getBrushId(entry))) {
         if (const auto *cb = dynamic_cast<const CreatureBrush *>(b)) {
           require(!cb->isNpc(),
                   "1525-CrystalServer Monsters tileset entry must resolve to a monster CreatureBrush: " +

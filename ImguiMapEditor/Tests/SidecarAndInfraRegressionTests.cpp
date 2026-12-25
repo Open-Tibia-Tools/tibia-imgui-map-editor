@@ -433,10 +433,10 @@ void testAsciiStringUtils() {
           "endsWithInsensitive mismatch");
 
   std::array<char, 8> buf{};
-  std::string_view lowered;
-  require(toLowerAsciiInto("AbCd123", buf, lowered) && lowered == "abcd123",
+  const auto lowered = toLowerAsciiInto("AbCd123", buf);
+  require(lowered.has_value() && *lowered == "abcd123",
           "toLowerAsciiInto exact-fit failed");
-  require(!toLowerAsciiInto("TooLongString", buf, lowered) && lowered.empty(),
+  require(!toLowerAsciiInto("TooLongString", buf).has_value(),
           "toLowerAsciiInto must reject overflow cleanly");
 }
 

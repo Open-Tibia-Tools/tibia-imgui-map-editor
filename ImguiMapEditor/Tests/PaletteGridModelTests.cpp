@@ -206,18 +206,25 @@ void testFilterSortSeparatorsAndDragLock() {
   require(!matchesPaletteFilter(mStone, "10") && matchesPaletteFilter(mStone, "10*"),
           "Numeric token exact vs wildcard match failed");
 
+  BrushRegistry rawRegistry;
+  rawRegistry.registerExternalBrush(&bStone);
+  rawRegistry.registerExternalBrush(&bStoneWall);
+  rawRegistry.registerExternalBrush(&bCobble);
+  rawRegistry.registerExternalBrush(&bOakTable);
+
   Domain::Tileset::Tileset ts("Nature");
   ts.addSeparator("Section A");
-  ts.addBrush(&bCobble);
-  ts.addBrush(&bStoneWall);
+  ts.addBrushId(rawRegistry.getBrushId(&bCobble));
+  ts.addBrushId(rawRegistry.getBrushId(&bStoneWall));
   ts.addSeparator("Section B");
-  ts.addBrush(&bStone);
-  ts.addBrush(&bOakTable);
+  ts.addBrushId(rawRegistry.getBrushId(&bStone));
+  ts.addBrushId(rawRegistry.getBrushId(&bOakTable));
 
   PaletteGridModel model;
   PaletteGridInputs inputs;
   inputs.tileset = &ts;
   inputs.currentPaletteName = "RAW";
+  inputs.brushRegistry = &rawRegistry;
   inputs.clientData = &clientData;
 
   require(model.sync(inputs), "Initial sync must rebuild");
@@ -243,13 +250,17 @@ void testFilterSortSeparatorsAndDragLock() {
   GroundBrush gC("Alpha", 700, registry);
   GroundBrush gD("Alpha", 500, registry);
   IBrush *pA = &gA, *pB = &gB, *pC = &gC, *pD = &gD;
+  registry.registerExternalBrush(pA);
+  registry.registerExternalBrush(pB);
+  registry.registerExternalBrush(pC);
+  registry.registerExternalBrush(pD);
 
   Domain::Tileset::Tileset sortTs("SortTest");
   sortTs.addSeparator("Group");
-  sortTs.addBrush(pC);
-  sortTs.addBrush(pB);
-  sortTs.addBrush(pA);
-  sortTs.addBrush(pD);
+  sortTs.addBrushId(registry.getBrushId(pC));
+  sortTs.addBrushId(registry.getBrushId(pB));
+  sortTs.addBrushId(registry.getBrushId(pA));
+  sortTs.addBrushId(registry.getBrushId(pD));
 
   PaletteGridInputs sortIn;
   sortIn.tileset = &sortTs;
@@ -293,6 +304,7 @@ void testFilterSortSeparatorsAndDragLock() {
   crossIn.filterAll = true;
   crossIn.crossPaletteBrushes = cross;
   crossIn.crossPaletteVersion = 1;
+  crossIn.brushRegistry = &rawRegistry;
   crossIn.clientData = &clientData;
   model.sync(crossIn);
   require(!model.canDragReorder(), "filterAll must lock drag reorder");

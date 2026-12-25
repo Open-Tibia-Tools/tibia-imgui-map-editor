@@ -46,6 +46,19 @@ void testEntityPropertyServiceCreatureAndAba() {
   require(EntityPropertyService::isCreatureAlive(&map, pos, orcId),
           "isCreatureAlive must be true for live creature");
 
+  // Self-assignment must preserve live EntityInstanceToken; distinct copy resets it.
+  {
+    Creature *liveCreature = tile->getCreature();
+    const Creature &selfRef = *liveCreature;
+    *liveCreature = selfRef;
+    require(liveCreature->getInstanceId() == orcId &&
+                EntityPropertyService::isCreatureAlive(&map, pos, orcId),
+            "Creature self-assignment must preserve live instance_id");
+    const Creature copied = *liveCreature;
+    require(copied.getInstanceId() == 0u,
+            "Creature copy construction must reset instance_id to 0");
+  }
+
   const auto noOp = EntityPropertyService::applyCreatureProperties(
       map, &history, pos, orcId, {.spawn_time = 60, .direction = 2});
   require(!noOp.applied && !noOp.target_missing && !history.canUndo(),
@@ -106,6 +119,19 @@ void testEntityPropertyServiceSpawnAndAba() {
   require(spawnId != 0u, "Tile::setSpawn must stamp a non-zero instance_id");
   require(EntityPropertyService::isSpawnAlive(&map, pos, spawnId),
           "isSpawnAlive must be true for live spawn");
+
+  // Self-assignment must preserve live EntityInstanceToken; distinct copy resets it.
+  {
+    Spawn *liveSpawn = tile->getSpawn();
+    const Spawn &selfRef = *liveSpawn;
+    *liveSpawn = selfRef;
+    require(liveSpawn->getInstanceId() == spawnId &&
+                EntityPropertyService::isSpawnAlive(&map, pos, spawnId),
+            "Spawn self-assignment must preserve live instance_id");
+    const Spawn copied = *liveSpawn;
+    require(copied.getInstanceId() == 0u,
+            "Spawn copy construction must reset instance_id to 0");
+  }
 
   const auto noOp = EntityPropertyService::applySpawnProperties(
       map, &history, pos, spawnId, {.radius = 3, .npc_radius = 2});
@@ -179,8 +205,18 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   doorType.server_id = 1210;
   doorType.item_type = ItemTypeEnum::Door;
 
+  ItemType teleportType{};
+  teleportType.server_id = 1387;
+  teleportType.item_type = ItemTypeEnum::Teleport;
+
+  ItemType bookType{};
+  bookType.server_id = 1950;
+  bookType.group = ItemGroup::Writeable;
+  bookType.flags = ItemFlag::CanWriteText | ItemFlag::CanReadText;
+
   ItemDefinitionStore store;
-  store.setItems({stackType, fluidType, depotType, bagType, doorType});
+  store.setItems(
+      {stackType, fluidType, depotType, bagType, doorType, teleportType, bookType});
 
   const Position pos{5, 5, 7};
   auto *tile = map.getOrCreateTile(pos);
@@ -188,7 +224,6 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   auto stackItem = std::make_unique<Item>(2160);
   stackItem->setType(store.getItemTypeByServerId(2160));
   stackItem->setCount(10);
-  stackItem->setTeleportDestination(Position{100, 200, 7});
   tile->addItemDirect(std::move(stackItem));
   const uint64_t stackId = tile->getItem(0)->getInstanceId();
 
@@ -218,30 +253,43 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   tile->addItemDirect(std::move(doorItem));
   const uint64_t doorItemId = tile->getItem(4)->getInstanceId();
 
+  auto teleportItem = std::make_unique<Item>(1387);
+  teleportItem->setType(store.getItemTypeByServerId(1387));
+  teleportItem->setTeleportDestination(Position{100, 200, 7});
+  tile->addItemDirect(std::move(teleportItem));
+  const uint64_t teleportId = tile->getItem(5)->getInstanceId();
+
+  auto bookItem = std::make_unique<Item>(1950);
+  bookItem->setType(store.getItemTypeByServerId(1950));
+  tile->addItemDirect(std::move(bookItem));
+  const uint64_t bookId = tile->getItem(6)->getInstanceId();
+
   require(stackId != 0u && fluidId != 0u && depotId != 0u && bagId != 0u &&
-              childId != 0u && doorItemId != 0u,
+              childId != 0u && doorItemId != 0u && teleportId != 0u &&
+              bookId != 0u,
           "All tile items and container children must have non-zero instance_ids");
   require(EntityPropertyService::isItemAlive(&map, pos, stackId) &&
               EntityPropertyService::findItem(&map, pos, childId) != nullptr,
           "findItem/isItemAlive must locate top-level and nested container items");
 
-  // 1) No-op edit does not push undo history.
+  // 1) No-op edit does not push undo history (ignored type-gated fields also no-op).
   ItemPropertyEdit noOpEdit{};
   noOpEdit.count = 10;
+  noOpEdit.text = "Ignored on non-writable";
   noOpEdit.teleport_dest = Position{100, 200, 7};
   const auto noOpRes = EntityPropertyService::applyItemProperties(
       map, &history, pos, stackId, noOpEdit);
   require(!noOpRes.applied && !noOpRes.target_missing && !history.canUndo(),
-          "Unchanged item properties must be a no-op");
+          "Unchanged stackable item properties (with ignored non-applicable fields) must be a no-op");
 
-  // 2) Real valid edits across fields (non-door ignores door_id) + undo/redo.
+  // 2) Real valid edits on stackable item ignore door_id/text/teleport_dest + undo/redo.
   ItemPropertyEdit edit{};
   edit.action_id = 4200;
   edit.unique_id = 1234;
   edit.count = 37;
   edit.charges = 5;
   edit.tier = 3;
-  edit.text = "Hello Tibia";
+  edit.text = "Ignored on coin";
   edit.teleport_dest = Position{320, 410, 8};
   edit.door_id = 12;
   const auto editRes = EntityPropertyService::applyItemProperties(
@@ -250,61 +298,78 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   require(editRes.applied && !editRes.target_missing && edited != nullptr &&
               edited->getActionId() == 4200 && edited->getUniqueId() == 1234 &&
               edited->getCount() == 37 && edited->getCharges() == 5 &&
-              edited->getTier() == 3 && edited->getText() == "Hello Tibia" &&
-              edited->getTeleportDestination() != nullptr &&
-              *edited->getTeleportDestination() == Position{320, 410, 8} &&
+              edited->getTier() == 3 && edited->getText().empty() &&
+              edited->getTeleportDestination() == nullptr &&
               edited->getDoorId() == 0,
-          "applyItemProperties must persist edited fields and ignore door_id on non-door items");
+          "applyItemProperties must persist valid fields and ignore door_id/text/teleport_dest on non-applicable items");
 
   require(!history.undo(&map, &store).empty(),
           "Undo applyItemProperties failed");
   const Item *undone = tile->getItem(0);
-  require(undone->getActionId() == 0 && undone->getCount() == 10 &&
-              undone->getText().empty() &&
-              undone->getTeleportDestination() != nullptr &&
-              *undone->getTeleportDestination() == Position{100, 200, 7},
-          "Undo must restore previous item properties");
+  require(undone->getActionId() == 0 && undone->getCount() == 10,
+          "Undo must restore previous stackable item properties");
   require(!history.redo(&map, &store).empty() &&
               tile->getItem(0)->getActionId() == 4200 &&
               tile->getItem(0)->getCount() == 37,
-          "Redo must re-apply item properties");
+          "Redo must re-apply stackable item properties");
 
-  // 3) Negative teleport coords clamp instead of erasing; explicit (0,0,0) is valid; std::nullopt clears.
-  const uint64_t liveStackId = tile->getItem(0)->getInstanceId();
-  edit.teleport_dest = Position{-5, -10, -2};
+  // 3) Teleport item: valid edit, negative coord clamping, Z clamping, std::nullopt clear + undo/redo.
+  const uint64_t liveTpId = tile->getItem(5)->getInstanceId();
+  ItemPropertyEdit tpEdit{};
+  tpEdit.teleport_dest = Position{320, 410, 8};
+  const auto tpEditRes = EntityPropertyService::applyItemProperties(
+      map, &history, pos, liveTpId, tpEdit);
+  require(tpEditRes.applied && tile->getItem(5)->getTeleportDestination() != nullptr &&
+              *tile->getItem(5)->getTeleportDestination() == Position{320, 410, 8},
+          "applyItemProperties must update teleport_dest on teleport items");
+
+  tpEdit.teleport_dest = Position{-5, -10, -2};
   const auto clampTpRes = EntityPropertyService::applyItemProperties(
-      map, &history, pos, liveStackId, edit);
+      map, &history, pos, liveTpId, tpEdit);
   require(clampTpRes.applied &&
-              tile->getItem(0)->getTeleportDestination() != nullptr &&
-              *tile->getItem(0)->getTeleportDestination() ==
+              tile->getItem(5)->getTeleportDestination() != nullptr &&
+              *tile->getItem(5)->getTeleportDestination() ==
                   Position{0, 0, Config::Map::MIN_FLOOR},
           "Negative teleport coords must clamp to (0, 0, MIN_FLOOR) instead of clearing");
 
-  edit.teleport_dest = Position{12, 34, 99};
+  tpEdit.teleport_dest = Position{12, 34, 99};
   const auto clampZRes = EntityPropertyService::applyItemProperties(
-      map, &history, pos, liveStackId, edit);
+      map, &history, pos, liveTpId, tpEdit);
   require(clampZRes.applied &&
-              tile->getItem(0)->getTeleportDestination() != nullptr &&
-              *tile->getItem(0)->getTeleportDestination() ==
+              tile->getItem(5)->getTeleportDestination() != nullptr &&
+              *tile->getItem(5)->getTeleportDestination() ==
                   Position{12, 34, Config::Map::MAX_FLOOR},
           "Out-of-range teleport Z must clamp to MAX_FLOOR");
 
-  edit.teleport_dest = std::nullopt;
+  tpEdit.teleport_dest = std::nullopt;
   const auto clearTpRes = EntityPropertyService::applyItemProperties(
-      map, &history, pos, liveStackId, edit);
+      map, &history, pos, liveTpId, tpEdit);
   require(clearTpRes.applied && !clearTpRes.target_missing &&
-              tile->getItem(0)->getTeleportDestination() == nullptr,
+              tile->getItem(5)->getTeleportDestination() == nullptr,
           "applyItemProperties with teleport_dest == std::nullopt must clear teleport destination");
   require(!history.undo(&map, &store).empty() &&
-              tile->getItem(0)->getTeleportDestination() != nullptr &&
-              *tile->getItem(0)->getTeleportDestination() ==
+              tile->getItem(5)->getTeleportDestination() != nullptr &&
+              *tile->getItem(5)->getTeleportDestination() ==
                   Position{12, 34, Config::Map::MAX_FLOOR},
           "Undo clearing teleport destination must restore previous destination");
   require(!history.redo(&map, &store).empty() &&
-              tile->getItem(0)->getTeleportDestination() == nullptr,
+              tile->getItem(5)->getTeleportDestination() == nullptr,
           "Redo clearing teleport destination must remove destination again");
 
-  // 4) Fluid, depot, and door_id (door-only + clamp 0..255) mutations.
+  // 4) Writable book item text mutation + undo/redo.
+  const uint64_t liveBookId = tile->getItem(6)->getInstanceId();
+  const auto bookRes = EntityPropertyService::applyItemProperties(
+      map, &history, pos, liveBookId, {.text = "Hello Tibia"});
+  require(bookRes.applied && tile->getItem(6)->getText() == "Hello Tibia",
+          "applyItemProperties must persist text on writable items");
+  require(!history.undo(&map, &store).empty() &&
+              tile->getItem(6)->getText().empty(),
+          "Undo writable item text edit failed");
+  require(!history.redo(&map, &store).empty() &&
+              tile->getItem(6)->getText() == "Hello Tibia",
+          "Redo writable item text edit failed");
+
+  // 5) Fluid, depot, and door_id (door-only + clamp 0..255) mutations.
   const uint64_t liveFluidId = tile->getItem(1)->getInstanceId();
   const auto fluidRes = EntityPropertyService::applyItemProperties(
       map, &history, pos, liveFluidId, {.fluid_type = 5});
@@ -486,12 +551,18 @@ makeBagDialogOpenArgs(ChunkedMap &map, History::HistoryManager &history,
   }
   init.door_id = it->getDoorId();
 
+  const ItemType *type = it->getType();
   return UI::ItemPropertiesDialog::OpenArgs{
       .server_id = static_cast<uint16_t>(it->getServerId()),
-      .container_volume = 20,
-      .is_stackable = false,
-      .is_fluid = false,
-      .is_depot = false,
+      .container_volume = type ? type->volume : uint16_t{0},
+      .is_stackable = type != nullptr && type->isStackable(),
+      .is_fluid = type != nullptr &&
+                  (type->isFluidContainer() || type->isSplash()),
+      .is_depot = type != nullptr && type->isDepot(),
+      .is_door = type != nullptr && type->isDoor(),
+      .is_teleport = type != nullptr && type->isTeleport(),
+      .is_writable =
+          type != nullptr && (type->isWriteable() || type->isReadable()),
       .initial_values = std::move(init),
       .on_apply =
           [&map, &history, pos, id](const ItemPropertyEdit &edit) {
@@ -545,8 +616,6 @@ void testItemPropertiesDialogLifecycleAndContainerRemoval() {
   auto bag = std::make_unique<Item>(1988);
   bag->setType(store.getItemTypeByServerId(1988));
   bag->setActionId(100);
-  bag->setText("Initial");
-  bag->setTeleportDestination(Position{120, 130, 7});
   bag->addContainerItem(std::make_unique<Item>(2148));
   bag->addContainerItem(std::make_unique<Item>(2160));
   tile->addItemDirect(std::move(bag));
@@ -569,36 +638,20 @@ void testItemPropertiesDialogLifecycleAndContainerRemoval() {
   require(!dlg.isOpen() && savedCount == 0 && tile->getItem(0)->getActionId() == 100,
           "Closing ItemPropertiesDialog must discard edits");
 
-  // Real valid edit + negative teleport clamp + clearing teleport via std::nullopt + undo/redo.
+  // Bag action_id edit + undo/redo.
   openItemDlg(tile->getItem(0)->getInstanceId());
-  auto clampedDraft = dlg.getEditValues();
-  clampedDraft.teleport_dest = Position{-3, -7, -1};
-  dlg.setEditValues(clampedDraft);
-  const auto clampedRead = dlg.getEditValues();
-  require(clampedRead.teleport_dest.has_value() &&
-              *clampedRead.teleport_dest ==
-                  Position{0, 0, Config::Map::MIN_FLOOR},
-          "ItemPropertiesDialog must clamp negative teleport coords instead of clearing");
-
-  auto valid = dlg.getEditValues();
-  valid.action_id = 5500;
-  valid.text = "Backpack note";
-  valid.teleport_dest = std::nullopt;
-  dlg.setEditValues(valid);
-  require(dlg.onSave(), "ItemPropertiesDialog valid onSave() must return true");
-  require(tile->getItem(0)->getActionId() == 5500 &&
-              tile->getItem(0)->getText() == "Backpack note" &&
-              tile->getItem(0)->getTeleportDestination() == nullptr,
-          "ItemPropertiesDialog onSave() must persist edits and clear teleport");
+  auto validBag = dlg.getEditValues();
+  validBag.action_id = 5500;
+  dlg.setEditValues(validBag);
+  require(dlg.onSave() && tile->getItem(0)->getActionId() == 5500,
+          "ItemPropertiesDialog onSave() must persist bag action_id");
   require(!dlg.onSave(), "Unchanged ItemPropertiesDialog onSave() must be no-op");
   require(!history.undo(&map, &store).empty() &&
-              tile->getItem(0)->getActionId() == 100 &&
-              tile->getItem(0)->getTeleportDestination() != nullptr,
-          "Undo ItemPropertiesDialog edit failed");
+              tile->getItem(0)->getActionId() == 100,
+          "Undo ItemPropertiesDialog bag edit failed");
   require(!history.redo(&map, &store).empty() &&
-              tile->getItem(0)->getActionId() == 5500 &&
-              tile->getItem(0)->getTeleportDestination() == nullptr,
-          "Redo ItemPropertiesDialog edit failed");
+              tile->getItem(0)->getActionId() == 5500,
+          "Redo ItemPropertiesDialog bag edit failed");
 
   // Container item removal through dialog + undo/redo.
   openItemDlg(tile->getItem(0)->getInstanceId());
@@ -656,6 +709,7 @@ int main() {
     EntityPropertyBrowseTileTests::testBrowseTileEntityPropertyServiceOps();
     testCreatureAndSpawnPropertiesDialogs();
     testItemPropertiesDialogLifecycleAndContainerRemoval();
+    EntityPropertyBrowseTileTests::testItemPropertiesDialogTeleportAndLongText();
     std::cout << "EntityPropertyAndDialogTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

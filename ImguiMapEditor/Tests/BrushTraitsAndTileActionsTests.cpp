@@ -34,6 +34,7 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/RawBrushPreviewProvider.h"
 #include "Services/Zones/ZoneToolRegistry.h"
+#include "Tests/BrushDrawContractTests.h"
 #include "Tests/TestBrushModeHelper.h"
 #include <iostream>
 #include <memory>
@@ -612,6 +613,7 @@ int main() {
   try {
     testBrushTraitsAndBoolDrawUndraw();
     testExtendedBrushBoolDrawUndraw();
+    BrushDrawContractTests::testRemainingEightBrushBoolDrawUndraw();
     testTileActionOpsCanActionParity();
     testBrushRegistryOverwriteMonotonicId();
     testRawBrushPreviewProviderReloadSafety();

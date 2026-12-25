@@ -11,6 +11,8 @@
 #include "Domain/Tile.h"
 #include "Services/Map/EntityPropertyService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/TestImGuiHarness.h"
+#include "UI/Dialogs/Properties/ItemPropertiesDialog.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -85,6 +87,30 @@ inline void testZeroAllocTraversalAndContainerChildStamping() {
   requireCheck(!ignoredDoorEdit.applied && !ignoredDoorEdit.target_missing &&
                    plainItem->getDoorId() == 0 && !plainItem->hasExtendedAttributes(),
                "applyItemProperties must ignore door_id on non-door items without allocating ExtendedAttributes");
+
+  const auto ignoredTpTextEdit = EntityPropertyService::applyItemProperties(
+      map, &history, pos, plainId,
+      {.text = "Rejected text", .teleport_dest = Position{123, 456, 7}});
+  requireCheck(!ignoredTpTextEdit.applied && !ignoredTpTextEdit.target_missing &&
+                   plainItem->getText().empty() &&
+                   plainItem->getTeleportDestination() == nullptr &&
+                   !plainItem->hasExtendedAttributes() && !history.canUndo(),
+               "applyItemProperties must reject teleport_dest and text on non-teleport/non-writable items without allocating ExtendedAttributes");
+
+  const auto partialPlainEdit = EntityPropertyService::applyItemProperties(
+      map, &history, pos, plainId,
+      {.action_id = 777,
+       .text = "Still rejected",
+       .teleport_dest = Position{50, 60, 7}});
+  requireCheck(partialPlainEdit.applied && plainItem->getActionId() == 777 &&
+                   plainItem->getText().empty() &&
+                   plainItem->getTeleportDestination() == nullptr,
+               "applyItemProperties on plain item must apply action_id while ignoring teleport_dest and text");
+  requireCheck(!history.undo(&map, &store).empty(),
+               "Undo partial plain item edit failed");
+  tile = map.getTile(pos);
+  requireCheck(tile != nullptr && tile->getItem(0)->getActionId() == 0,
+               "Undo partial plain item edit must restore action_id == 0");
 
   // Adding a nested child subtree to an already-placed container via
   // Tile::addContainerItem must stamp fresh instance_ids across the whole tree.
@@ -259,6 +285,26 @@ inline void testBrowseTileEntityPropertyServiceOps() {
   }
   requireCheck(!history.isOperationActive(),
                "ScopedTilePropertyTransaction destructor must auto-cancel uncommitted op");
+
+  // 6) ScopedTilePropertyTransaction::commit(false) must cancel without dirtying chunk/map or pushing history.
+  history.clear();
+  if (auto *chunk = tile->getParentChunk()) {
+    chunk->setDirty(false);
+  }
+  const uint32_t revBeforeNoOp = map.getRevision();
+  {
+    EntityPropertyService::ScopedTilePropertyTransaction noOpTx(&map, &history,
+                                                                pos);
+    noOpTx.begin("No-op inline edit");
+    requireCheck(history.isOperationActive(),
+                 "No-op transaction begin must open history op");
+    requireCheck(!noOpTx.commit(false),
+                 "ScopedTilePropertyTransaction::commit(false) must return false");
+  }
+  requireCheck(!history.isOperationActive() && !history.canUndo() &&
+                   map.getRevision() == revBeforeNoOp &&
+                   (!tile->getParentChunk() || !tile->getParentChunk()->isDirty()),
+               "ScopedTilePropertyTransaction::commit(false) must not push history or dirty chunk/map");
 }
 
 inline void testEntityPropertyServiceContainerAndItemAba() {
@@ -349,6 +395,112 @@ inline void testEntityPropertyServiceContainerAndItemAba() {
   requireCheck(!staleRemove.applied && staleRemove.target_missing &&
                    tile->getItem(1)->getContainerItems().size() == 1,
                "Stale container removal must report target_missing without mutating recreated bag");
+}
+
+inline void testItemPropertiesDialogTeleportAndLongText() {
+  using namespace MapEditor;
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::Services::Map;
+
+  TestHarness::ScopedHeadlessImGui imgui;
+
+  ChunkedMap map;
+  map.createNew(16, 16, 1098);
+  History::HistoryManager history;
+
+  ItemType teleportType{};
+  teleportType.server_id = 1387;
+  teleportType.item_type = ItemTypeEnum::Teleport;
+
+  ItemType bookType{};
+  bookType.server_id = 1950;
+  bookType.group = ItemGroup::Writeable;
+  bookType.flags = ItemFlag::CanWriteText | ItemFlag::CanReadText;
+
+  ItemDefinitionStore store;
+  store.setItems({teleportType, bookType});
+
+  const Position pos{10, 10, 7};
+  auto *tile = map.getOrCreateTile(pos);
+  auto tp = std::make_unique<Item>(1387);
+  tp->setType(store.getItemTypeByServerId(1387));
+  tp->setTeleportDestination(Position{120, 130, 7});
+  tile->addItemDirect(std::move(tp));
+
+  auto book = std::make_unique<Item>(1950);
+  book->setType(store.getItemTypeByServerId(1950));
+  tile->addItemDirect(std::move(book));
+
+  UI::ItemPropertiesDialog dlg;
+  auto openDlg = [&](uint64_t id) {
+    const Item *it = EntityPropertyService::findItem(&map, pos, id);
+    requireCheck(it != nullptr, "Expected live item");
+    const ItemType *type = it->getType();
+    ItemPropertyEdit init{};
+    init.text = it->getText();
+    if (const auto *dest = it->getTeleportDestination()) {
+      init.teleport_dest = *dest;
+    }
+    dlg.open(UI::ItemPropertiesDialog::OpenArgs{
+        .server_id = static_cast<uint16_t>(it->getServerId()),
+        .is_teleport = type != nullptr && type->isTeleport(),
+        .is_writable =
+            type != nullptr && (type->isWriteable() || type->isReadable()),
+        .initial_values = std::move(init),
+        .on_apply =
+            [&map, &history, pos, id](const ItemPropertyEdit &edit) {
+              return EntityPropertyService::applyItemProperties(
+                  map, &history, pos, id, edit);
+            },
+        .is_target_alive =
+            [&map, pos, id]() {
+              return EntityPropertyService::isItemAlive(&map, pos, id);
+            },
+    });
+  };
+
+  // Teleport dialog: negative coord clamp + clearing via std::nullopt + undo/redo.
+  openDlg(tile->getItem(0)->getInstanceId());
+  auto clampedDraft = dlg.getEditValues();
+  clampedDraft.teleport_dest = Position{-3, -7, -1};
+  dlg.setEditValues(clampedDraft);
+  const auto clampedRead = dlg.getEditValues();
+  requireCheck(clampedRead.teleport_dest.has_value() &&
+                   *clampedRead.teleport_dest ==
+                       Position{0, 0, Config::Map::MIN_FLOOR},
+               "ItemPropertiesDialog must clamp negative teleport coords instead of clearing");
+  auto clearTp = dlg.getEditValues();
+  clearTp.teleport_dest = std::nullopt;
+  dlg.setEditValues(clearTp);
+  requireCheck(dlg.onSave() && tile->getItem(0)->getTeleportDestination() == nullptr,
+               "ItemPropertiesDialog onSave() must clear teleport destination");
+  requireCheck(!history.undo(&map, &store).empty() &&
+                   map.getTile(pos)->getItem(0)->getTeleportDestination() != nullptr,
+               "Undo ItemPropertiesDialog teleport clear failed");
+  requireCheck(!history.redo(&map, &store).empty() &&
+                   map.getTile(pos)->getItem(0)->getTeleportDestination() == nullptr,
+               "Redo ItemPropertiesDialog teleport clear failed");
+
+  // Writable book dialog: >255-byte text round-trips without truncation + undo/redo.
+  const std::string longBookText =
+      std::string(280, 'A') + "\nChapter 2: " + std::string(310, 'B');
+  requireCheck(longBookText.size() > 500u, "Long book text must exceed 255 bytes");
+  openDlg(map.getTile(pos)->getItem(1)->getInstanceId());
+  auto bookDraft = dlg.getEditValues();
+  bookDraft.text = longBookText;
+  dlg.setEditValues(bookDraft);
+  requireCheck(dlg.getEditValues().text == longBookText,
+               "ItemPropertiesDialog must preserve >255-byte text without truncation");
+  TestHarness::runImGuiFrame([&] { dlg.render(); });
+  requireCheck(dlg.onSave() && map.getTile(pos)->getItem(1)->getText() == longBookText,
+               "ItemPropertiesDialog onSave() must persist full >255-byte book text");
+  requireCheck(!dlg.onSave(), "Unchanged >255-byte book onSave() must be no-op");
+  requireCheck(!history.undo(&map, &store).empty() &&
+                   map.getTile(pos)->getItem(1)->getText().empty(),
+               "Undo >255-byte book text edit failed");
+  requireCheck(!history.redo(&map, &store).empty() &&
+                   map.getTile(pos)->getItem(1)->getText() == longBookText,
+               "Redo >255-byte book text edit failed");
 }
 
 } // namespace EntityPropertyBrowseTileTests

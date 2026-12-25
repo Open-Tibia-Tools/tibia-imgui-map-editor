@@ -119,7 +119,7 @@ void testTableBucketSwapMaskAndEmptyBrushRejection() {
           "Table void Ctrl-erase must prune and undo cleanly");
 
   const std::array<Position, 2> mask{{{3, 4, 7}, {4, 4, 7}}};
-  require(ctrl.confirmBucketAt({3, 4, 7}, 0, nullptr, mask) &&
+  require(ctrl.confirmBucketAt({3, 4, 7}, 0, mask) &&
               getFirstItemId(map, {3, 4, 7}) == 3304 &&
               getFirstItemId(map, {4, 4, 7}) == 3303,
           "Selection-masked Table fill failed");
@@ -139,12 +139,12 @@ void testTableBucketSwapMaskAndEmptyBrushRejection() {
             "Empty/zero-chance TableBrush must be rejected in preview & commit");
     ::TestHarness::setTestBrush(ctrl, bad);
     require(!ctrl.confirmBucketAt({3, 4, 7}) &&
-                !ctrl.confirmBucketAt({3, 4, 7}, 0, nullptr, mask) &&
+                !ctrl.confirmBucketAt({3, 4, 7}, 0, mask) &&
                 getFirstItemId(map, {3, 4, 7}) == 3304,
             "Empty/zero-chance TableBrush must preserve existing tables");
   }
   ::TestHarness::setTestBrush(ctrl, tableB);
-  require(ctrl.confirmBucketAt({3, 4, 7}, Modifiers::Ctrl, nullptr, mask) &&
+  require(ctrl.confirmBucketAt({3, 4, 7}, Modifiers::Ctrl, mask) &&
               map.getTile({3, 4, 7})->getItemCount() == 0,
           "Selection-masked Table Ctrl-erase failed");
 }
@@ -202,7 +202,7 @@ void testCarpetBucketSwapEmptyRejectionAndVoidPrune() {
           "Unmasked Carpet Bucket on bare floor must refuse");
 
   const std::array<Position, 3> rowMask{{{2, 3, 7}, {3, 3, 7}, {4, 3, 7}}};
-  require(ctrl.confirmBucketAt({2, 3, 7}, 0, nullptr, rowMask) &&
+  require(ctrl.confirmBucketAt({2, 3, 7}, 0, rowMask) &&
               cA->ownsItem(map.getTile({4, 3, 7})->getItem(0)) &&
               getFirstItemId(map, {4, 2, 7}) == 3101,
           "Masked fill overwriting foreign carpet must rebuild exterior");
@@ -229,7 +229,7 @@ void testCarpetBucketSwapEmptyRejectionAndVoidPrune() {
             "Empty/zero-chance CarpetBrush must be rejected in preview & plan");
     ::TestHarness::setTestBrush(ctrl, bad);
     require(!ctrl.confirmBucketAt({3, 3, 7}) &&
-                !ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, rowMask) &&
+                !ctrl.confirmBucketAt({3, 3, 7}, 0, rowMask) &&
                 cA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
             "Empty/zero-chance CarpetBrush must preserve existing carpets");
   }
@@ -296,7 +296,7 @@ void testCarpetBucketBorderCollisionAndProtectMountains() {
   BucketRegionResult res;
   require(collectAt(map, reg, settings, &cd, seaTiny, {11, 10, 7}, true, colMask, res) &&
               res.tiles == std::vector<Position>{{11, 10, 7}} &&
-              ctrl.confirmBucketAt({11, 10, 7}, Modifiers::Ctrl, nullptr, colMask) &&
+              ctrl.confirmBucketAt({11, 10, 7}, Modifiers::Ctrl, colMask) &&
               tTiny->getItemCount() == 0 && tGB->getItemCount() == 1 &&
               tGB->getItem(0)->getOwnerBrushId() == reg.getBrushId(water),
           "Masked carpet erase must protect GroundBrush-owned colliding border");
@@ -316,7 +316,7 @@ void testCarpetBucketBorderCollisionAndProtectMountains() {
   settings.setProtectMountains(true);
   require(collectAt(map, reg, settings, &cd, cB, {6, 14, 7}, false, mtnMask, res) &&
               res.tiles == std::vector<Position>{{6, 14, 7}} &&
-              ctrl.confirmBucketAt({6, 14, 7}, 0, nullptr, mtnMask) &&
+              ctrl.confirmBucketAt({6, 14, 7}, 0, mtnMask) &&
               cB->ownsItem(map.getTile({6, 14, 7})->getItem(0)) &&
               tCliff->getItemCount() == 1 &&
               map.getTile({3, 15, 7})->getItemCount() == 0,
