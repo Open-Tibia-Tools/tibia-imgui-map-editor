@@ -12,6 +12,10 @@ public:
   WallPushPullPreviewProvider() = default;
 
   void setPlan(const Map::WallPushPullPlan &plan);
+  bool applyWallPushPullPlan(const Map::WallPushPullPlan &plan) override {
+    setPlan(plan);
+    return true;
+  }
 
   bool isActive() const override { return active_; }
   Domain::Position getAnchorPosition() const override { return anchor_; }

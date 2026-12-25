@@ -119,6 +119,9 @@ public:
     }
 
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
+    [[nodiscard]] std::optional<DecodedSprite>
+    loadDecodedSpriteWithTransparency(uint32_t sprite_id,
+                                      bool use_transparency) override;
     [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
 
     bool isOpen() const {

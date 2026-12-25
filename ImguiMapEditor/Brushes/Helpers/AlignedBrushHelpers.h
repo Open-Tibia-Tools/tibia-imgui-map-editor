@@ -18,6 +18,7 @@
  */
 
 #include "Brushes/Behaviors/WeightedSelection.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
@@ -141,7 +142,7 @@ selectWeightedItem(const std::vector<std::pair<uint16_t, uint32_t>> &items,
  * Collect all distinct aligned brushes of type `BrushT` (matching
  * `expectedType`) present on `tile`, excluding `exclude`, appending into `out`.
  */
-template <typename BrushT>
+template <StaticTypedBrush BrushT>
 void collectAlignedBrushesOnTile(const Domain::Tile &tile,
                                  const BrushRegistry &registry,
                                  BrushType expectedType, const BrushT *exclude,
@@ -152,7 +153,7 @@ void collectAlignedBrushesOnTile(const Domain::Tile &tile,
     }
     const auto *resolved =
         resolveAlignedBrushForItem(item.get(), registry, expectedType);
-    if (const auto *typed = dynamic_cast<const BrushT *>(resolved);
+    if (const auto *typed = asBrush<BrushT>(resolved);
         typed && typed != exclude &&
         std::find(out.begin(), out.end(), typed) == out.end()) {
       out.push_back(typed);

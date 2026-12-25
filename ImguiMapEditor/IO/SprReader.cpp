@@ -321,13 +321,18 @@ std::shared_ptr<SpriteData> SprReader::loadSprite(uint32_t sprite_id) {
 }
 
 std::optional<DecodedSprite> SprReader::loadDecodedSprite(uint32_t sprite_id) {
+    return loadDecodedSpriteWithTransparency(sprite_id, isTransparent());
+}
+
+std::optional<DecodedSprite>
+SprReader::loadDecodedSpriteWithTransparency(uint32_t sprite_id,
+                                             bool use_transparency) {
     auto sprite = loadSprite(sprite_id);
     if (!sprite) {
         return std::nullopt;
     }
-    const bool use_alpha = isTransparent();
     if (!sprite->is_decoded.load(std::memory_order_acquire)) {
-        if (!sprite->decode(use_alpha)) {
+        if (!sprite->decode(use_transparency)) {
             return std::nullopt;
         }
     }

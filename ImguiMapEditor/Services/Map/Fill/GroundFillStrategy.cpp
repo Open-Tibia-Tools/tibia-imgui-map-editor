@@ -1,6 +1,7 @@
 #include "GroundFillStrategy.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Services/Autoborder/AutoborderEngine.h"
 #include "Services/BrushSettingsService.h"
@@ -30,7 +31,8 @@ FillPlan GroundFillStrategy::plan(
     return out;
   }
   const auto *groundBrush =
-      dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(ctx.brush);
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::GroundBrush>(
+          ctx.brush);
   if (!groundBrush) {
     return out;
   }

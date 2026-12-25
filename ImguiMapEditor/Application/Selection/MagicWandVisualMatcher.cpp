@@ -2,6 +2,7 @@
 
 #include "Application/Selection/MagicWandTargetResolver.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/Item.h"
@@ -88,7 +89,7 @@ findWallBrushForItem(const Brushes::BrushRegistry *registry, uint16_t sid) {
   }
   for (Brushes::IBrush *brush : registry->getBrushesForItem(sid)) {
     if (brush && brush->getType() == Brushes::BrushType::Wall) {
-      if (const auto *wb = dynamic_cast<const Brushes::WallBrush *>(brush)) {
+      if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush)) {
         return wb;
       }
     }
@@ -357,7 +358,7 @@ void MagicWandVisualMatcher::initialize(
     const Brushes::WallBrush *best_wb = nullptr;
     for (Brushes::IBrush *brush : registry_->getAllBrushes()) {
       if (!brush || brush->getType() != Brushes::BrushType::Wall) continue;
-      const auto *wb = dynamic_cast<const Brushes::WallBrush *>(brush);
+      const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush);
       if (!wb) continue;
       const auto wb_sig = computeWallBrushSignature(wb);
       if (!wb_sig.valid) continue;
@@ -437,7 +438,7 @@ bool MagicWandVisualMatcher::matchesItem(const Domain::Item *item,
   if (cat == VisualCategory::Ground && registry_) {
     for (Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
       if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
-      const auto *cand_gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
+      const auto *cand_gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
       if (!cand_gb) continue;
       const auto &ground_items = cand_gb->getGroundItems();
       const bool is_ground_item = std::any_of(
@@ -473,7 +474,7 @@ bool MagicWandVisualMatcher::matchesGroundBorderItem(
   }
   for (Brushes::IBrush *brush : registry_->getBrushesForItem(sid)) {
     if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
-    const auto *cand_gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
+    const auto *cand_gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
     if (cand_gb && cand_gb->isBorderItem(sid) && matchesGroundBrush(cand_gb)) {
       ground_border_item_cache_.tryEmplace(key, true);
       return true;

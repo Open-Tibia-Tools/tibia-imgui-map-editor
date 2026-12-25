@@ -1,6 +1,7 @@
 #include "Services/Autoborder/DualGridBorderPlanner.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Enums/BrushEnums.h"
@@ -508,11 +509,11 @@ bool supportsDualGridBrush(const Brushes::IBrush *brush) noexcept {
   case Brushes::BrushType::Ground:
     return true;
   case Brushes::BrushType::Carpet: {
-    const auto *cb = dynamic_cast<const Brushes::CarpetBrush *>(brush);
+    const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(brush);
     return cb != nullptr && supportsDualGridCarpet(*cb);
   }
   case Brushes::BrushType::Border: {
-    const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(brush);
+    const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(brush);
     return bb != nullptr && supportsDualGridBorder(*bb);
   }
   default:

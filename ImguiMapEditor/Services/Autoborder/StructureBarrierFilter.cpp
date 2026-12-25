@@ -1,6 +1,7 @@
 #include "Services/Autoborder/StructureBarrierFilter.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -107,7 +108,7 @@ bool isBlockingMountainGround(
 bool isActiveBrushMountainOrEarth(
     const Brushes::IBrush *activeBrush, const Brushes::BrushRegistry *registry,
     const Services::ClientDataService *clientData) noexcept {
-  const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(activeBrush);
+  const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(activeBrush);
   if (!gb) {
     return false;
   }

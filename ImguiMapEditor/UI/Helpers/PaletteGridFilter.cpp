@@ -2,6 +2,7 @@
 #include "UI/Utils/BrushPreviewResolver.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ItemType.h"
@@ -264,7 +265,7 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
   meta.isRaw = (type == Brushes::BrushType::Raw);
 
   if (type == Brushes::BrushType::Raw) {
-    const auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush);
+    const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush);
     const uint16_t itemId =
         rawBrush ? rawBrush->getItemId()
                  : static_cast<uint16_t>(brush->getLookId());
@@ -288,8 +289,7 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
                       : static_cast<uint32_t>(preview.outfit.lookItem);
     meta.displayName = brush->getName();
   } else if (type == Brushes::BrushType::Border) {
-    const auto *borderBrush =
-        dynamic_cast<const Brushes::BorderBrush *>(brush);
+    const auto *borderBrush = Brushes::asBrush<Brushes::BorderBrush>(brush);
     const uint16_t previewId = brush->getPreviewItemId();
     meta.sortId = borderBrush ? borderBrush->getBorderId()
                               : static_cast<uint32_t>(previewId);

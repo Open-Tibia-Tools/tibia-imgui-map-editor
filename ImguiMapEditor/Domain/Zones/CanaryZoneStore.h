@@ -94,7 +94,8 @@ public:
   bool removeZoneId(const Position &pos, uint16_t zone_id);
   bool setZoneIds(const Position &pos, std::span<const uint16_t> zone_ids);
   bool clearTile(const Position &pos);
-  [[nodiscard]] bool hasZoneId(const Position &pos, uint16_t zone_id) const noexcept;
+  [[nodiscard]] bool hasZoneId(const Position &pos,
+                               uint16_t zone_id) const noexcept override;
   [[nodiscard]] const std::vector<uint16_t> &getZoneIds(const Position &pos) const noexcept;
   [[nodiscard]] const std::set<Position> &getPositionsForZone(uint16_t zone_id) const noexcept;
   [[nodiscard]] const std::vector<CachedZoneCluster> &

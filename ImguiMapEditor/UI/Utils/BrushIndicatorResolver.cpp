@@ -1,5 +1,6 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/RawBrush.h"
@@ -46,7 +47,7 @@ resolveBrushIndicator(const Brushes::IBrush *brush,
   case BT::Eraser:
     return TI::Eraser;
   case BT::Flag:
-    if (const auto *fb = dynamic_cast<const Brushes::FlagBrush *>(brush)) {
+    if (const auto *fb = Brushes::asBrush<Brushes::FlagBrush>(brush)) {
       switch (fb->getFlag()) {
       case Domain::TileFlag::ProtectionZone:
         return TI::ZonePZ;
@@ -62,7 +63,7 @@ resolveBrushIndicator(const Brushes::IBrush *brush,
     }
     return TI::None;
   case BT::Raw:
-    if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(brush)) {
+    if (const auto *raw = Brushes::asBrush<Brushes::RawBrush>(brush)) {
       const Domain::ItemType *type = raw->getCachedType();
       if (!type && clientData) {
         type = clientData->getItemTypeByServerId(raw->getItemId());

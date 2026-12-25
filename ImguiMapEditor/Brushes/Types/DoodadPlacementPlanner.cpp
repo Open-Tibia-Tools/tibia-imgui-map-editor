@@ -3,6 +3,7 @@
 #include "BrushUtils.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadRedoBorderPlanner.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/Config.h"
@@ -319,7 +320,7 @@ bool isNonDecoWallBrushItem(const BrushRegistry &registry, uint16_t serverId) {
     return false;
   }
   for (auto *brush : registry.getBrushesForItem(serverId)) {
-    if (const auto *wb = dynamic_cast<const WallBrush *>(brush);
+    if (const auto *wb = asBrush<WallBrush>(brush);
         wb && wb->getType() != BrushType::WallDecoration) {
       return true;
     }

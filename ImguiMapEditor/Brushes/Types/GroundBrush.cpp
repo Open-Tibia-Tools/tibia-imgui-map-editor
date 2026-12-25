@@ -1,6 +1,7 @@
 #include "GroundBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "BrushUtils.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
@@ -50,7 +51,7 @@ uint16_t GroundBrush::resolveBorderBaseGroundId(const BrushRegistry &registry,
 const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry,
                                                    const Domain::Tile &tile) {
   if (tile.getGroundBrushId() != InvalidBrushId) {
-    if (const auto *brush = dynamic_cast<const GroundBrush *>(
+    if (const auto *brush = asBrush<GroundBrush>(
             registry.getBrushById(tile.getGroundBrushId()))) {
       return brush;
     }
@@ -62,7 +63,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
   }
 
   if (ground->getOwnerBrushId() != InvalidBrushId) {
-    if (const auto *brush = dynamic_cast<const GroundBrush *>(
+    if (const auto *brush = asBrush<GroundBrush>(
             registry.getBrushById(ground->getOwnerBrushId()))) {
       return brush;
     }
@@ -70,7 +71,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
 
   const uint16_t groundId = static_cast<uint16_t>(ground->getServerId());
   for (auto *brush : registry.getRegisteredBrushesForItem(groundId)) {
-    if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
+    if (const auto *groundBrush = asBrush<GroundBrush>(brush);
         groundBrush && groundBrush->hasDrawableGroundItem(groundId)) {
       return groundBrush;
     }
@@ -81,7 +82,7 @@ const GroundBrush *GroundBrush::resolveGroundBrush(const BrushRegistry &registry
   if (const uint16_t baseGroundId = resolveBorderBaseGroundId(registry, ground);
       baseGroundId != 0) {
     for (auto *brush : registry.getRegisteredBrushesForItem(baseGroundId)) {
-      if (const auto *groundBrush = dynamic_cast<const GroundBrush *>(brush);
+      if (const auto *groundBrush = asBrush<GroundBrush>(brush);
           groundBrush && groundBrush->hasDrawableGroundItem(baseGroundId)) {
         return groundBrush;
       }

@@ -1,6 +1,7 @@
 #include "UI/Helpers/PaletteGridModel.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tileset/Tileset.h"
@@ -155,7 +156,7 @@ bool BrushDecayIndex::brushHasDecay(
   }
 
   scratchIds_.clear();
-  if (const auto *wallBrush = dynamic_cast<const Brushes::WallBrush *>(brush)) {
+  if (const auto *wallBrush = Brushes::asBrush<Brushes::WallBrush>(brush)) {
     for (const auto &node : wallBrush->getWallNodes()) {
       for (const auto &[itemId, _] : node.getItems()) {
         if (itemId > 0 && itemId <= 0xFFFFu) {

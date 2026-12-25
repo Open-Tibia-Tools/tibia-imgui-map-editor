@@ -37,6 +37,18 @@ public:
     [[nodiscard]] virtual std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) = 0;
 
     /**
+     * Load and decode a sprite with an explicit transparency override.
+     * Sources without caller-configurable alpha decoding fall back to
+     * loadDecodedSprite(sprite_id).
+     */
+    [[nodiscard]] virtual std::optional<DecodedSprite>
+    loadDecodedSpriteWithTransparency(uint32_t sprite_id,
+                                      bool use_transparency) {
+        (void)use_transparency;
+        return loadDecodedSprite(sprite_id);
+    }
+
+    /**
      * Fast visibility check returning true if the sprite has at least one pixel
      * with non-zero alpha. Default implementation decodes via loadDecodedSprite().
      */

@@ -41,8 +41,9 @@ public:
   // Regeneration support
   void regenerate() override;
 
-  void setDragOverride(const Domain::Position &center, int radius);
-  void clearDragOverride();
+  void setSpawnDragOverride(const Domain::Position &center,
+                            int radius) override;
+  void clearSpawnDragOverride() override;
 
 private:
   const BrushSettingsService *brushSettings_ = nullptr;

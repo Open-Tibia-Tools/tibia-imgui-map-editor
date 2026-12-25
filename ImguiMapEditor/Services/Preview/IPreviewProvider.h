@@ -5,6 +5,10 @@
 #include <optional>
 #include <vector>
 
+namespace MapEditor::Services::Map {
+struct WallPushPullPlan;
+} // namespace MapEditor::Services::Map
+
 namespace MapEditor::Services::Preview {
 
 /**
@@ -124,6 +128,21 @@ public:
         (void)positions;
     }
     virtual void clearCustomFootprintOverride() {}
+
+    /**
+     * Override spawn preview center and radius during a Shift+drag rect stroke.
+     */
+    virtual void setSpawnDragOverride(const Domain::Position & /*center*/,
+                                      int /*radius*/) {}
+    virtual void clearSpawnDragOverride() {}
+
+    /**
+     * Update an active wall push/pull preview plan in place.
+     * @return true if this provider accepted and applied the plan.
+     */
+    virtual bool applyWallPushPullPlan(const Map::WallPushPullPlan & /*plan*/) {
+        return false;
+    }
 
     /**
      * Synchronize deterministic preview seed and variation state for providers

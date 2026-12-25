@@ -5,7 +5,6 @@
 #include "Domain/History/HistoryManager.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/PreviewService.h"
-#include "Services/Preview/SpawnPreviewProvider.h"
 #include <format>
 
 namespace MapEditor::Brushes {
@@ -24,10 +23,8 @@ void GeometricDragStroke::reset(
     Services::Preview::PreviewService *previewService) noexcept {
   if (previewService) {
     previewService->clearCustomFootprintOverride();
-    if (auto *spawnPreview =
-            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
-                previewService->getProvider())) {
-      spawnPreview->clearDragOverride();
+    if (auto *provider = previewService->getProvider()) {
+      provider->clearSpawnDragOverride();
     }
   }
   begin(false);
@@ -129,10 +126,8 @@ void GeometricDragStroke::continueSpawnRect(
   const auto [center, radius] =
       computeSpawnDragRect(*spawnStart_, *spawnCurrent_, settings);
   if (previewService) {
-    if (auto *spawnPreview =
-            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
-                previewService->getProvider())) {
-      spawnPreview->setDragOverride(center, radius);
+    if (auto *provider = previewService->getProvider()) {
+      provider->setSpawnDragOverride(center, radius);
     }
   }
 }
@@ -146,10 +141,8 @@ bool GeometricDragStroke::finishSpawnRect(
     const std::function<void(const Domain::Position &)> &onPlaced,
     bool hasPriorPainted) {
   if (previewService) {
-    if (auto *spawnPreview =
-            dynamic_cast<Services::Preview::SpawnPreviewProvider *>(
-                previewService->getProvider())) {
-      spawnPreview->clearDragOverride();
+    if (auto *provider = previewService->getProvider()) {
+      provider->clearSpawnDragOverride();
     }
   }
   if ((strokeModifiers & Modifiers::Shift) == 0) {

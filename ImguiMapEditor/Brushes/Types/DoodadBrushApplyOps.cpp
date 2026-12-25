@@ -2,6 +2,7 @@
 
 #include "BrushUtils.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadPlacementPlanner.h"
 #include "Brushes/Types/DoodadRedoBorderPlanner.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -30,7 +31,7 @@ std::vector<WallBrush *> collectNonDecoWallBrushes(const BrushRegistry &registry
     return result;
   }
   for (auto *b : registry.getBrushesForItem(serverId)) {
-    if (auto *wb = dynamic_cast<WallBrush *>(b);
+    if (auto *wb = asBrush<WallBrush>(b);
         wb && wb->getType() != BrushType::WallDecoration) {
       if (std::find(result.begin(), result.end(), wb) == result.end()) {
         result.push_back(wb);
@@ -48,7 +49,7 @@ void addGroundBrushesForItem(const BrushRegistry &registry,
     return;
   }
   if (const auto ownerId = item->getOwnerBrushId(); ownerId != InvalidBrushId) {
-    if (auto *gb = dynamic_cast<GroundBrush *>(registry.getBrushById(ownerId))) {
+    if (auto *gb = asBrush<GroundBrush>(registry.getBrushById(ownerId))) {
       if (seen.insert(gb).second) {
         out.push_back(gb);
       }
@@ -56,7 +57,7 @@ void addGroundBrushesForItem(const BrushRegistry &registry,
   }
   for (auto *b :
        registry.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
-    if (auto *gb = dynamic_cast<GroundBrush *>(b)) {
+    if (auto *gb = asBrush<GroundBrush>(b)) {
       if (seen.insert(gb).second) {
         out.push_back(gb);
       }
@@ -72,7 +73,7 @@ void addWallBrushesForItem(const BrushRegistry &registry,
     return;
   }
   if (const auto ownerId = item->getOwnerBrushId(); ownerId != InvalidBrushId) {
-    if (auto *wb = dynamic_cast<WallBrush *>(registry.getBrushById(ownerId));
+    if (auto *wb = asBrush<WallBrush>(registry.getBrushById(ownerId));
         wb && wb->getType() != BrushType::WallDecoration) {
       if (seen.insert(wb).second) {
         out.push_back(wb);

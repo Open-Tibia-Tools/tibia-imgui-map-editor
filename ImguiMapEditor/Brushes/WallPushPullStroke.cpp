@@ -84,17 +84,14 @@ bool WallPushPullStroke::continueAt(const Context &ctx,
   updateCachedBadge();
 
   if (ctx.previewService) {
-    auto *provider =
-        dynamic_cast<Services::Preview::WallPushPullPreviewProvider *>(
-            ctx.previewService->getProvider());
-    if (!provider) {
+    auto *provider = ctx.previewService->getProvider();
+    if (!provider || !provider->applyWallPushPullPlan(plan_)) {
       auto newProvider =
           std::make_unique<Services::Preview::WallPushPullPreviewProvider>();
-      provider = newProvider.get();
+      newProvider->setPlan(plan_);
       ctx.previewService->setProvider(std::move(newProvider));
       previewInstalled_ = true;
     }
-    provider->setPlan(plan_);
   }
   return true;
 }
@@ -157,10 +154,8 @@ void WallPushPullStroke::refreshPreview(const Context &ctx) {
       Services::Map::WallPushAxis::None, autoBorder, seed_, spanX, spanY);
   updateCachedBadge();
   if (ctx.previewService) {
-    if (auto *provider =
-            dynamic_cast<Services::Preview::WallPushPullPreviewProvider *>(
-                ctx.previewService->getProvider())) {
-      provider->setPlan(plan_);
+    if (auto *provider = ctx.previewService->getProvider()) {
+      provider->applyWallPushPullPlan(plan_);
     }
   }
 }

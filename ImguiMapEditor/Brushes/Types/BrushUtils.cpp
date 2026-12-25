@@ -1,6 +1,7 @@
 #include "BrushUtils.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/Item.h"
@@ -157,7 +158,7 @@ bool isGroundOrRawGroundBrush(const IBrush *brush,
     return true;
   }
   if (brush->getType() == BrushType::Raw) {
-    const auto *rawBrush = dynamic_cast<const RawBrush *>(brush);
+    const auto *rawBrush = asBrush<RawBrush>(brush);
     if (!rawBrush) {
       return false;
     }

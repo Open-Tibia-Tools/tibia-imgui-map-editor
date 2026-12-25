@@ -1,6 +1,7 @@
 #include "BrushSettingsPanel.h"
 
 #include "Brushes/BrushController.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Core/Config.h"
@@ -69,7 +70,7 @@ void renderThicknessControl(Services::BrushSettingsService &service,
                             Brushes::BrushController &controller,
                             const Brushes::IBrush *activeBrush) {
   const auto *doodadBrush =
-      dynamic_cast<const Brushes::DoodadBrush *>(activeBrush);
+      Brushes::asBrush<Brushes::DoodadBrush>(activeBrush);
   const bool thicknessEffective =
       !activeBrush->oneSizeFitsAll() &&
       (service.getEffectiveWidth() > 1 || service.getEffectiveHeight() > 1);
@@ -135,7 +136,7 @@ void renderSpawnControls(Services::BrushSettingsService &service,
   }
 
   if (const auto *creatureBrush =
-          dynamic_cast<const Brushes::CreatureBrush *>(activeBrush);
+          Brushes::asBrush<Brushes::CreatureBrush>(activeBrush);
       creatureBrush && !creatureBrush->isNpc() &&
       controller.mapUsesSplitSpawns()) {
     int weight = service.getDefaultCreatureWeight();

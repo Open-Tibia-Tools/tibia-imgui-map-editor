@@ -1,6 +1,7 @@
 #include "GroundBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -51,7 +52,7 @@ bool matchesGroupCondition(const BrushRegistry &registry,
   }
   const uint16_t sid = static_cast<uint16_t>(item->getServerId());
   if (item->getOwnerBrushId() != InvalidBrushId) {
-    if (const auto *ownerGb = dynamic_cast<const GroundBrush *>(
+    if (const auto *ownerGb = asBrush<GroundBrush>(
             registry.getBrushById(item->getOwnerBrushId()))) {
       if (const auto ownedGroup =
               ownerGb->findBorderGroupForItem(sid, cond.alignment);

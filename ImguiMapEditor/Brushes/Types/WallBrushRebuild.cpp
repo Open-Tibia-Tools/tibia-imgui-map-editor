@@ -1,6 +1,7 @@
 #include "WallBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -309,7 +310,7 @@ bool WallBrush::connectsTo(const IBrush *brush) const {
     return true;
   }
 
-  const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+  const auto *wallBrush = asBrush<WallBrush>(brush);
   if (!wallBrush) {
     return false;
   }
@@ -335,7 +336,7 @@ bool WallBrush::isHateItemForGroup(uint16_t itemId) const {
     return true;
   }
   for (const auto *brush : registry_.getAllBrushes()) {
-    const auto *wb = dynamic_cast<const WallBrush *>(brush);
+    const auto *wb = asBrush<WallBrush>(brush);
     if (wb && wb != this && wb->getType() != BrushType::WallDecoration &&
         connectsTo(wb) && wb->wallHateMeItems_.contains(itemId)) {
       return true;

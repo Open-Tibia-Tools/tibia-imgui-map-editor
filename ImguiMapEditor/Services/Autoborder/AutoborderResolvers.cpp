@@ -1,6 +1,7 @@
 #include "AutoborderResolvers.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -98,7 +99,7 @@ public:
       const std::vector<Domain::Position> & /*affected*/,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *decoBrush =
-        dynamic_cast<const Brushes::WallDecorationBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::WallDecorationBrush>(intent.brush);
     if (!decoBrush) {
       return;
     }
@@ -138,7 +139,7 @@ public:
       const std::vector<Domain::Position> & /*affected*/,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *optBrush =
-        dynamic_cast<const Brushes::OptionalBorderBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::OptionalBorderBrush>(intent.brush);
     if (!optBrush) {
       return;
     }
@@ -259,7 +260,7 @@ public:
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     (void)appliedOut;
     const auto *eraserBrush =
-        dynamic_cast<const Brushes::EraserBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::EraserBrush>(intent.brush);
     if (!eraserBrush) {
       return;
     }

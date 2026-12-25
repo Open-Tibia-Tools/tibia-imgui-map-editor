@@ -1,6 +1,7 @@
 #include "ScatterEraseFillStrategies.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/EraserBrush.h"
 #include "Core/BrushId.h"
@@ -126,7 +127,8 @@ FillPlan DoodadFillStrategy::plan(
     return out;
   }
   const auto *doodadBrush =
-      dynamic_cast<const ::MapEditor::Brushes::DoodadBrush *>(ctx.brush);
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::DoodadBrush>(
+          ctx.brush);
   if (!doodadBrush) {
     return out;
   }
@@ -329,7 +331,8 @@ FillPlan EraserFillStrategy::plan(
     return out;
   }
   const auto *eraserBrush =
-      dynamic_cast<const ::MapEditor::Brushes::EraserBrush *>(ctx.brush);
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::EraserBrush>(
+          ctx.brush);
   if (!eraserBrush) {
     return out;
   }

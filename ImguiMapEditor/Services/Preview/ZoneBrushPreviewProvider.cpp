@@ -1,4 +1,5 @@
 #include "ZoneBrushPreviewProvider.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/ZoneBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -23,8 +24,7 @@ ZoneBrushPreviewProvider::ZoneBrushPreviewProvider(
 
 uint32_t ZoneBrushPreviewProvider::resolveActiveColor() const {
   if (brush_ && brush_->getType() == Brushes::BrushType::Zone) {
-    if (const auto *zoneBrush =
-            dynamic_cast<const Brushes::ZoneBrush *>(brush_)) {
+    if (const auto *zoneBrush = Brushes::asBrush<Brushes::ZoneBrush>(brush_)) {
       const uint16_t zid = zoneBrush->getZoneId();
       if (zid == 0) {
         return kClearZoneColor;

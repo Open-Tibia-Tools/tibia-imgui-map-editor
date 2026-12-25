@@ -1,5 +1,6 @@
 #include "WallFillStrategy.h"
 
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/WallMaterialSwap.h"
@@ -22,7 +23,8 @@ FillPlan WallFillStrategy::plan(
   if (!ctx.map || !ctx.brush || !ctx.registry) {
     return out;
   }
-  const auto *wallBrush = dynamic_cast<const ::MapEditor::Brushes::WallBrush *>(ctx.brush);
+  const auto *wallBrush =
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::WallBrush>(ctx.brush);
   if (!wallBrush) {
     return out;
   }

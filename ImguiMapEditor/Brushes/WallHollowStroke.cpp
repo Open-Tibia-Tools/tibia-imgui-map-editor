@@ -1,5 +1,6 @@
 #include "WallHollowStroke.h"
 
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -170,7 +171,7 @@ bool WallHollowUnionStroke::continueStroke(
   if (!ctx.map || !ctx.history || !ctx.activeBrush || !ctx.settings) {
     return false;
   }
-  const auto *wallBrush = dynamic_cast<const WallBrush *>(ctx.activeBrush);
+  const auto *wallBrush = asBrush<WallBrush>(ctx.activeBrush);
   if (!wallBrush || wallBrush->getType() != BrushType::Wall) {
     return false;
   }

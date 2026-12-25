@@ -64,8 +64,8 @@ void SpawnPreviewProvider::regenerate() {
   needsRegen_ = false;
 }
 
-void SpawnPreviewProvider::setDragOverride(const Domain::Position &center,
-                                           int radius) {
+void SpawnPreviewProvider::setSpawnDragOverride(const Domain::Position &center,
+                                                int radius) {
   hasDragOverride_ = true;
   dragCenter_ = center;
   dragRadius_ =
@@ -73,7 +73,7 @@ void SpawnPreviewProvider::setDragOverride(const Domain::Position &center,
   needsRegen_ = true;
 }
 
-void SpawnPreviewProvider::clearDragOverride() {
+void SpawnPreviewProvider::clearSpawnDragOverride() {
   if (hasDragOverride_) {
     hasDragOverride_ = false;
     needsRegen_ = true;

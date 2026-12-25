@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Core/ICanvasModeService.h"
@@ -277,7 +278,7 @@ void TilesetGridWidget::activateBrush(const Brushes::IBrush *brush) {
                                     Core::BrushActivationReason::UserPick);
   }
   if (onBrushSelected_) {
-    const auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush);
+    const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush);
     onBrushSelected_(rawBrush ? rawBrush->getItemId() : 0u, brush->getName());
   }
 }

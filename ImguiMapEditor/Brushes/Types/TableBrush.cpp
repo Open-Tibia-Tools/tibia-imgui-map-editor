@@ -1,6 +1,7 @@
 #include "TableBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Brushes/Types/BrushUtils.h"
@@ -169,7 +170,7 @@ bool TableBrush::placeAloneTile(Domain::Tile &tile,
       }
       const auto *resolved = Helpers::resolveAlignedBrushForItem(
           item.get(), registry_, BrushType::Table);
-      const auto *other = dynamic_cast<const TableBrush *>(resolved);
+      const auto *other = asBrush<TableBrush>(resolved);
       if (!other || other == this) {
         continue;
       }

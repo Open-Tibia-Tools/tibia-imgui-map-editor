@@ -100,27 +100,11 @@ SpriteManager::loadSpriteData(uint32_t sprite_id) {
   }
 
   // Preserve explicit use_transparency_ override for primary legacy .spr
-  if (!is_secondary) {
-    if (auto *spr = dynamic_cast<IO::SprReader *>(source)) {
-      auto sprite = spr->loadSprite(base_id);
-      if (!sprite) {
-        return std::nullopt;
-      }
-      if (!sprite->is_decoded) {
-        sprite->decode(use_transparency_);
-      }
-      if (sprite->rgba_data.size() < IO::SpriteData::RGBA_SIZE) {
-        return std::nullopt;
-      }
-      IO::DecodedSprite decoded;
-      decoded.width = static_cast<uint16_t>(IO::SpriteData::SPRITE_SIZE);
-      decoded.height = static_cast<uint16_t>(IO::SpriteData::SPRITE_SIZE);
-      decoded.rgba_data = sprite->rgba_data;
-      return decoded;
-    }
-  }
-
-  auto decoded = source->loadDecodedSprite(base_id);
+  auto decoded =
+      is_secondary
+          ? source->loadDecodedSprite(base_id)
+          : source->loadDecodedSpriteWithTransparency(base_id,
+                                                      use_transparency_);
   if (!decoded || !decoded->valid()) {
     return std::nullopt;
   }

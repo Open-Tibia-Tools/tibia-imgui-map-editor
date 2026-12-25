@@ -1,5 +1,6 @@
 #include "MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
@@ -245,7 +246,7 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
 
   for (const auto *brush : brush_registry_.getAllBrushes()) {
     const auto *wall_brush =
-        dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush);
+        MapEditor::Brushes::asBrush<MapEditor::Brushes::WallBrush>(brush);
     if (!wall_brush ||
         wall_brush->getType() != MapEditor::Brushes::BrushType::Wall) {
       continue;

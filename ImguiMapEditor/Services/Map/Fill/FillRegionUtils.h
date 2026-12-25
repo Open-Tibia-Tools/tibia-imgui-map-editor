@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -8,8 +9,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "Domain/Zones/CanaryZoneStore.h"
-#include "Domain/Zones/TfsZoneStore.h"
+#include "Domain/Zones/IZoneStore.h"
 #include "Services/ClientDataService.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
@@ -103,17 +103,7 @@ clampViewportBounds(const Domain::ChunkedMap &map,
 
 [[nodiscard]] inline bool zoneHasId(const Domain::IZoneStore *store,
                                     const Domain::Position &pos, uint16_t zid) {
-  if (!store) {
-    return false;
-  }
-  if (const auto *tfs = dynamic_cast<const Domain::TfsZoneStore *>(store)) {
-    return tfs->hasZoneId(pos, zid);
-  }
-  if (const auto *canary =
-          dynamic_cast<const Domain::CanaryZoneStore *>(store)) {
-    return canary->hasZoneId(pos, zid);
-  }
-  return false;
+  return store != nullptr && store->hasZoneId(pos, zid);
 }
 
 [[nodiscard]] inline bool zoneNeedsChange(const Domain::IZoneStore *store,
@@ -150,7 +140,8 @@ resolveBaseWallBrush(const Domain::Item &item,
            static_cast<uint16_t>(item.getServerId()))) {
     if (b && b->getType() == ::MapEditor::Brushes::BrushType::Wall) {
       if (const auto *cand =
-              dynamic_cast<const ::MapEditor::Brushes::WallBrush *>(b)) {
+              ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::WallBrush>(
+                  b)) {
         return cand;
       }
     }
