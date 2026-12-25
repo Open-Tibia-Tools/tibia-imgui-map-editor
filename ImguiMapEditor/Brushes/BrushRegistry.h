@@ -4,6 +4,7 @@
 #include "Brushes/Core/BrushId.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -14,7 +15,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -141,10 +141,7 @@ public:
   }
   [[nodiscard]] std::vector<GroundBrush *>
   getGroundBrushesUsingBorder(uint32_t borderId,
-                              uint16_t fallbackServerId = 0) const {
-    return border_metadata_.getGroundBrushesUsingBorder(
-        borderId, fallbackServerId, named_brushes_);
-  }
+                              uint16_t fallbackServerId = 0) const;
   const BorderItemMetadata *getBorderItemMetadata(uint16_t itemId) const {
     return border_metadata_.getItemMetadata(itemId);
   }
@@ -171,13 +168,21 @@ public:
   [[nodiscard]] std::vector<IBrush *> getNamedBrushes() const;
 
 private:
+  struct ListenerEntry {
+    ListenerId id = 0;
+    LifecycleListener listener;
+    bool active = true;
+  };
+
   static std::string normalizeKey(std::string_view value);
   BrushId assignFreshBrushId(IBrush *brush);
   void clearMaterialContainers() noexcept;
   void unregisterAllBindingsForBrush(IBrush *brush);
-  void notifyBeforeBrushDestroyed(const IBrush *brush) const;
-  void notifyRegistryCleared() const;
-  void notifyBeforeRegistryDestroyed() const;
+  void compactListeners() noexcept;
+  template <typename InvokeFn> void dispatchListeners(InvokeFn &&invoke);
+  void notifyBeforeBrushDestroyed(const IBrush *brush);
+  void notifyRegistryCleared();
+  void notifyBeforeRegistryDestroyed();
 
   std::map<std::string, std::unique_ptr<IBrush>> named_brushes_;
   std::map<std::string, std::unique_ptr<IBrush>> monster_brushes_;
@@ -195,7 +200,9 @@ private:
   std::unordered_map<BrushId, IBrush *> brushes_by_id_;
   std::unordered_map<std::string, std::vector<std::string>>
       duplicate_brush_aliases_;
-  std::vector<std::pair<ListenerId, LifecycleListener>> lifecycle_listeners_;
+  std::vector<ListenerEntry> lifecycle_listeners_;
+  size_t listener_dispatch_depth_ = 0;
+  bool needs_listener_compact_ = false;
   ListenerId next_listener_id_ = 1;
   BrushId nextBrushId_ = 1;
   uint64_t brush_mutation_epoch_ = 1;

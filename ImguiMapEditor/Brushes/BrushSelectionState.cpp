@@ -46,9 +46,18 @@ void BrushSelectionState::setPreviewFactory(
 void BrushSelectionState::setBrushSettingsService(
     Services::BrushSettingsService *service) noexcept {
   brushSettingsService_ = service;
-  if (auto *creatureBrush = dynamic_cast<CreatureBrush *>(selectedBrush_)) {
-    creatureBrush->setSettingsService(service);
+  if (selectedBrush_ && selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)->setSettingsService(service);
   }
+}
+
+bool BrushSelectionState::isBrushSelectable(
+    const IBrush *brush) const noexcept {
+  if (!brush || brush == builtins_.townTemple()) {
+    return false;
+  }
+  return builtins_.owns(brush) ||
+         (registry_ && registry_->getBrushId(brush) != InvalidBrushId);
 }
 
 void BrushSelectionState::invalidateAll() {
@@ -135,8 +144,9 @@ IBrush *BrushSelectionState::activeBrush() const noexcept {
 }
 
 std::optional<uint32_t> BrushSelectionState::getCurrentItemId() const {
-  if (const auto *rawBrush = dynamic_cast<const RawBrush *>(activeBrush())) {
-    return rawBrush->getItemId();
+  if (const IBrush *active = activeBrush();
+      active && active->getType() == BrushType::Raw) {
+    return static_cast<const RawBrush *>(active)->getItemId();
   }
   return std::nullopt;
 }
@@ -163,8 +173,9 @@ void BrushSelectionState::setBrush(IBrush *brush) {
   }
 
   selectedBrush_ = brush;
-  if (auto *creatureBrush = dynamic_cast<CreatureBrush *>(selectedBrush_)) {
-    creatureBrush->setSettingsService(brushSettingsService_);
+  if (selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)
+        ->setSettingsService(brushSettingsService_);
   }
   variations_.onBrushSelected(selectedBrush_);
 
@@ -299,28 +310,49 @@ void BrushSelectionState::restoreTownTempleReturn(
     std::optional<ResolvedBrushSelection> returnSel,
     Core::CanvasBaseTool returnTool) {
   auto *townTemple = builtins_.townTemple();
-  if (returnSel.has_value() && returnSel->brush != townTemple) {
-    if (returnTool == Core::CanvasBaseTool::Select) {
-      restoreSelectedBrushOnly(*returnSel);
-      activeTool_ = Core::CanvasBaseTool::Select;
-      if (previewService_) {
-        previewService_->clearPreview();
-      }
-    } else {
-      activeTool_ = Core::CanvasBaseTool::Paint;
-      toolReturns_.lastBrushTool = Core::CanvasBaseTool::Paint;
-      applyResolvedSelection(*returnSel);
-      if (returnTool == Core::CanvasBaseTool::Bucket) {
-        if (hooks_.onRestoreBucketReturnTool) {
-          hooks_.onRestoreBucketReturnTool(Core::CanvasBaseTool::Bucket);
-        } else {
-          setActiveTool(Core::CanvasBaseTool::Bucket, false);
-        }
-      }
-    }
-  } else {
+  if (!returnSel.has_value() || returnSel->brush == townTemple) {
     forgetSelectedBrush();
+    return;
   }
+
+  restoreSelectedBrushOnly(*returnSel);
+  if (!selectedBrush_) {
+    forgetSelectedBrush();
+    return;
+  }
+
+  if (hooks_.onResetTransientModes) {
+    hooks_.onResetTransientModes();
+  }
+  toolReturns_.bucketHoldReturnTool = Core::CanvasBaseTool::Paint;
+  if (hooks_.onClearBucketHold) {
+    hooks_.onClearBucketHold();
+  }
+
+  if (returnTool == Core::CanvasBaseTool::Select) {
+    activeTool_ = Core::CanvasBaseTool::Select;
+    if (previewService_) {
+      previewService_->clearPreview();
+    }
+    return;
+  }
+
+  variations_.onBrushSelected(selectedBrush_);
+  if (returnTool == Core::CanvasBaseTool::Bucket) {
+    activeTool_ = Core::CanvasBaseTool::Bucket;
+    toolReturns_.lastBrushTool = Core::CanvasBaseTool::Bucket;
+    if (hooks_.onBucketStateChanged) {
+      hooks_.onBucketStateChanged();
+    }
+    if (previewService_) {
+      previewService_->clearPreview();
+    }
+    return;
+  }
+
+  activeTool_ = Core::CanvasBaseTool::Paint;
+  toolReturns_.lastBrushTool = Core::CanvasBaseTool::Paint;
+  refreshPreviewProvider();
 }
 
 void BrushSelectionState::finishTownTempleIfCompleted() {
@@ -412,11 +444,12 @@ ResolvedBrushSelection BrushSelectionState::captureSelectedBrushState() const {
   if (!selectedBrush_) {
     return sel;
   }
-  if (const auto *rawBrush = dynamic_cast<const RawBrush *>(selectedBrush_)) {
-    sel.rawItemId = rawBrush->getItemId();
+  if (selectedBrush_->getType() == BrushType::Raw) {
+    sel.rawItemId = static_cast<const RawBrush *>(selectedBrush_)->getItemId();
   }
-  if (const auto *cb = dynamic_cast<const CreatureBrush *>(selectedBrush_)) {
-    sel.creatureIsNpc = cb->isNpc();
+  if (selectedBrush_->getType() == BrushType::Creature) {
+    sel.creatureIsNpc =
+        static_cast<const CreatureBrush *>(selectedBrush_)->isNpc();
   }
   if (selectedBrush_ == builtins_.house()) {
     sel.houseId = builtins_.house()->getHouseId();
@@ -463,9 +496,7 @@ void BrushSelectionState::restoreSelectedBrushOnly(
   auto *townTemple = builtins_.townTemple();
   if (selection.rawItemId.has_value() && registry_) {
     restored = registry_->getOrCreateRAWBrush(*selection.rawItemId);
-  } else if (selection.brush && selection.brush != townTemple &&
-             (builtins_.owns(selection.brush) || !registry_ ||
-              registry_->getBrushId(selection.brush) != InvalidBrushId)) {
+  } else if (isBrushSelectable(selection.brush)) {
     restored = selection.brush;
   } else if (registry_ && !selection.displayName.empty()) {
     if (selection.creatureIsNpc.has_value()) {
@@ -482,6 +513,10 @@ void BrushSelectionState::restoreSelectedBrushOnly(
   }
   applyBuiltinSelectionProperties(restored, selection);
   selectedBrush_ = restored;
+  if (selectedBrush_->getType() == BrushType::Creature) {
+    static_cast<CreatureBrush *>(selectedBrush_)
+        ->setSettingsService(brushSettingsService_);
+  }
   const int var = std::max(0, selection.variation);
   variations_.setVariationValue(var);
   restored->setVariation(static_cast<size_t>(var));

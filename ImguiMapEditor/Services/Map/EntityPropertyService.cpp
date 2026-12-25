@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,6 +23,11 @@
 namespace MapEditor::Services::Map::EntityPropertyService {
 
 namespace {
+
+constexpr uint16_t kMinStackCount = 1u;
+constexpr uint16_t kMaxStackCount = 100u;
+constexpr uint32_t kMaxDepotId = std::numeric_limits<uint16_t>::max();
+constexpr uint32_t kMaxDoorId = std::numeric_limits<uint8_t>::max();
 
 [[nodiscard]] Domain::Item *findItemRecursive(Domain::Item *item,
                                               uint64_t instance_id) noexcept {
@@ -90,8 +96,8 @@ void ScopedTilePropertyTransaction::begin(std::string_view label) {
   }
 }
 
-bool ScopedTilePropertyTransaction::commit() {
-  if (!map_) {
+bool ScopedTilePropertyTransaction::commit(bool mutated) {
+  if (!mutated || !map_) {
     cancel();
     return false;
   }
@@ -250,40 +256,49 @@ EntityPropertyUpdateResult applyItemProperties(
   const bool is_stackable = item_type && item_type->isStackable();
   const bool is_depot = item_type && item_type->isDepot();
   const bool is_door = item_type && item_type->isDoor();
+  const bool is_teleport = item_type && item_type->isTeleport();
+  const bool is_writable =
+      item_type && (item_type->isWriteable() || item_type->isReadable());
 
   const uint16_t next_aid = edit.action_id;
   const uint16_t next_uid = edit.unique_id;
   const uint16_t next_charges = edit.charges;
   const uint8_t next_tier = edit.tier;
   const uint16_t next_count =
-      is_stackable ? std::clamp<uint16_t>(edit.count, 1, 100) : item->getCount();
+      is_stackable
+          ? std::clamp<uint16_t>(edit.count, kMinStackCount, kMaxStackCount)
+          : item->getCount();
   const uint16_t next_fluid = is_fluid ? edit.fluid_type : item->getSubtype();
   const uint32_t next_depot_id =
-      is_depot ? std::min<uint32_t>(edit.depot_id, 65535u) : item->getDepotId();
+      is_depot ? std::min<uint32_t>(edit.depot_id, kMaxDepotId)
+               : item->getDepotId();
   const uint32_t next_door_id =
-      is_door ? std::min<uint32_t>(edit.door_id, 255u) : item->getDoorId();
+      is_door ? std::min<uint32_t>(edit.door_id, kMaxDoorId)
+              : item->getDoorId();
 
   const std::optional<Domain::Position> next_teleport =
-      edit.teleport_dest.has_value()
+      (is_teleport && edit.teleport_dest.has_value())
           ? std::optional<Domain::Position>(
                 clampTeleportDestination(*edit.teleport_dest))
           : std::nullopt;
   const Domain::Position *cur_teleport = item->getTeleportDestination();
   const bool teleport_changed =
-      (next_teleport.has_value() != (cur_teleport != nullptr)) ||
-      (next_teleport.has_value() && *cur_teleport != *next_teleport);
+      is_teleport &&
+      ((next_teleport.has_value() != (cur_teleport != nullptr)) ||
+       (next_teleport.has_value() && *cur_teleport != *next_teleport));
 
   const bool subtype_changed =
       is_fluid ? (item->getSubtype() != next_fluid)
                : (is_stackable && item->getCount() != next_count);
   const bool depot_changed = is_depot && (item->getDepotId() != next_depot_id);
   const bool door_changed = is_door && (item->getDoorId() != next_door_id);
+  const bool text_changed = is_writable && (item->getText() != edit.text);
 
   const bool any_change =
       item->getActionId() != next_aid || item->getUniqueId() != next_uid ||
       item->getCharges() != next_charges || item->getTier() != next_tier ||
-      item->getText() != edit.text || door_changed || subtype_changed ||
-      depot_changed || teleport_changed;
+      text_changed || door_changed || subtype_changed || depot_changed ||
+      teleport_changed;
   if (!any_change) {
     return {.applied = false, .target_missing = false};
   }
@@ -298,7 +313,9 @@ EntityPropertyUpdateResult applyItemProperties(
   item->setUniqueId(next_uid);
   item->setCharges(next_charges);
   item->setTier(next_tier);
-  item->setText(edit.text);
+  if (is_writable) {
+    item->setText(edit.text);
+  }
 
   if (is_fluid) {
     item->setSubtype(next_fluid);
@@ -308,10 +325,12 @@ EntityPropertyUpdateResult applyItemProperties(
   if (is_depot) {
     item->setDepotId(next_depot_id);
   }
-  if (next_teleport.has_value()) {
-    item->setTeleportDestination(*next_teleport);
-  } else if (cur_teleport != nullptr) {
-    item->clearTeleportDestination();
+  if (is_teleport) {
+    if (next_teleport.has_value()) {
+      item->setTeleportDestination(*next_teleport);
+    } else if (cur_teleport != nullptr) {
+      item->clearTeleportDestination();
+    }
   }
   if (is_door) {
     item->setDoorId(next_door_id);
@@ -516,7 +535,7 @@ std::optional<Domain::TileFlag> toggleTileFlag(
 
   if (active) {
     tile->removeFlag(flag);
-    tile->setZoneBrushId(flag, Brushes::InvalidBrushId);
+    tile->setZoneBrushId(flag, Core::InvalidBrushId);
   } else {
     tile->addFlag(flag);
   }

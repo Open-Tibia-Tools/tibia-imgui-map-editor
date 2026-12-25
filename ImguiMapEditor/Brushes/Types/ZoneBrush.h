@@ -41,6 +41,9 @@ public:
   bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                   const DrawContext &ctx) const;
+  bool eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile) const;
 
   void setZoneToolRegistry(Services::ZoneToolRegistry *registry) noexcept {
     toolRegistry_ = registry;

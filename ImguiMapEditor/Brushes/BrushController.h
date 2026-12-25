@@ -8,8 +8,8 @@
 #include "Brushes/BuiltinBrushSet.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/TileActionOps.h"
+#include "Core/BrushModeKey.h"
 #include "Core/CanvasToolTypes.h"
-#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include <cstdint>
@@ -56,7 +56,7 @@ using TilesMutatedCallback =
  */
 class BrushController {
 public:
-  using ModeKey = Core::ICanvasModeService::BrushModeKey;
+  using ModeKey = Core::BrushModeKey;
 
   BrushController();
   ~BrushController() noexcept;
@@ -225,18 +225,16 @@ public:
     return bucket_.getEffectiveBrushForFill(selection_, *builtins_,
                                             selection_.getRegistry());
   }
-  bool toggleBucketMode(ModeKey, bool ignoreCtrlUntilReleased = false);
+  bool enterBucketMode(ModeKey, bool ignoreCtrlUntilReleased = false);
   bool beginBucketHold(ModeKey);
   void endBucketHold(ModeKey) { bucket_.endHold(selection_); }
   void cancelBucketMode(ModeKey) { bucket_.cancelBucketMode(selection_); }
-  bool confirmBucketAt(const Domain::Position &pos, uint32_t modifiers = 0,
-                       bool *outCapped = nullptr,
-                       std::span<const Domain::Position> explicitMask = {},
-                       std::string *outCapWarning = nullptr,
-                       uint16_t hoveredItemId = 0);
-  bool applyFillToSelection(
-      std::span<const Domain::Position> selectionPositions,
-      bool *outCapped = nullptr, std::string *outSummary = nullptr);
+  [[nodiscard]] BucketFillResult
+  confirmBucketAt(const Domain::Position &pos, uint32_t modifiers = 0,
+                  std::span<const Domain::Position> explicitMask = {},
+                  uint16_t hoveredItemId = 0);
+  [[nodiscard]] BucketFillResult
+  applyFillToSelection(std::span<const Domain::Position> selectionPositions);
 
   // === Painting, Erasing & Strokes ===
 

@@ -10,7 +10,6 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
-#include "Services/Preview/SpawnPreviewProvider.h"
 #include <array>
 #include <spdlog/spdlog.h>
 
@@ -556,10 +555,6 @@ bool BrushStrokeSession::endStroke(std::optional<bool> releaseEraseMode) {
           executor_.createDrawContext(strokeFlags_.modifiers, false),
           [this](const auto &center) { paintedPositions_.insert(center); notifyTilesMutated({center}); },
           !paintedPositions_.empty());
-    } else if (auto *ps = selection_.getPreviewService()) {
-      if (auto *sp = dynamic_cast<Services::Preview::SpawnPreviewProvider *>(ps->getProvider())) {
-        sp->clearDragOverride();
-      }
     }
   }
 

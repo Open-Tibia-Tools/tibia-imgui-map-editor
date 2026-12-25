@@ -78,7 +78,7 @@ public:
   operator=(const ScopedTilePropertyTransaction &) = delete;
 
   void begin(std::string_view label);
-  bool commit();
+  bool commit(bool mutated = true);
   void cancel();
 
 private:

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <limits>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Brushes {
 
@@ -45,18 +46,6 @@ void appendOwnedBrushes(
   }
 }
 
-void notifyListeners(
-    const std::vector<
-        std::pair<BrushRegistry::ListenerId, BrushRegistry::LifecycleListener>>
-        &listeners,
-    auto &&invoke) {
-  if (listeners.empty()) return;
-  const auto snapshot = listeners;
-  for (const auto &[_, listener] : snapshot) {
-    invoke(listener);
-  }
-}
-
 } // namespace
 
 BrushRegistry::BrushRegistry() noexcept {
@@ -73,32 +62,81 @@ BrushRegistry::~BrushRegistry() noexcept {
 BrushRegistry::ListenerId
 BrushRegistry::addLifecycleListener(LifecycleListener listener) {
   const ListenerId id = next_listener_id_++;
-  lifecycle_listeners_.emplace_back(id, std::move(listener));
+  lifecycle_listeners_.push_back(
+      ListenerEntry{.id = id, .listener = std::move(listener), .active = true});
   return id;
 }
 
 void BrushRegistry::removeLifecycleListener(ListenerId id) noexcept {
-  if (id != 0) {
+  if (id == 0) {
+    return;
+  }
+  if (listener_dispatch_depth_ == 0) {
     std::erase_if(lifecycle_listeners_,
-                  [id](const auto &entry) { return entry.first == id; });
+                  [id](const ListenerEntry &entry) { return entry.id == id; });
+    return;
+  }
+  for (auto &entry : lifecycle_listeners_) {
+    if (entry.id == id) {
+      entry.active = false;
+      entry.listener = {};
+      needs_listener_compact_ = true;
+      break;
+    }
   }
 }
 
-void BrushRegistry::notifyBeforeBrushDestroyed(const IBrush *brush) const {
+void BrushRegistry::compactListeners() noexcept {
+  if (!needs_listener_compact_) {
+    return;
+  }
+  std::erase_if(lifecycle_listeners_,
+                [](const ListenerEntry &entry) { return !entry.active; });
+  needs_listener_compact_ = false;
+}
+
+template <typename InvokeFn>
+void BrushRegistry::dispatchListeners(InvokeFn &&invoke) {
+  if (lifecycle_listeners_.empty()) {
+    return;
+  }
+  struct DispatchScope {
+    BrushRegistry &self;
+    ~DispatchScope() noexcept {
+      --self.listener_dispatch_depth_;
+      if (self.listener_dispatch_depth_ == 0) {
+        self.compactListeners();
+      }
+    }
+  };
+  ++listener_dispatch_depth_;
+  DispatchScope scope{*this};
+
+  const size_t initialCount = lifecycle_listeners_.size();
+  for (size_t i = 0; i < initialCount; ++i) {
+    if (!lifecycle_listeners_[i].active) {
+      continue;
+    }
+    const LifecycleListener callback = lifecycle_listeners_[i].listener;
+    invoke(callback);
+  }
+}
+
+void BrushRegistry::notifyBeforeBrushDestroyed(const IBrush *brush) {
   if (!brush) return;
-  notifyListeners(lifecycle_listeners_, [brush](const LifecycleListener &l) {
+  dispatchListeners([brush](const LifecycleListener &l) {
     if (l.onBeforeBrushDestroyed) l.onBeforeBrushDestroyed(brush);
   });
 }
 
-void BrushRegistry::notifyRegistryCleared() const {
-  notifyListeners(lifecycle_listeners_, [](const LifecycleListener &l) {
+void BrushRegistry::notifyRegistryCleared() {
+  dispatchListeners([](const LifecycleListener &l) {
     if (l.onRegistryCleared) l.onRegistryCleared();
   });
 }
 
-void BrushRegistry::notifyBeforeRegistryDestroyed() const {
-  notifyListeners(lifecycle_listeners_, [](const LifecycleListener &l) {
+void BrushRegistry::notifyBeforeRegistryDestroyed() {
+  dispatchListeners([](const LifecycleListener &l) {
     if (l.onBeforeRegistryDestroyed) l.onBeforeRegistryDestroyed();
   });
 }
@@ -120,7 +158,9 @@ void BrushRegistry::addBrush(std::unique_ptr<IBrush> brush) {
   const std::string name = brush->getName();
   const std::string normalizedName = normalizeKey(name);
   const auto *incomingCreature =
-      dynamic_cast<const CreatureBrush *>(brush.get());
+      brush->getType() == BrushType::Creature
+          ? static_cast<const CreatureBrush *>(brush.get())
+          : nullptr;
   auto &targetMap =
       incomingCreature
           ? (incomingCreature->isNpc() ? npc_brushes_ : monster_brushes_)
@@ -249,9 +289,11 @@ void BrushRegistry::setClientDataService(
     Services::ClientDataService *clientData) {
   clientData_ = clientData;
   for (auto &[itemId, brush] : raw_brushes_) {
-    if (auto *rawBrush = dynamic_cast<RawBrush *>(brush.get())) {
-      rawBrush->setCachedType(
-          clientData_ ? clientData_->getItemTypeByServerId(itemId) : nullptr);
+    if (brush && brush->getType() == BrushType::Raw) {
+      static_cast<RawBrush *>(brush.get())
+          ->setCachedType(
+              clientData_ ? clientData_->getItemTypeByServerId(itemId)
+                          : nullptr);
     }
   }
 }
@@ -340,8 +382,10 @@ BrushRegistry::getDuplicateBrushAliases(const std::string &baseName) const {
 void BrushRegistry::registerCreatureBinding(std::string_view creatureName,
                                             IBrush *brush) {
   if (!brush || creatureName.empty()) return;
-  const auto *cb = dynamic_cast<const CreatureBrush *>(brush);
-  registerCreatureBinding(creatureName, brush, cb && cb->isNpc());
+  const bool isNpc =
+      brush->getType() == BrushType::Creature &&
+      static_cast<const CreatureBrush *>(brush)->isNpc();
+  registerCreatureBinding(creatureName, brush, isNpc);
 }
 
 void BrushRegistry::registerCreatureBinding(std::string_view creatureName,
@@ -378,7 +422,8 @@ IBrush *BrushRegistry::upsertCreatureBrush(std::string_view creatureName,
   auto &owned = isNpc ? npc_brushes_ : monster_brushes_;
   auto &bindings = isNpc ? npc_creature_bindings_ : creature_bindings_;
   if (const auto it = owned.find(key); it != owned.end()) {
-    if (auto *existing = dynamic_cast<CreatureBrush *>(it->second.get())) {
+    if (it->second && it->second->getType() == BrushType::Creature) {
+      auto *existing = static_cast<CreatureBrush *>(it->second.get());
       existing->setOutfit(outfit);
       bindings[key] = existing;
       ++brush_mutation_epoch_;
@@ -452,6 +497,15 @@ void BrushRegistry::registerBorderTemplate(uint32_t id, BorderBlock border) {
   BorderBrush *rawPtr = borderBrush.get();
   addBrush(std::move(borderBrush));
   border_metadata_.registerBorderBrush(id, rawPtr);
+}
+
+std::vector<GroundBrush *> BrushRegistry::getGroundBrushesUsingBorder(
+    uint32_t borderId, uint16_t fallbackServerId) const {
+  std::vector<IBrush *> candidates;
+  candidates.reserve(named_brushes_.size());
+  appendOwnedBrushes(candidates, named_brushes_);
+  return border_metadata_.getGroundBrushesUsingBorder(
+      borderId, fallbackServerId, candidates);
 }
 
 void BrushRegistry::clearMaterialContainers() noexcept {

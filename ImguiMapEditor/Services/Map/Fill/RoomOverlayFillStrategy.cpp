@@ -7,6 +7,7 @@
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/TileZoneStoreBase.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
+#include <array>
 #include <unordered_set>
 
 namespace MapEditor::Services::Map::Fill {
@@ -119,9 +120,11 @@ FillPlan RoomOverlayFillStrategy::plan(
     return out;
   }
   out.targetBrushName = ctx.brush->getName();
+  const auto type = ctx.brush->getType();
 
-  if (const auto *houseBrush =
-          dynamic_cast<const ::MapEditor::Brushes::HouseBrush *>(ctx.brush)) {
+  if (type == ::MapEditor::Brushes::BrushType::House) {
+    const auto *houseBrush =
+        static_cast<const ::MapEditor::Brushes::HouseBrush *>(ctx.brush);
     const uint32_t houseId = houseBrush->getHouseId();
     if (houseId == 0 && !ctx.eraseMode) {
       return out;
@@ -149,8 +152,9 @@ FillPlan RoomOverlayFillStrategy::plan(
     return out;
   }
 
-  if (const auto *flagBrush =
-          dynamic_cast<const ::MapEditor::Brushes::FlagBrush *>(ctx.brush)) {
+  if (type == ::MapEditor::Brushes::BrushType::Flag) {
+    const auto *flagBrush =
+        static_cast<const ::MapEditor::Brushes::FlagBrush *>(ctx.brush);
     const Domain::TileFlag flag = flagBrush->getFlag();
     const auto candidates = collectTargetPositions(
         ctx, cursorPos, selectionMask, &out.selectionMasked, &out.capped);
@@ -171,8 +175,9 @@ FillPlan RoomOverlayFillStrategy::plan(
     return out;
   }
 
-  if (const auto *zoneBrush =
-          dynamic_cast<const ::MapEditor::Brushes::ZoneBrush *>(ctx.brush)) {
+  if (type == ::MapEditor::Brushes::BrushType::Zone) {
+    const auto *zoneBrush =
+        static_cast<const ::MapEditor::Brushes::ZoneBrush *>(ctx.brush);
     if (ctx.map->getFormatProfile().zone_system_id.empty()) {
       return out;
     }
@@ -211,7 +216,7 @@ FillApplyResult RoomOverlayFillStrategy::apply(
 
   ::MapEditor::Brushes::DrawContext drawCtx;
   drawCtx.brushRegistry = ctx.registry;
-  drawCtx.brushSettings = const_cast<BrushSettingsService *>(ctx.brushSettings);
+  drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   drawCtx.ownerBrushId =
       ctx.registry ? ctx.registry->getBrushId(ctx.brush) : ::MapEditor::Brushes::InvalidBrushId;
@@ -223,13 +228,8 @@ FillApplyResult RoomOverlayFillStrategy::apply(
 
   if (type == ::MapEditor::Brushes::BrushType::Zone) {
     history.recordZonePositionsBefore(&map, plan.affectedPositions);
-    auto *zoneBrush =
-        const_cast<::MapEditor::Brushes::ZoneBrush *>(
-            dynamic_cast<const ::MapEditor::Brushes::ZoneBrush *>(ctx.brush));
-    if (!zoneBrush) {
-      history.cancelOperation();
-      return result;
-    }
+    const auto *zoneBrush =
+        static_cast<const ::MapEditor::Brushes::ZoneBrush *>(ctx.brush);
     const uint16_t zid = zoneBrush->getZoneId();
     auto *zstore = map.getZoneStore();
     for (const auto &pos : plan.affectedPositions) {
@@ -242,35 +242,19 @@ FillApplyResult RoomOverlayFillStrategy::apply(
       }
       if (plan.eraseMode) {
         if (zid == 0 && zstore) {
-          const Domain::Position one[1] = {pos};
+          const std::array<Domain::Position, 1> one{pos};
           zstore->clearPositions(one);
         } else {
-          zoneBrush->undraw(map, tile);
+          zoneBrush->eraseFromTile(map, tile);
         }
       } else {
-        zoneBrush->draw(map, tile, drawCtx);
+        zoneBrush->applyToTile(map, tile, drawCtx);
       }
       result.changedPositions.push_back(pos);
     }
-    if (result.changedPositions.empty()) {
-      history.cancelOperation();
-      return result;
-    }
-    map.markChanged();
-    history.endOperation(&map, nullptr);
-    result.applied = true;
-    result.capped = plan.capped;
-    result.affectedTiles = result.changedPositions.size();
-    return result;
-  }
-
-  if (type == ::MapEditor::Brushes::BrushType::House) {
-    auto *houseBrush = const_cast<::MapEditor::Brushes::HouseBrush *>(
-        dynamic_cast<const ::MapEditor::Brushes::HouseBrush *>(ctx.brush));
-    if (!houseBrush) {
-      history.cancelOperation();
-      return result;
-    }
+  } else if (type == ::MapEditor::Brushes::BrushType::House) {
+    const auto *houseBrush =
+        static_cast<const ::MapEditor::Brushes::HouseBrush *>(ctx.brush);
     std::unordered_set<uint32_t> recordedHouses;
     if (houseBrush->getHouseId() != 0) {
       history.recordHouseBefore(&map, houseBrush->getHouseId());
@@ -290,19 +274,15 @@ FillApplyResult RoomOverlayFillStrategy::apply(
         continue;
       }
       if (plan.eraseMode) {
-        houseBrush->undraw(map, tile, drawCtx);
+        houseBrush->eraseFromTile(map, tile, drawCtx);
       } else {
-        houseBrush->draw(map, tile, drawCtx);
+        houseBrush->applyToTile(map, tile, drawCtx);
       }
       result.changedPositions.push_back(pos);
     }
   } else if (type == ::MapEditor::Brushes::BrushType::Flag) {
-    auto *flagBrush = const_cast<::MapEditor::Brushes::FlagBrush *>(
-        dynamic_cast<const ::MapEditor::Brushes::FlagBrush *>(ctx.brush));
-    if (!flagBrush) {
-      history.cancelOperation();
-      return result;
-    }
+    const auto *flagBrush =
+        static_cast<const ::MapEditor::Brushes::FlagBrush *>(ctx.brush);
     for (const auto &pos : plan.affectedPositions) {
       history.recordTileBefore(pos, map.getTile(pos));
     }
@@ -312,9 +292,9 @@ FillApplyResult RoomOverlayFillStrategy::apply(
         continue;
       }
       if (plan.eraseMode) {
-        flagBrush->undraw(map, tile);
+        flagBrush->eraseFromTile(map, tile);
       } else {
-        flagBrush->draw(map, tile, drawCtx);
+        flagBrush->applyToTile(map, tile, drawCtx);
       }
       result.changedPositions.push_back(pos);
     }

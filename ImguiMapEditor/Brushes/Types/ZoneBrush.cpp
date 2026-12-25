@@ -43,7 +43,16 @@ bool ZoneBrush::canDraw(const Domain::ChunkedMap &map,
 }
 
 bool ZoneBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
-                     const DrawContext & /*ctx*/) {
+                     const DrawContext &ctx) {
+  return applyToTile(map, tile, ctx);
+}
+
+bool ZoneBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return eraseFromTile(map, tile);
+}
+
+bool ZoneBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                            const DrawContext & /*ctx*/) const {
   if (!toolRegistry_ || !tile) {
     return false;
   }
@@ -56,7 +65,8 @@ bool ZoneBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   return tool->draw(map, tile->getPosition(), nullptr);
 }
 
-bool ZoneBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool ZoneBrush::eraseFromTile(Domain::ChunkedMap &map,
+                              Domain::Tile *tile) const {
   if (!toolRegistry_ || !tile) {
     return false;
   }

@@ -11,6 +11,7 @@
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemRotationUtils.h"
+#include <limits>
 #include <variant>
 
 namespace MapEditor::Brushes {
@@ -56,9 +57,13 @@ resolveItemType(const Domain::Item *item,
   if (const auto *type = item->getType()) {
     return type;
   }
-  return clientData ? clientData->getItemTypeByServerId(
-                          static_cast<uint16_t>(item->getServerId()))
-                    : nullptr;
+  const uint32_t rawId = item->getServerId();
+  if (rawId == 0u || rawId > std::numeric_limits<uint16_t>::max()) {
+    return nullptr;
+  }
+  return clientData
+             ? clientData->getItemTypeByServerId(static_cast<uint16_t>(rawId))
+             : nullptr;
 }
 
 std::optional<DoorSwitchTarget>
@@ -73,7 +78,11 @@ resolveDoorSwitchTarget(const TileActionOps::Context &ctx,
   if (!tile || !resolved.wallBrush || !resolved.item) {
     return std::nullopt;
   }
-  const auto itemId = static_cast<uint16_t>(resolved.item->getServerId());
+  const uint32_t rawId = resolved.item->getServerId();
+  if (rawId == 0u || rawId > std::numeric_limits<uint16_t>::max()) {
+    return std::nullopt;
+  }
+  const auto itemId = static_cast<uint16_t>(rawId);
   const auto currentDoor = resolved.wallBrush->findDoorForItem(itemId);
   if (!currentDoor) {
     return std::nullopt;
@@ -99,9 +108,12 @@ tryResolveItemRotateTarget(const TileActionOps::Context &ctx,
   if (!type) {
     return std::nullopt;
   }
+  const uint32_t rawId = item->getServerId();
+  if (rawId == 0u || rawId > std::numeric_limits<uint16_t>::max()) {
+    return std::nullopt;
+  }
   const uint16_t rotatedId = Services::resolveRotateTarget(
-      ctx.clientData, *type, static_cast<uint16_t>(item->getServerId()),
-      backwards);
+      ctx.clientData, *type, static_cast<uint16_t>(rawId), backwards);
   if (rotatedId == 0) {
     return std::nullopt;
   }
@@ -259,8 +271,12 @@ TileActionOps::getDoorOpenStateAt(const Context &ctx,
   if (!resolved.wallBrush || !resolved.item) {
     return std::nullopt;
   }
+  const uint32_t rawId = resolved.item->getServerId();
+  if (rawId == 0u || rawId > std::numeric_limits<uint16_t>::max()) {
+    return std::nullopt;
+  }
   if (const auto door = resolved.wallBrush->findDoorForItem(
-          static_cast<uint16_t>(resolved.item->getServerId()))) {
+          static_cast<uint16_t>(rawId))) {
     return door->isOpen;
   }
   return std::nullopt;

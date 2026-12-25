@@ -26,6 +26,9 @@ public:
   bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
   bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                   const DrawContext &ctx) const;
+  bool eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile) const;
 
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::Flag; }

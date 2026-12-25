@@ -39,7 +39,7 @@ FillPlan GroundFillStrategy::plan(
   std::mt19937 rng(ctx.seed != 0u ? ctx.seed : 1u);
   ::MapEditor::Brushes::DrawContext drawCtx;
   drawCtx.brushRegistry = ctx.registry;
-  drawCtx.brushSettings = const_cast<BrushSettingsService *>(ctx.brushSettings);
+  drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   drawCtx.ownerBrushId = ctx.registry->getBrushId(groundBrush);
   drawCtx.rng = &rng;

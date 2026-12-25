@@ -45,7 +45,6 @@ public:
     std::function<void()> onClearBucketHold;
     std::function<void()> onNonTownTempleBrushSelected;
     std::function<void()> onBucketStateChanged;
-    std::function<void(Core::CanvasBaseTool)> onRestoreBucketReturnTool;
   };
 
   struct ToolReturnState {
@@ -156,6 +155,7 @@ public:
   void toggleAutoBorder();
 
 private:
+  [[nodiscard]] bool isBrushSelectable(const IBrush *brush) const noexcept;
   void invalidateAll();
   void handleBeforeBrushDestroyed(const IBrush *brush);
   void handleRegistryCleared();

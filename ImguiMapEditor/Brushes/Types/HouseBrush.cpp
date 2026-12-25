@@ -38,6 +38,11 @@ bool HouseBrush::canDraw(const Domain::ChunkedMap & /*map*/,
 
 bool HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
+  return applyToTile(map, tile, ctx);
+}
+
+bool HouseBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                             const DrawContext &ctx) const {
   if (!tile || houseId_ == 0) {
     return false;
   }
@@ -130,11 +135,16 @@ bool HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
 }
 
 bool HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  return undraw(map, tile, DrawContext{});
+  return eraseFromTile(map, tile, DrawContext{});
 }
 
 bool HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                         const DrawContext &ctx) {
+  return eraseFromTile(map, tile, ctx);
+}
+
+bool HouseBrush::eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                               const DrawContext &ctx) const {
   if (!tile) {
     return false;
   }

@@ -14,6 +14,53 @@
 
 namespace MapEditor::Brushes {
 
+namespace {
+
+[[nodiscard]] Services::Map::Fill::FillContext makeFillContext(
+    const BrushBucketController::ExecutionContext &exec, const IBrush *brush,
+    bool eraseMode, bool ignoreRoomWalls, uint16_t hoveredItemId) {
+  Services::Map::Fill::FillContext ctx;
+  ctx.map = exec.map;
+  ctx.registry = exec.registry;
+  ctx.brushSettings = exec.settings;
+  ctx.clientData = exec.clientData;
+  ctx.autoborderEngine = exec.autoborderEngine;
+  ctx.brush = brush;
+  ctx.seed = (exec.previewService &&
+              exec.previewService->getCurrentSeed().has_value())
+                 ? *exec.previewService->getCurrentSeed()
+                 : 1u;
+  ctx.autoBorder = !exec.settings || exec.settings->getAutoBorder();
+  ctx.eraseMode = eraseMode;
+  ctx.ignoreRoomWalls = ignoreRoomWalls;
+  ctx.hoveredItemId = hoveredItemId;
+  ctx.experimentalConfig =
+      exec.settings ? &exec.settings->getExperimentalAutoborder() : nullptr;
+  return ctx;
+}
+
+[[nodiscard]] BucketFillResult populateFillResult(
+    const BrushBucketController::ExecutionContext &exec,
+    const Services::Map::Fill::FillApplyResult &res,
+    std::string_view capWarningText) {
+  BucketFillResult result;
+  result.applied = res.applied;
+  result.filledCount = res.affectedTiles;
+  result.capped = res.capped;
+  if (res.applied && res.capped) {
+    result.capWarning = capWarningText.empty()
+                            ? std::string("Fill stopped at the safety limit.")
+                            : std::string(capWarningText);
+  }
+  if (res.applied && exec.onTilesMutated && *exec.onTilesMutated &&
+      !res.changedPositions.empty()) {
+    (*exec.onTilesMutated)(res.changedPositions);
+  }
+  return result;
+}
+
+} // namespace
+
 BrushBucketController::BrushBucketController()
     : fillRegistry_(
           std::make_unique<Services::Map::Fill::FillStrategyRegistry>()) {
@@ -39,17 +86,18 @@ void BrushBucketController::setCursorHint(
     clearCursorHint();
     return;
   }
-  if (bucketHintBadgeText_ != spec->badgeText) {
-    bucketHintBadgeText_.assign(spec->badgeText);
+  if (!cursorHint_.has_value()) {
+    cursorHint_.emplace();
   }
-  bucketCursorSpec_ = *spec;
-  bucketCursorSpec_->badgeText = bucketHintBadgeText_;
+  cursorHint_->kind = spec->kind;
+  cursorHint_->iconGlyph = spec->iconGlyph;
+  cursorHint_->badgeAccentArgb = spec->badgeAccentArgb;
+  if (cursorHint_->badgeText != spec->badgeText) {
+    cursorHint_->badgeText.assign(spec->badgeText);
+  }
 }
 
-void BrushBucketController::clearCursorHint() noexcept {
-  bucketCursorSpec_.reset();
-  bucketHintBadgeText_.clear();
-}
+void BrushBucketController::clearCursorHint() noexcept { cursorHint_.reset(); }
 
 void BrushBucketController::resetHoldState() noexcept {
   bucketHoldActive_ = false;
@@ -99,8 +147,8 @@ std::string_view BrushBucketController::getBucketCursorBadge() const noexcept {
   if (cachedBadgeKind_ == Core::CanvasCursorKind::NotAllowed) {
     return cachedBadgeText_;
   }
-  if (bucketCursorSpec_.has_value()) {
-    return bucketCursorSpec_->badgeText;
+  if (cursorHint_.has_value()) {
+    return cursorHint_->badgeText;
   }
   return cachedBadgeText_;
 }
@@ -123,21 +171,16 @@ const IBrush *BrushBucketController::getEffectiveBrushForFill(
   return brush;
 }
 
-bool BrushBucketController::toggleBucketMode(
+bool BrushBucketController::enterBucketMode(
     BrushSelectionState &selection, const BuiltinBrushSet &builtins,
     bool inStroke, const Domain::ChunkedMap *map, bool ignoreCtrlUntilReleased,
     const std::function<void()> &cancelWallPushPull) {
-  if (inStroke || selection.getSelectedBrush() == builtins.townTemple()) {
-    return false;
-  }
-  if (selection.getActiveTool() == Core::CanvasBaseTool::Bucket) {
-    cancelBucketMode(selection);
+  if (inStroke || selection.getSelectedBrush() == builtins.townTemple() ||
+      selection.getActiveTool() == Core::CanvasBaseTool::Bucket || !map ||
+      !selection.getSelectedBrush()) {
     return false;
   }
   bucketHoldActive_ = false;
-  if (!map || !selection.getSelectedBrush()) {
-    return false;
-  }
   if (cancelWallPushPull) {
     cancelWallPushPull();
   }
@@ -247,20 +290,14 @@ void BrushBucketController::cancelBucketMode(BrushSelectionState &selection) {
   }
 }
 
-bool BrushBucketController::confirmBucketAt(
+BucketFillResult BrushBucketController::confirmBucketAt(
     const ExecutionContext &exec, const BrushSelectionState &selection,
-    const Domain::Position &pos, uint32_t modifiers, bool *outCapped,
-    std::span<const Domain::Position> explicitMask, std::string *outCapWarning,
-    uint16_t hoveredItemId) {
-  if (outCapped) {
-    *outCapped = false;
-  }
-  if (outCapWarning) {
-    outCapWarning->clear();
-  }
+    const Domain::Position &pos, uint32_t modifiers,
+    std::span<const Domain::Position> explicitMask, uint16_t hoveredItemId) {
+  BucketFillResult result;
   const IBrush *brush = selection.getActiveBucketBrush();
   if (!exec.map || !exec.history || !brush || !canFillBrush(brush)) {
-    return false;
+    return result;
   }
 
   const uint32_t effectiveMods = resolveEffectiveModifiers(modifiers);
@@ -270,7 +307,7 @@ bool BrushBucketController::confirmBucketAt(
   if (!explicitMask.empty()) {
     activeMask = Services::Map::Fill::normalizeSelectionMask(explicitMask);
     if (!Services::Map::Fill::isCursorInsideSelectionMask(pos, activeMask)) {
-      return false;
+      return result;
     }
   } else if (selectionService_ && !selectionService_->isEmpty()) {
     auto liveMask = Services::Map::Fill::normalizeSelectionMask(
@@ -280,109 +317,54 @@ bool BrushBucketController::confirmBucketAt(
     }
   }
 
-  Services::Map::Fill::FillContext ctx;
-  ctx.map = exec.map;
-  ctx.registry = exec.registry;
-  ctx.brushSettings = exec.settings;
-  ctx.clientData = exec.clientData;
-  ctx.autoborderEngine = exec.autoborderEngine;
-  ctx.brush = brush;
-  ctx.seed = (exec.previewService &&
-              exec.previewService->getCurrentSeed().has_value())
-                 ? *exec.previewService->getCurrentSeed()
-                 : 1u;
-  ctx.autoBorder = !exec.settings || exec.settings->getAutoBorder();
-  ctx.eraseMode = effectiveEraseMode;
-  ctx.ignoreRoomWalls = (effectiveMods & Modifiers::Shift) != 0;
-  ctx.hoveredItemId = hoveredItemId;
-  ctx.experimentalConfig =
-      exec.settings ? &exec.settings->getExperimentalAutoborder() : nullptr;
-
+  const auto ctx = makeFillContext(exec, brush, effectiveEraseMode,
+                                   (effectiveMods & Modifiers::Shift) != 0,
+                                   hoveredItemId);
   Services::Map::Fill::FillPlan plan =
       fillRegistry_->plan(ctx, pos, activeMask);
   if (!plan.valid) {
-    return false;
+    return result;
   }
   const std::string capWarningText = plan.capWarning;
   const auto res =
       fillRegistry_->apply(*exec.map, *exec.history, ctx, std::move(plan));
-  if (outCapped) {
-    *outCapped = res.capped;
-  }
-  if (res.applied && res.capped && outCapWarning) {
-    *outCapWarning = capWarningText.empty()
-                         ? "Fill stopped at the safety limit."
-                         : capWarningText;
-  }
-  if (res.applied && exec.onTilesMutated && *exec.onTilesMutated &&
-      !res.changedPositions.empty()) {
-    (*exec.onTilesMutated)(res.changedPositions);
-  }
-  return res.applied;
+  return populateFillResult(exec, res, capWarningText);
 }
 
-bool BrushBucketController::applyFillToSelection(
+BucketFillResult BrushBucketController::applyFillToSelection(
     const ExecutionContext &exec, const BrushSelectionState &selection,
     const BuiltinBrushSet &builtins,
-    std::span<const Domain::Position> selectionPositions, bool *outCapped,
-    std::string *outSummary) {
-  if (outCapped) {
-    *outCapped = false;
-  }
-  if (outSummary) {
-    outSummary->clear();
-  }
+    std::span<const Domain::Position> selectionPositions) {
+  BucketFillResult result;
   if (!exec.map || !exec.history || selectionPositions.empty()) {
-    return false;
+    return result;
   }
   const IBrush *brush =
       getEffectiveBrushForFill(selection, builtins, exec.registry);
   if (!brush || !canFillBrush(brush)) {
-    return false;
+    return result;
   }
 
   const auto normalized =
       Services::Map::Fill::normalizeSelectionMask(selectionPositions);
   if (normalized.empty()) {
-    return false;
+    return result;
   }
 
-  Services::Map::Fill::FillContext ctx;
-  ctx.map = exec.map;
-  ctx.registry = exec.registry;
-  ctx.brushSettings = exec.settings;
-  ctx.clientData = exec.clientData;
-  ctx.autoborderEngine = exec.autoborderEngine;
-  ctx.brush = brush;
-  ctx.seed = (exec.previewService &&
-              exec.previewService->getCurrentSeed().has_value())
-                 ? *exec.previewService->getCurrentSeed()
-                 : 1u;
-  ctx.autoBorder = !exec.settings || exec.settings->getAutoBorder();
-  ctx.eraseMode = false;
-  ctx.experimentalConfig =
-      exec.settings ? &exec.settings->getExperimentalAutoborder() : nullptr;
-
+  const auto ctx = makeFillContext(exec, brush, false, false, 0);
   auto plan = fillRegistry_->plan(ctx, normalized.front(), normalized);
   if (!plan.valid) {
-    return false;
+    return result;
   }
+  const std::string capWarningText = plan.capWarning;
   const auto res =
       fillRegistry_->apply(*exec.map, *exec.history, ctx, std::move(plan));
-  if (outCapped) {
-    *outCapped = res.capped;
+  result = populateFillResult(exec, res, capWarningText);
+  if (result.applied) {
+    result.summary = std::format("Filled {} tiles with {}", result.filledCount,
+                                 brush->getName());
   }
-  if (res.applied) {
-    if (exec.onTilesMutated && *exec.onTilesMutated &&
-        !res.changedPositions.empty()) {
-      (*exec.onTilesMutated)(res.changedPositions);
-    }
-    if (outSummary) {
-      *outSummary = std::format("Filled {} tiles with {}", res.affectedTiles,
-                                brush->getName());
-    }
-  }
-  return res.applied;
+  return result;
 }
 
 std::optional<Core::CanvasCursorSpec>
@@ -396,8 +378,12 @@ BrushBucketController::getActiveCursorSpec(
                                   .badgeText = cachedBadgeText_,
                                   .badgeAccentArgb = cachedBadgeAccent_};
   }
-  if (bucketCursorSpec_.has_value()) {
-    return *bucketCursorSpec_;
+  if (cursorHint_.has_value()) {
+    return Core::CanvasCursorSpec{.kind = cursorHint_->kind,
+                                  .iconGlyph = cursorHint_->iconGlyph,
+                                  .badgeText = cursorHint_->badgeText,
+                                  .badgeAccentArgb =
+                                      cursorHint_->badgeAccentArgb};
   }
   return Core::CanvasCursorSpec{.kind = cachedBadgeKind_,
                                 .badgeText = cachedBadgeText_,

@@ -336,7 +336,7 @@ FillPlan EraserFillStrategy::plan(
 
   ::MapEditor::Brushes::DrawContext drawCtx;
   drawCtx.brushRegistry = ctx.registry;
-  drawCtx.brushSettings = const_cast<BrushSettingsService *>(ctx.brushSettings);
+  drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   const bool leaveUnique =
       drawCtx.brushSettings ? drawCtx.brushSettings->getEraserLeaveUniqueItems()

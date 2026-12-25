@@ -137,6 +137,9 @@ public:
      */
     std::optional<uint32_t> getCurrentSeed() const;
     [[nodiscard]] uint64_t getContentRevision() const noexcept;
+    [[nodiscard]] uint64_t getProviderGeneration() const noexcept {
+        return providerGeneration_;
+    }
 
     IPreviewProvider* getProvider() const noexcept { return provider_.get(); }
 

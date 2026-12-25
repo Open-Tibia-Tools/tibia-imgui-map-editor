@@ -16,6 +16,15 @@ bool FlagBrush::canDraw(const Domain::ChunkedMap &map,
 
 bool FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
+  return applyToTile(map, tile, ctx);
+}
+
+bool FlagBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return eraseFromTile(map, tile);
+}
+
+bool FlagBrush::applyToTile(Domain::ChunkedMap &map, Domain::Tile *tile,
+                            const DrawContext &ctx) const {
   if (!tile || !tile->hasGround()) {
     return false;
   }
@@ -34,7 +43,8 @@ bool FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   return true;
 }
 
-bool FlagBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool FlagBrush::eraseFromTile(Domain::ChunkedMap &map,
+                              Domain::Tile *tile) const {
   if (!tile || !tile->hasFlag(flag_)) {
     return false;
   }

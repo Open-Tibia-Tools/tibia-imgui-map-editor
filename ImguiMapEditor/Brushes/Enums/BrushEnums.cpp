@@ -21,10 +21,11 @@ std::optional<EnumT> lookupSortedAsciiIgnoreCase(
     const std::array<std::pair<std::string_view, EnumT>, N> &table,
     std::string_view name) noexcept {
   std::array<char, 32> lowerBuf{};
-  std::string_view lowered;
-  if (!Utils::toLowerAsciiInto(name, lowerBuf, lowered)) {
+  const auto loweredOpt = Utils::toLowerAsciiInto(name, lowerBuf);
+  if (!loweredOpt) {
     return std::nullopt;
   }
+  const std::string_view lowered = *loweredOpt;
   const auto it = std::lower_bound(
       table.begin(), table.end(), lowered,
       [](const auto &entry, std::string_view key) { return entry.first < key; });

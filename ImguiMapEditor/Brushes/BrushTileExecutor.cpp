@@ -314,8 +314,8 @@ bool BrushTileExecutor::applyDirectEraseTile(
     return true;
   }
 
-  if (const auto *doorBrush = dynamic_cast<const DoorBrush *>(brush);
-      doorBrush && !doorBrush->canUndraw(*map_, pos)) {
+  if (brush->getType() == BrushType::Door &&
+      !static_cast<const DoorBrush *>(brush)->canUndraw(*map_, pos)) {
     return false;
   }
 
@@ -355,7 +355,7 @@ bool BrushTileExecutor::paintRecordedPosition(const Domain::Position &pos,
   if (brush->getType() == BrushType::HouseExit) {
     const uint32_t hid = builtins_.houseExit()->getHouseId();
     if (const auto *house = (hid != 0) ? map_->getHouse(hid) : nullptr;
-        house && house->entry_position.x > 0 && house->entry_position.y > 0 &&
+        house && house->entry_position.isPositive() &&
         house->entry_position != pos) {
       oldHouseExitPos = house->entry_position;
     }
@@ -489,7 +489,10 @@ void BrushTileExecutor::applyWallLikeBatch(std::vector<Domain::Position> batch,
 void BrushTileExecutor::paintDoodadRecordedPosition(const Domain::Position &pos,
                                                     uint32_t modifiers) {
   if (!map_ || !history_) return;
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(selection_.activeBrush());
+  IBrush *active = selection_.activeBrush();
+  auto *doodadBrush = (active && active->getType() == BrushType::Doodad)
+                          ? static_cast<DoodadBrush *>(active)
+                          : nullptr;
   if (!doodadBrush) {
     paintRecordedPosition(pos, modifiers);
     return;
@@ -520,7 +523,10 @@ void BrushTileExecutor::paintDoodadRecordedPosition(const Domain::Position &pos,
 void BrushTileExecutor::eraseDoodadRecordedPosition(const Domain::Position &pos,
                                                     uint32_t modifiers) {
   if (!map_ || !history_) return;
-  auto *doodadBrush = dynamic_cast<DoodadBrush *>(selection_.activeBrush());
+  IBrush *active = selection_.activeBrush();
+  auto *doodadBrush = (active && active->getType() == BrushType::Doodad)
+                          ? static_cast<DoodadBrush *>(active)
+                          : nullptr;
   if (!doodadBrush) {
     eraseRecordedPosition(pos);
     return;
@@ -549,7 +555,10 @@ void BrushTileExecutor::eraseDoodadRecordedPosition(const Domain::Position &pos,
 bool BrushTileExecutor::applyFloorBelowBatch(
     std::span<const Domain::Position> positions, uint32_t modifiers) {
   if (!map_ || !history_) return false;
-  const auto *gb = dynamic_cast<const GroundBrush *>(selection_.activeBrush());
+  const IBrush *active = selection_.activeBrush();
+  const auto *gb = (active && active->getType() == BrushType::Ground)
+                       ? static_cast<const GroundBrush *>(active)
+                       : nullptr;
   const auto *settings = selection_.getBrushSettingsService();
   if (!gb || !settings) return false;
   const auto *ps = selection_.getPreviewService();

@@ -2,6 +2,7 @@
 
 #include "Core/CanvasToolTypes.h"
 #include "Domain/Position.h"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,6 +42,16 @@ class BrushRegistry;
 class BrushSelectionState;
 class BuiltinBrushSet;
 class IBrush;
+
+struct BucketFillResult {
+  bool applied = false;
+  size_t filledCount = 0;
+  bool capped = false;
+  std::string capWarning;
+  std::string summary;
+
+  [[nodiscard]] explicit operator bool() const noexcept { return applied; }
+};
 
 /**
  * Owns Bucket Fill tool mode, spring-loaded Ctrl+D hold state, cached cursor
@@ -94,11 +105,11 @@ public:
                            const BuiltinBrushSet &builtins,
                            const BrushRegistry *registry) const;
 
-  bool toggleBucketMode(BrushSelectionState &selection,
-                        const BuiltinBrushSet &builtins, bool inStroke,
-                        const Domain::ChunkedMap *map,
-                        bool ignoreCtrlUntilReleased,
-                        const std::function<void()> &cancelWallPushPull);
+  bool enterBucketMode(BrushSelectionState &selection,
+                       const BuiltinBrushSet &builtins, bool inStroke,
+                       const Domain::ChunkedMap *map,
+                       bool ignoreCtrlUntilReleased,
+                       const std::function<void()> &cancelWallPushPull);
   bool beginHold(BrushSelectionState &selection,
                  const BuiltinBrushSet &builtins, bool inStroke,
                  const Domain::ChunkedMap *map,
@@ -106,31 +117,33 @@ public:
   void endHold(BrushSelectionState &selection);
   void cancelBucketMode(BrushSelectionState &selection);
 
-  bool confirmBucketAt(const ExecutionContext &exec,
-                       const BrushSelectionState &selection,
-                       const Domain::Position &pos, uint32_t modifiers = 0,
-                       bool *outCapped = nullptr,
-                       std::span<const Domain::Position> explicitMask = {},
-                       std::string *outCapWarning = nullptr,
-                       uint16_t hoveredItemId = 0);
+  [[nodiscard]] BucketFillResult confirmBucketAt(
+      const ExecutionContext &exec, const BrushSelectionState &selection,
+      const Domain::Position &pos, uint32_t modifiers = 0,
+      std::span<const Domain::Position> explicitMask = {},
+      uint16_t hoveredItemId = 0);
 
-  bool applyFillToSelection(const ExecutionContext &exec,
-                            const BrushSelectionState &selection,
-                            const BuiltinBrushSet &builtins,
-                            std::span<const Domain::Position> selectionPositions,
-                            bool *outCapped = nullptr,
-                            std::string *outSummary = nullptr);
+  [[nodiscard]] BucketFillResult applyFillToSelection(
+      const ExecutionContext &exec, const BrushSelectionState &selection,
+      const BuiltinBrushSet &builtins,
+      std::span<const Domain::Position> selectionPositions);
 
   [[nodiscard]] std::optional<Core::CanvasCursorSpec>
   getActiveCursorSpec(const BrushSelectionState &selection) const noexcept;
 
 private:
+  struct BucketCursorHint {
+    Core::CanvasCursorKind kind = Core::CanvasCursorKind::Bucket;
+    const char *iconGlyph = nullptr;
+    uint32_t badgeAccentArgb = 0xFFFFC864u;
+    std::string badgeText;
+  };
+
   bool bucketHoldActive_ = false;
   bool bucketIgnoreCtrlUntilReleased_ = false;
   std::unique_ptr<Services::Map::Fill::FillStrategyRegistry> fillRegistry_;
   const Services::Selection::SelectionService *selectionService_ = nullptr;
-  std::optional<Core::CanvasCursorSpec> bucketCursorSpec_;
-  std::string bucketHintBadgeText_;
+  std::optional<BucketCursorHint> cursorHint_;
   std::string cachedBadgeText_;
   Core::CanvasCursorKind cachedBadgeKind_ = Core::CanvasCursorKind::Bucket;
   uint32_t cachedBadgeAccent_ = 0xFFFFC864u;

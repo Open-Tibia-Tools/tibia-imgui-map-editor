@@ -212,15 +212,18 @@ BorderMetadataStore::getItemMetadata(uint16_t itemId) const {
 
 std::vector<GroundBrush *> BorderMetadataStore::getGroundBrushesUsingBorder(
     uint32_t borderId, uint16_t fallbackServerId,
-    const std::map<std::string, std::unique_ptr<IBrush>> &namedBrushes) const {
+    std::span<IBrush *const> candidates) const {
   if (borderId == 0 && fallbackServerId == 0) {
     return {};
   }
 
   std::vector<GroundBrush *> matches;
-  for (const auto &[_, brush] : namedBrushes) {
-    auto *gb = dynamic_cast<GroundBrush *>(brush.get());
-    if (!gb || gb->getName().empty()) {
+  for (IBrush *brush : candidates) {
+    if (!brush || brush->getType() != BrushType::Ground) {
+      continue;
+    }
+    auto *gb = static_cast<GroundBrush *>(brush);
+    if (gb->getName().empty()) {
       continue;
     }
     bool usesBorder = false;

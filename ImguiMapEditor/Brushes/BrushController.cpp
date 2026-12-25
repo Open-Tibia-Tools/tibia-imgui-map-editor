@@ -27,10 +27,6 @@ BrushController::BrushController()
                   [this]() { bucket_.onNonTownTempleBrushSelected(selection_); },
               .onBucketStateChanged =
                   [this]() { bucket_.syncCursorBadge(selection_); },
-              .onRestoreBucketReturnTool =
-                  [this](Core::CanvasBaseTool tool) {
-                    selection_.setActiveTool(tool, false);
-                  },
           }),
       stroke_(*builtins_, selection_,
               [this]() { bucket_.cancelBucketMode(selection_); }) {}
@@ -158,8 +154,8 @@ BrushController::getDoorOpenStateAt(const Domain::Position &pos,
                                            preferredItem);
 }
 
-bool BrushController::toggleBucketMode(ModeKey, bool ignoreCtrlUntilReleased) {
-  return bucket_.toggleBucketMode(
+bool BrushController::enterBucketMode(ModeKey, bool ignoreCtrlUntilReleased) {
+  return bucket_.enterBucketMode(
       selection_, *builtins_, stroke_.isInStroke(), map_,
       ignoreCtrlUntilReleased, [this]() { stroke_.cancelWallPushPull(); });
 }
@@ -169,21 +165,17 @@ bool BrushController::beginBucketHold(ModeKey) {
                            [this]() { stroke_.cancelWallPushPull(); });
 }
 
-bool BrushController::confirmBucketAt(
-    const Domain::Position &pos, uint32_t modifiers, bool *outCapped,
-    std::span<const Domain::Position> explicitMask, std::string *outCapWarning,
-    uint16_t hoveredItemId) {
+BucketFillResult BrushController::confirmBucketAt(
+    const Domain::Position &pos, uint32_t modifiers,
+    std::span<const Domain::Position> explicitMask, uint16_t hoveredItemId) {
   return bucket_.confirmBucketAt(makeBucketExecContext(), selection_, pos,
-                                 modifiers, outCapped, explicitMask,
-                                 outCapWarning, hoveredItemId);
+                                 modifiers, explicitMask, hoveredItemId);
 }
 
-bool BrushController::applyFillToSelection(
-    std::span<const Domain::Position> selectionPositions, bool *outCapped,
-    std::string *outSummary) {
+BucketFillResult BrushController::applyFillToSelection(
+    std::span<const Domain::Position> selectionPositions) {
   return bucket_.applyFillToSelection(makeBucketExecContext(), selection_,
-                                      *builtins_, selectionPositions, outCapped,
-                                      outSummary);
+                                      *builtins_, selectionPositions);
 }
 
 std::optional<Core::CanvasCursorSpec>

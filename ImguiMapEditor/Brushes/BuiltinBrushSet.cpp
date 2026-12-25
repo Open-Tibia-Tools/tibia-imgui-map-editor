@@ -149,6 +149,7 @@ FlagBrush *BuiltinBrushSet::getFlagBrush(Domain::TileFlag flag) noexcept {
     return &noLogoutBrush_;
   case Domain::TileFlag::PvpZone:
     return &pvpZoneBrush_;
+  case Domain::TileFlag::Deprecated:
   case Domain::TileFlag::Refresh:
   case Domain::TileFlag::None:
     return nullptr;
@@ -272,8 +273,8 @@ void BuiltinBrushSet::recordSpecialBrushHistoryBefore(
       history.recordHouseExitBefore(&map, targetId);
       if (!eraseMode) {
         if (const auto *house = map.getHouse(targetId);
-            house && house->entry_position.x > 0 &&
-            house->entry_position.y > 0 && house->entry_position != pos) {
+            house && house->entry_position.isPositive() &&
+            house->entry_position != pos) {
           history.recordTileBefore(house->entry_position,
                                    map.getTile(house->entry_position));
         }
@@ -293,7 +294,7 @@ void BuiltinBrushSet::recordSpecialBrushHistoryBefore(
         if (existing->name != wpName) {
           history.recordWaypointBefore(&map, existing->name);
         }
-        if (existing->position.x > 0 && existing->position.y > 0 &&
+        if (existing->position.isPositive() &&
             existing->position != pos) {
           history.recordTileBefore(existing->position,
                                    map.getTile(existing->position));
@@ -317,15 +318,14 @@ void BuiltinBrushSet::recordSpecialBrushHistoryBefore(
     break;
   case BrushType::Creature:
     if (!eraseMode) {
-      if (const auto *cb = dynamic_cast<const CreatureBrush *>(brush)) {
-        Domain::forEachCoveringSpawn(
-            map, pos, Config::Spawn::MAX_RADIUS, cb->isNpc(),
-            [&](const Domain::Tile *spawnTile, const Domain::Spawn *) {
-              if (spawnTile && spawnTile->getPosition() != pos) {
-                history.recordTileBefore(spawnTile->getPosition(), spawnTile);
-              }
-            });
-      }
+      const auto *cb = static_cast<const CreatureBrush *>(brush);
+      Domain::forEachCoveringSpawn(
+          map, pos, Config::Spawn::MAX_RADIUS, cb->isNpc(),
+          [&](const Domain::Tile *spawnTile, const Domain::Spawn *) {
+            if (spawnTile && spawnTile->getPosition() != pos) {
+              history.recordTileBefore(spawnTile->getPosition(), spawnTile);
+            }
+          });
     }
     break;
   default:

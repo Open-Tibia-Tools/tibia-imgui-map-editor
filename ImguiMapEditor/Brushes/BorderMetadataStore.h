@@ -3,10 +3,8 @@
 #include "Brushes/Data/BorderBlock.h"
 #include <array>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <span>
-#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -24,7 +22,7 @@ class IBrush;
 
 /**
  * Owns border templates, per-item border metadata, wall-hate-me exclusions,
- * and a non-mutable bitset index for fast border item queries.
+ * and a bitset index for fast border item queries.
  */
 class BorderMetadataStore {
 public:
@@ -62,7 +60,7 @@ public:
   getItemMetadata(uint16_t itemId) const;
   [[nodiscard]] std::vector<GroundBrush *> getGroundBrushesUsingBorder(
       uint32_t borderId, uint16_t fallbackServerId,
-      const std::map<std::string, std::unique_ptr<IBrush>> &namedBrushes) const;
+      std::span<IBrush *const> candidates) const;
 
   void bindGroundEquivalentIds(Domain::ItemDefinitionStore &store) const;
   void clear() noexcept;
