@@ -24,11 +24,26 @@ CPP_EXTS = {".h", ".hpp", ".cpp"}
 IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "build-windows", "out", "vcproj"}
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
+LAYER_NS_GROUP = r'(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)'
+OUTER_LAYER_NS_GROUP = r'(Services|IO|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)'
 FWD_NAMESPACE_RE = re.compile(
-    r'\bnamespace\s+(?:MapEditor::)?(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)\b'
+    rf'\bnamespace\s+(?:MapEditor::)?{LAYER_NS_GROUP}\b'
 )
+USING_NAMESPACE_RE = re.compile(
+    rf'\busing\s+namespace\s+(?:::)?(?:MapEditor::)?{LAYER_NS_GROUP}\b'
+)
+NAMESPACE_ALIAS_RE = re.compile(
+    rf'\bnamespace\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:::)?(?:MapEditor::)?{LAYER_NS_GROUP}\b'
+)
+# Match top-level or MapEditor::-qualified layer namespaces without false-positiving
+# on nested sub-namespaces such as Config::Rendering::TILE_SIZE.
 QUALIFIED_OUTER_LAYER_RE = re.compile(
-    r'\b(?:MapEditor::)?(Services|IO|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)::'
+    rf'(?:(?<![:\w])|(?<=MapEditor::))(?:MapEditor::)?{OUTER_LAYER_NS_GROUP}::'
+)
+FWD_TYPE_DECL_RE = re.compile(r'\b(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
+CONTROLLERS_NS_OPEN_RE = re.compile(r'\bnamespace\s+(?:MapEditor::)?Controllers\s*\{')
+QUALIFIED_CONTROLLER_RE = re.compile(
+    r'(?:(?<![:\w])|(?<=MapEditor::))(?:MapEditor::)?Controllers::([A-Za-z_][A-Za-z0-9_]*)'
 )
 FWD_NAMESPACE_LAYER_MAP: dict[str, str] = {
     "AppLogic": "Application",
@@ -98,6 +113,95 @@ def iter_source_files() -> list[Path]:
     return files
 
 
+def iter_namespace_block_bodies(code_only: str, open_re: re.Pattern[str]) -> list[str]:
+    bodies: list[str] = []
+    for match in open_re.finditer(code_only):
+        start = match.end()
+        depth = 1
+        idx = start
+        length = len(code_only)
+        while idx < length and depth > 0:
+            ch = code_only[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            idx += 1
+        bodies.append(code_only[start : idx - 1 if depth == 0 else length])
+    return bodies
+
+
+def _check_layer_references(
+    rel: str,
+    layer: str,
+    stem: str,
+    code_only: str,
+    controller_header_stems: set[str],
+    forbidden_includes: list[str],
+) -> None:
+    if layer in FORBIDDEN_FWD_LAYER_EDGES:
+        allowed_forbidden_fwd = FORBIDDEN_FWD_LAYER_EDGES[layer]
+        for ns_match in FWD_NAMESPACE_RE.finditer(code_only):
+            raw_ns = ns_match.group(1)
+            target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
+            if target_layer in allowed_forbidden_fwd:
+                forbidden_includes.append(f"{rel} -> namespace {raw_ns}")
+
+    if layer in FORBIDDEN_LAYER_EDGES:
+        forbidden_targets = FORBIDDEN_LAYER_EDGES[layer]
+        for q_match in QUALIFIED_OUTER_LAYER_RE.finditer(code_only):
+            raw_ns = q_match.group(1)
+            target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
+            if target_layer in forbidden_targets:
+                forbidden_includes.append(f"{rel} -> {raw_ns}::")
+        for rx, kind in (
+            (USING_NAMESPACE_RE, "using namespace"),
+            (NAMESPACE_ALIAS_RE, "namespace alias"),
+        ):
+            for match in rx.finditer(code_only):
+                raw_ns = match.group(1)
+                target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
+                if target_layer in forbidden_targets:
+                    forbidden_includes.append(f"{rel} -> {kind} {raw_ns}")
+
+    if layer == "Controllers":
+        allowed_stems = {stem} | SAME_CONTROLLER_HEADER_MAP.get(stem, set())
+        other_controllers = controller_header_stems - allowed_stems
+
+        for fwd_match in FWD_TYPE_DECL_RE.finditer(code_only):
+            decl_name = fwd_match.group(1)
+            if decl_name in other_controllers:
+                forbidden_includes.append(f"{rel} -> forward decl {decl_name}")
+
+        if other_controllers:
+            other_ctrl_re = re.compile(
+                r"\b(" + "|".join(re.escape(name) for name in sorted(other_controllers)) + r")\b"
+            )
+            for ref_match in other_ctrl_re.finditer(code_only):
+                forbidden_includes.append(f"{rel} -> {ref_match.group(1)}")
+
+        for body in iter_namespace_block_bodies(code_only, CONTROLLERS_NS_OPEN_RE):
+            for fwd_match in FWD_TYPE_DECL_RE.finditer(body):
+                decl_name = fwd_match.group(1)
+                if decl_name in allowed_stems:
+                    continue
+                defined_locally = re.search(
+                    rf"\b(?:class|struct)\s+{re.escape(decl_name)}\b(?:\s+final)?\s*[:{{]",
+                    code_only,
+                )
+                if not defined_locally:
+                    forbidden_includes.append(
+                        f"{rel} -> namespace Controllers forward decl {decl_name}"
+                    )
+
+        for qual_match in QUALIFIED_CONTROLLER_RE.finditer(code_only):
+            member_name = qual_match.group(1)
+            if member_name not in allowed_stems and (
+                member_name in other_controllers or member_name.endswith("Controller")
+            ):
+                forbidden_includes.append(f"{rel} -> Controllers::{member_name}")
+
+
 def scan_repo(check_codegen: bool) -> dict[str, object]:
     forbidden_includes: list[str] = []
     rendering_imgui: list[str] = []
@@ -111,6 +215,12 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
     codegen_errors: list[str] = []
 
     cmake_text = CMAKE.read_text(encoding="utf-8", errors="replace").replace("\\", "/")
+    controllers_dir = SRC / "Controllers"
+    controller_header_stems = (
+        {p.stem for p in controllers_dir.rglob("*.h") if p.is_file()}
+        if controllers_dir.exists()
+        else set()
+    )
 
     for path in iter_source_files():
         rel = path.relative_to(SRC).as_posix()
@@ -127,14 +237,17 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
             if TODO_RE.search(raw_line):
                 untracked_todos.append(f"{rel}:{idx} (use TODO(#issue): or resolve it)")
 
+        code_only = strip_comments_and_strings(raw) if layer != "Tests" else ""
         if layer != "Tests":
-            code_only = strip_comments_and_strings(raw)
             for match in NARROW_PATH_STRING_RE.finditer(code_only):
                 line_no = code_only.count("\n", 0, match.start()) + 1
                 method = "generic_string" if match.group(1) else "string"
                 narrow_path_string.append(
                     f"{rel}:{line_no} (narrow .{method}(); use Utils::fromUtf8Path / Utils::toGenericUtf8Path)"
                 )
+            _check_layer_references(
+                rel, layer, path.stem, code_only, controller_header_stems, forbidden_includes
+            )
 
         if line_count > MAX_FILE_LINES:
             large_files[rel] = line_count
@@ -147,18 +260,6 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         glad_line: int | None = None
         glfw_line: int | None = None
         for idx, line in enumerate(strip_comments(raw), start=1):
-            if layer in FORBIDDEN_FWD_LAYER_EDGES:
-                for ns_match in FWD_NAMESPACE_RE.finditer(line):
-                    raw_ns = ns_match.group(1)
-                    target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
-                    if target_layer in FORBIDDEN_FWD_LAYER_EDGES[layer]:
-                        forbidden_includes.append(f"{rel} -> namespace {raw_ns}")
-            if layer == "Domain":
-                for q_match in QUALIFIED_OUTER_LAYER_RE.finditer(line):
-                    raw_ns = q_match.group(1)
-                    target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
-                    if target_layer in FORBIDDEN_LAYER_EDGES[layer]:
-                        forbidden_includes.append(f"{rel} -> {raw_ns}::")
             m = INCLUDE_RE.match(line)
             if not m:
                 continue

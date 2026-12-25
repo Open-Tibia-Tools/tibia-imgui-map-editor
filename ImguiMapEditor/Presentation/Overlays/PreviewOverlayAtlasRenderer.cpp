@@ -118,8 +118,8 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
         if (clipToCovered) {
           forEachCoveredCellClip(
               dx, dy, w, h, tileBasePx, kTs,
-              computeCoveredCellClipEpsilon(kTs), false, worldPos,
-              *ctx.occlusionScratch,
+              computeCoveredCellClipEpsilonWorldPx(kTs, ctx.zoom), false,
+              worldPos, *ctx.occlusionScratch,
               [&](float rx0, float ry0, float rx1, float ry1, float fu0,
                   float fv0, float fu1, float fv1) {
                 Rendering::SpriteInstance inst{};
@@ -276,6 +276,10 @@ void PreviewOverlayAtlasRenderer::rebuildInstances(const RenderContext &ctx,
   atlas_batch_.uploadInstances(atlas_instances_);
   atlas_cache_valid_ = (ctx.previewRevision != 0);
   atlas_has_pending_sprites_ = pending;
+  atlas_has_clipped_occluders_ =
+      ctx.occlusionScratch != nullptr && !ctx.occlusionScratch->occluders.empty();
+  cached_clip_eps_world_px_ =
+      computeCoveredCellClipEpsilonWorldPx(kTs, ctx.zoom);
   cached_preview_rev_ = ctx.previewRevision;
   cached_provider_id_ = ctx.providerId;
   cached_map_rev_ = mapRev;
@@ -387,9 +391,16 @@ bool PreviewOverlayAtlasRenderer::tryRender(const RenderContext &ctx) {
   const int64_t animBucket =
       (ctx.animateItems && ctx.animTicks) ? (ctx.animTicks->global_ms / 100) : 0;
 
+  const float clipEpsWorldPx = computeCoveredCellClipEpsilonWorldPx(
+      Config::Rendering::TILE_SIZE, ctx.zoom);
+  const bool clipEpsMatches =
+      !atlas_has_clipped_occluders_ ||
+      cached_clip_eps_world_px_ == clipEpsWorldPx;
+
   const bool cacheHit =
       !ctx.entriesRebuilt && atlas_cache_valid_ &&
-      !atlas_has_pending_sprites_ && ctx.previewRevision != 0 &&
+      !atlas_has_pending_sprites_ && clipEpsMatches &&
+      ctx.previewRevision != 0 &&
       cached_preview_rev_ == ctx.previewRevision &&
       cached_provider_id_ == ctx.providerId && cached_map_rev_ == mapRev &&
       cached_atlas_ver_ == atlasVer && cached_sprite_gen_ == sprGen &&

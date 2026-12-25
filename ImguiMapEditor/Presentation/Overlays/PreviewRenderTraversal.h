@@ -72,12 +72,26 @@ resolvePreviewCreatureOutfit(const Services::Preview::PreviewTileData &tile,
 }
 
 /**
- * Shared covered-cell clip epsilon (in the caller's tile pixel space) so
- * Atlas and Tile preview occluder clipping match identically at all zooms.
+ * Shared covered-cell clip epsilon in screen pixels for the CPU ImDrawList
+ * preview renderer.
  */
 [[nodiscard]] constexpr float
-computeCoveredCellClipEpsilon(float tileSizePx) noexcept {
+computeCoveredCellClipEpsilonScreenPx(float tileSizePx) noexcept {
   return std::min(0.5f, std::max(0.0f, tileSizePx) * 0.1f);
+}
+
+/**
+ * Shared covered-cell clip epsilon converted to world pixels for the GPU
+ * atlas-instanced renderer so (worldEps * zoom == screenEps) identically across
+ * all zoom levels.
+ */
+[[nodiscard]] constexpr float
+computeCoveredCellClipEpsilonWorldPx(float tileWorldSizePx,
+                                     float zoom) noexcept {
+  if (!(zoom > 0.0f)) {
+    return 0.0f;
+  }
+  return computeCoveredCellClipEpsilonScreenPx(tileWorldSizePx * zoom) / zoom;
 }
 
 /**

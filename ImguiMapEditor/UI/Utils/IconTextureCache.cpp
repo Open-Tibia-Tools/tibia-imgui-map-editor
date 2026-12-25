@@ -1,17 +1,19 @@
 #include "IconTextureCache.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <limits>
-#include <stdexcept>
-#include <system_error>
-#include <vector>
+#include <memory>
 #include <spdlog/spdlog.h>
-#include <stb_image.h>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #include "Rendering/Core/Texture.h"
 #include "Services/StoragePaths.h"
+#include "Utils/ImageFileLoader.h"
 #include "Utils/PathUtf8.h"
 
 namespace MapEditor::UI {
@@ -137,38 +139,6 @@ std::filesystem::path resolveAssetsDirectory(
   return requestedDir;
 }
 
-[[nodiscard]] unsigned char *loadRgbaFromPath(const std::filesystem::path &path,
-                                              int &width, int &height,
-                                              int &channels,
-                                              std::string &error_reason) {
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file.is_open()) {
-    error_reason = "unable to open file";
-    return nullptr;
-  }
-  const std::streampos end_pos = file.tellg();
-  if (end_pos <= 0 ||
-      end_pos > static_cast<std::streampos>(std::numeric_limits<int>::max())) {
-    error_reason = "invalid file size";
-    return nullptr;
-  }
-  std::vector<stbi_uc> bytes(static_cast<size_t>(end_pos));
-  file.seekg(0, std::ios::beg);
-  if (!file.read(reinterpret_cast<char *>(bytes.data()),
-                 static_cast<std::streamsize>(bytes.size()))) {
-    error_reason = "failed reading file bytes";
-    return nullptr;
-  }
-  unsigned char *data = stbi_load_from_memory(
-      bytes.data(), static_cast<int>(bytes.size()), &width, &height, &channels,
-      4);
-  if (!data) {
-    const char *reason = stbi_failure_reason();
-    error_reason = reason ? reason : "unknown image decode error";
-  }
-  return data;
-}
-
 } // namespace
 
 IconTextureCache::~IconTextureCache() = default;
@@ -236,31 +206,26 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
       return;
     }
 
-    int width = 0;
-    int height = 0;
-    int channels = 0;
-    std::string decodeError;
-    unsigned char *data =
-        loadRgbaFromPath(iconPath, width, height, channels, decodeError);
+    auto loaded = Utils::loadRgbaImageFromFile(iconPath);
 
-    if (!data) {
+    if (!loaded.ok()) {
       if (required) {
         throw std::runtime_error(std::format(
             "[IconTextureCache] Failed to load PNG data for icon {}: {}",
-            filename, decodeError));
+            filename, loaded.error));
       }
       spdlog::warn("[IconTextureCache] Failed to load PNG data for icon {}: {}",
-                   filename, decodeError);
+                   filename, loaded.error);
       return;
     }
 
     // Apply background transparency filter
-    makeBackgroundTransparent(data, width, height);
+    makeBackgroundTransparent(loaded.image.data(), loaded.image.width,
+                              loaded.image.height);
 
     auto texture = std::make_unique<Rendering::Texture>(
-        static_cast<uint32_t>(width), static_cast<uint32_t>(height), data);
-
-    stbi_image_free(data);
+        static_cast<uint32_t>(loaded.image.width),
+        static_cast<uint32_t>(loaded.image.height), loaded.image.data());
 
     if (!texture->isValid()) {
       if (required) {
@@ -274,8 +239,8 @@ void IconTextureCache::loadAll(const std::string &assetsDir) {
     }
 
     textures_[iconName] = std::move(texture);
-    spdlog::debug("[IconTextureCache] Loaded icon: {} ({}x{})", iconName, width,
-                  height);
+    spdlog::debug("[IconTextureCache] Loaded icon: {} ({}x{})", iconName,
+                  loaded.image.width, loaded.image.height);
   };
 
   for (const auto &iconName : requiredIcons) {
@@ -297,7 +262,7 @@ IconTextureCache::IconInfo IconTextureCache::getIcon(const std::string &name) co
 
   const auto &tex = it->second;
   return IconInfo{
-      (ImTextureID)(intptr_t)tex->id(),
+      static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
       tex->getWidth(), tex->getHeight()};
 }
 

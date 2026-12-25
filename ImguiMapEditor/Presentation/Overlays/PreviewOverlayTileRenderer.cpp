@@ -162,7 +162,7 @@ void PreviewOverlayTileRenderer::renderItem(
   const float offsetY = static_cast<float>(itemType->draw_offset_y) * ctx.zoom;
   const float seX = screenPos.x + tileSizePx - offsetX - elevOffset;
   const float seY = screenPos.y + tileSizePx - offsetY - elevOffset;
-  const float clipEps = computeCoveredCellClipEpsilon(tileSizePx);
+  const float clipEps = computeCoveredCellClipEpsilonScreenPx(tileSizePx);
 
   layoutPreviewMultiCellItem(
       *itemType, layout, seX, seY, ctx.zoom, multi_cell_scratch_,

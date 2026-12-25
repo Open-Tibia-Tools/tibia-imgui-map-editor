@@ -2,12 +2,14 @@
 
 #include "Tests/OverlayGlTestHelpers.h"
 
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/FluidColorMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
+#include "Presentation/Overlays/PreviewRenderTraversal.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
@@ -17,6 +19,7 @@
 #include <glm/vec2.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -374,9 +377,222 @@ inline void testPreviewOverlayAtlasLayer3FluidOccluder(
       "Second PreviewOverlay::render in same ImGui frame must keep intact callback payload");
 }
 
+inline void testCoveredCellClipEpsilonQuadParity() {
+  using namespace MapEditor;
+  using OverlayGlTests::requireCheck;
+
+  constexpr float kTs = Config::Rendering::TILE_SIZE;
+  requireCheck(
+      Presentation::computeCoveredCellClipEpsilonScreenPx(0.0f) == 0.0f &&
+          Presentation::computeCoveredCellClipEpsilonScreenPx(-8.0f) == 0.0f &&
+          Presentation::computeCoveredCellClipEpsilonWorldPx(kTs, 0.0f) ==
+              0.0f &&
+          Presentation::computeCoveredCellClipEpsilonWorldPx(kTs, -2.0f) ==
+              0.0f,
+      "Clip epsilon helpers must return 0 for non-positive tile size or zoom");
+
+  // Exact algebraic and clipped-quad parity between Atlas (world px) and
+  // Tile (screen px) across zoom = 0.1f, 0.25f, 1.0f, 2.0f, 4.0f.
+  Services::Preview::PreviewOcclusionScratch scratch;
+  scratch.ensureTableCapacities(1u, 4u);
+  scratch.upsertCoveredCell(5, 5, 7, 10, 5);
+  const Domain::Position occPos{6, 6, 7};
+
+  struct ClippedQuad {
+    float rx0 = 0.0f;
+    float ry0 = 0.0f;
+    float rx1 = 0.0f;
+    float ry1 = 0.0f;
+    float fu0 = 0.0f;
+    float fv0 = 0.0f;
+    float fu1 = 0.0f;
+    float fv1 = 0.0f;
+  };
+  auto collectQuads = [&](float drawX, float drawY, float w, float h,
+                          const glm::vec2 &anchor, float cellSize, float eps) {
+    std::vector<ClippedQuad> out;
+    Presentation::forEachCoveredCellClip(
+        drawX, drawY, w, h, anchor, cellSize, eps, false, occPos, scratch,
+        [&](float rx0, float ry0, float rx1, float ry1, float fu0, float fv0,
+            float fu1, float fv1) {
+          out.push_back({rx0, ry0, rx1, ry1, fu0, fv0, fu1, fv1});
+        });
+    return out;
+  };
+
+  for (const float zoom : {0.1f, 0.25f, 1.0f, 2.0f, 4.0f}) {
+    const float screenEps =
+        Presentation::computeCoveredCellClipEpsilonScreenPx(kTs * zoom);
+    const float worldEps =
+        Presentation::computeCoveredCellClipEpsilonWorldPx(kTs, zoom);
+    requireCheck(std::fabs(worldEps * zoom - screenEps) < 1e-5f,
+                 "Atlas worldEps * zoom must equal Tile screenEps at zoom=" +
+                     std::to_string(zoom));
+  }
+
+  constexpr std::array<float, 3> kOverhangsWorld = {8.0f, 1.0f, 0.25f};
+  for (const float zoom : {0.25f, 1.0f, 2.0f, 4.0f}) {
+    const float screenEps =
+        Presentation::computeCoveredCellClipEpsilonScreenPx(kTs * zoom);
+    const float worldEps =
+        Presentation::computeCoveredCellClipEpsilonWorldPx(kTs, zoom);
+    const glm::vec2 worldAnchor(32.0f, 32.0f);
+    const glm::vec2 screenAnchor = worldAnchor * zoom;
+
+    for (const float overhang : kOverhangsWorld) {
+      const auto worldQuads = collectQuads(
+          worldAnchor.x - overhang, worldAnchor.y - overhang, kTs, kTs,
+          worldAnchor, kTs, worldEps);
+      const auto screenQuads = collectQuads(
+          screenAnchor.x - overhang * zoom, screenAnchor.y - overhang * zoom,
+          kTs * zoom, kTs * zoom, screenAnchor, kTs * zoom, screenEps);
+      requireCheck(worldQuads.size() == screenQuads.size(),
+                   "Atlas and Tile clipped-quad counts diverged at zoom=" +
+                       std::to_string(zoom) +
+                       " overhang=" + std::to_string(overhang));
+      for (size_t i = 0; i < worldQuads.size(); ++i) {
+        const auto &wq = worldQuads[i];
+        const auto &sq = screenQuads[i];
+        requireCheck(std::fabs(wq.rx0 * zoom - sq.rx0) < 1e-4f &&
+                         std::fabs(wq.ry0 * zoom - sq.ry0) < 1e-4f &&
+                         std::fabs(wq.rx1 * zoom - sq.rx1) < 1e-4f &&
+                         std::fabs(wq.ry1 * zoom - sq.ry1) < 1e-4f &&
+                         std::fabs(wq.fu0 - sq.fu0) < 1e-5f &&
+                         std::fabs(wq.fv0 - sq.fv0) < 1e-5f &&
+                         std::fabs(wq.fu1 - sq.fu1) < 1e-5f &&
+                         std::fabs(wq.fv1 - sq.fv1) < 1e-5f,
+                     "Atlas and Tile clipped-quad bounds/UVs diverged at zoom=" +
+                         std::to_string(zoom));
+      }
+      // Verify the exact thresholds that previously diverged at 0.25x and 4.0x:
+      if (overhang == 1.0f && zoom == 0.25f) {
+        requireCheck(worldQuads.empty(),
+                     "1 world px (0.25 screen px) overhang must be clipped out at zoom=0.25");
+      }
+      if (overhang == 0.25f && zoom == 4.0f) {
+        requireCheck(worldQuads.size() == 1u,
+                     "0.25 world px (1.0 screen px) overhang must be emitted at zoom=4.0");
+      }
+    }
+  }
+}
+
+inline void testPreviewOverlayAtlasMultiZoomClipParity(
+    const std::filesystem::path &shadersDir) {
+  using namespace MapEditor;
+  using OverlayGlTests::OffscreenFbo;
+  using OverlayGlTests::requireCheck;
+
+  // Live GL multi-zoom rendering parity + Atlas cache zoom invalidation:
+  // 2-world-px red occluder at (6,6,7) overlapping preview tile (5,5,7).
+  // At zoom=0.25 (0.5 screen px == screenEps), the sliver is excluded;
+  // at zoom=1.0, 2.0, 4.0 (2/4/8 screen px), it renders red cleanly.
+  TestHarness::ScopedHeadlessImGui imgui(ImVec2(256.0f, 256.0f));
+  auto src = makeFluidSpriteSource();
+  Services::ClientDataService cd;
+  Domain::ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = Domain::ItemGroup::Ground;
+  groundDef.sprite_ids = {100};
+
+  Domain::ItemDefinition occDef{};
+  occDef.server_id = 501;
+  occDef.client_id = 501;
+  occDef.group = Domain::ItemGroup::None;
+  occDef.draw_offset_x = 2;
+  occDef.draw_offset_y = 2;
+  occDef.sprite_ids = {202};
+  cd.getMutableItemDefinitionStore().setItems({groundDef, occDef});
+
+  Services::SpriteManager spriteMgr(src, true);
+  requireCheck(spriteMgr.initializeAsync(1) &&
+                   spriteMgr.preloadSprite(100) != nullptr &&
+                   spriteMgr.preloadSprite(202) != nullptr,
+               "Failed to preload sprites for multi-zoom parity test");
+  spriteMgr.syncLUTWithAtlas();
+
+  Domain::ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  auto occItem = std::make_unique<Domain::Item>(501);
+  occItem->setType(cd.getItemTypeByServerId(501));
+  map.getOrCreateTile({6, 6, 7})->addItemDirect(std::move(occItem));
+
+  Rendering::OverlaySpriteCache spriteCache(src);
+  Presentation::PreviewOverlay overlay;
+  overlay.setShaderDirectory(shadersDir);
+  std::vector<Services::Preview::PreviewTileData> tiles;
+  Services::Preview::PreviewTileData prevTile(0, 0, 0);
+  prevTile.addItem(100);
+  tiles.push_back(std::move(prevTile));
+
+  OffscreenFbo fbo(256, 256);
+  auto renderAndSample = [&](float zoom, glm::vec2 camPos, int sx, int sy) {
+    TestHarness::runImGuiFrame([&] {
+      overlay.render(Presentation::PreviewRenderRequest{
+          .drawList = ImGui::GetBackgroundDrawList(),
+          .clientData = &cd,
+          .spriteManager = &spriteMgr,
+          .spriteCache = &spriteCache,
+          .tiles = &tiles,
+          .anchorWorldPos = {5, 5, 7},
+          .cameraPos = camPos,
+          .viewportPos = glm::vec2(0.0f, 0.0f),
+          .viewportSize = glm::vec2(256.0f, 256.0f),
+          .zoom = zoom,
+          .style = Services::Preview::PreviewStyle::Ghost,
+          .map = &map,
+          .currentFloor = 7,
+          .previewRevision = 20u,
+          .providerId = 5u,
+      });
+    });
+    fbo.clear(0.0f, 0.0f, 0.0f, 1.0f);
+    ImDrawData *dd = ImGui::GetDrawData();
+    requireCheck(dd != nullptr, "Expected ImDrawData in multi-zoom test");
+    for (int i = 0; i < dd->CmdListsCount; ++i) {
+      const ImDrawList *cmdList = dd->CmdLists[i];
+      for (int j = 0; j < cmdList->CmdBuffer.Size; ++j) {
+        const ImDrawCmd &cmd = cmdList->CmdBuffer[j];
+        if (cmd.UserCallback != nullptr &&
+            cmd.UserCallback != ImDrawCallback_ResetRenderState) {
+          cmd.UserCallback(cmdList, &cmd);
+        }
+      }
+    }
+    const auto px = fbo.readRgba();
+    const int yGl = 255 - sy;
+    const size_t idx = (static_cast<size_t>(yGl) * 256u + sx) * 4u;
+    return std::array<uint8_t, 4>{px[idx], px[idx + 1], px[idx + 2],
+                                  px[idx + 3]};
+  };
+
+  // Start at 4.0x (red), drop to 0.25x on SAME revision (must invalidate cache
+  // and exclude the 0.5px sliver), then return to 1.0x and 2.0x (both red).
+  const auto p4 = renderAndSample(4.0f, glm::vec2(5.0f, 5.0f), 252, 252);
+  requireCheck(p4[0] > 180u && p4[1] < 50u && p4[2] < 50u,
+               "Atlas occluder must render red at zoom=4.0");
+  const auto p025 =
+      renderAndSample(0.25f, glm::vec2(5.03125f, 5.03125f), 135, 135);
+  requireCheck(p025[0] < 120u && p025[2] > 30u && p025[2] >= p025[0],
+               "Atlas 2-world-px sliver (0.5 screen px) must be excluded at zoom=0.25, got " +
+                   std::to_string(p025[0]) + "," + std::to_string(p025[1]) +
+                   "," + std::to_string(p025[2]));
+  const auto p1 = renderAndSample(1.0f, glm::vec2(5.0f, 5.0f), 159, 159);
+  requireCheck(p1[0] > 180u && p1[1] < 50u && p1[2] < 50u,
+               "Atlas occluder must re-appear red when zooming back to zoom=1.0");
+  const auto p2 = renderAndSample(2.0f, glm::vec2(5.0f, 5.0f), 190, 190);
+  requireCheck(p2[0] > 180u && p2[1] < 50u && p2[2] < 50u,
+               "Atlas occluder must render red at zoom=2.0");
+  requireCheck(glGetError() == GL_NO_ERROR,
+               "GL error in multi-zoom clip epsilon parity test");
+}
+
 inline void runAll(const std::filesystem::path &shadersDir) {
   testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(shadersDir);
   testPreviewOverlayAtlasLayer3FluidOccluder(shadersDir);
+  testCoveredCellClipEpsilonQuadParity();
+  testPreviewOverlayAtlasMultiZoomClipParity(shadersDir);
 }
 
 } // namespace PreviewOverlayGlCases

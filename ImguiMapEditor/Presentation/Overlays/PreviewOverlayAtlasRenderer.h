@@ -141,6 +141,8 @@ private:
 
   bool atlas_cache_valid_ = false;
   bool atlas_has_pending_sprites_ = false;
+  bool atlas_has_clipped_occluders_ = false;
+  float cached_clip_eps_world_px_ = 0.0f;
   uint64_t cached_preview_rev_ = 0;
   uint64_t cached_provider_id_ = 0;
   uint32_t cached_map_rev_ = 0;

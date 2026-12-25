@@ -112,7 +112,7 @@ All source code lives in `ImguiMapEditor/` (there is no `src/`). `ImguiMapEditor
   - Any new async system must expose a main-thread `process()` drain called every frame from `Application::update()`. Do not read `ChunkedMap` from worker threads without locking or snapshotting.
 - **Golden rendering rule**: `ChunkRenderingStrategy::renderCached()` (VBO / `tile_batch`) and `renderDynamic()` (`sprite_batch`) **must stay pixel-identical**. When changing tile/item rendering, update both paths.
 - **Render loop = no-allocation zone**: reuse pre-allocated vectors, `FrameDataCollector`, and `OverlayCollector`; batch sprites by atlas page via `SpriteBatch` / `SpriteEmitter`; avoid redundant GL state changes or per-frame GL object creation.
-- **Shaders** (`ImguiMapEditor/shaders/`): `tile_batch`, `sprite_batch`, `static_mesh`, `tooltip_bubble`, `color_overlay` (light compositing is inline in `Rendering/Light/LightOverlay.cpp`). Compilation/link failures are fatal.
+- **Shaders** (`ImguiMapEditor/shaders/`): `tile_batch`, `sprite_batch`, `static_mesh`, `color_overlay`, `light_overlay`, `minimap`, `silhouette_overlay`. Compilation/link failures are fatal.
 - **Overlays**: `OverlayManager` directly owns overlay instances (`std::unique_ptr`) and renders them sequentially. Add new overlays there, not ad hoc in `MapPanel`.
 
 ---

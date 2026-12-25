@@ -118,6 +118,7 @@ set_source_files_properties(${IMGUI_SOURCES} PROPERTIES
 set_source_files_properties(
     IO/Sec/SecTileParser.cpp
     IO/Sec/SecItemParser.cpp
+    Utils/ImageFileLoader.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 )
 
@@ -291,6 +292,7 @@ set(IO_SOURCES
 )
 
 set(SERVICES_SOURCES
+    Utils/ImageFileLoader.cpp
     Utils/SpriteUtils.cpp
     Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
@@ -564,7 +566,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/SpawnLabelOverlay.cpp
     Presentation/Overlays/OutfitOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
-    Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
     Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
     Presentation/Overlays/PreviewOverlayTileRenderer.cpp
