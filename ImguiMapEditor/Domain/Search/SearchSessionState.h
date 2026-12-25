@@ -17,7 +17,8 @@ namespace MapEditor::Domain::Search {
  * jumps to a search match. Transitions from an active pulse into a steady
  * golden contour while Search Results remains open, follows moved entities
  * via SearchResultLiveTracker, and dismisses on panel close, Esc, entity
- * removal, tile selection, or a new search.
+ * removal, Search-triggered tile selection, jump-to-position, client unload,
+ * or a new search.
  */
 struct SearchCanvasPulseTarget {
   Position position{};
