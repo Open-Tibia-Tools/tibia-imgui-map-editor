@@ -1,5 +1,4 @@
 #include "AlignedBrushTestFixtures.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
@@ -28,6 +27,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/TilesetService.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include <algorithm>
@@ -238,7 +238,7 @@ void testOwnerBrushIdTinyCollisionAndRawFallthrough(TinyCollisionEnv &env) {
               std::vector<uint16_t>{TinyCollisionEnv::kShared, TinyCollisionEnv::kRedCenter},
           "Carpet draw must preserve water-owned colliding border");
   env.redCarpet->undraw(map, map.getTile(pB), rCtx);
-  AppLogic::SelectionActions::borderizeTiles(
+  Services::Selection::SelectionActions::borderizeTiles(
       map, env.bs, std::array<Position, 1>{pB}, nullptr, false, true, false);
   require(tileItemIds(map.getTile(pB)) == std::vector<uint16_t>{TinyCollisionEnv::kShared} &&
               map.getTile(pB)->getItem(0)->getOwnerBrushId() == wId,

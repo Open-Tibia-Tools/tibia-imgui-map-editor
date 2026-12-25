@@ -360,6 +360,8 @@ set(SERVICES_SOURCES
     Services/OtbmSettings.cpp
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
+    Services/Selection/SelectionActions.cpp
+    Services/Selection/SelectionRotateAction.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Selection/FloorScopeHelper.cpp
     Services/Selection/LassoSelectionProcessor.cpp
@@ -536,8 +538,6 @@ set(APPLICATION_SOURCES
     Application/Selection/UnifiedSilhouetteMask.cpp
     Application/Selection/UnifiedSilhouetteRaster.cpp
     Application/Selection/BucketRegionPreview.cpp
-    Application/Selection/SelectionActions.cpp
-    Application/Selection/SelectionRotateAction.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
     Application/UIFactory.cpp

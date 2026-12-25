@@ -30,7 +30,7 @@ void ImportMapController::processResult(const Context &ctx) {
     return;
   }
 
-  AppLogic::MapMergeService::MergeOptions merge_opts;
+  Services::MapMergeService::MergeOptions merge_opts;
   merge_opts.offset = options.offset;
   merge_opts.overwrite_existing = options.overwrite_existing;
 

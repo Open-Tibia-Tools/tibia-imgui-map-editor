@@ -1,6 +1,5 @@
 #include "AlignedBrushTestFixtures.h"
 #include "Application/EditorSession.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -20,6 +19,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
 #include "Services/Map/MapEditingService.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
 #include <cstdint>
@@ -38,6 +38,7 @@ using namespace MapEditor::Tests::AlignedFixtures;
 using MapEditor::Domain::History::HistoryManager;
 using MapEditor::Services::ClipboardService;
 using MapEditor::Services::MapEditingService;
+using MapEditor::Services::Selection::SelectionActions;
 using MapEditor::Services::Selection::SelectionService;
 
 struct SelectionAlignedEnv {

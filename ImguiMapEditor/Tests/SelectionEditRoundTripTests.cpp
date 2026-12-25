@@ -1,7 +1,6 @@
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
@@ -23,6 +22,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Map/MapEditingService.h"
 #include "Services/Preview/DragPreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
 #include <chrono>
@@ -54,6 +54,7 @@ using MapEditor::Services::ConfigService;
 using MapEditor::Services::MapEditingService;
 using MapEditor::Services::SettingsRegistry;
 using MapEditor::Services::Preview::DragPreviewProvider;
+using MapEditor::Services::Selection::SelectionActions;
 using MapEditor::Services::Selection::SelectionService;
 
 void require(bool cond, const char *msg) {

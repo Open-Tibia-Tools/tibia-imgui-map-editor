@@ -30,6 +30,7 @@
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/PreviewOcclusionCollector.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/TechnicalItemRegistry.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
@@ -37,7 +38,6 @@
 #include <array>
 #include "Application/EditorSession.h"
 #include "Application/MapLoadingService.h"
-#include "Application/Selection/SelectionActions.h"
 #include <iostream>
 #include <vector>
 
@@ -392,11 +392,11 @@ void testWorkflowAndServiceFixes() {
     auto *map = session.getMap();
     auto &sel = session.getSelectionService();
     sel.selectGround(map, {5, 5, 7});
-    AppLogic::SelectionActions::borderizeSelection(session, &sys);
+    Services::Selection::SelectionActions::borderizeSelection(session, &sys);
     require(tileHasItem(map->getTile({5, 5, 7}), 6002) &&
                 !tileHasItem(map->getTile({7, 5, 7}), 6004),
             "borderizeSelection must mutate selected tile only");
-    require(AppLogic::SelectionActions::randomizeSelection(session, &sys) == 0,
+    require(Services::Selection::SelectionActions::randomizeSelection(session, &sys) == 0,
             "randomizeSelection must skip randomize=false");
 
     auto &hist = session.getHistoryManager();

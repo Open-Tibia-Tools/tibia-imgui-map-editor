@@ -1,5 +1,4 @@
 #include "ClipboardService.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
@@ -16,6 +15,7 @@
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
@@ -238,10 +238,12 @@ size_t ClipboardService::cut(
                              ? document.getClientData()
                              : bs->getRegistry().getClientDataService();
     const bool selection_has_ground =
-        AppLogic::SelectionActions::selectionHasGround(*map, selection, client);
-    opts.on_borderize_tiles = AppLogic::SelectionActions::makeBorderizeCallback(
-        *map, *bs, &history.getHistoryManager(), affected_ptr,
-        selection_has_ground);
+        Selection::SelectionActions::selectionHasGround(*map, selection,
+                                                        client);
+    opts.on_borderize_tiles =
+        Selection::SelectionActions::makeBorderizeCallback(
+            *map, *bs, &history.getHistoryManager(), affected_ptr,
+            selection_has_ground);
   }
 
   const size_t count =

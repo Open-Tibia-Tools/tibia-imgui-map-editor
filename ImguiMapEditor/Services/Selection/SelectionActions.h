@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/Position.h"
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <span>
@@ -25,19 +28,15 @@ class ClientDataService;
 namespace Autoborder {
 struct AutoborderExperimentalConfig;
 }
+
 namespace Selection {
+
 class SelectionService;
-}
-} // namespace Services
-
-namespace AppLogic {
-
-class EditorSession;
 
 /**
  * High-level selection transformation actions (Borderize, Randomize, Rotate).
  * All session-level actions record a single undoable HistoryManager operation
- * and report exact mutated tile positions via EditorSession::notifyTilesMutated.
+ * and report exact mutated tile positions via IMapDocumentView::notifyTilesMutated.
  */
 class SelectionActions {
 public:
@@ -50,7 +49,7 @@ public:
    * @return Number of tiles whose state changed.
    */
   static size_t borderizeTiles(
-      Domain::ChunkedMap &map, Brushes::BrushSystem &brush_system,
+      Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushSystem &brush_system,
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
       bool expand_neighbors = true, bool align_structures = true,
@@ -58,12 +57,12 @@ public:
       Domain::History::HistoryManager *history = nullptr);
 
   static size_t borderizeTiles(
-      Domain::ChunkedMap &map, Brushes::BrushRegistry &registry,
+      Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
       bool expand_neighbors = true, bool align_structures = true,
-      const Services::Autoborder::AutoborderExperimentalConfig
-          *experimental_config = nullptr,
+      const Autoborder::AutoborderExperimentalConfig *experimental_config =
+          nullptr,
       bool borderize_ground = true,
       Domain::History::HistoryManager *history = nullptr);
 
@@ -73,7 +72,7 @@ public:
    */
   [[nodiscard]] static std::function<void(const std::vector<Domain::Position> &)>
   makeBorderizeCallback(Domain::ChunkedMap &map,
-                        Brushes::BrushSystem &brush_system,
+                        ::MapEditor::Brushes::BrushSystem &brush_system,
                         Domain::History::HistoryManager *history,
                         std::vector<Domain::Position> *out_affected_tiles,
                         bool borderize_ground);
@@ -83,9 +82,8 @@ public:
    * whose ItemType is ground-typed.
    */
   [[nodiscard]] static bool selectionHasGround(
-      const Domain::ChunkedMap &map,
-      const Services::Selection::SelectionService &selection,
-      const Services::ClientDataService *client_data = nullptr);
+      const Domain::ChunkedMap &map, const SelectionService &selection,
+      const ClientDataService *client_data = nullptr);
 
   /**
    * Re-borderize all selected ground tiles (without mutating unselected
@@ -93,24 +91,59 @@ public:
    * HistoryManager operation.
    * @return Number of mutated tiles.
    */
-  static size_t borderizeSelection(EditorSession &session,
-                                   Brushes::BrushSystem *brush_system);
+  static size_t borderizeSelection(Core::IMapDocumentView &document,
+                                   Core::ISessionHistoryView &history_view,
+                                   ::MapEditor::Brushes::BrushSystem *brush_system);
 
   /**
    * Randomize selected ground tiles belonging to multi-item GroundBrushes in a
    * single undoable HistoryManager operation.
    * @return Number of randomized tiles.
    */
-  static size_t randomizeSelection(EditorSession &session,
-                                   Brushes::BrushSystem *brush_system);
+  static size_t randomizeSelection(Core::IMapDocumentView &document,
+                                   Core::ISessionHistoryView &history_view,
+                                   ::MapEditor::Brushes::BrushSystem *brush_system);
 
   /**
    * Rotate all selected rotatable items, ground tiles, doors, and creatures
    * in a single undoable HistoryManager operation.
    * @return Number of rotated entities.
    */
-  static size_t rotateSelection(EditorSession &session, bool clockwise = true);
+  static size_t rotateSelection(Core::IMapDocumentView &document,
+                                Core::ISessionHistoryView &history_view,
+                                bool clockwise = true);
+
+  // Convenience overloads for composite session types implementing both roles.
+  template <typename Session>
+    requires std::derived_from<Session, Core::IMapDocumentView> &&
+             std::derived_from<Session, Core::ISessionHistoryView>
+  static size_t borderizeSelection(Session &session,
+                                   ::MapEditor::Brushes::BrushSystem *brush_system) {
+    return borderizeSelection(static_cast<Core::IMapDocumentView &>(session),
+                              static_cast<Core::ISessionHistoryView &>(session),
+                              brush_system);
+  }
+
+  template <typename Session>
+    requires std::derived_from<Session, Core::IMapDocumentView> &&
+             std::derived_from<Session, Core::ISessionHistoryView>
+  static size_t randomizeSelection(Session &session,
+                                   ::MapEditor::Brushes::BrushSystem *brush_system) {
+    return randomizeSelection(static_cast<Core::IMapDocumentView &>(session),
+                              static_cast<Core::ISessionHistoryView &>(session),
+                              brush_system);
+  }
+
+  template <typename Session>
+    requires std::derived_from<Session, Core::IMapDocumentView> &&
+             std::derived_from<Session, Core::ISessionHistoryView>
+  static size_t rotateSelection(Session &session, bool clockwise = true) {
+    return rotateSelection(static_cast<Core::IMapDocumentView &>(session),
+                           static_cast<Core::ISessionHistoryView &>(session),
+                           clockwise);
+  }
 };
 
-} // namespace AppLogic
+} // namespace Selection
+} // namespace Services
 } // namespace MapEditor

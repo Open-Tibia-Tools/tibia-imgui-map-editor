@@ -68,17 +68,17 @@ NARROW_PATH_STRING_RE = re.compile(
 
 FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
-    "IO": {"Services"},
-    "Services": {"UI", "Rendering"},
-    "Rendering": {"UI", "Presentation"},
+    "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
+    "Services": {"UI", "Rendering", "Presentation", "Controllers", "Application"},
+    "Rendering": {"UI", "Presentation", "Controllers", "Application"},
     "UI": {"Application", "Presentation"},
 }
 
 FORBIDDEN_FWD_LAYER_EDGES: dict[str, set[str]] = {
     "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
-    "IO": {"Services"},
-    "Services": {"UI", "Rendering"},
-    "Rendering": {"UI", "Presentation"},
+    "IO": {"Services", "Rendering", "UI", "Presentation", "Controllers", "Application"},
+    "Services": {"UI", "Rendering", "Presentation", "Controllers", "Application"},
+    "Rendering": {"UI", "Presentation", "Controllers", "Application"},
     "UI": {"Application", "Presentation"},
 }
 

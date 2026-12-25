@@ -1,5 +1,4 @@
 #include "AlignedBrushTestFixtures.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -16,6 +15,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/SurfaceFillStrategies.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/TilesetService.h"
 #include <algorithm>
 #include <array>
@@ -280,12 +280,12 @@ void testForeignCarpetPropagationAndBucketBorderize(Real1098Env &env) {
 
   map.getTile(leg)->clearItems();
   std::vector<Position> mutated;
-  AppLogic::SelectionActions::borderizeTiles(
+  Services::Selection::SelectionActions::borderizeTiles(
       map, env.bs, singleMask, &mutated, true, true, false);
   requireBar(0, 5, EdgeType::Center, "borderizeTiles remove must revert run");
   map.getTile(leg)->addItem(
       makeTyped(env.cd, env.redId(EdgeType::Center), reg.getBrushId(env.red)));
-  AppLogic::SelectionActions::borderizeTiles(
+  Services::Selection::SelectionActions::borderizeTiles(
       map, env.bs, singleMask, &mutated, true, true, false);
   requireBar(1, 5, EdgeType::S, "borderizeTiles add must propagate run");
 }

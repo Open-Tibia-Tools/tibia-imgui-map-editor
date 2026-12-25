@@ -2,7 +2,6 @@
 #include "Application/MapOperationHandler.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/MagicWandSelector.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
@@ -16,6 +15,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
 #include "Services/Map/MapEditingService.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #define GLFW_INCLUDE_NONE
@@ -31,10 +31,10 @@ using AppLogic::BucketPreviewRequest;
 using AppLogic::BucketRegionPreview;
 using AppLogic::MagicWandSelector;
 using AppLogic::MapOperationHandler;
-using AppLogic::SelectionActions;
 using Services::Selection::BucketPreviewData;
 using Services::Selection::HoverTargetInfo;
 using Services::Selection::MagicWandPreview;
+using Services::Selection::SelectionActions;
 
 namespace {
 

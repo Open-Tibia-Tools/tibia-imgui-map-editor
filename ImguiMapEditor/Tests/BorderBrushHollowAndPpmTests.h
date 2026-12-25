@@ -1,7 +1,6 @@
 #pragma once
 
 #include "AlignedBrushTestFixtures.h"
-#include "Application/Selection/SelectionActions.h"
 #include "BorderBrushTestsMore.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushPickTypes.h"
@@ -23,6 +22,7 @@
 #include "Services/Autoborder/TileDiff.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -369,7 +369,7 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
       }
     }
 
-    AppLogic::SelectionActions::borderizeTiles(
+    Services::Selection::SelectionActions::borderizeTiles(
         map, env.bs, block4x3, nullptr, /*expand_neighbors=*/false,
         /*align_structures=*/true, /*borderize_ground=*/false);
 

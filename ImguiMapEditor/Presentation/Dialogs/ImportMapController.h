@@ -30,7 +30,7 @@ public:
   void processResult(const Context &ctx);
 
 private:
-  AppLogic::MapMergeService merge_service_;
+  Services::MapMergeService merge_service_;
 };
 
 } // namespace MapEditor::Presentation

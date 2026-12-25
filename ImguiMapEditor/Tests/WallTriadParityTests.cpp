@@ -1,5 +1,4 @@
 #include "Application/EditorSession.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
@@ -25,6 +24,7 @@
 #include "Services/Map/MapEditingService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
 #include "Services/Preview/DoorBrushPreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Utils/PatternCalculator.h"

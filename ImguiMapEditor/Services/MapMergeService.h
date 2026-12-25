@@ -1,12 +1,11 @@
 #pragma once
+#include "Core/IMapDocumentView.h"
 #include "Domain/Position.h"
 #include "Domain/ChunkedMap.h"
 #include <string>
 
 namespace MapEditor {
-namespace AppLogic {
-
-class EditorSession;
+namespace Services {
 
 /**
  * Service for merging maps.
@@ -29,21 +28,19 @@ public:
     };
     
     /**
-     * Merge source map into target session at the specified offset.
+     * Merge source map into target document at the specified offset.
      * 
-     * This operation is undoable - creates appropriate undo actions.
-     * 
-     * @param target The editor session to merge into
+     * @param target The map document view to merge into
      * @param source The map to merge from
      * @param options Merge options (offset, overwrite mode)
      * @return Result with success status and statistics
      */
     MergeResult merge(
-        EditorSession& target,
+        Core::IMapDocumentView& target,
         const Domain::ChunkedMap& source,
         const MergeOptions& options
     );
 };
 
-} // namespace AppLogic
+} // namespace Services
 } // namespace MapEditor

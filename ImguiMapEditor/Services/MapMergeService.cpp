@@ -1,6 +1,6 @@
 #include "MapMergeService.h"
-#include "Application/EditorSession.h"
 #include "Core/BrushId.h"
+#include "Core/IMapDocumentView.h"
 #include "Domain/House.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/IZoneStore.h"
@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Services {
 namespace {
 
 void stripOrphanHouseMetadata(Domain::Tile &tile) {
@@ -44,7 +44,7 @@ void detachOverwrittenTargetHouse(Domain::ChunkedMap &target_map,
 } // namespace
 
 MapMergeService::MergeResult MapMergeService::merge(
-    EditorSession& target,
+    Core::IMapDocumentView& target,
     const Domain::ChunkedMap& source,
     const MergeOptions& options
 ) {
@@ -165,7 +165,7 @@ MapMergeService::MergeResult MapMergeService::merge(
         target_map->markChanged();
     }
 
-    // Mark session as modified
+    // Mark document as modified
     target.setModified(true);
 
     spdlog::info("Map merge complete: {} tiles merged, {} skipped",
@@ -175,4 +175,4 @@ MapMergeService::MergeResult MapMergeService::merge(
     return result;
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Services

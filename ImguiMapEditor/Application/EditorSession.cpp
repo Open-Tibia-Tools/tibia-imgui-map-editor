@@ -1,5 +1,4 @@
 #include "EditorSession.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Domain/Item.h"
@@ -12,6 +11,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/ClipboardService.h"
 #include "Services/Preview/PastePreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
@@ -260,11 +260,10 @@ void EditorSession::deleteSelection() {
 
   if (border_flags.any_borderizable && brush_system_) {
     std::vector<Domain::Position> rebuilt_tiles;
-    SelectionActions::borderizeTiles(*map, *brush_system_, affected_positions,
-                                     &rebuilt_tiles, /*expand_neighbors=*/true,
-                                     /*align_structures=*/true,
-                                     /*borderize_ground=*/border_flags.has_ground,
-                                     &history);
+    Services::Selection::SelectionActions::borderizeTiles(
+        *map, *brush_system_, affected_positions, &rebuilt_tiles,
+        /*expand_neighbors=*/true, /*align_structures=*/true,
+        /*borderize_ground=*/border_flags.has_ground, &history);
     affected_positions.insert(affected_positions.end(), rebuilt_tiles.begin(),
                               rebuilt_tiles.end());
   }
@@ -276,15 +275,18 @@ void EditorSession::deleteSelection() {
 }
 
 size_t EditorSession::borderizeSelection() {
-  return SelectionActions::borderizeSelection(*this, brush_system_);
+  return Services::Selection::SelectionActions::borderizeSelection(
+      *this, brush_system_);
 }
 
 size_t EditorSession::randomizeSelection() {
-  return SelectionActions::randomizeSelection(*this, brush_system_);
+  return Services::Selection::SelectionActions::randomizeSelection(
+      *this, brush_system_);
 }
 
 size_t EditorSession::rotateSelection(bool clockwise) {
-  return SelectionActions::rotateSelection(*this, clockwise);
+  return Services::Selection::SelectionActions::rotateSelection(*this,
+                                                                clockwise);
 }
 
 std::string EditorSession::undo() {
@@ -380,9 +382,10 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
         });
     const bool borderize_ground =
         opts.replace_mode || any_copied_tile_has_ground;
-    opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
-        *map, *brush_system_, &document_->getHistoryManager(), &affected_tiles,
-        borderize_ground);
+    opts.on_borderize_tiles =
+        Services::Selection::SelectionActions::makeBorderizeCallback(
+            *map, *brush_system_, &document_->getHistoryManager(),
+            &affected_tiles, borderize_ground);
   }
   opts.out_affected_tiles = &affected_tiles;
   opts.zone_payload = paste_zone_payload_.get();

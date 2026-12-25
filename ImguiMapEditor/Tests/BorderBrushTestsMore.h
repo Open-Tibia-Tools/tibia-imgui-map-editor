@@ -1,7 +1,6 @@
 #pragma once
 
 #include "AlignedBrushTestFixtures.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushPickTypes.h"
 #include "Brushes/BrushRegistry.h"
@@ -30,6 +29,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Map/MapBorderizeService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Services/Selection/SelectionActions.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
 #include "UI/Helpers/BrushTooltipCollector.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -643,7 +643,7 @@ inline void testSelectionAndMapBorderizeVariantAB() {
           reg.getBrushId(env.border99)));
 
       const std::vector<Position> targets{{10, 10, 7}};
-      AppLogic::SelectionActions::borderizeTiles(
+      Services::Selection::SelectionActions::borderizeTiles(
           map, env.bs, targets, nullptr, /*expand_neighbors=*/false,
           /*align_structures=*/false, /*borderize_ground=*/true);
 

@@ -4,13 +4,13 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include "Application/MapTabManager.h"
-#include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/HotkeyActionIds.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/HotkeyRegistry.h"
+#include "Services/Selection/SelectionActions.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
@@ -285,7 +285,8 @@ bool HotkeyController::handleRotationOrVariation(bool backwards) {
     }
 
     if (session && !session->getSelectionService().isEmpty()) {
-        SelectionActions::rotateSelection(*session, !backwards);
+        Services::Selection::SelectionActions::rotateSelection(*session,
+                                                               !backwards);
         return true;
     }
 

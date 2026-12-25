@@ -125,7 +125,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   sel.addEntity(Selection::SelectionEntry::forGround(bp, 100));
   sel.addEntity(Selection::SelectionEntry::forItem(bp, 0, 7500));
   sel.addEntity(Selection::SelectionEntry::forItem(bp, 1, 7600));
-  AppLogic::SelectionActions::borderizeSelection(session, &sys);
+  Services::Selection::SelectionActions::borderizeSelection(session, &sys);
   require(hasId(bt, 7500) && hasId(bt, 7600),
           "SelectionActions::borderizeSelection must preserve base wall under decoration");
   sel.clear();
@@ -136,7 +136,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   Services::MapEditingService::MoveOptions opts;
   opts.borderize_drag = true;
   opts.on_borderize_tiles = [&](const std::vector<Position> &pos) {
-    AppLogic::SelectionActions::borderizeTiles(*smap, sys, pos);
+    Services::Selection::SelectionActions::borderizeTiles(*smap, sys, pos);
   };
   Services::MapEditingService mover;
   mover.moveItems(smap, sel, session.getHistoryManager(), 1, 0, 0, opts);
