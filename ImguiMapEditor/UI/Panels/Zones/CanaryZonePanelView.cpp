@@ -279,7 +279,7 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
     std::string name;
     bool headerMatched = true;
   };
-  const std::string_view needle = MapEditor::Utils::trimAscii(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
   std::vector<FilteredZone> filtered;
   filtered.reserve(store->getZones().size());
   for (const auto &[zid, name] : store->getZones()) {
@@ -300,7 +300,7 @@ void CanaryZonePanelView::renderBody(const ZonePanelContext &ctx,
               if (sortMode_ == EntitySortMode::DefaultAsc) {
                 return a.id < b.id;
               }
-              const int cmp = MapEditor::Utils::compareInsensitive(a.name, b.name);
+              const int cmp = MapEditor::Utils::compareIgnoreCaseAscii(a.name, b.name);
               if (cmp != 0) {
                 return (sortMode_ == EntitySortMode::AlphaAsc) ? (cmp < 0)
                                                                : (cmp > 0);

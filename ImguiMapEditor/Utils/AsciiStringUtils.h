@@ -37,11 +37,6 @@ trimAsciiWhitespace(std::string_view value) noexcept {
   return value;
 }
 
-[[nodiscard]] inline std::string_view
-trimAscii(std::string_view value) noexcept {
-  return trimAsciiWhitespace(value);
-}
-
 [[nodiscard]] inline bool
 equalsIgnoreCaseAscii(std::string_view lhs, std::string_view rhs) noexcept {
   if (lhs.size() != rhs.size()) {
@@ -53,11 +48,6 @@ equalsIgnoreCaseAscii(std::string_view lhs, std::string_view rhs) noexcept {
     }
   }
   return true;
-}
-
-[[nodiscard]] inline bool equalsInsensitive(std::string_view lhs,
-                                            std::string_view rhs) noexcept {
-  return equalsIgnoreCaseAscii(lhs, rhs);
 }
 
 [[nodiscard]] inline int compareIgnoreCaseAscii(std::string_view a,
@@ -76,11 +66,6 @@ equalsIgnoreCaseAscii(std::string_view lhs, std::string_view rhs) noexcept {
     return a.size() < b.size() ? -1 : 1;
   }
   return 0;
-}
-
-[[nodiscard]] inline int compareInsensitive(std::string_view a,
-                                            std::string_view b) noexcept {
-  return compareIgnoreCaseAscii(a, b);
 }
 
 [[nodiscard]] inline bool containsInsensitive(std::string_view haystack,

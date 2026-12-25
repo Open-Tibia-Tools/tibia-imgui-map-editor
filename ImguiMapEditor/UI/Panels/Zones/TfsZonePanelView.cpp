@@ -299,7 +299,7 @@ void TfsZonePanelView::renderBody(const ZonePanelContext &ctx,
     uint16_t id = 0;
     bool headerMatched = true;
   };
-  const std::string_view needle = MapEditor::Utils::trimAscii(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
   std::vector<FilteredTfsZone> filtered;
   for (uint16_t zid : store->getUsedZoneIds()) {
     bool headerMatched = true;

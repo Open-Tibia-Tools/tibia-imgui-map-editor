@@ -495,7 +495,7 @@ resolveGroundBrushesFromTile(const BrushRegistry *registry,
     std::sort(group.begin(), group.end(),
               [](const GroundBrush *a, const GroundBrush *b) {
                 const int cmp =
-                    Utils::compareInsensitive(a->getName(), b->getName());
+                    Utils::compareIgnoreCaseAscii(a->getName(), b->getName());
                 if (cmp != 0) {
                   return cmp < 0;
                 }

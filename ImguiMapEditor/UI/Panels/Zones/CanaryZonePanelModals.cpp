@@ -66,7 +66,7 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
     }
     ImGui::InputText("##canary_zone_name", nameBuf_, sizeof(nameBuf_));
 
-    const std::string trimmed(MapEditor::Utils::trimAscii(nameBuf_));
+    const std::string trimmed(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
     uint16_t conflictId =
         (store && !trimmed.empty()) ? store->findZoneIdByName(trimmed) : 0;
     const bool duplicate =

@@ -79,7 +79,7 @@ std::vector<fs::path> XmlUtils::collectXmlFiles(const fs::path& folder,
     auto maybeCollect = [&result](const fs::directory_entry& entry) {
         std::error_code entryEc;
         if (entry.is_regular_file(entryEc) && !entryEc &&
-            Utils::equalsInsensitive(
+            Utils::equalsIgnoreCaseAscii(
                 Utils::toGenericUtf8Path(entry.path().extension()), ".xml")) {
             result.push_back(entry.path());
         }

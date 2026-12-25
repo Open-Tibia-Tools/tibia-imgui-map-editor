@@ -15,7 +15,7 @@ namespace AppLogic {
 namespace {
 
 bool hasJsonExtension(const std::filesystem::path &p) {
-  return Utils::equalsInsensitive(Utils::fromUtf8Path(p.extension()), ".json");
+  return Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(p.extension()), ".json");
 }
 
 bool isFilePresent(const std::filesystem::path &p) {

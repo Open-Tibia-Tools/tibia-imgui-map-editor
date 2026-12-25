@@ -205,7 +205,12 @@ bool CanvasModeCoordinator::toggleBucketMode(bool ignoreCtrlUntilReleased) {
 }
 
 bool CanvasModeCoordinator::beginBucketHold() {
-  return brushController_.beginBucketHold(makeModeMutationKey());
+  const bool wasBucket = brushController_.isBucketMode();
+  const bool started = brushController_.beginBucketHold(makeModeMutationKey());
+  if (started && !wasBucket) {
+    cancelMagicWandToggle();
+  }
+  return started;
 }
 
 void CanvasModeCoordinator::endBucketHold() {

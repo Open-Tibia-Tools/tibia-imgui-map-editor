@@ -417,18 +417,18 @@ void testAsciiStringUtils() {
           "isAsciiSpace mismatch");
   require(toLowerAscii("HeLLo_123!") == "hello_123!",
           "toLowerAscii mismatch");
-  require(trimAscii(" \t\r\nDragon Lord \n ") == "Dragon Lord",
-          "trimAscii mismatch");
-  require(trimAscii("   \t\n  ").empty(),
-          "trimAscii of whitespace-only string must be empty");
+  require(trimAsciiWhitespace(" \t\r\nDragon Lord \n ") == "Dragon Lord",
+          "trimAsciiWhitespace mismatch");
+  require(trimAsciiWhitespace("   \t\n  ").empty(),
+          "trimAsciiWhitespace of whitespace-only string must be empty");
 
-  require(equalsInsensitive("Stone Wall", "STONE wall") &&
-              !equalsInsensitive("Stone Wall", "Stone Walls"),
-          "equalsInsensitive mismatch");
-  require(compareInsensitive("apple", "BANANA") < 0 &&
-              compareInsensitive("Zebra", "alpha") > 0 &&
-              compareInsensitive("Grass", "grass") == 0,
-          "compareInsensitive mismatch");
+  require(equalsIgnoreCaseAscii("Stone Wall", "STONE wall") &&
+              !equalsIgnoreCaseAscii("Stone Wall", "Stone Walls"),
+          "equalsIgnoreCaseAscii mismatch");
+  require(compareIgnoreCaseAscii("apple", "BANANA") < 0 &&
+              compareIgnoreCaseAscii("Zebra", "alpha") > 0 &&
+              compareIgnoreCaseAscii("Grass", "grass") == 0,
+          "compareIgnoreCaseAscii mismatch");
   require(containsInsensitive("Ancient Stone Wall", "stone") &&
               containsInsensitive("abc", "") &&
               !containsInsensitive("abc", "abcd"),

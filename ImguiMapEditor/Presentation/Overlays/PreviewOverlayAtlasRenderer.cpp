@@ -117,7 +117,8 @@ void PreviewOverlayAtlasRenderer::emitItemToAtlas(
         const float dy = cellSeY - h;
         if (clipToCovered) {
           forEachCoveredCellClip(
-              dx, dy, w, h, tileBasePx, kTs, 0.5f, false, worldPos,
+              dx, dy, w, h, tileBasePx, kTs,
+              computeCoveredCellClipEpsilon(kTs), false, worldPos,
               *ctx.occlusionScratch,
               [&](float rx0, float ry0, float rx1, float ry1, float fu0,
                   float fv0, float fu1, float fv1) {

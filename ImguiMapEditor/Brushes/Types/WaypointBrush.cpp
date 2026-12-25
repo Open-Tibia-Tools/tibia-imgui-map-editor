@@ -67,7 +67,7 @@ bool WaypointBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   if (const auto *occupant = map.getWaypointAt(pos);
-      occupant && !Utils::equalsInsensitive(occupant->name, waypointName_)) {
+      occupant && !Utils::equalsIgnoreCaseAscii(occupant->name, waypointName_)) {
     map.removeWaypointAt(pos);
   }
 

@@ -26,10 +26,10 @@ constexpr uintmax_t kMaxOtfiFileBytes = 1024u * 1024u;
   if (val.empty() || val == "~") {
     return false;
   }
-  if (Utils::equalsInsensitive(val, "true") || val == "1") {
+  if (Utils::equalsIgnoreCaseAscii(val, "true") || val == "1") {
     return true;
   }
-  if (Utils::equalsInsensitive(val, "false") || val == "0") {
+  if (Utils::equalsIgnoreCaseAscii(val, "false") || val == "0") {
     return false;
   }
   return std::nullopt;
@@ -89,7 +89,7 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
       ++indent;
     }
 
-    const std::string_view trimmed = Utils::trimAscii(line.substr(indent));
+    const std::string_view trimmed = Utils::trimAsciiWhitespace(line.substr(indent));
     if (trimmed.empty() || trimmed.starts_with("//") || trimmed.starts_with('#')) {
       continue;
     }
@@ -109,8 +109,8 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
           in_dat_spr = true;
         }
       } else {
-        const std::string_view root_tag = Utils::trimAscii(trimmed.substr(0, colon));
-        const std::string_view root_val = Utils::trimAscii(trimmed.substr(colon + 1));
+        const std::string_view root_tag = Utils::trimAsciiWhitespace(trimmed.substr(0, colon));
+        const std::string_view root_val = Utils::trimAsciiWhitespace(trimmed.substr(colon + 1));
         if (root_tag == "DatSpr") {
           if (!root_val.empty()) {
             return std::nullopt;
@@ -142,8 +142,8 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
       continue;
     }
 
-    const std::string_view key = Utils::trimAscii(trimmed.substr(0, colon));
-    const std::string_view val = stripMatchingQuotes(Utils::trimAscii(trimmed.substr(colon + 1)));
+    const std::string_view key = Utils::trimAsciiWhitespace(trimmed.substr(0, colon));
+    const std::string_view val = stripMatchingQuotes(Utils::trimAsciiWhitespace(trimmed.substr(colon + 1)));
     if (key.empty()) {
       return std::nullopt;
     }

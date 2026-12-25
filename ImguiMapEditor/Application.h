@@ -36,15 +36,6 @@
 
 // Forward declarations to reduce compilation dependencies
 namespace MapEditor {
-class SessionWiringService;
-
-namespace AppLogic {
-class HotkeyController;
-class MapOperationHandler;
-class SearchController;
-class SessionLifecycleManager;
-} // namespace AppLogic
-
 namespace Core {
 class INotificationSink;
 } // namespace Core
@@ -54,26 +45,10 @@ class ChunkedMap;
 struct Position;
 } // namespace Domain
 
-namespace Presentation {
-class MainWindow;
-class MenuBar;
-class WorkspaceController;
-} // namespace Presentation
-
 namespace Services {
 class ClientDataService;
 class SpriteManager;
 } // namespace Services
-
-namespace UI {
-class MapPanel;
-
-namespace Ribbon {
-class RibbonController;
-class FilePanel;
-class ThemePanel;
-} // namespace Ribbon
-} // namespace UI
 } // namespace MapEditor
 
 namespace MapEditor {

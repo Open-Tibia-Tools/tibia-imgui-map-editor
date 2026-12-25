@@ -134,7 +134,7 @@ void EditTownDialog::commitSave(Domain::ChunkedMap *map,
   if (!map) {
     return;
   }
-  const std::string trimmedName(MapEditor::Utils::trimAscii(nameBuf_));
+  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
   const uint32_t newId = static_cast<uint32_t>(std::clamp(editId_, 1, 65535));
   const int maxX = map->getWidth() > 0 ? static_cast<int>(map->getWidth()) : 65535;
   const int maxY = map->getHeight() > 0 ? static_cast<int>(map->getHeight()) : 65535;
@@ -350,7 +350,7 @@ void EditTownDialog::renderFormFields(
 
 bool EditTownDialog::renderValidationStatus(const Domain::ChunkedMap &map,
                                             bool &outIdChanged) const {
-  const std::string_view trimmedName = MapEditor::Utils::trimAscii(nameBuf_);
+  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_);
   const int maxX =
       map.getWidth() > 0 ? static_cast<int>(map.getWidth()) : 65535;
   const int maxY =

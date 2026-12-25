@@ -19,7 +19,7 @@ namespace {
 
 uint32_t parseHexU32(std::string_view raw, std::string_view field_name,
                      std::string_view client_label) {
-  std::string_view sv = Utils::trimAscii(raw);
+  std::string_view sv = Utils::trimAsciiWhitespace(raw);
   if (sv.empty()) return 0;
   if (sv.starts_with("0x") || sv.starts_with("0X")) {
     sv.remove_prefix(2);

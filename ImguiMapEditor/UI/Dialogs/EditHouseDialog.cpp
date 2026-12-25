@@ -164,14 +164,14 @@ bool EditHouseDialog::renderValidationStatus(const Domain::ChunkedMap &map,
   outNewId = static_cast<uint32_t>(std::max(1, editId_));
   outIdChanged = (outNewId != originalId_);
   const bool idTaken = outIdChanged && (map.getHouse(outNewId) != nullptr);
-  const std::string_view trimmedName = MapEditor::Utils::trimAscii(nameBuf_);
+  const std::string_view trimmedName = MapEditor::Utils::trimAsciiWhitespace(nameBuf_);
   const bool nameEmpty = trimmedName.empty();
 
   bool duplicateName = false;
   if (!nameEmpty) {
     for (const auto &[hid, hptr] : map.getHouses()) {
       if (hptr && hid != originalId_ &&
-          MapEditor::Utils::equalsInsensitive(hptr->name, trimmedName)) {
+          MapEditor::Utils::equalsIgnoreCaseAscii(hptr->name, trimmedName)) {
         duplicateName = true;
         break;
       }
@@ -206,7 +206,7 @@ void EditHouseDialog::commitSave(Domain::ChunkedMap *map,
                                  Domain::History::HistoryManager *history,
                                  uint32_t newId, bool idChanged,
                                  EditHouseResult &result) {
-  const std::string trimmedName(MapEditor::Utils::trimAscii(nameBuf_));
+  const std::string trimmedName(MapEditor::Utils::trimAsciiWhitespace(nameBuf_));
   if (history) {
     history->beginOperation("Edit house",
                             Domain::History::ActionType::Properties);

@@ -98,13 +98,13 @@ public:
   // === Selection & Mode Control (Coordinator-gated via ModeKey) ===
 
   [[nodiscard]] IBrush *resolveMutableBrush(const IBrush *brush) noexcept;
-  void setBrush(IBrush *brush, ModeKey) { selection_.setBrush(brush); }
-  void switchToSelectTool(ModeKey) { selection_.switchToSelectTool(); }
-  void forgetSelectedBrush(ModeKey) { selection_.forgetSelectedBrush(); }
-  bool cancelTownTempleMode(ModeKey) {
+  void setBrush(IBrush *brush, const ModeKey &) { selection_.setBrush(brush); }
+  void switchToSelectTool(const ModeKey &) { selection_.switchToSelectTool(); }
+  void forgetSelectedBrush(const ModeKey &) { selection_.forgetSelectedBrush(); }
+  bool cancelTownTempleMode(const ModeKey &) {
     return selection_.cancelTownTempleMode();
   }
-  void resetMapScopedBrushState(ModeKey) {
+  void resetMapScopedBrushState(const ModeKey &) {
     bucket_.cancelBucketMode(selection_);
     selection_.resetMapScopedBrushState();
   }
@@ -112,14 +112,15 @@ public:
     selection_.saveMapScopedBrushState(out);
   }
   void restoreMapScopedBrushState(const Domain::MapBrushSessionState &state,
-                                  const Domain::ChunkedMap *map, ModeKey) {
+                                  const Domain::ChunkedMap *map,
+                                  const ModeKey &) {
     bucket_.cancelBucketMode(selection_);
     selection_.restoreMapScopedBrushState(state, map);
   }
-  bool setActiveTool(Core::CanvasBaseTool tool, ModeKey) {
+  bool setActiveTool(Core::CanvasBaseTool tool, const ModeKey &) {
     return selection_.setActiveTool(tool, stroke_.isInStroke());
   }
-  bool toggleSelectionTool(ModeKey) {
+  bool toggleSelectionTool(const ModeKey &) {
     return selection_.toggleSelectionTool(stroke_.isInStroke());
   }
 
@@ -163,7 +164,8 @@ public:
   // === Tile-to-Brush Resolution ===
 
   bool selectBrushFromTile(const Domain::Tile &tile, BrushPickMode mode,
-                           const Domain::Item *preferredItem, ModeKey);
+                           const Domain::Item *preferredItem,
+                           const ModeKey &);
   [[nodiscard]] std::optional<ResolvedBrushSelection>
   resolveBrushFromTile(const Domain::Tile &tile,
                        BrushPickMode mode = BrushPickMode::Smart,
@@ -225,10 +227,10 @@ public:
     return bucket_.getEffectiveBrushForFill(selection_, *builtins_,
                                             selection_.getRegistry());
   }
-  bool enterBucketMode(ModeKey, bool ignoreCtrlUntilReleased = false);
-  bool beginBucketHold(ModeKey);
-  void endBucketHold(ModeKey) { bucket_.endHold(selection_); }
-  void cancelBucketMode(ModeKey) { bucket_.cancelBucketMode(selection_); }
+  bool enterBucketMode(const ModeKey &, bool ignoreCtrlUntilReleased = false);
+  bool beginBucketHold(const ModeKey &);
+  void endBucketHold(const ModeKey &) { bucket_.endHold(selection_); }
+  void cancelBucketMode(const ModeKey &) { bucket_.cancelBucketMode(selection_); }
   [[nodiscard]] BucketFillResult
   confirmBucketAt(const Domain::Position &pos, uint32_t modifiers = 0,
                   std::span<const Domain::Position> explicitMask = {},

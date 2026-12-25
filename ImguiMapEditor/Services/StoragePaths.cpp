@@ -153,7 +153,7 @@ std::filesystem::path stripLeadingDataSegment(const std::filesystem::path& path)
     while (it != path.end() && (*it == "." || *it == "..")) {
         ++it;
     }
-    if (it != path.end() && Utils::equalsInsensitive(Utils::fromUtf8Path(*it), "data")) {
+    if (it != path.end() && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(*it), "data")) {
         ++it;
         std::filesystem::path stripped;
         for (; it != path.end(); ++it) {

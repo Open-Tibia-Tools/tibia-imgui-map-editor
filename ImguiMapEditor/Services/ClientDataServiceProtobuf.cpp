@@ -21,11 +21,11 @@ std::filesystem::path resolveProtobufCatalogPath(
     const std::filesystem::path &client_path,
     const Domain::ClientVersion &cv) {
   const auto cat = cv.getCatalogPath();
-  if (isRegularFile(cat) && Utils::equalsInsensitive(Utils::fromUtf8Path(cat.extension()), ".json")) {
+  if (isRegularFile(cat) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(cat.extension()), ".json")) {
     return cat;
   }
   const auto spr = cv.getSprPath();
-  if (isRegularFile(spr) && Utils::equalsInsensitive(Utils::fromUtf8Path(spr.extension()), ".json")) {
+  if (isRegularFile(spr) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(spr.extension()), ".json")) {
     return spr;
   }
   const auto dat = cv.getDatPath();
@@ -62,7 +62,7 @@ std::filesystem::path resolveProtobufAppearancesPath(
     }
   }
   const auto dat = cv.getDatPath();
-  if (isRegularFile(dat) && Utils::equalsInsensitive(Utils::fromUtf8Path(dat.extension()), ".dat")) {
+  if (isRegularFile(dat) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(dat.extension()), ".dat")) {
     return dat;
   }
   std::error_code ec;

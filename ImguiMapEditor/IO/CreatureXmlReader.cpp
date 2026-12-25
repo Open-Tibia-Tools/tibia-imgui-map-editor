@@ -41,7 +41,7 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
     } else if (nodeName == "creature") {
       bool isNpc = rootDefaultNpc;
       if (auto typeAttr = Detail::findOutfitAttrIgnoreCase(child, "type")) {
-        isNpc = Utils::equalsInsensitive(typeAttr.as_string(), "npc");
+        isNpc = Utils::equalsIgnoreCaseAscii(typeAttr.as_string(), "npc");
       }
       auto creature = parseCreatureNode(child, isNpc, result.warnings);
       if (creature) {

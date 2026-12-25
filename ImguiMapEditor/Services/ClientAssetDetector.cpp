@@ -56,7 +56,7 @@ namespace {
 }
 
 [[nodiscard]] bool isJsonFileName(std::string_view raw) {
-  return !raw.empty() && Utils::equalsInsensitive(Utils::fromUtf8Path(Utils::toUtf8Path(raw).extension()), ".json");
+  return !raw.empty() && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(Utils::toUtf8Path(raw).extension()), ".json");
 }
 
 [[nodiscard]] std::filesystem::path resolveSinglePath(const std::filesystem::path &base_dir, std::string_view cand) {
@@ -116,10 +116,10 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   std::vector<std::filesystem::path> files;
   std::error_code ec;
   for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
-    if (e.is_regular_file(ec) && Utils::equalsInsensitive(Utils::fromUtf8Path(e.path().extension()), lower_ext)) files.push_back(e.path());
+    if (e.is_regular_file(ec) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(e.path().extension()), lower_ext)) files.push_back(e.path());
   }
   std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
-    return Utils::compareInsensitive(Utils::fromUtf8Path(a.filename()), Utils::fromUtf8Path(b.filename())) < 0;
+    return Utils::compareIgnoreCaseAscii(Utils::fromUtf8Path(a.filename()), Utils::fromUtf8Path(b.filename())) < 0;
   });
   return files;
 }
@@ -127,7 +127,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
 [[nodiscard]] std::filesystem::path findFileIgnoreCase(const std::filesystem::path &dir, std::string_view lower_name) {
   std::error_code ec;
   for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
-    if (e.is_regular_file(ec) && Utils::equalsInsensitive(Utils::fromUtf8Path(e.path().filename()), lower_name)) return e.path();
+    if (e.is_regular_file(ec) && Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(e.path().filename()), lower_name)) return e.path();
   }
   return {};
 }
@@ -314,7 +314,7 @@ void reconcileOtfiMetadata(const IO::OtfiMetadata &otfi, DetailedAssetDetection 
 
 [[nodiscard]] std::filesystem::path findMatchingStem(
     const std::vector<std::filesystem::path> &files, std::string_view lower_stem) {
-  for (const auto &f : files) if (Utils::equalsInsensitive(Utils::fromUtf8Path(f.stem()), lower_stem)) return f;
+  for (const auto &f : files) if (Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(f.stem()), lower_stem)) return f;
   return files.size() == 1u ? files.front() : std::filesystem::path{};
 }
 
@@ -336,7 +336,7 @@ void discoverLegacyDatSprPair(const std::filesystem::path &client_path, const st
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> pairs;
     for (const auto &d : dats) {
       const std::string stem = Utils::fromUtf8Path(d.stem());
-      for (const auto &s : sprs) if (Utils::equalsInsensitive(Utils::fromUtf8Path(s.stem()), stem)) { pairs.emplace_back(d, s); break; }
+      for (const auto &s : sprs) if (Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(s.stem()), stem)) { pairs.emplace_back(d, s); break; }
     }
     if (!pairs.empty()) {
       std::tie(dat_cand, spr_cand) = pairs.front();

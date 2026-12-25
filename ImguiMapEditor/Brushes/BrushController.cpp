@@ -94,7 +94,7 @@ IBrush *BrushController::resolveMutableBrush(const IBrush *brush) noexcept {
 bool BrushController::selectBrushFromTile(const Domain::Tile &tile,
                                           BrushPickMode mode,
                                           const Domain::Item *preferredItem,
-                                          ModeKey) {
+                                          const ModeKey &) {
   const auto selection = resolveBrushFromTile(tile, mode, preferredItem);
   return selection.has_value() && selection_.applyResolvedSelection(*selection);
 }
@@ -154,13 +154,14 @@ BrushController::getDoorOpenStateAt(const Domain::Position &pos,
                                            preferredItem);
 }
 
-bool BrushController::enterBucketMode(ModeKey, bool ignoreCtrlUntilReleased) {
+bool BrushController::enterBucketMode(const ModeKey &,
+                                      bool ignoreCtrlUntilReleased) {
   return bucket_.enterBucketMode(
       selection_, *builtins_, stroke_.isInStroke(), map_,
       ignoreCtrlUntilReleased, [this]() { stroke_.cancelWallPushPull(); });
 }
 
-bool BrushController::beginBucketHold(ModeKey) {
+bool BrushController::beginBucketHold(const ModeKey &) {
   return bucket_.beginHold(selection_, *builtins_, stroke_.isInStroke(), map_,
                            [this]() { stroke_.cancelWallPushPull(); });
 }

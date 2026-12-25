@@ -350,7 +350,7 @@ void HousePaletteView::renderBody(const HardcodedPaletteContext &ctx,
     return;
   }
 
-  const std::string_view needle = MapEditor::Utils::trimAscii(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAsciiWhitespace(filterBuffer_);
   std::vector<const Domain::House *> filtered;
   const auto &houses = ctx.map->getHouses();
   filtered.reserve(houses.size());
@@ -381,7 +381,7 @@ void HousePaletteView::renderBody(const HardcodedPaletteContext &ctx,
                 return a->id < b->id;
               }
               const int cmp =
-                  MapEditor::Utils::compareInsensitive(a->name, b->name);
+                  MapEditor::Utils::compareIgnoreCaseAscii(a->name, b->name);
               if (cmp != 0) {
                 return (sortMode_ == EntitySortMode::AlphaAsc) ? (cmp < 0)
                                                                : (cmp > 0);

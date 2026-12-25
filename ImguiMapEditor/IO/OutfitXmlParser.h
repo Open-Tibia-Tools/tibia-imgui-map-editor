@@ -64,8 +64,8 @@ inline constexpr std::array<OutfitAttrSpec, 11> kChildLookOutfitAttrs{{
 findOutfitAttrIgnoreCase(const pugi::xml_node &node, std::string_view target,
                          std::string_view alias = {}) {
   for (const auto attr : node.attributes()) {
-    if (Utils::equalsInsensitive(attr.name(), target) ||
-        (!alias.empty() && Utils::equalsInsensitive(attr.name(), alias))) {
+    if (Utils::equalsIgnoreCaseAscii(attr.name(), target) ||
+        (!alias.empty() && Utils::equalsIgnoreCaseAscii(attr.name(), alias))) {
       return attr;
     }
   }

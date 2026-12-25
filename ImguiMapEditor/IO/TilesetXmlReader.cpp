@@ -39,16 +39,16 @@ void markBrushMetadata(IBrush *brush, bool collectionTileset) {
 std::optional<bool> inferDefaultCreatureIsNpc(const std::string &tilesetName,
                                               const fs::path &sourceFile) {
   const auto stem = Utils::toGenericUtf8Path(sourceFile.stem());
-  if (Utils::equalsInsensitive(tilesetName, "npcs") ||
-      Utils::equalsInsensitive(tilesetName, "npc") ||
-      Utils::equalsInsensitive(stem, "npcs") ||
-      Utils::equalsInsensitive(stem, "npc")) {
+  if (Utils::equalsIgnoreCaseAscii(tilesetName, "npcs") ||
+      Utils::equalsIgnoreCaseAscii(tilesetName, "npc") ||
+      Utils::equalsIgnoreCaseAscii(stem, "npcs") ||
+      Utils::equalsIgnoreCaseAscii(stem, "npc")) {
     return true;
   }
-  if (Utils::equalsInsensitive(tilesetName, "monsters") ||
-      Utils::equalsInsensitive(tilesetName, "monster") ||
-      Utils::equalsInsensitive(stem, "monsters") ||
-      Utils::equalsInsensitive(stem, "monster")) {
+  if (Utils::equalsIgnoreCaseAscii(tilesetName, "monsters") ||
+      Utils::equalsIgnoreCaseAscii(tilesetName, "monster") ||
+      Utils::equalsIgnoreCaseAscii(stem, "monsters") ||
+      Utils::equalsIgnoreCaseAscii(stem, "monster")) {
     return false;
   }
   return std::nullopt;
@@ -60,10 +60,10 @@ std::optional<bool> parseExplicitCreatureType(const pugi::xml_node &child) {
     return std::nullopt;
   }
   const std::string_view value = attr.as_string();
-  if (Utils::equalsInsensitive(value, "npc")) {
+  if (Utils::equalsIgnoreCaseAscii(value, "npc")) {
     return true;
   }
-  if (Utils::equalsInsensitive(value, "monster")) {
+  if (Utils::equalsIgnoreCaseAscii(value, "monster")) {
     return false;
   }
   return std::nullopt;

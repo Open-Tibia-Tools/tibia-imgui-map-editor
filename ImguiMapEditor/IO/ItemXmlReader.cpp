@@ -43,7 +43,7 @@ std::optional<float> parseFloatSafe(std::string_view raw) noexcept {
 
 bool parseBoolStr(std::string_view value) noexcept {
     const auto trimmed = Utils::trimAsciiWhitespace(value);
-    return trimmed == "1" || Utils::equalsInsensitive(trimmed, "true");
+    return trimmed == "1" || Utils::equalsIgnoreCaseAscii(trimmed, "true");
 }
 
 std::optional<uint16_t> parseIdAttrU16(const pugi::xml_node& node,

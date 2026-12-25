@@ -202,7 +202,7 @@ void StartupController::handleBrowseSecMap() {
     bool has_sec_files = false;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
-      if (Utils::equalsInsensitive(
+      if (Utils::equalsIgnoreCaseAscii(
               Utils::fromUtf8Path(entry.path().extension()), ".sec")) {
         has_sec_files = true;
         break;

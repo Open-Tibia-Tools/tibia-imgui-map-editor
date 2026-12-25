@@ -190,7 +190,7 @@ void scoreNumericCandidate(const QueryToken &token, uint32_t value,
     return -1;
   }
 
-  if (MapEditor::Utils::equalsInsensitive(meta.displayName, lowerQuery)) {
+  if (MapEditor::Utils::equalsIgnoreCaseAscii(meta.displayName, lowerQuery)) {
     return 0;
   }
 
@@ -420,7 +420,7 @@ void PaletteGridModel::applyFilterAndSort(
               return ascending ? (a.meta.sortId < b.meta.sortId)
                                : (a.meta.sortId > b.meta.sortId);
             }
-            const int cmp = MapEditor::Utils::compareInsensitive(
+            const int cmp = MapEditor::Utils::compareIgnoreCaseAscii(
                 entrySortName(a.meta), entrySortName(b.meta));
             return cmp != 0 ? (ascending ? (cmp < 0) : (cmp > 0)) : false;
           }
@@ -432,7 +432,7 @@ void PaletteGridModel::applyFilterAndSort(
           if (emptyA != emptyB) {
             return !emptyA;
           }
-          const int cmp = MapEditor::Utils::compareInsensitive(nameA, nameB);
+          const int cmp = MapEditor::Utils::compareIgnoreCaseAscii(nameA, nameB);
           if (cmp != 0) {
             return ascending ? (cmp < 0) : (cmp > 0);
           }
