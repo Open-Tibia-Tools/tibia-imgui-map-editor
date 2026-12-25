@@ -1,14 +1,6 @@
 {
   "_note": "Strict ratchet for pre-existing legacy UI -> Application and UI -> Presentation edges. Do NOT add new entries; ZERO CanvasModeCoordinator, ItemPropertiesDialog, Domain -> Rendering/Brushes, or cross-controller exceptions are allowed.",
   "forbidden_includes": [
-    "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
-    "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h -> namespace Presentation",
-    "UI/Dialogs/ClientConfiguration/ClientListPanel.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
-    "UI/Dialogs/ClientConfiguration/ClientListPanel.h -> namespace Presentation",
-    "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
-    "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h -> namespace Presentation",
-    "UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
-    "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h -> Presentation/Dialogs/ClientConfigurationController.h",
     "UI/Map/MapContextMenu.cpp -> Application/EditorSession.h",
     "UI/Map/MapContextMenu.h -> namespace AppLogic",
     "UI/Map/MapContextMenuHelpers.h -> Application/EditorSession.h",

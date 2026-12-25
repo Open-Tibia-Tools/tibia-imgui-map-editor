@@ -1,6 +1,6 @@
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
@@ -96,43 +96,44 @@ void renderAssetPathRow(const AssetPathRowSpec& s,
 } // namespace
 
 void ClientPropertyEditor::renderFilesSection(
-    Presentation::ClientConfigurationController& controller,
-    const Presentation::ClientConfigDraft& draft) {
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
     if (!ImGui::CollapsingHeader("Files & Paths", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     const auto& cv = draft.client;
     const auto& r = draft.readiness;
-    const uint32_t idx = controller.selectedIndex();
-    auto eb = controller.getEditableBuffers();
-    const auto& states = controller.getStates(idx);
+    const uint32_t idx = model.selectedIndex();
+    auto eb = model.getEditableBuffers();
+    const auto& states = model.getStates(idx);
     const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
     const bool no_items_db = (cv.getDataSource() == Domain::ItemDataSource::DAT || is_proto);
 
     ImGui::Indent(6.0f);
 
     auto noReset = []() {};
-    auto snapBuffers = [&]() { controller.syncBuffersFromSelected(); };
+    auto snapBuffers = [&]() { model.syncBuffersFromSelected(); };
 
     // 1. Client Folder
     renderAssetPathRow(
         AssetPathRowSpec{
             "Client Folder:", "##client_folder", "Browse or enter folder containing client files...",
             ICON_FA_FOLDER_OPEN "##browse_folder", "", "clientPath", eb.clientPath, eb.clientPathSize,
-            r.has_client_folder, false, Presentation::formatNativePath(cv.getClientPath()),
+            r.has_client_folder, false, Services::ClientConfig::formatNativePath(cv.getClientPath()),
             r.has_client_folder ? Services::AssetSourceOrigin::ClientFolder : Services::AssetSourceOrigin::None,
             false, nullptr,
             "Folder containing Tibia.dat/Tibia.spr or assets/catalog-content.json",
             "Client folder path is empty or does not exist."},
         states,
-        [&]() { controller.setSelectedClientPath(std::filesystem::path(eb.clientPath), false, false); },
+        [&]() { model.setSelectedClientPath(std::filesystem::path(eb.clientPath), false, false); },
         [&]() {
-            controller.setSelectedClientPath(
-                Presentation::normalizeNativePath(std::filesystem::path(eb.clientPath)), false, true);
+            model.setSelectedClientPath(
+                Services::ClientConfig::normalizeNativePath(std::filesystem::path(eb.clientPath)),
+                false, true);
         },
         [&]() {
             NFD::UniquePath out_path;
             if (NFD::PickFolder(out_path) == NFD_OKAY) {
-                controller.applyClientFolderAndDetect(std::filesystem::path(out_path.get()));
+                model.applyClientFolderAndDetect(std::filesystem::path(out_path.get()));
             }
         },
         noReset);
@@ -154,14 +155,14 @@ void ClientPropertyEditor::renderFilesSection(
                      : "Full resolved path to Tibia.dat (stored relative when inside Client Folder)",
             is_proto ? "Appearances file not found." : "Metadata (.dat) file not found."},
         states,
-        [&]() { controller.setSelectedMetadataFile(eb.metadata, Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() { model.setSelectedMetadataFile(eb.metadata, Services::AssetSourceOrigin::UserOverride, false); },
         snapBuffers,
         [&]() {
             NFD::UniquePath out_path;
             nfdfilteritem_t filters[1] = {{"Metadata / Catalog", "dat,json"}};
             if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
-                controller.setSelectedMetadataFile(
-                    Presentation::formatNativePath(std::filesystem::path(out_path.get())),
+                model.setSelectedMetadataFile(
+                    Services::ClientConfig::formatNativePath(std::filesystem::path(out_path.get())),
                     Services::AssetSourceOrigin::UserOverride, true);
             }
         },
@@ -177,14 +178,14 @@ void ClientPropertyEditor::renderFilesSection(
                      : "Full resolved path to Tibia.spr (stored relative when inside Client Folder)",
             is_proto ? "catalog-content.json not found." : "Sprites (.spr) file not found."},
         states,
-        [&]() { controller.setSelectedSpritesFile(eb.sprites, Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() { model.setSelectedSpritesFile(eb.sprites, Services::AssetSourceOrigin::UserOverride, false); },
         snapBuffers,
         [&]() {
             NFD::UniquePath out_path;
             nfdfilteritem_t filters[1] = {{"Sprites / Catalog", "spr,json"}};
             if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
-                controller.setSelectedSpritesFile(
-                    Presentation::formatNativePath(std::filesystem::path(out_path.get())),
+                model.setSelectedSpritesFile(
+                    Services::ClientConfig::formatNativePath(std::filesystem::path(out_path.get())),
                     Services::AssetSourceOrigin::UserOverride, true);
             }
         },
@@ -202,21 +203,21 @@ void ClientPropertyEditor::renderFilesSection(
             "items.otb / items.srv was not found in client folder or bundled data.",
             no_items_db, "Items Database is not used for DAT or Protobuf sources"},
         states,
-        [&]() { controller.setSelectedItemsDbPath(std::filesystem::path(eb.itemsDb), Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() { model.setSelectedItemsDbPath(std::filesystem::path(eb.itemsDb), Services::AssetSourceOrigin::UserOverride, false); },
         [&]() {
-            if (eb.itemsDb[0] == '\0') controller.resetSelectedItemsDbOverride();
-            else controller.syncBuffersFromSelected();
+            if (eb.itemsDb[0] == '\0') model.resetSelectedItemsDbOverride();
+            else model.syncBuffersFromSelected();
         },
         [&]() {
             NFD::UniquePath out_path;
             nfdfilteritem_t filters[1] = {{"Items Database (OTB / SRV)", "otb,srv"}};
             if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
-                controller.setSelectedItemsDbPath(
-                    Presentation::normalizeNativePath(std::filesystem::path(out_path.get())),
+                model.setSelectedItemsDbPath(
+                    Services::ClientConfig::normalizeNativePath(std::filesystem::path(out_path.get())),
                     Services::AssetSourceOrigin::UserOverride, true);
             }
         },
-        [&]() { controller.resetSelectedItemsDbOverride(); });
+        [&]() { model.resetSelectedItemsDbOverride(); });
 
     // 5. Items XML - Bundled from Data Directory unless explicitly overridden by user
     const bool items_xml_override = (r.items_xml_origin == Services::AssetSourceOrigin::UserOverride);
@@ -229,21 +230,21 @@ void ClientPropertyEditor::renderFilesSection(
             "Always resolved from Data Directory (Bundled) unless you explicitly edit or browse an override",
             "Optional: bundled items.xml not found in Data Directory."},
         states,
-        [&]() { controller.setSelectedItemsXmlPath(std::filesystem::path(eb.itemsXml), Services::AssetSourceOrigin::UserOverride, false); },
+        [&]() { model.setSelectedItemsXmlPath(std::filesystem::path(eb.itemsXml), Services::AssetSourceOrigin::UserOverride, false); },
         [&]() {
-            if (eb.itemsXml[0] == '\0') controller.resetSelectedItemsXmlOverride();
-            else controller.syncBuffersFromSelected();
+            if (eb.itemsXml[0] == '\0') model.resetSelectedItemsXmlOverride();
+            else model.syncBuffersFromSelected();
         },
         [&]() {
             NFD::UniquePath out_path;
             nfdfilteritem_t filters[1] = {{"Items XML", "xml"}};
             if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
-                controller.setSelectedItemsXmlPath(
-                    Presentation::normalizeNativePath(std::filesystem::path(out_path.get())),
+                model.setSelectedItemsXmlPath(
+                    Services::ClientConfig::normalizeNativePath(std::filesystem::path(out_path.get())),
                     Services::AssetSourceOrigin::UserOverride, true);
             }
         },
-        [&]() { controller.resetSelectedItemsXmlOverride(); });
+        [&]() { model.resetSelectedItemsXmlOverride(); });
 
     // 6. Data Directory
     renderAssetPathRow(
@@ -254,13 +255,13 @@ void ClientPropertyEditor::renderFilesSection(
             "Full resolved path to bundled version data folder (stored portably when inside data/) or custom folder",
             "Version data directory not found (materials/brushes may fall back to defaults)."},
         states,
-        [&]() { controller.setSelectedDataDirectory(eb.dataDir, false); },
+        [&]() { model.setSelectedDataDirectory(eb.dataDir, false); },
         snapBuffers,
         [&]() {
             NFD::UniquePath out_path;
             if (NFD::PickFolder(out_path) == NFD_OKAY) {
-                controller.setSelectedDataDirectory(
-                    Presentation::formatNativePath(std::filesystem::path(out_path.get())), true);
+                model.setSelectedDataDirectory(
+                    Services::ClientConfig::formatNativePath(std::filesystem::path(out_path.get())), true);
             }
         },
         noReset);
@@ -269,19 +270,19 @@ void ClientPropertyEditor::renderFilesSection(
 }
 
 void ClientPropertyEditor::renderCompatibilitySection(
-    Presentation::ClientConfigurationController& controller,
-    const Presentation::ClientConfigDraft& draft) {
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
     const auto& cv = draft.client;
-    auto eb = controller.getEditableBuffers();
-    const bool has_valid_template = (controller.findMatchingTemplate(cv) != nullptr);
+    auto eb = model.getEditableBuffers();
+    const bool has_valid_template = (model.findMatchingTemplate(cv) != nullptr);
     const bool sig_issue = (!eb.datSigValid || !eb.sprSigValid);
     const bool default_open = (!has_valid_template || cv.getVersion() == 0u || sig_issue);
 
     ImGui::SetNextItemOpen(default_open, ImGuiCond_Once);
     if (!ImGui::CollapsingHeader("Compatibility & Signatures")) return;
 
-    const uint32_t idx = controller.selectedIndex();
-    const auto& states = controller.getStates(idx);
+    const uint32_t idx = model.selectedIndex();
+    const auto& states = model.getStates(idx);
     const float label_w = labelColumnWidth();
 
     ImGui::Indent(6.0f);
@@ -296,7 +297,7 @@ void ClientPropertyEditor::renderCompatibilitySection(
         ScopedPropertyColor sc("otbId", &states);
         if (ImGui::InputInt("##otb_id", eb.otbId, 0, 0)) {
             *eb.otbId = std::max(0, *eb.otbId);
-            controller.setSelectedOtbVersion(static_cast<uint32_t>(*eb.otbId));
+            model.setSelectedOtbVersion(static_cast<uint32_t>(*eb.otbId));
         }
     }
     Utils::SetTooltipOnHover("OTB minor/client ID (e.g. 20 for 8.60, 57 for 10.98)");
@@ -310,7 +311,7 @@ void ClientPropertyEditor::renderCompatibilitySection(
         ScopedPropertyColor sc("otbMajor", &states);
         if (ImGui::InputInt("##otb_major", eb.otbMajor, 0, 0)) {
             *eb.otbMajor = std::max(0, *eb.otbMajor);
-            controller.setSelectedOtbMajor(static_cast<uint32_t>(*eb.otbMajor));
+            model.setSelectedOtbMajor(static_cast<uint32_t>(*eb.otbMajor));
         }
     }
     Utils::SetTooltipOnHover("OTB major items format version (typically 3)");
@@ -324,7 +325,7 @@ void ClientPropertyEditor::renderCompatibilitySection(
         ImGui::PushID(static_cast<int>(i));
         const std::string cb_label = std::format("OTBM {}", i + 1);
         if (ImGui::Checkbox(cb_label.c_str(), &eb.otbmFlags[i])) {
-            controller.setSelectedOtbmFlag(i, eb.otbmFlags[i]);
+            model.setSelectedOtbmFlag(i, eb.otbmFlags[i]);
         }
         ImGui::PopID();
     }
@@ -344,7 +345,7 @@ void ClientPropertyEditor::renderCompatibilitySection(
         if (ImGui::InputText("##dat_sig", eb.datSig, eb.datSigSize,
                              ImGuiInputTextFlags_CharsHexadecimal |
                                  ImGuiInputTextFlags_CharsUppercase)) {
-            controller.setSelectedDatSignatureHex(eb.datSig);
+            model.setSelectedDatSignatureHex(eb.datSig);
         }
     }
     if (!eb.datSigValid) {
@@ -366,7 +367,7 @@ void ClientPropertyEditor::renderCompatibilitySection(
         if (ImGui::InputText("##spr_sig", eb.sprSig, eb.sprSigSize,
                              ImGuiInputTextFlags_CharsHexadecimal |
                                  ImGuiInputTextFlags_CharsUppercase)) {
-            controller.setSelectedSprSignatureHex(eb.sprSig);
+            model.setSelectedSprSignatureHex(eb.sprSig);
         }
     }
     if (!eb.sprSigValid) {
@@ -379,14 +380,14 @@ void ClientPropertyEditor::renderCompatibilitySection(
 }
 
 void ClientPropertyEditor::renderFeaturesSection(
-    Presentation::ClientConfigurationController& controller,
-    const Presentation::ClientConfigDraft& draft) {
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
     (void)draft;
     if (!ImGui::CollapsingHeader("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    const uint32_t idx = controller.selectedIndex();
-    auto eb = controller.getEditableBuffers();
-    const auto& states = controller.getStates(idx);
+    const uint32_t idx = model.selectedIndex();
+    auto eb = model.getEditableBuffers();
+    const auto& states = model.getStates(idx);
 
     ImGui::Indent(6.0f);
 
@@ -396,7 +397,7 @@ void ClientPropertyEditor::renderFeaturesSection(
         {
             ScopedPropertyColor sc("transparency", &states);
             if (ImGui::Checkbox("Transparency", eb.transparent)) {
-                controller.setSelectedTransparent(*eb.transparent);
+                model.setSelectedTransparent(*eb.transparent);
             }
         }
         Utils::SetTooltipOnHover("Enable 32-bit RGBA alpha transparency in SPR files");
@@ -405,7 +406,7 @@ void ClientPropertyEditor::renderFeaturesSection(
         {
             ScopedPropertyColor sc("extended", &states);
             if (ImGui::Checkbox("Extended (U32 Sprites)", eb.extended)) {
-                controller.setSelectedExtended(*eb.extended);
+                model.setSelectedExtended(*eb.extended);
             }
         }
         Utils::SetTooltipOnHover("Use 32-bit sprite IDs (required for > 65,535 sprites)");
@@ -415,7 +416,7 @@ void ClientPropertyEditor::renderFeaturesSection(
         {
             ScopedPropertyColor sc("frameDurations", &states);
             if (ImGui::Checkbox("Frame Durations", eb.frameDurations)) {
-                controller.setSelectedFrameDurations(*eb.frameDurations);
+                model.setSelectedFrameDurations(*eb.frameDurations);
             }
         }
         Utils::SetTooltipOnHover("DAT stores per-frame animation durations (10.50+)");
@@ -424,7 +425,7 @@ void ClientPropertyEditor::renderFeaturesSection(
         {
             ScopedPropertyColor sc("frameGroups", &states);
             if (ImGui::Checkbox("Frame Groups", eb.frameGroups)) {
-                controller.setSelectedFrameGroups(*eb.frameGroups);
+                model.setSelectedFrameGroups(*eb.frameGroups);
             }
         }
         Utils::SetTooltipOnHover("DAT stores separate idle/walking outfit frame groups (10.57+)");
@@ -436,20 +437,20 @@ void ClientPropertyEditor::renderFeaturesSection(
 }
 
 void ClientPropertyEditor::renderDefaultClientSection(
-    Presentation::ClientConfigurationController& controller,
-    const Presentation::ClientConfigDraft& draft) {
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft) {
     (void)draft;
     if (!ImGui::CollapsingHeader("Default Client", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    const uint32_t idx = controller.selectedIndex();
-    auto eb = controller.getEditableBuffers();
-    const auto& states = controller.getStates(idx);
+    const uint32_t idx = model.selectedIndex();
+    auto eb = model.getEditableBuffers();
+    const auto& states = model.getStates(idx);
 
     ImGui::Indent(6.0f);
     {
         ScopedPropertyColor sc("default", &states);
         if (ImGui::Checkbox("Set as Default Client", eb.isDefault)) {
-            controller.setDefaultClient(*eb.isDefault ? idx : 0u);
+            model.setDefaultClient(*eb.isDefault ? idx : 0u);
         }
     }
     Utils::SetTooltipOnHover("Automatically pre-select this client on startup and when creating new maps");

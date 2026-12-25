@@ -1,6 +1,6 @@
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
@@ -8,7 +8,6 @@
 #include <cctype>
 #include <cfloat>
 #include <filesystem>
-#include <format>
 #include <imgui.h>
 #include <nfd.hpp>
 #include <string>
@@ -37,8 +36,8 @@ std::string sanitizeFilename(const std::string& raw) {
 
 } // namespace
 
-void ClientConfigurationDialog::render(Presentation::ClientConfigurationController& controller) {
-    if (!controller.isOpen()) return;
+void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEditorModel& model) {
+    if (!model.isOpen()) return;
 
     const bool was_popup_open = ImGui::IsPopupOpen(kMainModalId);
     if (!was_popup_open) {
@@ -57,12 +56,12 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
     bool modal_open = true;
     if (!ImGui::BeginPopupModal(kMainModalId, &modal_open, ImGuiWindowFlags_NoSavedSettings)) {
         if (was_popup_open && !modal_open) {
-            if (controller.hasDirty()) {
+            if (model.hasDirty()) {
                 reopen_unsaved_next_frame_ = true;
                 ImGui::OpenPopup(kMainModalId);
             } else {
                 reopen_unsaved_next_frame_ = false;
-                controller.close();
+                model.close();
             }
         }
         return;
@@ -79,15 +78,15 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 
     if (allow_shortcuts && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        if (controller.hasDirty()) {
+        if (model.hasDirty()) {
             pending_unsaved_changes_ = true;
         } else {
-            controller.close();
+            model.close();
             ImGui::CloseCurrentPopup();
         }
     }
     if (allow_shortcuts && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S)) {
-        if (controller.saveAll()) {
+        if (model.saveAll()) {
             status_notice_ = "Saved.";
             status_notice_is_error_ = false;
         } else {
@@ -95,8 +94,8 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
         }
     }
 
-    if (controller.isReloadRequired()) {
-        renderReloadBanner(controller);
+    if (model.isReloadRequired()) {
+        renderReloadBanner(model);
         ImGui::Spacing();
     }
 
@@ -106,7 +105,7 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
     ImGui::BeginChild("##client_cfg_body", ImVec2(0.0f, body_h), ImGuiChildFlags_None);
 
     const float list_w = std::clamp(ImGui::GetContentRegionAvail().x * 0.33f, 300.0f, 380.0f);
-    const ClientListActions list_actions = list_panel_.render(controller, list_w);
+    const ClientListActions list_actions = list_panel_.render(model, list_w);
 
     if (list_actions.added_client) {
         status_notice_.clear();
@@ -117,7 +116,7 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
         nfdfilteritem_t filters[1] = {{"Client Profile (TOML)", "toml"}};
         if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
             std::string err;
-            if (controller.importProfile(std::filesystem::path(out_path.get()), &err)) {
+            if (model.importProfile(std::filesystem::path(out_path.get()), &err)) {
                 status_notice_ = "Imported profile (unsaved draft).";
                 status_notice_is_error_ = false;
                 list_panel_.requestScrollToSelected();
@@ -129,16 +128,16 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
         }
     }
     if (list_actions.request_duplicate.has_value()) {
-        controller.duplicateClient(*list_actions.request_duplicate);
+        model.duplicateClient(*list_actions.request_duplicate);
         status_notice_.clear();
         list_panel_.requestScrollToSelected();
     }
     if (list_actions.request_export.has_value()) {
-        controller.selectClient(*list_actions.request_export);
+        model.selectClient(*list_actions.request_export);
         pending_export_modal_ = true;
     }
     if (list_actions.request_delete.has_value()) {
-        if (const auto* d = controller.getDraft(*list_actions.request_delete)) {
+        if (const auto* d = model.getDraft(*list_actions.request_delete)) {
             pending_delete_index_ = *list_actions.request_delete;
             pending_delete_name_ = d->client.getName().empty() ? "<Unnamed>" : d->client.getName();
             pending_confirm_delete_ = true;
@@ -148,11 +147,11 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
     ImGui::SameLine();
     ImGui::BeginChild("##client_cfg_inspector", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     PropertyEditorRequests editor_requests;
-    property_editor_.render(controller, editor_requests);
+    property_editor_.render(model, editor_requests);
     ImGui::EndChild();
 
     if (editor_requests.open_custom_version_modal) {
-        const auto* d = controller.getSelectedDraft();
+        const auto* d = model.getSelectedDraft();
         custom_version_input_ = (d && d->client.getVersion() > 0u)
             ? static_cast<int>(d->client.getVersion()) : 860;
         custom_version_focus_ = true;
@@ -161,16 +160,16 @@ void ClientConfigurationDialog::render(Presentation::ClientConfigurationControll
 
     ImGui::EndChild();
     ImGui::PopStyleColor(1);
-    renderFooter(controller);
+    renderFooter(model);
 
-    renderRootSubModals(controller);
+    renderRootSubModals(model);
 
-    if (!controller.isOpen()) ImGui::CloseCurrentPopup();
+    if (!model.isOpen()) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
 void ClientConfigurationDialog::renderReloadBanner(
-    Presentation::ClientConfigurationController& controller) {
+    Services::ClientConfig::IClientConfigEditorModel& model) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, SemanticColors::BadgeBg(SemanticColors::WARNING));
     ImGui::BeginChild("##reload_banner", ImVec2(0.0f, 0.0f),
                       ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
@@ -188,7 +187,7 @@ void ClientConfigurationDialog::renderReloadBanner(
     {
         ScopedAccentButton accent(SemanticColors::WARNING);
         if (ImGui::Button(btn_label, ImVec2(btn_w, 0.0f))) {
-            if (!controller.hasDirty() || controller.saveAll()) controller.requestReloadActiveClient();
+            if (!model.hasDirty() || model.saveAll()) model.requestReloadActiveClient();
             else pending_validation_error_ = true;
         }
     }
@@ -198,11 +197,11 @@ void ClientConfigurationDialog::renderReloadBanner(
 }
 
 void ClientConfigurationDialog::renderFooter(
-    Presentation::ClientConfigurationController& controller) {
+    Services::ClientConfig::IClientConfigEditorModel& model) {
     ImGui::Separator();
     ImGui::Spacing();
 
-    const bool dirty = controller.hasDirty();
+    const bool dirty = model.hasDirty();
     if (dirty && !status_notice_is_error_ && status_notice_ == "Saved.") {
         status_notice_.clear();
     }
@@ -221,7 +220,7 @@ void ClientConfigurationDialog::renderFooter(
     const float buttons_w = btn_w * 3.0f + sp * 2.0f;
     const float left_w = std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons_w - sp * 2.0f);
 
-    renderFooterStatusCluster(controller, left_w, status_notice_, status_notice_is_error_);
+    renderFooterStatusCluster(model, left_w, status_notice_, status_notice_is_error_);
 
     ImGui::SameLine();
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),
@@ -230,7 +229,7 @@ void ClientConfigurationDialog::renderFooter(
     // Footer button order: [Apply] -> [Save] -> [Close/Cancel] (uniform width & height)
     ImGui::BeginDisabled(!dirty);
     if (ImGui::Button(apply_lbl, ImVec2(btn_w, frame_h))) {
-        if (controller.saveAll()) {
+        if (model.saveAll()) {
             status_notice_ = "Saved.";
             status_notice_is_error_ = false;
         } else {
@@ -246,7 +245,7 @@ void ClientConfigurationDialog::renderFooter(
     {
         ScopedAccentButton accent(SemanticColors::INFO);
         if (ImGui::Button(save_lbl, ImVec2(btn_w, frame_h))) {
-            if (!dirty || controller.saveAll()) controller.close();
+            if (!dirty || model.saveAll()) model.close();
             else pending_validation_error_ = true;
         }
     }
@@ -255,13 +254,13 @@ void ClientConfigurationDialog::renderFooter(
     ImGui::SameLine();
     if (ImGui::Button(cancel_lbl, ImVec2(btn_w, frame_h))) {
         if (dirty) pending_unsaved_changes_ = true;
-        else controller.close();
+        else model.close();
     }
     Utils::SetTooltipOnHover(dirty ? "Cancel and discard unsaved changes" : "Close Client Configuration");
 }
 
 void ClientConfigurationDialog::renderRootSubModals(
-    Presentation::ClientConfigurationController& controller) {
+    Services::ClientConfig::IClientConfigEditorModel& model) {
     if (pending_validation_error_) { pending_validation_error_ = false; ImGui::OpenPopup(kValidationModalId); }
     if (pending_unsaved_changes_)  { pending_unsaved_changes_ = false;  ImGui::OpenPopup(kUnsavedModalId); }
     if (pending_confirm_delete_)   { pending_confirm_delete_ = false;   ImGui::OpenPopup(kConfirmDeleteModalId); }
@@ -273,9 +272,9 @@ void ClientConfigurationDialog::renderRootSubModals(
         ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_CIRCLE_EXCLAMATION "  Cannot Save Configuration");
         ImGui::Spacing();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-        ImGui::TextUnformatted(controller.validationError().empty()
+        ImGui::TextUnformatted(model.validationError().empty()
                                    ? "Please resolve invalid fields before saving."
-                                   : controller.validationError().c_str());
+                                   : model.validationError().c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
         if (ImGui::Button("OK", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -295,7 +294,7 @@ void ClientConfigurationDialog::renderRootSubModals(
         {
             ScopedAccentButton accent(SemanticColors::INFO);
             if (ImGui::Button("Save", ImVec2(modal_btn_w, frame_h))) {
-                if (controller.saveAll()) { controller.close(); ImGui::CloseCurrentPopup(); }
+                if (model.saveAll()) { model.close(); ImGui::CloseCurrentPopup(); }
                 else { ImGui::CloseCurrentPopup(); pending_validation_error_ = true; }
             }
         }
@@ -303,8 +302,8 @@ void ClientConfigurationDialog::renderRootSubModals(
         {
             ScopedAccentButton accent(SemanticColors::DANGER);
             if (ImGui::Button("Discard", ImVec2(modal_btn_w, frame_h))) {
-                controller.discardChanges();
-                controller.close();
+                model.discardChanges();
+                model.close();
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -325,7 +324,7 @@ void ClientConfigurationDialog::renderRootSubModals(
             ScopedAccentButton accent(SemanticColors::DANGER);
             if (ImGui::Button("Delete", ImVec2(100.0f, 0.0f))) {
                 if (pending_delete_index_.has_value()) {
-                    controller.deleteClient(*pending_delete_index_);
+                    model.deleteClient(*pending_delete_index_);
                     pending_delete_index_.reset();
                 }
                 ImGui::CloseCurrentPopup();
@@ -361,7 +360,7 @@ void ClientConfigurationDialog::renderRootSubModals(
         ImGui::EndDisabled();
         if (!valid_ver) Utils::SetTooltipOnHover("Enter a positive version number", ImGuiHoveredFlags_AllowWhenDisabled);
         if ((ok_clicked || submitted_enter) && valid_ver) {
-            controller.setSelectedCustomVersion(static_cast<uint32_t>(custom_version_input_));
+            model.setSelectedCustomVersion(static_cast<uint32_t>(custom_version_input_));
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -373,7 +372,7 @@ void ClientConfigurationDialog::renderRootSubModals(
 
     ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
     if (ImGui::BeginPopupModal(kExportModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const auto* draft = controller.getSelectedDraft();
+        const auto* draft = model.getSelectedDraft();
         const std::string prof_name = draft ? draft->client.getName() : "";
         ImGui::TextColored(SemanticColors::HeaderText(), "Export \"%s\" to TOML", prof_name.c_str());
         ImGui::Spacing();
@@ -389,7 +388,7 @@ void ClientConfigurationDialog::renderRootSubModals(
                 const std::string def_name = sanitizeFilename(prof_name) + ".toml";
                 if (NFD::SaveDialog(out_path, filters, 1, nullptr, def_name.c_str()) == NFD_OKAY) {
                     std::string err;
-                    if (controller.exportActiveProfile(
+                    if (model.exportActiveProfile(
                             std::filesystem::path(out_path.get()), export_strip_local_paths_, &err)) {
                         status_notice_ = "Exported profile to TOML.";
                         status_notice_is_error_ = false;

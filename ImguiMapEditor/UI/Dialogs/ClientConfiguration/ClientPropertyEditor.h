@@ -3,10 +3,10 @@
 #include <cstdint>
 
 namespace MapEditor {
-namespace Presentation {
-class ClientConfigurationController;
+namespace Services::ClientConfig {
+class IClientConfigEditorModel;
 struct ClientConfigDraft;
-} // namespace Presentation
+} // namespace Services::ClientConfig
 
 namespace UI {
 
@@ -17,22 +17,22 @@ struct PropertyEditorRequests {
 class ClientPropertyEditor {
 public:
     void requestFocusInspector() { focus_inspector_once_ = true; }
-    void render(Presentation::ClientConfigurationController& controller,
+    void render(Services::ClientConfig::IClientConfigEditorModel& model,
                 PropertyEditorRequests& requests);
 
 private:
-    bool renderFatalAndWarnings(const Presentation::ClientConfigDraft& draft);
-    void renderIdentitySection(Presentation::ClientConfigurationController& controller,
-                               const Presentation::ClientConfigDraft& draft,
+    bool renderFatalAndWarnings(const Services::ClientConfig::ClientConfigDraft& draft);
+    void renderIdentitySection(Services::ClientConfig::IClientConfigEditorModel& model,
+                               const Services::ClientConfig::ClientConfigDraft& draft,
                                PropertyEditorRequests& requests);
-    void renderFilesSection(Presentation::ClientConfigurationController& controller,
-                            const Presentation::ClientConfigDraft& draft);
-    void renderCompatibilitySection(Presentation::ClientConfigurationController& controller,
-                                    const Presentation::ClientConfigDraft& draft);
-    void renderFeaturesSection(Presentation::ClientConfigurationController& controller,
-                               const Presentation::ClientConfigDraft& draft);
-    void renderDefaultClientSection(Presentation::ClientConfigurationController& controller,
-                                    const Presentation::ClientConfigDraft& draft);
+    void renderFilesSection(Services::ClientConfig::IClientConfigEditorModel& model,
+                            const Services::ClientConfig::ClientConfigDraft& draft);
+    void renderCompatibilitySection(Services::ClientConfig::IClientConfigEditorModel& model,
+                                    const Services::ClientConfig::ClientConfigDraft& draft);
+    void renderFeaturesSection(Services::ClientConfig::IClientConfigEditorModel& model,
+                               const Services::ClientConfig::ClientConfigDraft& draft);
+    void renderDefaultClientSection(Services::ClientConfig::IClientConfigEditorModel& model,
+                                    const Services::ClientConfig::ClientConfigDraft& draft);
 
     bool focus_inspector_once_ = false;
 };

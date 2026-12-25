@@ -9,6 +9,9 @@
 namespace MapEditor {
 namespace Presentation {
 
+using Services::ClientConfig::ClientConfigDraft;
+using Services::ClientConfig::normalizeNativePath;
+
 namespace {
 
 std::string trimCopy(std::string_view sv) {

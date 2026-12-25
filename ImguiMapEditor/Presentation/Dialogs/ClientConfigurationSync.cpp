@@ -9,6 +9,11 @@
 namespace MapEditor {
 namespace Presentation {
 
+using Services::ClientConfig::ClientConfigDraft;
+using Services::ClientConfig::ClientSortColumn;
+using Services::ClientConfig::formatNativePath;
+using Services::ClientConfig::normalizeNativePath;
+
 namespace {
 
 void copyStr(char* dst, size_t sz, const std::string& src) {

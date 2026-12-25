@@ -7,9 +7,9 @@
 #include <string>
 
 namespace MapEditor {
-namespace Presentation {
-class ClientConfigurationController;
-} // namespace Presentation
+namespace Services::ClientConfig {
+class IClientConfigEditorModel;
+} // namespace Services::ClientConfig
 
 namespace UI {
 
@@ -19,12 +19,12 @@ public:
     ~ClientConfigurationDialog() = default;
 
     // Public contract with RenderOrchestrator / DialogContainer
-    void render(Presentation::ClientConfigurationController& controller);
+    void render(Services::ClientConfig::IClientConfigEditorModel& model);
 
 private:
-    void renderReloadBanner(Presentation::ClientConfigurationController& controller);
-    void renderFooter(Presentation::ClientConfigurationController& controller);
-    void renderRootSubModals(Presentation::ClientConfigurationController& controller);
+    void renderReloadBanner(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderFooter(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderRootSubModals(Services::ClientConfig::IClientConfigEditorModel& model);
 
     ClientListPanel list_panel_;
     ClientPropertyEditor property_editor_;

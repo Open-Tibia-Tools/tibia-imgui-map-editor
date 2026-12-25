@@ -7,6 +7,13 @@
 namespace MapEditor {
 namespace Presentation {
 
+using Services::ClientConfig::ClientConfigDraft;
+using Services::ClientConfig::ClientReadinessInfo;
+using Services::ClientConfig::ClientReadinessStatus;
+using Services::ClientConfig::formatClientVersionNumber;
+using Services::ClientConfig::formatNativePath;
+using Services::ClientConfig::normalizeNativePath;
+
 namespace {
 
 bool isRegularFile(const std::filesystem::path& p) {

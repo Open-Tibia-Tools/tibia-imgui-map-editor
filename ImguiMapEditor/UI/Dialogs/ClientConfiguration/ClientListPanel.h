@@ -4,9 +4,9 @@
 #include <optional>
 
 namespace MapEditor {
-namespace Presentation {
-class ClientConfigurationController;
-} // namespace Presentation
+namespace Services::ClientConfig {
+class IClientConfigEditorModel;
+} // namespace Services::ClientConfig
 
 namespace UI {
 
@@ -21,7 +21,7 @@ struct ClientListActions {
 class ClientListPanel {
 public:
     void requestScrollToSelected() { scroll_to_selected_ = true; }
-    ClientListActions render(Presentation::ClientConfigurationController& controller,
+    ClientListActions render(Services::ClientConfig::IClientConfigEditorModel& model,
                              float panel_width);
 
 private:

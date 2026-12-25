@@ -36,6 +36,7 @@ using namespace MapEditor::Domain;
 using namespace MapEditor::IO;
 using namespace MapEditor::Presentation;
 using namespace MapEditor::Services;
+using namespace MapEditor::Services::ClientConfig;
 using namespace MapEditor::UI;
 
 void require(bool cond, const std::string& msg) {

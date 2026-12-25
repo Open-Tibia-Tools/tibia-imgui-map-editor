@@ -3,80 +3,21 @@
 #include "Domain/ClientVersion.h"
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientAssetDetector.h"
+#include "Services/ClientConfig/ClientConfigDraft.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include <cctype>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace MapEditor {
 namespace Presentation {
-
-enum class ClientReadinessStatus : uint8_t {
-    Ready,
-    MissingFiles,
-    NeedsSetup
-};
-
-enum class ClientSortColumn : uint8_t {
-    Name = 0,
-    Version = 1,
-    Type = 2,
-    Default = 3
-};
-
-struct ClientReadinessInfo {
-    ClientReadinessStatus status = ClientReadinessStatus::NeedsSetup;
-    bool has_client_folder = false;
-    bool has_metadata = false;
-    bool has_sprites = false;
-    bool has_items_db = true;
-    bool has_items_xml = false;
-    bool has_data_dir = false;
-
-    std::string resolved_metadata_path;
-    std::string resolved_sprites_path;
-    std::string resolved_items_db_path;
-    std::string resolved_items_xml_path;
-    std::string resolved_data_dir_path;
-    std::string items_db_hint;
-    std::string items_xml_hint;
-
-    Services::AssetSourceOrigin metadata_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin sprites_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin items_db_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin items_xml_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin data_dir_origin = Services::AssetSourceOrigin::None;
-
-    std::vector<std::string> missing_files;
-    std::string summary;
-};
-
-struct ClientConfigDraft {
-    Domain::ClientVersion client;
-    bool is_dirty = false;
-    bool is_new = false;
-    bool user_edited_name = false;
-    bool user_edited_desc = false;
-
-    Services::AssetSourceOrigin metadata_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin sprites_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin items_db_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin items_xml_origin = Services::AssetSourceOrigin::None;
-    Services::AssetSourceOrigin data_dir_origin = Services::AssetSourceOrigin::None;
-
-    std::unordered_map<std::string, Domain::PropertyVisualState> property_states;
-    std::optional<Services::DetailedAssetDetection> last_detection;
-    ClientReadinessInfo readiness;
-};
 
 [[nodiscard]] inline bool hasRuntimeRelevantChanges(const Domain::ClientVersion& a,
                                                     const Domain::ClientVersion& b) {
@@ -95,53 +36,25 @@ struct ClientConfigDraft {
            a.supportsFrameGroups() != b.supportsFrameGroups();
 }
 
-[[nodiscard]] inline std::string formatClientVersionNumber(uint32_t version) {
-    if (version == 0u) return "-";
-    if (version >= 100u) {
-        return std::format("{}.{:02}", version / 100u, version % 100u);
-    }
-    return std::to_string(version);
-}
-
-[[nodiscard]] inline const char* formatDataSourceShort(Domain::ItemDataSource ds) noexcept {
-    switch (ds) {
-    case Domain::ItemDataSource::OTB: return "OTB";
-    case Domain::ItemDataSource::SRV: return "SRV";
-    case Domain::ItemDataSource::DAT: return "DAT";
-    case Domain::ItemDataSource::Protobuf: return "PROTO";
-    default: return "???";
-    }
-}
-
-[[nodiscard]] inline std::filesystem::path normalizeNativePath(const std::filesystem::path& p) {
-    if (p.empty()) return {};
-    auto norm = p.lexically_normal().make_preferred();
-    if (norm.has_relative_path() && norm.filename().empty()) {
-        norm = norm.parent_path();
-    }
-    return norm;
-}
-
-[[nodiscard]] inline std::string formatNativePath(const std::filesystem::path& p) {
-    return Utils::fromUtf8Path(normalizeNativePath(p));
-}
-
 [[nodiscard]] inline std::optional<std::string> tryRelativeToBaseDir(
     const std::filesystem::path& child_path,
     const std::filesystem::path& base_dir) {
     if (child_path.empty() || base_dir.empty()) return std::nullopt;
     if (child_path.is_relative()) {
-        const std::string gen = Utils::toGenericUtf8Path(normalizeNativePath(child_path));
+        const std::string gen = Utils::toGenericUtf8Path(
+            Services::ClientConfig::normalizeNativePath(child_path));
         if (gen.empty() || gen == "." || gen.starts_with("..")) return std::nullopt;
         return gen;
     }
 
     std::error_code ec;
-    const auto norm_child = normalizeNativePath(child_path);
-    auto norm_base = normalizeNativePath(base_dir);
+    const auto norm_child = Services::ClientConfig::normalizeNativePath(child_path);
+    auto norm_base = Services::ClientConfig::normalizeNativePath(base_dir);
     if (norm_base.is_relative()) {
         const auto abs_base = std::filesystem::absolute(norm_base, ec);
-        if (!ec && !abs_base.empty()) norm_base = normalizeNativePath(abs_base);
+        if (!ec && !abs_base.empty()) {
+            norm_base = Services::ClientConfig::normalizeNativePath(abs_base);
+        }
         ec.clear();
     }
 
@@ -180,8 +93,8 @@ struct ClientConfigDraft {
     if (a.empty() || b.empty()) return a.empty() && b.empty();
     std::error_code ec;
     if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
-    const std::string na = Utils::toGenericUtf8Path(normalizeNativePath(a));
-    const std::string nb = Utils::toGenericUtf8Path(normalizeNativePath(b));
+    const std::string na = Utils::toGenericUtf8Path(Services::ClientConfig::normalizeNativePath(a));
+    const std::string nb = Utils::toGenericUtf8Path(Services::ClientConfig::normalizeNativePath(b));
 #ifdef _WIN32
     return Utils::equalsIgnoreCaseAscii(na, nb);
 #else
@@ -221,7 +134,7 @@ struct ClientConfigDraft {
         return tpl.name;
     }
     if (tpl.version > 0u) {
-        return "Tibia " + formatClientVersionNumber(tpl.version);
+        return "Tibia " + Services::ClientConfig::formatClientVersionNumber(tpl.version);
     }
     return "Tibia Client";
 }
@@ -247,10 +160,10 @@ struct ClientConfigDraft {
     std::error_code ec;
     const auto resolved_dir = cv.resolveDataPath(data_root);
     if (!resolved_dir.empty() && std::filesystem::is_regular_file(resolved_dir / expected, ec)) {
-        return normalizeNativePath(resolved_dir / expected);
+        return Services::ClientConfig::normalizeNativePath(resolved_dir / expected);
     }
     if (!data_root.empty() && std::filesystem::is_regular_file(data_root / expected, ec)) {
-        return normalizeNativePath(data_root / expected);
+        return Services::ClientConfig::normalizeNativePath(data_root / expected);
     }
     return {};
 }
@@ -261,10 +174,10 @@ struct ClientConfigDraft {
     if (resolved_dir.empty()) return {};
     std::error_code ec;
     if (std::filesystem::is_regular_file(resolved_dir / "items" / "items.xml", ec)) {
-        return normalizeNativePath(resolved_dir / "items" / "items.xml");
+        return Services::ClientConfig::normalizeNativePath(resolved_dir / "items" / "items.xml");
     }
     if (std::filesystem::is_regular_file(resolved_dir / "items.xml", ec)) {
-        return normalizeNativePath(resolved_dir / "items.xml");
+        return Services::ClientConfig::normalizeNativePath(resolved_dir / "items.xml");
     }
     return {};
 }
@@ -281,7 +194,9 @@ struct ClientConfigDraft {
     std::error_code ec;
     for (const char* name : cands) {
         const auto p = client_dir / name;
-        if (std::filesystem::is_regular_file(p, ec)) return normalizeNativePath(p);
+        if (std::filesystem::is_regular_file(p, ec)) {
+            return Services::ClientConfig::normalizeNativePath(p);
+        }
     }
     return {};
 }
@@ -294,7 +209,7 @@ struct ClientConfigDraft {
     if (auto rel = tryRelativeToClientDir(p, client_dir); rel.has_value()) {
         return {*rel, Services::AssetSourceOrigin::ClientFolder};
     }
-    return {p.is_absolute() ? formatNativePath(p) : file,
+    return {p.is_absolute() ? Services::ClientConfig::formatNativePath(p) : file,
             p.is_absolute() ? Services::AssetSourceOrigin::UserOverride : fallback_origin};
 }
 

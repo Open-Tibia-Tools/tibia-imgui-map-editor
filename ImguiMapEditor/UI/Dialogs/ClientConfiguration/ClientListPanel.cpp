@@ -1,6 +1,6 @@
 #include "UI/Dialogs/ClientConfiguration/ClientListPanel.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
@@ -16,15 +16,15 @@ namespace UI {
 
 namespace {
 
-void renderListHeaderBar(Presentation::ClientConfigurationController& controller,
+void renderListHeaderBar(Services::ClientConfig::IClientConfigEditorModel& model,
                          ClientListActions& actions,
                          bool& scroll_to_selected) {
     const float frame_h = ImGui::GetFrameHeight();
     const float icon_btn_w = frame_h + 6.0f;
-    const uint32_t sel_idx = controller.selectedIndex();
-    const auto* sel_draft = controller.getDraft(sel_idx);
+    const uint32_t sel_idx = model.selectedIndex();
+    const auto* sel_draft = model.getDraft(sel_idx);
     const bool has_sel = (sel_idx != 0u && sel_draft != nullptr);
-    const bool locked_active = controller.isClientLockedActive(sel_idx);
+    const bool locked_active = model.isClientLockedActive(sel_idx);
     const bool can_delete = has_sel && !locked_active;
 
     if (renderIconButton(ICON_FA_PLUS "##add_client",
@@ -32,7 +32,7 @@ void renderListHeaderBar(Presentation::ClientConfigurationController& controller
                          true,
                          &SemanticColors::INFO,
                          icon_btn_w)) {
-        controller.addClient();
+        model.addClient();
         scroll_to_selected = true;
         actions.added_client = true;
     }
@@ -81,7 +81,7 @@ void renderListHeaderBar(Presentation::ClientConfigurationController& controller
     }
 }
 
-void renderEmptyNoClients(Presentation::ClientConfigurationController& controller,
+void renderEmptyNoClients(Services::ClientConfig::IClientConfigEditorModel& model,
                           ClientListActions& actions,
                           bool& scroll_to_selected) {
     const float avail_y = ImGui::GetContentRegionAvail().y;
@@ -101,7 +101,7 @@ void renderEmptyNoClients(Presentation::ClientConfigurationController& controlle
     {
         ScopedAccentButton accent(SemanticColors::INFO);
         if (ImGui::Button(ICON_FA_PLUS " Add First Client", ImVec2(-pad, ImGui::GetFrameHeight()))) {
-            controller.addClient();
+            model.addClient();
             scroll_to_selected = true;
             actions.added_client = true;
         }
@@ -111,7 +111,7 @@ void renderEmptyNoClients(Presentation::ClientConfigurationController& controlle
     ImGui::EndGroup();
 }
 
-void renderProfileRowTooltip(const Presentation::ClientConfigDraft& draft,
+void renderProfileRowTooltip(const Services::ClientConfig::ClientConfigDraft& draft,
                              bool locked_active,
                              bool is_scanning) {
     ImGui::BeginTooltip();
@@ -119,11 +119,12 @@ void renderProfileRowTooltip(const Presentation::ClientConfigDraft& draft,
     if (is_scanning) {
         ImGui::TextColored(SemanticColors::InfoText(), "Scanning client folder...");
     } else {
-        const ImVec4 col = (draft.readiness.status == Presentation::ClientReadinessStatus::Ready)
-            ? SemanticColors::SuccessText()
-            : (draft.readiness.status == Presentation::ClientReadinessStatus::MissingFiles
-                   ? SemanticColors::WarningText()
-                   : SemanticColors::MutedText());
+        const ImVec4 col =
+            (draft.readiness.status == Services::ClientConfig::ClientReadinessStatus::Ready)
+                ? SemanticColors::SuccessText()
+                : (draft.readiness.status == Services::ClientConfig::ClientReadinessStatus::MissingFiles
+                       ? SemanticColors::WarningText()
+                       : SemanticColors::MutedText());
         ImGui::TextColored(col, "%s", draft.readiness.summary.c_str());
     }
     if (draft.last_detection && !draft.last_detection->fatal_error.empty()) {
@@ -142,18 +143,18 @@ void renderProfileRowTooltip(const Presentation::ClientConfigDraft& draft,
 
 } // namespace
 
-ClientListActions ClientListPanel::render(Presentation::ClientConfigurationController& controller,
+ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigEditorModel& model,
                                           float panel_width) {
     ClientListActions actions;
 
     ImGui::BeginChild("##client_list_pane", ImVec2(panel_width, 0.0f), ImGuiChildFlags_Borders);
 
-    renderListHeaderBar(controller, actions, scroll_to_selected_);
+    renderListHeaderBar(model, actions, scroll_to_selected_);
     ImGui::Separator();
 
-    const size_t total = controller.totalDraftCount();
+    const size_t total = model.totalDraftCount();
     if (total == 0u) {
-        renderEmptyNoClients(controller, actions, scroll_to_selected_);
+        renderEmptyNoClients(model, actions, scroll_to_selected_);
         ImGui::EndChild();
         return actions;
     }
@@ -191,32 +192,32 @@ ClientListActions ClientListPanel::render(Presentation::ClientConfigurationContr
         ImGui::TableSetupColumn("Name",
                                 ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort,
                                 1.0f,
-                                static_cast<ImGuiID>(Presentation::ClientSortColumn::Name));
+                                static_cast<ImGuiID>(Services::ClientConfig::ClientSortColumn::Name));
         ImGui::TableSetupColumn("Version",
                                 ImGuiTableColumnFlags_WidthFixed,
                                 version_col_w,
-                                static_cast<ImGuiID>(Presentation::ClientSortColumn::Version));
+                                static_cast<ImGuiID>(Services::ClientConfig::ClientSortColumn::Version));
         ImGui::TableSetupColumn("Type",
                                 ImGuiTableColumnFlags_WidthFixed,
                                 type_col_w,
-                                static_cast<ImGuiID>(Presentation::ClientSortColumn::Type));
+                                static_cast<ImGuiID>(Services::ClientConfig::ClientSortColumn::Type));
         ImGui::TableSetupColumn("Default",
                                 ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
                                 default_col_w,
-                                static_cast<ImGuiID>(Presentation::ClientSortColumn::Default));
+                                static_cast<ImGuiID>(Services::ClientConfig::ClientSortColumn::Default));
         ImGui::TableHeadersRow();
 
         if (ImGuiTableSortSpecs* sort_specs = ImGui::TableGetSortSpecs()) {
             if (sort_specs->SpecsDirty && sort_specs->SpecsCount > 0) {
-                const auto col = static_cast<Presentation::ClientSortColumn>(
+                const auto col = static_cast<Services::ClientConfig::ClientSortColumn>(
                     sort_specs->Specs[0].ColumnUserID);
                 const bool asc = (sort_specs->Specs[0].SortDirection == ImGuiSortDirection_Ascending);
-                controller.setSortSpec(col, asc);
+                model.setSortSpec(col, asc);
                 sort_specs->SpecsDirty = false;
             }
         }
 
-        const std::vector<uint32_t> row_ids = controller.filteredVersions();
+        const std::vector<uint32_t> row_ids = model.filteredVersions();
         std::optional<uint32_t> pending_select;
         std::optional<uint32_t> pending_default_toggle;
 
@@ -226,16 +227,17 @@ ClientListActions ClientListPanel::render(Presentation::ClientConfigurationContr
         while (clipper.Step()) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
                 const uint32_t idx = row_ids[static_cast<size_t>(row)];
-                const auto* draft = controller.getDraft(idx);
+                const auto* draft = model.getDraft(idx);
                 if (!draft) continue;
 
                 const auto& cv = draft->client;
-                const bool selected = (controller.selectedIndex() == idx);
-                const bool locked_active = controller.isClientLockedActive(idx);
-                const bool is_default = (controller.defaultClientIndex() == idx);
-                const bool is_scanning = controller.isDetectingClient(idx);
+                const bool selected = (model.selectedIndex() == idx);
+                const bool locked_active = model.isClientLockedActive(idx);
+                const bool is_default = (model.defaultClientIndex() == idx);
+                const bool is_scanning = model.isDetectingClient(idx);
                 const bool has_fatal = draft->last_detection && !draft->last_detection->fatal_error.empty();
-                const bool missing_files = (draft->readiness.status == Presentation::ClientReadinessStatus::MissingFiles);
+                const bool missing_files =
+                    (draft->readiness.status == Services::ClientConfig::ClientReadinessStatus::MissingFiles);
 
                 ImGui::TableNextRow(ImGuiTableRowFlags_None, frame_h);
                 ImGui::PushID(static_cast<int>(idx));
@@ -305,7 +307,8 @@ ClientListActions ClientListPanel::render(Presentation::ClientConfigurationContr
                 // Col 1: Version
                 ImGui::TableSetColumnIndex(1);
                 ImGui::AlignTextToFramePadding();
-                const std::string ver_str = Presentation::formatClientVersionNumber(cv.getVersion());
+                const std::string ver_str =
+                    Services::ClientConfig::formatClientVersionNumber(cv.getVersion());
                 ImGui::TextColored(cv.getVersion() == 0u ? SemanticColors::DangerText()
                                                          : SemanticColors::MutedText(),
                                    "%s", ver_str.c_str());
@@ -314,7 +317,7 @@ ClientListActions ClientListPanel::render(Presentation::ClientConfigurationContr
                 ImGui::TableSetColumnIndex(2);
                 ImGui::AlignTextToFramePadding();
                 ImGui::TextColored(SemanticColors::MutedText(), "%s",
-                                   Presentation::formatDataSourceShort(cv.getDataSource()));
+                                   Services::ClientConfig::formatDataSourceShort(cv.getDataSource()));
 
                 // Col 3: Default star toggle (horizontally centered inside row height)
                 ImGui::TableSetColumnIndex(3);
@@ -350,10 +353,10 @@ ClientListActions ClientListPanel::render(Presentation::ClientConfigurationContr
         ImGui::EndTable();
 
         if (pending_select.has_value()) {
-            controller.selectClient(*pending_select);
+            model.selectClient(*pending_select);
         }
         if (pending_default_toggle.has_value()) {
-            controller.setDefaultClient(*pending_default_toggle);
+            model.setDefaultClient(*pending_default_toggle);
         }
     }
 

@@ -1,6 +1,6 @@
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h"
 #include "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
+#include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
@@ -43,7 +43,7 @@ const char* datFormatShortLabel(Domain::DatFormat fmt) {
     return datFormatLabel(fmt);
 }
 
-std::string buildDatFormatPreview(const Presentation::ClientConfigDraft& draft) {
+std::string buildDatFormatPreview(const Services::ClientConfig::ClientConfigDraft& draft) {
     const auto& cv = draft.client;
     if (cv.getDataSource() == Domain::ItemDataSource::Protobuf) {
         return "Protobuf (Appearances)";
@@ -80,9 +80,9 @@ const char* dataSourceTooltip(Domain::ItemDataSource ds) {
 
 } // namespace
 
-void ClientPropertyEditor::render(Presentation::ClientConfigurationController& controller,
+void ClientPropertyEditor::render(Services::ClientConfig::IClientConfigEditorModel& model,
                                   PropertyEditorRequests& requests) {
-    const auto* draft = controller.getSelectedDraft();
+    const auto* draft = model.getSelectedDraft();
     if (!draft) {
         const float avail_y = ImGui::GetContentRegionAvail().y;
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(24.0f, avail_y * 0.30f));
@@ -102,26 +102,27 @@ void ClientPropertyEditor::render(Presentation::ClientConfigurationController& c
         ImGui::SetWindowFocus();
     }
 
-    ImGui::PushID(static_cast<int>(controller.selectedIndex()));
+    ImGui::PushID(static_cast<int>(model.selectedIndex()));
 
     if (renderFatalAndWarnings(*draft)) {
         ImGui::Spacing();
     }
 
-    renderIdentitySection(controller, *draft, requests);
+    renderIdentitySection(model, *draft, requests);
     ImGui::Spacing();
-    renderFilesSection(controller, *draft);
+    renderFilesSection(model, *draft);
     ImGui::Spacing();
-    renderCompatibilitySection(controller, *draft);
+    renderCompatibilitySection(model, *draft);
     ImGui::Spacing();
-    renderFeaturesSection(controller, *draft);
+    renderFeaturesSection(model, *draft);
     ImGui::Spacing();
-    renderDefaultClientSection(controller, *draft);
+    renderDefaultClientSection(model, *draft);
 
     ImGui::PopID();
 }
 
-bool ClientPropertyEditor::renderFatalAndWarnings(const Presentation::ClientConfigDraft& draft) {
+bool ClientPropertyEditor::renderFatalAndWarnings(
+    const Services::ClientConfig::ClientConfigDraft& draft) {
     const bool has_fatal = draft.last_detection && !draft.last_detection->fatal_error.empty();
     const bool has_warnings = draft.last_detection && !draft.last_detection->base.warnings.empty();
     if (!has_fatal && !has_warnings) return false;
@@ -167,17 +168,17 @@ bool ClientPropertyEditor::renderFatalAndWarnings(const Presentation::ClientConf
 }
 
 void ClientPropertyEditor::renderIdentitySection(
-    Presentation::ClientConfigurationController& controller,
-    const Presentation::ClientConfigDraft& draft,
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft,
     PropertyEditorRequests& requests) {
     if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     const auto& cv = draft.client;
-    const uint32_t idx = controller.selectedIndex();
-    auto eb = controller.getEditableBuffers();
-    const auto& states = controller.getStates(idx);
+    const uint32_t idx = model.selectedIndex();
+    auto eb = model.getEditableBuffers();
+    const auto& states = model.getStates(idx);
     const float label_w = labelColumnWidth();
-    const bool locked_active = controller.isClientLockedActive(idx);
+    const bool locked_active = model.isClientLockedActive(idx);
 
     ImGui::Indent(6.0f);
 
@@ -200,7 +201,7 @@ void ClientPropertyEditor::renderIdentitySection(
             ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(SemanticColors::INFO));
         }
         if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
-            controller.setSelectedDataSource(ds);
+            model.setSelectedDataSource(ds);
         }
         if (active) {
             ImGui::PopStyleColor(4);
@@ -214,8 +215,8 @@ void ClientPropertyEditor::renderIdentitySection(
     renderSourceBtn("SRV##ds_srv", Domain::ItemDataSource::SRV, true);
 
     // 2. Client Version dropdown + icon-only Apply Template Defaults + inline DAT Format dropdown
-    const auto& templates = controller.templates();
-    const Domain::ClientTemplate* matched_tpl = controller.findMatchingTemplate(cv);
+    const auto& templates = model.templates();
+    const Domain::ClientTemplate* matched_tpl = model.findMatchingTemplate(cv);
     std::string version_preview;
     if (matched_tpl != nullptr) {
         version_preview = std::format("{} ({})", matched_tpl->name, matched_tpl->version);
@@ -249,9 +250,9 @@ void ClientPropertyEditor::renderIdentitySection(
             ImGui::PushID(static_cast<int>(i));
             const std::string item_lbl = std::format(
                 "{} ({}) [{}]", tpl.name, tpl.version,
-                Presentation::formatDataSourceShort(tpl.data_source));
+                Services::ClientConfig::formatDataSourceShort(tpl.data_source));
             if (ImGui::Selectable(item_lbl.c_str(), is_sel)) {
-                controller.applyTemplateToSelected(tpl);
+                model.applyTemplateToSelected(tpl);
             }
             if (is_sel) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
@@ -274,7 +275,7 @@ void ClientPropertyEditor::renderIdentitySection(
                          matched_tpl != nullptr,
                          nullptr,
                          apply_btn_w)) {
-        controller.applyMatchedTemplateDefaults();
+        model.applyMatchedTemplateDefaults();
     }
 
     const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
@@ -292,7 +293,7 @@ void ClientPropertyEditor::renderIdentitySection(
                 ImGui::PushID(static_cast<int>(i));
                 const bool sel = (cv.getDatFormat() == kDatFormatOptions[i].first);
                 if (ImGui::Selectable(kDatFormatOptions[i].second, sel)) {
-                    controller.setSelectedDatFormat(kDatFormatOptions[i].first);
+                    model.setSelectedDatFormat(kDatFormatOptions[i].first);
                 }
                 if (sel) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
@@ -316,7 +317,7 @@ void ClientPropertyEditor::renderIdentitySection(
     ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - lock_badge_w));
     {
         const bool is_empty = (eb.name[0] == '\0');
-        const bool is_dup = !is_empty && controller.isNameDuplicate(eb.name, idx);
+        const bool is_dup = !is_empty && model.isNameDuplicate(eb.name, idx);
         const bool invalid_name = is_empty || is_dup;
 
         ImGui::BeginDisabled(locked_active);
@@ -326,7 +327,7 @@ void ClientPropertyEditor::renderIdentitySection(
         }
         ScopedPropertyColor sc("name", invalid_name ? nullptr : &states);
         if (ImGui::InputText("##client_name", eb.name, eb.nameSize)) {
-            controller.setSelectedName(eb.name);
+            model.setSelectedName(eb.name);
         }
         if (invalid_name) {
             ImGui::PopStyleColor(1);
@@ -357,7 +358,7 @@ void ClientPropertyEditor::renderIdentitySection(
     {
         ScopedPropertyColor sc("desc", &states);
         if (ImGui::InputTextWithHint("##client_desc", "Sample description...", eb.desc, eb.descSize)) {
-            controller.setSelectedDescription(eb.desc);
+            model.setSelectedDescription(eb.desc);
         }
     }
 

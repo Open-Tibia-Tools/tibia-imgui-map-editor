@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Domain/ClientVersionTypes.h"
-#include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Services/ClientAssetDetector.h"
+#include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
 #include <IconsFontAwesome6.h>
@@ -164,7 +164,7 @@ inline void renderPathTooltip(const char* role_desc,
     ImGui::EndTooltip();
 }
 
-inline void renderFooterReadinessTooltip(const Presentation::ClientConfigDraft& draft) {
+inline void renderFooterReadinessTooltip(const Services::ClientConfig::ClientConfigDraft& draft) {
     if (!ImGui::IsItemHovered()) return;
     ImGui::BeginTooltip();
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
@@ -174,11 +174,12 @@ inline void renderFooterReadinessTooltip(const Presentation::ClientConfigDraft& 
         ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_CIRCLE_XMARK "  Detection Error");
         ImGui::TextWrapped("%s", draft.last_detection->fatal_error.c_str());
     } else {
-        const ImVec4 col = (draft.readiness.status == Presentation::ClientReadinessStatus::Ready)
-            ? SemanticColors::SuccessText()
-            : (draft.readiness.status == Presentation::ClientReadinessStatus::MissingFiles
-                   ? SemanticColors::WarningText()
-                   : SemanticColors::MutedText());
+        const ImVec4 col =
+            (draft.readiness.status == Services::ClientConfig::ClientReadinessStatus::Ready)
+                ? SemanticColors::SuccessText()
+                : (draft.readiness.status == Services::ClientConfig::ClientReadinessStatus::MissingFiles
+                       ? SemanticColors::WarningText()
+                       : SemanticColors::MutedText());
         ImGui::PushStyleColor(ImGuiCol_Text, col);
         ImGui::TextWrapped("%s", draft.readiness.summary.c_str());
         ImGui::PopStyleColor(1);
@@ -209,14 +210,14 @@ inline void renderFooterReadinessTooltip(const Presentation::ClientConfigDraft& 
 }
 
 inline void renderFooterStatusCluster(
-    const Presentation::ClientConfigurationController& controller,
+    const Services::ClientConfig::IClientConfigEditorModel& model,
     float left_w,
     const std::string& status_notice,
     bool status_notice_is_error) {
-    const bool dirty = controller.hasDirty();
-    const size_t dirty_cnt = controller.dirtyDraftCount();
-    const uint32_t sel_idx = controller.selectedIndex();
-    const auto* sel_draft = controller.getDraft(sel_idx);
+    const bool dirty = model.hasDirty();
+    const size_t dirty_cnt = model.dirtyDraftCount();
+    const uint32_t sel_idx = model.selectedIndex();
+    const auto* sel_draft = model.getDraft(sel_idx);
     const float frame_h = ImGui::GetFrameHeight();
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -242,7 +243,7 @@ inline void renderFooterStatusCluster(
     }
 
     if (sel_draft != nullptr) {
-        const bool is_scanning = controller.isDetectingClient(sel_idx);
+        const bool is_scanning = model.isDetectingClient(sel_idx);
         const bool has_fatal = sel_draft->last_detection && !sel_draft->last_detection->fatal_error.empty();
 
         ImGui::SameLine();
@@ -254,10 +255,10 @@ inline void renderFooterStatusCluster(
             const char* err = sel_draft->last_detection->is_encrypted_enc3
                 ? "ENC3 encrypted client" : "Detection error";
             ImGui::TextColored(SemanticColors::DangerText(), "%s %s", ICON_FA_CIRCLE_XMARK, err);
-        } else if (sel_draft->readiness.status == Presentation::ClientReadinessStatus::Ready) {
+        } else if (sel_draft->readiness.status == Services::ClientConfig::ClientReadinessStatus::Ready) {
             ImGui::TextColored(SemanticColors::SuccessText(), "%s %s",
                                ICON_FA_CIRCLE_CHECK, sel_draft->readiness.summary.c_str());
-        } else if (sel_draft->readiness.status == Presentation::ClientReadinessStatus::MissingFiles) {
+        } else if (sel_draft->readiness.status == Services::ClientConfig::ClientReadinessStatus::MissingFiles) {
             ImGui::TextColored(SemanticColors::WarningText(), "%s %s",
                                ICON_FA_TRIANGLE_EXCLAMATION, sel_draft->readiness.summary.c_str());
         } else {
