@@ -33,6 +33,39 @@ struct SpawnPropertyEdit {
   std::optional<int32_t> npc_radius; // std::nullopt preserves existing npc_radius
 };
 
+struct PodiumPropertyEdit {
+  int32_t direction = 0; // 0=North, 1=East, 2=South, 3=West
+  bool show_outfit = true;
+  bool show_mount = true;
+  bool show_platform = true;
+  int32_t look_type = 0;
+  int32_t look_head = 0;
+  int32_t look_body = 0;
+  int32_t look_legs = 0;
+  int32_t look_feet = 0;
+  int32_t look_addon = 0;
+  int32_t look_mount = 0;
+  int32_t mount_head = 0;
+  int32_t mount_body = 0;
+  int32_t mount_legs = 0;
+  int32_t mount_feet = 0;
+
+  bool operator==(const PodiumPropertyEdit &) const noexcept = default;
+};
+
+struct ItemPropertyCapabilities {
+  bool is_stackable = false;
+  bool is_fluid = false;
+  bool is_depot = false;
+  bool is_door = false;
+  bool is_teleport = false;
+  bool is_writable = false;
+  bool has_charges = false;
+  bool supports_tier = false;
+  bool is_podium = false;
+  bool is_container = false;
+};
+
 struct ItemPropertyEdit {
   uint16_t action_id = 0;
   uint16_t unique_id = 0;
@@ -44,6 +77,7 @@ struct ItemPropertyEdit {
   std::string text;
   std::optional<Domain::Position> teleport_dest; // std::nullopt clears teleport
   uint32_t door_id = 0;
+  std::optional<PodiumPropertyEdit> podium; // std::nullopt preserves podium attrs
 };
 
 struct EntityPropertyUpdateResult {
@@ -103,6 +137,15 @@ private:
 [[nodiscard]] const Domain::Item *findItem(const Domain::ChunkedMap *map,
                                            const Domain::Position &pos,
                                            uint64_t item_instance_id);
+
+[[nodiscard]] ItemPropertyCapabilities
+resolveItemCapabilities(const Domain::Item &item,
+                        uint32_t otbm_version) noexcept;
+
+[[nodiscard]] PodiumPropertyEdit
+readPodiumProperties(const Domain::Item &item) noexcept;
+
+[[nodiscard]] ItemPropertyEdit readItemProperties(const Domain::Item &item);
 
 [[nodiscard]] EntityPropertyUpdateResult applyCreatureProperties(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,

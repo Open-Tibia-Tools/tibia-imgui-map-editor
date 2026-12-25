@@ -50,6 +50,8 @@ public:
     bool is_door = false;
     bool is_teleport = false;
     bool is_writable = false;
+    bool has_charges = false;
+    bool supports_tier = false;
     Services::Map::ItemPropertyEdit initial_values{};
     ApplyCallback on_apply;
     RemoveContainerItemCallback on_remove_container_item;
@@ -67,6 +69,11 @@ public:
   void setEditValues(const Services::Map::ItemPropertyEdit &edit);
   [[nodiscard]] Services::Map::ItemPropertyEdit getEditValues() const;
   [[nodiscard]] bool removeContainerItemAt(size_t index);
+  [[nodiscard]] bool isWritableField() const noexcept { return is_writable_; }
+  [[nodiscard]] bool hasChargesField() const noexcept { return has_charges_; }
+  [[nodiscard]] bool supportsTierField() const noexcept {
+    return supports_tier_;
+  }
 
   // BasePropertiesDialog implementation
   void renderContent() override;
@@ -101,6 +108,8 @@ private:
   bool is_door_ = false;
   bool is_teleport_ = false;
   bool is_writable_ = false;
+  bool has_charges_ = false;
+  bool supports_tier_ = false;
 
   // Editable values
   int action_id_ = 0;

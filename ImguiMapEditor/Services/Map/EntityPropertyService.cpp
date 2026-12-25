@@ -6,11 +6,13 @@
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/OtbmVersion.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -19,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace MapEditor::Services::Map::EntityPropertyService {
 
@@ -28,6 +31,71 @@ constexpr uint16_t kMinStackCount = 1u;
 constexpr uint16_t kMaxStackCount = 100u;
 constexpr uint32_t kMaxDepotId = std::numeric_limits<uint16_t>::max();
 constexpr uint32_t kMaxDoorId = std::numeric_limits<uint8_t>::max();
+constexpr int32_t kMaxOutfitLook = std::numeric_limits<uint16_t>::max();
+constexpr int32_t kMaxOutfitColor = 132;
+constexpr int32_t kMaxOutfitAddon = 3;
+constexpr int64_t kPodiumShowPlatform = 1 << 0;
+constexpr int64_t kPodiumShowOutfit = 1 << 1;
+constexpr int64_t kPodiumShowMount = 1 << 2;
+
+[[nodiscard]] int32_t readPodiumInt(const Domain::Item &item, const char *key,
+                                    int32_t fallback) noexcept {
+  const auto *attr = item.getGenericAttribute(key);
+  if (!attr) {
+    return fallback;
+  }
+  if (const auto *v = std::get_if<int64_t>(attr)) {
+    return static_cast<int32_t>(*v);
+  }
+  return fallback;
+}
+
+[[nodiscard]] PodiumPropertyEdit
+clampPodiumEdit(const PodiumPropertyEdit &edit) noexcept {
+  return PodiumPropertyEdit{
+      .direction = std::clamp(edit.direction, 0, 3),
+      .show_outfit = edit.show_outfit,
+      .show_mount = edit.show_mount,
+      .show_platform = edit.show_platform,
+      .look_type = std::clamp(edit.look_type, 0, kMaxOutfitLook),
+      .look_head = std::clamp(edit.look_head, 0, kMaxOutfitColor),
+      .look_body = std::clamp(edit.look_body, 0, kMaxOutfitColor),
+      .look_legs = std::clamp(edit.look_legs, 0, kMaxOutfitColor),
+      .look_feet = std::clamp(edit.look_feet, 0, kMaxOutfitColor),
+      .look_addon = std::clamp(edit.look_addon, 0, kMaxOutfitAddon),
+      .look_mount = std::clamp(edit.look_mount, 0, kMaxOutfitLook),
+      .mount_head = std::clamp(edit.mount_head, 0, kMaxOutfitColor),
+      .mount_body = std::clamp(edit.mount_body, 0, kMaxOutfitColor),
+      .mount_legs = std::clamp(edit.mount_legs, 0, kMaxOutfitColor),
+      .mount_feet = std::clamp(edit.mount_feet, 0, kMaxOutfitColor),
+  };
+}
+
+void writePodiumAttributes(Domain::Item &item,
+                           const PodiumPropertyEdit &clamped) {
+  const int64_t flags = (clamped.show_platform ? kPodiumShowPlatform : 0) |
+                        (clamped.show_outfit ? kPodiumShowOutfit : 0) |
+                        (clamped.show_mount ? kPodiumShowMount : 0);
+
+  const std::array<std::pair<const char *, int64_t>, 13> attrs = {{
+      {"podium_flags", flags},
+      {"podium_direction", static_cast<int64_t>(clamped.direction)},
+      {"podium_lookType", static_cast<int64_t>(clamped.look_type)},
+      {"podium_lookHead", static_cast<int64_t>(clamped.look_head)},
+      {"podium_lookBody", static_cast<int64_t>(clamped.look_body)},
+      {"podium_lookLegs", static_cast<int64_t>(clamped.look_legs)},
+      {"podium_lookFeet", static_cast<int64_t>(clamped.look_feet)},
+      {"podium_lookAddon", static_cast<int64_t>(clamped.look_addon)},
+      {"podium_lookMount", static_cast<int64_t>(clamped.look_mount)},
+      {"podium_lookMountHead", static_cast<int64_t>(clamped.mount_head)},
+      {"podium_lookMountBody", static_cast<int64_t>(clamped.mount_body)},
+      {"podium_lookMountLegs", static_cast<int64_t>(clamped.mount_legs)},
+      {"podium_lookMountFeet", static_cast<int64_t>(clamped.mount_feet)},
+  }};
+  for (const auto &[key, value] : attrs) {
+    item.setGenericAttribute(key, value);
+  }
+}
 
 [[nodiscard]] Domain::Item *findItemRecursive(Domain::Item *item,
                                               uint64_t instance_id) noexcept {
@@ -155,6 +223,82 @@ bool isItemAlive(const Domain::ChunkedMap *map, const Domain::Position &pos,
   return findItem(map, pos, item_instance_id) != nullptr;
 }
 
+ItemPropertyCapabilities
+resolveItemCapabilities(const Domain::Item &item,
+                        uint32_t otbm_version) noexcept {
+  const Domain::ItemType *type = item.getType();
+  const bool is_fluid =
+      type != nullptr && (type->isFluidContainer() || type->isSplash());
+  return ItemPropertyCapabilities{
+      .is_stackable = type != nullptr && type->isStackable() && !is_fluid,
+      .is_fluid = is_fluid,
+      .is_depot = (type != nullptr && type->isDepot()) || item.getDepotId() > 0,
+      .is_door = (type != nullptr && type->isDoor()) || item.getDoorId() > 0,
+      .is_teleport = (type != nullptr && type->isTeleport()) ||
+                     item.getTeleportDestination() != nullptr,
+      .is_writable =
+          (type != nullptr && (type->isWriteable() || type->isReadable())) ||
+          !item.getText().empty(),
+      .has_charges = (type != nullptr &&
+                      (type->hasFlag(Domain::ItemFlag::ClientCharges) ||
+                       type->charges > 0 || type->extra_chargeable)) ||
+                     item.getCharges() > 0,
+      .supports_tier = Domain::otbmSupportsTier(otbm_version),
+      .is_podium =
+          (type != nullptr && type->isPodium()) || item.hasPodiumOutfit(),
+      .is_container =
+          (type != nullptr && type->isContainer()) || item.isContainer(),
+  };
+}
+
+PodiumPropertyEdit readPodiumProperties(const Domain::Item &item) noexcept {
+  PodiumPropertyEdit podium{};
+  if (!item.hasPodiumOutfit()) {
+    return podium;
+  }
+
+  constexpr int32_t kDefaultFlags = static_cast<int32_t>(
+      kPodiumShowPlatform | kPodiumShowOutfit | kPodiumShowMount);
+  const int32_t flags = readPodiumInt(item, "podium_flags", kDefaultFlags);
+  podium.show_platform = (flags & static_cast<int32_t>(kPodiumShowPlatform)) != 0;
+  podium.show_outfit = (flags & static_cast<int32_t>(kPodiumShowOutfit)) != 0;
+  podium.show_mount = (flags & static_cast<int32_t>(kPodiumShowMount)) != 0;
+
+  podium.direction = readPodiumInt(item, "podium_direction", 0);
+  podium.look_type = readPodiumInt(item, "podium_lookType", 0);
+  podium.look_head = readPodiumInt(item, "podium_lookHead", 0);
+  podium.look_body = readPodiumInt(item, "podium_lookBody", 0);
+  podium.look_legs = readPodiumInt(item, "podium_lookLegs", 0);
+  podium.look_feet = readPodiumInt(item, "podium_lookFeet", 0);
+  podium.look_addon = readPodiumInt(item, "podium_lookAddon", 0);
+  podium.look_mount = readPodiumInt(item, "podium_lookMount", 0);
+  podium.mount_head = readPodiumInt(item, "podium_lookMountHead", 0);
+  podium.mount_body = readPodiumInt(item, "podium_lookMountBody", 0);
+  podium.mount_legs = readPodiumInt(item, "podium_lookMountLegs", 0);
+  podium.mount_feet = readPodiumInt(item, "podium_lookMountFeet", 0);
+  return clampPodiumEdit(podium);
+}
+
+ItemPropertyEdit readItemProperties(const Domain::Item &item) {
+  const Domain::Position *tele = item.getTeleportDestination();
+  return ItemPropertyEdit{
+      .action_id = item.getActionId(),
+      .unique_id = item.getUniqueId(),
+      .count = item.getCount(),
+      .charges = item.getCharges(),
+      .tier = item.getTier(),
+      .depot_id = item.getDepotId(),
+      .fluid_type = item.getSubtype(),
+      .text = item.getText(),
+      .teleport_dest =
+          tele ? std::optional<Domain::Position>{*tele} : std::nullopt,
+      .door_id = item.getDoorId(),
+      .podium = item.hasPodiumOutfit()
+                    ? std::optional<PodiumPropertyEdit>{readPodiumProperties(item)}
+                    : std::nullopt,
+  };
+}
+
 EntityPropertyUpdateResult applyCreatureProperties(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     const Domain::Position &pos, uint64_t creature_instance_id,
@@ -250,55 +394,64 @@ EntityPropertyUpdateResult applyItemProperties(
     return {.applied = false, .target_missing = true};
   }
 
-  const Domain::ItemType *item_type = item->getType();
-  const bool is_fluid =
-      item_type && (item_type->isFluidContainer() || item_type->isSplash());
-  const bool is_stackable = item_type && item_type->isStackable();
-  const bool is_depot = item_type && item_type->isDepot();
-  const bool is_door = item_type && item_type->isDoor();
-  const bool is_teleport = item_type && item_type->isTeleport();
-  const bool is_writable =
-      item_type && (item_type->isWriteable() || item_type->isReadable());
+  const ItemPropertyCapabilities caps =
+      resolveItemCapabilities(*item, map.getVersion().otbm_version);
 
   const uint16_t next_aid = edit.action_id;
   const uint16_t next_uid = edit.unique_id;
-  const uint16_t next_charges = edit.charges;
-  const uint8_t next_tier = edit.tier;
+  const uint16_t next_charges =
+      caps.has_charges ? edit.charges : item->getCharges();
+  const uint8_t next_tier = caps.supports_tier ? edit.tier : item->getTier();
   const uint16_t next_count =
-      is_stackable
+      caps.is_stackable
           ? std::clamp<uint16_t>(edit.count, kMinStackCount, kMaxStackCount)
           : item->getCount();
-  const uint16_t next_fluid = is_fluid ? edit.fluid_type : item->getSubtype();
+  const uint16_t next_fluid =
+      caps.is_fluid ? edit.fluid_type : item->getSubtype();
   const uint32_t next_depot_id =
-      is_depot ? std::min<uint32_t>(edit.depot_id, kMaxDepotId)
-               : item->getDepotId();
+      caps.is_depot ? std::min<uint32_t>(edit.depot_id, kMaxDepotId)
+                    : item->getDepotId();
   const uint32_t next_door_id =
-      is_door ? std::min<uint32_t>(edit.door_id, kMaxDoorId)
-              : item->getDoorId();
+      caps.is_door ? std::min<uint32_t>(edit.door_id, kMaxDoorId)
+                   : item->getDoorId();
 
   const std::optional<Domain::Position> next_teleport =
-      (is_teleport && edit.teleport_dest.has_value())
+      (caps.is_teleport && edit.teleport_dest.has_value())
           ? std::optional<Domain::Position>(
                 clampTeleportDestination(*edit.teleport_dest))
           : std::nullopt;
   const Domain::Position *cur_teleport = item->getTeleportDestination();
   const bool teleport_changed =
-      is_teleport &&
+      caps.is_teleport &&
       ((next_teleport.has_value() != (cur_teleport != nullptr)) ||
        (next_teleport.has_value() && *cur_teleport != *next_teleport));
 
+  const std::optional<PodiumPropertyEdit> next_podium =
+      (caps.is_podium && edit.podium.has_value())
+          ? std::optional<PodiumPropertyEdit>(clampPodiumEdit(*edit.podium))
+          : std::nullopt;
+  const bool podium_changed =
+      next_podium.has_value() &&
+      (!item->hasPodiumOutfit() || readPodiumProperties(*item) != *next_podium);
+
+  const bool charges_changed =
+      caps.has_charges && (item->getCharges() != next_charges);
+  const bool tier_changed =
+      caps.supports_tier && (item->getTier() != next_tier);
   const bool subtype_changed =
-      is_fluid ? (item->getSubtype() != next_fluid)
-               : (is_stackable && item->getCount() != next_count);
-  const bool depot_changed = is_depot && (item->getDepotId() != next_depot_id);
-  const bool door_changed = is_door && (item->getDoorId() != next_door_id);
-  const bool text_changed = is_writable && (item->getText() != edit.text);
+      caps.is_fluid ? (item->getSubtype() != next_fluid)
+                    : (caps.is_stackable && item->getCount() != next_count);
+  const bool depot_changed =
+      caps.is_depot && (item->getDepotId() != next_depot_id);
+  const bool door_changed =
+      caps.is_door && (item->getDoorId() != next_door_id);
+  const bool text_changed =
+      caps.is_writable && (item->getText() != edit.text);
 
   const bool any_change =
       item->getActionId() != next_aid || item->getUniqueId() != next_uid ||
-      item->getCharges() != next_charges || item->getTier() != next_tier ||
-      text_changed || door_changed || subtype_changed || depot_changed ||
-      teleport_changed;
+      charges_changed || tier_changed || text_changed || door_changed ||
+      subtype_changed || depot_changed || teleport_changed || podium_changed;
   if (!any_change) {
     return {.applied = false, .target_missing = false};
   }
@@ -311,29 +464,36 @@ EntityPropertyUpdateResult applyItemProperties(
 
   item->setActionId(next_aid);
   item->setUniqueId(next_uid);
-  item->setCharges(next_charges);
-  item->setTier(next_tier);
-  if (is_writable) {
+  if (charges_changed) {
+    item->setCharges(next_charges);
+  }
+  if (tier_changed) {
+    item->setTier(next_tier);
+  }
+  if (text_changed) {
     item->setText(edit.text);
   }
 
-  if (is_fluid) {
+  if (caps.is_fluid) {
     item->setSubtype(next_fluid);
-  } else if (is_stackable) {
+  } else if (caps.is_stackable) {
     item->setCount(next_count);
   }
-  if (is_depot) {
+  if (depot_changed) {
     item->setDepotId(next_depot_id);
   }
-  if (is_teleport) {
+  if (teleport_changed) {
     if (next_teleport.has_value()) {
       item->setTeleportDestination(*next_teleport);
     } else if (cur_teleport != nullptr) {
       item->clearTeleportDestination();
     }
   }
-  if (is_door) {
+  if (door_changed) {
     item->setDoorId(next_door_id);
+  }
+  if (podium_changed) {
+    writePodiumAttributes(*item, *next_podium);
   }
 
   tile->markDirty();

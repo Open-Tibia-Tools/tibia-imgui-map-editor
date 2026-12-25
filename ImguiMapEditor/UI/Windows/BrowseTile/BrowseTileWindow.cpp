@@ -14,7 +14,6 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
-#include <format>
 #include <imgui.h>
 #include <memory>
 #include <string>
@@ -239,41 +238,40 @@ void BrowseTileWindow::renderPropertiesColumn() {
   ImGui::Spacing();
   ImGui::Separator();
 
-  Domain::Item *selected_item = getSelectedItem();
-  Domain::Spawn *spawn = nullptr;
-  Domain::Creature *creature = nullptr;
-  if (map_) {
-    if (Domain::Tile *mutable_tile = map_->getTile(current_pos_)) {
-      if (spawn_selected_) {
-        spawn = mutable_tile->getSpawn();
-      }
-      if (creature_selected_) {
-        creature = mutable_tile->getCreature();
-      }
+  const Domain::Item *selected_item = getSelectedItem();
+  const Domain::Spawn *spawn = nullptr;
+  const Domain::Creature *creature = nullptr;
+  if (current_tile_) {
+    if (spawn_selected_) {
+      spawn = current_tile_->getSpawn();
+    }
+    if (creature_selected_) {
+      creature = current_tile_->getCreature();
     }
   }
 
   const uint32_t otbm_version = map_ ? map_->getVersion().otbm_version : 0;
-  property_renderer_.setContext(selected_item, spawn, creature, otbm_version,
-                                sprite_manager_,
-                                map_ ? map_->getWidth() : 65535,
-                                map_ ? map_->getHeight() : 65535, map_);
+  property_renderer_.setContext(Properties::PropertyPanelRenderer::Context{
+      .item = selected_item,
+      .spawn = spawn,
+      .creature = creature,
+      .tile_pos = current_pos_,
+      .otbm_version = otbm_version,
+      .sprite_manager = sprite_manager_,
+      .map_width = map_ ? map_->getWidth() : uint16_t{65535},
+      .map_height = map_ ? map_->getHeight() : uint16_t{65535},
+      .map = map_,
+      .history = session_ ? &session_->getHistoryManager() : nullptr,
+  });
 
   if (selected_item || spawn || creature) {
     ImGui::Text("%s", property_renderer_.getPanelName());
     ImGui::Separator();
   }
 
-  Services::Map::EntityPropertyService::ScopedTilePropertyTransaction tx(
-      map_, session_ ? &session_->getHistoryManager() : nullptr, current_pos_);
-  property_renderer_.setBeforeApplyCallback([&]() {
-    tx.begin(std::format("Edit {} properties", property_renderer_.getPanelName()));
-  });
   property_renderer_.render();
-  property_renderer_.setBeforeApplyCallback(nullptr);
 
-  const bool mutated = property_renderer_.consumeApplied();
-  if (tx.commit(mutated) && session_) {
+  if (property_renderer_.consumeApplied() && session_) {
     const std::array<Domain::Position, 1> pos_list = {current_pos_};
     session_->notifyTilesMutated(pos_list);
   }

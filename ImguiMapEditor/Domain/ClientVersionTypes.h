@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Domain/OtbmVersion.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -8,9 +9,6 @@
 
 namespace MapEditor {
 namespace Domain {
-
-constexpr uint32_t kOtbmVersionMin = 0;
-constexpr uint32_t kOtbmVersionMax = 4;
 
 enum class DatFormat : uint8_t {
   Unknown,

@@ -39,6 +39,8 @@ void ItemPropertiesDialog::open(OpenArgs args) {
   is_door_ = args.is_door;
   is_teleport_ = args.is_teleport;
   is_writable_ = args.is_writable;
+  has_charges_ = args.has_charges;
+  supports_tier_ = args.supports_tier;
   on_apply_ = std::move(args.on_apply);
   on_remove_container_item_ = std::move(args.on_remove_container_item);
   read_container_slots_ = std::move(args.read_container_slots);
@@ -143,7 +145,7 @@ void ItemPropertiesDialog::renderPropertiesTab() {
   }
   unique_id_ = std::clamp(unique_id_, 0, kMaxUint16Attr);
 
-  if (is_stackable_) {
+  if (is_stackable_ && !is_fluid_) {
     ImGui::InputInt("Count", &count_);
     count_ = std::clamp(count_, kMinStackCount, kMaxStackCount);
   }
@@ -151,11 +153,21 @@ void ItemPropertiesDialog::renderPropertiesTab() {
     Properties::PropertyWidgets::inputFluidType(fluid_type_);
   }
 
-  ImGui::InputInt("Charges", &charges_);
-  charges_ = std::clamp(charges_, 0, kMaxUint16Attr);
+  if (has_charges_) {
+    ImGui::InputInt("Charges", &charges_);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Item charges (0-65535)");
+    }
+    charges_ = std::clamp(charges_, 0, kMaxUint16Attr);
+  }
 
-  ImGui::InputInt("Tier", &tier_);
-  tier_ = std::clamp(tier_, 0, kMaxUint8Attr);
+  if (supports_tier_) {
+    ImGui::InputInt("Tier", &tier_);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip("Item tier (0-255, OTBM v4)");
+    }
+    tier_ = std::clamp(tier_, 0, kMaxUint8Attr);
+  }
 
   if (is_depot_) {
     ImGui::InputInt("Depot ID", &depot_id_);

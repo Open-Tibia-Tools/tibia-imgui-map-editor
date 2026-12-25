@@ -282,7 +282,8 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   require(!noOpRes.applied && !noOpRes.target_missing && !history.canUndo(),
           "Unchanged stackable item properties (with ignored non-applicable fields) must be a no-op");
 
-  // 2) Real valid edits on stackable item ignore door_id/text/teleport_dest + undo/redo.
+  // 2) Real valid edits on stackable item ignore non-applicable fields
+  // (charges on non-chargeable, tier on non-V4, door_id/text/teleport_dest) + undo/redo.
   ItemPropertyEdit edit{};
   edit.action_id = 4200;
   edit.unique_id = 1234;
@@ -297,11 +298,11 @@ void testEntityPropertyServiceItemTeleportContainerAndAba() {
   const Item *edited = EntityPropertyService::findItem(&map, pos, stackId);
   require(editRes.applied && !editRes.target_missing && edited != nullptr &&
               edited->getActionId() == 4200 && edited->getUniqueId() == 1234 &&
-              edited->getCount() == 37 && edited->getCharges() == 5 &&
-              edited->getTier() == 3 && edited->getText().empty() &&
+              edited->getCount() == 37 && edited->getCharges() == 0 &&
+              edited->getTier() == 0 && edited->getText().empty() &&
               edited->getTeleportDestination() == nullptr &&
               edited->getDoorId() == 0,
-          "applyItemProperties must persist valid fields and ignore door_id/text/teleport_dest on non-applicable items");
+          "applyItemProperties must persist valid fields and ignore non-applicable charges/tier/door_id/text/teleport_dest");
 
   require(!history.undo(&map, &store).empty(),
           "Undo applyItemProperties failed");
@@ -552,17 +553,19 @@ makeBagDialogOpenArgs(ChunkedMap &map, History::HistoryManager &history,
   init.door_id = it->getDoorId();
 
   const ItemType *type = it->getType();
+  const auto caps = EntityPropertyService::resolveItemCapabilities(
+      *it, map.getVersion().otbm_version);
   return UI::ItemPropertiesDialog::OpenArgs{
       .server_id = static_cast<uint16_t>(it->getServerId()),
       .container_volume = type ? type->volume : uint16_t{0},
-      .is_stackable = type != nullptr && type->isStackable(),
-      .is_fluid = type != nullptr &&
-                  (type->isFluidContainer() || type->isSplash()),
-      .is_depot = type != nullptr && type->isDepot(),
-      .is_door = type != nullptr && type->isDoor(),
-      .is_teleport = type != nullptr && type->isTeleport(),
-      .is_writable =
-          type != nullptr && (type->isWriteable() || type->isReadable()),
+      .is_stackable = caps.is_stackable,
+      .is_fluid = caps.is_fluid,
+      .is_depot = caps.is_depot,
+      .is_door = caps.is_door,
+      .is_teleport = caps.is_teleport,
+      .is_writable = caps.is_writable,
+      .has_charges = caps.has_charges,
+      .supports_tier = caps.supports_tier,
       .initial_values = std::move(init),
       .on_apply =
           [&map, &history, pos, id](const ItemPropertyEdit &edit) {

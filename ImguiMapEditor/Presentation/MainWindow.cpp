@@ -77,21 +77,12 @@ void MainWindow::openPropertiesDialog(Domain::Item *item,
     return;
   }
 
+  Domain::ChunkedMap *map = session->getMap();
   const Domain::ItemType *item_type = item->getType();
-  const Domain::Position *tele = item->getTeleportDestination();
-  Services::Map::ItemPropertyEdit initial{
-      .action_id = item->getActionId(),
-      .unique_id = item->getUniqueId(),
-      .count = item->getCount(),
-      .charges = item->getCharges(),
-      .tier = item->getTier(),
-      .depot_id = item->getDepotId(),
-      .fluid_type = item->getSubtype(),
-      .text = item->getText(),
-      .teleport_dest =
-          tele ? std::optional<Domain::Position>{*tele} : std::nullopt,
-      .door_id = item->getDoorId(),
-  };
+  const auto caps = Services::Map::EntityPropertyService::resolveItemCapabilities(
+      *item, map->getVersion().otbm_version);
+  Services::Map::ItemPropertyEdit initial =
+      Services::Map::EntityPropertyService::readItemProperties(*item);
 
   const uint32_t raw_server_id = item->getServerId();
   const uint16_t clamped_server_id =
@@ -102,14 +93,14 @@ void MainWindow::openPropertiesDialog(Domain::Item *item,
   properties_dialog_.open(UI::ItemPropertiesDialog::OpenArgs{
       .server_id = clamped_server_id,
       .container_volume = item_type ? item_type->volume : uint16_t{0},
-      .is_stackable = item_type && item_type->isStackable(),
-      .is_fluid = item_type &&
-                  (item_type->isFluidContainer() || item_type->isSplash()),
-      .is_depot = item_type && item_type->isDepot(),
-      .is_door = item_type && item_type->isDoor(),
-      .is_teleport = item_type && item_type->isTeleport(),
-      .is_writable =
-          item_type && (item_type->isWriteable() || item_type->isReadable()),
+      .is_stackable = caps.is_stackable,
+      .is_fluid = caps.is_fluid,
+      .is_depot = caps.is_depot,
+      .is_door = caps.is_door,
+      .is_teleport = caps.is_teleport,
+      .is_writable = caps.is_writable,
+      .has_charges = caps.has_charges,
+      .supports_tier = caps.supports_tier,
       .initial_values = std::move(initial),
       .on_apply =
           [this, session_id, pos,

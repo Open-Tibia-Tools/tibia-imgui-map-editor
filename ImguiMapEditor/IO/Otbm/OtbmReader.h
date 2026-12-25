@@ -1,5 +1,6 @@
 #pragma once
 #include "Domain/ChunkedMap.h"
+#include "Domain/OtbmVersion.h"
 #include "../NodeFileReader.h"
 #include <filesystem>
 #include <functional>
@@ -84,9 +85,9 @@ enum class OtbmTileFlag : uint32_t {
 };
 
 /**
- * OTBM format versions
+ * OTBM format versions (canonical enum lives in Domain/OtbmVersion.h).
  */
-enum class OtbmVersion : uint32_t { V1 = 0, V2 = 1, V3 = 2, V4 = 3, V5 = 4 };
+using Domain::OtbmVersion;
 
 /**
  * Version info from OTBM file header
@@ -112,7 +113,8 @@ struct OtbmVersionInfo {
   bool has_ext_zone_file = false;
 
   [[nodiscard]] uint32_t displayVersion() const noexcept {
-    return otbm_version <= 4 ? otbm_version + 1 : otbm_version;
+    return otbm_version <= Domain::kOtbmVersionMax ? otbm_version + 1
+                                                   : otbm_version;
   }
 };
 

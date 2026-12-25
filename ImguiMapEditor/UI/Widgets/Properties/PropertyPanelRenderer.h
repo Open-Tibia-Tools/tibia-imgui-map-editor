@@ -1,7 +1,11 @@
 #pragma once
-#include "PropertyWidgets.h"
+
+#include "Core/Config.h"
+#include "Domain/Position.h"
+#include "Services/Map/EntityPropertyService.h"
 #include <cstdint>
-#include <functional>
+#include <optional>
+#include <string>
 
 namespace MapEditor {
 namespace Domain {
@@ -11,16 +15,19 @@ using ItemType = ItemDefinition;
 struct Spawn;
 struct Creature;
 class ChunkedMap;
+namespace History {
+class HistoryManager;
+} // namespace History
 } // namespace Domain
 namespace Services {
 class SpriteManager;
-}
+} // namespace Services
 } // namespace MapEditor
 
 namespace MapEditor::UI::Properties {
 
 /**
- * Panel types for the property renderer.
+ * Panel types for the live property renderer.
  */
 enum class PanelType {
   None,
@@ -37,72 +44,69 @@ enum class PanelType {
 };
 
 /**
- * Single renderer class that dynamically displays properties based on
- * item/spawn/creature type. Uses internal type switching and shared
- * PropertyWidgets for DRY compliance.
- *
- * Auto-applies changes on edit with visual feedback (green border flash).
+ * Single renderer class that dynamically displays live properties for the
+ * selected item, spawn, or creature. Holds read-only pointers to entities and
+ * routes every mutation through Services::Map::EntityPropertyService so live
+ * edits share validation, clamping, feature gating, ABA checks, and
+ * HistoryManager transactions with the modal property dialogs.
  */
 class PropertyPanelRenderer {
 public:
-  /**
-   * Set the context for rendering.
-   * @param item Item to edit (nullptr if none)
-   * @param spawn Spawn to edit (nullptr if none)
-   * @param creature Creature to edit (nullptr if none)
-   * @param otbm_version Map OTBM version for feature gating
-   * @param sprite_manager For container item sprites (optional)
-   * @param map For town lookup in depot dropdown (optional)
-   */
-  void setContext(Domain::Item *item, Domain::Spawn *spawn,
-                  Domain::Creature *creature, uint32_t otbm_version,
-                  Services::SpriteManager *sprite_manager = nullptr,
-                  uint16_t map_width = 65535, uint16_t map_height = 65535,
-                  Domain::ChunkedMap *map = nullptr);
+  struct Context {
+    const Domain::Item *item = nullptr;
+    const Domain::Spawn *spawn = nullptr;
+    const Domain::Creature *creature = nullptr;
+    Domain::Position tile_pos{};
+    std::optional<uint32_t> otbm_version;
+    Services::SpriteManager *sprite_manager = nullptr;
+    uint16_t map_width = 65535;
+    uint16_t map_height = 65535;
+    Domain::ChunkedMap *map = nullptr;
+    Domain::History::HistoryManager *history = nullptr;
+  };
+
+  void setContext(const Context &ctx);
 
   /**
-   * Render the appropriate property panel.
-   * Auto-applies changes and shows visual feedback.
+   * Render the active property panel, auto-applying modified fields through
+   * EntityPropertyService and rendering visual confirmation feedback.
    */
   void render();
 
-  /**
-   * Check if there are pending changes.
-   */
-  bool hasChanges() const { return dirty_; }
+  [[nodiscard]] bool hasChanges() const noexcept { return dirty_; }
 
   /**
-   * Returns true once after applyChangesToContext() commits an edit,
-   * allowing callers (e.g. BrowseTileWindow) to mark the owning tile dirty.
+   * Returns true once after EntityPropertyService commits an edit, allowing
+   * callers (e.g. BrowseTileWindow) to notify renderers of tile mutations.
    */
-  bool consumeApplied() {
+  [[nodiscard]] bool consumeApplied() noexcept {
     const bool applied = just_applied_;
     just_applied_ = false;
     return applied;
   }
 
-  /**
-   * Optional callback invoked right before applyChangesToContext() mutates
-   * the active item/spawn/creature (e.g., to record HistoryManager snapshots).
-   */
-  void setBeforeApplyCallback(std::function<void()> cb) {
-    before_apply_cb_ = std::move(cb);
+  [[nodiscard]] PanelType getCurrentPanelType() const noexcept {
+    return panel_type_;
+  }
+  [[nodiscard]] const char *getPanelName() const noexcept;
+  [[nodiscard]] const Services::Map::ItemPropertyCapabilities &
+  getItemCapabilities() const noexcept {
+    return caps_;
   }
 
-  /**
-   * Get current panel type.
-   */
-  PanelType getCurrentPanelType() const { return panel_type_; }
-
-  /**
-   * Get display name for current panel.
-   */
-  const char *getPanelName() const;
+  // Typed DTO snapshot accessors and commit entry point
+  [[nodiscard]] Services::Map::ItemPropertyEdit getItemEditValues() const;
+  void setItemEditValues(const Services::Map::ItemPropertyEdit &edit);
+  [[nodiscard]] Services::Map::SpawnPropertyEdit getSpawnEditValues() const;
+  void setSpawnEditValues(const Services::Map::SpawnPropertyEdit &edit);
+  [[nodiscard]] Services::Map::CreaturePropertyEdit
+  getCreatureEditValues() const;
+  void setCreatureEditValues(const Services::Map::CreaturePropertyEdit &edit);
+  [[nodiscard]] bool applyPendingChanges();
 
 private:
-  PanelType detectPanelType() const;
+  [[nodiscard]] PanelType detectPanelType() const noexcept;
   void loadValuesFromContext();
-  void applyChangesToContext();
 
   // Section renderers
   void renderNormalSection();
@@ -118,24 +122,24 @@ private:
   void renderCommonItemFields();
   void renderApplyIndicator();
 
-  // Context (non-owning)
-  Domain::Item *item_ = nullptr;
-  Domain::Spawn *spawn_ = nullptr;
-  Domain::Creature *creature_ = nullptr;
+  // Context (non-owning, read-only entity handles)
+  const Domain::Item *item_ = nullptr;
+  const Domain::Spawn *spawn_ = nullptr;
+  const Domain::Creature *creature_ = nullptr;
   const Domain::ItemType *item_type_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
+  Domain::ChunkedMap *map_ = nullptr;
+  Domain::History::HistoryManager *history_ = nullptr;
+  Domain::Position tile_pos_{};
+  uint64_t target_instance_id_ = 0;
   uint32_t otbm_version_ = 0;
+  uint32_t last_map_revision_ = 0;
   uint16_t map_width_ = 65535;
   uint16_t map_height_ = 65535;
-  Domain::ChunkedMap *map_ = nullptr;
   PanelType panel_type_ = PanelType::None;
+  Services::Map::ItemPropertyCapabilities caps_{};
 
-  // Track context changes
-  Domain::Item *last_item_ = nullptr;
-  Domain::Spawn *last_spawn_ = nullptr;
-  Domain::Creature *last_creature_ = nullptr;
-
-  // Editable state (copied from objects)
+  // Value-initialized editable state
   struct EditState {
     int action_id = 0;
     int unique_id = 0;
@@ -145,22 +149,22 @@ private:
     int door_id = 0;
     int depot_id = 0;
     int fluid_type = 0;
-    int tele_x = 0, tele_y = 0, tele_z = 0;
-    int direction = 0;
-    int spawn_radius = 1;
+    bool has_teleport = false;
+    int tele_x = 0;
+    int tele_y = 0;
+    int tele_z = Config::Map::GROUND_LAYER;
+    int direction = 2;
+    int spawn_radius = Config::Spawn::MIN_RADIUS;
     int spawn_npc_radius = 0;
-    int spawn_time = 60;
-    char text[4096] = {0};
-    OutfitEdit outfit;
-    bool show_outfit = true;
-    bool show_mount = true;
-    bool show_platform = true;
-  } edit_;
+    int spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+    std::string text;
+    Services::Map::PodiumPropertyEdit podium{};
+  } edit_{};
 
   bool dirty_ = false;
+  bool podium_dirty_ = false;
   bool just_applied_ = false;
   int apply_flash_frames_ = 0;
-  std::function<void()> before_apply_cb_;
 };
 
 } // namespace MapEditor::UI::Properties
