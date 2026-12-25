@@ -26,7 +26,7 @@ This audit hunted specifically for the exact failure classes that caused `Ctrl+D
 
 ### 1.2 Already-Fixed Baseline (Do NOT Re-Do)
 
-The following `Ctrl+D` Bucket Fill fixes are **already implemented and verified** in the working tree (`79/79` CTest excluding `AnimationRenderParityTests`, `check_arch.py` OK, `generate_lookup_tables.py --check` OK) and serve as the reference pattern for the remaining items:
+The following `Ctrl+D` Bucket Fill fixes are **already implemented and verified** in the working tree (historical `79/79` baseline at audit time; the `AnimationRenderParityTests` exclusion was lifted on 2026-12-25; `check_arch.py` OK, `generate_lookup_tables.py --check` OK) and serve as the reference pattern for the remaining items:
 
 - **`Application/Selection/BucketRegionPreview.{h,cpp}` & `Services/Map/Fill/BucketRegionInternal.h`:** Removed 10 Hz `anim_item_bucket`/`anim_creature_bucket` from `env_match`, changed `back_z = target_z`, added 4-region LRU (`1` active + `3` `standby_slots`) guarded by `active_fresh` and per-slot `(alpha_mask_count, had_missing_masks)`.
 - **`Application/Selection/UnifiedSilhouetteRaster.{h,cpp}` & `UnifiedSilhouetteMask.cpp`:** Added `all_opaque` fast path (`memset`/`memchr`) for all `step >= 1` with `pad_r = is_sel ? sel_radius : 0` dilation bounds, `32x32` `TargetBlockGrid` coarse occupancy culling, 1-entry `RasterViewCache`, unconditional early return from `tryResolveSimpleGroundSprite`, `out.had_missing_masks` assigned before early `return false`, and `visitTileClassified` (dead `visitTileTemplated` removed).
@@ -65,13 +65,13 @@ Get-Process TibiaMapEditor -ErrorAction SilentlyContinue
 
 # Incremental Ninja tests
 .\tools\build.ps1 -AllTests
-ctest --test-dir build-ninja -E "^AnimationRenderParityTests$" --output-on-failure
+ctest --test-dir build-ninja --output-on-failure
 
 # Visual Studio RelWithDebInfo build (editor-only startup project, no reload needed if CMakeLists.txt is untouched)
 cmake --build vcproj --config RelWithDebInfo --target TibiaMapEditor --parallel
 ```
 
-> **Note:** In CTest, always exclude `^AnimationRenderParityTests$`. Do not run `vcproj\generate_vcproj.bat` while Visual Studio (`devenv.exe`) has the solution open. Never touch excluded files unless the user explicitly approves (see Section 4).
+> **Note:** Do not run `vcproj\generate_vcproj.bat` while Visual Studio (`devenv.exe`) has the solution open. Historical file exclusions from Section 4 and the `AnimationRenderParityTests` CTest filter were lifted on 2026-12-25.
 
 ---
 
@@ -418,7 +418,7 @@ cmake --build vcproj --config RelWithDebInfo --target TibiaMapEditor --parallel
 | **Files & Lines** | `ImguiMapEditor/Rendering/Tile/ChunkRenderingStrategy.cpp:200-211, 313-338`, `ImguiMapEditor/Rendering/Tile/ChunkAnimationPatcher.cpp:26-148`, `ImguiMapEditor/Rendering/Tile/ChunkSpriteCache.cpp:386-389` |
 | **Anchors** | `ChunkRenderingStrategy` prewarm/render loop, `ChunkAnimationPatcher` |
 | **Trigger** | (a) Every frame (60+ Hz) for every visible chunk with >= 1 animated item/creature; (b) every async sprite upload batch while any visible chunk has `has_pending_sprites` |
-| **Tests** | `RenderCacheParityTests`, `RenderCacheEdgeCaseTests`, `AnimationParityTests` (exclude `AnimationRenderParityTests`) |
+| **Tests** | `RenderCacheParityTests`, `RenderCacheEdgeCaseTests`, `AnimationParityTests`, `AnimationRenderParityTests` |
 
 - **Mechanism & Evidence:**
   - Any chunk with `existing->has_pending_sprites` fails validity whenever global `existing->atlas_sprite_count != current_atlas_count` (`ChunkRenderingStrategy.cpp:209-210`), rebuilding its entire VBO even when the newly uploaded sprites are unrelated to that chunk.
@@ -509,13 +509,13 @@ All items below were identified by the 4 read-only swarm auditors (`[SWARM-AUDIT
 
 ---
 
-## 4. Findings in Previously Excluded Files (Do NOT Edit Without Explicit Approval)
+## 4. Findings in Formerly Deferred Files (Exclusions Lifted 2026-12-25)
 
-During the originating session, these files were marked **out-of-scope / excluded** (`TooltipOverlay.cpp`, `TooltipBubbleRenderer.*`, `CreatureRenderer.cpp`, `AnimationRenderParityTests.cpp`, `ImguiMapEditor/Services/Brushes/WallLookupTable.inc`). They were NOT touched; ask the user explicitly before modifying any of them.
+During the originating 2026-12-23 session, these files (`TooltipOverlay.cpp`, `TooltipBubbleRenderer.*`, `CreatureRenderer.cpp`, `AnimationRenderParityTests.cpp`) were temporarily deferred. Those historical exclusions were lifted on 2026-12-25; active remediation is tracked in [post-dev-brushes-2-debt-cleanup-plan.md](brush-audit/post-dev-brushes-2-debt-cleanup-plan.md). *(Note: `ImguiMapEditor/Services/Brushes/WallLookupTable.inc` remains generated-only — edit `tools/generate_lookup_tables.py` instead of hand-editing `.inc` files.)*
 
-- **`[EXCLUDED]` `Presentation/Overlays/TooltipOverlay.cpp:39-96, 150-200`** `[SWARM-AUDITED]` — Allocates fresh `std::string tooltip_text` + temporary `std::to_string` concatenations per visible tooltip entry every frame (plus `std::stringstream` on hover). At `zoom > 0.2` over dense attributed tiles this generates thousands of heap allocations/frame. Fix: hoist reusable buffer with `std::format_to` or cache per tile version.
-- **`[EXCLUDED]` `TooltipBubbleRenderer.cpp:141, 158, 163-167`** *(confirm directory: `Presentation/Overlays/` vs `Rendering/Overlays/` via `Get-ChildItem`)* `[SWARM-AUDITED]` — Copies `std::string text` by value into `PendingBubble` every frame; `endBubbles` runs synchronous `glIsEnabled`/`glGetIntegerv` state queries every frame; `glBufferSubData` without orphaning may stall on in-flight frames.
-- **`[EXCLUDED]` `Rendering/Tile/CreatureRenderer.cpp:358-380`** `[SWARM-AUDITED]` — **Verified CLEAN** on common path (`STACK_SLOTS = 256` / `STACK_AXES = 16` stack guards avoid heap allocations).
+- **`Presentation/Overlays/TooltipOverlay.cpp:39-96, 150-200`** `[DIRECTLY VERIFIED]` — Allocates fresh `std::string tooltip_text` + temporary `std::to_string` concatenations per visible tooltip entry every frame (plus `std::stringstream` on hover). At `zoom > 0.2` over dense attributed tiles this generates thousands of heap allocations/frame. Fix: hoist reusable buffer with `std::format_to` or cache per tile version.
+- **`Presentation/Overlays/TooltipBubbleRenderer.cpp:141, 158, 163-167`** `[DIRECTLY VERIFIED]` — Copies `std::string text` by value into `PendingBubble` every frame; `endBubbles` runs synchronous `glIsEnabled`/`glGetIntegerv` state queries every frame; `glBufferSubData` without orphaning may stall on in-flight frames.
+- **`Rendering/Tile/CreatureRenderer.cpp:358-380`** `[SWARM-AUDITED]` — **Verified CLEAN** on common path (`STACK_SLOTS = 256` / `STACK_AXES = 16` stack guards avoid heap allocations).
 
 ---
 
@@ -544,7 +544,7 @@ Execute one wave per session/commit-ready milestone, verifying with `python tool
 ### Wave 2 — Zero-Alloc `BrushRegistry` / `mt19937` Sweep & Zoom-Out Overlays
 - **Items:** `AP-08`, `AP-10`, `AP-11`, `AP-13`, `AP-14`, `AP-15`, `AP-16`, `AP-30`, `AP-33`
 - **Why second:** Removes the last hot-path `getBrushesForItem` / `getAllBrushes` / `std::mt19937` bottlenecks and eliminates zoom-out per-frame tile scans across `SpawnLabelOverlay`, `SpawnTintPass`, `TileFlagOverlay`, `SelectionOverlay`, and `TerrainPass`.
-- **Verification:** Full CTest (`-E "^AnimationRenderParityTests$"`) + visual check of spawns, tile flags, door indicators, and 50k-tile selections at 16% zoom.
+- **Verification:** Full CTest (`ctest --test-dir build-ninja --output-on-failure`) + visual check of spawns, tile flags, door indicators, and 50k-tile selections at 16% zoom.
 
 ### Wave 3 — GPU Chunk Cache, Async Streaming, Lighting & Zone Panels
 - **Items:** `AP-17`, `AP-18`, `AP-19`, `AP-31`, `AP-32`, `AP-34`

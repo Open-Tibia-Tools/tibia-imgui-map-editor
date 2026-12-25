@@ -12,15 +12,9 @@
 Read `AGENTS.md`, `.agents/agents/arch-code-reviewer.md`, and `.agents/agents/plan-auditor.md` before editing a single file.
 
 ### Hard Constraints
-1. **Forbidden Files (NEVER edit or revert):**
-   - `ImguiMapEditor/Presentation/Overlays/TooltipOverlay.cpp`
-   - `ImguiMapEditor/Rendering/Overlays/TooltipBubbleRenderer.*`
-   - `ImguiMapEditor/Rendering/Sprites/CreatureRenderer.cpp`
-   - `ImguiMapEditor/Tests/AnimationRenderParityTests.cpp`
-   - `ImguiMapEditor/clients_templates.toml`
-   - `ImguiMapEditor/UI/Dialogs/ImportMonstersDialog.*`
-2. **Process & Test Safety:**
-   - NEVER run `AnimationRenderParityTests` — always exclude it with `-E "^AnimationRenderParityTests$"` when running GL tests.
+1. **Historical Exclusions (Lifted 2026-12-25):**
+   - Earlier `dev-brushes-2` workstreams temporarily deferred `TooltipOverlay.cpp`, `TooltipBubbleRenderer.*`, `CreatureRenderer.cpp`, `AnimationRenderParityTests.cpp`, `clients_templates.toml`, and `ImportMonstersDialog.*`, and excluded `AnimationRenderParityTests` from GL CTest runs. Those historical exclusions were lifted on 2026-12-25; remaining follow-up work for those files is tracked in [post-dev-brushes-2-debt-cleanup-plan.md](post-dev-brushes-2-debt-cleanup-plan.md).
+2. **Process & Repository Safety:**
    - NEVER kill a running `TibiaMapEditor.exe` process (check before `-App` builds on Windows).
    - Do NOT push to any git remote unless explicitly instructed by the user's execution environment.
 3. **Architecture & Modern C++20–C++26:**
@@ -250,7 +244,7 @@ python tools/generate_lookup_tables.py --check
 # 2. Windows build & tests (Ninja + vcpkg)
 .\tools\build.ps1 -AllTests
 ctest --test-dir build-ninja -LE gl --output-on-failure
-ctest --test-dir build-ninja -L gl -E "^AnimationRenderParityTests$" --output-on-failure
+ctest --test-dir build-ninja -L gl --output-on-failure
 $proc = Get-Process TibiaMapEditor -ErrorAction SilentlyContinue
 if (-not $proc) { .\tools\build.ps1 -App } else { Write-Warning "TibiaMapEditor.exe running; skipped -App build." }
 ```
@@ -261,7 +255,7 @@ python3 tools/check_arch.py
 python3 tools/generate_lookup_tables.py --check
 cmake --build build --parallel
 ctest --test-dir build -LE gl --output-on-failure
-xvfb-run -a ctest --test-dir build -L gl -E "^AnimationRenderParityTests$" --output-on-failure
+xvfb-run -a ctest --test-dir build -L gl --output-on-failure
 ```
 
 ---

@@ -45,5 +45,5 @@
 - [x] `python tools/check_arch.py` passes (all files <= 500 lines, zero layer violations).
 - [x] `python tools/generate_lookup_tables.py --check` passes.
 - [x] Full Ninja build of all test targets (including `DoodadParityTests`) and `TibiaMapEditor`.
-- [x] `ctest --test-dir build-ninja --output-on-failure -E "^AnimationRenderParityTests$"`.
-- [x] Excluded files untouched (`TooltipOverlay.cpp`, `TooltipBubbleRenderer.*`, `CreatureRenderer.cpp`, `AnimationRenderParityTests.cpp`).
+- [x] Full CTest suite executed (`ctest --test-dir build-ninja --output-on-failure`).
+- [x] Historical `dev-brushes-2` file and `AnimationRenderParityTests` exclusions were lifted on 2026-12-25 (see [post-dev-brushes-2-debt-cleanup-plan.md](post-dev-brushes-2-debt-cleanup-plan.md)).
