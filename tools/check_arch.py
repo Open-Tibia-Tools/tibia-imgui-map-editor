@@ -29,6 +29,16 @@ CPP_EXTS = {".h", ".hpp", ".cpp"}
 IGNORED_RULE_DIRS = {".git", "ext", "build", "build-ninja", "build-release", "build-windows", "out", "vcproj"}
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
+FWD_NAMESPACE_RE = re.compile(
+    r'\bnamespace\s+(?:MapEditor::)?(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)\b'
+)
+FWD_NAMESPACE_LAYER_MAP: dict[str, str] = {
+    "AppLogic": "Application",
+}
+SAME_CONTROLLER_HEADER_MAP: dict[str, set[str]] = {
+    "MapInputBrushFeedback": {"MapInputController"},
+    "StartupControllerActions": {"StartupController"},
+}
 LINE_COMMENT_RE = re.compile(r"//.*$")
 BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 TODO_RE = re.compile(r"\b(TODO|FIXME)\b(?!\s*\(#\d+\))")
@@ -38,6 +48,15 @@ FORBIDDEN_LAYER_EDGES: dict[str, set[str]] = {
     "IO": {"Services"},
     "Services": {"UI", "Rendering"},
     "Rendering": {"UI", "Presentation"},
+    "UI": {"Application", "Presentation"},
+}
+
+FORBIDDEN_FWD_LAYER_EDGES: dict[str, set[str]] = {
+    "Domain": {"Services", "IO", "Rendering", "UI", "Presentation", "Controllers", "Application", "Brushes"},
+    "IO": {"Services"},
+    "Services": {"UI", "Rendering"},
+    "Rendering": {"UI", "Presentation"},
+    "UI": {"Application", "Presentation"},
 }
 
 
@@ -97,11 +116,22 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
         glad_line: int | None = None
         glfw_line: int | None = None
         for idx, line in enumerate(strip_comments(raw), start=1):
+            if layer in FORBIDDEN_FWD_LAYER_EDGES:
+                for ns_match in FWD_NAMESPACE_RE.finditer(line):
+                    raw_ns = ns_match.group(1)
+                    target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
+                    if target_layer in FORBIDDEN_FWD_LAYER_EDGES[layer]:
+                        forbidden_includes.append(f"{rel} -> namespace {raw_ns}")
             m = INCLUDE_RE.match(line)
             if not m:
                 continue
             inc = m.group(1).replace("\\", "/")
             if inc.startswith("."):
+                try:
+                    resolved = (path.parent / inc).resolve().relative_to(SRC.resolve()).as_posix()
+                except ValueError:
+                    resolved = inc
+            elif "/" not in inc and (path.parent / inc).exists():
                 try:
                     resolved = (path.parent / inc).resolve().relative_to(SRC.resolve()).as_posix()
                 except ValueError:
@@ -127,7 +157,8 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                 continue
 
             if layer == "Controllers" and inc_layer == "Controllers":
-                if Path(resolved).stem != path.stem:
+                allowed_stems = {path.stem} | SAME_CONTROLLER_HEADER_MAP.get(path.stem, set())
+                if Path(resolved).stem not in allowed_stems:
                     forbidden_includes.append(f"{rel} -> {resolved}")
 
         if glad_line is not None and glfw_line is not None and glfw_line < glad_line:

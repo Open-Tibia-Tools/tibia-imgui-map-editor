@@ -8,7 +8,8 @@ description: >-
 # Adding or Extending a Brush
 
 1. **Brush implementation**: add or update under `ImguiMapEditor/Brushes/Types/` implementing `IBrush` (`draw`, `undraw`, `ownsItem`, `canDraw`, `getPreviewDescriptor`).
-   - Keep large logic split into `*Ops.cpp`, `*Planner.cpp`, `*Updater.cpp` (`<= 750` lines/file).
+   - Keep files `<= 750` lines and functions `<= ~150` lines by **extracting dedicated collaborator classes/services** with their own state and small interfaces — **never** split one growing god-class across multiple `.cpp` files (`FooOps2.cpp`) to evade the line cap.
+   - Prefer brush traits/polymorphism over adding new `BrushType` `switch`/`dynamic_cast` cascades, and use modern C++20–C++26 idioms (no C-style casts/arrays, raw owning pointers, `mutable` hacks, or per-frame render-loop allocations).
    - If introducing a new `BrushType`, add it to `Brushes/Core/IBrush.h` and `Brushes/Enums/BrushEnums.cpp`.
 2. **Lookup tables (if needed)**: update `tools/generate_lookup_tables.py` and run:
    ```powershell

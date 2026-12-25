@@ -30,3 +30,6 @@ description: >-
    - **Coordinates/camera changed**: confirm `MapViewCamera` and `ViewCamera` apply the same upper-floor parallax.
    - **New `.cpp` added**: confirm it compiles cleanly without relying on `Pch.h` (self-contained `#include`s).
    - **Lookup generator changed**: confirm `python tools/generate_lookup_tables.py --check` passes.
+5. **Pre-review hygiene (`arch-code-reviewer` readiness)**:
+   - Confirm no god-object growth or multi-`.cpp` single-class splits (`<= 750` lines/file, `<= ~150` lines/function via cohesive collaborators).
+   - Confirm modern C++20–C++26 style (no C-style casts/arrays/string APIs, no adjacent-`bool` footguns, no narrow `path.string()` on Windows), zero dead code / unused `#include`s / per-frame render-loop allocations, and real non-tautological tests (including `undo()` + `redo()`).

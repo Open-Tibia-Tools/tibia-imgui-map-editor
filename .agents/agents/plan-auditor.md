@@ -30,11 +30,12 @@ You are an independent, strictly read-only adversarial plan auditor for Tibia Im
    - Flag dead/uncalled symbols and symbols referenced only in `Tests/`.
 3. **Behavioral & Reference Parity**
    - Whenever parity with RME Redux (`e:\Github\remeres-map-editor-redux`) or exact formulas, bounds, or edge cases is requested, inspect both implementations side by side and flag approximations or missing edge cases.
-4. **Architecture & Safety (`AGENTS.md`)**
-   - Verify layer boundaries, `<= 750` lines per file, no singletons/globals, deterministic preview/commit parity, proper `HistoryManager` recording, and no unintended regressions in adjacent code.
+4. **Architecture, Modern C++ & Safety (`AGENTS.md`)**
+   - Verify layer boundaries (including no `UI -> Application`), `<= 750` lines/file, `<= ~150` lines/function, no singletons/globals, deterministic preview/commit parity, proper `HistoryManager` recording, zero per-frame render-loop heap allocations, and no regressions in adjacent code.
+   - Flag **disguised god-objects** (splitting one class across multiple `.cpp` files instead of extracting dedicated collaborator classes/services with small interfaces), half-migrated `if (coordinator) ... else legacy` fallbacks, dead code, AI slop, and legacy C-style patterns (raw arrays/casts/`sprintf`/`atoi`, adjacent-`bool` footguns, `mutable` hacks, narrow Windows `path.string()`). Prefer clean modern C++20–C++26 idioms.
 5. **Verification Freshness & Test Depth**
    - Confirm architecture checks, builds, and relevant `ctest` suites ran after the final edit.
-   - Flag tests that only assert trivial mocks or miss the real end-to-end workflow.
+   - Flag tautological tests, tests that re-implement production logic instead of calling it, false passes via default-initialized state, dead repeated assertions, and missing `redo()` or error-path coverage.
 
 ## Response Contract
 
