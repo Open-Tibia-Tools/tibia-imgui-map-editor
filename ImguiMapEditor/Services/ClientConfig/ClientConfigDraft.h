@@ -64,6 +64,11 @@ struct ClientConfigDraft {
     bool user_edited_name = false;
     bool user_edited_desc = false;
 
+    bool dat_sig_valid = true;
+    bool spr_sig_valid = true;
+    std::optional<std::string> pending_invalid_dat_sig;
+    std::optional<std::string> pending_invalid_spr_sig;
+
     AssetSourceOrigin metadata_origin = AssetSourceOrigin::None;
     AssetSourceOrigin sprites_origin = AssetSourceOrigin::None;
     AssetSourceOrigin items_db_origin = AssetSourceOrigin::None;

@@ -1,30 +1,20 @@
 #include "Presentation/Dialogs/ClientConfigurationController.h"
-#include "Services/ClientVersionPersistence.h"
+
+#include <utility>
+
+#include "Services/ClientConfig/ClientReadinessEvaluator.h"
 #include "Services/StoragePaths.h"
-#include <cctype>
-#include <format>
-#include <spdlog/spdlog.h>
-#include <string_view>
 
 namespace MapEditor {
 namespace Presentation {
 
+using Services::ClientConfig::ClientConfigBoolField;
 using Services::ClientConfig::ClientConfigDraft;
-using Services::ClientConfig::normalizeNativePath;
-
-namespace {
-
-std::string trimCopy(std::string_view sv) {
-    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-        sv.remove_prefix(1);
-    }
-    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-        sv.remove_suffix(1);
-    }
-    return std::string(sv);
-}
-
-} // namespace
+using Services::ClientConfig::ClientConfigEditorStatus;
+using Services::ClientConfig::ClientConfigIntField;
+using Services::ClientConfig::ClientConfigTextField;
+using Services::ClientConfig::ClientReadinessEvaluator;
+using Services::ClientConfig::ClientSortColumn;
 
 ClientConfigurationController::~ClientConfigurationController() {
     detector_.shutdown();
@@ -44,7 +34,6 @@ void ClientConfigurationController::open(uint32_t active_client_index,
                                          const Domain::ClientVersion* loaded_snapshot) {
     is_open_ = true;
     validation_error_.clear();
-
     cancelAllAsyncJobs();
 
     active_loaded_index_ = active_client_index;
@@ -52,24 +41,25 @@ void ClientConfigurationController::open(uint32_t active_client_index,
         ? std::optional<Domain::ClientVersion>(*loaded_snapshot)
         : std::nullopt;
 
-    cloneDraftsFromRegistry();
+    draft_store_.cloneFromRegistry(registry_);
 
     reload_required_ = false;
     if (active_loaded_index_ != 0u && loaded_snapshot_.has_value()) {
-        if (const auto* d = getDraft(active_loaded_index_)) {
-            reload_required_ = hasRuntimeRelevantChanges(d->client, *loaded_snapshot_);
+        if (const auto* d = draft_store_.getDraft(active_loaded_index_)) {
+            reload_required_ = ClientReadinessEvaluator::hasRuntimeRelevantChanges(
+                d->client, *loaded_snapshot_);
         }
     }
 
-    if (active_loaded_index_ != 0u && drafts_.contains(active_loaded_index_)) {
+    if (active_loaded_index_ != 0u && draft_store_.contains(active_loaded_index_)) {
         selected_client_index_ = active_loaded_index_;
-    } else if (draft_default_index_ != 0u && drafts_.contains(draft_default_index_)) {
-        selected_client_index_ = draft_default_index_;
+    } else if (draft_store_.defaultIndex() != 0u &&
+               draft_store_.contains(draft_store_.defaultIndex())) {
+        selected_client_index_ = draft_store_.defaultIndex();
     } else {
-        selected_client_index_ = drafts_.empty() ? 0u : drafts_.begin()->first;
+        selected_client_index_ = draft_store_.firstIndex();
     }
 
-    populateVersionData();
     syncFormFromSelected();
 }
 
@@ -78,57 +68,51 @@ void ClientConfigurationController::close() {
     cancelAllAsyncJobs();
 }
 
-void ClientConfigurationController::requestReloadActiveClient() {
-    if (!on_reload_client_) return;
-    const uint32_t target = (active_loaded_index_ != 0u) ? active_loaded_index_ : selected_client_index_;
-    if (target == 0u) return;
-    on_reload_client_(target);
-}
-
-void ClientConfigurationController::cloneDraftsFromRegistry() {
-    drafts_.clear();
-    original_indices_.clear();
-    draft_default_index_ = 0;
-    original_default_index_ = 0;
-    next_draft_index_ = 0;
-
-    if (!registry_) return;
-
-    draft_default_index_ = registry_->getDefaultVersion();
-    original_default_index_ = draft_default_index_;
-
-    for (const auto& [idx, cv] : registry_->getVersionsMap()) {
-        ClientConfigDraft draft;
-        draft.client = cv;
-        draft.client.setIndex(idx);
-        draft.client.setDefault(draft_default_index_ != 0u && idx == draft_default_index_);
-        draft.client.clearDirty();
-        draft.is_dirty = false;
-        draft.is_new = false;
-        initDraftOrigins(draft);
-        refreshDraftReadiness(draft);
-        drafts_.emplace(idx, std::move(draft));
-        original_indices_.insert(idx);
-        if (idx > next_draft_index_) {
-            next_draft_index_ = idx;
+void ClientConfigurationController::processAsync() {
+    if (auto completed = detector_.process()) {
+        if (completed->request_id == active_detection_request_id_) {
+            const uint32_t target_idx = completed->target_client_index;
+            if (auto* draft = draft_store_.findDraftMutable(target_idx)) {
+                form_mapper_.applyDetailedDetectionToDraft(
+                    *draft,
+                    completed->result,
+                    draft_store_,
+                    templates(),
+                    draft->client.getVersion() == 0u,
+                    isClientLockedActive(target_idx));
+                if (target_idx == selected_client_index_) {
+                    syncFormFromSelected();
+                }
+                draft_store_.rebuildFilteredVersions();
+            }
+            detecting_client_index_ = 0;
+            active_detection_request_id_ = 0;
         }
     }
 }
 
-// === Registry & Draft Access ===
+void ClientConfigurationController::requestReloadActiveClient() {
+    if (!on_reload_client_) return;
+    const uint32_t target =
+        (active_loaded_index_ != 0u) ? active_loaded_index_ : selected_client_index_;
+    if (target == 0u) return;
+    on_reload_client_(target);
+}
 
-Services::ClientConfig::ClientConfigEditorStatus
-ClientConfigurationController::status() const {
-    return Services::ClientConfig::ClientConfigEditorStatus{
+// === Read-Only Queries & Status ===
+
+ClientConfigEditorStatus ClientConfigurationController::status() const {
+    const auto* selected = draft_store_.getDraft(selected_client_index_);
+    return ClientConfigEditorStatus{
         .is_open = is_open_,
         .reload_required = reload_required_,
-        .has_dirty = hasDirty(),
-        .dat_sig_valid = dat_sig_valid_,
-        .spr_sig_valid = spr_sig_valid_,
-        .total_draft_count = drafts_.size(),
-        .dirty_draft_count = dirtyDraftCount(),
+        .has_dirty = draft_store_.hasDirty(),
+        .dat_sig_valid = selected ? selected->dat_sig_valid : true,
+        .spr_sig_valid = selected ? selected->spr_sig_valid : true,
+        .total_draft_count = draft_store_.size(),
+        .dirty_draft_count = draft_store_.dirtyDraftCount(),
         .selected_index = selected_client_index_,
-        .default_index = draft_default_index_,
+        .default_index = draft_store_.defaultIndex(),
         .active_loaded_index = active_loaded_index_,
         .detecting_index = detector_.isBusy() ? detecting_client_index_ : 0u,
     };
@@ -139,258 +123,160 @@ const std::vector<Domain::ClientTemplate>& ClientConfigurationController::templa
     return registry_ ? registry_->getTemplates() : kEmpty;
 }
 
-ClientConfigDraft* ClientConfigurationController::findDraftMutable(uint32_t index) {
-    auto it = drafts_.find(index);
-    return it != drafts_.end() ? &it->second : nullptr;
-}
-const ClientConfigDraft* ClientConfigurationController::getDraft(uint32_t index) const {
-    auto it = drafts_.find(index);
-    return it != drafts_.end() ? &it->second : nullptr;
-}
-ClientConfigDraft* ClientConfigurationController::selectedDraftMutable() {
-    return findDraftMutable(selected_client_index_);
+// === Value-Passing Field Commands ===
+
+void ClientConfigurationController::setTextField(ClientConfigTextField field,
+                                                 std::string_view value,
+                                                 bool finalize) {
+    auto* draft = selectedDraftMutable();
+    if (!draft) return;
+    const auto outcome = form_mapper_.applyTextField(
+        *draft,
+        field,
+        value,
+        finalize,
+        isClientLockedActive(selected_client_index_),
+        draft_store_.defaultIndex());
+    if (outcome.needs_list_refresh) {
+        draft_store_.rebuildFilteredVersions();
+    }
 }
 
-size_t ClientConfigurationController::dirtyDraftCount() const {
-    size_t count = 0;
-    for (const auto& [idx, draft] : drafts_) { (void)idx; if (draft.is_dirty || draft.is_new) ++count; }
-    for (uint32_t orig_idx : original_indices_) if (!drafts_.contains(orig_idx)) ++count;
-    return count;
+void ClientConfigurationController::setIntField(ClientConfigIntField field, int value) {
+    auto* draft = selectedDraftMutable();
+    if (!draft) return;
+    const auto outcome = form_mapper_.applyIntField(*draft, field, value, draft_store_.defaultIndex());
+    if (outcome.needs_list_refresh) {
+        draft_store_.rebuildFilteredVersions();
+    }
 }
 
-// === Selection & CRUD ===
+void ClientConfigurationController::setBoolField(ClientConfigBoolField field, bool value) {
+    if (field == ClientConfigBoolField::IsDefault) {
+        setDefaultClient(value ? selected_client_index_ : 0u);
+        return;
+    }
+    if (auto* draft = selectedDraftMutable()) {
+        form_mapper_.applyBoolField(*draft, field, value);
+    }
+}
+
+void ClientConfigurationController::setDataSource(Domain::ItemDataSource data_source) {
+    auto* draft = selectedDraftMutable();
+    if (!draft) return;
+    form_mapper_.applyDataSource(*draft, data_source, draft_store_.defaultIndex());
+    draft_store_.rebuildFilteredVersions();
+}
+
+void ClientConfigurationController::setDatFormat(Domain::DatFormat dat_format) {
+    if (auto* draft = selectedDraftMutable()) {
+        form_mapper_.applyDatFormat(*draft, dat_format);
+    }
+}
+
+void ClientConfigurationController::setOtbmFlag(size_t otbm_raw_index, bool enabled) {
+    if (auto* draft = selectedDraftMutable()) {
+        form_mapper_.applyOtbmFlag(*draft, otbm_raw_index, enabled);
+    }
+}
+
+// === Template & Folder Detection Actions ===
+
+void ClientConfigurationController::applyTemplate(const Domain::ClientTemplate& tpl,
+                                                  bool autofill_identity) {
+    auto* draft = selectedDraftMutable();
+    if (!draft) return;
+    form_mapper_.applyTemplateToDraft(
+        *draft,
+        tpl,
+        draft_store_,
+        autofill_identity,
+        true,
+        isClientLockedActive(selected_client_index_));
+    ClientReadinessEvaluator::refreshDraftReadiness(*draft);
+    syncFormFromSelected();
+    draft_store_.rebuildFilteredVersions();
+}
+
+void ClientConfigurationController::applyClientFolderAndDetect(
+    const std::filesystem::path& folder) {
+    auto* draft = selectedDraftMutable();
+    if (!draft) return;
+    form_mapper_.applyClientFolder(*draft, folder);
+    draft_store_.rebuildFilteredVersions();
+    if (!draft->client.getClientPath().empty()) {
+        triggerAsyncDetection(selected_client_index_);
+    }
+}
+
+// === Selection, Sorting & Draft CRUD ===
 
 void ClientConfigurationController::selectClient(uint32_t index) {
     if (index == selected_client_index_) return;
-    if (index != 0u && !drafts_.contains(index)) return;
+    if (index != 0u && !draft_store_.contains(index)) return;
     selected_client_index_ = index;
     syncFormFromSelected();
 }
 
 void ClientConfigurationController::setDefaultClient(uint32_t index) {
-    if (index != 0u && !drafts_.contains(index)) return;
-    if (draft_default_index_ == index) return;
-
-    draft_default_index_ = index;
-    for (auto& [idx, draft] : drafts_) {
-        const bool should_be_def = (index != 0u && idx == index);
-        if (draft.client.isDefault() != should_be_def) {
-            draft.client.setDefault(should_be_def);
-            draft.is_dirty = true;
-            draft.property_states["default"] = Domain::PropertyVisualState::Pending;
-        }
-    }
-    form_state_.is_default = (selected_client_index_ != 0u &&
-                              draft_default_index_ == selected_client_index_);
+    if (!draft_store_.setDefaultClient(index)) return;
+    form_mapper_.syncDefaultFlag(selected_client_index_ != 0u &&
+                                 draft_store_.defaultIndex() == selected_client_index_);
 }
 
-std::string ClientConfigurationController::makeUniqueName(std::string_view base_name,
-                                                          uint32_t exclude_index) const {
-    std::string candidate = trimCopy(base_name);
-    if (candidate.empty()) candidate = "Tibia Client";
-    if (!isNameDuplicate(candidate, exclude_index)) return candidate;
-
-    for (int n = 2; n < 1000; ++n) {
-        std::string next = std::format("{} ({})", candidate, n);
-        if (!isNameDuplicate(next, exclude_index)) return next;
-    }
-    return candidate;
+void ClientConfigurationController::setSortSpec(ClientSortColumn column, bool ascending) {
+    draft_store_.setSortSpec(column, ascending);
 }
 
 uint32_t ClientConfigurationController::addClient() {
-    const uint32_t new_index = ++next_draft_index_;
-    Domain::ClientVersion cv(new_index, 0u, makeUniqueName("New Client"), 0u);
-    cv.setDataSource(Domain::ItemDataSource::OTB);
-    cv.setDefault(false);
-
-    ClientConfigDraft draft;
-    draft.client = std::move(cv);
-    draft.is_dirty = true;
-    draft.is_new = true;
-    initDraftOrigins(draft);
-    refreshDraftReadiness(draft);
-
-    drafts_.emplace(new_index, std::move(draft));
-    populateVersionData();
+    const uint32_t new_index = draft_store_.addDraft();
     selectClient(new_index);
     return new_index;
 }
 
 uint32_t ClientConfigurationController::duplicateClient(uint32_t from_index) {
-    const auto* src = getDraft(from_index);
-    if (!src) return 0;
-
-    const uint32_t new_index = ++next_draft_index_;
-    ClientConfigDraft copy;
-    copy.client = src->client;
-    copy.client.setIndex(new_index);
-    copy.client.setName(makeUniqueName(src->client.getName() + " (Copy)"));
-    copy.client.setDefault(false);
-    copy.is_dirty = true;
-    copy.is_new = true;
-    copy.metadata_origin = src->metadata_origin;
-    copy.sprites_origin = src->sprites_origin;
-    copy.items_db_origin = src->items_db_origin;
-    copy.items_xml_origin = src->items_xml_origin;
-    copy.data_dir_origin = src->data_dir_origin;
-    refreshDraftReadiness(copy);
-
-    drafts_.emplace(new_index, std::move(copy));
-    populateVersionData();
-    selectClient(new_index);
+    const uint32_t new_index = draft_store_.duplicateDraft(from_index);
+    if (new_index != 0u) {
+        selectClient(new_index);
+    }
     return new_index;
 }
 
 bool ClientConfigurationController::deleteClient(uint32_t index) {
     if (index == 0u || isClientLockedActive(index)) return false;
-    if (!drafts_.contains(index)) return false;
+    if (!draft_store_.deleteDraft(index)) return false;
 
-    drafts_.erase(index);
-    if (draft_default_index_ == index) {
-        draft_default_index_ = 0;
+    if (detecting_client_index_ == index) {
+        cancelAllAsyncJobs();
     }
-
-    populateVersionData();
     if (selected_client_index_ == index) {
-        selected_client_index_ = filtered_versions_.empty() ? 0u : filtered_versions_.front();
+        const auto& filtered = draft_store_.filteredVersions();
+        selected_client_index_ = filtered.empty() ? 0u : filtered.front();
         syncFormFromSelected();
     }
     return true;
 }
 
-// === Persistence, Import & Export (100% TOML) ===
-
-bool ClientConfigurationController::hasDirty() const {
-    if (draft_default_index_ != original_default_index_) return true;
-    if (drafts_.size() != original_indices_.size()) return true;
-    for (uint32_t orig_idx : original_indices_) {
-        if (!drafts_.contains(orig_idx)) return true;
-    }
-    for (const auto& [idx, draft] : drafts_) {
-        (void)idx;
-        if (draft.is_dirty || draft.is_new) return true;
-    }
-    return false;
-}
-
-bool ClientConfigurationController::validateBeforeSave() {
-    validation_error_.clear();
-
-    if (selected_client_index_ != 0u && (!dat_sig_valid_ || !spr_sig_valid_)) {
-        validation_error_ = "DAT and SPR signatures must be valid hexadecimal values (up to 8 hex digits).";
-        return false;
-    }
-
-    std::unordered_set<std::string> seen_names;
-    for (const auto& [idx, draft] : drafts_) {
-        const std::string trimmed_name = trimCopy(draft.client.getName());
-        if (trimmed_name.empty()) {
-            validation_error_ = std::format("Client #{} must have a non-empty name.", idx);
-            return false;
-        }
-        if (!seen_names.insert(trimmed_name).second) {
-            validation_error_ = std::format("Duplicate client name: '{}'. Each client must have a unique name.",
-                                            trimmed_name);
-            return false;
-        }
-        if (draft.client.getVersion() == 0u) {
-            validation_error_ = std::format("Client '{}' must have a valid client version (> 0).",
-                                            trimmed_name);
-            return false;
-        }
-    }
-    return true;
-}
+// === Persistence, Import & Export ===
 
 bool ClientConfigurationController::saveAll() {
+    validation_error_.clear();
     if (!registry_) {
         validation_error_ = "Client registry is unavailable.";
         return false;
     }
-    if (!validateBeforeSave()) return false;
-
-    auto save_path = registry_->getClientsFilePath();
-    if (save_path.empty()) {
-        save_path = Services::StoragePaths::getClientsSavedTomlPath();
-        registry_->setClientsFilePath(save_path);
-    }
-
-    std::map<uint32_t, Domain::ClientVersion> committed;
-    for (const auto& [idx, draft] : drafts_) {
-        Domain::ClientVersion cv = draft.client;
-        cv.setIndex(idx);
-        cv.setName(trimCopy(cv.getName()));
-        if (!cv.getClientPath().empty()) {
-            cv.setClientPath(normalizeNativePath(cv.getClientPath()));
-        }
-        if (!cv.getCustomItemsDbPath().empty()) {
-            const auto& db = cv.getCustomItemsDbPath();
-            if (db.is_relative() && !cv.getClientPath().empty()) {
-                cv.setCustomItemsDbPath(normalizeNativePath(cv.getClientPath() / db));
-            } else {
-                cv.setCustomItemsDbPath(normalizeNativePath(db));
-            }
-        }
-        if (!cv.getCustomItemsXmlPath().empty()) {
-            cv.setCustomItemsXmlPath(normalizeNativePath(cv.getCustomItemsXmlPath()));
-        }
-        cv.setDefault(draft_default_index_ != 0u && idx == draft_default_index_);
-        committed.emplace(idx, std::move(cv));
-    }
-
-    std::string io_err;
-    if (!Services::ClientVersionPersistence::saveToToml(
-            save_path, committed, draft_default_index_, &io_err)) {
-        validation_error_ = io_err.empty()
-            ? std::format("Failed to write client configuration to {}.",
-                          Utils::fromUtf8Path(save_path))
-            : io_err;
-        spdlog::error("ClientConfigurationController::saveAll failed: {}", validation_error_);
+    if (!draft_store_.commitToRegistry(*registry_, validation_error_)) {
         return false;
     }
 
-    // Commit drafts into live registry ONLY after atomic TOML write succeeded
-    std::vector<uint32_t> to_remove;
-    for (const auto& [idx, _] : registry_->getVersionsMap()) {
-        if (!committed.contains(idx)) to_remove.push_back(idx);
-    }
-    for (uint32_t idx : to_remove) registry_->removeClient(idx);
-
-    registry_->setNextIndex(next_draft_index_);
-    for (auto& [idx, cv] : committed) {
-        cv.clearDirty();
-        cv.backup();
-        if (registry_->getVersion(idx)) registry_->updateClient(idx, cv);
-        else registry_->addClient(cv);
-    }
-    registry_->setDefaultVersion(draft_default_index_);
-
-    original_indices_.clear();
-    original_default_index_ = draft_default_index_;
-    for (auto& [idx, draft] : drafts_) {
-        if (const auto it = committed.find(idx); it != committed.end()) {
-            draft.client = it->second;
-        }
-        draft.client.clearDirty();
-        draft.is_dirty = false;
-        draft.is_new = false;
-        for (auto& [k, st] : draft.property_states) {
-            (void)k;
-            if (st == Domain::PropertyVisualState::Pending) st = Domain::PropertyVisualState::Saved;
-        }
-        initDraftOrigins(draft);
-        refreshDraftReadiness(draft);
-        original_indices_.insert(idx);
-    }
-
     if (active_loaded_index_ != 0u && loaded_snapshot_.has_value()) {
-        if (const auto it = committed.find(active_loaded_index_); it != committed.end()) {
-            reload_required_ = hasRuntimeRelevantChanges(it->second, *loaded_snapshot_);
+        if (const auto* d = draft_store_.getDraft(active_loaded_index_)) {
+            reload_required_ = ClientReadinessEvaluator::hasRuntimeRelevantChanges(
+                d->client, *loaded_snapshot_);
         }
     }
 
     syncFormFromSelected();
-    populateVersionData();
     if (on_change_) on_change_();
     return true;
 }
@@ -398,60 +284,71 @@ bool ClientConfigurationController::saveAll() {
 void ClientConfigurationController::discardChanges() {
     cancelAllAsyncJobs();
     validation_error_.clear();
+    draft_store_.cloneFromRegistry(registry_);
 
-    cloneDraftsFromRegistry();
-
-    if (selected_client_index_ != 0u && !drafts_.contains(selected_client_index_)) selected_client_index_ = 0;
+    if (selected_client_index_ != 0u && !draft_store_.contains(selected_client_index_)) {
+        selected_client_index_ = 0u;
+    }
     if (selected_client_index_ == 0u) {
-        if (draft_default_index_ != 0u && drafts_.contains(draft_default_index_)) {
-            selected_client_index_ = draft_default_index_;
-        } else if (!drafts_.empty()) {
-            selected_client_index_ = drafts_.begin()->first;
+        if (draft_store_.defaultIndex() != 0u &&
+            draft_store_.contains(draft_store_.defaultIndex())) {
+            selected_client_index_ = draft_store_.defaultIndex();
+        } else {
+            selected_client_index_ = draft_store_.firstIndex();
         }
     }
-
-    populateVersionData();
     syncFormFromSelected();
 }
 
 bool ClientConfigurationController::exportActiveProfile(const std::filesystem::path& path,
                                                         bool strip_local_paths,
                                                         std::string* out_error) const {
-    const auto* draft = getDraft(selected_client_index_);
-    if (!draft) {
-        if (out_error) *out_error = "No client profile selected.";
-        return false;
-    }
-    return Services::ClientVersionPersistence::exportProfileToToml(
-        path, draft->client, strip_local_paths, out_error);
+    return draft_store_.exportProfile(selected_client_index_, path, strip_local_paths, out_error);
 }
 
 bool ClientConfigurationController::importProfile(const std::filesystem::path& path,
                                                   std::string* out_error) {
     std::string err;
-    auto imported = Services::ClientVersionPersistence::importProfileFromToml(path, &err);
-    if (!imported.has_value()) {
-        validation_error_ = err.empty() ? "Failed to import TOML client profile." : err;
+    const auto new_index = draft_store_.importProfile(path, err);
+    if (!new_index.has_value()) {
+        validation_error_ = err;
         if (out_error) *out_error = validation_error_;
         return false;
     }
-
-    const uint32_t new_index = ++next_draft_index_;
-    imported->setIndex(new_index);
-    imported->setName(makeUniqueName(imported->getName()));
-    imported->setDefault(false);
-
-    ClientConfigDraft draft;
-    draft.client = std::move(*imported);
-    draft.is_dirty = true;
-    draft.is_new = true;
-    initDraftOrigins(draft);
-    refreshDraftReadiness(draft);
-
-    drafts_.emplace(new_index, std::move(draft));
-    populateVersionData();
-    selectClient(new_index);
+    selectClient(*new_index);
     return true;
+}
+
+// === Private Helpers ===
+
+ClientConfigDraft* ClientConfigurationController::selectedDraftMutable() {
+    return draft_store_.findDraftMutable(selected_client_index_);
+}
+
+void ClientConfigurationController::syncFormFromSelected() {
+    form_mapper_.syncFromDraft(draft_store_.getDraft(selected_client_index_),
+                               draft_store_.defaultIndex());
+}
+
+void ClientConfigurationController::cancelAllAsyncJobs() {
+    detector_.cancel();
+    active_detection_request_id_ = 0;
+    detecting_client_index_ = 0;
+}
+
+void ClientConfigurationController::triggerAsyncDetection(uint32_t client_index) {
+    const auto* draft = draft_store_.getDraft(client_index);
+    if (!draft) return;
+
+    Services::AsyncDetectionRequest req{
+        draft->client.getClientPath(),
+        draft->client.getMetadataFile(),
+        draft->client.getSpritesFile(),
+        draft_store_.buildHintSnapshot(templates()),
+        Services::StoragePaths::getBundledDataDir(),
+        client_index};
+    detecting_client_index_ = client_index;
+    active_detection_request_id_ = detector_.submit(std::move(req));
 }
 
 } // namespace Presentation

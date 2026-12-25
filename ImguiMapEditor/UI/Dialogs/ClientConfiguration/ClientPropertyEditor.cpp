@@ -194,18 +194,11 @@ void ClientPropertyEditor::renderIdentitySection(
 
     auto renderSourceBtn = [&](const char* label, Domain::ItemDataSource ds, bool same_line) {
         if (same_line) ImGui::SameLine();
-        const bool active = (current_ds == ds);
-        if (active) {
-            ImGui::PushStyleColor(ImGuiCol_Button, SemanticColors::INFO);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SemanticColors::Lighten(SemanticColors::INFO));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, SemanticColors::Darken(SemanticColors::INFO));
-            ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(SemanticColors::INFO));
-        }
-        if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
-            model.setDataSource(ds);
-        }
-        if (active) {
-            ImGui::PopStyleColor(4);
+        {
+            ScopedAccentButton accent(SemanticColors::INFO, current_ds == ds);
+            if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
+                model.setDataSource(ds);
+            }
         }
         Utils::SetTooltipOnHover(dataSourceTooltip(ds));
     };

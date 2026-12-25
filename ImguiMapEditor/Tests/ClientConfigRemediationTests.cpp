@@ -272,6 +272,68 @@ void testClientConfigControllerDraftsLocksAndReload(const fs::path& tmp) {
     require(reloadRequestedFor == 1u, "requestReloadActiveClient did not invoke callback for index 1");
 }
 
+void testPerDraftHexSignatureValidation(const fs::path& tmp) {
+    ClientVersionRegistry reg;
+    reg.setClientsFilePath(tmp / "sig_validation_clients.toml");
+    ClientVersion c1(1, 1098, "Client 10.98", 57);
+    c1.setDefault(true);
+    ClientVersion c2(2, 860, "Client 8.60", 20);
+    require(reg.addClient(c1) && reg.addClient(c2), "addClient failed");
+
+    ClientConfigurationController ctrl;
+    ctrl.init(&reg, nullptr);
+    ctrl.open();
+    IClientConfigEditorModel& model = ctrl;
+
+    // Enter invalid 9-digit DAT signature on Client 2
+    model.selectClient(2u);
+    require(model.status().dat_sig_valid && model.status().spr_sig_valid,
+            "Client 2 signatures should start valid");
+    model.setTextField(ClientConfigTextField::DatSignature, "123456789", true);
+    require(!model.status().dat_sig_valid && model.status().has_dirty &&
+                model.formState().dat_signature == "123456789",
+            "Invalid 9-digit DAT signature must invalidate Client 2 draft and preserve text");
+
+    // Switching to Client 1 must NOT reset Client 2's invalid state or allow saveAll() bypass
+    model.selectClient(1u);
+    require(model.status().dat_sig_valid && model.status().spr_sig_valid,
+            "Client 1's own signatures must still report valid");
+    require(!model.saveAll() && !model.validationError().empty() &&
+                model.validationError().find("Client 8.60") != std::string::npos,
+            "saveAll() must reject save when another (unselected) draft has an invalid DAT signature");
+
+    // Switching back to Client 2 must restore the invalid flag and raw invalid input text
+    model.selectClient(2u);
+    require(!model.status().dat_sig_valid && model.formState().dat_signature == "123456789",
+            "Switching back to Client 2 must retain dat_sig_valid == false and invalid text");
+
+    // Same cross-client invariant for SPR signature while fixing DAT signature
+    model.setTextField(ClientConfigTextField::DatSignature, "4C2C7993", true);
+    model.setTextField(ClientConfigTextField::SprSignature, "ABCDEF123", true);
+    require(model.status().dat_sig_valid && !model.status().spr_sig_valid &&
+                model.formState().spr_signature == "ABCDEF123",
+            "Invalid 9-digit SPR signature must invalidate Client 2 draft and preserve text");
+
+    model.selectClient(1u);
+    require(!model.saveAll() && !model.validationError().empty() &&
+                model.validationError().find("Client 8.60") != std::string::npos,
+            "saveAll() must reject save when another draft has an invalid SPR signature");
+
+    model.selectClient(2u);
+    require(model.status().dat_sig_valid && !model.status().spr_sig_valid &&
+                model.formState().spr_signature == "ABCDEF123",
+            "Switching back to Client 2 must retain spr_sig_valid == false and invalid text");
+
+    // Fixing SPR signature clears invalid state and allows saveAll() to succeed
+    model.setTextField(ClientConfigTextField::SprSignature, "4C220594", true);
+    require(model.status().dat_sig_valid && model.status().spr_sig_valid &&
+                model.saveAll(),
+            "saveAll() must succeed after fixing invalid signature: " + model.validationError());
+    require(reg.getVersion(2u)->getDatSignature() == 0x4C2C7993u &&
+                reg.getVersion(2u)->getSprSignature() == 0x4C220594u,
+            "Committed registry must contain updated Client 2 DAT/SPR signatures");
+}
+
 void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
     const fs::path client860 = tmp / "inline_860_client";
     writeGen5NonExtendedDat(client860 / "Tibia.dat", 0x4C2C7993u);
@@ -516,6 +578,7 @@ int main() {
         testOtfiAndAssetDetector(tmp.path);
         testAsyncDetectorAndDryRun(tmp.path);
         testClientConfigControllerDraftsLocksAndReload(tmp.path);
+        testPerDraftHexSignatureValidation(tmp.path);
         testInlineAddAndCompanionOrigins(tmp.path);
         testStartupV5ZeroAutoMatchAndCachedRows(tmp.path);
         testStartupUiHelpers();

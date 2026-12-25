@@ -301,6 +301,9 @@ set(SERVICES_SOURCES
     Services/BrushSettingsPersistence.cpp
     Services/ClientVersionRegistry.cpp
     Services/ClientVersionPersistence.cpp
+    Services/ClientConfig/ClientReadinessEvaluator.cpp
+    Services/ClientConfig/ClientDraftStore.cpp
+    Services/ClientConfig/ClientFormMapper.cpp
     Services/ClientSignatureDetector.cpp
     Services/ClientAssetDetector.cpp
     Services/ClientAssetDetectorOps.cpp
@@ -582,9 +585,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ImportMonstersController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
-    Presentation/Dialogs/ClientConfigurationAsync.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
-    Presentation/Dialogs/ClientConfigurationSync.cpp
 )
 
 set(BRUSHES_SOURCES
