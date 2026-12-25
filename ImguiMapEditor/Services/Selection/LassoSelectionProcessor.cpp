@@ -1,7 +1,8 @@
 #include "Services/Selection/LassoSelectionProcessor.h"
 
 #include "Core/Config.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Services/Selection/FloorScopeHelper.h"
@@ -228,20 +229,20 @@ bool LassoSelectionProcessor::doesTileIntersectPolygon(
 }
 
 void LassoSelectionProcessor::process(
-    Core::IEditorSessionView *session,
+    Core::IMapDocumentView *document, Core::ISessionHistoryView *history,
     const Domain::ICoordinateTransformer &camera,
     const Domain::SelectionSettings *selection_settings,
     std::span<const glm::vec2> polygon_points, SelectionMode mode,
     const Services::ViewSettings *view_settings,
     const Services::ClientDataService *client_data) {
-  if (!session || !session->getMap()) {
+  if (!document || !history || !document->getMap()) {
     return;
   }
   const Services::ViewSettings *effective_view =
-      view_settings ? view_settings : session->getViewSettings();
+      view_settings ? view_settings : document->getViewSettings();
   const Services::ClientDataService *effective_client =
-      client_data ? client_data : session->getClientData();
-  process(session->getMap(), session->getSelectionService(), camera,
+      client_data ? client_data : document->getClientData();
+  process(document->getMap(), history->getSelectionService(), camera,
           selection_settings, polygon_points, mode, effective_view,
           effective_client);
 }

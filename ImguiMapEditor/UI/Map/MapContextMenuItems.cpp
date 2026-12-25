@@ -1,8 +1,9 @@
 #include "MapContextMenu.h"
 
 #include "Brushes/Core/IBrush.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
 #include "Core/INotificationSink.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -10,10 +11,8 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Domain/MapInstance.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Services/ClipboardService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Utils/BrushPreviewResolver.h"
@@ -32,17 +31,19 @@
 
 namespace MapEditor::UI {
 
-void MapContextMenu::renderItemActions(Core::IEditorSessionView *session) {
+void MapContextMenu::renderItemActions(
+    Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history) {
   if (!has_single_selection_context_ || !current_tile_) {
     return;
   }
 
   const auto *active_item = getActiveItem(
-      current_tile_, getTopSelectedItem(session, current_tile_, position_));
+      current_tile_, getTopSelectedItem(history, current_tile_, position_));
   const auto *selected_item = selected_item_ ? selected_item_ : active_item;
   Domain::Item *mutable_selected_item =
-      getMutableActiveItem(session, position_, selected_item);
-  const auto *client_data = session ? session->getClientData() : nullptr;
+      getMutableActiveItem(document, position_, selected_item);
+  const auto *client_data = document ? document->getClientData() : nullptr;
   const auto *selected_type = selected_item ? (selected_item->getType() ? selected_item->getType() : (client_data ? client_data->getItemTypeByServerId(selected_item->getServerId()) : nullptr)) : nullptr;
   const bool can_rotate =
       selected_item &&
@@ -91,13 +92,13 @@ void MapContextMenu::renderItemActions(Core::IEditorSessionView *session) {
     if (!rotated && mutable_selected_item && selected_type &&
         selected_type->rotateTo != 0) {
       mutable_selected_item->setServerId(selected_type->rotateTo);
-      if (session && session->getMap()) {
-        if (auto *tile = session->getMap()->getTile(position_)) {
+      if (document && document->getMap()) {
+        if (auto *tile = document->getMap()->getTile(position_)) {
           tile->markDirty();
         }
       }
-      if (session) {
-        session->setModified(true);
+      if (document) {
+        document->setModified(true);
       }
     }
   }
@@ -147,8 +148,8 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
 
 } // namespace
 
-void MapContextMenu::renderGroundBrushSubmenu(const char *label,
-                                              Core::IEditorSessionView *session) {
+void MapContextMenu::renderGroundBrushSubmenu(
+    const char *label, const Core::IMapDocumentView *document) {
   if (!ImGui::BeginMenu(label)) {
     return;
   }
@@ -174,7 +175,7 @@ void MapContextMenu::renderGroundBrushSubmenu(const char *label,
     maxRowWidth = std::max(maxRowWidth, w);
   }
 
-  auto *client_data = session ? session->getClientData() : nullptr;
+  auto *client_data = document ? document->getClientData() : nullptr;
   ImDrawList *dl = ImGui::GetWindowDrawList();
   for (size_t idx = 0; idx < ground_candidates_.size(); ++idx) {
     const auto &cand = ground_candidates_[idx];
@@ -229,7 +230,8 @@ void MapContextMenu::renderGroundBrushSubmenu(const char *label,
 }
 
 void MapContextMenu::renderBrushSelectionActions(
-    Core::IEditorSessionView *session) {
+    const Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history) {
   const bool callbacks_ready = static_cast<bool>(select_brush_callback_) &&
                                static_cast<bool>(can_select_brush_callback_);
   if (!callbacks_ready || !current_tile_ || !has_single_selection_context_) {
@@ -258,14 +260,15 @@ void MapContextMenu::renderBrushSelectionActions(
       BrushOption{ICON_FA_RIGHT_FROM_BRACKET " Select House Exit", BrushPickMode::HouseExit},
   };
 
-  const auto brush_context = buildBrushMenuContext(session, current_tile_, position_);
+  const auto brush_context =
+      buildBrushMenuContext(document, history, current_tile_, position_);
 
   const bool use_ground_candidates =
       static_cast<bool>(get_ground_brush_candidates_callback_) &&
       static_cast<bool>(select_specific_brush_callback_);
   if (use_ground_candidates) {
     const uint32_t map_rev =
-        (session && session->getMap()) ? session->getMap()->getRevision() : 0u;
+        (document && document->getMap()) ? document->getMap()->getRevision() : 0u;
     if (!ground_candidates_valid_ || ground_candidates_pos_ != position_ ||
         ground_candidates_tile_ != current_tile_ ||
         ground_candidates_item_ != brush_context.active_item ||
@@ -319,7 +322,7 @@ void MapContextMenu::renderBrushSelectionActions(
           }
         }
       } else {
-        renderGroundBrushSubmenu(option.label, session);
+        renderGroundBrushSubmenu(option.label, document);
       }
       continue;
     }

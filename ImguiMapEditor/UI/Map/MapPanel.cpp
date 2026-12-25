@@ -59,6 +59,12 @@ void MapPanel::resetInputState() {
   input_.reset(input_controller_, session_);
 }
 
+void MapPanel::syncToolShortcuts(bool is_hovered, bool is_focused,
+                                 bool any_popup_open) {
+  input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
+                           is_focused, any_popup_open);
+}
+
 void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
   const bool session_changed = (session_ != session);
   if (session_changed) {

@@ -1,7 +1,7 @@
 #include "MapPanelInput.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/ISessionPasteView.h"
 #include "Core/INotificationSink.h"
 #include "Domain/SelectionSettings.h"
 #include <imgui.h>
@@ -10,13 +10,13 @@ namespace MapEditor {
 namespace UI {
 
 void MapPanelInput::syncToolShortcuts(
-    Core::IEditorSessionView *session,
+    const Core::ISessionPasteView *paste_view,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, bool any_popup_open) {
   const bool pressToHold =
       selection_settings && selection_settings->tool_shortcuts_press_to_hold;
   const ImGuiIO &io = ImGui::GetIO();
-  const bool isPasting = session && session->isPasting();
+  const bool isPasting = paste_view && paste_view->isPasting();
 
   auto endHold = [this]() {
     if (mode_coordinator_) {

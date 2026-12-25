@@ -164,10 +164,12 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
 
     // PROTO and OTBM 0..4 isolated draft round-trip
     const auto* d2 = ctrl.getSelectedDraft();
-    const auto ed = ctrl.getEditableBuffers();
-    require(d2 != nullptr && d2->client.getDataSource() == ItemDataSource::Protobuf && *ed.isDefault,
-            "Selected draft must preserve Protobuf and isDefault=true");
-    for (int i = 0; i < 5; ++i) require(ed.otbmFlags[i], "Selected buffer OTBM 0..4 flags mismatch");
+    const auto& form = ctrl.formState();
+    require(d2 != nullptr && d2->client.getDataSource() == ItemDataSource::Protobuf && form.is_default,
+            "Selected draft must preserve Protobuf and is_default=true");
+    for (size_t i = 0; i < form.otbm_flags.size(); ++i) {
+        require(form.otbm_flags[i], "Selected form OTBM 0..4 flags mismatch");
+    }
 
     ctrl.setSelectedOtbmFlag(1, false);
     ctrl.setSelectedOtbmFlag(3, false);

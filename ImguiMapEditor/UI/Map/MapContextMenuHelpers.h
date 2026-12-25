@@ -1,8 +1,9 @@
 #pragma once
 
 #include "MapContextMenu.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
 #include "Core/INotificationSink.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -10,8 +11,6 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Domain/MapInstance.h"
-#include "Services/ClipboardService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -38,18 +37,20 @@ inline const Domain::Item *getTopItem(const Domain::Tile *tile) {
   return tile->getGround();
 }
 
-inline const Domain::Item *getSelectedContextItem(Core::IEditorSessionView *session,
-                                           const Domain::Position &position) {
-  if (!session || !session->getMap()) {
+inline const Domain::Item *getSelectedContextItem(
+    const Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history,
+    const Domain::Position &position) {
+  if (!document || !history || !document->getMap()) {
     return nullptr;
   }
 
-  const Domain::Tile *tile = session->getMap()->getTile(position);
+  const Domain::Tile *tile = document->getMap()->getTile(position);
   if (!tile) {
     return nullptr;
   }
 
-  const auto &selection = session->getSelectionService();
+  const auto &selection = history->getSelectionService();
   const auto entries = selection.getEntriesAt(position);
   if (entries.size() != 1) {
     return nullptr;
@@ -77,14 +78,14 @@ inline const Domain::Item *getActiveItem(const Domain::Tile *tile,
   return getTopItem(tile);
 }
 
-inline const Domain::Item *getTopSelectedItem(Core::IEditorSessionView *session,
-                                       const Domain::Tile *tile,
-                                       const Domain::Position &position) {
-  if (!session || !tile) {
+inline const Domain::Item *getTopSelectedItem(
+    const Core::ISessionHistoryView *history, const Domain::Tile *tile,
+    const Domain::Position &position) {
+  if (!history || !tile) {
     return nullptr;
   }
 
-  const auto &selection = session->getSelectionService();
+  const auto &selection = history->getSelectionService();
   if (!selection.hasSelectionAt(position)) {
     return nullptr;
   }
@@ -114,13 +115,14 @@ enum class SelectionContextType : uint8_t {
   Multiple,
 };
 
-inline SelectionContextType getSelectionContextType(Core::IEditorSessionView *session,
-                                             const Domain::Position &position) {
-  if (!session) {
+inline SelectionContextType getSelectionContextType(
+    const Core::ISessionHistoryView *history,
+    const Domain::Position &position) {
+  if (!history) {
     return SelectionContextType::None;
   }
 
-  const auto entries = session->getSelectionService().getEntriesAt(position);
+  const auto entries = history->getSelectionService().getEntriesAt(position);
   if (entries.empty()) {
     return SelectionContextType::None;
   }
@@ -151,18 +153,19 @@ struct BrushMenuContext {
   SelectionContextType selection_type = SelectionContextType::None;
 };
 
-inline BrushMenuContext buildBrushMenuContext(Core::IEditorSessionView *session,
-                                       const Domain::Tile *tile,
-                                       const Domain::Position &position) {
-  const auto *selectedItem = getSelectedContextItem(session, position);
-  const auto *topSelectedItem = getTopSelectedItem(session, tile, position);
+inline BrushMenuContext buildBrushMenuContext(
+    const Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history, const Domain::Tile *tile,
+    const Domain::Position &position) {
+  const auto *selectedItem = getSelectedContextItem(document, history, position);
+  const auto *topSelectedItem = getTopSelectedItem(history, tile, position);
   return {.tile = tile,
           .selected_item = selectedItem,
           .top_selected_item = topSelectedItem,
           .active_item = getActiveItem(tile, topSelectedItem ? topSelectedItem
                                                              : selectedItem),
           .ground_item = tile ? tile->getGround() : nullptr,
-          .selection_type = getSelectionContextType(session, position)};
+          .selection_type = getSelectionContextType(history, position)};
 }
 
 inline const Domain::Item *getPreferredBrushItem(BrushPickMode mode,
@@ -240,15 +243,15 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
   return false;
 }
 
-inline Domain::Item *getMutableActiveItem(Core::IEditorSessionView *session,
+inline Domain::Item *getMutableActiveItem(Core::IMapDocumentView *document,
                                    const Domain::Position &position,
                                    const Domain::Item *preferred_item,
                                    bool fallback_to_top = false) {
-  if (!session || !session->getMap()) {
+  if (!document || !document->getMap()) {
     return nullptr;
   }
 
-  auto *tile = session->getMap()->getTile(position);
+  auto *tile = document->getMap()->getTile(position);
   if (!tile) {
     return nullptr;
   }

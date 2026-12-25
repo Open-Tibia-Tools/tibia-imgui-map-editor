@@ -106,9 +106,9 @@ MapInputController::MapInputController(Domain::SelectionSettings &settings,
 MapInputController::~MapInputController() = default;
 
 void MapInputController::ensureCorrectStrategy(
-    const Core::IEditorSessionView *session) {
+    const Core::IMapDocumentView *document) {
   auto *effective_client =
-      client_data_ ? client_data_ : (session ? session->getClientData() : nullptr);
+      client_data_ ? client_data_ : (document ? document->getClientData() : nullptr);
   const bool want_pixel_perfect =
       settings_.use_pixel_perfect && (effective_client != nullptr);
   if (!current_strategy_ || want_pixel_perfect != strategy_is_pixel_perfect_ ||
@@ -134,7 +134,7 @@ void MapInputController::setSpriteManager(Services::SpriteManager *sprite_manage
 }
 SelectionPickContext MapInputController::buildPickContext(
     const Domain::Position &pos, float zoom, int64_t anim_time_ms,
-    bool allow_lazy_decode, const Core::IEditorSessionView *session) const {
+    bool allow_lazy_decode, const Core::IMapDocumentView *document) const {
   SelectionPickContext ctx{};
   ctx.view_settings = view_settings_;
   ctx.selection_settings = &settings_;
@@ -144,7 +144,7 @@ SelectionPickContext MapInputController::buildPickContext(
   ctx.anim_time_ms = (anim_time_ms != 0) ? anim_time_ms : last_item_anim_ms_;
   ctx.anim_creature_ms = (anim_time_ms != 0) ? anim_time_ms : last_creature_anim_ms_;
   ctx.allow_lazy_decode = allow_lazy_decode;
-  ctx.map_mutation_epoch = session ? session->getMapMutationEpoch() : 0;
+  ctx.map_mutation_epoch = document ? document->getMapMutationEpoch() : 0;
   return ctx;
 }
 
@@ -360,14 +360,14 @@ size_t MapInputController::onMagicWandClick(
 }
 MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
     const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
-    int64_t anim_time_ms, const Core::IEditorSessionView *session,
+    int64_t anim_time_ms, const Core::IMapDocumentView *document,
     const SelectionPickContext &pick_ctx) const {
   const auto *vs = pick_ctx.view_settings;
   PickCacheBaseKey key{};
   key.valid = true;
-  key.session = session;
-  key.map = session->getMap();
-  key.client_data = client_data_ ? client_data_ : session->getClientData();
+  key.document = document;
+  key.map = document->getMap();
+  key.client_data = client_data_ ? client_data_ : document->getClientData();
   key.map_epoch = pick_ctx.map_mutation_epoch;
   key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
   key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
@@ -433,12 +433,12 @@ void MapInputController::updateMagicWandPreview(
   wand_call_cache_key_ = key;
 }
 
-void MapInputController::cancelActiveDrag(Core::IEditorSessionView *session) {
+void MapInputController::cancelActiveDrag(Core::ISessionUiState *ui_state) {
   if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->cancelStroke(); }
-  if (is_dragging_) { is_dragging_ = false; if (session) session->getPreviewService().clearPreview(); }
+  if (is_dragging_) { is_dragging_ = false; if (ui_state) ui_state->getPreviewService().clearPreview(); }
 }
-void MapInputController::resetInputState(Core::IEditorSessionView *session) {
-  cancelActiveDrag(session);
+void MapInputController::resetInputState(Core::ISessionUiState *ui_state) {
+  cancelActiveDrag(ui_state);
   show_context_menu_ = false;
   hover_target_ = HoverTargetInfo::invalid();
   hover_cache_key_.valid = false;
@@ -446,33 +446,33 @@ void MapInputController::resetInputState(Core::IEditorSessionView *session) {
   clearBucketPreview();
 }
 void MapInputController::updateHoverTarget(const Domain::Position &pos, const glm::vec2 &pixel_offset,
-                                           Core::IEditorSessionView *session, float zoom, int64_t anim_time_ms) {
-  if (!session || !session->getMap() || !settings_.hover_highlight ||
+                                           const Core::IMapDocumentView *document, float zoom, int64_t anim_time_ms) {
+  if (!document || !document->getMap() || !settings_.hover_highlight ||
       (brush_controller_ && brush_controller_->hasBrush()) || is_dragging_ ||
       is_brush_dragging_) {
     clearHoverTarget();
     return;
   }
-  ensureCorrectStrategy(session);
-  const auto pick_ctx = buildPickContext(pos, zoom, anim_time_ms, false, session);
+  ensureCorrectStrategy(document);
+  const auto pick_ctx = buildPickContext(pos, zoom, anim_time_ms, false, document);
   const PickCacheBaseKey key =
-      buildPickCacheBaseKey(pos, pixel_offset, zoom, anim_time_ms, session, pick_ctx);
+      buildPickCacheBaseKey(pos, pixel_offset, zoom, anim_time_ms, document, pick_ctx);
   if (hover_cache_key_ == key) {
     return;
   }
-  hover_target_ = current_strategy_->pickHoverTarget(session->getMap(), pos, pixel_offset, pick_ctx);
+  hover_target_ = current_strategy_->pickHoverTarget(document->getMap(), pos, pixel_offset, pick_ctx);
   hover_cache_key_ = key;
 }
 uint16_t MapInputController::pickPixelPerfectHoveredItemId(
     const Domain::Position &pos, const glm::vec2 &pixel_offset,
-    Core::IEditorSessionView *session, float zoom, int64_t anim_time_ms) {
-  if (!settings_.use_pixel_perfect || !session || !session->getMap()) {
+    const Core::IMapDocumentView *document, float zoom, int64_t anim_time_ms) {
+  if (!settings_.use_pixel_perfect || !document || !document->getMap()) {
     return 0;
   }
-  ensureCorrectStrategy(session);
+  ensureCorrectStrategy(document);
   const SelectionEntry entry = current_strategy_->selectAt(
-      session->getMap(), pos, pixel_offset,
-      buildPickContext(pos, zoom, anim_time_ms, false, session));
+      document->getMap(), pos, pixel_offset,
+      buildPickContext(pos, zoom, anim_time_ms, false, document));
   if (!entry.isValid() || entry.getType() != EntityType::Item ||
       entry.getPosition() != pos) {
     return 0;

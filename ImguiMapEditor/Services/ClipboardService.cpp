@@ -3,7 +3,9 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
+#include "Core/ISessionPasteView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -112,8 +114,9 @@ bool hasCutBorderizableContent(
 ClipboardService::ClipboardService(Domain::CopyBuffer &buffer)
     : buffer_(buffer) {}
 
-size_t ClipboardService::copy(const Core::IEditorSessionView &session) {
-  return copy(session.getMap(), session.getSelectionService());
+size_t ClipboardService::copy(const Core::IMapDocumentView &document,
+                              const Core::ISessionHistoryView &history) {
+  return copy(document.getMap(), history.getSelectionService());
 }
 
 size_t ClipboardService::copy(
@@ -218,36 +221,36 @@ size_t ClipboardService::copy(
 }
 
 size_t ClipboardService::cut(
-    Core::IEditorSessionView &session,
+    Core::IMapDocumentView &document, Core::ISessionHistoryView &history,
     std::vector<Domain::Position> *out_affected_tiles) {
   std::vector<Domain::Position> local_affected;
   std::vector<Domain::Position> *affected_ptr =
       out_affected_tiles ? out_affected_tiles : &local_affected;
 
-  auto *map = session.getMap();
-  auto &selection = session.getSelectionService();
-  auto *bs = session.getBrushSystem();
+  auto *map = document.getMap();
+  auto &selection = history.getSelectionService();
+  auto *bs = document.getBrushSystem();
   CutOptions opts{};
   if (map && bs && bs->getSettingsService().getAutoBorder()) {
     opts.borderize_cut = true;
     opts.brush_registry = &bs->getRegistry();
-    const auto *client = session.getClientData()
-                             ? session.getClientData()
+    const auto *client = document.getClientData()
+                             ? document.getClientData()
                              : bs->getRegistry().getClientDataService();
     const bool selection_has_ground =
         AppLogic::SelectionActions::selectionHasGround(*map, selection, client);
     opts.on_borderize_tiles = AppLogic::SelectionActions::makeBorderizeCallback(
-        *map, *bs, &session.getHistoryManager(), affected_ptr,
+        *map, *bs, &history.getHistoryManager(), affected_ptr,
         selection_has_ground);
   }
 
   const size_t count =
-      cut(map, selection, &session.getHistoryManager(), affected_ptr, opts);
+      cut(map, selection, &history.getHistoryManager(), affected_ptr, opts);
   if (count > 0) {
     if (!affected_ptr->empty()) {
-      session.notifyTilesMutated(*affected_ptr);
+      document.notifyTilesMutated(*affected_ptr);
     } else {
-      session.setModified(true);
+      document.setModified(true);
     }
   }
   return count;
@@ -380,13 +383,13 @@ size_t ClipboardService::cut(
   return copied_count;
 }
 
-size_t ClipboardService::paste(Core::IEditorSessionView &session,
+size_t ClipboardService::paste(Core::ISessionPasteView &paste_view,
                                const Domain::Position & /*target_pos*/) {
   if (buffer_.empty()) {
     return 0;
   }
 
-  session.startPaste(buffer_.getTiles(), false, buffer_.getZonePayload());
+  paste_view.startPaste(buffer_.getTiles(), false, buffer_.getZonePayload());
   return buffer_.size();
 }
 

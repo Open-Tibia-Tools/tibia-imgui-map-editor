@@ -3,8 +3,10 @@
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/PathUtf8.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cfloat>
 #include <filesystem>
@@ -37,7 +39,8 @@ std::string sanitizeFilename(const std::string& raw) {
 } // namespace
 
 void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEditorModel& model) {
-    if (!model.isOpen()) return;
+    const auto st = model.status();
+    if (!st.is_open) return;
 
     const bool was_popup_open = ImGui::IsPopupOpen(kMainModalId);
     if (!was_popup_open) {
@@ -56,7 +59,7 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
     bool modal_open = true;
     if (!ImGui::BeginPopupModal(kMainModalId, &modal_open, ImGuiWindowFlags_NoSavedSettings)) {
         if (was_popup_open && !modal_open) {
-            if (model.hasDirty()) {
+            if (st.has_dirty) {
                 reopen_unsaved_next_frame_ = true;
                 ImGui::OpenPopup(kMainModalId);
             } else {
@@ -78,7 +81,7 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
 
     if (allow_shortcuts && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-        if (model.hasDirty()) {
+        if (st.has_dirty) {
             pending_unsaved_changes_ = true;
         } else {
             model.close();
@@ -94,7 +97,7 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
         }
     }
 
-    if (model.isReloadRequired()) {
+    if (model.status().reload_required) {
         renderReloadBanner(model);
         ImGui::Spacing();
     }
@@ -113,10 +116,11 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
     }
     if (list_actions.request_import) {
         NFD::UniquePath out_path;
-        nfdfilteritem_t filters[1] = {{"Client Profile (TOML)", "toml"}};
-        if (NFD::OpenDialog(out_path, filters, 1) == NFD_OKAY) {
+        constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
+        if (NFD::OpenDialog(out_path, filters.data(),
+                            static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
             std::string err;
-            if (model.importProfile(std::filesystem::path(out_path.get()), &err)) {
+            if (model.importProfile(MapEditor::Utils::toUtf8Path(out_path.get()), &err)) {
                 status_notice_ = "Imported profile (unsaved draft).";
                 status_notice_is_error_ = false;
                 list_panel_.requestScrollToSelected();
@@ -164,7 +168,7 @@ void ClientConfigurationDialog::render(Services::ClientConfig::IClientConfigEdit
 
     renderRootSubModals(model);
 
-    if (!model.isOpen()) ImGui::CloseCurrentPopup();
+    if (!model.status().is_open) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -187,7 +191,7 @@ void ClientConfigurationDialog::renderReloadBanner(
     {
         ScopedAccentButton accent(SemanticColors::WARNING);
         if (ImGui::Button(btn_label, ImVec2(btn_w, 0.0f))) {
-            if (!model.hasDirty() || model.saveAll()) model.requestReloadActiveClient();
+            if (!model.status().has_dirty || model.saveAll()) model.requestReloadActiveClient();
             else pending_validation_error_ = true;
         }
     }
@@ -201,7 +205,7 @@ void ClientConfigurationDialog::renderFooter(
     ImGui::Separator();
     ImGui::Spacing();
 
-    const bool dirty = model.hasDirty();
+    const bool dirty = model.status().has_dirty;
     if (dirty && !status_notice_is_error_ && status_notice_ == "Saved.") {
         status_notice_.clear();
     }
@@ -360,7 +364,8 @@ void ClientConfigurationDialog::renderRootSubModals(
         ImGui::EndDisabled();
         if (!valid_ver) Utils::SetTooltipOnHover("Enter a positive version number", ImGuiHoveredFlags_AllowWhenDisabled);
         if ((ok_clicked || submitted_enter) && valid_ver) {
-            model.setSelectedCustomVersion(static_cast<uint32_t>(custom_version_input_));
+            model.mutableFormState().version = static_cast<uint32_t>(custom_version_input_);
+            model.commitFormField(Services::ClientConfig::ClientConfigFormField::CustomVersion);
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
@@ -384,12 +389,14 @@ void ClientConfigurationDialog::renderRootSubModals(
             ScopedAccentButton accent(SemanticColors::INFO);
             if (ImGui::Button(ICON_FA_FILE_EXPORT " Export", ImVec2(110.0f, 0.0f))) {
                 NFD::UniquePath out_path;
-                nfdfilteritem_t filters[1] = {{"Client Profile (TOML)", "toml"}};
+                constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
                 const std::string def_name = sanitizeFilename(prof_name) + ".toml";
-                if (NFD::SaveDialog(out_path, filters, 1, nullptr, def_name.c_str()) == NFD_OKAY) {
+                if (NFD::SaveDialog(out_path, filters.data(),
+                                    static_cast<nfdfiltersize_t>(filters.size()),
+                                    nullptr, def_name.c_str()) == NFD_OKAY) {
                     std::string err;
                     if (model.exportActiveProfile(
-                            std::filesystem::path(out_path.get()), export_strip_local_paths_, &err)) {
+                            MapEditor::Utils::toUtf8Path(out_path.get()), export_strip_local_paths_, &err)) {
                         status_notice_ = "Exported profile to TOML.";
                         status_notice_is_error_ = false;
                     } else {

@@ -429,7 +429,7 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
     ClientConfigurationController ctrl;
     ctrl.init(&registry, nullptr);
     ctrl.open();
-    require(ctrl.selectedIndex() == 1u && *ctrl.getEditableBuffers().isDefault,
+    require(ctrl.selectedIndex() == 1u && ctrl.formState().is_default,
             "Controller should open on default client 1");
 
     ctrl.setDefaultClient(2u);
@@ -440,7 +440,7 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
             "setDefaultClient must mark both old and new default drafts dirty");
     require(registry.getDefaultVersion() == 1u,
             "Live registry default must remain untouched before saveAll()");
-    require(!*ctrl.getEditableBuffers().isDefault, "Active client 1 buffer isDefault must update to false");
+    require(!ctrl.formState().is_default, "Active client 1 form is_default must update to false");
 
     ctrl.discardChanges();
     require(ctrl.defaultClientIndex() == 1u && registry.getDefaultVersion() == 1u,
@@ -448,7 +448,7 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
     require(ctrl.getDraft(1u)->client.isDefault() && !ctrl.getDraft(2u)->client.isDefault(),
             "discardChanges must restore draft isDefault back to 1");
     require(!ctrl.hasDirty(), "discardChanges must clear dirty flags");
-    require(*ctrl.getEditableBuffers().isDefault, "discardChanges must refresh active client buffer isDefault");
+    require(ctrl.formState().is_default, "discardChanges must refresh active client form is_default");
 
     ctrl.selectClient(2u);
     ctrl.setDefaultClient(2u);

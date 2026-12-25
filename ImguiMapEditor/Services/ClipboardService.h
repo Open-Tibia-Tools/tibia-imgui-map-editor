@@ -1,5 +1,9 @@
 #pragma once
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
+#include "Core/ISessionPasteView.h"
 #include "Domain/CopyBuffer.h"
+#include <concepts>
 #include <functional>
 #include <vector>
 
@@ -17,10 +21,6 @@ class HistoryManager;
 
 namespace MapEditor::Services::Selection {
 class SelectionService;
-}
-
-namespace MapEditor::Core {
-class IEditorSessionView;
 }
 
 namespace MapEditor::Services {
@@ -52,28 +52,49 @@ public:
 
   explicit ClipboardService(Domain::CopyBuffer &buffer);
 
-  // === Session-Level API ===
+  // === Narrow Role-Interface API ===
 
   /**
-   * Copy selected entities from session to buffer.
+   * Copy selected entities from document + selection views to buffer.
    * @return Number of tiles copied
    */
-  size_t copy(const Core::IEditorSessionView &session);
+  size_t copy(const Core::IMapDocumentView &document,
+              const Core::ISessionHistoryView &history);
 
   /**
    * Cut selected entities (copy + undoable delete from map).
-   * Records a full HistoryManager operation via session.getHistoryManager().
+   * Records a full HistoryManager operation via history.getHistoryManager().
    * @return Number of tiles cut
    */
-  size_t cut(Core::IEditorSessionView &session,
+  size_t cut(Core::IMapDocumentView &document,
+             Core::ISessionHistoryView &history,
              std::vector<Domain::Position> *out_affected_tiles = nullptr);
 
   /**
    * Start interactive paste preview mode in session.
    * @return Number of tiles in clipboard
    */
-  size_t paste(Core::IEditorSessionView &session,
-               const Domain::Position &target_pos);
+  size_t paste(Core::ISessionPasteView &paste_view,
+               const Domain::Position &target_pos = {});
+
+  // Convenience overloads for composite session types implementing both roles.
+  template <typename Session>
+    requires std::derived_from<Session, Core::IMapDocumentView> &&
+             std::derived_from<Session, Core::ISessionHistoryView>
+  size_t copy(const Session &session) {
+    return copy(static_cast<const Core::IMapDocumentView &>(session),
+                static_cast<const Core::ISessionHistoryView &>(session));
+  }
+
+  template <typename Session>
+    requires std::derived_from<Session, Core::IMapDocumentView> &&
+             std::derived_from<Session, Core::ISessionHistoryView>
+  size_t cut(Session &session,
+             std::vector<Domain::Position> *out_affected_tiles = nullptr) {
+    return cut(static_cast<Core::IMapDocumentView &>(session),
+               static_cast<Core::ISessionHistoryView &>(session),
+               out_affected_tiles);
+  }
 
   // === Pure Service-Level API (for direct callers & headless tests) ===
 

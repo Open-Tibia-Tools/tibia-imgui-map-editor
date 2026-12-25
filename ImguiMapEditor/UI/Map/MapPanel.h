@@ -109,10 +109,7 @@ public:
     return input_.hasActiveInteraction();
   }
   void syncToolShortcuts(bool is_hovered, bool is_focused,
-                         bool any_popup_open) {
-    input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
-                             is_focused, any_popup_open);
-  }
+                         bool any_popup_open);
   void setInputController(Controllers::MapInputController *controller) {
     input_controller_ = controller;
   }

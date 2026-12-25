@@ -70,7 +70,7 @@ void ClientConfigurationController::open(uint32_t active_client_index,
     }
 
     populateVersionData();
-    syncBuffersFromSelected();
+    syncFormFromSelected();
 }
 
 void ClientConfigurationController::close() {
@@ -117,31 +117,24 @@ void ClientConfigurationController::cloneDraftsFromRegistry() {
 
 // === Registry & Draft Access ===
 
+Services::ClientConfig::ClientConfigEditorStatus
+ClientConfigurationController::status() const {
+    return Services::ClientConfig::ClientConfigEditorStatus{
+        .is_open = is_open_,
+        .reload_required = reload_required_,
+        .has_dirty = hasDirty(),
+        .total_draft_count = drafts_.size(),
+        .dirty_draft_count = dirtyDraftCount(),
+        .selected_index = selected_client_index_,
+        .default_index = draft_default_index_,
+        .active_loaded_index = active_loaded_index_,
+        .detecting_index = detector_.isBusy() ? detecting_client_index_ : 0u,
+    };
+}
+
 const std::vector<Domain::ClientTemplate>& ClientConfigurationController::templates() const {
     static const std::vector<Domain::ClientTemplate> kEmpty;
     return registry_ ? registry_->getTemplates() : kEmpty;
-}
-
-const Domain::ClientTemplate* ClientConfigurationController::findMatchingTemplate(
-    const Domain::ClientVersion& cv) const {
-    const auto& tpls = templates();
-    if (cv.getVersion() == 0u || tpls.empty()) return nullptr;
-
-    const Domain::ClientTemplate* best = nullptr;
-    int best_score = -1;
-    for (const auto& tpl : tpls) {
-        if (tpl.version != cv.getVersion()) continue;
-        int score = 1;
-        if (tpl.data_source == cv.getDataSource()) score += 4;
-        if (cv.getDatSignature() != 0u && tpl.dat_signature == cv.getDatSignature()) score += 8;
-        if (cv.getSprSignature() != 0u && tpl.spr_signature == cv.getSprSignature()) score += 8;
-        if (tpl.otb_id == cv.getOtbVersion() && tpl.otb_major == cv.getOtbMajor()) score += 2;
-        if (score > best_score) {
-            best_score = score;
-            best = &tpl;
-        }
-    }
-    return best;
 }
 
 ClientConfigDraft* ClientConfigurationController::getDraft(uint32_t index) {
@@ -153,9 +146,6 @@ const ClientConfigDraft* ClientConfigurationController::getDraft(uint32_t index)
     return it != drafts_.end() ? &it->second : nullptr;
 }
 ClientConfigDraft* ClientConfigurationController::getSelectedDraft() {
-    return getDraft(selected_client_index_);
-}
-const ClientConfigDraft* ClientConfigurationController::getSelectedDraft() const {
     return getDraft(selected_client_index_);
 }
 
@@ -172,7 +162,7 @@ void ClientConfigurationController::selectClient(uint32_t index) {
     if (index == selected_client_index_) return;
     if (index != 0u && !drafts_.contains(index)) return;
     selected_client_index_ = index;
-    syncBuffersFromSelected();
+    syncFormFromSelected();
 }
 
 void ClientConfigurationController::setDefaultClient(uint32_t index) {
@@ -188,11 +178,11 @@ void ClientConfigurationController::setDefaultClient(uint32_t index) {
             draft.property_states["default"] = Domain::PropertyVisualState::Pending;
         }
     }
-    is_default_bool_ = (selected_client_index_ != 0u &&
-                        draft_default_index_ == selected_client_index_);
+    form_state_.is_default = (selected_client_index_ != 0u &&
+                              draft_default_index_ == selected_client_index_);
 }
 
-std::string ClientConfigurationController::makeUniqueName(const std::string& base_name,
+std::string ClientConfigurationController::makeUniqueName(std::string_view base_name,
                                                           uint32_t exclude_index) const {
     std::string candidate = trimCopy(base_name);
     if (candidate.empty()) candidate = "Tibia Client";
@@ -203,17 +193,6 @@ std::string ClientConfigurationController::makeUniqueName(const std::string& bas
         if (!isNameDuplicate(next, exclude_index)) return next;
     }
     return candidate;
-}
-
-bool ClientConfigurationController::isNameDuplicate(const std::string& name,
-                                                    uint32_t exclude_index) const {
-    const std::string trimmed = trimCopy(name);
-    if (trimmed.empty()) return false;
-    for (const auto& [idx, draft] : drafts_) {
-        if (idx == exclude_index) continue;
-        if (trimCopy(draft.client.getName()) == trimmed) return true;
-    }
-    return false;
 }
 
 uint32_t ClientConfigurationController::addClient() {
@@ -272,7 +251,7 @@ bool ClientConfigurationController::deleteClient(uint32_t index) {
     populateVersionData();
     if (selected_client_index_ == index) {
         selected_client_index_ = filtered_versions_.empty() ? 0u : filtered_versions_.front();
-        syncBuffersFromSelected();
+        syncFormFromSelected();
     }
     return true;
 }
@@ -295,7 +274,7 @@ bool ClientConfigurationController::hasDirty() const {
 bool ClientConfigurationController::validateBeforeSave() {
     validation_error_.clear();
 
-    if (selected_client_index_ != 0u && (!dat_sig_valid_ || !spr_sig_valid_)) {
+    if (selected_client_index_ != 0u && (!form_state_.dat_sig_valid || !form_state_.spr_sig_valid)) {
         validation_error_ = "DAT and SPR signatures must be valid hexadecimal values (up to 8 hex digits).";
         return false;
     }
@@ -408,7 +387,7 @@ bool ClientConfigurationController::saveAll() {
         }
     }
 
-    syncBuffersFromSelected();
+    syncFormFromSelected();
     populateVersionData();
     if (on_change_) on_change_();
     return true;
@@ -430,7 +409,7 @@ void ClientConfigurationController::discardChanges() {
     }
 
     populateVersionData();
-    syncBuffersFromSelected();
+    syncFormFromSelected();
 }
 
 bool ClientConfigurationController::exportActiveProfile(const std::filesystem::path& path,

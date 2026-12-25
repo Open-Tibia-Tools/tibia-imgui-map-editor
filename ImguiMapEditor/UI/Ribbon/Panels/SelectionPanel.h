@@ -1,6 +1,10 @@
 #pragma once
 #include "../Interfaces/IRibbonPanel.h"
 #include "Domain/SelectionSettings.h"
+#include <cstddef>
+#include <limits>
+#include <string>
+
 namespace MapEditor {
 namespace Core {
 class IActiveSessionProvider;
@@ -17,11 +21,11 @@ namespace Ribbon {
  */
 class SelectionPanel : public IRibbonPanel {
 public:
-    SelectionPanel(Domain::SelectionSettings& selection_settings, 
+    SelectionPanel(Domain::SelectionSettings& selection_settings,
                    Core::IActiveSessionProvider* session_provider,
                    const Services::ViewSettings* view_settings = nullptr);
     ~SelectionPanel() override = default;
-    
+
     // IRibbonPanel interface
     const char* GetPanelName() const override { return "Selection"; }
     const char* GetPanelID() const override { return "Selection###RibbonSelection"; }
@@ -31,6 +35,8 @@ private:
     Domain::SelectionSettings& selection_settings_;
     Core::IActiveSessionProvider* session_provider_;
     const Services::ViewSettings* view_settings_ = nullptr;
+    std::string clear_label_buf_;
+    size_t cached_selection_count_ = std::numeric_limits<size_t>::max();
 };
 
 } // namespace Ribbon

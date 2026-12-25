@@ -21,7 +21,8 @@ class TechnicalItemRegistry;
 }
 
 namespace Core {
-class IEditorSessionView;
+class IMapDocumentView;
+class ISessionHistoryView;
 }
 
 namespace UI {
@@ -44,11 +45,13 @@ class ItemsListRenderer {
 public:
   ItemsListRenderer(Domain::ChunkedMap *map,
                     Services::SpriteManager *spriteManager,
-                    Core::IEditorSessionView *session);
+                    Core::IMapDocumentView *document,
+                    Core::ISessionHistoryView *history);
 
   void setContext(Domain::ChunkedMap *map,
                   Services::SpriteManager *spriteManager,
-                  Core::IEditorSessionView *session);
+                  Core::IMapDocumentView *document,
+                  Core::ISessionHistoryView *history);
   void setTechnicalItemContext(
       const Services::ClientDataService *clientData,
       const Services::TechnicalItemRegistry *techItems);
@@ -76,7 +79,8 @@ public:
 private:
   Domain::ChunkedMap *map_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
-  Core::IEditorSessionView *session_ = nullptr;
+  Core::IMapDocumentView *document_ = nullptr;
+  Core::ISessionHistoryView *history_ = nullptr;
   const Services::ClientDataService *client_data_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 

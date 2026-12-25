@@ -17,14 +17,15 @@ namespace UI {
 namespace {
 
 void renderListHeaderBar(Services::ClientConfig::IClientConfigEditorModel& model,
+                         const Services::ClientConfig::ClientConfigEditorStatus& st,
                          ClientListActions& actions,
                          bool& scroll_to_selected) {
     const float frame_h = ImGui::GetFrameHeight();
     const float icon_btn_w = frame_h + 6.0f;
-    const uint32_t sel_idx = model.selectedIndex();
+    const uint32_t sel_idx = st.selected_index;
     const auto* sel_draft = model.getDraft(sel_idx);
     const bool has_sel = (sel_idx != 0u && sel_draft != nullptr);
-    const bool locked_active = model.isClientLockedActive(sel_idx);
+    const bool locked_active = st.isClientLockedActive(sel_idx);
     const bool can_delete = has_sel && !locked_active;
 
     if (renderIconButton(ICON_FA_PLUS "##add_client",
@@ -146,13 +147,14 @@ void renderProfileRowTooltip(const Services::ClientConfig::ClientConfigDraft& dr
 ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigEditorModel& model,
                                           float panel_width) {
     ClientListActions actions;
+    const auto st = model.status();
 
     ImGui::BeginChild("##client_list_pane", ImVec2(panel_width, 0.0f), ImGuiChildFlags_Borders);
 
-    renderListHeaderBar(model, actions, scroll_to_selected_);
+    renderListHeaderBar(model, st, actions, scroll_to_selected_);
     ImGui::Separator();
 
-    const size_t total = model.totalDraftCount();
+    const size_t total = model.status().total_draft_count;
     if (total == 0u) {
         renderEmptyNoClients(model, actions, scroll_to_selected_);
         ImGui::EndChild();
@@ -217,6 +219,7 @@ ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigE
             }
         }
 
+        const auto cur_st = model.status();
         const std::vector<uint32_t> row_ids = model.filteredVersions();
         std::optional<uint32_t> pending_select;
         std::optional<uint32_t> pending_default_toggle;
@@ -231,10 +234,10 @@ ClientListActions ClientListPanel::render(Services::ClientConfig::IClientConfigE
                 if (!draft) continue;
 
                 const auto& cv = draft->client;
-                const bool selected = (model.selectedIndex() == idx);
-                const bool locked_active = model.isClientLockedActive(idx);
-                const bool is_default = (model.defaultClientIndex() == idx);
-                const bool is_scanning = model.isDetectingClient(idx);
+                const bool selected = (cur_st.selected_index == idx);
+                const bool locked_active = cur_st.isClientLockedActive(idx);
+                const bool is_default = (cur_st.default_index == idx);
+                const bool is_scanning = cur_st.isDetectingClient(idx);
                 const bool has_fatal = draft->last_detection && !draft->last_detection->fatal_error.empty();
                 const bool missing_files =
                     (draft->readiness.status == Services::ClientConfig::ClientReadinessStatus::MissingFiles);

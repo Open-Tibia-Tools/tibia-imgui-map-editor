@@ -368,7 +368,12 @@ bool MainWindow::renderMapTab(int tab_index, AppLogic::EditorSession &session,
       }
 
       context_menu_.render(
-          &session, clipboard_,
+          UI::MapContextMenu::SessionContext{
+              .document = &session,
+              .history = &session,
+              .paste = &session,
+          },
+          clipboard_,
           [this](Domain::Item *item, const Domain::Position &pos) {
             openPropertiesDialog(item, pos);
           },

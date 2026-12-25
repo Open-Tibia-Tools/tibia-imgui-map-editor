@@ -31,7 +31,9 @@ class TechnicalItemRegistry;
 } // namespace Services
 
 namespace Core {
-class IEditorSessionView;
+class IMapDocumentView;
+class ISessionHistoryView;
+class ISessionUiState;
 }
 
 namespace UI {
@@ -59,9 +61,10 @@ public:
       const Services::TechnicalItemRegistry *techItems);
 
   /**
-   * Set editor session for item operations (undo/redo)
+   * Set narrow document & history session views for item/tile edits (undo/redo)
    */
-  void setSession(Core::IEditorSessionView *session);
+  void setSession(Core::IMapDocumentView *document,
+                  Core::ISessionHistoryView *history);
   void setSelectRawCallback(std::function<void(uint16_t)> cb) {
     on_select_raw_ = std::move(cb);
   }
@@ -97,8 +100,8 @@ public:
   void toggleVisible() { visible_ = !visible_; }
 
   // Session state persistence
-  void saveState(Core::IEditorSessionView &session);
-  void restoreState(const Core::IEditorSessionView &session);
+  void saveState(Core::ISessionUiState &ui_state);
+  void restoreState(const Core::ISessionUiState &ui_state);
 
   // Programmatic selection (for syncing with map viewport clicks)
   void selectItemByServerId(uint16_t server_id);
@@ -131,8 +134,9 @@ private:
   bool spawn_selected_ = false; // True if spawn row selected
   bool creature_selected_ = false; // True if creature row selected
 
-  // Editor session for undo/redo actions
-  Core::IEditorSessionView *session_ = nullptr;
+  // Narrow session views for undo/redo & tile mutation notifications
+  Core::IMapDocumentView *document_ = nullptr;
+  Core::ISessionHistoryView *history_ = nullptr;
   std::function<void(uint16_t)> on_select_raw_;
   std::function<bool(const Domain::Position &, const Domain::Item *)>
       can_switch_door_;

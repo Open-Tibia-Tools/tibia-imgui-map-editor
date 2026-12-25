@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <format>
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 #include <string>
 #include <utility>
 
@@ -102,7 +102,7 @@ void ClientPropertyEditor::render(Services::ClientConfig::IClientConfigEditorMod
         ImGui::SetWindowFocus();
     }
 
-    ImGui::PushID(static_cast<int>(model.selectedIndex()));
+    ImGui::PushID(static_cast<int>(model.status().selected_index));
 
     if (renderFatalAndWarnings(*draft)) {
         ImGui::Spacing();
@@ -173,12 +173,14 @@ void ClientPropertyEditor::renderIdentitySection(
     PropertyEditorRequests& requests) {
     if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
+    using Services::ClientConfig::ClientConfigFormField;
     const auto& cv = draft.client;
-    const uint32_t idx = model.selectedIndex();
-    auto eb = model.getEditableBuffers();
-    const auto& states = model.getStates(idx);
+    const auto st = model.status();
+    const uint32_t idx = st.selected_index;
+    auto& form = model.mutableFormState();
+    const auto& states = draft.property_states;
     const float label_w = labelColumnWidth();
-    const bool locked_active = model.isClientLockedActive(idx);
+    const bool locked_active = st.isClientLockedActive(idx);
 
     ImGui::Indent(6.0f);
 
@@ -201,7 +203,8 @@ void ClientPropertyEditor::renderIdentitySection(
             ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(SemanticColors::INFO));
         }
         if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
-            model.setSelectedDataSource(ds);
+            form.data_source = ds;
+            model.commitFormField(ClientConfigFormField::DataSource);
         }
         if (active) {
             ImGui::PopStyleColor(4);
@@ -252,7 +255,7 @@ void ClientPropertyEditor::renderIdentitySection(
                 "{} ({}) [{}]", tpl.name, tpl.version,
                 Services::ClientConfig::formatDataSourceShort(tpl.data_source));
             if (ImGui::Selectable(item_lbl.c_str(), is_sel)) {
-                model.applyTemplateToSelected(tpl);
+                model.applyTemplate(tpl, true);
             }
             if (is_sel) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
@@ -275,7 +278,9 @@ void ClientPropertyEditor::renderIdentitySection(
                          matched_tpl != nullptr,
                          nullptr,
                          apply_btn_w)) {
-        model.applyMatchedTemplateDefaults();
+        if (matched_tpl != nullptr) {
+            model.applyTemplate(*matched_tpl, false);
+        }
     }
 
     const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
@@ -293,7 +298,8 @@ void ClientPropertyEditor::renderIdentitySection(
                 ImGui::PushID(static_cast<int>(i));
                 const bool sel = (cv.getDatFormat() == kDatFormatOptions[i].first);
                 if (ImGui::Selectable(kDatFormatOptions[i].second, sel)) {
-                    model.setSelectedDatFormat(kDatFormatOptions[i].first);
+                    form.dat_format = kDatFormatOptions[i].first;
+                    model.commitFormField(ClientConfigFormField::DatFormat);
                 }
                 if (sel) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
@@ -316,8 +322,8 @@ void ClientPropertyEditor::renderIdentitySection(
     const float lock_badge_w = locked_active ? (frame_h + 6.0f) : 0.0f;
     ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - lock_badge_w));
     {
-        const bool is_empty = (eb.name[0] == '\0');
-        const bool is_dup = !is_empty && model.isNameDuplicate(eb.name, idx);
+        const bool is_empty = form.name.empty();
+        const bool is_dup = !is_empty && model.isNameDuplicate(form.name, idx);
         const bool invalid_name = is_empty || is_dup;
 
         ImGui::BeginDisabled(locked_active);
@@ -326,8 +332,8 @@ void ClientPropertyEditor::renderIdentitySection(
                                   SemanticColors::FieldTint(SemanticColors::DANGER, 0.25f));
         }
         ScopedPropertyColor sc("name", invalid_name ? nullptr : &states);
-        if (ImGui::InputText("##client_name", eb.name, eb.nameSize)) {
-            model.setSelectedName(eb.name);
+        if (ImGui::InputText("##client_name", &form.name)) {
+            model.commitFormField(ClientConfigFormField::Name);
         }
         if (invalid_name) {
             ImGui::PopStyleColor(1);
@@ -357,8 +363,8 @@ void ClientPropertyEditor::renderIdentitySection(
     ImGui::SetNextItemWidth(-1.0f);
     {
         ScopedPropertyColor sc("desc", &states);
-        if (ImGui::InputTextWithHint("##client_desc", "Sample description...", eb.desc, eb.descSize)) {
-            model.setSelectedDescription(eb.desc);
+        if (ImGui::InputTextWithHint("##client_desc", "Sample description...", &form.description)) {
+            model.commitFormField(ClientConfigFormField::Description);
         }
     }
 

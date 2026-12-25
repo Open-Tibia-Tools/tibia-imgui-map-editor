@@ -57,13 +57,13 @@ void ClientConfigurationController::initDraftOrigins(ClientConfigDraft& draft) c
     draft.data_dir_origin = Services::AssetSourceOrigin::None;
 
     if (!cv.getMetadataFile().empty()) {
-        const std::filesystem::path p(cv.getMetadataFile());
+        const std::filesystem::path p = Utils::toUtf8Path(cv.getMetadataFile());
         draft.metadata_origin = (p.is_absolute() && !tryRelativeToClientDir(p, cv.getClientPath()).has_value())
             ? Services::AssetSourceOrigin::UserOverride
             : Services::AssetSourceOrigin::ClientFolder;
     }
     if (!cv.getSpritesFile().empty()) {
-        const std::filesystem::path p(cv.getSpritesFile());
+        const std::filesystem::path p = Utils::toUtf8Path(cv.getSpritesFile());
         draft.sprites_origin = (p.is_absolute() && !tryRelativeToClientDir(p, cv.getClientPath()).has_value())
             ? Services::AssetSourceOrigin::UserOverride
             : Services::AssetSourceOrigin::ClientFolder;
@@ -77,7 +77,7 @@ void ClientConfigurationController::initDraftOrigins(ClientConfigDraft& draft) c
         draft.items_xml_origin = Services::AssetSourceOrigin::UserOverride;
     }
     if (!cv.getDataDirectory().empty()) {
-        const std::filesystem::path p(cv.getDataDirectory());
+        const std::filesystem::path p = Utils::toUtf8Path(cv.getDataDirectory());
         const bool is_bundled = p.is_relative() ||
             tryRelativeToBaseDir(p, Services::StoragePaths::getBundledDataDir()).has_value();
         draft.data_dir_origin = is_bundled
@@ -99,13 +99,13 @@ void ClientConfigurationController::refreshDraftReadiness(ClientConfigDraft& dra
     if (info.has_data_dir) {
         info.resolved_data_dir_path = formatNativePath(resolved_data_dir);
     } else if (!cv.getDataDirectory().empty()) {
-        const std::filesystem::path raw(cv.getDataDirectory());
+        const std::filesystem::path raw = Utils::toUtf8Path(cv.getDataDirectory());
         info.resolved_data_dir_path = raw.is_absolute()
             ? formatNativePath(raw)
             : (!data_root.empty() ? formatNativePath(data_root / raw) : cv.getDataDirectory());
     }
     if (!cv.getDataDirectory().empty()) {
-        const std::filesystem::path raw(cv.getDataDirectory());
+        const std::filesystem::path raw = Utils::toUtf8Path(cv.getDataDirectory());
         const bool is_bundled = raw.is_relative() || tryRelativeToBaseDir(raw, data_root).has_value();
         info.data_dir_origin = is_bundled
             ? Services::AssetSourceOrigin::BundledData
@@ -251,7 +251,7 @@ void ClientConfigurationController::processAsync() {
                 applyDetailedDetectionToDraft(
                     *draft, completed->result, draft->client.getVersion() == 0u);
                 if (completed->target_client_index == selected_client_index_) {
-                    syncBuffersFromSelected();
+                    syncFormFromSelected();
                 }
                 detecting_client_index_ = 0;
                 active_detection_request_id_ = 0;
@@ -401,7 +401,7 @@ void ClientConfigurationController::applyDetailedDetectionToDraft(
         draft.items_db_origin != Services::AssetSourceOrigin::UserOverride) {
         if (detailed.items_db_origin == Services::AssetSourceOrigin::ClientFolder &&
             detailed.items_db_path) {
-            cv.setCustomItemsDbPath(normalizeNativePath(std::filesystem::path(*detailed.items_db_path)));
+            cv.setCustomItemsDbPath(normalizeNativePath(Utils::toUtf8Path(*detailed.items_db_path)));
             draft.items_db_origin = Services::AssetSourceOrigin::ClientFolder;
             st["itemsDb"] = Domain::PropertyVisualState::Pending;
         } else {

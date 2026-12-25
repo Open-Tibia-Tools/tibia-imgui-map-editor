@@ -1,6 +1,8 @@
 #include "BrowseTileWindow.h"
 
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
+#include "Core/ISessionUiState.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -40,8 +42,10 @@ void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
   ensureRenderersInitialized();
 }
 
-void BrowseTileWindow::setSession(Core::IEditorSessionView *session) {
-  session_ = session;
+void BrowseTileWindow::setSession(Core::IMapDocumentView *document,
+                                  Core::ISessionHistoryView *history) {
+  document_ = document;
+  history_ = history;
   ensureRenderersInitialized();
 }
 
@@ -58,12 +62,12 @@ void BrowseTileWindow::setTechnicalItemRegistry(
   }
 }
 
-void BrowseTileWindow::saveState(Core::IEditorSessionView &session) {
-  session.getBrowseTileState().is_open = visible_;
+void BrowseTileWindow::saveState(Core::ISessionUiState &ui_state) {
+  ui_state.getBrowseTileState().is_open = visible_;
 }
 
-void BrowseTileWindow::restoreState(const Core::IEditorSessionView &session) {
-  visible_ = session.getBrowseTileState().is_open;
+void BrowseTileWindow::restoreState(const Core::ISessionUiState &ui_state) {
+  visible_ = ui_state.getBrowseTileState().is_open;
 }
 
 void BrowseTileWindow::selectItemByServerId(uint16_t server_id) {
@@ -177,17 +181,17 @@ void BrowseTileWindow::handleToolbarAction(BrowseTile::ToolbarAction action,
   const bool delete_spawn = (action == BrowseTile::ToolbarAction::DeleteSpawn);
   const bool delete_creature =
       (action == BrowseTile::ToolbarAction::DeleteCreature);
-  if ((!delete_spawn && !delete_creature) || !session_ || !map_) {
+  if ((!delete_spawn && !delete_creature) || !document_ || !history_ || !map_) {
     return;
   }
 
   const auto kind = delete_spawn ? Services::Map::TileEntityKind::Spawn
                                  : Services::Map::TileEntityKind::Creature;
   if (Services::Map::EntityPropertyService::deleteTileEntity(
-          *map_, &session_->getHistoryManager(),
-          &session_->getSelectionService(), current_pos_, kind)) {
+          *map_, &history_->getHistoryManager(),
+          &history_->getSelectionService(), current_pos_, kind)) {
     const std::array<Domain::Position, 1> pos_list = {current_pos_};
-    session_->notifyTilesMutated(pos_list);
+    document_->notifyTilesMutated(pos_list);
     if (delete_spawn) {
       spawn_selected_ = false;
     } else {
@@ -261,7 +265,7 @@ void BrowseTileWindow::renderPropertiesColumn() {
       .map_width = map_ ? map_->getWidth() : uint16_t{65535},
       .map_height = map_ ? map_->getHeight() : uint16_t{65535},
       .map = map_,
-      .history = session_ ? &session_->getHistoryManager() : nullptr,
+      .history = history_ ? &history_->getHistoryManager() : nullptr,
   });
 
   if (selected_item || spawn || creature) {
@@ -271,9 +275,9 @@ void BrowseTileWindow::renderPropertiesColumn() {
 
   property_renderer_.render();
 
-  if (property_renderer_.consumeApplied() && session_) {
+  if (property_renderer_.consumeApplied() && document_) {
     const std::array<Domain::Position, 1> pos_list = {current_pos_};
-    session_->notifyTilesMutated(pos_list);
+    document_->notifyTilesMutated(pos_list);
   }
 }
 
@@ -368,7 +372,7 @@ void BrowseTileWindow::renderTileProperties() {
     const bool house_pz_locked =
         active && flag == Domain::TileFlag::ProtectionZone && is_house_tile;
     const bool can_toggle =
-        map_ && session_ && (active ? !house_pz_locked : has_ground);
+        map_ && document_ && history_ && (active ? !house_pz_locked : has_ground);
     ImGui::PushID(id);
     if (!can_toggle) {
       ImGui::BeginDisabled();
@@ -377,10 +381,10 @@ void BrowseTileWindow::renderTileProperties() {
     if (ImGui::Button(icon, btn_size) && can_toggle) {
       if (const auto updated_flags =
               Services::Map::EntityPropertyService::toggleTileFlag(
-                  *map_, &session_->getHistoryManager(), current_pos_, flag,
+                  *map_, &history_->getHistoryManager(), current_pos_, flag,
                   label)) {
         const std::array<Domain::Position, 1> pos_arr = {current_pos_};
-        session_->notifyTilesMutated(pos_arr);
+        document_->notifyTilesMutated(pos_arr);
         flags = *updated_flags;
       }
     }
@@ -418,9 +422,10 @@ void BrowseTileWindow::renderTileProperties() {
 void BrowseTileWindow::ensureRenderersInitialized() {
   if (!items_list_renderer_) {
     items_list_renderer_ = std::make_unique<BrowseTile::ItemsListRenderer>(
-        map_, sprite_manager_, session_);
+        map_, sprite_manager_, document_, history_);
   } else {
-    items_list_renderer_->setContext(map_, sprite_manager_, session_);
+    items_list_renderer_->setContext(map_, sprite_manager_, document_,
+                                     history_);
   }
   items_list_renderer_->setTechnicalItemContext(client_data_, technical_items_);
 

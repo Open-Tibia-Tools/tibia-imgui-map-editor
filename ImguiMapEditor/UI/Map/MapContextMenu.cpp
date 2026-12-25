@@ -1,7 +1,9 @@
 #include "MapContextMenu.h"
 
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
 #include "Core/INotificationSink.h"
+#include "Core/ISessionHistoryView.h"
+#include "Core/ISessionPasteView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -9,7 +11,6 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Domain/MapInstance.h"
 #include "Services/ClipboardService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
@@ -43,7 +44,7 @@ void MapContextMenu::show(const Domain::Position &pos) {
   ImGui::OpenPopup("MapContextMenu");
 }
 
-void MapContextMenu::render(Core::IEditorSessionView *session,
+void MapContextMenu::render(SessionContext session,
                             Services::ClipboardService *clipboard,
                             PropertiesCallback on_properties,
                             GotoCallback on_goto) {
@@ -58,21 +59,24 @@ void MapContextMenu::render(Core::IEditorSessionView *session,
   selected_item_ = nullptr;
   has_single_selection_context_ = false;
 
-  if (session && session->getMap()) {
-    current_tile_ = session->getMap()->getTile(position_);
-    selected_item_ = getSelectedContextItem(session, position_);
-    const auto &sel = session->getSelectionService();
-    const size_t selected_tile_count = sel.getUniqueTileCount();
-    has_single_selection_context_ =
-        selected_tile_count == 0u ||
-        (selected_tile_count == 1u && sel.hasSelectionAt(position_));
+  if (session.document && session.document->getMap()) {
+    current_tile_ = session.document->getMap()->getTile(position_);
+    selected_item_ =
+        getSelectedContextItem(session.document, session.history, position_);
+    if (session.history) {
+      const auto &sel = session.history->getSelectionService();
+      const size_t selected_tile_count = sel.getUniqueTileCount();
+      has_single_selection_context_ =
+          selected_tile_count == 0u ||
+          (selected_tile_count == 1u && sel.hasSelectionAt(position_));
+    }
   }
 
   if (ImGui::BeginPopup("MapContextMenu")) {
     renderClipboardActions(session, clipboard);
-    renderItemActions(session);
-    renderBrushSelectionActions(session);
-    renderTileActions(session);
+    renderItemActions(session.document, session.history);
+    renderBrushSelectionActions(session.document, session.history);
+    renderTileActions(session.document, session.history);
     ImGui::EndPopup();
   } else {
     is_open_ = false;
@@ -81,23 +85,23 @@ void MapContextMenu::render(Core::IEditorSessionView *session,
 }
 
 void MapContextMenu::renderClipboardActions(
-    Core::IEditorSessionView *session, Services::ClipboardService *clipboard) {
+    SessionContext session, Services::ClipboardService *clipboard) {
   const bool has_selection =
-      session && !session->getSelectionService().isEmpty();
+      session.history && !session.history->getSelectionService().isEmpty();
   const bool can_paste = clipboard && clipboard->canPaste();
 
   if (ImGui::MenuItem(ICON_FA_SCISSORS " Cut", "Ctrl+X", false,
                       has_selection)) {
-    if (clipboard && session) {
-      const size_t count = clipboard->cut(*session);
+    if (clipboard && session.document && session.history) {
+      const size_t count = clipboard->cut(*session.document, *session.history);
       Core::notifyInfo(notification_sink_, std::format("Cut {} tiles", count),
                        3000);
     }
   }
 
   if (ImGui::MenuItem(ICON_FA_COPY " Copy", "Ctrl+C", false, has_selection)) {
-    if (clipboard && session) {
-      const size_t count = clipboard->copy(*session);
+    if (clipboard && session.document && session.history) {
+      const size_t count = clipboard->copy(*session.document, *session.history);
       Core::notifyInfo(notification_sink_,
                        std::format("Copied {} tiles", count), 3000);
     }
@@ -114,16 +118,16 @@ void MapContextMenu::renderClipboardActions(
   }
 
   if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, can_paste)) {
-    if (clipboard && session) {
-      const size_t count = clipboard->paste(*session, position_);
+    if (clipboard && session.paste) {
+      const size_t count = clipboard->paste(*session.paste, position_);
       Core::notifySuccess(notification_sink_,
                           std::format("Pasted {} tiles", count));
     }
   }
 
   if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false, has_selection)) {
-    if (session) {
-      session->deleteSelection();
+    if (session.history) {
+      session.history->deleteSelection();
       Core::notifyWarning(notification_sink_, "Deleted selection");
     }
   }
@@ -144,16 +148,18 @@ void MapContextMenu::renderClipboardActions(
   }
 }
 
-void MapContextMenu::renderTileActions(Core::IEditorSessionView *session) {
-  if (!session || !session->getMap() || !has_single_selection_context_ ||
+void MapContextMenu::renderTileActions(
+    Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history) {
+  if (!document || !document->getMap() || !has_single_selection_context_ ||
       !current_tile_) {
     return;
   }
 
-  Domain::Tile *mutable_tile = session->getMap()->getTile(position_);
-  const auto selection_type = getSelectionContextType(session, position_);
+  Domain::Tile *mutable_tile = document->getMap()->getTile(position_);
+  const auto selection_type = getSelectionContextType(history, position_);
   Domain::Item *mutable_selected_item =
-      getMutableActiveItem(session, position_, selected_item_,
+      getMutableActiveItem(document, position_, selected_item_,
                            selection_type == SelectionContextType::None);
   const bool has_spawn = mutable_tile && mutable_tile->hasSpawn();
   const bool has_creature = mutable_tile && mutable_tile->hasCreature();

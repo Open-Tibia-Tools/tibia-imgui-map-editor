@@ -4,10 +4,13 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientAssetDetector.h"
 #include "Utils/PathUtf8.h"
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -71,6 +74,99 @@ struct ClientConfigDraft {
     std::optional<DetailedAssetDetection> last_detection;
     ClientReadinessInfo readiness;
 };
+
+enum class ClientConfigFormField : uint8_t {
+    Name,
+    Description,
+    CustomVersion,
+    DataSource,
+    DatFormat,
+    ClientPath,
+    DataDirectory,
+    MetadataFile,
+    SpritesFile,
+    ItemsDbPath,
+    ItemsXmlPath,
+    OtbVersion,
+    OtbMajor,
+    OtbmFlags,
+    DatSignature,
+    SprSignature,
+    Transparent,
+    Extended,
+    FrameDurations,
+    FrameGroups,
+    IsDefault,
+};
+
+struct ClientConfigFormState {
+    std::string name;
+    std::string description;
+    uint32_t version = 0;
+    Domain::ItemDataSource data_source = Domain::ItemDataSource::OTB;
+    Domain::DatFormat dat_format = Domain::DatFormat::Unknown;
+    std::string data_dir;
+    std::string client_path;
+    std::string metadata_file;
+    std::string sprites_file;
+    std::string items_db;
+    std::string items_xml;
+    std::string dat_signature;
+    std::string spr_signature;
+    int otb_id = 0;
+    int otb_major = 0;
+    std::array<bool, 5> otbm_flags{};
+    bool transparent = false;
+    bool extended = false;
+    bool frame_durations = false;
+    bool frame_groups = false;
+    bool is_default = false;
+    bool dat_sig_valid = true;
+    bool spr_sig_valid = true;
+
+    bool operator==(const ClientConfigFormState&) const noexcept = default;
+};
+
+struct ClientConfigEditorStatus {
+    bool is_open = false;
+    bool reload_required = false;
+    bool has_dirty = false;
+    size_t total_draft_count = 0;
+    size_t dirty_draft_count = 0;
+    uint32_t selected_index = 0;
+    uint32_t default_index = 0;
+    uint32_t active_loaded_index = 0;
+    uint32_t detecting_index = 0;
+
+    [[nodiscard]] constexpr bool isClientLockedActive(uint32_t index) const noexcept {
+        return index != 0u && index == active_loaded_index;
+    }
+    [[nodiscard]] constexpr bool isDetectingClient(uint32_t index) const noexcept {
+        return index != 0u && index == detecting_index;
+    }
+};
+
+[[nodiscard]] inline const Domain::ClientTemplate* findMatchingClientTemplate(
+    const Domain::ClientVersion& cv,
+    std::span<const Domain::ClientTemplate> templates) {
+    if (cv.getVersion() == 0u || templates.empty()) return nullptr;
+
+    const Domain::ClientTemplate* best = nullptr;
+    int best_score = -1;
+    for (const auto& tpl : templates) {
+        if (tpl.version != cv.getVersion()) continue;
+        int score = 1;
+        if (tpl.data_source == cv.getDataSource()) score += 4;
+        if (cv.getDatSignature() != 0u && tpl.dat_signature == cv.getDatSignature()) score += 8;
+        if (cv.getSprSignature() != 0u && tpl.spr_signature == cv.getSprSignature()) score += 8;
+        if (tpl.otb_id == cv.getOtbVersion() && tpl.otb_major == cv.getOtbMajor()) score += 2;
+        if (score > best_score) {
+            best_score = score;
+            best = &tpl;
+        }
+    }
+    return best;
+}
 
 [[nodiscard]] inline std::string formatClientVersionNumber(uint32_t version) {
     if (version == 0u) return "-";

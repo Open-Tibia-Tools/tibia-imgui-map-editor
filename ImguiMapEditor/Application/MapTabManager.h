@@ -86,10 +86,22 @@ public:
   const EditorSession *getActiveSession() const;
 
   // Core::IActiveSessionProvider interface
-  Core::IEditorSessionView *getActiveSessionView() override {
+  Core::IMapDocumentView *getActiveDocumentView() override {
     return getActiveSession();
   }
-  const Core::IEditorSessionView *getActiveSessionView() const override {
+  const Core::IMapDocumentView *getActiveDocumentView() const override {
+    return getActiveSession();
+  }
+  Core::ISessionHistoryView *getActiveHistoryView() override {
+    return getActiveSession();
+  }
+  const Core::ISessionHistoryView *getActiveHistoryView() const override {
+    return getActiveSession();
+  }
+  Core::ISessionPasteView *getActivePasteView() override {
+    return getActiveSession();
+  }
+  const Core::ISessionPasteView *getActivePasteView() const override {
     return getActiveSession();
   }
   Services::ClipboardService *getClipboardService() override {

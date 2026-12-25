@@ -496,7 +496,7 @@ void wireTabSessionCallbacks(
                               ctx.version_manager->getClientData(),
                               ctx.version_manager->getSpriteManager());
       ctx.browse_tile->setSelection(&session->getSelectionService());
-      ctx.browse_tile->setSession(session);
+      ctx.browse_tile->setSession(session, session);
     } else {
       if (ctx.minimap) {
         ctx.minimap->setMap(nullptr, nullptr);
@@ -507,7 +507,7 @@ void wireTabSessionCallbacks(
       if (ctx.browse_tile) {
         ctx.browse_tile->setMap(nullptr, nullptr, nullptr);
         ctx.browse_tile->setSelection(nullptr);
-        ctx.browse_tile->setSession(nullptr);
+        ctx.browse_tile->setSession(nullptr, nullptr);
       }
     }
 

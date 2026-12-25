@@ -288,25 +288,41 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
     // 2. items.otb stays ClientFolder (Auto) and items.xml stays BundledData across sync & saveAll()
     auto checkAutoOtbAndBundledXml = [&](const char* stage) {
         const auto* cur = ctrl.getDraft(idx);
-        const auto ed = ctrl.getEditableBuffers();
+        const auto& form = ctrl.formState();
         require(cur != nullptr && cur->items_db_origin == AssetSourceOrigin::ClientFolder &&
                     cur->readiness.items_db_origin == AssetSourceOrigin::ClientFolder &&
-                    std::string(ed.itemsDb) == cur->readiness.resolved_items_db_path &&
-                    std::string(ed.itemsDb) == formatNativePath(client860 / "items.otb"),
+                    form.items_db == cur->readiness.resolved_items_db_path &&
+                    form.items_db == formatNativePath(client860 / "items.otb"),
                 std::string(stage) + ": auto-detected items.otb must preserve ClientFolder (Auto) and full path");
         require(cur->client.getCustomItemsXmlPath().empty() && cur->items_xml_origin == AssetSourceOrigin::None &&
                     cur->readiness.has_items_xml && cur->readiness.items_xml_origin == AssetSourceOrigin::BundledData &&
                     !cur->readiness.resolved_items_xml_path.empty() &&
-                    std::string(ed.itemsXml) == cur->readiness.resolved_items_xml_path,
+                    form.items_xml == cur->readiness.resolved_items_xml_path,
                 std::string(stage) + ": items.xml must remain BundledData with empty override and full path");
     };
     checkAutoOtbAndBundledXml("post-detect");
-    ctrl.syncBuffersFromSelected();
+    ctrl.syncFormFromSelected();
     checkAutoOtbAndBundledXml("post-sync");
     require(ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
     checkAutoOtbAndBundledXml("post-saveAll");
     ctrl.open();
     checkAutoOtbAndBundledXml("post-reopen");
+
+    // 2b. Verify narrow IClientConfigEditorModel interface + unbounded std::string formState()
+    {
+        IClientConfigEditorModel& model = ctrl;
+        const auto st = model.status();
+        require(st.is_open && st.selected_index == idx && !st.has_dirty,
+                "IClientConfigEditorModel::status() mismatch after reopen");
+        const std::string longDesc(320u, 'x');
+        model.mutableFormState().description = longDesc;
+        model.commitFormField(ClientConfigFormField::Description);
+        require(ctrl.getDraft(idx)->client.getDescription() == longDesc &&
+                    model.formState().description == longDesc,
+                "std::string-backed ClientConfigFormState must preserve >256-byte description without truncation");
+        model.discardChanges();
+        require(!model.status().has_dirty, "discardChanges through narrow model failed");
+    }
 
     // 3. items.xml turns UserOverride ONLY on manual edit and resetSelectedItemsXmlOverride() reverts
     const fs::path extXml = tmp / "override_assets" / "custom_items.xml";
@@ -339,7 +355,7 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
     require(d->client.getCustomItemsDbPath().empty() && d->items_db_origin == AssetSourceOrigin::None &&
                 d->readiness.has_items_db && d->readiness.items_db_origin == AssetSourceOrigin::BundledData &&
                 !d->readiness.resolved_items_db_path.empty() &&
-                std::string(ctrl.getEditableBuffers().itemsDb) == d->readiness.resolved_items_db_path,
+                ctrl.formState().items_db == d->readiness.resolved_items_db_path,
             "resetSelectedItemsDbOverride without local items.otb must fall back to BundledData");
 }
 

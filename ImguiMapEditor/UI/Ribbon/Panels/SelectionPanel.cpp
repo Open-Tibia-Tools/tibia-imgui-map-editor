@@ -1,6 +1,6 @@
 #include "SelectionPanel.h"
 #include "Core/IActiveSessionProvider.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/SelectionMode.h"
 #include "IconsFontAwesome6.h"
 #include "Services/Selection/SelectionService.h"
@@ -8,7 +8,7 @@
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include <format>
 #include <imgui.h>
-#include <string>
+#include <iterator>
 
 namespace MapEditor {
 namespace UI {
@@ -18,14 +18,15 @@ SelectionPanel::SelectionPanel(Domain::SelectionSettings &selection_settings,
                                Core::IActiveSessionProvider *session_provider,
                                const Services::ViewSettings *view_settings)
     : selection_settings_(selection_settings),
-      session_provider_(session_provider), view_settings_(view_settings) {}
+      session_provider_(session_provider), view_settings_(view_settings) {
+  clear_label_buf_.reserve(32);
+}
 
 void SelectionPanel::Render() {
-  auto *active_session = session_provider_
-                             ? session_provider_->getActiveSessionView()
-                             : nullptr;
+  auto *history = session_provider_ ? session_provider_->getActiveHistoryView()
+                                    : nullptr;
   const bool has_selection =
-      active_session && !active_session->getSelectionService().isEmpty();
+      history && !history->getSelectionService().isEmpty();
 
   // Selection Type: Smart vs Pixel Perfect (Radio behavior)
   bool is_smart = !selection_settings_.use_pixel_perfect;
@@ -109,19 +110,26 @@ void SelectionPanel::Render() {
   Utils::RenderSeparator();
   ImGui::SameLine();
 
-  // Clear Selection with count
-  std::string clear_label = " Clear";
+  // Clear Selection with count (cached scratch buffer, 0 allocs per frame)
+  static constexpr const char *kDefaultClearLabel = " Clear";
+  const char *clear_label = kDefaultClearLabel;
   if (has_selection) {
-    const size_t count = active_session->getSelectionService().size();
-    clear_label = std::format(" Clear ({})", count);
+    const size_t count = history->getSelectionService().size();
+    if (count != cached_selection_count_) {
+      cached_selection_count_ = count;
+      clear_label_buf_.clear();
+      std::format_to(std::back_inserter(clear_label_buf_), " Clear ({})",
+                     count);
+    }
+    clear_label = clear_label_buf_.c_str();
   }
 
-  Utils::RenderButton(ICON_FA_XMARK, clear_label.c_str(), has_selection,
+  Utils::RenderButton(ICON_FA_XMARK, clear_label, has_selection,
                       "Clear Selection (Esc)", nullptr, [this]() {
-                        if (auto *session = session_provider_
-                                                ? session_provider_->getActiveSessionView()
-                                                : nullptr) {
-                          session->clearSelection();
+                        if (auto *h = session_provider_
+                                          ? session_provider_->getActiveHistoryView()
+                                          : nullptr) {
+                          h->clearSelection();
                         }
                       });
 }

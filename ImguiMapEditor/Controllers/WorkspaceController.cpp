@@ -63,7 +63,7 @@ void WorkspaceController::bindSession(
                              sprite_manager);
   if (session) {
     browse_tile_window_.setSelection(&session->getSelectionService());
-    browse_tile_window_.setSession(session);
+    browse_tile_window_.setSession(session, session);
   }
 
   // 6. Initialize PaletteWindowManager (now requires both registries)
@@ -119,7 +119,7 @@ void WorkspaceController::unbindSession() {
 
   browse_tile_window_.setMap(nullptr, nullptr, nullptr);
   browse_tile_window_.setSelection(nullptr);
-  browse_tile_window_.setSession(nullptr);
+  browse_tile_window_.setSession(nullptr, nullptr);
 
   // Reset controllers that hold pointers to session/client data
   mode_service_.forgetSelectedBrush();

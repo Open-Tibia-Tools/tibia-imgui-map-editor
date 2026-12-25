@@ -64,9 +64,9 @@ void MapPanelInput::clearDragState() noexcept {
 }
 
 void MapPanelInput::reset(Controllers::MapInputController *input_controller,
-                          Core::IEditorSessionView *session) {
+                          Core::ISessionUiState *ui_state) {
   if (input_controller) {
-    input_controller->resetInputState(session);
+    input_controller->resetInputState(ui_state);
   }
   is_panning_ = false;
   clearDragState();
@@ -129,9 +129,9 @@ bool MapPanelInput::handleInput(
 }
 
 void MapPanelInput::handlePasteMode(MapViewCamera &camera,
-                                    Core::IEditorSessionView *session,
+                                    Core::ISessionPasteView *paste_view,
                                     bool is_hovered) {
-  if (!session) {
+  if (!paste_view) {
     return;
   }
   ImGuiIO &io = ImGui::GetIO();
@@ -149,8 +149,8 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
   if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     glm::vec2 mouse_pos(io.MousePos.x, io.MousePos.y);
     Domain::Position target_pos = camera.screenToTile(mouse_pos);
-    bool replace_mode = session->isPasteReplaceMode() || io.KeyShift;
-    session->confirmPaste(target_pos, replace_mode);
+    bool replace_mode = paste_view->isPasteReplaceMode() || io.KeyShift;
+    paste_view->confirmPaste(target_pos, replace_mode);
   }
 }
 

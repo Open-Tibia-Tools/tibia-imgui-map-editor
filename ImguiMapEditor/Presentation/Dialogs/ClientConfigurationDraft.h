@@ -6,6 +6,7 @@
 #include "Services/ClientConfig/ClientConfigDraft.h"
 #include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cstdint>
@@ -187,9 +188,11 @@ namespace Presentation {
     if (client_dir.empty() || ds == Domain::ItemDataSource::DAT ||
         ds == Domain::ItemDataSource::Protobuf) return {};
     const bool prefer_srv = (ds == Domain::ItemDataSource::SRV);
-    const char* cands[4] = {
-        prefer_srv ? "items.srv" : "items.otb", prefer_srv ? "items.otb" : "items.srv",
-        prefer_srv ? "items/items.srv" : "items/items.otb", prefer_srv ? "items/items.otb" : "items/items.srv",
+    const std::array<const char*, 4> cands = {
+        prefer_srv ? "items.srv" : "items.otb",
+        prefer_srv ? "items.otb" : "items.srv",
+        prefer_srv ? "items/items.srv" : "items/items.otb",
+        prefer_srv ? "items/items.otb" : "items/items.srv",
     };
     std::error_code ec;
     for (const char* name : cands) {
@@ -205,7 +208,7 @@ namespace Presentation {
     const std::string& file, const std::filesystem::path& client_dir,
     Services::AssetSourceOrigin fallback_origin) {
     if (file.empty()) return {{}, Services::AssetSourceOrigin::None};
-    const std::filesystem::path p(file);
+    const std::filesystem::path p = Utils::toUtf8Path(file);
     if (auto rel = tryRelativeToClientDir(p, client_dir); rel.has_value()) {
         return {*rel, Services::AssetSourceOrigin::ClientFolder};
     }

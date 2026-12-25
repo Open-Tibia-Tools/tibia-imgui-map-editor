@@ -214,9 +214,10 @@ inline void renderFooterStatusCluster(
     float left_w,
     const std::string& status_notice,
     bool status_notice_is_error) {
-    const bool dirty = model.hasDirty();
-    const size_t dirty_cnt = model.dirtyDraftCount();
-    const uint32_t sel_idx = model.selectedIndex();
+    const auto st = model.status();
+    const bool dirty = st.has_dirty;
+    const size_t dirty_cnt = st.dirty_draft_count;
+    const uint32_t sel_idx = st.selected_index;
     const auto* sel_draft = model.getDraft(sel_idx);
     const float frame_h = ImGui::GetFrameHeight();
 
@@ -243,7 +244,7 @@ inline void renderFooterStatusCluster(
     }
 
     if (sel_draft != nullptr) {
-        const bool is_scanning = model.isDetectingClient(sel_idx);
+        const bool is_scanning = st.isDetectingClient(sel_idx);
         const bool has_fatal = sel_draft->last_detection && !sel_draft->last_detection->fatal_error.empty();
 
         ImGui::SameLine();

@@ -19,6 +19,8 @@ namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
 class INotificationSink;
+class ISessionPasteView;
+class ISessionUiState;
 } // namespace Core
 namespace Domain {
 struct SelectionSettings;
@@ -56,7 +58,7 @@ public:
    * Synchronize Tab (Magic Wand) and Ctrl+D (Bucket) shortcut state every frame
    * according to SelectionSettings::tool_shortcuts_press_to_hold.
    */
-  void syncToolShortcuts(Core::IEditorSessionView *session,
+  void syncToolShortcuts(const Core::ISessionPasteView *paste_view,
                          const Domain::SelectionSettings *selection_settings,
                          bool is_hovered, bool is_focused, bool any_popup_open);
 
@@ -68,7 +70,7 @@ public:
    * Also cancels any active drag/stroke on input_controller.
    */
   void reset(Controllers::MapInputController *input_controller = nullptr,
-             Core::IEditorSessionView *session = nullptr);
+             Core::ISessionUiState *ui_state = nullptr);
 
   /**
    * Returns true while a mouse capture gesture (pan, drag, box, lasso) is active
@@ -132,8 +134,8 @@ private:
   static constexpr float kLassoSampleSpacingSq =
       kLassoSampleSpacingPx * kLassoSampleSpacingPx;
 
-  void handlePasteMode(MapViewCamera &camera, Core::IEditorSessionView *session,
-                       bool is_hovered);
+  void handlePasteMode(MapViewCamera &camera,
+                       Core::ISessionPasteView *paste_view, bool is_hovered);
   void handleBucketMode(MapViewCamera &camera, Core::IEditorSessionView *session,
                         Controllers::MapInputController *input_controller,
                         const Domain::SelectionSettings *selection_settings,

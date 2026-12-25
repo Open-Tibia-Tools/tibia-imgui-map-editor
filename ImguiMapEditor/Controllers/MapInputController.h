@@ -34,6 +34,8 @@ class BrushSystem;
 namespace Core {
 class ICanvasModeService;
 class IEditorSessionView;
+class IMapDocumentView;
+class ISessionUiState;
 } // namespace Core
 
 namespace AppLogic {
@@ -67,14 +69,14 @@ public:
                                            int64_t anim_time_ms = 0);
 
   void onLeftDragStart(const Domain::Position &pos, int mods,
-                       Core::IEditorSessionView *session);
+                       Core::IMapDocumentView *document);
 
   void onLeftDragEnd(const Domain::Position &pos,
                      Core::IEditorSessionView *session,
                      std::optional<int> release_mods = std::nullopt);
 
   void onMouseMove(const Domain::Position &pos,
-                   Core::IEditorSessionView *session,
+                   Core::IMapDocumentView *document,
                    std::optional<int> live_mods = std::nullopt);
 
   void onRightClick(const Domain::Position &pos, int mods,
@@ -138,12 +140,12 @@ public:
   /**
    * Cancel any in-progress item drag or brush stroke cleanly (e.g. on Escape).
    */
-  void cancelActiveDrag(Core::IEditorSessionView *session = nullptr);
+  void cancelActiveDrag(Core::ISessionUiState *ui_state = nullptr);
 
   /**
    * Reset all transient input/drag/context/hover state (e.g. on tab switch).
    */
-  void resetInputState(Core::IEditorSessionView *session = nullptr);
+  void resetInputState(Core::ISessionUiState *ui_state = nullptr);
 
   /**
    * Update the 0-I/O Pixel-Perfect hover target under the cursor.
@@ -151,8 +153,8 @@ public:
    */
   void updateHoverTarget(const Domain::Position &pos,
                          const glm::vec2 &pixel_offset,
-                         Core::IEditorSessionView *session, float zoom = 0.0f,
-                         int64_t anim_time_ms = 0);
+                         const Core::IMapDocumentView *document,
+                         float zoom = 0.0f, int64_t anim_time_ms = 0);
 
   /**
    * 0-I/O Pixel-Perfect lookup of the hovered stack item ID at `pos`.
@@ -162,7 +164,7 @@ public:
   [[nodiscard]] uint16_t
   pickPixelPerfectHoveredItemId(const Domain::Position &pos,
                                 const glm::vec2 &pixel_offset,
-                                Core::IEditorSessionView *session,
+                                const Core::IMapDocumentView *document,
                                 float zoom = 0.0f, int64_t anim_time_ms = 0);
 
   void clearHoverTarget() noexcept {
@@ -247,13 +249,13 @@ public:
   }
 
 private:
-  void ensureCorrectStrategy(const Core::IEditorSessionView *session = nullptr);
+  void ensureCorrectStrategy(const Core::IMapDocumentView *document = nullptr);
   [[nodiscard]] AppLogic::SelectionPickContext
   buildPickContext(const Domain::Position &pos, float zoom,
                    int64_t anim_time_ms, bool allow_lazy_decode,
-                   const Core::IEditorSessionView *session = nullptr) const;
+                   const Core::IMapDocumentView *document = nullptr) const;
   bool applySingleBrushClick(const Domain::Position &pos, int mods,
-                             Core::IEditorSessionView *session);
+                             Core::IMapDocumentView *document);
 
   Domain::SelectionSettings &settings_;
   Services::ClientDataService *client_data_ = nullptr;
@@ -282,7 +284,7 @@ private:
   Services::Selection::HoverTargetInfo hover_target_;
   struct PickCacheBaseKey {
     bool valid = false;
-    const Core::IEditorSessionView *session = nullptr;
+    const Core::IMapDocumentView *document = nullptr;
     const Domain::ChunkedMap *map = nullptr;
     const Services::ClientDataService *client_data = nullptr;
     uint64_t map_epoch = 0;
@@ -306,7 +308,7 @@ private:
   };
   [[nodiscard]] PickCacheBaseKey buildPickCacheBaseKey(
       const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
-      int64_t anim_time_ms, const Core::IEditorSessionView *session,
+      int64_t anim_time_ms, const Core::IMapDocumentView *document,
       const AppLogic::SelectionPickContext &pick_ctx) const;
   PickCacheBaseKey hover_cache_key_{};
   struct WandCallCacheKey : PickCacheBaseKey {

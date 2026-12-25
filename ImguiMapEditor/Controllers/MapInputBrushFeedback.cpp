@@ -45,7 +45,7 @@ bool brushOwnsDirtyNotification(const Brushes::BrushController *brush_ctrl) {
 } // namespace
 
 bool MapInputController::applySingleBrushClick(
-    const Domain::Position &pos, int mods, Core::IEditorSessionView *session) {
+    const Domain::Position &pos, int mods, Core::IMapDocumentView *document) {
   const auto modifiers = static_cast<uint32_t>(mods);
   const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
   const auto *brush = brush_controller_->getCurrentBrush();
@@ -56,7 +56,7 @@ bool MapInputController::applySingleBrushClick(
   if (!erase_mode && brush && notify_callback_) {
     if (brush->getType() == Brushes::BrushType::HouseExit) {
       const auto *hb = static_cast<const Brushes::HouseExitBrush *>(brush);
-      const Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
+      const Domain::ChunkedMap *map = document ? document->getMap() : nullptr;
       if (applied) {
         const uint32_t hid = hb->getHouseId();
         const auto *house = map ? map->getHouse(hid) : nullptr;
@@ -89,8 +89,8 @@ bool MapInputController::applySingleBrushClick(
         brush->getType() == Brushes::BrushType::Spawn && view_settings_) {
       view_settings_->show_spawns = true;
     }
-    if (!brushOwnsDirtyNotification(brush_controller_)) {
-      session->setModified(true);
+    if (!brushOwnsDirtyNotification(brush_controller_) && document) {
+      document->setModified(true);
     }
     return true;
   }
@@ -98,8 +98,8 @@ bool MapInputController::applySingleBrushClick(
 }
 
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
-                                         Core::IEditorSessionView *session) {
-  if (!session) {
+                                         Core::IMapDocumentView *document) {
+  if (!document) {
     return;
   }
 
@@ -111,7 +111,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
         erase_mode && brush &&
         brush->getType() != Brushes::BrushType::TownTemple;
     if (brush && !brush->isDraggable() && !allow_non_draggable_erase) {
-      applySingleBrushClick(pos, mods, session);
+      applySingleBrushClick(pos, mods, document);
       return;
     }
     is_brush_dragging_ = true;
@@ -119,7 +119,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
     brush_controller_->beginStroke(modifiers, erase_mode);
     brush_controller_->continueStroke(pos);
     if (!brushOwnsDirtyNotification(brush_controller_)) {
-      session->setModified(true);
+      document->setModified(true);
     }
     return;
   }
@@ -208,9 +208,9 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
 }
 
 void MapInputController::onMouseMove(const Domain::Position &pos,
-                                     Core::IEditorSessionView *session,
+                                     Core::IMapDocumentView *document,
                                      std::optional<int> live_mods) {
-  if (!is_brush_dragging_ || !brush_controller_ || !session) {
+  if (!is_brush_dragging_ || !brush_controller_ || !document) {
     return;
   }
   if (live_mods.has_value()) {
@@ -223,7 +223,7 @@ void MapInputController::onMouseMove(const Domain::Position &pos,
   last_brush_pos_ = pos;
   brush_controller_->continueStroke(pos);
   if (!brushOwnsDirtyNotification(brush_controller_)) {
-    session->setModified(true);
+    document->setModified(true);
   }
 }
 

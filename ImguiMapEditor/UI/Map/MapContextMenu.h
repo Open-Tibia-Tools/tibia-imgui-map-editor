@@ -11,7 +11,9 @@ namespace Brushes {
     class IBrush;
 }
 namespace Core {
-    class IEditorSessionView;
+    class IMapDocumentView;
+    class ISessionHistoryView;
+    class ISessionPasteView;
     class INotificationSink;
 }
 namespace Domain {
@@ -91,11 +93,17 @@ public:
      */
     void show(const Domain::Position& pos);
     
+    struct SessionContext {
+        Core::IMapDocumentView* document = nullptr;
+        Core::ISessionHistoryView* history = nullptr;
+        Core::ISessionPasteView* paste = nullptr;
+    };
+
     /**
      * Render the context menu. Call each frame.
      */
     void render(
-        Core::IEditorSessionView* session,
+        SessionContext session,
         Services::ClipboardService* clipboard,
         PropertiesCallback on_properties = nullptr,
         GotoCallback on_goto = nullptr
@@ -139,16 +147,19 @@ public:
     bool isOpen() const { return is_open_; }
     
 private:
-    void renderTileActions(Core::IEditorSessionView* session);
-    void renderItemActions(Core::IEditorSessionView* session);
+    void renderTileActions(Core::IMapDocumentView* document,
+                           const Core::ISessionHistoryView* history);
+    void renderItemActions(Core::IMapDocumentView* document,
+                           const Core::ISessionHistoryView* history);
     void renderClipboardActions(
-        Core::IEditorSessionView* session,
+        SessionContext session,
         Services::ClipboardService* clipboard
     );
     void renderNavigationActions();
-    void renderBrushSelectionActions(Core::IEditorSessionView* session);
+    void renderBrushSelectionActions(const Core::IMapDocumentView* document,
+                                     const Core::ISessionHistoryView* history);
     void renderGroundBrushSubmenu(const char* label,
-                                  Core::IEditorSessionView* session);
+                                  const Core::IMapDocumentView* document);
     void invalidateGroundCandidatesCache() noexcept;
     
     bool is_open_ = false;

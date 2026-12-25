@@ -1,5 +1,6 @@
 #include "ItemsListRenderer.h"
-#include "Core/IEditorSessionView.h"
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -18,15 +19,19 @@ namespace MapEditor::UI::BrowseTile {
 
 ItemsListRenderer::ItemsListRenderer(Domain::ChunkedMap *map,
                                      Services::SpriteManager *spriteManager,
-                                     Core::IEditorSessionView *session)
-    : map_(map), sprite_manager_(spriteManager), session_(session) {}
+                                     Core::IMapDocumentView *document,
+                                     Core::ISessionHistoryView *history)
+    : map_(map), sprite_manager_(spriteManager), document_(document),
+      history_(history) {}
 
 void ItemsListRenderer::setContext(Domain::ChunkedMap *map,
                                    Services::SpriteManager *spriteManager,
-                                   Core::IEditorSessionView *session) {
+                                   Core::IMapDocumentView *document,
+                                   Core::ISessionHistoryView *history) {
   map_ = map;
   sprite_manager_ = spriteManager;
-  session_ = session;
+  document_ = document;
+  history_ = history;
 }
 
 void ItemsListRenderer::setTechnicalItemContext(
@@ -160,7 +165,8 @@ ToolbarAction ItemsListRenderer::renderToolbar(
     return action;
 
   bool has_selection = selected_index >= 0;
-  bool can_execute = has_selection && session_ && map_;
+  const bool has_session = document_ != nullptr && history_ != nullptr;
+  bool can_execute = has_selection && has_session && map_;
   const float btn_h = ImGui::GetFrameHeight();
   const ImVec2 sq_btn(btn_h, btn_h);
 
@@ -210,11 +216,11 @@ ToolbarAction ItemsListRenderer::renderToolbar(
   ImGui::SameLine();
 
   // Delete button
-  bool can_delete_item = has_selection && session_ && map_;
+  bool can_delete_item = has_selection && has_session && map_;
   bool can_delete_spawn =
-      spawn_selected && session_ && map_ && current_tile->hasSpawn();
+      spawn_selected && has_session && map_ && current_tile->hasSpawn();
   bool can_delete_creature =
-      creature_selected && session_ && map_ && current_tile->hasCreature();
+      creature_selected && has_session && map_ && current_tile->hasCreature();
   bool can_delete = can_delete_item || can_delete_spawn || can_delete_creature;
 
   ImGui::BeginDisabled(!can_delete);
@@ -273,7 +279,7 @@ ToolbarAction ItemsListRenderer::renderToolbar(
 void ItemsListRenderer::handleItemDragDrop(int source_index, int display_index,
                                            const Domain::Position &current_pos,
                                            int &selected_index) {
-  if (session_ && map_) {
+  if (document_ && history_ && map_) {
     // Need to re-fetch context to map indices (requires hasGround check)
     const Domain::Tile *tile = map_->getTile(current_pos);
     if (tile) {
@@ -319,7 +325,7 @@ void ItemsListRenderer::handleDelete(int source_index,
                                      const Domain::Tile *current_tile,
                                      const Domain::Position &current_pos,
                                      int &selected_index) {
-  if (!session_ || !map_ || !current_tile || source_index < 0)
+  if (!document_ || !history_ || !map_ || !current_tile || source_index < 0)
     return;
 
   const bool has_ground = current_tile->hasGround();
@@ -329,32 +335,32 @@ void ItemsListRenderer::handleDelete(int source_index,
   bool deleted = false;
   if (is_ground) {
     deleted = Services::Map::EntityPropertyService::deleteTileGround(
-        *map_, &session_->getHistoryManager(),
-        &session_->getSelectionService(), current_pos);
+        *map_, &history_->getHistoryManager(),
+        &history_->getSelectionService(), current_pos);
   } else if (item_idx_signed >= 0) {
     deleted = Services::Map::EntityPropertyService::deleteTileItemAt(
-        *map_, &session_->getHistoryManager(),
-        &session_->getSelectionService(), current_pos,
+        *map_, &history_->getHistoryManager(),
+        &history_->getSelectionService(), current_pos,
         static_cast<size_t>(item_idx_signed));
   }
 
   if (deleted) {
     const std::array<Domain::Position, 1> pos_list = {current_pos};
-    session_->notifyTilesMutated(pos_list);
+    document_->notifyTilesMutated(pos_list);
     selected_index = -1;
   }
 }
 
 void ItemsListRenderer::swapItems(const Domain::Position &pos, int src_idx,
                                   int dst_idx) {
-  if (!session_ || !map_ || src_idx < 0 || dst_idx < 0)
+  if (!document_ || !history_ || !map_ || src_idx < 0 || dst_idx < 0)
     return;
   if (Services::Map::EntityPropertyService::swapTileItems(
-          *map_, &session_->getHistoryManager(),
-          &session_->getSelectionService(), pos, static_cast<size_t>(src_idx),
+          *map_, &history_->getHistoryManager(),
+          &history_->getSelectionService(), pos, static_cast<size_t>(src_idx),
           static_cast<size_t>(dst_idx))) {
     const std::array<Domain::Position, 1> pos_list = {pos};
-    session_->notifyTilesMutated(pos_list);
+    document_->notifyTilesMutated(pos_list);
   }
 }
 
