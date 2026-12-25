@@ -123,6 +123,8 @@ ClientConfigurationController::status() const {
         .is_open = is_open_,
         .reload_required = reload_required_,
         .has_dirty = hasDirty(),
+        .dat_sig_valid = dat_sig_valid_,
+        .spr_sig_valid = spr_sig_valid_,
         .total_draft_count = drafts_.size(),
         .dirty_draft_count = dirtyDraftCount(),
         .selected_index = selected_client_index_,
@@ -137,7 +139,7 @@ const std::vector<Domain::ClientTemplate>& ClientConfigurationController::templa
     return registry_ ? registry_->getTemplates() : kEmpty;
 }
 
-ClientConfigDraft* ClientConfigurationController::getDraft(uint32_t index) {
+ClientConfigDraft* ClientConfigurationController::findDraftMutable(uint32_t index) {
     auto it = drafts_.find(index);
     return it != drafts_.end() ? &it->second : nullptr;
 }
@@ -145,8 +147,8 @@ const ClientConfigDraft* ClientConfigurationController::getDraft(uint32_t index)
     auto it = drafts_.find(index);
     return it != drafts_.end() ? &it->second : nullptr;
 }
-ClientConfigDraft* ClientConfigurationController::getSelectedDraft() {
-    return getDraft(selected_client_index_);
+ClientConfigDraft* ClientConfigurationController::selectedDraftMutable() {
+    return findDraftMutable(selected_client_index_);
 }
 
 size_t ClientConfigurationController::dirtyDraftCount() const {
@@ -274,7 +276,7 @@ bool ClientConfigurationController::hasDirty() const {
 bool ClientConfigurationController::validateBeforeSave() {
     validation_error_.clear();
 
-    if (selected_client_index_ != 0u && (!form_state_.dat_sig_valid || !form_state_.spr_sig_valid)) {
+    if (selected_client_index_ != 0u && (!dat_sig_valid_ || !spr_sig_valid_)) {
         validation_error_ = "DAT and SPR signatures must be valid hexadecimal values (up to 8 hex digits).";
         return false;
     }
@@ -415,7 +417,7 @@ void ClientConfigurationController::discardChanges() {
 bool ClientConfigurationController::exportActiveProfile(const std::filesystem::path& path,
                                                         bool strip_local_paths,
                                                         std::string* out_error) const {
-    const auto* draft = getSelectedDraft();
+    const auto* draft = getDraft(selected_client_index_);
     if (!draft) {
         if (out_error) *out_error = "No client profile selected.";
         return false;

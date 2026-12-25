@@ -8,10 +8,12 @@
 #include <IconsFontAwesome6.h>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <imgui.h>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,6 +22,35 @@ namespace MapEditor::UI {
 
 [[nodiscard]] inline float labelColumnWidth() {
     return std::max(145.0f, ImGui::GetFontSize() * 10.5f);
+}
+
+inline void syncScratch(std::string& scratch, std::string_view source) {
+    if (scratch != source) {
+        scratch.assign(source);
+    }
+}
+
+[[nodiscard]] inline float computeClusterButtonWidth(
+    std::initializer_list<const char*> visible_labels,
+    float min_width = 84.0f) {
+    const float pad_x = ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f;
+    float width = min_width;
+    for (const char* label : visible_labels) {
+        if (!label) continue;
+        width = std::max(width, ImGui::CalcTextSize(label).x + pad_x);
+    }
+    return std::ceil(width);
+}
+
+inline void alignClusterRight(size_t button_count, float button_width) {
+    if (button_count == 0u) return;
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+    const float cluster_w = button_width * static_cast<float>(button_count) +
+                            sp * static_cast<float>(button_count - 1u);
+    const float avail_x = ImGui::GetContentRegionAvail().x;
+    if (avail_x > cluster_w) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - cluster_w));
+    }
 }
 
 class ScopedAccentButton {
@@ -79,7 +110,7 @@ inline bool renderIconButton(const char* id_with_icon,
                              const ImVec4* accent = nullptr,
                              float width_override = 0.0f) {
     const float frame_h = ImGui::GetFrameHeight();
-    const float btn_w = (width_override > 0.0f) ? width_override : (frame_h + 6.0f);
+    const float btn_w = (width_override > 0.0f) ? width_override : frame_h;
     const bool is_light = SemanticColors::IsLightTheme();
 
     ImGui::BeginDisabled(!enabled);

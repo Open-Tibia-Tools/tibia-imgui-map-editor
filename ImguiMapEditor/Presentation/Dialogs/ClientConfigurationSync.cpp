@@ -7,9 +7,11 @@
 namespace MapEditor {
 namespace Presentation {
 
+using Services::ClientConfig::ClientConfigBoolField;
 using Services::ClientConfig::ClientConfigDraft;
-using Services::ClientConfig::ClientConfigFormField;
 using Services::ClientConfig::ClientConfigFormState;
+using Services::ClientConfig::ClientConfigIntField;
+using Services::ClientConfig::ClientConfigTextField;
 using Services::ClientConfig::ClientSortColumn;
 using Services::ClientConfig::formatNativePath;
 using Services::ClientConfig::normalizeNativePath;
@@ -55,19 +57,7 @@ void ClientConfigurationController::populateVersionData() {
     std::sort(filtered_versions_.begin(), filtered_versions_.end(), cmp);
 }
 
-void ClientConfigurationController::setPropertyState(uint32_t index, const char* name,
-                                                     Domain::PropertyVisualState state) {
-    if (auto* draft = getDraft(index)) draft->property_states[name] = state;
-}
-
-const std::unordered_map<std::string, Domain::PropertyVisualState>&
-ClientConfigurationController::getStates(uint32_t index) const {
-    static const std::unordered_map<std::string, Domain::PropertyVisualState> kEmpty;
-    const auto* draft = getDraft(index);
-    return draft ? draft->property_states : kEmpty;
-}
-
-// === Form State Sync & Field Commit ===
+// === Form State Sync & Value-Passing Commands ===
 
 void ClientConfigurationController::copyResolvedPathsToForm(
     const ClientConfigDraft& draft, const char* skip_field) {
@@ -102,8 +92,10 @@ void ClientConfigurationController::copyResolvedPathsToForm(
 
 void ClientConfigurationController::syncFormFromSelected() {
     form_state_ = ClientConfigFormState{};
+    dat_sig_valid_ = true;
+    spr_sig_valid_ = true;
 
-    const auto* draft = getSelectedDraft();
+    const auto* draft = getDraft(selected_client_index_);
     if (!draft) return;
 
     const auto& cv = draft->client;
@@ -132,84 +124,102 @@ void ClientConfigurationController::syncFormFromSelected() {
                               draft_default_index_ == selected_client_index_);
 }
 
-void ClientConfigurationController::commitFormField(ClientConfigFormField field, bool finalize) {
+void ClientConfigurationController::setTextField(ClientConfigTextField field,
+                                                 std::string_view value,
+                                                 bool finalize) {
     switch (field) {
-    case ClientConfigFormField::Name:
-        setSelectedName(form_state_.name);
+    case ClientConfigTextField::Name:
+        setSelectedName(value);
         break;
-    case ClientConfigFormField::Description:
-        setSelectedDescription(form_state_.description);
+    case ClientConfigTextField::Description:
+        setSelectedDescription(value);
         break;
-    case ClientConfigFormField::CustomVersion:
-        setSelectedCustomVersion(form_state_.version);
-        break;
-    case ClientConfigFormField::DataSource:
-        setSelectedDataSource(form_state_.data_source);
-        break;
-    case ClientConfigFormField::DatFormat:
-        setSelectedDatFormat(form_state_.dat_format);
-        break;
-    case ClientConfigFormField::ClientPath: {
-        const auto raw_path = Utils::toUtf8Path(form_state_.client_path);
+    case ClientConfigTextField::ClientPath: {
+        if (!selectedDraftMutable()) return;
+        form_state_.client_path.assign(value);
+        const auto raw_path = Utils::toUtf8Path(value);
         setSelectedClientPath(finalize ? normalizeNativePath(raw_path) : raw_path, false, finalize);
         break;
     }
-    case ClientConfigFormField::DataDirectory:
-        setSelectedDataDirectory(form_state_.data_dir, finalize);
+    case ClientConfigTextField::DataDirectory:
+        if (!selectedDraftMutable()) return;
+        form_state_.data_dir.assign(value);
+        setSelectedDataDirectory(value, finalize);
         break;
-    case ClientConfigFormField::MetadataFile:
-        setSelectedMetadataFile(form_state_.metadata_file, Services::AssetSourceOrigin::UserOverride, finalize);
+    case ClientConfigTextField::MetadataFile:
+        if (!selectedDraftMutable()) return;
+        form_state_.metadata_file.assign(value);
+        setSelectedMetadataFile(value, Services::AssetSourceOrigin::UserOverride, finalize);
         break;
-    case ClientConfigFormField::SpritesFile:
-        setSelectedSpritesFile(form_state_.sprites_file, Services::AssetSourceOrigin::UserOverride, finalize);
+    case ClientConfigTextField::SpritesFile:
+        if (!selectedDraftMutable()) return;
+        form_state_.sprites_file.assign(value);
+        setSelectedSpritesFile(value, Services::AssetSourceOrigin::UserOverride, finalize);
         break;
-    case ClientConfigFormField::ItemsDbPath:
-        if (finalize && form_state_.items_db.empty()) {
+    case ClientConfigTextField::ItemsDbPath:
+        if (!selectedDraftMutable()) return;
+        form_state_.items_db.assign(value);
+        if (finalize && value.empty()) {
             resetSelectedItemsDbOverride();
         } else {
-            setSelectedItemsDbPath(Utils::toUtf8Path(form_state_.items_db),
+            setSelectedItemsDbPath(Utils::toUtf8Path(value),
                                    Services::AssetSourceOrigin::UserOverride, finalize);
         }
         break;
-    case ClientConfigFormField::ItemsXmlPath:
-        if (finalize && form_state_.items_xml.empty()) {
+    case ClientConfigTextField::ItemsXmlPath:
+        if (!selectedDraftMutable()) return;
+        form_state_.items_xml.assign(value);
+        if (finalize && value.empty()) {
             resetSelectedItemsXmlOverride();
         } else {
-            setSelectedItemsXmlPath(Utils::toUtf8Path(form_state_.items_xml),
+            setSelectedItemsXmlPath(Utils::toUtf8Path(value),
                                     Services::AssetSourceOrigin::UserOverride, finalize);
         }
         break;
-    case ClientConfigFormField::OtbVersion:
-        form_state_.otb_id = std::max(0, form_state_.otb_id);
-        setSelectedOtbVersion(static_cast<uint32_t>(form_state_.otb_id));
+    case ClientConfigTextField::DatSignature:
+        if (!selectedDraftMutable()) return;
+        form_state_.dat_signature.assign(value);
+        setSelectedDatSignatureHex(value);
         break;
-    case ClientConfigFormField::OtbMajor:
-        form_state_.otb_major = std::max(0, form_state_.otb_major);
-        setSelectedOtbMajor(static_cast<uint32_t>(form_state_.otb_major));
+    case ClientConfigTextField::SprSignature:
+        if (!selectedDraftMutable()) return;
+        form_state_.spr_signature.assign(value);
+        setSelectedSprSignatureHex(value);
         break;
-    case ClientConfigFormField::OtbmFlags:
-        applyOtbmFlagsFromForm();
+    }
+}
+
+void ClientConfigurationController::setIntField(ClientConfigIntField field, int value) {
+    const uint32_t clamped = static_cast<uint32_t>(std::max(0, value));
+    switch (field) {
+    case ClientConfigIntField::CustomVersion:
+        setSelectedCustomVersion(clamped);
         break;
-    case ClientConfigFormField::DatSignature:
-        setSelectedDatSignatureHex(form_state_.dat_signature);
+    case ClientConfigIntField::OtbVersion:
+        setSelectedOtbVersion(clamped);
         break;
-    case ClientConfigFormField::SprSignature:
-        setSelectedSprSignatureHex(form_state_.spr_signature);
+    case ClientConfigIntField::OtbMajor:
+        setSelectedOtbMajor(clamped);
         break;
-    case ClientConfigFormField::Transparent:
-        setSelectedTransparent(form_state_.transparent);
+    }
+}
+
+void ClientConfigurationController::setBoolField(ClientConfigBoolField field, bool value) {
+    switch (field) {
+    case ClientConfigBoolField::Transparent:
+        setSelectedTransparent(value);
         break;
-    case ClientConfigFormField::Extended:
-        setSelectedExtended(form_state_.extended);
+    case ClientConfigBoolField::Extended:
+        setSelectedExtended(value);
         break;
-    case ClientConfigFormField::FrameDurations:
-        setSelectedFrameDurations(form_state_.frame_durations);
+    case ClientConfigBoolField::FrameDurations:
+        setSelectedFrameDurations(value);
         break;
-    case ClientConfigFormField::FrameGroups:
-        setSelectedFrameGroups(form_state_.frame_groups);
+    case ClientConfigBoolField::FrameGroups:
+        setSelectedFrameGroups(value);
         break;
-    case ClientConfigFormField::IsDefault:
-        setDefaultClient(form_state_.is_default ? selected_client_index_ : 0u);
+    case ClientConfigBoolField::IsDefault:
+        setDefaultClient(value ? selected_client_index_ : 0u);
         break;
     }
 }
@@ -280,7 +290,7 @@ void ClientConfigurationController::applyTemplateFieldsToDraft(
 
 void ClientConfigurationController::applyTemplate(const Domain::ClientTemplate& tpl,
                                                   bool autofill_identity) {
-    auto* draft = getSelectedDraft();
+    auto* draft = selectedDraftMutable();
     if (!draft) return;
     applyTemplateFieldsToDraft(*draft, tpl, autofill_identity, true);
     refreshDraftReadiness(*draft);
@@ -289,7 +299,7 @@ void ClientConfigurationController::applyTemplate(const Domain::ClientTemplate& 
 }
 
 void ClientConfigurationController::setSelectedCustomVersion(uint32_t version) {
-    auto* draft = getSelectedDraft();
+    auto* draft = selectedDraftMutable();
     if (!draft || version == 0u) return;
     draft->client.setVersion(version);
     if (draft->client.getDataSource() != Domain::ItemDataSource::Protobuf) {
@@ -301,8 +311,8 @@ void ClientConfigurationController::setSelectedCustomVersion(uint32_t version) {
     populateVersionData();
 }
 
-void ClientConfigurationController::setSelectedDataSource(Domain::ItemDataSource ds) {
-    auto* draft = getSelectedDraft();
+void ClientConfigurationController::setDataSource(Domain::ItemDataSource ds) {
+    auto* draft = selectedDraftMutable();
     if (!draft) return;
     draft->client.setDataSource(ds);
     if (ds == Domain::ItemDataSource::Protobuf && draft->client.getDatFormat() == Domain::DatFormat::Unknown) {
@@ -314,31 +324,35 @@ void ClientConfigurationController::setSelectedDataSource(Domain::ItemDataSource
     populateVersionData();
 }
 
-void ClientConfigurationController::setSelectedDatFormat(Domain::DatFormat fmt) {
-    if (auto* d = getSelectedDraft()) { d->client.setDatFormat(fmt); markDirty(*d, "datFormat"); }
+void ClientConfigurationController::setDatFormat(Domain::DatFormat fmt) {
+    if (auto* d = selectedDraftMutable()) {
+        form_state_.dat_format = fmt;
+        d->client.setDatFormat(fmt);
+        markDirty(*d, "datFormat");
+    }
 }
 
-void ClientConfigurationController::setSelectedName(const std::string& name) {
-    auto* d = getSelectedDraft();
+void ClientConfigurationController::setSelectedName(std::string_view name) {
+    auto* d = selectedDraftMutable();
     if (!d || isClientLockedActive(selected_client_index_)) return;
-    d->client.setName(name);
-    if (&form_state_.name != &name) form_state_.name = name;
+    form_state_.name.assign(name);
+    d->client.setName(form_state_.name);
     d->user_edited_name = !isPlaceholderClientName(name);
     markDirty(*d, "name");
     populateVersionData();
 }
 
-void ClientConfigurationController::setSelectedDescription(const std::string& desc) {
-    if (auto* d = getSelectedDraft()) {
-        d->client.setDescription(desc);
-        if (&form_state_.description != &desc) form_state_.description = desc;
+void ClientConfigurationController::setSelectedDescription(std::string_view desc) {
+    if (auto* d = selectedDraftMutable()) {
+        form_state_.description.assign(desc);
+        d->client.setDescription(form_state_.description);
         d->user_edited_desc = !desc.empty();
         markDirty(*d, "desc");
     }
 }
 
 void ClientConfigurationController::applyClientFolderAndDetect(const std::filesystem::path& folder) {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     if (d->items_db_origin == Services::AssetSourceOrigin::ClientFolder) {
         d->client.setCustomItemsDbPath({});
@@ -351,7 +365,7 @@ void ClientConfigurationController::applyClientFolderAndDetect(const std::filesy
 void ClientConfigurationController::setSelectedClientPath(const std::filesystem::path& path,
                                                           bool trigger_detect,
                                                           bool sync_form) {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     d->client.setClientPath(path);
     markDirty(*d, "clientPath");
@@ -361,8 +375,8 @@ void ClientConfigurationController::setSelectedClientPath(const std::filesystem:
     if (trigger_detect && !path.empty()) triggerAsyncDetection(selected_client_index_);
 }
 
-void ClientConfigurationController::setSelectedDataDirectory(const std::string& dir, bool sync_form) {
-    auto* d = getSelectedDraft();
+void ClientConfigurationController::setSelectedDataDirectory(std::string_view dir, bool sync_form) {
+    auto* d = selectedDraftMutable();
     if (!d) return;
     if (dir.empty()) {
         d->client.setDataDirectory({});
@@ -388,8 +402,8 @@ void ClientConfigurationController::setSelectedDataDirectory(const std::string& 
 }
 
 void ClientConfigurationController::setSelectedMetadataFile(
-    const std::string& file, Services::AssetSourceOrigin origin, bool sync_form) {
-    auto* d = getSelectedDraft();
+    std::string_view file, Services::AssetSourceOrigin origin, bool sync_form) {
+    auto* d = selectedDraftMutable();
     if (!d) return;
     auto [stored, resolved_origin] = resolveAssetFileStorage(file, d->client.getClientPath(), origin);
     d->client.setMetadataFile(stored);
@@ -401,8 +415,8 @@ void ClientConfigurationController::setSelectedMetadataFile(
 }
 
 void ClientConfigurationController::setSelectedSpritesFile(
-    const std::string& file, Services::AssetSourceOrigin origin, bool sync_form) {
-    auto* d = getSelectedDraft();
+    std::string_view file, Services::AssetSourceOrigin origin, bool sync_form) {
+    auto* d = selectedDraftMutable();
     if (!d) return;
     auto [stored, resolved_origin] = resolveAssetFileStorage(file, d->client.getClientPath(), origin);
     d->client.setSpritesFile(stored);
@@ -415,7 +429,7 @@ void ClientConfigurationController::setSelectedSpritesFile(
 
 void ClientConfigurationController::setSelectedItemsDbPath(
     const std::filesystem::path& path, Services::AssetSourceOrigin origin, bool sync_form) {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     if (path.empty()) {
         d->client.setCustomItemsDbPath({});
@@ -444,7 +458,7 @@ void ClientConfigurationController::setSelectedItemsDbPath(
 
 void ClientConfigurationController::setSelectedItemsXmlPath(
     const std::filesystem::path& path, Services::AssetSourceOrigin origin, bool sync_form) {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     if (path.empty()) {
         d->client.setCustomItemsXmlPath({});
@@ -466,7 +480,7 @@ void ClientConfigurationController::setSelectedItemsXmlPath(
 }
 
 void ClientConfigurationController::resetSelectedItemsDbOverride() {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     const auto local_db = findClientFolderItemsDb(d->client.getClientPath(), d->client.getDataSource());
     d->client.setCustomItemsDbPath(local_db);
@@ -478,7 +492,7 @@ void ClientConfigurationController::resetSelectedItemsDbOverride() {
 }
 
 void ClientConfigurationController::resetSelectedItemsXmlOverride() {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     d->client.setCustomItemsXmlPath({});
     d->items_xml_origin = Services::AssetSourceOrigin::None;
@@ -488,7 +502,7 @@ void ClientConfigurationController::resetSelectedItemsXmlOverride() {
 }
 
 void ClientConfigurationController::setSelectedOtbVersion(uint32_t otb_id) {
-    if (auto* d = getSelectedDraft()) {
+    if (auto* d = selectedDraftMutable()) {
         form_state_.otb_id = static_cast<int>(otb_id);
         d->client.setOtbVersion(otb_id);
         markDirty(*d, "otbId");
@@ -496,7 +510,7 @@ void ClientConfigurationController::setSelectedOtbVersion(uint32_t otb_id) {
 }
 
 void ClientConfigurationController::setSelectedOtbMajor(uint32_t otb_major) {
-    if (auto* d = getSelectedDraft()) {
+    if (auto* d = selectedDraftMutable()) {
         form_state_.otb_major = static_cast<int>(otb_major);
         d->client.setOtbMajor(otb_major);
         markDirty(*d, "otbMajor");
@@ -504,7 +518,7 @@ void ClientConfigurationController::setSelectedOtbMajor(uint32_t otb_major) {
 }
 
 void ClientConfigurationController::applyOtbmFlagsFromForm() {
-    auto* d = getSelectedDraft();
+    auto* d = selectedDraftMutable();
     if (!d) return;
     std::vector<uint32_t> supported;
     for (size_t i = 0; i < form_state_.otbm_flags.size(); ++i) {
@@ -514,41 +528,41 @@ void ClientConfigurationController::applyOtbmFlagsFromForm() {
     markDirty(*d, "otbmVersions");
 }
 
-void ClientConfigurationController::setSelectedOtbmFlag(size_t otbm_raw_index, bool enabled) {
-    if (otbm_raw_index >= form_state_.otbm_flags.size()) return;
+void ClientConfigurationController::setOtbmFlag(size_t otbm_raw_index, bool enabled) {
+    if (!selectedDraftMutable() || otbm_raw_index >= form_state_.otbm_flags.size()) return;
     form_state_.otbm_flags[otbm_raw_index] = enabled;
     applyOtbmFlagsFromForm();
 }
 
-void ClientConfigurationController::setSelectedDatSignatureHex(const std::string& hex) {
-    auto* d = getSelectedDraft();
+void ClientConfigurationController::setSelectedDatSignatureHex(std::string_view hex) {
+    auto* d = selectedDraftMutable();
     if (!d) return;
     uint32_t val = 0;
-    form_state_.dat_sig_valid = parseHexSignature(hex, val);
-    if (form_state_.dat_sig_valid) { d->client.setDatSignature(val); markDirty(*d, "datSignature"); }
+    dat_sig_valid_ = parseHexSignature(hex, val);
+    if (dat_sig_valid_) { d->client.setDatSignature(val); markDirty(*d, "datSignature"); }
     else d->property_states["datSignature"] = Domain::PropertyVisualState::Undetected;
 }
 
-void ClientConfigurationController::setSelectedSprSignatureHex(const std::string& hex) {
-    auto* d = getSelectedDraft();
+void ClientConfigurationController::setSelectedSprSignatureHex(std::string_view hex) {
+    auto* d = selectedDraftMutable();
     if (!d) return;
     uint32_t val = 0;
-    form_state_.spr_sig_valid = parseHexSignature(hex, val);
-    if (form_state_.spr_sig_valid) { d->client.setSprSignature(val); markDirty(*d, "sprSignature"); }
+    spr_sig_valid_ = parseHexSignature(hex, val);
+    if (spr_sig_valid_) { d->client.setSprSignature(val); markDirty(*d, "sprSignature"); }
     else d->property_states["sprSignature"] = Domain::PropertyVisualState::Undetected;
 }
 
 void ClientConfigurationController::setSelectedTransparent(bool enabled) {
-    if (auto* d = getSelectedDraft()) { form_state_.transparent = enabled; d->client.setTransparent(enabled); markDirty(*d, "transparency"); }
+    if (auto* d = selectedDraftMutable()) { form_state_.transparent = enabled; d->client.setTransparent(enabled); markDirty(*d, "transparency"); }
 }
 void ClientConfigurationController::setSelectedExtended(bool enabled) {
-    if (auto* d = getSelectedDraft()) { form_state_.extended = enabled; d->client.setExtended(enabled); markDirty(*d, "extended"); }
+    if (auto* d = selectedDraftMutable()) { form_state_.extended = enabled; d->client.setExtended(enabled); markDirty(*d, "extended"); }
 }
 void ClientConfigurationController::setSelectedFrameDurations(bool enabled) {
-    if (auto* d = getSelectedDraft()) { form_state_.frame_durations = enabled; d->client.setFrameDurations(enabled); markDirty(*d, "frameDurations"); }
+    if (auto* d = selectedDraftMutable()) { form_state_.frame_durations = enabled; d->client.setFrameDurations(enabled); markDirty(*d, "frameDurations"); }
 }
 void ClientConfigurationController::setSelectedFrameGroups(bool enabled) {
-    if (auto* d = getSelectedDraft()) { form_state_.frame_groups = enabled; d->client.setFrameGroups(enabled); markDirty(*d, "frameGroups"); }
+    if (auto* d = selectedDraftMutable()) { form_state_.frame_groups = enabled; d->client.setFrameGroups(enabled); markDirty(*d, "frameGroups"); }
 }
 
 } // namespace Presentation

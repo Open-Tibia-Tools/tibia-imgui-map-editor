@@ -210,7 +210,6 @@ void ClientConfigurationDialog::renderFooter(
         status_notice_.clear();
     }
 
-    const float fp = ImGui::GetStyle().FramePadding.x * 2.0f;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
     const float frame_h = ImGui::GetFrameHeight();
     const char* apply_lbl = ICON_FA_FLOPPY_DISK " Apply";
@@ -219,8 +218,7 @@ void ClientConfigurationDialog::renderFooter(
                                    : (ICON_FA_XMARK " Close###FooterCancel");
     const char* cancel_vis = dirty ? (ICON_FA_XMARK " Cancel") : (ICON_FA_XMARK " Close");
 
-    auto calcW = [&](const char* txt) { return ImGui::CalcTextSize(txt).x + fp + 12.0f; };
-    const float btn_w = std::max({calcW(apply_lbl), calcW(save_lbl), calcW(cancel_vis), 96.0f});
+    const float btn_w = computeClusterButtonWidth({apply_lbl, save_lbl, cancel_vis}, 96.0f);
     const float buttons_w = btn_w * 3.0f + sp * 2.0f;
     const float left_w = std::max(80.0f, ImGui::GetContentRegionAvail().x - buttons_w - sp * 2.0f);
 
@@ -271,148 +269,224 @@ void ClientConfigurationDialog::renderRootSubModals(
     if (pending_custom_version_)   { pending_custom_version_ = false;   ImGui::OpenPopup(kCustomVersionModalId); }
     if (pending_export_modal_)     { pending_export_modal_ = false;     ImGui::OpenPopup(kExportModalId); }
 
+    renderValidationErrorModal(model);
+    renderUnsavedChangesModal(model);
+    renderConfirmDeleteModal(model);
+    renderCustomVersionModal(model);
+    renderExportProfileModal(model);
+}
+
+void ClientConfigurationDialog::renderValidationErrorModal(
+    Services::ClientConfig::IClientConfigEditorModel& model) {
     ImGui::SetNextWindowSize(ImVec2(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal(kValidationModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_CIRCLE_EXCLAMATION "  Cannot Save Configuration");
-        ImGui::Spacing();
-        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
-        ImGui::TextUnformatted(model.validationError().empty()
-                                   ? "Please resolve invalid fields before saving."
-                                   : model.validationError().c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-        if (ImGui::Button("OK", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+    if (!ImGui::BeginPopupModal(kValidationModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
     }
 
-    if (ImGui::BeginPopupModal(kUnsavedModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(SemanticColors::WarningText(), ICON_FA_TRIANGLE_EXCLAMATION "  You have unsaved changes.");
-        ImGui::Spacing();
-        ImGui::TextUnformatted("Would you like to save or discard your changes before closing?");
-        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-        const float frame_h = ImGui::GetFrameHeight();
-        const float modal_btn_w = std::max(
-            ImGui::CalcTextSize("Discard").x + ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f, 100.0f);
-        {
-            ScopedAccentButton accent(SemanticColors::INFO);
-            if (ImGui::Button("Save", ImVec2(modal_btn_w, frame_h))) {
-                if (model.saveAll()) { model.close(); ImGui::CloseCurrentPopup(); }
-                else { ImGui::CloseCurrentPopup(); pending_validation_error_ = true; }
-            }
+    ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_CIRCLE_EXCLAMATION "  Cannot Save Configuration");
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+    ImGui::TextUnformatted(model.validationError().empty()
+                               ? "Please resolve invalid fields before saving."
+                               : model.validationError().c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const float frame_h = ImGui::GetFrameHeight();
+    const float btn_w = computeClusterButtonWidth({"OK"});
+    alignClusterRight(1u, btn_w);
+    {
+        ScopedAccentButton accent(SemanticColors::INFO);
+        if (ImGui::Button("OK", ImVec2(btn_w, frame_h)) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+            ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+            ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        {
-            ScopedAccentButton accent(SemanticColors::DANGER);
-            if (ImGui::Button("Discard", ImVec2(modal_btn_w, frame_h))) {
-                model.discardChanges();
+    }
+    ImGui::EndPopup();
+}
+
+void ClientConfigurationDialog::renderUnsavedChangesModal(
+    Services::ClientConfig::IClientConfigEditorModel& model) {
+    if (!ImGui::BeginPopupModal(kUnsavedModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ImGui::TextColored(SemanticColors::WarningText(), ICON_FA_TRIANGLE_EXCLAMATION "  You have unsaved changes.");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Would you like to save or discard your changes before closing?");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const float frame_h = ImGui::GetFrameHeight();
+    const float btn_w = computeClusterButtonWidth({"Save", "Discard", "Cancel"});
+    alignClusterRight(3u, btn_w);
+    {
+        ScopedAccentButton accent(SemanticColors::INFO);
+        if (ImGui::Button("Save", ImVec2(btn_w, frame_h))) {
+            if (model.saveAll()) {
                 model.close();
                 ImGui::CloseCurrentPopup();
+            } else {
+                ImGui::CloseCurrentPopup();
+                pending_validation_error_ = true;
             }
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(modal_btn_w, frame_h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    }
+    ImGui::SameLine();
+    {
+        ScopedAccentButton accent(SemanticColors::DANGER);
+        if (ImGui::Button("Discard", ImVec2(btn_w, frame_h))) {
+            model.discardChanges();
+            model.close();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(btn_w, frame_h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void ClientConfigurationDialog::renderConfirmDeleteModal(
+    Services::ClientConfig::IClientConfigEditorModel& model) {
+    if (!ImGui::BeginPopupModal(kConfirmDeleteModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
     }
 
-    if (ImGui::BeginPopupModal(kConfirmDeleteModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_TRASH "  Delete \"%s\"?", pending_delete_name_.c_str());
-        ImGui::Spacing();
-        ImGui::TextUnformatted("This removes the client profile from your configuration.");
-        ImGui::TextColored(SemanticColors::MutedText(), "Client files on disk will NOT be deleted.");
-        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-        {
-            ScopedAccentButton accent(SemanticColors::DANGER);
-            if (ImGui::Button("Delete", ImVec2(100.0f, 0.0f))) {
-                if (pending_delete_index_.has_value()) {
-                    model.deleteClient(*pending_delete_index_);
-                    pending_delete_index_.reset();
+    ImGui::TextColored(SemanticColors::DangerText(), ICON_FA_TRASH "  Delete \"%s\"?", pending_delete_name_.c_str());
+    ImGui::Spacing();
+    ImGui::TextUnformatted("This removes the client profile from your configuration.");
+    ImGui::TextColored(SemanticColors::MutedText(), "Client files on disk will NOT be deleted.");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const float frame_h = ImGui::GetFrameHeight();
+    const float btn_w = computeClusterButtonWidth({"Delete", "Cancel"});
+    alignClusterRight(2u, btn_w);
+    {
+        ScopedAccentButton accent(SemanticColors::DANGER);
+        if (ImGui::Button("Delete", ImVec2(btn_w, frame_h))) {
+            if (pending_delete_index_.has_value()) {
+                model.deleteClient(*pending_delete_index_);
+                pending_delete_index_.reset();
+            }
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(btn_w, frame_h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        pending_delete_index_.reset();
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void ClientConfigurationDialog::renderCustomVersionModal(
+    Services::ClientConfig::IClientConfigEditorModel& model) {
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(kCustomVersionModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    ImGui::TextUnformatted("Enter a custom numeric client version (e.g. 860, 1098, 1340):");
+    ImGui::Spacing();
+    if (custom_version_focus_) {
+        ImGui::SetKeyboardFocusHere();
+        custom_version_focus_ = false;
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool submitted_enter = ImGui::InputInt(
+        "##custom_version_val", &custom_version_input_, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool valid_ver = (custom_version_input_ > 0 && custom_version_input_ <= 99999);
+    if (!valid_ver) {
+        ImGui::TextColored(SemanticColors::DangerText(), "Version must be between 1 and 99999.");
+    } else {
+        ImGui::TextColored(SemanticColors::MutedText(), "Display label: Custom (%d)", custom_version_input_);
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const float frame_h = ImGui::GetFrameHeight();
+    const float btn_w = computeClusterButtonWidth({"OK", "Cancel"});
+    alignClusterRight(2u, btn_w);
+    ImGui::BeginDisabled(!valid_ver);
+    bool ok_clicked = false;
+    {
+        ScopedAccentButton accent(SemanticColors::INFO, valid_ver);
+        ok_clicked = ImGui::Button("OK", ImVec2(btn_w, frame_h));
+    }
+    ImGui::EndDisabled();
+    if (!valid_ver) {
+        Utils::SetTooltipOnHover("Enter a positive version number", ImGuiHoveredFlags_AllowWhenDisabled);
+    }
+    if ((ok_clicked || submitted_enter) && valid_ver) {
+        model.setIntField(Services::ClientConfig::ClientConfigIntField::CustomVersion,
+                          custom_version_input_);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(btn_w, frame_h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void ClientConfigurationDialog::renderExportProfileModal(
+    Services::ClientConfig::IClientConfigEditorModel& model) {
+    ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(kExportModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    const auto* draft = model.getSelectedDraft();
+    const std::string prof_name = draft ? draft->client.getName() : "";
+    ImGui::TextColored(SemanticColors::HeaderText(), "Export \"%s\" to TOML", prof_name.c_str());
+    ImGui::Spacing();
+    ImGui::Checkbox("Strip local folder and absolute file paths", &export_strip_local_paths_);
+    ImGui::TextColored(SemanticColors::MutedText(),
+                       "Recommended when sharing a client profile with other machines.");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    const char* export_lbl = ICON_FA_FILE_EXPORT " Export";
+    const float frame_h = ImGui::GetFrameHeight();
+    const float btn_w = computeClusterButtonWidth({export_lbl, "Cancel"});
+    alignClusterRight(2u, btn_w);
+    {
+        ScopedAccentButton accent(SemanticColors::INFO);
+        if (ImGui::Button(export_lbl, ImVec2(btn_w, frame_h))) {
+            NFD::UniquePath out_path;
+            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
+            const std::string def_name = sanitizeFilename(prof_name) + ".toml";
+            if (NFD::SaveDialog(out_path, filters.data(),
+                                static_cast<nfdfiltersize_t>(filters.size()),
+                                nullptr, def_name.c_str()) == NFD_OKAY) {
+                std::string err;
+                if (model.exportActiveProfile(
+                        MapEditor::Utils::toUtf8Path(out_path.get()), export_strip_local_paths_, &err)) {
+                    status_notice_ = "Exported profile to TOML.";
+                    status_notice_is_error_ = false;
+                } else {
+                    status_notice_ = err;
+                    status_notice_is_error_ = true;
                 }
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            pending_delete_index_.reset();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
     }
-
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal(kCustomVersionModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Enter a custom numeric client version (e.g. 860, 1098, 1340):");
-        ImGui::Spacing();
-        if (custom_version_focus_) { ImGui::SetKeyboardFocusHere(); custom_version_focus_ = false; }
-        ImGui::SetNextItemWidth(-1.0f);
-        const bool submitted_enter = ImGui::InputInt(
-            "##custom_version_val", &custom_version_input_, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue);
-        const bool valid_ver = (custom_version_input_ > 0 && custom_version_input_ <= 99999);
-        if (!valid_ver) ImGui::TextColored(SemanticColors::DangerText(), "Version must be between 1 and 99999.");
-        else ImGui::TextColored(SemanticColors::MutedText(), "Display label: Custom (%d)", custom_version_input_);
-        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-
-        ImGui::BeginDisabled(!valid_ver);
-        bool ok_clicked = false;
-        {
-            ScopedAccentButton accent(SemanticColors::INFO, valid_ver);
-            ok_clicked = ImGui::Button("OK", ImVec2(100.0f, 0.0f));
-        }
-        ImGui::EndDisabled();
-        if (!valid_ver) Utils::SetTooltipOnHover("Enter a positive version number", ImGuiHoveredFlags_AllowWhenDisabled);
-        if ((ok_clicked || submitted_enter) && valid_ver) {
-            model.mutableFormState().version = static_cast<uint32_t>(custom_version_input_);
-            model.commitFormField(Services::ClientConfig::ClientConfigFormField::CustomVersion);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(btn_w, frame_h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ImGui::CloseCurrentPopup();
     }
-
-    ImGui::SetNextWindowSize(ImVec2(420.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal(kExportModalId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const auto* draft = model.getSelectedDraft();
-        const std::string prof_name = draft ? draft->client.getName() : "";
-        ImGui::TextColored(SemanticColors::HeaderText(), "Export \"%s\" to TOML", prof_name.c_str());
-        ImGui::Spacing();
-        ImGui::Checkbox("Strip local folder and absolute file paths", &export_strip_local_paths_);
-        ImGui::TextColored(SemanticColors::MutedText(),
-                           "Recommended when sharing a client profile with other machines.");
-        ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
-        {
-            ScopedAccentButton accent(SemanticColors::INFO);
-            if (ImGui::Button(ICON_FA_FILE_EXPORT " Export", ImVec2(110.0f, 0.0f))) {
-                NFD::UniquePath out_path;
-                constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Client Profile (TOML)", "toml"}}};
-                const std::string def_name = sanitizeFilename(prof_name) + ".toml";
-                if (NFD::SaveDialog(out_path, filters.data(),
-                                    static_cast<nfdfiltersize_t>(filters.size()),
-                                    nullptr, def_name.c_str()) == NFD_OKAY) {
-                    std::string err;
-                    if (model.exportActiveProfile(
-                            MapEditor::Utils::toUtf8Path(out_path.get()), export_strip_local_paths_, &err)) {
-                        status_notice_ = "Exported profile to TOML.";
-                        status_notice_is_error_ = false;
-                    } else {
-                        status_notice_ = err;
-                        status_notice_is_error_ = true;
-                    }
-                    ImGui::CloseCurrentPopup();
-                }
-            }
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
+    ImGui::EndPopup();
 }
 
 } // namespace UI

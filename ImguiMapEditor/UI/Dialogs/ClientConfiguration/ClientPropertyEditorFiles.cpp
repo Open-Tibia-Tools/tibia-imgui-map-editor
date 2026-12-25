@@ -19,7 +19,23 @@ namespace UI {
 
 namespace {
 
-using Services::ClientConfig::ClientConfigFormField;
+using Services::ClientConfig::ClientConfigBoolField;
+using Services::ClientConfig::ClientConfigIntField;
+using Services::ClientConfig::ClientConfigTextField;
+
+void openFileAndApplyPath(Services::ClientConfig::IClientConfigEditorModel& model,
+                          ClientConfigTextField field,
+                          const char* filter_name,
+                          const char* filter_spec) {
+    NFD::UniquePath out_path;
+    const std::array<nfdfilteritem_t, 1> filters = {{{filter_name, filter_spec}}};
+    if (NFD::OpenDialog(out_path, filters.data(),
+                        static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
+        const std::string formatted =
+            Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
+        model.setTextField(field, formatted, true);
+    }
+}
 
 struct AssetPathRowSpec {
     const char* label = "";
@@ -53,7 +69,7 @@ void renderAssetPathRow(const AssetPathRowSpec& s,
     const float spacing_x = ImGui::GetStyle().ItemSpacing.x;
     const float status_slot_w = std::max(ImGui::CalcTextSize(ICON_FA_CHECK).x,
                                          ImGui::CalcTextSize(ICON_FA_XMARK).x) + 2.0f;
-    const float icon_btn_w = frame_h + 6.0f;
+    const float icon_btn_w = frame_h;
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(s.label);
@@ -105,7 +121,7 @@ void ClientPropertyEditor::renderFilesSection(
 
     const auto& cv = draft.client;
     const auto& r = draft.readiness;
-    auto& form = model.mutableFormState();
+    const auto& form = model.formState();
     const auto& states = draft.property_states;
     const bool is_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
     const bool no_items_db = (cv.getDataSource() == Domain::ItemDataSource::DAT || is_proto);
@@ -115,18 +131,19 @@ void ClientPropertyEditor::renderFilesSection(
     auto noReset = []() {};
 
     // 1. Client Folder
+    syncScratch(scratch_.client_path, form.client_path);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Client Folder:", "##client_folder", "Browse or enter folder containing client files...",
-            ICON_FA_FOLDER_OPEN "##browse_folder", "", "clientPath", &form.client_path,
+            ICON_FA_FOLDER_OPEN "##browse_folder", "", "clientPath", &scratch_.client_path,
             r.has_client_folder, false, Services::ClientConfig::formatNativePath(cv.getClientPath()),
             r.has_client_folder ? Services::AssetSourceOrigin::ClientFolder : Services::AssetSourceOrigin::None,
             false, nullptr,
             "Folder containing Tibia.dat/Tibia.spr or assets/catalog-content.json",
             "Client folder path is empty or does not exist."},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::ClientPath, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::ClientPath, true); },
+        [&]() { model.setTextField(ClientConfigTextField::ClientPath, scratch_.client_path, false); },
+        [&]() { model.setTextField(ClientConfigTextField::ClientPath, scratch_.client_path, true); },
         [&]() {
             NFD::UniquePath out_path;
             if (NFD::PickFolder(out_path) == NFD_OKAY) {
@@ -143,127 +160,90 @@ void ClientPropertyEditor::renderFilesSection(
     }
 
     // 2. Metadata File
+    syncScratch(scratch_.metadata_file, form.metadata_file);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Metadata File:", "##metadata_file", is_proto ? "assets/appearances-*.dat" : "Tibia.dat",
-            ICON_FA_FOLDER_OPEN "##browse_meta", "", "metadataFile", &form.metadata_file,
+            ICON_FA_FOLDER_OPEN "##browse_meta", "", "metadataFile", &scratch_.metadata_file,
             r.has_metadata, false, r.resolved_metadata_path, r.metadata_origin, false, nullptr,
             is_proto ? "Appearances DAT or assets/catalog-content.json"
                      : "Full resolved path to Tibia.dat (stored relative when inside Client Folder)",
             is_proto ? "Appearances file not found." : "Metadata (.dat) file not found."},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::MetadataFile, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::MetadataFile, true); },
-        [&]() {
-            NFD::UniquePath out_path;
-            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Metadata / Catalog", "dat,json"}}};
-            if (NFD::OpenDialog(out_path, filters.data(),
-                                static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-                form.metadata_file =
-                    Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.commitFormField(ClientConfigFormField::MetadataFile, true);
-            }
-        },
+        [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, false); },
+        [&]() { model.setTextField(ClientConfigTextField::MetadataFile, scratch_.metadata_file, true); },
+        [&]() { openFileAndApplyPath(model, ClientConfigTextField::MetadataFile, "Metadata / Catalog", "dat,json"); },
         noReset);
 
     // 3. Sprites File
+    syncScratch(scratch_.sprites_file, form.sprites_file);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Sprites File:", "##sprites_file", is_proto ? "assets/catalog-content.json" : "Tibia.spr",
-            ICON_FA_FOLDER_OPEN "##browse_spr", "", "spritesFile", &form.sprites_file,
+            ICON_FA_FOLDER_OPEN "##browse_spr", "", "spritesFile", &scratch_.sprites_file,
             r.has_sprites, false, r.resolved_sprites_path, r.sprites_origin, false, nullptr,
             is_proto ? "Path to catalog-content.json (e.g. assets/catalog-content.json)"
                      : "Full resolved path to Tibia.spr (stored relative when inside Client Folder)",
             is_proto ? "catalog-content.json not found." : "Sprites (.spr) file not found."},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::SpritesFile, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::SpritesFile, true); },
-        [&]() {
-            NFD::UniquePath out_path;
-            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Sprites / Catalog", "spr,json"}}};
-            if (NFD::OpenDialog(out_path, filters.data(),
-                                static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-                form.sprites_file =
-                    Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.commitFormField(ClientConfigFormField::SpritesFile, true);
-            }
-        },
+        [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, false); },
+        [&]() { model.setTextField(ClientConfigTextField::SpritesFile, scratch_.sprites_file, true); },
+        [&]() { openFileAndApplyPath(model, ClientConfigTextField::SpritesFile, "Sprites / Catalog", "spr,json"); },
         noReset);
 
     // 4. Items Database (OTB / SRV) - NEVER clears Client Folder
     const bool items_db_override = (r.items_db_origin == Services::AssetSourceOrigin::UserOverride);
+    syncScratch(scratch_.items_db, form.items_db);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Items Database:", "##items_db", r.items_db_hint.c_str(),
             ICON_FA_FOLDER_OPEN "##browse_items_db", ICON_FA_XMARK "##reset_items_db", "itemsDb",
-            &form.items_db, r.has_items_db, false, r.resolved_items_db_path, r.items_db_origin,
+            &scratch_.items_db, r.has_items_db, false, r.resolved_items_db_path, r.items_db_origin,
             items_db_override, "Reset override back to Auto / Bundled",
             "Full resolved path to items.otb or items.srv (clear or click X to restore Auto / Bundled)",
             "items.otb / items.srv was not found in client folder or bundled data.",
             no_items_db, "Items Database is not used for DAT or Protobuf sources"},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::ItemsDbPath, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::ItemsDbPath, true); },
-        [&]() {
-            NFD::UniquePath out_path;
-            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Items Database (OTB / SRV)", "otb,srv"}}};
-            if (NFD::OpenDialog(out_path, filters.data(),
-                                static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-                form.items_db =
-                    Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.commitFormField(ClientConfigFormField::ItemsDbPath, true);
-            }
-        },
-        [&]() {
-            form.items_db.clear();
-            model.commitFormField(ClientConfigFormField::ItemsDbPath, true);
-        });
+        [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, false); },
+        [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, scratch_.items_db, true); },
+        [&]() { openFileAndApplyPath(model, ClientConfigTextField::ItemsDbPath, "Items Database (OTB / SRV)", "otb,srv"); },
+        [&]() { model.setTextField(ClientConfigTextField::ItemsDbPath, "", true); });
 
     // 5. Items XML - Bundled from Data Directory unless explicitly overridden by user
     const bool items_xml_override = (r.items_xml_origin == Services::AssetSourceOrigin::UserOverride);
+    syncScratch(scratch_.items_xml, form.items_xml);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Items XML:", "##items_xml", r.items_xml_hint.c_str(),
             ICON_FA_FOLDER_OPEN "##browse_items_xml", ICON_FA_XMARK "##reset_items_xml", "itemsXml",
-            &form.items_xml, r.has_items_xml, true, r.resolved_items_xml_path, r.items_xml_origin,
+            &scratch_.items_xml, r.has_items_xml, true, r.resolved_items_xml_path, r.items_xml_origin,
             items_xml_override, "Revert to bundled items.xml from Data Directory",
             "Always resolved from Data Directory (Bundled) unless you explicitly edit or browse an override",
             "Optional: bundled items.xml not found in Data Directory."},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::ItemsXmlPath, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::ItemsXmlPath, true); },
-        [&]() {
-            NFD::UniquePath out_path;
-            constexpr std::array<nfdfilteritem_t, 1> filters = {{{"Items XML", "xml"}}};
-            if (NFD::OpenDialog(out_path, filters.data(),
-                                static_cast<nfdfiltersize_t>(filters.size())) == NFD_OKAY) {
-                form.items_xml =
-                    Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.commitFormField(ClientConfigFormField::ItemsXmlPath, true);
-            }
-        },
-        [&]() {
-            form.items_xml.clear();
-            model.commitFormField(ClientConfigFormField::ItemsXmlPath, true);
-        });
+        [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, false); },
+        [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, scratch_.items_xml, true); },
+        [&]() { openFileAndApplyPath(model, ClientConfigTextField::ItemsXmlPath, "Items XML", "xml"); },
+        [&]() { model.setTextField(ClientConfigTextField::ItemsXmlPath, "", true); });
 
     // 6. Data Directory
+    syncScratch(scratch_.data_dir, form.data_dir);
     renderAssetPathRow(
         AssetPathRowSpec{
             "Data Directory:", "##data_dir", "e.g. 1098, 860, 1330",
-            ICON_FA_FOLDER_OPEN "##browse_data_dir", "", "dataDir", &form.data_dir,
+            ICON_FA_FOLDER_OPEN "##browse_data_dir", "", "dataDir", &scratch_.data_dir,
             r.has_data_dir, true, r.resolved_data_dir_path, r.data_dir_origin, false, nullptr,
             "Full resolved path to bundled version data folder (stored portably when inside data/) or custom folder",
             "Version data directory not found (materials/brushes may fall back to defaults)."},
         states,
-        [&]() { model.commitFormField(ClientConfigFormField::DataDirectory, false); },
-        [&]() { model.commitFormField(ClientConfigFormField::DataDirectory, true); },
+        [&]() { model.setTextField(ClientConfigTextField::DataDirectory, scratch_.data_dir, false); },
+        [&]() { model.setTextField(ClientConfigTextField::DataDirectory, scratch_.data_dir, true); },
         [&]() {
             NFD::UniquePath out_path;
             if (NFD::PickFolder(out_path) == NFD_OKAY) {
-                form.data_dir =
+                const std::string formatted =
                     Services::ClientConfig::formatNativePath(MapEditor::Utils::toUtf8Path(out_path.get()));
-                model.commitFormField(ClientConfigFormField::DataDirectory, true);
+                model.setTextField(ClientConfigTextField::DataDirectory, formatted, true);
             }
         },
         noReset);
@@ -275,9 +255,10 @@ void ClientPropertyEditor::renderCompatibilitySection(
     Services::ClientConfig::IClientConfigEditorModel& model,
     const Services::ClientConfig::ClientConfigDraft& draft) {
     const auto& cv = draft.client;
-    auto& form = model.mutableFormState();
+    const auto& form = model.formState();
+    const auto st = model.status();
     const bool has_valid_template = (model.findMatchingTemplate(cv) != nullptr);
-    const bool sig_issue = (!form.dat_sig_valid || !form.spr_sig_valid);
+    const bool sig_issue = (!st.dat_sig_valid || !st.spr_sig_valid);
     const bool default_open = (!has_valid_template || cv.getVersion() == 0u || sig_issue);
 
     ImGui::SetNextItemOpen(default_open, ImGuiCond_Once);
@@ -296,8 +277,9 @@ void ClientPropertyEditor::renderCompatibilitySection(
     ImGui::SetNextItemWidth(int_w);
     {
         ScopedPropertyColor sc("otbId", &states);
-        if (ImGui::InputInt("##otb_id", &form.otb_id, 0, 0)) {
-            model.commitFormField(ClientConfigFormField::OtbVersion);
+        int otb_id = form.otb_id;
+        if (ImGui::InputInt("##otb_id", &otb_id, 0, 0)) {
+            model.setIntField(ClientConfigIntField::OtbVersion, otb_id);
         }
     }
     Utils::SetTooltipOnHover("OTB minor/client ID (e.g. 20 for 8.60, 57 for 10.98)");
@@ -309,8 +291,9 @@ void ClientPropertyEditor::renderCompatibilitySection(
     ImGui::SetNextItemWidth(int_w);
     {
         ScopedPropertyColor sc("otbMajor", &states);
-        if (ImGui::InputInt("##otb_major", &form.otb_major, 0, 0)) {
-            model.commitFormField(ClientConfigFormField::OtbMajor);
+        int otb_major = form.otb_major;
+        if (ImGui::InputInt("##otb_major", &otb_major, 0, 0)) {
+            model.setIntField(ClientConfigIntField::OtbMajor, otb_major);
         }
     }
     Utils::SetTooltipOnHover("OTB major items format version (typically 3)");
@@ -323,8 +306,9 @@ void ClientPropertyEditor::renderCompatibilitySection(
         if (i > 0) ImGui::SameLine();
         ImGui::PushID(static_cast<int>(i));
         const std::string cb_label = std::format("OTBM {}", i + 1);
-        if (ImGui::Checkbox(cb_label.c_str(), &form.otbm_flags[i])) {
-            model.commitFormField(ClientConfigFormField::OtbmFlags);
+        bool otbm_flag = form.otbm_flags[i];
+        if (ImGui::Checkbox(cb_label.c_str(), &otbm_flag)) {
+            model.setOtbmFlag(i, otbm_flag);
         }
         ImGui::PopID();
     }
@@ -335,20 +319,24 @@ void ClientPropertyEditor::renderCompatibilitySection(
     ImGui::TextUnformatted("DAT Signature:");
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(sig_w);
-    if (!form.dat_sig_valid) {
+    const bool dat_sig_invalid = !st.dat_sig_valid;
+    if (dat_sig_invalid) {
         ImGui::PushStyleColor(ImGuiCol_FrameBg,
                               SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
     }
     {
-        ScopedPropertyColor sc("datSignature", form.dat_sig_valid ? &states : nullptr);
-        if (ImGui::InputText("##dat_sig", &form.dat_signature,
+        ScopedPropertyColor sc("datSignature", dat_sig_invalid ? nullptr : &states);
+        syncScratch(scratch_.dat_signature, form.dat_signature);
+        if (ImGui::InputText("##dat_sig", &scratch_.dat_signature,
                              ImGuiInputTextFlags_CharsHexadecimal |
                                  ImGuiInputTextFlags_CharsUppercase)) {
-            model.commitFormField(ClientConfigFormField::DatSignature);
+            model.setTextField(ClientConfigTextField::DatSignature, scratch_.dat_signature, true);
         }
     }
-    if (!form.dat_sig_valid) {
+    if (dat_sig_invalid) {
         ImGui::PopStyleColor(1);
+    }
+    if (!model.status().dat_sig_valid) {
         ImGui::SameLine();
         ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
     }
@@ -357,20 +345,24 @@ void ClientPropertyEditor::renderCompatibilitySection(
     ImGui::TextUnformatted("SPR Signature:");
     ImGui::SameLine(label_w);
     ImGui::SetNextItemWidth(sig_w);
-    if (!form.spr_sig_valid) {
+    const bool spr_sig_invalid = !st.spr_sig_valid;
+    if (spr_sig_invalid) {
         ImGui::PushStyleColor(ImGuiCol_FrameBg,
                               SemanticColors::FieldTint(SemanticColors::DANGER, 0.28f));
     }
     {
-        ScopedPropertyColor sc("sprSignature", form.spr_sig_valid ? &states : nullptr);
-        if (ImGui::InputText("##spr_sig", &form.spr_signature,
+        ScopedPropertyColor sc("sprSignature", spr_sig_invalid ? nullptr : &states);
+        syncScratch(scratch_.spr_signature, form.spr_signature);
+        if (ImGui::InputText("##spr_sig", &scratch_.spr_signature,
                              ImGuiInputTextFlags_CharsHexadecimal |
                                  ImGuiInputTextFlags_CharsUppercase)) {
-            model.commitFormField(ClientConfigFormField::SprSignature);
+            model.setTextField(ClientConfigTextField::SprSignature, scratch_.spr_signature, true);
         }
     }
-    if (!form.spr_sig_valid) {
+    if (spr_sig_invalid) {
         ImGui::PopStyleColor(1);
+    }
+    if (!model.status().spr_sig_valid) {
         ImGui::SameLine();
         ImGui::TextColored(SemanticColors::DangerText(), "Max 8 hex digits");
     }
@@ -383,7 +375,7 @@ void ClientPropertyEditor::renderFeaturesSection(
     const Services::ClientConfig::ClientConfigDraft& draft) {
     if (!ImGui::CollapsingHeader("Features", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    auto& form = model.mutableFormState();
+    const auto& form = model.formState();
     const auto& states = draft.property_states;
 
     ImGui::Indent(6.0f);
@@ -393,8 +385,9 @@ void ClientPropertyEditor::renderFeaturesSection(
         ImGui::TableSetColumnIndex(0);
         {
             ScopedPropertyColor sc("transparency", &states);
-            if (ImGui::Checkbox("Transparency", &form.transparent)) {
-                model.commitFormField(ClientConfigFormField::Transparent);
+            bool transparent = form.transparent;
+            if (ImGui::Checkbox("Transparency", &transparent)) {
+                model.setBoolField(ClientConfigBoolField::Transparent, transparent);
             }
         }
         Utils::SetTooltipOnHover("Enable 32-bit RGBA alpha transparency in SPR files");
@@ -402,8 +395,9 @@ void ClientPropertyEditor::renderFeaturesSection(
         ImGui::TableSetColumnIndex(1);
         {
             ScopedPropertyColor sc("extended", &states);
-            if (ImGui::Checkbox("Extended (U32 Sprites)", &form.extended)) {
-                model.commitFormField(ClientConfigFormField::Extended);
+            bool extended = form.extended;
+            if (ImGui::Checkbox("Extended (U32 Sprites)", &extended)) {
+                model.setBoolField(ClientConfigBoolField::Extended, extended);
             }
         }
         Utils::SetTooltipOnHover("Use 32-bit sprite IDs (required for > 65,535 sprites)");
@@ -412,8 +406,9 @@ void ClientPropertyEditor::renderFeaturesSection(
         ImGui::TableSetColumnIndex(0);
         {
             ScopedPropertyColor sc("frameDurations", &states);
-            if (ImGui::Checkbox("Frame Durations", &form.frame_durations)) {
-                model.commitFormField(ClientConfigFormField::FrameDurations);
+            bool frame_durations = form.frame_durations;
+            if (ImGui::Checkbox("Frame Durations", &frame_durations)) {
+                model.setBoolField(ClientConfigBoolField::FrameDurations, frame_durations);
             }
         }
         Utils::SetTooltipOnHover("DAT stores per-frame animation durations (10.50+)");
@@ -421,8 +416,9 @@ void ClientPropertyEditor::renderFeaturesSection(
         ImGui::TableSetColumnIndex(1);
         {
             ScopedPropertyColor sc("frameGroups", &states);
-            if (ImGui::Checkbox("Frame Groups", &form.frame_groups)) {
-                model.commitFormField(ClientConfigFormField::FrameGroups);
+            bool frame_groups = form.frame_groups;
+            if (ImGui::Checkbox("Frame Groups", &frame_groups)) {
+                model.setBoolField(ClientConfigBoolField::FrameGroups, frame_groups);
             }
         }
         Utils::SetTooltipOnHover("DAT stores separate idle/walking outfit frame groups (10.57+)");
@@ -438,14 +434,15 @@ void ClientPropertyEditor::renderDefaultClientSection(
     const Services::ClientConfig::ClientConfigDraft& draft) {
     if (!ImGui::CollapsingHeader("Default Client", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    auto& form = model.mutableFormState();
+    const auto& form = model.formState();
     const auto& states = draft.property_states;
 
     ImGui::Indent(6.0f);
     {
         ScopedPropertyColor sc("default", &states);
-        if (ImGui::Checkbox("Set as Default Client", &form.is_default)) {
-            model.commitFormField(ClientConfigFormField::IsDefault);
+        bool is_default = form.is_default;
+        if (ImGui::Checkbox("Set as Default Client", &is_default)) {
+            model.setBoolField(ClientConfigBoolField::IsDefault, is_default);
         }
     }
     Utils::SetTooltipOnHover("Automatically pre-select this client on startup and when creating new maps");

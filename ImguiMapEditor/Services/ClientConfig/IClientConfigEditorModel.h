@@ -4,6 +4,7 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Services/ClientConfig/ClientConfigDraft.h"
 #include "Utils/AsciiStringUtils.h"
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -32,10 +33,16 @@ public:
     [[nodiscard]] virtual const std::vector<uint32_t>& filteredVersions() const = 0;
     [[nodiscard]] virtual const ClientConfigDraft* getDraft(uint32_t index) const = 0;
 
-    // === Value-Typed Form State & Field Commit ===
+    // === Sealed Form State & Value-Passing Field Commands ===
     [[nodiscard]] virtual const ClientConfigFormState& formState() const = 0;
-    [[nodiscard]] virtual ClientConfigFormState& mutableFormState() = 0;
-    virtual void commitFormField(ClientConfigFormField field, bool finalize = true) = 0;
+    virtual void setTextField(ClientConfigTextField field,
+                              std::string_view value,
+                              bool finalize = true) = 0;
+    virtual void setIntField(ClientConfigIntField field, int value) = 0;
+    virtual void setBoolField(ClientConfigBoolField field, bool value) = 0;
+    virtual void setDataSource(Domain::ItemDataSource data_source) = 0;
+    virtual void setDatFormat(Domain::DatFormat dat_format) = 0;
+    virtual void setOtbmFlag(size_t otbm_raw_index, bool enabled) = 0;
 
     // === Template & Folder Detection Actions ===
     virtual void applyTemplate(const Domain::ClientTemplate& tpl,

@@ -21,7 +21,7 @@ void renderListHeaderBar(Services::ClientConfig::IClientConfigEditorModel& model
                          ClientListActions& actions,
                          bool& scroll_to_selected) {
     const float frame_h = ImGui::GetFrameHeight();
-    const float icon_btn_w = frame_h + 6.0f;
+    const float icon_btn_w = frame_h;
     const uint32_t sel_idx = st.selected_index;
     const auto* sel_draft = model.getDraft(sel_idx);
     const bool has_sel = (sel_idx != 0u && sel_draft != nullptr);

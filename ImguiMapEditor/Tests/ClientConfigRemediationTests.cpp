@@ -211,43 +211,64 @@ void testClientConfigControllerDraftsLocksAndReload(const fs::path& tmp) {
     ClientConfigurationController ctrl;
     ctrl.init(&reg, nullptr, [&](uint32_t idx) { reloadRequestedFor = idx; });
     ctrl.open(1u, &c1);
+    IClientConfigEditorModel& model = ctrl;
 
     // Active client protection: cannot delete or rename locked active client
-    require(ctrl.isClientLockedActive(1u) && !ctrl.isClientLockedActive(2u), "Active lock mismatch");
-    require(!ctrl.deleteClient(1u), "deleteClient must reject active loaded client");
-    ctrl.setSelectedName("Attempted Rename");
-    require(ctrl.getDraft(1u)->client.getName() == "Active 10.98",
+    require(model.status().isClientLockedActive(1u) && !model.status().isClientLockedActive(2u),
+            "Active lock mismatch");
+    require(!model.deleteClient(1u), "deleteClient must reject active loaded client");
+    model.setTextField(ClientConfigTextField::Name, "Attempted Rename", true);
+    require(model.getDraft(1u)->client.getName() == "Active 10.98",
             "Active loaded client rename must be blocked");
 
     // Isolated draft edits do not mutate live registry, and discardChanges restores clean state
-    ctrl.selectClient(2u);
-    ctrl.setSelectedName("Draft Edited");
-    require(ctrl.deleteClient(2u), "Deleting non-active client in draft should succeed");
+    model.selectClient(2u);
+    model.setTextField(ClientConfigTextField::Name, "Draft Edited", true);
+    require(model.deleteClient(2u), "Deleting non-active client in draft should succeed");
     require(reg.getVersionCount() == 2u && reg.getVersion(2u)->getName() == "Secondary 8.60",
             "Live registry must remain completely untouched before saveAll()");
-    ctrl.discardChanges();
-    require(!ctrl.hasDirty() && ctrl.totalDraftCount() == 2u &&
-                ctrl.getDraft(2u)->client.getName() == "Secondary 8.60",
+    model.discardChanges();
+    require(!model.status().has_dirty && model.status().total_draft_count == 2u &&
+                model.getDraft(2u)->client.getName() == "Secondary 8.60",
             "discardChanges must restore drafts from registry");
 
-    // Inline addClient() creates version == 0 draft, rejected by validateBeforeSave()
-    const uint32_t badIdx = ctrl.addClient();
-    require(ctrl.selectedIndex() == badIdx && ctrl.getDraft(badIdx)->client.getVersion() == 0u &&
-                ctrl.getDraft(badIdx)->readiness.status == ClientReadinessStatus::NeedsSetup,
+    // Inline addClient() creates version == 0 draft, rejected by saveAll() validation
+    const uint32_t badIdx = model.addClient();
+    require(model.status().selected_index == badIdx &&
+                model.getDraft(badIdx)->client.getVersion() == 0u &&
+                model.getDraft(badIdx)->readiness.status == ClientReadinessStatus::NeedsSetup,
             "Inline addClient() must create and select a NeedsSetup draft with version == 0");
-    require(!ctrl.validateBeforeSave() && !ctrl.validationError().empty(),
-            "validateBeforeSave must reject version == 0");
-    require(ctrl.deleteClient(badIdx), "Cleanup of zero-version draft failed");
+    require(!model.saveAll() && !model.validationError().empty(),
+            "saveAll validation must reject version == 0");
+    require(model.deleteClient(badIdx), "Cleanup of zero-version draft failed");
 
-    // External items.otb preserves clientPath, and runtime change sets isReloadRequired()
-    ctrl.selectClient(1u);
-    require(!ctrl.isReloadRequired(), "Reload should not be required before runtime change");
-    ctrl.setSelectedItemsDbPath(tmp / "external" / "items.otb", AssetSourceOrigin::UserOverride);
-    require(ctrl.getDraft(1u)->client.getClientPath() == tmp / "c1_folder",
+    // Signature validation lives on read-only status() and gates saveAll()
+    model.selectClient(2u);
+    require(model.status().dat_sig_valid && model.status().spr_sig_valid,
+            "Signatures should start valid");
+    model.setTextField(ClientConfigTextField::DatSignature, "123456789", true);
+    require(!model.status().dat_sig_valid && model.formState().dat_signature == "123456789",
+            "9-digit DAT signature must mark status().dat_sig_valid false");
+    require(!model.saveAll() && !model.validationError().empty(),
+            "Invalid DAT signature must block saveAll()");
+    model.setTextField(ClientConfigTextField::DatSignature, "4C2C7993", true);
+    model.setTextField(ClientConfigTextField::SprSignature, "4C220594", true);
+    require(model.status().dat_sig_valid && model.status().spr_sig_valid &&
+                model.getDraft(2u)->client.getDatSignature() == 0x4C2C7993u &&
+                model.getDraft(2u)->client.getSprSignature() == 0x4C220594u,
+            "Valid hex signatures must clear status invalid flags and update draft");
+    model.discardChanges();
+
+    // External items.otb preserves clientPath, and runtime change sets reload_required
+    model.selectClient(1u);
+    require(!model.status().reload_required, "Reload should not be required before runtime change");
+    model.setTextField(ClientConfigTextField::ItemsDbPath,
+                       formatNativePath(tmp / "external" / "items.otb"), true);
+    require(model.getDraft(1u)->client.getClientPath() == tmp / "c1_folder",
             "External items.otb must not wipe clientPath");
-    require(ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
-    require(ctrl.isReloadRequired(), "Changing active client itemsDb must set isReloadRequired()");
-    ctrl.requestReloadActiveClient();
+    require(model.saveAll(), "saveAll failed: " + model.validationError());
+    require(model.status().reload_required, "Changing active client itemsDb must set reload_required");
+    model.requestReloadActiveClient();
     require(reloadRequestedFor == 1u, "requestReloadActiveClient did not invoke callback for index 1");
 }
 
@@ -266,19 +287,20 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
     ClientConfigurationController ctrl;
     ctrl.init(&reg, nullptr);
     ctrl.open();
+    IClientConfigEditorModel& model = ctrl;
 
     // 1. Inline addClient() + applyClientFolderAndDetect() auto-fills profile name & fields
-    const uint32_t idx = ctrl.addClient();
-    ctrl.applyClientFolderAndDetect(client860);
+    const uint32_t idx = model.addClient();
+    model.applyClientFolderAndDetect(client860);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (ctrl.isDetectingClient(idx) && std::chrono::steady_clock::now() < deadline) {
+    while (model.status().isDetectingClient(idx) && std::chrono::steady_clock::now() < deadline) {
         ctrl.processAsync();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     ctrl.processAsync();
-    require(!ctrl.isDetectingClient(idx), "Inline applyClientFolderAndDetect timed out");
+    require(!model.status().isDetectingClient(idx), "Inline applyClientFolderAndDetect timed out");
 
-    const auto* d = ctrl.getDraft(idx);
+    const auto* d = model.getDraft(idx);
     require(d != nullptr && d->client.getName() == "Tibia 8.60" && d->client.getVersion() == 860u &&
                 d->client.getDataSource() == ItemDataSource::OTB && d->client.getDataDirectory() == "860" &&
                 d->client.getMetadataFile() == "Tibia.dat" && d->client.getSpritesFile() == "Tibia.spr" &&
@@ -287,8 +309,8 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
 
     // 2. items.otb stays ClientFolder (Auto) and items.xml stays BundledData across sync & saveAll()
     auto checkAutoOtbAndBundledXml = [&](const char* stage) {
-        const auto* cur = ctrl.getDraft(idx);
-        const auto& form = ctrl.formState();
+        const auto* cur = model.getDraft(idx);
+        const auto& form = model.formState();
         require(cur != nullptr && cur->items_db_origin == AssetSourceOrigin::ClientFolder &&
                     cur->readiness.items_db_origin == AssetSourceOrigin::ClientFolder &&
                     form.items_db == cur->readiness.resolved_items_db_path &&
@@ -301,62 +323,73 @@ void testInlineAddAndCompanionOrigins(const fs::path& tmp) {
                 std::string(stage) + ": items.xml must remain BundledData with empty override and full path");
     };
     checkAutoOtbAndBundledXml("post-detect");
-    ctrl.syncFormFromSelected();
-    checkAutoOtbAndBundledXml("post-sync");
-    require(ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
+    model.selectClient(0u);
+    model.selectClient(idx);
+    checkAutoOtbAndBundledXml("post-reselect");
+    require(model.saveAll(), "saveAll failed: " + model.validationError());
     checkAutoOtbAndBundledXml("post-saveAll");
     ctrl.open();
     checkAutoOtbAndBundledXml("post-reopen");
 
-    // 2b. Verify narrow IClientConfigEditorModel interface + unbounded std::string formState()
+    // 2b. Verify sealed IClientConfigEditorModel value-passing commands + unbounded std::string formState()
     {
-        IClientConfigEditorModel& model = ctrl;
         const auto st = model.status();
         require(st.is_open && st.selected_index == idx && !st.has_dirty,
                 "IClientConfigEditorModel::status() mismatch after reopen");
         const std::string longDesc(320u, 'x');
-        model.mutableFormState().description = longDesc;
-        model.commitFormField(ClientConfigFormField::Description);
-        require(ctrl.getDraft(idx)->client.getDescription() == longDesc &&
-                    model.formState().description == longDesc,
-                "std::string-backed ClientConfigFormState must preserve >256-byte description without truncation");
+        model.setTextField(ClientConfigTextField::Description, longDesc, true);
+        model.setIntField(ClientConfigIntField::OtbVersion, -5);
+        model.setIntField(ClientConfigIntField::OtbMajor, 4);
+        model.setDatFormat(DatFormat::Format1057);
+        model.setBoolField(ClientConfigBoolField::Extended, true);
+        require(model.getDraft(idx)->client.getDescription() == longDesc &&
+                    model.formState().description == longDesc &&
+                    model.getDraft(idx)->client.getOtbVersion() == 0u &&
+                    model.formState().otb_id == 0 &&
+                    model.getDraft(idx)->client.getOtbMajor() == 4u &&
+                    model.formState().otb_major == 4 &&
+                    model.getDraft(idx)->client.getDatFormat() == DatFormat::Format1057 &&
+                    model.formState().dat_format == DatFormat::Format1057 &&
+                    model.getDraft(idx)->client.supportsExtendedSprites() &&
+                    model.formState().extended,
+                "Sealed IClientConfigEditorModel value-passing commands failed");
         model.discardChanges();
         require(!model.status().has_dirty, "discardChanges through narrow model failed");
     }
 
-    // 3. items.xml turns UserOverride ONLY on manual edit and resetSelectedItemsXmlOverride() reverts
+    // 3. items.xml turns UserOverride ONLY on manual edit and clearing reverts to BundledData
     const fs::path extXml = tmp / "override_assets" / "custom_items.xml";
     writeTextFile(extXml, "<items/>");
-    ctrl.setSelectedItemsXmlPath(extXml, AssetSourceOrigin::UserOverride);
-    d = ctrl.getDraft(idx);
+    model.setTextField(ClientConfigTextField::ItemsXmlPath, formatNativePath(extXml), true);
+    d = model.getDraft(idx);
     require(d->items_xml_origin == AssetSourceOrigin::UserOverride &&
                 d->readiness.items_xml_origin == AssetSourceOrigin::UserOverride &&
                 d->client.getCustomItemsXmlPath() == extXml,
             "Manual items.xml override must set UserOverride origin");
-    ctrl.resetSelectedItemsXmlOverride();
+    model.setTextField(ClientConfigTextField::ItemsXmlPath, "", true);
     checkAutoOtbAndBundledXml("post-xml-reset");
 
-    // 4. Manual items.otb override sets UserOverride; reset reverts to ClientFolder then BundledData
+    // 4. Manual items.otb override sets UserOverride; clearing reverts to ClientFolder then BundledData
     const fs::path extOtb = tmp / "override_assets" / "custom_items.otb";
     writeMinimalOtb(extOtb, 3u, 20u);
-    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
-    d = ctrl.getDraft(idx);
+    model.setTextField(ClientConfigTextField::ItemsDbPath, formatNativePath(extOtb), true);
+    d = model.getDraft(idx);
     require(d->items_db_origin == AssetSourceOrigin::UserOverride &&
                 d->readiness.items_db_origin == AssetSourceOrigin::UserOverride,
             "Manual items.otb override must set UserOverride origin");
-    ctrl.resetSelectedItemsDbOverride();
+    model.setTextField(ClientConfigTextField::ItemsDbPath, "", true);
     checkAutoOtbAndBundledXml("post-otb-reset-local");
 
     std::error_code ec;
     fs::remove(client860 / "items.otb", ec);
-    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
-    ctrl.resetSelectedItemsDbOverride();
-    d = ctrl.getDraft(idx);
+    model.setTextField(ClientConfigTextField::ItemsDbPath, formatNativePath(extOtb), true);
+    model.setTextField(ClientConfigTextField::ItemsDbPath, "", true);
+    d = model.getDraft(idx);
     require(d->client.getCustomItemsDbPath().empty() && d->items_db_origin == AssetSourceOrigin::None &&
                 d->readiness.has_items_db && d->readiness.items_db_origin == AssetSourceOrigin::BundledData &&
                 !d->readiness.resolved_items_db_path.empty() &&
-                ctrl.formState().items_db == d->readiness.resolved_items_db_path,
-            "resetSelectedItemsDbOverride without local items.otb must fall back to BundledData");
+                model.formState().items_db == d->readiness.resolved_items_db_path,
+            "Resetting items.otb override without local items.otb must fall back to BundledData");
 }
 
 void testStartupV5ZeroAutoMatchAndCachedRows(const fs::path& tmp) {

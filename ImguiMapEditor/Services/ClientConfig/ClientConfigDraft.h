@@ -75,23 +75,26 @@ struct ClientConfigDraft {
     ClientReadinessInfo readiness;
 };
 
-enum class ClientConfigFormField : uint8_t {
+enum class ClientConfigTextField : uint8_t {
     Name,
     Description,
-    CustomVersion,
-    DataSource,
-    DatFormat,
     ClientPath,
     DataDirectory,
     MetadataFile,
     SpritesFile,
     ItemsDbPath,
     ItemsXmlPath,
-    OtbVersion,
-    OtbMajor,
-    OtbmFlags,
     DatSignature,
     SprSignature,
+};
+
+enum class ClientConfigIntField : uint8_t {
+    CustomVersion,
+    OtbVersion,
+    OtbMajor,
+};
+
+enum class ClientConfigBoolField : uint8_t {
     Transparent,
     Extended,
     FrameDurations,
@@ -121,8 +124,6 @@ struct ClientConfigFormState {
     bool frame_durations = false;
     bool frame_groups = false;
     bool is_default = false;
-    bool dat_sig_valid = true;
-    bool spr_sig_valid = true;
 
     bool operator==(const ClientConfigFormState&) const noexcept = default;
 };
@@ -131,6 +132,8 @@ struct ClientConfigEditorStatus {
     bool is_open = false;
     bool reload_required = false;
     bool has_dirty = false;
+    bool dat_sig_valid = true;
+    bool spr_sig_valid = true;
     size_t total_draft_count = 0;
     size_t dirty_draft_count = 0;
     uint32_t selected_index = 0;

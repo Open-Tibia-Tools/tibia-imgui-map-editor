@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace MapEditor {
 namespace Services::ClientConfig {
@@ -21,10 +22,26 @@ public:
                 PropertyEditorRequests& requests);
 
 private:
+    struct TextScratchBuffers {
+        std::string name;
+        std::string description;
+        std::string client_path;
+        std::string metadata_file;
+        std::string sprites_file;
+        std::string items_db;
+        std::string items_xml;
+        std::string data_dir;
+        std::string dat_signature;
+        std::string spr_signature;
+    };
+
     bool renderFatalAndWarnings(const Services::ClientConfig::ClientConfigDraft& draft);
     void renderIdentitySection(Services::ClientConfig::IClientConfigEditorModel& model,
                                const Services::ClientConfig::ClientConfigDraft& draft,
                                PropertyEditorRequests& requests);
+    void renderVersionAndDatFormatRow(Services::ClientConfig::IClientConfigEditorModel& model,
+                                      const Services::ClientConfig::ClientConfigDraft& draft,
+                                      PropertyEditorRequests& requests);
     void renderFilesSection(Services::ClientConfig::IClientConfigEditorModel& model,
                             const Services::ClientConfig::ClientConfigDraft& draft);
     void renderCompatibilitySection(Services::ClientConfig::IClientConfigEditorModel& model,
@@ -35,6 +52,7 @@ private:
                                     const Services::ClientConfig::ClientConfigDraft& draft);
 
     bool focus_inspector_once_ = false;
+    TextScratchBuffers scratch_;
 };
 
 } // namespace UI

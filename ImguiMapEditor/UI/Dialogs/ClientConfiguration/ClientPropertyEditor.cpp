@@ -173,11 +173,11 @@ void ClientPropertyEditor::renderIdentitySection(
     PropertyEditorRequests& requests) {
     if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
-    using Services::ClientConfig::ClientConfigFormField;
+    using Services::ClientConfig::ClientConfigTextField;
     const auto& cv = draft.client;
     const auto st = model.status();
     const uint32_t idx = st.selected_index;
-    auto& form = model.mutableFormState();
+    const auto& form = model.formState();
     const auto& states = draft.property_states;
     const float label_w = labelColumnWidth();
     const bool locked_active = st.isClientLockedActive(idx);
@@ -186,7 +186,6 @@ void ClientPropertyEditor::renderIdentitySection(
 
     // 1. Item Data Source segmented buttons (OTB, DAT, PROTO, SRV)
     const float frame_h = ImGui::GetFrameHeight();
-    const float sp = ImGui::GetStyle().ItemSpacing.x;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Item Data Source:");
     ImGui::SameLine(label_w);
@@ -203,8 +202,7 @@ void ClientPropertyEditor::renderIdentitySection(
             ImGui::PushStyleColor(ImGuiCol_Text, SemanticColors::AccentButtonText(SemanticColors::INFO));
         }
         if (ImGui::Button(label, ImVec2(seg_w, frame_h))) {
-            form.data_source = ds;
-            model.commitFormField(ClientConfigFormField::DataSource);
+            model.setDataSource(ds);
         }
         if (active) {
             ImGui::PopStyleColor(4);
@@ -217,7 +215,73 @@ void ClientPropertyEditor::renderIdentitySection(
     renderSourceBtn("PROTO##ds_proto", Domain::ItemDataSource::Protobuf, true);
     renderSourceBtn("SRV##ds_srv", Domain::ItemDataSource::SRV, true);
 
-    // 2. Client Version dropdown + icon-only Apply Template Defaults + inline DAT Format dropdown
+    // 2. Client Version dropdown + square Apply Template Defaults icon + inline DAT Format dropdown
+    renderVersionAndDatFormatRow(model, draft, requests);
+
+    // 3. Name (syncs even when empty; locked if active loaded client)
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Name:");
+    ImGui::SameLine(label_w);
+    const float lock_badge_w = locked_active ? (frame_h + 6.0f) : 0.0f;
+    ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - lock_badge_w));
+    {
+        const bool is_empty = form.name.empty();
+        const bool is_dup = !is_empty && model.isNameDuplicate(form.name, idx);
+        const bool invalid_name = is_empty || is_dup;
+
+        ImGui::BeginDisabled(locked_active);
+        if (invalid_name) {
+            ImGui::PushStyleColor(ImGuiCol_FrameBg,
+                                  SemanticColors::FieldTint(SemanticColors::DANGER, 0.25f));
+        }
+        ScopedPropertyColor sc("name", invalid_name ? nullptr : &states);
+        syncScratch(scratch_.name, form.name);
+        if (ImGui::InputText("##client_name", &scratch_.name)) {
+            model.setTextField(ClientConfigTextField::Name, scratch_.name, true);
+        }
+        if (invalid_name) {
+            ImGui::PopStyleColor(1);
+        }
+        ImGui::EndDisabled();
+
+        if (locked_active) {
+            Utils::SetTooltipOnHover("Cannot rename the currently loaded client",
+                                     ImGuiHoveredFlags_AllowWhenDisabled);
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(SemanticColors::WarningText(), "%s", ICON_FA_LOCK);
+            Utils::SetTooltipOnHover("Currently loaded in editor");
+        } else if (is_empty) {
+            ImGui::SetCursorPosX(label_w);
+            ImGui::TextColored(SemanticColors::DangerText(), "Client name is required.");
+        } else if (is_dup) {
+            ImGui::SetCursorPosX(label_w);
+            ImGui::TextColored(SemanticColors::DangerText(), "Another client already uses this name.");
+        }
+    }
+
+    // 4. Description (syncs even when empty)
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Description:");
+    ImGui::SameLine(label_w);
+    ImGui::SetNextItemWidth(-1.0f);
+    {
+        ScopedPropertyColor sc("desc", &states);
+        syncScratch(scratch_.description, form.description);
+        if (ImGui::InputTextWithHint("##client_desc", "Sample description...", &scratch_.description)) {
+            model.setTextField(ClientConfigTextField::Description, scratch_.description, true);
+        }
+    }
+
+    ImGui::Unindent(6.0f);
+}
+
+void ClientPropertyEditor::renderVersionAndDatFormatRow(
+    Services::ClientConfig::IClientConfigEditorModel& model,
+    const Services::ClientConfig::ClientConfigDraft& draft,
+    PropertyEditorRequests& requests) {
+    const auto& cv = draft.client;
+    const auto& states = draft.property_states;
     const auto& templates = model.templates();
     const Domain::ClientTemplate* matched_tpl = model.findMatchingTemplate(cv);
     std::string version_preview;
@@ -229,12 +293,16 @@ void ClientPropertyEditor::renderIdentitySection(
         version_preview = "Select version...";
     }
 
+    const float label_w = labelColumnWidth();
+    const float frame_h = ImGui::GetFrameHeight();
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Client Version:");
     ImGui::SameLine(label_w);
 
     const float avail_x = ImGui::GetContentRegionAvail().x;
-    const float apply_btn_w = frame_h + 6.0f;
+    const float apply_btn_w = frame_h;
     const float dat_lbl_w = ImGui::CalcTextSize("DAT Format:").x;
     const float combos_total = std::max(180.0f, avail_x - apply_btn_w - dat_lbl_w - sp * 4.0f);
     const float ver_combo_w = std::floor(combos_total * 0.56f);
@@ -298,8 +366,7 @@ void ClientPropertyEditor::renderIdentitySection(
                 ImGui::PushID(static_cast<int>(i));
                 const bool sel = (cv.getDatFormat() == kDatFormatOptions[i].first);
                 if (ImGui::Selectable(kDatFormatOptions[i].second, sel)) {
-                    form.dat_format = kDatFormatOptions[i].first;
-                    model.commitFormField(ClientConfigFormField::DatFormat);
+                    model.setDatFormat(kDatFormatOptions[i].first);
                 }
                 if (sel) ImGui::SetItemDefaultFocus();
                 ImGui::PopID();
@@ -314,61 +381,6 @@ void ClientPropertyEditor::renderIdentitySection(
     } else {
         Utils::SetTooltipOnHover("Binary Tibia.dat parser format (Auto derives format from Client Version)");
     }
-
-    // 3. Name (syncs even when empty; locked if active loaded client)
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Name:");
-    ImGui::SameLine(label_w);
-    const float lock_badge_w = locked_active ? (frame_h + 6.0f) : 0.0f;
-    ImGui::SetNextItemWidth(std::max(100.0f, ImGui::GetContentRegionAvail().x - lock_badge_w));
-    {
-        const bool is_empty = form.name.empty();
-        const bool is_dup = !is_empty && model.isNameDuplicate(form.name, idx);
-        const bool invalid_name = is_empty || is_dup;
-
-        ImGui::BeginDisabled(locked_active);
-        if (invalid_name) {
-            ImGui::PushStyleColor(ImGuiCol_FrameBg,
-                                  SemanticColors::FieldTint(SemanticColors::DANGER, 0.25f));
-        }
-        ScopedPropertyColor sc("name", invalid_name ? nullptr : &states);
-        if (ImGui::InputText("##client_name", &form.name)) {
-            model.commitFormField(ClientConfigFormField::Name);
-        }
-        if (invalid_name) {
-            ImGui::PopStyleColor(1);
-        }
-        ImGui::EndDisabled();
-
-        if (locked_active) {
-            Utils::SetTooltipOnHover("Cannot rename the currently loaded client",
-                                     ImGuiHoveredFlags_AllowWhenDisabled);
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(SemanticColors::WarningText(), "%s", ICON_FA_LOCK);
-            Utils::SetTooltipOnHover("Currently loaded in editor");
-        } else if (is_empty) {
-            ImGui::SetCursorPosX(label_w);
-            ImGui::TextColored(SemanticColors::DangerText(), "Client name is required.");
-        } else if (is_dup) {
-            ImGui::SetCursorPosX(label_w);
-            ImGui::TextColored(SemanticColors::DangerText(), "Another client already uses this name.");
-        }
-    }
-
-    // 4. Description (syncs even when empty)
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Description:");
-    ImGui::SameLine(label_w);
-    ImGui::SetNextItemWidth(-1.0f);
-    {
-        ScopedPropertyColor sc("desc", &states);
-        if (ImGui::InputTextWithHint("##client_desc", "Sample description...", &form.description)) {
-            model.commitFormField(ClientConfigFormField::Description);
-        }
-    }
-
-    ImGui::Unindent(6.0f);
 }
 
 } // namespace UI

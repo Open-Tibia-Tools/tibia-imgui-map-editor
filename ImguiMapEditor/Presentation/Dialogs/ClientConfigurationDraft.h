@@ -205,14 +205,14 @@ namespace Presentation {
 }
 
 [[nodiscard]] inline std::pair<std::string, Services::AssetSourceOrigin> resolveAssetFileStorage(
-    const std::string& file, const std::filesystem::path& client_dir,
+    std::string_view file, const std::filesystem::path& client_dir,
     Services::AssetSourceOrigin fallback_origin) {
     if (file.empty()) return {{}, Services::AssetSourceOrigin::None};
     const std::filesystem::path p = Utils::toUtf8Path(file);
     if (auto rel = tryRelativeToClientDir(p, client_dir); rel.has_value()) {
         return {*rel, Services::AssetSourceOrigin::ClientFolder};
     }
-    return {p.is_absolute() ? Services::ClientConfig::formatNativePath(p) : file,
+    return {p.is_absolute() ? Services::ClientConfig::formatNativePath(p) : std::string(file),
             p.is_absolute() ? Services::AssetSourceOrigin::UserOverride : fallback_origin};
 }
 

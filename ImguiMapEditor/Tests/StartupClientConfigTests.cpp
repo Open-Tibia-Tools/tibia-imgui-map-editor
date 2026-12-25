@@ -159,51 +159,53 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
     ClientConfigurationController ctrl;
     ctrl.init(&registry, [&]() { ++changeCount; });
     ctrl.open();
-    require(ctrl.isOpen() && ctrl.selectedIndex() == 2,
+    IClientConfigEditorModel& model = ctrl;
+    require(model.status().is_open && model.status().selected_index == 2u,
             "Controller should open with default client 2 selected");
 
     // PROTO and OTBM 0..4 isolated draft round-trip
-    const auto* d2 = ctrl.getSelectedDraft();
-    const auto& form = ctrl.formState();
+    const auto* d2 = model.getSelectedDraft();
+    const auto& form = model.formState();
     require(d2 != nullptr && d2->client.getDataSource() == ItemDataSource::Protobuf && form.is_default,
             "Selected draft must preserve Protobuf and is_default=true");
     for (size_t i = 0; i < form.otbm_flags.size(); ++i) {
         require(form.otbm_flags[i], "Selected form OTBM 0..4 flags mismatch");
     }
 
-    ctrl.setSelectedOtbmFlag(1, false);
-    ctrl.setSelectedOtbmFlag(3, false);
-    ctrl.setSelectedDataSource(ItemDataSource::Protobuf);
-    ctrl.setDefaultClient(0);
-    require(ctrl.getDraft(2)->client.getDataSource() == ItemDataSource::Protobuf &&
-                ctrl.getDraft(2)->client.getMapVersionsSupported() == std::vector<uint32_t>({0, 2, 4}),
+    model.setOtbmFlag(1, false);
+    model.setOtbmFlag(3, false);
+    model.setDataSource(ItemDataSource::Protobuf);
+    model.setDefaultClient(0);
+    require(model.getDraft(2)->client.getDataSource() == ItemDataSource::Protobuf &&
+                model.getDraft(2)->client.getMapVersionsSupported() == std::vector<uint32_t>({0, 2, 4}),
             "Draft must keep Protobuf and OTBM 0, 2, 4");
-    require(ctrl.defaultClientIndex() == 0 && !ctrl.getDraft(2)->client.isDefault() &&
+    require(model.status().default_index == 0u && !model.getDraft(2)->client.isDefault() &&
                 registry.getDefaultVersion() == 2 && registry.getVersion(2)->isDefault(),
             "Draft default clear must not mutate live registry before saveAll()");
-    ctrl.setDefaultClient(2);
-    require(ctrl.defaultClientIndex() == 2 && ctrl.getDraft(2)->client.isDefault(), "Re-enabling default failed");
+    model.setDefaultClient(2);
+    require(model.status().default_index == 2u && model.getDraft(2)->client.isDefault(),
+            "Re-enabling default failed");
 
     // Setting external items.otb must preserve clientPath (C3 fix)
-    ctrl.selectClient(1);
-    ctrl.setSelectedClientPath(protoDir, false);
+    model.selectClient(1);
+    model.setTextField(ClientConfigTextField::ClientPath, formatNativePath(protoDir), true);
     const fs::path extOtb = cfgDir / "external" / "items.otb";
-    ctrl.setSelectedItemsDbPath(extOtb, AssetSourceOrigin::UserOverride);
-    require(ctrl.getSelectedDraft()->client.getClientPath() == protoDir &&
-                ctrl.getSelectedDraft()->client.getCustomItemsDbPath() == extOtb,
+    model.setTextField(ClientConfigTextField::ItemsDbPath, formatNativePath(extOtb), true);
+    require(model.getSelectedDraft()->client.getClientPath() == protoDir &&
+                model.getSelectedDraft()->client.getCustomItemsDbPath() == extOtb,
             "Setting external itemsDb must preserve clientPath and store custom path");
 
     // Async folder detection on synthetic Protobuf folder
-    ctrl.setSelectedClientPath(protoDir, true);
+    model.applyClientFolderAndDetect(protoDir);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (ctrl.isDetectingClient(1) && std::chrono::steady_clock::now() < deadline) {
+    while (model.status().isDetectingClient(1) && std::chrono::steady_clock::now() < deadline) {
         ctrl.processAsync();
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     ctrl.processAsync();
-    require(!ctrl.isDetectingClient(1), "Async detection timed out");
+    require(!model.status().isDetectingClient(1), "Async detection timed out");
 
-    const auto* d1 = ctrl.getDraft(1);
+    const auto* d1 = model.getDraft(1);
     require(d1->client.getDataSource() == ItemDataSource::Protobuf &&
                 d1->client.getMetadataFile() == "assets/appearances-1525.dat" &&
                 d1->client.getSpritesFile() == "assets/catalog-content.json" &&
@@ -211,12 +213,12 @@ void testClientConfigurationControllerAndSync(const fs::path& tmp) {
                 d1->readiness.status == ClientReadinessStatus::Ready,
             "Async Protobuf detection draft fields/readiness mismatch");
 
-    require(ctrl.saveAll(), "saveAll() failed: " + ctrl.validationError());
+    require(model.saveAll(), "saveAll() failed: " + model.validationError());
     require(changeCount == 1 && fs::exists(cfgDir / "clients_saved.toml") &&
                 registry.getVersion(1)->getDataSource() == ItemDataSource::Protobuf,
             "saveAll() must write clients_saved.toml, emit on_change_, and commit to registry");
-    ctrl.close();
-    require(!ctrl.isOpen(), "close() must mark controller closed");
+    model.close();
+    require(!model.status().is_open, "close() must mark controller closed");
 }
 
 void testNewMapPanel(const fs::path& tmp) {

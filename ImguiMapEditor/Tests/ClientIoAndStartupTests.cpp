@@ -429,39 +429,40 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
     ClientConfigurationController ctrl;
     ctrl.init(&registry, nullptr);
     ctrl.open();
-    require(ctrl.selectedIndex() == 1u && ctrl.formState().is_default,
+    ClientConfig::IClientConfigEditorModel& model = ctrl;
+    require(model.status().selected_index == 1u && model.formState().is_default,
             "Controller should open on default client 1");
 
-    ctrl.setDefaultClient(2u);
-    require(ctrl.defaultClientIndex() == 2u, "Draft default version should switch to 2");
-    require(!ctrl.getDraft(1u)->client.isDefault() && ctrl.getDraft(2u)->client.isDefault(),
+    model.setDefaultClient(2u);
+    require(model.status().default_index == 2u, "Draft default version should switch to 2");
+    require(!model.getDraft(1u)->client.isDefault() && model.getDraft(2u)->client.isDefault(),
             "Draft ClientVersion::isDefault must reflect switch to 2");
-    require(ctrl.getDraft(1u)->is_dirty && ctrl.getDraft(2u)->is_dirty,
+    require(model.getDraft(1u)->is_dirty && model.getDraft(2u)->is_dirty,
             "setDefaultClient must mark both old and new default drafts dirty");
     require(registry.getDefaultVersion() == 1u,
             "Live registry default must remain untouched before saveAll()");
-    require(!ctrl.formState().is_default, "Active client 1 form is_default must update to false");
+    require(!model.formState().is_default, "Active client 1 form is_default must update to false");
 
-    ctrl.discardChanges();
-    require(ctrl.defaultClientIndex() == 1u && registry.getDefaultVersion() == 1u,
+    model.discardChanges();
+    require(model.status().default_index == 1u && registry.getDefaultVersion() == 1u,
             "discardChanges must restore default to 1");
-    require(ctrl.getDraft(1u)->client.isDefault() && !ctrl.getDraft(2u)->client.isDefault(),
+    require(model.getDraft(1u)->client.isDefault() && !model.getDraft(2u)->client.isDefault(),
             "discardChanges must restore draft isDefault back to 1");
-    require(!ctrl.hasDirty(), "discardChanges must clear dirty flags");
-    require(ctrl.formState().is_default, "discardChanges must refresh active client form is_default");
+    require(!model.status().has_dirty, "discardChanges must clear dirty flags");
+    require(model.formState().is_default, "discardChanges must refresh active client form is_default");
 
-    ctrl.selectClient(2u);
-    ctrl.setDefaultClient(2u);
-    require(ctrl.hasDirty() && ctrl.saveAll(), "saveAll failed: " + ctrl.validationError());
+    model.selectClient(2u);
+    model.setDefaultClient(2u);
+    require(model.status().has_dirty && model.saveAll(), "saveAll failed: " + model.validationError());
     require(registry.getDefaultVersion() == 2u && !registry.getVersion(1u)->isDefault() &&
                 registry.getVersion(2u)->isDefault(),
             "saveAll must commit default switch to live registry");
-    require(!ctrl.hasDirty(), "saveAll must clear dirty flags");
+    require(!model.status().has_dirty, "saveAll must clear dirty flags");
 
-    ctrl.setDefaultClient(1u);
-    ctrl.discardChanges();
-    require(ctrl.defaultClientIndex() == 2u && registry.getDefaultVersion() == 2u &&
-                !ctrl.getDraft(1u)->client.isDefault() && ctrl.getDraft(2u)->client.isDefault(),
+    model.setDefaultClient(1u);
+    model.discardChanges();
+    require(model.status().default_index == 2u && registry.getDefaultVersion() == 2u &&
+                !model.getDraft(1u)->client.isDefault() && model.getDraft(2u)->client.isDefault(),
             "discardChanges after committed saveAll must cleanly restore to saved default 2");
 }
 

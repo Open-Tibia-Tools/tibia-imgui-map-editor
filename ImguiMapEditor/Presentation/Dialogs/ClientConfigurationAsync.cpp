@@ -240,14 +240,10 @@ void ClientConfigurationController::triggerAsyncDetection(uint32_t client_index)
     active_detection_request_id_ = detector_.submit(std::move(req));
 }
 
-bool ClientConfigurationController::isDetectingClient(uint32_t index) const {
-    return detector_.isBusy() && detecting_client_index_ == index;
-}
-
 void ClientConfigurationController::processAsync() {
     if (auto completed = detector_.process()) {
         if (completed->request_id == active_detection_request_id_) {
-            if (auto* draft = getDraft(completed->target_client_index)) {
+            if (auto* draft = findDraftMutable(completed->target_client_index)) {
                 applyDetailedDetectionToDraft(
                     *draft, completed->result, draft->client.getVersion() == 0u);
                 if (completed->target_client_index == selected_client_index_) {

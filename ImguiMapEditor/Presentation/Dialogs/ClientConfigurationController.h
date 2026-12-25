@@ -7,6 +7,7 @@
 #include "Services/ClientAssetDetector.h"
 #include "Services/ClientConfig/IClientConfigEditorModel.h"
 #include "Services/ClientVersionRegistry.h"
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -14,7 +15,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -53,38 +53,18 @@ public:
     [[nodiscard]] const Services::ClientConfig::ClientConfigDraft* getDraft(
         uint32_t index) const override;
 
-    // === Convenience Query Helpers (Controller / Tests) ===
-    [[nodiscard]] bool isOpen() const { return is_open_; }
-    [[nodiscard]] bool isReloadRequired() const { return reload_required_; }
-    [[nodiscard]] const Services::ClientVersionRegistry* registry() const { return registry_; }
-    [[nodiscard]] const std::map<uint32_t, Services::ClientConfig::ClientConfigDraft>& drafts() const {
-        return drafts_;
-    }
-    [[nodiscard]] Services::ClientConfig::ClientConfigDraft* getDraft(uint32_t index);
-    [[nodiscard]] Services::ClientConfig::ClientConfigDraft* getSelectedDraft();
-    [[nodiscard]] const Services::ClientConfig::ClientConfigDraft* getSelectedDraft() const {
-        return getDraft(selected_client_index_);
-    }
-    [[nodiscard]] size_t totalDraftCount() const { return drafts_.size(); }
-    [[nodiscard]] size_t dirtyDraftCount() const;
-    [[nodiscard]] uint32_t selectedIndex() const { return selected_client_index_; }
-    [[nodiscard]] uint32_t activeLoadedIndex() const { return active_loaded_index_; }
-    [[nodiscard]] bool isClientLockedActive(uint32_t index) const {
-        return index != 0u && index == active_loaded_index_;
-    }
-    [[nodiscard]] uint32_t defaultClientIndex() const { return draft_default_index_; }
-    [[nodiscard]] bool hasDirty() const;
-    [[nodiscard]] bool isDetectingClient(uint32_t index) const;
-
-    // === Value-Typed Form State & Field Commit ===
+    // === Sealed Form State & Value-Passing Field Commands ===
     [[nodiscard]] const Services::ClientConfig::ClientConfigFormState& formState() const override {
         return form_state_;
     }
-    [[nodiscard]] Services::ClientConfig::ClientConfigFormState& mutableFormState() override {
-        return form_state_;
-    }
-    void commitFormField(Services::ClientConfig::ClientConfigFormField field,
-                         bool finalize = true) override;
+    void setTextField(Services::ClientConfig::ClientConfigTextField field,
+                      std::string_view value,
+                      bool finalize = true) override;
+    void setIntField(Services::ClientConfig::ClientConfigIntField field, int value) override;
+    void setBoolField(Services::ClientConfig::ClientConfigBoolField field, bool value) override;
+    void setDataSource(Domain::ItemDataSource data_source) override;
+    void setDatFormat(Domain::DatFormat dat_format) override;
+    void setOtbmFlag(size_t otbm_raw_index, bool enabled) override;
 
     // === Template & Folder Detection Actions ===
     void applyTemplate(const Domain::ClientTemplate& tpl,
@@ -95,49 +75,35 @@ public:
     void selectClient(uint32_t index) override;
     void setDefaultClient(uint32_t index) override;
     void setSortSpec(Services::ClientConfig::ClientSortColumn column, bool ascending) override;
-    void populateVersionData();
     uint32_t addClient() override;
     uint32_t duplicateClient(uint32_t from_index) override;
     bool deleteClient(uint32_t index) override;
-    [[nodiscard]] std::string makeUniqueName(std::string_view base_name,
-                                             uint32_t exclude_index = 0) const;
 
     // === Persistence, Import & Export (100% TOML) ===
-    [[nodiscard]] bool validateBeforeSave();
     [[nodiscard]] bool saveAll() override;
     void discardChanges() override;
-    void clearValidationError() { validation_error_.clear(); }
     [[nodiscard]] bool exportActiveProfile(const std::filesystem::path& path,
                                            bool strip_local_paths,
                                            std::string* out_error = nullptr) const override;
     [[nodiscard]] bool importProfile(const std::filesystem::path& path,
                                      std::string* out_error = nullptr) override;
 
-    // === Async Detection & Property Visual States ===
-    void triggerAsyncDetection(uint32_t client_index);
-    void setPropertyState(uint32_t index, const char* name, Domain::PropertyVisualState state);
-    [[nodiscard]] const std::unordered_map<std::string, Domain::PropertyVisualState>&
-    getStates(uint32_t index) const;
-
-    // === Concrete Field Mutators & Form Sync ===
+private:
+    [[nodiscard]] Services::ClientConfig::ClientConfigDraft* findDraftMutable(uint32_t index);
+    [[nodiscard]] Services::ClientConfig::ClientConfigDraft* selectedDraftMutable();
+    [[nodiscard]] size_t dirtyDraftCount() const;
+    [[nodiscard]] bool hasDirty() const;
+    [[nodiscard]] bool isClientLockedActive(uint32_t index) const {
+        return index != 0u && index == active_loaded_index_;
+    }
+    [[nodiscard]] std::string makeUniqueName(std::string_view base_name,
+                                             uint32_t exclude_index = 0) const;
+    [[nodiscard]] bool validateBeforeSave();
+    void populateVersionData();
     void syncFormFromSelected();
-    void setSelectedName(const std::string& name);
-    void setSelectedDataSource(Domain::ItemDataSource ds);
-    void setSelectedClientPath(const std::filesystem::path& path,
-                               bool trigger_detect,
-                               bool sync_form = true);
-    void setSelectedItemsDbPath(const std::filesystem::path& path,
-                                Services::AssetSourceOrigin origin,
-                                bool sync_form = true);
-    void setSelectedItemsXmlPath(const std::filesystem::path& path,
-                                 Services::AssetSourceOrigin origin,
-                                 bool sync_form = true);
-    void resetSelectedItemsDbOverride();
-    void resetSelectedItemsXmlOverride();
-    void setSelectedOtbmFlag(size_t otbm_raw_index, bool enabled);
+    void triggerAsyncDetection(uint32_t client_index);
     void refreshDraftReadiness(Services::ClientConfig::ClientConfigDraft& draft) const;
 
-private:
     void cloneDraftsFromRegistry();
     void cancelAllAsyncJobs();
     [[nodiscard]] std::vector<Services::ClientVersionHint> buildHintSnapshot() const;
@@ -154,21 +120,32 @@ private:
     void initDraftOrigins(Services::ClientConfig::ClientConfigDraft& draft) const;
     void copyResolvedPathsToForm(const Services::ClientConfig::ClientConfigDraft& draft,
                                  const char* skip_field = nullptr);
+    void setSelectedName(std::string_view name);
+    void setSelectedDescription(std::string_view desc);
     void setSelectedCustomVersion(uint32_t version);
-    void setSelectedDatFormat(Domain::DatFormat fmt);
-    void setSelectedDescription(const std::string& desc);
-    void setSelectedDataDirectory(const std::string& dir, bool sync_form = true);
-    void setSelectedMetadataFile(const std::string& file,
+    void setSelectedClientPath(const std::filesystem::path& path,
+                               bool trigger_detect,
+                               bool sync_form = true);
+    void setSelectedDataDirectory(std::string_view dir, bool sync_form = true);
+    void setSelectedMetadataFile(std::string_view file,
                                  Services::AssetSourceOrigin origin,
                                  bool sync_form = true);
-    void setSelectedSpritesFile(const std::string& file,
+    void setSelectedSpritesFile(std::string_view file,
                                 Services::AssetSourceOrigin origin,
                                 bool sync_form = true);
+    void setSelectedItemsDbPath(const std::filesystem::path& path,
+                                Services::AssetSourceOrigin origin,
+                                bool sync_form = true);
+    void setSelectedItemsXmlPath(const std::filesystem::path& path,
+                                 Services::AssetSourceOrigin origin,
+                                 bool sync_form = true);
+    void resetSelectedItemsDbOverride();
+    void resetSelectedItemsXmlOverride();
     void setSelectedOtbVersion(uint32_t otb_id);
     void setSelectedOtbMajor(uint32_t otb_major);
     void applyOtbmFlagsFromForm();
-    void setSelectedDatSignatureHex(const std::string& hex);
-    void setSelectedSprSignatureHex(const std::string& hex);
+    void setSelectedDatSignatureHex(std::string_view hex);
+    void setSelectedSprSignatureHex(std::string_view hex);
     void setSelectedTransparent(bool enabled);
     void setSelectedExtended(bool enabled);
     void setSelectedFrameDurations(bool enabled);
@@ -179,6 +156,8 @@ private:
     ReloadCallback on_reload_client_;
     bool is_open_ = false;
     bool reload_required_ = false;
+    bool dat_sig_valid_ = true;
+    bool spr_sig_valid_ = true;
 
     std::map<uint32_t, Services::ClientConfig::ClientConfigDraft> drafts_;
     std::unordered_set<uint32_t> original_indices_;
@@ -200,7 +179,7 @@ private:
     uint64_t active_detection_request_id_ = 0;
     uint32_t detecting_client_index_ = 0;
 
-    // Selected draft value-typed UI form state (zero raw pointers)
+    // Selected draft value-typed UI form state (encapsulated; exposed read-only via formState())
     Services::ClientConfig::ClientConfigFormState form_state_;
 };
 

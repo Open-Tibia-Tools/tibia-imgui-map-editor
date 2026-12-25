@@ -25,6 +25,11 @@ private:
     void renderReloadBanner(Services::ClientConfig::IClientConfigEditorModel& model);
     void renderFooter(Services::ClientConfig::IClientConfigEditorModel& model);
     void renderRootSubModals(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderValidationErrorModal(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderUnsavedChangesModal(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderConfirmDeleteModal(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderCustomVersionModal(Services::ClientConfig::IClientConfigEditorModel& model);
+    void renderExportProfileModal(Services::ClientConfig::IClientConfigEditorModel& model);
 
     ClientListPanel list_panel_;
     ClientPropertyEditor property_editor_;
