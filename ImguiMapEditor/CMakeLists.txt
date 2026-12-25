@@ -739,6 +739,16 @@ target_link_libraries(${PROJECT_NAME} PRIVATE TibiaMapEditorCore)
 set_target_properties(${PROJECT_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
 set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${PROJECT_NAME})
 
+# Place unit tests and benchmarks in a dedicated tests/ subdirectory next to the
+# main executable so the build output root stays clean and TibiaMapEditor is easy to find.
+get_property(_tme_is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_tme_is_multi_config)
+    set(TME_TEST_RUNTIME_OUTPUT_DIR "${CMAKE_BINARY_DIR}/$<CONFIG>/tests")
+else()
+    set(TME_TEST_RUNTIME_OUTPUT_DIR "${CMAKE_BINARY_DIR}/tests")
+endif()
+unset(_tme_is_multi_config)
+
 # Tests (registered with CTest)
 if(TME_BUILD_TESTS)
 enable_testing()
@@ -752,7 +762,11 @@ function(add_tme_test target_name source_file)
     endif()
     apply_tme_warnings(${target_name})
     target_link_libraries(${target_name} PRIVATE TibiaMapEditorCore)
-    set_target_properties(${target_name} PROPERTIES FOLDER "Tests")
+    set_target_properties(${target_name} PROPERTIES
+        FOLDER "Tests"
+        RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+        VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+    )
     if(TME_EXCLUDE_TESTS_FROM_ALL)
         set_target_properties(${target_name} PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
     endif()
@@ -761,7 +775,11 @@ function(add_tme_test target_name source_file)
             ${ARG_SOURCE_DIR_MACRO}="${CMAKE_CURRENT_SOURCE_DIR}"
         )
     endif()
-    add_test(NAME ${target_name} COMMAND ${target_name})
+    add_test(
+        NAME ${target_name}
+        COMMAND ${target_name}
+        WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+    )
     if(ARG_LABELS)
         set_tests_properties(${target_name} PROPERTIES LABELS "${ARG_LABELS}")
     endif()
@@ -871,7 +889,11 @@ else()
 endif()
 apply_tme_warnings(PerformanceBenchmark)
 target_link_libraries(PerformanceBenchmark PRIVATE TibiaMapEditorCore)
-set_target_properties(PerformanceBenchmark PROPERTIES FOLDER "Benchmarks")
+set_target_properties(PerformanceBenchmark PROPERTIES
+    FOLDER "Benchmarks"
+    RUNTIME_OUTPUT_DIRECTORY "${TME_TEST_RUNTIME_OUTPUT_DIR}"
+    VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+)
 if(TME_EXCLUDE_TESTS_FROM_ALL)
     set_target_properties(PerformanceBenchmark PROPERTIES EXCLUDE_FROM_DEFAULT_BUILD TRUE)
 endif()
