@@ -19,7 +19,6 @@
 // Domain & Rendering
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Map/MapRenderer.h"
-#include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Sprites/SpriteManager.h"
 
 // Services
@@ -129,7 +128,6 @@ void Application::initializeLifecycleManagers() {
       !shaders_dir.empty()) {
     shader_directory_ = shaders_dir;
     rendering_manager_.setShaderDirectory(shaders_dir);
-    Rendering::ShaderLoader::setShaderDirectory(shaders_dir);
   } else {
     spdlog::warn(
         "Bundled shaders directory not found; using default shader directory");

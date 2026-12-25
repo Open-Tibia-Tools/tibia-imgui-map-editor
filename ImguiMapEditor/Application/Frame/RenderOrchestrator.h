@@ -139,7 +139,7 @@ private:
   void endFrame(Context &ctx);
 
   // Startup background image renderer
-  Rendering::BackgroundRenderer background_renderer_;
+  Presentation::BackgroundRenderer background_renderer_;
 };
 
 } // namespace MapEditor

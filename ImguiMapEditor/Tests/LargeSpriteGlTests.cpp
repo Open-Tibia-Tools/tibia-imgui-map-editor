@@ -124,8 +124,7 @@ private:
   uint32_t max_id_ = 0;
 };
 
-void testShadersAndBatchPipeline() {
-  const fs::path shader_dir = fs::path(LARGE_SPRITE_GL_SOURCE_DIR) / "shaders";
+void testShadersAndBatchPipeline(const fs::path &shader_dir) {
   auto tile_shader = Rendering::ShaderLoader::loadFromFiles(
       shader_dir / "tile_batch.vert", shader_dir / "tile_batch.frag");
   require(tile_shader && tile_shader->isValid(),
@@ -136,8 +135,7 @@ void testShadersAndBatchPipeline() {
   require(sprite_shader && sprite_shader->isValid(),
           "sprite_batch shader compilation/link failed");
 
-  Rendering::ShaderLoader::setShaderDirectory(shader_dir);
-  Rendering::SpriteBatch batch;
+  Rendering::SpriteBatch batch(shader_dir);
   require(batch.initialize(), "SpriteBatch::initialize failed");
   require(glGetError() == GL_NO_ERROR, "GL error after shader & batch init");
 }
@@ -150,7 +148,7 @@ void checkNoGlError(const char *step) {
   }
 }
 
-void testPboAtlasUnInsetUvsAndPreallocation() {
+void testPboAtlasUnInsetUvsAndPreallocation(const fs::path &shader_dir) {
   Rendering::AtlasManager atlas;
   Rendering::PixelBufferObject pbo;
   require(pbo.initialize(), "PBO initialize failed");
@@ -219,7 +217,7 @@ void testPboAtlasUnInsetUvsAndPreallocation() {
     lut.update(e.id, *atlas.getRegion(e.id));
   }
 
-  Rendering::SpriteBatch batch;
+  Rendering::SpriteBatch batch(shader_dir);
   require(batch.initialize(), "SpriteBatch::initialize failed");
   const glm::mat4 proj(1.0f);
   batch.begin(proj);
@@ -410,8 +408,9 @@ void testConditionalTesty1525Gl() {
 int main() {
   try {
     GlContextGuard gl_guard;
-    testShadersAndBatchPipeline();
-    testPboAtlasUnInsetUvsAndPreallocation();
+    const fs::path shader_dir = fs::path(LARGE_SPRITE_GL_SOURCE_DIR) / "shaders";
+    testShadersAndBatchPipeline(shader_dir);
+    testPboAtlasUnInsetUvsAndPreallocation(shader_dir);
     testCompositorsAndOverlayCache();
     testConditionalTesty1525Gl();
     std::cout << "LargeSpriteGlTests PASSED\n";

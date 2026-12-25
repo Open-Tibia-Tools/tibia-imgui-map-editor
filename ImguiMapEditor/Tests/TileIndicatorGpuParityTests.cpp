@@ -10,7 +10,6 @@
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/TileRenderer.h"
-#include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Services/ClientDataService.h"
@@ -158,8 +157,8 @@ size_t countDiffPixels(const std::vector<uint8_t> &a,
 
 void runGpuParityTest() {
   GlContextGuard gl;
-  Rendering::ShaderLoader::setShaderDirectory(
-      std::filesystem::path(TILE_INDICATOR_GPU_SOURCE_DIR) / "shaders");
+  const auto shader_dir =
+      std::filesystem::path(TILE_INDICATOR_GPU_SOURCE_DIR) / "shaders";
 
   auto source = std::make_shared<SyntheticSpriteSource>();
   source->add(1001, 60, 140, 60);  // Ground
@@ -243,7 +242,7 @@ void runGpuParityTest() {
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);
   require(chunk != nullptr, "Test chunk missing");
 
-  Rendering::SpriteBatch batch;
+  Rendering::SpriteBatch batch(shader_dir);
   require(batch.initialize(), "SpriteBatch::initialize failed");
 
   Services::ViewSettings settings;
@@ -251,7 +250,7 @@ void runGpuParityTest() {
                                         &settings);
   tile_renderer.setTechnicalItemRegistry(&tech_items);
   Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
-  Rendering::RenderState state(nullptr);
+  Rendering::RenderState state(nullptr, shader_dir);
   Rendering::AnimationTicks ticks{};
 
   constexpr int W = 128, H = 64;

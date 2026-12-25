@@ -17,8 +17,7 @@
 #include <system_error>
 #include <vector>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Presentation {
 
 bool BackgroundRenderer::tryLoad() {
   if (load_attempted_) {
@@ -76,8 +75,8 @@ bool BackgroundRenderer::tryLoad() {
   }
 
   // Create texture from loaded data
-  texture_ = Texture(static_cast<uint32_t>(width),
-                     static_cast<uint32_t>(height), data);
+  texture_ = Rendering::Texture(static_cast<uint32_t>(width),
+                                static_cast<uint32_t>(height), data);
 
   stbi_image_free(data);
 
@@ -105,5 +104,4 @@ void BackgroundRenderer::render() {
   draw_list->AddImage(tex_id, p_min, p_max);
 }
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Presentation

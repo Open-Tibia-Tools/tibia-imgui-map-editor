@@ -7,7 +7,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include "SpawnLabelOverlay.h"
-#include "TooltipOverlay.h"
+#include "Presentation/Overlays/TooltipOverlay.h"
 
 // ItemPreviewRenderer.h removed - now using unified PreviewRenderer
 #include "Core/Config.h"
@@ -59,7 +59,7 @@ public:
 private:
   // Sub-renderers
   SpawnLabelOverlay spawn_renderer_;
-  TooltipOverlay tooltip_renderer_;
+  Presentation::TooltipOverlay tooltip_renderer_;
   // ItemPreviewRenderer removed - now using unified PreviewRenderer
 
   // Cached state for coordinate transforms

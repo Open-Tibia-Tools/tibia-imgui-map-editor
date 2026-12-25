@@ -13,7 +13,6 @@
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
-#include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
 #include "Services/ViewSettings.h"
@@ -131,7 +130,6 @@ void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
 void testMinimapRendererAndParity() {
   const auto shadersDir =
       std::filesystem::path(MINIMAP_GL_SOURCE_DIR) / "shaders";
-  Rendering::ShaderLoader::setShaderDirectory(shadersDir);
 
   Domain::ItemType c_red, c_green, c_blue;
   c_red.server_id = 100;
@@ -237,7 +235,7 @@ void testMinimapRendererAndParity() {
 
   Rendering::TileRenderer tile_renderer(batch, sprite_mgr, nullptr, &settings);
   Rendering::ChunkRenderingStrategy strategy(tile_renderer, batch, sprite_mgr);
-  Rendering::RenderState state(nullptr);
+  Rendering::RenderState state(nullptr, shadersDir);
   Rendering::AnimationTicks ticks{};
 
   const Domain::Chunk *chunk = map.getChunk(0, 0, 7);

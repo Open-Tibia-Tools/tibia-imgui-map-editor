@@ -16,9 +16,10 @@ struct ShaderPaths {
 /**
  * Utility for loading GLSL shaders from external files.
  *
- * Prefer passing an explicit shader directory via the 2-arg static overloads
- * (`resolveShaderPaths(name, dir)` / `load(name, dir)`) over relying on the
- * startup-configured default shader directory.
+ * Callers inject an explicit shader directory via the 2-arg static overloads
+ * (`resolveShaderPaths(name, dir)` / `load(name, dir)`). When an empty
+ * directory is passed to `load` or `resolveEffectiveDirectory`, a stateless
+ * `"data/shaders"` fallback is used for standalone tests.
  */
 class ShaderLoader {
 public:
@@ -29,13 +30,6 @@ public:
   [[nodiscard]] static std::optional<ShaderPaths>
   resolveShaderPaths(std::string_view shader_name,
                      const std::filesystem::path &shader_directory);
-
-  /**
-   * Resolve vertex and fragment paths using the configured default shader
-   * directory, returning std::nullopt unless BOTH .vert and .frag exist.
-   */
-  [[nodiscard]] static std::optional<ShaderPaths>
-  resolveShaderPaths(std::string_view shader_name);
 
   /**
    * Load a shader from explicit vertex and fragment files.
@@ -49,10 +43,10 @@ public:
 
   /**
    * Load a shader by base name from an explicit shader directory.
-   * When `shader_directory` is empty, falls back to the configured default
-   * shader directory (for standalone tests and unmodified legacy callers).
+   * When `shader_directory` is empty, falls back to `"data/shaders"`.
    * @param shader_name Base name without extension (e.g., "sprite_batch")
-   * @param shader_directory Directory containing shader files (or empty for default)
+   * @param shader_directory Directory containing shader files (or empty for
+   * fallback)
    * @return Shader if successful, nullptr on error
    */
   [[nodiscard]] static std::unique_ptr<Shader>
@@ -60,22 +54,11 @@ public:
        const std::filesystem::path &shader_directory);
 
   /**
-   * Return `shader_directory` when non-empty, or the configured default shader
-   * directory otherwise.
+   * Return `shader_directory` when non-empty, or the stateless `"data/shaders"`
+   * fallback otherwise.
    */
   [[nodiscard]] static std::filesystem::path
   resolveEffectiveDirectory(const std::filesystem::path &shader_directory);
-
-  /**
-   * Load a shader by base name using the configured default shader directory.
-   * Retained strictly for legacy/unmodified callers such as
-   * TooltipBubbleRenderer and default-constructed standalone GL tests; all
-   * other renderers inject an explicit shader directory via load(name, dir).
-   * @param shader_name Base name without extension (e.g., "sprite_batch")
-   * @return Shader if successful, nullptr on error
-   */
-  [[nodiscard]] static std::unique_ptr<Shader>
-  load(std::string_view shader_name);
 
   /**
    * Read entire file contents as string.
@@ -83,17 +66,6 @@ public:
    * @return File contents, empty string on error
    */
   [[nodiscard]] static std::string readFile(const std::filesystem::path &path);
-
-  /**
-   * Configure the default shader directory for 1-arg static overloads.
-   * Called at startup by Application (and by GL tests).
-   */
-  static void setShaderDirectory(std::filesystem::path path);
-
-  /**
-   * Get the currently configured default shader directory.
-   */
-  [[nodiscard]] static std::filesystem::path getShaderDirectory();
 };
 
 } // namespace MapEditor::Rendering

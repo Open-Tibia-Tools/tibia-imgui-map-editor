@@ -1,7 +1,6 @@
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Utils/PathUtf8.h"
 #include <fstream>
-#include <mutex>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <system_error>
@@ -10,15 +9,7 @@ namespace MapEditor::Rendering {
 
 namespace {
 
-struct DefaultShaderDirState {
-  std::mutex mutex;
-  std::filesystem::path directory{"data/shaders"};
-};
-
-DefaultShaderDirState &defaultShaderDirState() {
-  static DefaultShaderDirState state;
-  return state;
-}
+constexpr std::string_view kDefaultShaderDirectory = "data/shaders";
 
 } // namespace
 
@@ -56,11 +47,6 @@ std::optional<ShaderPaths> ShaderLoader::resolveShaderPaths(
                      fragment_path.lexically_normal()};
 }
 
-std::optional<ShaderPaths>
-ShaderLoader::resolveShaderPaths(std::string_view shader_name) {
-  return resolveShaderPaths(shader_name, getShaderDirectory());
-}
-
 std::unique_ptr<Shader>
 ShaderLoader::loadFromFiles(const std::filesystem::path &vertex_path,
                             const std::filesystem::path &fragment_path) {
@@ -95,7 +81,9 @@ ShaderLoader::loadFromFiles(const std::filesystem::path &vertex_path,
 
 std::filesystem::path ShaderLoader::resolveEffectiveDirectory(
     const std::filesystem::path &shader_directory) {
-  return shader_directory.empty() ? getShaderDirectory() : shader_directory;
+  return shader_directory.empty()
+             ? std::filesystem::path{kDefaultShaderDirectory}
+             : shader_directory;
 }
 
 std::unique_ptr<Shader>
@@ -111,12 +99,6 @@ ShaderLoader::load(std::string_view shader_name,
   return loadFromFiles(paths->vertex, paths->fragment);
 }
 
-// Retained strictly for TooltipBubbleRenderer and default-constructed GL tests;
-// all other renderers inject an explicit shader_directory into load(name, dir).
-std::unique_ptr<Shader> ShaderLoader::load(std::string_view shader_name) {
-  return load(shader_name, getShaderDirectory());
-}
-
 std::string ShaderLoader::readFile(const std::filesystem::path &path) {
   std::ifstream file(path, std::ios::in | std::ios::binary);
   if (!file) {
@@ -127,22 +109,6 @@ std::string ShaderLoader::readFile(const std::filesystem::path &path) {
   std::ostringstream contents;
   contents << file.rdbuf();
   return contents.str();
-}
-
-void ShaderLoader::setShaderDirectory(std::filesystem::path path) {
-  auto &state = defaultShaderDirState();
-  const std::filesystem::path normalized = path.lexically_normal();
-  {
-    std::lock_guard<std::mutex> lock(state.mutex);
-    state.directory = normalized;
-  }
-  spdlog::info("Shader directory set to: {}", Utils::fromUtf8Path(normalized));
-}
-
-std::filesystem::path ShaderLoader::getShaderDirectory() {
-  auto &state = defaultShaderDirState();
-  std::lock_guard<std::mutex> lock(state.mutex);
-  return state.directory;
 }
 
 } // namespace MapEditor::Rendering

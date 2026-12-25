@@ -1,14 +1,14 @@
 #pragma once
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Overlays/OverlayCollector.h"
-#include "TooltipBubbleRenderer.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <string>
+#include <string_view>
+#include <vector>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Presentation {
 
 /**
  * Renders speech bubble tooltips on tiles with special attributes.
@@ -17,13 +17,13 @@ namespace Rendering {
  */
 class TooltipOverlay {
 public:
-  TooltipOverlay() = default;
+  TooltipOverlay();
 
   /**
    * Optimized rendering using pre-collected overlay entries.
    */
   void renderFromCollector(ImDrawList *draw_list,
-                           const std::vector<OverlayEntry> &entries,
+                           const std::vector<Rendering::OverlayEntry> &entries,
                            const glm::vec2 &camera_pos,
                            const glm::vec2 &viewport_pos,
                            const glm::vec2 &viewport_size, float zoom);
@@ -37,27 +37,26 @@ public:
                           const glm::vec2 &camera_pos,
                           const glm::vec2 &viewport_pos,
                           const glm::vec2 &viewport_size, float zoom);
+
   /**
    * Set LOD mode to enable/disable simplified rendering.
    */
-  void setLODMode(bool enabled) { is_lod_active_ = enabled; }
+  void setLODMode(bool enabled) noexcept { is_lod_active_ = enabled; }
 
 private:
   bool is_lod_active_ = false;
+  std::string scratch_text_;
 
   void drawSpeechBubble(ImDrawList *draw_list, const glm::vec2 &tile_pos,
-                        const std::string &text, bool is_waypoint, float zoom,
-                        float scale);
+                        std::string_view text, bool is_waypoint, float zoom,
+                        float scale) const;
 
   void drawParchmentTooltip(ImDrawList *draw_list, const glm::vec2 &pos,
-                            const std::string &text);
+                            std::string_view text) const;
 
   void drawParchmentTooltipColored(ImDrawList *draw_list, const glm::vec2 &pos,
-                                   const std::string &text, ImU32 bg_color,
-                                   ImU32 text_color);
-
-  static constexpr float TILE_SIZE = Config::Rendering::TILE_SIZE;
+                                   std::string_view text, ImU32 bg_color,
+                                   ImU32 text_color) const;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Presentation

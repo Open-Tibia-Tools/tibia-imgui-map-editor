@@ -1,9 +1,7 @@
 #pragma once
 #include "Rendering/Core/Texture.h"
-#include <string>
 
-namespace MapEditor {
-namespace Rendering {
+namespace MapEditor::Presentation {
 
 /**
  * Renders a background image for startup screens.
@@ -37,12 +35,11 @@ public:
   /**
    * Check if background image is loaded and ready.
    */
-  bool isLoaded() const { return texture_.isValid(); }
+  [[nodiscard]] bool isLoaded() const { return texture_.isValid(); }
 
 private:
-  Texture texture_;
+  Rendering::Texture texture_;
   bool load_attempted_ = false;
 };
 
-} // namespace Rendering
-} // namespace MapEditor
+} // namespace MapEditor::Presentation

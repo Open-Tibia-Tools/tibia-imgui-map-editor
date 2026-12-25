@@ -14,7 +14,6 @@
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
-#include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -323,7 +322,8 @@ void testOverlayAtlasBatchAndTerrainSelectionParity(
   renderer.setZoom(1.0f);
   Rendering::AnimationTicks ticks{};
 
-  Rendering::RenderState stateCached, stateDyn;
+  Rendering::RenderState stateCached(nullptr, shadersDir);
+  Rendering::RenderState stateDyn(nullptr, shadersDir);
   renderer.setSelectionProvider(&cachedProv);
   renderer.render(map, stateCached, 256, 256, ticks);
   glFinish();
@@ -725,7 +725,6 @@ int main() {
     GlGuard guard;
     const auto shadersDir =
         std::filesystem::path(SILHOUETTE_GL_SOURCE_DIR) / "shaders";
-    MapEditor::Rendering::ShaderLoader::setShaderDirectory(shadersDir);
     testSilhouetteOverlayRendererWithSampler(shadersDir);
     testOverlayAtlasBatchAndTerrainSelectionParity(shadersDir);
     testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(shadersDir);
