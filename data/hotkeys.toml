@@ -5,26 +5,6 @@ BRUSH_SIZE_DEC = { key = "[" }
 BRUSH_SIZE_DEC_ALT = { key = "-" }
 BRUSH_SIZE_INC = { key = "]" }
 BRUSH_SIZE_INC_ALT = { key = "+" }
-BRUSH_SLOT_0 = { key = "0" }
-BRUSH_SLOT_1 = { key = "1" }
-BRUSH_SLOT_2 = { key = "2" }
-BRUSH_SLOT_3 = { key = "3" }
-BRUSH_SLOT_4 = { key = "4" }
-BRUSH_SLOT_5 = { key = "5" }
-BRUSH_SLOT_6 = { key = "6" }
-BRUSH_SLOT_7 = { key = "7" }
-BRUSH_SLOT_8 = { key = "8" }
-BRUSH_SLOT_9 = { key = "9" }
-BRUSH_STORE_SLOT_0 = { key = "0", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_1 = { key = "1", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_2 = { key = "2", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_3 = { key = "3", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_4 = { key = "4", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_5 = { key = "5", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_6 = { key = "6", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_7 = { key = "7", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_8 = { key = "8", mods = ["Ctrl"] }
-BRUSH_STORE_SLOT_9 = { key = "9", mods = ["Ctrl"] }
 BRUSH_TOGGLE_SELECTION_TOOL = { key = "Space" }
 BRUSH_VARIATION_NEXT = { key = "X" }
 BRUSH_VARIATION_PREV = { key = "Z" }
