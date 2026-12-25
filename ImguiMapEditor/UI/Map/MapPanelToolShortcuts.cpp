@@ -1,6 +1,7 @@
 #include "MapPanelInput.h"
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/NotificationHelper.h"
 #include <imgui.h>
@@ -16,10 +17,12 @@ void MapPanelInput::syncToolShortcuts(
       selection_settings && selection_settings->tool_shortcuts_press_to_hold;
   const ImGuiIO &io = ImGui::GetIO();
   const bool isPasting = session && session->isPasting();
-  const bool isTownTemple =
-      brush_controller_ && brush_controller_->getCurrentBrush() &&
-      brush_controller_->getCurrentBrush()->getType() ==
-          Brushes::BrushType::TownTemple;
+
+  auto endHold = [this]() {
+    if (mode_coordinator_) {
+      mode_coordinator_->endBucketHold();
+    }
+  };
 
   if (!pressToHold) {
     // Toggle mode (default): release any active spring-loaded Ctrl+D hold.
@@ -27,26 +30,26 @@ void MapPanelInput::syncToolShortcuts(
     bucket_hold_no_brush_notified_ = false;
     was_bucket_hold_active_ = false;
     if (brush_controller_ && brush_controller_->isBucketHoldActive()) {
-      brush_controller_->endBucketHold();
+      endHold();
     }
 
-    if (isPasting || isTownTemple || lasso_mode_ != LassoMode::Inactive) {
-      magic_wand_toggled_ = false;
-      return;
-    }
-
+    // Paste / TownTemple suspension is owned by CanvasModeCoordinator
+    // (toggleMagicWand() / resolveState() / unwindEscapeLayer()).
     const bool hasExtraMods =
         io.KeyCtrl || io.KeyShift || io.KeyAlt || io.KeySuper;
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !any_popup_open &&
+    if (mode_coordinator_ && lasso_mode_ == LassoMode::Inactive &&
+        ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !any_popup_open &&
         !io.WantTextInput && !io.AppFocusLost && !hasExtraMods &&
         !is_drag_selecting_ && (is_hovered || is_focused)) {
-      magic_wand_toggled_ = !magic_wand_toggled_;
+      mode_coordinator_->toggleMagicWand();
     }
     return;
   }
 
   // Press & Hold mode: clear any sticky Magic Wand toggle and sync Ctrl+D hold.
-  magic_wand_toggled_ = false;
+  if (mode_coordinator_) {
+    mode_coordinator_->cancelMagicWandToggle();
+  }
   if (!brush_controller_) {
     return;
   }
@@ -60,7 +63,7 @@ void MapPanelInput::syncToolShortcuts(
     bucket_hold_no_brush_notified_ = false;
     was_bucket_hold_active_ = false;
     if (brush_controller_->isBucketHoldActive()) {
-      brush_controller_->endBucketHold();
+      endHold();
     }
     return;
   }
@@ -69,7 +72,7 @@ void MapPanelInput::syncToolShortcuts(
       any_popup_open || io.WantTextInput || io.AppFocusLost || isPasting;
   if (hardBlocked) {
     if (brush_controller_->isBucketHoldActive()) {
-      brush_controller_->endBucketHold();
+      endHold();
       bucket_hold_suppressed_until_release_ = true;
     } else if (was_bucket_hold_active_) {
       bucket_hold_suppressed_until_release_ = true;
@@ -86,14 +89,15 @@ void MapPanelInput::syncToolShortcuts(
 
   if (!brush_controller_->isBucketHoldActive() &&
       !bucket_hold_suppressed_until_release_ &&
-      !brush_controller_->isBucketModeActive()) {
+      !brush_controller_->isBucketMode()) {
     const bool hasBlockingGesture =
         is_panning_ || is_drag_selecting_ || lasso_mode_ != LassoMode::Inactive;
     if (!hasBlockingGesture && (is_hovered || is_focused)) {
-      if (brush_controller_->beginBucketHold()) {
+      const bool started =
+          mode_coordinator_ && mode_coordinator_->beginBucketHold();
+      if (started) {
         was_bucket_hold_active_ = true;
-      } else if (!brush_controller_->hasBrush() &&
-                 !brush_controller_->canRestoreLastBrush() &&
+      } else if (brush_controller_->getSelectedBrush() == nullptr &&
                  !bucket_hold_no_brush_notified_) {
         Presentation::showInfo("Select a brush first to use Bucket Fill.");
         bucket_hold_no_brush_notified_ = true;
@@ -109,15 +113,7 @@ bool MapPanelInput::isMagicWandInputActive(
   if (selection_settings && selection_settings->tool_shortcuts_press_to_hold) {
     return ImGui::IsKeyDown(ImGuiKey_Tab);
   }
-  return magic_wand_toggled_;
-}
-
-bool MapPanelInput::cancelMagicWandToggle() noexcept {
-  if (!magic_wand_toggled_) {
-    return false;
-  }
-  magic_wand_toggled_ = false;
-  return true;
+  return mode_coordinator_ && mode_coordinator_->isMagicWandToggled();
 }
 
 } // namespace UI

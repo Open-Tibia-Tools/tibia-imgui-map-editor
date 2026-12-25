@@ -3,11 +3,11 @@
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <format>
-#include <iomanip>
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
@@ -180,7 +180,7 @@ void StartupController::handleBrowseMap() {
     std::filesystem::path path(outPath.get());
 
     // Add to recent files
-    config_.addRecentFile(path.string());
+    config_.addRecentFile(Utils::fromUtf8Path(path));
     refreshRecentMapsCache();
 
     // Select the map
@@ -198,13 +198,12 @@ void StartupController::handleBrowseSecMap() {
   if (result == NFD_OKAY) {
     std::filesystem::path path(outPath.get());
 
-    // Validate .sec folder (should contain .sec files — case-insensitive)
+    // Validate .sec folder (should contain .sec files - case-insensitive)
     bool has_sec_files = false;
     std::error_code ec;
     for (const auto &entry : std::filesystem::directory_iterator(path, ec)) {
-      std::string ext = entry.path().extension().string();
-      for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-      if (ext == ".sec") {
+      if (Utils::equalsInsensitive(
+              Utils::fromUtf8Path(entry.path().extension()), ".sec")) {
         has_sec_files = true;
         break;
       }
@@ -214,13 +213,13 @@ void StartupController::handleBrowseSecMap() {
       spdlog::error("Failed to read SEC folder: {}", ec.message());
 
       UI::SelectedMapInfo map_info;
-      map_info.name = path.filename().string();
+      map_info.name = Utils::fromUtf8Path(path.filename());
       map_info.valid = false;
       map_info.description = std::format("Folder unreadable: {}", ec.message());
       dialog_.setSelectedMapInfo(map_info);
     } else if (has_sec_files) {
       // Add to recent files
-      config_.addRecentFile(path.string());
+      config_.addRecentFile(Utils::fromUtf8Path(path));
       refreshRecentMapsCache();
 
       // Select and set SEC-specific info
@@ -228,10 +227,10 @@ void StartupController::handleBrowseSecMap() {
       recent_locations_.addRecentMap(path, matched_client_index_);
     } else {
       spdlog::warn("Selected folder does not contain .sec files: {}",
-                   path.string());
+                   Utils::fromUtf8Path(path));
 
       UI::SelectedMapInfo map_info;
-      map_info.name = path.filename().string();
+      map_info.name = Utils::fromUtf8Path(path.filename());
       map_info.valid = false;
       map_info.description = "No .sec files found in this folder.";
       dialog_.setSelectedMapInfo(map_info);
@@ -243,7 +242,7 @@ void StartupController::selectSECMapFolder(const std::filesystem::path &folder) 
   selected_map_path_ = folder;
 
   UI::SelectedMapInfo map_info;
-  map_info.name = std::format("..\\{}\\sec", folder.filename().string());
+  map_info.name = std::format("..\\{}\\sec", Utils::fromUtf8Path(folder.filename()));
   map_info.valid = true;
   map_info.is_sec = true;
   map_info.width = 0;
@@ -273,7 +272,7 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
                config.map_width, config.map_height);
   
   // Build NewMapConfig from the dialog state
-  Services::NewMapConfig map_config;
+  AppLogic::NewMapConfig map_config;
   map_config.map_name = config.map_name;
   map_config.map_width = config.map_width;
   map_config.map_height = config.map_height;
@@ -288,12 +287,8 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
   NFD::UniquePath outPath;
   nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
   std::string default_name = config.map_name;
-  {
-    std::string lower = default_name;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return (char)std::tolower(c); });
-    if (lower.size() < 5 || lower.compare(lower.size() - 5, 5, ".otbm") != 0)
-      default_name += ".otbm";
+  if (!Utils::endsWithInsensitive(default_name, ".otbm")) {
+    default_name += ".otbm";
   }
   nfdresult_t result =
       NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
@@ -313,7 +308,7 @@ void StartupController::handleNewMapConfirmed(const UI::NewMapPanel::State& conf
 
 void StartupController::handleLoadMap() {
   spdlog::info("Loading map: {} (ignore_signatures={})",
-               selected_map_path_.string(), dialog_.isIgnoreSignatures());
+               Utils::fromUtf8Path(selected_map_path_), dialog_.isIgnoreSignatures());
 
   map_ops_.handleOpenRecentMap(selected_map_path_, matched_client_index_,
                                dialog_.isIgnoreSignatures());
@@ -431,7 +426,7 @@ void StartupController::handleOpenRecentFolder(const std::filesystem::path &path
   const std::filesystem::path dir =
       std::filesystem::is_directory(path, ec) ? path : path.parent_path();
   if (dir.empty() || !std::filesystem::exists(dir, ec)) {
-    spdlog::warn("Containing folder does not exist: {}", dir.string());
+    spdlog::warn("Containing folder does not exist: {}", Utils::fromUtf8Path(dir));
     return;
   }
 #ifdef _WIN32
@@ -439,7 +434,7 @@ void StartupController::handleOpenRecentFolder(const std::filesystem::path &path
 #else
   pid_t pid = fork();
   if (pid == 0) {
-    const std::string dir_str = dir.string();
+    const std::string dir_str = Utils::fromUtf8Path(dir);
 #ifdef __APPLE__
     execlp("open", "open", dir_str.c_str(), nullptr);
 #else

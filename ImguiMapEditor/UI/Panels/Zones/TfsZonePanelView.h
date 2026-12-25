@@ -4,9 +4,20 @@
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Widgets/EntityListToolbar.h"
 #include <cstdint>
+#include <string_view>
 #include <unordered_set>
+#include <vector>
+
+struct ImDrawList;
+
+namespace MapEditor::Domain {
+struct CachedZoneCluster;
+struct ZoneColor;
+} // namespace MapEditor::Domain
 
 namespace MapEditor::UI {
+
+struct PaletteSlotColors;
 
 /**
  * TFS numeric-zone panel sharing RME Redux toolbar, Golden-Ratio HSV "zone"
@@ -36,6 +47,17 @@ private:
   void selectZoneId(const ZonePanelContext &ctx, uint16_t &activeZoneId,
                     uint16_t zoneId, bool activateBrush);
   void requestClearZone(const ZonePanelContext &ctx, uint16_t zoneId);
+  void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
+                     uint16_t zid, bool headerMatched,
+                     const std::vector<Domain::CachedZoneCluster> &clusters,
+                     size_t tileCount, std::string_view needle, ImDrawList *dl,
+                     float availW, float cardH,
+                     const PaletteSlotColors &colors);
+  void renderClusterRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
+                        uint16_t zid, const Domain::CachedZoneCluster &cl,
+                        size_t k, const Domain::ZoneColor &color,
+                        ImDrawList *dl, float availW, float cardH,
+                        const PaletteSlotColors &colors);
 
   char filterBuffer_[64] = {};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;

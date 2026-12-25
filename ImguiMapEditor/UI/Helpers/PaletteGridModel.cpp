@@ -4,6 +4,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tileset/Tileset.h"
 #include "Services/ClientDataService.h"
+#include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -239,7 +240,8 @@ bool PaletteGridModel::sync(const PaletteGridInputs &inputs) {
     return false;
   }
 
-  const std::string_view trimmedQuery = trimAsciiWhitespace(inputs.filterText);
+  const std::string_view trimmedQuery =
+      MapEditor::Utils::trimAsciiWhitespace(inputs.filterText);
   dirty_ = false;
   filterAll_ = inputs.filterAll;
   isFiltering_ = !trimmedQuery.empty();

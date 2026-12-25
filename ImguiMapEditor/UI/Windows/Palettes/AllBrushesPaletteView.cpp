@@ -39,6 +39,7 @@ void AllBrushesPaletteView::syncGridWidgetContext(
   gridWidget_.bindStandaloneContext(ctx.clientData, ctx.spriteManager,
                                     ctx.brushController, ctx.appSettings,
                                     ctx.brushRegistry, ctx.technicalItems);
+  gridWidget_.setModeCoordinator(ctx.modeCoordinator);
   gridWidget_.setReadOnly(true);
   gridWidget_.setLocalFilterAllPtr(&filterAll_);
   gridWidget_.setCurrentPaletteName("All brushes");

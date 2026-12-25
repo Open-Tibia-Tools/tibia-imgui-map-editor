@@ -20,6 +20,9 @@ class ChunkedMap;
 namespace Brushes {
 class BrushController;
 } // namespace Brushes
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
 namespace UI {
 class PaletteWindowManager;
 } // namespace UI
@@ -64,6 +67,7 @@ public:
       AppLogic::EditorSession *old_session,
       AppLogic::EditorSession *new_session,
       Brushes::BrushController *brush_controller,
+      Core::ICanvasModeService *mode_service,
       UI::PaletteWindowManager *palette_window_manager,
       Rendering::RenderingManager *rendering_manager,
       Services::ClientDataService *client_data);

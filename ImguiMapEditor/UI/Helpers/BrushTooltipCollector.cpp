@@ -18,6 +18,7 @@
 #include "Rendering/Light/LightColorPalette.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/ClientDataService.h"
+#include "UI/Helpers/RawItemFormatting.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 
@@ -452,15 +453,6 @@ void populateSearchContext(const TooltipCollectContext &ctx,
   if (ctx.showJumpHint) out.searchHintLine = "Double-click to jump";
 }
 
-[[nodiscard]] std::string formatRawBrushTitle(uint32_t itemId,
-                                              const Domain::ItemType *it) {
-  if (!it) return itemId != 0 ? std::format("Item {}", itemId) : std::string("RAWBrush");
-  const std::string base = !it->name.empty() ? it->name : std::format("Item {}", itemId);
-  if (it->hookSouth()) return std::format("{} - {} (Hook South)", itemId, base);
-  if (it->hookEast()) return std::format("{} - {} (Hook East)", itemId, base);
-  return std::format("{} - {}{}", itemId, base, it->editor_suffix);
-}
-
 void populateFlagsAndChains(const Services::ClientDataService *cd,
                             const Domain::ItemType *primaryOverride,
                             TooltipBrushFacts &out) {
@@ -503,11 +495,42 @@ void populateFlagsAndChains(const Services::ClientDataService *cd,
   }
 }
 
+[[nodiscard]] TooltipBrushFacts collectRawItemTooltipFacts(
+    uint16_t serverItemId, const Domain::ItemType *cachedType,
+    const TooltipCollectContext &ctx) {
+  TooltipBrushFacts out{.kind = "RAW",
+                        .accent = TooltipCardAccent::Default,
+                        .headerBadge = TooltipHeaderBadge::None};
+  populateSearchContext(ctx, out);
+  out.primaryItemId = serverItemId;
+  appendUniqueId(out.variantIds, out.primaryItemId);
+  const Domain::ItemType *primaryOverride =
+      cachedType
+          ? cachedType
+          : (ctx.clientData
+                 ? ctx.clientData->getItemTypeByServerId(out.primaryItemId)
+                 : nullptr);
+  out.name = formatRawBrushTitle(out.primaryItemId, primaryOverride);
+  const auto ind = Utils::resolveItemIndicator(primaryOverride, ctx.clientData,
+                                               ctx.technicalItems);
+  if (ind != Core::TileIndicatorType::None) {
+    out.headerBadge = indicatorToTooltipBadge(ind);
+  }
+  populateFlagsAndChains(ctx.clientData, primaryOverride, out);
+  return out;
+}
+
 } // namespace
 
 TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
                                            const TooltipCollectContext &ctx) {
   const BrushType type = brush.getType();
+  if (type == BrushType::Raw) {
+    if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(&brush)) {
+      return collectRawItemTooltipFacts(raw->getItemId(), raw->getCachedType(),
+                                        ctx);
+    }
+  }
   const auto meta = describeBrush(brush);
   TooltipBrushFacts out{.name = brush.getName(), .kind = std::string(meta.kind),
                         .accent = meta.accent, .headerBadge = meta.badge};
@@ -516,19 +539,6 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
 
   switch (type) {
   case BrushType::Raw:
-    if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(&brush)) {
-      out.primaryItemId = raw->getItemId();
-      appendUniqueId(out.variantIds, out.primaryItemId);
-      primaryOverride = raw->getCachedType()
-                            ? raw->getCachedType()
-                            : (ctx.clientData ? ctx.clientData->getItemTypeByServerId(out.primaryItemId) : nullptr);
-      out.name = formatRawBrushTitle(out.primaryItemId, primaryOverride);
-      const auto ind = Utils::resolveItemIndicator(
-          primaryOverride, ctx.clientData, ctx.technicalItems);
-      if (ind != Core::TileIndicatorType::None) {
-        out.headerBadge = indicatorToTooltipBadge(ind);
-      }
-    }
     break;
   case BrushType::Ground:
     if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(&brush)) collectGroundFacts(*gb, ctx, out);
@@ -595,6 +605,12 @@ TooltipItemFacts collectItemTooltipFacts(uint32_t serverItemId,
 TooltipCardData buildTooltipCardForBrush(const Brushes::IBrush &brush,
                                          const TooltipCollectContext &ctx) {
   return buildBrushTooltipCardData(collectBrushTooltipFacts(brush, ctx));
+}
+
+TooltipCardData buildTooltipCardForRawItem(uint16_t serverItemId,
+                                           const TooltipCollectContext &ctx) {
+  return buildBrushTooltipCardData(
+      collectRawItemTooltipFacts(serverItemId, nullptr, ctx));
 }
 
 TooltipCardData buildTooltipCardForItem(uint32_t serverItemId,

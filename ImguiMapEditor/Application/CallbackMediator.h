@@ -29,6 +29,10 @@ class MapSearchService;
 class SearchController;
 } // namespace AppLogic
 
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
+
 namespace Brushes {
 class BrushController;
 class BrushSystem;
@@ -132,6 +136,7 @@ public:
     AppLogic::MapInputController *input_controller = nullptr;
     AppLogic::MapOperationHandler *map_operations = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
+    Core::ICanvasModeService *mode_coordinator = nullptr;
 
     // Dialogs
     UI::UnsavedChangesModal *unsaved_modal = nullptr;
@@ -189,6 +194,7 @@ private:
   void wireSearchCallbacks(Context &ctx);
   void wireInputCallbacks(Context &ctx);
   void wireMinimapCallbacks(Context &ctx);
+  static void closePropertiesDialogs(const Context &ctx);
 
   /**
    * Helper to wire close map logic (handles unsaved changes checks).
@@ -203,9 +209,9 @@ private:
 
           auto perform_close = [ctx, index]() {
               if (index >= 0) {
-                  ctx.tab_manager->closeTab(index);
-                  if (ctx.tab_manager->getTabCount() == 0) {
-                      ctx.state_manager->transition(AppStateManager::State::Startup);
+                  CallbackMediator::closePropertiesDialogs(ctx);
+                  if (ctx.request_close_tab) {
+                      ctx.request_close_tab(index);
                   }
               }
           };

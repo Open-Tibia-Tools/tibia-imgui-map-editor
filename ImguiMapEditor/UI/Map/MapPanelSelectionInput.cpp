@@ -1,5 +1,5 @@
-#define GLFW_INCLUDE_NONE
 #include "MapPanelInput.h"
+
 #include "Application/EditorSession.h"
 #include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/LassoSelectionProcessor.h"
@@ -7,6 +7,7 @@
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Domain/SelectionSettings.h"
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
@@ -134,22 +135,25 @@ void MapPanelInput::handleNormalSelectionInput(
     const Domain::Position &tile_pos, int mods, int64_t anim_time_ms) {
   ImGuiIO &io = ImGui::GetIO();
 
-  // Escape here cancels only active transient drag/box/stroke gestures;
+  // Escape or Right-Click cancels active transient drag/box/stroke gestures
+  // (Shift-drag geometric shapes, SpawnRect, WallPushPull, box selection).
   // TownTemple / Selection / Bucket unwind is owned by HotkeyController::DESELECT.
-  if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
-      is_drag_selecting_) {
+  const bool cancelViaEsc =
+      !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  const bool cancelViaRmb = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+  if (is_drag_selecting_ && (cancelViaEsc || cancelViaRmb)) {
     if (drag_notified_ && input_controller) {
       input_controller->cancelActiveDrag(session);
     }
     clearDragState();
+    swallow_left_release_ = ImGui::IsMouseDown(ImGuiMouseButton_Left);
     return;
   }
 
   // Double click opens properties in selection mode only; with an active brush,
   // allow rapid clicks to fall through to normal brush placement.
   const bool has_active_brush =
-      (brush_controller_ && brush_controller_->hasBrush()) ||
-      (input_controller && input_controller->hasBrush());
+      brush_controller_ && brush_controller_->hasBrush();
   if (is_hovered && !is_drag_selecting_ && !has_active_brush &&
       ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
     if (input_controller && session) {
@@ -182,12 +186,9 @@ void MapPanelInput::handleSelectionMouseDown(
   is_drag_selecting_ = true;
   drag_start_screen_ = mouse_pos;
   drag_start_tile_ = tile_pos;
-  drag_start_time_ = ImGui::GetTime();
   mods_at_down_ = mods;
 
-  const bool has_brush =
-      (brush_controller_ && brush_controller_->hasBrush()) ||
-      (input_controller && input_controller->hasBrush());
+  const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
   drag_started_with_brush_ = has_brush;
   const bool smart_pick_chord = (mods_at_down_ & GLFW_MOD_CONTROL) != 0 &&
                                 (mods_at_down_ & GLFW_MOD_ALT) != 0;

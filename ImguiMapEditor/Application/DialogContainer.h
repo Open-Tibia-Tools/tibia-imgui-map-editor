@@ -34,7 +34,7 @@ struct DialogContainer {
     UI::ConfirmationDialog cleanup_confirm;
     UI::SpawnValidatorDialog spawn_validator_dialog;
     
-    // Dialog controllers (Phase 3)
+    // Dialog controllers
     Presentation::ClientConfigurationController client_config_controller;
     Presentation::ExportMinimapController export_minimap_controller;
     Presentation::ImportMapController import_controller;

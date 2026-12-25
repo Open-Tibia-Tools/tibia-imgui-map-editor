@@ -10,6 +10,7 @@
 namespace MapEditor::UI::BrowseTile {
 class ItemsListRenderer;
 class SpawnCreatureRenderer;
+enum class ToolbarAction;
 } // namespace MapEditor::UI::BrowseTile
 
 namespace MapEditor {
@@ -105,9 +106,14 @@ public:
   void selectCreature();
 
 private:
+  void renderItemsColumn();
+  void renderPropertiesColumn();
+  void handleToolbarAction(BrowseTile::ToolbarAction action,
+                           const Domain::Item *toolbar_item);
+  void renderFooter() const;
   void renderTileProperties();
   void refreshFromSelection();
-  void ensureRenderersInitialized(); // DRY helper for renderer init
+  void ensureRenderersInitialized();
 
   Domain::ChunkedMap *map_ = nullptr;                  // Non-owning
   Services::ClientDataService *client_data_ = nullptr; // Non-owning

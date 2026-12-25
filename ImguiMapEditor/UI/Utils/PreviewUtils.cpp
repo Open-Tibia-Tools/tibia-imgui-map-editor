@@ -7,6 +7,7 @@
 #include "Services/ClientDataService.h"
 #include <algorithm>
 #include <imgui.h>
+#include <string>
 
 namespace MapEditor::UI::Utils {
 
@@ -38,23 +39,33 @@ Rendering::Texture *GetItemPreview(Services::SpriteManager &spriteManager,
 CreaturePreviewResult
 GetCreaturePreview(Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
-                   const std::string &name, bool animate, int64_t elapsed_ms) {
+                   std::string_view name, CreaturePreviewOptions options) {
   if (name.empty()) {
     return {};
   }
-  const Domain::CreatureType *ct = clientData.getCreatureType(name);
+  const Domain::CreatureType *ct = nullptr;
+  switch (options.kind) {
+  case CreaturePreviewKind::Monster:
+    ct = clientData.getCreatureType(std::string(name), false);
+    break;
+  case CreaturePreviewKind::Npc:
+    ct = clientData.getCreatureType(std::string(name), true);
+    break;
+  case CreaturePreviewKind::Any:
+    ct = clientData.findCreatureTypeAnyKind(name);
+    break;
+  }
   if (!ct) {
     return {};
   }
-  return GetCreaturePreview(clientData, spriteManager, ct->outfit, animate,
-                            elapsed_ms);
+  return GetCreaturePreview(clientData, spriteManager, ct->outfit, options);
 }
 
 CreaturePreviewResult
 GetCreaturePreview(Services::ClientDataService &clientData,
                    Services::SpriteManager &spriteManager,
-                   const Domain::Outfit &outfit, bool animate,
-                   int64_t elapsed_ms) {
+                   const Domain::Outfit &outfit,
+                   CreaturePreviewOptions options) {
   CreaturePreviewResult result;
   auto &factory = spriteManager.getUiSpriteFactory();
 
@@ -65,8 +76,9 @@ GetCreaturePreview(Services::ClientDataService &clientData,
           clientData.getItemTypeByServerId(static_cast<uint16_t>(outfit.lookItem));
       if (item_type) {
         const int frame =
-            (animate && item_type->frames > 1)
-                ? Rendering::ItemAnimation::getPhase(*item_type, elapsed_ms, 0, 0, 0)
+            (options.animate && item_type->frames > 1)
+                ? Rendering::ItemAnimation::getPhase(*item_type,
+                                                     options.elapsed_ms, 0, 0, 0)
                 : 0;
         if (auto *tex = factory.getItemTexture(item_type, std::nullopt, frame)) {
           result.texture = tex;
@@ -86,7 +98,7 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   }
 
   const auto body_res = Rendering::CreatureAnimation::resolveStandingFrame(
-      *outfit_data, animate, elapsed_ms);
+      *outfit_data, options.animate, options.elapsed_ms);
   const IO::DatItemFragment *mount_data =
       (outfit.lookMount > 0)
           ? clientData.getOutfitData(static_cast<uint16_t>(outfit.lookMount))
@@ -94,7 +106,7 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   Rendering::ResolvedCreatureFrame mount_res;
   if (mount_data) {
     mount_res = Rendering::CreatureAnimation::resolveStandingFrame(
-        *mount_data, animate, elapsed_ms);
+        *mount_data, options.animate, options.elapsed_ms);
   }
 
   if (auto *tex = factory.getOutfitTexture(
@@ -137,10 +149,11 @@ bool RenderPreviewCard(Rendering::Texture *texture, float size,
         ImVec2(max.x - padding, max.y - padding),
         static_cast<float>(texture->getWidth()),
         static_cast<float>(texture->getHeight()));
-    dl->AddImageRounded((void *)(intptr_t)texture->id(),
-                        ImVec2(fit.min_x, fit.min_y),
-                        ImVec2(fit.max_x, fit.max_y), ImVec2(0, 0),
-                        ImVec2(1, 1), IM_COL32_WHITE, rounding);
+    dl->AddImageRounded(
+        static_cast<ImTextureID>(static_cast<uintptr_t>(texture->id())),
+        ImVec2(fit.min_x, fit.min_y),
+        ImVec2(fit.max_x, fit.max_y), ImVec2(0, 0),
+        ImVec2(1, 1), IM_COL32_WHITE, rounding);
   }
 
   return is_clicked;

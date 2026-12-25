@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Application/UIComponentContainer.h"
+#include <filesystem>
 #include <memory>
 
 // Forward declarations
@@ -14,7 +15,6 @@ class ConfigService;
 class ClientVersionRegistry;
 struct OtbmSettings;
 class RecentLocationsService;
-class BookmarkSlotService;
 class TechnicalItemRegistry;
 class TilesetService;
 } // namespace Services
@@ -24,6 +24,9 @@ struct SelectionSettings;
 namespace AppLogic {
 class MapTabManager;
 } // namespace AppLogic
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -43,13 +46,14 @@ struct UIFactoryContext {
   Services::RecentLocationsService &recent_locations;
   Services::OtbmSettings &otbm_settings;
   AppLogic::MapTabManager &tab_manager;
+  Core::ICanvasModeService &mode_coordinator;
   AppStateManager &state_manager;
   Brushes::BrushSystem &brush_system;
   Brushes::BrushController &brush_controller;
   Brushes::BrushRegistry &brush_registry;
   Services::TilesetService &tileset_service; // For palette/tileset UI access
   const Services::TechnicalItemRegistry *technical_items = nullptr;
-  Services::BookmarkSlotService *bookmark_slots = nullptr;
+  std::filesystem::path shader_directory;
 };
 
 /**

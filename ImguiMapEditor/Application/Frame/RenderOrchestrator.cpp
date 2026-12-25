@@ -32,6 +32,7 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include "Utils/PathUtf8.h"
 #include <filesystem>
 #include <glad/glad.h>
 #include <imgui.h>
@@ -293,13 +294,15 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
       auto map_path = popup.getMapPath();
 
       switch (result) {
-      case UI::MapCompatibilityPopup::Result::ForceLoad:
-        spdlog::info("Force loading incompatible map: {}", map_path.string());
-        ctx.config->addRecentFile(map_path.string());
+      case UI::MapCompatibilityPopup::Result::ForceLoad: {
+        const std::string utf8_path = Utils::fromUtf8Path(map_path);
+        spdlog::info("Force loading incompatible map: {}", utf8_path);
+        ctx.config->addRecentFile(utf8_path);
         // Defer map loading until after frame to avoid mid-frame state changes
         ctx.map_operations->requestDeferredMapLoad(
             map_path, ctx.map_operations->getCurrentVersion());
         break;
+      }
       case UI::MapCompatibilityPopup::Result::LoadWithNewClient:
         if (popup.isIntentMismatch() && ctx.on_perform_version_switch) {
           spdlog::info("Switching client / closing maps from MapCompatibilityPopup");

@@ -1,4 +1,6 @@
 #pragma once
+
+#include "Core/CanvasToolTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
@@ -10,14 +12,18 @@
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
 #include "Services/ViewSettings.h"
+#include <cstdint>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
 class MapRenderer;
-class RenderState;     // Forward declaration
-struct AnimationTicks; // Forward declaration for render overload
+class RenderState;
+struct AnimationTicks;
+class ISelectionDataProvider;
 } // namespace Rendering
 namespace AppLogic {
 class EditorSession;
@@ -26,8 +32,10 @@ class MapInputController;
 namespace Brushes {
 class BrushController;
 }
+namespace Core {
+class ICanvasModeService;
+}
 namespace Services {
-class ClientDataService;
 class TechnicalItemRegistry;
 }
 
@@ -37,8 +45,6 @@ namespace UI {
  * Map canvas panel for displaying and interacting with the map.
  * Coordinates camera, input, and overlay rendering through extracted
  * sub-components.
- *
- * Implements IUIComponent for basic visibility control.
  */
 class MapPanel : public Presentation::IUIComponent {
 public:
@@ -48,14 +54,6 @@ public:
   void render(Domain::ChunkedMap *map, Rendering::RenderState &state,
               Rendering::MapRenderer *renderer);
 
-  /**
-   * Render overload for ChunkedMap with explicit animation timing.
-   * @param map Map to render
-   * @param state Render state (cache, lighting)
-   * @param renderer Renderer instance
-   * @param anim_ticks Optional external animation ticks (removes timing logic
-   * from renderer)
-   */
   void render(Domain::ChunkedMap *map, Rendering::RenderState &state,
               Rendering::MapRenderer *renderer,
               const Rendering::AnimationTicks *anim_ticks);
@@ -108,12 +106,6 @@ public:
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
     return input_.hasActiveInteraction();
   }
-  [[nodiscard]] bool isMagicWandToggleActive() const noexcept {
-    return input_.isMagicWandToggleActive();
-  }
-  bool cancelMagicWandToggle() noexcept {
-    return input_.cancelMagicWandToggle();
-  }
   void syncToolShortcuts(bool is_hovered, bool is_focused,
                          bool any_popup_open) {
     input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
@@ -122,13 +114,15 @@ public:
   void setInputController(AppLogic::MapInputController *controller) {
     input_controller_ = controller;
   }
-  void setClientDataService(Services::ClientDataService *client_data) {
-    client_data_ = client_data;
-  }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) {
     if (overlay_manager_) {
       overlay_manager_->setTechnicalItemRegistry(tech_items);
+    }
+  }
+  void setShaderDirectory(std::filesystem::path shader_directory) {
+    if (overlay_manager_) {
+      overlay_manager_->setShaderDirectory(std::move(shader_directory));
     }
   }
   void setActiveZoneId(uint16_t zone_id) noexcept {
@@ -143,6 +137,10 @@ public:
     brush_controller_ = brush_controller;
     input_.setBrushController(brush_controller);
   }
+  void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
+    mode_coordinator_ = mode_coordinator;
+    input_.setModeCoordinator(mode_coordinator);
+  }
 
   // Context menu state
   bool shouldShowContextMenu() const { return input_.shouldShowContextMenu(); }
@@ -152,18 +150,47 @@ public:
   }
 
   // IUIComponent interface
-  void render() override { /* No-op: use render(map, renderer) instead */ }
+  void render() override {}
   void setVisible(bool visible) override { is_visible_ = visible; }
   bool isVisible() const override { return is_visible_; }
 
 private:
-  template <typename MapType>
-  void renderInternal(MapType *map, Rendering::RenderState &state,
+  struct FrameCapture {
+    glm::vec2 mouse_pos{0.0f, 0.0f};
+    bool any_popup_open = false;
+    bool over_status_overlay = false;
+    bool canvas_active = false;
+  };
+
+  void renderInternal(Domain::ChunkedMap *map, Rendering::RenderState &state,
                       Rendering::MapRenderer *renderer,
                       const Rendering::AnimationTicks *anim_ticks = nullptr);
 
+  FrameCapture captureCanvasFrame(float x, float y, float w, float h);
+  void handleFrameInput(const FrameCapture &frame,
+                        const Rendering::AnimationTicks *anim_ticks,
+                        Core::ActiveCanvasToolState &out_tool_state,
+                        bool &out_tab_preview_active);
+  void syncCameraSettings();
+  [[nodiscard]] uint32_t resolveActiveHouseId() const;
+  void renderCanvas(Domain::ChunkedMap *map, Rendering::RenderState &state,
+                    Rendering::MapRenderer *renderer,
+                    const Rendering::AnimationTicks *anim_ticks,
+                    const Rendering::ISelectionDataProvider *selection_provider,
+                    uint32_t active_house_id);
+  void renderSelectionOverlays(
+      ImDrawList *draw_list,
+      const Rendering::ISelectionDataProvider *selection_provider,
+      const glm::vec2 &mouse_pos);
+  void renderWorldOverlays(
+      ImDrawList *draw_list, Domain::ChunkedMap *map,
+      Rendering::RenderState &state, Rendering::MapRenderer *renderer,
+      const Rendering::AnimationTicks *anim_ticks,
+      const Rendering::ISelectionDataProvider *selection_provider,
+      uint32_t active_house_id, const FrameCapture &frame,
+      const Core::ActiveCanvasToolState &tool_state, bool tab_preview_active);
+
   void renderBackground();
-  void renderGrid();
   void renderOverlay(bool show_cursor_in_status);
   void renderPreviewOverlay(ImDrawList *draw_list,
                             const Domain::ChunkedMap *map,
@@ -171,29 +198,24 @@ private:
                             const Rendering::AnimationTicks *anim_ticks,
                             const glm::vec2 &mouse_pos);
 
-  // Sub-components (composition)
   MapViewCamera camera_;
   MapPanelInput input_;
-
-  // Overlay Manager (handles all overlays: selection, grid, etc.)
   std::unique_ptr<Rendering::OverlayManager> overlay_manager_;
 
-  // Display options
   bool show_grid_ = true;
 
-  // Dependencies (not owned)
+  // Dependencies (non-owning)
   Services::ViewSettings *view_settings_ = nullptr;
   AppLogic::EditorSession *session_ = nullptr;
   AppLogic::MapInputController *input_controller_ = nullptr;
-  Services::ClientDataService *client_data_ = nullptr;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   Brushes::BrushController *brush_controller_ = nullptr;
+  Core::ICanvasModeService *mode_coordinator_ = nullptr;
 
-  // State
   bool is_hovered_ = false;
   bool is_focused_ = false;
   bool is_visible_ = true;
-  bool drag_preview_active_ = false; // Track if drag preview is active
+  bool drag_preview_active_ = false;
 };
 
 } // namespace UI

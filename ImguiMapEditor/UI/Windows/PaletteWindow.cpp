@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetEntry.h"
 #include "Domain/Tileset/TilesetRegistry.h"
@@ -36,7 +37,7 @@ void PaletteWindow::initialize(
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
     Domain::Palette::PaletteRegistry &paletteRegistry,
     Services::AppSettings *appSettings,
-    const Brushes::BrushRegistry *brushRegistry) {
+    Brushes::BrushRegistry *brushRegistry) {
   clientData_ = clientData;
   spriteManager_ = spriteManager;
   brushController_ = brushController;
@@ -48,10 +49,12 @@ void PaletteWindow::initialize(
   hardcodedCtx_.clientData = clientData_;
   hardcodedCtx_.spriteManager = spriteManager_;
   hardcodedCtx_.brushController = brushController_;
-  hardcodedCtx_.brushRegistry = const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+  hardcodedCtx_.modeCoordinator = modeCoordinator_;
+  hardcodedCtx_.brushRegistry = brushRegistry_;
   hardcodedCtx_.appSettings = appSettings_;
   hardcodedCtx_.technicalItems = technicalItems_;
 
+  gridWidget_.setModeCoordinator(modeCoordinator_);
   gridWidget_.setTechnicalItemRegistry(technicalItems_);
   gridWidget_.initialize(clientData_, spriteManager_, brushController_,
                          *tilesetRegistry_, appSettings_, brushRegistry_);
@@ -81,13 +84,17 @@ void PaletteWindow::initialize(
   ensureValidSelection();
 }
 
-void PaletteWindow::setBrushRegistry(
-    const Brushes::BrushRegistry *brushRegistry) {
+void PaletteWindow::setBrushRegistry(Brushes::BrushRegistry *brushRegistry) {
   brushRegistry_ = brushRegistry;
-  hardcodedCtx_.brushRegistry =
-      sessionUnbound_ ? nullptr
-                      : const_cast<Brushes::BrushRegistry *>(brushRegistry);
+  hardcodedCtx_.brushRegistry = sessionUnbound_ ? nullptr : brushRegistry;
   gridWidget_.setBrushRegistry(brushRegistry);
+}
+
+void PaletteWindow::setModeCoordinator(
+    Core::ICanvasModeService *modeCoordinator) {
+  modeCoordinator_ = modeCoordinator;
+  hardcodedCtx_.modeCoordinator = modeCoordinator;
+  gridWidget_.setModeCoordinator(modeCoordinator);
 }
 
 void PaletteWindow::setTechnicalItemRegistry(
@@ -102,9 +109,13 @@ void PaletteWindow::setHardcodedContext(const HardcodedPaletteContext &ctx) {
   if (!hardcodedCtx_.clientData) hardcodedCtx_.clientData = clientData_;
   if (!hardcodedCtx_.spriteManager) hardcodedCtx_.spriteManager = spriteManager_;
   if (!hardcodedCtx_.brushController) hardcodedCtx_.brushController = brushController_;
+  if (!hardcodedCtx_.modeCoordinator) hardcodedCtx_.modeCoordinator = modeCoordinator_;
+  else {
+    modeCoordinator_ = hardcodedCtx_.modeCoordinator;
+    gridWidget_.setModeCoordinator(modeCoordinator_);
+  }
   if (!hardcodedCtx_.brushRegistry && !sessionUnbound_) {
-    hardcodedCtx_.brushRegistry =
-        const_cast<Brushes::BrushRegistry *>(brushRegistry_);
+    hardcodedCtx_.brushRegistry = brushRegistry_;
   }
   if (!hardcodedCtx_.appSettings) hardcodedCtx_.appSettings = appSettings_;
   if (!hardcodedCtx_.technicalItems) hardcodedCtx_.technicalItems = technicalItems_;
@@ -291,13 +302,25 @@ void PaletteWindow::handleJumpToTileset(const std::string &tilesetName,
 
 void PaletteWindow::jumpToBrush(const std::string &tilesetName,
                                 const Brushes::IBrush *brush) {
+  auto activateIfNeeded = [this](const Brushes::IBrush *target) {
+    if (!target || !modeCoordinator_) {
+      return;
+    }
+    const bool needsActivation =
+        !brushController_ ||
+        brushController_->getCurrentBrush() != target ||
+        modeCoordinator_->isMagicWandToggled();
+    if (needsActivation) {
+      modeCoordinator_->activateBrush(target,
+                                      Core::BrushActivationReason::UserPick);
+    }
+  };
+
   if (!activeHardcodedId_.empty()) {
     if (auto *hp = findHardcoded(activeHardcodedId_);
         hp && brush && hp->jumpToBrush(hardcodedCtx_, brush)) {
       syncedActiveBrush_ = brush;
-      if (brushController_) {
-        brushController_->setBrush(const_cast<Brushes::IBrush *>(brush));
-      }
+      activateIfNeeded(brush);
       focusRequested_ = true;
     }
     return;
@@ -321,9 +344,7 @@ void PaletteWindow::jumpToBrush(const std::string &tilesetName,
   }
   if (brush) {
     syncedActiveBrush_ = brush;
-    if (brushController_) {
-      brushController_->setBrush(const_cast<Brushes::IBrush *>(brush));
-    }
+    activateIfNeeded(brush);
     gridWidget_.selectBrush(brush, true, true);
   }
   focusRequested_ = true;

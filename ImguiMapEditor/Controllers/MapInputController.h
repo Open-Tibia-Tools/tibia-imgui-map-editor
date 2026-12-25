@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace MapEditor {
 
@@ -29,6 +30,9 @@ class BrushController;
 class BrushRegistry;
 class BrushSystem;
 } // namespace Brushes
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
 
 namespace AppLogic {
 
@@ -168,7 +172,8 @@ public:
 
   // === Property Dialog Callbacks ===
 
-  using OpenItemPropertiesCallback = std::function<void(Domain::Item *)>;
+  using OpenItemPropertiesCallback =
+      std::function<void(Domain::Item *, const Domain::Position &)>;
   using OpenSpawnPropertiesCallback =
       std::function<void(Domain::Spawn *, const Domain::Position &)>;
   using OpenCreaturePropertiesCallback = std::function<void(
@@ -208,6 +213,9 @@ public:
   void setBrushController(Brushes::BrushController *brush_controller) noexcept {
     brush_controller_ = brush_controller;
   }
+  void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) noexcept {
+    mode_coordinator_ = mode_coordinator;
+  }
   using NotifyCallback = std::function<void(int, const std::string &)>;
   void setNotifyCallback(NotifyCallback cb) { notify_callback_ = std::move(cb); }
   void setAnimationTime(int64_t item_ms, int64_t creature_ms) noexcept {
@@ -225,9 +233,6 @@ public:
   getSelectionSettings() const noexcept {
     return settings_;
   }
-
-  [[nodiscard]] bool hasBrush() const;
-  bool toggleSelectionTool();
 
 private:
   void ensureCorrectStrategy(const EditorSession *session = nullptr);
@@ -287,6 +292,10 @@ private:
 
     bool operator==(const PickCacheBaseKey &) const noexcept = default;
   };
+  [[nodiscard]] PickCacheBaseKey buildPickCacheBaseKey(
+      const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
+      int64_t anim_time_ms, const EditorSession *session,
+      const SelectionPickContext &pick_ctx) const;
   PickCacheBaseKey hover_cache_key_{};
   struct WandCallCacheKey : PickCacheBaseKey {
     const Brushes::BrushRegistry *registry = nullptr;
@@ -318,8 +327,9 @@ private:
   OpenSpawnPropertiesCallback open_spawn_properties_callback_;
   OpenCreaturePropertiesCallback open_creature_properties_callback_;
 
-  // Brush painting (non-owning)
+  // Brush painting & mode coordination (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;
+  Core::ICanvasModeService *mode_coordinator_ = nullptr;
 };
 
 } // namespace AppLogic

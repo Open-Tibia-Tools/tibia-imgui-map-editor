@@ -5,8 +5,8 @@
 #include "UI/Widgets/SearchResultsWidget.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Search/MapSearchResult.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <spdlog/spdlog.h>
 namespace MapEditor {
@@ -15,12 +15,7 @@ namespace AppLogic {
 static void sortResultsByName(std::vector<Domain::Search::MapSearchResult>& results) {
     std::sort(results.begin(), results.end(),
         [](const auto& a, const auto& b) {
-            return std::lexicographical_compare(
-                a.display_name.begin(), a.display_name.end(),
-                b.display_name.begin(), b.display_name.end(),
-                [](unsigned char ca, unsigned char cb) {
-                    return std::tolower(ca) < std::tolower(cb);
-                });
+            return Utils::compareIgnoreCaseAscii(a.display_name, b.display_name) < 0;
         });
 }
 

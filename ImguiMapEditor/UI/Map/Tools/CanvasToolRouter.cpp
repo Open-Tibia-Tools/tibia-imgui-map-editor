@@ -1,41 +1,15 @@
 #include "CanvasToolRouter.h"
 
-#include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "IconsFontAwesome6.h"
+#include <string_view>
 
 namespace MapEditor::UI::Tools {
 
-ActiveCanvasToolState resolveActiveToolState(const ToolResolveInput &input) {
-  ActiveCanvasToolState state;
-  state.isPanning = input.isPanning;
-  state.isLassoActive = input.isLassoActive;
-  state.isItemDragging = input.isItemDragging;
-  state.isBoxSelecting = input.isBoxSelecting;
-
-  if (input.brushController) {
-    state.baseTool = input.brushController->getActiveTool();
-  } else {
-    state.baseTool = Core::CanvasBaseTool::Select;
-  }
-
-  // Priority stack: Paste > TownTemplePick > MagicWand (spring-loaded) > BaseTool
-  if (input.session && input.session->isPasting()) {
-    state.activeOverride = Core::CanvasToolOverride::Paste;
-  } else if (input.brushController &&
-             input.brushController->getCurrentBrush() &&
-             input.brushController->getCurrentBrush()->getType() ==
-                 Brushes::BrushType::TownTemple) {
-    state.activeOverride = Core::CanvasToolOverride::TownTemplePick;
-  } else if (input.isHovered && !input.wantTextInput && !input.appFocusLost &&
-             input.tabDown && !input.hasActiveInteraction) {
-    state.activeOverride = Core::CanvasToolOverride::MagicWand;
-  } else {
-    state.activeOverride = Core::CanvasToolOverride::None;
-  }
-
-  return state;
-}
+namespace {
+constexpr std::string_view kTownTemplePickBadge =
+    "Click map to set temple position | Esc: Cancel";
+} // namespace
 
 std::optional<Core::CanvasCursorSpec>
 resolveCursorSpec(const ActiveCanvasToolState &state,
@@ -65,7 +39,7 @@ resolveCursorSpec(const ActiveCanvasToolState &state,
     return Core::CanvasCursorSpec{
         .kind = Core::CanvasCursorKind::Crosshair,
         .iconGlyph = ICON_FA_LOCATION_DOT,
-        .badgeText = "Click map to set temple position | Esc: Cancel",
+        .badgeText = kTownTemplePickBadge,
         .badgeAccentArgb = 0xFFFFC864u};
   }
   if (state.isItemDragging) {

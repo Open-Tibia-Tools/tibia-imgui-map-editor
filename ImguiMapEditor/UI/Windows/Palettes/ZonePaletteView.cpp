@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapBrushSessionState.h"
 #include "Domain/Zones/CanaryZoneStore.h"
@@ -54,6 +55,7 @@ ZonePaletteView::buildPanelContext(const HardcodedPaletteContext &ctx) {
       .map = ctx.map,
       .history = ctx.history,
       .brushController = ctx.brushController,
+      .modeCoordinator = ctx.modeCoordinator,
       .onNavigateToPosition = ctx.onNavigateToPosition,
       .onMapModified = ctx.onMapModified,
       .onActiveZoneChanged = ctx.onActiveZoneChanged,
@@ -68,7 +70,10 @@ void ZonePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
         if (ctx.brushController) {
           if (auto *zb = ctx.brushController->getZoneBrush()) {
             zb->setZoneId(activeZoneId_, ctx.map->getZoneName(activeZoneId_));
-            ctx.brushController->activateZoneBrush();
+            if (ctx.modeCoordinator) {
+              ctx.modeCoordinator->activateBrush(
+                  zb, Core::BrushActivationReason::UserPick);
+            }
           }
         }
         if (ctx.onActiveZoneChanged) {
@@ -81,7 +86,10 @@ void ZonePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
         if (ctx.brushController) {
           if (auto *zb = ctx.brushController->getZoneBrush()) {
             zb->setZoneId(activeZoneId_);
-            ctx.brushController->activateZoneBrush();
+            if (ctx.modeCoordinator) {
+              ctx.modeCoordinator->activateBrush(
+                  zb, Core::BrushActivationReason::UserPick);
+            }
           }
         }
         if (ctx.onActiveZoneChanged) {
@@ -104,8 +112,9 @@ void ZonePaletteView::onActivated(const HardcodedPaletteContext &ctx) {
   if (ctx.onActiveZoneChanged) {
     ctx.onActiveZoneChanged(0);
   }
-  if (ctx.brushController && ctx.brushController->hasBrush()) {
-    ctx.brushController->clearBrush();
+  if (ctx.brushController && ctx.brushController->hasBrush() &&
+      ctx.modeCoordinator) {
+    ctx.modeCoordinator->setBaseTool(Core::CanvasBaseTool::Select);
   }
 }
 

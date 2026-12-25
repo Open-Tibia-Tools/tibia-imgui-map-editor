@@ -9,11 +9,15 @@
 #include <cstdint>
 #include <unordered_map>
 
+struct ImDrawList;
+
 namespace MapEditor::Domain {
 struct House;
 }
 
 namespace MapEditor::UI {
+
+struct PaletteSlotColors;
 
 /**
  * Hardcoded "House" palette matching RME Redux layout, town filter (All Towns /
@@ -53,6 +57,14 @@ private:
                    bool activateBrush, bool exitMode = false);
   void addHouse(const HardcodedPaletteContext &ctx);
   void requestDeleteHouse(const HardcodedPaletteContext &ctx, uint32_t houseId);
+  void renderHouseTooltip(const Domain::ChunkedMap &map,
+                          const Domain::House &house, size_t walkableSqm,
+                          const std::string &formattedRent) const;
+  void renderHouseCard(const HardcodedPaletteContext &ctx,
+                       const Domain::House &house, int rowIndex, ImDrawList *dl,
+                       float availW, float cardH,
+                       const PaletteSlotColors &colors, uint32_t idCol,
+                       uint32_t rentCol);
   [[nodiscard]] size_t getCachedSqm(const Domain::ChunkedMap &map,
                                     const Domain::House &house) const;
 

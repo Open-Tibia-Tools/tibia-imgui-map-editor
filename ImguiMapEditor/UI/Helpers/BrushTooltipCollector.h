@@ -46,6 +46,10 @@ buildTooltipCardForBrush(const Brushes::IBrush &brush,
                          const TooltipCollectContext &ctx);
 
 [[nodiscard]] TooltipCardData
+buildTooltipCardForRawItem(uint16_t serverItemId,
+                           const TooltipCollectContext &ctx);
+
+[[nodiscard]] TooltipCardData
 buildTooltipCardForItem(uint32_t serverItemId,
                         const Services::ClientDataService *clientData);
 

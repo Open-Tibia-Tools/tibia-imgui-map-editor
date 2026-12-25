@@ -24,9 +24,8 @@ HardcodedPaletteContext PaletteWindowManager::buildHardcodedContext() const {
       .clientData = clientData_,
       .spriteManager = spriteManager_,
       .brushController = brushController_,
-      .brushRegistry = sessionUnbound_
-                           ? nullptr
-                           : const_cast<Brushes::BrushRegistry *>(brushRegistry_),
+      .modeCoordinator = modeCoordinator_,
+      .brushRegistry = sessionUnbound_ ? nullptr : brushRegistry_,
       .appSettings = appSettings_,
       .technicalItems = technicalItems_,
       .zonePanelRegistry = zonePanelRegistry_,
@@ -56,7 +55,7 @@ void PaletteWindowManager::initialize(
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
     Domain::Palette::PaletteRegistry &paletteRegistry,
     Services::AppSettings *appSettings,
-    const Brushes::BrushRegistry *brushRegistry) {
+    Brushes::BrushRegistry *brushRegistry) {
   clientData_ = clientData;
   spriteManager_ = spriteManager;
   brushController_ = brushController;
@@ -91,10 +90,19 @@ void PaletteWindowManager::setAppSettings(
 }
 
 void PaletteWindowManager::setBrushRegistry(
-    const Brushes::BrushRegistry *brushRegistry) {
+    Brushes::BrushRegistry *brushRegistry) {
   brushRegistry_ = brushRegistry;
   for (auto &window : windows_) {
     window->setBrushRegistry(brushRegistry_);
+  }
+  pushContextToWindows();
+}
+
+void PaletteWindowManager::setModeCoordinator(
+    Core::ICanvasModeService *modeCoordinator) {
+  modeCoordinator_ = modeCoordinator;
+  for (auto &window : windows_) {
+    window->setModeCoordinator(modeCoordinator_);
   }
   pushContextToWindows();
 }
@@ -251,6 +259,7 @@ void PaletteWindowManager::rebuildCrossPaletteIndex() {
 
 void PaletteWindowManager::configureWindow(PaletteWindow &window) {
   window.setBrushRegistry(brushRegistry_);
+  window.setModeCoordinator(modeCoordinator_);
   window.setTechnicalItemRegistry(technicalItems_);
   window.setOnSettingsChanged(onSettingsChanged_);
   window.setCrossPaletteBrushes(crossPaletteBrushes_, crossPaletteVersion_);
@@ -428,6 +437,10 @@ void PaletteWindowManager::executeJumpToBrush(const std::string &paletteName,
         if (targetTileset.empty()) targetTileset = entry.tilesetName;
         break;
       }
+    }
+    if (targetPalette.empty() && !sessionUnbound_ &&
+        brush->getType() == Brushes::BrushType::Raw) {
+      targetPalette = std::string(kHardcodedPalettePrefix) + "all_items";
     }
     if (targetPalette.empty() && !sessionUnbound_ && isUsableXmlBrush(brush) &&
         brushRegistry_) {

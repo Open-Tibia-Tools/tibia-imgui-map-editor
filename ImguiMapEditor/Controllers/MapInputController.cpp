@@ -7,6 +7,7 @@
 #include "Application/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -152,10 +153,12 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
         map, pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, true, session));
     const Domain::Position target = entry.isValid() ? entry.getPosition() : pos;
     const Domain::Item *preferred = resolveMutableItem(map, entry);
-    if (const auto *tile = map->getTile(target);
-        tile && brush_controller_->selectBrushFromTile(
-                    *tile, Brushes::BrushPickMode::Smart, preferred)) {
-      return;
+    if (const auto *tile = map->getTile(target); tile && mode_coordinator_) {
+      if (mode_coordinator_->selectBrushFromTile(
+              *tile, Brushes::BrushPickMode::Smart, preferred,
+              Core::BrushActivationReason::Eyedropper)) {
+        return;
+      }
     }
   }
 
@@ -225,9 +228,6 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
                                       EditorSession *session, float zoom,
                                       int64_t anim_time_ms) {
   if (!session) return;
-  if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
-    return;
-  }
   auto *map = session->getMap();
   auto &selection = session->getSelectionService();
   const auto *client = client_data_ ? client_data_ : session->getClientData();
@@ -246,14 +246,15 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
     }
   }
 
-  // Keep active brush/bucket when opening context menu over an active selection.
-  const bool preserve_brush =
-      brush_controller_ && brush_controller_->hasBrush() &&
-      !selection.isEmpty() &&
-      (brush_controller_->isBucketModeActive() ||
-       selection.hasSelectionAt(target_pos));
-  if (brush_controller_ && brush_controller_->hasBrush() && !preserve_brush) {
-    brush_controller_->clearBrush();
+  bool preserve_brush = false;
+  if (mode_coordinator_) {
+    const auto transition = mode_coordinator_->handleCanvasRightClick(
+        !selection.isEmpty(), selection.hasSelectionAt(target_pos));
+    if (transition == Core::RightClickTransition::CancelledOverride) {
+      return;
+    }
+    preserve_brush =
+        (transition == Core::RightClickTransition::OpenMenuPreservingBrush);
   }
 
   if (map) {
@@ -283,7 +284,7 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
                                        const glm::vec2 &pixel_offset,
                                        EditorSession *session, float zoom,
                                        int64_t anim_time_ms) {
-  if (!session || hasBrush()) return;
+  if (!session || (brush_controller_ && brush_controller_->hasBrush())) return;
   auto *map = session->getMap();
   if (!map) return;
 
@@ -310,10 +311,10 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
     if (auto *c = tile->getCreature(); c && open_creature_properties_callback_) open_creature_properties_callback_(c, c->name, target_pos);
     break;
   case EntityType::Ground:
-    if (auto *g = tile->getGround(); g && open_item_properties_callback_) open_item_properties_callback_(g);
+    if (auto *g = tile->getGround(); g && open_item_properties_callback_) open_item_properties_callback_(g, target_pos);
     break;
   case EntityType::Item:
-    if (auto *it = tile->getItem(entry.getStackIndex()); it && open_item_properties_callback_) open_item_properties_callback_(it);
+    if (auto *it = tile->getItem(entry.getStackIndex()); it && open_item_properties_callback_) open_item_properties_callback_(it, target_pos);
     break;
   }
 }
@@ -345,6 +346,35 @@ size_t MapInputController::onMagicWandClick(
       bs ? &bs->getRegistry() : nullptr, client_data_ ? client_data_ : session->getClientData(),
       settings_.magic_wand_constrain_to_room);
 }
+MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
+    const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
+    int64_t anim_time_ms, const EditorSession *session,
+    const SelectionPickContext &pick_ctx) const {
+  const auto *vs = pick_ctx.view_settings;
+  PickCacheBaseKey key{};
+  key.valid = true;
+  key.session = session;
+  key.map = session->getMap();
+  key.client_data = client_data_ ? client_data_ : session->getClientData();
+  key.map_epoch = pick_ctx.map_mutation_epoch;
+  key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
+  key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
+  key.pos = pos;
+  key.px = static_cast<int>(std::floor(pixel_offset.x));
+  key.py = static_cast<int>(std::floor(pixel_offset.y));
+  key.zoom_q = static_cast<int>(std::lround(zoom * 100.0f));
+  key.anim_bucket = anim_time_ms / 100;
+  key.pixel_perfect = settings_.use_pixel_perfect;
+  key.hatch = settings_.hover_highlight_hatch;
+  key.show_all_floors = vs ? vs->show_all_floors : true;
+  key.show_creatures = vs ? vs->show_creatures : true;
+  key.show_spawns = vs ? vs->show_spawns : true;
+  key.vis_mode = static_cast<int>(vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
+  key.animate_items = vs ? vs->animate_items : true;
+  key.animate_creatures = vs ? vs->animate_creatures : true;
+  return key;
+}
+
 void MapInputController::updateMagicWandPreview(
     const Domain::ICoordinateTransformer &camera, const Domain::Position &pos,
     const glm::vec2 &pixel_offset, bool additive, EditorSession *session,
@@ -363,29 +393,10 @@ void MapInputController::updateMagicWandPreview(
   Brushes::BrushSystem *bs = brush_system_ ? brush_system_ : session->getBrushSystem();
   const Brushes::BrushRegistry *reg = bs ? &bs->getRegistry() : nullptr;
   const Services::ClientDataService *cd = client_data_ ? client_data_ : session->getClientData();
-  const auto *vs = pick_ctx.view_settings;
 
   WandCallCacheKey key{};
-  key.valid = true;
-  key.session = session;
-  key.map = session->getMap();
-  key.client_data = cd;
-  key.map_epoch = pick_ctx.map_mutation_epoch;
-  key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
-  key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
-  key.pos = pos;
-  key.px = static_cast<int>(std::floor(pixel_offset.x));
-  key.py = static_cast<int>(std::floor(pixel_offset.y));
-  key.zoom_q = static_cast<int>(std::lround(camera.getZoom() * 100.0f));
-  key.anim_bucket = anim_time_ms / 100;
-  key.pixel_perfect = settings_.use_pixel_perfect;
-  key.hatch = settings_.hover_highlight_hatch;
-  key.show_all_floors = vs ? vs->show_all_floors : true;
-  key.show_creatures = vs ? vs->show_creatures : true;
-  key.show_spawns = vs ? vs->show_spawns : true;
-  key.vis_mode = static_cast<int>(vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
-  key.animate_items = vs ? vs->animate_items : true;
-  key.animate_creatures = vs ? vs->animate_creatures : true;
+  static_cast<PickCacheBaseKey &>(key) = buildPickCacheBaseKey(
+      pos, pixel_offset, camera.getZoom(), anim_time_ms, session, pick_ctx);
   key.registry = reg;
   key.registry_epoch = reg ? reg->getMutationEpoch() : 0u;
   key.mode = static_cast<int>(mode);
@@ -424,34 +435,16 @@ void MapInputController::resetInputState(EditorSession *session) {
 }
 void MapInputController::updateHoverTarget(const Domain::Position &pos, const glm::vec2 &pixel_offset,
                                            EditorSession *session, float zoom, int64_t anim_time_ms) {
-  if (!session || !session->getMap() || !settings_.hover_highlight || hasBrush() || is_dragging_ || is_brush_dragging_) {
+  if (!session || !session->getMap() || !settings_.hover_highlight ||
+      (brush_controller_ && brush_controller_->hasBrush()) || is_dragging_ ||
+      is_brush_dragging_) {
     clearHoverTarget();
     return;
   }
   ensureCorrectStrategy(session);
   const auto pick_ctx = buildPickContext(pos, zoom, anim_time_ms, false, session);
-  const auto *vs = pick_ctx.view_settings;
-  PickCacheBaseKey key{};
-  key.valid = true;
-  key.session = session;
-  key.map = session->getMap();
-  key.client_data = client_data_ ? client_data_ : session->getClientData();
-  key.map_epoch = pick_ctx.map_mutation_epoch;
-  key.sprite_gen = sprite_manager_ ? sprite_manager_->getCacheGeneration() : 0u;
-  key.mask_count = sprite_manager_ ? sprite_manager_->getAlphaMaskCache().size() : 0u;
-  key.pos = pos;
-  key.px = static_cast<int>(std::floor(pixel_offset.x));
-  key.py = static_cast<int>(std::floor(pixel_offset.y));
-  key.zoom_q = static_cast<int>(std::lround(zoom * 100.0f));
-  key.anim_bucket = anim_time_ms / 100;
-  key.pixel_perfect = settings_.use_pixel_perfect;
-  key.hatch = settings_.hover_highlight_hatch;
-  key.show_all_floors = vs ? vs->show_all_floors : true;
-  key.show_creatures = vs ? vs->show_creatures : true;
-  key.show_spawns = vs ? vs->show_spawns : true;
-  key.vis_mode = static_cast<int>(vs ? vs->floor_visibility_mode : Core::FloorVisibilityMode::ClientVisible);
-  key.animate_items = vs ? vs->animate_items : true;
-  key.animate_creatures = vs ? vs->animate_creatures : true;
+  const PickCacheBaseKey key =
+      buildPickCacheBaseKey(pos, pixel_offset, zoom, anim_time_ms, session, pick_ctx);
   if (hover_cache_key_ == key) {
     return;
   }
@@ -474,7 +467,5 @@ uint16_t MapInputController::pickPixelPerfectHoveredItemId(
   }
   return entry.item_id;
 }
-bool MapInputController::hasBrush() const { return brush_controller_ && brush_controller_->hasBrush(); }
-bool MapInputController::toggleSelectionTool() { return brush_controller_ && brush_controller_->toggleSelectionTool(); }
 
 } // namespace MapEditor::AppLogic

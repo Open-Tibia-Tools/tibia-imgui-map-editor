@@ -10,9 +10,9 @@
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -37,12 +37,7 @@ struct ScopedAccentBtn {
 };
 
 [[nodiscard]] inline std::string toLowerAscii(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-  for (unsigned char ch : s) {
-    out.push_back(static_cast<char>(std::tolower(ch)));
-  }
-  return out;
+  return MapEditor::Utils::toLowerAscii(s);
 }
 
 [[nodiscard]] inline int64_t nowMs() {

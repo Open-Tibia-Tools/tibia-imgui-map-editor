@@ -1,30 +1,43 @@
-// Prevent GLFW from including OpenGL headers (glad provides them)
-#define GLFW_INCLUDE_NONE
 #include "PreferencesDialog.h"
-#include "../Utils/StringCopy.h"
-#include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
-#include "../ext/imhotkey/imHotKey.h"
+#include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
 #include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/OtbmSettings.h"
 #include "Services/SecondaryClientData.h"
+#include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
+#include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "ext/imhotkey/imHotKey.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
-#include <glad/glad.h>
 #include <imgui.h>
 #include <iterator>
+#include <memory>
 #include <nfd.hpp>
+#include <string>
+#include <vector>
 
 namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
 bool saveHotkeysToFile(const Domain::HotkeyBindingMap& bindings);
+
+struct PreferencesDialog::HotkeyEditorState {
+  std::vector<ImHotKey::HotKey> hotkeys;
+  std::vector<std::string> names;
+  std::vector<std::string> descriptions;
+  bool initialized = false;
+};
+
+PreferencesDialog::PreferencesDialog() = default;
+PreferencesDialog::~PreferencesDialog() = default;
 
 void PreferencesDialog::renderHotkeysTab() {
   ImGui::Spacing();
@@ -41,11 +54,13 @@ void PreferencesDialog::renderHotkeysTab() {
   ImGui::Separator();
   ImGui::Spacing();
 
-  // Static storage for editable hotkeys
-  static std::vector<ImHotKey::HotKey> hotkeys;
-  static std::vector<std::string> names;
-  static std::vector<std::string> descriptions;
-  static bool initialized = false;
+  if (!hotkey_editor_state_) {
+    hotkey_editor_state_ = std::make_unique<HotkeyEditorState>();
+  }
+  auto &hotkeys = hotkey_editor_state_->hotkeys;
+  auto &names = hotkey_editor_state_->names;
+  auto &descriptions = hotkey_editor_state_->descriptions;
+  bool &initialized = hotkey_editor_state_->initialized;
 
   // Reload from registry when needed
   auto reloadFromRegistry = [&]() {
@@ -105,12 +120,12 @@ void PreferencesDialog::renderHotkeysTab() {
     hotkey_registry_->registerBinding(binding);
 
     if (saveHotkeysToFile(hotkey_registry_->getAllBindings())) {
-      // Show toast notification
-      char shortcut[64];
-      ImHotKey::GetHotKeyLib(hotkeys[appliedIndex], shortcut, sizeof(shortcut));
+      std::array<char, 64> shortcut{};
+      ImHotKey::GetHotKeyLib(hotkeys[appliedIndex], shortcut.data(),
+                             shortcut.size());
       Presentation::showSuccess(std::string("Set ") +
                                     hotkeys[appliedIndex].functionName + " to " +
-                                    shortcut,
+                                    shortcut.data(),
                                 2000);
     } else {
       Presentation::showError("Failed to save hotkeys to file", 3000);
@@ -140,10 +155,10 @@ void PreferencesDialog::renderHotkeysTab() {
           ImGui::Text("%s", hotkeys[i].functionName);
 
           ImGui::TableNextColumn();
-          char shortcut[64];
-          ImHotKey::GetHotKeyLib(hotkeys[i], shortcut, sizeof(shortcut));
+          std::array<char, 64> shortcut{};
+          ImHotKey::GetHotKeyLib(hotkeys[i], shortcut.data(), shortcut.size());
           ImGui::TextColored(SC::INFO, "%s",
-                             shortcut[0] ? shortcut : "(none)");
+                             shortcut[0] ? shortcut.data() : "(none)");
 
           ImGui::TableNextColumn();
           ImGui::TextDisabled("%s", hotkeys[i].functionLib);

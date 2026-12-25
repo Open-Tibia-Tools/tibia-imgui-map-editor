@@ -60,10 +60,11 @@ void MapContextMenu::render(AppLogic::EditorSession *session,
   if (session && session->getMap()) {
     current_tile_ = session->getMap()->getTile(position_);
     selected_item_ = getSelectedContextItem(session, position_);
-    const auto selected_positions = session->getSelectionService().getPositions();
+    const auto &sel = session->getSelectionService();
+    const size_t selected_tile_count = sel.getUniqueTileCount();
     has_single_selection_context_ =
-        selected_positions.empty() ||
-        (selected_positions.size() == 1 && selected_positions.front() == position_);
+        selected_tile_count == 0u ||
+        (selected_tile_count == 1u && sel.hasSelectionAt(position_));
   }
 
   if (ImGui::BeginPopup("MapContextMenu")) {
@@ -172,7 +173,7 @@ void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
                       can_open_properties)) {
     if (item_or_ground_selected && properties_callback_ &&
         mutable_selected_item) {
-      properties_callback_(mutable_selected_item);
+      properties_callback_(mutable_selected_item, position_);
     } else if (selection_type == SelectionContextType::Creature &&
                has_creature && creature_properties_callback_) {
       creature_properties_callback_(mutable_tile->getCreature(),
@@ -185,7 +186,7 @@ void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
                                     mutable_tile->getCreature()->name,
                                     position_);
     } else if (properties_callback_ && mutable_selected_item) {
-      properties_callback_(mutable_selected_item);
+      properties_callback_(mutable_selected_item, position_);
     }
   }
 
@@ -196,7 +197,7 @@ void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
   if (ImGui::MenuItem(ICON_FA_MAGNIFYING_GLASS " Browse Field",
                       "Double Click", false, current_tile_ != nullptr)) {
     if (browse_tile_callback_) {
-      browse_tile_callback_(position_, browse_item_id);
+      browse_tile_callback_(browse_item_id);
     }
   }
 }

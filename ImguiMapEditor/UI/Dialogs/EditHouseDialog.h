@@ -33,6 +33,18 @@ public:
                          Domain::History::HistoryManager *history);
 
 private:
+  void renderFormFields(const Domain::ChunkedMap &map);
+  [[nodiscard]] bool renderValidationStatus(const Domain::ChunkedMap &map,
+                                            uint32_t &outNewId,
+                                            bool &outIdChanged) const;
+  void commitSave(Domain::ChunkedMap *map,
+                  Domain::History::HistoryManager *history, uint32_t newId,
+                  bool idChanged, EditHouseResult &result);
+  void renderFooterButtons(Domain::ChunkedMap *map,
+                           Domain::History::HistoryManager *history,
+                           bool canSave, uint32_t newId, bool idChanged,
+                           EditHouseResult &result);
+
   bool shouldOpen_ = false;
   bool isOpen_ = false;
   uint32_t originalId_ = 0;

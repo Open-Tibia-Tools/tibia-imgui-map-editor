@@ -4,9 +4,11 @@
 #include "Rendering/Minimap/ChunkedMapMinimapSource.h"
 #include "Rendering/Minimap/MinimapRenderer.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <imgui.h>
 #include <memory>
+#include <utility>
 
 namespace MapEditor {
 
@@ -45,6 +47,9 @@ public:
 
   void setViewSettings(Services::ViewSettings *settings) {
     view_settings_ = settings;
+  }
+  void setShaderDirectory(std::filesystem::path shader_directory) {
+    renderer_.setShaderDirectory(std::move(shader_directory));
   }
   void setViewportSyncCallback(ViewportSyncCallback callback) {
     viewport_sync_callback_ = std::move(callback);

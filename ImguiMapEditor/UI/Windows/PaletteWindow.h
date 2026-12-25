@@ -24,6 +24,10 @@ class TechnicalItemRegistry;
 struct AppSettings;
 } // namespace Services
 
+namespace Core {
+class ICanvasModeService;
+}
+
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -50,9 +54,10 @@ public:
                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
                   Domain::Palette::PaletteRegistry &paletteRegistry,
                   Services::AppSettings *appSettings = nullptr,
-                  const Brushes::BrushRegistry *brushRegistry = nullptr);
+                  Brushes::BrushRegistry *brushRegistry = nullptr);
 
-  void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setBrushRegistry(Brushes::BrushRegistry *brushRegistry);
+  void setModeCoordinator(Core::ICanvasModeService *modeCoordinator);
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *techItems);
   void setHardcodedContext(const HardcodedPaletteContext &ctx);
@@ -129,7 +134,8 @@ private:
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
-  const Brushes::BrushRegistry *brushRegistry_ = nullptr;
+  Core::ICanvasModeService *modeCoordinator_ = nullptr;
+  Brushes::BrushRegistry *brushRegistry_ = nullptr;
   const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
   Services::AppSettings *appSettings_ = nullptr;
   Domain::Tileset::TilesetRegistry *tilesetRegistry_ = nullptr;

@@ -6,32 +6,16 @@
 #include "Domain/Tile.h"
 #include "UI/Core/Theme.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cfloat>
 #include <format>
 #include <imgui.h>
 #include <string_view>
 
 namespace MapEditor::UI {
-namespace {
-
-std::string toLowerAscii(std::string_view input) {
-  std::string out(input);
-  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
-  return out;
-}
-
-bool containsIgnoreCase(std::string_view hay, const std::string &needle_lower) {
-  return needle_lower.empty() ||
-         toLowerAscii(hay).find(needle_lower) != std::string::npos;
-}
-
-} // namespace
 
 void SpawnValidatorDialog::open(bool auto_scan) {
   is_open_ = true;
@@ -93,7 +77,7 @@ std::vector<const Services::SpawnIssue *>
 SpawnValidatorDialog::collectFilteredIssues() const {
   std::vector<const Services::SpawnIssue *> filtered;
   filtered.reserve(issues_.size());
-  const std::string needle = toLowerAscii(search_buf_);
+  const std::string_view needle(search_buf_);
   for (const auto &issue : issues_) {
     if ((kind_filter_ == 1 && issue.is_npc) ||
         (kind_filter_ == 2 && !issue.is_npc)) {
@@ -102,9 +86,9 @@ SpawnValidatorDialog::collectFilteredIssues() const {
     if (!needle.empty()) {
       const std::string pos_str =
           std::format("{},{},{}", issue.pos.x, issue.pos.y, issue.pos.z);
-      if (!containsIgnoreCase(issue.name, needle) &&
-          !containsIgnoreCase(issue.typeLabel(), needle) &&
-          !containsIgnoreCase(issue.description, needle) &&
+      if (!MapEditor::Utils::containsInsensitive(issue.name, needle) &&
+          !MapEditor::Utils::containsInsensitive(issue.typeLabel(), needle) &&
+          !MapEditor::Utils::containsInsensitive(issue.description, needle) &&
           pos_str.find(needle) == std::string::npos) {
         continue;
       }

@@ -6,10 +6,10 @@
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
+#include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <format>
 #include <limits>
@@ -25,20 +25,13 @@ struct QueryToken {
   bool numeric = false;
 };
 
-[[nodiscard]] int compareAsciiCaseInsensitive(std::string_view a,
-                                              std::string_view b) noexcept {
-  const size_t minLen = std::min(a.size(), b.size());
-  for (size_t i = 0; i < minLen; ++i) {
-    const int ca = std::tolower(static_cast<unsigned char>(a[i]));
-    const int cb = std::tolower(static_cast<unsigned char>(b[i]));
-    if (ca != cb) {
-      return ca < cb ? -1 : 1;
-    }
-  }
-  if (a.size() == b.size()) {
-    return 0;
-  }
-  return a.size() < b.size() ? -1 : 1;
+[[nodiscard]] constexpr bool isAsciiAlphaNum(char ch) noexcept {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+         (ch >= '0' && ch <= '9');
+}
+
+[[nodiscard]] constexpr bool isAsciiDigit(char ch) noexcept {
+  return ch >= '0' && ch <= '9';
 }
 
 void splitDisplayLabels(std::string_view displayName, std::string &line1,
@@ -51,8 +44,10 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
 
   if (const size_t dashPos = displayName.find(" - ");
       dashPos != std::string_view::npos) {
-    line1 = std::string(trimAsciiWhitespace(displayName.substr(0, dashPos)));
-    line2 = std::string(trimAsciiWhitespace(displayName.substr(dashPos + 3)));
+    line1 = std::string(
+        MapEditor::Utils::trimAsciiWhitespace(displayName.substr(0, dashPos)));
+    line2 = std::string(
+        MapEditor::Utils::trimAsciiWhitespace(displayName.substr(dashPos + 3)));
     return;
   }
 
@@ -70,10 +65,10 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
       }
     }
     if (bestSpace != std::string_view::npos) {
-      line1 =
-          std::string(trimAsciiWhitespace(displayName.substr(0, bestSpace)));
-      line2 =
-          std::string(trimAsciiWhitespace(displayName.substr(bestSpace + 1)));
+      line1 = std::string(MapEditor::Utils::trimAsciiWhitespace(
+          displayName.substr(0, bestSpace)));
+      line2 = std::string(MapEditor::Utils::trimAsciiWhitespace(
+          displayName.substr(bestSpace + 1)));
       return;
     }
   }
@@ -86,7 +81,7 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
   size_t cursor = 0;
   while (cursor < lower.size()) {
     while (cursor < lower.size() &&
-           std::isspace(static_cast<unsigned char>(lower[cursor])) != 0) {
+           MapEditor::Utils::isAsciiSpace(lower[cursor])) {
       ++cursor;
     }
     if (cursor >= lower.size()) {
@@ -95,7 +90,7 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
 
     size_t next = cursor;
     while (next < lower.size() &&
-           std::isspace(static_cast<unsigned char>(lower[next])) == 0) {
+           !MapEditor::Utils::isAsciiSpace(lower[next])) {
       ++next;
     }
 
@@ -117,7 +112,7 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
 
     token.value.reserve(raw.size());
     for (const char ch : raw) {
-      if (std::isalnum(static_cast<unsigned char>(ch)) != 0) {
+      if (isAsciiAlphaNum(ch)) {
         token.value.push_back(ch);
       }
     }
@@ -128,7 +123,7 @@ void splitDisplayLabels(std::string_view displayName, std::string &line1,
 
     token.numeric = std::all_of(
         token.value.begin(), token.value.end(),
-        [](unsigned char ch) { return std::isdigit(ch) != 0; });
+        [](char ch) { return isAsciiDigit(ch); });
     tokens.push_back(std::move(token));
   }
   return tokens;
@@ -195,7 +190,7 @@ void scoreNumericCandidate(const QueryToken &token, uint32_t value,
     return -1;
   }
 
-  if (compareAsciiCaseInsensitive(meta.displayName, lowerQuery) == 0) {
+  if (MapEditor::Utils::equalsInsensitive(meta.displayName, lowerQuery)) {
     return 0;
   }
 
@@ -209,16 +204,14 @@ void scoreNumericCandidate(const QueryToken &token, uint32_t value,
     size_t i = 0;
     int countedTerms = 0;
     while (i < blob.size()) {
-      while (i < blob.size() &&
-             std::isalnum(static_cast<unsigned char>(blob[i])) == 0) {
+      while (i < blob.size() && !isAsciiAlphaNum(blob[i])) {
         ++i;
       }
       if (i >= blob.size()) {
         break;
       }
       const size_t start = i;
-      while (i < blob.size() &&
-             std::isalnum(static_cast<unsigned char>(blob[i])) != 0) {
+      while (i < blob.size() && isAsciiAlphaNum(blob[i])) {
         ++i;
       }
       ++countedTerms;
@@ -247,37 +240,13 @@ void scoreNumericCandidate(const QueryToken &token, uint32_t value,
 
 [[nodiscard]] std::string_view
 entrySortName(const BrushDisplayMeta &meta) noexcept {
-  if (meta.isRaw && !meta.labelLine2.empty()) {
+  if (meta.isRaw) {
     return meta.labelLine2;
   }
   return meta.displayName;
 }
 
 } // namespace
-
-std::string toAsciiLower(std::string_view text) {
-  std::string out;
-  out.reserve(text.size());
-  for (const char ch : text) {
-    out.push_back(
-        static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-  }
-  return out;
-}
-
-std::string_view trimAsciiWhitespace(std::string_view text) noexcept {
-  size_t begin = 0;
-  while (begin < text.size() &&
-         std::isspace(static_cast<unsigned char>(text[begin])) != 0) {
-    ++begin;
-  }
-  size_t end = text.size();
-  while (end > begin &&
-         std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) {
-    --end;
-  }
-  return text.substr(begin, end - begin);
-}
 
 BrushDisplayMeta
 resolveBrushDisplayMeta(const Brushes::IBrush *brush,
@@ -310,23 +279,8 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
                    : nullptr);
     if (itemType) {
       meta.clientId = static_cast<uint16_t>(itemType->client_id);
-      if (!itemType->name.empty()) {
-        std::string_view suffix = itemType->editor_suffix;
-        if (suffix.empty()) {
-          if (itemType->hookSouth()) {
-            suffix = " (Hook South)";
-          } else if (itemType->hookEast()) {
-            suffix = " (Hook East)";
-          }
-        }
-        meta.displayName =
-            std::format("{} - {}{}", itemId, itemType->name, suffix);
-      } else {
-        meta.displayName = std::to_string(itemId);
-      }
-    } else {
-      meta.displayName = std::to_string(itemId);
     }
+    meta.displayName = formatRawDisplayName(itemId, itemType);
   } else if (type == Brushes::BrushType::Creature) {
     const auto preview = brush->getPreviewDescriptor();
     meta.sortId = preview.outfit.lookType != 0
@@ -400,20 +354,20 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
 
   splitDisplayLabels(meta.displayName, meta.labelLine1, meta.labelLine2);
 
-  meta.searchBlobLower = toAsciiLower(meta.displayName);
+  meta.searchBlobLower = MapEditor::Utils::toLowerAscii(meta.displayName);
   meta.searchBlobLower.push_back(' ');
-  meta.searchBlobLower += toAsciiLower(meta.typeLabel);
+  meta.searchBlobLower += MapEditor::Utils::toLowerAscii(meta.typeLabel);
 
   return meta;
 }
 
 bool matchesPaletteFilter(const BrushDisplayMeta &meta,
                           std::string_view query) {
-  const std::string_view trimmed = trimAsciiWhitespace(query);
+  const std::string_view trimmed = MapEditor::Utils::trimAsciiWhitespace(query);
   if (trimmed.empty()) {
     return true;
   }
-  const std::string lowerQuery = toAsciiLower(trimmed);
+  const std::string lowerQuery = MapEditor::Utils::toLowerAscii(trimmed);
   const auto tokens = parseQueryTokens(lowerQuery);
   return computeRelevanceScore(meta, lowerQuery, tokens) >= 0;
 }
@@ -423,7 +377,7 @@ void PaletteGridModel::applyFilterAndSort(
     Services::PaletteSortKey sortKey,
     Services::PaletteSortDirection sortDir) const {
   if (!trimmedQuery.empty()) {
-    const std::string lowerQuery = toAsciiLower(trimmedQuery);
+    const std::string lowerQuery = MapEditor::Utils::toLowerAscii(trimmedQuery);
     const auto tokens = parseQueryTokens(lowerQuery);
 
     struct ScoredEntry {
@@ -466,13 +420,19 @@ void PaletteGridModel::applyFilterAndSort(
               return ascending ? (a.meta.sortId < b.meta.sortId)
                                : (a.meta.sortId > b.meta.sortId);
             }
-            const int cmp = compareAsciiCaseInsensitive(entrySortName(a.meta),
-                                                        entrySortName(b.meta));
+            const int cmp = MapEditor::Utils::compareInsensitive(
+                entrySortName(a.meta), entrySortName(b.meta));
             return cmp != 0 ? (ascending ? (cmp < 0) : (cmp > 0)) : false;
           }
 
-          const int cmp = compareAsciiCaseInsensitive(entrySortName(a.meta),
-                                                      entrySortName(b.meta));
+          const std::string_view nameA = entrySortName(a.meta);
+          const std::string_view nameB = entrySortName(b.meta);
+          const bool emptyA = nameA.empty();
+          const bool emptyB = nameB.empty();
+          if (emptyA != emptyB) {
+            return !emptyA;
+          }
+          const int cmp = MapEditor::Utils::compareInsensitive(nameA, nameB);
           if (cmp != 0) {
             return ascending ? (cmp < 0) : (cmp > 0);
           }

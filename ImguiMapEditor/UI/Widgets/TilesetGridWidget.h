@@ -26,6 +26,10 @@ class SpriteManager;
 class TechnicalItemRegistry;
 } // namespace Services
 
+namespace Core {
+class ICanvasModeService;
+}
+
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -86,6 +90,9 @@ public:
   }
 
   void setBrushRegistry(const Brushes::BrushRegistry *brushRegistry);
+  void setModeCoordinator(Core::ICanvasModeService *modeCoordinator) noexcept {
+    modeCoordinator_ = modeCoordinator;
+  }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *technicalItems);
   void setCurrentPaletteName(std::string paletteName);
@@ -165,6 +172,7 @@ private:
   Services::ClientDataService *clientData_ = nullptr;
   Services::SpriteManager *spriteManager_ = nullptr;
   Brushes::BrushController *brushController_ = nullptr;
+  Core::ICanvasModeService *modeCoordinator_ = nullptr;
   const Brushes::BrushRegistry *brushRegistry_ = nullptr;
   const Services::TechnicalItemRegistry *technicalItems_ = nullptr;
   Domain::Tileset::Tileset *currentTileset_ = nullptr;

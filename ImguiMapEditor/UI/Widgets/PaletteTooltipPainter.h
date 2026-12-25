@@ -47,6 +47,7 @@ struct TooltipPaintPalette {
 
 struct TooltipPaintContext {
   const Brushes::IBrush *brush = nullptr;
+  uint16_t rawItemId = 0;
   Services::SpriteManager *spriteManager = nullptr;
   Services::ClientDataService *clientData = nullptr;
   UiAnimationMode uiAnimationMode = UiAnimationMode::OnHover;

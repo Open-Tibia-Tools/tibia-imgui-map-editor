@@ -6,58 +6,24 @@
 #include "Application/MapTabManager.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
-#include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/RawBrush.h"
-#include "Domain/ChunkedMap.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/HotkeyActionIds.h"
-#include "Domain/Item.h"
-#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionSettings.h"
-#include "Domain/Tile.h"
 #include "Presentation/NotificationHelper.h"
-#include "Services/BookmarkSlotService.h"
-#include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include <array>
 #include <cmath>
 #include <imgui.h>
-#include <optional>
 #include <spdlog/spdlog.h>
 #include <string_view>
-#include <vector>
 
 namespace MapEditor {
 namespace AppLogic {
 
 namespace {
-
-constexpr std::string_view kBrushToggleSelectionAction{"BRUSH_TOGGLE_SELECTION_TOOL"};
-constexpr std::string_view kBrushVariationPrevAction{"BRUSH_VARIATION_PREV"};
-constexpr std::string_view kBrushVariationNextAction{"BRUSH_VARIATION_NEXT"};
-constexpr std::string_view kToggleAutoborderAction{"TOGGLE_AUTOBORDER"};
-constexpr std::string_view kFloodFillGroundAction{"FLOOD_FILL_GROUND"};
-constexpr std::string_view kBrushSlotPrefix{"BRUSH_SLOT_"};
-constexpr std::string_view kBrushStoreSlotPrefix{"BRUSH_STORE_SLOT_"};
-constexpr std::string_view kBrushSizeIncAction{"BRUSH_SIZE_INC"};
-constexpr std::string_view kBrushSizeDecAction{"BRUSH_SIZE_DEC"};
-constexpr std::string_view kBrushSizeIncAltAction{"BRUSH_SIZE_INC_ALT"};
-constexpr std::string_view kBrushSizeDecAltAction{"BRUSH_SIZE_DEC_ALT"};
-
-std::optional<size_t> parseBrushSlotIndex(std::string_view action,
-                                          std::string_view prefix) {
-    if (!action.starts_with(prefix) || action.size() != prefix.size() + 1) {
-        return std::nullopt;
-    }
-
-    const char slot_char = action.back();
-    if (slot_char < '0' || slot_char > '9') {
-        return std::nullopt;
-    }
-
-    return static_cast<size_t>(slot_char - '0');
-}
 
 bool isImGuiNavControlKey(int key, int mods) {
     if ((mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT)) != 0) {
@@ -202,6 +168,9 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
         return;
     }
 
+    constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
+    const int primary_mods = mods & kPrimaryMods;
+
     if (ImGui::GetCurrentContext() != nullptr) {
         const ImGuiIO& io = ImGui::GetIO();
 
@@ -214,24 +183,21 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
 
         // When keyboard navigation focus is visible in a non-modal panel, let
         // ImGui handle navigation and activation keys without triggering hotkeys
-        // (except Escape when cancelling active TownTempleBrush or Bucket mode).
+        // (except Escape when cancelling an active override/mode, or Space when
+        // exiting toggled Magic Wand back to the canvas tool).
         const bool cancel_special_mode =
-            (key == GLFW_KEY_ESCAPE) &&
-            ((brush_controller_ &&
-              (brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush()) ||
-               brush_controller_->isBucketModeActive())) ||
-             (map_panel_ && map_panel_->isMagicWandToggleActive()));
+            ((key == GLFW_KEY_ESCAPE) && mode_coordinator_ &&
+             mode_coordinator_->hasCancelableOverride()) ||
+            (key == GLFW_KEY_SPACE && primary_mods == 0 && mode_coordinator_ &&
+             mode_coordinator_->isMagicWandToggled());
         if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_special_mode) {
             return;
         }
     }
 
-    constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
-    const int primary_mods = mods & kPrimaryMods;
     if ((key == GLFW_KEY_Z || key == GLFW_KEY_X) && primary_mods == GLFW_MOD_SHIFT &&
-        brush_controller_ && !brush_controller_->isBucketModeActive() &&
-        brush_controller_->getCurrentBrush() &&
-        brush_controller_->getCurrentBrush()->getType() == Brushes::BrushType::Doodad) {
+        brush_controller_ && brush_controller_->isPaintMode() &&
+        brush_controller_->getActivePaintBrush()->getType() == Brushes::BrushType::Doodad) {
         brush_controller_->cycleDoodadVariantInPlace(key == GLFW_KEY_Z ? -1 : 1);
         return;
     }
@@ -247,18 +213,19 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
 
     spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}", binding->action_id, key, mods);
     if (is_repeat && (binding->action_id == Domain::Actions::DESELECT ||
-                      binding->action_id == kFloodFillGroundAction)) {
+                      binding->action_id == Domain::Actions::FLOOD_FILL_GROUND)) {
         return;
     }
     handleAction(binding->action_id);
 }
 
 bool HotkeyController::handleBrushAction(std::string_view action) {
-    if (action == kBrushVariationPrevAction) {
+    using namespace Domain::Actions;
+    if (action == BRUSH_VARIATION_PREV) {
         return handleRotationOrVariation(true);
     }
 
-    if (action == kBrushVariationNextAction) {
+    if (action == BRUSH_VARIATION_NEXT) {
         return handleRotationOrVariation(false);
     }
 
@@ -266,128 +233,50 @@ bool HotkeyController::handleBrushAction(std::string_view action) {
         return false;
     }
 
-    if (action == kBrushToggleSelectionAction) {
-        brush_controller_->toggleSelectionTool();
+    if (action == BRUSH_TOGGLE_SELECTION_TOOL) {
+        if (mode_coordinator_) {
+            mode_coordinator_->toggleSelectionTool();
+        }
         return true;
     }
-    if (action == kToggleAutoborderAction) {
+    if (action == TOGGLE_AUTOBORDER) {
         brush_controller_->toggleAutoBorder();
         return true;
     }
-    if (action == kFloodFillGroundAction) {
+    if (action == FLOOD_FILL_GROUND) {
         if (selection_settings_ && selection_settings_->tool_shortcuts_press_to_hold) {
             return true;
         }
-        if (map_panel_) {
-            map_panel_->cancelMagicWandToggle();
+        if (mode_coordinator_) {
+            const bool wasBucket = brush_controller_->isBucketMode();
+            const bool toggled = mode_coordinator_->toggleBucketMode(true);
+            if (!wasBucket && !toggled &&
+                brush_controller_->getSelectedBrush() == nullptr) {
+                Presentation::showInfo("Select a brush first to use Bucket Fill.");
+            }
         }
-        if (brush_controller_->isCurrentBrush(brush_controller_->getTownTempleBrush())) {
-            return true;
-        }
-        if (!brush_controller_->hasBrush() && !brush_controller_->canRestoreLastBrush()) {
-            Presentation::showInfo("Select a brush first to use Bucket Fill.");
-            return true;
-        }
-        brush_controller_->toggleBucketMode(true);
         return true;
     }
-    if (action == kBrushSizeIncAction || action == kBrushSizeIncAltAction) {
+    if (action == BRUSH_SIZE_INC || action == BRUSH_SIZE_INC_ALT) {
         brush_controller_->stepBrushSize(1);
         return true;
     }
-    if (action == kBrushSizeDecAction || action == kBrushSizeDecAltAction) {
+    if (action == BRUSH_SIZE_DEC || action == BRUSH_SIZE_DEC_ALT) {
         brush_controller_->stepBrushSize(-1);
         return true;
     }
-    if (const auto slot = parseBrushSlotIndex(action, kBrushSlotPrefix)) {
-        return handleBookmarkRecall(*slot);
-    }
-    if (const auto slot = parseBrushSlotIndex(action, kBrushStoreSlotPrefix)) {
-        return handleBookmarkStore(*slot);
-    }
     return false;
-}
-
-bool HotkeyController::handleBookmarkStore(size_t slot) {
-    if (brush_controller_ && brush_controller_->hasBrush()) {
-        brush_controller_->storeBrushSlot(slot);
-        if (bookmark_slots_) {
-            const auto *brush = brush_controller_->getCurrentBrush();
-            if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(brush)) {
-                bookmark_slots_->setRawItem(slot, static_cast<uint16_t>(raw->getItemId()));
-            } else if (brush) {
-                bookmark_slots_->setBrush(slot, brush->getName());
-            }
-            if (config_service_) {
-                bookmark_slots_->saveToConfig(*config_service_);
-                config_service_->save();
-            }
-        }
-        return true;
-    }
-    if (bookmark_slots_ && map_panel_) {
-        bookmark_slots_->setPosition(slot, map_panel_->getCameraCenter());
-        if (config_service_) {
-            bookmark_slots_->saveToConfig(*config_service_);
-            config_service_->save();
-        }
-        return true;
-    }
-    return false;
-}
-
-bool HotkeyController::handleBookmarkRecall(size_t slot) {
-    if (bookmark_slots_) {
-        const auto &entry = bookmark_slots_->get(slot);
-        if (entry.kind == Services::BookmarkSlot::Kind::Position) {
-            if (brush_controller_) {
-                brush_controller_->clearBrush();
-            }
-            if (map_panel_) {
-                map_panel_->setCameraCenter(entry.position);
-            }
-            view_settings_.current_floor = entry.position.z;
-            return true;
-        }
-        if (entry.kind == Services::BookmarkSlot::Kind::RawItem &&
-            brush_controller_) {
-            if (auto *reg = const_cast<Brushes::BrushRegistry *>(
-                    brush_controller_->getBrushRegistry())) {
-                if (auto *rb = reg->getOrCreateRAWBrush(entry.raw_item_id)) {
-                    brush_controller_->setBrush(rb);
-                    return true;
-                }
-            }
-        }
-        if (entry.kind == Services::BookmarkSlot::Kind::Brush &&
-            brush_controller_) {
-            if (brush_controller_->recallBrushSlot(slot)) {
-                return true;
-            }
-            if (const auto *reg = brush_controller_->getBrushRegistry()) {
-                if (auto *b = reg->getBrush(entry.brush_name)) {
-                    brush_controller_->setBrush(b);
-                    return true;
-                }
-            }
-        }
-    }
-    return brush_controller_ ? brush_controller_->recallBrushSlot(slot) : false;
 }
 
 bool HotkeyController::handleRotationOrVariation(bool backwards) {
     auto *session = tab_manager_.getActiveSession();
 
-    const bool in_paint_mode =
-        brush_controller_ && brush_controller_->hasBrush() &&
-        !brush_controller_->isBucketModeActive();
-
-    if (in_paint_mode) {
+    if (brush_controller_ && brush_controller_->isPaintMode()) {
         if (brush_controller_->stepPreviewSeed(backwards ? -1 : 1)) {
             return true;
         }
 
-        if (const auto *brush = brush_controller_->getCurrentBrush();
+        if (const auto *brush = brush_controller_->getActivePaintBrush();
             brush && (brush->supportsUnboundedVariation() ||
                       brush->getMaxVariation() > 1)) {
             brush_controller_->cycleBrushVariation(backwards ? -1 : 1);
@@ -405,7 +294,7 @@ bool HotkeyController::handleRotationOrVariation(bool backwards) {
         const auto pos = map_panel_->screenToTile({mouse.x, mouse.y});
         if (brush_controller_->rotateItemAt(pos, nullptr, backwards) &&
             !brush_controller_->usesPreciseMutationNotifications() && session) {
-            const Domain::Position pos_list[1] = {pos};
+            const std::array pos_list{pos};
             session->notifyTilesMutated(pos_list);
         }
     }
@@ -461,22 +350,13 @@ void HotkeyController::handleAction(const std::string& action) {
     } else if (action == SAVE) {
         if (on_save_) on_save_();
     }
-    // Selection: Escape clears 1 layer per press (Modal -> TownTemple -> Selection Mask -> Bucket).
+    // Selection: Escape clears 1 layer per press:
+    // ActiveGesture -> Paste -> TownTemplePick -> MagicWandToggle -> Selection -> Bucket.
     else if (action == DESELECT) {
-        if ((session && session->isPasting()) ||
-            (map_panel_ && map_panel_->hasActiveInteraction())) {
-            return;
-        }
-        if (brush_controller_ && brush_controller_->cancelTownTempleMode()) {
-            return;
-        }
-        if (map_panel_ && map_panel_->cancelMagicWandToggle()) {
-            return;
-        }
-        if (session && !session->getSelectionService().isEmpty()) {
-            session->clearSelection();
-        } else if (brush_controller_ && brush_controller_->isBucketModeActive()) {
-            brush_controller_->cancelBucketMode();
+        const bool has_active_gesture =
+            map_panel_ && map_panel_->hasActiveInteraction();
+        if (mode_coordinator_) {
+            mode_coordinator_->unwindEscapeLayer(has_active_gesture);
         }
     }
     // Search

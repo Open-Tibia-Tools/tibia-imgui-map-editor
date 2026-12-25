@@ -275,6 +275,9 @@ void renderFloorBelowControls(Services::BrushSettingsService &service) {
 } // namespace
 
 void BrushSettingsPanel::renderOther() {
+  if (!controller_ || !service_) {
+    return;
+  }
   const auto *activeBrush = controller_->getCurrentBrush();
   const bool showThickness = BrushToolOptionsModel::hasThicknessControl(activeBrush);
   const bool showRandomizeDoodads =

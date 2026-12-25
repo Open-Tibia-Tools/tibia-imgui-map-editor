@@ -1,42 +1,23 @@
 #include "MapOperationHandler.h"
-#include <ranges>
 
 #include "Application/ClientVersionManager.h"
 #include "IO/MapFormatDetector.h"
 #include "IO/Otbm/OtbmReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
-#include "ImGuiNotify.hpp"
-#include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/StoragePaths.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "UI/Map/MapPanel.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
-#include <string_view>
 
 namespace MapEditor {
 namespace AppLogic {
 
-namespace {
-
-std::unique_ptr<Domain::IZoneStore>
-createEmptyZoneStore(const IO::ZoneCodecRegistry *zone_codecs,
-                     std::string_view system_id) {
-  if (zone_codecs) {
-    return zone_codecs->createEmptyStore(system_id);
-  }
-  const auto fallback = IO::ZoneCodecRegistry::createDefault();
-  return fallback.createEmptyStore(system_id);
-}
-
-} // namespace
-
 void MapOperationHandler::handleNewMapDirect(
-    const Services::NewMapConfig &config) {
-  Services::NewMapConfig effective_config = config;
+    const NewMapConfig &config) {
+  NewMapConfig effective_config = config;
   if (version_manager_ && version_manager_->hasWorkspaceMappingIntent()) {
     effective_config.format_profile =
         *version_manager_->getWorkspaceMappingIntent();
@@ -50,7 +31,7 @@ void MapOperationHandler::handleNewMapDirect(
 
   Utils::ScopedFlag loading(is_loading_);
 
-  Services::MapLoadingResult result;
+  MapLoadingResult result;
   if (existing_client_data_ && existing_sprite_manager_) {
     result = loading_service_->createNewMapWithExistingClientData(
         effective_config, existing_client_data_, existing_sprite_manager_);
@@ -70,17 +51,18 @@ void MapOperationHandler::handleNewMapDirect(
 }
 
 bool MapOperationHandler::createAndSaveNewMap(
-    const Services::NewMapConfig &config,
+    const NewMapConfig &config,
     const std::filesystem::path &save_path) {
+  const std::string save_path_utf8 = Utils::fromUtf8Path(save_path);
   spdlog::info("Creating and saving new map: {} to {}", config.map_name,
-               save_path.string());
+               save_path_utf8);
 
   // Create an empty map with the config data
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->createNew(config.map_width, config.map_height, 0, config.otbm_version,
                  config.items_major, config.items_minor, config.description);
   map->setName(config.map_name);
-  map->setFilename(save_path.string());
+  map->setFilename(save_path_utf8);
 
   if (config.format_profile.has_value()) {
     Domain::MapFormatProfile profile = *config.format_profile;
@@ -88,13 +70,13 @@ bool MapOperationHandler::createAndSaveNewMap(
     map->setFormatProfile(profile);
     if (profile.hasZones()) {
       map->setZoneStore(
-          createEmptyZoneStore(zone_codecs_, profile.zone_system_id));
+          loading_service_->zoneCodecs().createEmptyStore(profile.zone_system_id));
     }
   }
 
   // Save to disk (no client_data needed for empty map)
-  Services::MapSavingService saving_service(nullptr, &otbm_settings_,
-                                             zone_codecs_);
+  Services::MapSavingService saving_service(
+      nullptr, &otbm_settings_, &loading_service_->zoneCodecs());
   saving_service.setSaveHouses(false);
   saving_service.setSaveSpawns(false);
 
@@ -110,11 +92,11 @@ bool MapOperationHandler::createAndSaveNewMap(
       saved_profile.otbm_version = config.otbm_version;
       recordPendingCreatedProfile(save_path, saved_profile);
     }
-    spdlog::info("New map saved to: {}", save_path.string());
-    config_.addRecentFile(save_path.string());
+    spdlog::info("New map saved to: {}", save_path_utf8);
+    config_.addRecentFile(save_path_utf8);
     recent_locations_.addRecentMap(save_path, 0);
     notify(NotificationType::Success,
-           "Map created: " + save_path.filename().string());
+           "Map created: " + Utils::fromUtf8Path(save_path.filename()));
     return true;
   } else {
     spdlog::error("Failed to save new map: {}", save_result.error);
@@ -126,14 +108,15 @@ bool MapOperationHandler::createAndSaveNewMap(
 
 void MapOperationHandler::handleOpenSecMapDirect(
     const std::filesystem::path &sec_folder, uint32_t index) {
-  spdlog::info("Opening SEC map directly: {} index {}", sec_folder.string(),
+  const std::string sec_folder_utf8 = Utils::fromUtf8Path(sec_folder);
+  spdlog::info("Opening SEC map directly: {} index {}", sec_folder_utf8,
                index);
 
   pending_map_path_ = sec_folder;
 
   Utils::ScopedFlag loading(is_loading_);
 
-  Services::MapLoadingResult result;
+  MapLoadingResult result;
   if (existing_client_data_ && existing_sprite_manager_
       && existing_client_data_->hasServerIdSupport()) {
     // Reuse existing SRV-compatible client data — no reload needed
@@ -161,7 +144,7 @@ void MapOperationHandler::handleOpenSecMapDirect(
   }
 
   if (result.success) {
-    config_.addRecentFile(sec_folder.string());
+    config_.addRecentFile(sec_folder_utf8);
     recent_locations_.addRecentMap(sec_folder, current_client_index_);
     transferNewResources(std::move(result));
   } else {
@@ -193,7 +176,7 @@ void MapOperationHandler::handleOpenSecMapFromMenu(
 void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
                                           uint32_t index,
                                           bool ignore_signatures) {
-  Services::MapLoadingResult result;
+  MapLoadingResult result;
 
   if (index > 0) {
     current_client_index_ = index;
@@ -221,8 +204,9 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
           const auto *cur_store = result.map->getZoneStore();
           if (!cur_store ||
               cur_store->systemId() != created_profile->zone_system_id) {
-            result.map->setZoneStore(createEmptyZoneStore(
-                zone_codecs_, created_profile->zone_system_id));
+            result.map->setZoneStore(
+                loading_service_->zoneCodecs().createEmptyStore(
+                    created_profile->zone_system_id));
           }
         } else {
           result.map->setZoneStore(nullptr);
@@ -238,7 +222,7 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
         auto compat = checkMapCompatibility(ver.items_major_version,
                                             ver.items_minor_version,
                                             ver.otbm_version, &loaded_profile);
-        compat.map_name = path.stem().string();
+        compat.map_name = Utils::fromUtf8Path(path.stem());
         spdlog::warn("Loaded second map rejected by workspace intent: {}",
                      compat.error_message);
         compatibility_popup_.show(compat, path);
@@ -246,7 +230,7 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
       }
       if (!loaded_profile.hasZones() && intent.hasZones()) {
         result.map->setZoneStore(
-            createEmptyZoneStore(zone_codecs_, intent.zone_system_id));
+            loading_service_->zoneCodecs().createEmptyStore(intent.zone_system_id));
         loaded_profile.zone_system_id = intent.zone_system_id;
         result.map->setFormatProfile(loaded_profile);
       }
@@ -259,14 +243,14 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
              "Map loaded with " + std::to_string(result.warnings.size()) +
                  " warning(s). Check log for details.");
     }
-    config_.addRecentFile(path.string());
+    config_.addRecentFile(Utils::fromUtf8Path(path));
     recent_locations_.addRecentMap(path, current_client_index_);
     transferNewResources(std::move(result));
   }
 }
 
 void MapOperationHandler::transferNewResources(
-    Services::MapLoadingResult result) {
+    MapLoadingResult result) {
   // Transfer resources from result to callback
   // When loading with existing client data, client_data and sprite_manager
   // are already null in the result - no branching needed
@@ -301,7 +285,8 @@ void MapOperationHandler::notify(NotificationType type,
 
 void MapOperationHandler::handleSecondMapOpen(
     const std::filesystem::path &path) {
-  spdlog::info("Opening second map: {}", path.string());
+  const std::string path_utf8 = Utils::fromUtf8Path(path);
+  spdlog::info("Opening second map: {}", path_utf8);
 
   // Read OTBM header to get map version info
   auto header_result = IO::OtbmReader::readHeader(path);
@@ -318,15 +303,10 @@ void MapOperationHandler::handleSecondMapOpen(
   spdlog::info("Map requires Items {}.{}", map_items_major, map_items_minor);
 
   // Probe header + sidecars to check both client version and workspace mapping intent
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
-      zone_codecs_ ? nullptr
-                   : std::make_unique<IO::ZoneCodecRegistry>(
-                         IO::ZoneCodecRegistry::createDefault());
-  const auto *codecs = zone_codecs_ ? zone_codecs_ : owned_default.get();
   std::vector<std::string> probe_warnings;
   Domain::MapFormatProfile incoming_profile =
-      IO::MapFormatDetector::probeFileHeaderAndSidecars(path, header_result,
-                                                        *codecs, probe_warnings);
+      IO::MapFormatDetector::probeFileHeaderAndSidecars(
+          path, header_result, loading_service_->zoneCodecs(), probe_warnings);
   const auto pending_profile =
       findPendingCreatedProfile(path, /*consume=*/false);
   if (pending_profile.has_value()) {
@@ -340,7 +320,7 @@ void MapOperationHandler::handleSecondMapOpen(
   if (compat.compatible) {
     // Compatible -> load directly using current version
     spdlog::info("Map is compatible, loading directly");
-    config_.addRecentFile(path.string());
+    config_.addRecentFile(path_utf8);
     Utils::ScopedFlag loading(is_loading_);
     loadMapFromPath(path, current_client_index_);
   } else {
@@ -351,7 +331,7 @@ void MapOperationHandler::handleSecondMapOpen(
       trackCompatPopupProfile(path);
     }
     spdlog::warn("Map is incompatible: {}", compat.error_message);
-    compat.map_name = path.stem().string();
+    compat.map_name = Utils::fromUtf8Path(path.stem());
     spdlog::info("Showing compatibility popup...");
     compatibility_popup_.show(compat, path);
     spdlog::info("Compatibility popup show() returned, popup is_open: {}",
@@ -451,7 +431,7 @@ MapOperationHandler::checkMapCompatibility(
 void MapOperationHandler::requestDeferredMapLoad(
     const std::filesystem::path &path, uint32_t index,
     bool ignore_signatures) {
-  spdlog::info("Deferring map load to next frame: {}", path.string());
+  spdlog::info("Deferring map load to next frame: {}", Utils::fromUtf8Path(path));
   deferred_load_pending_ = true;
   deferred_load_path_ = path;
   deferred_load_index_ = index;
@@ -465,7 +445,7 @@ void MapOperationHandler::processPendingMapLoad() {
   }
 
   spdlog::info("Processing deferred map load: {}",
-               deferred_load_path_.string());
+               Utils::fromUtf8Path(deferred_load_path_));
   deferred_load_pending_ = false;
 
   // Now safe to load - we're outside the render frame (Force Load bypasses

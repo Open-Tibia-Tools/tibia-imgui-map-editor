@@ -1,14 +1,12 @@
 #include "WorkspaceController.h"
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
-#include "Rendering/Map/MapRenderer.h"
-#include "Services/ClientDataService.h"
-#include "Rendering/Sprites/SpriteManager.h"
+#include "Core/ICanvasModeService.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
-#include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Presentation {
 
@@ -16,11 +14,13 @@ WorkspaceController::WorkspaceController(
     UI::MapPanel &map_panel, UI::MinimapWindow &minimap_window,
     UI::BrowseTileWindow &browse_tile_window,
     UI::PaletteWindowManager *palette_window_manager,
-    Brushes::BrushController &brush_controller, SessionHooks hooks)
+    Brushes::BrushController &brush_controller,
+    Core::ICanvasModeService &mode_service, SessionHooks hooks)
     : map_panel_(map_panel), minimap_window_(minimap_window),
       browse_tile_window_(browse_tile_window),
       palette_window_manager_(palette_window_manager),
-      brush_controller_(brush_controller), hooks_(std::move(hooks)) {}
+      brush_controller_(brush_controller), mode_service_(mode_service),
+      hooks_(std::move(hooks)) {}
 
 void WorkspaceController::bindSession(
     AppLogic::EditorSession *session, Services::ClientDataService *client_data,
@@ -29,10 +29,12 @@ void WorkspaceController::bindSession(
     Domain::Tileset::TilesetRegistry *tileset_registry,
     Domain::Palette::PaletteRegistry *palette_registry,
     const Domain::Position *initial_camera_pos) {
+  if (hooks_.on_close_properties_dialogs) {
+    hooks_.on_close_properties_dialogs();
+  }
   current_map_ = session ? session->getMap() : nullptr;
 
   map_panel_.setEditorSession(session);
-  map_panel_.setClientDataService(client_data);
   if (session && session->getMap()) {
     map_panel_.setMapBounds(session->getMap()->getWidth(),
                             session->getMap()->getHeight());
@@ -88,6 +90,10 @@ void WorkspaceController::bindSession(
 }
 
 void WorkspaceController::unbindSession() {
+  if (hooks_.on_close_properties_dialogs) {
+    hooks_.on_close_properties_dialogs();
+  }
+
   // Cancel incremental search and clean up cached results for this session's map
   if (current_map_ && hooks_.on_search_forget_map) {
     hooks_.on_search_forget_map(current_map_);
@@ -101,7 +107,6 @@ void WorkspaceController::unbindSession() {
   current_map_ = nullptr;
 
   map_panel_.setEditorSession(nullptr);
-  map_panel_.setClientDataService(nullptr);
 
   if (hooks_.on_client_data_changed) {
     hooks_.on_client_data_changed(nullptr);
@@ -117,6 +122,7 @@ void WorkspaceController::unbindSession() {
   browse_tile_window_.setSession(nullptr);
 
   // Reset controllers that hold pointers to session/client data
+  mode_service_.forgetSelectedBrush();
   brush_controller_.setSelectionService(nullptr);
   brush_controller_.initialize(nullptr, nullptr, nullptr);
   brush_controller_.refreshPreviewProvider();

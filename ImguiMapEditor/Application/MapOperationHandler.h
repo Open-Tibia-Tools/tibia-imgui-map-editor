@@ -91,14 +91,14 @@ public:
    * Called from editor-state shortcut (Ctrl+N / Menu / Ribbon).
    * Creates an unnamed map with header data copied from the current map.
    */
-  void handleNewMapDirect(const Services::NewMapConfig &config);
+  void handleNewMapDirect(const NewMapConfig &config);
 
   /**
    * Create a new map and save it to disk without loading into editor.
    * Called from StartupDialog's New Map dialog (Option B flow).
    * Returns true if save succeeded.
    */
-  bool createAndSaveNewMap(const Services::NewMapConfig &config,
+  bool createAndSaveNewMap(const NewMapConfig &config,
                            const std::filesystem::path &save_path);
 
   /**
@@ -166,7 +166,7 @@ public:
 private:
   void loadMapFromPath(const std::filesystem::path &path, uint32_t index,
                        bool ignore_signatures = false);
-  void transferNewResources(Services::MapLoadingResult result);
+  void transferNewResources(MapLoadingResult result);
   void performSave(EditorSession &session,
                    const std::filesystem::path &save_path, bool is_save_as);
   void notify(NotificationType type, const std::string &message);
@@ -189,7 +189,7 @@ private:
   const Services::OtbmSettings &otbm_settings_;
 
   // Loading service (owned)
-  std::unique_ptr<Services::MapLoadingService> loading_service_;
+  std::unique_ptr<MapLoadingService> loading_service_;
 
   // State
   std::filesystem::path pending_map_path_;
@@ -200,7 +200,6 @@ private:
   Services::ClientDataService *existing_client_data_ = nullptr;
   Services::SpriteManager *existing_sprite_manager_ = nullptr;
   ClientVersionManager *version_manager_ = nullptr;
-  const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
 
   // Conversion handler (owned)
   std::unique_ptr<MapConversionHandler> conversion_handler_;

@@ -3,18 +3,21 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Position.h"
+#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/OtbmSettings.h"
 #include "Services/StoragePaths.h"
-#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
+#include "Utils/PathUtf8.h"
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace MapEditor {
@@ -25,12 +28,11 @@ class BrushRegistry;
 namespace IO {
 class ZoneCodecRegistry;
 }
-
 namespace Services {
 class TilesetService;
 }
 
-namespace Services {
+namespace AppLogic {
 
 /**
  * Configuration for creating a new map.
@@ -80,17 +82,18 @@ public:
                     Services::ViewSettings &view_settings,
                     MapEditor::Brushes::BrushRegistry &brush_registry,
                     Services::TilesetService &tileset_service,
-                    const OtbmSettings &otbm_settings,
+                    const Services::OtbmSettings &otbm_settings,
                     const IO::ZoneCodecRegistry *zone_codecs = nullptr);
 
-  ~MapLoadingService() = default;
+  ~MapLoadingService();
 
   // Non-copyable
   MapLoadingService(const MapLoadingService &) = delete;
   MapLoadingService &operator=(const MapLoadingService &) = delete;
 
-  void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs) {
-    zone_codecs_ = zone_codecs;
+  void setZoneCodecRegistry(const IO::ZoneCodecRegistry *zone_codecs);
+  [[nodiscard]] const IO::ZoneCodecRegistry &zoneCodecs() const noexcept {
+    return *zone_codecs_;
   }
 
   /**
@@ -135,7 +138,7 @@ public:
    * @return Load result with success/error
    */
   MapLoadingResult createNewMap(const NewMapConfig &config,
-                                 uint32_t current_client_index);
+                                uint32_t current_client_index);
 
   /**
    * Create a new empty map reusing existing client data.
@@ -171,6 +174,20 @@ public:
 private:
   Domain::Position findCameraCenter() const;
 
+  bool validateClientFiles(uint32_t client_index,
+                           const Domain::ClientVersion &version_info,
+                           Domain::ItemDataSource effective_source,
+                           const std::filesystem::path &data_root,
+                           std::filesystem::path &final_metadata_path_out) const;
+
+  void loadMaterialsAndOverrides(const Domain::ClientVersion &version_info,
+                                 const std::filesystem::path &map_dir,
+                                 const std::filesystem::path &client_path,
+                                 const std::filesystem::path &version_data_path,
+                                 const std::filesystem::path &data_root);
+
+  void syncBrushAndCreatureBindings();
+
   MapLoadingResult loadSecMapCore(const std::filesystem::path &directory,
                                   Services::ClientDataService &client_data);
 
@@ -184,7 +201,26 @@ private:
 
   void loadSidecars(const std::filesystem::path &otbm_path,
                     Domain::ChunkedMap &map,
+                    Services::ClientDataService *client_data,
                     std::vector<std::string> &warnings);
+
+  int loadSpawnSidecars(const std::filesystem::path &dir,
+                        const std::string &stem,
+                        Domain::ChunkedMap &map,
+                        Domain::SpawnStorageMode spawn_mode,
+                        std::vector<std::string> &warnings);
+
+  void loadHouseSidecar(const std::filesystem::path &dir,
+                        const std::string &stem,
+                        Domain::ChunkedMap &map,
+                        std::vector<std::string> &warnings);
+
+  void loadZoneSidecars(const std::filesystem::path &otbm_path,
+                        const std::filesystem::path &dir,
+                        const std::string &stem,
+                        Domain::ChunkedMap &map,
+                        Domain::SpawnStorageMode detected_spawn_mode,
+                        std::vector<std::string> &warnings);
 
   void loadWaypoints(const std::filesystem::path &otbm_path,
                      Domain::ChunkedMap &map,
@@ -209,7 +245,7 @@ private:
       search_locations.push_back(
           {client_path / filename, "Loaded {} from client directory"});
     }
-    const auto bundled_root = StoragePaths::getBundledDataDir();
+    const auto bundled_root = Services::StoragePaths::getBundledDataDir();
     if (!bundled_root.empty()) {
       search_locations.push_back(
           {bundled_root / filename, "Loaded bundled {}"});
@@ -219,9 +255,10 @@ private:
     }
 
     for (const auto &loc : search_locations) {
-      if (std::filesystem::exists(loc.path) && loader(loc.path)) {
-        // Use runtime formatting to allow variable format string
-        spdlog::info(fmt::runtime(loc.message_format), filename.string());
+      std::error_code ec;
+      if (std::filesystem::exists(loc.path, ec) && !ec && loader(loc.path)) {
+        spdlog::info(fmt::runtime(loc.message_format),
+                     Utils::fromUtf8Path(filename));
         return true;
       }
     }
@@ -233,7 +270,8 @@ private:
   Services::ViewSettings &view_settings_;
   MapEditor::Brushes::BrushRegistry &brush_registry_;
   Services::TilesetService &tileset_service_;
-  const OtbmSettings &otbm_settings_;
+  const Services::OtbmSettings &otbm_settings_;
+  std::unique_ptr<IO::ZoneCodecRegistry> owned_zone_codecs_;
   const IO::ZoneCodecRegistry *zone_codecs_ = nullptr;
 
   bool last_has_ext_spawn_npc_file_ = false;
@@ -247,5 +285,5 @@ private:
   std::unique_ptr<Services::SpriteManager> sprite_manager_;
 };
 
-} // namespace Services
+} // namespace AppLogic
 } // namespace MapEditor

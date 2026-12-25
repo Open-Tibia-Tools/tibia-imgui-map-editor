@@ -5,6 +5,7 @@
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
+#include "Core/ICanvasModeService.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
@@ -12,6 +13,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -31,7 +33,7 @@ AppLogic::EditorSession *SessionWiringService::wireResources(
                client_data ? "valid (OWNERSHIP TRANSFER)" : "null");
   spdlog::info("  - sprite_manager: {}",
                sprite_manager ? "valid (OWNERSHIP TRANSFER)" : "null");
-  spdlog::info("  - map_path: {}", map_path.string());
+  spdlog::info("  - map_path: {}", Utils::fromUtf8Path(map_path));
 
   // Step 1: Transfer client data ownership BEFORE opening map
   // so sessions get valid client_data for lighting
@@ -131,6 +133,7 @@ void SessionWiringService::handleTabSessionSwitch(
     AppLogic::EditorSession *old_session,
     AppLogic::EditorSession *new_session,
     Brushes::BrushController *brush_controller,
+    Core::ICanvasModeService *mode_service,
     UI::PaletteWindowManager *palette_window_manager,
     Rendering::RenderingManager *rendering_manager,
     Services::ClientDataService *client_data) {
@@ -165,11 +168,13 @@ void SessionWiringService::handleTabSessionSwitch(
         new_session ? &new_session->getSelectionService() : nullptr);
     brush_controller->initialize(new_map, new_history,
                                  new_session ? client_data : nullptr);
-    if (new_session) {
-      brush_controller->restoreMapScopedBrushState(
-          new_session->getMapBrushState(), new_map);
-    } else {
-      brush_controller->restoreMapScopedBrushState({}, nullptr);
+    if (mode_service) {
+      if (new_session) {
+        mode_service->restoreMapScopedBrushState(
+            new_session->getMapBrushState(), new_map);
+      } else {
+        mode_service->resetMapScopedBrushState();
+      }
     }
   }
 

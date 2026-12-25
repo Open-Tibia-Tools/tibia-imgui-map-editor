@@ -1,52 +1,42 @@
 #include "CallbackMediator.h"
+
 #include "AppStateManager.h"
 #include "Brushes/BrushController.h"
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
-#include "Domain/Item.h"
-#include "Controllers/SearchController.h"
 #include "Core/Config.h"
-#include "Domain/ClientVersionTypes.h"
+#include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
-#include "SessionWiringService.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/MainWindow.h"
-#include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
-#include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
-#include "Services/ClientVersionRegistry.h"
-#include "Services/ConfigService.h"
-#include "Services/RecentLocationsService.h"
-#include "Services/SecondaryClientData.h"
 #include "Services/ViewSettings.h"
-#include "UI/Dialogs/AdvancedSearchDialog.h"
-#include "UI/Dialogs/ConfirmationDialog.h"
+#include "SessionWiringService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
-#include "UI/Dialogs/Import/ImportMapDialog.h"
-#include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
+#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Map/MapPanel.h"
-#include "UI/PreferencesDialog.h"
-#include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Widgets/SearchResultsWidget.h"
-#include <memory>
-#include <vector>
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
-#include <optional>
-#include <nfd.hpp>
+#include "Utils/PathUtf8.h"
 #include <format>
+#include <memory>
+#include <optional>
 #include <spdlog/spdlog.h>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace MapEditor {
 
@@ -90,7 +80,7 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
     return;
   auto *map = session->getMap();
   uint32_t num = ctx.tab_manager->nextUnnamedNumber();
-  Services::NewMapConfig config;
+  AppLogic::NewMapConfig config;
   config.map_name = (num == 1) ? "unnamed.otbm"
                                : std::format("unnamed-{}.otbm", num);
   config.map_width = map->getWidth();
@@ -103,6 +93,12 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
   if (ctx.version_manager && ctx.version_manager->hasWorkspaceMappingIntent())
     config.format_profile = *ctx.version_manager->getWorkspaceMappingIntent();
   ctx.map_operations->handleNewMapDirect(config);
+}
+
+void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
+  if (ctx.main_window) {
+    ctx.main_window->closeAllPropertiesDialogs();
+  }
 }
 
 void CallbackMediator::wireAll(Context &ctx) {
@@ -144,8 +140,10 @@ void CallbackMediator::wireInputCallbacks(Context &ctx) {
     ctx.input_controller->setBrushSystem(ctx.brush_system);
   }
   ctx.input_controller->setOpenItemPropertiesCallback(
-      [mw = ctx.main_window](Domain::Item *item) {
-        if (mw) mw->openPropertiesDialog(item);
+      [mw = ctx.main_window](Domain::Item *item, const Domain::Position &pos) {
+        if (mw) {
+          mw->openPropertiesDialog(item, pos);
+        }
       });
   ctx.input_controller->setOpenSpawnPropertiesCallback(
       [mw = ctx.main_window](Domain::Spawn *spawn, const Domain::Position &pos) {
@@ -162,7 +160,9 @@ void openExportMinimapDialog(const CallbackMediator::Context &ctx) {
   if (!ctx.export_minimap) return;
   auto *session = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
   std::string base = "minimap";
-  if (session && !session->getFilePath().empty()) base = session->getFilePath().stem().string();
+  if (session && !session->getFilePath().empty()) {
+    base = Utils::fromUtf8Path(session->getFilePath().stem());
+  }
   const std::string dir = ctx.app_settings ? ctx.app_settings->minimapExportDir : "";
   const int16_t floor = ctx.map_panel ? ctx.map_panel->getCurrentFloor() : 7;
   ctx.export_minimap->show(dir, base, floor);
@@ -195,7 +195,7 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
   ctx.main_window->setSelectBrushCallback(
       [ctx](const Domain::Position &pos, const Domain::Item *item,
             UI::BrushPickMode mode) -> std::string {
-        if (!ctx.tab_manager || !ctx.brush_controller) {
+        if (!ctx.tab_manager || !ctx.brush_controller || !ctx.mode_coordinator) {
           return {};
         }
 
@@ -209,8 +209,10 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
           return {};
         }
 
-        if (!ctx.brush_controller->selectBrushFromTile(
-                *tile, toBrushPickMode(mode), item)) {
+        const bool selected = ctx.mode_coordinator->selectBrushFromTile(
+            *tile, toBrushPickMode(mode), item,
+            Core::BrushActivationReason::ContextMenuPick);
+        if (!selected) {
           return {};
         }
 
@@ -218,7 +220,13 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
         if (brush && ctx.palette_window_manager) {
           ctx.palette_window_manager->jumpToBrush("", "", brush);
         }
-        return brush ? brush->getName() : std::string{};
+        if (!brush) {
+          return {};
+        }
+        const auto meta = UI::resolveBrushDisplayMeta(
+            brush, ctx.brush_controller->getBrushRegistry(),
+            session->getClientData());
+        return meta.displayName.empty() ? brush->getName() : meta.displayName;
       });
 
   ctx.main_window->setCanSelectBrushCallback(
@@ -270,10 +278,11 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
 
   ctx.main_window->setSelectSpecificBrushCallback(
       [ctx](Brushes::IBrush *brush) -> std::string {
-        if (!brush || !ctx.brush_controller) {
+        if (!brush || !ctx.brush_controller || !ctx.mode_coordinator) {
           return {};
         }
-        ctx.brush_controller->setBrush(brush);
+        ctx.mode_coordinator->activateBrush(
+            brush, Core::BrushActivationReason::ContextMenuPick);
         const auto *active = ctx.brush_controller->getCurrentBrush();
         if (active != brush) {
           return {};
@@ -281,7 +290,16 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
         if (ctx.palette_window_manager) {
           ctx.palette_window_manager->jumpToBrush("", "", active);
         }
-        return active->getName();
+        const auto *session =
+            ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+        const auto *cd = session
+                             ? session->getClientData()
+                             : (ctx.version_manager
+                                    ? ctx.version_manager->getClientData()
+                                    : nullptr);
+        const auto meta = UI::resolveBrushDisplayMeta(
+            active, ctx.brush_controller->getBrushRegistry(), cd);
+        return meta.displayName.empty() ? active->getName() : meta.displayName;
       });
 
   ctx.main_window->setFillSelectionLabelCallback([ctx]() -> std::string {
@@ -327,8 +345,8 @@ void wireMainWindowCallbacks(const CallbackMediator::Context &ctx) {
       [ctx](int index) { ctx.request_close_tab(index); });
 
   ctx.main_window->setBrowseTileCallback(
-      [ctx](const Domain::Position &pos, uint16_t item_server_id) {
-        if (auto *session = ctx.tab_manager->getActiveSession()) {
+      [ctx](uint16_t item_server_id) {
+        if (ctx.tab_manager && ctx.tab_manager->getActiveSession()) {
           ctx.view_settings->show_browse_tile = true;
 
           // Preserve the existing context selection and only focus the
@@ -343,6 +361,12 @@ void wireMainWindowCallbacks(const CallbackMediator::Context &ctx) {
       [ctx](const Domain::Position &pos, const Domain::Item *item) -> bool {
         return ctx.brush_controller &&
                ctx.brush_controller->rotateItemAt(pos, item);
+      });
+
+  ctx.main_window->setRotateCreatureCallback(
+      [ctx](const Domain::Position &pos) -> bool {
+        return ctx.brush_controller &&
+               ctx.brush_controller->rotateCreatureAt(pos);
       });
 
   ctx.main_window->setCanRotateItemCallback(
@@ -395,6 +419,9 @@ void wireTabSessionCallbacks(
     const CallbackMediator::Context &ctx,
     std::shared_ptr<bool> suppressModifiedInvalidation) {
   ctx.tab_manager->setTabChangedCallback([ctx](int old_index, int new_index) {
+    if (ctx.main_window) {
+      ctx.main_window->closeAllPropertiesDialogs();
+    }
     auto *old_session =
         (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
     if (ctx.input_controller) {
@@ -446,8 +473,8 @@ void wireTabSessionCallbacks(
                                     session->getMap()->getHeight());
       }
 
-      ctx.map_panel->setCameraPosition(state.camera_x, state.camera_y);
       ctx.map_panel->setZoom(state.zoom);
+      ctx.map_panel->setCameraPosition(state.camera_x, state.camera_y);
       ctx.map_panel->setCurrentFloor(static_cast<int16_t>(state.current_floor));
       ctx.view_settings->map_lighting_enabled = state.lighting_enabled;
       ctx.view_settings->map_server_light_intensity =
@@ -472,11 +499,26 @@ void wireTabSessionCallbacks(
                               ctx.version_manager->getSpriteManager());
       ctx.browse_tile->setSelection(&session->getSelectionService());
       ctx.browse_tile->setSession(session);
+    } else {
+      if (ctx.minimap) {
+        ctx.minimap->setMap(nullptr, nullptr);
+      }
+      if (ctx.search_results) {
+        ctx.search_results->setActiveMap(nullptr);
+      }
+      if (ctx.browse_tile) {
+        ctx.browse_tile->setMap(nullptr, nullptr, nullptr);
+        ctx.browse_tile->setSelection(nullptr);
+        ctx.browse_tile->setSession(nullptr);
+      }
     }
 
+    if (ctx.mode_coordinator) {
+      ctx.mode_coordinator->onTabSwitched();
+    }
     SessionWiringService::handleTabSessionSwitch(
-        old_session, session, ctx.brush_controller, ctx.palette_window_manager,
-        ctx.rendering_manager,
+        old_session, session, ctx.brush_controller, ctx.mode_coordinator,
+        ctx.palette_window_manager, ctx.rendering_manager,
         ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
   });
 
@@ -535,16 +577,6 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
           session->setModified(true);
           *suppressModifiedInvalidation = false;
         });
-
-    ctx.brush_controller->setOnBrushActivatedCallback([ctx]() {
-      if (!ctx.brush_controller || ctx.brush_controller->isBucketModeActive() ||
-          !ctx.tab_manager) {
-        return;
-      }
-      if (auto *session = ctx.tab_manager->getActiveSession()) {
-        session->clearSelection();
-      }
-    });
   }
 
   wireMainWindowCallbacks(ctx);

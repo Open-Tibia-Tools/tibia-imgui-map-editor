@@ -3,6 +3,8 @@
 #include "Domain/ChunkedMap.h"
 #include "Services/ClientDataService.h"
 #include "IO/Otbm/OtbmIdConverter.h"
+#include "Utils/PathUtf8.h"
+#include <format>
 #include <nfd.hpp>
 #include <spdlog/spdlog.h>
 
@@ -50,7 +52,8 @@ void MapConversionHandler::executeConversion(
     }
     
     auto* map = session->getMap();
-    std::filesystem::path input_path = map->getFilename();
+    const std::filesystem::path input_path =
+        Utils::toUtf8Path(map->getFilename());
     
     if (input_path.empty()) {
         notify_(ConversionNotificationType::Error, "Map must be saved before converting");
@@ -61,7 +64,8 @@ void MapConversionHandler::executeConversion(
     NFD::UniquePath outPath;
     nfdfilteritem_t filters[1] = {{"OTBM Maps", "otbm"}};
     
-    std::string default_name = input_path.stem().string() + suffix + ".otbm";
+    const std::string default_name =
+        Utils::fromUtf8Path(input_path.stem()) + suffix + ".otbm";
     
     nfdresult_t nfd_result = NFD::SaveDialog(outPath, filters, 1, nullptr, default_name.c_str());
     if (nfd_result != NFD_OKAY) {
@@ -69,7 +73,7 @@ void MapConversionHandler::executeConversion(
         return;
     }
     
-    std::filesystem::path output_path = outPath.get();
+    const std::filesystem::path output_path = Utils::toUtf8Path(outPath.get());
     
     // Binary-level conversion: read OTBM, swap IDs, write back
     // No domain objects, no complex writer - just byte-level ID swap
@@ -85,10 +89,10 @@ void MapConversionHandler::executeConversion(
         return;
     }
     
-    notify_(ConversionNotificationType::Success, 
-           "Converted to " + label + ": " + std::to_string(result.items_converted) + 
-           " items converted, " + std::to_string(result.items_skipped) + " skipped. Saved to " + 
-           output_path.filename().string());
+    notify_(ConversionNotificationType::Success,
+           std::format("Converted to {}: {} items converted, {} skipped. Saved to {}",
+                       label, result.items_converted, result.items_skipped,
+                       Utils::fromUtf8Path(output_path.filename())));
 }
 
 } // namespace AppLogic

@@ -1,20 +1,14 @@
 #include "MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/CreatureBrush.h"
-#include "IO/HouseXmlReader.h"
 #include "IO/Otbm/OtbmReader.h"
-#include "IO/SidecarPathUtils.h"
 #include "IO/SecReader.h"
-#include "IO/SpawnXmlReader.h"
-#include "IO/WaypointXmlReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
 #include "Services/StoragePaths.h"
-#include "Services/TilesetService.h"
-#include <climits>
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
-namespace Services {
+namespace AppLogic {
 
 namespace {
 
@@ -40,15 +34,37 @@ size_t reconstructOptionalBorderFlags(
 
 } // namespace
 
-MapLoadingService::MapLoadingService(ClientVersionRegistry &version_registry,
-                                     ViewSettings &view_settings,
+MapLoadingService::MapLoadingService(Services::ClientVersionRegistry &version_registry,
+                                     Services::ViewSettings &view_settings,
                                      ::MapEditor::Brushes::BrushRegistry &brush_registry,
-                                     TilesetService &tileset_service,
-                                     const OtbmSettings &otbm_settings,
+                                     Services::TilesetService &tileset_service,
+                                     const Services::OtbmSettings &otbm_settings,
                                      const IO::ZoneCodecRegistry *zone_codecs)
     : version_registry_(version_registry), view_settings_(view_settings),
       brush_registry_(brush_registry), tileset_service_(tileset_service),
-      otbm_settings_(otbm_settings), zone_codecs_(zone_codecs) {}
+      otbm_settings_(otbm_settings),
+      owned_zone_codecs_(
+          zone_codecs
+              ? nullptr
+              : std::make_unique<IO::ZoneCodecRegistry>(
+                    IO::ZoneCodecRegistry::createDefault())),
+      zone_codecs_(zone_codecs ? zone_codecs : owned_zone_codecs_.get()) {}
+
+MapLoadingService::~MapLoadingService() = default;
+
+void MapLoadingService::setZoneCodecRegistry(
+    const IO::ZoneCodecRegistry *zone_codecs) {
+  if (zone_codecs) {
+    zone_codecs_ = zone_codecs;
+    owned_zone_codecs_.reset();
+    return;
+  }
+  if (!owned_zone_codecs_) {
+    owned_zone_codecs_ = std::make_unique<IO::ZoneCodecRegistry>(
+        IO::ZoneCodecRegistry::createDefault());
+  }
+  zone_codecs_ = owned_zone_codecs_.get();
+}
 
 MapLoadingResult
 MapLoadingService::loadMap(const std::filesystem::path &path,
@@ -56,7 +72,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
                            const std::filesystem::path &pending_path,
                            bool ignore_signatures) {
   MapLoadingResult result;
-  spdlog::info("Loading map: {}", IO::fromUtf8Path(path));
+  spdlog::info("Loading map: {}", Utils::fromUtf8Path(path));
 
   // First, read OTBM header to get version info
   auto header = IO::OtbmReader::readHeader(path);
@@ -75,7 +91,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
     const Domain::ClientVersion *version = nullptr;
     const bool is_otbm_v5 =
         (header.version.otbm_version == static_cast<uint32_t>(IO::OtbmVersion::V5));
-    const auto data_root = StoragePaths::getBundledDataDir();
+    const auto data_root = Services::StoragePaths::getBundledDataDir();
 
     if (!is_otbm_v5 || otb_minor != 0 || header.version.client_version_major != 0) {
       version = version_registry_.findBestMatch(otb_minor, header.version.client_version_major);
@@ -150,8 +166,8 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   map_version.items_minor_version = otbm_result.version.client_version_minor;
   current_map_->setVersion(map_version);
 
-  current_map_->setFilename(IO::fromUtf8Path(path));
-  current_map_->setName(IO::fromUtf8Path(path.stem()));
+  current_map_->setFilename(Utils::fromUtf8Path(path));
+  current_map_->setName(Utils::fromUtf8Path(path.stem()));
 
   last_has_ext_spawn_npc_file_ = otbm_result.version.has_ext_spawn_npc_file;
   last_saw_canary_zones_ = otbm_result.saw_canary_tile_zones;
@@ -159,7 +175,7 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
-  loadSidecars(path, *current_map_, result.warnings);
+  loadSidecars(path, *current_map_, client_data_service_.get(), result.warnings);
 
   if (const size_t opt_count =
           reconstructOptionalBorderFlags(*current_map_, brush_registry_);
@@ -188,7 +204,6 @@ MapLoadingService::loadMap(const std::filesystem::path &path,
   result.client_data = std::move(client_data_service_);
   result.sprite_manager = std::move(sprite_manager_);
 
-  // Architecture trace: show what MapLoadingService returns (NO renderer!)
   spdlog::info("[MapLoadingService] Returning result:");
   spdlog::info("  - map: {} (tiles: {})", result.map ? "valid" : "null",
                result.map ? result.map->getTileCount() : 0);
@@ -208,6 +223,7 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
     const std::filesystem::path &path,
     Services::ClientDataService *existing_client_data,
     Services::SpriteManager *existing_sprite_manager) {
+  (void)existing_sprite_manager;
   MapLoadingResult result;
 
   if (!existing_client_data) {
@@ -216,7 +232,7 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   }
 
   spdlog::info("Loading map with existing client data: {}",
-               IO::fromUtf8Path(path));
+               Utils::fromUtf8Path(path));
 
   // Read OTBM header to get version info (for logging)
   auto header = IO::OtbmReader::readHeader(path);
@@ -253,8 +269,8 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   auto loaded_map = std::move(otbm_result.map);
 
   // Set map metadata
-  loaded_map->setFilename(IO::fromUtf8Path(path));
-  loaded_map->setName(IO::fromUtf8Path(path.stem()));
+  loaded_map->setFilename(Utils::fromUtf8Path(path));
+  loaded_map->setName(Utils::fromUtf8Path(path.stem()));
 
   // Copy version info from OTBM result to map for saving
   Domain::ChunkedMap::MapVersion map_version;
@@ -270,7 +286,7 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
 
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
-  loadSidecars(path, *loaded_map, result.warnings);
+  loadSidecars(path, *loaded_map, existing_client_data, result.warnings);
 
   if (const size_t opt_count =
           reconstructOptionalBorderFlags(*loaded_map, brush_registry_);
@@ -289,8 +305,6 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   // Transfer map to result - client_data and sprite_manager stay null
   // (caller reuses existing ones)
   result.map = std::move(current_map_);
-  // result.client_data = nullptr (intentionally)
-  // result.sprite_manager = nullptr (intentionally)
 
   spdlog::info("[MapLoadingService::loadMapWithExistingClientData] Returning:");
   spdlog::info("  - map: valid (tiles: {})", result.map->getTileCount());
@@ -323,7 +337,7 @@ MapLoadingService::loadSecMapCore(const std::filesystem::path &directory,
     return result;
   }
 
-  current_map_->setName(directory.filename().string());
+  current_map_->setName(Utils::fromUtf8Path(directory.filename()));
 
   if (const size_t opt_count =
           reconstructOptionalBorderFlags(*current_map_, brush_registry_);
@@ -352,7 +366,8 @@ MapLoadingResult MapLoadingService::loadSecMapWithExistingClientData(
     return result;
   }
 
-  spdlog::info("Loading SEC map with existing client data: {}", directory.string());
+  spdlog::info("Loading SEC map with existing client data: {}",
+               Utils::fromUtf8Path(directory));
 
   auto result = loadSecMapCore(directory, *existing_client_data);
 
@@ -372,7 +387,7 @@ MapLoadingResult
 MapLoadingService::loadSecMap(const std::filesystem::path &directory,
                               uint32_t current_client_index) {
   MapLoadingResult result;
-  spdlog::info("Loading SEC map from: {}", directory.string());
+  spdlog::info("Loading SEC map from: {}", Utils::fromUtf8Path(directory));
 
   if (current_client_index == 0) {
     result.error =
@@ -428,5 +443,5 @@ MapLoadingService::loadSecMap(const std::filesystem::path &directory,
   return result;
 }
 
-} // namespace Services
+} // namespace AppLogic
 } // namespace MapEditor

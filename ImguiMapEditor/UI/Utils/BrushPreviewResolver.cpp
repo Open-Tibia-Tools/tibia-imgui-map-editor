@@ -195,7 +195,8 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
   case Brushes::BrushPreviewKind::Creature: {
     if (clientData && spriteManager) {
       auto creaturePreview = GetCreaturePreview(
-          *clientData, *spriteManager, preview.outfit, animate, elapsed_ms);
+          *clientData, *spriteManager, preview.outfit,
+          {.animate = animate, .elapsed_ms = elapsed_ms});
       if (creaturePreview.texture) {
         return {.texture = creaturePreview.texture,
                 .isCreature = true,

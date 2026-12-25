@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 #include <unordered_map>
 
 namespace MapEditor {
@@ -61,6 +62,15 @@ isAllItemsCatalogCandidate(const Domain::ItemType &item) noexcept;
 hasAnyVisibleSprite(const Domain::ItemType &item,
                     IO::ISpriteSource *spriteSource,
                     std::unordered_map<uint32_t, bool> &spriteVisibleCache);
+
+/**
+ * Matches a lowercased multi-token / wildcard query against an item's
+ * lowercased display name, server ID, and client ID.
+ */
+[[nodiscard]] bool matchesAllItemsQuery(std::string_view query,
+                                        std::string_view lowerName,
+                                        uint16_t serverId,
+                                        uint32_t clientId);
 
 } // namespace UI
 } // namespace MapEditor

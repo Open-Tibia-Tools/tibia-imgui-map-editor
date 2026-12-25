@@ -1,116 +1,182 @@
 #include "BrushesPanel.h"
-#include "Core/CanvasToolTypes.h"
-#include "Domain/HotkeyActionIds.h"
-#include "Services/HotkeyRegistry.h"
+
 #include "Brushes/BrushController.h"
+#include "Core/CanvasToolTypes.h"
+#include "Core/ICanvasModeService.h"
+#include "Domain/HotkeyActionIds.h"
 #include "IconsFontAwesome6.h"
+#include "Services/HotkeyRegistry.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include "UI/Windows/PaletteWindowManager.h"
-#include <algorithm>
-#include <cstdio>
+#include <array>
+#include <cstdint>
 #include <format>
 #include <imgui.h>
 #include <string>
-#include <string_view>
 
-namespace MapEditor {
-namespace UI {
-namespace Ribbon {
+namespace MapEditor::UI::Ribbon {
 
 namespace {
 
-[[nodiscard]] int resolveSelectedBrushId(
-    Brushes::BrushController *controller) {
+enum class RibbonBrushKind : uint8_t {
+  PaletteGround,
+  PaletteRaw,
+  Spawn,
+  ProtectionZone,
+  NoPvp,
+  NoLogout,
+  PvpZone,
+  Eraser,
+  House,
+  Waypoint,
+  HouseExit,
+  OptionalBorder,
+  DoorNormal,
+  DoorNormalAlt,
+  DoorLocked,
+  DoorQuest,
+  DoorMagic,
+  DoorArchway,
+  DoorWindow,
+  DoorHatchWindow,
+};
+
+struct RibbonBrushDescriptor {
+  RibbonBrushKind kind;
+  const char *icon;
+  const char *label;
+  const char *tooltip;
+  const char *hotkey_action = nullptr;
+  const char *palette_target = nullptr;
+};
+
+constexpr std::array<RibbonBrushDescriptor, 20> kRibbonBrushes = {{
+    {RibbonBrushKind::PaletteGround, ICON_FA_PAINTBRUSH, " Ground",
+     "Paint ground tiles", nullptr, "Terrain"},
+    {RibbonBrushKind::PaletteRaw, ICON_FA_PEN, " Raw",
+     "Paint raw items (walls, objects)", nullptr, "Raw"},
+    {RibbonBrushKind::Spawn, ICON_FA_LOCATION_DOT, " Spawn",
+     "Place spawn points"},
+    {RibbonBrushKind::ProtectionZone, ICON_FA_SHIELD_HALVED, " PZ",
+     "Protection Zone flag (PZ)"},
+    {RibbonBrushKind::NoPvp, ICON_FA_HAND, " NoPvP", "No PvP Zone flag"},
+    {RibbonBrushKind::NoLogout, ICON_FA_DOOR_CLOSED, " NoLog",
+     "No Logout Zone flag"},
+    {RibbonBrushKind::PvpZone, ICON_FA_SKULL, " PvP", "PvP Zone flag"},
+    {RibbonBrushKind::Eraser, ICON_FA_ERASER, " Eraser",
+     "Eraser - remove items from tiles"},
+    {RibbonBrushKind::House, ICON_FA_HOUSE, " House",
+     "House - assign tiles to houses", Domain::Actions::PALETTE_HOUSE,
+     "hardcoded:house"},
+    {RibbonBrushKind::Waypoint, ICON_FA_LOCATION_PIN, " Waypoint",
+     "Waypoint - place navigation waypoints", Domain::Actions::PALETTE_WAYPOINT,
+     "hardcoded:waypoint"},
+    {RibbonBrushKind::HouseExit, ICON_FA_RIGHT_FROM_BRACKET, " Exit",
+     "House exit - set the selected house entrance tile", nullptr,
+     "hardcoded:house"},
+    {RibbonBrushKind::OptionalBorder, ICON_FA_BORDER_ALL, " Opt",
+     "Optional border tool for grounds with optional overlays"},
+    {RibbonBrushKind::DoorNormal, ICON_FA_DOOR_OPEN, " Door",
+     "Normal door brush"},
+    {RibbonBrushKind::DoorNormalAlt, ICON_FA_DOOR_OPEN, " Alt",
+     "Normal Alt door brush"},
+    {RibbonBrushKind::DoorLocked, ICON_FA_KEY, " Locked", "Locked door brush"},
+    {RibbonBrushKind::DoorQuest, ICON_FA_SCROLL, " Quest", "Quest door brush"},
+    {RibbonBrushKind::DoorMagic, ICON_FA_WAND_MAGIC_SPARKLES, " Magic",
+     "Magic door brush"},
+    {RibbonBrushKind::DoorArchway, ICON_FA_ARCHWAY, " Arch", "Archway brush"},
+    {RibbonBrushKind::DoorWindow, ICON_FA_WINDOW_MAXIMIZE, " Window",
+     "Window brush"},
+    {RibbonBrushKind::DoorHatchWindow, ICON_FA_WINDOW_RESTORE, " Hatch",
+     "Hatch window brush"},
+}};
+
+[[nodiscard]] Brushes::IBrush *resolveBuiltinBrush(
+    Brushes::BrushController *controller, RibbonBrushKind kind) {
   if (!controller) {
-    return -1;
+    return nullptr;
   }
+  switch (kind) {
+  case RibbonBrushKind::Spawn: return controller->getSpawnBrush();
+  case RibbonBrushKind::ProtectionZone: return controller->getPZBrush();
+  case RibbonBrushKind::NoPvp: return controller->getNoPvpBrush();
+  case RibbonBrushKind::NoLogout: return controller->getNoLogoutBrush();
+  case RibbonBrushKind::PvpZone: return controller->getPvpZoneBrush();
+  case RibbonBrushKind::Eraser: return controller->getEraserBrush();
+  case RibbonBrushKind::House: return controller->getHouseBrush();
+  case RibbonBrushKind::Waypoint: return controller->getWaypointBrush();
+  case RibbonBrushKind::HouseExit: return controller->getHouseExitBrush();
+  case RibbonBrushKind::OptionalBorder:
+    return controller->getOptionalBorderBrush();
+  case RibbonBrushKind::DoorNormal: return controller->getNormalDoorBrush();
+  case RibbonBrushKind::DoorNormalAlt:
+    return controller->getNormalAltDoorBrush();
+  case RibbonBrushKind::DoorLocked: return controller->getLockedDoorBrush();
+  case RibbonBrushKind::DoorQuest: return controller->getQuestDoorBrush();
+  case RibbonBrushKind::DoorMagic: return controller->getMagicDoorBrush();
+  case RibbonBrushKind::DoorArchway: return controller->getArchwayBrush();
+  case RibbonBrushKind::DoorWindow: return controller->getWindowBrush();
+  case RibbonBrushKind::DoorHatchWindow:
+    return controller->getHatchWindowBrush();
+  case RibbonBrushKind::PaletteGround:
+  case RibbonBrushKind::PaletteRaw:
+    return nullptr;
+  }
+  return nullptr;
+}
 
-  if (controller->isCurrentBrush(controller->getSpawnBrush())) {
-    return 2;
+[[nodiscard]] bool isRibbonBrushActive(Brushes::BrushController *controller,
+                                       RibbonBrushKind kind) {
+  if (!controller) {
+    return false;
   }
-  if (controller->isCurrentBrush(controller->getPZBrush())) {
-    return 3;
+  if (auto *builtin = resolveBuiltinBrush(controller, kind)) {
+    return controller->isCurrentBrush(builtin);
   }
-  if (controller->isCurrentBrush(controller->getNoPvpBrush())) {
-    return 4;
+  const auto *current = controller->getCurrentBrush();
+  if (!current) {
+    return false;
   }
-  if (controller->isCurrentBrush(controller->getNoLogoutBrush())) {
-    return 5;
+  if (kind == RibbonBrushKind::PaletteGround) {
+    return current->getType() == Brushes::BrushType::Ground;
   }
-  if (controller->isCurrentBrush(controller->getPvpZoneBrush())) {
-    return 6;
+  if (kind == RibbonBrushKind::PaletteRaw) {
+    return current->getType() == Brushes::BrushType::Raw;
   }
-  if (controller->isCurrentBrush(controller->getEraserBrush())) {
-    return 7;
-  }
-  if (controller->isCurrentBrush(controller->getHouseBrush())) {
-    return 8;
-  }
-  if (controller->isCurrentBrush(controller->getWaypointBrush())) {
-    return 9;
-  }
-  if (controller->isCurrentBrush(controller->getHouseExitBrush())) {
-    return 10;
-  }
-  if (controller->isCurrentBrush(controller->getOptionalBorderBrush())) {
-    return 11;
-  }
-  if (controller->isCurrentBrush(controller->getNormalDoorBrush())) {
-    return 12;
-  }
-  if (controller->isCurrentBrush(controller->getLockedDoorBrush())) {
-    return 13;
-  }
-  if (controller->isCurrentBrush(controller->getQuestDoorBrush())) {
-    return 14;
-  }
-  if (controller->isCurrentBrush(controller->getMagicDoorBrush())) {
-    return 15;
-  }
-  if (controller->isCurrentBrush(controller->getArchwayBrush())) {
-    return 16;
-  }
-  if (controller->isCurrentBrush(controller->getWindowBrush())) {
-    return 17;
-  }
-  if (controller->isCurrentBrush(controller->getHatchWindowBrush())) {
-    return 19;
-  }
-  if (controller->isCurrentBrush(controller->getNormalAltDoorBrush())) {
-    return 18;
-  }
+  return false;
+}
 
-  const auto *currentBrush = controller->getCurrentBrush();
-  if (!currentBrush) {
-    return -1;
+[[nodiscard]] bool needsTargetPaletteFocus(Brushes::BrushController *controller,
+                                           RibbonBrushKind kind) {
+  if (!controller) {
+    return false;
   }
-
-  switch (currentBrush->getType()) {
-  case Brushes::BrushType::Ground:
-    return 0;
-  case Brushes::BrushType::Raw:
-    return 1;
+  switch (kind) {
+  case RibbonBrushKind::PaletteGround:
+  case RibbonBrushKind::PaletteRaw:
+    return true;
+  case RibbonBrushKind::House:
+    return controller->getHouseBrush() &&
+           controller->getHouseBrush()->getHouseId() == 0;
+  case RibbonBrushKind::HouseExit:
+    return controller->getHouseExitBrush() &&
+           controller->getHouseExitBrush()->getHouseId() == 0;
+  case RibbonBrushKind::Waypoint:
+    return controller->getWaypointBrush() &&
+           controller->getWaypointBrush()->getWaypointName().empty();
   default:
-    return -1;
+    return false;
   }
 }
 
-} // namespace
-
-BrushesPanel::BrushesPanel(Brushes::BrushController *controller,
-                           PaletteWindowManager *paletteManager,
-                           const Services::HotkeyRegistry *hotkeys)
-    : controller_(controller), palette_manager_(paletteManager),
-      hotkeys_(hotkeys) {}
-
-namespace {
-std::string withShortcut(const char *label,
-                         const Services::HotkeyRegistry *hotkeys,
-                         const char *actionId) {
-  if (!hotkeys || !actionId) {
+template <size_t N>
+[[nodiscard]] const char *formatTooltipWithShortcut(
+    std::array<char, N> &buf, const char *label,
+    const Services::HotkeyRegistry *hotkeys, const char *action_id) {
+  if (!hotkeys || !action_id) {
     return label;
   }
-  const auto *binding = hotkeys->findByAction(actionId);
+  const auto *binding = hotkeys->findByAction(action_id);
   if (!binding) {
     return label;
   }
@@ -118,26 +184,36 @@ std::string withShortcut(const char *label,
   if (key.empty()) {
     return label;
   }
-  return std::string(label) + " (" + key + ")";
+  const auto res = std::format_to_n(buf.data(), N - 1, "{} ({})", label, key);
+  *res.out = '\0';
+  return buf.data();
 }
+
 } // namespace
 
-void BrushesPanel::Render() {
-  selected_brush_ = resolveSelectedBrushId(controller_);
+BrushesPanel::BrushesPanel(Brushes::BrushController *controller,
+                           PaletteWindowManager *paletteManager,
+                           const Services::HotkeyRegistry *hotkeys,
+                           Core::ICanvasModeService *modeCoordinator)
+    : controller_(controller), palette_manager_(paletteManager),
+      hotkeys_(hotkeys), mode_coordinator_(modeCoordinator) {}
+
+void BrushesPanel::renderToolButtons() {
   const Core::CanvasBaseTool active_tool =
       controller_ ? controller_->getActiveTool() : Core::CanvasBaseTool::Select;
   const bool has_usable_brush =
-      controller_ && (controller_->hasBrush() || controller_->canRestoreLastBrush());
+      controller_ && controller_->getSelectedBrush() != nullptr;
 
-  const std::string selectTip = withShortcut(
-      "Select tool - select, move, box, lasso, Magic Wand (Tab)", hotkeys_,
-      "BRUSH_TOGGLE_SELECTION_TOOL");
+  std::array<char, 128> tip_buf{};
+  const char *select_tip = formatTooltipWithShortcut(
+      tip_buf, "Select tool - select, move, box, lasso, Magic Wand (Tab)",
+      hotkeys_, Domain::Actions::BRUSH_TOGGLE_SELECTION_TOOL);
   Utils::RenderToggleButton(
       ICON_FA_ARROW_POINTER, active_tool == Core::CanvasBaseTool::Select,
-      selectTip.c_str(),
+      select_tip,
       [this]() {
-        if (controller_) {
-          controller_->setActiveTool(Core::CanvasBaseTool::Select);
+        if (mode_coordinator_) {
+          mode_coordinator_->setBaseTool(Core::CanvasBaseTool::Select);
         }
       },
       " Select");
@@ -148,278 +224,67 @@ void BrushesPanel::Render() {
       ICON_FA_PEN_TO_SQUARE, active_tool == Core::CanvasBaseTool::Paint,
       "Paint tool - draw with the active brush",
       [this]() {
-        if (controller_) {
-          controller_->setActiveTool(Core::CanvasBaseTool::Paint);
+        if (mode_coordinator_) {
+          mode_coordinator_->setBaseTool(Core::CanvasBaseTool::Paint);
         }
       },
       " Paint", has_usable_brush, "Select a brush first to Paint");
 
   ImGui::SameLine();
 
-  const std::string bucketTip = withShortcut(
+  const char *bucket_tip = formatTooltipWithShortcut(
+      tip_buf,
       "Bucket Fill / Material Swap - toggle or hold (configured in Preferences)",
-      hotkeys_, "FLOOD_FILL_GROUND");
+      hotkeys_, Domain::Actions::FLOOD_FILL_GROUND);
   Utils::RenderToggleButton(
       ICON_FA_FILL_DRIP, active_tool == Core::CanvasBaseTool::Bucket,
-      bucketTip.c_str(),
+      bucket_tip,
       [this]() {
-        if (controller_) {
-          if (controller_->isBucketModeActive()) {
-            controller_->cancelBucketMode();
-          } else {
-            controller_->setActiveTool(Core::CanvasBaseTool::Bucket);
-          }
+        if (mode_coordinator_) {
+          mode_coordinator_->toggleBucketMode(false);
         }
       },
       " Bucket", has_usable_brush, "Select a brush first to use Bucket Fill");
+}
 
+void BrushesPanel::renderBrushButtons() {
+  std::array<char, 128> tip_buf{};
+  for (size_t i = 0; i < kRibbonBrushes.size(); ++i) {
+    const auto &desc = kRibbonBrushes[i];
+    if (i > 0) {
+      ImGui::SameLine();
+    }
+    ImGui::PushID(static_cast<int>(i));
+    const char *tip_cstr =
+        desc.hotkey_action
+            ? formatTooltipWithShortcut(tip_buf, desc.tooltip, hotkeys_,
+                                        desc.hotkey_action)
+            : desc.tooltip;
+    const bool active = isRibbonBrushActive(controller_, desc.kind);
+    Utils::RenderToggleButton(
+        desc.icon, active, tip_cstr,
+        [this, desc]() {
+          if (auto *builtin = resolveBuiltinBrush(controller_, desc.kind);
+              builtin && mode_coordinator_) {
+            mode_coordinator_->activateBrush(
+                builtin, Core::BrushActivationReason::UserPick);
+          }
+          if (desc.palette_target && palette_manager_ &&
+              needsTargetPaletteFocus(controller_, desc.kind)) {
+            palette_manager_->showOrFocusPalette(desc.palette_target);
+          }
+        },
+        desc.label);
+    ImGui::PopID();
+  }
+}
+
+void BrushesPanel::Render() {
+  renderToolButtons();
   ImGui::SameLine();
   Utils::RenderSeparator();
   ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_PAINTBRUSH, selected_brush_ == 0, "Paint ground tiles",
-      [this]() {
-        selected_brush_ = 0;
-        if (palette_manager_) {
-          palette_manager_->showOrFocusPalette("Terrain");
-        }
-      },
-      " Ground");
-
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_PEN, selected_brush_ == 1, "Paint raw items (walls, objects)",
-      [this]() {
-        selected_brush_ = 1;
-        if (palette_manager_) {
-          palette_manager_->showOrFocusPalette("Raw");
-        }
-      },
-      " Raw");
-
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_LOCATION_DOT, selected_brush_ == 2, "Place spawn points",
-      [this]() {
-        selected_brush_ = 2;
-        if (controller_) {
-          controller_->activateSpawnBrush();
-        }
-      },
-      " Spawn");
-
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_SHIELD_HALVED, selected_brush_ == 3, "Protection Zone flag (PZ)",
-      [this]() {
-        selected_brush_ = 3;
-        if (controller_) {
-          controller_->activatePZBrush();
-        }
-      },
-      " PZ");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_HAND, selected_brush_ == 4, "No PvP Zone flag",
-      [this]() {
-        selected_brush_ = 4;
-        if (controller_) {
-          controller_->activateNoPvpBrush();
-        }
-      },
-      " NoPvP");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_DOOR_CLOSED, selected_brush_ == 5, "No Logout Zone flag",
-      [this]() {
-        selected_brush_ = 5;
-        if (controller_) {
-          controller_->activateNoLogoutBrush();
-        }
-      },
-      " NoLog");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_SKULL, selected_brush_ == 6, "PvP Zone flag",
-      [this]() {
-        selected_brush_ = 6;
-        if (controller_) {
-          controller_->activatePvpZoneBrush();
-        }
-      },
-      " PvP");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_ERASER, selected_brush_ == 7,
-      "Eraser - remove items from tiles",
-      [this]() {
-        selected_brush_ = 7;
-        if (controller_) {
-          controller_->activateEraserBrush();
-        }
-      },
-      " Eraser");
-  ImGui::SameLine();
-
-  const std::string houseTip = withShortcut(
-      "House - assign tiles to houses", hotkeys_, Domain::Actions::PALETTE_HOUSE);
-  Utils::RenderToggleButton(
-      ICON_FA_HOUSE, selected_brush_ == 8, houseTip.c_str(),
-      [this]() {
-        selected_brush_ = 8;
-        if (controller_) {
-          controller_->activateHouseBrush();
-          if (palette_manager_ && controller_->getHouseBrush() &&
-              controller_->getHouseBrush()->getHouseId() == 0) {
-            palette_manager_->showOrFocusPalette("hardcoded:house");
-          }
-        }
-      },
-      " House");
-  ImGui::SameLine();
-
-  const std::string wpTip =
-      withShortcut("Waypoint - place navigation waypoints", hotkeys_,
-                   Domain::Actions::PALETTE_WAYPOINT);
-  Utils::RenderToggleButton(
-      ICON_FA_LOCATION_PIN, selected_brush_ == 9, wpTip.c_str(),
-      [this]() {
-        selected_brush_ = 9;
-        if (controller_) {
-          controller_->activateWaypointBrush();
-          if (palette_manager_ && controller_->getWaypointBrush() &&
-              controller_->getWaypointBrush()->getWaypointName().empty()) {
-            palette_manager_->showOrFocusPalette("hardcoded:waypoint");
-          }
-        }
-      },
-      " Waypoint");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_RIGHT_FROM_BRACKET, selected_brush_ == 10,
-      "House exit - set the selected house entrance tile",
-      [this]() {
-        selected_brush_ = 10;
-        if (controller_) {
-          controller_->activateHouseExitBrush();
-          if (palette_manager_ && controller_->getHouseExitBrush() &&
-              controller_->getHouseExitBrush()->getHouseId() == 0) {
-            palette_manager_->showOrFocusPalette("hardcoded:house");
-          }
-        }
-      },
-      " Exit");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_BORDER_ALL, selected_brush_ == 11,
-      "Optional border tool for grounds with optional overlays",
-      [this]() {
-        selected_brush_ = 11;
-        if (controller_) {
-          controller_->activateOptionalBorderBrush();
-        }
-      },
-      " Opt");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_DOOR_OPEN, selected_brush_ == 12, "Normal door brush",
-      [this]() {
-        selected_brush_ = 12;
-        if (controller_) {
-          controller_->activateNormalDoorBrush();
-        }
-      },
-      " Door");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_DOOR_OPEN, selected_brush_ == 18, "Normal Alt door brush",
-      [this]() {
-        selected_brush_ = 18;
-        if (controller_) {
-          controller_->activateNormalAltDoorBrush();
-        }
-      },
-      " Alt");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_KEY, selected_brush_ == 13, "Locked door brush",
-      [this]() {
-        selected_brush_ = 13;
-        if (controller_) {
-          controller_->activateLockedDoorBrush();
-        }
-      },
-      " Locked");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_SCROLL, selected_brush_ == 14, "Quest door brush",
-      [this]() {
-        selected_brush_ = 14;
-        if (controller_) {
-          controller_->activateQuestDoorBrush();
-        }
-      },
-      " Quest");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_WAND_MAGIC_SPARKLES, selected_brush_ == 15, "Magic door brush",
-      [this]() {
-        selected_brush_ = 15;
-        if (controller_) {
-          controller_->activateMagicDoorBrush();
-        }
-      },
-      " Magic");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_ARCHWAY, selected_brush_ == 16, "Archway brush",
-      [this]() {
-        selected_brush_ = 16;
-        if (controller_) {
-          controller_->activateArchwayBrush();
-        }
-      },
-      " Arch");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_WINDOW_MAXIMIZE, selected_brush_ == 17, "Window brush",
-      [this]() {
-        selected_brush_ = 17;
-        if (controller_) {
-          controller_->activateWindowBrush();
-        }
-      },
-      " Window");
-  ImGui::SameLine();
-
-  Utils::RenderToggleButton(
-      ICON_FA_WINDOW_RESTORE, selected_brush_ == 19, "Hatch window brush",
-      [this]() {
-        selected_brush_ = 19;
-        if (controller_) {
-          controller_->activateHatchWindowBrush();
-        }
-      },
-      " Hatch");
+  renderBrushButtons();
 }
 
-} // namespace Ribbon
-} // namespace UI
-} // namespace MapEditor
+} // namespace MapEditor::UI::Ribbon

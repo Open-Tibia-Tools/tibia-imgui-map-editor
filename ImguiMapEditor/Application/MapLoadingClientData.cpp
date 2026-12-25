@@ -1,40 +1,43 @@
 #include "MapLoadingService.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "IO/Otbm/OtbmReader.h"
 #include "Services/StoragePaths.h"
 #include "Services/TilesetService.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <climits>
 #include <spdlog/spdlog.h>
 #include <system_error>
 
 namespace MapEditor {
-namespace Services {
+namespace AppLogic {
 
 namespace {
 
-std::string toLowerStr(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return s;
+bool hasJsonExtension(const std::filesystem::path &p) {
+  return Utils::equalsInsensitive(Utils::fromUtf8Path(p.extension()), ".json");
 }
 
 bool isFilePresent(const std::filesystem::path &p) {
   std::error_code ec;
-  return !p.empty() && std::filesystem::exists(p, ec) && !std::filesystem::is_directory(p, ec);
+  return !p.empty() && std::filesystem::exists(p, ec) && !ec &&
+         !std::filesystem::is_directory(p, ec) && !ec;
+}
+
+std::filesystem::path safeCurrentPath() {
+  std::error_code ec;
+  const auto cwd = std::filesystem::current_path(ec);
+  return ec ? std::filesystem::path() : cwd;
 }
 
 std::filesystem::path resolveProtobufCatalog(const Domain::ClientVersion &cv,
                                              const std::filesystem::path &client_path) {
   const auto cat = cv.getCatalogPath();
-  if (isFilePresent(cat) && toLowerStr(cat.extension().string()) == ".json") {
+  if (isFilePresent(cat) && hasJsonExtension(cat)) {
     return cat;
   }
   const auto spr = cv.getSprPath();
-  if (isFilePresent(spr) && toLowerStr(spr.extension().string()) == ".json") {
+  if (isFilePresent(spr) && hasJsonExtension(spr)) {
     return spr;
   }
   const auto dat = cv.getDatPath();
@@ -69,6 +72,225 @@ const char *dataSourceLabel(Domain::ItemDataSource src) {
 
 } // namespace
 
+bool MapLoadingService::validateClientFiles(
+    uint32_t client_index,
+    const Domain::ClientVersion &version_info,
+    Domain::ItemDataSource effective_source,
+    const std::filesystem::path &data_root,
+    std::filesystem::path &final_metadata_path_out) const {
+  const auto client_path = version_info.getClientPath();
+  spdlog::info("Checking client files (source mode: {}):",
+               dataSourceLabel(effective_source));
+
+  if (effective_source == Domain::ItemDataSource::Protobuf) {
+    const auto catalog_path = resolveProtobufCatalog(version_info, client_path);
+    spdlog::info("  Catalog: {} -> {}", Utils::fromUtf8Path(catalog_path),
+                 isFilePresent(catalog_path) ? "EXISTS" : "NOT FOUND");
+    if (!isFilePresent(catalog_path)) {
+      spdlog::error("Protobuf catalog-content.json not found for index {} in '{}'",
+                    client_index, Utils::fromUtf8Path(client_path));
+      return false;
+    }
+    return true;
+  }
+
+  const auto metadata_path =
+      version_info.getItemMetadataPath(effective_source, data_root);
+  const std::string default_meta_name =
+      (effective_source == Domain::ItemDataSource::SRV) ? "items.srv" : "items.otb";
+  const std::string metadata_filename =
+      metadata_path.empty() ? default_meta_name
+                            : Utils::fromUtf8Path(metadata_path.filename());
+  const auto metadata_fallback_path =
+      data_root.empty() ? (safeCurrentPath() / "data" / metadata_filename)
+                        : (data_root / metadata_filename);
+
+  auto dat_path = version_info.getResolvedDatPath();
+  if (dat_path.empty()) {
+    dat_path = version_info.getDatPath();
+  }
+  auto spr_path = version_info.getResolvedSprPath();
+  if (spr_path.empty()) {
+    spr_path = version_info.getSprPath();
+  }
+
+  spdlog::info("  DAT: {} -> {}", Utils::fromUtf8Path(dat_path),
+               isFilePresent(dat_path) ? "EXISTS" : "NOT FOUND");
+  spdlog::info("  SPR: {} -> {}", Utils::fromUtf8Path(spr_path),
+               isFilePresent(spr_path) ? "EXISTS" : "NOT FOUND");
+
+  bool valid = isFilePresent(dat_path) && isFilePresent(spr_path);
+  if (effective_source != Domain::ItemDataSource::DAT) {
+    spdlog::info("  Metadata ({}): {} -> {}", metadata_filename,
+                 Utils::fromUtf8Path(metadata_path),
+                 isFilePresent(metadata_path) ? "EXISTS" : "NOT FOUND");
+    if (!isFilePresent(metadata_path) && !isFilePresent(metadata_fallback_path)) {
+      valid = false;
+    } else {
+      final_metadata_path_out =
+          isFilePresent(metadata_path) ? metadata_path : metadata_fallback_path;
+    }
+  }
+
+  if (!valid) {
+    std::string missing_list;
+    if (!isFilePresent(dat_path)) missing_list += " Tibia.dat";
+    if (!isFilePresent(spr_path)) missing_list += " Tibia.spr";
+    if (effective_source != Domain::ItemDataSource::DAT &&
+        final_metadata_path_out.empty()) {
+      missing_list += " " + metadata_filename;
+    }
+    spdlog::error("Client files not found for index {} in path '{}'. Missing:{}",
+                  client_index, Utils::fromUtf8Path(client_path), missing_list);
+    return false;
+  }
+  return true;
+}
+
+void MapLoadingService::loadMaterialsAndOverrides(
+    const Domain::ClientVersion &version_info,
+    const std::filesystem::path &map_dir,
+    const std::filesystem::path &client_path,
+    const std::filesystem::path &version_data_path,
+    const std::filesystem::path &data_root) {
+  IO::MaterialsLoadReport materials_report;
+  bool items_override_attempted = false;
+  bool custom_items_loaded = false;
+  const auto custom_items_xml_path = version_info.getCustomItemsXmlPath();
+
+  // Merge custom/override items.xml definitions into ItemDefinitionStore
+  // after bundled <items> and BEFORE tilesets filter item IDs against it.
+  auto applyItemsBeforeTilesets = [&](bool bundled_items_loaded) {
+    if (items_override_attempted) {
+      return;
+    }
+    items_override_attempted = true;
+    const std::filesystem::path fallback_items_version_path =
+        bundled_items_loaded ? std::filesystem::path() : version_data_path;
+    custom_items_loaded = tryLoadItems(map_dir, client_path,
+                                       fallback_items_version_path,
+                                       custom_items_xml_path);
+  };
+
+  if (version_data_path.empty()) {
+    spdlog::warn("Data directory '{}' not found. Skipping materials/tilesets/palettes loading.",
+                 version_info.getDataDirectory());
+  } else {
+    spdlog::info("Loading materials from: {}", Utils::fromUtf8Path(version_data_path));
+    materials_report = tileset_service_.loadMaterials(
+        version_data_path,
+        [&](const IO::MaterialsLoadReport &partial_report) {
+          applyItemsBeforeTilesets(partial_report.loaded_items);
+        });
+    if (!materials_report.ok) {
+      spdlog::warn("materials.xml not found in '{}'. Falling back to direct loading.",
+                   Utils::fromUtf8Path(version_data_path));
+      applyItemsBeforeTilesets(false);
+      if (!tileset_service_.loadTilesets(version_data_path)) {
+        spdlog::warn("No tilesets found in '{}'.",
+                     Utils::fromUtf8Path(version_data_path));
+      }
+      if (!tileset_service_.loadPalettes(version_data_path)) {
+        spdlog::warn("No palettes found in '{}'.",
+                     Utils::fromUtf8Path(version_data_path));
+      }
+    } else {
+      if (!materials_report.loaded_tilesets) {
+        applyItemsBeforeTilesets(materials_report.loaded_items);
+        if (!tileset_service_.loadTilesets(version_data_path)) {
+          spdlog::warn("No tilesets found in '{}'.",
+                       Utils::fromUtf8Path(version_data_path));
+        }
+      }
+      if (!materials_report.loaded_palettes &&
+          !tileset_service_.loadPalettes(version_data_path)) {
+        spdlog::warn("No palettes found in '{}'.",
+                     Utils::fromUtf8Path(version_data_path));
+      }
+    }
+  }
+
+  applyItemsBeforeTilesets(materials_report.loaded_items);
+  if (!custom_items_loaded && !materials_report.loaded_items) {
+    spdlog::warn("No items.xml loaded. Item names may be missing.");
+  }
+
+  // Apply custom/override creatures.xml AFTER bundled materials.xml so user
+  // overrides take precedence while missing bundled sections still fall back.
+  const std::filesystem::path fallback_creatures_version_path =
+      materials_report.loaded_creatures ? std::filesystem::path()
+                                        : version_data_path;
+  if (!tryLoadCreatures(map_dir, client_path, fallback_creatures_version_path) &&
+      client_data_service_->getCreatures().empty()) {
+    spdlog::warn("No creature data loaded. Spawns may look incorrect.");
+  }
+
+  const auto cwd_mounts = safeCurrentPath();
+  for (const std::filesystem::path &cand : {
+           map_dir.empty() ? std::filesystem::path() : (map_dir / "mounts.xml"),
+           version_data_path.empty() ? std::filesystem::path() : (version_data_path / "mounts.xml"),
+           data_root.empty() ? std::filesystem::path() : (data_root / "mounts.xml"),
+           cwd_mounts.empty() ? std::filesystem::path() : (cwd_mounts / "data" / "mounts.xml")}) {
+    if (isFilePresent(cand)) {
+      client_data_service_->loadMountData(cand);
+      break;
+    }
+  }
+}
+
+void MapLoadingService::syncBrushAndCreatureBindings() {
+  if (!client_data_service_) {
+    return;
+  }
+
+  for (const auto *brush : brush_registry_.getAllBrushes()) {
+    const auto *wall_brush =
+        dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush);
+    if (!wall_brush ||
+        wall_brush->getType() != MapEditor::Brushes::BrushType::Wall) {
+      continue;
+    }
+
+    wall_brush->forEachDoorTogglePair([&](uint16_t from_id, uint16_t to_id) {
+      client_data_service_->registerDoorToggleMapping(from_id, to_id);
+    });
+
+    std::vector<uint16_t> owned_wall_ids;
+    wall_brush->collectOwnedItemIds(owned_wall_ids);
+    for (const uint16_t wid : owned_wall_ids) {
+      const auto align = wall_brush->getAlignmentForItem(wid);
+      if (!align) {
+        continue;
+      }
+      uint8_t fb = 0u;
+      if (*align == MapEditor::Brushes::WallAlign::Horizontal ||
+          *align == MapEditor::Brushes::WallAlign::SouthT ||
+          *align == MapEditor::Brushes::WallAlign::NorthT) {
+        fb = 1u;
+      } else if (*align == MapEditor::Brushes::WallAlign::Vertical ||
+                 *align == MapEditor::Brushes::WallAlign::WestT ||
+                 *align == MapEditor::Brushes::WallAlign::EastT) {
+        fb = 2u;
+      }
+      if (fb != 0u) {
+        client_data_service_->registerWallHookFallback(wid, fb);
+      }
+    }
+  }
+
+  for (const auto &creature : client_data_service_->getCreatures()) {
+    if (!creature) {
+      continue;
+    }
+    (void)brush_registry_.upsertCreatureBrush(creature->name,
+                                              creature->outfit,
+                                              creature->is_npc);
+  }
+
+  // Resolve any pending tileset placeholders now that custom creatures are registered.
+  (void)tileset_service_.resolveAllPlaceholders();
+}
+
 bool MapLoadingService::loadClientData(
     uint32_t client_index, const std::filesystem::path &pending_path,
     std::optional<Domain::ItemDataSource> source_override,
@@ -86,69 +308,12 @@ bool MapLoadingService::loadClientData(
 
   const auto client_path = version_info->getClientPath();
   const auto effective_source = source_override.value_or(version_info->getDataSource());
+  const auto data_root = Services::StoragePaths::getBundledDataDir();
 
   std::filesystem::path final_metadata_path;
-
-  spdlog::info("Checking client files (source mode: {}):", dataSourceLabel(effective_source));
-
-  const auto data_root = StoragePaths::getBundledDataDir();
-
-  if (effective_source == Domain::ItemDataSource::Protobuf) {
-    const auto catalog_path = resolveProtobufCatalog(*version_info, client_path);
-    spdlog::info("  Catalog: {} -> {}", catalog_path.string(),
-                 isFilePresent(catalog_path) ? "EXISTS" : "NOT FOUND");
-    if (!isFilePresent(catalog_path)) {
-      spdlog::error("Protobuf catalog-content.json not found for index {} in '{}'",
-                    client_index, client_path.string());
-      return false;
-    }
-  } else {
-    const auto metadata_path =
-        version_info->getItemMetadataPath(effective_source, data_root);
-    const std::string default_meta_name =
-        (effective_source == Domain::ItemDataSource::SRV) ? "items.srv" : "items.otb";
-    const std::string metadata_filename =
-        metadata_path.empty() ? default_meta_name : metadata_path.filename().string();
-    const auto metadata_fallback_path =
-        data_root.empty() ? (std::filesystem::current_path() / "data" / metadata_filename)
-                          : (data_root / metadata_filename);
-
-    auto dat_path = version_info->getResolvedDatPath();
-    if (dat_path.empty()) {
-      dat_path = version_info->getDatPath();
-    }
-    auto spr_path = version_info->getResolvedSprPath();
-    if (spr_path.empty()) {
-      spr_path = version_info->getSprPath();
-    }
-
-    spdlog::info("  DAT: {} -> {}", dat_path.string(),
-                 isFilePresent(dat_path) ? "EXISTS" : "NOT FOUND");
-    spdlog::info("  SPR: {} -> {}", spr_path.string(),
-                 isFilePresent(spr_path) ? "EXISTS" : "NOT FOUND");
-
-    bool valid = isFilePresent(dat_path) && isFilePresent(spr_path);
-    if (effective_source != Domain::ItemDataSource::DAT) {
-      spdlog::info("  Metadata ({}): {} -> {}", metadata_filename, metadata_path.string(),
-                   isFilePresent(metadata_path) ? "EXISTS" : "NOT FOUND");
-      if (!isFilePresent(metadata_path) && !isFilePresent(metadata_fallback_path)) {
-        valid = false;
-      } else {
-        final_metadata_path = isFilePresent(metadata_path) ? metadata_path : metadata_fallback_path;
-      }
-    }
-
-    if (!valid) {
-      std::string missing_list;
-      if (!isFilePresent(dat_path)) missing_list += " Tibia.dat";
-      if (!isFilePresent(spr_path)) missing_list += " Tibia.spr";
-      if (effective_source != Domain::ItemDataSource::DAT && final_metadata_path.empty()) {
-        missing_list += " " + metadata_filename;
-      }
-      spdlog::error("Client files not found for index {} in path '{}'. Missing:{}",
-                    client_index, client_path.string(), missing_list);
-      return false;
-    }
+  if (!validateClientFiles(client_index, *version_info, effective_source,
+                           data_root, final_metadata_path)) {
+    return false;
   }
 
   if (!client_data_service_) {
@@ -176,96 +341,19 @@ bool MapLoadingService::loadClientData(
 
   std::filesystem::path version_data_path;
   if (!version_info->getDataDirectory().empty()) {
-    version_data_path = StoragePaths::resolveVersionDataDir(version_info->getDataDirectory());
+    version_data_path =
+        Services::StoragePaths::resolveVersionDataDir(version_info->getDataDirectory());
   }
   if (version_data_path.empty()) {
     version_data_path = version_info->resolveDataPath(data_root);
   }
 
-  if (!tryLoadCreatures(map_dir, client_path, version_data_path)) {
-    spdlog::warn("No creature data loaded. Spawns may look incorrect.");
-  }
-  if (!tryLoadItems(map_dir, client_path, version_data_path,
-                    version_info->getCustomItemsXmlPath())) {
-    spdlog::warn("No items.xml loaded. Item names may be missing.");
-  }
-  for (const std::filesystem::path &cand : {
-           map_dir.empty() ? std::filesystem::path() : (map_dir / "mounts.xml"),
-           version_data_path.empty() ? std::filesystem::path() : (version_data_path / "mounts.xml"),
-           data_root.empty() ? std::filesystem::path() : (data_root / "mounts.xml"),
-           std::filesystem::current_path() / "data" / "mounts.xml"}) {
-    if (isFilePresent(cand)) {
-      client_data_service_->loadMountData(cand);
-      break;
-    }
-  }
-
   brush_registry_.setClientDataService(client_data_service_.get());
   tileset_service_.setClientDataService(client_data_service_.get());
 
-  if (version_data_path.empty()) {
-    spdlog::warn("Data directory '{}' not found. Skipping materials/tilesets/palettes loading.",
-                 version_info->getDataDirectory());
-  } else {
-    spdlog::info("Loading materials from: {}", version_data_path.string());
-    bool tilesets_loaded = tileset_service_.loadMaterials(version_data_path);
-    if (!tilesets_loaded) {
-      spdlog::warn("materials.xml not found in '{}'. Falling back to direct loading.",
-                   version_data_path.string());
-      tilesets_loaded = tileset_service_.loadTilesets(version_data_path);
-      if (!tilesets_loaded) {
-        spdlog::warn("No tilesets found in '{}'.", version_data_path.string());
-      }
-      if (!tileset_service_.loadPalettes(version_data_path)) {
-        spdlog::warn("No palettes found in '{}'.", version_data_path.string());
-      }
-    }
-  }
-
-  if (client_data_service_) {
-    for (const auto *brush : brush_registry_.getAllBrushes()) {
-      if (const auto *wall_brush =
-              dynamic_cast<const MapEditor::Brushes::WallBrush *>(brush);
-          wall_brush &&
-          wall_brush->getType() == MapEditor::Brushes::BrushType::Wall) {
-        wall_brush->forEachDoorTogglePair([&](uint16_t from_id, uint16_t to_id) {
-          client_data_service_->registerDoorToggleMapping(from_id, to_id);
-        });
-        std::vector<uint16_t> owned_wall_ids;
-        wall_brush->collectOwnedItemIds(owned_wall_ids);
-        for (const uint16_t wid : owned_wall_ids) {
-          if (const auto align = wall_brush->getAlignmentForItem(wid)) {
-            uint8_t fb = 0u;
-            if (*align == MapEditor::Brushes::WallAlign::Horizontal ||
-                *align == MapEditor::Brushes::WallAlign::SouthT ||
-                *align == MapEditor::Brushes::WallAlign::NorthT) {
-              fb = 1u;
-            } else if (*align == MapEditor::Brushes::WallAlign::Vertical ||
-                       *align == MapEditor::Brushes::WallAlign::WestT ||
-                       *align == MapEditor::Brushes::WallAlign::EastT) {
-              fb = 2u;
-            }
-            if (fb != 0u) {
-              client_data_service_->registerWallHookFallback(wid, fb);
-            }
-          }
-        }
-      }
-    }
-    for (const auto &creature : client_data_service_->getCreatures()) {
-      if (!creature) continue;
-      auto *existingBrush =
-          brush_registry_.getBrushForCreature(creature->name, creature->is_npc);
-      if (!existingBrush) {
-        auto brush = std::make_unique<MapEditor::Brushes::CreatureBrush>(
-            creature->name, creature->outfit, creature->is_npc);
-        existingBrush = brush.get();
-        brush_registry_.addBrush(std::move(brush));
-      }
-      brush_registry_.registerCreatureBinding(creature->name, existingBrush,
-                                              creature->is_npc);
-    }
-  }
+  loadMaterialsAndOverrides(*version_info, map_dir, client_path,
+                            version_data_path, data_root);
+  syncBrushAndCreatureBindings();
 
   sprite_manager_ = std::make_unique<Services::SpriteManager>(
       client_data_service_->getSpriteSource(), version_info->isTransparent());
@@ -313,5 +401,5 @@ Domain::Position MapLoadingService::findCameraCenter() const {
   return Domain::Position((min_x + max_x) / 2, (min_y + max_y) / 2, 7);
 }
 
-} // namespace Services
+} // namespace AppLogic
 } // namespace MapEditor

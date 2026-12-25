@@ -6,9 +6,13 @@
 #include "UI/Windows/Palettes/IHardcodedPalette.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
+
+struct ImDrawList;
 
 namespace MapEditor::Domain {
 class ItemDefinition;
@@ -28,6 +32,8 @@ class BrushRegistry;
 } // namespace MapEditor::Brushes
 
 namespace MapEditor::UI {
+
+struct PaletteSlotColors;
 
 /**
  * Hardcoded "All items" palette browsing every valid item definition via
@@ -49,6 +55,8 @@ public:
                       bool horizontal) override;
   void renderBody(const HardcodedPaletteContext &ctx,
                   bool horizontal) override;
+  bool jumpToBrush(const HardcodedPaletteContext &ctx,
+                   const Brushes::IBrush *brush) override;
 
 private:
   friend struct AllItemsPaletteViewTestAccess;
@@ -61,22 +69,45 @@ private:
     bool needsSpriteCheck = false;
     const Domain::ItemType *type = nullptr;
     std::string displayName;
+    std::string listDisplayName;
     std::string lowerName;
+    std::string lowerSortName;
   };
 
+  [[nodiscard]] bool
+  effectiveHideEmpty(const Services::AppSettings &settings) const noexcept;
+  [[nodiscard]] bool
+  effectiveHideEmpty(const HardcodedPaletteContext &ctx) const noexcept;
   void rebuildSourceIfNeeded(const HardcodedPaletteContext &ctx);
   void drainPendingSpriteChecks(IO::ISpriteSource *spriteSource,
                                 double budgetMs = 2.0);
   void rebuildFiltered(const Services::AppSettings &settings);
+  void consumePendingScroll(int columns, float rowStride);
+  void activateRawItem(const HardcodedPaletteContext &ctx, uint16_t serverId);
+  void renderListView(const HardcodedPaletteContext &ctx,
+                      const Services::AppSettings &settings,
+                      const PaletteSlotColors &slotColors, uint16_t activeRawId,
+                      int spacing, ImDrawList *dl,
+                      const ItemEntry *&hoveredItem);
+  void renderGridView(const HardcodedPaletteContext &ctx,
+                      const Services::AppSettings &settings,
+                      const PaletteSlotColors &slotColors, uint16_t activeRawId,
+                      int spacing, ImDrawList *dl,
+                      const ItemEntry *&hoveredItem);
+  void renderHoverTooltip(const HardcodedPaletteContext &ctx,
+                          const Services::AppSettings &settings,
+                          const PaletteSlotColors &slotColors,
+                          uint16_t hoveredServerId);
 
   char filterBuffer_[128] = {};
   bool filterDirty_ = true;
-  bool hideEmptyItems_ = true;
+  bool transientShowEmptyOverride_ = false;
+  bool lastEffectiveHideEmpty_ = true;
+  std::optional<uint16_t> pendingScrollServerId_;
   size_t emptyPlaceholderCount_ = 0;
   Services::PaletteSortKey lastSortKey_ = Services::PaletteSortKey::Default;
   Services::PaletteSortDirection lastSortDir_ =
       Services::PaletteSortDirection::Ascending;
-  Services::AppSettings fallbackSettings_{};
 
   const Services::ClientDataService *cachedClientData_ = nullptr;
   size_t cachedItemCount_ = 0;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <imgui.h>
 #include <string>
 #include <vector>
@@ -75,6 +76,10 @@ private:
     void renderAndSection();
     void renderHintsSection();
     void renderResultsColumn();
+    void renderEmptyResultsPlaceholder() const;
+    void renderPreviewCell(ImDrawList* dl, int idx, const PreviewResult& result,
+                           ImU32 col_bg, ImU32 col_border, ImU32 col_selected,
+                           ImU32 col_hovered);
     void renderBottomBar();
     
     // Actions

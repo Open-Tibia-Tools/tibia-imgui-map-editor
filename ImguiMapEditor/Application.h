@@ -2,6 +2,7 @@
 #include "Application/AppStateManager.h"
 #include "Application/CallbackMediator.h"
 #include "Application/ClientVersionManager.h"
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/Coordination/VersionSwitchCoordinator.h"
 #include "Application/DialogContainer.h"
 #include "Application/MapOperationHandler.h"
@@ -29,6 +30,7 @@
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
+#include <filesystem>
 #include <memory>
 
 
@@ -94,7 +96,6 @@ public:
 private:
   // === Initialization ===
   bool initializePlatform();
-  void initializeServices();
   void initializeLifecycleManagers();
   void initializeUIComponents();
   void wireCallbacks();
@@ -103,7 +104,6 @@ private:
   void shutdown();
 
   // Main loop
-  void processEvents();
   void update();
   void render();
 
@@ -118,10 +118,7 @@ private:
                    std::unique_ptr<Services::SpriteManager> sprite_manager,
                    const Domain::Position &camera_center);
 
-  // Persistence Manager (Extracted Phase 5)
   PersistenceManager persistence_manager_;
-
-  // Platform Manager (Extracted Phase 4)
   PlatformManager platform_manager_;
 
   bool should_quit_ = false;
@@ -129,7 +126,7 @@ private:
   // Services
   std::unique_ptr<Services::SettingsRegistry> settings_registry_;
 
-  // Client version resources (Phase 4 extraction)
+  // Client version resources
   ClientVersionManager version_manager_;
 
   // State
@@ -139,13 +136,14 @@ private:
   CallbackMediator callback_mediator_;
   RenderOrchestrator render_orchestrator_;
 
-  // UI components & Controllers (Phase 6 Extraction)
+  // UI components & controllers
   UIComponentContainer ui_;
 
-  // Brush system (Phase 2-3)
+  // Brush system
   std::unique_ptr<Brushes::BrushSystem> brush_system_;
+  std::unique_ptr<AppLogic::CanvasModeCoordinator> mode_coordinator_;
 
-  // Dialogs & Controllers (Phase 5 container)
+  // Dialogs & controllers
   DialogContainer dialogs_;
 
   // Lifecycle Management
@@ -155,6 +153,7 @@ private:
   // Close All / deferred version switch tracking
   bool pending_close_all_ = false;
   bool pending_version_switch_ = false;
+  std::filesystem::path shader_directory_;
 
   void openClientConfiguration();
 

@@ -21,6 +21,8 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <format>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace MapEditor::AppLogic {
@@ -98,7 +100,8 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
     const auto modifiers = static_cast<uint32_t>(mods);
     const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
     const bool allow_non_draggable_erase =
-        erase_mode && brush && brush->getType() == Brushes::BrushType::Doodad;
+        erase_mode && brush &&
+        brush->getType() != Brushes::BrushType::TownTemple;
     if (brush && !brush->isDraggable() && !allow_non_draggable_erase) {
       applySingleBrushClick(pos, mods, session);
       return;
@@ -137,11 +140,9 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
           release_mods.has_value()
               ? ((*release_mods & GLFW_MOD_CONTROL) != 0)
               : was_erase;
-      const bool committed =
-          release_mods.has_value()
-              ? brush_controller_->endStroke(
-                    static_cast<uint32_t>(*release_mods), release_erase)
-              : brush_controller_->endStroke();
+      const bool committed = release_mods.has_value()
+                                 ? brush_controller_->endStroke(release_erase)
+                                 : brush_controller_->endStroke();
       if (committed && is_spawn_brush && !was_erase && !release_erase &&
           view_settings_) {
         view_settings_->show_spawns = true;
@@ -237,7 +238,7 @@ void MapInputController::updateBucketPreview(
     int64_t anim_item_ms, int64_t anim_creature_ms,
     std::optional<glm::vec2> pixel_offset) {
   if (!session || !session->getMap() || !bucket_preview_cache_ ||
-      !brush_controller_ || !brush_controller_->isBucketModeActive() ||
+      !brush_controller_ || !brush_controller_->isBucketMode() ||
       !brush_controller_->getCurrentBrush() ||
       !brush_controller_->canUseBucketForCurrentBrush()) {
     clearBucketPreview();

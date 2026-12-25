@@ -13,6 +13,10 @@ class HistoryManager;
 }
 } // namespace Domain
 
+namespace Core {
+class ICanvasModeService;
+}
+
 namespace Brushes {
 class BrushController;
 }
@@ -33,27 +37,40 @@ class EditTownDialog {
 public:
   void openCreate(const Domain::ChunkedMap &map);
   void openEdit(const Domain::ChunkedMap &map, uint32_t townId);
-  void reset(Brushes::BrushController *brushController = nullptr);
+  void reset(Brushes::BrushController *brushController = nullptr,
+             Core::ICanvasModeService *modeCoordinator = nullptr);
   [[nodiscard]] bool isOpen() const noexcept { return isOpen_; }
   [[nodiscard]] bool isPicking() const noexcept { return isPicking_; }
 
   EditTownResult render(Domain::ChunkedMap *map,
                         Domain::History::HistoryManager *history,
                         Brushes::BrushController *brushController,
-                        const std::function<void(int, const std::string &)> &onNotify);
+                        const std::function<void(int, const std::string &)> &onNotify,
+                        Core::ICanvasModeService *modeCoordinator = nullptr);
 
 private:
   friend struct PaletteModalDrainTestAccess;
 
   void startPickFromMap(
       Brushes::BrushController *brushController,
-      const std::function<void(int, const std::string &)> &onNotify);
+      const std::function<void(int, const std::string &)> &onNotify,
+      Core::ICanvasModeService *modeCoordinator = nullptr);
   void commitSave(Domain::ChunkedMap *map,
                   Domain::History::HistoryManager *history,
                   bool updateHouses, EditTownResult &result);
   void renderIdChangeWarning(Domain::ChunkedMap *map,
                              Domain::History::HistoryManager *history,
                              EditTownResult &result);
+  void renderFormFields(
+      const Domain::ChunkedMap &map, Brushes::BrushController *brushController,
+      const std::function<void(int, const std::string &)> &onNotify,
+      Core::ICanvasModeService *modeCoordinator);
+  [[nodiscard]] bool renderValidationStatus(const Domain::ChunkedMap &map,
+                                            bool &outIdChanged) const;
+  void renderFooterButtons(Domain::ChunkedMap *map,
+                           Domain::History::HistoryManager *history,
+                           bool canSave, bool idChanged,
+                           EditTownResult &result);
 
   bool shouldOpen_ = false;
   bool isOpen_ = false;

@@ -5,7 +5,10 @@
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
+#include "Utils/AsciiStringUtils.h"
 
+#include <array>
+#include <charconv>
 #include <format>
 #include <limits>
 
@@ -74,6 +77,50 @@ bool hasAnyNonZeroSpriteId(const Domain::ItemType &item) noexcept {
   return false;
 }
 
+bool matchesWildcardToken(std::string_view token, std::string_view lowerName,
+                          uint16_t serverId, uint32_t clientId) {
+  if (token.empty()) {
+    return true;
+  }
+  const bool prefixWild = token.starts_with('*');
+  const bool suffixWild = token.ends_with('*') && token.size() > 1;
+  std::string_view core = token;
+  if (prefixWild) core.remove_prefix(1);
+  if (suffixWild && !core.empty()) core.remove_suffix(1);
+  if (core.empty()) {
+    return true;
+  }
+
+  uint32_t num = 0;
+  const auto res = std::from_chars(core.data(), core.data() + core.size(), num);
+  if (res.ec == std::errc{} && res.ptr == core.data() + core.size()) {
+    if (serverId == num || clientId == num) {
+      return true;
+    }
+    if (prefixWild || suffixWild) {
+      std::array<char, 16> sBuf{};
+      std::array<char, 16> cBuf{};
+      const auto sRes =
+          std::to_chars(sBuf.data(), sBuf.data() + sBuf.size(), serverId);
+      const auto cRes =
+          std::to_chars(cBuf.data(), cBuf.data() + cBuf.size(), clientId);
+      const std::string_view sSv(sBuf.data(),
+                                 static_cast<size_t>(sRes.ptr - sBuf.data()));
+      const std::string_view cSv(cBuf.data(),
+                                 static_cast<size_t>(cRes.ptr - cBuf.data()));
+      auto matchId = [&](std::string_view idSv) {
+        if (prefixWild && suffixWild) return idSv.find(core) != std::string_view::npos;
+        if (suffixWild) return idSv.starts_with(core);
+        return idSv.ends_with(core);
+      };
+      if (matchId(sSv) || matchId(cSv)) {
+        return true;
+      }
+    }
+  }
+  return lowerName.find(core) != std::string_view::npos;
+}
+
 } // namespace
 
 bool isAllItemsCatalogCandidate(const Domain::ItemType &item) noexcept {
@@ -138,6 +185,29 @@ bool hasAnyVisibleSprite(
     }
   }
   return false;
+}
+
+bool matchesAllItemsQuery(std::string_view query, std::string_view lowerName,
+                          uint16_t serverId, uint32_t clientId) {
+  size_t pos = 0;
+  while (pos < query.size()) {
+    while (pos < query.size() && MapEditor::Utils::isAsciiSpace(query[pos])) {
+      ++pos;
+    }
+    if (pos >= query.size()) {
+      break;
+    }
+    size_t end = pos;
+    while (end < query.size() && !MapEditor::Utils::isAsciiSpace(query[end])) {
+      ++end;
+    }
+    if (!matchesWildcardToken(query.substr(pos, end - pos), lowerName, serverId,
+                              clientId)) {
+      return false;
+    }
+    pos = end;
+  }
+  return true;
 }
 
 } // namespace MapEditor::UI

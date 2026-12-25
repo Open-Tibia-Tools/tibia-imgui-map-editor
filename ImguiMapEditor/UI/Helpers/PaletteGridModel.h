@@ -2,6 +2,7 @@
 
 #include "Brushes/Core/IBrush.h"
 #include "Services/AppSettings.h"
+#include "UI/Helpers/RawItemFormatting.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,11 @@
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
+}
+
+namespace MapEditor::Domain {
+class ItemDefinition;
+using ItemType = ItemDefinition;
 }
 
 namespace MapEditor::Domain::Tileset {
@@ -67,10 +73,6 @@ classifyBrushDogEarCategory(Brushes::BrushType type) noexcept;
 
 [[nodiscard]] const char *
 brushCategoryLabel(Brushes::BrushType type) noexcept;
-
-[[nodiscard]] std::string toAsciiLower(std::string_view text);
-[[nodiscard]] std::string_view
-trimAsciiWhitespace(std::string_view text) noexcept;
 
 /**
  * Precomputed presentation, sorting, and search metadata for a single brush.

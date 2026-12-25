@@ -31,14 +31,16 @@ constexpr float kMetricEpsilon = 1e-3f;
 } // namespace
 
 bool PaletteTooltipCard::CacheKey::matches(
-    const Brushes::IBrush *inBrush, const Brushes::BrushRegistry *inRegistry,
+    const Brushes::IBrush *inBrush, uint16_t inRawItemId,
+    const Brushes::BrushRegistry *inRegistry,
     const Services::ClientDataService *inClientData,
     const Services::TechnicalItemRegistry *inTechItems, size_t inClientItemCount,
     const Services::UiSpriteFactory *inSpriteFactory,
     std::string_view inSourcePalette, std::string_view inSourceTileset,
     bool inShowJumpHint, int inTileSize, float inDpiScale, float inFontSize,
     bool inIsLightTheme) const noexcept {
-  return brush == inBrush && brushRegistry == inRegistry &&
+  return brush == inBrush && rawItemId == inRawItemId &&
+         brushRegistry == inRegistry &&
          clientData == inClientData && technicalItems == inTechItems &&
          clientItemCount == inClientItemCount &&
          spriteFactory == inSpriteFactory &&
@@ -49,10 +51,14 @@ bool PaletteTooltipCard::CacheKey::matches(
          nearlyEqual(fontSize, inFontSize) && isLightTheme == inIsLightTheme;
 }
 
-bool PaletteTooltipCard::updateHover(const Brushes::IBrush *hoveredBrush,
-                                     double nowSeconds, int delayMs) noexcept {
-  if (!hoveredBrush) {
+bool PaletteTooltipCard::updateHoverTarget(const Brushes::IBrush *hoveredBrush,
+                                           uint16_t serverItemId,
+                                           double nowSeconds,
+                                           int delayMs) noexcept {
+  const uint16_t effectiveItemId = hoveredBrush ? 0u : serverItemId;
+  if (!hoveredBrush && effectiveItemId == 0) {
     hoveredBrush_ = nullptr;
+    hoveredItemId_ = 0;
     hoverStartTime_ = 0.0;
     shown_ = false;
     shownStartTime_ = 0.0;
@@ -60,8 +66,9 @@ bool PaletteTooltipCard::updateHover(const Brushes::IBrush *hoveredBrush,
     return false;
   }
 
-  if (hoveredBrush != hoveredBrush_) {
+  if (hoveredBrush != hoveredBrush_ || effectiveItemId != hoveredItemId_) {
     hoveredBrush_ = hoveredBrush;
+    hoveredItemId_ = effectiveItemId;
     hoverStartTime_ = nowSeconds;
     shown_ = false;
     shownStartTime_ = 0.0;
@@ -92,7 +99,16 @@ bool PaletteTooltipCard::updateHover(const Brushes::IBrush *hoveredBrush,
 void PaletteTooltipCard::onClick(const Brushes::IBrush *clickedBrush) noexcept {
   if (clickedBrush) {
     hoveredBrush_ = clickedBrush;
+    hoveredItemId_ = 0;
   }
+  shown_ = false;
+  shownStartTime_ = 0.0;
+  suppressedUntilLeave_ = true;
+}
+
+void PaletteTooltipCard::onClickItem(uint16_t clickedServerItemId) noexcept {
+  hoveredBrush_ = nullptr;
+  hoveredItemId_ = clickedServerItemId;
   shown_ = false;
   shownStartTime_ = 0.0;
   suppressedUntilLeave_ = true;
@@ -104,6 +120,7 @@ void PaletteTooltipCard::onListRebuilt() noexcept { reset(); }
 
 void PaletteTooltipCard::reset() noexcept {
   hoveredBrush_ = nullptr;
+  hoveredItemId_ = 0;
   hoverStartTime_ = 0.0;
   shown_ = false;
   shownStartTime_ = 0.0;
@@ -121,6 +138,7 @@ double PaletteTooltipCard::shownElapsedMs(double nowSeconds) const noexcept {
 void PaletteTooltipCard::invalidateCache() noexcept {
   cacheValid_ = false;
   cachedKey_.brush = nullptr;
+  cachedKey_.rawItemId = 0;
   cachedKey_.brushRegistry = nullptr;
   cachedKey_.clientData = nullptr;
   cachedKey_.technicalItems = nullptr;
@@ -140,15 +158,16 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
                            : nullptr;
 
   if (cacheValid_ &&
-      cachedKey_.matches(params.brush, params.brushRegistry, params.clientData,
-                         params.technicalItems, clientItemCount, spriteFactory,
-                         params.sourcePalette, params.sourceTileset,
-                         params.showJumpHint, tileSize, dpiScale, fontSize,
-                         isLightTheme)) {
+      cachedKey_.matches(params.brush, params.rawItemId, params.brushRegistry,
+                         params.clientData, params.technicalItems,
+                         clientItemCount, spriteFactory, params.sourcePalette,
+                         params.sourceTileset, params.showJumpHint, tileSize,
+                         dpiScale, fontSize, isLightTheme)) {
     return;
   }
 
   cachedKey_.brush = params.brush;
+  cachedKey_.rawItemId = params.rawItemId;
   cachedKey_.brushRegistry = params.brushRegistry;
   cachedKey_.clientData = params.clientData;
   cachedKey_.technicalItems = params.technicalItems;
@@ -171,7 +190,11 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
       .sourceTileset = params.sourceTileset,
       .showJumpHint = params.showJumpHint,
   };
-  cachedCard_ = buildTooltipCardForBrush(*params.brush, collectCtx);
+  if (params.brush) {
+    cachedCard_ = buildTooltipCardForBrush(*params.brush, collectCtx);
+  } else {
+    cachedCard_ = buildTooltipCardForRawItem(params.rawItemId, collectCtx);
+  }
 
   const float tileSizeF = static_cast<float>(tileSize);
   const TooltipLayoutOptions layoutOptions{
@@ -189,7 +212,8 @@ void PaletteTooltipCard::ensureCardAndLayoutCache(
 
 void PaletteTooltipCard::renderTooltip(
     const PaletteTooltipRenderParams &params) {
-  if (!params.brush || ImGui::GetCurrentContext() == nullptr) {
+  if ((!params.brush && params.rawItemId == 0) ||
+      ImGui::GetCurrentContext() == nullptr) {
     return;
   }
 
@@ -218,6 +242,7 @@ void PaletteTooltipCard::renderTooltip(
                         std::ceil(cachedLayout_.height)));
     const TooltipPaintContext paintCtx{
         .brush = params.brush,
+        .rawItemId = params.brush ? uint16_t{0} : params.rawItemId,
         .spriteManager = params.spriteManager,
         .clientData = params.clientData,
         .uiAnimationMode = params.uiAnimationMode,

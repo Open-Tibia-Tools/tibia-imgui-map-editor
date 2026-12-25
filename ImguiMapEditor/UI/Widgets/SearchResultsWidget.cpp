@@ -1,9 +1,8 @@
 #include "UI/Widgets/SearchResultsWidget.h"
 #include <algorithm>
-#include <cctype>
+#include <format>
 #include <ranges>
 #include <string_view>
-#include <format>
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Services/Map/MapSearchService.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -12,6 +11,8 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/StringCopy.h"
 
 namespace MapEditor::UI {
 
@@ -79,7 +80,7 @@ void SearchResultsWidget::saveState() {
     st.total_results = total_results_;
     st.selected_index = selected_index_;
     st.current_page = current_page_;
-    memcpy(st.filter_buffer, filter_buffer_, sizeof(filter_buffer_));
+    MapEditor::Utils::copyTruncate(st.filter_buffer, filter_buffer_);
     st.search_items = search_items_;
     st.search_creatures = search_creatures_;
 }
@@ -91,7 +92,7 @@ void SearchResultsWidget::loadState(const Domain::ChunkedMap* map) {
         total_results_ = it->second.total_results;
         selected_index_ = it->second.selected_index;
         current_page_ = it->second.current_page;
-        memcpy(filter_buffer_, it->second.filter_buffer, sizeof(filter_buffer_));
+        MapEditor::Utils::copyTruncate(filter_buffer_, it->second.filter_buffer);
         search_items_ = it->second.search_items;
         search_creatures_ = it->second.search_creatures;
         session_states_.erase(it);
@@ -110,20 +111,14 @@ void SearchResultsWidget::loadState(const Domain::ChunkedMap* map) {
 void SearchResultsWidget::rebuildFilter() {
     filtered_indices_.clear();
 
-    auto ci_eq = [](unsigned char a, unsigned char b) {
-        return std::tolower(a) == std::tolower(b);
-    };
-
-    size_t filter_len = strlen(filter_buffer_);
+    const std::string_view needle(filter_buffer_);
     for (size_t i = 0; i < results_.size(); ++i) {
         const auto& r = results_[i];
         if (!search_items_ && r.isItem()) continue;
         if (!search_creatures_ && r.isCreature()) continue;
-        if (filter_len) {
-            auto& dn = r.display_name;
-            auto it = std::search(dn.begin(), dn.end(),
-                filter_buffer_, filter_buffer_ + filter_len, ci_eq);
-            if (it == dn.end()) continue;
+        if (!needle.empty() &&
+            !MapEditor::Utils::containsInsensitive(r.display_name, needle)) {
+            continue;
         }
         filtered_indices_.push_back(i);
     }
@@ -152,9 +147,7 @@ void SearchResultsWidget::renderActionButtons(bool enter_pressed) {
 
     if (ImGui::Button(ICON_FA_PASTE " Paste", ImVec2(btn_w, 0))) {
         if (has_clipboard) {
-            size_t copy_len = std::min(strlen(clipboard), sizeof(search_buffer_) - 1);
-            memcpy(search_buffer_, clipboard, copy_len);
-            search_buffer_[copy_len] = '\0';
+            MapEditor::Utils::copyTruncate(search_buffer_, clipboard);
             doSearch();
         }
     }
@@ -374,7 +367,11 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
             }
         }
     } else if (result.isCreature() && sprite_manager_ && client_data_) {
-        auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature_name);
+        auto preview = Utils::GetCreaturePreview(
+            *client_data_, *sprite_manager_, result.creature_name,
+            {.kind = result.creature_is_npc
+                         ? Utils::CreaturePreviewKind::Npc
+                         : Utils::CreaturePreviewKind::Monster});
         if (preview.texture) {
             tex_id = preview.texture->id();
             tex_w = preview.width;
@@ -391,7 +388,7 @@ void SearchResultsWidget::renderResultRow(size_t result_idx, const Domain::Searc
             ImVec2(icon_min.x + sprite_size, icon_min.y + 2.0f + sprite_size),
             tex_w, tex_h);
         ImGui::GetWindowDrawList()->AddImage(
-            (void*)(intptr_t)tex_id,
+            static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
             ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y));
     }
 
@@ -433,8 +430,12 @@ void SearchResultsWidget::renderPreview(const Domain::Search::MapSearchResult& r
             }
         }
     } else if (result.isCreature() && sprite_manager_ && client_data_) {
-        auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature_name);
-        if (preview && preview.texture) {
+        auto preview = Utils::GetCreaturePreview(
+            *client_data_, *sprite_manager_, result.creature_name,
+            {.kind = result.creature_is_npc
+                         ? Utils::CreaturePreviewKind::Npc
+                         : Utils::CreaturePreviewKind::Monster});
+        if (preview.texture) {
             tex_id = preview.texture->id();
             tex_w = preview.width;
             tex_h = preview.height;
@@ -448,7 +449,7 @@ void SearchResultsWidget::renderPreview(const Domain::Search::MapSearchResult& r
         const auto fit = Utils::FitSpriteInSlot(
             pmin, ImVec2(pmin.x + box_size, pmin.y + box_size), tex_w, tex_h);
         ImGui::GetWindowDrawList()->AddImage(
-            (void*)(intptr_t)tex_id,
+            static_cast<ImTextureID>(static_cast<uintptr_t>(tex_id)),
             ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y));
     } else {
         ImGui::Dummy(ImVec2(32, 32));

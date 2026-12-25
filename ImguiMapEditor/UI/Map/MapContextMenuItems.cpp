@@ -82,13 +82,10 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
   }
 
   if (can_rotate && ImGui::MenuItem(ICON_FA_ROTATE_RIGHT " Rotate Item")) {
-    if (rotate_item_callback_ &&
-        rotate_item_callback_(position_, selected_item)) {
-      if (session) {
-        session->setModified(true);
-      }
-    } else if (mutable_selected_item && selected_type &&
-               selected_type->rotateTo != 0) {
+    const bool rotated =
+        rotate_item_callback_ && rotate_item_callback_(position_, selected_item);
+    if (!rotated && mutable_selected_item && selected_type &&
+        selected_type->rotateTo != 0) {
       mutable_selected_item->setServerId(selected_type->rotateTo);
       if (session && session->getMap()) {
         if (auto *tile = session->getMap()->getTile(position_)) {
@@ -101,6 +98,11 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
     }
   }
 
+  if (has_creature && rotate_creature_callback_ &&
+      ImGui::MenuItem(ICON_FA_ROTATE_RIGHT " Rotate Creature")) {
+    rotate_creature_callback_(position_);
+  }
+
   const char *doorActionLabel = ICON_FA_DOOR_OPEN " Switch Door";
   if (door_state.has_value()) {
     doorActionLabel = *door_state ? ICON_FA_DOOR_CLOSED " Close Door"
@@ -108,12 +110,8 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
   }
 
   if (ImGui::MenuItem(doorActionLabel, nullptr, false, can_switch_door)) {
-    if (switch_door_callback_ &&
-        switch_door_callback_(position_, selected_item)) {
-      if (session) {
-        session->setModified(true);
-      }
-    } else {
+    if (!switch_door_callback_ ||
+        !switch_door_callback_(position_, selected_item)) {
       Presentation::showWarning("Item is not a door", 2500);
     }
   }

@@ -32,6 +32,7 @@ namespace MapEditor::UI {
  */
 struct PaletteTooltipRenderParams {
   const Brushes::IBrush *brush = nullptr;
+  uint16_t rawItemId = 0;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
   Services::ClientDataService *clientData = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;
@@ -53,19 +54,19 @@ struct PaletteTooltipRenderParams {
 class PaletteTooltipCard {
 public:
   /**
-   * Updates hover tracking for the currently hovered brush.
-   * Returns true once `hoveredBrush != nullptr` has been hovered for at least
-   * `delayMs` milliseconds (immediately when `delayMs <= 0`), unless suppressed
-   * by a click until the cursor moves to a different brush or leaves.
+   * Unified hover delay tracker for either a brush pointer or a raw server item
+   * ID (zero BrushRegistry mutation on hover).
    */
-  [[nodiscard]] bool updateHover(const Brushes::IBrush *hoveredBrush,
-                                 double nowSeconds, int delayMs) noexcept;
+  [[nodiscard]] bool updateHoverTarget(const Brushes::IBrush *hoveredBrush,
+                                       uint16_t serverItemId, double nowSeconds,
+                                       int delayMs) noexcept;
 
   /**
    * Hides the active tooltip and suppresses re-showing until the cursor leaves
    * the clicked brush or moves onto a different brush.
    */
   void onClick(const Brushes::IBrush *clickedBrush = nullptr) noexcept;
+  void onClickItem(uint16_t clickedServerItemId) noexcept;
 
   /**
    * Dismisses the tooltip on mouse wheel scroll and invalidates cached data.
@@ -104,6 +105,7 @@ public:
 private:
   struct CacheKey {
     const Brushes::IBrush *brush = nullptr;
+    uint16_t rawItemId = 0;
     const Brushes::BrushRegistry *brushRegistry = nullptr;
     const Services::ClientDataService *clientData = nullptr;
     const Services::TechnicalItemRegistry *technicalItems = nullptr;
@@ -118,6 +120,7 @@ private:
     bool isLightTheme = false;
 
     [[nodiscard]] bool matches(const Brushes::IBrush *inBrush,
+                               uint16_t inRawItemId,
                                const Brushes::BrushRegistry *inRegistry,
                                const Services::ClientDataService *inClientData,
                                const Services::TechnicalItemRegistry *inTechItems,
@@ -136,6 +139,7 @@ private:
                                 bool isLightTheme);
 
   const Brushes::IBrush *hoveredBrush_ = nullptr;
+  uint16_t hoveredItemId_ = 0;
   double hoverStartTime_ = 0.0;
   bool shown_ = false;
   double shownStartTime_ = 0.0;

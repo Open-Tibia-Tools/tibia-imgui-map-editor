@@ -5,9 +5,6 @@
 
 namespace MapEditor::AppLogic {
 
-// Static session ID counter
-static Rendering::RenderingManager::SessionID s_next_session_id = 1;
-
 MapTabManager::MapTabManager() : clipboard_(copybuffer_) {}
 
 MapTabManager::~MapTabManager() {
@@ -31,7 +28,7 @@ int MapTabManager::openMap(std::unique_ptr<Domain::ChunkedMap> map,
   }
 
   // 2. Generate Session ID
-  auto session_id = s_next_session_id++;
+  auto session_id = next_session_id_++;
 
   // 3. Create Render State (Presentation)
   if (rendering_manager_) {
@@ -101,9 +98,9 @@ void MapTabManager::closeTab(int index) {
 
   active_index_ = new_active;
 
-  // Call callback with adjusted indices (skip saving if we closed the active
-  // tab)
-  if (on_tab_changed_) {
+  // Fire callback only when the active tab changed (or no tabs remain).
+  // Closing a background tab must not clobber the active tab's live state.
+  if (on_tab_changed_ && (index == old_active || sessions_.empty())) {
     on_tab_changed_(-1, active_index_); // -1 means don't try to save old state
   }
 }
@@ -164,8 +161,9 @@ std::unique_ptr<EditorSession> MapTabManager::extractSession(int index) {
   sessions_.erase(sessions_.begin() + index);
   active_index_ = new_active;
 
-  // Fire callback
-  if (on_tab_changed_) {
+  // Fire callback only when the active tab changed (or no tabs remain).
+  // Closing a background tab must not clobber the active tab's live state.
+  if (on_tab_changed_ && (index == old_active || sessions_.empty())) {
     on_tab_changed_(-1, active_index_);
   }
 

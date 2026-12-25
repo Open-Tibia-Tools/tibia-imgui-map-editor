@@ -2,12 +2,11 @@
 #include "IO/Otbm/OtbmReader.h"
 #include "Services/ClientSignatureDetector.h"
 #include "Services/StoragePaths.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <format>
 #include <iomanip>
-#include <nfd.hpp>
 #include <spdlog/spdlog.h>
 #include <sstream>
 #include <system_error>
@@ -180,7 +179,7 @@ void StartupController::refreshRecentMapsCache() {
   cached_recent_maps_.reserve(recent_files.size());
 
   for (const auto &file_path : recent_files) {
-    std::filesystem::path path(file_path);
+    std::filesystem::path path = Utils::toUtf8Path(file_path);
 
     UI::RecentMapEntry entry;
     entry.path = path;
@@ -188,10 +187,11 @@ void StartupController::refreshRecentMapsCache() {
     std::error_code ec;
     auto status = std::filesystem::status(path, ec);
     const bool is_directory = !ec && std::filesystem::is_directory(status);
+    const std::string filename_utf8 = Utils::fromUtf8Path(path.filename());
     if (is_directory) {
-      entry.filename = std::format("..\\{}\\sec", path.filename().string());
+      entry.filename = std::format("..\\{}\\sec", filename_utf8);
     } else {
-      entry.filename = path.filename().string();
+      entry.filename = filename_utf8;
     }
     entry.exists = !ec && std::filesystem::exists(status);
 
@@ -245,7 +245,7 @@ UI::SelectedMapInfo StartupController::buildSelectedMapInfo(
     const std::filesystem::path &path, const IO::OtbmResult &otbm_result,
     const Services::ClientVersionRegistry &registry) {
   UI::SelectedMapInfo map_info;
-  map_info.name = path.stem().string();
+  map_info.name = Utils::fromUtf8Path(path.stem());
   if (!otbm_result.success) {
     map_info.valid = false;
     map_info.description = otbm_result.error;
@@ -298,13 +298,13 @@ UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
     UI::SelectedMapInfo info;
-    info.name = path.filename().string();
+    info.name = Utils::fromUtf8Path(path.filename());
     info.description = "Selected map file is missing on disk.";
     return info;
   }
   if (std::filesystem::is_directory(path, ec)) {
     UI::SelectedMapInfo info;
-    info.name = std::format("..\\{}\\sec", path.filename().string());
+    info.name = std::format("..\\{}\\sec", Utils::fromUtf8Path(path.filename()));
     info.description = ".SEC map file folder.";
     info.is_sec = true;
     info.valid = true;
@@ -315,7 +315,7 @@ UI::SelectedMapInfo StartupController::peekSelectedMapInfo(
 
 void StartupController::handleMapSelection(const std::filesystem::path &path,
                                            int index) {
-  spdlog::info("Map selected: {}", path.string());
+  spdlog::info("Map selected: {}", Utils::fromUtf8Path(path));
 
   selected_map_path_ = path;
   dialog_.setSelectedIndex(index);
@@ -326,7 +326,7 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
     UI::SelectedMapInfo missing_info;
-    missing_info.name = path.filename().string();
+    missing_info.name = Utils::fromUtf8Path(path.filename());
     missing_info.valid = false;
     missing_info.description = "Selected map file is missing on disk.";
     dialog_.setSelectedMapMissing(true);
@@ -368,7 +368,7 @@ void StartupController::handleMapSelection(const std::filesystem::path &path,
 
 void StartupController::handleClientAutoMatch(
     const std::filesystem::path &map_path) {
-  spdlog::info("Attempting client auto-match for: {}", map_path.string());
+  spdlog::info("Attempting client auto-match for: {}", Utils::fromUtf8Path(map_path));
 
   const Domain::ClientVersion *matched_version = nullptr;
   matched_client_index_ = 0;

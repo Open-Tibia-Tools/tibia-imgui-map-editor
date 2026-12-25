@@ -19,10 +19,6 @@ namespace MapEditor::AppLogic {
 class EditorSession;
 }
 
-namespace MapEditor::Rendering {
-class MapRenderer;
-}
-
 namespace MapEditor::Services {
 class ClientDataService;
 class SpriteManager;
@@ -38,6 +34,10 @@ class PaletteWindowManager;
 
 namespace MapEditor::Brushes {
 class BrushController;
+}
+
+namespace MapEditor::Core {
+class ICanvasModeService;
 }
 
 namespace MapEditor::Presentation {
@@ -57,6 +57,7 @@ public:
         on_search_map_loaded;
     std::function<void(const Domain::ChunkedMap *)> on_search_forget_map;
     std::function<void()> on_search_cancel;
+    std::function<void()> on_close_properties_dialogs;
   };
 
   WorkspaceController(UI::MapPanel &map_panel,
@@ -64,6 +65,7 @@ public:
                       UI::BrowseTileWindow &browse_tile_window,
                       UI::PaletteWindowManager *palette_window_manager,
                       Brushes::BrushController &brush_controller,
+                      Core::ICanvasModeService &mode_service,
                       SessionHooks hooks);
 
   /**
@@ -91,6 +93,7 @@ private:
   UI::BrowseTileWindow &browse_tile_window_;
   UI::PaletteWindowManager *palette_window_manager_ = nullptr;
   Brushes::BrushController &brush_controller_;
+  Core::ICanvasModeService &mode_service_;
   SessionHooks hooks_;
   const Domain::ChunkedMap* current_map_ = nullptr;
 };

@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -32,6 +34,11 @@ namespace UI {
 class PreferencesDialog {
 public:
   enum class Result { None, Closed };
+
+  PreferencesDialog();
+  ~PreferencesDialog();
+  PreferencesDialog(const PreferencesDialog &) = delete;
+  PreferencesDialog &operator=(const PreferencesDialog &) = delete;
 
   void show();
   Result render();
@@ -140,8 +147,10 @@ private:
   std::string secondary_error_;
 
   // Hotkey editing state
+  struct HotkeyEditorState;
   Services::HotkeyRegistry *hotkey_registry_ = nullptr;
   bool hotkeys_dirty_ = false;
+  std::unique_ptr<HotkeyEditorState> hotkey_editor_state_;
 
   // OTBM settings
   Services::OtbmSettings *otbm_settings_ = nullptr;

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 #include <optional>
-#include <string>
+#include <string_view>
 
 namespace MapEditor::Services {
 class SpriteManager;
@@ -50,19 +50,32 @@ struct CreaturePreviewResult {
   operator bool() const { return texture != nullptr; }
 };
 
+enum class CreaturePreviewKind : uint8_t {
+  Monster = 0,
+  Npc = 1,
+  Any = 2,
+};
+
+struct CreaturePreviewOptions {
+  CreaturePreviewKind kind = CreaturePreviewKind::Any;
+  bool animate = false;
+  int64_t elapsed_ms = 0;
+};
+
 // Retrieves a preview texture and size for a creature by name.
-CreaturePreviewResult GetCreaturePreview(Services::ClientDataService &clientData,
-                                         Services::SpriteManager &spriteManager,
-                                         const std::string &name,
-                                         bool animate = false,
-                                         int64_t elapsed_ms = 0);
+// Kind lookup is strict for Monster/Npc and kind-agnostic only for Any.
+[[nodiscard]] CreaturePreviewResult
+GetCreaturePreview(Services::ClientDataService &clientData,
+                   Services::SpriteManager &spriteManager,
+                   std::string_view name,
+                   CreaturePreviewOptions options = {});
 
 // Retrieves a preview texture and size for a creature by outfit.
-CreaturePreviewResult GetCreaturePreview(Services::ClientDataService &clientData,
-                                         Services::SpriteManager &spriteManager,
-                                         const Domain::Outfit &outfit,
-                                         bool animate = false,
-                                         int64_t elapsed_ms = 0);
+[[nodiscard]] CreaturePreviewResult
+GetCreaturePreview(Services::ClientDataService &clientData,
+                   Services::SpriteManager &spriteManager,
+                   const Domain::Outfit &outfit,
+                   CreaturePreviewOptions options = {});
 
 // Renders a preview texture inside a rounded card with aspect-ratio preservation.
 bool RenderPreviewCard(Rendering::Texture *texture, float size,

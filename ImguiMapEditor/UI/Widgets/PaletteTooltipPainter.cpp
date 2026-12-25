@@ -236,6 +236,19 @@ void renderHeaderVisual(ImDrawList *dl, const ImVec2 &origin, const TooltipCardD
       ScopedDrawClipRect clip(dl, sx, sy, sw, sh);
       drawCenteredText(dl, sx, sy, sw, sh, p.countText, preview.fallbackLabel);
     }
+    return;
+  }
+  if (ctx.rawItemId != 0) {
+    std::array<char, 16> idBuf{};
+    if (auto [ptr, ec] = std::to_chars(idBuf.data(), idBuf.data() + idBuf.size(),
+                                       ctx.rawItemId);
+        ec == std::errc{}) {
+      ScopedTooltipFont smallFont(tagFontSize);
+      ScopedDrawClipRect clip(dl, sx, sy, sw, sh);
+      drawCenteredText(
+          dl, sx, sy, sw, sh, p.countText,
+          std::string_view(idBuf.data(), static_cast<size_t>(ptr - idBuf.data())));
+    }
   }
 }
 

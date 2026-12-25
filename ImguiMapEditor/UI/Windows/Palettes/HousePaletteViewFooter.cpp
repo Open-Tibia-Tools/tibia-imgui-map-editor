@@ -3,6 +3,7 @@
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
@@ -135,7 +136,8 @@ void HousePaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
                             SemanticColors::AccentButtonText(accent));
       pushed = 3;
     }
-    ImGui::BeginDisabled(!hasHouse || !ctx.brushController);
+    ImGui::BeginDisabled(!hasHouse || !ctx.brushController ||
+                         !ctx.modeCoordinator);
     if (ImGui::Button(label, ImVec2(row2BtnW, 0))) {
       selectHouse(ctx, selectedHouseId_, true, exitMode);
     }
@@ -195,17 +197,23 @@ void HousePaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     }
     if (ctx.brushController) {
       bool resetBrush = false;
+      bool wasSelected = false;
+      const auto *selected = ctx.brushController->getSelectedBrush();
       if (auto *hb = ctx.brushController->getHouseBrush();
           hb && hb->getHouseId() == delId) {
         hb->setHouseId(0);
         resetBrush = true;
+        wasSelected = wasSelected || (selected == hb);
       }
       if (auto *heb = ctx.brushController->getHouseExitBrush();
           heb && heb->getHouseId() == delId) {
         heb->setHouseId(0);
         resetBrush = true;
+        wasSelected = wasSelected || (selected == heb);
       }
-      if (resetBrush) {
+      if (wasSelected && ctx.modeCoordinator) {
+        ctx.modeCoordinator->forgetSelectedBrush();
+      } else if (resetBrush) {
         ctx.brushController->invalidatePreview();
       }
     }

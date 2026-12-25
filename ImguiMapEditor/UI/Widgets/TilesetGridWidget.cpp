@@ -4,6 +4,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/RawBrush.h"
+#include "Core/ICanvasModeService.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Tileset/Tileset.h"
 #include "Domain/Tileset/TilesetEntry.h"
@@ -11,6 +12,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -148,7 +150,7 @@ float TilesetGridWidget::getIconSize() const {
 }
 
 bool TilesetGridWidget::hasActiveFilter() const noexcept {
-  return !trimAsciiWhitespace(filterBuffer_).empty();
+  return !MapEditor::Utils::trimAsciiWhitespace(filterBuffer_).empty();
 }
 
 bool TilesetGridWidget::isGlobalFilterActive() const noexcept {
@@ -201,7 +203,7 @@ PaletteGridInputs TilesetGridWidget::buildModelInputs() const noexcept {
   const bool filterAll =
       localFilterAll_ ? *localFilterAll_ : settings.paletteFilterAll;
   const bool globalSearch =
-      filterAll && !trimAsciiWhitespace(filterView).empty() &&
+      filterAll && !MapEditor::Utils::trimAsciiWhitespace(filterView).empty() &&
       !crossPaletteBrushes_.empty();
 
   return PaletteGridInputs{
@@ -270,8 +272,9 @@ void TilesetGridWidget::activateBrush(const Brushes::IBrush *brush) {
   }
   selectedBrush_ = brush;
   syncedActiveBrush_ = brush;
-  if (brushController_) {
-    brushController_->setBrush(const_cast<Brushes::IBrush *>(brush));
+  if (modeCoordinator_) {
+    modeCoordinator_->activateBrush(brush,
+                                    Core::BrushActivationReason::UserPick);
   }
   if (onBrushSelected_) {
     const auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush);

@@ -55,6 +55,7 @@ private:
   std::string selectedName_;
   std::string pendingDeleteName_;
   Brushes::BrushController *lastBrushController_ = nullptr;
+  Core::ICanvasModeService *lastModeCoordinator_ = nullptr;
 
   bool shouldOpenNameModal_ = false;
   bool nameModalOpen_ = false;

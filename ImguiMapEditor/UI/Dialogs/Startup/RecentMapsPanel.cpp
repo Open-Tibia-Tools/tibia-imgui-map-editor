@@ -1,9 +1,9 @@
 #include "RecentMapsPanel.h"
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/Startup/StartupUiHelpers.h"
+#include "Utils/AsciiStringUtils.h"
 #include <IconsFontAwesome6.h>
 #include <algorithm>
-#include <cctype>
 #include <cstring>
 #include <format>
 #include <imgui.h>
@@ -12,18 +12,6 @@ namespace MapEditor {
 namespace UI {
 
 namespace SC = SemanticColors;
-
-namespace {
-
-std::string toLowerCopy(std::string_view s) {
-  std::string out(s);
-  for (char &c : out) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
-  return out;
-}
-
-} // namespace
 
 void RecentMapsPanel::setFilterText(std::string_view text) {
   const size_t n = std::min(text.size(), sizeof(filter_buf_) - 1);
@@ -38,9 +26,8 @@ bool RecentMapsPanel::matchesFilter(const RecentMapEntry &entry,
   if (query.empty()) {
     return true;
   }
-  const std::string q = toLowerCopy(query);
-  return toLowerCopy(entry.filename).find(q) != std::string::npos ||
-         toLowerCopy(entry.path.string()).find(q) != std::string::npos;
+  return MapEditor::Utils::containsInsensitive(entry.filename, query) ||
+         MapEditor::Utils::containsInsensitive(entry.path.string(), query);
 }
 
 std::vector<size_t>

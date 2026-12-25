@@ -12,14 +12,15 @@ class IngameBoxWindow;
 }
 namespace Services {
 class HotkeyRegistry;
-class BookmarkSlotService;
-class ConfigService;
 }
 namespace Brushes {
 class BrushController;
 }
 namespace Domain {
 struct SelectionSettings;
+}
+namespace Core {
+class ICanvasModeService;
 }
 namespace AppLogic {
 class MapTabManager;
@@ -68,21 +69,17 @@ public:
     void setBrushController(Brushes::BrushController* brush_controller) {
         brush_controller_ = brush_controller;
     }
+    void setModeCoordinator(Core::ICanvasModeService* mode_coordinator) {
+        mode_coordinator_ = mode_coordinator;
+    }
     void setSelectionSettings(Domain::SelectionSettings* selection_settings) {
         selection_settings_ = selection_settings;
-    }
-    void setBookmarkSlotService(Services::BookmarkSlotService* slots,
-                                Services::ConfigService* config = nullptr) {
-        bookmark_slots_ = slots;
-        config_service_ = config;
     }
     
 private:
     void handleAction(const std::string& action);
     bool handleBrushAction(std::string_view action);
     bool handleRotationOrVariation(bool backwards);
-    bool handleBookmarkStore(size_t slot);
-    bool handleBookmarkRecall(size_t slot);
     
     Services::HotkeyRegistry& registry_;
     Services::ViewSettings& view_settings_;
@@ -90,9 +87,8 @@ private:
     UI::IngameBoxWindow& ingame_box_;
     MapTabManager& tab_manager_;
     Brushes::BrushController* brush_controller_ = nullptr;
+    Core::ICanvasModeService* mode_coordinator_ = nullptr;
     Domain::SelectionSettings* selection_settings_ = nullptr;
-    Services::BookmarkSlotService* bookmark_slots_ = nullptr;
-    Services::ConfigService* config_service_ = nullptr;
     
     ActionCallback on_save_;
     ActionCallback on_quick_search_;

@@ -55,6 +55,9 @@ bool renderPresetIconButton(const char *id, const UI::IconTextureCache *cache,
 } // namespace
 
 void BrushSettingsPanel::renderSize() {
+  if (!controller_ || !service_) {
+    return;
+  }
   const auto *activeBrush = controller_->getCurrentBrush();
   if (!BrushToolOptionsModel::hasBrushSizeControls(activeBrush)) {
     return;

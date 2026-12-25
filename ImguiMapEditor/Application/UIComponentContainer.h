@@ -59,7 +59,7 @@ struct UIComponentContainer {
   std::unique_ptr<Presentation::MainWindow> main_window;
   std::unique_ptr<Presentation::WorkspaceController> workspace_controller;
 
-  // Phase 7 Refactor: Windows moved from Application
+  // Dockable tool windows & registries
   std::unique_ptr<UI::IngameBoxWindow> ingame_box_window;
   std::unique_ptr<UI::MinimapWindow> minimap_window;
   std::unique_ptr<UI::BrowseTileWindow> browse_tile_window;

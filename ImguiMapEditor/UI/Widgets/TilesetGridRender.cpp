@@ -452,8 +452,8 @@ void TilesetGridWidget::renderBrushGrid() {
 
   if (settings.paletteTooltipEnabled) {
     const double nowSeconds = ImGui::GetTime();
-    if (tooltipCard_.updateHover(hoveredBrush, nowSeconds,
-                                 settings.paletteTooltipDelayMs) &&
+    if (tooltipCard_.updateHoverTarget(hoveredBrush, 0, nowSeconds,
+                                       settings.paletteTooltipDelayMs) &&
         hoveredEntryThisFrame != nullptr) {
       const bool showSourceContext =
           model_.isFiltering() || model_.isFilterAll();

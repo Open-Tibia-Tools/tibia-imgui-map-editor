@@ -3,24 +3,21 @@
 #include "Domain/Tile.h"
 #include "IO/HouseXmlReader.h"
 #include "IO/MapFormatDetector.h"
-#include "IO/Otbm/OtbmReader.h"
 #include "IO/SidecarPathUtils.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/WaypointXmlReader.h"
 #include "IO/Zones/ZoneCodecRegistry.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <format>
 #include <initializer_list>
-#include <pugixml.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
-#include <unordered_set>
 #include <vector>
 
 namespace MapEditor {
-namespace Services {
+namespace AppLogic {
 
 namespace {
 
@@ -47,7 +44,7 @@ ResolvedSidecar resolveSidecar(const std::filesystem::path &dir,
       spdlog::warn("{}", msg);
       warnings.push_back(msg);
     } else {
-      const auto cand = dir / IO::toUtf8Path(header_file);
+      const auto cand = dir / Utils::toUtf8Path(header_file);
       if (fileExists(cand)) {
         return {cand, header_file, false};
       }
@@ -57,7 +54,7 @@ ResolvedSidecar resolveSidecar(const std::filesystem::path &dir,
     if (!IO::isSafeSidecarPath(fb)) {
       continue;
     }
-    const auto cand = dir / IO::toUtf8Path(fb);
+    const auto cand = dir / Utils::toUtf8Path(fb);
     if (fileExists(cand)) {
       return {cand, fb, true};
     }
@@ -65,185 +62,180 @@ ResolvedSidecar resolveSidecar(const std::filesystem::path &dir,
   return {};
 }
 
-std::string toLowerCopy(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return s;
-}
-
-bool npcSidecarHasEntries(const std::filesystem::path &path) {
-  if (!fileExists(path)) {
-    return false;
-  }
-  pugi::xml_document doc;
-  if (!doc.load_file(path.c_str())) {
-    return false;
-  }
-  const pugi::xml_node root =
-      doc.child("npcs") ? doc.child("npcs") : doc.child("spawns");
-  if (!root) {
-    return false;
-  }
-  for (pugi::xml_node spawnNode : root.children()) {
-    for (pugi::xml_node child : spawnNode.children()) {
-      if (child.type() == pugi::node_element) {
-        return true;
+void stampSidecarCreatureOutfits(Domain::ChunkedMap &map,
+                                 Services::ClientDataService &client_data) {
+  // Synthesize placeholder CreatureTypes for creatures referenced by sidecars
+  // that are absent from the loaded creature XML definitions, and stamp
+  // resolved outfits using (name, is_npc) so colliding NPCs render accurately.
+  map.forEachTileMutable([&client_data](Domain::Tile *tile) {
+    auto *c = tile ? tile->getCreature() : nullptr;
+    if (!c) {
+      return;
+    }
+    const Domain::CreatureType *ct =
+        client_data.getCreatureType(c->name, c->is_npc);
+    if (!ct) {
+      ct = client_data.addMissingCreatureType(c->name, c->is_npc);
+    }
+    if (ct && c->outfit.lookType == 0 && c->outfit.lookItem == 0) {
+      c->setOutfit(ct->outfit);
+    }
+    for (const auto &alt : c->alternatives) {
+      if (!client_data.getCreatureType(alt.name, false)) {
+        client_data.addMissingCreatureType(alt.name, false);
       }
     }
-  }
-  return false;
+  });
 }
 
-} // namespace
+int loadSplitSpawnSidecars(const std::filesystem::path &dir,
+                           const std::string &stem,
+                           Domain::ChunkedMap &map,
+                           std::vector<std::string> &warnings) {
+  // Resolve ExtSpawnFile fallback for monster_file. Standard -monster.xml +
+  // -npc.xml loads monsters first (RME Redux order). Hybrid -spawn.xml +
+  // -npc.xml reads -npc.xml once first so an empty -npc.xml does not drop
+  // NPCs embedded in -spawn.xml without double-parsing; when -npc.xml has
+  // NPCs (npcs_loaded > 0), it is authoritative and -spawn.xml loads
+  // MonstersOnly so legacy NPCs in -spawn.xml are ignored.
+  const std::string &configured_spawn =
+      !map.getMonsterFile().empty() ? map.getMonsterFile() : map.getSpawnFile();
+  const auto spawn_res = resolveSidecar(
+      dir, configured_spawn,
+      {stem + "-monster.xml", stem + "-spawn.xml", stem + "-spawns.xml"},
+      warnings, "spawn/monster");
+  const auto npc_res =
+      resolveSidecar(dir, map.getNpcFile(), {stem + "-npc.xml"}, warnings, "NPC");
 
-void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
-                                     Domain::ChunkedMap &map,
-                                     std::vector<std::string> &warnings) {
-  const std::filesystem::path dir = otbm_path.parent_path();
-  const std::string stem = IO::fromUtf8Path(otbm_path.stem());
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default_codecs =
-      zone_codecs_ ? nullptr
-                   : std::make_unique<IO::ZoneCodecRegistry>(
-                         IO::ZoneCodecRegistry::createDefault());
-  const IO::ZoneCodecRegistry &effective_codecs =
-      zone_codecs_ ? *zone_codecs_ : *owned_default_codecs;
-
-  IO::SpawnProbeInput spawn_probe;
-  spawn_probe.otbm_path = otbm_path;
-  spawn_probe.stem = stem;
-  spawn_probe.otbm_version = map.getVersion().otbm_version;
-  spawn_probe.header_spawn_file = map.getSpawnFile();
-  spawn_probe.header_monster_file = map.getMonsterFile();
-  spawn_probe.header_npc_file = map.getNpcFile();
-  spawn_probe.has_ext_spawn_npc_file = last_has_ext_spawn_npc_file_;
-  const Domain::SpawnStorageMode detected_spawn_mode =
-      IO::MapFormatDetector::detectSpawnMode(spawn_probe);
-  const bool split_spawns =
-      (detected_spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc);
+  const bool monster_named =
+      !spawn_res.path.empty() &&
+      Utils::endsWithInsensitive(Utils::fromUtf8Path(spawn_res.path.filename()),
+                                 "-monster.xml");
 
   int monsters_loaded = 0;
   int npcs_loaded = 0;
 
-  if (!split_spawns) {
-    // Unified spawn storage: load combined spawn XML only and ignore stale npc_file.
-    const auto spawn_res = resolveSidecar(
-        dir, map.getSpawnFile(), {stem + "-spawn.xml", stem + "-spawns.xml"},
-        warnings, "spawn");
-    if (!spawn_res.path.empty()) {
-      if (spawn_res.used_fallback && map.getSpawnFile().empty()) {
-        map.setSpawnFile(spawn_res.relative_name);
-      }
-      const auto res =
-          IO::SpawnXmlReader::read(spawn_res.path, map, IO::SpawnKindFilter::All);
-      if (!res.success) {
-        const std::string msg =
-            std::format("Failed to load spawn XML '{}': {}",
-                        IO::fromUtf8Path(spawn_res.path), res.error);
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-      } else {
-        monsters_loaded = res.creatures_loaded;
-      }
+  auto loadNpcSidecar = [&]() {
+    if (npc_res.path.empty()) {
+      return;
     }
+    if (npc_res.used_fallback && map.getNpcFile().empty()) {
+      map.setNpcFile(npc_res.relative_name);
+    }
+    const auto res =
+        IO::SpawnXmlReader::read(npc_res.path, map, IO::SpawnKindFilter::NpcsOnly);
+    if (!res.success) {
+      const std::string msg = std::format("Failed to load NPC XML '{}': {}",
+                                          Utils::fromUtf8Path(npc_res.path), res.error);
+      spdlog::warn("{}", msg);
+      warnings.push_back(msg);
+    } else {
+      npcs_loaded = res.creatures_loaded;
+    }
+  };
+
+  auto loadSpawnSidecar = [&](IO::SpawnKindFilter filter) {
+    if (spawn_res.path.empty()) {
+      return;
+    }
+    if (map.getMonsterFile().empty() &&
+        (monster_named || !spawn_res.used_fallback)) {
+      map.setMonsterFile(spawn_res.relative_name);
+    } else if (spawn_res.used_fallback && !monster_named &&
+               map.getSpawnFile().empty()) {
+      map.setSpawnFile(spawn_res.relative_name);
+    }
+    const auto res = IO::SpawnXmlReader::read(spawn_res.path, map, filter);
+    if (!res.success) {
+      const std::string msg =
+          std::format("Failed to load spawn/monster XML '{}': {}",
+                      Utils::fromUtf8Path(spawn_res.path), res.error);
+      spdlog::warn("{}", msg);
+      warnings.push_back(msg);
+    } else {
+      monsters_loaded = res.creatures_loaded;
+    }
+  };
+
+  if (monster_named || npc_res.path.empty()) {
+    loadSpawnSidecar(monster_named ? IO::SpawnKindFilter::MonstersOnly
+                                   : IO::SpawnKindFilter::All);
+    loadNpcSidecar();
   } else {
-    // Split spawn storage: resolve ExtSpawnFile fallback for monster_file, then
-    // load monster/spawn XML BEFORE NPC XML (matching RME Redux load order).
-    const std::string &configured_spawn =
-        !map.getMonsterFile().empty() ? map.getMonsterFile() : map.getSpawnFile();
-    const auto spawn_res = resolveSidecar(
-        dir, configured_spawn,
-        {stem + "-monster.xml", stem + "-spawn.xml", stem + "-spawns.xml"},
-        warnings, "spawn/monster");
-    const auto npc_res =
-        resolveSidecar(dir, map.getNpcFile(), {stem + "-npc.xml"}, warnings, "NPC");
-
-    const bool monster_named =
-        !spawn_res.path.empty() &&
-        toLowerCopy(IO::fromUtf8Path(spawn_res.path.filename())).ends_with("-monster.xml");
-    const bool npc_has_entries =
-        !npc_res.path.empty() && npcSidecarHasEntries(npc_res.path);
-
-    if (!spawn_res.path.empty()) {
-      if (map.getMonsterFile().empty() &&
-          (monster_named || !spawn_res.used_fallback)) {
-        map.setMonsterFile(spawn_res.relative_name);
-      } else if (spawn_res.used_fallback && !monster_named &&
-                 map.getSpawnFile().empty()) {
-        map.setSpawnFile(spawn_res.relative_name);
-      }
-
-      // Do not drop NPCs from a combined -spawn.xml when -npc.xml exists empty.
-      const auto filter = (monster_named || npc_has_entries)
-                              ? IO::SpawnKindFilter::MonstersOnly
-                              : IO::SpawnKindFilter::All;
-      const auto res = IO::SpawnXmlReader::read(spawn_res.path, map, filter);
-      if (!res.success) {
-        const std::string msg =
-            std::format("Failed to load spawn/monster XML '{}': {}",
-                        IO::fromUtf8Path(spawn_res.path), res.error);
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-      } else {
-        monsters_loaded = res.creatures_loaded;
-      }
-    }
-
-    if (!npc_res.path.empty()) {
-      if (npc_res.used_fallback && map.getNpcFile().empty()) {
-        map.setNpcFile(npc_res.relative_name);
-      }
-      const auto res =
-          IO::SpawnXmlReader::read(npc_res.path, map, IO::SpawnKindFilter::NpcsOnly);
-      if (!res.success) {
-        const std::string msg = std::format("Failed to load NPC XML '{}': {}",
-                                            IO::fromUtf8Path(npc_res.path), res.error);
-        spdlog::warn("{}", msg);
-        warnings.push_back(msg);
-      } else {
-        npcs_loaded = res.creatures_loaded;
-      }
-    }
+    loadNpcSidecar();
+    loadSpawnSidecar(npcs_loaded > 0 ? IO::SpawnKindFilter::MonstersOnly
+                                     : IO::SpawnKindFilter::All);
   }
 
-  // Synthesize placeholder CreatureTypes for creatures referenced by sidecars
-  // that are absent from the loaded creature XML definitions.
-  if (client_data_service_ && (npcs_loaded > 0 || monsters_loaded > 0)) {
-    map.forEachTile([this](const Domain::Tile *tile) {
-      const auto *c = tile ? tile->getCreature() : nullptr;
-      if (!c) {
-        return;
-      }
-      if (!client_data_service_->getCreatureType(c->name, c->is_npc)) {
-        client_data_service_->addMissingCreatureType(c->name, c->is_npc);
-      }
-      for (const auto &alt : c->alternatives) {
-        if (!client_data_service_->getCreatureType(alt.name, false)) {
-          client_data_service_->addMissingCreatureType(alt.name, false);
-        }
-      }
-    });
+  return monsters_loaded + npcs_loaded;
+}
+
+} // namespace
+
+int MapLoadingService::loadSpawnSidecars(const std::filesystem::path &dir,
+                                         const std::string &stem,
+                                         Domain::ChunkedMap &map,
+                                         Domain::SpawnStorageMode spawn_mode,
+                                         std::vector<std::string> &warnings) {
+  if (spawn_mode == Domain::SpawnStorageMode::SplitMonsterNpc) {
+    return loadSplitSpawnSidecars(dir, stem, map, warnings);
   }
 
-  // 2. Houses
+  // Unified spawn storage: load combined spawn XML only and ignore stale npc_file.
+  const auto spawn_res = resolveSidecar(
+      dir, map.getSpawnFile(), {stem + "-spawn.xml", stem + "-spawns.xml"},
+      warnings, "spawn");
+  if (spawn_res.path.empty()) {
+    return 0;
+  }
+  if (spawn_res.used_fallback && map.getSpawnFile().empty()) {
+    map.setSpawnFile(spawn_res.relative_name);
+  }
+  const auto res =
+      IO::SpawnXmlReader::read(spawn_res.path, map, IO::SpawnKindFilter::All);
+  if (!res.success) {
+    const std::string msg =
+        std::format("Failed to load spawn XML '{}': {}",
+                    Utils::fromUtf8Path(spawn_res.path), res.error);
+    spdlog::warn("{}", msg);
+    warnings.push_back(msg);
+    return 0;
+  }
+  return res.creatures_loaded;
+}
+
+void MapLoadingService::loadHouseSidecar(const std::filesystem::path &dir,
+                                         const std::string &stem,
+                                         Domain::ChunkedMap &map,
+                                         std::vector<std::string> &warnings) {
   const auto house_res =
       resolveSidecar(dir, map.getHouseFile(),
                      {stem + "-house.xml", stem + "-houses.xml"},
                      warnings, "house");
-  if (!house_res.path.empty()) {
-    if (house_res.used_fallback && map.getHouseFile().empty()) {
-      map.setHouseFile(house_res.relative_name);
-    }
-    const auto res = IO::HouseXmlReader::read(house_res.path, map);
-    if (!res.success) {
-      const std::string msg = std::format("Failed to load house XML '{}': {}",
-                                          IO::fromUtf8Path(house_res.path), res.error);
-      spdlog::warn("{}", msg);
-      warnings.push_back(msg);
-    }
+  if (house_res.path.empty()) {
+    return;
   }
+  if (house_res.used_fallback && map.getHouseFile().empty()) {
+    map.setHouseFile(house_res.relative_name);
+  }
+  const auto res = IO::HouseXmlReader::read(house_res.path, map);
+  if (!res.success) {
+    const std::string msg = std::format("Failed to load house XML '{}': {}",
+                                        Utils::fromUtf8Path(house_res.path), res.error);
+    spdlog::warn("{}", msg);
+    warnings.push_back(msg);
+  }
+}
 
-  // 3. Pluggable Zones (auto-detect via ZoneCodecRegistry + MapFormatDetector)
+void MapLoadingService::loadZoneSidecars(
+    const std::filesystem::path &otbm_path,
+    const std::filesystem::path &dir,
+    const std::string &stem,
+    Domain::ChunkedMap &map,
+    Domain::SpawnStorageMode detected_spawn_mode,
+    std::vector<std::string> &warnings) {
+  const IO::ZoneCodecRegistry &codecs = zoneCodecs();
+
   IO::ZoneProbeContext zctx;
   zctx.otbm_path = otbm_path;
   zctx.stem = stem;
@@ -255,7 +247,7 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   zctx.warnings = &warnings;
   std::string detected_sidecar;
   const Domain::ZoneSystemId detected_zone_sys =
-      IO::MapFormatDetector::detectZoneSystem(effective_codecs, zctx, warnings,
+      IO::MapFormatDetector::detectZoneSystem(codecs, zctx, warnings,
                                               &detected_sidecar);
 
   Domain::MapFormatProfile profile = map.getFormatProfile();
@@ -266,9 +258,9 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
   if (!detected_zone_sys.empty()) {
     if (!map.getZoneStore() ||
         map.getZoneStore()->systemId() != detected_zone_sys) {
-      map.setZoneStore(effective_codecs.createEmptyStore(detected_zone_sys));
+      map.setZoneStore(codecs.createEmptyStore(detected_zone_sys));
     }
-    if (const auto *codec = effective_codecs.find(detected_zone_sys);
+    if (const auto *codec = codecs.find(detected_zone_sys);
         codec && map.getZoneStore()) {
       codec->readSidecar(dir, stem, map, *map.getZoneStore(), warnings);
     }
@@ -276,8 +268,34 @@ void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
     map.setZoneStore(nullptr);
   }
   map.setFormatProfile(profile);
+}
 
-  // 4. Waypoints
+void MapLoadingService::loadSidecars(const std::filesystem::path &otbm_path,
+                                     Domain::ChunkedMap &map,
+                                     Services::ClientDataService *client_data,
+                                     std::vector<std::string> &warnings) {
+  const std::filesystem::path dir = otbm_path.parent_path();
+  const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
+
+  IO::SpawnProbeInput spawn_probe;
+  spawn_probe.otbm_path = otbm_path;
+  spawn_probe.stem = stem;
+  spawn_probe.otbm_version = map.getVersion().otbm_version;
+  spawn_probe.header_spawn_file = map.getSpawnFile();
+  spawn_probe.header_monster_file = map.getMonsterFile();
+  spawn_probe.header_npc_file = map.getNpcFile();
+  spawn_probe.has_ext_spawn_npc_file = last_has_ext_spawn_npc_file_;
+  const Domain::SpawnStorageMode detected_spawn_mode =
+      IO::MapFormatDetector::detectSpawnMode(spawn_probe);
+
+  const int loaded_creatures =
+      loadSpawnSidecars(dir, stem, map, detected_spawn_mode, warnings);
+  if (client_data && loaded_creatures > 0) {
+    stampSidecarCreatureOutfits(map, *client_data);
+  }
+
+  loadHouseSidecar(dir, stem, map, warnings);
+  loadZoneSidecars(otbm_path, dir, stem, map, detected_spawn_mode, warnings);
   loadWaypoints(otbm_path, map, warnings);
 }
 
@@ -337,7 +355,7 @@ bool MapLoadingService::tryLoadItems(
   if (!custom_items_xml_path.empty() && fileExists(custom_items_xml_path) &&
       load(custom_items_xml_path)) {
     spdlog::info("Loaded custom items.xml from: {}",
-                 IO::fromUtf8Path(custom_items_xml_path));
+                 Utils::fromUtf8Path(custom_items_xml_path));
     return true;
   }
   if (tryLoadResource("items.xml", map_dir, client_path, load)) {
@@ -366,7 +384,7 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
                                       Domain::ChunkedMap &map,
                                       std::vector<std::string> &warnings) {
   const std::filesystem::path dir = otbm_path.parent_path();
-  const std::string stem = IO::fromUtf8Path(otbm_path.stem());
+  const std::string stem = Utils::fromUtf8Path(otbm_path.stem());
   // Redux default singular -waypoint.xml first, plural -waypoints.xml fallback.
   const auto wp_res = resolveSidecar(
       dir, map.getWaypointFile(),
@@ -382,7 +400,7 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
       if (!result.success) {
         const std::string msg =
             std::format("XML waypoint fallback failed for '{}': {}",
-                        IO::fromUtf8Path(wp_res.path), result.error);
+                        Utils::fromUtf8Path(wp_res.path), result.error);
         spdlog::warn("{}", msg);
         warnings.push_back(msg);
       }
@@ -396,12 +414,12 @@ void MapLoadingService::loadWaypoints(const std::filesystem::path &otbm_path,
     if (!result.success) {
       const std::string msg =
           std::format("XML waypoint load failed for '{}': {}",
-                      IO::fromUtf8Path(wp_res.path), result.error);
+                      Utils::fromUtf8Path(wp_res.path), result.error);
       spdlog::warn("{}", msg);
       warnings.push_back(msg);
     }
   }
 }
 
-} // namespace Services
+} // namespace AppLogic
 } // namespace MapEditor

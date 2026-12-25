@@ -51,6 +51,7 @@ private:
   uint32_t selectedTownId_ = 0;
   uint32_t pendingDeleteTownId_ = 0;
   Brushes::BrushController *lastBrushController_ = nullptr;
+  Core::ICanvasModeService *lastModeCoordinator_ = nullptr;
 
   EditTownDialog editDialog_;
   ConfirmationDialog deleteConfirm_;

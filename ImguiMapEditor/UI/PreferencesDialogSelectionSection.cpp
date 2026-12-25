@@ -1,5 +1,3 @@
-// Prevent GLFW from including OpenGL headers (glad provides them)
-#define GLFW_INCLUDE_NONE
 #include "PreferencesDialog.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/BrushSettingsService.h"

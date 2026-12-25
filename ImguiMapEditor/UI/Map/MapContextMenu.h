@@ -57,10 +57,10 @@ enum class BrushPickMode : uint8_t {
  */
 class MapContextMenu {
 public:
-    using PropertiesCallback = std::function<void(Domain::Item*)>;
+    using PropertiesCallback = std::function<void(Domain::Item*, const Domain::Position&)>;
     using GotoCallback = std::function<void(const Domain::Position&)>;
-    // Extended to pass active item server ID (selected item if available)
-    using BrowseTileCallback = std::function<void(const Domain::Position&, uint16_t item_server_id)>;
+    // Passes active item server ID (selected item if available)
+    using BrowseTileCallback = std::function<void(uint16_t item_server_id)>;
     using SelectBrushCallback = std::function<std::string(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
     using CanSelectBrushCallback = std::function<bool(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
     struct GroundBrushCandidate {
@@ -72,6 +72,7 @@ public:
     using SelectSpecificBrushCallback =
         std::function<std::string(Brushes::IBrush*)>;
     using RotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
+    using RotateCreatureCallback = std::function<bool(const Domain::Position&)>;
     using CanRotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
     using SwitchDoorCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
     using CanSwitchDoorCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
@@ -113,6 +114,7 @@ public:
       sprite_manager_ = sprite_manager;
     }
     void setRotateItemCallback(RotateItemCallback cb) { rotate_item_callback_ = std::move(cb); }
+    void setRotateCreatureCallback(RotateCreatureCallback cb) { rotate_creature_callback_ = std::move(cb); }
     void setCanRotateItemCallback(CanRotateItemCallback cb) { can_rotate_item_callback_ = std::move(cb); }
     void setSwitchDoorCallback(SwitchDoorCallback cb) { switch_door_callback_ = std::move(cb); }
     void setCanSwitchDoorCallback(CanSwitchDoorCallback cb) { can_switch_door_callback_ = std::move(cb); }
@@ -165,6 +167,7 @@ private:
     SelectSpecificBrushCallback select_specific_brush_callback_;
     Services::SpriteManager* sprite_manager_ = nullptr;
     RotateItemCallback rotate_item_callback_;
+    RotateCreatureCallback rotate_creature_callback_;
     CanRotateItemCallback can_rotate_item_callback_;
     SwitchDoorCallback switch_door_callback_;
     CanSwitchDoorCallback can_switch_door_callback_;

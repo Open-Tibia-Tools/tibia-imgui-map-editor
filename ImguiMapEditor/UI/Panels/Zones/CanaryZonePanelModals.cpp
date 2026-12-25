@@ -2,12 +2,13 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Zones/CanaryZoneStore.h"
 #include "UI/Core/Theme.h"
-#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Utils/UIUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -65,7 +66,7 @@ void CanaryZonePanelView::renderNameModal(const ZonePanelContext &ctx,
     }
     ImGui::InputText("##canary_zone_name", nameBuf_, sizeof(nameBuf_));
 
-    const std::string trimmed(trimAsciiWhitespace(nameBuf_));
+    const std::string trimmed(MapEditor::Utils::trimAscii(nameBuf_));
     uint16_t conflictId =
         (store && !trimmed.empty()) ? store->findZoneIdByName(trimmed) : 0;
     const bool duplicate =
@@ -188,8 +189,10 @@ void CanaryZonePanelView::renderModals(const ZonePanelContext &ctx,
           if (auto *zb = ctx.brushController->getZoneBrush();
               zb && zb->getZoneId() == delId) {
             zb->setZoneId(0, {});
-            if (ctx.brushController->isCurrentBrush(zb)) {
-              ctx.brushController->clearBrush();
+            if (ctx.brushController->getSelectedBrush() == zb) {
+              if (ctx.modeCoordinator) {
+                ctx.modeCoordinator->forgetSelectedBrush();
+              }
             } else {
               ctx.brushController->refreshPreviewProvider();
             }

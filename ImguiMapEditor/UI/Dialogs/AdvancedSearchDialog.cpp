@@ -12,13 +12,19 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
+#include <cstdint>
 #include <format>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace MapEditor::UI {
 
-static inline ImTextureID TexId(uint32_t id) { return (ImTextureID)(intptr_t)id; }
+static inline ImTextureID TexId(uint32_t id) {
+    return static_cast<ImTextureID>(static_cast<uintptr_t>(id));
+}
 
 std::string PreviewResult::getDisplayName() const {
     if (is_creature && creature) return creature->name;
@@ -186,6 +192,121 @@ void AdvancedSearchDialog::renderHintsSection() {
     ImGui::TextDisabled("Leave search empty to filter by types/properties only.");
 }
 
+void AdvancedSearchDialog::renderEmptyResultsPlaceholder() const {
+    const ImVec2 wsize = ImGui::GetContentRegionAvail();
+    const bool has_query = strlen(search_buffer_) > 0;
+    const bool has_filters =
+        type_filter_.hasAnySelected() || property_filter_.hasAnySelected();
+
+    const char* icon =
+        (!has_query && !has_filters) ? ICON_FA_KEYBOARD : ICON_FA_CIRCLE_EXCLAMATION;
+    const char* msg =
+        (!has_query && !has_filters) ? "Type to search or select filters"
+                                     : "No matching items";
+
+    const std::string text = std::format("{} {}", icon, msg);
+    const ImVec2 tsize = ImGui::CalcTextSize(text.c_str());
+    ImGui::SetCursorPos(ImVec2(
+        (ImGui::GetContentRegionAvail().x - tsize.x) * 0.5f,
+        wsize.y * 0.4f));
+    ImGui::TextDisabled("%s", text.c_str());
+}
+
+void AdvancedSearchDialog::renderPreviewCell(ImDrawList* dl, int idx,
+                                             const PreviewResult& result,
+                                             ImU32 col_bg, ImU32 col_border,
+                                             ImU32 col_selected,
+                                             ImU32 col_hovered) {
+    constexpr float kCellSize = 32.0f;
+    constexpr float kPreviewSize = 64.0f;
+    constexpr float kCardRounding = 4.0f;
+    constexpr float kImgRounding = 3.0f;
+    constexpr float kImgPadding = 2.0f;
+
+    const bool is_selected = (idx == selected_preview_index_);
+    ImGui::PushID(idx);
+
+    uint32_t tex_id = 0;
+    float tex_w = 32.0f;
+    float tex_h = 32.0f;
+    bool sprite_rendered = false;
+    if (sprite_manager_ && client_data_) {
+        if (result.is_creature && result.creature) {
+            auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_,
+                                                     result.creature->outfit);
+            if (preview.texture) {
+                tex_id = preview.texture->id();
+                tex_w = preview.width;
+                tex_h = preview.height;
+                sprite_rendered = true;
+            }
+        } else if (result.item) {
+            if (auto* texture = Utils::GetItemPreview(*sprite_manager_, result.item)) {
+                tex_id = texture->id();
+                tex_w = static_cast<float>(texture->getWidth());
+                tex_h = static_cast<float>(texture->getHeight());
+                sprite_rendered = true;
+            }
+        }
+    }
+
+    ImGui::InvisibleButton("##cell", ImVec2(kCellSize, kCellSize));
+    const bool hovered = ImGui::IsItemHovered();
+    if (ImGui::IsItemClicked()) {
+        selected_preview_index_ = idx;
+    }
+    if (hovered && ImGui::IsMouseDoubleClicked(0)) {
+        onSearchMap();
+    }
+
+    const ImVec2 min = ImGui::GetItemRectMin();
+    const ImVec2 max = ImGui::GetItemRectMax();
+    const ImU32 bg_col = is_selected ? col_selected : (hovered ? col_hovered : col_bg);
+    dl->AddRectFilled(min, max, bg_col, kCardRounding);
+    dl->AddRect(min, max, col_border, kCardRounding);
+
+    const auto ind = result.is_creature
+                         ? Core::TileIndicatorType::None
+                         : Utils::resolveItemIndicator(result.item, client_data_, tech_items_);
+    if (ind != Core::TileIndicatorType::None) {
+        drawTileIndicator(dl, ind, min, max);
+    } else if (sprite_rendered) {
+        const auto fit = Utils::FitSpriteInSlot(
+            ImVec2(min.x + kImgPadding, min.y + kImgPadding),
+            ImVec2(max.x - kImgPadding, max.y - kImgPadding),
+            tex_w, tex_h);
+        dl->AddImageRounded(TexId(tex_id),
+            ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+            ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, kImgRounding);
+    }
+
+    if (hovered) {
+        ImGui::BeginTooltip();
+        if (sprite_rendered) {
+            const ImVec2 pmin = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(kPreviewSize, kPreviewSize));
+            const auto tfit = Utils::FitSpriteInSlot(
+                pmin, ImVec2(pmin.x + kPreviewSize, pmin.y + kPreviewSize),
+                tex_w, tex_h);
+            ImGui::GetWindowDrawList()->AddImage(
+                TexId(tex_id),
+                ImVec2(tfit.min_x, tfit.min_y), ImVec2(tfit.max_x, tfit.max_y));
+            ImGui::SameLine();
+        }
+        if (result.is_creature && result.creature) {
+            ImGui::TextUnformatted(result.creature->name.c_str());
+            ImGui::TextDisabled("Creature");
+        } else if (result.item) {
+            ImGui::TextUnformatted(result.item->name.empty() ? "(unnamed)" : result.item->name.c_str());
+            ImGui::TextDisabled("SID: %u", result.item->server_id);
+            ImGui::TextDisabled("CID: %u", result.item->client_id);
+        }
+        ImGui::EndTooltip();
+    }
+
+    ImGui::PopID();
+}
+
 void AdvancedSearchDialog::renderResultsColumn() {
     if (filters_changed_) {
         updatePreviewResults();
@@ -195,42 +316,18 @@ void AdvancedSearchDialog::renderResultsColumn() {
     auto result_label = std::format("Result ({})", preview_results_.size());
     ImGui::SeparatorText(result_label.c_str());
 
-    // State-based empty messages
     if (preview_results_.empty()) {
-        ImVec2 wsize = ImGui::GetContentRegionAvail();
-        bool has_query = strlen(search_buffer_) > 0;
-        bool has_filters = type_filter_.hasAnySelected() || property_filter_.hasAnySelected();
-
-        const char* icon;
-        const char* msg;
-        if (!has_query && !has_filters) {
-            icon = ICON_FA_KEYBOARD;
-            msg = "Type to search or select filters";
-        } else {
-            icon = ICON_FA_CIRCLE_EXCLAMATION;
-            msg = "No matching items";
-        }
-
-        std::string text = std::format("{} {}", icon, msg);
-        ImVec2 tsize = ImGui::CalcTextSize(text.c_str());
-        ImGui::SetCursorPos(ImVec2(
-            (ImGui::GetContentRegionAvail().x - tsize.x) * 0.5f,
-            wsize.y * 0.4f));
-        ImGui::TextDisabled("%s", text.c_str());
+        renderEmptyResultsPlaceholder();
         return;
     }
 
     ImGui::TextDisabled("Hover for details. Double-click to search map.");
     ImGui::Spacing();
 
-    constexpr float CELL_SIZE = 32.0f;
-    constexpr float PREVIEW_SIZE = 64.0f;
-    constexpr float CARD_ROUNDING = 4.0f;
-    constexpr float IMG_ROUNDING = 3.0f;
-    constexpr float IMG_PADDING = 2.0f;
+    constexpr float kCellSize = 32.0f;
     const float pad = ImGui::GetStyle().WindowPadding.x;
     const float avail_w = ImGui::GetContentRegionAvail().x;
-    const int columns = std::max(1, static_cast<int>((avail_w - pad) / CELL_SIZE));
+    const int columns = std::max(1, static_cast<int>((avail_w - pad) / kCellSize));
     const int total_rows = (static_cast<int>(preview_results_.size()) + columns - 1) / columns;
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -240,102 +337,19 @@ void AdvancedSearchDialog::renderResultsColumn() {
     const ImU32 col_hovered = ImGui::GetColorU32(ImGuiCol_HeaderHovered);
 
     ImGuiListClipper clipper;
-    clipper.Begin(total_rows, CELL_SIZE);
+    clipper.Begin(total_rows, kCellSize);
     while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
             for (int col = 0; col < columns; ++col) {
-                int idx = row * columns + col;
+                const int idx = row * columns + col;
                 if (idx >= static_cast<int>(preview_results_.size())) break;
 
-                const auto& result = preview_results_[idx];
-                bool is_selected = (idx == selected_preview_index_);
+                renderPreviewCell(dl, idx, preview_results_[idx],
+                                  col_bg, col_border, col_selected, col_hovered);
 
-                ImGui::PushID(idx);
-
-                // Load sprite texture
-                uint32_t tex_id = 0;
-                float tex_w = 32.0f;
-                float tex_h = 32.0f;
-                bool sprite_rendered = false;
-                if (sprite_manager_ && client_data_) {
-                    if (result.is_creature && result.creature) {
-                        auto preview = Utils::GetCreaturePreview(*client_data_, *sprite_manager_, result.creature->outfit);
-                        if (preview && preview.texture) {
-                            tex_id = preview.texture->id();
-                            tex_w = preview.width;
-                            tex_h = preview.height;
-                            sprite_rendered = true;
-                        }
-                    } else if (result.item) {
-                        if (auto* texture = Utils::GetItemPreview(*sprite_manager_, result.item)) {
-                            tex_id = texture->id();
-                            tex_w = static_cast<float>(texture->getWidth());
-                            tex_h = static_cast<float>(texture->getHeight());
-                            sprite_rendered = true;
-                        }
-                    }
-                }
-
-                // Exact 32x32 hitbox
-                ImGui::InvisibleButton("##cell", ImVec2(CELL_SIZE, CELL_SIZE));
-                bool hovered = ImGui::IsItemHovered();
-                bool clicked = ImGui::IsItemClicked();
-                bool double_clicked = hovered && ImGui::IsMouseDoubleClicked(0);
-
-                if (clicked) selected_preview_index_ = idx;
-                if (double_clicked) onSearchMap();
-
-                ImVec2 min = ImGui::GetItemRectMin();
-                ImVec2 max = ImGui::GetItemRectMax();
-
-                // Rounded card background
-                ImU32 bg_col = is_selected ? col_selected : (hovered ? col_hovered : col_bg);
-                dl->AddRectFilled(min, max, bg_col, CARD_ROUNDING);
-                dl->AddRect(min, max, col_border, CARD_ROUNDING);
-
-                const auto ind = result.is_creature ? Core::TileIndicatorType::None : Utils::resolveItemIndicator(result.item, client_data_, tech_items_);
-                if (ind != Core::TileIndicatorType::None) { drawTileIndicator(dl, ind, min, max); }
-                else if (sprite_rendered) {
-                    const auto fit = Utils::FitSpriteInSlot(
-                        ImVec2(min.x + IMG_PADDING, min.y + IMG_PADDING),
-                        ImVec2(max.x - IMG_PADDING, max.y - IMG_PADDING),
-                        tex_w, tex_h);
-                    dl->AddImageRounded(TexId(tex_id),
-                        ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
-                        ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, IMG_ROUNDING);
-                }
-
-                // Tooltip on hover
-                if (hovered) {
-                    ImGui::BeginTooltip();
-                    if (sprite_rendered) {
-                        const ImVec2 pmin = ImGui::GetCursorScreenPos();
-                        ImGui::Dummy(ImVec2(PREVIEW_SIZE, PREVIEW_SIZE));
-                        const auto tfit = Utils::FitSpriteInSlot(
-                            pmin, ImVec2(pmin.x + PREVIEW_SIZE, pmin.y + PREVIEW_SIZE),
-                            tex_w, tex_h);
-                        ImGui::GetWindowDrawList()->AddImage(
-                            TexId(tex_id),
-                            ImVec2(tfit.min_x, tfit.min_y), ImVec2(tfit.max_x, tfit.max_y));
-                        ImGui::SameLine();
-                    }
-                    if (result.is_creature && result.creature) {
-                        ImGui::TextUnformatted(result.creature->name.c_str());
-                        ImGui::TextDisabled("Creature");
-                    } else if (result.item) {
-                        ImGui::TextUnformatted(result.item->name.empty() ? "(unnamed)" : result.item->name.c_str());
-                        ImGui::TextDisabled("SID: %u", result.item->server_id);
-                        ImGui::TextDisabled("CID: %u", result.item->client_id);
-                    }
-                    ImGui::EndTooltip();
-                }
-
-                // Grid flow
                 if (col < columns - 1 && idx + 1 < static_cast<int>(preview_results_.size())) {
                     ImGui::SameLine(0.0f, 0.0f);
                 }
-
-                ImGui::PopID();
             }
         }
     }
@@ -409,9 +423,7 @@ void AdvancedSearchDialog::updatePreviewResults() {
 
     if (!has_query && !has_type_filter && !has_property_filter) return;
 
-    std::string query_lower = search_buffer_;
-    std::transform(query_lower.begin(), query_lower.end(), query_lower.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
+    const std::string_view query(search_buffer_);
 
     // Search items (skip if only creature/combat types selected — searchItemDatabase handles type+property filtering)
     bool creature_only = type_filter_.creature && !type_filter_.depot && !type_filter_.mailbox &&
@@ -436,11 +448,8 @@ void AdvancedSearchDialog::updatePreviewResults() {
             if (!creature_ptr) continue;
             const auto* creature = creature_ptr.get();
 
-            if (has_query) {
-                std::string name_lower = creature->name;
-                std::transform(name_lower.begin(), name_lower.end(), name_lower.begin(),
-                               [](unsigned char c) { return std::tolower(c); });
-                if (name_lower.find(query_lower) == std::string::npos) continue;
+            if (has_query && !MapEditor::Utils::containsInsensitive(creature->name, query)) {
+                continue;
             }
 
             preview_results_.push_back({true, nullptr, creature});

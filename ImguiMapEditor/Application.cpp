@@ -1,45 +1,43 @@
 #include "Application.h"
-#include <glad/glad.h>
-#define GLFW_INCLUDE_NONE
-#include "ImGuiNotify.hpp"
-#include <GLFW/glfw3.h>
-#include <imgui.h>
-#include <nfd.hpp>
+
+#include <memory>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 // Application Components
 #include "Application/MapOperationHandler.h"
 #include "Application/SessionLifecycleManager.h"
+#include "Application/SessionWiringService.h"
+#include "Application/UIFactory.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
-#include "Application/SessionWiringService.h"
 
 // Domain & Rendering
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Sprites/SpriteManager.h"
+
 // Services
 #include "Services/ClientDataService.h"
-#include "Rendering/Sprites/SpriteManager.h"
-// UI Components
+#include "Services/StoragePaths.h"
+
+// Presentation & UI Components (complete types needed for UIComponentContainer destruction)
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
+#include "Presentation/NotificationHelper.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Map/MapPanel.h"
-#include "UI/Ribbon/RibbonController.h"
-
-// UI Factory
-#include "Application/UIFactory.h"
 #include "UI/Panels/BrushSettingsPanel.h"
+#include "UI/Ribbon/RibbonController.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Windows/MinimapWindow.h"
-// Utilities
-#include "Presentation/NotificationHelper.h"
 namespace MapEditor {
 
 Application::Application() = default;
@@ -127,6 +125,16 @@ bool Application::initializePlatform() {
 }
 
 void Application::initializeLifecycleManagers() {
+  if (const auto shaders_dir = Services::StoragePaths::findBundledShadersDir();
+      !shaders_dir.empty()) {
+    shader_directory_ = shaders_dir;
+    rendering_manager_.setShaderDirectory(shaders_dir);
+    Rendering::ShaderLoader::setShaderDirectory(shaders_dir);
+  } else {
+    spdlog::warn(
+        "Bundled shaders directory not found; using default shader directory");
+  }
+
   session_lifecycle_ = std::make_unique<AppLogic::SessionLifecycleManager>();
   rendering_manager_.setTechnicalItemRegistry(&settings_registry_->getTechnicalItems());
 
@@ -142,6 +150,33 @@ void Application::initializeUIComponents() {
   // Wire persistence: load custom brushes from AppData
   brush_system_->setConfigService(&settings_registry_->getConfig());
 
+  mode_coordinator_ = std::make_unique<AppLogic::CanvasModeCoordinator>(
+      brush_system_->getController(),
+      AppLogic::CanvasModeCoordinator::SessionModeCallbacks{
+          .isPasting =
+              [this]() {
+                const auto *s = tab_manager_.getActiveSession();
+                return s && s->isPasting();
+              },
+          .cancelPaste =
+              [this]() {
+                if (auto *s = tab_manager_.getActiveSession()) {
+                  s->cancelPaste();
+                }
+              },
+          .hasSelection =
+              [this]() {
+                const auto *s = tab_manager_.getActiveSession();
+                return s && !s->getSelectionService().isEmpty();
+              },
+          .clearSelection =
+              [this]() {
+                if (auto *s = tab_manager_.getActiveSession()) {
+                  s->clearSelection();
+                }
+              },
+      });
+
   UIFactoryContext ctx{
       .view_settings = settings_registry_->getViewSettings(),
       .selection_settings = settings_registry_->getSelectionSettings(),
@@ -152,13 +187,14 @@ void Application::initializeUIComponents() {
       .recent_locations = settings_registry_->getRecentLocations(),
       .otbm_settings = settings_registry_->getOtbmSettings(),
       .tab_manager = tab_manager_,
+      .mode_coordinator = *mode_coordinator_,
       .state_manager = state_manager_,
       .brush_system = *brush_system_,
       .brush_controller = brush_system_->getController(),
       .brush_registry = brush_system_->getRegistry(),
       .tileset_service = brush_system_->getTilesetService(),
       .technical_items = &settings_registry_->getTechnicalItems(),
-      .bookmark_slots = &settings_registry_->getBookmarkSlots()};
+      .shader_directory = shader_directory_};
 
   ui_ = UIFactory::create(ctx);
 }
@@ -206,6 +242,7 @@ void Application::wireCallbacks() {
       .input_controller = ui_.input_controller.get(),
       .map_operations = ui_.map_operations.get(),
       .brush_controller = &brush_system_->getController(),
+      .mode_coordinator = mode_coordinator_.get(),
       // Dialogs (via container)
       .unsaved_modal = &dialogs_.unsaved_changes,
       .export_minimap = &dialogs_.export_minimap,
@@ -411,8 +448,6 @@ void Application::requestCloseTab(int index) {
 }
 
 void Application::quit() { should_quit_ = true; }
-
-void Application::processEvents() {}
 
 void Application::update() {
   version_manager_.update();

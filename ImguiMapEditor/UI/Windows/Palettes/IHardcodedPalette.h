@@ -24,6 +24,10 @@ class TechnicalItemRegistry;
 struct AppSettings;
 } // namespace Services
 
+namespace Core {
+class ICanvasModeService;
+}
+
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -40,6 +44,7 @@ struct HardcodedPaletteContext {
   Services::ClientDataService *clientData = nullptr;
   Services::SpriteManager *spriteManager = nullptr;
   Brushes::BrushController *brushController = nullptr;
+  Core::ICanvasModeService *modeCoordinator = nullptr;
   Brushes::BrushRegistry *brushRegistry = nullptr;
   Services::AppSettings *appSettings = nullptr;
   const Services::TechnicalItemRegistry *technicalItems = nullptr;

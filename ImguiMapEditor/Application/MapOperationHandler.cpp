@@ -1,19 +1,15 @@
 #include "MapOperationHandler.h"
 #include <ranges>
 
-#include "Application/ClientVersionManager.h"
 #include "IO/Otbm/OtbmReader.h"
-#include "IO/SidecarPathUtils.h"
-#include "IO/Zones/ZoneCodecRegistry.h"
-#include "ImGuiNotify.hpp"
 #include "MapConversionHandler.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapSavingService.h"
 #include "Services/StoragePaths.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "UI/Map/MapPanel.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
-#include <cctype>
 #include <nfd.hpp>
 #include <optional>
 #include <spdlog/spdlog.h>
@@ -33,7 +29,7 @@ MapOperationHandler::MapOperationHandler(
       brush_registry_(brush_registry), tileset_service_(tileset_service),
       otbm_settings_(otbm_settings) {
 
-  loading_service_ = std::make_unique<Services::MapLoadingService>(
+  loading_service_ = std::make_unique<MapLoadingService>(
       versions, view_settings_, brush_registry_, tileset_service_,
       otbm_settings_);
 
@@ -85,13 +81,10 @@ void MapOperationHandler::setClientVersionManager(
 
 void MapOperationHandler::setZoneCodecRegistry(
     const IO::ZoneCodecRegistry *zone_codecs) {
-  zone_codecs_ = zone_codecs;
   if (loading_service_) {
     loading_service_->setZoneCodecRegistry(zone_codecs);
   }
 }
-
-// handleNewMap() removed - NewMap is now handled via StartupDialog modal
 
 void MapOperationHandler::handleOpenMap() {
   NFD::UniquePath outPath;
@@ -111,9 +104,6 @@ void MapOperationHandler::handleOpenMap() {
   }
 }
 
-// handleOpenSecMap() removed - now handled by handleOpenSecMapDirect() via
-// modal dialog
-
 void MapOperationHandler::handleSaveMap() {
   auto *session = tab_manager_.getActiveSession();
   if (!session || !session->getMap()) {
@@ -124,7 +114,7 @@ void MapOperationHandler::handleSaveMap() {
   }
 
   auto *map = session->getMap();
-  std::filesystem::path save_path = IO::toUtf8Path(map->getFilename());
+  std::filesystem::path save_path = Utils::toUtf8Path(map->getFilename());
 
   if (save_path.empty()) {
     NFD::UniquePath outPath;
@@ -158,9 +148,9 @@ void MapOperationHandler::handleSaveAsMap() {
 
   // Suggest current filename if it exists
   std::string default_name = "untitled.otbm";
-  std::filesystem::path current_path = IO::toUtf8Path(map->getFilename());
+  std::filesystem::path current_path = Utils::toUtf8Path(map->getFilename());
   if (!current_path.empty()) {
-    default_name = IO::fromUtf8Path(current_path.filename());
+    default_name = Utils::fromUtf8Path(current_path.filename());
   }
 
   nfdresult_t result =
@@ -186,10 +176,10 @@ void MapOperationHandler::performSave(EditorSession &session,
 
   const std::string prev_filename = map->getFilename();
   const std::filesystem::path prev_session_path = session.getFilePath();
-  spdlog::info("Saving map to: {}", IO::fromUtf8Path(save_path));
+  spdlog::info("Saving map to: {}", Utils::fromUtf8Path(save_path));
 
-  Services::MapSavingService saving_service(existing_client_data_,
-                                             &otbm_settings_, zone_codecs_);
+  Services::MapSavingService saving_service(
+      existing_client_data_, &otbm_settings_, &loading_service_->zoneCodecs());
   saving_service.setSaveHouses(true);
   saving_service.setSaveSpawns(true);
 
@@ -199,7 +189,7 @@ void MapOperationHandler::performSave(EditorSession &session,
       });
 
   if (save_result.success) {
-    map->setFilename(IO::fromUtf8Path(save_path));
+    map->setFilename(Utils::fromUtf8Path(save_path));
     session.setFilePath(save_path);
     spdlog::info("Map saved successfully. {} tiles, {} items",
                  save_result.tiles_saved, save_result.items_saved);
@@ -214,7 +204,7 @@ void MapOperationHandler::performSave(EditorSession &session,
                  " warning(s). Check log for details.");
     } else {
       std::string success_message =
-          is_save_as ? "Map saved as " + IO::fromUtf8Path(save_path.filename())
+          is_save_as ? "Map saved as " + Utils::fromUtf8Path(save_path.filename())
                      : "Map saved successfully!";
       notify(NotificationType::Success, success_message);
     }
@@ -293,7 +283,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
       if (matched) {
         index = matched->getIndex();
         spdlog::info("Auto-detected client index {} for recent map '{}'",
-                     index, path.filename().string());
+                     index, Utils::fromUtf8Path(path.filename()));
       }
     }
   }
@@ -313,17 +303,18 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
     } else if (!client_version->getClientPath().empty() &&
                !std::filesystem::exists(client_version->getClientPath(), ec)) {
       reason = "Client path does not exist:\n" +
-               client_version->getClientPath().string();
+               Utils::fromUtf8Path(client_version->getClientPath());
     } else if (client_version->getDataSource() == Domain::ItemDataSource::Protobuf) {
       std::vector<std::string> missing_files;
       const auto catalog = client_version->getCatalogPath();
       const auto spr = client_version->getSprPath();
       if (catalog.empty() || !std::filesystem::exists(catalog, ec)) {
-        missing_files.push_back(catalog.empty() ? "assets/catalog-content.json"
-                                                : catalog.filename().string());
+        missing_files.push_back(catalog.empty()
+                                    ? "assets/catalog-content.json"
+                                    : Utils::fromUtf8Path(catalog.filename()));
       } else {
         if (!spr.empty() && !std::filesystem::exists(spr, ec)) {
-          missing_files.push_back(spr.filename().string());
+          missing_files.push_back(Utils::fromUtf8Path(spr.filename()));
         }
         if (client_version->getAppearancesPath().empty()) {
           missing_files.push_back("appearances-*.dat");
@@ -333,14 +324,14 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
         if (i > 0) reason += ", ";
         reason += missing_files[i];
       }
-      reason += " missing from:\n" + client_version->getClientPath().string() +
+      reason += " missing from:\n" + Utils::fromUtf8Path(client_version->getClientPath()) +
                 "\nPlease add missing Protobuf asset files or configure the correct client path.";
     } else {
       auto missing = [&ec](const std::filesystem::path &p, const char *fallback_name) -> std::string {
         if (!p.empty() && std::filesystem::exists(p, ec)) {
           return "";
         }
-        return p.empty() ? std::string(fallback_name) : p.filename().string();
+        return p.empty() ? std::string(fallback_name) : Utils::fromUtf8Path(p.filename());
       };
       std::vector<std::string> missing_files;
       auto dat_resolved = client_version->getResolvedDatPath();
@@ -380,7 +371,7 @@ void MapOperationHandler::handleOpenRecentMap(const std::filesystem::path &path,
         if (i > 0) reason += ", ";
         reason += missing_files[i];
       }
-      reason += " missing from:\n" + client_version->getClientPath().string() +
+      reason += " missing from:\n" + Utils::fromUtf8Path(client_version->getClientPath()) +
                 "\nPlease add missing files or configure the correct client path.";
     }
     notify(NotificationType::Error,
@@ -409,11 +400,9 @@ std::string normalizeCreatedProfileKey(const std::filesystem::path &path) {
   if (ec || norm.empty()) {
     norm = path.lexically_normal();
   }
-  std::string key = IO::fromUtf8Path(norm);
+  std::string key = Utils::fromUtf8Path(norm);
 #ifdef _WIN32
-  for (char &c : key) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
+  key = Utils::toLowerAscii(key);
 #endif
   return key;
 }

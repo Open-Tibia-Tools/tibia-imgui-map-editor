@@ -128,6 +128,7 @@ private:
   SessionTilesMutatedCallback on_session_tiles_mutated_;
   Services::ClientDataService *client_data_ = nullptr;
   Rendering::RenderingManager *rendering_manager_ = nullptr;
+  EditorSession::SessionID next_session_id_ = 1;
   uint32_t next_unnamed_number_ = 1;
 };
 

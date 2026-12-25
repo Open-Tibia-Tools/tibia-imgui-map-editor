@@ -152,7 +152,6 @@ void applyTileDeleteGroups(
 
     if (group.delete_spawn && tile->hasSpawn()) {
       tile->removeSpawn();
-      map.notifySpawnChange(pos, false);
     }
   }
 }

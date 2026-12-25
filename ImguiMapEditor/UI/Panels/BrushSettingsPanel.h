@@ -3,6 +3,9 @@
 #include <string>
 
 namespace MapEditor {
+namespace Core {
+class ICanvasModeService;
+}
 namespace Brushes {
 class BrushController;
 class BrushRegistry;
@@ -37,6 +40,10 @@ public:
   BrushSettingsPanel(const BrushSettingsPanel &) = delete;
   BrushSettingsPanel &operator=(const BrushSettingsPanel &) = delete;
 
+  void setModeCoordinator(Core::ICanvasModeService *coordinator) noexcept {
+    modeCoordinator_ = coordinator;
+  }
+
   // Render the panel interface
   void render(bool *p_visible = nullptr);
 
@@ -45,10 +52,15 @@ private:
   Brushes::BrushController *controller_;
   Brushes::BrushRegistry *registry_;
   UI::IconTextureCache *iconCache_;
+  Core::ICanvasModeService *modeCoordinator_ = nullptr;
 
-  const Brushes::IBrush *lastCreatureBrush_ = nullptr;
+  std::string lastCreatureBrushName_;
+  bool lastCreatureBrushIsNpc_ = false;
 
   void renderMainTools();
+  void renderCreatureToolButtons(const Brushes::IBrush *activeBrush,
+                                 float buttonSize);
+  void renderStandardToolGrid(float buttonSize);
   void renderSize();
   void renderOther();
   void renderExperimental();

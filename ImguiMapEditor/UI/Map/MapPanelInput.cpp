@@ -1,18 +1,16 @@
-#define GLFW_INCLUDE_NONE
 #include "MapPanelInput.h"
+
 #include "Application/EditorSession.h"
 #include "Application/Selection/FloorScopeHelper.h"
-#include "Application/Selection/LassoSelectionProcessor.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/SelectionSettings.h"
 #include "Presentation/NotificationHelper.h"
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-#include <algorithm>
-#include <cmath>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace UI {
@@ -27,30 +25,30 @@ int readGlfwModifiers(const ImGuiIO &io) noexcept {
   return mods;
 }
 
-uint32_t readBrushModifiers(const ImGuiIO &io) noexcept {
+size_t dispatchMagicWandClick(const MapViewCamera &camera,
+                              const glm::vec2 &mouse_pos, int mods,
+                              AppLogic::MapInputController *input_controller,
+                              AppLogic::EditorSession *session,
+                              int64_t anim_time_ms) {
+  if (!input_controller || !session) {
+    return 0;
+  }
+  const Domain::Position tile_pos = camera.screenToTile(mouse_pos);
+  const glm::vec2 pixel_offset =
+      (mouse_pos - camera.tileToScreen(tile_pos)) / camera.getZoom();
+  return input_controller->onMagicWandClick(camera, tile_pos, pixel_offset,
+                                            mods, session, anim_time_ms);
+}
+
+} // namespace
+
+uint32_t MapPanelInput::readBrushModifiers(const ImGuiIO &io) noexcept {
   uint32_t mods = 0;
   if (io.KeyCtrl) mods |= Brushes::Modifiers::Ctrl;
   if (io.KeyShift) mods |= Brushes::Modifiers::Shift;
   if (io.KeyAlt) mods |= Brushes::Modifiers::Alt;
   return mods;
 }
-
-void dispatchMagicWandClick(const MapViewCamera &camera,
-                            const glm::vec2 &mouse_pos, int mods,
-                            AppLogic::MapInputController *input_controller,
-                            AppLogic::EditorSession *session,
-                            int64_t anim_time_ms) {
-  if (!input_controller || !session) {
-    return;
-  }
-  const Domain::Position tile_pos = camera.screenToTile(mouse_pos);
-  const glm::vec2 pixel_offset =
-      (mouse_pos - camera.tileToScreen(tile_pos)) / camera.getZoom();
-  input_controller->onMagicWandClick(camera, tile_pos, pixel_offset, mods,
-                                     session, anim_time_ms);
-}
-
-} // namespace
 
 void MapPanelInput::clearDragState() noexcept {
   is_drag_selecting_ = false;
@@ -79,9 +77,9 @@ void MapPanelInput::reset(AppLogic::MapInputController *input_controller,
   bucket_hold_suppressed_until_release_ = false;
   bucket_hold_no_brush_notified_ = false;
   was_bucket_hold_active_ = false;
-  magic_wand_toggled_ = false;
-  if (brush_controller_ && brush_controller_->isBucketHoldActive()) {
-    brush_controller_->endBucketHold();
+  if (mode_coordinator_) {
+    mode_coordinator_->cancelMagicWandToggle();
+    mode_coordinator_->endBucketHold();
   }
 }
 
@@ -99,7 +97,7 @@ bool MapPanelInput::handleInput(
   }
 
   // Handle persistent Bucket Fill / Material Swap mode
-  if (brush_controller_ && brush_controller_->isBucketModeActive()) {
+  if (brush_controller_ && brush_controller_->isBucketMode()) {
     handleBucketMode(camera, session, input_controller, selection_settings,
                      is_hovered, anim_time_ms);
     handleMousePan(camera, is_hovered, is_focused);
@@ -136,10 +134,12 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
   }
   ImGuiIO &io = ImGui::GetIO();
 
-  // Cancel paste on Escape (when not typing in a text input) or right click on canvas
-  if ((ImGui::IsKeyPressed(ImGuiKey_Escape) && !io.WantTextInput) ||
-      (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
-    session->cancelPaste();
+  // Cancel paste on right click over canvas via CanvasModeCoordinator
+  // (Escape is also owned by CanvasModeCoordinator).
+  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    if (mode_coordinator_) {
+      (void)mode_coordinator_->cancelPasteIfActive();
+    }
     return;
   }
 
@@ -172,33 +172,23 @@ void MapPanelInput::handleBucketMode(
     swallow_left_release_ = false;
   }
 
-  // Magic Wand override (toggled or held Tab) works seamlessly inside Bucket mode.
-  if (is_hovered && !io.WantTextInput && !io.AppFocusLost &&
-      isMagicWandInputActive(selection_settings)) {
-    if (magic_wand_toggled_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-      if (session && !session->getSelectionService().isEmpty()) {
-        handleRightClickInput(camera, session, input_controller, mouse_pos,
-                              mods, anim_time_ms);
-      } else {
-        cancelMagicWandToggle();
-      }
-      return;
-    }
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && input_controller &&
-        session) {
-      swallow_left_release_ = true;
-      dispatchMagicWandClick(camera, mouse_pos, mods, input_controller, session,
-                             anim_time_ms);
-    }
+  // Unified canvas right-click dispatch (Magic Wand toggle / Bucket / Context Menu).
+  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
+                          anim_time_ms);
     return;
   }
 
-  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    if (session && !session->getSelectionService().isEmpty()) {
-      handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
-                            anim_time_ms);
-    } else {
-      brush_controller_->cancelBucketMode();
+  // Magic Wand override (toggled or held Tab) works seamlessly inside Bucket mode.
+  const bool wand_suspended =
+      mode_coordinator_ && mode_coordinator_->isMagicWandSuspended();
+  if (is_hovered && !io.WantTextInput && !io.AppFocusLost && !wand_suspended &&
+      isMagicWandInputActive(selection_settings)) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && input_controller &&
+        session) {
+      swallow_left_release_ = true;
+      (void)dispatchMagicWandClick(camera, mouse_pos, mods, input_controller,
+                                   session, anim_time_ms);
     }
     return;
   }
@@ -282,8 +272,7 @@ void MapPanelInput::handleMouseZoom(MapViewCamera &camera, bool is_hovered) {
                            ImGui::IsKeyDown(ImGuiKey_LeftShift) ||
                            ImGui::IsKeyDown(ImGuiKey_RightShift);
 
-  if (brush_controller_ && brush_controller_->hasBrush() &&
-      !brush_controller_->isBucketModeActive() &&
+  if (brush_controller_ && brush_controller_->isPaintMode() &&
       (isAltDown || isShiftDown) && io.MouseWheel != 0.0f) {
     brush_controller_->stepBrushSize(io.MouseWheel > 0.0f ? -1 : 1);
     return;
@@ -296,24 +285,17 @@ void MapPanelInput::handleMouseZoom(MapViewCamera &camera, bool is_hovered) {
 }
 
 void MapPanelInput::handleFloorChange(MapViewCamera &camera, bool is_hovered,
-                                      bool is_focused) {
+                                      bool /*is_focused*/) {
   ImGuiIO &io = ImGui::GetIO();
 
-  // Ctrl + Scroll for floor change (canvas hovered only)
+  // Ctrl + Scroll for floor change (canvas hovered only).
+  // PageUp/PageDown are handled exclusively by HotkeyController (FLOOR_UP/FLOOR_DOWN).
   if (is_hovered && io.MouseWheel != 0.0f && io.KeyCtrl) {
     if (io.MouseWheel > 0.0f) {
       camera.floorDown();
     } else {
       camera.floorUp();
     }
-  }
-
-  // Page Up/Down for floor change
-  if (is_focused && !io.WantTextInput) {
-    if (ImGui::IsKeyPressed(ImGuiKey_PageUp))
-      camera.floorUp();
-    if (ImGui::IsKeyPressed(ImGuiKey_PageDown))
-      camera.floorDown();
   }
 }
 
@@ -392,14 +374,9 @@ void MapPanelInput::handleTileSelection(
     swallow_left_release_ = false;
   }
 
-  // Right-click exits empty toggled Magic Wand first, else opens context menu.
+  // Unified canvas right-click dispatch (TownTemple / Magic Wand / Paint / Context Menu).
   if (is_hovered && !is_drag_selecting_ &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-    if (magic_wand_toggled_ &&
-        (!session || session->getSelectionService().isEmpty())) {
-      cancelMagicWandToggle();
-      return;
-    }
     handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
                           anim_time_ms);
     return;
@@ -407,20 +384,27 @@ void MapPanelInput::handleTileSelection(
 
   const Domain::Position tile_pos = camera.screenToTile(mouse_pos);
 
-  // Active Magic Wand (toggled or held Tab) owns left-click in every mode:
-  // preserves the active brush/tool and updates selection.
+  // Active Magic Wand (toggled or held Tab) owns left-click unless suspended by
+  // coordinator override (Paste / TownTemple pick). When selecting items from
+  // Paint mode, transition base tool to Select (remembering selectedBrush_ for
+  // Space) only if matches were found.
+  const bool wand_suspended =
+      mode_coordinator_ && mode_coordinator_->isMagicWandSuspended();
   if (is_hovered && !io.WantTextInput && !io.AppFocusLost &&
-      !is_drag_selecting_ && isMagicWandInputActive(selection_settings) &&
+      !is_drag_selecting_ && !wand_suspended &&
+      isMagicWandInputActive(selection_settings) &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     swallow_left_release_ = true;
-    dispatchMagicWandClick(camera, mouse_pos, mods, input_controller, session,
-                           anim_time_ms);
+    const size_t selected = dispatchMagicWandClick(
+        camera, mouse_pos, mods, input_controller, session, anim_time_ms);
+    if (selected > 0 && session && !session->getSelectionService().isEmpty() &&
+        mode_coordinator_) {
+      mode_coordinator_->onMagicWandSelectionApplied();
+    }
     return;
   }
 
-  const bool has_brush =
-      (brush_controller_ && brush_controller_->hasBrush()) ||
-      (input_controller && input_controller->hasBrush());
+  const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
 
   // Alt + Left Click starts REDUX-style Alt-held Lasso (Alt = Replace,
   // Alt+Shift = Add; Ctrl+Alt remains Smart Brush Pick; Shift-only starts Box).

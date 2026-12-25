@@ -5,9 +5,20 @@
 #include "UI/Widgets/EntityListToolbar.h"
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_set>
+#include <vector>
+
+struct ImDrawList;
+
+namespace MapEditor::Domain {
+struct CachedZoneCluster;
+struct ZoneColor;
+} // namespace MapEditor::Domain
 
 namespace MapEditor::UI {
+
+struct PaletteSlotColors;
 
 /**
  * Canary named-zone panel matching RME Redux palette_zones:
@@ -39,6 +50,18 @@ private:
                   uint16_t zoneId, const std::string &name, bool activateBrush);
   void requestDeleteZone(const ZonePanelContext &ctx, uint16_t zoneId);
   void renderNameModal(const ZonePanelContext &ctx, uint16_t &activeZoneId);
+  void renderZoneRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
+                     uint16_t zid, const std::string &name, bool headerMatched,
+                     const std::vector<Domain::CachedZoneCluster> &clusters,
+                     size_t tileCount, std::string_view needle,
+                     ImDrawList *dl, float availW, float cardH,
+                     const PaletteSlotColors &colors);
+  void renderClusterRow(const ZonePanelContext &ctx, uint16_t &activeZoneId,
+                        uint16_t zid, const std::string &name,
+                        const Domain::CachedZoneCluster &cl, size_t k,
+                        const Domain::ZoneColor &color, ImDrawList *dl,
+                        float availW, float cardH,
+                        const PaletteSlotColors &colors);
 
   char filterBuffer_[128] = {};
   EntitySortMode sortMode_ = EntitySortMode::DefaultAsc;

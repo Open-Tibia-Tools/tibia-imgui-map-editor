@@ -16,6 +16,9 @@ class MapInputController;
 namespace Brushes {
 class BrushController;
 }
+namespace Core {
+class ICanvasModeService;
+}
 namespace Domain {
 struct SelectionSettings;
 }
@@ -56,10 +59,6 @@ public:
                          const Domain::SelectionSettings *selection_settings,
                          bool is_hovered, bool is_focused, bool any_popup_open);
 
-  [[nodiscard]] bool isMagicWandToggleActive() const noexcept {
-    return magic_wand_toggled_;
-  }
-  bool cancelMagicWandToggle() noexcept;
   [[nodiscard]] bool isMagicWandInputActive(
       const Domain::SelectionSettings *selection_settings) const noexcept;
 
@@ -82,7 +81,6 @@ public:
 
   // Drag selection state accessors
   bool isDragSelecting() const { return is_drag_selecting_; }
-  bool isBoxSelection() const { return started_with_shift_; }
   [[nodiscard]] bool dragStartedWithBrush() const noexcept {
     return drag_started_with_brush_;
   }
@@ -92,10 +90,8 @@ public:
   [[nodiscard]] AppLogic::SelectionOperationMode getActiveLassoMode() const;
   glm::vec2 getDragStartScreen() const { return drag_start_screen_; }
   Domain::Position getDragStartTile() const { return drag_start_tile_; }
-  double getDragStartTime() const { return drag_start_time_; }
 
   // Lasso selection state accessors
-  LassoMode getLassoMode() const { return lasso_mode_; }
   bool isLassoActive() const { return lasso_mode_ != LassoMode::Inactive; }
   [[nodiscard]] bool isLassoFreehand() const noexcept {
     return lasso_freehand_;
@@ -112,6 +108,11 @@ public:
   void setBrushController(Brushes::BrushController *brush_controller) {
     brush_controller_ = brush_controller;
   }
+  void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
+    mode_coordinator_ = mode_coordinator;
+  }
+
+  [[nodiscard]] static uint32_t readBrushModifiers(const ImGuiIO &io) noexcept;
 
 private:
   // Euclidean pixel deadzones (no artificial time delay)
@@ -204,7 +205,6 @@ private:
   bool can_initiate_item_drag_ = false;
   bool handled_click_on_down_ = false;
   glm::vec2 drag_start_screen_{0, 0};
-  double drag_start_time_ = 0.0;
   Domain::Position drag_start_tile_;
   int mods_at_down_ = 0;
 
@@ -224,12 +224,12 @@ private:
   bool show_context_menu_ = false;
   Domain::Position context_menu_pos_;
 
-  // Brush size modifier support (non-owning)
+  // Brush size modifier & mode coordination (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;
+  Core::ICanvasModeService *mode_coordinator_ = nullptr;
   bool bucket_hold_suppressed_until_release_ = false;
   bool bucket_hold_no_brush_notified_ = false;
   bool was_bucket_hold_active_ = false;
-  bool magic_wand_toggled_ = false;
 };
 
 } // namespace UI

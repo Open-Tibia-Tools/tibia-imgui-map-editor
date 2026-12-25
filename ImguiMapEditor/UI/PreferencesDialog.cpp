@@ -1,8 +1,6 @@
-// Prevent GLFW from including OpenGL headers (glad provides them)
-#define GLFW_INCLUDE_NONE
 #include "PreferencesDialog.h"
-#include "../Utils/StringCopy.h"
-#include "../ext/imhotkey/imHotKey.h"
+#include <glad/glad.h>
+#define GLFW_INCLUDE_NONE
 #include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
@@ -13,10 +11,11 @@
 #include "Services/StoragePaths.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
+#include "Utils/StringCopy.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include "ext/imhotkey/imHotKey.h"
 #include <algorithm>
 #include <format>
-#include <glad/glad.h>
 #include <imgui.h>
 #include <iterator>
 #include <nfd.hpp>

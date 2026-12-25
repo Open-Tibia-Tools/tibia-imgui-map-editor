@@ -2,17 +2,17 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/TownTempleBrush.h"
+#include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/MapBrushSessionState.h"
 #include "UI/Core/Theme.h"
-#include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Widgets/PaletteEntityCard.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
+#include "Utils/AsciiStringUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <imgui.h>
 #include <string>
@@ -21,33 +21,6 @@
 
 namespace MapEditor::UI {
 namespace {
-
-bool containsInsensitive(std::string_view haystack, std::string_view needle) {
-  if (needle.empty()) {
-    return true;
-  }
-  auto it = std::search(haystack.begin(), haystack.end(), needle.begin(),
-                        needle.end(), [](char a, char b) {
-                          return std::tolower(static_cast<unsigned char>(a)) ==
-                                 std::tolower(static_cast<unsigned char>(b));
-                        });
-  return it != haystack.end();
-}
-
-int compareInsensitive(std::string_view a, std::string_view b) {
-  const size_t n = std::min(a.size(), b.size());
-  for (size_t i = 0; i < n; ++i) {
-    const unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a[i])));
-    const unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b[i])));
-    if (ca != cb) {
-      return (ca < cb) ? -1 : 1;
-    }
-  }
-  if (a.size() != b.size()) {
-    return (a.size() < b.size()) ? -1 : 1;
-  }
-  return 0;
-}
 
 bool isValidPos(const Domain::Position &pos) noexcept {
   return pos.x > 0 && pos.y > 0;
@@ -68,12 +41,16 @@ bool isSetTempleActiveFor(const Brushes::BrushController *bc,
 const char *TownPaletteView::icon() const noexcept { return ICON_FA_CITY; }
 
 void TownPaletteView::onActivated(const HardcodedPaletteContext &ctx) {
+  if (ctx.modeCoordinator) {
+    lastModeCoordinator_ = ctx.modeCoordinator;
+  }
   if (ctx.brushController) {
     lastBrushController_ = ctx.brushController;
     if (ctx.brushController->hasBrush() &&
         ctx.brushController->getCurrentBrush() !=
-            ctx.brushController->getTownTempleBrush()) {
-      ctx.brushController->clearBrush();
+            ctx.brushController->getTownTempleBrush() &&
+        ctx.modeCoordinator) {
+      ctx.modeCoordinator->setBaseTool(Core::CanvasBaseTool::Select);
     }
   }
 }
@@ -81,7 +58,7 @@ void TownPaletteView::onActivated(const HardcodedPaletteContext &ctx) {
 void TownPaletteView::onMapSessionChanged() {
   selectedTownId_ = 0;
   pendingDeleteTownId_ = 0;
-  editDialog_.reset(lastBrushController_);
+  editDialog_.reset(lastBrushController_, lastModeCoordinator_);
   deleteConfirm_.reset();
 }
 
@@ -104,11 +81,12 @@ void TownPaletteView::restoreMapSessionState(
 void TownPaletteView::onSessionUnbound() {
   onMapSessionChanged();
   lastBrushController_ = nullptr;
+  lastModeCoordinator_ = nullptr;
 }
 
 void TownPaletteView::activateSetTemple(const HardcodedPaletteContext &ctx,
                                         uint32_t townId) {
-  if (!ctx.map || !ctx.brushController) {
+  if (!ctx.map || !ctx.brushController || !ctx.modeCoordinator) {
     return;
   }
   const auto *town = ctx.map->getTown(townId);
@@ -118,7 +96,8 @@ void TownPaletteView::activateSetTemple(const HardcodedPaletteContext &ctx,
   selectedTownId_ = townId;
   if (auto *tb = ctx.brushController->getTownTempleBrush()) {
     tb->setTownId(town->id, town->name);
-    ctx.brushController->activateTownTempleBrush();
+    ctx.modeCoordinator->activateBrush(
+        tb, Core::BrushActivationReason::TownTemplePick);
     if (ctx.onNotify) {
       ctx.onNotify(0, std::format("Click a ground tile to set temple for '{}' (Esc/Right-click to cancel).",
                                   town->name));
@@ -155,19 +134,22 @@ void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
   if (ctx.brushController) {
     lastBrushController_ = ctx.brushController;
   }
+  if (ctx.modeCoordinator) {
+    lastModeCoordinator_ = ctx.modeCoordinator;
+  }
   if (!ctx.map) {
     ImGui::TextDisabled(ICON_FA_CITY " Load a map to view towns");
     return;
   }
 
-  const std::string_view needle = trimAsciiWhitespace(filterBuffer_);
+  const std::string_view needle = MapEditor::Utils::trimAscii(filterBuffer_);
   std::vector<const Domain::ChunkedMap::Town *> filtered;
   const auto &towns = ctx.map->getTowns();
   filtered.reserve(towns.size());
   for (const auto &town : towns) {
     if (!needle.empty()) {
       const std::string idStr = std::to_string(town.id);
-      if (!containsInsensitive(town.name, needle) &&
+      if (!MapEditor::Utils::containsInsensitive(town.name, needle) &&
           idStr.find(needle) == std::string::npos) {
         continue;
       }
@@ -179,7 +161,8 @@ void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
               if (sortMode_ == EntitySortMode::DefaultAsc) {
                 return a->id < b->id;
               }
-              const int cmp = compareInsensitive(a->name, b->name);
+              const int cmp =
+                  MapEditor::Utils::compareInsensitive(a->name, b->name);
               if (cmp != 0) {
                 return (sortMode_ == EntitySortMode::AlphaAsc) ? (cmp < 0)
                                                                : (cmp > 0);
@@ -224,7 +207,8 @@ void TownPaletteView::renderBody(const HardcodedPaletteContext &ctx,
               ctx.onNavigateToPosition(town->temple_position);
             }
             if (ImGui::MenuItem("Set Temple Position", nullptr, false,
-                                ctx.brushController != nullptr)) {
+                                ctx.brushController != nullptr &&
+                                    ctx.modeCoordinator != nullptr)) {
               activateSetTemple(ctx, town->id);
             }
             if (ImGui::MenuItem("Copy Position", nullptr, false, validTemple)) {
@@ -294,6 +278,9 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
   if (ctx.brushController) {
     lastBrushController_ = ctx.brushController;
   }
+  if (ctx.modeCoordinator) {
+    lastModeCoordinator_ = ctx.modeCoordinator;
+  }
   const bool hasMap = (ctx.map != nullptr);
   const bool hasTown = hasMap && selectedTownId_ != 0 &&
                        ctx.map->getTown(selectedTownId_) != nullptr;
@@ -343,7 +330,7 @@ void TownPaletteView::renderFooter(const HardcodedPaletteContext &ctx) {
                           SemanticColors::AccentButtonText(accent));
     pushed = 3;
   }
-  ImGui::BeginDisabled(!hasTown || !ctx.brushController);
+  ImGui::BeginDisabled(!hasTown || !ctx.brushController || !ctx.modeCoordinator);
   if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS " Set Temple", ImVec2(btnW, 0))) {
     activateSetTemple(ctx, selectedTownId_);
   }
@@ -360,8 +347,12 @@ void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
   if (ctx.brushController) {
     lastBrushController_ = ctx.brushController;
   }
+  if (ctx.modeCoordinator) {
+    lastModeCoordinator_ = ctx.modeCoordinator;
+  }
   const auto editRes =
-      editDialog_.render(ctx.map, ctx.history, ctx.brushController, ctx.onNotify);
+      editDialog_.render(ctx.map, ctx.history, ctx.brushController, ctx.onNotify,
+                         ctx.modeCoordinator);
   if (editRes.saved) {
     selectedTownId_ = editRes.townId;
     if (ctx.onMapModified) {
@@ -389,10 +380,11 @@ void TownPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
     if (ctx.brushController) {
       if (auto *tb = ctx.brushController->getTownTempleBrush();
           tb && !tb->isPickMode() && tb->getTownId() == delId) {
-        const bool wasActive = ctx.brushController->isCurrentBrush(tb);
+        const bool wasSelected =
+            (ctx.brushController->getSelectedBrush() == tb);
         tb->setTownId(0);
-        if (wasActive) {
-          ctx.brushController->clearBrush();
+        if (wasSelected && ctx.modeCoordinator) {
+          ctx.modeCoordinator->forgetSelectedBrush();
         }
       }
     }

@@ -3,13 +3,13 @@
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
-namespace Services {
+namespace AppLogic {
 
 namespace {
 
 void applyNewMapFormatProfile(Domain::ChunkedMap &map,
                               const NewMapConfig &config,
-                              const IO::ZoneCodecRegistry *zone_codecs) {
+                              const IO::ZoneCodecRegistry &zone_codecs) {
   if (!config.format_profile.has_value()) {
     return;
   }
@@ -19,13 +19,7 @@ void applyNewMapFormatProfile(Domain::ChunkedMap &map,
   if (!profile.hasZones()) {
     return;
   }
-  const std::unique_ptr<IO::ZoneCodecRegistry> owned_default =
-      zone_codecs ? nullptr
-                  : std::make_unique<IO::ZoneCodecRegistry>(
-                        IO::ZoneCodecRegistry::createDefault());
-  if (const auto *codecs = zone_codecs ? zone_codecs : owned_default.get()) {
-    map.setZoneStore(codecs->createEmptyStore(profile.zone_system_id));
-  }
+  map.setZoneStore(zone_codecs.createEmptyStore(profile.zone_system_id));
 }
 
 } // namespace
@@ -49,7 +43,7 @@ MapLoadingResult MapLoadingService::createNewMap(const NewMapConfig &config,
                           config.items_major, config.items_minor,
                           config.description);
   current_map_->setName(config.map_name);
-  applyNewMapFormatProfile(*current_map_, config, zone_codecs_);
+  applyNewMapFormatProfile(*current_map_, config, zoneCodecs());
 
   // Set full version info from ClientVersion registry
   // This ensures items_major_version and items_minor_version are properly set
@@ -107,7 +101,7 @@ MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
                           config.otbm_version, config.items_major,
                           config.items_minor, config.description);
   current_map_->setName(config.map_name);
-  applyNewMapFormatProfile(*current_map_, config, zone_codecs_);
+  applyNewMapFormatProfile(*current_map_, config, zoneCodecs());
 
   Domain::ChunkedMap::MapVersion map_version;
   map_version.otbm_version = config.otbm_version;
@@ -140,5 +134,5 @@ MapLoadingResult MapLoadingService::createNewMapWithExistingClientData(
   return result;
 }
 
-} // namespace Services
+} // namespace AppLogic
 } // namespace MapEditor
