@@ -1,5 +1,7 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -56,7 +58,7 @@ void testShiftDragDimensionBadge() {
   ctrl.initialize(&map, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
-  ctrl.setBrush(wb);
+  ::TestHarness::setTestBrush(ctrl, wb);
 
   ctrl.beginStroke(Modifiers::Shift, false);
   ctrl.continueStroke({10, 10, 7});
@@ -64,7 +66,7 @@ void testShiftDragDimensionBadge() {
   const auto drawBadge = ctrl.getActiveCursorBadge();
   require(drawBadge.has_value() && drawBadge->text == "6x4 (16)",
           "WallBrush Shift-drag badge must read '6x4 (16)'");
-  require(ctrl.endStroke(Modifiers::Shift, false),
+  require(ctrl.endStroke(false),
           "Shift-drag WallBrush commit must succeed");
   require(!ctrl.getActiveCursorBadge().has_value(),
           "Cursor badge must clear after endStroke");
@@ -158,9 +160,10 @@ void testWallMaterialSwap() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
-  ctrl.setBrush(dst);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
+  ::TestHarness::setTestBrush(ctrl, dst);
 
-  require(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+  require(mode.toggleBucketMode() && ctrl.isBucketMode(),
           "Ctrl+D on WallBrush must activate Bucket WallSwap mode");
   AppLogic::BucketRegionPreviewCache wCache;
   AppLogic::BucketPreviewRequest wReq;
@@ -186,16 +189,16 @@ void testWallMaterialSwap() {
               badge->text.find("Swap -> swap_dst") != std::string::npos,
           "WallSwap badge must display target brush");
 
-  ctrl.toggleBucketMode();
-  require(!ctrl.isBucketModeActive(),
+  mode.toggleBucketMode();
+  require(!ctrl.isBucketMode(),
           "Second Ctrl+D must toggle Bucket mode OFF");
 
-  require(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({10, 10, 7}),
+  require(mode.toggleBucketMode() && ctrl.confirmBucketAt({10, 10, 7}),
           "Confirming WallSwap preview must succeed");
-  require(ctrl.isBucketModeActive(),
+  require(ctrl.isBucketMode(),
           "Persistent Bucket mode must remain active after confirm");
-  ctrl.cancelBucketMode();
-  require(!ctrl.isBucketModeActive(),
+  mode.cancelBucketMode();
+  require(!ctrl.isBucketMode(),
           "cancelBucketMode must exit back to Paint mode");
   const auto *swappedDoor = findItemById(map.getTile({11, 10, 7}), 2150);
   require(swappedDoor && swappedDoor->getDoorId() == 2 &&
@@ -231,15 +234,15 @@ void testWallMaterialSwap() {
   gmap.getOrCreateTile({5, 5, 7})->emplaceGround(500, nullptr);
   ctrl.initialize(&gmap, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
-  ctrl.setBrush(g2p);
-  require(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+  ::TestHarness::setTestBrush(ctrl, g2p);
+  require(mode.toggleBucketMode() && ctrl.isBucketMode(),
           "GroundBrush Ctrl+D must enter Bucket mode with live preview");
   require(ctrl.confirmBucketAt({5, 5, 7}) &&
               gmap.getTile({5, 5, 7})->getGround()->getServerId() == 501,
           "GroundBrush Bucket confirm must apply flood fill");
-  require(ctrl.isBucketModeActive(),
+  require(ctrl.isBucketMode(),
           "GroundBrush Bucket must stay active after confirm");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
   // Real data/1098/brushes/brushes.xml swap: stone wall -> brick wall.
   const std::filesystem::path xml1098 =

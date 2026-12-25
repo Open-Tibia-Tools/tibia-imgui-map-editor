@@ -102,7 +102,7 @@ inline void testAuditGapRegressions() {
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
-    ctrl.setBrush(emptyWall);
+    ::TestHarness::setTestBrush(ctrl, emptyWall);
 
     ctrl.beginStroke();
     ctrl.continueStroke({10, 10, 7});
@@ -242,7 +242,7 @@ inline void testAuditGapRegressions() {
     map.getOrCreateTile(p)->addItemDirect(makeOwned(reg, *wb, 8450));
     map.getOrCreateTile(nb)->addItemDirect(makeOwned(reg, *wb, 8406));
 
-    ctrl.activateNormalDoorBrush();
+    ::TestHarness::setTestBrush(ctrl, ctrl.getNormalDoorBrush());
     require(ctrl.eraseBrush(p),
             "Gap #6: erasing WallHateMe door must succeed");
     require(notified.size() == 9,
@@ -345,7 +345,7 @@ inline void testAuditGapRegressions() {
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
 
     ctrl.beginStroke();
     ctrl.continueStroke({10, 10, 7}); // Step 1: border {11,10} neighbors pVar -> rebuilds pVar

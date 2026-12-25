@@ -1,9 +1,11 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "BrushActivationRotationTests.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -23,6 +25,7 @@
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Map/Tools/CanvasToolRouter.h"
 #include "UI/Windows/IngameBoxWindow.h"
@@ -69,45 +72,54 @@ void testToolStateAndMagicWandCoexistence() {
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
   ctrl.setSelectionService(&selection);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
   check(ctrl.getActiveTool() == CanvasBaseTool::Select,
         "Initial active tool must be Select");
-  ctrl.setBrush(g1);
+  ::TestHarness::setTestBrush(ctrl, g1);
   check(ctrl.getActiveTool() == CanvasBaseTool::Paint,
         "setBrush from Select must transition to Paint");
 
   // Selection survives brush changes (no forced clear).
   selection.selectGround(map.get(), {1, 2, 7});
-  ctrl.setBrush(g2);
+  ::TestHarness::setTestBrush(ctrl, g2);
   check(!selection.isEmpty() && selection.isGroundSelected({1, 2, 7}),
         "Changing brush must preserve SelectionService");
 
   // Bucket mode persists across brush swaps and Space resume (with cleared PreviewService).
-  check(ctrl.toggleBucketMode() &&
+  check(mode.toggleBucketMode() &&
             ctrl.getActiveTool() == CanvasBaseTool::Bucket,
         "toggleBucketMode must enter Bucket");
-  ctrl.setBrush(g1);
+  ::TestHarness::setTestBrush(ctrl, g1);
   check(ctrl.getActiveTool() == CanvasBaseTool::Bucket && !preview.hasPreview(),
         "setBrush in Bucket mode must remain in Bucket with PreviewService cleared");
-  check(ctrl.toggleSelectionTool() &&
+  check(mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == CanvasBaseTool::Select,
         "Space must switch Bucket -> Select");
-  check(ctrl.toggleSelectionTool() &&
+  check(mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == CanvasBaseTool::Bucket,
         "Space from Select must resume last Paint/Bucket tool (Bucket)");
 
   // Magic Wand preserves active brush & Bucket tool.
   auto doc = std::make_unique<Domain::MapInstance>(std::move(map));
   AppLogic::EditorSession session(std::move(doc), 1);
+  AppLogic::CanvasModeCoordinator sessionMode(
+      ctrl, {.isPasting = [&session]() { return session.isPasting(); },
+             .cancelPaste = [&session]() { session.cancelPaste(); },
+             .hasSelection =
+                 [&session]() { return !session.getSelectionService().isEmpty(); },
+             .clearSelection =
+                 [&session]() { session.getSelectionService().clear(); }});
   Domain::SelectionSettings selSettings;
   selSettings.magic_wand_mode =
       static_cast<int>(Domain::MagicWandMode::Neighbour);
   AppLogic::MapInputController inputCtrl(selSettings, nullptr);
   inputCtrl.setBrushController(&ctrl);
+  inputCtrl.setModeCoordinator(&sessionMode);
   ctrl.initialize(session.getMap(), &session.getHistoryManager(), nullptr);
   ctrl.setSelectionService(&session.getSelectionService());
-  ctrl.setBrush(g2);
-  check(ctrl.toggleBucketMode(), "Re-enter Bucket");
+  ::TestHarness::setTestBrush(ctrl, g2);
+  check(sessionMode.toggleBucketMode(), "Re-enter Bucket");
   DummyCamera cam;
   const size_t picked =
       inputCtrl.onMagicWandClick(cam, {2, 2, 7}, {1.0f, 1.0f}, 0, &session, 0);
@@ -117,7 +129,7 @@ void testToolStateAndMagicWandCoexistence() {
         "Magic Wand click must select without clearing brush or Bucket mode");
 
   // Unsupported brush (Waypoint) reports NotAllowed cursor spec.
-  ctrl.activateWaypointBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getWaypointBrush());
   check(ctrl.getActiveTool() == CanvasBaseTool::Bucket,
         "Waypoint pick stays in Bucket mode");
   const auto wpSpec = ctrl.getActiveCursorSpec();
@@ -126,25 +138,21 @@ void testToolStateAndMagicWandCoexistence() {
         "Unsupported brush in Bucket mode must yield NotAllowed CursorSpec");
 
   // Tool router priority stack: Paste > TownTemple > MagicWand > Bucket.
-  const auto wandState = resolveActiveToolState({
-      .session = &session,
-      .brushController = &ctrl,
+  const auto wandState = sessionMode.resolveState(Core::CanvasFrameInput{
       .isHovered = true,
-      .tabDown = true,
+      .magicWandInputActive = true,
   });
   check(wandState.isMagicWandActive() && !wandState.isBucketActive(),
         "Held Tab must override Bucket with MagicWand");
-  ctrl.activateTownTempleBrush();
-  const auto ttState = resolveActiveToolState({
-      .session = &session,
-      .brushController = &ctrl,
+  ::TestHarness::setTestBrush(ctrl, ctrl.getTownTempleBrush());
+  const auto ttState = sessionMode.resolveState(Core::CanvasFrameInput{
       .isHovered = true,
-      .tabDown = true,
+      .magicWandInputActive = true,
   });
   check(ttState.activeOverride == CanvasToolOverride::TownTemplePick,
         "TownTemplePick must outrank spring-loaded MagicWand");
-  ctrl.cancelTownTempleMode();
-  ctrl.clearBrush();
+  sessionMode.cancelTownTempleMode();
+  sessionMode.setBaseTool(CanvasBaseTool::Select);
 }
 
 void testStyleASelectionMaskAndContextMenuFill() {
@@ -181,14 +189,16 @@ void testStyleASelectionMaskAndContextMenuFill() {
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&session.getPreviewService());
   ctrl.setSelectionService(&selection);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
   inputCtrl.setBrushController(&ctrl);
+  inputCtrl.setModeCoordinator(&mode);
 
   selection.selectGround(&map, {2, 5, 7});
   selection.selectGround(&map, {3, 5, 7});
   selection.selectGround(&map, {3, 5, 6});
 
-  ctrl.setBrush(dst);
-  check(ctrl.toggleBucketMode(), "Enter Bucket with active mask");
+  ::TestHarness::setTestBrush(ctrl, dst);
+  check(mode.toggleBucketMode(), "Enter Bucket with active mask");
   DummyCamera cam;
 
   // Hovering OUTSIDE live SelectionService mask seamlessly previews normal unmasked fill.
@@ -246,7 +256,7 @@ void testStyleASelectionMaskAndContextMenuFill() {
         "Clicking outside explicit mask must be a safe no-op");
 
   // Context Menu Fill Selection works even in Select mode.
-  ctrl.clearBrush();
+  mode.setBaseTool(CanvasBaseTool::Select);
   check(ctrl.getActiveTool() == CanvasBaseTool::Select &&
             ctrl.getEffectiveBrushForFill() == dst,
         "getEffectiveBrushForFill must remember last brush in Select mode");
@@ -291,8 +301,9 @@ void testMultiFloorWallSwapSelectionMask() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
-  ctrl.setBrush(dst);
-  check(ctrl.toggleBucketMode(), "Enter Bucket");
+  AppLogic::CanvasModeCoordinator mode(ctrl);
+  ::TestHarness::setTestBrush(ctrl, dst);
+  check(mode.toggleBucketMode(), "Enter Bucket");
 
   const Position mask[2] = {{3, 3, 7}, {3, 3, 6}};
   check(ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, mask),
@@ -345,24 +356,26 @@ void testTownTempleRegistryAndRightClickPreservation() {
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
   ctrl.setSelectionService(&session.getSelectionService());
+  AppLogic::CanvasModeCoordinator mode(ctrl);
   inputCtrl.setBrushController(&ctrl);
+  inputCtrl.setModeCoordinator(&mode);
 
-  ctrl.setBrush(g1p);
+  ::TestHarness::setTestBrush(ctrl, g1p);
   session.getSelectionService().selectGround(session.getMap(), {2, 2, 7});
-  check(ctrl.toggleBucketMode(), "Enter Bucket");
+  check(mode.toggleBucketMode(), "Enter Bucket");
   inputCtrl.onRightClick({5, 5, 7}, 0, {1.0f, 1.0f}, &session, 1.0f, 0);
-  check(ctrl.isBucketModeActive() &&
+  check(ctrl.isBucketMode() &&
             session.getSelectionService().isGroundSelected({2, 2, 7}) &&
             session.getSelectionService().size() == 1,
         "PPM outside selection in Bucket must preserve both Bucket and mask");
 
-  ctrl.activateTownTempleBrush();
-  check(!ctrl.isBucketModeActive() && !ctrl.toggleBucketMode() &&
-            !ctrl.setActiveTool(Core::CanvasBaseTool::Bucket),
+  ::TestHarness::setTestBrush(ctrl, ctrl.getTownTempleBrush());
+  check(!ctrl.isBucketMode() && !mode.toggleBucketMode() &&
+            !mode.setBaseTool(Core::CanvasBaseTool::Bucket),
         "TownTempleBrush must refuse Bucket mode");
-  ctrl.clearBrush();
+  mode.setBaseTool(Core::CanvasBaseTool::Select);
   check(ctrl.getEffectiveBrushForFill() == g1p,
-        "clearBrush must not overwrite lastBrushSelection_ with TownTemple");
+        "setBaseTool(Select) must not overwrite selectedBrush_ with TownTemple");
   reg.clear();
   check(ctrl.getEffectiveBrushForFill() == nullptr,
         "getEffectiveBrushForFill must reject stale pointer after clear()");
@@ -392,10 +405,11 @@ void testCtrlDIgnoreUntilReleased() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
   // Erase guard when holding same carpet brush.
-  ctrl.setBrush(caP);
-  check(ctrl.toggleBucketMode(true), "Enter Bucket suppressing initial Ctrl");
+  ::TestHarness::setTestBrush(ctrl, caP);
+  check(mode.toggleBucketMode(true), "Enter Bucket suppressing initial Ctrl");
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
          Modifiers::Ctrl) == 0,
         "Initial held Ctrl after Ctrl+D must not enable erase modifier");
@@ -412,9 +426,9 @@ void testCtrlDIgnoreUntilReleased() {
 
   // Swap guard when holding different carpet brush.
   t->addItemDirect(makeOwned(reg, *caP, 3300));
-  ctrl.cancelBucketMode();
-  ctrl.setBrush(cbP);
-  check(ctrl.toggleBucketMode(true), "Enter Carpet Bucket toggle");
+  mode.cancelBucketMode();
+  ::TestHarness::setTestBrush(ctrl, cbP);
+  check(mode.toggleBucketMode(true), "Enter Carpet Bucket toggle");
   check((ctrl.resolveEffectiveBucketModifiers(Modifiers::Ctrl) &
          Modifiers::Ctrl) == 0 &&
             ctrl.isIgnoringBucketCtrlUntilReleased(),
@@ -487,52 +501,57 @@ void testToolShortcutsPreferenceAndHotkeyModes() {
   ctrl.setBrushSettingsService(&brushSettings);
   ctrl.setPreviewService(&preview);
   ctrl.setSelectionService(&session->getSelectionService());
-  ctrl.setBrush(g1);
+  ::TestHarness::setTestBrush(ctrl, g1);
 
+  AppLogic::CanvasModeCoordinator modeCoord(
+      ctrl, TestHarness::makeSessionModeCallbacks(tabManager));
   Domain::SelectionSettings selSettings;
   selSettings.tool_shortcuts_press_to_hold = false;
   AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr,
                                     ingameBox, tabManager);
   hkCtrl.setBrushController(&ctrl);
+  hkCtrl.setModeCoordinator(&modeCoord);
   hkCtrl.setSelectionSettings(&selSettings);
 
   hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
-  check(ctrl.isBucketModeActive() && !ctrl.isBucketHoldActive(),
+  check(ctrl.isBucketMode() && !ctrl.isBucketHoldActive(),
         "Toggle mode Ctrl+D must activate persistent Bucket mode");
   check(ctrl.isIgnoringBucketCtrlUntilReleased(),
         "Toggle mode Ctrl+D must suppress initial held Ctrl erase flash");
 
   hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, true);
-  check(ctrl.isBucketModeActive(),
+  check(ctrl.isBucketMode(),
         "Repeated Ctrl+D key event must not flicker Bucket mode off");
 
   hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
-  check(!ctrl.isBucketModeActive(),
+  check(!ctrl.isBucketMode(),
         "Second Ctrl+D press in Toggle mode must exit Bucket mode");
 
   selSettings.tool_shortcuts_press_to_hold = true;
   hkCtrl.processKey(GLFW_KEY_D, GLFW_MOD_CONTROL, true, false);
-  check(!ctrl.isBucketModeActive(),
+  check(!ctrl.isBucketMode(),
         "Press & Hold mode must not toggle persistent Bucket via HotkeyController");
 
   // Escape priority: Magic Wand toggle -> Selection -> Bucket.
   UI::MapPanel panel;
+  panel.setModeCoordinator(&modeCoord);
   AppLogic::HotkeyController hkPanel(hkRegistry, viewSettings, &panel,
                                      ingameBox, tabManager);
   hkPanel.setBrushController(&ctrl);
+  hkPanel.setModeCoordinator(&modeCoord);
   hkPanel.setSelectionSettings(&selSettings);
   selSettings.tool_shortcuts_press_to_hold = false;
-  ctrl.toggleBucketMode(true);
+  modeCoord.toggleBucketMode(true);
   session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
-  check(ctrl.isBucketModeActive() && !session->getSelectionService().isEmpty(),
+  check(ctrl.isBucketMode() && !session->getSelectionService().isEmpty(),
         "Precondition: Bucket active and tile selected");
-  check(!panel.isMagicWandToggleActive() && !panel.cancelMagicWandToggle(),
-        "MapPanel Magic Wand toggle must start OFF");
+  check(!modeCoord.isMagicWandToggled() && !modeCoord.cancelMagicWandToggle(),
+        "CanvasModeCoordinator Magic Wand toggle must start OFF");
   hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
-  check(session->getSelectionService().isEmpty() && ctrl.isBucketModeActive(),
+  check(session->getSelectionService().isEmpty() && ctrl.isBucketMode(),
         "1st Esc (no Magic Wand toggle) must clear selection while keeping Bucket");
   hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
-  check(!ctrl.isBucketModeActive(), "2nd Esc must exit Bucket mode");
+  check(!ctrl.isBucketMode(), "2nd Esc must exit Bucket mode");
 }
 
 void testImGuiShortcutsAndEscapeLayering() {
@@ -561,7 +580,10 @@ void testImGuiShortcutsAndEscapeLayering() {
   ctrl.setBrushSettingsService(&brushSettings);
   ctrl.setPreviewService(&preview);
   ctrl.setSelectionService(&session->getSelectionService());
-  ctrl.setBrush(g1);
+  ::TestHarness::setTestBrush(ctrl, g1);
+
+  AppLogic::CanvasModeCoordinator modeCoord(
+      ctrl, TestHarness::makeSessionModeCallbacks(tabManager));
 
   Domain::SelectionSettings selSettings;
   selSettings.tool_shortcuts_press_to_hold = false;
@@ -569,11 +591,13 @@ void testImGuiShortcutsAndEscapeLayering() {
   UI::MapPanel panel;
   panel.setEditorSession(session);
   panel.setBrushController(&ctrl);
+  panel.setModeCoordinator(&modeCoord);
   panel.setSelectionSettings(&selSettings);
 
   AppLogic::HotkeyController hkPanel(hkRegistry, viewSettings, &panel,
                                      ingameBox, tabManager);
   hkPanel.setBrushController(&ctrl);
+  hkPanel.setModeCoordinator(&modeCoord);
   hkPanel.setSelectionSettings(&selSettings);
 
   auto pump = [&](bool tabDown, bool shift, bool wantText, bool popup,
@@ -589,42 +613,47 @@ void testImGuiShortcutsAndEscapeLayering() {
   };
 
   pump(true, false, false, false, true, true);
-  check(panel.isMagicWandToggleActive(), "Tab press must toggle Magic Wand ON");
+  check(modeCoord.isMagicWandToggled(), "Tab press must toggle Magic Wand ON");
   pump(false, false, false, false, true, true);
-  check(panel.isMagicWandToggleActive(), "Tab release must keep toggle ON");
+  check(modeCoord.isMagicWandToggled(), "Tab release must keep toggle ON");
 
   pump(true, true, false, false, true, true);
-  check(panel.isMagicWandToggleActive(), "Shift+Tab must not toggle Magic Wand");
+  check(modeCoord.isMagicWandToggled(), "Shift+Tab must not toggle Magic Wand");
   pump(false, false, false, false, true, true);
   pump(true, false, true, false, true, true);
-  check(panel.isMagicWandToggleActive(), "WantTextInput must block Tab toggle");
+  check(modeCoord.isMagicWandToggled(), "WantTextInput must block Tab toggle");
   pump(false, false, false, false, true, true);
   pump(true, false, false, true, true, true);
-  check(panel.isMagicWandToggleActive(), "Popup open must block Tab toggle");
+  check(modeCoord.isMagicWandToggled(), "Popup open must block Tab toggle");
   pump(false, false, false, false, true, true);
   pump(true, false, false, false, false, false);
-  check(panel.isMagicWandToggleActive(), "Unfocused canvas must ignore Tab toggle");
+  check(modeCoord.isMagicWandToggled(), "Unfocused canvas must ignore Tab toggle");
   pump(false, false, false, false, true, true);
 
-  ctrl.toggleBucketMode(true);
+  modeCoord.toggleBucketMode(true);
+  check(!modeCoord.isMagicWandToggled() && ctrl.isBucketMode(),
+        "Entering Bucket via coordinator must clear prior Magic Wand toggle");
+  pump(true, false, false, false, true, true);
+  pump(false, false, false, false, true, true);
+  check(modeCoord.isMagicWandToggled(), "Tab inside Bucket toggles Magic Wand ON");
   session->getSelectionService().selectGround(session->getMap(), {2, 2, 7});
   hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
-  check(!panel.isMagicWandToggleActive() &&
+  check(!modeCoord.isMagicWandToggled() &&
             !session->getSelectionService().isEmpty() &&
-            ctrl.isBucketModeActive(),
+            ctrl.isBucketMode(),
         "1st Esc must cancel ON Magic Wand toggle, keeping selection & Bucket");
   hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
-  check(session->getSelectionService().isEmpty() && ctrl.isBucketModeActive(),
+  check(session->getSelectionService().isEmpty() && ctrl.isBucketMode(),
         "2nd Esc must clear selection while keeping Bucket");
   hkPanel.processKey(GLFW_KEY_ESCAPE, 0, true, false);
-  check(!ctrl.isBucketModeActive(), "3rd Esc must exit Bucket");
+  check(!ctrl.isBucketMode(), "3rd Esc must exit Bucket");
 
   pump(true, false, false, false, true, true);
-  check(panel.isMagicWandToggleActive(), "Tab re-enables toggle ON");
+  check(modeCoord.isMagicWandToggled(), "Tab re-enables toggle ON");
   pump(false, false, false, false, true, true);
   selSettings.tool_shortcuts_press_to_hold = true;
   pump(false, false, false, false, true, true);
-  check(!panel.isMagicWandToggleActive(),
+  check(!modeCoord.isMagicWandToggled(),
         "Switching to Press & Hold must immediately clear Magic Wand toggle");
 }
 

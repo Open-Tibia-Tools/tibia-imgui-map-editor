@@ -1,6 +1,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -242,7 +243,7 @@ void testFullFootprintEraseVoidCenterUniqueAndOwnerProtection() {
       map.getOrCreateTile({10 + dx, 10 + dy, 7})->addItem(makeItem(300, cd, reg.getBrushId(dPtr)));
     }
   }
-  ctrl.setBrush(dPtr);
+  ::TestHarness::setTestBrush(ctrl, dPtr);
   require(ctrl.eraseBrush({10, 10, 7}, Modifiers::Ctrl),
           "eraseBrush on void center for DoodadLike must erase surrounding footprint");
   for (int dy = -2; dy <= 2; ++dy) {
@@ -374,7 +375,7 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewFactory(&factory);
   ctrl.setPreviewService(&preview);
-  ctrl.setBrush(mPtr);
+  ::TestHarness::setTestBrush(ctrl, mPtr);
 
   for (int i = 0; i < 40; ++i) {
     require(ctrl.applyBrush({5 + (i % 10), 5 + (i / 10), 7}), "randomize stamp failed");
@@ -440,8 +441,10 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   require(v1 && v2 && v1->isDraggable() && !v2->isDraggable(),
           "duplicate doodad must register separately as 'vial_dup 2'");
   const auto &items = v1->getAlternative(0)->getSingleItems();
-  auto emptyFluid = Services::ItemFactory::create(2005, cd.getItemTypeByServerId(2005), items[0].subtype);
-  auto splash0 = Services::ItemFactory::create(2016, cd.getItemTypeByServerId(2016), items[1].subtype);
+  auto emptyFluid = Services::ItemFactory::create(
+      2005, cd.getItemTypeByServerId(2005), {.subtype = items[0].subtype});
+  auto splash0 = Services::ItemFactory::create(
+      2016, cd.getItemTypeByServerId(2016), {.subtype = items[1].subtype});
   require(items.size() == 3 && !items[0].subtype.has_value() &&
               items[1].subtype == std::optional<uint16_t>(0) &&
               items[2].subtype == std::optional<uint16_t>(5) &&
@@ -451,7 +454,7 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   settings.setRandomizeDoodads(false);
   settings.setBrushSizeAxes(5, 5);
   sPtr->setThicknessRatio(100, 100);
-  ctrl.setBrush(sPtr);
+  ::TestHarness::setTestBrush(ctrl, sPtr);
   ctrl.beginStroke(0, false);
   ctrl.continueStroke({10, 10, 7});
   ctrl.continueStroke({12, 10, 7});
@@ -476,7 +479,7 @@ void testMultiAltWeightedRandomizeScatterAndXml() {
   reg.clear();
   require(reg.getClearEpoch() == clearEpochBefore + 1, "BrushRegistry::clear() must bump clear epoch");
   auto *fresh = makeSingleDoodad(reg, "fresh_after_clear", 30, true, false, true, true);
-  ctrl.setBrush(fresh); ctrl.cycleBrushVariation(-1);
+  ::TestHarness::setTestBrush(ctrl, fresh); ctrl.cycleBrushVariation(-1);
   require(ctrl.getBrushVariation() == 0, "cleared registry must reset doodad seed history");
 }
 

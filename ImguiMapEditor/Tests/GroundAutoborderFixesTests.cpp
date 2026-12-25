@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -33,6 +34,7 @@
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
 #include "GroundAutoborderFixesXml.h"
+#include <array>
 #include "Application/EditorSession.h"
 #include "Application/MapLoadingService.h"
 #include "Application/Selection/SelectionActions.h"
@@ -105,7 +107,8 @@ void testOptionalBorderOtbmReconstruction(const fs::path &tempDir) {
   ViewSettings viewSettings;
   TilesetService tilesets(reg);
   OtbmSettings otbmSettings;
-  MapLoadingService loader(versions, viewSettings, reg, tilesets, otbmSettings);
+  MapEditor::AppLogic::MapLoadingService loader(versions, viewSettings, reg,
+                                                tilesets, otbmSettings);
   const auto loaded =
       loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
   require(loaded.success && loaded.map != nullptr,
@@ -325,7 +328,8 @@ void testWorkflowAndServiceFixes() {
     Domain::History::HistoryManager hist;
     std::vector<Position> mutated;
     DrawContext ctx{.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(gb)};
-    require(applyGroundFloorBelow(map, hist, &reg, *gb, {{5, 5, 7}, {6, 5, 7}},
+    const std::array<Position, 2> fbPositions{{{5, 5, 7}, {6, 5, 7}}};
+    require(applyGroundFloorBelow(map, hist, &reg, *gb, fbPositions,
                                   ctx, 0, 0, true, mutated),
             "applyGroundFloorBelow failed");
     require(map.getTile({5, 5, 7}) == nullptr && !zones->hasDataAt({5, 5, 7}),
@@ -344,13 +348,13 @@ void testWorkflowAndServiceFixes() {
     Domain::History::HistoryManager hist;
     auto &ctrl = sys.getController();
     ctrl.initialize(&map, &hist, nullptr);
-    ctrl.setBrush(gb);
+    ::TestHarness::setTestBrush(ctrl, gb);
     ctrl.applyBrush({4, 4, 7});
     ctrl.applyBrush({5, 4, 7});
     ctrl.beginStroke(Modifiers::Shift | Modifiers::Ctrl, true);
     ctrl.continueStroke({4, 4, 7});
     ctrl.continueStroke({5, 4, 7});
-    ctrl.endStroke(Modifiers::Shift, false);
+    ctrl.endStroke(false);
     require(!map.getTile({4, 4, 7}) || !map.getTile({4, 4, 7})->hasGround(),
             "Shift-drag must honor stroke-start Ctrl erase even when released early");
 
@@ -425,7 +429,7 @@ void testWorkflowAndServiceFixes() {
     auto &ctrl = sys.getController();
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(gb);
+    ::TestHarness::setTestBrush(ctrl, gb);
 
     const Position anchor{10, 10, 7};
     preview.updateCursor(anchor);

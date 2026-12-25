@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -116,7 +117,7 @@ struct BorderArtHarness {
     grass = makeGroundBrush(reg, "ba_grass", 100, 10);
     dirt = makeGroundBrush(reg, "ba_dirt", 200, 20, 2100);
     settings.getMutableExperimentalAutoborder().enable_border_art = true;
-    ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(ctrl, dirt);
   }
 
   void fillGrass(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
@@ -369,7 +370,7 @@ void testEraseBoundsSeedParityAndAltSolidCore() {
   // 2. Un-rerolled multi-variant (seedNonce_ == 0) preview == micro-drag commit parity.
   {
     BorderArtHarness h(0);
-    h.ctrl.setBrush(makeGroundBrush(h.reg, "mv_dirt", 300, 20, 3100, 3));
+    ::TestHarness::setTestBrush(h.ctrl, makeGroundBrush(h.reg, "mv_dirt", 300, 20, 3100, 3));
     const auto expected = captureAbsolutePreview(h, {15, 15, 7});
     h.ctrl.beginStroke(0, false); h.ctrl.continueStroke({15, 15, 7});
     require(!expected.empty() && h.ctrl.endStroke(), "multi-variant micro-drag failed");

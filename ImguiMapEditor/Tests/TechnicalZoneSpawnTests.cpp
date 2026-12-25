@@ -1,6 +1,7 @@
 #include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -99,7 +100,7 @@ void runStroke(BrushController &bc, uint32_t mods, bool erase,
   bc.beginStroke(mods, erase);
   bc.continueStroke(a);
   if (b != a) bc.continueStroke(b);
-  bc.endStroke(mods, erase);
+  bc.endStroke(erase);
 }
 
 void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
@@ -150,7 +151,7 @@ void testCanaryStoreToolBrushAndPreview(const ItemType &ground) {
   bc.setZoneToolRegistry(&tools);
   bc.initialize(map.get(), &hist, nullptr);
   bc.getZoneBrush()->setZoneId(arenaId, "Colosseum");
-  bc.activateZoneBrush();
+  ::TestHarness::setTestBrush(bc, bc.getZoneBrush());
 
   const uint32_t revBefore = map->getRevision();
   runStroke(bc, 0, false, voidPos, voidPos);
@@ -300,7 +301,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   MapOperationHandler ops(cfg, versions, recent, view, tabs, brushes, tilesets, otbmSettings);
   const auto codecs = ZoneCodecRegistry::createDefault();
 
-  NewMapConfig canaryCfg;
+  MapEditor::AppLogic::NewMapConfig canaryCfg;
   canaryCfg.map_name = "empty_canary"; canaryCfg.map_width = 64; canaryCfg.map_height = 64;
   canaryCfg.otbm_version = static_cast<uint32_t>(OtbmVersion::V2);
   canaryCfg.format_profile = MapFormatProfile{
@@ -314,7 +315,7 @@ void testZoneClipboardMoveMergeAndStartupProfile(const fs::path &root, const Ite
   require(canaryHdr.success && canaryHdr.version.has_ext_zone_file &&
               detected.zone_system_id == ZoneSystems::kCanary, "Empty Canary self-description failed");
 
-  NewMapConfig tfsCfg = canaryCfg;
+  MapEditor::AppLogic::NewMapConfig tfsCfg = canaryCfg;
   tfsCfg.map_name = "empty_tfs";
   tfsCfg.format_profile = MapFormatProfile{
       tfsCfg.otbm_version, SpawnStorageMode::Unified, std::string(ZoneSystems::kTfs)};
@@ -329,7 +330,7 @@ void testSpawnBrushShiftDragAndPreview(const ItemType &ground) {
   HistoryManager hist; BrushSettingsService settings; BrushController bc;
   bc.setBrushSettingsService(&settings);
   bc.initialize(map.get(), &hist, nullptr);
-  bc.activateSpawnBrush();
+  ::TestHarness::setTestBrush(bc, bc.getSpawnBrush());
 
   // Decision #3 Option B: Plain drag WITHOUT Shift places single default-radius spawn.
   runStroke(bc, 0, false, {10, 10, 7}, {15, 15, 7});
@@ -470,8 +471,8 @@ void testHotkeysViewSettingsAndMultiTabReset() {
   bc.getZoneBrush()->setZoneId(7, "Boss");
   bool pickCancelled = false;
   bc.getTownTempleBrush()->beginPickMode([](const Position &) {}, [&]() { pickCancelled = true; });
-  bc.activateTownTempleBrush();
-  bc.resetMapScopedBrushState();
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
+  AppLogic::CanvasModeCoordinator{bc}.resetMapScopedBrushState();
   require(bc.getHouseBrush()->getHouseId() == 0 && bc.getHouseExitBrush()->getHouseId() == 0 &&
               bc.getWaypointBrush()->getWaypointName().empty() && bc.getZoneBrush()->getZoneId() == 0 &&
               !bc.getTownTempleBrush()->isPickMode() && pickCancelled,

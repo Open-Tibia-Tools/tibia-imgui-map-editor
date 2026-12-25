@@ -1,7 +1,9 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Application/ZoneSystemSetup.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/CreatureBrush.h"
@@ -463,7 +465,7 @@ void testCollectorVisualKindsAccentsAndMasks() {
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
-  ctrl.setBrush(&creature);
+  ::TestHarness::setTestBrush(ctrl, &creature);
   check(!ctrl.canUseBucketForCurrentBrush(),
         "CreatureBrush must report unsupported for Bucket swatch gating");
 }
@@ -632,8 +634,9 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(snow);
-    check(ctrl.toggleBucketMode() &&
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, snow);
+    check(mode.toggleBucketMode() &&
               ctrl.confirmBucketAt({5, 5, 7}, 0, nullptr, {}, nullptr, 4542),
           "Border at (5,5) must run border-only swap without jumping to (6,6)");
     check(map.getTile({5, 5, 7})->getItem(0)->getServerId() == 4737 &&
@@ -667,8 +670,9 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(grass);
-    check(ctrl.toggleBucketMode(), "Enter grass Bucket");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, grass);
+    check(mode.toggleBucketMode(), "Enter grass Bucket");
     check(!ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, {}, nullptr, 4542) &&
               solo->getItem(0)->getServerId() == 4542,
           "Holding grass on its own shared-template border must be a no-op");
@@ -678,7 +682,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     mid->addItemDirect(std::make_unique<Item>(4542));
     map.getOrCreateTile({7, 7, 7})->emplaceGround(293, nullptr);
     map.getOrCreateTile({8, 7, 7})->emplaceGround(4526, nullptr);
-    ctrl.setBrush(sand);
+    ::TestHarness::setTestBrush(ctrl, sand);
     check(ctrl.confirmBucketAt({8, 8, 7}, 0, nullptr, {}, nullptr, 4542) &&
               map.getTile({8, 7, 7})->getGround()->getServerId() == 231 &&
               map.getTile({7, 7, 7})->getGround()->getServerId() == 293,

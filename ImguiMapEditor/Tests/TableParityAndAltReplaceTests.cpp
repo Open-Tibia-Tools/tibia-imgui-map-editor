@@ -1,5 +1,6 @@
 #include "AlignedBrushTestFixtures.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -393,7 +394,7 @@ void testAltReplaceAutoBorderOnAndOffPreviewParity() {
                 pred.at({11, 10, 7}) == std::vector<uint32_t>{100u, 2006u},
             "AutoBorder=OFF Table Alt-Replace preview must swap Horizontal in place");
 
-    ctrl.setBrush(tB);
+    ::TestHarness::setTestBrush(ctrl, tB);
     require(ctrl.applyBrush({11, 10, 7}, Modifiers::Alt),
             "AutoBorder=OFF Table Alt-Replace applyBrush must succeed");
     requirePreviewEqLive(map, pred,

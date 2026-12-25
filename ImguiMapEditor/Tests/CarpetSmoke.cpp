@@ -17,6 +17,7 @@
  */
 
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
@@ -333,7 +334,7 @@ int main() {
     // --- Setup: load brushes --------------------------------------------
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Services::TilesetService tilesetService(registry);
-    require(tilesetService.loadMaterials(dataPath), "materials load failed");
+    require(tilesetService.loadMaterials(dataPath).ok, "materials load failed");
 
     auto *carpetBrush = dynamic_cast<CarpetBrush *>(
         findBrush(registry, "red carpet", MapEditor::Brushes::BrushType::Carpet));

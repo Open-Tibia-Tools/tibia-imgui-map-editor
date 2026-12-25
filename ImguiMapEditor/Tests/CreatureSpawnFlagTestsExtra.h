@@ -66,18 +66,17 @@ void testSpawnTintNpcRadiusAndAllFlags(
 
     struct FlagCase {
       Domain::TileFlag flag;
-      void (Brushes::BrushController::*activate)();
       Brushes::FlagBrush *(Brushes::BrushController::*getter)();
       const char *name;
     };
     const FlagCase cases[] = {
-        {Domain::TileFlag::ProtectionZone, &Brushes::BrushController::activatePZBrush,
+        {Domain::TileFlag::ProtectionZone,
          &Brushes::BrushController::getPZBrush, "PZ"},
-        {Domain::TileFlag::NoPvp, &Brushes::BrushController::activateNoPvpBrush,
+        {Domain::TileFlag::NoPvp,
          &Brushes::BrushController::getNoPvpBrush, "NoPvP"},
-        {Domain::TileFlag::NoLogout, &Brushes::BrushController::activateNoLogoutBrush,
+        {Domain::TileFlag::NoLogout,
          &Brushes::BrushController::getNoLogoutBrush, "NoLogout"},
-        {Domain::TileFlag::PvpZone, &Brushes::BrushController::activatePvpZoneBrush,
+        {Domain::TileFlag::PvpZone,
          &Brushes::BrushController::getPvpZoneBrush, "PvPZone"},
     };
 
@@ -87,8 +86,8 @@ void testSpawnTintNpcRadiusAndAllFlags(
       const Domain::Position gndPos{31 + i * 2, 10, 7};
       putGround(map, gndPos, groundType);
 
-      (controller.*fc.activate)();
       auto *brush = (controller.*fc.getter)();
+      ::TestHarness::setTestBrush(controller, brush);
       require(!brush->canDraw(map, voidPos), "FlagBrush allowed void tile");
       require(brush->canDraw(map, gndPos), "FlagBrush rejected ground tile");
 
@@ -176,7 +175,7 @@ void testFlagBrushClustersAndCleanup(
   const Domain::Position groundPos{11, 10, 7};
   putGround(map, groundPos, groundType);
 
-  controller.activatePZBrush();
+  ::TestHarness::setTestBrush(controller, controller.getPZBrush());
   require(!controller.getPZBrush()->canDraw(map, voidPos),
           "FlagBrush allowed void tile");
   require(controller.getPZBrush()->canDraw(map, groundPos),
@@ -291,7 +290,7 @@ void testHouseExitParity(const MapEditor::Domain::ItemType *groundType,
               !exitPreview->getTiles()[0].is_invalid,
           "HouseExitBrush preview falsely marked valid tile invalid");
 
-  controller.activateHouseExitBrush();
+  ::TestHarness::setTestBrush(controller, controller.getHouseExitBrush());
   require(!controller.getHouseExitBrush()->canDraw(map, blockPos),
           "HouseExitBrush allowed blocking tile");
   require(controller.applyBrush(exitPos), "House 1 exit paint failed");

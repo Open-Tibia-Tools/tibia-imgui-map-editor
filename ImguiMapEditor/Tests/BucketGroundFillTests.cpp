@@ -1,6 +1,8 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoorBrush.h"
@@ -59,8 +61,9 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(g2p);
-    check(ctrl.toggleBucketMode(), "Enter Bucket for 80x80 uncapped test");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, g2p);
+    check(mode.toggleBucketMode(), "Enter Bucket for 80x80 uncapped test");
     bool capped = true;
     std::string capWarning;
     check(ctrl.confirmBucketAt({40, 40, 7}, 0, &capped, {}, &capWarning) &&
@@ -118,8 +121,9 @@ void testUncapped80x80BaseWallAndStackedCarpet() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(c3p);
-    check(ctrl.toggleBucketMode(true), "Enter Carpet Bucket with ignoreCtrl");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, c3p);
+    check(mode.toggleBucketMode(true), "Enter Carpet Bucket with ignoreCtrl");
     AppLogic::BucketRegionPreviewCache cache;
     AppLogic::BucketPreviewRequest req;
     req.map = &map;
@@ -222,8 +226,9 @@ void testRoomConstrainedGroundBucketAndShiftOverride() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
-  ctrl.setBrush(stone);
-  check(ctrl.toggleBucketMode(), "Enter Ground Bucket in Room A");
+  AppLogic::CanvasModeCoordinator mode(ctrl);
+  ::TestHarness::setTestBrush(ctrl, stone);
+  check(mode.toggleBucketMode(), "Enter Ground Bucket in Room A");
   auto collectAt = [&](const Position &p, bool ignoreWalls = false) {
     Services::Map::Fill::BucketRegionResult r;
     (void)Services::Map::Fill::BucketRegionCollector::collect(
@@ -367,8 +372,9 @@ void testLargeGroundFillAndEmptyCap() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
-  ctrl.setBrush(dst);
-  check(ctrl.toggleBucketMode(), "Enter Bucket on 128x128 map");
+  AppLogic::CanvasModeCoordinator mode(ctrl);
+  ::TestHarness::setTestBrush(ctrl, dst);
+  check(mode.toggleBucketMode(), "Enter Bucket on 128x128 map");
   Services::Map::Fill::BucketRegionResult bigRes;
   check(Services::Map::Fill::BucketRegionCollector::collect(
             {.map = &map,
@@ -402,8 +408,8 @@ void testLargeGroundFillAndEmptyCap() {
   emptyMap.createNew(140, 140, 1098);
   HistoryManager emptyHist;
   ctrl.initialize(&emptyMap, &emptyHist, nullptr);
-  ctrl.setBrush(dst);
-  check(ctrl.toggleBucketMode(), "Enter Bucket on empty 140x140 map");
+  ::TestHarness::setTestBrush(ctrl, dst);
+  check(mode.toggleBucketMode(), "Enter Bucket on empty 140x140 map");
   bool emptyCapped = false;
   std::string emptyWarning;
   check(ctrl.confirmBucketAt({70, 70, 7}, 0, &emptyCapped, {}, &emptyWarning) &&
@@ -417,8 +423,8 @@ void testLargeGroundFillAndEmptyCap() {
   }
   HistoryManager stripHist;
   ctrl.initialize(&stripMap, &stripHist, nullptr);
-  ctrl.setBrush(dst);
-  check(ctrl.toggleBucketMode(), "Enter Bucket on 512-radius strip");
+  ::TestHarness::setTestBrush(ctrl, dst);
+  check(mode.toggleBucketMode(), "Enter Bucket on 512-radius strip");
   bool radiusCapped = false;
   std::string radiusWarning;
   check(ctrl.confirmBucketAt({1, 2, 7}, 0, &radiusCapped, {}, &radiusWarning) &&
@@ -475,104 +481,105 @@ void testSpringLoadedBucketHold() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
-  ctrl.setBrush(g2);
-  check(ctrl.beginBucketHold() && ctrl.isBucketModeActive() &&
+  ::TestHarness::setTestBrush(ctrl, g2);
+  check(mode.beginBucketHold() && ctrl.isBucketMode() &&
             ctrl.isBucketHoldActive(),
         "beginBucketHold from Paint must enter hold Bucket mode");
   check(ctrl.confirmBucketAt({2, 3, 7}, Modifiers::Ctrl | Modifiers::Shift) &&
             map.getTile({2, 3, 7})->getGround()->getServerId() == 200 &&
             map.getTile({8, 3, 7})->getGround()->getServerId() == 200,
         "Ctrl+Shift+D hold must honor Shift (Fill All) across wall");
-  ctrl.endBucketHold();
-  check(!ctrl.isBucketHoldActive() && !ctrl.isBucketModeActive() &&
+  mode.endBucketHold();
+  check(!ctrl.isBucketHoldActive() && !ctrl.isBucketMode() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Paint,
         "endBucketHold must restore Paint mode");
-  check(ctrl.toggleSelectionTool() &&
+  check(mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.toggleSelectionTool() &&
+            mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Paint,
         "Space after hold must resume Paint, not temporary Bucket");
 
   check(!hist.undo(&map).empty(), "Undo ground fill");
-  ctrl.setBrush(c2);
-  check(ctrl.beginBucketHold(), "Enter Carpet hold");
+  ::TestHarness::setTestBrush(ctrl, c2);
+  check(mode.beginBucketHold(), "Enter Carpet hold");
   check(ctrl.confirmBucketAt({2, 2, 7}, Modifiers::Ctrl) &&
             c2->ownsItem(map.getTile({2, 2, 7})->getItem(0)),
         "Hold Bucket must strip Ctrl and swap Carpet instead of erasing");
-  ctrl.endBucketHold();
-  check(ctrl.toggleBucketMode() &&
+  mode.endBucketHold();
+  check(mode.toggleBucketMode() &&
             ctrl.confirmBucketAt({2, 2, 7}, Modifiers::Ctrl) &&
             map.getTile({2, 2, 7})->getItemCount() == 0,
         "Persistent Ribbon Bucket must still honor Ctrl erase");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
-  ctrl.setBrush(g2);
-  ctrl.clearBrush();
+  ::TestHarness::setTestBrush(ctrl, g2);
+  mode.setBaseTool(Core::CanvasBaseTool::Select);
   check(ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.canRestoreLastBrush(),
+            ctrl.getSelectedBrush() == g2,
         "Precondition: Select mode with remembered GroundBrush");
-  check(ctrl.beginBucketHold() && ctrl.isBucketHoldActive() &&
-            ctrl.isBucketModeActive() &&
+  check(mode.beginBucketHold() && ctrl.isBucketHoldActive() &&
+            ctrl.isBucketMode() &&
             ctrl.confirmBucketAt({2, 3, 7}, Modifiers::Ctrl) &&
             map.getTile({2, 3, 7})->getGround()->getServerId() == 200,
         "Hold from Select must temporarily use remembered brush");
-  ctrl.endBucketHold();
+  mode.endBucketHold();
   check(!ctrl.isBucketHoldActive() && !ctrl.hasBrush() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.canRestoreLastBrush(),
+            ctrl.getSelectedBrush() == g2,
         "endBucketHold from Select must restore Select and keep last brush");
 
-  check(ctrl.setActiveTool(Core::CanvasBaseTool::Bucket) &&
-            !ctrl.isBucketHoldActive() && ctrl.isBucketModeActive(),
+  check(mode.setBaseTool(Core::CanvasBaseTool::Bucket) &&
+            !ctrl.isBucketHoldActive() && ctrl.isBucketMode(),
         "Enter persistent Ribbon Bucket");
-  check(ctrl.beginBucketHold() && !ctrl.isBucketHoldActive(),
+  check(mode.beginBucketHold() && !ctrl.isBucketHoldActive(),
         "beginBucketHold must not hijack persistent Bucket");
-  ctrl.endBucketHold();
-  check(ctrl.isBucketModeActive() && !ctrl.isBucketHoldActive(),
+  mode.endBucketHold();
+  check(ctrl.isBucketMode() && !ctrl.isBucketHoldActive(),
         "endBucketHold must leave persistent Ribbon Bucket active");
 
-  check(ctrl.setActiveTool(Core::CanvasBaseTool::Paint) &&
-            ctrl.beginBucketHold() && ctrl.isBucketHoldActive(),
+  check(mode.setBaseTool(Core::CanvasBaseTool::Paint) &&
+            mode.beginBucketHold() && ctrl.isBucketHoldActive(),
         "Enter hold from Paint for cancel check");
-  ctrl.cancelBucketMode();
-  check(!ctrl.isBucketHoldActive() && !ctrl.isBucketModeActive() &&
+  mode.cancelBucketMode();
+  check(!ctrl.isBucketHoldActive() && !ctrl.isBucketMode() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Paint,
         "cancelBucketMode during hold must exit back to Paint");
 
-  check(ctrl.setActiveTool(Core::CanvasBaseTool::Bucket) &&
-            ctrl.toggleSelectionTool() &&
+  check(mode.setBaseTool(Core::CanvasBaseTool::Bucket) &&
+            mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.beginBucketHold() && ctrl.isBucketHoldActive(),
+            mode.beginBucketHold() && ctrl.isBucketHoldActive(),
         "Hold from Select entered from persistent Bucket");
-  ctrl.endBucketHold();
+  mode.endBucketHold();
   check(ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.toggleSelectionTool() &&
+            mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Bucket,
         "Hold from Select must preserve Space resuming persistent Bucket");
 
-  check(ctrl.setActiveTool(Core::CanvasBaseTool::Paint) &&
-            ctrl.toggleSelectionTool() && ctrl.beginBucketHold() &&
-            !ctrl.toggleBucketMode() &&
+  check(mode.setBaseTool(Core::CanvasBaseTool::Paint) &&
+            mode.toggleSelectionTool() && mode.beginBucketHold() &&
+            !mode.toggleBucketMode() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Select &&
-            ctrl.toggleSelectionTool() &&
+            mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Paint,
         "toggleBucketMode during hold from Select must exit to Select");
 
-  check(ctrl.setActiveTool(Core::CanvasBaseTool::Bucket) &&
-            ctrl.toggleSelectionTool() && ctrl.beginBucketHold(),
+  check(mode.setBaseTool(Core::CanvasBaseTool::Bucket) &&
+            mode.toggleSelectionTool() && mode.beginBucketHold(),
         "Hold from Select (entered from Bucket) before switching brush");
-  ctrl.setBrush(g1);
-  ctrl.endBucketHold();
+  ::TestHarness::setTestBrush(ctrl, g1);
+  mode.endBucketHold();
   check(ctrl.getActiveTool() == Core::CanvasBaseTool::Paint &&
-            ctrl.getCurrentBrush() == g1 && ctrl.toggleSelectionTool() &&
-            ctrl.toggleSelectionTool() &&
+            ctrl.getCurrentBrush() == g1 && mode.toggleSelectionTool() &&
+            mode.toggleSelectionTool() &&
             ctrl.getActiveTool() == Core::CanvasBaseTool::Paint,
         "Picking a brush during hold from Select keeps it and resumes Paint");
 
-  ctrl.clearBrush();
+  mode.setBaseTool(Core::CanvasBaseTool::Select);
   reg.clear();
-  check(!ctrl.beginBucketHold() && !ctrl.isBucketHoldActive() &&
+  check(!mode.beginBucketHold() && !ctrl.isBucketHoldActive() &&
             !ctrl.hasBrush(),
         "beginBucketHold must reject stale brush after BrushRegistry::clear()");
 }

@@ -4,6 +4,7 @@
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
@@ -19,7 +20,6 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
 #include "IO/HotkeyTomlReader.h"
-#include "Services/BookmarkSlotService.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
@@ -30,6 +30,7 @@
 #include "UI/Utils/BrushPreviewResolver.h"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -116,37 +117,11 @@ void testSizeHotkeysAndToml(const fs::path &dataRoot) {
   require(settings.getBrushSizeX() == 1 && settings.getBrushSizeY() == 1,
           "Exact-mode stepBrushSize(-1) must decrement by 1");
   settings.setDefaultSpawnRadius(3);
-  ctrl.activateSpawnBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getSpawnBrush());
   ctrl.stepBrushSize(1);
   require(settings.getDefaultSpawnRadius() == 4,
           "SpawnBrush stepBrushSize(+1) must increment spawn radius");
   std::cout << "[PASS] Size hotkeys & legacy/exact/spawn stepping\n";
-}
-
-void testBookmarkSlotsPersistence() {
-  const fs::path tempCfg =
-      fs::temp_directory_path() / "tme_phase3_bookmark_test.toml";
-  std::error_code ec;
-  fs::remove(tempCfg, ec);
-  {
-    Services::ConfigService cfg;
-    cfg.setConfigPath(tempCfg);
-    Services::BookmarkSlotService slots;
-    slots.setBrush(0, "grass");
-    slots.setRawItem(1, 2148);
-    slots.setPosition(2, Domain::Position{100, 200, 7});
-    slots.clear(3);
-    slots.saveToConfig(cfg);
-
-    Services::BookmarkSlotService reloaded;
-    reloaded.loadFromConfig(cfg);
-    require(reloaded.get(0).kind == Services::BookmarkSlot::Kind::Brush && reloaded.get(0).brush_name == "grass", "slot 0");
-    require(reloaded.get(1).kind == Services::BookmarkSlot::Kind::RawItem && reloaded.get(1).raw_item_id == 2148, "slot 1");
-    require(reloaded.get(2).kind == Services::BookmarkSlot::Kind::Position && reloaded.get(2).position == Domain::Position(100, 200, 7), "slot 2");
-    require(reloaded.get(3).kind == Services::BookmarkSlot::Kind::None, "slot 3");
-  }
-  fs::remove(tempCfg, ec);
-  std::cout << "[PASS] BookmarkSlotService round-trip\n";
 }
 
 void testBrushDisplayIdentity() {
@@ -236,7 +211,7 @@ void testClickFallthroughRegression() {
   bc.initialize(session.getMap(), &session.getHistoryManager(), nullptr);
   bc.setBrushRegistry(&reg);
   // Activate PZBrush on a groundless tile with an item where canDraw rejects
-  bc.activatePZBrush();
+  ::TestHarness::setTestBrush(bc, bc.getPZBrush());
   Domain::ChunkedMap *m = session.getMap();
   const Domain::Position voidPos{12, 12, 7};
   m->getOrCreateTile(voidPos)->addItem(std::make_unique<Domain::Item>(2148));
@@ -295,7 +270,7 @@ void testGeometricDragShapesAndUndo() {
   bc.setBrushRegistry(&reg);
   bc.setBrushSettingsService(&settings);
   bc.setPreviewService(&preview);
-  bc.setBrush(gbPtr);
+  ::TestHarness::setTestBrush(bc, gbPtr);
   preview.setProvider(std::make_unique<Services::Preview::AutoborderBrushPreviewProvider>(
       gbPtr, &settings, &map, &reg, nullptr));
 
@@ -304,7 +279,7 @@ void testGeometricDragShapesAndUndo() {
   bc.continueStroke({12, 12, 7});
   require(preview.getPreviewTiles().size() == 9,
           "Live Shift-drag preview must show 9 square tiles");
-  bc.endStroke(Brushes::Modifiers::Shift, false);
+  bc.endStroke(false);
   for (int y = 10; y <= 12; ++y) {
     for (int x = 10; x <= 12; ++x) {
       const auto *t = map.getTile(x, y, 7);
@@ -320,11 +295,11 @@ void testGeometricDragShapesAndUndo() {
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({10, 10, 7});
   bc.continueStroke({11, 11, 7});
-  bc.endStroke(Brushes::Modifiers::Shift, false);
+  bc.endStroke(false);
   bc.beginStroke(Brushes::Modifiers::Shift, true);
   bc.continueStroke({10, 10, 7});
   bc.continueStroke({11, 11, 7});
-  bc.endStroke(Brushes::Modifiers::Shift, true);
+  bc.endStroke(true);
   require(!map.getTile(10, 10, 7) || !map.getTile(10, 10, 7)->hasGround(),
           "Ctrl+Shift-drag erase must clear ground tiles");
 
@@ -341,11 +316,11 @@ void testGeometricDragShapesAndUndo() {
           "cancelStroke() must clear custom footprint override on preview");
 
   // WallBrush Shift-drag commits 12-tile hollow box and reverts in 1 Undo
-  bc.setBrush(wbPtr);
+  ::TestHarness::setTestBrush(bc, wbPtr);
   bc.beginStroke(Brushes::Modifiers::Shift, false);
   bc.continueStroke({30, 30, 7});
   bc.continueStroke({33, 33, 7});
-  bc.endStroke(Brushes::Modifiers::Shift, false);
+  bc.endStroke(false);
   require(map.getTile(30, 30, 7) && map.getTile(30, 30, 7)->getItemCount() > 0 &&
               (!map.getTile(31, 31, 7) || map.getTile(31, 31, 7)->getItemCount() == 0),
           "WallBrush Shift-drag must place hollow perimeter walls");
@@ -354,13 +329,13 @@ void testGeometricDragShapesAndUndo() {
           "Single Undo must revert WallBrush Shift-drag");
 
   // Alt+Shift drag locks altReplaceState_ onto geometricDragStart_, not top-left corner
-  bc.setBrush(gbPtr);
+  ::TestHarness::setTestBrush(bc, gbPtr);
   map.getOrCreateTile({42, 42, 7})->setGround(std::make_unique<Domain::Item>(103));
   map.getOrCreateTile({43, 43, 7})->setGround(std::make_unique<Domain::Item>(999));
   bc.beginStroke(Brushes::Modifiers::Shift | Brushes::Modifiers::Alt, false);
   bc.continueStroke({43, 43, 7}); // start has 999 (top-left 42,42 has 103)
   bc.continueStroke({42, 42, 7});
-  bc.endStroke(Brushes::Modifiers::Shift | Brushes::Modifiers::Alt, false);
+  bc.endStroke(false);
   require(map.getTile(42, 42, 7)->getGround()->getServerId() == 103 &&
               map.getTile(43, 43, 7)->getGround()->getServerId() == 4526,
           "Alt+Shift drag must lock replace target to start tile, not top-left");
@@ -418,7 +393,7 @@ void testDrawOnFloorBelow() {
   bc.initialize(&map, &history, nullptr);
   bc.setBrushRegistry(&reg);
   bc.setBrushSettingsService(&settings);
-  bc.setBrush(gbPtr);
+  ::TestHarness::setTestBrush(bc, gbPtr);
 
   require(bc.applyBrush({10, 10, 7}, 0), "Floor-below applyBrush failed");
   require(!map.getTile(10, 10, 7) || !map.getTile(10, 10, 7)->hasGround(),
@@ -445,7 +420,7 @@ void testDrawOnFloorBelow() {
   require((!map.getTile(15, 15, 7) || !map.getTile(15, 15, 7)->hasGround()) &&
               map.getTile(16, 14, 8) && map.getTile(16, 14, 8)->hasGround(),
           "draw_on_floor_below must suppress Shift-drag deferral");
-  bc.endStroke(Brushes::Modifiers::Shift, false);
+  bc.endStroke(false);
   auto *pzTile = map.getOrCreateTile({18, 18, 7});
   pzTile->setGround(std::make_unique<Domain::Item>(103));
   pzTile->addFlag(Domain::TileFlag::ProtectionZone);
@@ -470,8 +445,9 @@ void testDrawOnFloorBelow() {
   map.getOrCreateTile({10, 10, 15})->setGround(std::make_unique<Domain::Item>(103));
   std::vector<Domain::Position> mutated;
   history.beginOperation("Noop z15", Domain::History::ActionType::Draw, nullptr);
+  const std::array<Domain::Position, 1> z15Positions{{{10, 10, 15}}};
   const bool z15Applied = Brushes::applyGroundFloorBelow(
-      map, history, &reg, *gbPtr, {{10, 10, 15}}, {}, 0, 0, false, mutated);
+      map, history, &reg, *gbPtr, z15Positions, {}, 0, 0, false, mutated);
   history.cancelOperation();
   require(!z15Applied && map.getTile(10, 10, 15)->hasGround(),
           "Floor-below on z == 15 must be a safe no-op");
@@ -484,7 +460,6 @@ int main() {
   try {
     const fs::path dataRoot = fs::path(PHASE3_TESTS_SOURCE_DIR).parent_path() / "data";
     testSizeHotkeysAndToml(dataRoot);
-    testBookmarkSlotsPersistence();
     testBrushDisplayIdentity();
     testClickFallthroughRegression();
     testGeometricDragShapesAndUndo();

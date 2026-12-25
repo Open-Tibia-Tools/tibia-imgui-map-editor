@@ -368,7 +368,7 @@ inline void runCodeReviewFixRegressionTests(const std::filesystem::path &tempDir
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&ps);
     ps.setProvider(std::make_unique<AutoborderBrushPreviewProvider>(dirt, &settings, &map, &reg, &cd));
-    ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(ctrl, dirt);
     auto &exp = settings.getMutableExperimentalAutoborder();
     exp.setEdgeFeatheringEnabled(true);
     exp.edge_feathering_strength = 0.5f;

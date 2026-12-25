@@ -4,6 +4,7 @@
  */
 
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -250,11 +251,11 @@ void requireDoors(ChunkedMap &map, BrushRegistry &registry,
   controller.setBrushRegistry(&registry);
 
   // Paint base wall
-  controller.setBrush(&brush);
+  ::TestHarness::setTestBrush(controller, &brush);
   require(controller.applyBrush(pos), "Base wall paint failed");
 
   // Paint door on wall
-  controller.activateMagicDoorBrush();
+  ::TestHarness::setTestBrush(controller, controller.getMagicDoorBrush());
   require(controller.applyBrush(pos), "Magic door paint failed");
 
   tile = map.getTile(pos);
@@ -325,7 +326,7 @@ void requireSegmentedVsSingleDragParity(ChunkedMap &map, BrushRegistry &registry
   BrushController controllerSegmented;
   controllerSegmented.initialize(&map, &historySegmented, nullptr);
   controllerSegmented.setBrushRegistry(&registry);
-  controllerSegmented.setBrush(&brush);
+  ::TestHarness::setTestBrush(controllerSegmented, &brush);
 
   controllerSegmented.beginStroke();
   for (const auto &p : path) {
@@ -390,7 +391,7 @@ void requireWallPerformance(ChunkedMap &map, BrushRegistry &registry,
   BrushController controller;
   controller.initialize(&map, &history, nullptr);
   controller.setBrushRegistry(&registry);
-  controller.setBrush(&brush);
+  ::TestHarness::setTestBrush(controller, &brush);
 
   const auto startTime = std::chrono::high_resolution_clock::now();
 
@@ -420,7 +421,7 @@ int main() {
 
     BrushRegistry registry;
     MapEditor::Services::TilesetService tilesetService(registry);
-    require(tilesetService.loadMaterials(dataPath), "materials load failed");
+    require(tilesetService.loadMaterials(dataPath).ok, "materials load failed");
 
     auto *groundBrush = findBrush(registry, "cave", BrushType::Ground);
     auto *stoneWallBrush = findBrush(registry, "stone wall", BrushType::Wall);

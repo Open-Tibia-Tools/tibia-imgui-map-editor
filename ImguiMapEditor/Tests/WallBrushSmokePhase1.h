@@ -220,7 +220,7 @@ inline void requireWallBrushPhase1Parity() {
     ht2->setHouseId(10);
     ht2->addItemDirect(makeOwnedItem(reg, *base, 300));
 
-    ctrl.activateNormalDoorBrush();
+    ::TestHarness::setTestBrush(ctrl, ctrl.getNormalDoorBrush());
     require(ctrl.applyBrush(hPos1), "door apply on house tile 1 failed");
     require(ht1->getItem(0)->getDoorId() == 1, "AUTO_ASSIGN_DOORID should assign doorId 1");
     require(ctrl.applyBrush(hPos2), "door apply on house tile 2 failed");

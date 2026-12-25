@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/TableBrush.h"
@@ -181,7 +182,7 @@ void testAutoBorderOffUndraw() {
   ctrl.initialize(&map, &hist, nullptr);
   ctrl.setBrushRegistry(&registry);
   ctrl.setBrushSettingsService(&settings);
-  ctrl.setBrush(table);
+  ::TestHarness::setTestBrush(ctrl, table);
   settings.setStandardSize(0);
   settings.setAutoBorder(true);
   require(ctrl.applyBrush({11, 10, 7}), "Table re-apply failed");

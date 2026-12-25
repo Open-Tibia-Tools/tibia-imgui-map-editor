@@ -52,7 +52,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     exp.edge_feathering_strength = 1.0f;
     exp.edge_feathering_scale = 4;
     exp.edge_feathering_auto_reroll = false;
-    h.ctrl.setBrush(lava);
+    ::TestHarness::setTestBrush(h.ctrl, lava);
     h.preview.rerollSeed();
     const uint32_t seed = *h.preview.getCurrentSeed();
 
@@ -167,7 +167,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     auto &exp = h.settings.getMutableExperimentalAutoborder();
     exp.setBorderArtEnabled(true);
     exp.border_art_auto_reroll = false;
-    h.ctrl.setBrush(grass);
+    ::TestHarness::setTestBrush(h.ctrl, grass);
     h.preview.rerollSeed();
 
     const Position cursor{20, 20, 7};
@@ -296,7 +296,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     map.markChanged();
 
     // Preview invalidation on toggle.
-    ctrl.setBrush(mtn);
+    ::TestHarness::setTestBrush(ctrl, mtn);
     preview.updateCursor({10, 10, 7});
     const auto hasOpt291 = [](const std::vector<PreviewTileData> &tiles, Position rel) {
       return anyTile(tiles, [rel](const PreviewTileData &t) {
@@ -330,7 +330,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
             "redo must restore auto-applied optional border flag and item");
 
     // Painting lava at (10,9) north of mountain (10,10) auto-applies optional border in preview & commit.
-    ctrl.setBrush(lava);
+    ::TestHarness::setTestBrush(ctrl, lava);
     preview.updateCursor({10, 9, 7});
     require(anyTile(preview.getPreviewTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 0} &&
@@ -343,14 +343,14 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
             "lava next to existing mountain must receive auto optional border");
 
     // OptionalBorderBrush Ctrl+Click erase removes optional border without re-adding it.
-    ctrl.setBrush(&optBrush);
+    ::TestHarness::setTestBrush(ctrl, &optBrush);
     require(ctrl.eraseBrush({10, 11, 7}, Modifiers::Ctrl), "OptionalBorder Ctrl-erase failed");
     require(!map.getTile({10, 11, 7})->hasOptionalBorder() && !hasItemId(map.getTile({10, 11, 7}), 291),
             "OptionalBorder Ctrl-erase must clear optional border even when always_apply_optional_border=true");
 
     // AutoBorder=false with alwaysApplyOptionalBorder=true must NOT apply optional border.
     settings.setAutoBorder(false);
-    ctrl.setBrush(lava);
+    ::TestHarness::setTestBrush(ctrl, lava);
     require(ctrl.applyBrush({9, 10, 7}), "lava AutoBorder=false commit failed");
     require(!map.getTile({9, 10, 7})->hasOptionalBorder() && !hasItemId(map.getTile({9, 10, 7}), 292),
             "AutoBorder=false must suppress auto optional border");
@@ -360,7 +360,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     placeGround(map, reg, grass, {11, 10, 7});
     placeGround(map, reg, grass, {12, 10, 7});
     map.markChanged();
-    ctrl.setBrush(grass);
+    ::TestHarness::setTestBrush(ctrl, grass);
     require(ctrl.eraseBrush({12, 10, 7}, Modifiers::Ctrl), "GroundBrush Ctrl-erase failed");
     require(!map.getTile({11, 10, 7})->hasOptionalBorder() && !hasItemId(map.getTile({11, 10, 7}), 294),
             "GroundBrush Ctrl-erase must NOT auto-apply optional borders to rebuilt neighbors");
@@ -368,7 +368,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     // EraserBrush (Ctrl super-undraw) with autoBorder=true & alwaysApplyOptionalBorder=true must NOT auto-apply optional borders.
     placeGround(map, reg, grass, {12, 10, 7});
     map.markChanged();
-    ctrl.setBrush(ctrl.getEraserBrush());
+    ::TestHarness::setTestBrush(ctrl, ctrl.getEraserBrush());
     require(ctrl.eraseBrush({12, 10, 7}, Modifiers::Ctrl), "EraserBrush Ctrl-erase failed");
     require(!map.getTile({12, 10, 7}) &&
                 !map.getTile({11, 10, 7})->hasOptionalBorder() && !hasItemId(map.getTile({11, 10, 7}), 294),
@@ -377,7 +377,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     // Unbrushed raw ground (888) adjacent to mountain receives auto optional border when enabled.
     map.getOrCreateTile({30, 31, 7})->setGround(reg.createItem(888));
     map.markChanged();
-    ctrl.setBrush(mtn);
+    ::TestHarness::setTestBrush(ctrl, mtn);
     require(ctrl.applyBrush({30, 30, 7}), "mountain next to raw ground commit failed");
     require(map.getTile({30, 31, 7})->hasOptionalBorder() && hasItemId(map.getTile({30, 31, 7}), 291),
             "unbrushed raw ground next to mountain must receive auto optional border");
@@ -391,7 +391,7 @@ inline void runPreviewFootprintAndOptionalBorderTests() {
     settings.setDrawOnFloorBelow(true);
     settings.setFloorBelowOffsetX(0);
     settings.setFloorBelowOffsetY(0);
-    ctrl.setBrush(lava);
+    ::TestHarness::setTestBrush(ctrl, lava);
     preview.updateCursor({20, 21, 7});
     require(anyTile(preview.getPreviewTiles(), [](const PreviewTileData &t) {
               return t.relativePosition == Position{0, 0, 1} &&

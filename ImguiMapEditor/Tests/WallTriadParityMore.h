@@ -87,7 +87,7 @@ inline void testMoveSelectionDeleteRebuildDecoPreviewHangablesAndXml() {
   ctrl.initialize(&map, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
-  ctrl.setBrush(deco);
+  ::TestHarness::setTestBrush(ctrl, deco);
   ctrl.beginStroke(0, false);
   ctrl.continueStroke({10, 5, 7});
   ctrl.continueStroke({12, 5, 7});
@@ -228,21 +228,24 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
 
   const Position p{10, 10, 7};
   auto *tile = map.getOrCreateTile(p);
-  struct DoorCase { void (BrushController::*activate)(); uint16_t expected; };
+  struct DoorCase {
+    DoorBrush *(BrushController::*getter)();
+    uint16_t expected;
+  };
   const DoorCase cases[] = {
-      {&BrushController::activateNormalDoorBrush, 9101},
-      {&BrushController::activateNormalAltDoorBrush, 9103},
-      {&BrushController::activateLockedDoorBrush, 9105},
-      {&BrushController::activateQuestDoorBrush, 9107},
-      {&BrushController::activateMagicDoorBrush, 9109},
-      {&BrushController::activateArchwayBrush, 9111},
-      {&BrushController::activateWindowBrush, 9112},
-      {&BrushController::activateHatchWindowBrush, 9113},
+      {&BrushController::getNormalDoorBrush, 9101},
+      {&BrushController::getNormalAltDoorBrush, 9103},
+      {&BrushController::getLockedDoorBrush, 9105},
+      {&BrushController::getQuestDoorBrush, 9107},
+      {&BrushController::getMagicDoorBrush, 9109},
+      {&BrushController::getArchwayBrush, 9111},
+      {&BrushController::getWindowBrush, 9112},
+      {&BrushController::getHatchWindowBrush, 9113},
   };
   for (const auto &dc : cases) {
     tile->removeItemsIf([](const Item *) { return true; });
     tile->addItemDirect(makeOwned(reg, *wb, 9006));
-    (ctrl.*dc.activate)();
+    ::TestHarness::setTestBrush(ctrl, (ctrl.*dc.getter)());
     require(ctrl.applyBrush(p) && hasId(tile, dc.expected),
             "DoorType draw failed for expected item " + std::to_string(dc.expected));
     Services::Preview::DoorBrushPreviewProvider prev(
@@ -267,7 +270,7 @@ inline void testAll8DoorTypesMultiWallUndrawAndReal1098Data() {
   wb->rebuildTile(map, nb);
   require(hasId(map.getTile(nb), 9000 + static_cast<uint16_t>(WallAlign::Pole)),
           "Hate door on tile must isolate neighbor wall nb to Pole");
-  ctrl.activateHatchWindowBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getHatchWindowBrush());
   require(ctrl.getHatchWindowBrush()->canUndraw(map, p),
           "P1-12: canUndraw must locate owning wall brush of existing door on multi-wall tile");
   ctrl.getHatchWindowBrush()->undraw(map, tile);

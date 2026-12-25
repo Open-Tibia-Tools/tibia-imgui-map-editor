@@ -129,8 +129,9 @@ void checkPixelRgb(const std::vector<uint8_t> &rgba, int w, int x, int y,
 }
 
 void testMinimapRendererAndParity() {
-  Rendering::ShaderLoader::setShaderDirectory(
-      std::filesystem::path(MINIMAP_GL_SOURCE_DIR) / "shaders");
+  const auto shadersDir =
+      std::filesystem::path(MINIMAP_GL_SOURCE_DIR) / "shaders";
+  Rendering::ShaderLoader::setShaderDirectory(shadersDir);
 
   Domain::ItemType c_red, c_green, c_blue;
   c_red.server_id = 100;
@@ -160,6 +161,7 @@ void testMinimapRendererAndParity() {
     GlContextGuard gl(3, 3);
     Rendering::ChunkedMapMinimapSource src(&map, nullptr);
     Rendering::MinimapRenderer renderer;
+    renderer.setShaderDirectory(shadersDir);
     renderer.setDataSource(&src);
     renderer.setFloor(7);
     renderer.setShowAllFloors(false);
@@ -226,7 +228,7 @@ void testMinimapRendererAndParity() {
           "SpriteManager::initializeAsync failed");
   sprite_mgr.syncLUTWithAtlas();
 
-  Rendering::SpriteBatch batch;
+  Rendering::SpriteBatch batch(shadersDir);
   require(batch.initialize(), "SpriteBatch::initialize failed");
 
   Services::ViewSettings settings;

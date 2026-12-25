@@ -1,4 +1,5 @@
 #include "Application/EditorSession.h"
+#include "Application/MapTabManager.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
@@ -458,6 +459,71 @@ void testMergeMoveGroundItemAndSelectionActions() {
   require(rand_hits == 1 && m->getTile(gp)->getGround()->getServerId() == 101, "randomizeSelection failed on selected ground");
 }
 
+void testClipboardRawGroundAndBrushIdTransfer() {
+  MapEditor::Services::ClientDataService cd;
+  MapEditor::Domain::ItemDefinition gDef;
+  gDef.server_id = 100;
+  gDef.client_id = 100;
+  gDef.group = ItemGroup::Ground;
+  cd.getMutableItemDefinitionStore().setItems({gDef});
+
+  auto mapPtr = std::make_unique<ChunkedMap>();
+  mapPtr->createNew(16, 16, 1098);
+  const Position srcPos{2, 2, 7};
+  const Position dstPos{6, 6, 7};
+  auto *src = mapPtr->getOrCreateTile(srcPos);
+  src->emplaceGround(100, cd.getItemTypeByServerId(100));
+  src->setGroundBrushId(MapEditor::Brushes::InvalidBrushId);
+  src->setSpawn(std::make_unique<Spawn>(srcPos, 2));
+  src->setSpawnBrushId(42u);
+  src->setCreature(std::make_unique<Creature>("Rat", 60, 2, false));
+  src->setCreatureBrushId(99u);
+
+  // Pre-stamp destination with a non-invalid ground_brush_id so pasting RAW
+  // ground proves it actively overwrites 77u -> InvalidBrushId (not default state).
+  auto *preDst = mapPtr->getOrCreateTile(dstPos);
+  preDst->emplaceGround(100, cd.getItemTypeByServerId(100));
+  preDst->setGroundBrushId(77u);
+
+  MapEditor::AppLogic::MapTabManager clipTabs;
+  clipTabs.setClientData(&cd);
+  clipTabs.openMap(std::move(mapPtr), {});
+  auto &session = *clipTabs.getActiveSession();
+  session.getSelectionService().selectGround(session.getMap(), srcPos);
+  session.getSelectionService().selectCreature(session.getMap(), srcPos);
+  session.getSelectionService().selectSpawn(session.getMap(), srcPos);
+
+  CopyBuffer buf;
+  ClipboardService clip(buf);
+  clip.copy(session);
+  session.startPaste(buf.getTiles(), false);
+  session.confirmPaste(dstPos, false);
+
+  const auto *dst = session.getMap()->getTile(dstPos);
+  require(dst && dst->hasGround() &&
+              dst->getGroundBrushId() == MapEditor::Brushes::InvalidBrushId &&
+              dst->getCreatureBrushId() == 99u &&
+              dst->getSpawnBrushId() == 42u,
+          "Clipboard Copy/Paste must overwrite dst ground_brush_id=77u with RAW InvalidBrushId and transfer creature/spawn brush IDs");
+
+  auto &hist = session.getHistoryManager();
+  require(!hist.undo(session.getMap(), nullptr).empty(),
+          "Undo clipboard RAW paste failed");
+  dst = session.getMap()->getTile(dstPos);
+  require(dst && dst->getGroundBrushId() == 77u && !dst->hasCreature() &&
+              !dst->hasSpawn(),
+          "Undo clipboard RAW paste must restore pre-stamped ground_brush_id=77u");
+
+  require(!hist.redo(session.getMap(), nullptr).empty(),
+          "Redo clipboard RAW paste failed");
+  dst = session.getMap()->getTile(dstPos);
+  require(dst && dst->hasGround() &&
+              dst->getGroundBrushId() == MapEditor::Brushes::InvalidBrushId &&
+              dst->getCreatureBrushId() == 99u &&
+              dst->getSpawnBrushId() == 42u,
+          "Redo clipboard RAW paste must restore RAW InvalidBrushId and creature/spawn brush IDs");
+}
+
 } // namespace
 
 #include "SelectionMetadataTransferTests.h"
@@ -473,6 +539,7 @@ int main() {
     testMergeMoveGroundItemAndSelectionActions();
     testTileFlagsAndZoneIdsTransfer();
     testBorderSelectionIsolationAndDragParity();
+    testClipboardRawGroundAndBrushIdTransfer();
     std::cout << "SelectionEditRoundTripTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

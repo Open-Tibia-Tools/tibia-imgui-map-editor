@@ -1,8 +1,9 @@
 #include "Application/EditorSession.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/BrushResolutionInternal.h"
+#include "Brushes/BrushTileResolver.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Brushes/Types/DoorBrush.h"
@@ -164,7 +165,7 @@ void testP0DoorResolveAndWallDecoPickSplit() {
   require(tileRes.wallBrush == wb && tileRes.item && tileRes.item->getServerId() == 2100,
           "P0-4: resolveDoorTarget must skip WallDecoration and return base door");
 
-  require(getDoorTypeForTile(*tile, &reg) == DoorType::Quest,
+  require(BrushTileResolver::getDoorTypeForTile(*tile, &reg) == DoorType::Quest,
           "P1-13: getDoorTypeForTile must return Quest, not WallDecoration's Normal");
 
   BrushController ctrl;
@@ -219,7 +220,7 @@ void testHollowUnionDrag() {
   ctrl.initialize(&map, &hist, nullptr);
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
-  ctrl.setBrush(wb);
+  ::TestHarness::setTestBrush(ctrl, wb);
 
   ctrl.beginStroke(0, false);
   ctrl.continueStroke({10, 10, 7});
@@ -356,10 +357,10 @@ void testDoorIdCleanupSwitchGuardAndPreview() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
 
-  ctrl.activateNormalDoorBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getNormalDoorBrush());
   require(ctrl.applyBrush(p) && tile->getItem(0)->getDoorId() == 1,
           "Normal house door must get doorId 1");
-  ctrl.activateArchwayBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getArchwayBrush());
   require(ctrl.applyBrush(p) && tile->getItem(0)->getDoorId() == 0,
           "P1-9: converting real door to archway must clear doorId");
 

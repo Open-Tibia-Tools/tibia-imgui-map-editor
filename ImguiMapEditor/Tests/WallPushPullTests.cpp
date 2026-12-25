@@ -1,4 +1,6 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
@@ -50,7 +52,7 @@ void testWallPushPullSuite() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
 
     const Position pDoor{10, 10, 7};
     const Position pVar{12, 10, 7};
@@ -58,12 +60,12 @@ void testWallPushPullSuite() {
     map.getOrCreateTile(pVar)->addItemDirect(makeOwned(reg, *wb, 3006));
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke(pDoor);
-    require(ctrl.endStroke(Modifiers::Alt, false) &&
+    require(ctrl.endStroke(false) &&
                 hasId(map.getTile(pDoor), 3051),
             "Alt+Click without drag must toggle door 3050->3051");
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke(pVar);
-    require(ctrl.endStroke(Modifiers::Alt, false) &&
+    require(ctrl.endStroke(false) &&
                 hasId(map.getTile(pVar), 3099),
             "Alt+Click without drag must cycle chance=0 variant");
   }
@@ -96,7 +98,7 @@ void testWallPushPullSuite() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
 
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({14, 10, 7});
@@ -110,7 +112,7 @@ void testWallPushPullSuite() {
     require(ppPreview && !ppPreview->getTiles().empty() &&
                 ppPreview->getTiles().front().replace_map_hooks,
             "Wall stretch preview must be active with replace_map_hooks");
-    require(ctrl.endStroke(Modifiers::Alt, false),
+    require(ctrl.endStroke(false),
             "Rubber bay outward commit must succeed");
 
     const auto *dest = map.getTile({14, 7, 7});
@@ -161,7 +163,7 @@ void testWallPushPullSuite() {
     require(presetBadge.has_value() &&
                 presetBadge->text == "Wall Stretch: 2N (3w bay)",
             "Standard preset size=1 must preview 'Wall Stretch: 2N (3w bay)'");
-    require(ctrl.endStroke(Modifiers::Alt, false) &&
+    require(ctrl.endStroke(false) &&
                 hasAnyWallOfBrush(map.getTile({13, 8, 7}), *wb, reg) &&
                 hasAnyWallOfBrush(map.getTile({14, 8, 7}), *wb, reg) &&
                 hasAnyWallOfBrush(map.getTile({15, 8, 7}), *wb, reg) &&
@@ -225,7 +227,7 @@ void testWallPushPullSuite() {
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
     map.clearChanges();
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({12, 10, 7});
@@ -241,7 +243,7 @@ void testWallPushPullSuite() {
     require(backBadge.has_value() &&
                 backBadge->text == "Wall Stretch: 0 (no change)",
             "Drag back badge must show 'Wall Stretch: 0 (no change)'");
-    require(!ctrl.endStroke(Modifiers::Alt, false) && !map.hasChanges(),
+    require(!ctrl.endStroke(false) && !map.hasChanges(),
             "Drag back to origin must not mutate map");
 
     ChunkedMap blkMap;
@@ -253,7 +255,7 @@ void testWallPushPullSuite() {
           makeOwned(reg, *wb, 3006));
     }
     ctrl.initialize(&blkMap, &hist, nullptr);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
     blkMap.clearChanges();
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({12, 10, 7});
@@ -262,7 +264,7 @@ void testWallPushPullSuite() {
     require(zeroBadge.has_value() &&
                 zeroBadge->text == "Wall Stretch: 0 (no change)",
             "Clamped-to-0 collision badge must read 'Wall Stretch: 0 (no change)'");
-    require(!ctrl.endStroke(Modifiers::Alt, false) && !blkMap.hasChanges(),
+    require(!ctrl.endStroke(false) && !blkMap.hasChanges(),
             "Clamped-to-0 stretch must not mutate map");
   }
 
@@ -364,7 +366,7 @@ void testWallPushPullSuite() {
     ctrl.initialize(&cMap, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
-    ctrl.setBrush(wb);
+    ::TestHarness::setTestBrush(ctrl, wb);
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({14, 10, 7});
     ctrl.continueStroke({17, 7, 7});
@@ -372,7 +374,7 @@ void testWallPushPullSuite() {
     require(cornerBadge.has_value() &&
                 cornerBadge->text == "Wall Stretch: 3E 3N (corner)",
             "Corner badge must read 'Wall Stretch: 3E 3N (corner)'");
-    require(ctrl.endStroke(Modifiers::Alt, false) &&
+    require(ctrl.endStroke(false) &&
                 hasId(cMap.getTile({12, 7, 7}), 3050) &&
                 hasId(cMap.getTile({17, 12, 7}), 3053) &&
                 hasAnyWallOfBrush(cMap.getTile({17, 7, 7}), *wb, reg) &&
@@ -493,11 +495,12 @@ void testReviewRegressions() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(stone);
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, stone);
 
     ctrl.beginStroke();
     ctrl.continueStroke({10, 10, 7});
-    require(!ctrl.toggleBucketMode() && !ctrl.isBucketModeActive(),
+    require(!mode.toggleBucketMode() && !ctrl.isBucketMode(),
             "Ctrl+D mid-stroke must be rejected while strokeActive_");
     require(ctrl.endStroke() &&
                 hasAnyWallOfBrush(map.getTile({10, 10, 7}), *stone, reg) &&
@@ -519,7 +522,7 @@ void testReviewRegressions() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(stone);
+    ::TestHarness::setTestBrush(ctrl, stone);
 
     Services::Preview::AutoborderBrushPreviewProvider pv(stone, &settings, &map,
                                                          &reg, nullptr);
@@ -531,7 +534,7 @@ void testReviewRegressions() {
 
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({12, 12, 7});
-    require(ctrl.endStroke(Modifiers::Alt, false) &&
+    require(ctrl.endStroke(false) &&
                 hasAnyWallOfBrush(map.getTile({12, 12, 7}), *stone, reg) &&
                 !map.getTile({13, 12, 7}),
             "Alt+Click on empty tile must place exactly 1 wall");
@@ -545,7 +548,7 @@ void testReviewRegressions() {
     ctrl.beginStroke(Modifiers::Alt, false);
     ctrl.continueStroke({20, 20, 7});
     ctrl.continueStroke({23, 20, 7});
-    require(!ctrl.endStroke(Modifiers::Alt, false) && !map.getTile({20, 20, 7}),
+    require(!ctrl.endStroke(false) && !map.getTile({20, 20, 7}),
             "Alt+Drag starting on empty tile must not place walls");
   }
 
@@ -686,12 +689,13 @@ void testReviewRegressions() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(stone);
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, stone);
 
-    require(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+    require(mode.toggleBucketMode() && ctrl.isBucketMode(),
             "Bucket mode should activate");
     ctrl.initialize(&map2, &hist, nullptr);
-    require(!ctrl.isBucketModeActive(),
+    require(!ctrl.isBucketMode(),
             "BrushController::initialize must clear bucket mode");
 
     ctrl.initialize(&map1, &hist, nullptr);

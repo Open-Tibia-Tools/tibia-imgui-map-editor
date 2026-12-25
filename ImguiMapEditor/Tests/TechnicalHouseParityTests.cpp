@@ -1,5 +1,6 @@
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
@@ -144,7 +145,7 @@ void testHouseBrushParity(const Fixtures &fx) {
   addItem(*tItems, 200, fx.moveable);
   addItem(*tItems, 201, fx.fixed);
   bc.getHouseBrush()->setHouseId(1);
-  bc.activateHouseBrush();
+  ::TestHarness::setTestBrush(bc, bc.getHouseBrush());
   require(bc.applyBrush(pItems) && tItems->hasGround() && tItems->getItemCount() == 2,
           "remove_items=false must preserve moveable and fixed items");
   settings.setHouseBrushRemoveItems(true);
@@ -213,7 +214,7 @@ void testHouseBrushParity(const Fixtures &fx) {
     bc.beginStroke(Modifiers::Shift, false);
     bc.continueStroke({20, 20, 7});
     bc.continueStroke({21, 21, 7});
-    return bc.endStroke(Modifiers::Shift, false);
+    return bc.endStroke(false);
   };
   require(dragRect(1) && computeHouseFloorSummary(map, *map.getHouse(1), 7).tile_count >= 4,
           "Shift-drag rect House 1 failed");
@@ -248,7 +249,7 @@ void testHouseExitParity(const Fixtures &fx) {
 
   // First exit undo restores {0,0,0} and clears tile exit ID
   eb->setHouseId(1);
-  bc.activateHouseExitBrush();
+  ::TestHarness::setTestBrush(bc, bc.getHouseExitBrush());
   require(bc.applyBrush(p1) && !hist.undo(&map, &fx.store).empty() &&
               map.getHouse(1)->entry_position == Position{} &&
               !map.getTile(p1)->hasHouseExit(1),

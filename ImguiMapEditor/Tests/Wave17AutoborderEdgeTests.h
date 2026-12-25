@@ -95,7 +95,7 @@ inline void runWave17AutoborderEdgeTests() {
     h.settings.setAutoBorder(false);
     h.settings.setProtectWalls(true);
     h.settings.setProtectMountains(true);
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({22, 20, 7});
     require(!checkHasItemAt(h.preview.getPreviewTiles(), {-2, 0, 0}) &&
                 !checkHasItemAt(h.preview.getPreviewTiles(), {1, 0, 0}),
@@ -111,7 +111,7 @@ inline void runWave17AutoborderEdgeTests() {
             "direct-draw GroundBrush drag must paint outdoor, preserve wall/indoor & mountain");
 
     resetRoom();
-    h.ctrl.setBrush(carpet);
+    ::TestHarness::setTestBrush(h.ctrl, carpet);
     h.ctrl.beginStroke();
     h.ctrl.continueStroke({22, 18, 7});
     h.ctrl.continueStroke({22, 23, 7});
@@ -125,7 +125,7 @@ inline void runWave17AutoborderEdgeTests() {
     h.settings.setAutoBorder(true);
     h.settings.setProtectMountains(false);
     resetRoom();
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.ctrl.beginStroke();
     for (int32_t y = 16; y <= 25; ++y) h.ctrl.continueStroke({22, y, 7});
     require(h.ctrl.endStroke(), "GroundBrush drag near wall must commit");
@@ -148,7 +148,7 @@ inline void runWave17AutoborderEdgeTests() {
       h.map.markChanged();
     };
     resetDoorwayRoom();
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.ctrl.beginStroke();
     h.ctrl.continueStroke({22, 20, 7}); // overlaps blocked (19,20) from outside
     h.ctrl.continueStroke({22, 7, 7});  // walk north past wall end
@@ -162,7 +162,7 @@ inline void runWave17AutoborderEdgeTests() {
 
     // A2c. AutoBorder ON: CarpetBrush drag & drag-around-wall with protectWalls=true.
     resetDoorwayRoom();
-    h.ctrl.setBrush(carpet);
+    ::TestHarness::setTestBrush(h.ctrl, carpet);
     h.ctrl.beginStroke();
     h.ctrl.continueStroke({22, 20, 7});
     h.ctrl.continueStroke({22, 7, 7});
@@ -180,7 +180,7 @@ inline void runWave17AutoborderEdgeTests() {
     h.settings.getMutableExperimentalAutoborder().edge_feathering_strength = 0.70f;
     h.settings.getMutableExperimentalAutoborder().edge_feathering_scale = 2;
     h.settings.getMutableExperimentalAutoborder().edge_feathering_auto_reroll = false;
-    h.ctrl.setBrush(carpet);
+    ::TestHarness::setTestBrush(h.ctrl, carpet);
     h.preview.rerollSeed();
     h.preview.updateCursor({22, 20, 7});
     std::map<Position, std::vector<uint32_t>> expectedCarpet;
@@ -214,11 +214,11 @@ inline void runWave17AutoborderEdgeTests() {
     h.settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
 
     resetRoom();
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.ctrl.beginStroke(Modifiers::Shift);
     h.ctrl.continueStroke({17, 18, 7}); // start inside room
     h.ctrl.continueStroke({24, 22, 7}); // end outside room (anchor = endPos)
-    require(h.ctrl.endStroke(Modifiers::Shift), "Shift+drag across wall must commit");
+    require(h.ctrl.endStroke(), "Shift+drag across wall must commit");
     require(h.map.getTile({22, 20, 7})->getGround()->getServerId() == 101 &&
                 h.map.getTile({18, 20, 7})->getGround()->getServerId() == 407 &&
                 h.map.getTile({20, 20, 7})->getGround()->getServerId() == 407,
@@ -262,7 +262,7 @@ inline void runWave17AutoborderEdgeTests() {
       });
     };
 
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({64, 64, 7});
     const auto &t31 = h.preview.getPreviewTiles();
     require(t31.size() >= 961u && hasCenterSprite(t31),
@@ -295,14 +295,14 @@ inline void runWave17AutoborderEdgeTests() {
             "100x100 floor-below preview must emit 10000 punch tiles and z+1 sprites");
     h.settings.setDrawOnFloorBelow(false);
 
-    h.ctrl.setBrush(wall);
+    ::TestHarness::setTestBrush(h.ctrl, wall);
     h.preview.updateCursor({64, 64, 7});
     const auto &wTiles = h.preview.getPreviewTiles();
     require(wTiles.size() == 396u,
             "100x100 WallBrush perimeter must emit exactly 396 tiles in O(N)");
     h.settings.setExactBrushSize(true);
     h.settings.setBrushSizeAxes(100, 100);
-    h.ctrl.setBrush(wall);
+    ::TestHarness::setTestBrush(h.ctrl, wall);
     require(h.ctrl.applyBrush({64, 64, 7}), "100x100 WallBrush click must succeed in O(N)");
     size_t committedWalls = 0;
     for (int32_t y = 10; y <= 118; ++y)

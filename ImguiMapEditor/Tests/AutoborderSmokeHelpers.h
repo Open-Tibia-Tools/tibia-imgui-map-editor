@@ -148,7 +148,7 @@ void requirePlannedDrawMatchesController(
   auto expectedPositions = positionsFromDiffs(diffs);
   MapEditor::Services::Autoborder::applyTileDiffs(*expected, std::move(diffs));
 
-  controller.setBrush(brush);
+  ::TestHarness::setTestBrush(controller, brush);
   if (notifiedMutations) {
     notifiedMutations->clear();
   }
@@ -184,7 +184,7 @@ void requirePlannedEraseMatchesController(
   auto expectedPositions = positionsFromDiffs(diffs);
   MapEditor::Services::Autoborder::applyTileDiffs(*expected, std::move(diffs));
 
-  controller.setBrush(brush);
+  ::TestHarness::setTestBrush(controller, brush);
   if (notifiedMutations) {
     notifiedMutations->clear();
   }
@@ -260,7 +260,7 @@ void requirePreviewMatchesControllerDraw(
   }
   require(!previewItems.empty(), std::string(label).append(" preview empty"));
 
-  controller.setBrush(brush);
+  ::TestHarness::setTestBrush(controller, brush);
   require(controller.applyBrush(pos),
           std::string(label).append(" controller draw failed"));
 
@@ -279,7 +279,7 @@ void requireUndoRedoRoundTrip(
   history.clear();
   const auto before = snapshotRegion(map, pos, 2);
 
-  controller.setBrush(brush);
+  ::TestHarness::setTestBrush(controller, brush);
   require(controller.applyBrush(pos),
           std::string(label).append(" draw failed"));
 

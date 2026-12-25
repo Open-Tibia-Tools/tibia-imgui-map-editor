@@ -9,6 +9,7 @@
 #include "Domain/Tile.h"
 #include "IO/ISpriteSource.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
+#include "Tests/TestImGuiHarness.h"
 #include <imgui.h>
 #include <memory>
 #include <optional>
@@ -75,28 +76,7 @@ struct DummyCamera final : Domain::ICoordinateTransformer {
   int getCurrentFloor() const override { return 7; }
 };
 
-struct ScopedHeadlessImGui {
-  ImGuiContext *prev = nullptr;
-  ImGuiContext *ctx = nullptr;
-  ScopedHeadlessImGui() {
-    prev = ImGui::GetCurrentContext();
-    ctx = ImGui::CreateContext();
-    ImGui::SetCurrentContext(ctx);
-    ImGuiIO &io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = ImVec2(800.0f, 600.0f);
-    io.DeltaTime = 1.0f / 60.0f;
-    unsigned char *pixels = nullptr;
-    int w = 0;
-    int h = 0;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
-    io.Fonts->SetTexID(static_cast<ImTextureID>(1));
-  }
-  ~ScopedHeadlessImGui() {
-    ImGui::DestroyContext(ctx);
-    ImGui::SetCurrentContext(prev);
-  }
-};
+using ScopedHeadlessImGui = TestHarness::ScopedHeadlessImGui;
 
 struct FakeDimSpriteSource final : IO::ISpriteSource {
   uint32_t sprite_count = 1u;

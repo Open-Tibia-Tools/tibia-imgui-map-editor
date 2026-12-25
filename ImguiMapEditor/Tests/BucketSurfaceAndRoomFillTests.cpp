@@ -1,6 +1,8 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/ZoneSystemSetup.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -56,10 +58,11 @@ void testRoomOverlayStrategies() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
-  ctrl.activateHouseBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getHouseBrush());
   ctrl.getHouseBrush()->setHouseId(0);
-  check(ctrl.toggleBucketMode() && ctrl.isBucketModeActive(),
+  check(mode.toggleBucketMode() && ctrl.isBucketMode(),
         "HouseBucket should enter Bucket mode");
   Map::Fill::BucketRegionResult hRes;
   check(!Map::Fill::BucketRegionCollector::collect(
@@ -104,10 +107,10 @@ void testRoomOverlayStrategies() {
         "HouseBucket undo of Ctrl-erase must restore houseId and index");
   check(!hist.undo(&map).empty() && map.getTile({4, 4, 7})->getHouseId() == 0,
         "HouseBucket undo of fill must restore cleared state");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
-  ctrl.activatePZBrush();
-  check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
+  ::TestHarness::setTestBrush(ctrl, ctrl.getPZBrush());
+  check(mode.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
         "PZ Bucket fill must apply");
   check(map.getTile({3, 3, 7})->hasFlag(TileFlag::ProtectionZone) &&
             !map.getTile({2, 2, 7})->hasFlag(TileFlag::ProtectionZone) &&
@@ -119,13 +122,13 @@ void testRoomOverlayStrategies() {
   check(!hist.undo(&map).empty() &&
             map.getTile({3, 3, 7})->hasFlag(TileFlag::ProtectionZone),
         "PZ Bucket undo must restore PZ flag");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
   auto zoneSystems = AppLogic::createDefaultZoneSystems();
   ctrl.setZoneToolRegistry(zoneSystems.tools.get());
-  ctrl.activateZoneBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getZoneBrush());
   ctrl.getZoneBrush()->setZoneId(7, "Market");
-  check(ctrl.toggleBucketMode(), "ZoneBucket enters mode");
+  check(mode.toggleBucketMode(), "ZoneBucket enters mode");
   Map::Fill::BucketRegionResult zRes;
   check(!Map::Fill::BucketRegionCollector::collect(
             {.map = &map,
@@ -146,9 +149,9 @@ void testRoomOverlayStrategies() {
   zmap.setZoneStore(std::make_unique<TfsZoneStore>());
   buildWalledRoom(zmap, reg, *wall, 400, 2, 2, 6, 6);
   ctrl.initialize(&zmap, &hist, nullptr);
-  ctrl.activateZoneBrush();
+  ::TestHarness::setTestBrush(ctrl, ctrl.getZoneBrush());
   ctrl.getZoneBrush()->setZoneId(7, "Market");
-  check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
+  check(mode.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
         "TFS ZoneBucket fill must apply");
   auto *zstore = dynamic_cast<TfsZoneStore *>(zmap.getZoneStore());
   check(zstore != nullptr && zstore->hasZoneId({4, 4, 7}, 7) &&
@@ -156,7 +159,7 @@ void testRoomOverlayStrategies() {
         "ZoneBucket must fill room interior in ZoneStore");
   check(!hist.undo(&zmap).empty() && !zstore->hasZoneId({4, 4, 7}, 7),
         "ZoneBucket undo must roll back ZoneStore positions");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 }
 
 void testSurfaceStrategies() {
@@ -205,9 +208,10 @@ void testSurfaceStrategies() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
-  ctrl.setBrush(carpetA);
-  check(ctrl.toggleBucketMode() && !ctrl.confirmBucketAt({4, 4, 7}) &&
+  ::TestHarness::setTestBrush(ctrl, carpetA);
+  check(mode.toggleBucketMode() && !ctrl.confirmBucketAt({4, 4, 7}) &&
             map.getTile({4, 4, 7})->getItemCount() == 0,
         "Unmasked Carpet Bucket on empty room floor must refuse");
   const Position carpetMask[9] = {
@@ -217,8 +221,8 @@ void testSurfaceStrategies() {
         "Selection-masked Carpet fill must succeed");
   check(carpetA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
         "Carpet A should fill masked interior");
-  ctrl.setBrush(carpetB);
-  check(ctrl.isBucketModeActive(),
+  ::TestHarness::setTestBrush(ctrl, carpetB);
+  check(ctrl.isBucketMode(),
         "Switching brush while in Bucket mode must stay in Bucket mode");
   check(ctrl.confirmBucketAt({4, 4, 7}), "Carpet swap A -> B must succeed");
   check(carpetB->ownsItem(map.getTile({3, 3, 7})->getItem(0)) &&
@@ -228,17 +232,17 @@ void testSurfaceStrategies() {
             carpetA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
         "Carpet swap undo must restore Carpet A");
 
-  ctrl.setBrush(tableA);
+  ::TestHarness::setTestBrush(ctrl, tableA);
   const Position tableMask[2] = {{3, 4, 7}, {4, 4, 7}};
   check(ctrl.confirmBucketAt({3, 4, 7}, 0, nullptr, tableMask),
         "Table selection-masked fill must succeed");
   const auto *tTile = map.getTile({3, 4, 7});
   check(tableA->ownsItem(tTile->getItem(tTile->getItemCount() - 1)),
         "Table A should be placed inside selection mask");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
-  ctrl.setBrush(deco);
-  check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({2, 2, 7}),
+  ::TestHarness::setTestBrush(ctrl, deco);
+  check(mode.toggleBucketMode() && ctrl.confirmBucketAt({2, 2, 7}),
         "WallDecoration fill must succeed");
   check(map.getTile({2, 2, 7})->getItemCount() == 2 &&
             wall->ownsItem(map.getTile({2, 2, 7})->getItem(0)) &&
@@ -280,9 +284,10 @@ void testScatterAndEraserStrategies() {
   ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings);
   ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
-  ctrl.setBrush(doodad);
-  check(ctrl.toggleBucketMode(), "Doodad Bucket enters mode");
+  ::TestHarness::setTestBrush(ctrl, doodad);
+  check(mode.toggleBucketMode(), "Doodad Bucket enters mode");
   Map::Fill::BucketRegionResult dRes;
   check(Map::Fill::BucketRegionCollector::collect(
             {.map = &map,
@@ -303,13 +308,13 @@ void testScatterAndEraserStrategies() {
   }
   check(placed > 0, "Doodad scatter commit must place items inside room");
   check(!hist.undo(&map).empty(), "Doodad scatter undo must succeed");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 
   for (int32_t x = 3; x <= 5; ++x) {
     map.getTile({x, 4, 7})->addItemDirect(std::make_unique<Item>(5555));
   }
-  ctrl.activateEraserBrush();
-  check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
+  ::TestHarness::setTestBrush(ctrl, ctrl.getEraserBrush());
+  check(mode.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
         "Eraser connected fill must remove matching items");
   check(map.getTile({3, 4, 7})->getItemCount() == 0 &&
             map.getTile({4, 4, 7})->getItemCount() == 0 &&
@@ -321,7 +326,7 @@ void testScatterAndEraserStrategies() {
         "Eraser Ctrl super-erase must remove connected ground");
   check(!hist.undo(&map).empty() && map.getTile({4, 4, 7})->hasGround(),
         "Eraser super-erase undo must restore ground");
-  ctrl.cancelBucketMode();
+  mode.cancelBucketMode();
 }
 
 void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
@@ -347,8 +352,9 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.activateEraserBrush();
-    check(ctrl.toggleBucketMode(), "Enter Eraser Bucket");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, ctrl.getEraserBrush());
+    check(mode.toggleBucketMode(), "Enter Eraser Bucket");
     Map::Fill::BucketRegionResult rA, rB;
     check(Map::Fill::BucketRegionCollector::collect(
               {.map = &map,
@@ -405,8 +411,9 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(d);
-    check(ctrl.toggleBucketMode(), "Enter Doodad Bucket");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, d);
+    check(mode.toggleBucketMode(), "Enter Doodad Bucket");
     check(ctrl.confirmBucketAt({4, 4, 7}, Modifiers::Ctrl),
           "Doodad Ctrl-erase must succeed");
     for (int32_t y = 2; y <= 6; ++y) {
@@ -456,8 +463,9 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(caP);
-    check(ctrl.toggleBucketMode() &&
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, caP);
+    check(mode.toggleBucketMode() &&
               ctrl.confirmBucketAt({3, 3, 7}, Modifiers::Ctrl),
           "Carpet Ctrl-erase on B while holding A");
     check(caP->ownsItem(map.getTile({3, 3, 7})->getItem(0)) &&
@@ -489,9 +497,10 @@ void testMixedEraserDoodadCarpetCanaryAndWallSwap() {
     ctrl.setZoneToolRegistry(zoneSystems.tools.get());
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.activateZoneBrush();
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, ctrl.getZoneBrush());
     ctrl.getZoneBrush()->setZoneId(5, "Arena");
-    check(ctrl.toggleBucketMode(), "Enter Canary Zone Bucket");
+    check(mode.toggleBucketMode(), "Enter Canary Zone Bucket");
     Map::Fill::BucketRegionResult zRes;
     check(!Map::Fill::BucketRegionCollector::collect(
               {.map = &map,

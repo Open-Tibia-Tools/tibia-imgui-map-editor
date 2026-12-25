@@ -1,6 +1,7 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -410,14 +411,14 @@ void testBrushesPreciseBatchedStrokeAndUndoRedo() {
   auto *wall_ptr = wall.get();
   registry.addBrush(std::move(wall));
 
-  ctrl.setBrush(registry.getOrCreateRAWBrush(100)); require(ctrl.usesPreciseMutationNotifications(), "RAW");
-  ctrl.activateEraserBrush(); require(ctrl.usesPreciseMutationNotifications(), "Eraser");
-  ctrl.activatePZBrush(); require(ctrl.usesPreciseMutationNotifications(), "Flag");
-  ctrl.activateNormalDoorBrush(); require(ctrl.usesPreciseMutationNotifications(), "Door");
-  ctrl.activateSpawnBrush(); require(ctrl.usesPreciseMutationNotifications(), "Spawn");
-  ctrl.activateHouseBrush(); require(ctrl.usesPreciseMutationNotifications(), "House");
-  ctrl.setBrush(wall_ptr); require(ctrl.usesPreciseMutationNotifications(), "Wall");
-  ctrl.setBrush(ground_ptr); require(ctrl.usesPreciseMutationNotifications(), "Ground");
+  ::TestHarness::setTestBrush(ctrl, registry.getOrCreateRAWBrush(100)); require(ctrl.usesPreciseMutationNotifications(), "RAW");
+  ::TestHarness::setTestBrush(ctrl, ctrl.getEraserBrush()); require(ctrl.usesPreciseMutationNotifications(), "Eraser");
+  ::TestHarness::setTestBrush(ctrl, ctrl.getPZBrush()); require(ctrl.usesPreciseMutationNotifications(), "Flag");
+  ::TestHarness::setTestBrush(ctrl, ctrl.getNormalDoorBrush()); require(ctrl.usesPreciseMutationNotifications(), "Door");
+  ::TestHarness::setTestBrush(ctrl, ctrl.getSpawnBrush()); require(ctrl.usesPreciseMutationNotifications(), "Spawn");
+  ::TestHarness::setTestBrush(ctrl, ctrl.getHouseBrush()); require(ctrl.usesPreciseMutationNotifications(), "House");
+  ::TestHarness::setTestBrush(ctrl, wall_ptr); require(ctrl.usesPreciseMutationNotifications(), "Wall");
+  ::TestHarness::setTestBrush(ctrl, ground_ptr); require(ctrl.usesPreciseMutationNotifications(), "Ground");
 
   notify_calls = 0;
   ctrl.beginStroke(0, false);
@@ -447,7 +448,7 @@ void testBrushesPreciseBatchedStrokeAndUndoRedo() {
     require(c2_before && c2_before->valid, "Chunk (2,0,7) should be cached");
     const uint64_t c2_gen = c2_before->generation;
     ctrl.setTilesMutatedCallback([&](const std::vector<Domain::Position> &pos) { if (!pos.empty()) state.invalidateTiles(pos); });
-    ctrl.setBrush(registry.getOrCreateRAWBrush(101));
+    ::TestHarness::setTestBrush(ctrl, registry.getOrCreateRAWBrush(101));
     ctrl.beginStroke(0, false);
     ctrl.continueStroke(Domain::Position(4, 4, 7));
     if (!ctrl.usesPreciseMutationNotifications()) state.invalidateAll();

@@ -1,5 +1,7 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/RawBrush.h"
@@ -162,8 +164,9 @@ void testGroundFloodFillParityRadiusAndExplicitMask() {
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
     ctrl.setSelectionService(&sel);
-    ctrl.setBrush(g2p);
-    check(ctrl.toggleBucketMode(), "Enter Ground Bucket");
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, g2p);
+    check(mode.toggleBucketMode(), "Enter Ground Bucket");
     const Position mask[1] = {{2, 2, 7}};
     check(!ctrl.confirmBucketAt({8, 8, 7}, 0, nullptr, mask),
           "Outside explicit mask click must return false");
@@ -340,8 +343,9 @@ void testGroundBucketBorderChainingAndShoreline() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
-    ctrl.setBrush(sand);
-    check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({3, 2, 7}),
+    AppLogic::CanvasModeCoordinator mode(ctrl);
+    ::TestHarness::setTestBrush(ctrl, sand);
+    check(mode.toggleBucketMode() && ctrl.confirmBucketAt({3, 2, 7}),
           "Bucket on chance=0 grass tile 470 must flood grass patch");
     check(map.getTile({2, 2, 7})->getGround()->getServerId() == 231 &&
               map.getTile({3, 2, 7})->getGround()->getServerId() == 231 &&
@@ -368,9 +372,10 @@ void testGroundBucketBorderChainingAndShoreline() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
+    AppLogic::CanvasModeCoordinator mode(ctrl);
 
-    ctrl.setBrush(grass);
-    check(ctrl.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
+    ::TestHarness::setTestBrush(ctrl, grass);
+    check(mode.toggleBucketMode() && ctrl.confirmBucketAt({4, 4, 7}),
           "Holding grass on grass tile with sea border must chain to sea");
     check(map.getTile({4, 3, 7})->getGround()->getServerId() == 4526,
           "Sea tile adjacent to hovered sea border must become grass");
@@ -378,7 +383,7 @@ void testGroundBucketBorderChainingAndShoreline() {
               map.getTile({4, 3, 7})->getGround()->getServerId() == 4608,
           "Undo must restore sea tile");
 
-    ctrl.setBrush(sand);
+    ::TestHarness::setTestBrush(ctrl, sand);
     check(ctrl.confirmBucketAt({4, 4, 7}, 0, nullptr, {}, nullptr, 4650) &&
               map.getTile({4, 3, 7})->getGround()->getServerId() == 231 &&
               map.getTile({4, 4, 7})->getGround()->getServerId() == 4526,
@@ -447,9 +452,10 @@ void testGroundBucketBorderChainingAndShoreline() {
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
+    AppLogic::CanvasModeCoordinator mode(ctrl);
 
-    ctrl.setBrush(snow);
-    check(ctrl.toggleBucketMode(), "Enter Bucket for border-only swap");
+    ::TestHarness::setTestBrush(ctrl, snow);
+    check(mode.toggleBucketMode(), "Enter Bucket for border-only swap");
     Map::Fill::BucketRegionResult swapRes;
     check(Map::Fill::BucketRegionCollector::collect(
               {.map = &map,
@@ -482,7 +488,7 @@ void testGroundBucketBorderChainingAndShoreline() {
           "Border-only swap redo must reapply snow borders");
     check(!hist.undo(&map).empty(), "Undo back to grass borders");
 
-    ctrl.setBrush(earth);
+    ::TestHarness::setTestBrush(ctrl, earth);
     Map::Fill::BucketRegionResult clearRes;
     check(Map::Fill::BucketRegionCollector::collect(
               {.map = &map,

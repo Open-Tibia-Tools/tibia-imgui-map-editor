@@ -54,7 +54,7 @@ struct Real1098Env {
     auto &reg = bs.getRegistry();
     reg.setClientDataService(&cd);
     Services::TilesetService ts(reg);
-    require(ts.loadMaterials(dataPath1098), "1098 materials.xml load failed");
+    require(ts.loadMaterials(dataPath1098).ok, "1098 materials.xml load failed");
     red = dynamic_cast<CarpetBrush *>(reg.getBrush("red carpet"));
     blue = dynamic_cast<CarpetBrush *>(reg.getBrush("blue carpet"));
     require(red != nullptr && blue != nullptr,

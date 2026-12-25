@@ -1,4 +1,6 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -187,15 +189,17 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
   bc.setBrushRegistry(&reg);
   bc.setBrushSettingsService(&settings);
   bc.initialize(&map, &hist, nullptr);
+  AppLogic::CanvasModeCoordinator mode(bc);
 
   UI::HardcodedPaletteContext ctx;
   ctx.map = &map;
   ctx.history = &hist;
   ctx.brushController = &bc;
+  ctx.modeCoordinator = &mode;
 
   // WaypointBrush active -> switch to Towns palette -> clears foreign brush!
   bc.getWaypointBrush()->setWaypointName("wp1");
-  bc.activateWaypointBrush();
+  ::TestHarness::setTestBrush(bc, bc.getWaypointBrush());
   require(bc.isCurrentBrush(bc.getWaypointBrush()), "WaypointBrush not active");
 
   UI::TownPaletteView townView;
@@ -205,7 +209,7 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
 
   // Click Set Temple -> apply on map -> must NOT bounce back to WaypointBrush!
   bc.getTownTempleBrush()->setTownId(1, "Thais");
-  bc.activateTownTempleBrush();
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
   require(bc.isCurrentBrush(bc.getTownTempleBrush()),
           "TownTempleBrush not activated");
   require(bc.applyBrush(groundPos), "TownTempleBrush apply failed");
@@ -215,19 +219,19 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
   // Start Set Temple again from Towns and press Esc (cancelTownTempleMode):
   // must also leave !hasBrush() instead of restoring stale WaypointBrush!
   bc.getTownTempleBrush()->setTownId(1, "Thais");
-  bc.activateTownTempleBrush();
-  require(bc.cancelTownTempleMode() && !bc.hasBrush(),
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
+  require(mode.cancelTownTempleMode() && !bc.hasBrush(),
           "TownTempleBrush Esc cancel from Towns must leave no active brush");
 
   // Pick from Map started while holding FlagBrush MUST restore FlagBrush on
   // pick AND on Esc cancel!
-  bc.activatePZBrush();
+  ::TestHarness::setTestBrush(bc, bc.getPZBrush());
   Domain::Position picked{};
   bool cancelled = false;
   bc.getTownTempleBrush()->beginPickMode(
       [&](const Domain::Position &p) { picked = p; },
       [&]() { cancelled = true; });
-  bc.activateTownTempleBrush();
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
   require(bc.applyBrush(groundPos) && picked == groundPos && !cancelled &&
               bc.isCurrentBrush(bc.getPZBrush()),
           "Pick from Map must restore active FlagBrush on pick");
@@ -236,8 +240,8 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
   bc.getTownTempleBrush()->beginPickMode(
       [&](const Domain::Position &p) { picked = p; },
       [&]() { cancelled = true; });
-  bc.activateTownTempleBrush();
-  require(bc.cancelTownTempleMode() && cancelled &&
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
+  require(mode.cancelTownTempleMode() && cancelled &&
               bc.isCurrentBrush(bc.getPZBrush()),
           "Pick from Map Esc cancel must restore active FlagBrush");
 
@@ -247,7 +251,7 @@ void testPaletteSwitchClearsForeignBrushAndTownTempleReturn() {
   houseView.onActivated(ctx);
   require(!bc.hasBrush(), "Empty HousePaletteView::onActivated must clear foreign brush");
 
-  bc.activatePZBrush();
+  ::TestHarness::setTestBrush(bc, bc.getPZBrush());
   UI::WaypointPaletteView wpView;
   wpView.onActivated(ctx);
   require(!bc.hasBrush(), "Empty WaypointPaletteView::onActivated must clear foreign brush");

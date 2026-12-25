@@ -122,6 +122,10 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
               uMon->alternatives[0].name == "Cave Rat" &&
               uMon->alternatives[0].weight == 30,
           "TileSnapshot undo lost Creature weight or alternatives");
+  require(!history.redo(&loaded).empty(), "redo spawn schema op failed");
+  require(!loaded.getTile(center)->hasSpawn() &&
+              !loaded.getTile(center)->hasCreature(),
+          "TileSnapshot redo must re-remove spawn and monster");
 
   // S2 regression: cross-kind moved/pasted creatures route cleanly to their
   // matching split XML file instead of being silently dropped (Redux parity).
@@ -242,6 +246,126 @@ void testOtbm5SpawnKindAndCreatureAlternatives(const fs::path &rootDir) {
         MapFormatDetector::probeFileHeaderAndSidecars(uniOtbm, hdr, codecs, detWarnings);
     require(profile.spawn_mode == SpawnStorageMode::Unified,
             "S3 V5+Unified reload flipped to SplitMonsterNpc");
+  }
+
+  // Wave 4 regression: per-alternative spawn_time & direction round-trip (XML + TileSnapshot),
+  // Redux weight == 0 omission (emitted only when split-spawns && !is_npc && weight > 0),
+  // and invalid direction -> South (2) default.
+  {
+    const fs::path w4Dir = rootDir / "w4_alt_weight_dir";
+    fs::create_directories(w4Dir);
+
+    ChunkedMap w4Map;
+    w4Map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
+    const Position pAlt{12, 12, 7};
+    const Position pZeroWeight{14, 12, 7};
+    const Position pNpc{16, 12, 7};
+    auto *tAlt = w4Map.getOrCreateTile(pAlt);
+    auto *tZero = w4Map.getOrCreateTile(pZeroWeight);
+    auto *tNpc = w4Map.getOrCreateTile(pNpc);
+
+    tAlt->setSpawn(std::make_unique<Spawn>(
+        pAlt, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
+
+    auto mAlt = std::make_unique<Creature>("Orc", 90, 1, false);
+    mAlt->weight = 60;
+    mAlt->alternatives.push_back(CreatureAlternative{"Orc Spearman", 40, 180, 3});
+    mAlt->setPosition(pAlt);
+    tAlt->setCreature(std::move(mAlt));
+
+    auto mZero = std::make_unique<Creature>("Rat", 60, 2, false);
+    require(mZero->weight == 0, "Default Creature::weight must match Redux (0)");
+    mZero->setPosition(pZeroWeight);
+    tZero->setCreature(std::move(mZero));
+
+    auto npcZero = std::make_unique<Creature>("Guide", 120, 0, true);
+    npcZero->weight = 50; // Must never be emitted for NPCs even if non-zero
+    npcZero->setPosition(pNpc);
+    tNpc->setCreature(std::move(npcZero));
+
+    const fs::path w4MonXml = w4Dir / "w4-monster.xml";
+    const fs::path w4NpcXml = w4Dir / "w4-npc.xml";
+    require(SpawnXmlWriter::write(w4MonXml, w4Map, SpawnKindFilter::MonstersOnly),
+            "W4 MonstersOnly write failed");
+    require(SpawnXmlWriter::write(w4NpcXml, w4Map, SpawnKindFilter::NpcsOnly),
+            "W4 NpcsOnly write failed");
+
+    auto readFileText = [](const fs::path &p) {
+      std::ifstream in(p, std::ios::binary);
+      return std::string((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+    };
+    const std::string monText = readFileText(w4MonXml);
+    const std::string npcText = readFileText(w4NpcXml);
+    require(monText.find("name=\"Orc\"") != std::string::npos &&
+                monText.find("weight=\"60\"") != std::string::npos &&
+                monText.find("spawntime=\"180\"") != std::string::npos &&
+                monText.find("direction=\"3\"") != std::string::npos,
+            "W4 monster alternative spawn_time/direction/weight must be emitted in XML");
+    const auto ratPos = monText.find("name=\"Rat\"");
+    const auto ratEnd = monText.find("/>", ratPos);
+    require(ratPos != std::string::npos && ratEnd != std::string::npos &&
+                monText.substr(ratPos, ratEnd - ratPos).find("weight=") ==
+                    std::string::npos,
+            "W4 weight == 0 monster must omit weight attribute in XML");
+    require(npcText.find("weight=") == std::string::npos,
+            "W4 NPC XML must never emit weight attribute");
+
+    // Reload XML & verify per-alternative spawn_time + direction + TileSnapshot undo/redo.
+    ChunkedMap w4Reload;
+    w4Reload.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
+    w4Reload.getOrCreateTile(pAlt);
+    w4Reload.getOrCreateTile(pZeroWeight);
+    require(SpawnXmlReader::read(w4MonXml, w4Reload, SpawnKindFilter::MonstersOnly).success,
+            "W4 MonstersOnly reload failed");
+    const Creature *reloaded = w4Reload.getTile(pAlt)->getCreature();
+    require(reloaded && reloaded->alternatives.size() == 1 &&
+                reloaded->alternatives[0].spawn_time == 180 &&
+                reloaded->alternatives[0].direction == 3,
+            "W4 reloaded alternative lost spawn_time or direction");
+
+    HistoryManager w4Hist;
+    w4Hist.beginOperation("Remove alt creature", ActionType::Delete);
+    w4Hist.recordTileBefore(pAlt, w4Reload.getTile(pAlt));
+    w4Reload.getTile(pAlt)->removeCreature();
+    w4Hist.endOperation(&w4Reload);
+    require(!w4Hist.undo(&w4Reload).empty(), "W4 TileSnapshot undo failed");
+    const Creature *undone = w4Reload.getTile(pAlt)->getCreature();
+    require(undone && undone->alternatives.size() == 1 &&
+                undone->alternatives[0].spawn_time == 180 &&
+                undone->alternatives[0].direction == 3,
+            "W4 TileSnapshot undo lost alternative spawn_time or direction");
+    require(!w4Hist.redo(&w4Reload).empty() &&
+                !w4Reload.getTile(pAlt)->hasCreature(),
+            "W4 TileSnapshot redo must re-remove creature");
+
+    // Invalid direction (> 3) in XML must default to South (2).
+    const fs::path badDirXml = w4Dir / "bad-dir.xml";
+    {
+      std::ofstream out(badDirXml, std::ios::binary | std::ios::trunc);
+      out << R"(<?xml version="1.0"?><monsters><monster centerx="10" centery="10" centerz="7" radius="2"><monster name="Rat" x="0" y="0" z="7" spawntime="60" direction="99"/></monster></monsters>)";
+    }
+    ChunkedMap dirMap;
+    dirMap.createNew(32, 32, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
+    dirMap.getOrCreateTile({10, 10, 7});
+    require(SpawnXmlReader::read(badDirXml, dirMap, SpawnKindFilter::MonstersOnly).success,
+            "W4 bad-dir XML read failed");
+    const Creature *badDirC = dirMap.getTile({10, 10, 7})->getCreature();
+    require(badDirC && badDirC->direction == 2,
+            "Invalid creature direction in XML must default to South (2)");
+
+    // B4 regression: unified <spawns> save must omit non-standard <alternative>
+    // tags AND emit an explicit warning when non-empty creature->alternatives are skipped.
+    std::vector<std::string> uniWarnings;
+    const fs::path uniAltXml = w4Dir / "b4-unified-alt-warning.xml";
+    require(SpawnXmlWriter::write(uniAltXml, w4Map, SpawnKindFilter::All,
+                                  nullptr, &uniWarnings),
+            "B4 unified SpawnXmlWriter with alternatives failed");
+    const std::string uniAltText = readFileText(uniAltXml);
+    require(uniAltText.find("<alternative") == std::string::npos,
+            "Unified <spawns> XML must NOT emit non-standard <alternative> tags");
+    require(!uniWarnings.empty(),
+            "Unified <spawns> save must emit a warning when skipping creature->alternatives");
   }
 }
 

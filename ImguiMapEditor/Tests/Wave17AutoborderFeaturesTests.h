@@ -160,7 +160,7 @@ inline void runWave17AutoborderFeaturesTests() {
       h.settings.setAlwaysApplyOptionalBorder(alwaysApply);
       h.settings.setExactBrushSize(true);
       h.settings.setBrushSizeAxes(20, 1);
-      h.ctrl.setBrush(grass);
+      ::TestHarness::setTestBrush(h.ctrl, grass);
       return grass;
     };
 
@@ -198,7 +198,7 @@ inline void runWave17AutoborderFeaturesTests() {
     hFb.settings.setDrawOnFloorBelow(true);
     hFb.settings.setFloorBelowOffsetX(0);
     hFb.settings.setFloorBelowOffsetY(0);
-    hFb.ctrl.setBrush(cave);
+    ::TestHarness::setTestBrush(hFb.ctrl, cave);
     hFb.preview.rerollSeed();
     checkPreviewMatchesCommit(hFb, {20, 21, 7}, "floor-below opt border ON");
     int countFb = 0;
@@ -216,7 +216,7 @@ inline void runWave17AutoborderFeaturesTests() {
     exp.edge_feathering_strength = 0.70f;
     exp.edge_feathering_scale = 2;
     exp.edge_feathering_auto_reroll = false;
-    h.ctrl.setBrush(grass);
+    ::TestHarness::setTestBrush(h.ctrl, grass);
     h.preview.rerollSeed();
     auto relPreview = [&](Position c) {
       h.preview.updateCursor(c);
@@ -358,7 +358,7 @@ inline void runWave17AutoborderFeaturesTests() {
             "Structure protection controls must show for Ground & Carpet");
 
     resetRoom();
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     checkPreviewMatchesCommit(h, {22, 20, 7}, "protectWalls normal ground");
     for (int32_t y = 17; y <= 23; ++y)
       for (int32_t x = 17; x <= 20; ++x)
@@ -401,7 +401,7 @@ inline void runWave17AutoborderFeaturesTests() {
 
     resetRoom();
     h.settings.getMutableExperimentalAutoborder().resetToStrictRmeParity();
-    h.ctrl.setBrush(carpet);
+    ::TestHarness::setTestBrush(h.ctrl, carpet);
     checkPreviewMatchesCommit(h, {22, 20, 7}, "protectWalls Carpet");
     for (int32_t y = 15; y <= 25; ++y)
       for (int32_t x = 15; x <= 19; ++x)
@@ -448,7 +448,7 @@ inline void runWave17AutoborderFeaturesTests() {
     h.map.markChanged();
 
     h.settings.setProtectMountains(true);
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     checkPreviewMatchesCommit(h, {20, 20, 7}, "protectMountains dirt");
     require(h.map.getTile({20, 20, 7})->getGround()->getServerId() == 919,
             "protectMountains must preserve 919 ground");
@@ -458,7 +458,7 @@ inline void runWave17AutoborderFeaturesTests() {
                 h.map.getTile({20, 19, 7})->getGround()->getServerId() == 101,
             "protectMountains must NOT block water or lava (no BlockMissiles)");
 
-    h.ctrl.setBrush(mtn);
+    ::TestHarness::setTestBrush(h.ctrl, mtn);
     require(h.ctrl.applyBrush({22, 22, 7}) &&
                 h.map.getTile({22, 22, 7})->getGround()->getServerId() == 919,
             "mountain brush must override protectMountains");
@@ -468,7 +468,7 @@ inline void runWave17AutoborderFeaturesTests() {
   {
     TestHarness h(128, 15); // radius 15 -> 31x31 (961 tiles > old 512 cap!)
     auto *dirt = makeGroundBrush(h.reg, "w17_big_dirt", 101, 200, 3200, true, true);
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     h.preview.updateCursor({64, 64, 7});
     auto hasRealSprite = [](const std::vector<PreviewTileData> &tiles) {
       return std::any_of(tiles.begin(), tiles.end(), [](const auto &t) { return !t.items.empty(); });

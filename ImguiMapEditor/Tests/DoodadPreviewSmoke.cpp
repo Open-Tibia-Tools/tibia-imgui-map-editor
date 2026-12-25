@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -119,7 +120,7 @@ int main() {
 
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Services::TilesetService tilesetService(registry);
-    require(tilesetService.loadMaterials(dataPath), "materials load failed");
+    require(tilesetService.loadMaterials(dataPath).ok, "materials load failed");
 
     auto *waterfall = findBrush(registry, "waterfall", MapEditor::Brushes::BrushType::Doodad);
     auto *doodadBrush =
@@ -214,7 +215,7 @@ int main() {
                 "blocked void doodad preview tiles without Alt must be marked is_invalid");
       }
 
-      controller.setBrush(grassTufts);
+      ::TestHarness::setTestBrush(controller, grassTufts);
       require(!controller.applyBrush(voidPos, 0),
               "non-blocking grass tufts commit on void without Alt must remain blocked");
       require(!map.getTile(voidPos),
@@ -234,7 +235,7 @@ int main() {
     settings.setStandardSize(0);
 
     // 4. Verify controller painting and notification
-    controller.setBrush(waterfall);
+    ::TestHarness::setTestBrush(controller, waterfall);
     notifiedMutations.clear();
     require(controller.applyBrush(position), "waterfall paint failed");
     require(containsPosition(notifiedMutations, position),
@@ -273,7 +274,7 @@ int main() {
       blockCtrl.initialize(&blockMap, &blockHist, nullptr);
       blockCtrl.setBrushRegistry(&registry);
       blockCtrl.setBrushSettingsService(&settings);
-      blockCtrl.setBrush(grassTufts);
+      ::TestHarness::setTestBrush(blockCtrl, grassTufts);
       require(blockCtrl.applyBrush({10, 10, 7}, 0),
               "grass tufts must paint on FullTile ground without Alt");
 
@@ -308,7 +309,7 @@ int main() {
       varCtrl.setBrushSettingsService(&settings);
       varCtrl.setPreviewFactory(&previewFactory);
       varCtrl.setPreviewService(&varPreview);
-      varCtrl.setBrush(grassTufts);
+      ::TestHarness::setTestBrush(varCtrl, grassTufts);
       varPreview.updateCursor({16, 16, 7});
 
       const auto tiles0 = varPreview.getPreviewTiles();
@@ -354,8 +355,8 @@ int main() {
               "pressing X must return to the newly generated variant");
 
       // Switching brush away and back preserves deterministic nonce (1337u) + variation
-      varCtrl.setBrush(waterfall);
-      varCtrl.setBrush(grassTufts);
+      ::TestHarness::setTestBrush(varCtrl, waterfall);
+      ::TestHarness::setTestBrush(varCtrl, grassTufts);
       varPreview.updateCursor({16, 16, 7});
       varCtrl.cycleBrushVariation(-1); // back to placed (2)
       require(varPreview.getCurrentSeed() == placedSeed &&
@@ -408,7 +409,7 @@ int main() {
       sCtrl.setPreviewFactory(&previewFactory);
       sCtrl.setPreviewService(&sPreview);
 
-      sCtrl.setBrush(roses);
+      ::TestHarness::setTestBrush(sCtrl, roses);
       sPreview.updateCursor({16, 16, 7});
       const auto rSeed0 = sPreview.getCurrentSeed();
       const auto rTiles0 = sPreview.getPreviewTiles();
@@ -436,7 +437,7 @@ int main() {
                   layoutsEqual(sPreview.getPreviewTiles(), rTilesV1),
               "Shift+Z on roses must step back in place without moving tiles");
 
-      sCtrl.setBrush(cocoon);
+      ::TestHarness::setTestBrush(sCtrl, cocoon);
       sPreview.updateCursor({16, 16, 7});
       const auto cSeed = sPreview.getCurrentSeed();
       const auto cTiles0 = sPreview.getPreviewTiles();

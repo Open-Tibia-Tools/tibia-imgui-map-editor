@@ -1,6 +1,7 @@
 #include "AlignedBrushTestFixtures.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Core/BrushBase.h"
@@ -57,8 +58,8 @@ public:
   BrushPreviewDescriptor getPreviewDescriptor() const override {
     return {.kind = BrushPreviewKind::ClientSprite, .numericId = spriteId_};
   }
-  void draw(ChunkedMap &, Tile *, const DrawContext &) override {}
-  void undraw(ChunkedMap &, Tile *) override {}
+  bool draw(ChunkedMap &, Tile *, const DrawContext &) override { return false; }
+  bool undraw(ChunkedMap &, Tile *) override { return false; }
 private:
   uint32_t spriteId_ = 0;
 };
@@ -186,7 +187,7 @@ void testEmptyCarpetAndFourDiagonalFallback(const std::filesystem::path &d1098) 
   }
   require(std::filesystem::exists(d1098 / "materials.xml"), "1098 materials missing");
   BrushRegistry r1098; Services::TilesetService ts(r1098);
-  require(ts.loadMaterials(d1098), "1098 load failed");
+  require(ts.loadMaterials(d1098).ok, "1098 load failed");
   auto *ice = dynamic_cast<CarpetBrush *>(r1098.getBrush("ice floe"));
   require(ice != nullptr, "1098 ice floe missing");
   for (EdgeType de : {EdgeType::DNW, EdgeType::DNE, EdgeType::DSE, EdgeType::DSW})
@@ -393,7 +394,7 @@ void testUnderPropsDirtyMarkingAndAutoBorderOffDrag() {
     ChunkedMap m; m.createNew(32, 32, 1098);
     History::HistoryManager hist; Services::Preview::PreviewService pSvc; BrushController ctrl;
     ctrl.initialize(&m, &hist, &cd); ctrl.setBrushRegistry(&reg);
-    ctrl.setBrushSettingsService(&settings); ctrl.setPreviewService(&pSvc); ctrl.setBrush(multi);
+    ctrl.setBrushSettingsService(&settings); ctrl.setPreviewService(&pSvc); ::TestHarness::setTestBrush(ctrl, multi);
     auto prov = std::make_unique<Services::Preview::AutoborderBrushPreviewProvider>(
         multi, &settings, &m, &reg, &cd);
     for (int i = 0; i < 3; ++i) prov->rerollSeed();
@@ -408,7 +409,7 @@ void testUnderPropsDirtyMarkingAndAutoBorderOffDrag() {
   ChunkedMap eMap; eMap.createNew(32, 32, 1098);
   History::HistoryManager eHist; BrushController eCtrl;
   eCtrl.initialize(&eMap, &eHist, &cd); eCtrl.setBrushRegistry(&reg);
-  eCtrl.setBrushSettingsService(&settings); eCtrl.setBrush(carpet);
+  eCtrl.setBrushSettingsService(&settings); ::TestHarness::setTestBrush(eCtrl, carpet);
   eCtrl.beginStroke(0, true); eCtrl.continueStroke({20, 20, 7});
   require(!eCtrl.endStroke() && !eHist.canUndo(), "No-op erase pushed undo");
   const Position vp{21, 21, 7};

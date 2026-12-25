@@ -1,5 +1,6 @@
 #include "AlignedBrushTestFixtures.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -99,7 +100,7 @@ void initCtrl(BrushController &ctrl, ChunkedMap &map,
   ctrl.initialize(&map, &hist, &env.cd);
   ctrl.setBrushRegistry(&env.reg);
   ctrl.setBrushSettingsService(&settings);
-  ctrl.setBrush(brush);
+  ::TestHarness::setTestBrush(ctrl, brush);
 }
 
 void testIsEffectiveStackModeAndDefaultOnStacking(StackTestEnv &env) {
@@ -197,7 +198,7 @@ void testStackModeFreehandShiftAndSmartAutoFeatherDrag(StackTestEnv &env) {
   Services::Autoborder::AutoborderEngine engine;
   applyPlanned(engine, map, env.reg, &env.cd, &settings, env.red, Mode::Draw,
                make3x3Positions(10, 10));
-  ctrl.setBrush(env.red);
+  ::TestHarness::setTestBrush(ctrl, env.red);
   ctrl.beginStroke(0, false);
   for (Position p : {Position{12, 12, 7}, Position{13, 12, 7},
                      Position{13, 13, 7}, Position{12, 13, 7}})
@@ -211,7 +212,7 @@ void testStackModeFreehandShiftAndSmartAutoFeatherDrag(StackTestEnv &env) {
 
   ctrl.beginStroke(Modifiers::Shift, false);
   ctrl.continueStroke({12, 12, 7}); ctrl.continueStroke({14, 14, 7});
-  require(ctrl.endStroke(Modifiers::Shift, false) &&
+  require(ctrl.endStroke(false) &&
               tileItemIds(map.getTile({12, 12, 7})) == std::vector<uint16_t>{4402, 4394},
           "Shift-drag stack overlap failed");
   requireMapIds(map, expectedRed3x3(10, 10), Position{12, 12, 7}, "Shift-drag base intact");
@@ -275,7 +276,7 @@ void testDefaultOnAltMergeReplaceSingleClickAndAutoBorderOff(StackTestEnv &env) 
 
   ctrl.beginStroke(Modifiers::Shift | Modifiers::Alt, false);
   ctrl.continueStroke({2, 2, 7}); ctrl.continueStroke({4, 4, 7});
-  require(ctrl.endStroke(Modifiers::Shift | Modifiers::Alt, false) &&
+  require(ctrl.endStroke(false) &&
               tileItemIds(dMap.getTile({2, 2, 7})) == std::vector<uint16_t>{4398} &&
               !hist.undo(&dMap, &env.cd.getItemDefinitionStore()).empty(),
           "Default-ON Shift+Alt merge failed");
@@ -284,7 +285,7 @@ void testDefaultOnAltMergeReplaceSingleClickAndAutoBorderOff(StackTestEnv &env) 
       env.blue, &settings, &dMap, &env.reg, &env.cd);
   bluePrev.updateCursorPosition({2, 2, 7}); bluePrev.updateModifiers(Modifiers::Alt);
   const auto predBlue = captureAbsPreview(bluePrev, {2, 2, 7});
-  ctrl.setBrush(env.blue);
+  ::TestHarness::setTestBrush(ctrl, env.blue);
   require(ctrl.applyBrush({2, 2, 7}, Modifiers::Alt), "applyBrush(pos, Alt) failed");
   requirePreviewEqLive(dMap, predBlue, "Default-ON Alt blue replace preview==commit");
   require(tileItemIds(dMap.getTile({2, 2, 7})) == std::vector<uint16_t>{5573} &&
@@ -360,12 +361,12 @@ void testStackModeOffDefaultAndAltStack(StackTestEnv &env) {
 
   ctrl.beginStroke(Modifiers::Shift | Modifiers::Alt, false);
   ctrl.continueStroke({2, 2, 7}); ctrl.continueStroke({4, 4, 7});
-  require(ctrl.endStroke(Modifiers::Shift | Modifiers::Alt, false) &&
+  require(ctrl.endStroke(false) &&
               tileItemIds(dMap.getTile({2, 2, 7})) == std::vector<uint16_t>{4402, 4394} &&
               !hist.undo(&dMap, &env.cd.getItemDefinitionStore()).empty(),
           "OFF Shift+Alt stack failed");
 
-  ctrl.setBrush(env.blue);
+  ::TestHarness::setTestBrush(ctrl, env.blue);
   require(ctrl.applyBrush({2, 2, 7}, Modifiers::Alt) &&
               tileItemIds(dMap.getTile({2, 2, 7})) == std::vector<uint16_t>{5573, 4402} &&
               !hist.undo(&dMap, &env.cd.getItemDefinitionStore()).empty() &&
@@ -485,7 +486,7 @@ void testRebuildAroundGuardAndProtectWallsNoReroll(StackTestEnv &env) {
   settings.setStandardSize(1);
   History::HistoryManager hist; BrushController ctrl;
   ctrl.initialize(&map, &hist, &env.cd); ctrl.setBrushRegistry(&mReg);
-  ctrl.setBrushSettingsService(&settings); ctrl.setBrush(multi);
+  ctrl.setBrushSettingsService(&settings); ::TestHarness::setTestBrush(ctrl, multi);
   require(ctrl.applyBrush({7, 6, 7}) &&
               tileItemIds(map.getTile({8, 6, 7})) == std::vector<uint16_t>{1002},
           "protectWalls must block painting onto wall barrier tile");

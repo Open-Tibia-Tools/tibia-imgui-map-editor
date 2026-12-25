@@ -19,6 +19,7 @@
 #include "UI/Windows/Palettes/WaypointPaletteView.h"
 #include "UI/Windows/Palettes/ZonePaletteView.h"
 
+#include "Tests/TestImGuiHarness.h"
 #include <imgui.h>
 #include <iostream>
 #include <memory>
@@ -60,8 +61,9 @@ struct PaletteModalDrainTestAccess {
   }
   static EditTownDialog &townEditDialog(TownPaletteView &v) { return v.editDialog_; }
   static void openTownIdWarning(EditTownDialog &d) { d.shouldOpenIdWarning_ = true; }
-  static void startTownPick(EditTownDialog &d, Brushes::BrushController *bc) {
-    d.startPickFromMap(bc, {});
+  static void startTownPick(EditTownDialog &d, Brushes::BrushController *bc,
+                            Core::ICanvasModeService *mode = nullptr) {
+    d.startPickFromMap(bc, {}, mode);
   }
 };
 
@@ -75,27 +77,10 @@ inline void requireModal(bool cond, const std::string &msg) {
   if (!cond) throw std::runtime_error(msg);
 }
 
-struct ScopedHeadlessImGui {
-  ImGuiContext *ctx = nullptr;
-  ScopedHeadlessImGui() {
-    ctx = ImGui::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.DisplaySize = ImVec2(800.0f, 600.0f);
-    io.DeltaTime = 1.0f / 60.0f;
-    unsigned char *pixels = nullptr;
-    int w = 0, h = 0;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
-  }
-  ~ScopedHeadlessImGui() {
-    if (ctx) ImGui::DestroyContext(ctx);
-  }
-};
+using ScopedHeadlessImGui = TestHarness::ScopedHeadlessImGui;
 
 template <typename Fn> inline void runFrame(Fn &&fn) {
-  ImGui::NewFrame();
-  fn();
-  ImGui::Render();
+  TestHarness::runImGuiFrame(std::forward<Fn>(fn));
 }
 
 inline void testConfirmationAndEditHouseModalDrain() {
@@ -236,9 +221,16 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   bc.setBrushRegistry(&reg);
   bc.setBrushSettingsService(&settings);
   bc.initialize(&mapA, &histA, nullptr);
+  AppLogic::CanvasModeCoordinator mode(bc);
 
-  UI::HardcodedPaletteContext ctxA{.map = &mapA, .history = &histA, .brushController = &bc};
-  UI::HardcodedPaletteContext ctxB{.map = &mapB, .history = &histB, .brushController = &bc};
+  UI::HardcodedPaletteContext ctxA{.map = &mapA,
+                                   .history = &histA,
+                                   .brushController = &bc,
+                                   .modeCoordinator = &mode};
+  UI::HardcodedPaletteContext ctxB{.map = &mapB,
+                                   .history = &histB,
+                                   .brushController = &bc,
+                                   .modeCoordinator = &mode};
 
   UI::TownPaletteView townView;
   auto &editDlg = UI::PaletteModalDrainTestAccess::townEditDialog(townView);
@@ -252,7 +244,7 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   });
   townView.onMapSessionChanged();
   bc.initialize(&mapB, &histB, nullptr);
-  bc.restoreMapScopedBrushState({}, &mapB);
+  mode.restoreMapScopedBrushState({}, &mapB);
   runFrame([&] {
     townView.renderModals(ctxB);
     requireModal(!editDlg.isOpen() &&
@@ -264,12 +256,12 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   bc.initialize(&mapA, &histA, nullptr);
   runFrame([&] { townView.renderModals(ctxA); });
   editDlg.openEdit(mapA, 1);
-  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc);
+  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc, &mode);
   requireModal(editDlg.isPicking() && bc.isCurrentBrush(bc.getTownTempleBrush()),
                "EditTownDialog pick mode must activate TownTempleBrush");
   townView.onMapSessionChanged();
   bc.initialize(&mapB, &histB, nullptr);
-  bc.restoreMapScopedBrushState({}, &mapB);
+  mode.restoreMapScopedBrushState({}, &mapB);
   requireModal(!editDlg.isPicking() && !editDlg.isOpen() && !bc.hasBrush(),
                "Tab switch must cancel active Pick from Map and clear TownTempleBrush");
   runFrame([&] {
@@ -282,10 +274,10 @@ inline void testTownEditDialogPickResetNoReopenOnMapB() {
   // 3) Stale cancel callback after reset(nullptr) blocked by pickGeneration_.
   bc.initialize(&mapA, &histA, nullptr);
   editDlg.openEdit(mapA, 1);
-  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc);
+  UI::PaletteModalDrainTestAccess::startTownPick(editDlg, &bc, &mode);
   editDlg.reset(nullptr);
   bc.initialize(&mapB, &histB, nullptr);
-  bc.restoreMapScopedBrushState({}, &mapB);
+  mode.restoreMapScopedBrushState({}, &mapB);
   runFrame([&] {
     townView.renderModals(ctxB);
     requireModal(!editDlg.isOpen() && !editDlg.isPicking() &&

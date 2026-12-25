@@ -1,5 +1,7 @@
 #include "AlignedBrushTestFixtures.h"
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -80,9 +82,10 @@ void testTableBucketSwapMaskAndEmptyBrushRejection() {
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr); ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings); ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
-  ctrl.setBrush(tableA);
-  require(ctrl.toggleBucketMode(), "Table Bucket enters mode");
+  ::TestHarness::setTestBrush(ctrl, tableA);
+  require(mode.toggleBucketMode(), "Table Bucket enters mode");
   BucketRegionResult res;
   require(!collectAt(map, reg, settings, nullptr, tableA, {4, 4, 7}, false, {}, res) &&
               res.tiles.empty() && res.badge_text.find("Table Swap") != std::string::npos &&
@@ -94,7 +97,7 @@ void testTableBucketSwapMaskAndEmptyBrushRejection() {
     tableA->draw(map, map.getOrCreateTile({x, 3, 7}), ctxA);
   tableA->draw(map, map.getOrCreateTile({5, 5, 7}), ctxA);
 
-  ctrl.setBrush(tableB);
+  ::TestHarness::setTestBrush(ctrl, tableB);
   require(collectAt(map, reg, settings, nullptr, tableB, {4, 3, 7}, false, {}, res) &&
               res.valid && res.tiles.size() == 3u &&
               ctrl.confirmBucketAt({4, 3, 7}) &&
@@ -134,13 +137,13 @@ void testTableBucketSwapMaskAndEmptyBrushRejection() {
                 !strat.plan({.map = &map, .registry = &reg, .brushSettings = &settings, .brush = bad}, {3, 4, 7}, {}).valid &&
                 !strat.plan({.map = &map, .registry = &reg, .brushSettings = &settings, .brush = bad}, {3, 4, 7}, mask).valid,
             "Empty/zero-chance TableBrush must be rejected in preview & commit");
-    ctrl.setBrush(bad);
+    ::TestHarness::setTestBrush(ctrl, bad);
     require(!ctrl.confirmBucketAt({3, 4, 7}) &&
                 !ctrl.confirmBucketAt({3, 4, 7}, 0, nullptr, mask) &&
                 getFirstItemId(map, {3, 4, 7}) == 3304,
             "Empty/zero-chance TableBrush must preserve existing tables");
   }
-  ctrl.setBrush(tableB);
+  ::TestHarness::setTestBrush(ctrl, tableB);
   require(ctrl.confirmBucketAt({3, 4, 7}, Modifiers::Ctrl, nullptr, mask) &&
               map.getTile({3, 4, 7})->getItemCount() == 0,
           "Selection-masked Table Ctrl-erase failed");
@@ -171,12 +174,13 @@ void testCarpetBucketSwapEmptyRejectionAndVoidPrune() {
   BrushController ctrl;
   ctrl.initialize(&map, &hist, &cd); ctrl.setBrushRegistry(&reg);
   ctrl.setBrushSettingsService(&settings); ctrl.setPreviewService(&preview);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
 
   DrawContext ctxA{.clientData = &cd, .brushRegistry = &reg, .ownerBrushId = reg.getBrushId(cA)};
   cA->draw(map, map.getOrCreateTile({16, 4, 7}), ctxA);
   cA->draw(map, map.getOrCreateTile({17, 4, 7}), ctxA);
-  ctrl.setBrush(cA);
-  require(ctrl.toggleBucketMode() &&
+  ::TestHarness::setTestBrush(ctrl, cA);
+  require(mode.toggleBucketMode() &&
               ctrl.confirmBucketAt({16, 4, 7}, Modifiers::Ctrl) &&
               map.getTile({16, 4, 7}) == nullptr && map.getTile({17, 4, 7}) == nullptr &&
               !hist.undo(&map).empty() && map.getTile({16, 4, 7}) != nullptr,
@@ -203,7 +207,7 @@ void testCarpetBucketSwapEmptyRejectionAndVoidPrune() {
               getFirstItemId(map, {4, 2, 7}) == 3101,
           "Masked fill overwriting foreign carpet must rebuild exterior");
 
-  ctrl.setBrush(cB);
+  ::TestHarness::setTestBrush(ctrl, cB);
   require(ctrl.confirmBucketAt({3, 3, 7}) &&
               cB->ownsItem(map.getTile({2, 3, 7})->getItem(0)) &&
               !hist.undo(&map).empty() &&
@@ -223,7 +227,7 @@ void testCarpetBucketSwapEmptyRejectionAndVoidPrune() {
                 !strat.plan({.map = &map, .registry = &reg, .brushSettings = &settings,
                              .clientData = &cd, .brush = bad}, {3, 3, 7}, {}).valid,
             "Empty/zero-chance CarpetBrush must be rejected in preview & plan");
-    ctrl.setBrush(bad);
+    ::TestHarness::setTestBrush(ctrl, bad);
     require(!ctrl.confirmBucketAt({3, 3, 7}) &&
                 !ctrl.confirmBucketAt({3, 3, 7}, 0, nullptr, rowMask) &&
                 cA->ownsItem(map.getTile({3, 3, 7})->getItem(0)),
@@ -285,8 +289,9 @@ void testCarpetBucketBorderCollisionAndProtectMountains() {
   tTiny->emplaceGround(kGrass, cd.getItemTypeByServerId(kGrass));
   tTiny->addItemDirect(makeTyped(cd, kShared, reg.getBrushId(seaTiny)));
 
-  ctrl.setBrush(seaTiny);
-  require(ctrl.toggleBucketMode(), "Enter seaTiny Bucket");
+  ::TestHarness::setTestBrush(ctrl, seaTiny);
+  AppLogic::CanvasModeCoordinator mode(ctrl);
+  require(mode.toggleBucketMode(), "Enter seaTiny Bucket");
   const std::array<Position, 2> colMask{{{10, 10, 7}, {11, 10, 7}}};
   BucketRegionResult res;
   require(collectAt(map, reg, settings, &cd, seaTiny, {11, 10, 7}, true, colMask, res) &&
@@ -303,7 +308,7 @@ void testCarpetBucketBorderCollisionAndProtectMountains() {
   tCliff->addItemDirect(makeTyped(cd, kMtnC));
   const std::array<Position, 3> mtnMask{{{6, 14, 7}, {7, 14, 7}, {3, 15, 7}}};
 
-  ctrl.setBrush(cB);
+  ::TestHarness::setTestBrush(ctrl, cB);
   settings.setProtectMountains(false);
   require(collectAt(map, reg, settings, &cd, cB, {6, 14, 7}, false, mtnMask, res) &&
               res.tiles.size() == 3u,

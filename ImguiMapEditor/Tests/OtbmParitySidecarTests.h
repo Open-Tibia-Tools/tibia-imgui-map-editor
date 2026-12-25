@@ -157,7 +157,8 @@ inline void testWaypointsAndV5EmptyNode(const fs::path &dir,
   MapEditor::Brushes::BrushRegistry brushReg;
   TilesetService ts(brushReg);
   OtbmSettings loadSet;
-  MapLoadingService loader(cvReg, vs, brushReg, ts, loadSet);
+  MapEditor::AppLogic::MapLoadingService loader(cvReg, vs, brushReg, ts,
+                                                loadSet);
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();
@@ -219,7 +220,8 @@ inline void testUtf8SubdirMixedSpawnAndRollback(const fs::path &dir,
   MapEditor::Brushes::BrushRegistry brushReg;
   TilesetService ts(brushReg);
   OtbmSettings loadSet;
-  MapLoadingService loader(cvReg, vs, brushReg, ts, loadSet);
+  MapEditor::AppLogic::MapLoadingService loader(cvReg, vs, brushReg, ts,
+                                                loadSet);
   ClientDataService cd;
   cd.getItemTypes() = store.getItemTypes();
   cd.rebuildItemIndexes();

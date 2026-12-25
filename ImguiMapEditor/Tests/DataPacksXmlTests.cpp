@@ -1,6 +1,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/TableBrush.h"
@@ -80,6 +81,7 @@ LoadedPackSummary loadPack(const fs::path &versionDir,
     for (const auto &w : res.warnings) {
       summary.itemWarnings.push_back(w);
     }
+    return res.success;
   };
   hooks.on_metaitem = [&](uint16_t id) {
     ++summary.metaitemCount;
@@ -87,7 +89,7 @@ LoadedPackSummary loadPack(const fs::path &versionDir,
   };
 
   MapEditor::IO::MaterialsXmlReader reader(brushes, tilesets, palettes, std::move(hooks));
-  summary.ok = reader.load(versionDir / "materials.xml");
+  summary.ok = reader.load(versionDir / "materials.xml").ok;
   summary.brushCount = brushes.getAllBrushes().size();
   summary.tilesetCount = tilesets.size();
   summary.paletteCount = palettes.size();
@@ -111,16 +113,10 @@ void testAll37DataPacksLoad(const fs::path &dataRoot) {
   require(dirs.size() == 37,
           "Expected exactly 37 version directories in data/, found " + std::to_string(dirs.size()));
 
-  const std::set<std::string> syncedNoReport = {
-      "1271", "1010", "1020", "1021", "1030", "1031",
-      "1035", "1041", "1077", "10100", "1525-CrystalServer"};
-
   for (const auto &dir : dirs) {
     const auto verName = dir.filename().string();
-    if (syncedNoReport.contains(verName)) {
-      require(!fs::exists(dir / "conversion_report.json"),
-              "conversion_report.json must not exist in synced data/" + verName);
-    }
+    require(!fs::exists(dir / "conversion_report.json"),
+            "conversion_report.json must not exist in data/" + verName);
 
     MapEditor::Brushes::BrushRegistry brushes;
     MapEditor::Domain::Tileset::TilesetRegistry tilesets;
@@ -433,16 +429,19 @@ void testClientsTemplatesAndNativeAssets(const fs::path &sourceDir, const fs::pa
             "Bundled version missing materials.xml: " + dir.filename().string());
   }
 
-  for (const auto *rel : {"fonts/fa-solid-900.ttf", "background.jpg",
-                          "hotkeys.toml", "menubar.toml", "mounts.xml"}) {
+  for (const auto *rel : {"background.jpg", "hotkeys.toml", "menubar.toml",
+                          "mounts.xml"}) {
     const auto p = dataRoot / rel;
     require(fs::exists(p) && fs::file_size(p) > 0,
             std::string("ImGui-native asset missing or empty: data/") + rel);
   }
-  const auto shadersDir = dataRoot / "shaders";
+  const auto faFontPath = sourceDir / "ext" / "fontawesome6" / "fa-solid-900.ttf";
+  require(fs::exists(faFontPath) && fs::file_size(faFontPath) > 0,
+          "FontAwesome asset missing or empty: ImguiMapEditor/ext/fontawesome6/fa-solid-900.ttf");
+  const auto shadersDir = sourceDir / "shaders";
   require(fs::is_directory(shadersDir) &&
               fs::directory_iterator(shadersDir) != fs::directory_iterator(),
-          "data/shaders/ must be non-empty");
+          "ImguiMapEditor/shaders/ must be non-empty");
   require(fs::exists(sourceDir / "clients_templates.toml"),
           "ImguiMapEditor/clients_templates.toml missing");
   std::cout << "[PASS] clients_templates.toml & ImGui-native assets verified\n";
@@ -562,6 +561,38 @@ void testCarpetAndTableDataPackParity(const fs::path &dataRoot) {
     require(brushes.isRegisteredBorderItem(sharedBorderId) &&
                 primary != nullptr && primary->getType() == BrushType::Ground,
             "1525-CrystalServer colliding border ID must prioritize GroundBrush over (tiny) CarpetBrush");
+
+    // Wave 4 regression: 1525-CrystalServer NPCs vs Monsters tileset isNpc() accuracy.
+    const auto *npcsTs = tilesets.getTileset("NPCs");
+    const auto *monsTs = tilesets.getTileset("Monsters");
+    require(npcsTs != nullptr && !npcsTs->getEntries().empty(),
+            "1525-CrystalServer 'NPCs' tileset missing or empty");
+    require(monsTs != nullptr && !monsTs->getEntries().empty(),
+            "1525-CrystalServer 'Monsters' tileset missing or empty");
+    size_t npcBrushCount = 0;
+    for (const auto &entry : npcsTs->getEntries()) {
+      if (const auto *b = Tileset::getBrush(entry)) {
+        if (const auto *cb = dynamic_cast<const CreatureBrush *>(b)) {
+          require(cb->isNpc(),
+                  "1525-CrystalServer NPCs tileset entry must resolve to an NPC CreatureBrush: " +
+                      cb->getName());
+          ++npcBrushCount;
+        }
+      }
+    }
+    size_t monBrushCount = 0;
+    for (const auto &entry : monsTs->getEntries()) {
+      if (const auto *b = Tileset::getBrush(entry)) {
+        if (const auto *cb = dynamic_cast<const CreatureBrush *>(b)) {
+          require(!cb->isNpc(),
+                  "1525-CrystalServer Monsters tileset entry must resolve to a monster CreatureBrush: " +
+                      cb->getName());
+          ++monBrushCount;
+        }
+      }
+    }
+    require(npcBrushCount > 0 && monBrushCount > 0,
+            "1525-CrystalServer NPCs and Monsters tilesets must both resolve CreatureBrush entries");
   }
   std::cout << "[PASS] Carpet & Table real data pack parity (760/1098/1330/1525-CrystalServer) verified\n";
 }

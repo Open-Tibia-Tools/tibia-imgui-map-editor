@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -169,7 +170,7 @@ void testNoStackedDiagonalsAndOverlapGroundProtection() {
   auto *sea = makeGround(h.reg, "sea", 4608, 20, 4644, true);
   h.fillGrass(grass, 6, 6, 44, 44);
   auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = exp.border_art_no_stacked_diagonals = true; h.ctrl.setBrush(sea);
+  exp.enable_border_art = exp.border_art_no_stacked_diagonals = true; ::TestHarness::setTestBrush(h.ctrl, sea);
   applyDiffs(h.map, planDualGridBorderArtFromVertices(
       h.map, *sea, std::vector<Position>{{10, 10, 7}, {11, 11, 7}, {12, 12, 7}, {13, 13, 7}}, exp, h.makeCtx(sea), 1u));
   applyDiffs(h.map, planDualGridBorderArtFromVertices(
@@ -202,7 +203,7 @@ void testLavaInnerBorderAndOuterInvertWithoutRimGround() {
   require(res.block != nullptr && res.isInner, "resolveDualGridBorderBlockEx must classify inner-only lava");
   h.fillGrass(grass, 6, 6, 44, 44);
   auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; h.ctrl.setBrush(lava);
+  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; ::TestHarness::setTestBrush(h.ctrl, lava);
   const std::vector<Position> v2{{10, 10, 7}, {11, 10, 7}};
   applyDiffs(h.map, planDualGridBorderArtFromVertices(h.map, *lava, v2, exp, h.makeCtx(lava), 1u));
   require(hasGroundId(h.map.getTile({9, 8, 7}), 598) && sortedItemIds(h.map.getTile({9, 8, 7})) == Ids{4816} &&
@@ -249,7 +250,7 @@ void testLavaInnerBorderAndOuterInvertWithoutRimGround() {
     auto &eo = ho.settings.getMutableExperimentalAutoborder();
     eo.enable_border_art = true; eo.border_art_edge_style = BorderArtEdgeStyle::Clean45;
     eo.border_art_invert_inner_outer = true; eo.border_art_allow_ground_core = allowCore;
-    ho.ctrl.setBrush(so);
+    ::TestHarness::setTestBrush(ho.ctrl, so);
     applyDiffs(ho.map, planDualGridBorderArtFromVertices(ho.map, *so, v2, eo, ho.makeCtx(so), 1u));
     // Rim tiles (9,8)=DNW(4652), (10,8)=N(4644), (9,9)=CNW(4648) MUST preserve Grass 100 (NEVER sea ground 4608!).
     // Interior hole tiles (10,9) & (10,10) MUST ALSO remain hollow Grass 100 in both modes!
@@ -305,7 +306,7 @@ void testMountain25DCliffAutoFallback() {
   h.fillGrass(grass, 6, 6, 44, 44);
   auto &exp = h.settings.getMutableExperimentalAutoborder();
   exp.enable_border_art = true;
-  h.ctrl.setBrush(mountain);
+  ::TestHarness::setTestBrush(h.ctrl, mountain);
 
   // 1. Deterministic 1-vertex mountain stamp + 16-tile Ctrl+Click erase clearing optionalBorder & all 4 outer corners.
   const std::vector<Position> v1{{15, 15, 7}};
@@ -353,7 +354,7 @@ void testCarpetBrushDualGridArt() {
           "supportsDualGridCarpet must require all 4 diagonal edges");
   h.fillGrass(grass, 6, 6, 38, 38);
   auto &exp = h.settings.getMutableExperimentalAutoborder();
-  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; h.ctrl.setBrush(gravel);
+  exp.enable_border_art = true; exp.border_art_edge_style = BorderArtEdgeStyle::Clean45; ::TestHarness::setTestBrush(h.ctrl, gravel);
   auto stampG = [&](std::vector<Position> vs) {
     applyDiffs(h.map, planDualGridCarpetArtFromVertices(h.map, *gravel, vs, exp, h.makeCtx(gravel), 1u));
   };
@@ -388,7 +389,7 @@ void testCarpetBrushDualGridArt() {
   stampG({{15, 33, 7}});
   require(hasItemId(h.map.getTile({14, 32, 7}), 7012) && h.ctrl.eraseBrush({15, 33, 7}, Modifiers::Ctrl) &&
           tileIds(h.map.getTile({14, 32, 7})) == Ids{100}, "Carpet Ctrl+Click erase");
-  h.settings.setAutoBorder(true); h.ctrl.setBrush(rectCarpet);
+  h.settings.setAutoBorder(true); ::TestHarness::setTestBrush(h.ctrl, rectCarpet);
   require(h.ctrl.applyBrush({34, 34, 7}) && sortedItemIds(h.map.getTile({34, 34, 7})) == Ids{7100} &&
           tileIds(h.map.getTile({33, 33, 7})) == Ids{100}, "rect carpet fallback");
 }
@@ -453,7 +454,7 @@ void testOverlappingPatchBorderFusion() {
   require(hasGroundId(h.map.getTile({10, 32, 7}), 598) && sortedItemIds(h.map.getTile({10, 32, 7})) == Ids{4813}, "Lava N+E->CNE");
   stampG(lava, {{18, 34, 7}, {19, 34, 7}}); stampG(lava, {{18, 31, 7}, {19, 31, 7}});
   require(tileIds(h.map.getTile({18, 32, 7})) == Ids{598}, "Lava N+S fusion must open borderless lava 598 channel");
-  h.ctrl.setBrush(lava); h.preview.rerollSeed();
+  ::TestHarness::setTestBrush(h.ctrl, lava); h.preview.rerollSeed();
   requirePreviewMatchesCommit(h, {30, 34, 7}, "Lava overlap 1");
   std::map<Position, Ids> afterFirst;
   for (int32_t y = 26; y <= 40; ++y) for (int32_t x = 24; x <= 38; ++x) afterFirst[{x, y, 7}] = tileIds(h.map.getTile({x, y, 7}));
@@ -476,7 +477,7 @@ void testOverlappingPatchBorderFusion() {
   require(hasGroundId(hc.map.getTile({10, 10, 7}), 100) && sortedItemIds(hc.map.getTile({10, 10, 7})) == Ids{7001}, "Carpet CNW+CNE->N");
   stampCp({{18, 10, 7}}); stampCp({{19, 10, 7}});
   require(hasGroundId(hc.map.getTile({18, 10, 7}), 100) && sortedItemIds(hc.map.getTile({18, 10, 7})) == Ids{7000}, "Carpet DNW+DNE->Center");
-  hc.settings.setAutoBorder(false); hc.ctrl.setBrush(dc);
+  hc.settings.setAutoBorder(false); ::TestHarness::setTestBrush(hc.ctrl, dc);
   applyDiffs(hc.map, planDualGridBorderArtFromVertices(hc.map, *dc, std::vector<Position>{{10, 19, 7}}, ec, hc.makeCtx(dc), 1u));
   applyDiffs(hc.map, planDualGridBorderArtFromVertices(hc.map, *dc, std::vector<Position>{{11, 19, 7}}, ec, hc.makeCtx(dc), 1u));
   require(sortedItemIds(hc.map.getTile({10, 20, 7})) == Ids{2105}, "AutoBorder OFF must skip fusion (CNE 2105 overwrites CNW)");

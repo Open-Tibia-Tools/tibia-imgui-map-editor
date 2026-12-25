@@ -3,6 +3,7 @@
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Domain/Item.h"
@@ -18,7 +19,10 @@
 #include "IO/TilesetXmlReader.h"
 #include "Services/ClientDataService.h"
 #include "Services/ItemDefinitionResolver.h"
+#include "Tests/TestTempDir.h"
+#include "Tests/XmlLoadersFoundationExtraTests.h"
 #include "UI/Utils/BrushPreviewResolver.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -39,14 +43,19 @@ void require(bool condition, std::string_view message) {
 void writeFile(const fs::path &path, std::string_view content) {
   fs::create_directories(path.parent_path());
   std::ofstream out(path, std::ios::binary);
-  require(static_cast<bool>(out), "failed to write temp file: " + path.string());
+  if (!out) {
+    const auto u8 = path.generic_u8string();
+    const std::string utf8Path(reinterpret_cast<const char *>(u8.data()),
+                               u8.size());
+    require(false, "failed to write temp file: " + utf8Path);
+  }
   out << content;
 }
 
 void testReservedAndDuplicateBrushes(const fs::path &tmp) {
   using namespace MapEditor::Brushes;
   BrushRegistry registry;
-  MapEditor::IO::BrushXmlReader reader({&registry, nullptr});
+  MapEditor::IO::BrushXmlReader reader({&registry});
 
   const fs::path p = tmp / "dup_and_reserved.xml";
   writeFile(p,
@@ -78,7 +87,7 @@ void testReservedAndDuplicateBrushes(const fs::path &tmp) {
 void testWindowDoorFriendIdAndCarpetGuard(const fs::path &tmp) {
   using namespace MapEditor::Brushes;
   BrushRegistry registry;
-  MapEditor::IO::BrushXmlReader reader({&registry, nullptr});
+  MapEditor::IO::BrushXmlReader reader({&registry});
 
   const fs::path p = tmp / "wall_carpet.xml";
   writeFile(p,
@@ -235,7 +244,7 @@ void testMaterialsMetaItemAndOptionalBorder(const fs::path &tmp) {
   MapEditor::IO::MaterialsXmlReader reader(
       brushes, tilesets, palettes,
       {.on_metaitem = [&store](uint16_t id) { store.ensureMetaItem(id); }});
-  require(reader.load(tmp / "materials.xml"), "MaterialsXmlReader load failed");
+  require(reader.load(tmp / "materials.xml").ok, "MaterialsXmlReader load failed");
   require(store.getItemTypeByServerId(5555) != nullptr,
           "<metaitem> must register server ID in ItemDefinitionStore");
   const auto *tmpl = brushes.getBorderTemplate(77);
@@ -284,7 +293,7 @@ void testTilesetCreaturePlaceholderAndCollection(const fs::path &tmp) {
           "tilesets/collections/ must mark brush as collection");
 
   auto *merchant = dynamic_cast<MapEditor::Brushes::CreatureBrush *>(
-      brushes.getBrushForCreature("Merchant"));
+      brushes.getBrushForCreature("Merchant", true));
   require(merchant && merchant->isNpc() &&
               merchant->getPreviewDescriptor().outfit.lookItem == 2148,
           "inline creature must preserve isNpc, lookitem, and creature binding");
@@ -304,7 +313,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
   //    parseItemId negative/overflow/non-int rejection, chance malformed/negative.
   {
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg, nullptr});
+    MapEditor::IO::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "carpet_table_hardening.xml";
     writeFile(
         p,
@@ -392,7 +401,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
   // 2. lastLoadCount_ accurate when brushes are skipped (reserved/mismatch/unknown)
   {
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg, nullptr});
+    MapEditor::IO::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "load_count_guard.xml";
     writeFile(
         p,
@@ -431,7 +440,7 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
     });
 
     BrushRegistry reg;
-    MapEditor::IO::BrushXmlReader reader({&reg, &cd});
+    MapEditor::IO::BrushXmlReader reader({&reg});
     const fs::path p = tmp / "preview_lookid.xml";
     writeFile(
         p,
@@ -490,11 +499,8 @@ void testCarpetTableXmlHardeningAndPreviewResolver(const fs::path &tmp) {
 
 int main() {
   try {
-    const fs::path tmp =
-        fs::temp_directory_path() / "tme-xml-loaders-foundation-tests";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp);
+    TestHarness::ScopedTempDir tmpDir("tme_xml_loaders_foundation");
+    const fs::path &tmp = tmpDir.path;
 
     testReservedAndDuplicateBrushes(tmp);
     testWindowDoorFriendIdAndCarpetGuard(tmp);
@@ -504,8 +510,8 @@ int main() {
     testMaterialsMetaItemAndOptionalBorder(tmp);
     testTilesetCreaturePlaceholderAndCollection(tmp);
     testCarpetTableXmlHardeningAndPreviewResolver(tmp);
+    XmlLoadersFoundationExtraTests::runAll(tmp);
 
-    fs::remove_all(tmp, ec);
     std::cout << "XmlLoadersFoundationTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

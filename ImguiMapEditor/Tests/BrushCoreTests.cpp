@@ -9,7 +9,9 @@
 #include <string>
 #include <utility>
 
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
@@ -32,6 +34,8 @@
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/DoodadBrushPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
+#include "Tests/BrushCoreOwnershipTests.h"
+#include "Tests/TestTempDir.h"
 #include "UI/Helpers/BrushToolOptionsModel.h"
 
 namespace fs = std::filesystem;
@@ -80,9 +84,13 @@ public:
   [[nodiscard]] size_t getVariation() const override { return variation_; }
   void setVariation(size_t index) override { variation_ = index; }
 
-  void draw(ChunkedMap &, MapEditor::Domain::Tile *,
-            const DrawContext &) override {}
-  void undraw(ChunkedMap &, MapEditor::Domain::Tile *) override {}
+  bool draw(ChunkedMap &, MapEditor::Domain::Tile *,
+            const DrawContext &) override {
+    return false;
+  }
+  bool undraw(ChunkedMap &, MapEditor::Domain::Tile *) override {
+    return false;
+  }
 
 private:
   std::string name_;
@@ -183,10 +191,14 @@ void testHotkeysCollisionFreeAndFormatting() {
   const HotkeyRegistry defaults = HotkeyRegistry::createDefaults();
   assertNoExactDuplicates(defaults, "createDefaults");
 
-  const auto *storeSlot0 = defaults.findByAction("BRUSH_STORE_SLOT_0");
-  require(storeSlot0 && storeSlot0->key == GLFW_KEY_0 &&
-              storeSlot0->mods == GLFW_MOD_CONTROL,
-          "BRUSH_STORE_SLOT_0 must own Ctrl+0");
+  for (int slot = 0; slot < 10; ++slot) {
+    const auto suffix = std::to_string(slot);
+    require(defaults.findByAction("BRUSH_SLOT_" + suffix) == nullptr &&
+                defaults.findByAction("BRUSH_STORE_SLOT_" + suffix) == nullptr &&
+                defaults.findByKey(GLFW_KEY_0 + slot, 0) == nullptr &&
+                defaults.findByKey(GLFW_KEY_0 + slot, GLFW_MOD_CONTROL) == nullptr,
+            "All BRUSH_SLOT_0..9 / BRUSH_STORE_SLOT_0..9 must be removed");
+  }
 
   const auto *zoomReset = defaults.findByAction("ZOOM_RESET");
   require(zoomReset && zoomReset->key == GLFW_KEY_0 &&
@@ -201,10 +213,10 @@ void testHotkeysCollisionFreeAndFormatting() {
               defaults.findByKey(GLFW_KEY_Q, 0) == nullptr,
           "BRUSH_RESTORE_LAST (Q) must be removed");
 
-  require(!defaults.hasConflict(GLFW_KEY_0, GLFW_MOD_CONTROL | GLFW_MOD_ALT),
+  require(!defaults.hasConflict(GLFW_KEY_Z, GLFW_MOD_CONTROL | GLFW_MOD_ALT),
           "hasConflict must use exact modifier equality");
-  require(defaults.hasConflict(GLFW_KEY_0, GLFW_MOD_CONTROL),
-          "hasConflict must detect exact Ctrl+0 match");
+  require(defaults.hasConflict(GLFW_KEY_Z, GLFW_MOD_CONTROL),
+          "hasConflict must detect exact Ctrl+Z match");
 
   const fs::path hotkeysPath =
       fs::path(BRUSH_CORE_TESTS_SOURCE_DIR).parent_path() / "data" /
@@ -221,33 +233,76 @@ void testHotkeysCollisionFreeAndFormatting() {
           "data/hotkeys.toml must not bind BRUSH_REFRESH_CURRENT");
   require(tomlRegistry.findByAction("BRUSH_RESTORE_LAST") == nullptr,
           "data/hotkeys.toml must not bind retired BRUSH_RESTORE_LAST");
+  require(tomlRegistry.findByAction("BRUSH_SLOT_0") == nullptr &&
+              tomlRegistry.findByAction("BRUSH_STORE_SLOT_0") == nullptr,
+          "data/hotkeys.toml must not bind retired BRUSH_SLOT / BRUSH_STORE_SLOT");
 
-  // Legacy user hotkeys.toml files containing retired BRUSH_RESTORE_LAST must
-  // load cleanly while skipping the retired Q binding.
+  // Legacy user hotkeys.toml files load as pure TOML via HotkeyTomlReader,
+  // and HotkeyRegistry::migrateLegacyBindings() strips retired bindings and
+  // migrates SHOW_SHADE Q -> F9 while keeping valid bindings intact.
   {
-    const auto legacyPath =
-        std::filesystem::temp_directory_path() / "tme_legacy_hotkeys_q_test.toml";
-    struct TmpGuard {
-      const std::filesystem::path &p;
-      ~TmpGuard() {
-        std::error_code ec;
-        std::filesystem::remove(p, ec);
-      }
-    } guard{legacyPath};
+    TestHarness::ScopedTempDir tmp("tme_brush_core_hotkeys");
+    const auto legacyPath = tmp.path / "legacy_hotkeys.toml";
     {
       std::ofstream out(legacyPath);
       out << "version = \"1.0\"\n"
           << "[bindings.brush]\n"
           << "BRUSH_RESTORE_LAST = { key = \"Q\" }\n"
-          << "SELECT_TOOL_TOGGLE = { key = \"Space\" }\n";
+          << "BRUSH_REFRESH_CURRENT = { key = \"R\" }\n"
+          << "BRUSH_SLOT_1 = { key = \"1\" }\n"
+          << "BRUSH_STORE_SLOT_1 = { key = \"1\", mods = [\"Ctrl\"] }\n"
+          << "SELECT_TOOL_TOGGLE = { key = \"Space\" }\n"
+          << "[bindings.view]\n"
+          << "SHOW_SHADE = { key = \"Q\" }\n";
     }
     HotkeyBindingMap legacyMap;
     require(MapEditor::IO::HotkeyTomlReader::load(legacyPath, legacyMap),
-            "Legacy hotkeys.toml with retired BRUSH_RESTORE_LAST must load");
-    require(!legacyMap.contains("BRUSH_RESTORE_LAST"),
-            "HotkeyTomlReader must skip retired BRUSH_RESTORE_LAST");
-    require(legacyMap.contains("SELECT_TOOL_TOGGLE"),
-            "HotkeyTomlReader must keep valid Space binding alongside retired entry");
+            "Legacy hotkeys.toml with retired bindings must load as raw TOML");
+    HotkeyRegistry::migrateLegacyBindings(legacyMap);
+    require(!legacyMap.contains("BRUSH_RESTORE_LAST") &&
+                !legacyMap.contains("BRUSH_REFRESH_CURRENT") &&
+                !legacyMap.contains("BRUSH_SLOT_1") &&
+                !legacyMap.contains("BRUSH_STORE_SLOT_1"),
+            "HotkeyRegistry::migrateLegacyBindings must strip all retired brush bindings");
+    require(legacyMap.contains("SELECT_TOOL_TOGGLE") &&
+                legacyMap.contains("SHOW_SHADE") &&
+                legacyMap.at("SHOW_SHADE").key == GLFW_KEY_F9 &&
+                legacyMap.at("SHOW_SHADE").mods == 0,
+            "HotkeyRegistry::migrateLegacyBindings must keep Space and migrate SHOW_SHADE Q -> F9");
+  }
+
+  // Primary-modifier isolation in findByKey() & non-"?" formatShortcut() across all defaults.
+  {
+    const auto *ctrlZ = defaults.findByKey(GLFW_KEY_Z, GLFW_MOD_CONTROL);
+    const auto *ctrlShiftZ =
+        defaults.findByKey(GLFW_KEY_Z, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+    require(ctrlZ && ctrlZ->action_id == "UNDO", "Ctrl+Z must bind UNDO");
+    require(!ctrlShiftZ || ctrlShiftZ->action_id != "UNDO",
+            "Ctrl+Shift+Z must never match Ctrl+Z (UNDO)");
+
+    const auto *ctrlS = defaults.findByKey(GLFW_KEY_S, GLFW_MOD_CONTROL);
+    const auto *ctrlShiftS =
+        defaults.findByKey(GLFW_KEY_S, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT);
+    require(ctrlS && ctrlS->action_id == "SAVE", "Ctrl+S must bind SAVE");
+    require(!ctrlShiftS || ctrlShiftS->action_id != "SAVE",
+            "Ctrl+Shift+S must never match Ctrl+S (SAVE)");
+
+    const auto *plainA = defaults.findByKey(GLFW_KEY_A, 0);
+    const auto *ctrlA = defaults.findByKey(GLFW_KEY_A, GLFW_MOD_CONTROL);
+    require(plainA && (!ctrlA || ctrlA->action_id != plainA->action_id),
+            "Ctrl+A must never match plain A binding");
+
+    const auto *plainX = defaults.findByKey(GLFW_KEY_X, 0);
+    const auto *shiftX = defaults.findByKey(GLFW_KEY_X, GLFW_MOD_SHIFT);
+    require(plainX && (!shiftX || shiftX->action_id != plainX->action_id),
+            "Shift+X must never match plain X binding");
+
+    for (const auto &[id, b] : defaults.getAllBindings()) {
+      (void)id;
+      const std::string formatted = HotkeyRegistry::formatShortcut(b);
+      require(!formatted.empty() && formatted.find('?') == std::string::npos,
+              "HotkeyRegistry::formatShortcut must never produce '?'");
+    }
   }
   require(tomlRegistry.findByAction("ZOOM_RESET") &&
               tomlRegistry.findByAction("ZOOM_RESET")->mods ==
@@ -295,13 +350,8 @@ void testListenersReentrancyAndRandomizeDefault() {
   service.setBrushSizeX(6);
   require(selfCount == 1, "Self-removing listener must fire once safely");
 
-  const auto tmpCfg = std::filesystem::temp_directory_path() / "tme_brush_core_cfg_test.toml";
-  struct ConfigGuard {
-    const std::filesystem::path &p;
-    ~ConfigGuard() { std::error_code ec; std::filesystem::remove(p, ec); }
-  } guard{tmpCfg};
-  std::error_code ec;
-  std::filesystem::remove(tmpCfg, ec);
+  TestHarness::ScopedTempDir cfgTmp("tme_brush_core_cfg");
+  const auto tmpCfg = cfgTmp.path / "config.toml";
   service.setRandomizeDoodads(true);
   {
     ConfigService writer;
@@ -348,9 +398,6 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   controller.setPreviewService(&preview);
   controller.setPreviewFactory(&factory);
 
-  int activations = 0;
-  controller.setOnBrushActivatedCallback([&]() { ++activations; });
-
   DoodadBrush doodadA("doodad_a", 100, registry, false);
   for (uint16_t id : {100u, 101u, 102u}) {
     DoodadAlternative alt;
@@ -359,16 +406,20 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   }
   DummyBrush brushB("brush_b", BrushType::Ground, true, 3);
 
-  controller.setBrush(&doodadA);
-  require(controller.getBrushVariation() == 0, "Initial brush variation must be 0");
-  require(activations == 1, "Initial setBrush fires activation once");
-  activations = 0;
+  ::TestHarness::setTestBrush(controller, &doodadA);
+  require(controller.getBrushVariation() == 0 && controller.isPaintMode() &&
+              controller.getSelectedBrush() == &doodadA &&
+              controller.getActivePaintBrush() == &doodadA,
+          "Initial brush activation must enter Paint mode at variation 0");
   controller.setBrushVariation(1);
-  require(controller.getBrushVariation() == 1 && activations == 0, "setBrushVariation updates without activation");
+  require(controller.getBrushVariation() == 1 && controller.isPaintMode(),
+          "setBrushVariation updates variation while staying in Paint mode");
   controller.cycleBrushVariation(1);
-  require(controller.getBrushVariation() == 2 && activations == 0, "cycleBrushVariation increments without activation");
+  require(controller.getBrushVariation() == 2 && controller.isPaintMode(),
+          "cycleBrushVariation increments variation while staying in Paint mode");
   controller.setBrushThickness(0.25f);
-  require(activations == 0, "setBrushThickness must not fire onBrushActivated");
+  require(controller.isPaintMode(),
+          "setBrushThickness must preserve Paint mode");
 
   settings.setUseCustomThickness(false);
   settings.setExactBrushSize(true);
@@ -387,25 +438,26 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
 
   // Switch A -> B -> A preserves A's variation; Space (toggleSelectionTool)
   // toggles between Select mode and the active brush.
-  controller.setBrush(&brushB);
+  ::TestHarness::setTestBrush(controller, &brushB);
   require(controller.getBrushVariation() == 0 &&
               controller.getCurrentBrush() == &brushB,
           "Brush B starts active at variation 0");
-  controller.setBrush(&doodadA);
+  ::TestHarness::setTestBrush(controller, &doodadA);
   require(controller.getBrushVariation() == 2,
           "Switching back to A must preserve A's variation");
 
-  controller.setBrush(&brushB);
-  require(controller.toggleSelectionTool() && !controller.hasBrush(),
+  MapEditor::AppLogic::CanvasModeCoordinator mode(controller);
+  ::TestHarness::setTestBrush(controller, &brushB);
+  require(mode.toggleSelectionTool() && !controller.hasBrush(),
           "Space should switch from brush to selection mode");
-  require(controller.toggleSelectionTool() &&
+  require(mode.toggleSelectionTool() &&
               controller.getCurrentBrush() == &brushB,
           "Second Space should restore last brush from selection mode");
 
   // Spawn radius isolation from standard brush size
   settings.setExactBrushSize(false);
   settings.setBrushSizeAxes(4, 4);
-  controller.activateSpawnBrush();
+  ::TestHarness::setTestBrush(controller, controller.getSpawnBrush());
   settings.setDefaultSpawnRadius(3);
   controller.adjustBrushSize(2);
   require(settings.getDefaultSpawnRadius() == 5,
@@ -419,7 +471,7 @@ void testControllerLifecycleVariationSpaceAndSpawnIsolation() {
   settings.setBrushSizeAxes(1, 1);
   settings.setBrushShape(BrushShape::Square);
   controller.getHouseBrush()->setHouseId(1);
-  controller.activateHouseBrush();
+  ::TestHarness::setTestBrush(controller, controller.getHouseBrush());
   require(controller.applyBrush(Position{10, 10, 7}),
           "HouseBrush apply should succeed");
   int houseTiles = 0;
@@ -521,6 +573,7 @@ int main() {
     testListenersReentrancyAndRandomizeDefault();
     testControllerLifecycleVariationSpaceAndSpawnIsolation();
     testOptionalSubtypeItemCreationAndRawPreview();
+    BrushCoreOwnershipTests::runAll();
     std::cout << "BrushCoreTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

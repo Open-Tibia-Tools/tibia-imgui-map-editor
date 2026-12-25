@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Behaviors/WeightedSelection.h"
 #include "Brushes/Core/IBrush.h"
@@ -13,6 +14,7 @@
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/EditorSession.h"
 #include "Controllers/MapInputController.h"
 #include "Domain/ChunkedMap.h"
@@ -93,10 +95,9 @@ int main() {
             "brush variation-prev hotkey binding is missing");
     require(hotkeys.findByAction("BRUSH_VARIATION_NEXT") != nullptr,
             "brush variation-next hotkey binding is missing");
-    require(hotkeys.findByAction("BRUSH_SLOT_0") != nullptr,
-            "brush slot recall hotkey binding is missing");
-    require(hotkeys.findByAction("BRUSH_STORE_SLOT_0") != nullptr,
-            "brush slot store hotkey binding is missing");
+    require(hotkeys.findByAction("BRUSH_SLOT_0") == nullptr &&
+                hotkeys.findByAction("BRUSH_STORE_SLOT_0") == nullptr,
+            "retired brush slot hotkeys should be removed");
     require(hotkeys.findByAction("ROTATE_ITEM") == nullptr,
             "redundant ROTATE_ITEM action should be removed");
     require(hotkeys.findByKey(GLFW_KEY_R, 0) == nullptr,
@@ -134,7 +135,7 @@ int main() {
     require(loadedHotkeys.findByAction("BRUSH_TOGGLE_SELECTION_TOOL") != nullptr,
             "custom hotkey load did not merge brush defaults");
     MapEditor::Services::TilesetService tilesetService(registry);
-    require(tilesetService.loadMaterials(dataPath),
+    require(tilesetService.loadMaterials(dataPath).ok,
             "materials.xml failed to load");
     require(!tilesetService.getTilesetRegistry().empty(),
             "no tilesets were registered");

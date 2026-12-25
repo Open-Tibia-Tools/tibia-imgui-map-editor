@@ -229,7 +229,7 @@ inline void testWave2CAuditFixes() {
     drawGround(map, reg, gA, {10, 10, 7});
     require(map.getTile({11, 10, 7}) == nullptr, "precondition: neighbor must be void");
 
-    ctrl.setBrush(gB);
+    ::TestHarness::setTestBrush(ctrl, gB);
     ctrl.applyBrush({10, 10, 7}, Modifiers::Alt);
     require(map.getTile({10, 10, 7}) &&
                 map.getTile({10, 10, 7})->getGround()->getServerId() == 200,
@@ -306,7 +306,7 @@ inline void testWave2CAuditFixes() {
     ctrl.initialize(&map, &hist, &clientData);
     ctrl.setPreviewService(&preview);
     sys.getSettingsService().setBrushSizeAxes(1, 1);
-    ctrl.activateOptionalBorderBrush();
+    ::TestHarness::setTestBrush(ctrl, ctrl.getOptionalBorderBrush());
 
     const auto *opt = ctrl.getOptionalBorderBrush();
     require(opt != nullptr, "OptionalBorderBrush must exist");
@@ -401,7 +401,7 @@ inline void testWave2CAuditFixes() {
     ctrlNull.initialize(&mapNull, &histNull, nullptr);
     ctrlNull.setPreviewService(&previewNull);
     sysNull.getSettingsService().setBrushSizeAxes(1, 1);
-    ctrlNull.activateOptionalBorderBrush();
+    ::TestHarness::setTestBrush(ctrlNull, ctrlNull.getOptionalBorderBrush());
 
     const auto *optNull = ctrlNull.getOptionalBorderBrush();
     require(optNull && optNull->canDraw(mapNull, nullPos, false),

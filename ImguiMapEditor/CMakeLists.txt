@@ -308,7 +308,6 @@ set(SERVICES_SOURCES
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemFactory.cpp
-    Services/BookmarkSlotService.cpp
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
@@ -361,6 +360,7 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionServiceEntities.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Map/MapEditingService.cpp
+    Services/Map/EntityPropertyService.cpp
     Services/Map/GroundFloodFill.cpp
     Services/Map/GroundFloodFillPlanner.cpp
     Services/Map/GroundFloodFillTarget.cpp
@@ -539,6 +539,7 @@ set(APPLICATION_SOURCES
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
     Application/UIFactory.cpp
+    Application/Coordination/CanvasModeCoordinator.cpp
     Application/Coordination/VersionSwitchCoordinator.cpp
 )
 
@@ -565,8 +566,8 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/TooltipBubbleRenderer.cpp
     Presentation/Overlays/PreviewOverlay.cpp
-    Presentation/Overlays/PreviewOverlayAtlas.cpp
-    Presentation/Overlays/PreviewOverlayDraw.cpp
+    Presentation/Overlays/PreviewOverlayAtlasRenderer.cpp
+    Presentation/Overlays/PreviewOverlayTileRenderer.cpp
     Presentation/Overlays/DoorIndicatorOverlay.cpp
     Presentation/Overlays/GridOverlay.cpp
     Presentation/Overlays/HouseOverlay.cpp
@@ -587,23 +588,23 @@ set(PRESENTATION_SOURCES
 set(BRUSHES_SOURCES
     Brushes/BrushSystem.cpp
     Brushes/BrushRegistry.cpp
-    Brushes/BrushRegistryBorders.cpp
+    Brushes/BorderMetadataStore.cpp
     Brushes/BrushController.cpp
+    Brushes/BrushBucketController.cpp
+    Brushes/BrushSelectionState.cpp
+    Brushes/BrushStrokeSession.cpp
+    Brushes/BrushTileExecutor.cpp
+    Brushes/BrushTileResolver.cpp
+    Brushes/BuiltinBrushSet.cpp
+    Brushes/DoodadVariationController.cpp
+    Brushes/GeometricDragStroke.cpp
+    Brushes/OrganicBorderStroke.cpp
+    Brushes/TileActionOps.cpp
+    Brushes/TileBrushMatchers.cpp
+    Brushes/WallPushPullStroke.cpp
     Brushes/BrushDragShapes.cpp
     Brushes/BrushFloorBelowOps.cpp
-    Brushes/BrushResolutionOps.cpp
-    Brushes/BrushResolutionDispatch.cpp
-    Brushes/BrushDoorOps.cpp
-    Brushes/BrushStroke.cpp
-    Brushes/BrushStrokeEraseOps.cpp
-    Brushes/BrushStrokeDoodadOps.cpp
-    Brushes/BrushStrokeModes.cpp
-    Brushes/BrushBorderArtStroke.cpp
     Brushes/WallHollowStroke.cpp
-    Brushes/WallUxModes.cpp
-    Brushes/BrushBucketOps.cpp
-    Brushes/BrushEntityHistory.cpp
-    Brushes/BrushVariationOps.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Helpers/AlignedBrushHelpers.cpp
     Brushes/Types/RawBrush.cpp
@@ -789,6 +790,7 @@ add_tme_test(WallTriadParityTests Tests/WallTriadParityTests.cpp SOURCE_DIR_MACR
 add_tme_test(WallUxFeaturesTests Tests/WallUxFeaturesTests.cpp SOURCE_DIR_MACRO WALL_UX_SOURCE_DIR LABELS brush)
 add_tme_test(WallPushPullTests Tests/WallPushPullTests.cpp LABELS brush)
 add_tme_test(CanvasToolRouterTests Tests/CanvasToolRouterTests.cpp LABELS brush ui)
+add_tme_test(CanvasModeCoordinatorTests Tests/CanvasModeCoordinatorTests.cpp LABELS brush ui)
 add_tme_test(BucketGroundFillTests Tests/BucketGroundFillTests.cpp LABELS brush)
 add_tme_test(BucketFillParityAndBorderTests Tests/BucketFillParityAndBorderTests.cpp LABELS brush)
 add_tme_test(BucketSurfaceAndRoomFillTests Tests/BucketSurfaceAndRoomFillTests.cpp LABELS brush)
@@ -851,6 +853,9 @@ add_tme_test(GroundAutoborderFixesTests Tests/GroundAutoborderFixesTests.cpp LAB
 add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
+add_tme_test(EntityPropertyAndDialogTests Tests/EntityPropertyAndDialogTests.cpp LABELS core services ui)
+add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
+add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests.cpp LABELS core brush io services rendering)
 endif()
 
 if(TME_BUILD_BENCHMARKS)
@@ -921,7 +926,6 @@ file(COPY "${SRC}/"
     PATTERN "clients_saved.*" EXCLUDE
     PATTERN "clients_templates.json" EXCLUDE
     PATTERN "hotkeys.json" EXCLUDE
-    PATTERN "conversion_report.json" EXCLUDE
 )
 ]=])
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -972,6 +976,27 @@ endif()
 # Installation
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin
+)
+
+if(EXISTS "${TME_DATA_SOURCE}")
+    install(DIRECTORY "${TME_DATA_SOURCE}/"
+        DESTINATION bin/data
+        PATTERN "clients_saved.*" EXCLUDE
+        PATTERN "clients_templates.json" EXCLUDE
+        PATTERN "hotkeys.json" EXCLUDE
+    )
+endif()
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/clients_templates.toml"
+    DESTINATION bin/data
+)
+
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/shaders/"
+    DESTINATION bin/data/shaders
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/ext/fontawesome6/fa-solid-900.ttf"
+    DESTINATION bin/data/fonts
 )
 
 if(EXISTS "${TME_ASSETS_SOURCE}")

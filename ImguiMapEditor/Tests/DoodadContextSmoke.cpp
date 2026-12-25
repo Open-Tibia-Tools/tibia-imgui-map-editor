@@ -1,7 +1,9 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/WallBrush.h"
@@ -128,7 +130,7 @@ int main() {
     const MapEditor::Domain::Position dupPos{1, 1, 7};
     auto *gTile = map.getOrCreateTile(dupPos);
     gTile->setGround(std::make_unique<MapEditor::Domain::Item>(100));
-    controller.setBrush(&grassTufts);
+    ::TestHarness::setTestBrush(controller, &grassTufts);
     require(controller.applyBrush(dupPos), "first doodad placement failed");
     const auto *dupTile1 = map.getTile(dupPos);
     require(dupTile1 != nullptr && dupTile1->getItemCount() == 1, "first doodad placement item count mismatch");
@@ -155,7 +157,7 @@ int main() {
     require(settings.getDoodadBrushEraseLike(),
             "doodadBrushEraseLike must default to true");
     settings.setDoodadBrushEraseLike(true);
-    controller.setBrush(&grassTufts);
+    ::TestHarness::setTestBrush(controller, &grassTufts);
     require(controller.eraseBrush(erasePos), "matching-only erase should remove grassTufts");
     require(eTile->getItemCount() == 1 && eTile->getItem(0)->getServerId() == 401,
             "doodadBrushEraseLike=true must preserve other doodad");
@@ -171,7 +173,7 @@ int main() {
     MapEditor::Services::Preview::PreviewService previewService;
     controller.setPreviewFactory(&previewFactory);
     controller.setPreviewService(&previewService);
-    controller.setBrush(&grassTufts);
+    ::TestHarness::setTestBrush(controller, &grassTufts);
 
     const MapEditor::Domain::Position seedPos1{5, 5, 7};
     const MapEditor::Domain::Position seedPos2{6, 5, 7};
@@ -211,7 +213,7 @@ int main() {
 
       settings.setStandardSize(0);
       settings.setRandomizeDoodads(true);
-      controller.setBrush(wrapBrush);
+      ::TestHarness::setTestBrush(controller, wrapBrush);
       previewService.updateCursor({8, 8, 7});
       const auto initSeed = previewService.getCurrentSeed();
       require(controller.applyBrush({8, 8, 7}), "wrap_4 randomize stamp failed");
@@ -238,7 +240,7 @@ int main() {
       auto *wrap2Brush = wrap2Ptr.get();
       registry.addBrush(std::move(wrap2Ptr));
       settings.setRandomizeDoodads(false);
-      controller.setBrush(wrap2Brush);
+      ::TestHarness::setTestBrush(controller, wrap2Brush);
       controller.cycleDoodadVariantInPlace(1); // 0 -> 1
       controller.cycleBrushVariation(1);       // push 2
       controller.cycleBrushVariation(1);       // push 3
@@ -274,7 +276,7 @@ int main() {
 
       settings.setExactBrushSize(true);
       settings.setBrushSizeAxes(3, 3);
-      controller.setBrush(ksBrush);
+      ::TestHarness::setTestBrush(controller, ksBrush);
       previewService.updateCursor({15, 15, 7});
       const auto ksSeed = previewService.getCurrentSeed();
       const auto ksTiles0 = previewService.getPreviewTiles();
@@ -298,8 +300,10 @@ int main() {
       MapEditor::UI::IngameBoxWindow ingameBox;
       MapEditor::AppLogic::MapTabManager tabManager;
       tabManager.createNewMap(32, 32, 1098);
+      MapEditor::AppLogic::CanvasModeCoordinator modeCoord(controller);
       MapEditor::AppLogic::HotkeyController hkCtrl(hkRegistry, viewSettings, nullptr, ingameBox, tabManager);
       hkCtrl.setBrushController(&controller);
+      hkCtrl.setModeCoordinator(&modeCoord);
 
       // Doodad active + empty selection: Shift+X / Shift+Z cycle in place without toggling SHOW_ZONES
       hkCtrl.processKey(GLFW_KEY_X, GLFW_MOD_SHIFT, true);
@@ -326,7 +330,7 @@ int main() {
               "processKey(Shift+Z) on active doodad with selection must cycle in place without toggling SHOW_ZONES");
 
       // Select mode + active selection: Shift+Z toggles SHOW_ZONES
-      controller.clearBrush();
+      modeCoord.setBaseTool(MapEditor::Core::CanvasBaseTool::Select);
       hkCtrl.processKey(GLFW_KEY_Z, GLFW_MOD_SHIFT, true);
       require(viewSettings.show_zones,
               "processKey(Shift+Z) in Select mode with active selection must toggle SHOW_ZONES");

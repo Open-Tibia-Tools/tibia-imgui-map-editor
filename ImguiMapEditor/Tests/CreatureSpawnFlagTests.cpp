@@ -1,6 +1,8 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseExitBrush.h"
 #include "Brushes/Types/SpawnBrush.h"
@@ -14,6 +16,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Spawn.h"
+#include "Domain/SpawnQueries.h"
 #include "Domain/Tile.h"
 #include "IO/CreatureXmlReader.h"
 #include "IO/Otbm/OtbmReader.h"
@@ -26,8 +29,10 @@
 #include "Services/ClientDataService.h"
 #include "Services/Map/MapCleanupService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
+#include "Services/Preview/CreaturePreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestTempDir.h"
 #include "Utils/TileFlagClusters.h"
 #include "Utils/TileFlagColors.h"
 #include <cstdlib>
@@ -49,9 +54,10 @@ void require(bool cond, const char *msg) {
   }
 }
 
-std::filesystem::path writeTempFile(const std::string &name,
+std::filesystem::path writeTempFile(const std::filesystem::path &dir,
+                                    const std::string &name,
                                     const std::string &content) {
-  const auto path = std::filesystem::temp_directory_path() / name;
+  const auto path = dir / name;
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << content;
   out.close();
@@ -94,7 +100,7 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   // Direction variation wraps mod 4
   monster->setVariation(3);
   require(monster->getVariation() == 3, "creature direction set failed");
-  controller.setBrush(monster);
+  ::TestHarness::setTestBrush(controller, monster);
   controller.cycleBrushVariation(1);
   require(monster->getVariation() == 0, "creature direction wrap failed");
 
@@ -127,7 +133,7 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
           "monster rejected inside radius-20 spawn");
   require(!monster->canDraw(map, pzPos), "monster allowed on PZ tile");
 
-  controller.setBrush(npc);
+  ::TestHarness::setTestBrush(controller, npc);
   require(npc->canDraw(map, pzPos), "NPC blocked on PZ tile");
 
   // Auto-spawn sets InvalidBrushId on spawn_brush_id
@@ -141,7 +147,7 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   splitProfile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
   map.setFormatProfile(splitProfile);
 
-  controller.setBrush(monster);
+  ::TestHarness::setTestBrush(controller, monster);
   require(controller.applyBrush(autoPos), "auto-spawn monster apply failed");
   const auto *autoTile = map.getTile(autoPos);
   require(autoTile && autoTile->hasCreature() && autoTile->hasSpawn(),
@@ -162,7 +168,7 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   const Domain::Position npcEdgePos{84, 80, 7};
   putGround(map, npcNearPos, groundType);
   putGround(map, npcEdgePos, groundType);
-  controller.setBrush(npc);
+  ::TestHarness::setTestBrush(controller, npc);
   require(controller.applyBrush(npcNearPos), "NPC inside monster spawn failed");
   require(autoTile->getSpawn()->hasMonsters() && autoTile->getSpawn()->hasNpcs(),
           "covering spawn did not accumulate Npc kind");
@@ -172,16 +178,25 @@ void testCreatureBrushRulesAndSplitSpawns(const Domain::ItemType *groundType,
   require(npc->canDraw(map, npcEdgePos) && controller.applyBrush(npcEdgePos),
           "S5: 2nd NPC at distance 4 inside radius-4 spawn was rejected");
 
-  // Undo reverts both placed NPCs and restores covering spawn kinds/npc_radius
-  history.undo(&map, nullptr);
+  // Undo reverts both placed NPCs and restores covering spawn kinds/npc_radius;
+  // Redo re-applies both placements and spawn kind accumulation cleanly.
+  require(!history.undo(&map, nullptr).empty(), "undo 2nd NPC failed");
   require(!map.getTile(npcEdgePos)->hasCreature(),
           "undo did not remove 2nd placed NPC");
-  history.undo(&map, nullptr);
+  require(!history.undo(&map, nullptr).empty(), "undo 1st NPC failed");
   require(!map.getTile(npcNearPos)->hasCreature(),
           "undo did not remove placed NPC");
   require(autoTile->getSpawn()->kinds == Domain::SpawnKind::Monster &&
               autoTile->getSpawn()->npc_radius == 0,
           "undo did not restore covering spawn kinds and npc_radius");
+  require(!history.redo(&map, nullptr).empty(), "redo 1st NPC failed");
+  require(map.getTile(npcNearPos)->hasCreature() &&
+              autoTile->getSpawn()->hasMonsters() &&
+              autoTile->getSpawn()->hasNpcs(),
+          "redo did not restore 1st NPC and covering spawn Npc kind");
+  require(!history.redo(&map, nullptr).empty(), "redo 2nd NPC failed");
+  require(map.getTile(npcEdgePos)->hasCreature(),
+          "redo did not restore 2nd placed NPC");
 
   // undraw on tile without creature is a safe no-op
   const Domain::Position emptyPos{90, 90, 7};
@@ -209,14 +224,13 @@ void testCreatureXmlAndNameCollision() {
   <npc name="Armenius" looktype="128" lookhead="5" lookbody="6" looklegs="7" lookfeet="8"/>
 </npcs>
 )";
-  const auto mPath = writeTempFile("tme_csf_monsters.xml", monstersXml);
-  const auto nPath = writeTempFile("tme_csf_npcs.xml", npcsXml);
+  TestHarness::ScopedTempDir tmp("tme_csf_creatures");
+  const auto mPath = writeTempFile(tmp.path, "monsters.xml", monstersXml);
+  const auto nPath = writeTempFile(tmp.path, "npcs.xml", npcsXml);
 
   Services::ClientDataService clientData;
   require(clientData.loadCreatureData(mPath), "failed loading monsters xml");
   require(clientData.loadCreatureData(nPath), "failed loading npcs xml");
-  std::filesystem::remove(mPath);
-  std::filesystem::remove(nPath);
 
   const auto *m = clientData.getCreatureType("Armenius", false);
   const auto *n = clientData.getCreatureType("Armenius", true);
@@ -235,14 +249,17 @@ void testCreatureXmlAndNameCollision() {
 
   // Collision safety in BrushRegistry regardless of insertion order
   Brushes::BrushRegistry reg1;
-  reg1.addBrush(std::make_unique<Brushes::CreatureBrush>("Armenius", m->outfit, false));
-  reg1.registerCreatureBinding("Armenius", reg1.getBrush("Armenius"), false);
+  auto monBrush1 = std::make_unique<Brushes::CreatureBrush>("Armenius", m->outfit, false);
+  auto *monPtr1 = monBrush1.get();
+  reg1.addBrush(std::move(monBrush1));
+  reg1.registerCreatureBinding("Armenius", monPtr1, false);
   auto npcBrush1 = std::make_unique<Brushes::CreatureBrush>("Armenius", n->outfit, true);
   auto *npcPtr1 = npcBrush1.get();
   reg1.addBrush(std::move(npcBrush1));
   reg1.registerCreatureBinding("Armenius", npcPtr1, true);
-  require(reg1.getBrushForCreature("Armenius", false) !=
-              reg1.getBrushForCreature("Armenius", true),
+  require(reg1.getBrushForCreature("Armenius", false) == monPtr1 &&
+              reg1.getBrushForCreature("Armenius", true) == npcPtr1 &&
+              reg1.getBrush("Armenius") == nullptr,
           "monster->npc registration collided in BrushRegistry");
 
   Brushes::BrushRegistry reg2;
@@ -276,7 +293,7 @@ void testSpawnBrushDragCountAndXml() {
   settings.setStandardSize(1);
   settings.setDefaultSpawnRadius(6);
 
-  controller.activateSpawnBrush();
+  ::TestHarness::setTestBrush(controller, controller.getSpawnBrush());
   const Domain::Position clickPos{100, 100, 7};
   require(controller.applyBrush(clickPos), "spawn click failed");
   auto *clickTile = map.getTile(clickPos);
@@ -371,9 +388,9 @@ void testSpawnBrushDragCountAndXml() {
   <spawn centerx="110" centery="100" centerz="7" radius="99"/>
 </spawns>
 )";
-  const auto spPath = writeTempFile("tme_csf_spawns.xml", spawnXml);
+  TestHarness::ScopedTempDir tmp("tme_csf_spawns");
+  const auto spPath = writeTempFile(tmp.path, "spawns.xml", spawnXml);
   const auto readRes = IO::SpawnXmlReader::read(spPath, xmlMap);
-  std::filesystem::remove(spPath);
   require(readRes.success, "SpawnXmlReader failed");
   require(xmlMap.getTile({100, 100, 7})->getSpawn()->radius == 5,
           "SpawnXmlReader did not auto-expand radius for offset 5");
@@ -391,8 +408,8 @@ void testSpawnBrushDragCountAndXml() {
       Domain::Position{1, 1, 7}, 3,
       Domain::SpawnKind::Monster | Domain::SpawnKind::Npc, 7));
   wt->setCreature(std::make_unique<Domain::Creature>("Rat", 60, 2, false));
-  const auto outMonPath = writeTempFile("tme_csf_out_mon.xml", "");
-  const auto outNpcPath = writeTempFile("tme_csf_out_npc.xml", "");
+  const auto outMonPath = writeTempFile(tmp.path, "out_mon.xml", "");
+  const auto outNpcPath = writeTempFile(tmp.path, "out_npc.xml", "");
   require(IO::SpawnXmlWriter::write(outMonPath, writeMap,
                                     IO::SpawnKindFilter::MonstersOnly),
           "SpawnXmlWriter monsters failed");
@@ -404,11 +421,198 @@ void testSpawnBrushDragCountAndXml() {
   require(IO::SpawnXmlReader::read(outMonPath, roundTrip,
                                    IO::SpawnKindFilter::MonstersOnly).success,
           "roundtrip monsters failed");
-  std::filesystem::remove(outMonPath);
-  std::filesystem::remove(outNpcPath);
   require(roundTrip.getTile(truePos)->hasSpawn() &&
               roundTrip.getTile(truePos)->getSpawn()->radius == 3,
           "SpawnXmlWriter did not key spawn by tile->getPosition()");
+}
+
+void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
+  // 1) Multi-spawn chunk spawn_count_ invariant (remove 1 of 2 spawns keeps chunk indexed).
+  {
+    Domain::ChunkedMap map;
+    map.createNew(64, 64, 1098);
+    const Domain::Position p1{10, 10, 7};
+    const Domain::Position p2{12, 10, 7};
+    auto *t1 = map.getOrCreateTile(p1);
+    auto *t2 = map.getOrCreateTile(p2);
+    t1->emplaceGround(100, groundType);
+    t2->emplaceGround(100, groundType);
+    t1->setSpawn(std::make_unique<Domain::Spawn>(p1, 2));
+    t2->setSpawn(std::make_unique<Domain::Spawn>(p2, 2));
+
+    auto *chunk = map.getChunk(p1.x >> 5, p1.y >> 5, p1.z);
+    require(chunk && chunk->getSpawnTiles().size() == 2,
+            "Chunk with 2 spawns must report 2 spawn tiles");
+    t1->removeSpawn();
+    require(chunk->getSpawnTiles().size() == 1,
+            "Removing 1 of 2 spawns in chunk must leave 1 spawn tile");
+    int visited = 0;
+    Domain::forEachCoveringSpawn(
+        map, p2, 3, false, [&](const Domain::Tile *st, const Domain::Spawn *) {
+          if (st && st->getPosition() == p2) {
+            ++visited;
+          }
+        });
+    require(visited == 1,
+            "Remaining spawn in chunk must stay indexed after removing sibling spawn");
+    t2->removeSpawn();
+    require(chunk->getSpawnTiles().empty(),
+            "Removing last spawn in chunk must drop spawn count to 0");
+
+    // Tile::setSpawn(nullptr) must clear spawn and keep chunk spawn index consistent,
+    // and calling setSpawn(nullptr) on a spawn-free tile must be a safe no-op.
+    t1->setSpawn(std::make_unique<Domain::Spawn>(p1, 2));
+    require(t1->hasSpawn() && chunk->getSpawnTiles().size() == 1,
+            "Re-adding spawn before setSpawn(nullptr) failed");
+    t1->setSpawn(nullptr);
+    require(!t1->hasSpawn() && chunk->getSpawnTiles().empty(),
+            "Tile::setSpawn(nullptr) must remove spawn and decrement chunk spawn count");
+    t1->setSpawn(nullptr);
+    require(!t1->hasSpawn() && chunk->getSpawnTiles().empty(),
+            "Tile::setSpawn(nullptr) on spawn-free tile must remain a safe no-op");
+  }
+
+  // 2) BrushRegistry brush<->creature & monster<->NPC collision + Smart pick + canRotateItemAt.
+  {
+    Brushes::BrushRegistry reg;
+    auto bonesDoodad = std::make_unique<Brushes::DoodadBrush>("Bones", 500, reg, false);
+    auto *doodadPtr = bonesDoodad.get();
+    reg.addBrush(std::move(bonesDoodad));
+
+    auto bonesMon = std::make_unique<Brushes::CreatureBrush>("Bones", Domain::Outfit{}, false);
+    auto *bonesMonPtr = bonesMon.get();
+    reg.addBrush(std::move(bonesMon));
+    reg.registerCreatureBinding("Bones", bonesMonPtr, false);
+
+    require(reg.getBrush("Bones") == doodadPtr,
+            "BrushRegistry::getBrush('Bones') must return DoodadBrush, not colliding CreatureBrush");
+    require(reg.getBrushForCreature("Bones", false) == bonesMonPtr,
+            "BrushRegistry::getBrushForCreature('Bones', false) must return monster CreatureBrush");
+
+    auto armMon = std::make_unique<Brushes::CreatureBrush>("Armenius", Domain::Outfit{}, false);
+    auto *armMonPtr = armMon.get();
+    reg.addBrush(std::move(armMon));
+    reg.registerCreatureBinding("Armenius", armMonPtr, false);
+    auto armNpc = std::make_unique<Brushes::CreatureBrush>("Armenius", Domain::Outfit{}, true);
+    auto *armNpcPtr = armNpc.get();
+    reg.addBrush(std::move(armNpc));
+    reg.registerCreatureBinding("Armenius", armNpcPtr, true);
+
+    Domain::ChunkedMap map;
+    map.createNew(32, 32, 1098);
+    Domain::History::HistoryManager history;
+    Brushes::BrushController ctrl;
+    ctrl.initialize(&map, &history, nullptr);
+    ctrl.setBrushRegistry(&reg);
+
+    const Domain::Position pos{8, 8, 7};
+    auto *tile = map.getOrCreateTile(pos);
+    tile->emplaceGround(100, groundType);
+    tile->setCreature(std::make_unique<Domain::Creature>("Armenius", 60, 2, true));
+
+    const auto picked = ctrl.resolveBrushFromTile(*tile, Brushes::BrushPickMode::Smart);
+    require(picked.has_value() && picked->brush == armNpcPtr,
+            "Smart pick on colliding NPC 'Armenius' must select NPC CreatureBrush");
+    require(ctrl.canRotateItemAt(pos),
+            "canRotateItemAt must return true on tile containing a creature");
+
+    // 2b) rotateCreatureAt & rotateItemAt on mixed tiles (chair + creature, plain + creature)
+    //     with full undo/redo verification.
+    {
+      Services::ClientDataService rotCd;
+      Domain::ItemDefinition chairA;
+      chairA.server_id = 1650;
+      chairA.client_id = 1650;
+      chairA.flags = Domain::ItemFlag::Rotatable;
+      chairA.rotateTo = 1651;
+      Domain::ItemDefinition chairB;
+      chairB.server_id = 1651;
+      chairB.client_id = 1651;
+      chairB.flags = Domain::ItemFlag::Rotatable;
+      chairB.rotateTo = 1650;
+      Domain::ItemDefinition rock;
+      rock.server_id = 1700;
+      rock.client_id = 1700;
+      rotCd.getMutableItemDefinitionStore().setItems({chairA, chairB, rock});
+      ctrl.initialize(&map, &history, &rotCd);
+
+      auto chairItem = std::make_unique<Domain::Item>(1650);
+      chairItem->setType(rotCd.getItemTypeByServerId(1650));
+      tile->addItemDirect(std::move(chairItem));
+      require(tile->getCreature()->direction == 2, "Precondition: creature faces South (2)");
+      require(ctrl.rotateCreatureAt(pos), "rotateCreatureAt must succeed on mixed tile");
+      require(tile->getCreature()->direction == 3 &&
+                  tile->getItem(0)->getServerId() == 1650,
+              "rotateCreatureAt must rotate creature without rotating stacked chair");
+      require(!history.undo(&map, nullptr).empty() &&
+                  tile->getCreature()->direction == 2,
+              "undo rotateCreatureAt failed");
+      require(!history.redo(&map, nullptr).empty() &&
+                  tile->getCreature()->direction == 3,
+              "redo rotateCreatureAt failed");
+
+      // rotateItemAt(pos) on mixed tile with rotatable item rotates item only.
+      require(ctrl.rotateItemAt(pos), "rotateItemAt must succeed on mixed tile with rotatable chair");
+      require(tile->getItem(0)->getServerId() == 1651 &&
+                  tile->getCreature()->direction == 3,
+              "rotateItemAt on mixed tile must rotate chair without rotating creature");
+      require(!history.undo(&map, nullptr).empty() &&
+                  tile->getItem(0)->getServerId() == 1650 &&
+                  tile->getCreature()->direction == 3,
+              "undo rotateItemAt on mixed tile failed");
+      require(!history.redo(&map, nullptr).empty() &&
+                  tile->getItem(0)->getServerId() == 1651 &&
+                  tile->getCreature()->direction == 3,
+              "redo rotateItemAt on mixed tile failed");
+
+      // rotateItemAt(pos) on mixed tile with ONLY non-rotatable item falls through to creature.
+      tile->removeItem(0);
+      auto rockItem = std::make_unique<Domain::Item>(1700);
+      rockItem->setType(rotCd.getItemTypeByServerId(1700));
+      tile->addItemDirect(std::move(rockItem));
+      require(ctrl.rotateItemAt(pos),
+              "rotateItemAt on non-rotatable item + creature tile must rotate creature");
+      require(tile->getItem(0)->getServerId() == 1700 &&
+                  tile->getCreature()->direction == 0,
+              "rotateItemAt fallback must advance creature direction (3->0) leaving rock intact");
+      require(!history.undo(&map, nullptr).empty() &&
+                  tile->getCreature()->direction == 3,
+              "undo rotateItemAt creature fallback failed");
+      require(!history.redo(&map, nullptr).empty() &&
+                  tile->getCreature()->direction == 0,
+              "redo rotateItemAt creature fallback failed");
+
+      tile->removeItem(0);
+      ctrl.initialize(&map, &history, nullptr);
+    }
+
+    // 3) CreaturePreviewProvider Ctrl-erase preview + map/settings revision invalidation.
+    Services::BrushSettingsService settings;
+    settings.setAutoCreateSpawn(false);
+    Services::Preview::CreaturePreviewProvider preview(
+        "Armenius", &settings, 2, armNpcPtr, &map);
+    preview.updateCursorPosition(pos);
+    const auto &normalTiles = preview.getTiles();
+    require(normalTiles.size() == 1 && !normalTiles[0].is_erase_preview &&
+                normalTiles[0].is_invalid,
+            "CreaturePreviewProvider must mark tile without spawn invalid when auto_create_spawn=false");
+
+    settings.setAutoCreateSpawn(true);
+    const auto &afterSettingsTiles = preview.getTiles();
+    require(afterSettingsTiles.size() == 1 && !afterSettingsTiles[0].is_invalid,
+            "CreaturePreviewProvider must invalidate on BrushSettingsService revision change");
+
+    preview.updateModifiers(Brushes::Modifiers::Ctrl);
+    const auto &eraseTiles = preview.getTiles();
+    require(eraseTiles.size() == 1 && eraseTiles[0].is_erase_preview,
+            "CreaturePreviewProvider Ctrl-erase over creature tile must set is_erase_preview");
+
+    tile->removeCreature();
+    map.markChanged();
+    const auto &eraseEmptyTiles = preview.getTiles();
+    require(eraseEmptyTiles.size() == 1 && !eraseEmptyTiles[0].is_erase_preview,
+            "CreaturePreviewProvider must invalidate on ChunkedMap revision change");
+  }
 }
 
 } // namespace
@@ -430,6 +634,7 @@ int main() {
     testCreatureBrushRulesAndSplitSpawns(&groundType, &blockingType);
     testCreatureXmlAndNameCollision();
     testSpawnBrushDragCountAndXml();
+    testWave4CreatureSpawnRegressions(&groundType);
     CreatureSpawnFlagTestParts::testSpawnTintNpcRadiusAndAllFlags(&groundType);
     CreatureSpawnFlagTestParts::testFlagBrushClustersAndCleanup(&groundType);
     CreatureSpawnFlagTestParts::testHouseExitParity(&groundType, &blockingType);

@@ -3,12 +3,16 @@
 
 #include "Application/Selection/UnifiedSilhouetteMask.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/FluidColorMap.h"
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
+#include "Presentation/Overlays/PreviewOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Overlays/OverlayAtlasBatch.h"
+#include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
@@ -17,6 +21,9 @@
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/TestImGuiHarness.h"
+#include "Tests/TestTempDir.h"
+#include <fstream>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -146,7 +153,8 @@ struct ForceDynamicProvider final : public Rendering::ISelectionDataProvider {
   }
 };
 
-void testSilhouetteOverlayRendererWithSampler() {
+void testSilhouetteOverlayRendererWithSampler(
+    const std::filesystem::path &shadersDir) {
   OffscreenFbo fbo(64, 64);
   fbo.clear(0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -177,6 +185,7 @@ void testSilhouetteOverlayRendererWithSampler() {
   glBindSampler(0, sampler);
 
   Rendering::SilhouetteOverlayRenderer renderer;
+  renderer.setShaderDirectory(shadersDir);
   require(renderer.ensureInitialized(), "SilhouetteOverlayRenderer init failed");
   require(glGetError() == GL_NO_ERROR, "GL error after SilhouetteOverlayRenderer::ensureInitialized");
   require(renderer.uploadMask(64, 64, mask.data(), 1u), "uploadMask failed");
@@ -222,7 +231,8 @@ void testSilhouetteOverlayRendererWithSampler() {
           "Porter-Duff blend must preserve opaque FBO alpha == 255");
 }
 
-void testOverlayAtlasBatchAndTerrainSelectionParity() {
+void testOverlayAtlasBatchAndTerrainSelectionParity(
+    const std::filesystem::path &shadersDir) {
   auto src = std::make_shared<SolidSpriteSource>();
   src->add(10, 40, 200, 60);
   src->add(11, 220, 60, 40);
@@ -240,6 +250,7 @@ void testOverlayAtlasBatchAndTerrainSelectionParity() {
   glBindSampler(0, sampler);
 
   Rendering::OverlayAtlasBatch batch;
+  batch.setShaderDirectory(shadersDir);
   require(batch.ensureInitialized(), "OverlayAtlasBatch init failed");
   Rendering::SpriteInstance inst[2]{};
   inst[0].x = 0; inst[0].y = 0; inst[0].w = 32; inst[0].h = 32;
@@ -304,6 +315,7 @@ void testOverlayAtlasBatchAndTerrainSelectionParity() {
   vs.show_spawns = false;
 
   Rendering::MapRenderer renderer(&cd, &sm);
+  renderer.setShaderDirectory(shadersDir);
   require(renderer.initialize(), "MapRenderer init failed");
   renderer.setViewSettings(&vs);
   renderer.setFloor(7);
@@ -369,15 +381,192 @@ void testOverlayAtlasBatchAndTerrainSelectionParity() {
               std::to_string(imgDyn[(96 * 256 + 96) * 4 + 1]) + ")");
 }
 
+void testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(
+    const std::filesystem::path &shadersDir) {
+  TestHarness::ScopedHeadlessImGui imgui;
+
+  auto src = std::make_shared<SolidSpriteSource>();
+  src->add(100, 90, 90, 90);    // Ground preview sprite
+  src->add(200, 10, 10, 10);    // Fluid index 0 (LIQUID_NONE)
+  src->add(201, 20, 20, 220);   // Fluid index 1 (LIQUID_WATER)
+  src->add(202, 220, 20, 20);   // Fluid index 2 (LIQUID_BLOOD)
+  src->add(203, 140, 80, 20);   // Fluid index 3
+  src->add(204, 20, 200, 20);   // Fluid index 4
+  src->add(205, 220, 220, 20);  // Fluid index 5
+  src->add(206, 240, 240, 240); // Fluid index 6
+  src->add(207, 180, 20, 200);  // Fluid index 7
+  src->add(300, 250, 40, 40);   // Colliding Monster outfit sprite
+  src->add(301, 40, 250, 120);  // Colliding NPC outfit sprite
+
+  Services::ClientDataService cd;
+  Domain::ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = Domain::ItemGroup::Ground;
+  groundDef.sprite_ids = {100};
+
+  // Layer-3 OnTop fluid container whose draw_offset=(8,8) at (6,6,7) overlaps (5,5,7).
+  Domain::ItemDefinition fluidOnTop{};
+  fluidOnTop.server_id = 500;
+  fluidOnTop.client_id = 500;
+  fluidOnTop.group = Domain::ItemGroup::Fluid;
+  fluidOnTop.flags = Domain::ItemFlag::OnTop;
+  fluidOnTop.pattern_x = 4;
+  fluidOnTop.pattern_y = 2;
+  fluidOnTop.draw_offset_x = 8;
+  fluidOnTop.draw_offset_y = 8;
+  fluidOnTop.sprite_ids = {200, 201, 202, 203, 204, 205, 206, 207};
+  cd.getMutableItemDefinitionStore().setItems({groundDef, fluidOnTop});
+
+  // Register colliding Monster & NPC "Armenius" with distinct lookTypes/sprites.
+  TestHarness::ScopedTempDir tmp("tme_preview_draw_parity");
+  const auto monXml = tmp.path / "monsters.xml";
+  const auto npcXml = tmp.path / "npcs.xml";
+  {
+    std::ofstream out(monXml, std::ios::binary);
+    out << R"(<monsters><monster name="Armenius" looktype="10"/></monsters>)";
+  }
+  {
+    std::ofstream out(npcXml, std::ios::binary);
+    out << R"(<npcs><npc name="Armenius" looktype="20"/></npcs>)";
+  }
+  require(cd.loadCreatureData(monXml) && cd.loadCreatureData(npcXml),
+          "Failed to load colliding creature XMLs for PreviewOverlayDraw test");
+
+  auto makeOutfit = [](uint16_t id, uint32_t spriteId) {
+    IO::ClientItem o{};
+    o.id = id;
+    o.width = 1;
+    o.height = 1;
+    o.layers = 1;
+    o.pattern_x = 4;
+    o.pattern_y = 1;
+    o.pattern_z = 1;
+    o.frames = 1;
+    o.sprite_ids = {spriteId, spriteId, spriteId, spriteId};
+    return o;
+  };
+  cd.registerOutfitData(makeOutfit(10, 300));
+  cd.registerOutfitData(makeOutfit(20, 301));
+
+  Domain::ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  auto *occTile = map.getOrCreateTile({6, 6, 7});
+  auto fluidItem = std::make_unique<Domain::Item>(500, Domain::LIQUID_BLOOD);
+  fluidItem->setType(cd.getItemTypeByServerId(500));
+  occTile->addItemDirect(std::move(fluidItem));
+
+  Rendering::OverlaySpriteCache spriteCache(src);
+  const auto noneTexId = static_cast<ImTextureID>(
+      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(200).id()));
+  const auto bloodTexId = static_cast<ImTextureID>(
+      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(202).id()));
+  const auto monTexId = static_cast<ImTextureID>(
+      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(300).id()));
+  const auto npcTexId = static_cast<ImTextureID>(
+      static_cast<uintptr_t>(spriteCache.getTextureOrPlaceholder(301).id()));
+  require(noneTexId != bloodTexId && monTexId != npcTexId,
+          "Precondition: distinct sprites must allocate distinct GL texture IDs");
+
+  // 1) Layer-3 OnTop fluid occluder must render BLOOD sprite (explicit_subtype), not LIQUID_NONE.
+  Presentation::PreviewOverlay overlay;
+  overlay.setShaderDirectory(shadersDir);
+  std::vector<Services::Preview::PreviewTileData> tiles;
+  Services::Preview::PreviewTileData prevTile(0, 0, 0);
+  prevTile.addItem(100);
+  tiles.push_back(std::move(prevTile));
+
+  bool sawBloodTex = false;
+  bool sawNoneTex = false;
+  TestHarness::runImGuiFrame([&] {
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
+    ImGui::Begin("PreviewDrawFluidTest");
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    const int cmdStart =
+        (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
+            ? dl->CmdBuffer.Size - 1
+            : dl->CmdBuffer.Size;
+    overlay.render(dl, &cd, nullptr, &spriteCache, tiles, {5, 5, 7},
+                   glm::vec2(5.0f, 5.0f), glm::vec2(0.0f, 0.0f),
+                   glm::vec2(512.0f, 512.0f), 1.0f,
+                   Services::Preview::PreviewStyle::Ghost, &map, nullptr, false,
+                   false, 7, 1u);
+    for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
+      const ImDrawCmd &cmd = dl->CmdBuffer[i];
+      if (cmd.UserCallback != nullptr || cmd.ElemCount == 0u) continue;
+      const ImTextureID tid = cmd.GetTexID();
+      if (tid == bloodTexId) sawBloodTex = true;
+      if (tid == noneTexId) sawNoneTex = true;
+    }
+    ImGui::End();
+  });
+  require(sawBloodTex && !sawNoneTex,
+          "PreviewOverlayDraw Layer-3 OnTop fluid occluder must honor explicit_subtype (LIQUID_BLOOD, not LIQUID_NONE)");
+
+  // 2) Kind-strict creature_is_npc outfit fallback in PreviewOverlayAtlas/Draw.
+  Services::SpriteManager spriteMgr(src, true);
+  require(spriteMgr.initializeAsync(1), "SpriteManager::initializeAsync failed");
+
+  auto runCreatureFallback = [&](bool isNpc, uint64_t rev, bool &outSawNpc,
+                                 bool &outSawMon) {
+    std::vector<Services::Preview::PreviewTileData> cTiles;
+    Services::Preview::PreviewTileData cPrev(0, 0, 0);
+    cPrev.creature_name = "Armenius";
+    cPrev.creature_is_npc = isNpc;
+    cPrev.creature_direction = 2;
+    cTiles.push_back(std::move(cPrev));
+
+    outSawNpc = false;
+    outSawMon = false;
+    TestHarness::runImGuiFrame([&] {
+      ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+      ImGui::SetNextWindowSize(ImVec2(512.0f, 512.0f));
+      ImGui::Begin("PreviewDrawCreatureKindTest");
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      const int cmdStart =
+          (dl->CmdBuffer.Size > 0 && dl->CmdBuffer.back().ElemCount == 0u)
+              ? dl->CmdBuffer.Size - 1
+              : dl->CmdBuffer.Size;
+      overlay.render(dl, &cd, &spriteMgr, &spriteCache, cTiles, {15, 15, 7},
+                     glm::vec2(15.0f, 15.0f), glm::vec2(0.0f, 0.0f),
+                     glm::vec2(512.0f, 512.0f), 1.0f,
+                     Services::Preview::PreviewStyle::Ghost, &map, nullptr,
+                     false, false, 7, rev);
+      for (int i = cmdStart; i < dl->CmdBuffer.Size; ++i) {
+        const ImDrawCmd &cmd = dl->CmdBuffer[i];
+        if (cmd.UserCallback != nullptr || cmd.ElemCount == 0u) continue;
+        const ImTextureID tid = cmd.GetTexID();
+        if (tid == npcTexId) outSawNpc = true;
+        if (tid == monTexId) outSawMon = true;
+      }
+      ImGui::End();
+    });
+  };
+
+  bool sawNpcTex = false;
+  bool sawMonTex = false;
+  runCreatureFallback(true, 2u, sawNpcTex, sawMonTex);
+  require(sawNpcTex && !sawMonTex,
+          "PreviewOverlay creature fallback (is_npc=true) must use NPC outfit sprite");
+  runCreatureFallback(false, 3u, sawNpcTex, sawMonTex);
+  require(sawMonTex && !sawNpcTex,
+          "PreviewOverlay creature fallback (is_npc=false) must use Monster outfit sprite");
+  require(glGetError() == GL_NO_ERROR,
+          "GL error in PreviewOverlayDraw Layer-3 fluid & creature_is_npc test");
+}
+
 } // namespace
 
 int main() {
   try {
     GlGuard guard;
-    MapEditor::Rendering::ShaderLoader::setShaderDirectory(
-        std::filesystem::path(SILHOUETTE_GL_SOURCE_DIR) / "shaders");
-    testSilhouetteOverlayRendererWithSampler();
-    testOverlayAtlasBatchAndTerrainSelectionParity();
+    const auto shadersDir =
+        std::filesystem::path(SILHOUETTE_GL_SOURCE_DIR) / "shaders";
+    MapEditor::Rendering::ShaderLoader::setShaderDirectory(shadersDir);
+    testSilhouetteOverlayRendererWithSampler(shadersDir);
+    testOverlayAtlasBatchAndTerrainSelectionParity(shadersDir);
+    testPreviewOverlayDrawLayer3FluidAndKindStrictCreature(shadersDir);
     std::cout << "SilhouetteOverlayGlTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

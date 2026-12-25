@@ -21,7 +21,7 @@
     }
 
     settings.setStandardSize(2);
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     previewService.updateCursor({40, 40, 7});
     require(previewService.hasPreview(), "ground brush preview is inactive");
     require(previewService.getPreviewTiles().size() ==
@@ -36,11 +36,11 @@
     auto *caveTile = map.getTile(cavePos);
     require(caveTile != nullptr && caveTile->hasGround(),
             "ground brush did not create ground");
-    require(controller.selectBrushFromTile(*caveTile, PickMode::Ground),
+    require(::TestHarness::selectTestBrushFromTile(controller, *caveTile, PickMode::Ground),
             "ground brush reselection failed");
     require(controller.getCurrentBrush() == groundBrush,
             "ground reselection chose the wrong brush");
-    controller.setBrush(wallBrush);
+    ::TestHarness::setTestBrush(controller, wallBrush);
     const auto caveResolution =
         controller.resolveBrushFromTile(*caveTile, PickMode::Ground);
     require(caveResolution.has_value() && caveResolution->brush == groundBrush,
@@ -59,11 +59,12 @@
     require(controller.canSelectBrushFromTile(*caveTile, PickMode::Ground),
             "context menu should offer ground brush selection on bordered ground");
 
-    require(controller.toggleSelectionTool(),
+    MapEditor::AppLogic::CanvasModeCoordinator smokeMode(controller);
+    require(smokeMode.toggleSelectionTool(),
             "spacebar-style toggle should switch to selection mode");
     require(!controller.hasBrush(),
             "selection mode toggle did not clear the active brush");
-    require(controller.toggleSelectionTool(),
+    require(smokeMode.toggleSelectionTool(),
             "spacebar-style toggle should restore the last brush");
     require(controller.getCurrentBrush() == wallBrush,
             "selection mode toggle did not restore the previous brush");
@@ -96,12 +97,16 @@
       contextBrushController.initialize(contextSession.getMap(), &contextHistory,
                                        nullptr);
       contextBrushController.setBrushRegistry(&registry);
-      contextBrushController.setBrush(groundBrush);
+      ::TestHarness::setTestBrush(contextBrushController, groundBrush);
+      MapEditor::AppLogic::CanvasModeCoordinator contextMode(
+          contextBrushController);
       inputController.setBrushController(&contextBrushController);
+      inputController.setModeCoordinator(&contextMode);
 
       bool itemPropertiesOpenedWithBrush = false;
       inputController.setOpenItemPropertiesCallback(
-          [&itemPropertiesOpenedWithBrush](MapEditor::Domain::Item *) {
+          [&itemPropertiesOpenedWithBrush](MapEditor::Domain::Item *,
+                                           const MapEditor::Domain::Position &) {
             itemPropertiesOpenedWithBrush = true;
           });
       inputController.onDoubleClick(contextPos, {0.0f, 0.0f},
@@ -142,9 +147,9 @@
 
       const MapEditor::Domain::Position seaPos{20, 22, 7};
     const MapEditor::Domain::Position sandPos{21, 22, 7};
-    controller.setBrush(seaBrush);
+    ::TestHarness::setTestBrush(controller, seaBrush);
     require(controller.applyBrush(seaPos), "sea ground paint failed");
-    controller.setBrush(sandBrush);
+    ::TestHarness::setTestBrush(controller, sandBrush);
     require(controller.applyBrush(sandPos), "sand ground paint failed");
     const auto *seaTile = map.getTile(seaPos);
     const auto *sandTile = map.getTile(sandPos);
@@ -163,11 +168,11 @@
                     ->hasOptionalBorderRule(),
             "optional-border ground brush (mountain) lookup failed");
 
-    controller.activateOptionalBorderBrush();
+    ::TestHarness::setTestBrush(controller, controller.getOptionalBorderBrush());
     require(!controller.getOptionalBorderBrush()->canDraw(map, isolatedPos),
             "optional border canDraw must return false with no optional neighbor");
 
-    controller.setBrush(optionalGroundBrush);
+    ::TestHarness::setTestBrush(controller, optionalGroundBrush);
     require(controller.applyBrush(optionalNeighborPos),
             "optional-border neighbor ground paint failed");
     require(!controller.getOptionalBorderBrush()->canDraw(map, optionalNeighborPos),
@@ -184,30 +189,30 @@
               "optional border AutoborderBrushPreviewProvider must emit preview tiles");
     }
 
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(optionalPos),
             "optional-border center ground paint failed");
     auto *optionalTile = map.getTile(optionalPos);
     require(optionalTile != nullptr && optionalTile->hasGround(),
             "optional-border test tile has no ground");
-    controller.activateOptionalBorderBrush();
+    ::TestHarness::setTestBrush(controller, controller.getOptionalBorderBrush());
     require(controller.applyBrush(optionalPos),
             "optional border brush application failed");
     require(optionalTile->hasOptionalBorder(),
             "optional border state was not stored on tile");
-    require(controller.selectBrushFromTile(*optionalTile,
+    require(::TestHarness::selectTestBrushFromTile(controller, *optionalTile,
                                            PickMode::OptionalBorder),
             "optional border reselection failed");
 
     const MapEditor::Domain::Position rawPos{24, 20, 7};
     auto *rawBrush = registry.getOrCreateRAWBrush(2160);
     require(rawBrush != nullptr, "raw brush creation failed");
-    controller.setBrush(rawBrush);
+    ::TestHarness::setTestBrush(controller, rawBrush);
     require(controller.applyBrush(rawPos), "raw brush paint failed");
     auto *rawTile = map.getTile(rawPos);
     require(rawTile != nullptr && rawTile->getItemCount() > 0,
             "raw brush did not place an item");
-    require(controller.selectBrushFromTile(*rawTile, PickMode::Raw),
+    require(::TestHarness::selectTestBrushFromTile(controller, *rawTile, PickMode::Raw),
             "raw brush reselection failed");
     require(controller.getCurrentItemId().has_value() &&
                 controller.getCurrentItemId().value() == 2160,
@@ -220,9 +225,9 @@
         [&](const MapEditor::Domain::Position &center,
             std::initializer_list<MapEditor::Domain::Position> softNeighbors,
             std::string_view label) {
-          controller.setBrush(earthHardBrush);
+          ::TestHarness::setTestBrush(controller, earthHardBrush);
           require(controller.applyBrush(center), "earth (hard) paint failed");
-          controller.setBrush(earthSoftBrush);
+          ::TestHarness::setTestBrush(controller, earthSoftBrush);
           for (const auto &neighborPos : softNeighbors) {
             require(controller.applyBrush(neighborPos),
                     "earth (soft) paint failed");
@@ -275,7 +280,7 @@
 
     const MapEditor::Domain::Position doodadPos{50, 20, 7};
     const auto doodadTileCountBefore = countTiles(map);
-    controller.setBrush(doodadBrush);
+    ::TestHarness::setTestBrush(controller, doodadBrush);
     require(controller.applyBrush(doodadPos), "doodad brush paint failed");
     require(countTiles(map) >= doodadTileCountBefore,
             "doodad paint unexpectedly removed tiles");
@@ -284,7 +289,7 @@
             "doodad placement did not affect the map");
     auto *doodadTile = map.getTile(*doodadPaintedPos);
     require(doodadTile != nullptr, "doodad tile lookup failed");
-    require(controller.selectBrushFromTile(*doodadTile, PickMode::Doodad),
+    require(::TestHarness::selectTestBrushFromTile(controller, *doodadTile, PickMode::Doodad),
             "doodad brush reselection failed");
     clearTileBrushOwnership(*doodadTile);
     require(controller.resolveBrushFromTile(*doodadTile, PickMode::Doodad)
@@ -294,16 +299,16 @@
     const MapEditor::Domain::Position wallLeftPos{30, 20, 7};
     const MapEditor::Domain::Position wallCenterPos{31, 20, 7};
     const MapEditor::Domain::Position wallRightPos{32, 20, 7};
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(wallLeftPos),
             "left wall ground paint failed");
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(wallCenterPos),
             "center wall ground paint failed");
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(wallRightPos),
             "right wall ground paint failed");
-    controller.setBrush(doorWallBrush);
+    ::TestHarness::setTestBrush(controller, doorWallBrush);
     require(controller.applyBrush(wallLeftPos), "left wall brush paint failed");
     require(controller.applyBrush(wallCenterPos),
             "center wall brush paint failed");
@@ -322,7 +327,7 @@
         wallTile->getItem(*specialClickItemIndex)->getServerId();
     const auto expectedSpecialClickItem =
         doorWallTyped->findNextWallVariant(specialClickItemBefore);
-    controller.setBrush(doorWallBrush);
+    ::TestHarness::setTestBrush(controller, doorWallBrush);
     require(controller.applyBrush(wallCenterPos, GLFW_MOD_ALT),
             "single-tile wall special click failed");
     wallTile = map.getTile(wallCenterPos);
@@ -334,7 +339,7 @@
                   *expectedSpecialClickItem,
               "single-tile wall special click selected the wrong variant");
     }
-    controller.activateMagicDoorBrush();
+    ::TestHarness::setTestBrush(controller, controller.getMagicDoorBrush());
     require(controller.applyBrush(wallCenterPos), "door brush paint failed");
     require(wallTile->getItemCount() > 0,
             "door brush left the wall tile without any wall items");
@@ -349,7 +354,7 @@
     require(controller.switchDoorAt(wallCenterPos), "switch door controller failed");
     require(!tileContainsItemId(*wallTile, 6265),
             "switch door controller did not change the active door variant");
-    require(controller.selectBrushFromTile(*wallTile, PickMode::Door),
+    require(::TestHarness::selectTestBrushFromTile(controller, *wallTile, PickMode::Door),
             "door brush reselection failed");
     require(controller.getCurrentBrush() != nullptr &&
                 controller.getCurrentBrush()->getType() == MapBrushType::Door,

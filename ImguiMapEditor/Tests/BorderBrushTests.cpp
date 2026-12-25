@@ -1,5 +1,6 @@
 #include "AlignedBrushTestFixtures.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushPickTypes.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"

@@ -55,18 +55,18 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
   auto *bottom2AltRaw = makeRaw(9007, &bottom2AltType);
 
   // Test 1-2: Ground overwrites ground slot; normal item appends to tile items
-  controller.setBrush(groundRaw);
+  ::TestHarness::setTestBrush(controller, groundRaw);
   require(controller.applyBrush(pos) && tile->getGround() &&
               tile->getGround()->getServerId() == 9001,
           "ground raw apply failed");
-  controller.setBrush(normalRaw);
+  ::TestHarness::setTestBrush(controller, normalRaw);
   require(controller.applyBrush(pos) && tile->getItemCount() == 1 &&
               tile->getItem(0)->getServerId() == 9002,
           "normal raw apply failed");
 
   // Test 3: Always-on-bottom items sorted by top_order (3, 1, 2 -> [1, 2, 3, normal])
   for (auto *b : {bottom3Raw, bottom1Raw, bottom2Raw}) {
-    controller.setBrush(b);
+    ::TestHarness::setTestBrush(controller, b);
     require(controller.applyBrush(pos), "bottom raw apply failed");
   }
   require(tile->getItemCount() == 4 &&
@@ -77,13 +77,13 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
           "stack order mismatch after always-on-bottom raw draws");
 
   // Test 4: Hook South/East item placement registers hooks on tile
-  controller.setBrush(hookRaw);
+  ::TestHarness::setTestBrush(controller, hookRaw);
   require(controller.applyBrush(pos) && tile->hasHookSouth() && tile->hasHookEast(),
           "hook raw apply failed");
 
   // Test 5: SimOne Replace vs Alt Stacking (top_order == 2)
   brushSettings.setRawLikeSimone(true);
-  controller.setBrush(bottom2AltRaw);
+  ::TestHarness::setTestBrush(controller, bottom2AltRaw);
   require(controller.applyBrush(pos), "bottom2alt raw apply failed");
   require(!tileContainsItemId(*tile, 9005) && tileContainsItemId(*tile, 9007) &&
               tileContainsItemId(*tile, 9003) && tileContainsItemId(*tile, 9004),
@@ -106,9 +106,9 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
           "RAW undraw failed");
 
   tile->removeItemsIf([](const MapEditor::Domain::Item *) { return true; });
-  controller.setBrush(groundRaw);
+  ::TestHarness::setTestBrush(controller, groundRaw);
   controller.applyBrush(pos);
-  controller.setBrush(normalRaw);
+  ::TestHarness::setTestBrush(controller, normalRaw);
   controller.applyBrush(pos);
   auto selection = controller.resolveBrushFromTile(*tile, PickMode::Smart);
   require(selection.has_value() && selection->mode == MapEditor::Brushes::BrushPickMode::Raw &&
@@ -125,7 +125,7 @@ void requireRawBrushPlacementAndParity(MapEditor::Brushes::BrushRegistry &regist
   const MapEditor::Domain::Position areaCenter{5, 5, 7};
   brushSettings.setBrushSizeX(3);
   brushSettings.setBrushSizeY(3);
-  controller.setBrush(normalRaw);
+  ::TestHarness::setTestBrush(controller, normalRaw);
   require(controller.applyBrush(areaCenter), "normalRaw applyBrush with size 3x3 failed");
   const auto positions = brushSettings.getBrushPositions(areaCenter);
   require(positions.size() > 1, "brush positions should expand for size 3x3");
@@ -162,7 +162,7 @@ void requireRawBrushAltGroundReplaceParity() {
   altCtrl.initialize(&altMap, &altHist, &clientData);
   altCtrl.setBrushRegistry(&altReg);
   altCtrl.setBrushSettingsService(&altSettings);
-  altCtrl.setBrush(rawBRush);
+  ::TestHarness::setTestBrush(altCtrl, rawBRush);
 
   auto resetAltTiles = [&]() {
     altMap.getOrCreateTile({1, 1, 7})->setGround(std::make_unique<MapEditor::Domain::Item>(9010));
@@ -431,9 +431,9 @@ void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
 
   const MapEditor::Domain::Position pos{8, 8, 7};
   map.getOrCreateTile(pos)->setGround(std::make_unique<MapEditor::Domain::Item>(100));
-  controller.setBrush(fireBrush);
+  ::TestHarness::setTestBrush(controller, fireBrush);
   require(controller.applyBrush(pos), "fire doodad paint failed");
-  controller.setBrush(grassBrush);
+  ::TestHarness::setTestBrush(controller, grassBrush);
   require(controller.applyBrush(pos), "grass doodad paint failed");
 
   auto *tile = map.getTile(pos);
@@ -458,7 +458,7 @@ void requireDoodadCtrlEraseOnlyRemovesSelectedDoodad() {
 
   require(countItemId(*tile, 400) == 2,
           "legacy doodad erase fixture did not stack two same-id items");
-  controller.setBrush(grassBrush);
+  ::TestHarness::setTestBrush(controller, grassBrush);
   require(controller.eraseBrush(pos, GLFW_MOD_CONTROL),
           "legacy grass doodad ctrl erase did not mutate");
   require(countItemId(*tile, 400) == 1,

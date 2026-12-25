@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
@@ -42,7 +43,7 @@ void requireWallStrokeAlignsRealTime(
   const MapEditor::Domain::Position snapshotCenter{124, 25, 7};
 
   for (const auto &pos : strokePositions) {
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(pos),
             std::string(label).append(" support ground paint failed"));
   }
@@ -50,7 +51,7 @@ void requireWallStrokeAlignsRealTime(
   history.clear();
   const auto beforeStroke = snapshotRegion(map, snapshotCenter, 3);
 
-  controller.setBrush(wallBrush);
+  ::TestHarness::setTestBrush(controller, wallBrush);
   controller.beginStroke();
   for (const auto &pos : strokePositions) {
     controller.continueStroke(pos);
@@ -95,15 +96,15 @@ void requireWallDragPlanIncludesNeighborResolve(
 
   // Paint ground and wall at (120, 29, 7) as a neighbor to connect to
   const MapEditor::Domain::Position neighborPos{120, 29, 7};
-  controller.setBrush(groundBrush);
+  ::TestHarness::setTestBrush(controller, groundBrush);
   require(controller.applyBrush(neighborPos),
           std::string(label).append(" neighbor ground paint failed"));
-  controller.setBrush(wallBrush);
+  ::TestHarness::setTestBrush(controller, wallBrush);
   require(controller.applyBrush(neighborPos),
           std::string(label).append(" neighbor wall paint failed"));
 
   for (const auto &pos : strokePositions) {
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(pos),
             std::string(label).append(" support ground paint failed"));
   }
@@ -192,7 +193,7 @@ int main() {
 
     MapEditor::Brushes::BrushRegistry registry;
     MapEditor::Services::TilesetService tilesetService(registry);
-    require(tilesetService.loadMaterials(dataPath), "materials load failed");
+    require(tilesetService.loadMaterials(dataPath).ok, "materials load failed");
 
     auto *caveBrush = findBrush(registry, "cave", BrushType::Ground);
     auto *seaBrush = findBrush(registry, "sea", BrushType::Ground);
@@ -240,7 +241,7 @@ int main() {
                                          batchedPositions,
                                          "ground batched/sequential parity");
 
-    controller.setBrush(seaBrush);
+    ::TestHarness::setTestBrush(controller, seaBrush);
     require(controller.applyBrush({82, 20, 7}), "sea support paint failed");
     requirePlannedDrawMatchesController(map, controller, registry, settings,
                                         sandBrush, {83, 20, 7},
@@ -251,7 +252,7 @@ int main() {
 
     for (const auto &pos : std::array{MapEditor::Domain::Position{86, 20, 7},
                                       MapEditor::Domain::Position{87, 20, 7}}) {
-      controller.setBrush(caveBrush);
+      ::TestHarness::setTestBrush(controller, caveBrush);
       require(controller.applyBrush(pos), "wall support ground paint failed");
     }
     requirePlannedDrawMatchesController(map, controller, registry, settings,
@@ -272,16 +273,16 @@ int main() {
     const MapEditor::Domain::Position doorRightPos{102, 20, 7};
     for (const auto &pos :
          std::array{doorLeftPos, doorCenterPos, doorRightPos}) {
-      controller.setBrush(caveBrush);
+      ::TestHarness::setTestBrush(controller, caveBrush);
       require(controller.applyBrush(pos), "door support ground paint failed");
-      controller.setBrush(stoneWallBrush);
+      ::TestHarness::setTestBrush(controller, stoneWallBrush);
       require(controller.applyBrush(pos), "door support wall paint failed");
     }
-    controller.activateMagicDoorBrush();
+    ::TestHarness::setTestBrush(controller, controller.getMagicDoorBrush());
     require(controller.applyBrush(doorCenterPos), "door paint failed");
     require(tileHasDoorForBrush(*map.getTile(doorCenterPos), *stoneWall),
             "door paint did not leave a wall door item");
-    controller.setBrush(stoneWallBrush);
+    ::TestHarness::setTestBrush(controller, stoneWallBrush);
     require(controller.eraseBrush(doorLeftPos), "door neighbor erase failed");
     require(tileHasDoorForBrush(*map.getTile(doorCenterPos), *stoneWall),
             "wall rebuild removed the door item");
@@ -291,19 +292,19 @@ int main() {
     const MapEditor::Domain::Position decoRightPos{106, 20, 7};
     for (const auto &pos :
          std::array{decoLeftPos, decoCenterPos, decoRightPos}) {
-      controller.setBrush(caveBrush);
+      ::TestHarness::setTestBrush(controller, caveBrush);
       require(controller.applyBrush(pos),
               "decoration support ground paint failed");
-      controller.setBrush(stoneWallBrush);
+      ::TestHarness::setTestBrush(controller, stoneWallBrush);
       require(controller.applyBrush(pos), "decoration base wall paint failed");
     }
-    controller.setBrush(mossyWallBrush);
+    ::TestHarness::setTestBrush(controller, mossyWallBrush);
     require(controller.applyBrush(decoCenterPos), "decoration paint failed");
     const auto decorationCountBefore =
         countOwnedItems(*map.getTile(decoCenterPos), *mossyWallBrush);
     require(decorationCountBefore > 0,
             "wall decoration brush did not place an owned item");
-    controller.setBrush(stoneWallBrush);
+    ::TestHarness::setTestBrush(controller, stoneWallBrush);
     require(controller.eraseBrush(decoLeftPos),
             "decoration neighbor erase failed");
     const auto decorationCountAfter =
@@ -315,34 +316,34 @@ int main() {
                                       MapEditor::Domain::Position{91, 20, 7},
                                       MapEditor::Domain::Position{94, 20, 7},
                                       MapEditor::Domain::Position{95, 20, 7}}) {
-      controller.setBrush(caveBrush);
+      ::TestHarness::setTestBrush(controller, caveBrush);
       require(controller.applyBrush(pos), "shape support ground paint failed");
     }
 
-    controller.setBrush(redCarpetBrush);
+    ::TestHarness::setTestBrush(controller, redCarpetBrush);
     require(controller.applyBrush({90, 20, 7}), "carpet support paint failed");
     requirePlannedDrawMatchesController(map, controller, registry, settings,
                                         redCarpetBrush, {91, 20, 7},
                                         "carpet neighbor draw");
-    controller.setBrush(caveBrush);
+    ::TestHarness::setTestBrush(controller, caveBrush);
     require(controller.applyBrush({92, 20, 7}),
             "carpet preview support ground paint failed");
     requirePreviewMatchesControllerDraw(map, controller, settings,
                                         redCarpetBrush, {92, 20, 7},
                                         "carpet preview/commit");
 
-    controller.setBrush(logBrush);
+    ::TestHarness::setTestBrush(controller, logBrush);
     require(controller.applyBrush({94, 20, 7}), "table support paint failed");
     requirePlannedDrawMatchesController(map, controller, registry, settings,
                                         logBrush, {95, 20, 7},
                                         "table neighbor draw");
-    controller.setBrush(caveBrush);
+    ::TestHarness::setTestBrush(controller, caveBrush);
     require(controller.applyBrush({96, 20, 7}),
             "table preview support ground paint failed");
     requirePreviewMatchesControllerDraw(map, controller, settings, logBrush,
                                         {96, 20, 7}, "table preview/commit");
 
-    controller.setBrush(seaBrush);
+    ::TestHarness::setTestBrush(controller, seaBrush);
     require(controller.applyBrush({112, 20, 7}),
             "undo ground border support paint failed");
     requireUndoRedoRoundTrip(map, history, controller, sandBrush, {113, 20, 7},
@@ -383,7 +384,7 @@ int main() {
       rngController.initialize(&rngMap, &rngHistory, nullptr);
       rngController.setBrushRegistry(&rngRegistry);
       rngController.setBrushSettingsService(&rngSettings);
-      rngController.setBrush(multiPtr);
+      ::TestHarness::setTestBrush(rngController, multiPtr);
 
       rngRegistry.getRng().seed(123456u);
       const auto rngSnapshot = rngRegistry.getRng();
@@ -440,10 +441,13 @@ int main() {
       Brushes::DrawContext fbCtx{.brushRegistry = &fbReg, .ownerBrushId = fbReg.getBrushId(cavePtr)};
       std::vector<Domain::Position> mutated;
       fbHist.beginOperation("Floor-below drag", Domain::History::ActionType::Draw, nullptr);
-      for (int x = 11; x <= 13; ++x)
+      for (int x = 11; x <= 13; ++x) {
+        const std::array<Domain::Position, 3> colPositions{
+            {{x, 11, 7}, {x, 12, 7}, {x, 13, 7}}};
         require(Brushes::applyGroundFloorBelow(fbMap, fbHist, &fbReg, *cavePtr,
-                    {{x, 11, 7}, {x, 12, 7}, {x, 13, 7}}, fbCtx, -1, -1, true, mutated),
+                    colPositions, fbCtx, -1, -1, true, mutated),
                 "floor-below drag step failed");
+      }
       fbHist.endOperation(&fbMap, nullptr);
 
       require(fbMap.getTile(12, 12, 7) == nullptr,

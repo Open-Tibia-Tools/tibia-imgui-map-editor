@@ -1,0 +1,545 @@
+#include "Application/MapLoadingService.h"
+#include "Application/MapTabManager.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/ZoneBrush.h"
+#include "Core/Config.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/ItemType.h"
+#include "Domain/Spawn.h"
+#include "Domain/Tile.h"
+#include "IO/Otbm/OtbmWriter.h"
+#include "IO/OutfitXmlParser.h"
+#include "IO/SpawnXmlWriter.h"
+#include "IO/XmlUtils.h"
+#include "Rendering/Resources/ShaderLoader.h"
+#include "Services/BrushSettingsService.h"
+#include "Services/ClientDataService.h"
+#include "Services/ClientVersionRegistry.h"
+#include "Services/OtbmSettings.h"
+#include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Services/Preview/CreaturePreviewProvider.h"
+#include "Services/Preview/RawBrushPreviewProvider.h"
+#include "Services/Preview/ZoneBrushPreviewProvider.h"
+#include "Services/StoragePaths.h"
+#include "Services/TilesetService.h"
+#include "Services/ViewSettings.h"
+#include "Tests/TestTempDir.h"
+#include "Utils/AsciiStringUtils.h"
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <pugixml.hpp>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace MapEditor;
+
+void require(bool cond, const std::string &msg) {
+  if (!cond) {
+    throw std::runtime_error(msg);
+  }
+}
+
+void writeTextFile(const fs::path &path, const std::string &content) {
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  require(out.is_open(), "Failed to create test file");
+  out << content;
+}
+
+void testMultiTabLoadSidecarCreatureStamping() {
+  TestHarness::ScopedTempDir tmp("tme_multitab_sidecars");
+
+  const fs::path creaturesXml = tmp.path / "creatures.xml";
+  writeTextFile(creaturesXml,
+                R"(<?xml version="1.0"?>
+<creatures>
+  <creature name="Dragon" type="monster" looktype="34" lookhead="1" lookbody="2" looklegs="3" lookfeet="4"/>
+  <creature name="Armenius" type="monster" looktype="151"/>
+  <creature name="Armenius" type="npc" looktype="128"/>
+</creatures>)");
+
+  Services::ClientDataService clientData;
+  Domain::ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = Domain::ItemGroup::Ground;
+  clientData.getMutableItemDefinitionStore().setItems({groundDef});
+  require(clientData.loadCreatureData(creaturesXml),
+          "Failed loading test creatures.xml");
+
+  Domain::ChunkedMap srcMap;
+  srcMap.createNew(32, 32, 1098);
+  srcMap.setSpawnFile("tab2-spawn.xml");
+  const Domain::Position pDragon{10, 10, 7};
+  const Domain::Position pNpc{11, 10, 7};
+  const Domain::Position pUnknown{12, 10, 7};
+  for (const auto &p : {pDragon, pNpc, pUnknown}) {
+    srcMap.getOrCreateTile(p)->emplaceGround(
+        100, clientData.getItemTypeByServerId(100));
+  }
+  srcMap.getTile(pDragon)->setSpawn(
+      std::make_unique<Domain::Spawn>(pDragon, 4));
+  srcMap.getTile(pDragon)->setCreature(
+      std::make_unique<Domain::Creature>("Dragon", 60, 2, false));
+  srcMap.getTile(pNpc)->setCreature(
+      std::make_unique<Domain::Creature>("Armenius", 60, 1, true));
+  srcMap.getTile(pUnknown)->setCreature(
+      std::make_unique<Domain::Creature>("MysteryBeast", 60, 3, false));
+
+  const fs::path otbmPath = tmp.path / "tab2.otbm";
+  const auto wOtbm = IO::OtbmWriter::write(otbmPath, srcMap);
+  require(wOtbm.success, "Failed writing synthetic tab2.otbm: " + wOtbm.error);
+  require(IO::SpawnXmlWriter::write(tmp.path / "tab2-spawn.xml", srcMap,
+                                    IO::SpawnKindFilter::All),
+          "Failed writing synthetic tab2-spawn.xml");
+
+  Services::ClientVersionRegistry versionReg;
+  Services::ViewSettings viewSettings;
+  Brushes::BrushRegistry brushReg;
+  Services::TilesetService tilesetSvc(brushReg);
+  Services::OtbmSettings otbmSettings;
+  AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
+                                     tilesetSvc, otbmSettings);
+
+  const auto loaded =
+      loader.loadMapWithExistingClientData(otbmPath, &clientData, nullptr);
+  require(loaded.success && loaded.map != nullptr,
+          "loadMapWithExistingClientData failed: " + loaded.error);
+
+  const auto *cDragon = loaded.map->getTile(pDragon)->getCreature();
+  const auto *cNpc = loaded.map->getTile(pNpc)->getCreature();
+  const auto *cUnknown = loaded.map->getTile(pUnknown)->getCreature();
+  require(cDragon && !cDragon->is_npc && cDragon->outfit.lookType == 34 &&
+              cDragon->outfit.lookHead == 1,
+          "loadMapWithExistingClientData must stamp Dragon outfit from ClientDataService");
+  require(cNpc && cNpc->is_npc && cNpc->outfit.lookType == 128,
+          "loadMapWithExistingClientData must stamp kind-strict NPC Armenius outfit (128, not 151)");
+  require(cUnknown && !cUnknown->is_npc && cUnknown->name == "MysteryBeast",
+          "loadMapWithExistingClientData lost MysteryBeast creature");
+  const auto *synthesized = clientData.getCreatureType("MysteryBeast", false);
+  require(synthesized != nullptr && !synthesized->is_npc,
+          "loadMapWithExistingClientData must synthesize missing MysteryBeast into ClientDataService");
+  require(clientData.getCreatureType("MysteryBeast", true) == nullptr,
+          "Strict kind lookup getCreatureType(name, true) must not return synthesized monster");
+}
+
+void testHybridSpawnAndNpcSidecarLoading() {
+  TestHarness::ScopedTempDir tmp("tme_hybrid_spawn_npc");
+
+  Services::ClientDataService clientData;
+  Domain::ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = Domain::ItemGroup::Ground;
+  clientData.getMutableItemDefinitionStore().setItems({groundDef});
+
+  Services::ClientVersionRegistry versionReg;
+  Services::ViewSettings viewSettings;
+  Brushes::BrushRegistry brushReg;
+  Services::TilesetService tilesetSvc(brushReg);
+  Services::OtbmSettings otbmSettings;
+  AppLogic::MapLoadingService loader(versionReg, viewSettings, brushReg,
+                                     tilesetSvc, otbmSettings);
+
+  auto writeBaseMap = [&](const fs::path &otbmPath, const std::string &spawnFile,
+                          const std::string &npcFile) {
+    Domain::ChunkedMap m;
+    m.createNew(32, 32, 1098);
+    Domain::MapFormatProfile splitProfile;
+    splitProfile.spawn_mode = Domain::SpawnStorageMode::SplitMonsterNpc;
+    m.setFormatProfile(splitProfile);
+    m.setSpawnFile(spawnFile);
+    m.setNpcFile(npcFile);
+    for (int32_t x = 10; x <= 12; ++x) {
+      m.getOrCreateTile({x, 10, 7})
+          ->emplaceGround(100, clientData.getItemTypeByServerId(100));
+    }
+    const auto wr = IO::OtbmWriter::write(otbmPath, m);
+    require(wr.success, "Failed writing hybrid test OTBM: " + wr.error);
+  };
+
+  // Case 1: Non-empty -npc.xml is authoritative for NPCs; -spawn.xml loads
+  // MonstersOnly and legacy <npc> entries in -spawn.xml are ignored.
+  const fs::path hybridOtbm = tmp.path / "hybrid.otbm";
+  writeBaseMap(hybridOtbm, "hybrid-spawn.xml", "hybrid-npc.xml");
+  writeTextFile(
+      tmp.path / "hybrid-spawn.xml",
+      R"(<?xml version="1.0"?>
+<spawns>
+  <spawn centerx="10" centery="10" centerz="7" radius="3">
+    <monster name="Dragon" x="0" y="0" z="7" spawntime="60"/>
+    <npc name="LegacyNpc" x="1" y="0" z="7" spawntime="60"/>
+  </spawn>
+</spawns>)");
+  writeTextFile(
+      tmp.path / "hybrid-npc.xml",
+      R"(<?xml version="1.0"?>
+<npcs>
+  <npc centerx="12" centery="10" centerz="7" radius="2">
+    <npc name="AuthoritativeNpc" x="0" y="0" z="7" spawntime="60"/>
+  </npc>
+</npcs>)");
+
+  const auto resAuth =
+      loader.loadMapWithExistingClientData(hybridOtbm, &clientData, nullptr);
+  require(resAuth.success && resAuth.map != nullptr,
+          "Hybrid load with authoritative -npc.xml failed: " + resAuth.error);
+  const auto *dragon = resAuth.map->getTile({10, 10, 7})->getCreature();
+  const auto *legacyNpc = resAuth.map->getTile({11, 10, 7})->getCreature();
+  const auto *authNpc = resAuth.map->getTile({12, 10, 7})->getCreature();
+  require(dragon != nullptr && !dragon->is_npc && dragon->name == "Dragon",
+          "Hybrid load must load monsters from -spawn.xml");
+  require(authNpc != nullptr && authNpc->is_npc &&
+              authNpc->name == "AuthoritativeNpc",
+          "Hybrid load must load NPCs from authoritative -npc.xml");
+  require(legacyNpc == nullptr,
+          "Hybrid load with non-empty -npc.xml must ignore legacy <npc> entries in -spawn.xml");
+
+  // Case 2: Empty -npc.xml stub preserves NPCs embedded in -spawn.xml.
+  const fs::path fallbackOtbm = tmp.path / "fallback.otbm";
+  writeBaseMap(fallbackOtbm, "fallback-spawn.xml", "fallback-npc.xml");
+  writeTextFile(
+      tmp.path / "fallback-spawn.xml",
+      R"(<?xml version="1.0"?>
+<spawns>
+  <spawn centerx="10" centery="10" centerz="7" radius="3">
+    <monster name="Dragon" x="0" y="0" z="7" spawntime="60"/>
+    <npc name="EmbeddedNpc" x="1" y="0" z="7" spawntime="60"/>
+  </spawn>
+</spawns>)");
+  writeTextFile(tmp.path / "fallback-npc.xml",
+                R"(<?xml version="1.0"?><npcs/>)");
+
+  const auto resFallback =
+      loader.loadMapWithExistingClientData(fallbackOtbm, &clientData, nullptr);
+  require(resFallback.success && resFallback.map != nullptr,
+          "Hybrid load with empty -npc.xml stub failed: " + resFallback.error);
+  const auto *fbDragon = resFallback.map->getTile({10, 10, 7})->getCreature();
+  const auto *fbNpc = resFallback.map->getTile({11, 10, 7})->getCreature();
+  require(fbDragon != nullptr && !fbDragon->is_npc &&
+              fbDragon->name == "Dragon",
+          "Fallback hybrid load must load monsters from -spawn.xml");
+  require(fbNpc != nullptr && fbNpc->is_npc && fbNpc->name == "EmbeddedNpc",
+          "Hybrid load with empty -npc.xml stub must preserve NPCs embedded in -spawn.xml");
+}
+
+void testShaderLoaderResolveShaderPaths() {
+  TestHarness::ScopedTempDir tmp("tme_shader_paths");
+  writeTextFile(tmp.path / "complete.vert", "// vert\n");
+  writeTextFile(tmp.path / "complete.frag", "// frag\n");
+  writeTextFile(tmp.path / "vert_only.vert", "// vert only\n");
+  writeTextFile(tmp.path / "frag_only.frag", "// frag only\n");
+
+  const auto complete =
+      Rendering::ShaderLoader::resolveShaderPaths("complete", tmp.path);
+  require(complete.has_value() &&
+              complete->vertex.filename() == "complete.vert" &&
+              complete->fragment.filename() == "complete.frag",
+          "resolveShaderPaths must succeed when both .vert and .frag exist");
+
+  require(!Rendering::ShaderLoader::resolveShaderPaths("vert_only", tmp.path)
+               .has_value(),
+          "resolveShaderPaths must return nullopt when .frag is missing");
+  require(!Rendering::ShaderLoader::resolveShaderPaths("frag_only", tmp.path)
+               .has_value(),
+          "resolveShaderPaths must return nullopt when .vert is missing");
+  require(!Rendering::ShaderLoader::resolveShaderPaths("missing", tmp.path)
+               .has_value(),
+          "resolveShaderPaths must return nullopt when both files are missing");
+  require(!Rendering::ShaderLoader::resolveShaderPaths("", tmp.path).has_value() &&
+              !Rendering::ShaderLoader::resolveShaderPaths("complete", {})
+                   .has_value(),
+          "resolveShaderPaths must reject empty shader name or empty directory");
+
+  const auto bundled = Services::StoragePaths::findBundledShadersDir();
+  require(!bundled.empty(),
+          "StoragePaths::findBundledShadersDir() must locate shaders directory");
+  require(Rendering::ShaderLoader::resolveShaderPaths("light_overlay", bundled)
+              .has_value(),
+          "Bundled shaders dir must resolve light_overlay.{vert,frag}");
+  require(Rendering::ShaderLoader::resolveShaderPaths("sprite_batch", bundled)
+              .has_value(),
+          "Bundled shaders dir must resolve sprite_batch.{vert,frag}");
+}
+
+void testPreviewProviderParityAndRevisions() {
+  using namespace MapEditor::Brushes;
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::Services;
+
+  BrushRegistry reg;
+  auto gbPtr = std::make_unique<GroundBrush>("fb_grass", 100, reg);
+  gbPtr->addGroundItem(100, 10);
+  auto *gb = gbPtr.get();
+  reg.addBrush(std::move(gbPtr));
+
+  ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  BrushSettingsService settings;
+  settings.setStandardSize(0);
+  settings.setDrawOnFloorBelow(true);
+  Preview::AutoborderBrushPreviewProvider fbPrev(gb, &settings, &map, &reg,
+                                                 nullptr);
+  fbPrev.updateCursorPosition(Position{5, 5, Config::Map::MAX_FLOOR});
+  require(fbPrev.getTiles().empty(),
+          "draw_on_floor_below at z == MAX_FLOOR (15) must produce empty preview");
+
+  settings.setDrawOnFloorBelow(false);
+  settings.setAutoCreateSpawn(true);
+  MapFormatProfile splitProfile;
+  splitProfile.spawn_mode = SpawnStorageMode::SplitMonsterNpc;
+  map.setFormatProfile(splitProfile);
+
+  ItemDefinition groundDef{};
+  groundDef.server_id = 100;
+  groundDef.client_id = 100;
+  groundDef.group = ItemGroup::Ground;
+
+  const Position openPos{8, 8, 7};
+  const Position occupiedSpawnPos{20, 8, 7};
+  map.getOrCreateTile(openPos)->emplaceGround(100, &groundDef);
+  auto *occTile = map.getOrCreateTile(occupiedSpawnPos);
+  occTile->emplaceGround(100, &groundDef);
+  occTile->setSpawn(
+      std::make_unique<Spawn>(occupiedSpawnPos, 2, SpawnKind::Npc, 2));
+
+  CreatureBrush monBrush("Rat", Outfit{}, false);
+  Preview::CreaturePreviewProvider monPrev("Rat", &settings, 2, &monBrush,
+                                           &map);
+  const uint64_t rev0 = monPrev.getContentRevision();
+  require(rev0 != 0u,
+          "CreaturePreviewProvider getContentRevision must be non-zero");
+
+  monPrev.updateCursorPosition(openPos);
+  const auto &openTiles = monPrev.getTiles();
+  const uint64_t rev1 = monPrev.getContentRevision();
+  require(rev1 > rev0 && openTiles.size() == 1 && openTiles[0].has_spawn &&
+              !openTiles[0].creature_is_npc,
+          "CreaturePreviewProvider on spawn-free tile must preview auto-spawn and bump revision");
+
+  monPrev.updateCursorPosition(occupiedSpawnPos);
+  const auto &occTiles = monPrev.getTiles();
+  const uint64_t rev2 = monPrev.getContentRevision();
+  require(rev2 > rev1 && occTiles.size() == 1 && !occTiles[0].has_spawn,
+          "CreaturePreviewProvider must gate auto-spawn on !tile->hasSpawn()");
+
+  CreatureBrush npcBrush("Sam", Outfit{}, true);
+  Preview::CreaturePreviewProvider npcPrev("Sam", &settings, 2, &npcBrush,
+                                           &map);
+  npcPrev.updateCursorPosition(openPos);
+  require(npcPrev.getTiles().size() == 1 && npcPrev.getTiles()[0].creature_is_npc,
+          "CreaturePreviewProvider must set creature_is_npc=true for NPC brush");
+
+  ZoneBrush zoneBrush;
+  zoneBrush.setZoneId(1, "Z1");
+  Preview::ZoneBrushPreviewProvider zonePrev(
+      0x8000FF00u, &settings, false, Core::TileIndicatorType::None, &zoneBrush,
+      &map);
+  const uint64_t zRev0 = zonePrev.getContentRevision();
+  require(zRev0 != 0u,
+          "ZoneBrushPreviewProvider getContentRevision must be non-zero");
+  zonePrev.updateCursorPosition(openPos);
+  (void)zonePrev.getTiles();
+  const uint64_t zRev1 = zonePrev.getContentRevision();
+  require(zRev1 > zRev0,
+          "ZoneBrushPreviewProvider must bump getContentRevision() on cursor/content update");
+
+  // Value-copied fallbackTraits works offline with null clientData without storing pointers.
+  ItemDefinition cachedGround{};
+  cachedGround.server_id = 101;
+  cachedGround.client_id = 101;
+  cachedGround.group = ItemGroup::Ground;
+  const auto traits =
+      Preview::RawBrushPreviewProvider::PlacedItemTraits::fromItemType(
+          cachedGround);
+  Preview::RawBrushPreviewProvider rawPrev(101u, 1u, &settings, &map, &reg,
+                                           nullptr, traits);
+  rawPrev.updateCursorPosition(openPos);
+  const auto &rawTiles = rawPrev.getTiles();
+  require(rawTiles.size() == 1 && rawTiles[0].is_erase_preview &&
+              !rawTiles[0].items.empty() && rawTiles[0].items[0].itemId == 101u,
+          "RawBrushPreviewProvider with null clientData must use value-copied fallbackTraits for ground simulation");
+}
+
+void testMapTabManagerBackgroundCloseGuard() {
+  AppLogic::MapTabManager tabs;
+  int tabChangedCount = 0;
+  tabs.setTabChangedCallback([&](int, int) { ++tabChangedCount; });
+  tabs.createNewMap(16, 16, 1098);
+  tabs.createNewMap(16, 16, 1098);
+  tabs.createNewMap(16, 16, 1098);
+  require(tabs.getActiveTabIndex() == 2, "Third tab must be active");
+
+  const int beforeExtract = tabChangedCount;
+  auto extracted = tabs.extractSession(0);
+  require(extracted != nullptr && tabChangedCount == beforeExtract &&
+              tabs.getActiveTabIndex() == 1,
+          "Closing background tab via extractSession() must not fire on_tab_changed_");
+
+  const int beforeClose = tabChangedCount;
+  tabs.closeTab(0);
+  require(tabChangedCount == beforeClose && tabs.getActiveTabIndex() == 0,
+          "Closing background tab via closeTab() must not fire on_tab_changed_");
+}
+
+void testAsciiStringUtils() {
+  using namespace MapEditor::Utils;
+
+  require(toLowerAsciiChar('A') == 'a' && toLowerAsciiChar('Z') == 'z' &&
+              toLowerAsciiChar('m') == 'm' && toLowerAsciiChar('7') == '7',
+          "toLowerAsciiChar ASCII conversion mismatch");
+  const char highByte = static_cast<char>(0xC3u);
+  require(toLowerAsciiChar(highByte) == highByte,
+          "toLowerAsciiChar must not alter non-ASCII bytes");
+
+  require(isAsciiSpace(' ') && isAsciiSpace('\t') && isAsciiSpace('\r') &&
+              isAsciiSpace('\n') && !isAsciiSpace('x'),
+          "isAsciiSpace mismatch");
+  require(toLowerAscii("HeLLo_123!") == "hello_123!",
+          "toLowerAscii mismatch");
+  require(trimAscii(" \t\r\nDragon Lord \n ") == "Dragon Lord",
+          "trimAscii mismatch");
+  require(trimAscii("   \t\n  ").empty(),
+          "trimAscii of whitespace-only string must be empty");
+
+  require(equalsInsensitive("Stone Wall", "STONE wall") &&
+              !equalsInsensitive("Stone Wall", "Stone Walls"),
+          "equalsInsensitive mismatch");
+  require(compareInsensitive("apple", "BANANA") < 0 &&
+              compareInsensitive("Zebra", "alpha") > 0 &&
+              compareInsensitive("Grass", "grass") == 0,
+          "compareInsensitive mismatch");
+  require(containsInsensitive("Ancient Stone Wall", "stone") &&
+              containsInsensitive("abc", "") &&
+              !containsInsensitive("abc", "abcd"),
+          "containsInsensitive mismatch");
+  require(startsWithInsensitive("Tileset_Main", "tileset") &&
+              !startsWithInsensitive("Ti", "tileset"),
+          "startsWithInsensitive mismatch");
+  require(endsWithInsensitive("FOO.XML", ".xml") &&
+              !endsWithInsensitive("a", ".xml"),
+          "endsWithInsensitive mismatch");
+
+  std::array<char, 8> buf{};
+  std::string_view lowered;
+  require(toLowerAsciiInto("AbCd123", buf, lowered) && lowered == "abcd123",
+          "toLowerAsciiInto exact-fit failed");
+  require(!toLowerAsciiInto("TooLongString", buf, lowered) && lowered.empty(),
+          "toLowerAsciiInto must reject overflow cleanly");
+}
+
+void testOutfitXmlParserAndXmlUtils() {
+  using namespace MapEditor::IO;
+
+  pugi::xml_document doc;
+  require(doc.load_string(R"(
+    <creatures>
+      <creature name="Knight" looktype="131" lookhead="78" lookbody="82" looklegs="114" lookfeet="95" lookaddon="3" lookmount="368"/>
+      <creature name="ChildLook">
+        <look type="128" head="10" body="20" legs="30" feet="40" addon="2" mount="400" mounthead="1" mountbody="2" mountlegs="3" mountfeet="4"/>
+      </creature>
+      <creature name="ItemDisguise">
+        <look typeex="2160"/>
+      </creature>
+      <creature name="BadBounds" looktype="-5" lookhead="70000" lookbody="15"/>
+    </creatures>)"),
+          "Failed to parse synthetic outfit XML");
+
+  const auto root = doc.child("creatures");
+  auto it = root.children("creature").begin();
+
+  std::vector<std::string> warnings;
+  const auto o1 = parseOutfitXml(*it++, {.context_name = "Knight"}, &warnings);
+  require(warnings.empty() && o1.lookType == 131 && o1.lookHead == 78 &&
+              o1.lookBody == 82 && o1.lookLegs == 114 && o1.lookFeet == 95 &&
+              o1.lookAddons == 3 && o1.lookMount == 368,
+          "parseOutfitXml top-level attributes + lookaddon alias mismatch");
+
+  const auto childNode = *it++;
+  const auto o2 =
+      parseOutfitXml(childNode, {.context_name = "ChildLook"}, &warnings);
+  require(warnings.empty() && o2.lookType == 128 && o2.lookHead == 10 &&
+              o2.lookAddons == 2 && o2.lookMount == 400 &&
+              o2.lookMountHead == 1 && o2.lookMountFeet == 4,
+          "parseOutfitXml child <look> node mismatch");
+  const auto o2Skipped = parseOutfitXml(
+      childNode, {.context_name = "ChildLook", .parse_child_look_node = false});
+  require(o2Skipped.lookType == 0,
+          "parse_child_look_node=false must ignore child <look>");
+
+  const auto o3 =
+      parseOutfitXml(*it++, {.context_name = "ItemDisguise"}, &warnings);
+  require(warnings.empty() && o3.lookType == 0 && o3.lookItem == 2160,
+          "parseOutfitXml <look typeex=...> mismatch");
+
+  const auto o4 =
+      parseOutfitXml(*it++, {.context_name = "BadBounds"}, &warnings);
+  require(warnings.size() == 2 && o4.lookType == 0 && o4.lookHead == 0 &&
+              o4.lookBody == 15,
+          "parseOutfitXml must emit warnings and clamp/zero out-of-range attributes");
+
+  TestHarness::ScopedTempDir tmp("tme_xmlutils");
+  const fs::path multiPath = tmp.path / "monsters_root.xml";
+  writeTextFile(multiPath, "<monsters><monster name=\"Rat\"/></monsters>");
+  pugi::xml_document multiDoc;
+  std::string err;
+  const auto matched = XmlUtils::loadXmlDocument(
+      multiPath, {"creatures", "monsters", "npcs"}, multiDoc, err);
+  require(matched && std::string_view(matched.name()) == "monsters" &&
+              err.empty(),
+          "XmlUtils::loadXmlDocument must match secondary root candidate");
+
+  const auto missed = XmlUtils::loadXmlDocument(
+      multiPath, {"tileset", "materials"}, multiDoc, err);
+  require(!missed && !err.empty(),
+          "XmlUtils::loadXmlDocument must fail with descriptive error when root does not match");
+
+  writeTextFile(tmp.path / "b.XML", "<a/>");
+  writeTextFile(tmp.path / "a.xml", "<a/>");
+  writeTextFile(tmp.path / "ignore.txt", "hello");
+  writeTextFile(tmp.path / "sub" / "nested.Xml", "<a/>");
+
+  const auto flatFiles = XmlUtils::collectXmlFiles(tmp.path, false);
+  require(flatFiles.size() == 3 && flatFiles[0].filename() == "a.xml" &&
+              flatFiles[1].filename() == "b.XML" &&
+              flatFiles[2].filename() == "monsters_root.xml",
+          "XmlUtils::collectXmlFiles(recursive=false) must match .xml case-insensitively and sort deterministically");
+
+  const auto recFiles = XmlUtils::collectXmlFiles(tmp.path, true);
+  require(recFiles.size() == 4,
+          "XmlUtils::collectXmlFiles(recursive=true) must include nested .Xml file");
+  require(XmlUtils::collectXmlFiles(tmp.path / "nonexistent", true).empty(),
+          "XmlUtils::collectXmlFiles on missing directory must return empty without throwing");
+}
+
+} // namespace
+
+int main() {
+  try {
+    testMultiTabLoadSidecarCreatureStamping();
+    testHybridSpawnAndNpcSidecarLoading();
+    testShaderLoaderResolveShaderPaths();
+    testPreviewProviderParityAndRevisions();
+    testMapTabManagerBackgroundCloseGuard();
+    testAsciiStringUtils();
+    testOutfitXmlParserAndXmlUtils();
+    std::cout << "SidecarAndInfraRegressionTests PASSED\n";
+    return 0;
+  } catch (const std::exception &ex) {
+    std::cerr << "SidecarAndInfraRegressionTests FAILED: " << ex.what()
+              << "\n";
+    return 1;
+  }
+}

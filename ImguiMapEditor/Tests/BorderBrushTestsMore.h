@@ -604,7 +604,7 @@ inline void testStraightRunEraserAndDirectDrawProtection() {
     controller.setBrushRegistry(&reg);
     controller.setBrushSettingsService(&settings);
     controller.initialize(&map, &history, &env.cd);
-    controller.setBrush(env.border1);
+    ::TestHarness::setTestBrush(controller, env.border1);
     controller.beginStroke(0u, false);
     controller.continueStroke(openPos);
     controller.endStroke();

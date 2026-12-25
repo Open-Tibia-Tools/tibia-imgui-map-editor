@@ -4,7 +4,7 @@ namespace {
 void requireUndoNeighborRebuildRestoration(const fs::path &dataPath) {
   MapEditor::Brushes::BrushRegistry localRegistry;
   MapEditor::Services::TilesetService tilesetService(localRegistry);
-  require(tilesetService.loadMaterials(dataPath), "materials load failed in undo test");
+  require(tilesetService.loadMaterials(dataPath).ok, "materials load failed in undo test");
 
   auto *groundBrush = findBrush(localRegistry, "cave", MapBrushType::Ground);
   auto *wallBrush = findBrush(localRegistry, "stone wall", MapBrushType::Wall);
@@ -24,11 +24,11 @@ void requireUndoNeighborRebuildRestoration(const fs::path &dataPath) {
   const MapEditor::Domain::Position p2{11, 10, 7};
   const MapEditor::Domain::Position p3{12, 10, 7};
 
-  controller.setBrush(groundBrush);
+  ::TestHarness::setTestBrush(controller, groundBrush);
   require(controller.applyBrush(p1) && controller.applyBrush(p2) && controller.applyBrush(p3),
           "ground paint failed");
 
-  controller.setBrush(wallBrush);
+  ::TestHarness::setTestBrush(controller, wallBrush);
   require(controller.applyBrush(p1), "wall p1 paint failed");
   require(controller.applyBrush(p3), "wall p3 paint failed");
 
@@ -76,7 +76,7 @@ void requireUndoNeighborRebuildRestoration(const fs::path &dataPath) {
 void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &dataPath) {
   MapEditor::Brushes::BrushRegistry localRegistry;
   MapEditor::Services::TilesetService tilesetService(localRegistry);
-  require(tilesetService.loadMaterials(dataPath), "materials load failed in door/arch test");
+  require(tilesetService.loadMaterials(dataPath).ok, "materials load failed in door/arch test");
 
   MapEditor::Domain::ChunkedMap map;
   map.createNew(32, 32, 1098);
@@ -100,11 +100,11 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   const MapEditor::Domain::Position p1{10, 10, 7};
   const MapEditor::Domain::Position p2{11, 10, 7};
 
-  controller.setBrush(groundBrush);
+  ::TestHarness::setTestBrush(controller, groundBrush);
   require(controller.applyBrush(p1), "ground p1 paint failed");
   require(controller.applyBrush(p2), "ground p2 paint failed");
 
-  controller.setBrush(doorWallBrush);
+  ::TestHarness::setTestBrush(controller, doorWallBrush);
   require(controller.applyBrush(p1), "wall p1 paint failed");
   require(controller.applyBrush(p2), "wall p2 paint failed");
 
@@ -115,7 +115,7 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
 
   const uint16_t id1_before = tile1->getItem(tile1->getItemCount() - 1)->getServerId();
 
-  controller.setBrush(archwayBrush);
+  ::TestHarness::setTestBrush(controller, archwayBrush);
   require(controller.applyBrush(p2), "door/archway p2 paint failed");
 
   const auto *tile1_after = map.getTile(p1);
@@ -125,7 +125,7 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   // --- PART 2: Arch Corner Matching ---
   const MapEditor::Domain::Position c_center{20, 20, 7};
 
-  controller.setBrush(groundBrush);
+  ::TestHarness::setTestBrush(controller, groundBrush);
   require(controller.applyBrush(c_center), "ground c_center paint failed");
 
   auto *centerTile = map.getTile(c_center);
@@ -148,7 +148,7 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   }
   require(wallItemCount == 2, "corner tile did not generate 2 wall items");
 
-  controller.setBrush(archwayBrush);
+  ::TestHarness::setTestBrush(controller, archwayBrush);
   require(controller.applyBrush(c_center), "first archway c_center paint failed");
 
   centerTile = map.getTile(c_center);
@@ -187,15 +187,15 @@ void requireDoorPlacementWithoutScramblingAndArchCornerMatching(const fs::path &
   const MapEditor::Domain::Position h3{12, 30, 7};
   const MapEditor::Domain::Position h4{13, 30, 7};
 
-  controller.setBrush(groundBrush);
+  ::TestHarness::setTestBrush(controller, groundBrush);
   require(controller.applyBrush(h1) && controller.applyBrush(h2) &&
           controller.applyBrush(h3) && controller.applyBrush(h4), "ground paint failed for alternation test");
 
-  controller.setBrush(doorWallBrush);
+  ::TestHarness::setTestBrush(controller, doorWallBrush);
   require(controller.applyBrush(h1) && controller.applyBrush(h2) &&
           controller.applyBrush(h3) && controller.applyBrush(h4), "wall paint failed for alternation test");
 
-  controller.setBrush(archwayBrush);
+  ::TestHarness::setTestBrush(controller, archwayBrush);
   require(!controller.applyBrush(h1), "archway on pole end h1 must be a no-op");
   require(controller.applyBrush(h2), "archway h2 paint failed");
   require(controller.applyBrush(h3), "archway h3 paint failed");
@@ -225,7 +225,7 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
     const fs::path &dataPath) {
   MapEditor::Brushes::BrushRegistry localRegistry;
   MapEditor::Services::TilesetService tilesetService(localRegistry);
-  require(tilesetService.loadMaterials(dataPath),
+  require(tilesetService.loadMaterials(dataPath).ok,
           "materials load failed in door preview test");
 
   auto *groundBrush = findBrush(localRegistry, "cave", MapBrushType::Ground);
@@ -243,7 +243,7 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   controller.initialize(&map, &history, nullptr);
   controller.setBrushRegistry(&localRegistry);
   controller.setBrushSettingsService(&settings);
-  controller.activateNormalDoorBrush();
+  ::TestHarness::setTestBrush(controller, controller.getNormalDoorBrush());
   auto *doorBrush = controller.getCurrentBrush();
   require(doorBrush != nullptr &&
               doorBrush->getType() == MapBrushType::Door,
@@ -271,12 +271,12 @@ void requireDoorBrushPreviewProviderIsPureAndFlagsValidity(
   const MapEditor::Domain::Position wallPos{10, 10, 7};
   const MapEditor::Domain::Position wallRight{11, 10, 7};
   for (const auto &pos : {wallLeft, wallPos, wallRight}) {
-    controller.setBrush(groundBrush);
+    ::TestHarness::setTestBrush(controller, groundBrush);
     require(controller.applyBrush(pos), "door preview ground paint failed");
-    controller.setBrush(wallBrush);
+    ::TestHarness::setTestBrush(controller, wallBrush);
     require(controller.applyBrush(pos), "door preview wall paint failed");
   }
-  controller.activateNormalDoorBrush();
+  ::TestHarness::setTestBrush(controller, controller.getNormalDoorBrush());
 
   map.clearChanges();
   const uint32_t revValidBefore = map.getRevision();

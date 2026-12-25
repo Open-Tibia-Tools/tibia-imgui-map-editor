@@ -420,16 +420,16 @@ void testLayoutEngineInvariants() {
 
 void testHoverDelayStateMachineAndAppSettings() {
   RawBrush a(100), b(200); PaletteTooltipCard card;
-  require(!card.updateHover(&a, 1.0, 500) && !card.updateHover(&a, 1.4, 500) && !card.isShown() &&
-              card.updateHover(&a, 1.5, 500) && card.isShown() && near(static_cast<float>(card.shownElapsedMs(1.5)), 0.0f) &&
-              card.updateHover(&a, 2.3, 500) && near(static_cast<float>(card.shownElapsedMs(2.3)), 800.0f),
+  require(!card.updateHoverTarget(&a, 0, 1.0, 500) && !card.updateHoverTarget(&a, 0, 1.4, 500) && !card.isShown() &&
+              card.updateHoverTarget(&a, 0, 1.5, 500) && card.isShown() && near(static_cast<float>(card.shownElapsedMs(1.5)), 0.0f) &&
+              card.updateHoverTarget(&a, 0, 2.3, 500) && near(static_cast<float>(card.shownElapsedMs(2.3)), 800.0f),
           "HoverDelay wait/show trigger or 800ms shownElapsedMs mismatch");
   card.onClick(&a);
-  require(!card.isShown() && card.isSuppressed() && !card.updateHover(&a, 5.0, 500) &&
-              !card.updateHover(&b, 5.1, 500) && !card.isSuppressed() && card.updateHover(&b, 5.6, 500),
+  require(!card.isShown() && card.isSuppressed() && !card.updateHoverTarget(&a, 0, 5.0, 500) &&
+              !card.updateHoverTarget(&b, 0, 5.1, 500) && !card.isSuppressed() && card.updateHoverTarget(&b, 0, 5.6, 500),
           "onClick suppression or brush-switch reset failed");
   card.onWheel();
-  require(!card.isShown() && card.getHoveredBrush() == nullptr && card.updateHover(&a, 6.0, 0),
+  require(!card.isShown() && card.getHoveredBrush() == nullptr && card.updateHoverTarget(&a, 0, 6.0, 0),
           "onWheel reset or delayMs=0 immediate show failed");
   card.onListRebuilt();
   require(!card.isShown() && card.getHoveredBrush() == nullptr, "onListRebuilt must clear state");

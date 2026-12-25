@@ -135,7 +135,7 @@ inline void testHollowInteriorDragAltAndDirectDraw() {
     settings.setAutoBorder(true);
     settings.setExactBrushSize(true);
     settings.setBrushSizeAxes(3, 3);
-    ctrl.setBrush(env.border1);
+    ::TestHarness::setTestBrush(ctrl, env.border1);
     ctrl.beginStroke(0u, false);
     for (Position p : {Position{10, 10, 7}, Position{11, 10, 7},
                        Position{12, 10, 7}, Position{13, 10, 7},
@@ -196,7 +196,7 @@ inline void testHollowInteriorDragAltAndDirectDraw() {
 
     settings.setAutoBorder(true);
     settings.setStandardSize(0);
-    ctrl.setBrush(env.border1);
+    ::TestHarness::setTestBrush(ctrl, env.border1);
     require(ctrl.applyBrush({20, 20, 7}, 0u), "1x1 BorderBrush click must apply");
     require(tileHasServerId(map.getTile({20, 20, 7}), BorderTestEnv::kGrassBorder.s),
             "Isolated 1x1 BorderBrush click must still place EdgeType::S");
@@ -317,7 +317,7 @@ inline void testHollowInteriorOneByOnePreviewAndFeathering() {
     exp.edge_feathering_strength = 0.55f;
     exp.edge_feathering_scale = 2;
 
-    ctrl.setBrush(env.border1);
+    ::TestHarness::setTestBrush(ctrl, env.border1);
     ctrl.beginStroke(0u, false);
     ctrl.continueStroke({10, 10, 7});
     ctrl.continueStroke({11, 10, 7});

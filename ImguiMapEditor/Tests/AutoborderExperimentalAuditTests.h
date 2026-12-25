@@ -95,7 +95,7 @@ inline void runAutoborderExperimentalAuditTests() {
     exp.edge_feathering_strength = 0.85f;
     exp.edge_feathering_scale = 1;
 
-    h.ctrl.setBrush(multi);
+    ::TestHarness::setTestBrush(h.ctrl, multi);
     h.preview.rerollSeed();
     const Position cursor{15, 15, 7};
     h.preview.updateCursor(cursor);
@@ -134,7 +134,7 @@ inline void runAutoborderExperimentalAuditTests() {
     edgeH.settings.setDrawOnFloorBelow(true);
     edgeH.settings.setFloorBelowOffsetX(-1);
     edgeH.settings.setFloorBelowOffsetY(-1);
-    edgeH.ctrl.setBrush(edgeGround);
+    ::TestHarness::setTestBrush(edgeH.ctrl, edgeGround);
     edgeH.preview.updateCursor({0, 5, 7});
     require(edgeH.preview.getPreviewTiles().empty() && !edgeH.ctrl.applyBrush({0, 5, 7}),
             "Draw-on-floor-below out-of-bounds target (x=0, ox=-1) must emit 0 punch tiles and not apply");
@@ -383,7 +383,7 @@ inline void runAutoborderExperimentalAuditTests() {
     exp.edge_feathering_strength = 1.0f;
     exp.edge_feathering_scale = 4;
     h.settings.setStandardSize(4); // radius 4 -> 9x9, tests full-span feathered stroke
-    h.ctrl.setBrush(grass);
+    ::TestHarness::setTestBrush(h.ctrl, grass);
     for (int32_t y = 20; y <= 34; ++y)
       for (int32_t x = 20; x <= 34; ++x) placeGround(h.map, h.reg, water, {x, y, 7});
     h.map.markChanged();
@@ -404,7 +404,7 @@ inline void runAutoborderExperimentalAuditTests() {
     for (int32_t y = 20; y <= 34; ++y)
       for (int32_t x = 20; x <= 34; ++x) placeGround(h.map, h.reg, dirtWall, {x, y, 7});
     h.map.markChanged();
-    h.ctrl.setBrush(dirt);
+    ::TestHarness::setTestBrush(h.ctrl, dirt);
     requirePreviewMatchesCommit(h, {27, 27, 7}, "feathered dirt on unpassable dirt wall");
     for (int32_t y = 19; y <= 35; ++y) {
       for (int32_t x = 19; x <= 35; ++x) {
@@ -449,7 +449,7 @@ inline void runAutoborderExperimentalAuditTests() {
     h.settings.setAutoBorder(true);
 
     for (auto *cb : {diagCarpet, rectCarpet}) {
-      h.ctrl.setBrush(cb);
+      ::TestHarness::setTestBrush(h.ctrl, cb);
       require(h.ctrl.isSeedSteppingActive(), "CarpetBrush feathering must activate seed stepping");
       h.preview.rerollSeed();
       const auto s1 = h.preview.getCurrentSeed();

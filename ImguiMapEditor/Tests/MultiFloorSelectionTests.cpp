@@ -418,7 +418,7 @@ void testBrushOverwriteScrubsDanglingBindings() {
           "overwritten brush must leave only live replacement binding on 8167");
   require(registry.getBrushesForItem(8140).empty() && registry.getBrushForItem(8140) == nullptr,
           "overwritten brush must remove stale binding on 8140");
-  require(registry.getBrushForCreature("swamp rat") == nullptr,
+  require(registry.getBrushForCreatureAny("swamp rat") == nullptr,
           "overwritten brush must remove stale creature binding");
 
   ChunkedMap map; map.createNew(16, 16, 1098);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
@@ -319,8 +320,10 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   paletteReg.registerPalette(std::move(terrainPal));
 
   Services::AppSettings settings;
+  AppLogic::CanvasModeCoordinator mode(bc);
   UI::PaletteWindowManager pwm;
   pwm.setAppSettings(&settings);
+  pwm.setModeCoordinator(&mode);
   pwm.initialize(nullptr, nullptr, &bc, tilesetReg, paletteReg, &settings, &reg);
   pwm.createNewPaletteWindow("Terrain");
 
@@ -361,6 +364,7 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   UI::HardcodedPaletteContext ctx;
   ctx.brushRegistry = &reg;
   ctx.brushController = &bc;
+  ctx.modeCoordinator = &mode;
   ctx.appSettings = &settings;
   ctx.assignedTilesetBrushes = &assignedSet;
   ctx.assignedTilesetBrushesVersion = 1;
@@ -403,7 +407,7 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
       UI::PaletteWindowManagerTestAccess::findWindowById(pwm, pwm.getActiveWindowId());
   requireCheck(activeWin != nullptr, "Expected active PaletteWindow");
 
-  bc.setBrush(nullptr);
+  ::TestHarness::setTestBrush(bc, nullptr);
   activeWin->jumpToBrush("", stubPtr);
   requireCheck(bc.getCurrentBrush() == nullptr,
                "Failed PaletteWindow::jumpToBrush on stub must not mutate active brush");
@@ -411,7 +415,7 @@ inline void testJumpToBrushXmlPriorityAndAllBrushesFallback() {
   pwm.unbindSession();
   pwm.setAppSettings(&settings, {});
   pwm.setNotifyCallback({});
-  bc.setBrush(nullptr);
+  ::TestHarness::setTestBrush(bc, nullptr);
   activeWin->jumpToBrush("", orphanPtr);
   requireCheck(bc.getCurrentBrush() == nullptr,
                "After unbindSession() and setter pushes, hardcodedCtx_.brushRegistry must stay cleared so jumpToBrush fails");

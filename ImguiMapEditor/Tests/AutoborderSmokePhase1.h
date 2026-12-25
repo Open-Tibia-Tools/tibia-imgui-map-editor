@@ -191,7 +191,7 @@ inline void requireAutoborderPhase1Parity() {
     // Center has raw unbrushed ground 999; neighbor has gA. Alt-replace locks emptyOnly=true -> leaves gA untouched.
     map.getOrCreateTile({10, 10, 7})->setGround(std::make_unique<Item>(999));
     gA->draw(map, map.getOrCreateTile({11, 10, 7}), {.brushRegistry = &reg, .ownerBrushId = reg.getBrushId(gA)});
-    ctrl.setBrush(gB);
+    ::TestHarness::setTestBrush(ctrl, gB);
     ctrl.applyBrush({10, 10, 7}, 0x0004);
     require(map.getTile({11, 10, 7})->getGround()->getServerId() == 400,
             "cursor-locked Alt-replace starting on raw ground must not overwrite brushed ground gA");
@@ -333,7 +333,7 @@ inline void requireAutoborderPhase1Parity() {
     altCtrl.setBrushRegistry(&reg);
     altCtrl.setBrushSettingsService(&settings);
     settings.setAutoBorder(false);
-    altCtrl.setBrush(g2);
+    ::TestHarness::setTestBrush(altCtrl, g2);
     altCtrl.beginStroke(Modifiers::Alt, false);
     altCtrl.continueStroke({1, 1, 7});
     altCtrl.continueStroke({2, 1, 7});

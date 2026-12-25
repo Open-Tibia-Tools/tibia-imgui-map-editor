@@ -1,4 +1,6 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseBrush.h"
@@ -113,7 +115,7 @@ void testHousesMetricsCrudBrushesAndUndo(const ItemFixtures &fx) {
   addGroundTile(map, fx, pExit2, false);
 
   bc.getHouseBrush()->setHouseId(2); // lazy-create house #2
-  bc.activateHouseBrush();
+  ::TestHarness::setTestBrush(bc, bc.getHouseBrush());
   require(bc.applyBrush(p1), "HouseBrush draw p1 failed");
   require(bc.applyBrush(p2), "HouseBrush draw p2 failed");
   require(bc.applyBrush(p3), "HouseBrush draw p3 failed");
@@ -141,7 +143,7 @@ void testHousesMetricsCrudBrushesAndUndo(const ItemFixtures &fx) {
 
   // HouseExitBrush move + undo restores old exit tile & house->entry_position.
   bc.getHouseExitBrush()->setHouseId(2);
-  bc.activateHouseExitBrush();
+  ::TestHarness::setTestBrush(bc, bc.getHouseExitBrush());
   require(bc.applyBrush(pExit1), "Set exit pExit1 failed");
   require(bc.applyBrush(pExit2), "Move exit pExit2 failed");
   require(map.getHouse(2)->entry_position == pExit2, "Exit not moved to pExit2");
@@ -246,7 +248,7 @@ void testWaypointsUnplacedRenameBrushAndUndo(const ItemFixtures &fx) {
   addGroundTile(map, fx, p1);
   addGroundTile(map, fx, p2);
   bc.getWaypointBrush()->setWaypointName("DEPOT"); // different case
-  bc.activateWaypointBrush();
+  ::TestHarness::setTestBrush(bc, bc.getWaypointBrush());
   require(bc.applyBrush(p2), "WaypointBrush move failed");
   require(map.getTile(p1)->getWaypointBrushId() == InvalidBrushId &&
               map.getTile(p2)->getWaypointBrushId() != InvalidBrushId,
@@ -304,10 +306,10 @@ void testTownsCrudTownTempleBrushAndUndo(const ItemFixtures &fx) {
   const Position pVoid{31, 31, 7};
   addGroundTile(map, fx, pGround);
   bc.getHouseBrush()->setHouseId(1);
-  bc.activateHouseBrush(); // previous brush to restore
+  ::TestHarness::setTestBrush(bc, bc.getHouseBrush()); // previous brush to restore
 
   bc.getTownTempleBrush()->setTownId(1, "Thais");
-  bc.activateTownTempleBrush();
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
   require(!bc.applyBrush(pVoid), "TownTempleBrush must reject void tile");
   require(bc.applyBrush(pGround), "TownTempleBrush direct set failed");
   require(map.getTown(1)->temple_position == pGround,
@@ -324,7 +326,7 @@ void testTownsCrudTownTempleBrushAndUndo(const ItemFixtures &fx) {
   bc.getTownTempleBrush()->beginPickMode(
       [&](const Position &p) { picked = p; },
       [&]() { cancelled = true; });
-  bc.activateTownTempleBrush();
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
   require(bc.applyBrush(pGround), "TownTempleBrush pick click failed");
   require(picked == pGround && !cancelled &&
               map.getTown(1)->temple_position == Position{10, 10, 7},
@@ -333,9 +335,10 @@ void testTownsCrudTownTempleBrushAndUndo(const ItemFixtures &fx) {
   bc.getTownTempleBrush()->beginPickMode(
       [&](const Position &p) { picked = p; },
       [&]() { cancelled = true; });
-  bc.activateTownTempleBrush();
-  bc.clearBrush();
-  require(cancelled, "Clearing brush in pick mode must fire cancel callback");
+  ::TestHarness::setTestBrush(bc, bc.getTownTempleBrush());
+  AppLogic::CanvasModeCoordinator mode(bc);
+  mode.setBaseTool(Core::CanvasBaseTool::Select);
+  require(cancelled, "Switching to select tool in pick mode must fire cancel callback");
 
   std::cout << "[PASS] Towns CRUD, TownTempleBrush, and undo\n";
 }
@@ -371,7 +374,7 @@ void testZonesHsvClustersZoneBrushAndOverlays(const ItemFixtures &fx) {
   for (const auto &p : {a1, a2, b1, f6}) addGroundTile(map, fx, p);
 
   bc.getZoneBrush()->setZoneId(1, "Boss");
-  bc.activateZoneBrush();
+  ::TestHarness::setTestBrush(bc, bc.getZoneBrush());
   require(bc.applyBrush(a1) && bc.applyBrush(a2) && bc.applyBrush(b1) &&
               bc.applyBrush(f6),
           "ZoneBrush Canary draw failed");
@@ -414,7 +417,7 @@ void testZonesHsvClustersZoneBrushAndOverlays(const ItemFixtures &fx) {
   HistoryManager tfsHist;
   bc.initialize(&tfsMap, &tfsHist, nullptr);
   bc.getZoneBrush()->setZoneId(4, "Zone 4");
-  bc.activateZoneBrush();
+  ::TestHarness::setTestBrush(bc, bc.getZoneBrush());
   require(bc.applyBrush(a1) && tfsMap.getTfsZoneStore()->hasZoneId(a1, 4),
           "ZoneBrush TFS draw failed");
   bc.getZoneBrush()->setZoneId(0, "Clear Zones");

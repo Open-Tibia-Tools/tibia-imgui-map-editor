@@ -1,4 +1,6 @@
+#include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Data/BorderBlock.h"
@@ -177,7 +179,7 @@ void testUndoRedoAndItemSpecialAttributes(const TestItems &fx) {
     }
   }
 
-  env.bc.activateEraserBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getEraserBrush());
   require(env.bc.applyBrush(pos), "Eraser normal draw after undo/redo failed");
   restored = env.map.getTile(pos);
   require(restored && restored->hasGround() && restored->getItemCount() == 0,
@@ -200,7 +202,7 @@ void testEraserLeaveUniqueFalse(const TestItems &fx) {
   addTypedItem(*tile, 200, fx.plain)->setActionId(99);
 
   env.settings.setEraserLeaveUniqueItems(true);
-  env.bc.activateEraserBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getEraserBrush());
   require(!env.bc.applyBrush(pos), "leaveUnique=true normal erase must preserve border and complex item");
   require(tile->getItemCount() == 2 && tile->hasGround(), "leaveUnique=true modified protected tile");
 
@@ -216,7 +218,7 @@ void testEraserAutoBorderFalseVoidAndPrune(const TestItems &fx) {
   TestEnv env;
   env.settings.setAutoBorder(false);
   env.settings.setStandardSize(1);
-  env.bc.activateEraserBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getEraserBrush());
 
   require(!env.bc.applyBrush({20, 20, 7}), "Void erase must return false");
   env.bc.beginStroke(0, false);
@@ -253,7 +255,7 @@ void testMetadataTilePreservationAndOtbmRoundTrip(const TestItems &fx) {
   require(env.map.getTile(pWp)->getWaypointBrushId() == InvalidBrushId, "Expected InvalidBrushId");
   env.map.addTown(1, "Thais", pTown);
 
-  env.bc.activateEraserBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getEraserBrush());
   for (const auto &p : {pCanary, pWp, pTown, pPlain}) {
     require(env.bc.eraseBrush(p), "Eraser super-undraw failed");
   }
@@ -292,7 +294,7 @@ void testMetadataTilePreservationAndOtbmRoundTrip(const TestItems &fx) {
 
   HistoryManager tfsHist;
   env.bc.initialize(&tfsMap, &tfsHist, nullptr);
-  env.bc.setBrush(gb);
+  ::TestHarness::setTestBrush(env.bc, gb);
   require(env.bc.eraseBrush(pTfs), "GroundBrush Ctrl-erase on TFS zone tile failed");
   require(tfsMap.getTile(pTfs) && tfsMap.getTfsZoneStore()->hasZoneId(pTfs, 3),
           "GroundResolver must preserve TFS zone tile shell");
@@ -366,7 +368,7 @@ void testWaypointBrushGuardsUndoAndHotkeys(const TestItems &fx) {
               provider->getTiles()[0].indicator_type == Core::TileIndicatorType::Waypoint,
           "Waypoint preview must be valid over existing tile");
 
-  env.bc.activateWaypointBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getWaypointBrush());
   require(env.bc.applyBrush(p1), "Place Alpha failed");
   wb->setWaypointName("Beta");
   require(env.bc.applyBrush(p2), "Place Beta failed");
@@ -432,17 +434,18 @@ void testTownTempleBrushGuardsCancelPreviewAndNoOp(const TestItems &fx) {
               provider->getTiles()[0].indicator_type == Core::TileIndicatorType::TownTemple,
           "TownTemple preview must be valid on ground");
 
-  env.bc.activatePZBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getPZBrush());
   bool cancelled = false;
   tb->beginPickMode([](const Position &) {}, [&]() { cancelled = true; });
-  env.bc.activateTownTempleBrush();
-  require(env.bc.cancelTownTempleMode(), "cancelTownTempleMode must return true");
+  ::TestHarness::setTestBrush(env.bc, env.bc.getTownTempleBrush());
+  AppLogic::CanvasModeCoordinator mode(env.bc);
+  require(mode.cancelTownTempleMode(), "cancelTownTempleMode must return true");
   require(cancelled && env.bc.isCurrentBrush(env.bc.getPZBrush()),
           "cancelTownTempleMode must invoke cancel callback and restore previous brush");
-  require(!env.bc.cancelTownTempleMode(), "cancelTownTempleMode must return false when inactive");
+  require(!mode.cancelTownTempleMode(), "cancelTownTempleMode must return false when inactive");
 
   tb->setTownId(1, "Thais");
-  env.bc.activateTownTempleBrush();
+  ::TestHarness::setTestBrush(env.bc, env.bc.getTownTempleBrush());
   const uint32_t revBefore = env.map.getRevision();
   require(env.bc.applyBrush(pTemple), "Same-pos TownTemple click should succeed");
   require(env.map.getRevision() == revBefore, "Same-pos TownTemple click must not bump revision");

@@ -1,14 +1,21 @@
 #pragma once
 
+#include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ItemType.h"
+#include "Domain/Palette/Palette.h"
+#include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/ISpriteSource.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
+#include "Tests/TestImGuiHarness.h"
 #include "UI/Helpers/AllItemsModel.h"
 #include "UI/Windows/Palettes/AllItemsPaletteView.h"
+#include "UI/Widgets/PaletteTooltipCard.h"
+#include "UI/Windows/PaletteWindowManager.h"
 
 #include <cstdint>
 #include <iostream>
@@ -22,13 +29,33 @@
 namespace MapEditor::UI {
 
 struct AllItemsPaletteViewTestAccess {
-  static bool isHideEmptyItems(const AllItemsPaletteView &view) noexcept {
-    return view.hideEmptyItems_;
+  static bool isHideEmptyItems(const AllItemsPaletteView &view,
+                               const HardcodedPaletteContext &ctx) noexcept {
+    return view.effectiveHideEmpty(ctx);
   }
-  static void setHideEmptyItems(AllItemsPaletteView &view,
-                                bool hideEmpty) noexcept {
-    view.hideEmptyItems_ = hideEmpty;
-    view.filterDirty_ = true;
+  static bool isHideEmptyItems(const AllItemsPaletteView &view,
+                               const Services::AppSettings &settings) noexcept {
+    return view.effectiveHideEmpty(settings);
+  }
+  static bool
+  hasTransientShowEmptyOverride(const AllItemsPaletteView &view) noexcept {
+    return view.transientShowEmptyOverride_;
+  }
+  static std::optional<uint16_t>
+  pendingScrollServerId(const AllItemsPaletteView &view) noexcept {
+    return view.pendingScrollServerId_;
+  }
+  static bool isTooltipShown(const AllItemsPaletteView &view) noexcept {
+    return view.tooltipCard_.isShown();
+  }
+  static std::string listDisplayNameFor(const AllItemsPaletteView &view,
+                                        uint16_t serverId) {
+    for (const auto &entry : view.allItems_) {
+      if (entry.serverId == serverId) {
+        return entry.listDisplayName;
+      }
+    }
+    return {};
   }
   static void rebuildSource(AllItemsPaletteView &view,
                             const HardcodedPaletteContext &ctx) {
@@ -333,7 +360,8 @@ inline void testAllItemsHardFilterAndPlaceholderClassification() {
 
 inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
   UI::AllItemsPaletteView view;
-  requireCheck(UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view),
+  UI::HardcodedPaletteContext defaultCtx;
+  requireCheck(UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, defaultCtx),
                "AllItemsPaletteView Hide empty items toggle must be ON by default");
 
   Services::ClientDataService clientData;
@@ -419,14 +447,14 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
                "getOrCreateRAWBrush must not invalidate AllItemsPaletteView source cache");
 
   // Toggle OFF reveals placeholders (still never showing < 100 / deprecated / cid=0)
-  UI::AllItemsPaletteViewTestAccess::setHideEmptyItems(view, false);
+  settings.paletteAllItemsHideEmpty = false;
   UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
   requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
                    std::vector<uint16_t>({460u, 1000u, 15653u, 15654u, 15655u}),
                "Toggling Hide empty OFF must reveal empty placeholders only");
 
   // Toggle ON hides them again
-  UI::AllItemsPaletteViewTestAccess::setHideEmptyItems(view, true);
+  settings.paletteAllItemsHideEmpty = true;
   UI::AllItemsPaletteViewTestAccess::rebuildFiltered(view, settings);
   requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
                    std::vector<uint16_t>({460u, 1000u}),
@@ -464,14 +492,153 @@ inline void testAllItemsPaletteViewDefaultOnToggleAndCaching() {
                        std::vector<uint16_t>({460u, 1000u, 15653u, 15654u}),
                "Newly classified technical item 15653 must become visible when Hide empty is ON");
 
-  // onSessionUnbound clears cached data while preserving user's toggle state
-  UI::AllItemsPaletteViewTestAccess::setHideEmptyItems(view, false);
+  // jumpToBrush on an empty placeholder (15655) must use transientShowEmptyOverride_
+  // without mutating persisted appSettings->paletteAllItemsHideEmpty or firing
+  // onSettingsChanged(), and must reveal 15655 + queue pendingScrollServerId_.
+  {
+    int settingsChangedCalls = 0;
+    ctx.onSettingsChanged = [&]() { ++settingsChangedCalls; };
+    const auto *emptyRaw = brushReg.getOrCreateRAWBrush(15655u);
+    requireCheck(view.jumpToBrush(ctx, emptyRaw),
+                 "jumpToBrush on empty placeholder 15655 must succeed");
+    requireCheck(settings.paletteAllItemsHideEmpty && settingsChangedCalls == 0,
+                 "jumpToBrush must not mutate persisted paletteAllItemsHideEmpty or save settings");
+    requireCheck(UI::AllItemsPaletteViewTestAccess::hasTransientShowEmptyOverride(view) &&
+                     !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, settings) &&
+                     UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(view) == 15655u &&
+                     UI::AllItemsPaletteViewTestAccess::filteredServerIds(view) ==
+                         std::vector<uint16_t>({460u, 1000u, 15653u, 15654u, 15655u}),
+                 "jumpToBrush must activate transient empty override, reveal 15655, and queue scroll");
+    ctx.onSettingsChanged = nullptr;
+  }
+
+  // onSessionUnbound clears cached data, pending scroll, and transient override
+  // while preserving persisted AppSettings toggle state.
+  settings.paletteAllItemsHideEmpty = false;
   view.onSessionUnbound();
   requireCheck(UI::AllItemsPaletteViewTestAccess::allCount(view) == 0u &&
                    UI::AllItemsPaletteViewTestAccess::emptyCount(view) == 0u &&
                    UI::AllItemsPaletteViewTestAccess::pendingSpriteCheckCount(view) == 0u &&
-                   !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view),
-               "onSessionUnbound must clear cached items/counts/queue while keeping toggle choice");
+                   !UI::AllItemsPaletteViewTestAccess::hasTransientShowEmptyOverride(view) &&
+                   !UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(view).has_value() &&
+                   !UI::AllItemsPaletteViewTestAccess::isHideEmptyItems(view, settings) &&
+                   !settings.paletteAllItemsHideEmpty,
+               "onSessionUnbound must clear cached items/counts/queue/pending scroll/override while keeping toggle choice");
+
+  // ByName sort must order by unprefixed item name (NOT "100 - grass"), with
+  // unnamed items ordered after named items by serverId tie-breaker, and List
+  // view names must not duplicate the server ID.
+  {
+    Services::ClientDataService sortClient;
+    std::vector<Domain::ItemType> sortItems;
+    auto makeNamed = [](uint32_t sid, std::string name) {
+      auto it = makeBareItem(sid, sid, {10u});
+      it.group = Domain::ItemGroup::Ground;
+      it.name = std::move(name);
+      return it;
+    };
+    sortItems.push_back(makeNamed(100u, "grass"));
+    sortItems.push_back(makeNamed(2000u, "apple"));
+    sortItems.push_back(makeNamed(450u, "sand"));
+    sortItems.push_back(makeNamed(300u, ""));
+    sortItems.push_back(makeNamed(150u, ""));
+    sortClient.getMutableItemDefinitionStore().setItems(std::move(sortItems));
+
+    UI::AllItemsPaletteView sortView;
+    Services::AppSettings sortSettings;
+    sortSettings.paletteSortKey = Services::PaletteSortKey::ByName;
+    sortSettings.paletteSortDir = Services::PaletteSortDirection::Ascending;
+    UI::HardcodedPaletteContext sortCtx;
+    sortCtx.clientData = &sortClient;
+    sortCtx.appSettings = &sortSettings;
+
+    UI::AllItemsPaletteViewTestAccess::rebuildSource(sortView, sortCtx);
+    UI::AllItemsPaletteViewTestAccess::rebuildFiltered(sortView, sortSettings);
+    requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(sortView) ==
+                     std::vector<uint16_t>({2000u, 100u, 450u, 150u, 300u}),
+                 "ByName ascending must sort by unprefixed name (apple, grass, sand) then unnamed by serverId");
+    requireCheck(UI::AllItemsPaletteViewTestAccess::listDisplayNameFor(sortView, 100u) == "grass" &&
+                     UI::AllItemsPaletteViewTestAccess::listDisplayNameFor(sortView, 150u) == "(unnamed)",
+                 "List view display names must be unprefixed without duplicate server ID");
+
+    sortSettings.paletteSortDir = Services::PaletteSortDirection::Descending;
+    UI::AllItemsPaletteViewTestAccess::rebuildFiltered(sortView, sortSettings);
+    requireCheck(UI::AllItemsPaletteViewTestAccess::filteredServerIds(sortView) ==
+                     std::vector<uint16_t>({450u, 100u, 2000u, 300u, 150u}),
+                 "ByName descending must sort by unprefixed name descending then unnamed descending");
+  }
+
+  // Real headless ImGui AllItemsPaletteView::renderBody() hover test:
+  // hovering an item row must show the tooltip card with zero BrushRegistry mutation,
+  // consume pendingScrollServerId_ inside BeginChild(...), and clear when mouse leaves.
+  {
+    TestHarness::ScopedHeadlessImGui imgui(ImVec2(640.0f, 480.0f));
+    UI::AllItemsPaletteView hoverView;
+    Services::AppSettings hoverSettings;
+    hoverSettings.paletteViewMode = Services::PaletteViewMode::List;
+    hoverSettings.paletteTooltipEnabled = true;
+    hoverSettings.paletteTooltipDelayMs = 0;
+    hoverSettings.paletteAllItemsHideEmpty = false;
+
+    Brushes::BrushController bc;
+    bc.setBrushRegistry(&brushReg);
+    AppLogic::CanvasModeCoordinator mode(bc);
+
+    UI::HardcodedPaletteContext hoverCtx;
+    hoverCtx.clientData = &clientData;
+    hoverCtx.technicalItems = &techReg;
+    hoverCtx.brushRegistry = &brushReg;
+    hoverCtx.brushController = &bc;
+    hoverCtx.modeCoordinator = &mode;
+    hoverCtx.appSettings = &hoverSettings;
+
+    const auto *jumpRaw = brushReg.getOrCreateRAWBrush(1000u);
+    requireCheck(hoverView.jumpToBrush(hoverCtx, jumpRaw) &&
+                     UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(hoverView) == 1000u,
+                 "jumpToBrush must queue pendingScrollServerId_ before renderBody()");
+
+    const uint64_t epochBefore = brushReg.getMutationEpoch();
+    auto renderHoverFrame = [&](ImVec2 mousePos) {
+      ImGuiIO &io = ImGui::GetIO();
+      io.MousePos = mousePos;
+      TestHarness::runImGuiFrame([&] {
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(320.0f, 240.0f), ImGuiCond_Always);
+        if (ImGui::Begin("AllItemsHoverTest", nullptr,
+                         ImGuiWindowFlags_NoDecoration)) {
+          hoverView.renderBody(hoverCtx, false);
+        }
+        ImGui::End();
+      });
+    };
+
+    // Frame 1 lays out the window & child region and consumes pendingScrollServerId_.
+    renderHoverFrame(ImVec2(80.0f, 24.0f));
+    requireCheck(!UI::AllItemsPaletteViewTestAccess::pendingScrollServerId(hoverView).has_value(),
+                 "AllItemsPaletteView::renderBody() must consume pendingScrollServerId_ inside BeginChild");
+    // Frame 2 hovers the first rendered List row with real ImGui hit-testing.
+    renderHoverFrame(ImVec2(80.0f, 24.0f));
+    requireCheck(UI::AllItemsPaletteViewTestAccess::isTooltipShown(hoverView) &&
+                     brushReg.getMutationEpoch() == epochBefore,
+                 "Real AllItemsPaletteView::renderBody() hover must show tooltip without mutating BrushRegistry");
+    // Frame 3 moves mouse outside window -> tooltip dismisses cleanly.
+    renderHoverFrame(ImVec2(500.0f, 400.0f));
+    requireCheck(!UI::AllItemsPaletteViewTestAccess::isTooltipShown(hoverView) &&
+                     brushReg.getMutationEpoch() == epochBefore,
+                 "Moving mouse away from AllItemsPaletteView must dismiss tooltip with zero BrushRegistry mutation");
+
+    // PaletteWindowManager::jumpToBrush falls back to hardcoded:all_items for uncataloged RAW brushes.
+    Domain::Tileset::TilesetRegistry tsReg;
+    Domain::Palette::PaletteRegistry palReg;
+    UI::PaletteWindowManager pwm;
+    pwm.setModeCoordinator(&mode);
+    pwm.initialize(&clientData, nullptr, &bc, tsReg, palReg, &settings, &brushReg);
+    auto *rawBrush = brushReg.getOrCreateRAWBrush(1000u);
+    requireCheck(rawBrush != nullptr, "Expected RAW brush 1000");
+    pwm.jumpToBrush("", "", rawBrush);
+    requireCheck(pwm.isPaletteWindowVisible("hardcoded:all_items"),
+                 "executeJumpToBrush on uncataloged RAW brush must fall back to hardcoded:all_items");
+  }
 
   std::cout << "[PASS] AllItemsPaletteView default-ON toggle, drain & caching\n";
 }

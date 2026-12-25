@@ -3,6 +3,7 @@
 #include <glad/glad.h>
 
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
@@ -376,7 +377,7 @@ void runExtended10PercentBenchmarks(
     renderer.render(map, state, vw, vh, ticks);
     glFinish();
 
-    controller.setBrush(brush);
+    ::TestHarness::setTestBrush(controller, brush);
     controller.beginStroke(0, false);
 
     std::vector<double> times;

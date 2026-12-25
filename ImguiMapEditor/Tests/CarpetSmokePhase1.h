@@ -158,7 +158,7 @@ inline void requireCarpetPhase1Parity() {
     ctrl.initialize(&map, &hist, nullptr);
     ctrl.setBrushRegistry(&reg);
     ctrl.setBrushSettingsService(&settings);
-    ctrl.setBrush(carpet);
+    ::TestHarness::setTestBrush(ctrl, carpet);
 
     for (const Position p : {Position{5, 5, 7}, Position{6, 5, 7},
                              Position{5, 6, 7}, Position{6, 6, 7}}) {

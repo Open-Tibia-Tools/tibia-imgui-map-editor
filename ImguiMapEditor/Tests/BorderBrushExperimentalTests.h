@@ -79,10 +79,10 @@ inline void testExperimentalVisibilityAndSmartAutoFeathering() {
   exp.edge_feathering_strength = 0.85f;
   exp.edge_feathering_scale = 2;
 
-  ctrl.setBrush(env.border1);
+  ::TestHarness::setTestBrush(ctrl, env.border1);
   require(ctrl.isSeedSteppingActive(),
           "Smart-Auto feathering must enable seed stepping (Z/X) for diagonal BorderBrush");
-  ctrl.setBrush(partialBorder);
+  ::TestHarness::setTestBrush(ctrl, partialBorder);
   require(ctrl.isSeedSteppingActive(),
           "Smart-Auto feathering must enable seed stepping (Z/X) for partial BorderBrush");
 
@@ -310,10 +310,10 @@ inline void testExperimentalRawShapeControllerDragAndErase() {
   exp.resetToStrictRmeParity();
   exp.setBorderArtEnabled(true);
 
-  ctrl.setBrush(partialBorder);
+  ::TestHarness::setTestBrush(ctrl, partialBorder);
   require(!ctrl.isSeedSteppingActive(),
           "Raw-Shape must NOT enable seed stepping for partial non-diagonal BorderBrush");
-  ctrl.setBrush(env.border1);
+  ::TestHarness::setTestBrush(ctrl, env.border1);
   require(ctrl.isSeedSteppingActive(),
           "Raw-Shape must enable seed stepping (Z/X) for diagonal BorderBrush");
 

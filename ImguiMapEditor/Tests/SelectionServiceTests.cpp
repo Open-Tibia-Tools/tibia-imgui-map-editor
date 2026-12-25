@@ -465,8 +465,11 @@ void testBoundary64BatchDeltasAndRegistryEpoch() {
   const auto *new_stone_ptr = new_stone.get();
   reg.addBrush(std::move(new_stone));
   require(reg.getMutationEpoch() > ep_before, "addBrush must bump mutation epoch");
-  require(reg.getBrushId(new_stone_ptr) == old_id && reg.getBrushById(old_id) == new_stone_ptr &&
-          reg.getBrush("STONE") == new_stone_ptr, "case-insensitive overwrite failed");
+  const auto new_id = reg.getBrushId(new_stone_ptr);
+  require(new_id > old_id && reg.getBrushById(old_id) == nullptr &&
+          reg.getBrushById(new_id) == new_stone_ptr &&
+          reg.getBrush("STONE") == new_stone_ptr,
+          "case-insensitive overwrite must allocate monotonic BrushId and invalidate old ID");
   const auto &redir = trim_ptr->getRedirectBrushes();
   require(redir.size() == 1 && redir[0] == new_stone_ptr, "redirect cache must refresh after overwrite");
   const uint64_t ep_clear = reg.getMutationEpoch();

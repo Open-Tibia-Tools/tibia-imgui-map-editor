@@ -1,4 +1,5 @@
 #include "Brushes/BrushController.h"
+#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -198,7 +199,7 @@ void testZOrderOverride() {
   placeGround(h.map, h.reg, grass, {10, 10, 7});
   h.map.markChanged();
   exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushOnTop;
-  h.ctrl.setBrush(dirt);
+  ::TestHarness::setTestBrush(h.ctrl, dirt);
   requirePreviewMatchesCommit(h, {10, 9, 7}, "ForceActiveBrushOnTop");
   require(hasItemId(h.map.getTile({10, 10, 7}), 1100) && !hasItemId(h.map.getTile({10, 9, 7}), 2102),
           "ForceActiveBrushOnTop must put lower-Z dirt border on grass and suppress grass border on dirt");
@@ -207,7 +208,7 @@ void testZOrderOverride() {
   placeGround(h.map, h.reg, dirt, {20, 10, 7});
   h.map.markChanged();
   exp.z_order_mode = ZOrderOverrideMode::ForceActiveBrushUnderneath;
-  h.ctrl.setBrush(grass);
+  ::TestHarness::setTestBrush(h.ctrl, grass);
   requirePreviewMatchesCommit(h, {20, 9, 7}, "ForceActiveBrushUnderneath");
   require(hasItemId(h.map.getTile({20, 9, 7}), 1102) && !hasItemId(h.map.getTile({20, 10, 7}), 2100),
           "ForceActiveBrushUnderneath must let dirt border over active grass");
@@ -306,7 +307,7 @@ void testWavyOrganicFeathering() {
     auto *g = makeGroundBrush(h.reg, "f_ground", 500, 10, 5100, true);
     auto &exp = h.settings.getMutableExperimentalAutoborder();
     exp.enable_edge_feathering = true; exp.edge_feathering_strength = 0.65f; exp.edge_feathering_scale = 2;
-    h.ctrl.setBrush(g);
+    ::TestHarness::setTestBrush(h.ctrl, g);
 
     h.preview.rerollSeed(); const auto s1 = h.preview.getCurrentSeed();
     h.preview.rerollSeed(); const auto s2 = h.preview.getCurrentSeed();
@@ -364,7 +365,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
     auto &exp = h.settings.getMutableExperimentalAutoborder();
     exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f;
     exp.edge_feathering_auto_reroll = true;
-    h.ctrl.setBrush(g); h.preview.rerollSeed();
+    ::TestHarness::setTestBrush(h.ctrl, g); h.preview.rerollSeed();
 
     const auto s0 = h.preview.getCurrentSeed();
     require(h.ctrl.applyBrush({12, 12, 7}), "feathering click commit failed");
@@ -393,7 +394,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
   {
     TestHarness h(48, 2);
     auto *g = makeGroundBrush(h.reg, "inact_g", 500, 10, 5100, true);
-    h.ctrl.setBrush(g);
+    ::TestHarness::setTestBrush(h.ctrl, g);
     require(!h.ctrl.isSeedSteppingActive() && !h.ctrl.canStepPreviewSeedBack() &&
                 !h.ctrl.stepPreviewSeed(1) && !h.ctrl.stepPreviewSeed(-1),
             "stepPreviewSeed/canStepPreviewSeedBack must return false when inactive");
@@ -406,7 +407,7 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
     auto &exp = h.settings.getMutableExperimentalAutoborder();
     if (borderArt) { exp.setBorderArtEnabled(true); exp.border_art_auto_reroll = false; }
     else { exp.setEdgeFeatheringEnabled(true); exp.edge_feathering_strength = 0.65f; exp.edge_feathering_auto_reroll = false; }
-    h.ctrl.setBrush(g);
+    ::TestHarness::setTestBrush(h.ctrl, g);
 
     require(h.ctrl.isSeedSteppingActive() && !h.preview.canStepSeedBack() &&
                 !h.ctrl.canStepPreviewSeedBack() && !h.preview.stepSeedHistory(-1) &&
