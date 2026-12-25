@@ -102,7 +102,7 @@ inline constexpr int MAX_SPAWN_TIME = 86400;
 inline constexpr int DEFAULT_SPAWN_TIME = 60;
 inline constexpr int MIN_CREATURE_WEIGHT = 0;
 inline constexpr int MAX_CREATURE_WEIGHT = 100000;
-inline constexpr int DEFAULT_CREATURE_WEIGHT = 100;
+inline constexpr int DEFAULT_CREATURE_WEIGHT = 0;
 } // namespace Spawn
 
 // ============================================================================

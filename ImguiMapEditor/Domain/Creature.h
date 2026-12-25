@@ -10,7 +10,9 @@ namespace Domain {
 
 struct CreatureAlternative {
   std::string name;
-  uint32_t weight = 100;
+  uint32_t weight = 0;
+  int32_t spawn_time = 60;
+  int32_t direction = 2;
 
   bool operator==(const CreatureAlternative &) const = default;
 };
@@ -24,7 +26,7 @@ struct Creature {
   int32_t spawn_time = 60; // Respawn time in seconds
   int32_t direction = 2;   // 0=North, 1=East, 2=South, 3=West (default: South)
   bool is_npc = false;
-  uint32_t weight = 100;
+  uint32_t weight = 0;
   std::vector<CreatureAlternative> alternatives;
   Outfit outfit;
 
@@ -51,11 +53,43 @@ struct Creature {
   void select() const { selected = true; }
   void deselect() const { selected = false; }
 
+  // ABA-proof per-tile monotonic identity (0 when unstamped/copied)
+  [[nodiscard]] uint64_t getInstanceId() const noexcept { return instance_id_; }
+  void setInstanceId(uint64_t id) noexcept { instance_id_ = id; }
+
   Creature() = default;
+  Creature(const Creature &other)
+      : name(other.name), spawn_time(other.spawn_time),
+        direction(other.direction), is_npc(other.is_npc),
+        weight(other.weight), alternatives(other.alternatives),
+        outfit(other.outfit), x(other.x), y(other.y), z(other.z),
+        selected(other.selected), instance_id_(0) {}
+  Creature &operator=(const Creature &other) {
+    if (this != &other) {
+      name = other.name;
+      spawn_time = other.spawn_time;
+      direction = other.direction;
+      is_npc = other.is_npc;
+      weight = other.weight;
+      alternatives = other.alternatives;
+      outfit = other.outfit;
+      x = other.x;
+      y = other.y;
+      z = other.z;
+      selected = other.selected;
+      instance_id_ = 0;
+    }
+    return *this;
+  }
+  Creature(Creature &&) noexcept = default;
+  Creature &operator=(Creature &&) noexcept = default;
 
   explicit Creature(const std::string &creature_name, int32_t time = 60,
                     int32_t dir = 2, bool npc = false)
       : name(creature_name), spawn_time(time), direction(dir), is_npc(npc) {}
+
+private:
+  uint64_t instance_id_ = 0;
 };
 
 } // namespace Domain

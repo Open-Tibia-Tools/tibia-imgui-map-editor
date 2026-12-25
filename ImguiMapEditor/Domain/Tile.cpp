@@ -4,6 +4,7 @@
 #include "OpaqueTileData.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Domain {
@@ -21,6 +22,38 @@ TileExtraData &Tile::ensureExtra() {
     extra_ = std::make_unique<TileExtraData>();
   }
   return *extra_;
+}
+
+void Tile::stampItemTree(Item &item) {
+  item.setInstanceId(allocateEntityInstanceId());
+  if (!item.isContainer()) {
+    return;
+  }
+  for (auto &child : item.getContainerItems()) {
+    if (child) {
+      stampItemTree(*child);
+    }
+  }
+}
+
+void Tile::assignEntityEpoch(uint32_t epoch) {
+  next_entity_token_ = (static_cast<uint64_t>(epoch) << 32) | 1ULL;
+  if (has_ground_) {
+    stampItemTree(ground_);
+  }
+  for (auto &item : items_) {
+    if (item) {
+      stampItemTree(*item);
+    }
+  }
+  if (extra_) {
+    if (extra_->spawn) {
+      extra_->spawn->setInstanceId(allocateEntityInstanceId());
+    }
+    if (extra_->creature) {
+      extra_->creature->setInstanceId(allocateEntityInstanceId());
+    }
+  }
 }
 
 void Tile::setGroundBrushId(Brushes::BrushId brushId) {
@@ -211,6 +244,7 @@ void Tile::setGround(std::unique_ptr<Item> item) {
   if (item) {
     ground_ = std::move(*item);
     has_ground_ = true;
+    stampItemTree(ground_);
   } else {
     ground_ = Item();
     has_ground_ = false;
@@ -229,6 +263,8 @@ void Tile::emplaceGround(uint32_t server_id, const ItemType *type,
     ground_.setClientId(type->client_id);
   }
   has_ground_ = true;
+  stampItemTree(ground_);
+  setGroundBrushId(ground_.getOwnerBrushId());
   if (mark_dirty) markDirty();
 }
 
@@ -260,6 +296,7 @@ void Tile::addItem(std::unique_ptr<Item> item) {
   if (type && type->isGround()) {
     ground_ = std::move(*item);
     has_ground_ = true;
+    stampItemTree(ground_);
     setGroundBrushId(ground_.getOwnerBrushId());
     markDirty();
     return;
@@ -272,6 +309,7 @@ void Tile::addStackedItem(std::unique_ptr<Item> item) {
   if (!item)
     return;
 
+  stampItemTree(*item);
   const ItemType *type = item->getType();
   if (type && type->isOnBottom()) {
     auto it = items_.begin();
@@ -296,6 +334,7 @@ void Tile::addBorderItem(std::unique_ptr<Item> item) {
   if (!item)
     return;
 
+  stampItemTree(*item);
   const ItemType *type = item->getType();
   if (type && type->isOnTop()) {
     items_.push_back(std::move(item));
@@ -323,6 +362,7 @@ void Tile::insertItem(size_t index, std::unique_ptr<Item> item) {
   if (!item) {
     return;
   }
+  stampItemTree(*item);
   if (index >= items_.size()) {
     items_.push_back(std::move(item));
   } else {
@@ -357,8 +397,20 @@ void Tile::swapItems(size_t index1, size_t index2) {
 void Tile::addItemDirect(std::unique_ptr<Item> item) {
   if (!item)
     return;
+  stampItemTree(*item);
   items_.push_back(std::move(item));
   markDirty();
+}
+
+Item *Tile::addContainerItem(Item &container, std::unique_ptr<Item> child) {
+  if (!child) {
+    return nullptr;
+  }
+  stampItemTree(*child);
+  Item *raw = child.get();
+  container.addContainerItem(std::move(child));
+  markDirty();
+  return raw;
 }
 
 void Tile::removeFlag(TileFlag flag) {

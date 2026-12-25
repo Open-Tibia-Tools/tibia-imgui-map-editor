@@ -3,6 +3,7 @@
 #include <limits>
 #include <ranges>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Domain {
@@ -17,8 +18,14 @@ Tile *ChunkedMap::getTile(const Position &pos) const {
 
 Tile *ChunkedMap::getOrCreateTile(int32_t x, int32_t y, int16_t z) {
   if (z < FLOOR_MIN || z > FLOOR_MAX) return nullptr;
+  if (Tile *existing = floors_[z].getTile(x, y)) {
+    return existing;
+  }
   Tile *tile = floors_[z].getOrCreateTile(x, y);
-  if (tile) tile->setPosition(Position(x, y, z));
+  if (tile) {
+    tile->setPosition(Position(x, y, z));
+    tile->assignEntityEpoch(allocateTileEpoch());
+  }
   return tile;
 }
 
@@ -29,13 +36,23 @@ Tile *ChunkedMap::getOrCreateTile(const Position &pos) {
 void ChunkedMap::insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                                     std::unique_ptr<Chunk> chunk) {
   if (z < FLOOR_MIN || z > FLOOR_MAX) return;
+  if (chunk) {
+    chunk->forEachTileMutable([this](Tile *tile) {
+      if (tile) {
+        tile->assignEntityEpoch(allocateTileEpoch());
+      }
+    });
+  }
   floors_[z].insertOrMergeChunk(chunk_x, chunk_y, std::move(chunk));
 }
 
 void ChunkedMap::setTile(int32_t x, int32_t y, int16_t z,
                          std::unique_ptr<Tile> tile) {
   if (z < FLOOR_MIN || z > FLOOR_MAX) return;
-  if (tile) tile->setPosition(Position(x, y, z));
+  if (tile) {
+    tile->setPosition(Position(x, y, z));
+    tile->assignEntityEpoch(allocateTileEpoch());
+  }
   floors_[z].setTile(x, y, std::move(tile));
 }
 
@@ -64,30 +81,6 @@ void ChunkedMap::getVisibleChunks(int32_t min_x, int32_t min_y, int32_t max_x,
 
 const Chunk *ChunkedMap::getChunk(int32_t chunk_x, int32_t chunk_y, int16_t z) const {
   return (z < FLOOR_MIN || z > FLOOR_MAX) ? nullptr : floors_[z].getChunk(chunk_x, chunk_y);
-}
-
-void ChunkedMap::notifySpawnChange(const Position &pos, bool added) {
-  if (pos.z < FLOOR_MIN || pos.z > FLOOR_MAX)
-    return;
-
-  Tile *tile = getTile(pos);
-  if (!tile)
-    return; // Should not happen for added=true
-
-  // We can access the chunk via the floor
-  int32_t chunk_x = pos.x / Chunk::SIZE;
-  int32_t chunk_y = pos.y / Chunk::SIZE;
-
-  // Handle negative coords for chunk index
-  if (pos.x < 0 && (pos.x % Chunk::SIZE) != 0)
-    chunk_x--;
-  if (pos.y < 0 && (pos.y % Chunk::SIZE) != 0)
-    chunk_y--;
-
-  Chunk *chunk = floors_[pos.z].getChunk(chunk_x, chunk_y);
-  if (chunk) {
-    chunk->updateSpawnCount(added ? 1 : -1);
-  }
 }
 
 size_t ChunkedMap::getTileCount() const {

@@ -52,7 +52,6 @@ inline constexpr const char* FLOOR_UP   = "FLOOR_UP";
 inline constexpr const char* FLOOR_DOWN = "FLOOR_DOWN";
 
 // Selection
-inline constexpr const char* SELECT_ALL = "SELECT_ALL";
 inline constexpr const char* DESELECT   = "DESELECT";
 
 // Search
@@ -63,7 +62,7 @@ inline constexpr const char* ADVANCED_SEARCH = "ADVANCED_SEARCH";
 inline constexpr const char* EDIT_TOWNS     = "EDIT_TOWNS";
 inline constexpr const char* MAP_PROPERTIES = "MAP_PROPERTIES";
 
-// Palette & Phase 2.0 overlay actions
+// Palette & overlay actions
 inline constexpr const char* PALETTE_HOUSE        = "PALETTE_HOUSE";
 inline constexpr const char* PALETTE_WAYPOINT     = "PALETTE_WAYPOINT";
 inline constexpr const char* PALETTE_TOWN         = "PALETTE_TOWN";

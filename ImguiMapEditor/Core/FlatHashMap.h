@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -100,6 +101,18 @@ public:
   }
 
   bool contains(const Key &key) const noexcept { return find(key) != nullptr; }
+
+  [[nodiscard]] std::optional<Key> firstKey() const noexcept {
+    if (size_ == 0) {
+      return std::nullopt;
+    }
+    for (const auto &s : slots_) {
+      if (s.occupied) {
+        return s.key;
+      }
+    }
+    return std::nullopt;
+  }
 
   template <typename... Args>
   std::pair<Value *, bool> tryEmplace(const Key &key, Args &&...args) {

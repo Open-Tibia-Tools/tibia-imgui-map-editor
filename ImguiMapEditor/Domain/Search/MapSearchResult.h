@@ -11,6 +11,7 @@ struct MapSearchResult {
     Position position;
     uint16_t item_id = 0;           // 0 if creature
     std::string creature_name;      // empty if item
+    bool creature_is_npc = false;
     std::string display_name;       // formatted name for display (item/creature name)
     std::string info_line;          // supplementary info (UID:, AID:, Text:, Container, ID)
     bool is_in_container = false;   // true if found inside a container

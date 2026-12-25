@@ -1,6 +1,7 @@
 #include "Item.h"
 #include "ItemType.h"
 #include "Position.h"
+#include <utility>
 namespace MapEditor {
 namespace Domain {
 
@@ -27,6 +28,7 @@ Item& Item::operator=(const Item& other) {
     if (this != &other) {
         server_id_ = other.server_id_;
         client_id_ = other.client_id_;
+        instance_id_ = 0;
         type_ = other.type_;
         data_ = other.data_;
         owner_brush_id_ = other.owner_brush_id_;
@@ -118,6 +120,14 @@ void Item::setTeleportDestination(const Position& dest) {
     ensureExtended();
     data_.has_teleport = 1;
     extended_->teleport_dest = dest;
+}
+
+void Item::clearTeleportDestination() {
+    data_.has_teleport = 0;
+    if (extended_) {
+        extended_->teleport_dest.reset();
+        releaseExtendedIfEmpty();
+    }
 }
 
 uint32_t Item::getDepotId() const {

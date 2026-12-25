@@ -1,25 +1,12 @@
 #include "CanaryZoneStore.h"
 #include "../ChunkedMap.h"
 #include "../Tile.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <unordered_set>
 
 namespace MapEditor::Domain {
-
-namespace {
-
-std::string toLowerAscii(std::string_view input) {
-  std::string out;
-  out.reserve(input.size());
-  for (unsigned char c : input) {
-    out.push_back(static_cast<char>(std::tolower(c)));
-  }
-  return out;
-}
-
-} // namespace
 
 void CanaryZoneDelta::applyUndo(IZoneStore &store) const {
   if (store.systemId() != ZoneSystems::kCanary) {
@@ -145,9 +132,9 @@ std::string CanaryZoneStore::getZoneName(uint16_t id) const {
 }
 
 uint16_t CanaryZoneStore::findZoneIdByName(std::string_view name) const {
-  const std::string target = toLowerAscii(name);
+  const std::string target = Utils::toLowerAscii(name);
   for (const auto &[id, zone_name] : zones_) {
-    if (toLowerAscii(zone_name) == target) {
+    if (Utils::toLowerAscii(zone_name) == target) {
       return id;
     }
   }

@@ -257,6 +257,8 @@ void TileSnapshot::serializeTile(const Tile* tile) {
         for (const auto& alt : creature->alternatives) {
             writeString(data_, alt.name);
             write(data_, alt.weight);
+            write(data_, alt.spawn_time);
+            write(data_, alt.direction);
         }
         write(data_, creature->outfit.lookType);
         write(data_, creature->outfit.lookItem);
@@ -313,7 +315,7 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     // House ID
     uint32_t house_id = read<uint32_t>(ptr);
     tile->setHouseId(house_id);
-    tile->setGroundBrushId(read<Brushes::BrushId>(ptr));
+    const auto savedGroundBrushId = read<Brushes::BrushId>(ptr);
     tile->setOptionalBorderBrushId(read<Brushes::BrushId>(ptr));
     tile->setSpawnBrushId(read<Brushes::BrushId>(ptr));
     tile->setCreatureBrushId(read<Brushes::BrushId>(ptr));
@@ -339,6 +341,7 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     if (has_ground) {
         tile->setGround(deserializeItem(ptr));
     }
+    tile->setGroundBrushId(savedGroundBrushId);
     
     // Stacked items - use addItemDirect to preserve exact order (no sorting)
     uint16_t item_count = read<uint16_t>(ptr);
@@ -371,7 +374,10 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
         for (uint16_t i = 0; i < alt_count; ++i) {
             std::string alt_name = readString(ptr);
             uint32_t alt_weight = read<uint32_t>(ptr);
-            creature->alternatives.push_back(CreatureAlternative{std::move(alt_name), alt_weight});
+            int32_t alt_spawn_time = read<int32_t>(ptr);
+            int32_t alt_direction = read<int32_t>(ptr);
+            creature->alternatives.push_back(CreatureAlternative{
+                std::move(alt_name), alt_weight, alt_spawn_time, alt_direction});
         }
         creature->outfit.lookType = read<uint16_t>(ptr);
         creature->outfit.lookItem = read<uint16_t>(ptr);

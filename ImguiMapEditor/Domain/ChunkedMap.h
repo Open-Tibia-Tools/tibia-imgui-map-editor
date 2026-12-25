@@ -147,15 +147,6 @@ public:
   void clear();
 
 private:
-  struct ChunkKeyHash {
-    size_t operator()(uint64_t k) const noexcept {
-      k += 0x9e3779b97f4a7c15ULL;
-      k = (k ^ (k >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      k = (k ^ (k >> 27)) * 0x94d049bb133111ebULL;
-      return static_cast<size_t>(k ^ (k >> 31));
-    }
-  };
-
   static uint64_t chunkKey(int32_t chunk_x, int32_t chunk_y) {
     return (static_cast<uint64_t>(static_cast<uint32_t>(chunk_x)) << 32) |
            static_cast<uint64_t>(static_cast<uint32_t>(chunk_y));
@@ -209,8 +200,6 @@ public:
 
   void insertOrMergeChunk(int32_t chunk_x, int32_t chunk_y, int16_t z,
                           std::unique_ptr<Chunk> chunk);
-
-  void notifySpawnChange(const Position &pos, bool added);
 
   // ========== Iteration ==========
 
@@ -418,9 +407,16 @@ public:
   const Waypoint *getWaypointByName(const std::string &name) const;
 
 private:
+  [[nodiscard]] uint32_t allocateTileEpoch() noexcept {
+    if (next_tile_epoch_ == 0) {
+      next_tile_epoch_ = 1;
+    }
+    return next_tile_epoch_++;
+  }
   void rebuildWaypointLookup();
 
   std::array<ChunkedFloor, FLOOR_COUNT> floors_;
+  uint32_t next_tile_epoch_ = 1;
 
   uint16_t width_ = 0;
   uint16_t height_ = 0;

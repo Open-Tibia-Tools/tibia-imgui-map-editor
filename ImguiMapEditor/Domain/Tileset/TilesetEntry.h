@@ -1,12 +1,8 @@
 #pragma once
 
+#include "Core/BrushHandle.h"
 #include <string>
 #include <variant>
-
-namespace MapEditor::Brushes {
-class IBrush;
-}
-
 
 namespace MapEditor::Domain::Tileset {
 
@@ -27,7 +23,7 @@ struct TilesetSeparator {
  * - A brush (item/terrain/creature/etc.)
  * - A separator (visual divider with optional name)
  */
-using TilesetEntry = std::variant<Brushes::IBrush *, TilesetSeparator>;
+using TilesetEntry = std::variant<Core::BrushPtr, TilesetSeparator>;
 
 /**
  * Helper functions for working with TilesetEntry
@@ -37,11 +33,11 @@ inline bool isSeparator(const TilesetEntry &entry) {
 }
 
 inline bool isBrush(const TilesetEntry &entry) {
-  return std::holds_alternative<Brushes::IBrush *>(entry);
+  return std::holds_alternative<Core::BrushPtr>(entry);
 }
 
-inline Brushes::IBrush *getBrush(const TilesetEntry &entry) {
-  return std::get<Brushes::IBrush *>(entry);
+inline Core::BrushPtr getBrush(const TilesetEntry &entry) {
+  return std::get<Core::BrushPtr>(entry);
 }
 
 inline const TilesetSeparator &getSeparator(const TilesetEntry &entry) {

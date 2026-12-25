@@ -143,6 +143,7 @@ public:
   void addBorderItem(std::unique_ptr<Item> item);
   void insertItem(size_t index, std::unique_ptr<Item> item);
   void addItemDirect(std::unique_ptr<Item> item);
+  Item *addContainerItem(Item &container, std::unique_ptr<Item> child);
   std::unique_ptr<Item> removeItem(size_t index);
   void clearItems();
   void swapItems(size_t index1, size_t index2);
@@ -281,14 +282,23 @@ public:
   void setParentChunk(Chunk *chunk) { parent_chunk_ = chunk; }
   Chunk *getParentChunk() const { return parent_chunk_; }
 
+  // Assign a fresh per-tile monotonic epoch (from ChunkedMap) and restamp all
+  // entities currently stored on this tile so ABA identity reuse is impossible.
+  void assignEntityEpoch(uint32_t epoch);
+
 private:
   TileExtraData &ensureExtra();
+  [[nodiscard]] uint64_t allocateEntityInstanceId() noexcept {
+    return next_entity_token_++;
+  }
+  void stampItemTree(Item &item);
 
   Position position_;
   TileFlag flags_ = TileFlag::None;
   bool optional_border_ = false;
   bool has_ground_ = false;
   uint32_t house_id_ = 0;
+  uint64_t next_entity_token_ = 1;
   Item ground_;
   std::vector<std::unique_ptr<Item>> items_;
   std::unique_ptr<TileExtraData> extra_;

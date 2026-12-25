@@ -86,7 +86,7 @@ struct ItemData {
  * - Flat memory layout for cache efficiency
  * - Common attributes (action_id, unique_id, count) inline
  * - Rare attributes (text, teleport) in separate allocation
- * - Total size: 48 bytes (vs 120+ bytes with old std::any system)
+ * - Compact inline layout vs legacy std::any attribute maps
  */
 class Item {
 public:
@@ -108,6 +108,9 @@ public:
     uint32_t getClientId() const { return client_id_; }
     void setServerId(uint32_t id) { server_id_ = id; }
     void setClientId(uint32_t id) { client_id_ = id; }
+
+    [[nodiscard]] uint64_t getInstanceId() const noexcept { return instance_id_; }
+    void setInstanceId(uint64_t id) noexcept { instance_id_ = id; }
     
     // ========== Common Attributes (Inline, Fast Access) ==========
     
@@ -143,6 +146,7 @@ public:
     
     const Position* getTeleportDestination() const;
     void setTeleportDestination(const Position& dest);
+    void clearTeleportDestination();
     
     uint32_t getDepotId() const;
     void setDepotId(uint32_t id);
@@ -172,9 +176,9 @@ public:
         return extended_ && !extended_->opaque_attributes.empty();
     }
 
-    // Check if non-empty extended attributes exist
+    // Check whether heap-allocated extended storage exists on this item
     [[nodiscard]] bool hasExtendedAttributes() const noexcept {
-        return hasNonEmptyExtendedAttributes();
+        return extended_ != nullptr;
     }
     
     // ========== Type Lookup ==========
@@ -251,6 +255,7 @@ private:
     
     uint32_t server_id_ = 0;
     uint32_t client_id_ = 0;
+    uint64_t instance_id_ = 0;
     
     const ItemType* type_ = nullptr;
     

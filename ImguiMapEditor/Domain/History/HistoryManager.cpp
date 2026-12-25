@@ -120,8 +120,7 @@ void HistoryManager::recordHouseBefore(ChunkedMap* map, uint32_t houseId) {
 }
 
 void HistoryManager::recordZonePositionBefore(ChunkedMap* map, const Position& pos) {
-    const Position arr[1] = {pos};
-    recordZonePositionsBefore(map, arr);
+    recordZonePositionsBefore(map, std::span{&pos, 1});
 }
 
 void HistoryManager::recordZonePositionsBefore(ChunkedMap* map, std::span<const Position> positions) {
@@ -157,24 +156,20 @@ void HistoryManager::addZoneDelta(std::unique_ptr<IZoneDelta> delta) {
     pending_zone_deltas_.push_back(std::move(delta));
 }
 
-void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection) {
-    if (!operation_active_) {
-        spdlog::warn("[History] endOperation called without active operation");
-        return;
-    }
-    
-    // Create history entry
+std::unique_ptr<HistoryEntry> HistoryManager::buildPendingEntry(
+    ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection) {
     auto entry = std::make_unique<HistoryEntry>(current_description_, current_type_);
     entry->reserveTiles(before_states_.size());
-    
-    // Add BEFORE and AFTER tile snapshots only if they changed
-    for (auto& [pos, before_snapshot] : before_states_) {
-        const Tile* current_tile = map->getTile(pos);
-        TileSnapshot after_snapshot = TileSnapshot::capture(current_tile, pos);
-        
-        if (before_snapshot.data() != after_snapshot.data()) {
-            entry->addBeforeSnapshot(std::move(before_snapshot));
-            entry->addAfterSnapshot(std::move(after_snapshot));
+
+    if (map) {
+        for (auto& [pos, before_snapshot] : before_states_) {
+            const Tile* current_tile = map->getTile(pos);
+            TileSnapshot after_snapshot = TileSnapshot::capture(current_tile, pos);
+
+            if (before_snapshot.data() != after_snapshot.data()) {
+                entry->addBeforeSnapshot(std::move(before_snapshot));
+                entry->addAfterSnapshot(std::move(after_snapshot));
+            }
         }
     }
 
@@ -214,7 +209,7 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
             entry->addHouseLifecycleDelta(std::move(delta));
         }
     }
-    
+
     if (recording_zone_store_) {
         if (map && map->getZoneStore() == recording_zone_store_) {
             if (auto delta = recording_zone_store_->finishHistoryRecording()) {
@@ -230,83 +225,68 @@ void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshot
     }
     pending_zone_deltas_.clear();
 
-    // Add selection snapshots if captured
     if (selection_before_.has_value()) {
         entry->setSelectionBefore(*selection_before_);
         if (selection) {
             entry->setSelectionAfter(selection->createSnapshot());
         }
     }
-    
-    // Check if we actually recorded any changes
-    if (!entry->hasChanges() && !entry->hasSelectionChange()) {
-        // No actual changes occurred (all recorded tiles were identical)
-        operation_active_ = false;
-        before_states_.clear();
-        before_waypoints_.clear();
-        before_towns_.clear();
-        before_house_exits_.clear();
-        before_houses_.clear();
-        selection_before_.reset();
-        return;
-    }
-    
-    // Push to buffer
-    buffer_.push(std::move(entry));
-    
-    // Reset state
-    operation_active_ = false;
-    before_states_.clear();
-    before_waypoints_.clear();
-    before_towns_.clear();
-    before_house_exits_.clear();
-    before_houses_.clear();
-    recording_zone_store_ = nullptr;
-    pending_zone_deltas_.clear();
-    selection_before_.reset();
-    
-    spdlog::debug("[History] End operation: {}", current_description_);
+
+    return entry;
 }
 
-void HistoryManager::cancelOperation() {
+void HistoryManager::clearPendingOperationState() {
     if (recording_zone_store_) {
         recording_zone_store_->cancelHistoryRecording();
         recording_zone_store_ = nullptr;
     }
-    pending_zone_deltas_.clear();
     operation_active_ = false;
     before_states_.clear();
     before_waypoints_.clear();
     before_towns_.clear();
     before_house_exits_.clear();
     before_houses_.clear();
-    recording_zone_store_ = nullptr;
     pending_zone_deltas_.clear();
     selection_before_.reset();
+}
+
+void HistoryManager::endOperation(ChunkedMap* map, Selection::ISelectionSnapshotProvider* selection) {
+    if (!operation_active_) {
+        spdlog::warn("[History] endOperation called without active operation");
+        return;
+    }
+
+    auto entry = buildPendingEntry(map, selection);
+    clearPendingOperationState();
+
+    if (!entry->hasChanges() && !entry->hasSelectionChange()) {
+        return;
+    }
+
+    buffer_.push(std::move(entry));
+    spdlog::debug("[History] End operation: {}", current_description_);
+}
+
+void HistoryManager::cancelOperation() {
+    clearPendingOperationState();
     spdlog::debug("[History] Operation canceled");
 }
 
-void HistoryManager::recordSingleTileChange(
-    ChunkedMap* map,
-    const Position& pos,
-    const std::string& description,
-    ActionType type
-) {
-    // Capture BEFORE
-    const Tile* before_tile = map->getTile(pos);
-    TileSnapshot before_snapshot = TileSnapshot::capture(before_tile, pos);
-    
-    // Note: Caller modifies tile between this call and next
-    // This is a convenience for single-tile atomic changes
-    // For proper use, caller should:
-    // 1. Call beginOperation
-    // 2. Call recordTileBefore
-    // 3. Make changes
-    // 4. Call endOperation
-    
-    // For now, this just sets up for a follow-up call
-    beginOperation(description, type);
-    before_states_[pos] = std::move(before_snapshot);
+void HistoryManager::rollbackOperation(ChunkedMap* map,
+                                       const ItemDefinitionStore* itemStore,
+                                       std::vector<Position>* restoredPositions) {
+    if (!operation_active_) {
+        return;
+    }
+    auto entry = buildPendingEntry(map, nullptr);
+    clearPendingOperationState();
+    if (map && entry && entry->hasChanges()) {
+        if (restoredPositions) {
+            *restoredPositions = entry->getAffectedPositions();
+        }
+        entry->undo(map, itemStore, nullptr);
+    }
+    spdlog::debug("[History] Operation rolled back");
 }
 
 std::string HistoryManager::undo(ChunkedMap* map, const ItemDefinitionStore* itemStore,

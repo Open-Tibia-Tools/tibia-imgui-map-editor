@@ -75,26 +75,19 @@ public:
      * Cancel current operation without pushing to history.
      */
     void cancelOperation();
+
+    /**
+     * Roll back all changes recorded in the active operation onto `map` and
+     * discard the pending operation without pushing onto the undo stack.
+     */
+    void rollbackOperation(ChunkedMap* map,
+                           const ItemDefinitionStore* itemStore = nullptr,
+                           std::vector<Position>* restoredPositions = nullptr);
     
     /**
      * Check if operation is in progress.
      */
     bool isOperationActive() const { return operation_active_; }
-    
-    // ========================
-    // Single-Tile Convenience
-    // ========================
-    
-    /**
-     * Record and commit a single-tile change.
-     * Captures BEFORE, applies change, captures AFTER, pushes to history.
-     */
-    void recordSingleTileChange(
-        ChunkedMap* map,
-        const Position& pos,
-        const std::string& description,
-        ActionType type = ActionType::Other
-    );
     
     // ========================
     // Undo/Redo API
@@ -139,6 +132,11 @@ public:
     void clear() { buffer_.clear(); }
     
 private:
+    std::unique_ptr<HistoryEntry>
+    buildPendingEntry(ChunkedMap* map,
+                      Selection::ISelectionSnapshotProvider* selection);
+    void clearPendingOperationState();
+
     // Hash for Position in unordered_map
     struct PositionHash {
         size_t operator()(const Position& p) const {

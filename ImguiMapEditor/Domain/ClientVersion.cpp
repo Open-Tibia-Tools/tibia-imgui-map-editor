@@ -1,6 +1,6 @@
 #include "ClientVersion.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <fstream>
 #include <string_view>
 #include <system_error>
@@ -10,35 +10,34 @@ namespace Domain {
 
 namespace {
 
-std::string toLowerCopy(std::string value) {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return value;
-}
-
 bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::exists(p, ec) &&
          !std::filesystem::is_directory(p, ec);
 }
 
+bool isCatalogJsonPath(const std::filesystem::path &p) {
+  if (p.empty()) return false;
+  return Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(p.filename()),
+                                      "catalog-content.json") ||
+         Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(p.extension()),
+                                      ".json");
+}
+
 bool isCatalogJsonSubpath(const std::string &file_or_path) {
-  if (file_or_path.empty()) return false;
-  const std::filesystem::path p(file_or_path);
-  return toLowerCopy(p.filename().string()) == "catalog-content.json" ||
-         toLowerCopy(p.extension().string()) == ".json";
+  return !file_or_path.empty() &&
+         isCatalogJsonPath(Utils::toUtf8Path(file_or_path));
 }
 
 bool isAppearancesDatFilename(const std::filesystem::path &p) {
-  const std::string lower = toLowerCopy(p.filename().string());
+  const std::string lower = Utils::toLowerAscii(Utils::fromUtf8Path(p.filename()));
   return (lower.starts_with("appearances-") || lower == "appearances.dat") &&
          lower.ends_with(".dat");
 }
 
 bool isSafeRelativeSubpath(const std::string &rel) {
   if (rel.empty()) return false;
-  const std::filesystem::path p(rel);
+  const std::filesystem::path p = Utils::toUtf8Path(rel);
   if (p.is_absolute()) return false;
   for (const auto &part : p) {
     if (part == "..") return false;
@@ -72,8 +71,7 @@ bool readJsonString(std::string_view text, size_t &pos, std::string &out) {
 }
 
 void skipJsonWhitespace(std::string_view text, size_t &pos) {
-  while (pos < text.size() &&
-         std::isspace(static_cast<unsigned char>(text[pos])) != 0) {
+  while (pos < text.size() && Utils::isAsciiSpace(text[pos])) {
     ++pos;
   }
 }
@@ -168,16 +166,15 @@ std::optional<std::string> extractAppearancesFilenameFromCatalog(
       if (pos < sv.size() && sv[pos] == '"') {
         std::string val;
         if (readJsonString(sv, pos, val)) {
-          const std::string lower_key = toLowerCopy(key);
-          if (lower_key == "type") entry_type = std::move(val);
-          else if (lower_key == "file") entry_file = std::move(val);
+          if (Utils::equalsIgnoreCaseAscii(key, "type")) entry_type = std::move(val);
+          else if (Utils::equalsIgnoreCaseAscii(key, "file")) entry_file = std::move(val);
         }
       } else {
         skipJsonValue(sv, pos);
       }
     }
 
-    if (toLowerCopy(entry_type) == "appearances" &&
+    if (Utils::equalsIgnoreCaseAscii(entry_type, "appearances") &&
         isSafeRelativeSubpath(entry_file)) {
       return entry_file;
     }
@@ -242,7 +239,8 @@ std::filesystem::path ClientVersion::getItemMetadataPath(
     if (!source_override.has_value() || *source_override == data_source_) {
       return custom;
     }
-    const std::string ext = toLowerCopy(custom.extension().string());
+    const std::string ext =
+        Utils::toLowerAscii(Utils::fromUtf8Path(custom.extension()));
     const bool wants_srv = (effective_source == ItemDataSource::SRV);
     if ((wants_srv && ext == ".srv") || (!wants_srv && ext == ".otb")) {
       return custom;
@@ -271,7 +269,7 @@ std::filesystem::path ClientVersion::getItemMetadataPath(
 std::filesystem::path ClientVersion::resolveClientSubpath(
     const std::string &file_or_path) const {
   if (file_or_path.empty()) return {};
-  std::filesystem::path p(file_or_path);
+  std::filesystem::path p = Utils::toUtf8Path(file_or_path);
   return (p.is_absolute() || client_path_.empty()) ? p : (client_path_ / p);
 }
 
@@ -345,7 +343,9 @@ std::filesystem::path ClientVersion::getAppearancesPath() const {
   // Fallback when catalog-content.json does not declare an appearances entry
   if (!metadata_file_.empty()) {
     const auto meta = getDatPath();
-    if (!meta.empty() && toLowerCopy(meta.extension().string()) == ".dat" &&
+    if (!meta.empty() &&
+        Utils::equalsIgnoreCaseAscii(Utils::fromUtf8Path(meta.extension()),
+                                     ".dat") &&
         isRegularFile(meta)) {
       return meta;
     }
@@ -385,7 +385,7 @@ bool ClientVersion::hasValidPaths() const {
 bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const {
   if (data_source_ == ItemDataSource::Protobuf) {
     const auto catalog = getCatalogPath();
-    if (catalog.empty() || !isCatalogJsonSubpath(catalog.string()) ||
+    if (catalog.empty() || !isCatalogJsonPath(catalog) ||
         !isRegularFile(catalog)) {
       return false;
     }
@@ -407,10 +407,11 @@ bool ClientVersion::validateFiles(const std::filesystem::path &data_root) const 
     std::error_code ec;
     const std::filesystem::path base =
         data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
-    const std::string filename =
+    const std::filesystem::path filename =
         path.empty()
-            ? ((data_source_ == ItemDataSource::SRV) ? "items.srv" : "items.otb")
-            : path.filename().string();
+            ? std::filesystem::path(
+                  (data_source_ == ItemDataSource::SRV) ? "items.srv" : "items.otb")
+            : path.filename();
     return isRegularFile(base / filename);
   }
   case ItemDataSource::DAT:

@@ -60,6 +60,16 @@ public:
     return brushes;
   }
 
+  [[nodiscard]] bool containsBrush(const IBrush *brush) const {
+    if (!brush) {
+      return false;
+    }
+    return std::any_of(entries_.begin(), entries_.end(),
+                       [brush](const TilesetEntry &entry) {
+                         return isBrush(entry) && getBrush(entry) == brush;
+                       });
+  }
+
   // ===== Entry Manipulation =====
 
   void addBrush(IBrush *brush) {

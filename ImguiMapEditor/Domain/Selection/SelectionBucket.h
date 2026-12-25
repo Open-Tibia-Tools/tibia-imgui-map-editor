@@ -4,6 +4,7 @@
 #include "SelectionEntry.h"
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace MapEditor::Domain::Selection {
@@ -141,6 +142,9 @@ public:
   std::vector<SelectionEntry> getEntriesAt(const Position &pos) const;
   std::vector<SelectionEntry> getAllEntries() const;
   std::vector<Position> getPositions() const;
+  [[nodiscard]] std::optional<Position> firstPosition() const noexcept {
+    return position_index_.firstKey();
+  }
   std::vector<SelectionEntry> getEntriesOnFloor(int16_t floor) const;
   std::vector<Position> getPositionsOnFloor(int16_t floor) const;
 

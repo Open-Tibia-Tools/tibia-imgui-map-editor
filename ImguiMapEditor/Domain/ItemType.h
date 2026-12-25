@@ -5,12 +5,6 @@
 #include <vector>
 
 namespace MapEditor {
-namespace Rendering {
-struct AtlasRegion;
-}
-} // namespace MapEditor
-
-namespace MapEditor {
 namespace Domain {
 
 /**
@@ -303,9 +297,6 @@ public:
   // Track if XML was merged
   bool xml_loaded = false;
   bool locked_door = false;
-
-  // PERFORMANCE: Cached first sprite region
-  const MapEditor::Rendering::AtlasRegion *cached_sprite_region = nullptr;
 
   // Helper methods over the final resolved item definition.
   bool hasFlag(ItemFlag flag) const { return Domain::hasFlag(flags, flag); }
