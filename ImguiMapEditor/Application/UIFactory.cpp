@@ -210,6 +210,10 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
   components.main_window->setClipboardService(
       components.clipboard_service.get());
   components.main_window->setNotificationSink(&ctx.notification_sink);
+  components.main_window->setIconTextureCache(
+      components.icon_texture_cache.get());
+  components.main_window->setTechnicalItemRegistry(ctx.technical_items);
+  components.main_window->setBrushRegistry(&ctx.brush_registry);
 
   auto *search_ctrl = components.search_controller.get();
   auto *input_ctrl = components.input_controller.get();

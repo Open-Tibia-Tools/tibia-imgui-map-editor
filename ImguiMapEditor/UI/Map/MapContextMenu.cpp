@@ -7,40 +7,40 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
-#include "Domain/ItemType.h"
-#include "Domain/Selection/SelectionEntry.h"
-#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClipboardService.h"
-#include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
+#include "UI/Utils/MenuIconWidgets.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <algorithm>
-#include <array>
 #include <format>
 #include <imgui.h>
-#include <optional>
-#include <ranges>
+#include <string>
 
 #include "MapContextMenuHelpers.h"
 
 namespace MapEditor::UI {
 
-
 MapContextMenu::MapContextMenu() = default;
 
-void MapContextMenu::invalidateGroundCandidatesCache() noexcept {
-  ground_candidates_.clear();
-  ground_candidates_valid_ = false;
-  ground_candidates_tile_ = nullptr;
-  ground_candidates_item_ = nullptr;
-  ground_candidates_map_rev_ = 0;
+void MapContextMenu::invalidateCandidatesCache() noexcept {
+  for (auto &group : cached_candidates_) {
+    group.clear();
+  }
+  candidates_cache_valid_ = false;
+  candidates_cache_map_ = nullptr;
+  candidates_cache_tile_ = nullptr;
+  candidates_cache_item_ = nullptr;
+  candidates_cache_sel_type_ = 0;
+  candidates_cache_map_rev_ = 0;
+  candidates_cache_map_epoch_ = 0;
+  candidates_cache_brush_epoch_ = 0;
 }
 
 void MapContextMenu::show(const Domain::Position &pos) {
   position_ = pos;
   is_open_ = true;
-  invalidateGroundCandidatesCache();
+  pressed_submenu_header_id_ = 0;
+  invalidateCandidatesCache();
   ImGui::OpenPopup("MapContextMenu");
 }
 
@@ -77,10 +77,14 @@ void MapContextMenu::render(SessionContext session,
     renderItemActions(session.document, session.history);
     renderBrushSelectionActions(session.document, session.history);
     renderTileActions(session.document, session.history);
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      pressed_submenu_header_id_ = 0;
+    }
     ImGui::EndPopup();
   } else {
     is_open_ = false;
-    invalidateGroundCandidatesCache();
+    pressed_submenu_header_id_ = 0;
+    invalidateCandidatesCache();
   }
 }
 
@@ -90,8 +94,9 @@ void MapContextMenu::renderClipboardActions(
       session.history && !session.history->getSelectionService().isEmpty();
   const bool can_paste = clipboard && clipboard->canPaste();
 
-  if (ImGui::MenuItem(ICON_FA_SCISSORS " Cut", "Ctrl+X", false,
-                      has_selection)) {
+  if (Utils::menuItemWithIcon(
+          "Cut", Utils::MenuVisualIcon::fromGlyph(ICON_FA_SCISSORS), "Ctrl+X",
+          false, has_selection)) {
     if (clipboard && session.document && session.history) {
       const size_t count = clipboard->cut(*session.document, *session.history);
       Core::notifyInfo(notification_sink_, std::format("Cut {} tiles", count),
@@ -99,7 +104,9 @@ void MapContextMenu::renderClipboardActions(
     }
   }
 
-  if (ImGui::MenuItem(ICON_FA_COPY " Copy", "Ctrl+C", false, has_selection)) {
+  if (Utils::menuItemWithIcon(
+          "Copy", Utils::MenuVisualIcon::fromGlyph(ICON_FA_COPY), "Ctrl+C",
+          false, has_selection)) {
     if (clipboard && session.document && session.history) {
       const size_t count = clipboard->copy(*session.document, *session.history);
       Core::notifyInfo(notification_sink_,
@@ -111,13 +118,17 @@ void MapContextMenu::renderClipboardActions(
                                           position_.y,
                                           static_cast<int>(position_.z));
 
-  if (ImGui::MenuItem(ICON_FA_LOCATION_DOT " Copy Position", nullptr, false,
-                      has_selection)) {
+  if (Utils::menuItemWithIcon(
+          "Copy Position",
+          Utils::MenuVisualIcon::fromGlyph(ICON_FA_LOCATION_DOT), nullptr,
+          false, has_selection)) {
     copyTextToClipboard(pos_str, "Position copied to clipboard!",
                         notification_sink_);
   }
 
-  if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, can_paste)) {
+  if (Utils::menuItemWithIcon(
+          "Paste", Utils::MenuVisualIcon::fromGlyph(ICON_FA_PASTE), "Ctrl+V",
+          false, can_paste)) {
     if (clipboard && session.paste) {
       const size_t count = clipboard->paste(*session.paste);
       Core::notifySuccess(notification_sink_,
@@ -125,7 +136,9 @@ void MapContextMenu::renderClipboardActions(
     }
   }
 
-  if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false, has_selection)) {
+  if (Utils::menuItemWithIcon(
+          "Delete", Utils::MenuVisualIcon::fromGlyph(ICON_FA_TRASH), "Del",
+          false, has_selection)) {
     if (session.history) {
       session.history->deleteSelection();
       Core::notifyWarning(notification_sink_, "Deleted selection");
@@ -135,11 +148,11 @@ void MapContextMenu::renderClipboardActions(
   if (has_selection && fill_selection_label_callback_ &&
       fill_selection_callback_) {
     const std::string fillLabel = fill_selection_label_callback_();
-    if (!fillLabel.empty()) {
-      const std::string itemLabel = std::string(ICON_FA_FILL_DRIP " ") + fillLabel;
-      if (ImGui::MenuItem(itemLabel.c_str())) {
-        fill_selection_callback_();
-      }
+    if (!fillLabel.empty() &&
+        Utils::menuItemWithIcon(
+            fillLabel.c_str(),
+            Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILL_DRIP))) {
+      fill_selection_callback_();
     }
   }
 
@@ -179,8 +192,9 @@ void MapContextMenu::renderTileActions(
 
   ImGui::Separator();
 
-  if (ImGui::MenuItem(ICON_FA_GEAR " Properties", nullptr, false,
-                      can_open_properties)) {
+  if (Utils::menuItemWithIcon(
+          "Properties", Utils::MenuVisualIcon::fromGlyph(ICON_FA_GEAR), nullptr,
+          false, can_open_properties)) {
     if (item_or_ground_selected && properties_callback_ &&
         mutable_selected_item) {
       properties_callback_(mutable_selected_item, position_);
@@ -204,8 +218,10 @@ void MapContextMenu::renderTileActions(
     ImGui::Separator();
   }
 
-  if (ImGui::MenuItem(ICON_FA_MAGNIFYING_GLASS " Browse Field",
-                      "Double Click", false, current_tile_ != nullptr)) {
+  if (Utils::menuItemWithIcon(
+          "Browse Field",
+          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS),
+          "Double Click", false, current_tile_ != nullptr)) {
     if (browse_tile_callback_) {
       browse_tile_callback_(browse_item_id);
     }

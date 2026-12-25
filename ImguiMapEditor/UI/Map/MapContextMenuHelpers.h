@@ -5,20 +5,11 @@
 #include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
-#include "Domain/Creature.h"
 #include "Domain/Item.h"
-#include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
-#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
-#include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <algorithm>
-#include <array>
 #include <imgui.h>
-#include <optional>
-#include <ranges>
 #include <string>
 #include <string_view>
 
@@ -172,9 +163,7 @@ inline const Domain::Item *getPreferredBrushItem(BrushPickMode mode,
                                           const BrushMenuContext &context) {
   switch (mode) {
   case BrushPickMode::Raw:
-    return context.active_item;
   case BrushPickMode::Ground:
-    return context.ground_item;
   case BrushPickMode::Wall:
   case BrushPickMode::WallDecoration:
   case BrushPickMode::Door:
@@ -217,7 +206,7 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
   case BrushPickMode::House:
     return context.tile->isHouseTile();
   case BrushPickMode::HouseExit:
-    return context.tile->isHouseExit();
+    return true;
   case BrushPickMode::Border:
     return !context.tile->getItems().empty();
   case BrushPickMode::Raw:

@@ -441,6 +441,7 @@ set(UI_SOURCES
     UI/Panels/Zones/CanaryZonePanelModals.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
     UI/Utils/IconTextureCache.cpp
+    UI/Utils/MenuIconWidgets.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
     UI/Helpers/BrushTooltipModel.cpp
     UI/Helpers/BrushTooltipGrids.cpp

@@ -27,8 +27,12 @@ namespace MapEditor {
 namespace AppLogic {
 class EditorSession;
 } // namespace AppLogic
+namespace Brushes {
+class BrushRegistry;
+} // namespace Brushes
 namespace Services {
 class ClipboardService;
+class TechnicalItemRegistry;
 } // namespace Services
 namespace Core {
 class INotificationSink;
@@ -88,8 +92,27 @@ public:
     context_menu_.setBrowseTileCallback(std::move(callback));
   }
 
-  void setSelectBrushCallback(UI::MapContextMenu::SelectBrushCallback callback) {
-    context_menu_.setSelectBrushCallback(std::move(callback));
+  void setGetBrushCandidatesCallback(
+      UI::MapContextMenu::GetBrushCandidatesCallback callback) {
+    context_menu_.setGetBrushCandidatesCallback(std::move(callback));
+  }
+
+  void setSelectBrushCandidateCallback(
+      UI::MapContextMenu::SelectBrushCandidateCallback callback) {
+    context_menu_.setSelectBrushCandidateCallback(std::move(callback));
+  }
+
+  void setIconTextureCache(const UI::IconTextureCache *cache) {
+    context_menu_.setIconTextureCache(cache);
+  }
+
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items) {
+    context_menu_.setTechnicalItemRegistry(tech_items);
+  }
+
+  void setBrushRegistry(const Brushes::BrushRegistry *brush_registry) {
+    context_menu_.setBrushRegistry(brush_registry);
   }
 
   void setRotateItemCallback(UI::MapContextMenu::RotateItemCallback callback) {
@@ -127,21 +150,6 @@ public:
   void setCreaturePropertiesCallback(
       UI::MapContextMenu::CreaturePropertiesCallback callback) {
     context_menu_.setCreaturePropertiesCallback(std::move(callback));
-  }
-
-  void setCanSelectBrushCallback(
-      UI::MapContextMenu::CanSelectBrushCallback callback) {
-    context_menu_.setCanSelectBrushCallback(std::move(callback));
-  }
-
-  void setGetGroundBrushCandidatesCallback(
-      UI::MapContextMenu::GetGroundBrushCandidatesCallback callback) {
-    context_menu_.setGetGroundBrushCandidatesCallback(std::move(callback));
-  }
-
-  void setSelectSpecificBrushCallback(
-      UI::MapContextMenu::SelectSpecificBrushCallback callback) {
-    context_menu_.setSelectSpecificBrushCallback(std::move(callback));
   }
 
   void setFillSelectionLabelCallback(

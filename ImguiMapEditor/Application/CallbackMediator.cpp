@@ -23,6 +23,7 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Helpers/RawItemFormatting.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
@@ -39,38 +40,6 @@
 #include <vector>
 
 namespace MapEditor {
-
-namespace {
-
-Brushes::BrushPickMode toBrushPickMode(UI::BrushPickMode mode) {
-  switch (mode) {
-  case UI::BrushPickMode::Smart: return Brushes::BrushPickMode::Smart;
-  case UI::BrushPickMode::Raw: return Brushes::BrushPickMode::Raw;
-  case UI::BrushPickMode::Ground: return Brushes::BrushPickMode::Ground;
-  case UI::BrushPickMode::Doodad: return Brushes::BrushPickMode::Doodad;
-  case UI::BrushPickMode::Collection: return Brushes::BrushPickMode::Collection;
-  case UI::BrushPickMode::Door: return Brushes::BrushPickMode::Door;
-  case UI::BrushPickMode::Wall: return Brushes::BrushPickMode::Wall;
-  case UI::BrushPickMode::WallDecoration: return Brushes::BrushPickMode::WallDecoration;
-  case UI::BrushPickMode::Carpet: return Brushes::BrushPickMode::Carpet;
-  case UI::BrushPickMode::Border: return Brushes::BrushPickMode::Border;
-  case UI::BrushPickMode::Table: return Brushes::BrushPickMode::Table;
-  case UI::BrushPickMode::Creature: return Brushes::BrushPickMode::Creature;
-  case UI::BrushPickMode::Spawn: return Brushes::BrushPickMode::Spawn;
-  case UI::BrushPickMode::House: return Brushes::BrushPickMode::House;
-  case UI::BrushPickMode::HouseExit: return Brushes::BrushPickMode::HouseExit;
-  case UI::BrushPickMode::Waypoint: return Brushes::BrushPickMode::Waypoint;
-  case UI::BrushPickMode::OptionalBorder: return Brushes::BrushPickMode::OptionalBorder;
-  case UI::BrushPickMode::ProtectionZone: return Brushes::BrushPickMode::ProtectionZone;
-  case UI::BrushPickMode::NoPvp: return Brushes::BrushPickMode::NoPvp;
-  case UI::BrushPickMode::NoLogout: return Brushes::BrushPickMode::NoLogout;
-  case UI::BrushPickMode::PvpZone: return Brushes::BrushPickMode::PvpZone;
-  }
-
-  return Brushes::BrushPickMode::Smart;
-}
-
-} // namespace
 
 void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
   if (!ctx.tab_manager || !ctx.map_operations)
@@ -192,68 +161,9 @@ void CallbackMediator::wirePlatformCallbacks(Context &ctx) {
 namespace {
 
 void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
-  ctx.main_window->setSelectBrushCallback(
+  ctx.main_window->setGetBrushCandidatesCallback(
       [ctx](const Domain::Position &pos, const Domain::Item *item,
-            UI::BrushPickMode mode) -> std::string {
-        if (!ctx.tab_manager || !ctx.brush_controller || !ctx.mode_coordinator) {
-          return {};
-        }
-
-        auto *session = ctx.tab_manager->getActiveSession();
-        if (!session || !session->getMap()) {
-          return {};
-        }
-
-        const auto *tile = session->getMap()->getTile(pos);
-        if (!tile) {
-          return {};
-        }
-
-        const bool selected = ctx.mode_coordinator->selectBrushFromTile(
-            *tile, toBrushPickMode(mode), item,
-            Core::BrushActivationReason::ContextMenuPick);
-        if (!selected) {
-          return {};
-        }
-
-        const auto *brush = ctx.brush_controller->getCurrentBrush();
-        if (brush && ctx.palette_window_manager) {
-          ctx.palette_window_manager->jumpToBrush("", "", brush);
-        }
-        if (!brush) {
-          return {};
-        }
-        const auto meta = UI::resolveBrushDisplayMeta(
-            brush, ctx.brush_controller->getBrushRegistry(),
-            session->getClientData());
-        return meta.displayName.empty() ? brush->getName() : meta.displayName;
-      });
-
-  ctx.main_window->setCanSelectBrushCallback(
-      [ctx](const Domain::Position &pos, const Domain::Item *item,
-            UI::BrushPickMode mode) -> bool {
-        if (!ctx.tab_manager || !ctx.brush_controller) {
-          return false;
-        }
-
-        auto *session = ctx.tab_manager->getActiveSession();
-        if (!session || !session->getMap()) {
-          return false;
-        }
-
-        const auto *tile = session->getMap()->getTile(pos);
-        if (!tile) {
-          return false;
-        }
-
-        return ctx.brush_controller
-            ->resolveBrushFromTile(*tile, toBrushPickMode(mode), item)
-            .has_value();
-      });
-
-  ctx.main_window->setGetGroundBrushCandidatesCallback(
-      [ctx](const Domain::Position &pos, const Domain::Item *item)
-          -> std::vector<UI::MapContextMenu::GroundBrushCandidate> {
+            UI::BrushPickMode mode) -> UI::MapContextMenu::BrushCandidateGroup {
         if (!ctx.tab_manager || !ctx.brush_controller) {
           return {};
         }
@@ -265,30 +175,56 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
         if (!tile) {
           return {};
         }
-        std::vector<UI::MapContextMenu::GroundBrushCandidate> out;
-        for (Brushes::IBrush *brush :
-             ctx.brush_controller->resolveGroundBrushesFromTile(*tile, item)) {
-          if (brush) {
-            out.push_back(UI::MapContextMenu::GroundBrushCandidate{
-                .brush = brush, .name = brush->getName()});
+        const auto *registry = ctx.brush_controller->getBrushRegistry();
+        const auto *cd = session->getClientData();
+
+        auto resolved =
+            ctx.brush_controller->resolveBrushesFromTile(*tile, mode, item);
+        UI::MapContextMenu::BrushCandidateGroup out;
+        out.primaryIndex = resolved.primaryIndex;
+        out.candidates.reserve(resolved.candidates.size());
+        for (auto &sel : resolved.candidates) {
+          std::string displayName;
+          if (sel.rawItemId.has_value()) {
+            const Domain::ItemType *itemType =
+                cd ? cd->getItemTypeByServerId(*sel.rawItemId) : nullptr;
+            displayName = UI::formatRawDisplayName(*sel.rawItemId, itemType);
+          } else if (sel.mode == Brushes::BrushPickMode::House ||
+                     sel.mode == Brushes::BrushPickMode::HouseExit) {
+            displayName = sel.displayName;
+          } else if (sel.brush) {
+            const auto meta = UI::resolveBrushDisplayMeta(sel.brush, registry, cd);
+            displayName =
+                meta.displayName.empty() ? sel.brush->getName() : meta.displayName;
+          } else {
+            displayName = sel.displayName;
           }
+          out.candidates.push_back(UI::MapContextMenu::BrushCandidate{
+              .selection = std::move(sel), .name = std::move(displayName)});
         }
         return out;
       });
 
-  ctx.main_window->setSelectSpecificBrushCallback(
-      [ctx](Brushes::IBrush *brush) -> std::string {
-        if (!brush || !ctx.brush_controller || !ctx.mode_coordinator) {
+  ctx.main_window->setSelectBrushCandidateCallback(
+      [ctx](const Brushes::ResolvedBrushSelection &selection) -> std::string {
+        if (!ctx.brush_controller || !ctx.mode_coordinator) {
           return {};
         }
-        ctx.mode_coordinator->activateBrush(
-            brush, Core::BrushActivationReason::ContextMenuPick);
+        if (!ctx.mode_coordinator->selectResolvedBrush(
+                selection, Core::BrushActivationReason::ContextMenuPick)) {
+          return {};
+        }
         const auto *active = ctx.brush_controller->getCurrentBrush();
-        if (active != brush) {
+        if (!active) {
           return {};
         }
         if (ctx.palette_window_manager) {
           ctx.palette_window_manager->jumpToBrush("", "", active);
+        }
+        if ((selection.mode == Brushes::BrushPickMode::House ||
+             selection.mode == Brushes::BrushPickMode::HouseExit) &&
+            !selection.displayName.empty()) {
+          return selection.displayName;
         }
         const auto *session =
             ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;

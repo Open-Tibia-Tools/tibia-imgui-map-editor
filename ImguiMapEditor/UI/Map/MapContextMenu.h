@@ -1,197 +1,235 @@
 #pragma once
+
+#include "Brushes/BrushPickTypes.h"
 #include "Domain/Position.h"
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <imgui.h>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace MapEditor {
 namespace Brushes {
-    class IBrush;
+class BrushRegistry;
 }
 namespace Core {
-    class IMapDocumentView;
-    class ISessionHistoryView;
-    class ISessionPasteView;
-    class INotificationSink;
-}
+class IMapDocumentView;
+class ISessionHistoryView;
+class ISessionPasteView;
+class INotificationSink;
+} // namespace Core
 namespace Domain {
-    struct Creature;
-    struct Spawn;
-    class Tile;
-    class Item;
-}
+class ChunkedMap;
+struct Creature;
+struct Spawn;
+class Tile;
+class Item;
+} // namespace Domain
 namespace Services {
-    class ClipboardService;
-    class SpriteManager;
-}
-}
+class ClipboardService;
+class SpriteManager;
+class TechnicalItemRegistry;
+} // namespace Services
+} // namespace MapEditor
 
 namespace MapEditor::UI {
 
-enum class BrushPickMode : uint8_t {
-    Smart,
-    Raw,
-    Ground,
-    Doodad,
-    Collection,
-    Door,
-    Wall,
-    WallDecoration,
-    Carpet,
-    Border,
-    Table,
-    Creature,
-    Spawn,
-    House,
-    HouseExit,
-    Waypoint,
-    OptionalBorder,
-    ProtectionZone,
-    NoPvp,
-    NoLogout,
-    PvpZone
-};
+class IconTextureCache;
+
+using BrushPickMode = Brushes::BrushPickMode;
 
 /**
  * Right-click context menu for map tiles/items.
- * Rendered as ImGui popup.
+ * Rendered as ImGui popup with aligned icon columns, dynamic 16x16 brush
+ * sprites for single candidates, and clickable expandable submenus when
+ * multiple candidates match on the tile.
  */
 class MapContextMenu {
 public:
-    using PropertiesCallback = std::function<void(Domain::Item*, const Domain::Position&)>;
-    using GotoCallback = std::function<void(const Domain::Position&)>;
-    // Passes active item server ID (selected item if available)
-    using BrowseTileCallback = std::function<void(uint16_t item_server_id)>;
-    using SelectBrushCallback = std::function<std::string(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
-    using CanSelectBrushCallback = std::function<bool(const Domain::Position&, const Domain::Item*, BrushPickMode)>;
-    struct GroundBrushCandidate {
-        Brushes::IBrush* brush = nullptr;
-        std::string name;
-    };
-    using GetGroundBrushCandidatesCallback =
-        std::function<std::vector<GroundBrushCandidate>(const Domain::Position&, const Domain::Item*)>;
-    using SelectSpecificBrushCallback =
-        std::function<std::string(Brushes::IBrush*)>;
-    using RotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
-    using RotateCreatureCallback = std::function<bool(const Domain::Position&)>;
-    using CanRotateItemCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
-    using SwitchDoorCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
-    using CanSwitchDoorCallback = std::function<bool(const Domain::Position&, const Domain::Item*)>;
-    using DoorStateCallback = std::function<std::optional<bool>(const Domain::Position&, const Domain::Item*)>;
-    using SpawnPropertiesCallback = std::function<void(Domain::Spawn*, const Domain::Position&)>;
-    using CreaturePropertiesCallback =
-        std::function<void(Domain::Creature*, const std::string&, const Domain::Position&)>;
-    using FillSelectionLabelCallback = std::function<std::string()>;
-    using FillSelectionCallback = std::function<bool()>;
-    
-    MapContextMenu();
-    
-    /**
-     * Show the context menu at the given position.
-     */
-    void show(const Domain::Position& pos);
-    
-    struct SessionContext {
-        Core::IMapDocumentView* document = nullptr;
-        Core::ISessionHistoryView* history = nullptr;
-        Core::ISessionPasteView* paste = nullptr;
-    };
+  static constexpr size_t kBrushOptionCount = 14;
 
-    /**
-     * Render the context menu. Call each frame.
-     */
-    void render(
-        SessionContext session,
-        Services::ClipboardService* clipboard,
-        PropertiesCallback on_properties = nullptr,
-        GotoCallback on_goto = nullptr
-    );
-    
-    void setBrowseTileCallback(BrowseTileCallback cb) { browse_tile_callback_ = std::move(cb); }
-    void setSelectBrushCallback(SelectBrushCallback cb) { select_brush_callback_ = std::move(cb); }
-    void setCanSelectBrushCallback(CanSelectBrushCallback cb) { can_select_brush_callback_ = std::move(cb); }
-    void setGetGroundBrushCandidatesCallback(GetGroundBrushCandidatesCallback cb) {
-      get_ground_brush_candidates_callback_ = std::move(cb);
-      invalidateGroundCandidatesCache();
+  struct BrushCandidate {
+    Brushes::ResolvedBrushSelection selection;
+    std::string name;
+  };
+
+  struct BrushCandidateGroup {
+    std::vector<BrushCandidate> candidates;
+    size_t primaryIndex = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return candidates.empty(); }
+    [[nodiscard]] size_t size() const noexcept { return candidates.size(); }
+    [[nodiscard]] size_t resolvedPrimaryIndex() const noexcept {
+      return primaryIndex < candidates.size() ? primaryIndex : 0u;
     }
-    void setSelectSpecificBrushCallback(SelectSpecificBrushCallback cb) {
-      select_specific_brush_callback_ = std::move(cb);
+    void clear() noexcept {
+      candidates.clear();
+      primaryIndex = 0;
     }
-    void setSpriteManager(Services::SpriteManager* sprite_manager) {
-      sprite_manager_ = sprite_manager;
-    }
-    void setNotificationSink(Core::INotificationSink* sink) {
-      notification_sink_ = sink;
-    }
-    void setRotateItemCallback(RotateItemCallback cb) { rotate_item_callback_ = std::move(cb); }
-    void setRotateCreatureCallback(RotateCreatureCallback cb) { rotate_creature_callback_ = std::move(cb); }
-    void setCanRotateItemCallback(CanRotateItemCallback cb) { can_rotate_item_callback_ = std::move(cb); }
-    void setSwitchDoorCallback(SwitchDoorCallback cb) { switch_door_callback_ = std::move(cb); }
-    void setCanSwitchDoorCallback(CanSwitchDoorCallback cb) { can_switch_door_callback_ = std::move(cb); }
-    void setDoorStateCallback(DoorStateCallback cb) { door_state_callback_ = std::move(cb); }
-    void setSpawnPropertiesCallback(SpawnPropertiesCallback cb) {
-      spawn_properties_callback_ = std::move(cb);
-    }
-    void setCreaturePropertiesCallback(CreaturePropertiesCallback cb) {
-      creature_properties_callback_ = std::move(cb);
-    }
-    void setFillSelectionLabelCallback(FillSelectionLabelCallback cb) {
-      fill_selection_label_callback_ = std::move(cb);
-    }
-    void setFillSelectionCallback(FillSelectionCallback cb) {
-      fill_selection_callback_ = std::move(cb);
-    }
-    
-    bool isOpen() const { return is_open_; }
-    
+  };
+
+  using PropertiesCallback =
+      std::function<void(Domain::Item *, const Domain::Position &)>;
+  using GotoCallback = std::function<void(const Domain::Position &)>;
+  // Passes active item server ID (selected item if available)
+  using BrowseTileCallback = std::function<void(uint16_t item_server_id)>;
+  using GetBrushCandidatesCallback = std::function<BrushCandidateGroup(
+      const Domain::Position &, const Domain::Item *, BrushPickMode)>;
+  using SelectBrushCandidateCallback =
+      std::function<std::string(const Brushes::ResolvedBrushSelection &)>;
+  using RotateItemCallback =
+      std::function<bool(const Domain::Position &, const Domain::Item *)>;
+  using RotateCreatureCallback = std::function<bool(const Domain::Position &)>;
+  using CanRotateItemCallback =
+      std::function<bool(const Domain::Position &, const Domain::Item *)>;
+  using SwitchDoorCallback =
+      std::function<bool(const Domain::Position &, const Domain::Item *)>;
+  using CanSwitchDoorCallback =
+      std::function<bool(const Domain::Position &, const Domain::Item *)>;
+  using DoorStateCallback = std::function<std::optional<bool>(
+      const Domain::Position &, const Domain::Item *)>;
+  using SpawnPropertiesCallback =
+      std::function<void(Domain::Spawn *, const Domain::Position &)>;
+  using CreaturePropertiesCallback = std::function<void(
+      Domain::Creature *, const std::string &, const Domain::Position &)>;
+  using FillSelectionLabelCallback = std::function<std::string()>;
+  using FillSelectionCallback = std::function<bool()>;
+
+  MapContextMenu();
+
+  /**
+   * Show the context menu at the given position.
+   */
+  void show(const Domain::Position &pos);
+
+  struct SessionContext {
+    Core::IMapDocumentView *document = nullptr;
+    Core::ISessionHistoryView *history = nullptr;
+    Core::ISessionPasteView *paste = nullptr;
+  };
+
+  /**
+   * Render the context menu. Call each frame.
+   */
+  void render(SessionContext session, Services::ClipboardService *clipboard,
+              PropertiesCallback on_properties = nullptr,
+              GotoCallback on_goto = nullptr);
+
+  void setBrowseTileCallback(BrowseTileCallback cb) {
+    browse_tile_callback_ = std::move(cb);
+  }
+  void setGetBrushCandidatesCallback(GetBrushCandidatesCallback cb) {
+    get_brush_candidates_callback_ = std::move(cb);
+    invalidateCandidatesCache();
+  }
+  void setSelectBrushCandidateCallback(SelectBrushCandidateCallback cb) {
+    select_brush_candidate_callback_ = std::move(cb);
+  }
+  void setSpriteManager(Services::SpriteManager *sprite_manager) {
+    sprite_manager_ = sprite_manager;
+  }
+  void setIconTextureCache(const IconTextureCache *icon_cache) {
+    icon_texture_cache_ = icon_cache;
+  }
+  void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *technical_items) {
+    technical_items_ = technical_items;
+  }
+  void setBrushRegistry(const Brushes::BrushRegistry *brush_registry) {
+    brush_registry_ = brush_registry;
+    invalidateCandidatesCache();
+  }
+  void setNotificationSink(Core::INotificationSink *sink) {
+    notification_sink_ = sink;
+  }
+  void setRotateItemCallback(RotateItemCallback cb) {
+    rotate_item_callback_ = std::move(cb);
+  }
+  void setRotateCreatureCallback(RotateCreatureCallback cb) {
+    rotate_creature_callback_ = std::move(cb);
+  }
+  void setCanRotateItemCallback(CanRotateItemCallback cb) {
+    can_rotate_item_callback_ = std::move(cb);
+  }
+  void setSwitchDoorCallback(SwitchDoorCallback cb) {
+    switch_door_callback_ = std::move(cb);
+  }
+  void setCanSwitchDoorCallback(CanSwitchDoorCallback cb) {
+    can_switch_door_callback_ = std::move(cb);
+  }
+  void setDoorStateCallback(DoorStateCallback cb) {
+    door_state_callback_ = std::move(cb);
+  }
+  void setSpawnPropertiesCallback(SpawnPropertiesCallback cb) {
+    spawn_properties_callback_ = std::move(cb);
+  }
+  void setCreaturePropertiesCallback(CreaturePropertiesCallback cb) {
+    creature_properties_callback_ = std::move(cb);
+  }
+  void setFillSelectionLabelCallback(FillSelectionLabelCallback cb) {
+    fill_selection_label_callback_ = std::move(cb);
+  }
+  void setFillSelectionCallback(FillSelectionCallback cb) {
+    fill_selection_callback_ = std::move(cb);
+  }
+
+  [[nodiscard]] bool isOpen() const { return is_open_; }
+
 private:
-    void renderTileActions(Core::IMapDocumentView* document,
-                           const Core::ISessionHistoryView* history);
-    void renderItemActions(Core::IMapDocumentView* document,
-                           const Core::ISessionHistoryView* history);
-    void renderClipboardActions(
-        SessionContext session,
-        Services::ClipboardService* clipboard
-    );
-    void renderNavigationActions();
-    void renderBrushSelectionActions(const Core::IMapDocumentView* document,
-                                     const Core::ISessionHistoryView* history);
-    void renderGroundBrushSubmenu(const char* label,
-                                  const Core::IMapDocumentView* document);
-    void invalidateGroundCandidatesCache() noexcept;
-    
-    bool is_open_ = false;
-    Domain::Position position_;
-    const Domain::Tile* current_tile_ = nullptr;
-    const Domain::Item* selected_item_ = nullptr;
-    bool has_single_selection_context_ = false;
-    std::vector<GroundBrushCandidate> ground_candidates_;
-    bool ground_candidates_valid_ = false;
-    Domain::Position ground_candidates_pos_{};
-    const Domain::Tile* ground_candidates_tile_ = nullptr;
-    const Domain::Item* ground_candidates_item_ = nullptr;
-    uint32_t ground_candidates_map_rev_ = 0;
-    PropertiesCallback properties_callback_;
-    GotoCallback goto_callback_;
-    BrowseTileCallback browse_tile_callback_;
-    SelectBrushCallback select_brush_callback_;
-    CanSelectBrushCallback can_select_brush_callback_;
-    GetGroundBrushCandidatesCallback get_ground_brush_candidates_callback_;
-    SelectSpecificBrushCallback select_specific_brush_callback_;
-    Services::SpriteManager* sprite_manager_ = nullptr;
-    Core::INotificationSink* notification_sink_ = nullptr;
-    RotateItemCallback rotate_item_callback_;
-    RotateCreatureCallback rotate_creature_callback_;
-    CanRotateItemCallback can_rotate_item_callback_;
-    SwitchDoorCallback switch_door_callback_;
-    CanSwitchDoorCallback can_switch_door_callback_;
-    DoorStateCallback door_state_callback_;
-    SpawnPropertiesCallback spawn_properties_callback_;
-    CreaturePropertiesCallback creature_properties_callback_;
-    FillSelectionLabelCallback fill_selection_label_callback_;
-    FillSelectionCallback fill_selection_callback_;
+  void renderTileActions(Core::IMapDocumentView *document,
+                         const Core::ISessionHistoryView *history);
+  void renderItemActions(Core::IMapDocumentView *document,
+                         const Core::ISessionHistoryView *history);
+  void renderClipboardActions(SessionContext session,
+                              Services::ClipboardService *clipboard);
+  void renderBrushSelectionActions(const Core::IMapDocumentView *document,
+                                   const Core::ISessionHistoryView *history);
+  void renderBrushCandidateSubmenu(const char *label, const char *category_icon,
+                                   BrushPickMode mode,
+                                   const BrushCandidateGroup &group,
+                                   const Core::IMapDocumentView *document);
+  void invalidateCandidatesCache() noexcept;
+
+  bool is_open_ = false;
+  Domain::Position position_;
+  const Domain::Tile *current_tile_ = nullptr;
+  const Domain::Item *selected_item_ = nullptr;
+  bool has_single_selection_context_ = false;
+  std::array<BrushCandidateGroup, kBrushOptionCount> cached_candidates_{};
+  bool candidates_cache_valid_ = false;
+  const Domain::ChunkedMap *candidates_cache_map_ = nullptr;
+  Domain::Position candidates_cache_pos_{};
+  const Domain::Tile *candidates_cache_tile_ = nullptr;
+  const Domain::Item *candidates_cache_item_ = nullptr;
+  uint8_t candidates_cache_sel_type_ = 0;
+  uint32_t candidates_cache_map_rev_ = 0;
+  uint64_t candidates_cache_map_epoch_ = 0;
+  uint64_t candidates_cache_brush_epoch_ = 0;
+  ImGuiID pressed_submenu_header_id_ = 0;
+
+  PropertiesCallback properties_callback_;
+  GotoCallback goto_callback_;
+  BrowseTileCallback browse_tile_callback_;
+  GetBrushCandidatesCallback get_brush_candidates_callback_;
+  SelectBrushCandidateCallback select_brush_candidate_callback_;
+  Services::SpriteManager *sprite_manager_ = nullptr;
+  const IconTextureCache *icon_texture_cache_ = nullptr;
+  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  const Brushes::BrushRegistry *brush_registry_ = nullptr;
+  Core::INotificationSink *notification_sink_ = nullptr;
+  RotateItemCallback rotate_item_callback_;
+  RotateCreatureCallback rotate_creature_callback_;
+  CanRotateItemCallback can_rotate_item_callback_;
+  SwitchDoorCallback switch_door_callback_;
+  CanSwitchDoorCallback can_switch_door_callback_;
+  DoorStateCallback door_state_callback_;
+  SpawnPropertiesCallback spawn_properties_callback_;
+  CreaturePropertiesCallback creature_properties_callback_;
+  FillSelectionLabelCallback fill_selection_label_callback_;
+  FillSelectionCallback fill_selection_callback_;
 };
 
 } // namespace MapEditor::UI
