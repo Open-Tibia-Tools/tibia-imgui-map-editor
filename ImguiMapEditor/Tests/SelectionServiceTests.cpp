@@ -1,3 +1,4 @@
+#include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/FloorVisibilityMode.h"
@@ -11,6 +12,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Presentation/Overlays/OverlayManager.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
@@ -46,6 +48,7 @@ using MapEditor::Domain::Selection::SelectionEntry;
 using MapEditor::Domain::Selection::SelectionFilter;
 using MapEditor::Services::ViewSettings;
 using MapEditor::Services::Selection::ISelectionObserver;
+using MapEditor::Services::Selection::ScopedSelectionObserver;
 using MapEditor::Services::Selection::SelectionService;
 
 void require(bool cond, const char *msg) {
@@ -58,6 +61,8 @@ class CountingObserver final : public ISelectionObserver {
 public:
   size_t changed = 0;
   size_t cleared = 0;
+  size_t destroyed = 0;
+  const SelectionService *last_destroyed = nullptr;
   std::vector<SelectionEntry> last_added;
   std::vector<SelectionEntry> last_removed;
 
@@ -68,6 +73,10 @@ public:
     last_removed = removed;
   }
   void onSelectionCleared() override { ++cleared; }
+  void onSelectionServiceDestroyed(const SelectionService *service) override {
+    ++destroyed;
+    last_destroyed = service;
+  }
 };
 
 void testSelectionRegionToggleSnapshotAndObservers() {
@@ -477,6 +486,133 @@ void testBoundary64BatchDeltasAndRegistryEpoch() {
   require(reg.getMutationEpoch() > ep_clear, "clear must bump mutation epoch");
 }
 
+void testObserverLifetimeAndMapTabCloseOrder() {
+  // 1) Raw observer receives onSelectionServiceDestroyed() cleanly, including
+  // when a sibling observer defensively calls removeObserver() during teardown.
+  CountingObserver obs;
+  struct ReentrantObserver final : ISelectionObserver {
+    SelectionService *service = nullptr;
+    size_t destroyed = 0;
+    void onSelectionChanged(const std::vector<SelectionEntry> &,
+                            const std::vector<SelectionEntry> &) override {}
+    void onSelectionCleared() override {}
+    void onSelectionServiceDestroyed(const SelectionService *svc) override {
+      ++destroyed;
+      if (service && service == svc) {
+        service->removeObserver(this);
+      }
+    }
+  } reentrant;
+
+  const SelectionService *dead_ptr = nullptr;
+  {
+    SelectionService transient;
+    dead_ptr = &transient;
+    reentrant.service = &transient;
+    transient.addObserver(&reentrant);
+    transient.addObserver(&obs);
+  }
+  require(reentrant.destroyed == 1 && obs.destroyed == 1 &&
+              obs.last_destroyed == dead_ptr,
+          "SelectionService destructor must notify all registered observers safely");
+
+  // 2) ScopedSelectionObserver auto-detaches if SelectionService dies first,
+  // rebinds cleanly to a live service, and detaches on its own destruction.
+  CountingObserver target;
+  ScopedSelectionObserver scoped(&target);
+  const SelectionService *first_ptr = nullptr;
+  {
+    SelectionService first;
+    first_ptr = &first;
+    scoped.reset(&first);
+    require(scoped.isBound() && scoped.getService() == &first,
+            "ScopedSelectionObserver must track bound service");
+    first.addEntity(SelectionEntry::forGround({1, 1, 7}, 100));
+    require(target.changed == 1,
+            "ScopedSelectionObserver must forward onSelectionChanged");
+  }
+  require(!scoped.isBound() && scoped.getService() == nullptr &&
+              target.destroyed == 1 && target.last_destroyed == first_ptr,
+          "ScopedSelectionObserver must auto-detach when SelectionService dies");
+
+  SelectionService second;
+  scoped.reset(&second);
+  second.addEntity(SelectionEntry::forGround({2, 2, 7}, 100));
+  require(target.changed == 2 && scoped.getService() == &second,
+          "ScopedSelectionObserver must rebind cleanly after prior service died");
+  scoped.reset(nullptr);
+  second.clear();
+  require(target.cleared == 0 && !scoped.isBound(),
+          "ScopedSelectionObserver::reset(nullptr) must detach cleanly");
+
+  // 3) OverlayManager auto-detaches if its bound SelectionService is destroyed
+  // before bindSession(nullptr) or ~OverlayManager() is invoked.
+  MapEditor::Presentation::OverlayManager overlay_mgr;
+  {
+    auto dying = std::make_unique<SelectionService>();
+    overlay_mgr.bindSession({.selectionService = dying.get()});
+    require(overlay_mgr.getBoundSelectionService() == dying.get(),
+            "OverlayManager must bind selection service");
+  }
+  require(overlay_mgr.getBoundSelectionService() == nullptr,
+          "OverlayManager must auto-detach when bound SelectionService dies");
+  overlay_mgr.bindSession({.selectionService = &second});
+  require(overlay_mgr.getBoundSelectionService() == &second,
+          "OverlayManager must rebind after prior SelectionService destruction");
+  overlay_mgr.bindSession({.selectionService = nullptr});
+  require(overlay_mgr.getBoundSelectionService() == nullptr,
+          "OverlayManager must unbind cleanly on null session");
+
+  // 4) MapTabManager::closeTab() must keep closing session alive during
+  // on_tab_changed_ so observers can unbind cleanly before session destruction.
+  MapEditor::AppLogic::MapTabManager tabs;
+  tabs.createNewMap(16, 16, 1098);
+  tabs.createNewMap(16, 16, 1098);
+  require(tabs.getActiveTabIndex() == 1, "Second tab must be active");
+
+  SelectionService *closing_sel =
+      &tabs.getActiveSession()->getSelectionService();
+  CountingObserver tab_obs;
+  closing_sel->addObserver(&tab_obs);
+  overlay_mgr.bindSession({.selectionService = closing_sel});
+
+  bool alive_during_cb = false;
+  SelectionService *rebound_sel = nullptr;
+  tabs.setTabChangedCallback([&](int /*old_index*/, int new_index) {
+    alive_during_cb = (tab_obs.destroyed == 0 &&
+                       overlay_mgr.getBoundSelectionService() == closing_sel);
+    closing_sel->removeObserver(&tab_obs);
+    auto *next = tabs.getSession(new_index);
+    rebound_sel = next ? &next->getSelectionService() : nullptr;
+    overlay_mgr.bindSession({.selectionService = rebound_sel});
+  });
+
+  tabs.closeTab(1);
+  require(alive_during_cb,
+          "MapTabManager::closeTab() must keep closing session alive during on_tab_changed_");
+  require(tab_obs.destroyed == 0 && rebound_sel != nullptr &&
+              overlay_mgr.getBoundSelectionService() == rebound_sel,
+          "Closing active tab must cleanly rebind OverlayManager to remaining tab");
+
+  CountingObserver lingering_obs;
+  rebound_sel->addObserver(&lingering_obs);
+  bool last_alive_during_cb = false;
+  int last_new_index = 99;
+  tabs.setTabChangedCallback([&](int /*old_index*/, int new_index) {
+    last_alive_during_cb = (lingering_obs.destroyed == 0);
+    last_new_index = new_index;
+    overlay_mgr.bindSession({.selectionService = nullptr});
+  });
+
+  tabs.closeTab(0);
+  require(last_alive_during_cb && last_new_index == -1 &&
+              overlay_mgr.getBoundSelectionService() == nullptr,
+          "Closing final tab must fire on_tab_changed_(-1, -1) while session is alive");
+  require(lingering_obs.destroyed == 1 &&
+              lingering_obs.last_destroyed == rebound_sel,
+          "Closing final tab must destroy session after callback and notify observers");
+}
+
 } // namespace
 
 int main() {
@@ -487,6 +623,7 @@ int main() {
     testBorderIsGround();
     testFloorScopeHelperAndCompensate();
     testBoundary64BatchDeltasAndRegistryEpoch();
+    testObserverLifetimeAndMapTabCloseOrder();
     std::cout << "SelectionServiceTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

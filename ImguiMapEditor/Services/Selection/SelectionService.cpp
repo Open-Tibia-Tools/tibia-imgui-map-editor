@@ -36,6 +36,18 @@ void appendRemovedExcludingBatchAdds(
 
 } // namespace
 
+SelectionService::~SelectionService() {
+  // Move observer list to a local snapshot so callbacks cannot invalidate
+  // iteration even if an observer defensively calls removeObserver().
+  auto observers = std::move(observers_);
+  observers_.clear();
+  for (ISelectionObserver *observer : observers) {
+    if (observer) {
+      observer->onSelectionServiceDestroyed(this);
+    }
+  }
+}
+
 // === Batching ===
 
 void SelectionService::beginBatch() { ++batch_depth_; }

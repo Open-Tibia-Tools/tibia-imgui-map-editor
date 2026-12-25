@@ -60,15 +60,13 @@ public:
   };
 
   SelectionService() = default;
-  ~SelectionService() override = default;
+  ~SelectionService() override;
 
-  // Non-copyable (manages observer list)
+  // Non-copyable and non-movable (observers hold non-owning references)
   SelectionService(const SelectionService &) = delete;
   SelectionService &operator=(const SelectionService &) = delete;
-
-  // Movable
-  SelectionService(SelectionService &&) noexcept = default;
-  SelectionService &operator=(SelectionService &&) noexcept = default;
+  SelectionService(SelectionService &&) = delete;
+  SelectionService &operator=(SelectionService &&) = delete;
 
   // === Batching ===
 
@@ -276,6 +274,70 @@ private:
   notifyChanged(const std::vector<Domain::Selection::SelectionEntry> &added,
                 const std::vector<Domain::Selection::SelectionEntry> &removed);
   void notifyCleared();
+};
+
+/**
+ * RAII observer subscription that automatically detaches from a
+ * SelectionService on destruction, rebinding, or when the observed
+ * SelectionService is destroyed first.
+ */
+class ScopedSelectionObserver final : public ISelectionObserver {
+public:
+  explicit ScopedSelectionObserver(ISelectionObserver *target = nullptr) noexcept
+      : target_(target) {}
+  ~ScopedSelectionObserver() override { reset(); }
+
+  ScopedSelectionObserver(const ScopedSelectionObserver &) = delete;
+  ScopedSelectionObserver &operator=(const ScopedSelectionObserver &) = delete;
+  ScopedSelectionObserver(ScopedSelectionObserver &&) = delete;
+  ScopedSelectionObserver &operator=(ScopedSelectionObserver &&) = delete;
+
+  void setTarget(ISelectionObserver *target) noexcept { target_ = target; }
+
+  void reset(SelectionService *service = nullptr) {
+    if (service_ == service) {
+      return;
+    }
+    if (service_) {
+      service_->removeObserver(this);
+    }
+    service_ = service;
+    if (service_) {
+      service_->addObserver(this);
+    }
+  }
+
+  [[nodiscard]] SelectionService *getService() const noexcept {
+    return service_;
+  }
+  [[nodiscard]] bool isBound() const noexcept { return service_ != nullptr; }
+
+  void onSelectionChanged(
+      const std::vector<Domain::Selection::SelectionEntry> &added,
+      const std::vector<Domain::Selection::SelectionEntry> &removed) override {
+    if (target_) {
+      target_->onSelectionChanged(added, removed);
+    }
+  }
+
+  void onSelectionCleared() override {
+    if (target_) {
+      target_->onSelectionCleared();
+    }
+  }
+
+  void onSelectionServiceDestroyed(const SelectionService *service) override {
+    if (service_ == service) {
+      service_ = nullptr;
+    }
+    if (target_) {
+      target_->onSelectionServiceDestroyed(service);
+    }
+  }
+
+private:
+  ISelectionObserver *target_ = nullptr;
+  SelectionService *service_ = nullptr;
 };
 
 } // namespace MapEditor::Services::Selection

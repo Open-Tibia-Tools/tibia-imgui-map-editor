@@ -4,6 +4,8 @@
 
 namespace MapEditor::Services::Selection {
 
+class SelectionService;
+
 /**
  * Observer interface for selection state changes.
  * Implement this to react to selection updates (UI refresh, etc.).
@@ -17,7 +19,9 @@ namespace MapEditor::Services::Selection {
  *
  * Design notes:
  * - Observers are not owned by SelectionService
- * - Observer lifetime must exceed SelectionService usage
+ * - Observers must detach via removeObserver() before their own destruction
+ * - SelectionService::~SelectionService() notifies remaining observers via
+ *   onSelectionServiceDestroyed() so observers can clear non-owning references
  * - onSelectionChanged provides delta for efficient updates
  */
 class ISelectionObserver {
@@ -40,6 +44,14 @@ public:
    * More efficient than receiving all entries as "removed".
    */
   virtual void onSelectionCleared() = 0;
+
+  /**
+   * Called from SelectionService::~SelectionService() before the service is
+   * destroyed. Observers holding a non-owning pointer to the service must clear
+   * it and do not need to call removeObserver().
+   */
+  virtual void
+  onSelectionServiceDestroyed(const SelectionService * /*service*/) {}
 };
 
 } // namespace MapEditor::Services::Selection

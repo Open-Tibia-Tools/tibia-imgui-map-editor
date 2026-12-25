@@ -84,24 +84,24 @@ void MapTabManager::closeTab(int index) {
   }
   // else: closing tab after active - no change
 
-  // Capture session ID before destroying session
-  auto session_id = sessions_[index]->getID();
+  // Keep the closing session alive until after on_tab_changed_ has rebound
+  // observers and UI consumers to the next active session (or nullptr).
+  auto it = sessions_.begin() + index;
+  std::unique_ptr<EditorSession> removed = std::move(*it);
+  const auto session_id = removed->getID();
 
-  // Now erase session
-  sessions_.erase(sessions_.begin() + index);
-
-  // Destroy render state AFTER session is gone (or before? Doesn't matter as
-  // they are decoupled now)
-  if (rendering_manager_) {
-    rendering_manager_->destroyRenderState(session_id);
-  }
-
+  sessions_.erase(it);
   active_index_ = new_active;
 
   // Fire callback only when the active tab changed (or no tabs remain).
   // Closing a background tab must not clobber the active tab's live state.
   if (on_tab_changed_ && (index == old_active || sessions_.empty())) {
     on_tab_changed_(-1, active_index_); // -1 means don't try to save old state
+  }
+
+  // Destroy render state and allow `removed` to destruct cleanly at scope exit.
+  if (rendering_manager_) {
+    rendering_manager_->destroyRenderState(session_id);
   }
 }
 

@@ -20,6 +20,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <variant>
 
 namespace MapEditor::UI::Properties {
 
@@ -30,27 +31,71 @@ constexpr int kMaxUint8Attr = std::numeric_limits<uint8_t>::max();
 constexpr int kMinStackCount = 1;
 constexpr int kMaxStackCount = 100;
 
+template <class... Ts> struct Overloaded : Ts... {
+  using Ts::operator()...;
+};
+template <class... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
+
+template <typename VariantT>
+[[nodiscard]] uint64_t getTargetInstanceId(const VariantT &target) noexcept {
+  return std::visit(
+      Overloaded{
+          [](std::monostate) noexcept -> uint64_t { return 0; },
+          [](const auto *entity) noexcept -> uint64_t {
+            return entity ? entity->getInstanceId() : uint64_t{0};
+          },
+      },
+      target);
+}
+
 } // namespace
 
+PropertyPanelRenderer::ActiveTarget
+PropertyPanelRenderer::resolveActiveTarget(const Context &ctx) noexcept {
+  if (ctx.item) {
+    return ctx.item;
+  }
+  if (ctx.creature) {
+    return ctx.creature;
+  }
+  if (ctx.spawn) {
+    return ctx.spawn;
+  }
+  return std::monostate{};
+}
+
+const Domain::Item *PropertyPanelRenderer::activeItem() const noexcept {
+  const auto *ptr = std::get_if<const Domain::Item *>(&target_);
+  return ptr ? *ptr : nullptr;
+}
+
+const Domain::Spawn *PropertyPanelRenderer::activeSpawn() const noexcept {
+  const auto *ptr = std::get_if<const Domain::Spawn *>(&target_);
+  return ptr ? *ptr : nullptr;
+}
+
+void PropertyPanelRenderer::clearActiveTarget() noexcept {
+  target_ = std::monostate{};
+  item_type_ = nullptr;
+  target_instance_id_ = 0;
+  caps_ = {};
+  panel_type_ = PanelType::None;
+}
+
 void PropertyPanelRenderer::setContext(const Context &ctx) {
-  const uint64_t next_instance_id =
-      ctx.item       ? ctx.item->getInstanceId()
-      : ctx.spawn    ? ctx.spawn->getInstanceId()
-      : ctx.creature ? ctx.creature->getInstanceId()
-                     : uint64_t{0};
+  const ActiveTarget next_target = resolveActiveTarget(ctx);
+  const uint64_t next_instance_id = getTargetInstanceId(next_target);
   const uint32_t next_otbm_version = ctx.otbm_version.value_or(
       ctx.map ? ctx.map->getVersion().otbm_version : 0u);
   const uint32_t next_map_rev = ctx.map ? ctx.map->getRevision() : 0u;
   const bool context_changed =
-      (item_ != ctx.item || spawn_ != ctx.spawn || creature_ != ctx.creature ||
-       tile_pos_ != ctx.tile_pos || target_instance_id_ != next_instance_id ||
-       map_ != ctx.map || otbm_version_ != next_otbm_version);
+      (target_ != next_target || tile_pos_ != ctx.tile_pos ||
+       target_instance_id_ != next_instance_id || map_ != ctx.map ||
+       otbm_version_ != next_otbm_version);
   const bool external_map_change =
       (ctx.map != nullptr && next_map_rev != last_map_revision_);
 
-  item_ = ctx.item;
-  spawn_ = ctx.spawn;
-  creature_ = ctx.creature;
+  target_ = next_target;
   tile_pos_ = ctx.tile_pos;
   target_instance_id_ = next_instance_id;
   otbm_version_ = next_otbm_version;
@@ -59,10 +104,12 @@ void PropertyPanelRenderer::setContext(const Context &ctx) {
   map_height_ = ctx.map_height;
   map_ = ctx.map;
   history_ = ctx.history;
-  item_type_ = item_ ? item_->getType() : nullptr;
-  caps_ = item_
+
+  const Domain::Item *active_item = activeItem();
+  item_type_ = active_item ? active_item->getType() : nullptr;
+  caps_ = active_item
               ? Services::Map::EntityPropertyService::resolveItemCapabilities(
-                    *item_, otbm_version_)
+                    *active_item, otbm_version_)
               : Services::Map::ItemPropertyCapabilities{};
   panel_type_ = detectPanelType();
 
@@ -75,37 +122,37 @@ void PropertyPanelRenderer::setContext(const Context &ctx) {
 }
 
 PanelType PropertyPanelRenderer::detectPanelType() const noexcept {
-  if (spawn_ && !item_ && !creature_) {
-    return PanelType::Spawn;
-  }
-  if (creature_ && !item_) {
-    return PanelType::Creature;
-  }
-  if (!item_) {
-    return PanelType::None;
-  }
-  if (caps_.is_depot) {
-    return PanelType::Depot;
-  }
-  if (caps_.is_container) {
-    return PanelType::Container;
-  }
-  if (caps_.is_writable) {
-    return PanelType::Writeable;
-  }
-  if (caps_.is_fluid) {
-    return PanelType::Splash;
-  }
-  if (caps_.is_door) {
-    return PanelType::Door;
-  }
-  if (caps_.is_teleport) {
-    return PanelType::Teleport;
-  }
-  if (caps_.is_podium) {
-    return PanelType::Podium;
-  }
-  return PanelType::NormalItem;
+  return std::visit(
+      Overloaded{
+          [](std::monostate) noexcept { return PanelType::None; },
+          [](const Domain::Creature *) noexcept { return PanelType::Creature; },
+          [](const Domain::Spawn *) noexcept { return PanelType::Spawn; },
+          [this](const Domain::Item *) noexcept {
+            if (caps_.is_depot) {
+              return PanelType::Depot;
+            }
+            if (caps_.is_container) {
+              return PanelType::Container;
+            }
+            if (caps_.is_writable) {
+              return PanelType::Writeable;
+            }
+            if (caps_.is_fluid) {
+              return PanelType::Splash;
+            }
+            if (caps_.is_door) {
+              return PanelType::Door;
+            }
+            if (caps_.is_teleport) {
+              return PanelType::Teleport;
+            }
+            if (caps_.is_podium) {
+              return PanelType::Podium;
+            }
+            return PanelType::NormalItem;
+          },
+      },
+      target_);
 }
 
 const char *PropertyPanelRenderer::getPanelName() const noexcept {
@@ -138,39 +185,43 @@ const char *PropertyPanelRenderer::getPanelName() const noexcept {
 void PropertyPanelRenderer::loadValuesFromContext() {
   edit_ = EditState{};
 
-  if (item_) {
-    const auto snapshot =
-        Services::Map::EntityPropertyService::readItemProperties(*item_);
-    edit_.action_id = static_cast<int>(snapshot.action_id);
-    edit_.unique_id = static_cast<int>(snapshot.unique_id);
-    edit_.count = static_cast<int>(snapshot.count);
-    edit_.tier = static_cast<int>(snapshot.tier);
-    edit_.charges = static_cast<int>(snapshot.charges);
-    edit_.door_id = static_cast<int>(snapshot.door_id);
-    edit_.depot_id = static_cast<int>(snapshot.depot_id);
-    edit_.fluid_type = static_cast<int>(snapshot.fluid_type);
-    edit_.text = snapshot.text;
-    edit_.has_teleport = snapshot.teleport_dest.has_value();
-    if (snapshot.teleport_dest.has_value()) {
-      edit_.tele_x = snapshot.teleport_dest->x;
-      edit_.tele_y = snapshot.teleport_dest->y;
-      edit_.tele_z = snapshot.teleport_dest->z;
-    }
-    if (caps_.is_podium) {
-      edit_.podium =
-          Services::Map::EntityPropertyService::readPodiumProperties(*item_);
-    }
-  }
-
-  if (spawn_) {
-    edit_.spawn_radius = spawn_->radius;
-    edit_.spawn_npc_radius = spawn_->npc_radius;
-  }
-
-  if (creature_) {
-    edit_.spawn_time = creature_->spawn_time;
-    edit_.direction = creature_->direction;
-  }
+  std::visit(
+      Overloaded{
+          [](std::monostate) {},
+          [this](const Domain::Item *item) {
+            const auto snapshot =
+                Services::Map::EntityPropertyService::readItemProperties(*item);
+            edit_.action_id = static_cast<int>(snapshot.action_id);
+            edit_.unique_id = static_cast<int>(snapshot.unique_id);
+            edit_.count = static_cast<int>(snapshot.count);
+            edit_.tier = static_cast<int>(snapshot.tier);
+            edit_.charges = static_cast<int>(snapshot.charges);
+            edit_.door_id = static_cast<int>(snapshot.door_id);
+            edit_.depot_id = static_cast<int>(snapshot.depot_id);
+            edit_.fluid_type = static_cast<int>(snapshot.fluid_type);
+            edit_.text = snapshot.text;
+            edit_.has_teleport = snapshot.teleport_dest.has_value();
+            if (snapshot.teleport_dest.has_value()) {
+              edit_.tele_x = snapshot.teleport_dest->x;
+              edit_.tele_y = snapshot.teleport_dest->y;
+              edit_.tele_z = snapshot.teleport_dest->z;
+            }
+            if (caps_.is_podium) {
+              edit_.podium =
+                  Services::Map::EntityPropertyService::readPodiumProperties(
+                      *item);
+            }
+          },
+          [this](const Domain::Creature *creature) {
+            edit_.spawn_time = creature->spawn_time;
+            edit_.direction = creature->direction;
+          },
+          [this](const Domain::Spawn *spawn) {
+            edit_.spawn_radius = spawn->radius;
+            edit_.spawn_npc_radius = spawn->npc_radius;
+          },
+      },
+      target_);
 }
 
 Services::Map::ItemPropertyEdit PropertyPanelRenderer::getItemEditValues() const {
@@ -185,9 +236,10 @@ Services::Map::ItemPropertyEdit PropertyPanelRenderer::getItemEditValues() const
     };
   }
 
+  const Domain::Item *item = activeItem();
   std::optional<Services::Map::PodiumPropertyEdit> podium;
   if (caps_.is_podium &&
-      (podium_dirty_ || (item_ && item_->hasPodiumOutfit()))) {
+      (podium_dirty_ || (item && item->hasPodiumOutfit()))) {
     podium = edit_.podium;
   }
 
@@ -223,7 +275,8 @@ void PropertyPanelRenderer::setItemEditValues(
   edit_.charges = std::clamp(static_cast<int>(edit.charges), 0, kMaxUint16Attr);
   edit_.tier = std::clamp(static_cast<int>(edit.tier), 0, kMaxUint8Attr);
   edit_.depot_id = std::clamp(static_cast<int>(edit.depot_id), 0, kMaxUint16Attr);
-  edit_.fluid_type = static_cast<int>(edit.fluid_type);
+  edit_.fluid_type =
+      std::clamp(static_cast<int>(edit.fluid_type), 0, kMaxUint16Attr);
   edit_.text = edit.text;
   edit_.has_teleport = edit.teleport_dest.has_value();
   if (edit.teleport_dest.has_value()) {
@@ -247,8 +300,9 @@ void PropertyPanelRenderer::setItemEditValues(
 
 Services::Map::SpawnPropertyEdit
 PropertyPanelRenderer::getSpawnEditValues() const {
+  const Domain::Spawn *spawn = activeSpawn();
   const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
-                        (spawn_ && spawn_->npc_radius > 0) ||
+                        (spawn && spawn->npc_radius > 0) ||
                         edit_.spawn_npc_radius > 0;
   return Services::Map::SpawnPropertyEdit{
       .radius = std::clamp(edit_.spawn_radius, Config::Spawn::MIN_RADIUS,
@@ -297,42 +351,46 @@ bool PropertyPanelRenderer::applyPendingChanges() {
     return false;
   }
 
-  Services::Map::EntityPropertyUpdateResult result{};
-  if (item_) {
-    const auto edit = getItemEditValues();
-    podium_dirty_ = false;
-    result = Services::Map::EntityPropertyService::applyItemProperties(
-        *map_, history_, tile_pos_, target_instance_id_, edit);
-  } else if (spawn_) {
-    podium_dirty_ = false;
-    result = Services::Map::EntityPropertyService::applySpawnProperties(
-        *map_, history_, tile_pos_, target_instance_id_, getSpawnEditValues());
-  } else if (creature_) {
-    podium_dirty_ = false;
-    result = Services::Map::EntityPropertyService::applyCreatureProperties(
-        *map_, history_, tile_pos_, target_instance_id_,
-        getCreatureEditValues());
-  } else {
-    podium_dirty_ = false;
-    return false;
-  }
+  const auto result = std::visit(
+      Overloaded{
+          [this](std::monostate) -> Services::Map::EntityPropertyUpdateResult {
+            podium_dirty_ = false;
+            return {};
+          },
+          [this](const Domain::Item *)
+              -> Services::Map::EntityPropertyUpdateResult {
+            const auto edit = getItemEditValues();
+            podium_dirty_ = false;
+            return Services::Map::EntityPropertyService::applyItemProperties(
+                *map_, history_, tile_pos_, target_instance_id_, edit);
+          },
+          [this](const Domain::Creature *)
+              -> Services::Map::EntityPropertyUpdateResult {
+            podium_dirty_ = false;
+            return Services::Map::EntityPropertyService::applyCreatureProperties(
+                *map_, history_, tile_pos_, target_instance_id_,
+                getCreatureEditValues());
+          },
+          [this](const Domain::Spawn *)
+              -> Services::Map::EntityPropertyUpdateResult {
+            podium_dirty_ = false;
+            return Services::Map::EntityPropertyService::applySpawnProperties(
+                *map_, history_, tile_pos_, target_instance_id_,
+                getSpawnEditValues());
+          },
+      },
+      target_);
 
   if (result.target_missing) {
-    item_ = nullptr;
-    spawn_ = nullptr;
-    creature_ = nullptr;
-    item_type_ = nullptr;
-    target_instance_id_ = 0;
-    caps_ = {};
-    panel_type_ = PanelType::None;
+    clearActiveTarget();
     return false;
   }
 
   if (result.applied) {
     last_map_revision_ = map_->getRevision();
-    if (item_) {
+    if (const Domain::Item *item = activeItem()) {
       caps_ = Services::Map::EntityPropertyService::resolveItemCapabilities(
-          *item_, otbm_version_);
+          *item, otbm_version_);
       panel_type_ = detectPanelType();
     }
     just_applied_ = true;
@@ -343,44 +401,29 @@ bool PropertyPanelRenderer::applyPendingChanges() {
 }
 
 void PropertyPanelRenderer::render() {
-  if (panel_type_ == PanelType::None) {
-    ImGui::TextDisabled("Select an item to view properties");
-    return;
-  }
+  const bool rendered = std::visit(
+      Overloaded{
+          [](std::monostate) {
+            ImGui::TextDisabled("Select an item to view properties");
+            return false;
+          },
+          [this](const Domain::Item *item) {
+            renderItemSection(*item);
+            return true;
+          },
+          [this](const Domain::Creature *creature) {
+            renderCreatureSection(*creature);
+            return true;
+          },
+          [this](const Domain::Spawn *spawn) {
+            renderSpawnSection(*spawn);
+            return true;
+          },
+      },
+      target_);
 
-  switch (panel_type_) {
-  case PanelType::Container:
-    renderContainerSection();
-    break;
-  case PanelType::Writeable:
-    renderWriteableSection();
-    break;
-  case PanelType::Splash:
-    renderSplashSection();
-    break;
-  case PanelType::Depot:
-    renderDepotSection();
-    break;
-  case PanelType::Door:
-    renderDoorSection();
-    break;
-  case PanelType::Teleport:
-    renderTeleportSection();
-    break;
-  case PanelType::Podium:
-    renderPodiumSection();
-    break;
-  case PanelType::NormalItem:
-    renderNormalSection();
-    break;
-  case PanelType::Spawn:
-    renderSpawnSection();
-    break;
-  case PanelType::Creature:
-    renderCreatureSection();
-    break;
-  default:
-    break;
+  if (!rendered) {
+    return;
   }
 
   if (dirty_) {
@@ -388,6 +431,51 @@ void PropertyPanelRenderer::render() {
   }
 
   renderApplyIndicator();
+}
+
+void PropertyPanelRenderer::renderItemSection(const Domain::Item &item) {
+  renderCommonItemFields(item);
+
+  switch (panel_type_) {
+  case PanelType::Container:
+    renderContainerGrid(item);
+    break;
+  case PanelType::Writeable:
+    ImGui::Separator();
+    ImGui::TextUnformatted("Text:");
+    dirty_ |= PropertyWidgets::inputText(edit_.text);
+    break;
+  case PanelType::Splash:
+    ImGui::Separator();
+    dirty_ |= PropertyWidgets::inputFluidType(edit_.fluid_type);
+    break;
+  case PanelType::Depot:
+    renderDepotFields();
+    break;
+  case PanelType::Door:
+    ImGui::Separator();
+    dirty_ |= PropertyWidgets::inputDoorId(edit_.door_id);
+    break;
+  case PanelType::Teleport:
+    ImGui::Separator();
+    dirty_ |= ImGui::Checkbox("Teleport Destination", &edit_.has_teleport);
+    if (edit_.has_teleport) {
+      dirty_ |= PropertyWidgets::inputPosition(
+          edit_.tele_x, edit_.tele_y, edit_.tele_z, map_width_, map_height_);
+    }
+    break;
+  case PanelType::Podium:
+    ImGui::Separator();
+    if (renderPodiumControls(edit_.podium,
+                             Domain::otbmOmitsPodiumOutfit(otbm_version_))) {
+      dirty_ = true;
+      podium_dirty_ = true;
+    }
+    break;
+  case PanelType::NormalItem:
+  default:
+    break;
+  }
 }
 
 void PropertyPanelRenderer::renderApplyIndicator() {
@@ -405,12 +493,8 @@ void PropertyPanelRenderer::renderApplyIndicator() {
   }
 }
 
-void PropertyPanelRenderer::renderCommonItemFields() {
-  if (!item_) {
-    return;
-  }
-
-  ImGui::Text("ID: %u", static_cast<unsigned>(item_->getServerId()));
+void PropertyPanelRenderer::renderCommonItemFields(const Domain::Item &item) {
+  ImGui::Text("ID: %u", static_cast<unsigned>(item.getServerId()));
   if (item_type_ && !item_type_->name.empty()) {
     ImGui::SameLine();
     ImGui::TextDisabled("(%s)", item_type_->name.c_str());
@@ -434,18 +518,10 @@ void PropertyPanelRenderer::renderCommonItemFields() {
   }
 }
 
-void PropertyPanelRenderer::renderNormalSection() { renderCommonItemFields(); }
-
-void PropertyPanelRenderer::renderContainerSection() {
-  renderCommonItemFields();
-
-  if (!item_) {
-    return;
-  }
-
+void PropertyPanelRenderer::renderContainerGrid(const Domain::Item &item) {
   ImGui::Separator();
 
-  const auto &items = item_->getContainerItems();
+  const auto &items = item.getContainerItems();
   const size_t used = items.size();
   uint16_t volume = item_type_ ? item_type_->volume : uint16_t{20};
   if (volume == 0) {
@@ -519,24 +595,7 @@ void PropertyPanelRenderer::renderContainerSection() {
   ImGui::EndChild();
 }
 
-void PropertyPanelRenderer::renderWriteableSection() {
-  renderCommonItemFields();
-
-  ImGui::Separator();
-  ImGui::TextUnformatted("Text:");
-  dirty_ |= PropertyWidgets::inputText(edit_.text);
-}
-
-void PropertyPanelRenderer::renderSplashSection() {
-  renderCommonItemFields();
-
-  ImGui::Separator();
-  dirty_ |= PropertyWidgets::inputFluidType(edit_.fluid_type);
-}
-
-void PropertyPanelRenderer::renderDepotSection() {
-  renderCommonItemFields();
-
+void PropertyPanelRenderer::renderDepotFields() {
   ImGui::Separator();
 
   if (map_) {
@@ -582,71 +641,35 @@ void PropertyPanelRenderer::renderDepotSection() {
   }
 }
 
-void PropertyPanelRenderer::renderDoorSection() {
-  renderCommonItemFields();
-
-  ImGui::Separator();
-  dirty_ |= PropertyWidgets::inputDoorId(edit_.door_id);
-}
-
-void PropertyPanelRenderer::renderTeleportSection() {
-  renderCommonItemFields();
-
-  ImGui::Separator();
-  dirty_ |= ImGui::Checkbox("Teleport Destination", &edit_.has_teleport);
-  if (edit_.has_teleport) {
-    dirty_ |= PropertyWidgets::inputPosition(
-        edit_.tele_x, edit_.tele_y, edit_.tele_z, map_width_, map_height_);
-  }
-}
-
-void PropertyPanelRenderer::renderPodiumSection() {
-  renderCommonItemFields();
-
-  ImGui::Separator();
-  if (renderPodiumControls(edit_.podium,
-                           Domain::otbmOmitsPodiumOutfit(otbm_version_))) {
-    dirty_ = true;
-    podium_dirty_ = true;
-  }
-}
-
-void PropertyPanelRenderer::renderSpawnSection() {
+void PropertyPanelRenderer::renderSpawnSection(const Domain::Spawn &spawn) {
   ImGui::TextUnformatted("Spawn Point");
   ImGui::Separator();
-  if (spawn_ && !dirty_ && !ImGui::IsAnyItemActive()) {
-    edit_.spawn_radius = spawn_->radius;
-    edit_.spawn_npc_radius = spawn_->npc_radius;
-  }
   dirty_ |= PropertyWidgets::inputSpawnRadius(edit_.spawn_radius,
                                               Config::Spawn::MAX_RADIUS);
-  if (spawn_) {
-    const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
-                          spawn_->npc_radius > 0;
-    if (show_npc) {
-      dirty_ |= ImGui::SliderInt("NPC Radius", &edit_.spawn_npc_radius, 0,
-                                 Config::Spawn::MAX_RADIUS);
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-            "Split-spawn NPC radius (0 = inherit radius, %d-%d tiles)",
-            Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
-      }
-      const char *kinds =
-          (spawn_->hasMonsters() && spawn_->hasNpcs()) ? "Monster + NPC"
-          : spawn_->hasMonsters()                      ? "Monster"
-          : spawn_->hasNpcs()                          ? "NPC"
-                                                       : "None";
-      ImGui::TextDisabled("Kinds: %s", kinds);
+  const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
+                        spawn.npc_radius > 0;
+  if (show_npc) {
+    dirty_ |= ImGui::SliderInt("NPC Radius", &edit_.spawn_npc_radius, 0,
+                               Config::Spawn::MAX_RADIUS);
+    if (ImGui::IsItemHovered()) {
+      ImGui::SetTooltip(
+          "Split-spawn NPC radius (0 = inherit radius, %d-%d tiles)",
+          Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
     }
-    ImGui::TextDisabled("Center: %d, %d, %d", spawn_->position.x,
-                        spawn_->position.y, spawn_->position.z);
+    const char *kinds =
+        (spawn.hasMonsters() && spawn.hasNpcs()) ? "Monster + NPC"
+        : spawn.hasMonsters()                    ? "Monster"
+        : spawn.hasNpcs()                        ? "NPC"
+                                                 : "None";
+    ImGui::TextDisabled("Kinds: %s", kinds);
   }
+  ImGui::TextDisabled("Center: %d, %d, %d", spawn.position.x,
+                      spawn.position.y, spawn.position.z);
 }
 
-void PropertyPanelRenderer::renderCreatureSection() {
-  if (creature_) {
-    ImGui::Text("Creature: %s", creature_->name.c_str());
-  }
+void PropertyPanelRenderer::renderCreatureSection(
+    const Domain::Creature &creature) {
+  ImGui::Text("Creature: %s", creature.name.c_str());
   ImGui::Separator();
 
   dirty_ |= PropertyWidgets::inputSpawnTime(edit_.spawn_time);

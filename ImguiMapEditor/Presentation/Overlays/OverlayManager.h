@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Services/Selection/SelectionService.h"
 #include "UI/Map/IMapOverlayHost.h"
 #include <cstdint>
 #include <filesystem>
@@ -9,9 +10,6 @@
 namespace MapEditor {
 namespace Services {
 class TechnicalItemRegistry;
-namespace Selection {
-class SelectionService;
-}
 } // namespace Services
 namespace Rendering {
 class DoorIndicatorOverlay;
@@ -61,6 +59,11 @@ public:
   void renderCursorBadge(const UI::CursorBadgeRequest &req) override;
   void renderStatusOverlay(const UI::StatusOverlayRequest &req) override;
 
+  [[nodiscard]] const Services::Selection::SelectionService *
+  getBoundSelectionService() const noexcept {
+    return selection_observer_.getService();
+  }
+
 private:
   void bindSelectionService(Services::Selection::SelectionService *service);
   void setSelectionProvider(const Rendering::ISelectionDataProvider *provider);
@@ -75,7 +78,9 @@ private:
   std::unique_ptr<Rendering::ZoneOverlay> zone_overlay_;
   std::unique_ptr<Rendering::OverlayRenderer> overlay_renderer_;
 
-  Services::Selection::SelectionService *bound_selection_service_ = nullptr;
+  // Declared after selection_overlay_ so it detaches before selection_overlay_
+  // is destroyed; also auto-detaches if SelectionService is destroyed first.
+  Services::Selection::ScopedSelectionObserver selection_observer_;
 };
 
 } // namespace MapEditor::Presentation

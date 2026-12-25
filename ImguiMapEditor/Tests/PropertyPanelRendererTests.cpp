@@ -593,6 +593,11 @@ void testSpawnCreatureAbaAndExternalSync() {
               map.getTile(pos)->getCreature()->spawn_time == 60 &&
               map.getTile(pos)->getCreature()->direction == 2,
           "Undo creature edit via PropertyPanelRenderer failed");
+  require(!history.redo(&map, &store).empty() &&
+              map.getTile(pos)->getCreature()->spawn_time ==
+                  Config::Spawn::MIN_SPAWN_TIME &&
+              map.getTile(pos)->getCreature()->direction == 3,
+          "Redo creature edit via PropertyPanelRenderer failed");
 
   // Refresh context on live creature, then replace creature (ABA) before applying.
   panel.setContext({.creature = map.getTile(pos)->getCreature(),
@@ -622,6 +627,87 @@ void testSpawnCreatureAbaAndExternalSync() {
           "PropertyPanelRenderer must reload edit state after external map change");
 }
 
+void testDualSpawnAndCreatureContextTargetsCreature() {
+  TestHarness::ScopedHeadlessImGui imgui;
+
+  ChunkedMap map;
+  map.createNew(64, 64, 1340, toRawOtbmVersion(OtbmVersion::V5), 3, 60);
+  History::HistoryManager history;
+
+  ItemType plainType{};
+  plainType.server_id = 2148;
+  ItemDefinitionStore store;
+  store.setItems({plainType});
+
+  const Position pos{11, 11, 7};
+  auto *tile = map.getOrCreateTile(pos);
+  auto item = std::make_unique<Item>(2148);
+  item->setType(store.getItemTypeByServerId(2148));
+  item->setActionId(101);
+  tile->addItemDirect(std::move(item));
+  tile->setSpawn(std::make_unique<Spawn>(pos, 5, SpawnKind::Monster, 0));
+  tile->setCreature(std::make_unique<Creature>("Orc", 90, 1, false));
+
+  PropertyPanelRenderer panel;
+
+  // Dual context (spawn != nullptr && creature != nullptr && item == nullptr):
+  // active target priority must consistently select Creature across panel type,
+  // loaded values, rendering, and applyPendingChanges() without mutating Spawn.
+  panel.setContext({.item = nullptr,
+                    .spawn = tile->getSpawn(),
+                    .creature = tile->getCreature(),
+                    .tile_pos = pos,
+                    .map = &map,
+                    .history = &history});
+  require(panel.getCurrentPanelType() == PanelType::Creature,
+          "Dual spawn+creature context must select PanelType::Creature");
+  const auto loadedCreature = panel.getCreatureEditValues();
+  require(loadedCreature.spawn_time == 90 && loadedCreature.direction == 1,
+          "Dual spawn+creature context must load creature values");
+  require(panel.getSpawnEditValues().radius == Config::Spawn::MIN_RADIUS,
+          "Dual spawn+creature context must not load spawn radius");
+
+  panel.setCreatureEditValues({.spawn_time = 180, .direction = 3});
+  TestHarness::runImGuiFrame([&] { panel.render(); });
+  require(panel.consumeApplied(),
+          "Dual spawn+creature context must apply creature edit cleanly");
+  require(map.getTile(pos)->getCreature()->spawn_time == 180 &&
+              map.getTile(pos)->getCreature()->direction == 3,
+          "Dual spawn+creature context must mutate Creature properties");
+  require(map.getTile(pos)->getSpawn()->radius == 5,
+          "Dual spawn+creature context must NOT mutate Spawn radius");
+
+  require(!history.undo(&map, &store).empty() &&
+              map.getTile(pos)->getCreature()->spawn_time == 90 &&
+              map.getTile(pos)->getCreature()->direction == 1 &&
+              map.getTile(pos)->getSpawn()->radius == 5,
+          "Undo dual spawn+creature creature edit failed");
+  require(!history.redo(&map, &store).empty() &&
+              map.getTile(pos)->getCreature()->spawn_time == 180 &&
+              map.getTile(pos)->getCreature()->direction == 3 &&
+              map.getTile(pos)->getSpawn()->radius == 5,
+          "Redo dual spawn+creature creature edit failed");
+
+  // All three non-null: item > creature > spawn priority holds end-to-end.
+  panel.setContext({.item = map.getTile(pos)->getItem(0),
+                    .spawn = map.getTile(pos)->getSpawn(),
+                    .creature = map.getTile(pos)->getCreature(),
+                    .tile_pos = pos,
+                    .map = &map,
+                    .history = &history});
+  require(panel.getCurrentPanelType() == PanelType::NormalItem &&
+              panel.getItemEditValues().action_id == 101,
+          "Item+spawn+creature context must prioritize Item");
+  auto itemEdit = panel.getItemEditValues();
+  itemEdit.action_id = 202;
+  panel.setItemEditValues(itemEdit);
+  require(panel.applyPendingChanges() &&
+              map.getTile(pos)->getItem(0)->getActionId() == 202 &&
+              map.getTile(pos)->getCreature()->spawn_time == 180 &&
+              map.getTile(pos)->getSpawn()->radius == 5,
+          "Item+spawn+creature edit must mutate only Item");
+}
+
 } // namespace
 
 int main() {
@@ -631,6 +717,7 @@ int main() {
     testPodiumPropertyRouting();
     testTeleportDepotAndDoorRouting();
     testSpawnCreatureAbaAndExternalSync();
+    testDualSpawnAndCreatureContextTargetsCreature();
     std::cout << "PropertyPanelRendererTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

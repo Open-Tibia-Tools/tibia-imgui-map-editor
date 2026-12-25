@@ -80,13 +80,10 @@ OverlayManager::OverlayManager()
       preview_overlay_(std::make_unique<PreviewOverlay>()),
       tile_flag_overlay_(std::make_unique<Rendering::TileFlagOverlay>()),
       zone_overlay_(std::make_unique<Rendering::ZoneOverlay>()),
-      overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()) {}
+      overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
+      selection_observer_(selection_overlay_.get()) {}
 
-OverlayManager::~OverlayManager() {
-  if (bound_selection_service_ && selection_overlay_) {
-    bound_selection_service_->removeObserver(selection_overlay_.get());
-  }
-}
+OverlayManager::~OverlayManager() { selection_observer_.reset(); }
 
 void OverlayManager::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *tech_items) {
@@ -309,15 +306,7 @@ void OverlayManager::renderStatusOverlay(const UI::StatusOverlayRequest &req) {
 
 void OverlayManager::bindSelectionService(
     Services::Selection::SelectionService *service) {
-  if (bound_selection_service_ && selection_overlay_) {
-    bound_selection_service_->removeObserver(selection_overlay_.get());
-  }
-
-  bound_selection_service_ = service;
-
-  if (service && selection_overlay_) {
-    service->addObserver(selection_overlay_.get());
-  }
+  selection_observer_.reset(selection_overlay_ ? service : nullptr);
 }
 
 void OverlayManager::setSelectionProvider(

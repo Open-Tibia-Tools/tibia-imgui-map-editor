@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <variant>
 
 namespace MapEditor {
 namespace Domain {
@@ -105,27 +106,30 @@ public:
   [[nodiscard]] bool applyPendingChanges();
 
 private:
+  using ActiveTarget =
+      std::variant<std::monostate, const Domain::Item *,
+                   const Domain::Creature *, const Domain::Spawn *>;
+
+  [[nodiscard]] static ActiveTarget
+  resolveActiveTarget(const Context &ctx) noexcept;
+  [[nodiscard]] const Domain::Item *activeItem() const noexcept;
+  [[nodiscard]] const Domain::Spawn *activeSpawn() const noexcept;
+  void clearActiveTarget() noexcept;
+
   [[nodiscard]] PanelType detectPanelType() const noexcept;
   void loadValuesFromContext();
 
   // Section renderers
-  void renderNormalSection();
-  void renderContainerSection();
-  void renderWriteableSection();
-  void renderSplashSection();
-  void renderDepotSection();
-  void renderDoorSection();
-  void renderTeleportSection();
-  void renderPodiumSection();
-  void renderSpawnSection();
-  void renderCreatureSection();
-  void renderCommonItemFields();
+  void renderItemSection(const Domain::Item &item);
+  void renderContainerGrid(const Domain::Item &item);
+  void renderDepotFields();
+  void renderSpawnSection(const Domain::Spawn &spawn);
+  void renderCreatureSection(const Domain::Creature &creature);
+  void renderCommonItemFields(const Domain::Item &item);
   void renderApplyIndicator();
 
-  // Context (non-owning, read-only entity handles)
-  const Domain::Item *item_ = nullptr;
-  const Domain::Spawn *spawn_ = nullptr;
-  const Domain::Creature *creature_ = nullptr;
+  // Context (single discriminated active target; non-owning, read-only handle)
+  ActiveTarget target_{};
   const Domain::ItemType *item_type_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
   Domain::ChunkedMap *map_ = nullptr;
