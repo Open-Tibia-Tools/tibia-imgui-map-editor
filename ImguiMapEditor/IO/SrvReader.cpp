@@ -1,5 +1,6 @@
 #include "SrvReader.h"
 #include "ScriptReader.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <unordered_map>
 #include <memory>
@@ -11,8 +12,8 @@ SrvResult SrvReader::read(const std::filesystem::path& path) {
     SrvResult result;
     
     ScriptReader script;
-    if (!script.open(path.string())) {
-        result.error = "Failed to open file: " + path.string();
+    if (!script.open(path)) {
+        result.error = "Failed to open file: " + Utils::fromUtf8Path(path);
         return result;
     }
     

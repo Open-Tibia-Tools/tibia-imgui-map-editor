@@ -1,5 +1,7 @@
 #include "MapInstance.h"
 
+#include "Utils/PathUtf8.h"
+
 namespace MapEditor::Domain {
 
 MapInstance::MapInstance(std::unique_ptr<ChunkedMap> map)
@@ -16,7 +18,7 @@ std::string MapInstance::getDisplayName() const {
     return "Untitled";
   }
 
-  std::string name = file_path_.stem().string();
+  std::string name = Utils::fromUtf8Path(file_path_.stem());
   if (modified_) {
     name += "*";
   }

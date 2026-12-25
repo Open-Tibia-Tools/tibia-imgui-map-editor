@@ -38,6 +38,12 @@ struct Position {
         return x >= 0 && y >= 0 && z >= 0 && z <= 15;
     }
 
+    // Check if horizontal coordinates are strictly positive (placed Tibia
+    // coordinates such as house entries and waypoints; 0 is the unset sentinel)
+    [[nodiscard]] constexpr bool isPositive() const noexcept {
+        return x > 0 && y > 0;
+    }
+
     // Generate a unique hash for map storage
     uint64_t hash() const {
         // Boost-style hash combine

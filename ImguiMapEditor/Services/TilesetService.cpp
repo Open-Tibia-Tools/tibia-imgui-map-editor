@@ -27,11 +27,12 @@ void logDoodadDataDiagnostics(const ::MapEditor::Brushes::BrushRegistry &registr
   size_t fluidWithoutSubtypeCount = 0;
 
   for (const auto *brush : registry.getAllBrushes()) {
-    const auto *doodad =
-        dynamic_cast<const ::MapEditor::Brushes::DoodadBrush *>(brush);
-    if (!doodad) {
+    if (!brush ||
+        brush->getType() != ::MapEditor::Brushes::BrushType::Doodad) {
       continue;
     }
+    const auto *doodad =
+        static_cast<const ::MapEditor::Brushes::DoodadBrush *>(brush);
     ++totalDoodads;
     disambiguatedAliases +=
         registry.getDuplicateBrushAliases(doodad->getName()).size();
@@ -150,7 +151,8 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
   }
 
   // Pass owned registries to reader
-  IO::PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_);
+  IO::PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_,
+                              &brushRegistry_);
   if (!reader.load(palettesPath)) {
     spdlog::error("[TilesetService] Failed to load palettes.xml");
     return false;
@@ -252,7 +254,8 @@ size_t TilesetService::resolveAllPlaceholders() {
   };
 
   const size_t resolved = IO::TilesetXmlReader::resolvePendingPlaceholders(
-      pendingPlaceholders_, brushRegistry_, isInCollectionPalette);
+      pendingPlaceholders_, tilesetRegistry_, brushRegistry_,
+      isInCollectionPalette);
   if (resolved > 0) {
     spdlog::info(
         "[TilesetService] Resolved {} deferred tileset placeholder(s)",

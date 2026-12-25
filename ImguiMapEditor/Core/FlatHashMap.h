@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -11,45 +13,159 @@
 
 namespace MapEditor::Core {
 
+[[nodiscard]] inline constexpr uint64_t splitMix64(uint64_t x) noexcept {
+  x += 0x9e3779b97f4a7c15ULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
 struct SplitMix64Hash {
-  size_t operator()(uint64_t x) const noexcept {
-    x += 0x9e3779b97f4a7c15ULL;
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return static_cast<size_t>(x ^ (x >> 31));
-  }
-  size_t operator()(uint32_t x) const noexcept {
-    return (*this)(static_cast<uint64_t>(x));
+  template <std::integral T>
+  [[nodiscard]] size_t operator()(T x) const noexcept {
+    return static_cast<size_t>(splitMix64(static_cast<uint64_t>(x)));
   }
 };
 
+namespace detail {
+
+[[nodiscard]] inline constexpr size_t computeTableCapacity(
+    size_t expected_elements) noexcept {
+  const size_t needed = (expected_elements * 10u) / 7u + 1u;
+  return std::bit_ceil(std::max<size_t>(16u, needed));
+}
+
+template <typename Slot, typename Key, typename Hash>
+[[nodiscard]] std::optional<size_t>
+findOccupiedSlot(const std::vector<Slot> &slots, size_t size, size_t mask,
+                 const Hash &hash, const Key &key) noexcept {
+  if (size == 0) {
+    return std::nullopt;
+  }
+  size_t idx = hash(key) & mask;
+  while (true) {
+    const Slot &s = slots[idx];
+    if (!s.occupied) {
+      return std::nullopt;
+    }
+    if (s.key == key) {
+      return idx;
+    }
+    idx = (idx + 1u) & mask;
+  }
+}
+
+template <typename Slot, typename Hash, typename MoveIntoEmptyFn,
+          typename ClearSlotFn>
+void backwardShiftErase(std::vector<Slot> &slots, size_t mask, const Hash &hash,
+                        size_t hole, MoveIntoEmptyFn &&moveIntoEmpty,
+                        ClearSlotFn &&clearSlot) {
+  clearSlot(slots[hole]);
+  size_t curr = (hole + 1u) & mask;
+  while (slots[curr].occupied) {
+    const size_t ideal = hash(slots[curr].key) & mask;
+    const size_t dist_curr = (curr - ideal) & mask;
+    const size_t dist_hole = (hole - ideal) & mask;
+    if (dist_hole < dist_curr) {
+      moveIntoEmpty(slots[hole], slots[curr]);
+      clearSlot(slots[curr]);
+      hole = curr;
+    }
+    curr = (curr + 1u) & mask;
+  }
+}
+
+} // namespace detail
+
 /**
  * High-performance open-addressing flat hash map using linear probing with
- * backward-shift deletion (zero tombstones, single contiguous allocation).
- * Designed for integer keys (uint32_t / uint64_t) in hot lookup/cache paths.
+ * backward-shift deletion (zero tombstones, single contiguous allocation,
+ * proper in-place construction/destruction for arbitrary Value types).
  */
 template <typename Key, typename Value, typename Hash = SplitMix64Hash>
 class FlatHashMap {
 public:
   struct Slot {
     Key key{};
-    Value value{};
+    union {
+      Value value;
+    };
     bool occupied = false;
+
+    Slot() noexcept {}
+    ~Slot() { destroyValue(); }
+
+    Slot(const Slot &other)
+      requires(std::is_default_constructible_v<Key> &&
+               std::is_copy_assignable_v<Key> &&
+               std::is_copy_constructible_v<Value>)
+        : occupied(false) {
+      if (other.occupied) {
+        key = other.key;
+        emplaceValue(other.value);
+      }
+    }
+
+    Slot &operator=(const Slot &other)
+      requires(std::is_copy_assignable_v<Key> &&
+               std::is_copy_constructible_v<Value>)
+    {
+      if (this != &other) {
+        destroyValue();
+        if (other.occupied) {
+          key = other.key;
+          emplaceValue(other.value);
+        }
+      }
+      return *this;
+    }
+
+    Slot(Slot &&other) noexcept(std::is_nothrow_default_constructible_v<Key> &&
+                                std::is_nothrow_move_assignable_v<Key> &&
+                                std::is_nothrow_move_constructible_v<Value>)
+        : occupied(false) {
+      if (other.occupied) {
+        key = std::move(other.key);
+        emplaceValue(std::move(other.value));
+      }
+    }
+
+    Slot &operator=(Slot &&other) noexcept(
+        std::is_nothrow_move_assignable_v<Key> &&
+        std::is_nothrow_move_constructible_v<Value>) {
+      if (this != &other) {
+        destroyValue();
+        if (other.occupied) {
+          key = std::move(other.key);
+          emplaceValue(std::move(other.value));
+        }
+      }
+      return *this;
+    }
+
+    template <typename... Args> void emplaceValue(Args &&...args) {
+      std::construct_at(&value, std::forward<Args>(args)...);
+      occupied = true;
+    }
+
+    void destroyValue() noexcept {
+      if (occupied) {
+        std::destroy_at(&value);
+        occupied = false;
+      }
+    }
   };
 
   FlatHashMap() = default;
   explicit FlatHashMap(size_t initial_capacity) { reserve(initial_capacity); }
 
-  size_t size() const noexcept { return size_; }
-  bool empty() const noexcept { return size_ == 0; }
-  size_t capacity() const noexcept { return slots_.size(); }
+  [[nodiscard]] size_t size() const noexcept { return size_; }
+  [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+  [[nodiscard]] size_t capacity() const noexcept { return slots_.size(); }
 
-  void clear() {
+  void clear() noexcept {
     for (auto &s : slots_) {
-      if (s.occupied) {
-        s.value = Value{};
-        s.occupied = false;
-      }
+      s.destroyValue();
     }
     size_ = 0;
   }
@@ -62,45 +178,30 @@ public:
   }
 
   void reserve(size_t expected_elements) {
-    if (expected_elements == 0)
+    if (expected_elements == 0) {
       return;
-    // Keep load factor <= 0.70
-    const size_t needed = (expected_elements * 10u) / 7u + 1u;
-    size_t cap = std::bit_ceil(std::max<size_t>(16u, needed));
+    }
+    const size_t cap = detail::computeTableCapacity(expected_elements);
     if (cap > slots_.size()) {
       rehash(cap);
     }
   }
 
-  Value *find(const Key &key) noexcept {
-    if (size_ == 0)
-      return nullptr;
-    size_t idx = hash_(key) & mask_;
-    while (true) {
-      Slot &s = slots_[idx];
-      if (!s.occupied)
-        return nullptr;
-      if (s.key == key)
-        return &s.value;
-      idx = (idx + 1u) & mask_;
-    }
+  [[nodiscard]] Value *find(const Key &key) noexcept {
+    const auto idx =
+        detail::findOccupiedSlot(slots_, size_, mask_, hash_, key);
+    return idx ? &slots_[*idx].value : nullptr;
   }
 
-  const Value *find(const Key &key) const noexcept {
-    if (size_ == 0)
-      return nullptr;
-    size_t idx = hash_(key) & mask_;
-    while (true) {
-      const Slot &s = slots_[idx];
-      if (!s.occupied)
-        return nullptr;
-      if (s.key == key)
-        return &s.value;
-      idx = (idx + 1u) & mask_;
-    }
+  [[nodiscard]] const Value *find(const Key &key) const noexcept {
+    const auto idx =
+        detail::findOccupiedSlot(slots_, size_, mask_, hash_, key);
+    return idx ? &slots_[*idx].value : nullptr;
   }
 
-  bool contains(const Key &key) const noexcept { return find(key) != nullptr; }
+  [[nodiscard]] bool contains(const Key &key) const noexcept {
+    return find(key) != nullptr;
+  }
 
   [[nodiscard]] std::optional<Key> firstKey() const noexcept {
     if (size_ == 0) {
@@ -122,8 +223,7 @@ public:
       Slot &s = slots_[idx];
       if (!s.occupied) {
         s.key = key;
-        s.value = Value(std::forward<Args>(args)...);
-        s.occupied = true;
+        s.emplaceValue(std::forward<Args>(args)...);
         ++size_;
         return {&s.value, true};
       }
@@ -134,29 +234,29 @@ public:
     }
   }
 
-  Value &operator[](const Key &key) {
-    return *tryEmplace(key).first;
-  }
+  Value &operator[](const Key &key) { return *tryEmplace(key).first; }
 
   bool erase(const Key &key) {
-    if (size_ == 0)
+    const auto idx =
+        detail::findOccupiedSlot(slots_, size_, mask_, hash_, key);
+    if (!idx) {
       return false;
-    size_t idx = hash_(key) & mask_;
-    while (true) {
-      Slot &s = slots_[idx];
-      if (!s.occupied)
-        return false;
-      if (s.key == key) {
-        eraseAt(idx);
-        return true;
-      }
-      idx = (idx + 1u) & mask_;
     }
+    --size_;
+    detail::backwardShiftErase(
+        slots_, mask_, hash_, *idx,
+        [](Slot &dst, Slot &src) {
+          dst.key = std::move(src.key);
+          dst.emplaceValue(std::move(src.value));
+        },
+        [](Slot &s) noexcept { s.destroyValue(); });
+    return true;
   }
 
   template <typename Func> void forEach(Func &&fn) const {
-    if (size_ == 0)
+    if (size_ == 0) {
       return;
+    }
     for (const auto &s : slots_) {
       if (s.occupied) {
         fn(s.key, s.value);
@@ -165,8 +265,9 @@ public:
   }
 
   template <typename Func> void forEachMutable(Func &&fn) {
-    if (size_ == 0)
+    if (size_ == 0) {
       return;
+    }
     for (auto &s : slots_) {
       if (s.occupied) {
         fn(s.key, s.value);
@@ -190,35 +291,17 @@ private:
     size_ = 0;
 
     for (auto &s : old_slots) {
-      if (!s.occupied)
+      if (!s.occupied) {
         continue;
+      }
       size_t idx = hash_(s.key) & mask_;
       while (slots_[idx].occupied) {
         idx = (idx + 1u) & mask_;
       }
       slots_[idx].key = std::move(s.key);
-      slots_[idx].value = std::move(s.value);
-      slots_[idx].occupied = true;
+      slots_[idx].emplaceValue(std::move(s.value));
       ++size_;
     }
-  }
-
-  void eraseAt(size_t hole) {
-    --size_;
-    size_t curr = (hole + 1u) & mask_;
-    while (slots_[curr].occupied) {
-      const size_t ideal = hash_(slots_[curr].key) & mask_;
-      const size_t dist_curr = (curr - ideal) & mask_;
-      const size_t dist_hole = (hole - ideal) & mask_;
-      if (dist_hole < dist_curr) {
-        slots_[hole].key = std::move(slots_[curr].key);
-        slots_[hole].value = std::move(slots_[curr].value);
-        hole = curr;
-      }
-      curr = (curr + 1u) & mask_;
-    }
-    slots_[hole].value = Value{};
-    slots_[hole].occupied = false;
   }
 
   std::vector<Slot> slots_;
@@ -236,10 +319,10 @@ public:
   FlatHashSet() = default;
   explicit FlatHashSet(size_t initial_capacity) { reserve(initial_capacity); }
 
-  size_t size() const noexcept { return size_; }
-  bool empty() const noexcept { return size_ == 0; }
+  [[nodiscard]] size_t size() const noexcept { return size_; }
+  [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
 
-  void clear() {
+  void clear() noexcept {
     for (auto &s : slots_) {
       s.occupied = false;
     }
@@ -247,27 +330,18 @@ public:
   }
 
   void reserve(size_t expected) {
-    if (expected == 0)
+    if (expected == 0) {
       return;
-    const size_t needed = (expected * 10u) / 7u + 1u;
-    const size_t cap = std::bit_ceil(std::max<size_t>(16u, needed));
+    }
+    const size_t cap = detail::computeTableCapacity(expected);
     if (cap > slots_.size()) {
       rehash(cap);
     }
   }
 
-  bool contains(const Key &key) const noexcept {
-    if (size_ == 0)
-      return false;
-    size_t idx = hash_(key) & mask_;
-    while (true) {
-      const Slot &s = slots_[idx];
-      if (!s.occupied)
-        return false;
-      if (s.key == key)
-        return true;
-      idx = (idx + 1u) & mask_;
-    }
+  [[nodiscard]] bool contains(const Key &key) const noexcept {
+    return detail::findOccupiedSlot(slots_, size_, mask_, hash_, key)
+        .has_value();
   }
 
   bool insert(const Key &key) {
@@ -285,38 +359,28 @@ public:
         ++size_;
         return true;
       }
-      if (s.key == key)
+      if (s.key == key) {
         return false;
+      }
       idx = (idx + 1u) & mask_;
     }
   }
 
   bool erase(const Key &key) {
-    if (size_ == 0)
+    const auto idx =
+        detail::findOccupiedSlot(slots_, size_, mask_, hash_, key);
+    if (!idx) {
       return false;
-    size_t idx = hash_(key) & mask_;
-    while (true) {
-      if (!slots_[idx].occupied)
-        return false;
-      if (slots_[idx].key == key) {
-        --size_;
-        size_t hole = idx;
-        size_t curr = (hole + 1u) & mask_;
-        while (slots_[curr].occupied) {
-          const size_t ideal = hash_(slots_[curr].key) & mask_;
-          const size_t dist_curr = (curr - ideal) & mask_;
-          const size_t dist_hole = (hole - ideal) & mask_;
-          if (dist_hole < dist_curr) {
-            slots_[hole].key = slots_[curr].key;
-            hole = curr;
-          }
-          curr = (curr + 1u) & mask_;
-        }
-        slots_[hole].occupied = false;
-        return true;
-      }
-      idx = (idx + 1u) & mask_;
     }
+    --size_;
+    detail::backwardShiftErase(
+        slots_, mask_, hash_, *idx,
+        [](Slot &dst, Slot &src) {
+          dst.key = std::move(src.key);
+          dst.occupied = true;
+        },
+        [](Slot &s) noexcept { s.occupied = false; });
+    return true;
   }
 
 private:
@@ -331,8 +395,9 @@ private:
     mask_ = new_cap - 1u;
     size_ = 0;
     for (const auto &s : old_slots) {
-      if (!s.occupied)
+      if (!s.occupied) {
         continue;
+      }
       size_t idx = hash_(s.key) & mask_;
       while (slots_[idx].occupied) {
         idx = (idx + 1u) & mask_;

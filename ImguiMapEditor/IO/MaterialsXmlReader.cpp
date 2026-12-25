@@ -117,8 +117,8 @@ MaterialsLoadReport MaterialsXmlReader::load(const fs::path &path) {
   }
 
   if (!pendingPlaceholders_.empty()) {
-    (void)TilesetXmlReader::resolvePendingPlaceholders(pendingPlaceholders_,
-                                                       brushRegistry_);
+    (void)TilesetXmlReader::resolvePendingPlaceholders(
+        pendingPlaceholders_, tilesetRegistry_, brushRegistry_);
   }
 
   report.ok = true;
@@ -265,8 +265,8 @@ bool MaterialsXmlReader::processTilesetsNode(const pugi::xml_node &node,
   pendingPlaceholders_.insert(pendingPlaceholders_.end(),
                               std::make_move_iterator(remaining.begin()),
                               std::make_move_iterator(remaining.end()));
-  (void)TilesetXmlReader::resolvePendingPlaceholders(pendingPlaceholders_,
-                                                     brushRegistry_);
+  (void)TilesetXmlReader::resolvePendingPlaceholders(
+      pendingPlaceholders_, tilesetRegistry_, brushRegistry_);
   return loadedAny;
 }
 
@@ -274,7 +274,7 @@ bool MaterialsXmlReader::processPalettesNode(const pugi::xml_node &node,
                                              const fs::path &basePath) {
   spdlog::debug("[MaterialsXmlReader] Processing palettes section");
 
-  PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_);
+  PaletteXmlReader reader(tilesetRegistry_, paletteRegistry_, &brushRegistry_);
   bool loadedAny = false;
 
   processIncludes(node, basePath, [&reader, &loadedAny](const fs::path &file) {

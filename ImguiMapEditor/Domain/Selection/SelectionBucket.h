@@ -154,11 +154,10 @@ private:
       const uint64_t xy =
           (static_cast<uint64_t>(static_cast<uint32_t>(pos.x)) << 32) |
           static_cast<uint64_t>(static_cast<uint32_t>(pos.y));
-      uint64_t h = xy ^ (static_cast<uint64_t>(static_cast<uint16_t>(pos.z)) *
-                         0x9e3779b97f4a7c15ULL);
-      h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
-      return static_cast<size_t>(h ^ (h >> 31));
+      const uint64_t mixed =
+          xy ^ (static_cast<uint64_t>(static_cast<uint16_t>(pos.z)) *
+                0x9e3779b97f4a7c15ULL);
+      return static_cast<size_t>(Core::splitMix64(mixed));
     }
   };
 
@@ -175,11 +174,10 @@ private:
       const uint64_t xy =
           (static_cast<uint64_t>(static_cast<uint32_t>(k.cx)) << 32) |
           static_cast<uint64_t>(static_cast<uint32_t>(k.cy));
-      uint64_t h = xy ^ (static_cast<uint64_t>(static_cast<uint32_t>(k.z)) *
-                         0x9e3779b97f4a7c15ULL);
-      h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
-      return static_cast<size_t>(h ^ (h >> 31));
+      const uint64_t mixed =
+          xy ^ (static_cast<uint64_t>(static_cast<uint32_t>(k.z)) *
+                0x9e3779b97f4a7c15ULL);
+      return static_cast<size_t>(Core::splitMix64(mixed));
     }
   };
 

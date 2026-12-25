@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Domain/ClientVersionTypes.h"
+#include "Utils/PathUtf8.h"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -183,9 +184,9 @@ public:
   // in "/data/<version>" to just the final segment (e.g., "1098").
   const std::string &getDataDirectory() const { return data_directory_; }
   void setDataDirectory(const std::string &dir) {
-    std::filesystem::path p(dir);
+    const std::filesystem::path p = Utils::toUtf8Path(dir);
     if (p.has_parent_path() && p.parent_path().filename() == "data") {
-      data_directory_ = p.filename().string();
+      data_directory_ = Utils::fromUtf8Path(p.filename());
     } else {
       data_directory_ = dir;
     }

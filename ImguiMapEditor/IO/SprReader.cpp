@@ -1,4 +1,5 @@
 #include "SprReader.h"
+#include "Utils/PathUtf8.h"
 #include <array>
 #include <cstring>
 #include <fstream>
@@ -171,15 +172,16 @@ SprResult SprReader::open(const std::filesystem::path& path,
         file_.close();
     }
 
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     file_.open(path, std::ios::binary | std::ios::ate);
     if (!file_) {
-        result.error = "Failed to open file: " + path.string();
+        result.error = "Failed to open file: " + path_utf8;
         return result;
     }
 
     const std::ifstream::pos_type end_pos = file_.tellg();
     if (end_pos < 0) {
-        result.error = "Failed to query SPR file size: " + path.string();
+        result.error = "Failed to query SPR file size: " + path_utf8;
         return result;
     }
     file_size_ = static_cast<size_t>(end_pos);

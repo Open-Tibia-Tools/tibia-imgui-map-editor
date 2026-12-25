@@ -118,7 +118,7 @@ std::unique_ptr<Item> deserializeItem(const uint8_t*& ptr) {
     // Core IDs
     uint32_t server_id = read<uint32_t>(ptr);
     uint32_t client_id = read<uint32_t>(ptr);
-    auto owner_brush_id = read<Brushes::BrushId>(ptr);
+    auto owner_brush_id = read<Core::BrushId>(ptr);
     auto item = std::make_unique<Item>(server_id);
     item->setClientId(client_id);
     item->setOwnerBrushId(owner_brush_id);
@@ -315,22 +315,22 @@ std::unique_ptr<Tile> TileSnapshot::deserializeTile() const {
     // House ID
     uint32_t house_id = read<uint32_t>(ptr);
     tile->setHouseId(house_id);
-    const auto savedGroundBrushId = read<Brushes::BrushId>(ptr);
-    tile->setOptionalBorderBrushId(read<Brushes::BrushId>(ptr));
-    tile->setSpawnBrushId(read<Brushes::BrushId>(ptr));
-    tile->setCreatureBrushId(read<Brushes::BrushId>(ptr));
-    tile->setHouseBrushId(read<Brushes::BrushId>(ptr));
-    tile->setHouseExitBrushId(read<Brushes::BrushId>(ptr));
+    const auto savedGroundBrushId = read<Core::BrushId>(ptr);
+    tile->setOptionalBorderBrushId(read<Core::BrushId>(ptr));
+    tile->setSpawnBrushId(read<Core::BrushId>(ptr));
+    tile->setCreatureBrushId(read<Core::BrushId>(ptr));
+    tile->setHouseBrushId(read<Core::BrushId>(ptr));
+    tile->setHouseExitBrushId(read<Core::BrushId>(ptr));
     const uint16_t exit_count = read<uint16_t>(ptr);
     for (uint16_t i = 0; i < exit_count; ++i) {
         tile->addHouseExitId(read<uint32_t>(ptr));
     }
-    tile->setWaypointBrushId(read<Brushes::BrushId>(ptr));
-    tile->setZoneBrushId(TileFlag::ProtectionZone, read<Brushes::BrushId>(ptr));
-    tile->setZoneBrushId(TileFlag::NoPvp, read<Brushes::BrushId>(ptr));
-    tile->setZoneBrushId(TileFlag::NoLogout, read<Brushes::BrushId>(ptr));
-    tile->setZoneBrushId(TileFlag::PvpZone, read<Brushes::BrushId>(ptr));
-    tile->setZoneBrushId(TileFlag::Refresh, read<Brushes::BrushId>(ptr));
+    tile->setWaypointBrushId(read<Core::BrushId>(ptr));
+    tile->setZoneBrushId(TileFlag::ProtectionZone, read<Core::BrushId>(ptr));
+    tile->setZoneBrushId(TileFlag::NoPvp, read<Core::BrushId>(ptr));
+    tile->setZoneBrushId(TileFlag::NoLogout, read<Core::BrushId>(ptr));
+    tile->setZoneBrushId(TileFlag::PvpZone, read<Core::BrushId>(ptr));
+    tile->setZoneBrushId(TileFlag::Refresh, read<Core::BrushId>(ptr));
 
     // Optional border
     uint8_t has_optional_border = read<uint8_t>(ptr);

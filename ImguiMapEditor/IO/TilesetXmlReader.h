@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include <cstddef>
 #include <filesystem>
 #include <functional>
@@ -44,9 +45,10 @@ namespace MapEditor::IO {
 class TilesetXmlReader {
 public:
   struct PendingPlaceholder {
-    Domain::Tileset::Tileset *tileset = nullptr;
-    size_t entryIndex = 0;
-    std::string name;
+    std::string tilesetName;
+    std::filesystem::path tilesetSourceFile;
+    Core::BrushId placeholderBrushId = Core::InvalidBrushId;
+    std::string targetBrushName;
     bool isCreature = false;
     std::optional<bool> preferNpc;
     bool collectionTileset = false;
@@ -78,6 +80,7 @@ public:
    */
   static size_t resolvePendingPlaceholders(
       std::vector<PendingPlaceholder> &pending,
+      Domain::Tileset::TilesetRegistry &tilesetRegistry,
       Brushes::BrushRegistry &brushRegistry,
       const std::function<bool(const Domain::Tileset::Tileset &)>
           &isCollectionTileset = {});

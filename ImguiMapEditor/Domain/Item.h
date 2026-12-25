@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <optional>
 #include "Core/BrushId.h"
+#include "EntityInstanceToken.h"
 #include "OpaqueTileData.h"
 #include "Position.h"
 
@@ -109,8 +110,10 @@ public:
     void setServerId(uint32_t id) { server_id_ = id; }
     void setClientId(uint32_t id) { client_id_ = id; }
 
-    [[nodiscard]] uint64_t getInstanceId() const noexcept { return instance_id_; }
-    void setInstanceId(uint64_t id) noexcept { instance_id_ = id; }
+    [[nodiscard]] uint64_t getInstanceId() const noexcept {
+        return instance_id_.value;
+    }
+    void setInstanceId(uint64_t id) noexcept { instance_id_.value = id; }
     
     // ========== Common Attributes (Inline, Fast Access) ==========
     
@@ -186,8 +189,8 @@ public:
     const ItemType* getType() const { return type_; }
     void setType(const ItemType* type) { type_ = type; }
 
-    Brushes::BrushId getOwnerBrushId() const { return owner_brush_id_; }
-    void setOwnerBrushId(Brushes::BrushId brushId) { owner_brush_id_ = brushId; }
+    Core::BrushId getOwnerBrushId() const { return owner_brush_id_; }
+    void setOwnerBrushId(Core::BrushId brushId) { owner_brush_id_ = brushId; }
     
     // ========== Container Support ==========
     
@@ -255,13 +258,13 @@ private:
     
     uint32_t server_id_ = 0;
     uint32_t client_id_ = 0;
-    uint64_t instance_id_ = 0;
+    EntityInstanceToken instance_id_;
     
     const ItemType* type_ = nullptr;
     
     // Flat inline data (12 bytes) - common case
     ItemData data_;
-    Brushes::BrushId owner_brush_id_ = Brushes::InvalidBrushId;
+    Core::BrushId owner_brush_id_ = Core::InvalidBrushId;
     
     // Extended attributes & container items (heap-allocated only when needed)
     std::unique_ptr<ExtendedAttributes> extended_;

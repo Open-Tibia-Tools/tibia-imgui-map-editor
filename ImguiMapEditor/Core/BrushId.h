@@ -2,9 +2,16 @@
 
 #include <cstdint>
 
-namespace MapEditor::Brushes {
+namespace MapEditor::Core {
 
 using BrushId = uint32_t;
-constexpr BrushId InvalidBrushId = 0;
+inline constexpr BrushId InvalidBrushId = 0;
+
+} // namespace MapEditor::Core
+
+namespace MapEditor::Brushes {
+
+using Core::BrushId;
+using Core::InvalidBrushId;
 
 } // namespace MapEditor::Brushes

@@ -90,20 +90,25 @@ std::optional<uint16_t> parseOptionalU16Attr(const pugi::xml_attribute &attr,
 
 struct TilesetXmlReader::EntryContext {
   Tileset &tileset;
+  Brushes::BrushRegistry &brushRegistry;
   bool collectionTileset = false;
   std::optional<bool> defaultCreatureIsNpc;
-  std::unordered_set<const IBrush *> seenBrushes;
+  std::unordered_set<Core::BrushId> seenBrushIds;
   std::vector<PendingPlaceholder> &pendingPlaceholders;
 
   bool addUniqueBrush(IBrush *brush) {
     if (!brush) {
       return false;
     }
-    markBrushMetadata(brush, collectionTileset);
-    if (!seenBrushes.insert(brush).second) {
+    const Core::BrushId brushId = brushRegistry.getBrushId(brush);
+    if (brushId == Core::InvalidBrushId) {
       return false;
     }
-    tileset.addBrush(brush);
+    markBrushMetadata(brush, collectionTileset);
+    if (!seenBrushIds.insert(brushId).second) {
+      return false;
+    }
+    tileset.addBrushId(brushId);
     return true;
   }
 
@@ -114,16 +119,20 @@ struct TilesetXmlReader::EntryContext {
     if (!placeholder) {
       return false;
     }
-    placeholder->flagAsVisible();
-    if (!seenBrushes.insert(placeholder).second) {
+    const Core::BrushId placeholderId = brushRegistry.getBrushId(placeholder);
+    if (placeholderId == Core::InvalidBrushId) {
       return false;
     }
-    const size_t entryIndex = tileset.size();
-    tileset.addBrush(placeholder);
+    placeholder->flagAsVisible();
+    if (!seenBrushIds.insert(placeholderId).second) {
+      return false;
+    }
+    tileset.addBrushId(placeholderId);
     pendingPlaceholders.push_back(PendingPlaceholder{
-        .tileset = &tileset,
-        .entryIndex = entryIndex,
-        .name = refName,
+        .tilesetName = tileset.getName(),
+        .tilesetSourceFile = tileset.getSourceFile(),
+        .placeholderBrushId = placeholderId,
+        .targetBrushName = refName,
         .isCreature = isCreature,
         .preferNpc = preferNpc,
         .collectionTileset = collectionTileset,
@@ -371,17 +380,19 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
                                     std::optional<bool> defaultCreatureIsNpc) {
   EntryContext ctx{
       .tileset = tileset,
+      .brushRegistry = brush_registry_,
       .collectionTileset = collectionTileset,
       .defaultCreatureIsNpc = defaultCreatureIsNpc,
-      .seenBrushes = {},
+      .seenBrushIds = {},
       .pendingPlaceholders = pending_placeholders_,
   };
   const auto &existingEntries = tileset.getEntries();
-  ctx.seenBrushes.reserve(existingEntries.size());
+  ctx.seenBrushIds.reserve(existingEntries.size());
   for (const auto &entry : existingEntries) {
     if (isBrush(entry)) {
-      if (const IBrush *existing = getBrush(entry)) {
-        ctx.seenBrushes.insert(existing);
+      const Core::BrushId existingId = getBrushId(entry);
+      if (existingId != Core::InvalidBrushId) {
+        ctx.seenBrushIds.insert(existingId);
       }
     }
   }
@@ -408,11 +419,13 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
 }
 
 void TilesetXmlReader::resolvePlaceholders() {
-  (void)resolvePendingPlaceholders(pending_placeholders_, brush_registry_);
+  (void)resolvePendingPlaceholders(pending_placeholders_, tileset_registry_,
+                                   brush_registry_);
 }
 
 size_t TilesetXmlReader::resolvePendingPlaceholders(
     std::vector<PendingPlaceholder> &pending,
+    Domain::Tileset::TilesetRegistry &tilesetRegistry,
     Brushes::BrushRegistry &brushRegistry,
     const std::function<bool(const Domain::Tileset::Tileset &)>
         &isCollectionTileset) {
@@ -424,20 +437,22 @@ size_t TilesetXmlReader::resolvePendingPlaceholders(
   size_t index = 0;
   while (index < pending.size()) {
     const auto item = pending[index];
-    if (!item.tileset || item.entryIndex >= item.tileset->size()) {
+    Tileset *tileset =
+        !item.tilesetSourceFile.empty()
+            ? tilesetRegistry.getTilesetBySourceFile(item.tilesetSourceFile)
+            : nullptr;
+    if (!tileset && !item.tilesetName.empty()) {
+      tileset = tilesetRegistry.getTileset(item.tilesetName);
+    }
+    if (!tileset || item.placeholderBrushId == Core::InvalidBrushId ||
+        !tileset->containsBrushId(item.placeholderBrushId)) {
       pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
       continue;
     }
 
-    const auto &entries = item.tileset->getEntries();
-    const auto &entry = entries[item.entryIndex];
-    if (!isBrush(entry)) {
-      pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
-      continue;
-    }
-
-    const auto *brush = getBrush(entry);
-    if (!brush || brush->getType() != BrushType::Placeholder) {
+    const IBrush *placeholder =
+        brushRegistry.getBrushById(item.placeholderBrushId);
+    if (!placeholder || placeholder->getType() != BrushType::Placeholder) {
       pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
       continue;
     }
@@ -445,16 +460,21 @@ size_t TilesetXmlReader::resolvePendingPlaceholders(
     IBrush *resolvedBrush = nullptr;
     if (item.isCreature) {
       if (item.preferNpc.has_value()) {
-        resolvedBrush =
-            brushRegistry.getBrushForCreature(item.name, *item.preferNpc);
+        resolvedBrush = brushRegistry.getBrushForCreature(item.targetBrushName,
+                                                          *item.preferNpc);
       } else {
-        resolvedBrush = brushRegistry.getBrushForCreatureAny(item.name);
+        resolvedBrush =
+            brushRegistry.getBrushForCreatureAny(item.targetBrushName);
       }
     } else {
-      resolvedBrush = brushRegistry.getBrush(item.name);
+      resolvedBrush = brushRegistry.getBrush(item.targetBrushName);
     }
 
-    if (!resolvedBrush || resolvedBrush == brush ||
+    const Core::BrushId resolvedId =
+        resolvedBrush ? brushRegistry.getBrushId(resolvedBrush)
+                      : Core::InvalidBrushId;
+    if (!resolvedBrush || resolvedId == Core::InvalidBrushId ||
+        resolvedId == item.placeholderBrushId ||
         resolvedBrush->getType() == BrushType::Placeholder) {
       ++index;
       continue;
@@ -463,23 +483,13 @@ size_t TilesetXmlReader::resolvePendingPlaceholders(
     resolvedBrush->flagAsVisible();
     const bool markCollection =
         item.collectionTileset ||
-        (isCollectionTileset && isCollectionTileset(*item.tileset));
+        (isCollectionTileset && isCollectionTileset(*tileset));
     if (markCollection) {
       resolvedBrush->setCollection();
     }
 
-    if (item.tileset->containsBrush(resolvedBrush)) {
-      item.tileset->removeEntry(item.entryIndex);
-      pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
-      for (auto &other : pending) {
-        if (other.tileset == item.tileset && other.entryIndex > item.entryIndex) {
-          --other.entryIndex;
-        }
-      }
-    } else {
-      item.tileset->getEntriesMutable()[item.entryIndex] = resolvedBrush;
-      pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
-    }
+    (void)tileset->replaceBrushId(item.placeholderBrushId, resolvedId);
+    pending.erase(pending.begin() + static_cast<ptrdiff_t>(index));
     ++resolvedCount;
   }
 

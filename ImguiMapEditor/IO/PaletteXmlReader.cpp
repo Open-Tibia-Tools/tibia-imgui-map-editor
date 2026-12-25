@@ -1,5 +1,6 @@
 #include "PaletteXmlReader.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
@@ -19,8 +20,10 @@ using namespace Domain::Tileset;
 
 PaletteXmlReader::PaletteXmlReader(
     Domain::Tileset::TilesetRegistry &tilesetRegistry,
-    Domain::Palette::PaletteRegistry &paletteRegistry)
-    : tileset_registry_(tilesetRegistry), palette_registry_(paletteRegistry) {}
+    Domain::Palette::PaletteRegistry &paletteRegistry,
+    Brushes::BrushRegistry *brushRegistry)
+    : tileset_registry_(tilesetRegistry), palette_registry_(paletteRegistry),
+      brush_registry_(brushRegistry) {}
 
 bool PaletteXmlReader::load(const fs::path &path) {
   std::error_code ec;
@@ -80,9 +83,10 @@ void PaletteXmlReader::parsePaletteNode(const pugi::xml_node &node,
 
     for (auto *tileset : tilesets) {
       if (tileset) {
-        if (isCollectionPalette) {
-          for (auto *brush : tileset->getBrushes()) {
-            if (brush && brush->getType() != Brushes::BrushType::Placeholder) {
+        if (isCollectionPalette && brush_registry_) {
+          for (const Core::BrushId brushId : tileset->getBrushIds()) {
+            if (auto *brush = brush_registry_->getMutableBrush(brushId);
+                brush && brush->getType() != Brushes::BrushType::Placeholder) {
               brush->setCollection();
             }
           }

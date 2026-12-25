@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -120,18 +121,15 @@ equalsIgnoreCaseAscii(std::string_view lhs, std::string_view rhs) noexcept {
   return equalsIgnoreCaseAscii(text.substr(text.size() - suffix.size()), suffix);
 }
 
-[[nodiscard]] inline bool toLowerAsciiInto(std::string_view input,
-                                           std::span<char> buffer,
-                                           std::string_view &out) noexcept {
+[[nodiscard]] inline std::optional<std::string_view>
+toLowerAsciiInto(std::string_view input, std::span<char> buffer) noexcept {
   if (input.size() > buffer.size()) {
-    out = {};
-    return false;
+    return std::nullopt;
   }
   for (size_t i = 0; i < input.size(); ++i) {
     buffer[i] = toLowerAsciiChar(input[i]);
   }
-  out = std::string_view(buffer.data(), input.size());
-  return true;
+  return std::string_view(buffer.data(), input.size());
 }
 
 } // namespace MapEditor::Utils

@@ -3,24 +3,21 @@
 #include "TilesetEntry.h"
 #include <algorithm>
 #include <filesystem>
-#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace MapEditor::Domain::Tileset {
 
-using Brushes::IBrush;
-
 /**
- * A Tileset is a named collection of entries (brushes, items, creatures,
- * separators).
+ * A Tileset is a named collection of entries (brush IDs and separators).
  *
- * In the new XML-driven system:
+ * In the XML-driven system:
  * - Each tileset XML file defines one Tileset
  * - Tilesets are referenced by Palettes
  * - The tileset name appears in the palette's dropdown selector
  *
- * Example: "Undead" tileset contains skeleton, ghost, vampire brushes.
+ * Example: "Undead" tileset contains skeleton, ghost, vampire brush IDs.
  */
 class Tileset {
 public:
@@ -34,7 +31,7 @@ public:
   // ===== Entry Access =====
 
   /**
-   * @brief Gets all entries (brushes, items, creatures, separators).
+   * @brief Gets all entries (brush IDs and separators).
    */
   const std::vector<TilesetEntry> &getEntries() const { return entries_; }
 
@@ -47,36 +44,63 @@ public:
   }
 
   /**
-   * @brief Gets only the brush entries.
+   * @brief Gets only the brush ID entries.
    */
-  std::vector<IBrush *> getBrushes() const {
-    std::vector<IBrush *> brushes;
-    brushes.reserve(entries_.size());
+  [[nodiscard]] std::vector<Core::BrushId> getBrushIds() const {
+    std::vector<Core::BrushId> brushIds;
+    brushIds.reserve(entries_.size());
     for (const auto &entry : entries_) {
       if (isBrush(entry)) {
-        brushes.push_back(getBrush(entry));
+        brushIds.push_back(getBrushId(entry));
       }
     }
-    return brushes;
+    return brushIds;
   }
 
-  [[nodiscard]] bool containsBrush(const IBrush *brush) const {
-    if (!brush) {
+  [[nodiscard]] bool containsBrushId(Core::BrushId brushId) const {
+    if (brushId == Core::InvalidBrushId) {
       return false;
     }
     return std::any_of(entries_.begin(), entries_.end(),
-                       [brush](const TilesetEntry &entry) {
-                         return isBrush(entry) && getBrush(entry) == brush;
+                       [brushId](const TilesetEntry &entry) {
+                         return isBrush(entry) && getBrushId(entry) == brushId;
                        });
   }
 
   // ===== Entry Manipulation =====
 
-  void addBrush(IBrush *brush) {
-    if (brush) {
-      entries_.emplace_back(brush);
+  void addBrushId(Core::BrushId brushId) {
+    if (brushId != Core::InvalidBrushId) {
+      entries_.emplace_back(brushId);
       dirty_ = true;
     }
+  }
+
+  /**
+   * Replace an existing brush ID entry with a resolved brush ID.
+   * If toId is already present in this tileset, the fromId entry is removed
+   * cleanly without creating duplicates.
+   * @return true if fromId was found and updated/removed.
+   */
+  bool replaceBrushId(Core::BrushId fromId, Core::BrushId toId) {
+    if (fromId == Core::InvalidBrushId || toId == Core::InvalidBrushId ||
+        fromId == toId) {
+      return false;
+    }
+    const auto it = std::find_if(
+        entries_.begin(), entries_.end(), [fromId](const TilesetEntry &entry) {
+          return isBrush(entry) && getBrushId(entry) == fromId;
+        });
+    if (it == entries_.end()) {
+      return false;
+    }
+    if (containsBrushId(toId)) {
+      entries_.erase(it);
+    } else {
+      *it = toId;
+    }
+    dirty_ = true;
+    return true;
   }
 
   void addSeparator(const std::string &name) {
@@ -94,9 +118,6 @@ public:
     dirty_ = true;
   }
 
-  /**
-   * Insert a brush after a specific brush name.
-   */
   /**
    * Move an entry from one index to another.
    */

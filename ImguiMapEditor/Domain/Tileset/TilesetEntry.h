@@ -1,7 +1,8 @@
 #pragma once
 
-#include "Core/BrushHandle.h"
+#include "Core/BrushId.h"
 #include <string>
+#include <utility>
 #include <variant>
 
 namespace MapEditor::Domain::Tileset {
@@ -20,27 +21,28 @@ struct TilesetSeparator {
 
 /**
  * A tileset category entry can be either:
- * - A brush (item/terrain/creature/etc.)
+ * - A brush handle (Core::BrushId)
  * - A separator (visual divider with optional name)
  */
-using TilesetEntry = std::variant<Core::BrushPtr, TilesetSeparator>;
+using TilesetEntry = std::variant<Core::BrushId, TilesetSeparator>;
 
 /**
  * Helper functions for working with TilesetEntry
  */
-inline bool isSeparator(const TilesetEntry &entry) {
+[[nodiscard]] inline bool isSeparator(const TilesetEntry &entry) noexcept {
   return std::holds_alternative<TilesetSeparator>(entry);
 }
 
-inline bool isBrush(const TilesetEntry &entry) {
-  return std::holds_alternative<Core::BrushPtr>(entry);
+[[nodiscard]] inline bool isBrush(const TilesetEntry &entry) noexcept {
+  return std::holds_alternative<Core::BrushId>(entry);
 }
 
-inline Core::BrushPtr getBrush(const TilesetEntry &entry) {
-  return std::get<Core::BrushPtr>(entry);
+[[nodiscard]] inline Core::BrushId getBrushId(const TilesetEntry &entry) {
+  return std::get<Core::BrushId>(entry);
 }
 
-inline const TilesetSeparator &getSeparator(const TilesetEntry &entry) {
+[[nodiscard]] inline const TilesetSeparator &
+getSeparator(const TilesetEntry &entry) {
   return std::get<TilesetSeparator>(entry);
 }
 

@@ -22,20 +22,7 @@ namespace MapEditor::Core {
  * Lives in Core/ so UI/, Brushes/, and Controllers/ never depend on Application/.
  */
 class ICanvasModeService {
-protected:
-  struct ModeMutationKey {
-  private:
-    friend class ICanvasModeService;
-    ModeMutationKey() noexcept = default;
-  };
-
-  [[nodiscard]] static ModeMutationKey makeModeMutationKey() noexcept {
-    return ModeMutationKey{};
-  }
-
 public:
-  using BrushModeKey = ModeMutationKey;
-
   virtual ~ICanvasModeService() = default;
 
   virtual bool activateBrush(const Brushes::IBrush *brush,

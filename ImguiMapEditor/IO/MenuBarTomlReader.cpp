@@ -1,5 +1,6 @@
 #include "IO/MenuBarTomlReader.h"
 
+#include "Utils/PathUtf8.h"
 #include <format>
 #include <fstream>
 #include <sstream>
@@ -115,10 +116,11 @@ using SubmenuMap = std::unordered_map<std::string, const toml::array*>;
 } // namespace
 
 MenuBarLoadResult MenuBarTomlReader::loadFromFile(const std::filesystem::path& path) {
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
         MenuBarLoadResult result;
-        result.error = std::format("Could not open menu bar file '{}'.", path.string());
+        result.error = std::format("Could not open menu bar file '{}'.", path_utf8);
         spdlog::error("[MenuBarTomlReader] {}", result.error);
         return result;
     }
@@ -127,12 +129,12 @@ MenuBarLoadResult MenuBarTomlReader::loadFromFile(const std::filesystem::path& p
     oss << file.rdbuf();
     if (file.bad()) {
         MenuBarLoadResult result;
-        result.error = std::format("Failed reading menu bar file '{}'.", path.string());
+        result.error = std::format("Failed reading menu bar file '{}'.", path_utf8);
         spdlog::error("[MenuBarTomlReader] {}", result.error);
         return result;
     }
 
-    return loadFromString(oss.str(), path.string());
+    return loadFromString(oss.str(), path_utf8);
 }
 
 MenuBarLoadResult MenuBarTomlReader::loadFromString(std::string_view toml_text,

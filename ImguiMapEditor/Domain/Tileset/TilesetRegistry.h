@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace MapEditor::Domain::Tileset {
@@ -53,13 +54,24 @@ public:
   }
 
   Tileset *getTilesetBySourceFile(const std::filesystem::path &path) const {
-    const auto absolutePath = std::filesystem::absolute(path);
-    auto it = std::find_if(tilesets_.begin(), tilesets_.end(),
-                           [&absolutePath](const auto &tileset) {
-                             return std::filesystem::absolute(
-                                        tileset->getSourceFile()) ==
-                                    absolutePath;
-                           });
+    if (path.empty()) {
+      return nullptr;
+    }
+    std::error_code ec;
+    const auto resolved = std::filesystem::absolute(path, ec);
+    const auto &absolutePath = ec ? path : resolved;
+    auto it = std::find_if(
+        tilesets_.begin(), tilesets_.end(),
+        [&absolutePath](const auto &tileset) {
+          if (tileset->getSourceFile().empty()) {
+            return false;
+          }
+          std::error_code entryEc;
+          const auto entryAbs =
+              std::filesystem::absolute(tileset->getSourceFile(), entryEc);
+          return (entryEc ? tileset->getSourceFile() : entryAbs) ==
+                 absolutePath;
+        });
     return it != tilesets_.end() ? it->get() : nullptr;
   }
 

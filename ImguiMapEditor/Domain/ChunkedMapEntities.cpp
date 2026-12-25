@@ -1,22 +1,12 @@
 #include "ChunkedMap.h"
 
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <ranges>
 #include <string_view>
 
 namespace MapEditor::Domain {
 namespace {
-
-std::string toLowerAscii(std::string_view value) {
-  std::string out;
-  out.reserve(value.size());
-  for (char ch : value) {
-    out.push_back(
-        static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-  }
-  return out;
-}
 
 bool posLess(const Position &a, const Position &b) noexcept {
   if (a.z != b.z) return a.z < b.z;
@@ -135,7 +125,7 @@ bool ChunkedMap::hasTownWithHouses(uint32_t town_id) const {
 void ChunkedMap::rebuildWaypointLookup() {
   waypoint_name_lookup_.clear();
   for (size_t i = 0; i < waypoints_.size(); ++i) {
-    waypoint_name_lookup_[toLowerAscii(waypoints_[i].name)] = i;
+    waypoint_name_lookup_[Utils::toLowerAscii(waypoints_[i].name)] = i;
   }
 }
 
@@ -144,7 +134,7 @@ ChunkedMap::getWaypointByName(const std::string &name) const {
   if (name.empty()) {
     return nullptr;
   }
-  auto it = waypoint_name_lookup_.find(toLowerAscii(name));
+  auto it = waypoint_name_lookup_.find(Utils::toLowerAscii(name));
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return nullptr;
   }
@@ -161,13 +151,13 @@ bool ChunkedMap::upsertWaypoint(const std::string &name, const Position &pos) {
   }
   const bool is_unplaced = (pos.x == 0 && pos.y == 0 && pos.z == 0);
   const bool is_placed =
-      (pos.x > 0 && pos.y > 0 && pos.z >= Config::Map::MIN_FLOOR &&
+      (pos.isPositive() && pos.z >= Config::Map::MIN_FLOOR &&
        pos.z <= Config::Map::MAX_FLOOR);
   if (!is_unplaced && !is_placed) {
     return false;
   }
 
-  const std::string key = toLowerAscii(name);
+  const std::string key = Utils::toLowerAscii(name);
   auto it = waypoint_name_lookup_.find(key);
   if (it != waypoint_name_lookup_.end() && it->second < waypoints_.size()) {
     Waypoint &wp = waypoints_[it->second];
@@ -188,13 +178,13 @@ bool ChunkedMap::renameWaypoint(const std::string &old_name,
   if (old_name.empty() || new_name.empty()) {
     return false;
   }
-  const std::string old_key = toLowerAscii(old_name);
+  const std::string old_key = Utils::toLowerAscii(old_name);
   auto it = waypoint_name_lookup_.find(old_key);
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return false;
   }
   const size_t idx = it->second;
-  const std::string new_key = toLowerAscii(new_name);
+  const std::string new_key = Utils::toLowerAscii(new_name);
   if (new_key != old_key) {
     if (waypoint_name_lookup_.contains(new_key)) {
       return false;
@@ -224,7 +214,7 @@ bool ChunkedMap::removeWaypointByName(const std::string &name) {
   if (name.empty()) {
     return false;
   }
-  auto it = waypoint_name_lookup_.find(toLowerAscii(name));
+  auto it = waypoint_name_lookup_.find(Utils::toLowerAscii(name));
   if (it == waypoint_name_lookup_.end() || it->second >= waypoints_.size()) {
     return false;
   }
@@ -275,7 +265,7 @@ ChunkedMap::collectHouseTilePositions(uint32_t house_id) const {
       }
     });
   }
-  if (house->entry_position.x > 0 && house->entry_position.y > 0) {
+  if (house->entry_position.isPositive()) {
     positions.push_back(house->entry_position);
   }
   std::sort(positions.begin(), positions.end(), posLess);
@@ -295,19 +285,19 @@ bool ChunkedMap::cleanAndRemoveHouse(uint32_t id) {
     if (Tile *tile = getTile(pos)) {
       if (tile->getHouseId() == id) {
         tile->setHouseId(0);
-        tile->setHouseBrushId(Brushes::InvalidBrushId);
+        tile->setHouseBrushId(Core::InvalidBrushId);
         tile->removeFlag(TileFlag::ProtectionZone);
       }
       if (tile->removeHouseExitId(id) && !tile->isHouseExit()) {
-        tile->setHouseExitBrushId(Brushes::InvalidBrushId);
+        tile->setHouseExitBrushId(Core::InvalidBrushId);
       }
     }
   }
-  if (house->entry_position.x > 0 && house->entry_position.y > 0) {
+  if (house->entry_position.isPositive()) {
     if (Tile *entry_tile = getTile(house->entry_position);
         entry_tile && entry_tile->removeHouseExitId(id) &&
         !entry_tile->isHouseExit()) {
-      entry_tile->setHouseExitBrushId(Brushes::InvalidBrushId);
+      entry_tile->setHouseExitBrushId(Core::InvalidBrushId);
     }
   }
   houses_.erase(it);
@@ -342,7 +332,7 @@ bool ChunkedMap::changeHouseId(uint32_t old_id, uint32_t new_id) {
       }
     }
   }
-  if (house->entry_position.x > 0 && house->entry_position.y > 0) {
+  if (house->entry_position.isPositive()) {
     if (Tile *entry_tile = getTile(house->entry_position);
         entry_tile && entry_tile->removeHouseExitId(old_id)) {
       entry_tile->addHouseExitId(new_id);

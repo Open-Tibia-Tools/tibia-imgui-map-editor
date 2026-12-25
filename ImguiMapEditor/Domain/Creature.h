@@ -1,4 +1,5 @@
 #pragma once
+#include "EntityInstanceToken.h"
 #include "Outfit.h"
 #include "Position.h"
 #include <cstdint>
@@ -54,33 +55,14 @@ struct Creature {
   void deselect() const { selected = false; }
 
   // ABA-proof per-tile monotonic identity (0 when unstamped/copied)
-  [[nodiscard]] uint64_t getInstanceId() const noexcept { return instance_id_; }
-  void setInstanceId(uint64_t id) noexcept { instance_id_ = id; }
+  [[nodiscard]] uint64_t getInstanceId() const noexcept {
+    return instance_id_.value;
+  }
+  void setInstanceId(uint64_t id) noexcept { instance_id_.value = id; }
 
   Creature() = default;
-  Creature(const Creature &other)
-      : name(other.name), spawn_time(other.spawn_time),
-        direction(other.direction), is_npc(other.is_npc),
-        weight(other.weight), alternatives(other.alternatives),
-        outfit(other.outfit), x(other.x), y(other.y), z(other.z),
-        selected(other.selected), instance_id_(0) {}
-  Creature &operator=(const Creature &other) {
-    if (this != &other) {
-      name = other.name;
-      spawn_time = other.spawn_time;
-      direction = other.direction;
-      is_npc = other.is_npc;
-      weight = other.weight;
-      alternatives = other.alternatives;
-      outfit = other.outfit;
-      x = other.x;
-      y = other.y;
-      z = other.z;
-      selected = other.selected;
-      instance_id_ = 0;
-    }
-    return *this;
-  }
+  Creature(const Creature &) = default;
+  Creature &operator=(const Creature &) = default;
   Creature(Creature &&) noexcept = default;
   Creature &operator=(Creature &&) noexcept = default;
 
@@ -89,7 +71,7 @@ struct Creature {
       : name(creature_name), spawn_time(time), direction(dir), is_npc(npc) {}
 
 private:
-  uint64_t instance_id_ = 0;
+  EntityInstanceToken instance_id_;
 };
 
 } // namespace Domain

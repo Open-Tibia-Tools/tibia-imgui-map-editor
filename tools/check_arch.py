@@ -32,6 +32,9 @@ INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 FWD_NAMESPACE_RE = re.compile(
     r'\bnamespace\s+(?:MapEditor::)?(Domain|IO|Services|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)\b'
 )
+QUALIFIED_OUTER_LAYER_RE = re.compile(
+    r'\b(?:MapEditor::)?(Services|IO|Rendering|UI|Presentation|Controllers|Application|AppLogic|Brushes)::'
+)
 FWD_NAMESPACE_LAYER_MAP: dict[str, str] = {
     "AppLogic": "Application",
 }
@@ -122,6 +125,12 @@ def scan_repo(check_codegen: bool) -> dict[str, object]:
                     target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
                     if target_layer in FORBIDDEN_FWD_LAYER_EDGES[layer]:
                         forbidden_includes.append(f"{rel} -> namespace {raw_ns}")
+            if layer == "Domain":
+                for q_match in QUALIFIED_OUTER_LAYER_RE.finditer(line):
+                    raw_ns = q_match.group(1)
+                    target_layer = FWD_NAMESPACE_LAYER_MAP.get(raw_ns, raw_ns)
+                    if target_layer in FORBIDDEN_LAYER_EDGES[layer]:
+                        forbidden_includes.append(f"{rel} -> {raw_ns}::")
             m = INCLUDE_RE.match(line)
             if not m:
                 continue

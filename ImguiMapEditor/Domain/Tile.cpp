@@ -56,34 +56,34 @@ void Tile::assignEntityEpoch(uint32_t epoch) {
   }
 }
 
-void Tile::setGroundBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().ground_brush_id = brushId;
-  else if (extra_) extra_->ground_brush_id = Brushes::InvalidBrushId;
+void Tile::setGroundBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().ground_brush_id = brushId;
+  else if (extra_) extra_->ground_brush_id = Core::InvalidBrushId;
 }
 
-void Tile::setOptionalBorderBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().optional_border_brush_id = brushId;
-  else if (extra_) extra_->optional_border_brush_id = Brushes::InvalidBrushId;
+void Tile::setOptionalBorderBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().optional_border_brush_id = brushId;
+  else if (extra_) extra_->optional_border_brush_id = Core::InvalidBrushId;
 }
 
-void Tile::setSpawnBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().spawn_brush_id = brushId;
-  else if (extra_) extra_->spawn_brush_id = Brushes::InvalidBrushId;
+void Tile::setSpawnBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().spawn_brush_id = brushId;
+  else if (extra_) extra_->spawn_brush_id = Core::InvalidBrushId;
 }
 
-void Tile::setCreatureBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().creature_brush_id = brushId;
-  else if (extra_) extra_->creature_brush_id = Brushes::InvalidBrushId;
+void Tile::setCreatureBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().creature_brush_id = brushId;
+  else if (extra_) extra_->creature_brush_id = Core::InvalidBrushId;
 }
 
-void Tile::setHouseBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().house_brush_id = brushId;
-  else if (extra_) extra_->house_brush_id = Brushes::InvalidBrushId;
+void Tile::setHouseBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().house_brush_id = brushId;
+  else if (extra_) extra_->house_brush_id = Core::InvalidBrushId;
 }
 
-void Tile::setHouseExitBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().house_exit_brush_id = brushId;
-  else if (extra_) extra_->house_exit_brush_id = Brushes::InvalidBrushId;
+void Tile::setHouseExitBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().house_exit_brush_id = brushId;
+  else if (extra_) extra_->house_exit_brush_id = Core::InvalidBrushId;
 }
 
 bool Tile::isBlocking() const noexcept {
@@ -143,7 +143,7 @@ bool Tile::removeHouseExitId(uint32_t houseId) {
     return false;
   }
   if (ids.empty()) {
-    extra_->house_exit_brush_id = Brushes::InvalidBrushId;
+    extra_->house_exit_brush_id = Core::InvalidBrushId;
   }
   markDirty();
   return true;
@@ -154,7 +154,7 @@ void Tile::clearHouseExitIds() {
     return;
   }
   extra_->house_exit_ids.clear();
-  extra_->house_exit_brush_id = Brushes::InvalidBrushId;
+  extra_->house_exit_brush_id = Core::InvalidBrushId;
   markDirty();
 }
 
@@ -178,14 +178,14 @@ void Tile::setHouseExitHouseId(uint32_t houseId) {
   markDirty();
 }
 
-void Tile::setWaypointBrushId(Brushes::BrushId brushId) {
-  if (brushId != Brushes::InvalidBrushId) ensureExtra().waypoint_brush_id = brushId;
-  else if (extra_) extra_->waypoint_brush_id = Brushes::InvalidBrushId;
+void Tile::setWaypointBrushId(Core::BrushId brushId) {
+  if (brushId != Core::InvalidBrushId) ensureExtra().waypoint_brush_id = brushId;
+  else if (extra_) extra_->waypoint_brush_id = Core::InvalidBrushId;
 }
 
-Brushes::BrushId Tile::getZoneBrushId(TileFlag flag) const {
+Core::BrushId Tile::getZoneBrushId(TileFlag flag) const {
   if (!extra_) {
-    return Brushes::InvalidBrushId;
+    return Core::InvalidBrushId;
   }
   switch (flag) {
   case TileFlag::ProtectionZone:
@@ -200,13 +200,13 @@ Brushes::BrushId Tile::getZoneBrushId(TileFlag flag) const {
     return extra_->refresh_brush_id;
   case TileFlag::None:
   case TileFlag::Deprecated:
-    return Brushes::InvalidBrushId;
+    return Core::InvalidBrushId;
   }
-  return Brushes::InvalidBrushId;
+  return Core::InvalidBrushId;
 }
 
-void Tile::setZoneBrushId(TileFlag flag, Brushes::BrushId brushId) {
-  if (brushId == Brushes::InvalidBrushId && !extra_) {
+void Tile::setZoneBrushId(TileFlag flag, Core::BrushId brushId) {
+  if (brushId == Core::InvalidBrushId && !extra_) {
     return;
   }
   TileExtraData &ex = ensureExtra();
@@ -249,8 +249,8 @@ void Tile::setGround(std::unique_ptr<Item> item) {
     ground_ = Item();
     has_ground_ = false;
   }
-  const Brushes::BrushId bid =
-      has_ground_ ? ground_.getOwnerBrushId() : Brushes::InvalidBrushId;
+  const Core::BrushId bid =
+      has_ground_ ? ground_.getOwnerBrushId() : Core::InvalidBrushId;
   setGroundBrushId(bid);
   markDirty();
 }
@@ -269,7 +269,7 @@ void Tile::emplaceGround(uint32_t server_id, const ItemType *type,
 }
 
 std::unique_ptr<Item> Tile::removeGround() {
-  if (extra_) extra_->ground_brush_id = Brushes::InvalidBrushId;
+  if (extra_) extra_->ground_brush_id = Core::InvalidBrushId;
   std::unique_ptr<Item> out;
   if (has_ground_) {
     out = std::make_unique<Item>(std::move(ground_));

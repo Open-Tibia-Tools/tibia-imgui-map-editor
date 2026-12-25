@@ -37,7 +37,7 @@ namespace MapEditor::Domain {
                                             const Tile &tile) noexcept {
   if (tile.hasSerializableContent() || tile.hasOptionalBorder() ||
       tile.isHouseExit() ||
-      tile.getWaypointBrushId() != Brushes::InvalidBrushId) {
+      tile.getWaypointBrushId() != Core::InvalidBrushId) {
     return false;
   }
   return !hasMapMetadataAt(map, tile.getPosition());

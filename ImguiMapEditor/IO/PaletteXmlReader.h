@@ -8,6 +8,10 @@ namespace pugi {
 class xml_node;
 }
 
+namespace MapEditor::Brushes {
+class BrushRegistry;
+}
+
 namespace MapEditor::Domain::Tileset {
 class Tileset;
 class TilesetRegistry;
@@ -40,7 +44,8 @@ namespace MapEditor::IO {
 class PaletteXmlReader {
 public:
   PaletteXmlReader(Domain::Tileset::TilesetRegistry &tilesetRegistry,
-                   Domain::Palette::PaletteRegistry &paletteRegistry);
+                   Domain::Palette::PaletteRegistry &paletteRegistry,
+                   Brushes::BrushRegistry *brushRegistry = nullptr);
 
   /**
    * Load palettes from the given XML file.
@@ -73,6 +78,7 @@ private:
 
   Domain::Tileset::TilesetRegistry &tileset_registry_;
   Domain::Palette::PaletteRegistry &palette_registry_;
+  Brushes::BrushRegistry *brush_registry_ = nullptr;
 };
 
 } // namespace MapEditor::IO

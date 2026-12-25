@@ -1,4 +1,5 @@
 #include "BinaryReader.h"
+#include "Utils/PathUtf8.h"
 #include <cstring>
 #include <format>
 #include <limits>
@@ -42,7 +43,7 @@ bool BinaryReader::open(const std::filesystem::path& path) {
     
     file_.open(path, std::ios::binary);
     if (!file_) {
-        setError("Failed to open file: " + path.string());
+        setError("Failed to open file: " + Utils::fromUtf8Path(path));
         return false;
     }
     

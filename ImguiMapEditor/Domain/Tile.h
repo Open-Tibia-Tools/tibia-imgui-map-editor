@@ -57,19 +57,19 @@ inline bool hasFlag(TileFlag flags, TileFlag flag) {
  * Keeps hot Tile instances compact for huge maps.
  */
 struct TileExtraData {
-  Brushes::BrushId ground_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId optional_border_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId spawn_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId creature_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId house_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId house_exit_brush_id = Brushes::InvalidBrushId;
+  Core::BrushId ground_brush_id = Core::InvalidBrushId;
+  Core::BrushId optional_border_brush_id = Core::InvalidBrushId;
+  Core::BrushId spawn_brush_id = Core::InvalidBrushId;
+  Core::BrushId creature_brush_id = Core::InvalidBrushId;
+  Core::BrushId house_brush_id = Core::InvalidBrushId;
+  Core::BrushId house_exit_brush_id = Core::InvalidBrushId;
   std::vector<uint32_t> house_exit_ids;
-  Brushes::BrushId waypoint_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId protection_zone_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId no_pvp_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId no_logout_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId pvp_zone_brush_id = Brushes::InvalidBrushId;
-  Brushes::BrushId refresh_brush_id = Brushes::InvalidBrushId;
+  Core::BrushId waypoint_brush_id = Core::InvalidBrushId;
+  Core::BrushId protection_zone_brush_id = Core::InvalidBrushId;
+  Core::BrushId no_pvp_brush_id = Core::InvalidBrushId;
+  Core::BrushId no_logout_brush_id = Core::InvalidBrushId;
+  Core::BrushId pvp_zone_brush_id = Core::InvalidBrushId;
+  Core::BrushId refresh_brush_id = Core::InvalidBrushId;
 
   std::unique_ptr<Spawn> spawn;
   std::unique_ptr<Creature> creature;
@@ -196,35 +196,35 @@ public:
   bool hasOptionalBorder() const { return optional_border_; }
   void setOptionalBorder(bool enabled) { optional_border_ = enabled; }
 
-  Brushes::BrushId getGroundBrushId() const {
-    return extra_ ? extra_->ground_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getGroundBrushId() const {
+    return extra_ ? extra_->ground_brush_id : Core::InvalidBrushId;
   }
-  void setGroundBrushId(Brushes::BrushId brushId);
+  void setGroundBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getOptionalBorderBrushId() const {
-    return extra_ ? extra_->optional_border_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getOptionalBorderBrushId() const {
+    return extra_ ? extra_->optional_border_brush_id : Core::InvalidBrushId;
   }
-  void setOptionalBorderBrushId(Brushes::BrushId brushId);
+  void setOptionalBorderBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getSpawnBrushId() const {
-    return extra_ ? extra_->spawn_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getSpawnBrushId() const {
+    return extra_ ? extra_->spawn_brush_id : Core::InvalidBrushId;
   }
-  void setSpawnBrushId(Brushes::BrushId brushId);
+  void setSpawnBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getCreatureBrushId() const {
-    return extra_ ? extra_->creature_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getCreatureBrushId() const {
+    return extra_ ? extra_->creature_brush_id : Core::InvalidBrushId;
   }
-  void setCreatureBrushId(Brushes::BrushId brushId);
+  void setCreatureBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getHouseBrushId() const {
-    return extra_ ? extra_->house_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getHouseBrushId() const {
+    return extra_ ? extra_->house_brush_id : Core::InvalidBrushId;
   }
-  void setHouseBrushId(Brushes::BrushId brushId);
+  void setHouseBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getHouseExitBrushId() const {
-    return extra_ ? extra_->house_exit_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getHouseExitBrushId() const {
+    return extra_ ? extra_->house_exit_brush_id : Core::InvalidBrushId;
   }
-  void setHouseExitBrushId(Brushes::BrushId brushId);
+  void setHouseExitBrushId(Core::BrushId brushId);
 
   [[nodiscard]] bool isHouseExit() const noexcept;
   [[nodiscard]] bool hasHouseExit(uint32_t houseId) const noexcept;
@@ -236,13 +236,13 @@ public:
   uint32_t getHouseExitHouseId() const noexcept;
   void setHouseExitHouseId(uint32_t houseId);
 
-  Brushes::BrushId getWaypointBrushId() const {
-    return extra_ ? extra_->waypoint_brush_id : Brushes::InvalidBrushId;
+  Core::BrushId getWaypointBrushId() const {
+    return extra_ ? extra_->waypoint_brush_id : Core::InvalidBrushId;
   }
-  void setWaypointBrushId(Brushes::BrushId brushId);
+  void setWaypointBrushId(Core::BrushId brushId);
 
-  Brushes::BrushId getZoneBrushId(TileFlag flag) const;
-  void setZoneBrushId(TileFlag flag, Brushes::BrushId brushId);
+  Core::BrushId getZoneBrushId(TileFlag flag) const;
+  void setZoneBrushId(TileFlag flag, Core::BrushId brushId);
 
   // Spawn association
   void setSpawn(std::unique_ptr<Spawn> spawn);

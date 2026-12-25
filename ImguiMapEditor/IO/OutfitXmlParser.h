@@ -3,8 +3,10 @@
 #include "Domain/Outfit.h"
 #include "IO/BrushXmlCommon.h"
 #include "Utils/AsciiStringUtils.h"
+#include <array>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <pugixml.hpp>
 #include <string>
 #include <string_view>
@@ -18,6 +20,45 @@ struct OutfitXmlParseOptions {
 };
 
 namespace Detail {
+
+inline constexpr int64_t kMinOutfitAttrValue = 0;
+inline constexpr int64_t kMaxOutfitAttrValue =
+    std::numeric_limits<uint16_t>::max();
+
+struct OutfitAttrSpec {
+  std::string_view primary;
+  std::string_view alias;
+  uint16_t Domain::Outfit::*member;
+};
+
+inline constexpr std::array<OutfitAttrSpec, 12> kTopLevelOutfitAttrs{{
+    {"looktype", {}, &Domain::Outfit::lookType},
+    {"lookitem", {}, &Domain::Outfit::lookItem},
+    {"lookmount", {}, &Domain::Outfit::lookMount},
+    {"lookaddons", "lookaddon", &Domain::Outfit::lookAddons},
+    {"lookhead", {}, &Domain::Outfit::lookHead},
+    {"lookbody", {}, &Domain::Outfit::lookBody},
+    {"looklegs", {}, &Domain::Outfit::lookLegs},
+    {"lookfeet", {}, &Domain::Outfit::lookFeet},
+    {"lookmounthead", {}, &Domain::Outfit::lookMountHead},
+    {"lookmountbody", {}, &Domain::Outfit::lookMountBody},
+    {"lookmountlegs", {}, &Domain::Outfit::lookMountLegs},
+    {"lookmountfeet", {}, &Domain::Outfit::lookMountFeet},
+}};
+
+inline constexpr std::array<OutfitAttrSpec, 11> kChildLookOutfitAttrs{{
+    {"type", {}, &Domain::Outfit::lookType},
+    {"addons", "addon", &Domain::Outfit::lookAddons},
+    {"head", {}, &Domain::Outfit::lookHead},
+    {"body", {}, &Domain::Outfit::lookBody},
+    {"legs", {}, &Domain::Outfit::lookLegs},
+    {"feet", {}, &Domain::Outfit::lookFeet},
+    {"mount", {}, &Domain::Outfit::lookMount},
+    {"mounthead", {}, &Domain::Outfit::lookMountHead},
+    {"mountbody", {}, &Domain::Outfit::lookMountBody},
+    {"mountlegs", {}, &Domain::Outfit::lookMountLegs},
+    {"mountfeet", {}, &Domain::Outfit::lookMountFeet},
+}};
 
 [[nodiscard]] inline pugi::xml_attribute
 findOutfitAttrIgnoreCase(const pugi::xml_node &node, std::string_view target,
@@ -42,13 +83,14 @@ inline void parseOutfitU16Field(const pugi::xml_node &node,
   }
   const std::string_view raw = attr.value();
   const auto parsed = parseInteger<int64_t>(raw);
-  if (!parsed || *parsed < 0 || *parsed > 65535) {
+  if (!parsed || *parsed < kMinOutfitAttrValue ||
+      *parsed > kMaxOutfitAttrValue) {
     if (warningsOut) {
       const std::string_view label =
           contextName.empty() ? std::string_view("(unnamed)") : contextName;
       warningsOut->push_back(std::format(
-          "Creature '{}': invalid or out-of-range {}='{}' (valid 0..65535)",
-          label, attr.name(), raw));
+          "Creature '{}': invalid or out-of-range {}='{}' (valid {}..{})",
+          label, attr.name(), raw, kMinOutfitAttrValue, kMaxOutfitAttrValue));
     }
     return;
   }
@@ -69,37 +111,18 @@ parseOutfitXml(const pugi::xml_node &node,
   Domain::Outfit outfit;
   const std::string_view ctx = options.context_name;
 
-  Detail::parseOutfitU16Field(node, "looktype", outfit.lookType, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookitem", outfit.lookItem, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookmount", outfit.lookMount, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookaddons", outfit.lookAddons, ctx,
-                              warnings_out, "lookaddon");
-
-  Detail::parseOutfitU16Field(node, "lookhead", outfit.lookHead, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookbody", outfit.lookBody, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "looklegs", outfit.lookLegs, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookfeet", outfit.lookFeet, ctx,
-                              warnings_out);
-
-  Detail::parseOutfitU16Field(node, "lookmounthead", outfit.lookMountHead, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookmountbody", outfit.lookMountBody, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookmountlegs", outfit.lookMountLegs, ctx,
-                              warnings_out);
-  Detail::parseOutfitU16Field(node, "lookmountfeet", outfit.lookMountFeet, ctx,
-                              warnings_out);
+  for (const auto &spec : Detail::kTopLevelOutfitAttrs) {
+    Detail::parseOutfitU16Field(node, spec.primary, outfit.*(spec.member), ctx,
+                                warnings_out, spec.alias);
+  }
 
   if (options.parse_child_look_node) {
     if (const pugi::xml_node lookNode = node.child("look")) {
-      Detail::parseOutfitU16Field(lookNode, "type", outfit.lookType, ctx,
-                                  warnings_out);
+      for (const auto &spec : Detail::kChildLookOutfitAttrs) {
+        Detail::parseOutfitU16Field(lookNode, spec.primary,
+                                    outfit.*(spec.member), ctx, warnings_out,
+                                    spec.alias);
+      }
       if (Detail::findOutfitAttrIgnoreCase(lookNode, "item", "lookex")) {
         Detail::parseOutfitU16Field(lookNode, "item", outfit.lookItem, ctx,
                                     warnings_out, "lookex");
@@ -107,26 +130,6 @@ parseOutfitXml(const pugi::xml_node &node,
         Detail::parseOutfitU16Field(lookNode, "typeex", outfit.lookItem, ctx,
                                     warnings_out);
       }
-      Detail::parseOutfitU16Field(lookNode, "addons", outfit.lookAddons, ctx,
-                                  warnings_out, "addon");
-      Detail::parseOutfitU16Field(lookNode, "head", outfit.lookHead, ctx,
-                                  warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "body", outfit.lookBody, ctx,
-                                  warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "legs", outfit.lookLegs, ctx,
-                                  warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "feet", outfit.lookFeet, ctx,
-                                  warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "mount", outfit.lookMount, ctx,
-                                  warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "mounthead", outfit.lookMountHead,
-                                  ctx, warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "mountbody", outfit.lookMountBody,
-                                  ctx, warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "mountlegs", outfit.lookMountLegs,
-                                  ctx, warnings_out);
-      Detail::parseOutfitU16Field(lookNode, "mountfeet", outfit.lookMountFeet,
-                                  ctx, warnings_out);
     }
   }
 

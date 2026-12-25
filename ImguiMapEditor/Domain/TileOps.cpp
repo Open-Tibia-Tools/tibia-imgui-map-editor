@@ -244,7 +244,7 @@ void Tile::setSpawn(std::unique_ptr<Spawn> spawn) {
     ensureExtra().spawn = std::move(spawn);
   } else if (extra_) {
     extra_->spawn.reset();
-    extra_->spawn_brush_id = Brushes::InvalidBrushId;
+    extra_->spawn_brush_id = Core::InvalidBrushId;
   }
 
   if (parent_chunk_) {
@@ -261,7 +261,7 @@ void Tile::setSpawn(std::unique_ptr<Spawn> spawn) {
 std::unique_ptr<Spawn> Tile::removeSpawn() {
   if (!extra_ || !extra_->spawn) {
     if (extra_) {
-      extra_->spawn_brush_id = Brushes::InvalidBrushId;
+      extra_->spawn_brush_id = Core::InvalidBrushId;
     }
     return nullptr;
   }
@@ -270,7 +270,7 @@ std::unique_ptr<Spawn> Tile::removeSpawn() {
     parent_chunk_->updateSpawnCount(-1);
     parent_chunk_->setDirty(true);
   }
-  extra_->spawn_brush_id = Brushes::InvalidBrushId;
+  extra_->spawn_brush_id = Core::InvalidBrushId;
   return std::move(extra_->spawn);
 }
 
@@ -282,7 +282,7 @@ void Tile::setCreature(std::unique_ptr<Creature> creature) {
     ensureExtra().creature = std::move(creature);
   } else if (extra_) {
     extra_->creature.reset();
-    extra_->creature_brush_id = Brushes::InvalidBrushId;
+    extra_->creature_brush_id = Core::InvalidBrushId;
   }
 
   if (parent_chunk_) {
@@ -303,7 +303,7 @@ std::unique_ptr<Creature> Tile::removeCreature() {
     parent_chunk_->updateCreatureCount(-1);
     parent_chunk_->setDirty(true);
   }
-  extra_->creature_brush_id = Brushes::InvalidBrushId;
+  extra_->creature_brush_id = Core::InvalidBrushId;
   return std::move(extra_->creature);
 }
 
