@@ -348,7 +348,7 @@ void testDrawOnFloorBelow() {
               defaultSettings.getFloorBelowOffsetY() == -1,
           "Default floor-below offset must match Redux (-1, -1)");
   const fs::path tempCfg =
-      fs::temp_directory_path() / "tme_phase3_floor_below_test.toml";
+      fs::temp_directory_path() / "tme_brush_stroke_floor_below_test.toml";
   std::error_code ec;
   fs::remove(tempCfg, ec);
   Services::BrushSettingsService settings;
@@ -458,16 +458,16 @@ void testDrawOnFloorBelow() {
 
 int main() {
   try {
-    const fs::path dataRoot = fs::path(PHASE3_TESTS_SOURCE_DIR).parent_path() / "data";
+    const fs::path dataRoot = fs::path(BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR).parent_path() / "data";
     testSizeHotkeysAndToml(dataRoot);
     testBrushDisplayIdentity();
     testClickFallthroughRegression();
     testGeometricDragShapesAndUndo();
     testDrawOnFloorBelow();
-    std::cout << "Phase3BrushPolishTests PASSED\n";
+    std::cout << "BrushStrokePolishTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {
-    std::cerr << "Phase3BrushPolishTests FAILED: " << ex.what() << "\n";
+    std::cerr << "BrushStrokePolishTests FAILED: " << ex.what() << "\n";
     return 1;
   }
 }

@@ -1,14 +1,25 @@
 #pragma once
 
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
+#include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/Map/GroundFloodFill.h"
+#include "Tests/TestBrushModeHelper.h"
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace {
 
-inline void requireAutoborderPhase1Parity() {
+inline void requireAutoborderCoreCases() {
   using namespace MapEditor;
   using namespace MapEditor::Brushes;
   using namespace MapEditor::Domain;

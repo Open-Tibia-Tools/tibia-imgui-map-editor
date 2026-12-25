@@ -168,7 +168,7 @@ void requireUntouchables(ChunkedMap &map, BrushRegistry &registry,
   tile->addItemDirect(makeOwnedItem(registry, *groundBrush, 351));
 
   // Place an untouchable wall item directly (note: real XML packs have 0 untouchables;
-  // synthetic untouchable preservation is asserted in WallBrushSmokePhase1.h).
+  // synthetic untouchable preservation is asserted in WallBrushCoreCases.h).
   const auto untouchableItem = brush.getWallItemForAlign(WallAlign::Untouchable);
   if (untouchableItem == 0) {
     return;
@@ -410,7 +410,7 @@ void requireWallPerformance(ChunkedMap &map, BrushRegistry &registry,
 
 } // namespace
 
-#include "WallBrushSmokePhase1.h"
+#include "WallBrushCoreCases.h"
 
 int main() {
   try {
@@ -461,8 +461,8 @@ int main() {
     // 7. Performance (1,000-tile drag)
     requireWallPerformance(map, registry, *stoneWall, groundBrush);
 
-    // 8. Phase 1 parity suite
-    requireWallBrushPhase1Parity();
+    // 8. Core parity suite
+    requireWallBrushCoreCases();
 
     std::cout << "WallBrushSmoke passed\n";
     return 0;

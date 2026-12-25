@@ -26,7 +26,7 @@
 
 namespace {
 
-inline void runWave17AutoborderFeaturesTests() {
+inline void runAutoborderFeatureCases() {
   using namespace MapEditor;
   using namespace MapEditor::Brushes;
   using namespace MapEditor::Domain;
@@ -131,13 +131,13 @@ inline void runWave17AutoborderFeaturesTests() {
     require(s.getBrushSizeX() == 50 && s.getBrushSizeY() == 50,
             "radius mode must clamp to 50");
 
-    const auto tmpPath = std::filesystem::temp_directory_path() / "tme_wave17_settings_test.toml";
+    const auto tmpPath = std::filesystem::temp_directory_path() / "tme_autoborder_features_settings_test.toml";
     struct Guard { const std::filesystem::path &p; ~Guard() { std::error_code e; std::filesystem::remove(p, e); } } g{tmpPath};
     std::error_code ec; std::filesystem::remove(tmpPath, ec);
     s.setAlwaysApplyOptionalBorder(true); s.setProtectWalls(true); s.setProtectMountains(true);
     { ConfigService w; w.setConfigPath(tmpPath); s.saveToConfig(w); }
     BrushSettingsService loaded;
-    { ConfigService r; r.setConfigPath(tmpPath); require(r.load(), "wave17 tmp cfg load failed"); loaded.loadFromConfig(r); }
+    { ConfigService r; r.setConfigPath(tmpPath); require(r.load(), "autoborder features tmp cfg load failed"); loaded.loadFromConfig(r); }
     require(loaded.getAlwaysApplyOptionalBorder(),
             "always_apply_optional_border must persist round-trip");
     require(loaded.getProtectWalls() && loaded.getProtectMountains(),

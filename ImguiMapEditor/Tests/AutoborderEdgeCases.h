@@ -15,7 +15,7 @@
 
 namespace {
 
-inline void runWave17AutoborderEdgeTests() {
+inline void runAutoborderEdgeCases() {
   using namespace MapEditor;
   using namespace MapEditor::Brushes;
   using namespace MapEditor::Domain;

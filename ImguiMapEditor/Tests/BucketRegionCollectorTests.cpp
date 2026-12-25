@@ -1,36 +1,27 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Application/Selection/BucketRegionPreview.h"
-#include "Application/ZoneSystemSetup.h"
-#include "BucketFillTestHelpers.h"
 #include "Brushes/BrushController.h"
-#include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Types/CarpetBrush.h"
-#include "Brushes/Types/CreatureBrush.h"
-#include "Brushes/Types/DoodadBrush.h"
-#include "Brushes/Types/EraserBrush.h"
-#include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/GroundBrush.h"
-#include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/WallBrush.h"
-#include "Brushes/Types/ZoneBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
-#include "Domain/MapFormatProfile.h"
-#include "Domain/Zones/TfsZoneStore.h"
-#include "Domain/Zones/TileZoneStoreBase.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
 #include "Services/Map/Fill/FillStrategyRegistry.h"
 #include "Services/Map/GroundFloodFill.h"
 #include "Services/Preview/PreviewService.h"
+#include "Tests/BucketFillTestHelpers.h"
+#include "Tests/BucketRegionRoomOverlayCases.h"
+#include "Tests/TestBrushModeHelper.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -42,7 +33,7 @@ using MapEditor::Services::Map::Fill::BucketRegionCollector;
 using MapEditor::Services::Map::Fill::BucketRegionResult;
 using MapEditor::Services::Map::Fill::BucketVisualKind;
 
-void testCollectorVisualKindsAccentsAndMasks() {
+void testGroundAndBorderCollectorAccents() {
   BrushRegistry reg;
   BorderBlock outerBlk;
   for (int e = 1; e <= 12; ++e) {
@@ -71,18 +62,6 @@ void testCollectorVisualKindsAccentsAndMasks() {
       {.block = *reg.getBorderTemplate(40), .outer = true, .targetName = "all"});
   reg.addBrush(std::move(grassPtr));
 
-  auto carpetPtr = std::make_unique<CarpetBrush>("bp_carpet", 3300, reg);
-  carpetPtr->addAlignedItem(EdgeType::Center, 3300, 10);
-  auto *carpet = carpetPtr.get();
-  reg.addBrush(std::move(carpetPtr));
-
-  auto doodadPtr = std::make_unique<DoodadBrush>("bp_doodad", 4100, reg, true);
-  DoodadAlternative alt;
-  alt.addSingleItem(SingleItem{.itemId = 4100, .chance = 10});
-  doodadPtr->addAlternative(std::move(alt));
-  auto *doodad = doodadPtr.get();
-  reg.addBrush(std::move(doodadPtr));
-
   ChunkedMap map;
   map.createNew(12, 12, 1098);
   for (int32_t y = 1; y <= 7; ++y) {
@@ -93,25 +72,7 @@ void testCollectorVisualKindsAccentsAndMasks() {
   map.getTile({4, 4, 7})->emplaceGround(4526, nullptr);
 
   BrushSettingsService settings;
-  check(settings.getCarpetStackMode(),
-        "BrushSettingsService must default carpetStackMode to true");
   settings.setAutoBorder(true);
-  {
-    const Position defaultStackMask[1] = {{2, 2, 7}};
-    BucketRegionResult stackCarpetRes;
-    check(BucketRegionCollector::collect(
-              {.map = &map,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = carpet,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 11, 11},
-               .selection_mask = defaultStackMask},
-              stackCarpetRes) &&
-              stackCarpetRes.valid && stackCarpetRes.is_ground_like,
-          "Selection-masked Carpet fill collector must succeed with default carpetStackMode=true");
-  }
-  settings.setCarpetStackMode(false);
   Map::Fill::FillStrategyRegistry fillReg;
   fillReg.registerDefaultStrategies();
 
@@ -170,45 +131,6 @@ void testCollectorVisualKindsAccentsAndMasks() {
             clearRes.badge_accent_argb == 0xFFFF6E6Eu,
         "Clear Borders must use EraseFill and coral red 0xFFFF6E6E accent");
 
-  BucketRegionResult carpetRes, doodadRes;
-  check(!BucketRegionCollector::collect(
-            {.map = &map,
-             .registry = &reg,
-             .brush_settings = &settings,
-             .brush = carpet,
-             .cursor_pos = {2, 2, 7},
-             .viewport_bounds = {0, 0, 11, 11}},
-            carpetRes) &&
-            !carpetRes.valid && carpetRes.badge_accent_argb != 0u &&
-            carpetRes.badge_text.find("Carpet Swap") != std::string::npos &&
-            carpetRes.badge_text.find("Click: Apply") == std::string::npos,
-        "Unmasked Carpet collector on bare floor must refuse with Carpet Swap info badge");
-  const Position singleCarpetMask[1] = {{2, 2, 7}};
-  check(BucketRegionCollector::collect(
-            {.map = &map,
-             .registry = &reg,
-             .brush_settings = &settings,
-             .brush = carpet,
-             .cursor_pos = {2, 2, 7},
-             .viewport_bounds = {0, 0, 11, 11},
-             .selection_mask = singleCarpetMask},
-            carpetRes) &&
-            carpetRes.valid && carpetRes.badge_accent_argb != 0u &&
-            carpetRes.badge_text.find("Click: Apply") == std::string::npos,
-        "Selection-masked Carpet fill collector must populate accent and concise badge");
-  check(BucketRegionCollector::collect(
-            {.map = &map,
-             .registry = &reg,
-             .brush_settings = &settings,
-             .brush = doodad,
-             .cursor_pos = {2, 2, 7},
-             .viewport_bounds = {0, 0, 11, 11}},
-            doodadRes) &&
-            doodadRes.valid && doodadRes.badge_accent_argb != 0u &&
-            doodadRes.badge_text.find("Z/X: Reroll") == std::string::npos &&
-            doodadRes.badge_text.find("Click: Apply") == std::string::npos,
-        "Doodad fill badge must omit obsolete Z/X: Reroll suffix");
-
   const auto swapPlan = fillReg.plan(
       {.map = &bMap,
        .registry = &reg,
@@ -226,248 +148,25 @@ void testCollectorVisualKindsAccentsAndMasks() {
   check(swapPlan.valid && clearPlan.valid,
         "FillStrategyRegistry must produce valid swap and clear plans");
 
-  // Wall, Flag (NoPvP blue & PZ green), and House erase accents.
-  auto wallSrc = std::make_unique<WallBrush>("bp_ws", 1000, reg);
-  registerBasicWall(*wallSrc);
-  auto *wsP = wallSrc.get();
-  reg.addBrush(std::move(wallSrc));
-  auto wallDst = std::make_unique<WallBrush>("bp_wd", 2000, reg);
-  wallDst->addWallItem(WallAlign::Pole, 2000, 10);
-  auto *wdP = wallDst.get();
-  reg.addBrush(std::move(wallDst));
-  ChunkedMap wMap;
-  wMap.createNew(6, 6, 1098);
-  wMap.getOrCreateTile({2, 2, 7})->addItemDirect(makeOwned(reg, *wsP, 1000));
-  const auto wPlan = fillReg.plan(
-      {.map = &wMap, .registry = &reg, .brushSettings = &settings, .brush = wdP},
-      {2, 2, 7});
-  BucketRegionResult wRes;
-  check(wPlan.valid &&
-            BucketRegionCollector::collect(
-                {.map = &wMap,
-                 .registry = &reg,
-                 .brush_settings = &settings,
-                 .brush = wdP,
-                 .cursor_pos = {2, 2, 7},
-                 .viewport_bounds = {0, 0, 5, 5}},
-                wRes) &&
-            wRes.visual_kind == BucketVisualKind::NormalFill &&
-            wRes.badge_accent_argb == 0xFF55D4FFu &&
-            wRes.badge_text.find("Swap -> ") != std::string::npos,
-        "Wall swap collector must produce NormalFill with 0xFF55D4FF accent and Swap badge");
-
-  FlagBrush noPvp(TileFlag::NoPvp, "NoPvP");
-  BucketRegionResult fRes;
-  check(BucketRegionCollector::collect(
-            {.map = &map,
+  // Out-of-bounds BorderOnly seed clipping.
+  ChunkedMap oobMap;
+  oobMap.createNew(10, 10, 1098);
+  auto *ot = oobMap.getOrCreateTile({8, 8, 7});
+  ot->emplaceGround(101, nullptr);
+  ot->addItemDirect(std::make_unique<Item>(5101));
+  BucketRegionResult oobRes;
+  check(!BucketRegionCollector::collect(
+            {.map = &oobMap,
              .registry = &reg,
              .brush_settings = &settings,
-             .brush = &noPvp,
-             .cursor_pos = {2, 2, 7},
-             .viewport_bounds = {0, 0, 11, 11}},
-            fRes) &&
-            fRes.badge_accent_argb == 0xFF4499FFu,
-        "NoPvp accent must be 0xFF4499FF");
-  FlagBrush pzFlag(TileFlag::ProtectionZone, "PZ");
-  const Position maskTile[1] = {{2, 2, 7}};
-  check(BucketRegionCollector::collect(
-            {.map = &map,
-             .registry = &reg,
-             .brush_settings = &settings,
-             .brush = &pzFlag,
-             .cursor_pos = {2, 2, 7},
-             .viewport_bounds = {0, 0, 11, 11},
-             .selection_mask = maskTile},
-            fRes) &&
-            fRes.badge_accent_argb == 0xFF22CC66u,
-        "Selection-masked PZ accent must be 0xFF22CC66");
-
-  // Selection-masked Carpet fill/erase & Eraser item/super-erase targeting.
-  {
-    ChunkedMap mMap;
-    mMap.createNew(6, 6, 1098);
-    auto *mt = mMap.getOrCreateTile({2, 2, 7});
-    mt->emplaceGround(101, nullptr);
-    mt->addItemDirect(makeOwned(reg, *carpet, 3300));
-    auto uniq = std::make_unique<Item>(7777);
-    uniq->setActionId(123);
-    mt->addItemDirect(std::move(uniq));
-    mt->addItemDirect(std::make_unique<Item>(5101));
-    const Position mPos[1] = {{2, 2, 7}};
-    BucketRegionResult mr;
-    check(BucketRegionCollector::collect(
-              {.map = &mMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = carpet,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 5, 5},
-               .selection_mask = mPos},
-              mr) &&
-              mr.valid && mr.is_ground_like,
-          "Masked Carpet fill must use is_ground_like=true");
-    check(BucketRegionCollector::collect(
-              {.map = &mMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = carpet,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 5, 5},
-               .erase_mode = true,
-               .selection_mask = mPos},
-              mr) &&
-              mr.valid && !mr.is_ground_like && mr.target_entities.size() == 1 &&
-              mr.target_entities[0].stack_index == 0u,
-          "Masked Carpet erase must target only carpet item (index 0)");
-    EraserBrush er;
-    check(BucketRegionCollector::collect(
-              {.map = &mMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = &er,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 5, 5},
-               .selection_mask = mPos},
-              mr) &&
-              mr.valid && mr.target_entities.size() == 1 &&
-              mr.target_entities[0].stack_index == 0u,
-          "Masked Eraser (leaveUnique) must skip unique and border items");
-    check(BucketRegionCollector::collect(
-              {.map = &mMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = &er,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 5, 5},
-               .erase_mode = true,
-               .selection_mask = mPos},
-              mr) &&
-              mr.valid && mr.super_erase && mr.target_entities.size() == 3,
-          "Masked Super-Erase must target non-unique items + border + ground");
-  }
-
-  // Out-of-bounds non-Ground & BorderOnly seed clipping.
-  {
-    ChunkedMap oobMap;
-    oobMap.createNew(10, 10, 1098);
-    auto *ot = oobMap.getOrCreateTile({8, 8, 7});
-    ot->emplaceGround(101, nullptr);
-    ot->addItemDirect(std::make_unique<Item>(5101));
-    BucketRegionResult oobRes;
-    check(!BucketRegionCollector::collect(
-              {.map = &oobMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = &noPvp,
-               .cursor_pos = {8, 8, 7},
-               .viewport_bounds = {0, 0, 3, 3}},
-              oobRes) &&
-              oobRes.viewport_clipped && oobRes.tiles.empty() &&
-              oobRes.target_entities.empty(),
-          "Out-of-bounds non-Ground seed must clip cleanly");
-    check(!BucketRegionCollector::collect(
-              {.map = &oobMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = green,
-               .cursor_pos = {8, 8, 7},
-               .viewport_bounds = {0, 0, 3, 3},
-               .hovered_item_id = 5101},
-              oobRes) &&
-              oobRes.viewport_clipped && oobRes.tiles.empty() &&
-              oobRes.target_entities.empty(),
-          "Out-of-bounds BorderOnly seed must clip cleanly");
-  }
-
-  // ZoneBrush accents & House erase red accent.
-  {
-    ChunkedMap zMap;
-    zMap.createNew(10, 10, 1310);
-    MapFormatProfile prof;
-    prof.zone_system_id = "tfs";
-    zMap.setFormatProfile(prof);
-    zMap.setZoneStore(std::make_unique<TfsZoneStore>());
-    zMap.getOrCreateTile({2, 2, 7})->emplaceGround(101, nullptr);
-    auto zoneSys = AppLogic::createDefaultZoneSystems();
-    ZoneBrush zb;
-    zb.setZoneToolRegistry(zoneSys.tools.get());
-    zb.setZoneId(7, "Market");
-    const auto zc = TileZoneStoreBase::colorForId(7);
-    const uint32_t expectedZ = (0xFFu << 24) |
-                               (static_cast<uint32_t>(zc.r) << 16) |
-                               (static_cast<uint32_t>(zc.g) << 8) | zc.b;
-    BucketRegionResult zRes;
-    check(BucketRegionCollector::collect(
-              {.map = &zMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = &zb,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 9, 9}},
-              zRes) &&
-              zRes.valid && !zRes.erase_mode &&
-              zRes.badge_accent_argb == expectedZ,
-          "ZoneBrush nonzero zoneId accent must match colorForId");
-    const uint16_t zIds[1] = {7u};
-    dynamic_cast<TfsZoneStore *>(zMap.getZoneStore())
-        ->setZoneIds({2, 2, 7}, zIds);
-    zb.setZoneId(0, "Clear");
-    const Position zMask[1] = {{2, 2, 7}};
-    check(BucketRegionCollector::collect(
-              {.map = &zMap,
-               .registry = &reg,
-               .brush_settings = &settings,
-               .brush = &zb,
-               .cursor_pos = {2, 2, 7},
-               .viewport_bounds = {0, 0, 9, 9},
-               .selection_mask = zMask},
-              zRes) &&
-              zRes.valid && zRes.erase_mode &&
-              zRes.visual_kind == BucketVisualKind::EraseFill &&
-              zRes.badge_accent_argb == 0xFFFF6E6Eu &&
-              zRes.badge_text.find("Clear Selection") != std::string::npos,
-          "Selection-masked ZoneBrush zoneId==0 must set EraseFill and red accent");
-  }
-
-  HouseBrush house;
-  house.setHouseId(1);
-  ChunkedMap hEraseMap;
-  hEraseMap.createNew(6, 6, 1098);
-  auto *het = hEraseMap.getOrCreateTile({2, 2, 7});
-  het->emplaceGround(101, nullptr);
-  het->setHouseId(1);
-  BucketRegionResult heRes;
-  const auto hePlan = fillReg.plan(
-      {.map = &hEraseMap,
-       .registry = &reg,
-       .brushSettings = &settings,
-       .brush = &house,
-       .eraseMode = true},
-      {2, 2, 7});
-  check(hePlan.valid && hePlan.eraseMode &&
-            BucketRegionCollector::collect(
-                {.map = &hEraseMap,
-                 .registry = &reg,
-                 .brush_settings = &settings,
-                 .brush = &house,
-                 .cursor_pos = {2, 2, 7},
-                 .viewport_bounds = {0, 0, 5, 5},
-                 .erase_mode = true},
-                heRes) &&
-            heRes.visual_kind == BucketVisualKind::EraseFill &&
-            heRes.badge_accent_argb == 0xFFFF6E6Eu,
-        "House erase fill must use EraseFill and coral red 0xFFFF6E6E");
-
-  Outfit outfit;
-  outfit.lookType = 101;
-  CreatureBrush creature("bp_orc", outfit, false);
-  HistoryManager hist;
-  BrushController ctrl;
-  ctrl.initialize(&map, &hist, nullptr);
-  ctrl.setBrushRegistry(&reg);
-  ::TestHarness::setTestBrush(ctrl, &creature);
-  check(!ctrl.canUseBucketForCurrentBrush(),
-        "CreatureBrush must report unsupported for Bucket swatch gating");
+             .brush = green,
+             .cursor_pos = {8, 8, 7},
+             .viewport_bounds = {0, 0, 3, 3},
+             .hovered_item_id = 5101},
+            oobRes) &&
+            oobRes.viewport_clipped && oobRes.tiles.empty() &&
+            oobRes.target_entities.empty(),
+        "Out-of-bounds BorderOnly seed must clip cleanly");
 }
 
 void testPlanarBitsetInt32Extremes() {
@@ -490,79 +189,90 @@ void testPlanarBitsetInt32Extremes() {
         "Adjacent INT32_MAX-1 must be reported as neighbor");
 }
 
-void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
+struct GroundBorderFixture {
   BrushRegistry reg;
   ClientDataService cd;
-  std::vector<ItemDefinition> defs;
-  auto addDef = [&](uint16_t id, const char *name, ItemGroup grp,
-                    bool isBorder = false) {
-    ItemDefinition d;
-    d.server_id = id;
-    d.client_id = id;
-    d.name = name;
-    d.group = grp;
-    if (isBorder) {
-      d.flags = ItemFlag::AlwaysOnBottom;
-      d.always_on_top_order = 1;
-    }
-    defs.push_back(std::move(d));
-  };
-  addDef(4526, "grass", ItemGroup::Ground);
-  addDef(4542, "grass", ItemGroup::None, true);
-  addDef(4543, "grass", ItemGroup::None, true);
-  addDef(4608, "shallow water", ItemGroup::Ground);
-  addDef(4650, "shallow water", ItemGroup::None, true);
-  addDef(101, "earth", ItemGroup::Ground);
-  addDef(231, "sand", ItemGroup::Ground);
-  addDef(293, "pitfall", ItemGroup::Ground);
-  addDef(670, "snow", ItemGroup::Ground);
-  addDef(4737, "snow", ItemGroup::None, true);
-  addDef(4738, "snow", ItemGroup::None, true);
-  cd.getMutableItemDefinitionStore().setItems(std::move(defs));
+  GroundBrush *grass = nullptr;
+  GroundBrush *snow = nullptr;
+  GroundBrush *sand = nullptr;
+  WallBrush *wall = nullptr;
 
-  BorderBlock gBlk;
-  gBlk.addItem(EdgeType::N, 4542, 10);
-  gBlk.addItem(EdgeType::E, 4543, 10);
-  reg.registerBorderTemplate(2, gBlk);
-  BorderBlock sBlk;
-  sBlk.addItem(EdgeType::DSW, 4650, 10);
-  reg.registerBorderTemplate(5, sBlk);
-  BorderBlock snBlk;
-  snBlk.addItem(EdgeType::N, 4737, 10);
-  snBlk.addItem(EdgeType::E, 4738, 10);
-  reg.registerBorderTemplate(6, snBlk);
+  GroundBorderFixture() {
+    std::vector<ItemDefinition> defs;
+    auto addDef = [&](uint16_t id, const char *name, ItemGroup grp,
+                      bool isBorder = false) {
+      ItemDefinition d;
+      d.server_id = id;
+      d.client_id = id;
+      d.name = name;
+      d.group = grp;
+      if (isBorder) {
+        d.flags = ItemFlag::AlwaysOnBottom;
+        d.always_on_top_order = 1;
+      }
+      defs.push_back(std::move(d));
+    };
+    addDef(4526, "grass", ItemGroup::Ground);
+    addDef(4542, "grass", ItemGroup::None, true);
+    addDef(4543, "grass", ItemGroup::None, true);
+    addDef(4608, "shallow water", ItemGroup::Ground);
+    addDef(4650, "shallow water", ItemGroup::None, true);
+    addDef(101, "earth", ItemGroup::Ground);
+    addDef(231, "sand", ItemGroup::Ground);
+    addDef(293, "pitfall", ItemGroup::Ground);
+    addDef(670, "snow", ItemGroup::Ground);
+    addDef(4737, "snow", ItemGroup::None, true);
+    addDef(4738, "snow", ItemGroup::None, true);
+    cd.getMutableItemDefinitionStore().setItems(std::move(defs));
 
-  auto pitPtr = std::make_unique<GroundBrush>("grass pitfall", 293, reg);
-  pitPtr->addGroundItem(293, 10);
-  pitPtr->addBorderRule({.block = *reg.getBorderTemplate(2), .outer = true});
-  reg.addBrush(std::move(pitPtr));
+    BorderBlock gBlk;
+    gBlk.addItem(EdgeType::N, 4542, 10);
+    gBlk.addItem(EdgeType::E, 4543, 10);
+    reg.registerBorderTemplate(2, gBlk);
+    BorderBlock sBlk;
+    sBlk.addItem(EdgeType::DSW, 4650, 10);
+    reg.registerBorderTemplate(5, sBlk);
+    BorderBlock snBlk;
+    snBlk.addItem(EdgeType::N, 4737, 10);
+    snBlk.addItem(EdgeType::E, 4738, 10);
+    reg.registerBorderTemplate(6, snBlk);
 
-  auto grassPtr = std::make_unique<GroundBrush>("grass", 4526, reg);
-  grassPtr->addGroundItem(4526, 10);
-  grassPtr->addBorderRule({.block = *reg.getBorderTemplate(2), .outer = true});
-  auto *grass = grassPtr.get();
-  reg.addBrush(std::move(grassPtr));
+    auto pitPtr = std::make_unique<GroundBrush>("grass pitfall", 293, reg);
+    pitPtr->addGroundItem(293, 10);
+    pitPtr->addBorderRule({.block = *reg.getBorderTemplate(2), .outer = true});
+    reg.addBrush(std::move(pitPtr));
 
-  auto seaPtr = std::make_unique<GroundBrush>("sea", 4608, reg);
-  seaPtr->addGroundItem(4608, 10);
-  seaPtr->addBorderRule({.block = *reg.getBorderTemplate(5), .outer = true});
-  reg.addBrush(std::move(seaPtr));
+    auto grassPtr = std::make_unique<GroundBrush>("grass", 4526, reg);
+    grassPtr->addGroundItem(4526, 10);
+    grassPtr->addBorderRule({.block = *reg.getBorderTemplate(2), .outer = true});
+    grass = grassPtr.get();
+    reg.addBrush(std::move(grassPtr));
 
-  auto snowPtr = std::make_unique<GroundBrush>("snow", 670, reg);
-  snowPtr->addGroundItem(670, 10);
-  snowPtr->addBorderRule({.block = *reg.getBorderTemplate(6), .outer = true});
-  auto *snow = snowPtr.get();
-  reg.addBrush(std::move(snowPtr));
+    auto seaPtr = std::make_unique<GroundBrush>("sea", 4608, reg);
+    seaPtr->addGroundItem(4608, 10);
+    seaPtr->addBorderRule({.block = *reg.getBorderTemplate(5), .outer = true});
+    reg.addBrush(std::move(seaPtr));
 
-  auto sandPtr = std::make_unique<GroundBrush>("sand", 231, reg);
-  sandPtr->addGroundItem(231, 10);
-  auto *sand = sandPtr.get();
-  reg.addBrush(std::move(sandPtr));
+    auto snowPtr = std::make_unique<GroundBrush>("snow", 670, reg);
+    snowPtr->addGroundItem(670, 10);
+    snowPtr->addBorderRule({.block = *reg.getBorderTemplate(6), .outer = true});
+    snow = snowPtr.get();
+    reg.addBrush(std::move(snowPtr));
 
-  auto wallPtr = std::make_unique<WallBrush>("w4_wall", 1000, reg);
-  registerBasicWall(*wallPtr);
-  auto *wall = wallPtr.get();
-  reg.addBrush(std::move(wallPtr));
+    auto sandPtr = std::make_unique<GroundBrush>("sand", 231, reg);
+    sandPtr->addGroundItem(231, 10);
+    sand = sandPtr.get();
+    reg.addBrush(std::move(sandPtr));
+
+    auto wallPtr = std::make_unique<WallBrush>("w4_wall", 1000, reg);
+    registerBasicWall(*wallPtr);
+    wall = wallPtr.get();
+    reg.addBrush(std::move(wallPtr));
+  }
+};
+
+void testBorderOnlyReuseAndDiagonalCorners() {
+  GroundBorderFixture fx;
 
   // Border-only reuse invalidation (Smart mode).
   {
@@ -584,10 +294,10 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     AppLogic::BucketRegionPreviewCache bCache;
     AppLogic::BucketPreviewRequest bReq;
     bReq.map = &map;
-    bReq.registry = &reg;
+    bReq.registry = &fx.reg;
     bReq.brush_settings = &settings;
-    bReq.client_data = &cd;
-    bReq.brush = snow;
+    bReq.client_data = &fx.cd;
+    bReq.brush = fx.snow;
     bReq.viewport_bounds = {0, 0, 11, 11};
     bReq.cursor_pos = {2, 5, 7};
     AppLogic::BucketRegionPreview::update(bReq, bCache);
@@ -615,10 +325,10 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     map.createNew(12, 12, 1098);
     auto *w1 = map.getOrCreateTile({5, 6, 7});
     w1->emplaceGround(101, nullptr);
-    w1->addItemDirect(makeOwned(reg, *wall, 1000));
+    w1->addItemDirect(makeOwned(fx.reg, *fx.wall, 1000));
     auto *w2 = map.getOrCreateTile({6, 5, 7});
     w2->emplaceGround(101, nullptr);
-    w2->addItemDirect(makeOwned(reg, *wall, 1000));
+    w2->addItemDirect(makeOwned(fx.reg, *fx.wall, 1000));
     auto *b1 = map.getOrCreateTile({5, 5, 7});
     b1->emplaceGround(101, nullptr);
     b1->addItemDirect(std::make_unique<Item>(4542));
@@ -630,12 +340,12 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     settings.setAutoBorder(false);
     Preview::PreviewService preview;
     BrushController ctrl;
-    ctrl.initialize(&map, &hist, &cd);
-    ctrl.setBrushRegistry(&reg);
+    ctrl.initialize(&map, &hist, &fx.cd);
+    ctrl.setBrushRegistry(&fx.reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
     AppLogic::CanvasModeCoordinator mode(ctrl);
-    ::TestHarness::setTestBrush(ctrl, snow);
+    ::TestHarness::setTestBrush(ctrl, fx.snow);
     check(mode.toggleBucketMode() &&
               ctrl.confirmBucketAt({5, 5, 7}, 0, {}, 4542),
           "Border at (5,5) must run border-only swap without jumping to (6,6)");
@@ -652,6 +362,10 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
               map.getTile({6, 6, 7})->getItem(0)->getServerId() == 4542,
           "Border-only BFS must NOT leak diagonally across wall corner");
   }
+}
+
+void testSharedTemplateDisambiguationAndStartRadius() {
+  GroundBorderFixture fx;
 
   // Shared-template border disambiguation.
   {
@@ -666,12 +380,12 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     settings.setAutoBorder(false);
     Preview::PreviewService preview;
     BrushController ctrl;
-    ctrl.initialize(&map, &hist, &cd);
-    ctrl.setBrushRegistry(&reg);
+    ctrl.initialize(&map, &hist, &fx.cd);
+    ctrl.setBrushRegistry(&fx.reg);
     ctrl.setBrushSettingsService(&settings);
     ctrl.setPreviewService(&preview);
     AppLogic::CanvasModeCoordinator mode(ctrl);
-    ::TestHarness::setTestBrush(ctrl, grass);
+    ::TestHarness::setTestBrush(ctrl, fx.grass);
     check(mode.toggleBucketMode(), "Enter grass Bucket");
     check(!ctrl.confirmBucketAt({3, 3, 7}, 0, {}, 4542) &&
               solo->getItem(0)->getServerId() == 4542,
@@ -682,7 +396,7 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     mid->addItemDirect(std::make_unique<Item>(4542));
     map.getOrCreateTile({7, 7, 7})->emplaceGround(293, nullptr);
     map.getOrCreateTile({8, 7, 7})->emplaceGround(4526, nullptr);
-    ::TestHarness::setTestBrush(ctrl, sand);
+    ::TestHarness::setTestBrush(ctrl, fx.sand);
     check(ctrl.confirmBucketAt({8, 8, 7}, 0, {}, 4542) &&
               map.getTile({8, 7, 7})->getGround()->getServerId() == 231 &&
               map.getTile({7, 7, 7})->getGround()->getServerId() == 293,
@@ -701,11 +415,11 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
     }
     Map::GroundFloodFillOptions opts;
     opts.max_radius = 2;
-    opts.client_data = &cd;
+    opts.client_data = &fx.cd;
     opts.hovered_item_id = 4542;
     bool capped = false;
-    const auto pts = Map::collectGroundFloodFill(map, reg, {2, 2, 7}, *sand, 64,
-                                                 &capped, &opts);
+    const auto pts = Map::collectGroundFloodFill(map, fx.reg, {2, 2, 7}, *fx.sand,
+                                                 64, &capped, &opts);
     check(capped && pts.size() == 2 &&
               std::find(pts.begin(), pts.end(), Position(3, 2, 7)) != pts.end() &&
               std::find(pts.begin(), pts.end(), Position(4, 2, 7)) != pts.end() &&
@@ -718,9 +432,11 @@ void testBorderOnlyReuseDiagonalCornersAndStartRadius() {
 
 int main() {
   try {
-    testCollectorVisualKindsAccentsAndMasks();
+    testGroundAndBorderCollectorAccents();
+    BucketRegionRoomOverlayCases::runAll();
     testPlanarBitsetInt32Extremes();
-    testBorderOnlyReuseDiagonalCornersAndStartRadius();
+    testBorderOnlyReuseAndDiagonalCorners();
+    testSharedTemplateDisambiguationAndStartRadius();
     std::cout << "BucketRegionCollectorTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

@@ -181,7 +181,7 @@ void requireBatchedVsSequentialPlanParity(
 }
 
 } // namespace
-#include "AutoborderSmokePhase1.h"
+#include "AutoborderCoreCases.h"
 #include "AutoborderSmokeGroundParity.h"
 
 int main() {
@@ -408,7 +408,7 @@ int main() {
             "5-variant ground preview/commit");
       }
     }
-    requireAutoborderPhase1Parity();
+    requireAutoborderCoreCases();
     requireAutoborderGroundParity();
 
     {

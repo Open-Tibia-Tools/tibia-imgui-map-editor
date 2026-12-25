@@ -1,14 +1,25 @@
 #pragma once
 
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoorBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/House.h"
+#include "Domain/Item.h"
+#include "Services/BrushSettingsService.h"
 #include "Services/Preview/AutoborderBrushPreviewProvider.h"
+#include "Tests/TestBrushModeHelper.h"
+#include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace {
 
-inline void requireWallBrushPhase1Parity() {
+inline void requireWallBrushCoreCases() {
   using namespace MapEditor;
   using namespace MapEditor::Brushes;
   using namespace MapEditor::Domain;

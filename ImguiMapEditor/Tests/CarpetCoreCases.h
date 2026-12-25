@@ -1,8 +1,21 @@
 #pragma once
 
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
+#include "Services/Autoborder/AutoborderEngine.h"
+#include "Services/Autoborder/TileDiff.h"
+#include "Services/BrushSettingsService.h"
+#include "Tests/TestBrushModeHelper.h"
+#include <memory>
+#include <random>
+#include <vector>
+
 namespace {
 
-inline void requireCarpetPhase1Parity() {
+inline void requireCarpetCoreCases() {
   using namespace MapEditor;
   using namespace MapEditor::Brushes;
   using namespace MapEditor::Domain;

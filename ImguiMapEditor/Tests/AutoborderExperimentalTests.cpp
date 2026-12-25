@@ -459,8 +459,8 @@ void testOrganicFeatheringAutoRerollAndSeedHistoryZX() {
 #include "AutoborderExperimentalAuditTests.h"
 #include "PreviewFootprintAndOptionalBorderTests.h"
 #include "PreviewOcclusionTests.h"
-#include "Wave17AutoborderEdgeTests.h"
-#include "Wave17AutoborderFeaturesTests.h"
+#include "AutoborderEdgeCases.h"
+#include "AutoborderFeatureCases.h"
 
 int main() {
   try {
@@ -472,8 +472,8 @@ int main() {
     runAutoborderExperimentalAuditTests();
     runPreviewOcclusionTests();
     runPreviewFootprintAndOptionalBorderTests();
-    runWave17AutoborderFeaturesTests();
-    runWave17AutoborderEdgeTests();
+    runAutoborderFeatureCases();
+    runAutoborderEdgeCases();
     std::cout << "AutoborderExperimentalTests passed\n";
     return 0;
   } catch (const std::exception &ex) {

@@ -104,8 +104,8 @@ void testDat855AndTemplates() {
             "DatReaderFactory::create(855) must return DatReaderV860 (Gen5)");
     require(!reader->usesExtendedSprites(), "8.55 must not use extended sprites");
 
-#ifdef GATE2_TESTS_SOURCE_DIR
-    const fs::path templatesPath = fs::path(GATE2_TESTS_SOURCE_DIR) / "clients_templates.toml";
+#ifdef CLIENT_IO_STARTUP_TESTS_SOURCE_DIR
+    const fs::path templatesPath = fs::path(CLIENT_IO_STARTUP_TESTS_SOURCE_DIR) / "clients_templates.toml";
     std::ifstream ifs(templatesPath, std::ios::binary);
     require(ifs.is_open(), "Failed to open clients_templates.toml");
     const toml::table doc = toml::parse(ifs, templatesPath.generic_string());
@@ -469,7 +469,7 @@ void testClientConfigDefaultDiscardAndSync(const fs::path& dir) {
 
 int main() {
     try {
-        TempDirGuard tmp("tme-gate2-regression-tests");
+        TempDirGuard tmp("tme-client-io-startup-tests");
         testDat855AndTemplates();
         testOtbInvalidRootAndZeroItems(tmp.path);
         testOtbmIdConverterExtendedV4(tmp.path);
@@ -479,10 +479,10 @@ int main() {
         testProtobufCatalogPathAndValidation(tmp.path);
         testStartupNullClientCannotForceLoad(tmp.path);
         testClientConfigDefaultDiscardAndSync(tmp.path);
-        std::cout << "Gate2RegressionTests PASSED\n";
+        std::cout << "ClientIoAndStartupTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {
-        std::cerr << "Gate2RegressionTests FAILED: " << e.what() << "\n";
+        std::cerr << "ClientIoAndStartupTests FAILED: " << e.what() << "\n";
         return 1;
     }
 }

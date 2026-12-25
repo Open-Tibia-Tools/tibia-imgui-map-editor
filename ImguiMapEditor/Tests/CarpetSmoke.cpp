@@ -319,7 +319,7 @@ void requireUndoRedoRoundTrip(
 
 } // namespace
 
-#include "CarpetSmokePhase1.h"
+#include "CarpetCoreCases.h"
 
 int main() {
   try {
@@ -373,7 +373,7 @@ int main() {
     requireUndoRedoRoundTrip(map, history, *carpetBrush, {300, 300, 7});
 
     // --- Section 10: core parity suite ----------------------------------
-    requireCarpetPhase1Parity();
+    requireCarpetCoreCases();
 
     std::cout << "CarpetSmoke passed\n";
     return 0;
