@@ -18,7 +18,8 @@ class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
-}
+class INotificationSink;
+} // namespace Core
 namespace Domain {
 struct SelectionSettings;
 }
@@ -110,6 +111,9 @@ public:
   }
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
     mode_coordinator_ = mode_coordinator;
+  }
+  void setNotificationSink(Core::INotificationSink *sink) {
+    notification_sink_ = sink;
   }
 
   [[nodiscard]] static uint32_t readBrushModifiers(const ImGuiIO &io) noexcept;
@@ -227,6 +231,7 @@ private:
   // Brush size modifier & mode coordination (non-owning)
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;
+  Core::INotificationSink *notification_sink_ = nullptr;
   bool bucket_hold_suppressed_until_release_ = false;
   bool bucket_hold_no_brush_notified_ = false;
   bool was_bucket_hold_active_ = false;

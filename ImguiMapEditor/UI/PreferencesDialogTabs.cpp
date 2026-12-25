@@ -1,7 +1,7 @@
 #include "PreferencesDialog.h"
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
-#include "Presentation/NotificationHelper.h"
+#include "Core/INotificationSink.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/HotkeyRegistry.h"
@@ -123,12 +123,14 @@ void PreferencesDialog::renderHotkeysTab() {
       std::array<char, 64> shortcut{};
       ImHotKey::GetHotKeyLib(hotkeys[appliedIndex], shortcut.data(),
                              shortcut.size());
-      Presentation::showSuccess(std::string("Set ") +
-                                    hotkeys[appliedIndex].functionName + " to " +
-                                    shortcut.data(),
-                                2000);
+      Core::notifySuccess(
+          notification_sink_,
+          std::format("Set {} to {}", hotkeys[appliedIndex].functionName,
+                      shortcut.data()),
+          2000);
     } else {
-      Presentation::showError("Failed to save hotkeys to file", 3000);
+      Core::notifyError(notification_sink_, "Failed to save hotkeys to file",
+                        3000);
     }
   }
 
@@ -178,9 +180,11 @@ void PreferencesDialog::renderHotkeysTab() {
     reloadFromRegistry();
 
     if (saveHotkeysToFile(hotkey_registry_->getAllBindings())) {
-      Presentation::showSuccess("Hotkeys reset to defaults", 2000);
+      Core::notifySuccess(notification_sink_, "Hotkeys reset to defaults",
+                          2000);
     } else {
-      Presentation::showError("Failed to save hotkeys to file", 3000);
+      Core::notifyError(notification_sink_, "Failed to save hotkeys to file",
+                        3000);
     }
   }
 }
@@ -330,7 +334,7 @@ void PreferencesDialog::renderOtbmTab() {
   if (ImGui::Button(apply_label, ImVec2(btn_width, 0))) {
     if (on_apply_settings_) {
       on_apply_settings_();
-      Presentation::showSuccess("OTBM settings saved", 2000);
+      Core::notifySuccess(notification_sink_, "OTBM settings saved", 2000);
     }
   }
   ImGui::PopStyleColor(4);
@@ -344,7 +348,8 @@ void PreferencesDialog::renderOtbmTab() {
     if (on_apply_settings_) {
       on_apply_settings_();
     }
-    Presentation::showSuccess("OTBM settings restored to defaults", 2000);
+    Core::notifySuccess(notification_sink_,
+                        "OTBM settings restored to defaults", 2000);
   }
   ImGui::SameLine();
 

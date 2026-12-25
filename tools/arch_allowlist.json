@@ -1,7 +1,6 @@
 {
   "_note": "Strict ratchet for pre-existing legacy UI -> Application and UI -> Presentation edges. Do NOT add new entries; ZERO CanvasModeCoordinator, ItemPropertiesDialog, Domain -> Rendering/Brushes, or cross-controller exceptions are allowed.",
   "forbidden_includes": [
-    "UI/Dialogs/AdvancedSearchDialog.cpp -> Presentation/NotificationHelper.h",
     "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
     "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h -> namespace Presentation",
     "UI/Dialogs/ClientConfiguration/ClientListPanel.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
@@ -10,14 +9,10 @@
     "UI/Dialogs/ClientConfiguration/ClientPropertyEditor.h -> namespace Presentation",
     "UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp -> Presentation/Dialogs/ClientConfigurationController.h",
     "UI/Dialogs/ClientConfiguration/ClientPropertyEditorInternal.h -> Presentation/Dialogs/ClientConfigurationController.h",
-    "UI/Dialogs/Properties/MapPropertiesDialog.cpp -> Presentation/NotificationHelper.h",
     "UI/Map/MapContextMenu.cpp -> Application/EditorSession.h",
-    "UI/Map/MapContextMenu.cpp -> Presentation/NotificationHelper.h",
     "UI/Map/MapContextMenu.h -> namespace AppLogic",
     "UI/Map/MapContextMenuHelpers.h -> Application/EditorSession.h",
-    "UI/Map/MapContextMenuHelpers.h -> Presentation/NotificationHelper.h",
     "UI/Map/MapContextMenuItems.cpp -> Application/EditorSession.h",
-    "UI/Map/MapContextMenuItems.cpp -> Presentation/NotificationHelper.h",
     "UI/Map/MapPanel.cpp -> Application/EditorSession.h",
     "UI/Map/MapPanel.cpp -> Application/Selection/BucketRegionPreview.h",
     "UI/Map/MapPanel.cpp -> Application/Selection/MagicWandSelector.h",
@@ -39,17 +34,13 @@
     "UI/Map/MapPanel.h -> namespace AppLogic",
     "UI/Map/MapPanelInput.cpp -> Application/EditorSession.h",
     "UI/Map/MapPanelInput.cpp -> Application/Selection/FloorScopeHelper.h",
-    "UI/Map/MapPanelInput.cpp -> Presentation/NotificationHelper.h",
     "UI/Map/MapPanelInput.h -> Application/Selection/FloorScopeHelper.h",
     "UI/Map/MapPanelInput.h -> namespace AppLogic",
     "UI/Map/MapPanelSelectionInput.cpp -> Application/EditorSession.h",
     "UI/Map/MapPanelSelectionInput.cpp -> Application/Selection/FloorScopeHelper.h",
     "UI/Map/MapPanelSelectionInput.cpp -> Application/Selection/LassoSelectionProcessor.h",
     "UI/Map/MapPanelToolShortcuts.cpp -> Application/EditorSession.h",
-    "UI/Map/MapPanelToolShortcuts.cpp -> Presentation/NotificationHelper.h",
     "UI/Map/Tools/CanvasCursorPresenter.cpp -> Presentation/Overlays/SelectionOverlay.h",
-    "UI/PreferencesDialog.cpp -> Presentation/NotificationHelper.h",
-    "UI/PreferencesDialogTabs.cpp -> Presentation/NotificationHelper.h",
     "UI/Ribbon/Panels/EditPanel.cpp -> Application/MapTabManager.h",
     "UI/Ribbon/Panels/EditPanel.h -> namespace AppLogic",
     "UI/Ribbon/Panels/SelectionPanel.cpp -> Application/MapTabManager.h",
@@ -59,7 +50,6 @@
     "UI/Windows/BrowseTile/ItemsListRenderer.cpp -> Application/EditorSession.h",
     "UI/Windows/BrowseTile/ItemsListRenderer.h -> namespace AppLogic",
     "UI/Windows/IngameBoxWindow.cpp -> Application/EditorSession.h",
-    "UI/Windows/IngameBoxWindow.h -> namespace AppLogic",
-    "UI/Windows/MinimapWindow.cpp -> Presentation/NotificationHelper.h"
+    "UI/Windows/IngameBoxWindow.h -> namespace AppLogic"
   ]
 }

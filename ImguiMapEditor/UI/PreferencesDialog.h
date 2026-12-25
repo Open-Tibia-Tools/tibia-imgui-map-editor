@@ -12,6 +12,10 @@
 
 namespace MapEditor {
 
+namespace Core {
+class INotificationSink;
+} // namespace Core
+
 namespace Domain {
 struct SelectionSettings;
 }
@@ -115,6 +119,10 @@ public:
     theme_ptr_ = theme_ptr;
   }
 
+  void setNotificationSink(Core::INotificationSink *sink) {
+    notification_sink_ = sink;
+  }
+
   using ApplySettingsCallback = std::function<void()>;
   void setApplySettingsCallback(ApplySettingsCallback callback) {
     on_apply_settings_ = std::move(callback);
@@ -164,6 +172,7 @@ private:
   Services::ViewSettings *view_settings_ = nullptr;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   ThemeType* theme_ptr_ = nullptr;
+  Core::INotificationSink *notification_sink_ = nullptr;
 
   // Callbacks
   LoadSecondaryCallback on_load_secondary_;

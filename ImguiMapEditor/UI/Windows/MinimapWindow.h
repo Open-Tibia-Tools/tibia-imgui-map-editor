@@ -12,6 +12,10 @@
 
 namespace MapEditor {
 
+namespace Core {
+class INotificationSink;
+} // namespace Core
+
 namespace Domain {
 class ChunkedMap;
 }
@@ -57,6 +61,9 @@ public:
   void setExportMinimapCallback(std::function<void()> callback) {
     on_export_minimap_ = std::move(callback);
   }
+  void setNotificationSink(Core::INotificationSink *sink) {
+    notification_sink_ = sink;
+  }
 
   void syncWithCamera(float vis_center_x, float vis_center_y, int16_t cam_floor,
                       float vis_tiles_w, float vis_tiles_h);
@@ -79,6 +86,7 @@ private:
   Domain::ChunkedMap *current_map_ = nullptr;
   Services::ClientDataService *current_client_data_ = nullptr;
   Services::ViewSettings *view_settings_ = nullptr;
+  Core::INotificationSink *notification_sink_ = nullptr;
 
   ViewportSyncCallback viewport_sync_callback_;
   std::function<void()> on_export_minimap_;

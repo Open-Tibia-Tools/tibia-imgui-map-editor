@@ -47,6 +47,10 @@ class SessionLifecycleManager;
 class ClipboardService;
 } // namespace AppLogic
 
+namespace Core {
+class INotificationSink;
+} // namespace Core
+
 namespace Domain {
 class ChunkedMap;
 struct Position;
@@ -139,6 +143,7 @@ private:
   // Brush system & canvas mode authority (must outlive ui_ and dialogs_)
   std::unique_ptr<Brushes::BrushSystem> brush_system_;
   std::unique_ptr<AppLogic::CanvasModeCoordinator> mode_coordinator_;
+  std::unique_ptr<Core::INotificationSink> notification_sink_;
 
   // UI components & controllers
   UIComponentContainer ui_;

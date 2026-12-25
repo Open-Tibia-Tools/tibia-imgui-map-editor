@@ -2,6 +2,7 @@
 
 #include "MapContextMenu.h"
 #include "Application/EditorSession.h"
+#include "Core/INotificationSink.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -9,7 +10,6 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Domain/MapInstance.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/ClipboardService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
@@ -19,7 +19,8 @@
 #include <imgui.h>
 #include <optional>
 #include <ranges>
-#include <sstream>
+#include <string>
+#include <string_view>
 
 namespace MapEditor::UI {
 
@@ -274,9 +275,11 @@ inline Domain::Item *getMutableActiveItem(AppLogic::EditorSession *session,
   return tile->getGround();
 }
 
-inline void copyTextToClipboard(std::string text, const char *success_message) {
+inline void copyTextToClipboard(const std::string &text,
+                                std::string_view success_message,
+                                Core::INotificationSink *notification_sink) {
   ImGui::SetClipboardText(text.c_str());
-  Presentation::showSuccess(success_message);
+  Core::notifySuccess(notification_sink, success_message);
 }
 
 

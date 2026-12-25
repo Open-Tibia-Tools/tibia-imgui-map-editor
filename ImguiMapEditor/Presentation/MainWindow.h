@@ -28,6 +28,9 @@ namespace AppLogic {
 class ClipboardService;
 class EditorSession;
 } // namespace AppLogic
+namespace Core {
+class INotificationSink;
+} // namespace Core
 namespace Presentation {
 
 /**
@@ -56,6 +59,10 @@ public:
 
   void setClipboardService(AppLogic::ClipboardService *clipboard) {
     clipboard_ = clipboard;
+  }
+
+  void setNotificationSink(Core::INotificationSink *sink) {
+    context_menu_.setNotificationSink(sink);
   }
 
   void openPropertiesDialog(Domain::Item *item, const Domain::Position &pos);

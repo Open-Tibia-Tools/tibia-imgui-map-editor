@@ -1,10 +1,11 @@
 #include "MinimapWindow.h"
+#include "Core/INotificationSink.h"
 #include "Domain/ChunkedMap.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/Map/MinimapExportService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cfloat>
@@ -334,7 +335,8 @@ void MinimapWindow::renderContextMenu() {
     const std::string text =
         std::format("{}, {}, {}", rmb_world_x_, rmb_world_y_, rmb_floor_);
     ImGui::SetClipboardText(text.c_str());
-    Presentation::showInfo("Copied position: " + text, 1500);
+    Core::notifyInfo(notification_sink_,
+                     std::format("Copied position: {}", text), 1500);
   }
   ImGui::Separator();
   if (ImGui::MenuItem(ICON_FA_CROSSHAIRS " Center on Camera")) {
@@ -384,7 +386,8 @@ void MinimapWindow::savePngSnapshot() {
   int w = 0;
   int h = 0;
   if (!renderer_.captureCleanRgba(rgba, w, h)) {
-    Presentation::showError("Failed to capture clean minimap snapshot.");
+    Core::notifyError(notification_sink_,
+                      "Failed to capture clean minimap snapshot.");
     return;
   }
 
@@ -404,10 +407,12 @@ void MinimapWindow::savePngSnapshot() {
   std::string err;
   if (Services::MinimapExportService::saveCleanPng(target, rgba.data(), w, h,
                                                    &err)) {
-    Presentation::showSuccess("Saved minimap snapshot: " +
-                              target.filename().string());
+    Core::notifySuccess(
+        notification_sink_,
+        std::format("Saved minimap snapshot: {}",
+                    Utils::fromUtf8Path(target.filename())));
   } else {
-    Presentation::showError(err);
+    Core::notifyError(notification_sink_, err);
   }
 }
 

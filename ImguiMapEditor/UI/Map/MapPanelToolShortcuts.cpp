@@ -2,8 +2,8 @@
 #include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/INotificationSink.h"
 #include "Domain/SelectionSettings.h"
-#include "Presentation/NotificationHelper.h"
 #include <imgui.h>
 
 namespace MapEditor {
@@ -99,7 +99,8 @@ void MapPanelInput::syncToolShortcuts(
         was_bucket_hold_active_ = true;
       } else if (brush_controller_->getSelectedBrush() == nullptr &&
                  !bucket_hold_no_brush_notified_) {
-        Presentation::showInfo("Select a brush first to use Bucket Fill.");
+        Core::notifyInfo(notification_sink_,
+                         "Select a brush first to use Bucket Fill.");
         bucket_hold_no_brush_notified_ = true;
       }
     }

@@ -8,7 +8,6 @@
 #include "IO/Readers/DatReaderBase.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include "Rendering/Core/Texture.h"
-#include "Presentation/NotificationHelper.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/TileIndicatorPainter.h"

@@ -6,11 +6,12 @@
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/INotificationSink.h"
 #include "Domain/SelectionSettings.h"
-#include "Presentation/NotificationHelper.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <string_view>
 
 namespace MapEditor {
 namespace UI {
@@ -209,9 +210,11 @@ void MapPanelInput::handleBucketMode(
     const auto fillResult = brush_controller_->confirmBucketAt(
         target_pos, liveMods, {}, hoveredItemId);
     if (fillResult.applied && fillResult.capped) {
-      Presentation::showWarning(fillResult.capWarning.empty()
-                                    ? "Fill stopped at the safety limit."
-                                    : fillResult.capWarning);
+      Core::notifyWarning(
+          notification_sink_,
+          fillResult.capWarning.empty()
+              ? std::string_view("Fill stopped at the safety limit.")
+              : std::string_view(fillResult.capWarning));
     }
     swallow_left_release_ = true;
   }

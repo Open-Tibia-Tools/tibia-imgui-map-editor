@@ -1,7 +1,6 @@
 #include "PreferencesDialog.h"
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
-#include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientVersionRegistry.h"

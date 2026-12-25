@@ -26,6 +26,7 @@ class MapTabManager;
 } // namespace AppLogic
 namespace Core {
 class ICanvasModeService;
+class INotificationSink;
 } // namespace Core
 namespace Brushes {
 class BrushController;
@@ -47,6 +48,7 @@ struct UIFactoryContext {
   Services::OtbmSettings &otbm_settings;
   AppLogic::MapTabManager &tab_manager;
   Core::ICanvasModeService &mode_coordinator;
+  Core::INotificationSink &notification_sink;
   AppStateManager &state_manager;
   Brushes::BrushSystem &brush_system;
   Brushes::BrushController &brush_controller;

@@ -1,6 +1,6 @@
 #include "MapPropertiesDialog.h"
 #include "Core/Config.h"
-#include "Presentation/NotificationHelper.h"
+#include "Core/INotificationSink.h"
 #include "UI/Core/Theme.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -98,7 +98,7 @@ MapPropertiesDialog::Result MapPropertiesDialog::render() {
       if (ImGui::Button(ok_label, ImVec2(button_width, 0))) {
         applyToMap();
         result = Result::Applied;
-        Presentation::showSuccess("Map properties updated!");
+        Core::notifySuccess(notification_sink_, "Map properties updated!");
         ImGui::CloseCurrentPopup();
         is_open_ = false;
       }

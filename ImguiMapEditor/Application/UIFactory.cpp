@@ -65,6 +65,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
         cfg->save();
       });
   components.minimap_window = std::make_unique<UI::MinimapWindow>();
+  components.minimap_window->setNotificationSink(&ctx.notification_sink);
   if (!ctx.shader_directory.empty()) {
     components.minimap_window->setShaderDirectory(ctx.shader_directory);
   }
@@ -117,6 +118,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setSelectionSettings(&ctx.selection_settings);
   components.map_panel->setBrushController(&ctx.brush_controller);
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
+  components.map_panel->setNotificationSink(&ctx.notification_sink);
 
   components.clipboard_service = std::make_unique<AppLogic::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());
@@ -205,6 +207,7 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
       *components.menu_bar, &ctx.tab_manager);
   components.main_window->setClipboardService(
       components.clipboard_service.get());
+  components.main_window->setNotificationSink(&ctx.notification_sink);
 
   auto *search_ctrl = components.search_controller.get();
   auto *input_ctrl = components.input_controller.get();

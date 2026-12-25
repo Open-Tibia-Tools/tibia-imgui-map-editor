@@ -1,6 +1,7 @@
 #include "MapContextMenu.h"
 
 #include "Application/EditorSession.h"
+#include "Core/INotificationSink.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -8,17 +9,16 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Domain/MapInstance.h"
-#include "Presentation/NotificationHelper.h"
 #include "Services/ClipboardService.h"
 #include "Services/ClientDataService.h"
 #include "Services/Selection/SelectionService.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
+#include <format>
 #include <imgui.h>
 #include <optional>
 #include <ranges>
-#include <sstream>
 
 #include "MapContextMenuHelpers.h"
 
@@ -89,38 +89,41 @@ void MapContextMenu::renderClipboardActions(
                       has_selection)) {
     if (clipboard && session) {
       const size_t count = clipboard->cut(*session);
-      Presentation::showInfo("Cut " + std::to_string(count) + " tiles", 3000);
+      Core::notifyInfo(notification_sink_, std::format("Cut {} tiles", count),
+                       3000);
     }
   }
 
   if (ImGui::MenuItem(ICON_FA_COPY " Copy", "Ctrl+C", false, has_selection)) {
     if (clipboard && session) {
       const size_t count = clipboard->copy(*session);
-      Presentation::showInfo("Copied " + std::to_string(count) + " tiles",
-                             3000);
+      Core::notifyInfo(notification_sink_,
+                       std::format("Copied {} tiles", count), 3000);
     }
   }
 
-  std::ostringstream pos_str;
-  pos_str << position_.x << ", " << position_.y << ", "
-          << static_cast<int>(position_.z);
+  const std::string pos_str = std::format("{}, {}, {}", position_.x,
+                                          position_.y,
+                                          static_cast<int>(position_.z));
 
   if (ImGui::MenuItem(ICON_FA_LOCATION_DOT " Copy Position", nullptr, false,
                       has_selection)) {
-    copyTextToClipboard(pos_str.str(), "Position copied to clipboard!");
+    copyTextToClipboard(pos_str, "Position copied to clipboard!",
+                        notification_sink_);
   }
 
   if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, can_paste)) {
     if (clipboard && session) {
       const size_t count = clipboard->paste(*session, position_);
-      Presentation::showSuccess("Pasted " + std::to_string(count) + " tiles");
+      Core::notifySuccess(notification_sink_,
+                          std::format("Pasted {} tiles", count));
     }
   }
 
   if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false, has_selection)) {
     if (session) {
       session->deleteSelection();
-      Presentation::showWarning("Deleted selection");
+      Core::notifyWarning(notification_sink_, "Deleted selection");
     }
   }
 

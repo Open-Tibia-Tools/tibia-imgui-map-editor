@@ -14,6 +14,9 @@ namespace AppLogic {
 namespace Brushes {
     class IBrush;
 }
+namespace Core {
+    class INotificationSink;
+}
 namespace Domain {
     struct Creature;
     struct Spawn;
@@ -113,6 +116,9 @@ public:
     void setSpriteManager(Services::SpriteManager* sprite_manager) {
       sprite_manager_ = sprite_manager;
     }
+    void setNotificationSink(Core::INotificationSink* sink) {
+      notification_sink_ = sink;
+    }
     void setRotateItemCallback(RotateItemCallback cb) { rotate_item_callback_ = std::move(cb); }
     void setRotateCreatureCallback(RotateCreatureCallback cb) { rotate_creature_callback_ = std::move(cb); }
     void setCanRotateItemCallback(CanRotateItemCallback cb) { can_rotate_item_callback_ = std::move(cb); }
@@ -166,6 +172,7 @@ private:
     GetGroundBrushCandidatesCallback get_ground_brush_candidates_callback_;
     SelectSpecificBrushCallback select_specific_brush_callback_;
     Services::SpriteManager* sprite_manager_ = nullptr;
+    Core::INotificationSink* notification_sink_ = nullptr;
     RotateItemCallback rotate_item_callback_;
     RotateCreatureCallback rotate_creature_callback_;
     CanRotateItemCallback can_rotate_item_callback_;

@@ -4,6 +4,10 @@
 #include <string>
 
 namespace MapEditor {
+namespace Core {
+class INotificationSink;
+} // namespace Core
+
 namespace UI {
 
 class MapPropertiesDialog {
@@ -15,6 +19,9 @@ public:
   };
 
   void initialize(Services::ClientVersionRegistry *registry);
+  void setNotificationSink(Core::INotificationSink *sink) {
+    notification_sink_ = sink;
+  }
   void show(Domain::ChunkedMap *map);
   Result render();
   bool isOpen() const { return is_open_; }
@@ -25,6 +32,7 @@ private:
   bool should_open_ = false;
   bool is_open_ = false;
   Domain::ChunkedMap *map_ = nullptr;
+  Core::INotificationSink *notification_sink_ = nullptr;
 
   MapPropertiesPanel panel_;
   MapPropertiesPanel::State state_;

@@ -54,6 +54,7 @@ bool Application::initialize() {
   wireCallbacks();
 
   // === Final Wiring ===
+  dialogs_.preferences.setNotificationSink(notification_sink_.get());
   dialogs_.preferences.setHotkeyRegistry(&settings_registry_->getHotkeyRegistry());
   dialogs_.preferences.setOtbmSettings(&settings_registry_->getOtbmSettings());
   dialogs_.preferences.setBrushSettings(&brush_system_->getSettingsService());
@@ -71,6 +72,7 @@ bool Application::initialize() {
     }
     settings_registry_->save();
   });
+  dialogs_.map_properties.setNotificationSink(notification_sink_.get());
   dialogs_.client_config_controller.init(
       &settings_registry_->getVersionRegistry(),
       [this]() {
@@ -175,6 +177,8 @@ void Application::initializeUIComponents() {
               },
       });
 
+  notification_sink_ = std::make_unique<Presentation::ToastNotificationSink>();
+
   UIFactoryContext ctx{
       .view_settings = settings_registry_->getViewSettings(),
       .selection_settings = settings_registry_->getSelectionSettings(),
@@ -186,6 +190,7 @@ void Application::initializeUIComponents() {
       .otbm_settings = settings_registry_->getOtbmSettings(),
       .tab_manager = tab_manager_,
       .mode_coordinator = *mode_coordinator_,
+      .notification_sink = *notification_sink_,
       .state_manager = state_manager_,
       .brush_system = *brush_system_,
       .brush_controller = brush_system_->getController(),

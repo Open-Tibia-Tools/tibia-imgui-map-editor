@@ -34,7 +34,8 @@ class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
-}
+class INotificationSink;
+} // namespace Core
 namespace Services {
 class TechnicalItemRegistry;
 }
@@ -140,6 +141,9 @@ public:
   void setModeCoordinator(Core::ICanvasModeService *mode_coordinator) {
     mode_coordinator_ = mode_coordinator;
     input_.setModeCoordinator(mode_coordinator);
+  }
+  void setNotificationSink(Core::INotificationSink *sink) {
+    input_.setNotificationSink(sink);
   }
 
   // Context menu state

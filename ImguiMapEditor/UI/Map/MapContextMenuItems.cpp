@@ -2,6 +2,7 @@
 
 #include "Application/EditorSession.h"
 #include "Brushes/Core/IBrush.h"
+#include "Core/INotificationSink.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -9,7 +10,6 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Domain/MapInstance.h"
-#include "Presentation/NotificationHelper.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClipboardService.h"
@@ -21,10 +21,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <imgui.h>
 #include <optional>
 #include <ranges>
-#include <sstream>
+#include <string_view>
 
 #include "MapContextMenuHelpers.h"
 
@@ -67,18 +68,20 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
   if (selected_item &&
       ImGui::MenuItem(ICON_FA_TAG " Copy Server ID")) {
     copyTextToClipboard(std::to_string(selected_item->getServerId()),
-                        "Item ID copied to clipboard!");
+                        "Item ID copied to clipboard!", notification_sink_);
   }
 
   if (selected_item &&
       ImGui::MenuItem(ICON_FA_ID_CARD " Copy Item Client ID")) {
     copyTextToClipboard(std::to_string(selected_item->getClientId()),
-                        "Item client ID copied to clipboard!");
+                        "Item client ID copied to clipboard!",
+                        notification_sink_);
   }
 
   if (selected_item && has_name &&
       ImGui::MenuItem(ICON_FA_FILE_LINES " Copy Item Name")) {
-    copyTextToClipboard(selected_type->name, "Item name copied to clipboard!");
+    copyTextToClipboard(selected_type->name, "Item name copied to clipboard!",
+                        notification_sink_);
   }
 
   if (can_rotate && ImGui::MenuItem(ICON_FA_ROTATE_RIGHT " Rotate Item")) {
@@ -112,7 +115,7 @@ void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
   if (ImGui::MenuItem(doorActionLabel, nullptr, false, can_switch_door)) {
     if (!switch_door_callback_ ||
         !switch_door_callback_(position_, selected_item)) {
-      Presentation::showWarning("Item is not a door", 2500);
+      Core::notifyWarning(notification_sink_, "Item is not a door", 2500);
     }
   }
 
@@ -130,12 +133,15 @@ void MapContextMenu::renderNavigationActions() {
 
 namespace {
 
-void showSelectedBrushToast(const std::string &selected_brush) {
+void showSelectedBrushToast(Core::INotificationSink *notification_sink,
+                            std::string_view selected_brush) {
   if (selected_brush.empty()) {
-    Presentation::showWarning("No matching brush found for this tile", 2500);
+    Core::notifyWarning(notification_sink,
+                        "No matching brush found for this tile", 2500);
     return;
   }
-  Presentation::showSuccess("Selected brush: " + selected_brush, 2000);
+  Core::notifySuccess(notification_sink,
+                      std::format("Selected brush: {}", selected_brush), 2000);
 }
 
 } // namespace
@@ -213,7 +219,8 @@ void MapContextMenu::renderGroundBrushSubmenu(const char *label,
     dl->PopClipRect();
 
     if (clicked && cand.brush && select_specific_brush_callback_) {
-      showSelectedBrushToast(select_specific_brush_callback_(cand.brush));
+      showSelectedBrushToast(notification_sink_,
+                             select_specific_brush_callback_(cand.brush));
     }
     ImGui::PopID();
   }
@@ -285,6 +292,7 @@ void MapContextMenu::renderBrushSelectionActions(
   const auto try_select_brush = [this, &brush_context](BrushPickMode mode) {
     const auto *preferredItem = getPreferredBrushItem(mode, brush_context);
     showSelectedBrushToast(
+        notification_sink_,
         select_brush_callback_(position_, preferredItem, mode));
   };
 
@@ -305,7 +313,8 @@ void MapContextMenu::renderBrushSelectionActions(
         if (ImGui::MenuItem(option.label)) {
           const auto &cand = ground_candidates_.front();
           if (cand.brush && select_specific_brush_callback_) {
-            showSelectedBrushToast(select_specific_brush_callback_(cand.brush));
+            showSelectedBrushToast(notification_sink_,
+                                   select_specific_brush_callback_(cand.brush));
           }
         }
       } else {
