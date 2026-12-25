@@ -29,8 +29,7 @@ enum class TrackedAlignedKind : uint8_t {
 struct TrackedItemRef {
   const Domain::Item *ptr = nullptr;
   uint16_t server_id = 0;
-  ::MapEditor::Brushes::BrushId owner_brush_id =
-      ::MapEditor::Brushes::InvalidBrushId;
+  Core::BrushId owner_brush_id = Core::InvalidBrushId;
   TrackedAlignedKind aligned_kind = TrackedAlignedKind::None;
 };
 

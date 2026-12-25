@@ -20,12 +20,14 @@ namespace MapEditor::Brushes {
  */
 class SpawnBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::Spawn;
+
   SpawnBrush();
   ~SpawnBrush() override = default;
 
   // IBrush interface
   const std::string &getName() const override { return name_; }
-  BrushType getType() const override { return BrushType::Spawn; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::PointLike,
             .singleTileHistory = true,

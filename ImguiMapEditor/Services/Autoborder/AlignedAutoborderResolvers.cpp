@@ -1,6 +1,7 @@
 #include "AutoborderResolvers.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Helpers/AlignedRunHelpers.h"
 #include "Brushes/Types/BorderBrush.h"
@@ -51,14 +52,14 @@ void expandStraightRunsInScope(std::span<const Domain::Position> sortedScope,
 class CarpetResolver final : public AutoborderResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const Brushes::CarpetBrush *>(intent.brush) != nullptr;
+    return Brushes::isBrush<Brushes::CarpetBrush>(intent.brush);
   }
 
   [[nodiscard]] std::vector<Domain::Position>
   expandAffectedPositions(const Domain::ChunkedMap &sourceMap,
                           const PlacementIntent &intent) const override {
     const auto *carpetBrush =
-        dynamic_cast<const Brushes::CarpetBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::CarpetBrush>(intent.brush);
     if (!carpetBrush) {
       return {};
     }
@@ -93,7 +94,7 @@ public:
       const std::vector<Domain::Position> &affected,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *carpetBrush =
-        dynamic_cast<const Brushes::CarpetBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::CarpetBrush>(intent.brush);
     if (!carpetBrush) {
       return;
     }
@@ -203,7 +204,7 @@ public:
 class TableResolver final : public AutoborderResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const Brushes::TableBrush *>(intent.brush) != nullptr;
+    return Brushes::isBrush<Brushes::TableBrush>(intent.brush);
   }
 
   [[nodiscard]] std::vector<Domain::Position>
@@ -218,7 +219,7 @@ public:
       const std::vector<Domain::Position> &affected,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *tableBrush =
-        dynamic_cast<const Brushes::TableBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::TableBrush>(intent.brush);
     if (!tableBrush) {
       return;
     }
@@ -293,14 +294,14 @@ public:
 class BorderResolver final : public AutoborderResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const Brushes::BorderBrush *>(intent.brush) != nullptr;
+    return Brushes::isBrush<Brushes::BorderBrush>(intent.brush);
   }
 
   [[nodiscard]] std::vector<Domain::Position>
   expandAffectedPositions(const Domain::ChunkedMap &sourceMap,
                           const PlacementIntent &intent) const override {
     const auto *borderBrush =
-        dynamic_cast<const Brushes::BorderBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::BorderBrush>(intent.brush);
     if (!borderBrush) {
       return {};
     }
@@ -328,7 +329,7 @@ public:
       const std::vector<Domain::Position> &affected,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *borderBrush =
-        dynamic_cast<const Brushes::BorderBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::BorderBrush>(intent.brush);
     if (!borderBrush) {
       return;
     }

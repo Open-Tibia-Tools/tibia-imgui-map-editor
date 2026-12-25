@@ -10,10 +10,12 @@ class WallBrush;
 
 class DoorBrush : public BrushBase {
 public:
+  static constexpr BrushType kStaticType = BrushType::Door;
+
   DoorBrush(std::string name, uint32_t lookId, DoorType doorType,
             BrushRegistry &registry);
 
-  BrushType getType() const override { return BrushType::Door; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::DoorLike,
             .singleTileHistory = false,

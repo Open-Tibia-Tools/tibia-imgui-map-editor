@@ -1,6 +1,7 @@
 #include "UI/Helpers/AllBrushesModel.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -55,8 +56,8 @@ bool compareBrushNamesAsc(const Brushes::IBrush *a,
 
 bool compareBorderBrushesByIdAsc(const Brushes::IBrush *a,
                                  const Brushes::IBrush *b) noexcept {
-  const auto *ba = dynamic_cast<const Brushes::BorderBrush *>(a);
-  const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(b);
+  const auto *ba = Brushes::asBrush<Brushes::BorderBrush>(a);
+  const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(b);
   if (ba && bb && ba->getBorderId() != bb->getBorderId()) {
     return ba->getBorderId() < bb->getBorderId();
   }
@@ -82,13 +83,13 @@ bool isUsableXmlBrush(const Brushes::IBrush *brush) noexcept {
   case Brushes::BrushType::Creature:
     return !brush->getName().empty();
   case Brushes::BrushType::Ground: {
-    const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
+    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
     return gb != nullptr &&
            (!gb->getGroundItems().empty() || !gb->getBorderRules().empty() ||
             gb->hasOptionalBorderRule() || gb->getLookId() != 0);
   }
   case Brushes::BrushType::Doodad: {
-    const auto *db = dynamic_cast<const Brushes::DoodadBrush *>(brush);
+    const auto *db = Brushes::asBrush<Brushes::DoodadBrush>(brush);
     return db != nullptr && db->getAlternativeCount() > 0;
   }
   case Brushes::BrushType::Wall:

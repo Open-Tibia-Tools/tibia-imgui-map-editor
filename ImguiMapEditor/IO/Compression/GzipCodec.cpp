@@ -5,6 +5,9 @@
 #include <array>
 #include <fstream>
 #include <limits>
+#ifndef ZLIB_CONST
+#define ZLIB_CONST
+#endif
 #include <zlib.h>
 
 namespace MapEditor::IO {
@@ -251,7 +254,7 @@ bool GzipCodec::compressBufferToFile(const std::filesystem::path& path,
         const uInt chunk_in = static_cast<uInt>(std::min(remaining, kMaxZlibChunk));
         const bool is_last = (offset + chunk_in == data.size());
 
-        guard.zs.next_in = (chunk_in > 0) ? const_cast<Bytef*>(reinterpret_cast<const Bytef*>(data.data() + offset)) : nullptr;
+        guard.zs.next_in = (chunk_in > 0) ? reinterpret_cast<const Bytef*>(data.data() + offset) : nullptr;
         guard.zs.avail_in = chunk_in;
         offset += chunk_in;
 

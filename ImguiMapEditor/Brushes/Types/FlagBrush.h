@@ -12,6 +12,8 @@ namespace MapEditor::Brushes {
  */
 class FlagBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::Flag;
+
   /**
    * Create a flag brush for the specified flag type.
    * @param flag The TileFlag to set/clear
@@ -31,7 +33,7 @@ public:
   bool eraseFromTile(Domain::ChunkedMap &map, Domain::Tile *tile) const;
 
   const std::string &getName() const override { return name_; }
-  BrushType getType() const override { return BrushType::Flag; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = true,

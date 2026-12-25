@@ -5,6 +5,7 @@
 #include "DualGridBorderPlanner.h"
 #include "StructureBarrierFilter.h"
 
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -180,7 +181,7 @@ std::optional<TileDiffList> tryPlanDualGridBorderArt(
   }
 
   if (const auto *groundBrush =
-          dynamic_cast<const Brushes::GroundBrush *>(localIntent.brush)) {
+          Brushes::asBrush<Brushes::GroundBrush>(localIntent.brush)) {
     if (localIntent.mode == PlacementMode::Draw) {
       return planDualGridBorderArt(
           map, *groundBrush, localIntent.positions, *effectiveExpCfg,
@@ -195,7 +196,7 @@ std::optional<TileDiffList> tryPlanDualGridBorderArt(
   }
 
   if (const auto *carpetBrush =
-          dynamic_cast<const Brushes::CarpetBrush *>(localIntent.brush);
+          Brushes::asBrush<Brushes::CarpetBrush>(localIntent.brush);
       carpetBrush && supportsDualGridCarpet(*carpetBrush)) {
     if (localIntent.mode == PlacementMode::Draw) {
       return planDualGridCarpetArt(
@@ -210,7 +211,7 @@ std::optional<TileDiffList> tryPlanDualGridBorderArt(
   }
 
   if (const auto *borderBrush =
-          dynamic_cast<const Brushes::BorderBrush *>(localIntent.brush);
+          Brushes::asBrush<Brushes::BorderBrush>(localIntent.brush);
       borderBrush && supportsDualGridBorder(*borderBrush)) {
     if (localIntent.mode == PlacementMode::Draw) {
       return planDualGridBorderBrushArt(
@@ -248,8 +249,7 @@ public:
       const PlacementIntent &intent,
       const std::vector<Domain::Position> &affected,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
-    const auto *wallBrush =
-        dynamic_cast<const Brushes::WallBrush *>(intent.brush);
+    const auto *wallBrush = Brushes::asBrush<Brushes::WallBrush>(intent.brush);
     applyPerTileIntent(
         scratchMap, sourceMap, intent, wallBrush,
         [](const auto &b, Domain::Tile &t, const auto &ctx) -> bool {
@@ -268,7 +268,7 @@ public:
 class GroundResolver final : public RadiusOneResolver {
 public:
   [[nodiscard]] bool canResolve(const PlacementIntent &intent) const override {
-    return dynamic_cast<const Brushes::GroundBrush *>(intent.brush) != nullptr;
+    return Brushes::isBrush<Brushes::GroundBrush>(intent.brush);
   }
 
   void applyAndResolve(
@@ -277,7 +277,7 @@ public:
       const std::vector<Domain::Position> &affected,
       std::vector<Domain::Position> *appliedOut = nullptr) const override {
     const auto *groundBrush =
-        dynamic_cast<const Brushes::GroundBrush *>(intent.brush);
+        Brushes::asBrush<Brushes::GroundBrush>(intent.brush);
     applyPerTileIntent(
         scratchMap, sourceMap, intent, groundBrush,
         [](const auto &b, Domain::Tile &t, const auto &ctx) {
@@ -373,9 +373,9 @@ TileDiffList AutoborderEngine::planInternal(
        brushType == Brushes::BrushType::Border);
   const bool supportsStructureProtection = supportsFeathering;
   const auto *groundBrushPtr =
-      dynamic_cast<const Brushes::GroundBrush *>(localIntent.brush);
+      Brushes::asBrush<Brushes::GroundBrush>(localIntent.brush);
   const auto *carpetBrushPtr =
-      dynamic_cast<const Brushes::CarpetBrush *>(localIntent.brush);
+      Brushes::asBrush<Brushes::CarpetBrush>(localIntent.brush);
 
   const uint32_t featureSeed =
       computeWorldStableFeatureSeed(localIntent.brush, localIntent.seed);

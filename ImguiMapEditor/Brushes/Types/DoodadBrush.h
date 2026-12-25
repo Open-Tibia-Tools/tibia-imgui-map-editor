@@ -45,10 +45,12 @@ public:
     std::vector<Domain::Position> affectedPositions;
   };
 
+  static constexpr BrushType kStaticType = BrushType::Doodad;
+
   DoodadBrush(std::string name, uint32_t lookId, BrushRegistry &registry,
               bool draggable);
 
-  BrushType getType() const override { return BrushType::Doodad; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::DoodadLike,
             .singleTileHistory = false,

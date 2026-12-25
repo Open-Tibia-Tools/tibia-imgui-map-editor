@@ -2,11 +2,13 @@
 
 #include "Brushes/BrushDragShapes.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
 #include "Brushes/WallHollowStroke.h"
+#include "Core/BrushId.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/ItemType.h"
@@ -29,7 +31,7 @@ bool canDrawOptionalBorder(const ::MapEditor::Brushes::IBrush *brush,
                            const Domain::ChunkedMap &map,
                            const Domain::Position &pos, bool forcePlace) {
   if (const auto *optBrush =
-          dynamic_cast<const ::MapEditor::Brushes::OptionalBorderBrush *>(brush)) {
+          Brushes::asBrush<Brushes::OptionalBorderBrush>(brush)) {
     return optBrush->canDraw(map, pos, forcePlace);
   }
   return brush && brush->canDraw(map, pos);
@@ -216,7 +218,7 @@ Autoborder::PlacementIntent AutoborderBrushPreviewProvider::buildPlacementIntent
   intent.context.protectMountains =
       brushSettings_ ? brushSettings_->getProtectMountains() : false;
   intent.context.ownerBrushId =
-      registry_ ? registry_->getBrushId(brush_) : Brushes::InvalidBrushId;
+      registry_ ? registry_->getBrushId(brush_) : Core::InvalidBrushId;
   intent.positions = std::move(positions);
   return intent;
 }
@@ -356,10 +358,7 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
     // At z >= MAX_FLOOR, commit is a no-op; emit empty preview to match.
     return;
   }
-  const auto *groundBrush =
-      (brushType == Brushes::BrushType::Ground)
-          ? dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_)
-          : nullptr;
+  const auto *groundBrush = Brushes::asBrush<Brushes::GroundBrush>(brush_);
   const bool borderArtActive =
       expCfg && expCfg->enable_border_art && !floorBelowActive &&
       Autoborder::supportsDualGridBrush(brush_);

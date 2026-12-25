@@ -1,8 +1,10 @@
 #pragma once
-#include "Domain/Tile.h"
-#include "Domain/Item.h"
-#include "Brushes/Types/WallBrush.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
+#include "Brushes/Types/WallBrush.h"
+#include "Domain/Item.h"
+#include "Domain/Tile.h"
+#include <type_traits>
 
 namespace MapEditor::Brushes {
 
@@ -16,8 +18,12 @@ struct ResolvedConstDoorTarget {
   const Domain::Item *item = nullptr;
 };
 
-inline const Domain::Item *resolveTileItem(const Domain::Tile *tile,
-                                           const Domain::Item *preferredItem) {
+namespace detail {
+
+template <typename TileT>
+inline auto resolveTileItemImpl(TileT *tile, const Domain::Item *preferredItem)
+    -> std::conditional_t<std::is_const_v<TileT>, const Domain::Item *,
+                          Domain::Item *> {
   if (!tile) {
     return nullptr;
   }
@@ -30,7 +36,8 @@ inline const Domain::Item *resolveTileItem(const Domain::Tile *tile,
     }
   }
 
-  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend(); ++it) {
+  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend();
+       ++it) {
     if (*it) {
       return it->get();
     }
@@ -39,34 +46,30 @@ inline const Domain::Item *resolveTileItem(const Domain::Tile *tile,
   return nullptr;
 }
 
-inline Domain::Item *resolveMutableTileItem(Domain::Tile *tile,
-                                            const Domain::Item *preferredItem) {
-  return const_cast<Domain::Item *>(resolveTileItem(tile, preferredItem));
-}
-
-inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
-                                                 const BrushRegistry *registry,
-                                                 const Domain::Item *preferredItem) {
+template <typename ResultT, typename TileT, typename RegistryT>
+inline ResultT resolveDoorTargetImpl(TileT *tile, RegistryT *registry,
+                                     const Domain::Item *preferredItem) {
   if (!tile || !registry) {
     return {};
   }
 
-  const auto resolveItem = [registry](const Domain::Item *item) -> const WallBrush * {
+  using WallPtr = decltype(ResultT{}.wallBrush);
+  const auto resolveItem = [registry](const Domain::Item *item) -> WallPtr {
     if (!item) {
       return nullptr;
     }
 
     if (item->getOwnerBrushId() != InvalidBrushId) {
-      if (const auto *ownerWall = dynamic_cast<const WallBrush *>(
-              registry->getBrushById(item->getOwnerBrushId()));
+      if (auto *ownerWall =
+              asBrush<WallBrush>(registry->getBrushById(item->getOwnerBrushId()));
           ownerWall && ownerWall->getType() != BrushType::WallDecoration &&
           ownerWall->findDoorForItem(item->getServerId()).has_value()) {
         return ownerWall;
       }
     }
 
-    for (const auto *brush : registry->getBrushesForItem(item->getServerId())) {
-      const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    for (auto *brush : registry->getBrushesForItem(item->getServerId())) {
+      auto *wallBrush = asBrush<WallBrush>(brush);
       if (wallBrush && wallBrush->getType() != BrushType::WallDecoration &&
           wallBrush->findDoorForItem(item->getServerId()).has_value()) {
         return wallBrush;
@@ -82,7 +85,7 @@ inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
         continue;
       }
 
-      if (const auto *wallBrush = resolveItem(item.get())) {
+      if (auto *wallBrush = resolveItem(item.get())) {
         return {.wallBrush = wallBrush, .item = item.get()};
       }
       return {};
@@ -90,12 +93,13 @@ inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
     return {};
   }
 
-  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend(); ++it) {
+  for (auto it = tile->getItems().rbegin(); it != tile->getItems().rend();
+       ++it) {
     if (!*it) {
       continue;
     }
 
-    if (const auto *wallBrush = resolveItem(it->get())) {
+    if (auto *wallBrush = resolveItem(it->get())) {
       return {.wallBrush = wallBrush, .item = it->get()};
     }
   }
@@ -103,16 +107,30 @@ inline ResolvedConstDoorTarget resolveDoorTarget(const Domain::Tile *tile,
   return {};
 }
 
+} // namespace detail
+
+inline const Domain::Item *resolveTileItem(const Domain::Tile *tile,
+                                           const Domain::Item *preferredItem) {
+  return detail::resolveTileItemImpl(tile, preferredItem);
+}
+
+inline Domain::Item *resolveMutableTileItem(Domain::Tile *tile,
+                                            const Domain::Item *preferredItem) {
+  return detail::resolveTileItemImpl(tile, preferredItem);
+}
+
+inline ResolvedConstDoorTarget
+resolveDoorTarget(const Domain::Tile *tile, const BrushRegistry *registry,
+                  const Domain::Item *preferredItem) {
+  return detail::resolveDoorTargetImpl<ResolvedConstDoorTarget>(tile, registry,
+                                                                preferredItem);
+}
+
 inline ResolvedDoorTarget resolveDoorTarget(Domain::Tile *tile,
                                             BrushRegistry *registry,
                                             const Domain::Item *preferredItem) {
-  auto constResult = resolveDoorTarget(static_cast<const Domain::Tile *>(tile),
-                                       static_cast<const BrushRegistry *>(registry),
-                                       preferredItem);
-  return {
-    .wallBrush = const_cast<WallBrush *>(constResult.wallBrush),
-    .item = const_cast<Domain::Item *>(constResult.item)
-  };
+  return detail::resolveDoorTargetImpl<ResolvedDoorTarget>(tile, registry,
+                                                           preferredItem);
 }
 
 } // namespace MapEditor::Brushes

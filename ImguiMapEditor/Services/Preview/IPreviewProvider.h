@@ -126,6 +126,15 @@ public:
     virtual void clearCustomFootprintOverride() {}
 
     /**
+     * Synchronize deterministic preview seed and variation state for providers
+     * backed by external seed history (e.g. DoodadBrushPreviewProvider).
+     * @return true if the provider accepted and applied the state.
+     */
+    virtual bool applySeedState(uint32_t /*nonce*/, size_t /*variation*/) {
+        return false;
+    }
+
+    /**
      * Get the current deterministic seed used by the preview.
      * Providers that use seeded randomness should return the seed
      * so that the placement operation produces the exact same result

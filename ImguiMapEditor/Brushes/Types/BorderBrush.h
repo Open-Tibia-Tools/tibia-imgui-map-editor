@@ -33,11 +33,12 @@ class BrushRegistry;
  */
 class BorderBrush final : public BrushBase {
 public:
+  static constexpr BrushType kStaticType = BrushType::Border;
   static constexpr size_t kEdgeTypeCount = 14;
 
   BorderBrush(uint32_t borderId, BrushRegistry &registry);
 
-  BrushType getType() const override { return BrushType::Border; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::WallLike,
             .singleTileHistory = false,

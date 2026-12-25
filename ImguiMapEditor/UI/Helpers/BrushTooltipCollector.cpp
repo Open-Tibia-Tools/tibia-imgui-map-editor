@@ -1,6 +1,7 @@
 #include "UI/Helpers/BrushTooltipCollector.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Types/BorderBrush.h"
@@ -68,7 +69,7 @@ describeBrush(const Brushes::IBrush &brush) noexcept {
   case BrushType::Eraser:         return {"Eraser", Acc::Default, Bdg::Eraser};
   case BrushType::Placeholder:    return {"Placeholder", Acc::Default, Bdg::None};
   case BrushType::Flag:
-    if (const auto *fb = dynamic_cast<const Brushes::FlagBrush *>(&brush)) {
+    if (const auto *fb = Brushes::asBrush<Brushes::FlagBrush>(&brush)) {
       switch (fb->getFlag()) {
       case Domain::TileFlag::ProtectionZone: return {"Flag", Acc::Default, Bdg::ZonePZ};
       case Domain::TileFlag::NoPvp:          return {"Flag", Acc::Default, Bdg::ZoneNoPvP};
@@ -347,7 +348,7 @@ void collectDoorFacts(const Brushes::DoorBrush &db, const TooltipCollectContext 
   const Brushes::DoorType dt = db.getDoorType();
   if (ctx.brushRegistry) {
     for (const Brushes::IBrush *entry : ctx.brushRegistry->getAllBrushes()) {
-      const auto *wb = dynamic_cast<const Brushes::WallBrush *>(entry);
+      const auto *wb = Brushes::asBrush<Brushes::WallBrush>(entry);
       if (!wb) continue;
       for (const auto &alignDoors : wb->getDoorNodes()) {
         for (const auto &door : alignDoors) {
@@ -526,7 +527,7 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
                                            const TooltipCollectContext &ctx) {
   const BrushType type = brush.getType();
   if (type == BrushType::Raw) {
-    if (const auto *raw = dynamic_cast<const Brushes::RawBrush *>(&brush)) {
+    if (const auto *raw = Brushes::asBrush<Brushes::RawBrush>(&brush)) {
       return collectRawItemTooltipFacts(raw->getItemId(), raw->getCachedType(),
                                         ctx);
     }
@@ -541,21 +542,21 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
   case BrushType::Raw:
     break;
   case BrushType::Ground:
-    if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(&brush)) collectGroundFacts(*gb, ctx, out);
+    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(&brush)) collectGroundFacts(*gb, ctx, out);
     break;
   case BrushType::Wall:
   case BrushType::WallDecoration:
-    if (const auto *wb = dynamic_cast<const Brushes::WallBrush *>(&brush)) collectWallFacts(*wb, ctx, out);
+    if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(&brush)) collectWallFacts(*wb, ctx, out);
     break;
   case BrushType::Carpet:
-    if (const auto *cb = dynamic_cast<const Brushes::CarpetBrush *>(&brush)) {
+    if (const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(&brush)) {
       collectAlignedFrontItems(cb->getItemsByEdge(), out.alignedBorderItems, out.variantIds);
       const uint32_t previewId = cb->getPreviewItemId();
       out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*cb, out, ctx);
     }
     break;
   case BrushType::Border:
-    if (const auto *bb = dynamic_cast<const Brushes::BorderBrush *>(&brush)) {
+    if (const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(&brush)) {
       collectAlignedFrontItems(bb->getItemsByEdge(), out.alignedBorderItems, out.variantIds);
       const uint32_t previewId = bb->getPreviewItemId();
       out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*bb, out, ctx);
@@ -563,17 +564,17 @@ TooltipBrushFacts collectBrushTooltipFacts(const Brushes::IBrush &brush,
     }
     break;
   case BrushType::Table:
-    if (const auto *tb = dynamic_cast<const Brushes::TableBrush *>(&brush)) {
+    if (const auto *tb = Brushes::asBrush<Brushes::TableBrush>(&brush)) {
       collectAlignedFrontItems(tb->getItemsByAlign(), out.tableAlignments, out.variantIds);
       const uint32_t previewId = tb->getPreviewItemId();
       out.primaryItemId = previewId != 0 ? previewId : fallbackPrimaryId(*tb, out, ctx);
     }
     break;
   case BrushType::Doodad:
-    if (const auto *db = dynamic_cast<const Brushes::DoodadBrush *>(&brush)) collectDoodadFacts(*db, ctx, out);
+    if (const auto *db = Brushes::asBrush<Brushes::DoodadBrush>(&brush)) collectDoodadFacts(*db, ctx, out);
     break;
   case BrushType::Door:
-    if (const auto *db = dynamic_cast<const Brushes::DoorBrush *>(&brush)) collectDoorFacts(*db, ctx, out);
+    if (const auto *db = Brushes::asBrush<Brushes::DoorBrush>(&brush)) collectDoorFacts(*db, ctx, out);
     break;
   case BrushType::Creature:
     return out; // 1:1 REDUX-WX: single South preview, 1-column card.

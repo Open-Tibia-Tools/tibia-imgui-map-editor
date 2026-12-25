@@ -16,11 +16,13 @@ namespace MapEditor::Brushes {
  */
 class ZoneBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::Zone;
+
   ZoneBrush() = default;
   ~ZoneBrush() override = default;
 
   [[nodiscard]] const std::string &getName() const override { return name_; }
-  [[nodiscard]] BrushType getType() const override { return BrushType::Zone; }
+  [[nodiscard]] BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = true,

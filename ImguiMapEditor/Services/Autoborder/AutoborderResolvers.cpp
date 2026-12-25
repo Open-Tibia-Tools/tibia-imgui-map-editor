@@ -10,6 +10,7 @@
 #include "Brushes/Types/TableBrush.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
+#include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -208,7 +209,7 @@ public:
         if (removeOptionalBorderItems(*mutTile, registry) ||
             mutTile->hasOptionalBorder()) {
           mutTile->setOptionalBorder(false);
-          mutTile->setOptionalBorderBrushId(Brushes::InvalidBrushId);
+          mutTile->setOptionalBorderBrushId(Core::InvalidBrushId);
           mutTile->markDirty();
         }
         if (Domain::canPruneEmptyTile(sourceMap, *mutTile)) {

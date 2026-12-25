@@ -4,6 +4,7 @@
 #include "Domain/ItemType.h"
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -30,41 +31,19 @@ public:
   std::vector<ItemType> &getItemTypes() { return items_; }
 
   inline const ItemType *getItemTypeByServerId(uint32_t server_id) const {
-    if (server_id < server_id_flat_.size()) {
-      const uint32_t idx = server_id_flat_[server_id];
-      return (idx != kInvalidIndex) ? &items_[idx] : nullptr;
-    }
-    if (!server_id_overflow_.empty()) {
-      if (const uint32_t *idx = server_id_overflow_.find(server_id)) {
-        return &items_[*idx];
-      }
-    }
-    return nullptr;
+    return findByIndex(*this, server_id_flat_, server_id_overflow_, server_id);
   }
 
   inline ItemType *getItemTypeByServerId(uint32_t server_id) {
-    return const_cast<ItemType *>(
-        static_cast<const ItemDefinitionStore *>(this)->getItemTypeByServerId(
-            server_id));
+    return findByIndex(*this, server_id_flat_, server_id_overflow_, server_id);
   }
 
   inline const ItemType *getItemTypeByClientId(uint32_t client_id) const {
-    if (client_id < client_id_flat_.size()) {
-      const uint32_t idx = client_id_flat_[client_id];
-      return (idx != kInvalidIndex) ? &items_[idx] : nullptr;
-    }
-    if (!client_id_overflow_.empty()) {
-      if (const uint32_t *idx = client_id_overflow_.find(client_id)) {
-        return &items_[*idx];
-      }
-    }
-    return nullptr;
+    return findByIndex(*this, client_id_flat_, client_id_overflow_, client_id);
   }
 
   inline ItemType *getItemTypeByClientId(uint32_t client_id) {
-    return const_cast<ItemType *>(
-        static_cast<const ItemDefinitionStore *>(this)->getItemTypeByClientId(
-            client_id));
+    return findByIndex(*this, client_id_flat_, client_id_overflow_, client_id);
   }
 
   [[nodiscard]] std::vector<uint32_t>
@@ -80,6 +59,24 @@ public:
   void rebuildIndexes();
 
 private:
+  template <typename Self>
+  static auto findByIndex(Self &self, const std::vector<uint32_t> &flat,
+                          const Core::FlatHashMap<uint32_t, uint32_t> &overflow,
+                          uint32_t id)
+      -> std::conditional_t<std::is_const_v<Self>, const ItemType *,
+                            ItemType *> {
+    if (id < flat.size()) {
+      const uint32_t idx = flat[id];
+      return (idx != kInvalidIndex) ? &self.items_[idx] : nullptr;
+    }
+    if (!overflow.empty()) {
+      if (const uint32_t *idx = overflow.find(id)) {
+        return &self.items_[*idx];
+      }
+    }
+    return nullptr;
+  }
+
   std::vector<ItemType> items_;
   std::vector<uint32_t> server_id_flat_;
   std::vector<uint32_t> client_id_flat_;

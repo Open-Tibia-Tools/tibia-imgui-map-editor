@@ -2,6 +2,7 @@
 #include <spdlog/spdlog.h>
 #include <cstring>
 #include <cassert>
+#include <new>
 
 namespace MapEditor {
 namespace IO {
@@ -157,7 +158,7 @@ BinaryNode* BinaryNode::advance() {
     
     // Last was NODE_END (0xFF)
     // Read next byte to see if there's another sibling
-    uint8_t*& cache = file_->cache_;
+    const uint8_t*& cache = file_->cache_;
     size_t& cache_length = file_->cache_length_;
     size_t& local_read_index = file_->local_read_index_;
     
@@ -204,7 +205,7 @@ void BinaryNode::load() {
     // Pre-reserve to reduce reallocations (average node ~100-200 bytes)
     data_.reserve(256);
     
-    uint8_t*& cache = file_->cache_;
+    const uint8_t*& cache = file_->cache_;
     size_t& cache_length = file_->cache_length_;
     size_t& local_read_index = file_->local_read_index_;
     
@@ -408,7 +409,8 @@ void DiskNodeFileReadHandle::close() {
         file_ = nullptr;
     }
     
-    std::free(cache_);
+    disk_cache_.clear();
+    disk_cache_.shrink_to_fit();
     cache_ = nullptr;
 }
 
@@ -425,15 +427,17 @@ bool DiskNodeFileReadHandle::isOk() const {
 }
 
 bool DiskNodeFileReadHandle::renewCache() {
-    if (!cache_) {
-        cache_ = static_cast<uint8_t*>(std::malloc(cache_size_));
-        if (!cache_) {
+    if (disk_cache_.empty()) {
+        try {
+            disk_cache_.resize(cache_size_);
+        } catch (const std::bad_alloc&) {
             spdlog::error("DiskNodeFileReadHandle: Failed to allocate {} bytes for cache", cache_size_);
             return false;
         }
+        cache_ = disk_cache_.data();
     }
     
-    cache_length_ = std::fread(cache_, 1, cache_size_, file_);
+    cache_length_ = std::fread(disk_cache_.data(), 1, disk_cache_.size(), file_);
     
     if (cache_length_ == 0 || std::ferror(file_)) {
         return false;

@@ -1,6 +1,7 @@
 #include "WallBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BrushUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -34,13 +35,13 @@ const WallBrush *WallBrush::resolveWallBrushForItem(const Domain::Item &item,
                                                      const BrushRegistry &registry) {
   if (item.getOwnerBrushId() != InvalidBrushId) {
     if (const auto *brush =
-            dynamic_cast<const WallBrush *>(registry.getBrushById(item.getOwnerBrushId()))) {
+            asBrush<WallBrush>(registry.getBrushById(item.getOwnerBrushId()))) {
       return brush;
     }
   }
 
   for (auto *brush : registry.getBrushesForItem(item.getServerId())) {
-    if (const auto *wallBrush = dynamic_cast<const WallBrush *>(brush)) {
+    if (const auto *wallBrush = asBrush<WallBrush>(brush)) {
       return wallBrush;
     }
   }
@@ -370,7 +371,7 @@ const std::vector<const WallBrush *> &WallBrush::getRedirectBrushes() const {
   }
 
   for (auto *brush : registry_.getAllBrushes()) {
-    auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    const auto *wallBrush = asBrush<WallBrush>(brush);
     if (!wallBrush || wallBrush == this) {
       continue;
     }
@@ -384,7 +385,7 @@ const std::vector<const WallBrush *> &WallBrush::getRedirectBrushes() const {
 
 bool WallBrush::isWallGroupItem(uint16_t itemId) const {
   for (auto *brush : registry_.getBrushesForItem(itemId)) {
-    auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    const auto *wallBrush = asBrush<WallBrush>(brush);
     if (wallBrush && wallBrush->getType() != BrushType::WallDecoration &&
         connectsTo(wallBrush)) {
       return true;

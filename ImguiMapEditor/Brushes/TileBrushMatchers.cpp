@@ -1,6 +1,7 @@
 #include "TileBrushMatchers.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -36,7 +37,7 @@ resolveMutableGroundBrush(const BrushRegistry &registry,
   if (!resolved) {
     return nullptr;
   }
-  return dynamic_cast<GroundBrush *>(
+  return asBrush<GroundBrush>(
       registry.getBrushById(registry.getBrushId(resolved)));
 }
 
@@ -45,8 +46,7 @@ finalizePreferredSelection(IBrush *brush, BrushPickMode mode,
                            const Domain::Item *preferredItem) {
   auto selection = makeSelection(brush, mode);
   if (selection) {
-    if (const auto *doodad =
-            dynamic_cast<const DoodadBrush *>(selection->brush)) {
+    if (const auto *doodad = asBrush<DoodadBrush>(selection->brush)) {
       if (const uint16_t sid = Helpers::tryGetServerId16(preferredItem);
           sid != 0) {
         if (const auto varIdx = doodad->findVariantIndexForItem(sid)) {
@@ -117,7 +117,7 @@ makeSelection(IBrush *brush, BrushPickMode mode, std::string displayName) {
     displayName = brush->getName();
   }
   int preservedVariation = 0;
-  if (const auto *doodad = dynamic_cast<const DoodadBrush *>(brush)) {
+  if (const auto *doodad = asBrush<DoodadBrush>(brush)) {
     preservedVariation = static_cast<int>(doodad->getVariation());
   }
   return ResolvedBrushSelection{.brush = brush,
@@ -399,7 +399,7 @@ DoorType getDoorTypeForItem(const Domain::Item &item,
     return DoorType::Undefined;
   }
   if (item.getOwnerBrushId() != InvalidBrushId) {
-    if (const auto *ownerWall = dynamic_cast<const WallBrush *>(
+    if (const auto *ownerWall = asBrush<WallBrush>(
             registry->getBrushById(item.getOwnerBrushId()));
         ownerWall && ownerWall->getType() != BrushType::WallDecoration) {
       if (auto door = ownerWall->findDoorForItem(sid)) {
@@ -408,7 +408,7 @@ DoorType getDoorTypeForItem(const Domain::Item &item,
     }
   }
   for (auto *brush : registry->getBrushesForItem(sid)) {
-    const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    const auto *wallBrush = asBrush<WallBrush>(brush);
     if (!wallBrush || wallBrush->getType() == BrushType::WallDecoration) {
       continue;
     }

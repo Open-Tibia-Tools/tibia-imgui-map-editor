@@ -15,9 +15,9 @@ namespace MapEditor::Services::Selection {
 namespace {
 
 [[nodiscard]] bool isNonRawOwnerId(
-    ::MapEditor::Brushes::BrushId ownerId,
+    Core::BrushId ownerId,
     const ::MapEditor::Brushes::BrushRegistry *registry) noexcept {
-  if (ownerId == ::MapEditor::Brushes::InvalidBrushId || !registry) {
+  if (ownerId == Core::InvalidBrushId || !registry) {
     return false;
   }
   const auto *owner = registry->getBrushById(ownerId);
@@ -139,7 +139,7 @@ void reselectTrackedTileItems(
           if (isBorder) {
             return false;
           }
-          if (ref.owner_brush_id != ::MapEditor::Brushes::InvalidBrushId &&
+          if (ref.owner_brush_id != Core::InvalidBrushId &&
               (!registry || isNonRawOwnerId(ref.owner_brush_id, registry))) {
             return item->getOwnerBrushId() == ref.owner_brush_id;
           }

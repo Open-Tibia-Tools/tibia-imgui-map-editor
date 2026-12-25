@@ -1,7 +1,6 @@
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Resources/TextureAtlas.h"
 #include <algorithm>
-#include <cstring>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -97,7 +96,7 @@ bool SpriteAtlasLUT::initialize() {
           glMapBufferRange(target, 0, static_cast<GLsizeiptr>(buffer_size),
                            flags));
       if (mapped_entries_) {
-        std::memset(mapped_entries_, 0, buffer_size);
+        std::fill_n(mapped_entries_, MAX_SPRITES, Entry{});
       }
     }
     if (!mapped_entries_) {
@@ -263,7 +262,7 @@ void SpriteAtlasLUT::clear() {
   Entry transparent_entry{};
   transparent_entry.valid = -1.0f;
   if (mapped_entries_) {
-    std::memset(mapped_entries_, 0, buffer_size);
+    std::fill_n(mapped_entries_, MAX_SPRITES, Entry{});
     mapped_entries_[TRANSPARENT_LUT_ID] = transparent_entry;
     return;
   }

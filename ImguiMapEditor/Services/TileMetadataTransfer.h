@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/OpaqueTileData.h"
 #include "Domain/Tile.h"
@@ -36,8 +37,7 @@ inline void copyUnknownMapFlags(const Domain::Tile &src, Domain::Tile &dst) {
 }
 
 inline void applyHouseMetadata(Domain::ChunkedMap &map, Domain::Tile &dst,
-                               uint32_t houseId,
-                               ::MapEditor::Brushes::BrushId houseBrushId) {
+                               uint32_t houseId, Core::BrushId houseBrushId) {
   const Domain::Position pos = dst.getPosition();
   const uint32_t oldHouseId = dst.getHouseId();
   const uint32_t targetHouseId =
@@ -56,12 +56,12 @@ inline void applyHouseMetadata(Domain::ChunkedMap &map, Domain::Tile &dst,
     if (oldHouseId != 0) {
       dst.setHouseId(0);
     }
-    dst.setHouseBrushId(::MapEditor::Brushes::InvalidBrushId);
+    dst.setHouseBrushId(Core::InvalidBrushId);
   }
 }
 
 inline void clearHouseMetadata(Domain::ChunkedMap &map, Domain::Tile &tile) {
-  applyHouseMetadata(map, tile, 0u, ::MapEditor::Brushes::InvalidBrushId);
+  applyHouseMetadata(map, tile, 0u, Core::InvalidBrushId);
 }
 
 inline void copyGroundMetadata(const Domain::Tile &src, Domain::Tile &dst) {
@@ -89,7 +89,7 @@ inline void clearGroundMetadata(Domain::Tile &tile) {
   const bool hadPz = tile.hasFlag(Domain::TileFlag::ProtectionZone);
   const auto keptPzBrushId =
       keepHousePz ? tile.getZoneBrushId(Domain::TileFlag::ProtectionZone)
-                  : ::MapEditor::Brushes::InvalidBrushId;
+                  : Core::InvalidBrushId;
 
   tile.setFlags((keepHousePz && hadPz) ? Domain::TileFlag::ProtectionZone
                                        : Domain::TileFlag::None);
@@ -98,7 +98,7 @@ inline void clearGroundMetadata(Domain::Tile &tile) {
       tile.setZoneBrushId(flag, keptPzBrushId);
       continue;
     }
-    tile.setZoneBrushId(flag, ::MapEditor::Brushes::InvalidBrushId);
+    tile.setZoneBrushId(flag, Core::InvalidBrushId);
   }
   clearUnknownMapFlags(tile);
 }
@@ -114,7 +114,7 @@ inline void transferGroundMetadataOnMove(Domain::ChunkedMap &map,
     return;
   }
   const uint32_t srcHouseId = from.getHouseId();
-  const ::MapEditor::Brushes::BrushId srcHouseBrushId = from.getHouseBrushId();
+  const Core::BrushId srcHouseBrushId = from.getHouseBrushId();
   clearGroundMetadata(map, to);
   copyGroundMetadata(from, to);
   applyHouseMetadata(map, to, srcHouseId, srcHouseBrushId);

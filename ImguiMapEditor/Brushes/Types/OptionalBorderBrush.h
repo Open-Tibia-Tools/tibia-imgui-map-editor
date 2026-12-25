@@ -6,9 +6,11 @@ namespace MapEditor::Brushes {
 
 class OptionalBorderBrush : public BrushBase {
 public:
+  static constexpr BrushType kStaticType = BrushType::OptionalBorder;
+
   OptionalBorderBrush();
 
-  BrushType getType() const override { return BrushType::OptionalBorder; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = false,

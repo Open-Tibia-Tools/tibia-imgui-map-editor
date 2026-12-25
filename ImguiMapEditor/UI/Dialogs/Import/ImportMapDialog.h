@@ -1,66 +1,54 @@
 #pragma once
+
 #include "Domain/Position.h"
 #include <filesystem>
-#include <string>
 #include <functional>
+#include <string>
 
-namespace MapEditor {
-namespace UI {
+namespace MapEditor::UI {
 
 /**
  * Dialog for importing another OTBM map into the current map.
- * 
+ *
  * Allows setting an offset position and merge mode.
  */
 class ImportMapDialog {
 public:
-    struct ImportOptions {
-        std::filesystem::path source_path;
-        Domain::Position offset{0, 0, 7};
-        bool overwrite_existing = false;  // If true, overwrite; if false, merge
-    };
-    
-    enum class Result {
-        None,       // Dialog still open
-        Confirmed,  // User confirmed import
-        Cancelled   // User cancelled
-    };
-    
-    using BrowseCallback = std::function<std::filesystem::path()>;
-    
-    /**
-     * Show the dialog
-     */
-    void show();
-    
-    /**
-     * Render the dialog. Call every frame.
-     * @return Result of user action
-     */
-    Result render();
-    
-    /**
-     * Get the configured import options after Confirmed result
-     */
-    const ImportOptions& getOptions() const { return options_; }
-    
-    /**
-     * Check if dialog is open
-     */
-    bool isOpen() const { return is_open_; }
-    
-    /**
-     * Set callback for browsing files
-     */
-    void setBrowseCallback(BrowseCallback cb) { on_browse_ = std::move(cb); }
-    
+  struct ImportOptions {
+    std::filesystem::path source_path;
+    Domain::Position offset{0, 0, 7};
+    bool overwrite_existing = false; // If true, overwrite; if false, merge
+  };
+
+  enum class Result {
+    None,      // Dialog still open
+    Confirmed, // User confirmed import
+    Cancelled  // User cancelled
+  };
+
+  using BrowseCallback = std::function<std::filesystem::path()>;
+
+  void show();
+  Result render();
+
+  [[nodiscard]] const ImportOptions &getOptions() const { return options_; }
+  [[nodiscard]] bool isOpen() const { return is_open_; }
+  void setBrowseCallback(BrowseCallback cb) { on_browse_ = std::move(cb); }
+
 private:
-    bool is_open_ = false;
-    bool should_open_ = false;
-    ImportOptions options_;
-    char path_buffer_[512] = {};
-    BrowseCallback on_browse_;
+  void updateSourcePathValidation();
+  void renderFileSection(float frame_h);
+  void renderOffsetSection();
+  void renderMergeModeSection();
+  Result renderFooter(float frame_h);
+
+  bool is_open_ = false;
+  bool should_open_ = false;
+  ImportOptions options_;
+  std::string path_buffer_;
+  std::string last_checked_path_;
+  bool source_file_exists_ = false;
+  BrowseCallback on_browse_;
 };
 
-} // namespace UI
-} // namespace MapEditor
+} // namespace MapEditor::UI

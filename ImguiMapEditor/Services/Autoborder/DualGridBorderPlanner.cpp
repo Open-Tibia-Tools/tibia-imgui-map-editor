@@ -10,6 +10,7 @@
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Core/BrushId.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -99,7 +100,7 @@ void stripAllBorderItems(Domain::Tile &tile, const Brushes::GroundBrush &brush, 
   Brushes::DrawContext c = base; c.rng = &rng;
   if (clearAlt) { c.modifiers &= ~Brushes::Modifiers::Alt; c.altReplace = nullptr; }
   if (expCfg) { c.experimentalConfig = expCfg; c.activeStrokeBrush = brush; }
-  if (c.ownerBrushId == Brushes::InvalidBrushId && c.brushRegistry) c.ownerBrushId = c.brushRegistry->getBrushId(brush);
+  if (c.ownerBrushId == Core::InvalidBrushId && c.brushRegistry) c.ownerBrushId = c.brushRegistry->getBrushId(brush);
   return c;
 }
 

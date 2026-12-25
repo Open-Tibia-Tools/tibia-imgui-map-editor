@@ -1,6 +1,7 @@
 #include "MagicWandTargetResolver.h"
 #include "Application/Selection/MagicWandVisualMatcher.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
@@ -44,8 +45,8 @@ bool isOtherGroundBrushItem(const Brushes::BrushRegistry *registry, uint16_t sid
                             const Brushes::GroundBrush *target_gb) {
   if (!registry) return false;
   for (Brushes::IBrush *b : registry->getRegisteredBrushesForItem(sid)) {
-    if (!b || b == target_gb || b->getType() != Brushes::BrushType::Ground) continue;
-    const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
+    if (b == target_gb) continue;
+    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb) continue;
     if (gb->isBorderItem(sid)) return true;
     for (const auto &[gid, chance] : gb->getGroundItems())
@@ -58,7 +59,7 @@ template <typename BrushT>
 const BrushT *findBrushForItem(const Brushes::BrushRegistry *registry, uint16_t item_id, Brushes::BrushType type) {
   if (!registry) return nullptr;
   for (Brushes::IBrush *brush : registry->getRegisteredBrushesForItem(item_id)) {
-    if (brush && brush->getType() == type) { if (const auto *typed = dynamic_cast<const BrushT *>(brush)) return typed; }
+    if (brush && brush->getType() == type) { if (const auto *typed = Brushes::asBrush<BrushT>(brush)) return typed; }
   }
   return nullptr;
 }
@@ -72,7 +73,7 @@ std::vector<const Brushes::WallBrush *> collectConnectedWallBrushes(
   std::vector<const Brushes::WallBrush *> all_walls;
   for (Brushes::IBrush *brush : registry->getAllBrushes()) {
     if (brush && brush->getType() == Brushes::BrushType::Wall) {
-      if (const auto *wb = dynamic_cast<const Brushes::WallBrush *>(brush)) all_walls.push_back(wb);
+      if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(brush)) all_walls.push_back(wb);
     }
   }
   for (size_t i = 0; i < family.size(); ++i) {
@@ -187,8 +188,7 @@ const Brushes::GroundBrush *findMatchingGroundBrush(
   };
   auto scanAll = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
     for (Brushes::IBrush *brush : registry->getAllBrushes()) {
-      if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
-      if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
+      if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
           matchesBrush(gb, vis, nm)) return gb;
     }
     return nullptr;

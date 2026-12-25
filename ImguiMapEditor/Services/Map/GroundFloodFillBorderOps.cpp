@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -178,7 +179,7 @@ bool swapBorderItemsOnTile(Domain::Tile &after,
                            const Brushes::GroundBrush *sourceBrush,
                            const Brushes::GroundBrush &activeBrush,
                            const GroundPatchMatcher &matcher,
-                           Brushes::BrushId ownerBrushId, std::mt19937 &rng) {
+                           Core::BrushId ownerBrushId, std::mt19937 &rng) {
   bool tileSwapped = false;
   std::vector<size_t> resortRemoveIndices;
   std::vector<std::unique_ptr<Domain::Item>> resortReplacements;
@@ -254,8 +255,8 @@ GroundFloodFillPlan planBorderOnlyFill(const Domain::ChunkedMap &map,
   Utils::mixSeed(baseSeed, static_cast<uint32_t>(positions.size()));
   std::mt19937 rng(baseSeed);
 
-  const Brushes::BrushId ownerBrushId =
-      drawCtx.ownerBrushId != Brushes::InvalidBrushId
+  const Core::BrushId ownerBrushId =
+      drawCtx.ownerBrushId != Core::InvalidBrushId
           ? drawCtx.ownerBrushId
           : registry.getBrushId(&activeBrush);
 

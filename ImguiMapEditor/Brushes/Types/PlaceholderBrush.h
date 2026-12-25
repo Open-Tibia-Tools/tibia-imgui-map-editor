@@ -6,11 +6,13 @@ namespace MapEditor::Brushes {
 
     class PlaceholderBrush : public IBrush {
     public:
+        static constexpr BrushType kStaticType = BrushType::Placeholder;
+
         explicit PlaceholderBrush(const std::string& name) : name_(name) {}
         ~PlaceholderBrush() override = default;
 
         const std::string& getName() const override { return name_; }
-        BrushType getType() const override { return BrushType::Placeholder; }
+        BrushType getType() const override { return kStaticType; }
         [[nodiscard]] BrushTraits getTraits() const override {
             return {.actionFamily = BrushActionFamily::PointLike,
                     .singleTileHistory = false,

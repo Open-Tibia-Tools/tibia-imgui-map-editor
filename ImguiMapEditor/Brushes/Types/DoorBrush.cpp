@@ -1,6 +1,7 @@
 #include "DoorBrush.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -144,7 +145,7 @@ uint16_t DoorBrush::getFallbackItemId() const {
   cachedFallbackItemId_ = 0;
   std::vector<uint16_t> scratch;
   for (auto *brush : registry_.getAllBrushes()) {
-    const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    const auto *wallBrush = asBrush<WallBrush>(brush);
     if (!wallBrush) {
       continue;
     }
@@ -169,7 +170,7 @@ void DoorBrush::collectOwnedItemIds(std::vector<uint16_t> &out) const {
 
   std::vector<uint16_t> scratch;
   for (auto *brush : registry_.getAllBrushes()) {
-    const auto *wallBrush = dynamic_cast<const WallBrush *>(brush);
+    const auto *wallBrush = asBrush<WallBrush>(brush);
     if (!wallBrush) {
       continue;
     }
@@ -197,7 +198,7 @@ WallBrush *DoorBrush::findWallBrushWithDoor(const Domain::Tile *tile,
         static_cast<uint16_t>(resolved.item->getServerId()));
   }
   return resolved.wallBrush
-             ? dynamic_cast<WallBrush *>(
+             ? asBrush<WallBrush>(
                    registry_.getBrushById(registry_.getBrushId(resolved.wallBrush)))
              : nullptr;
 }
@@ -230,7 +231,7 @@ WallBrush *DoorBrush::findWallBrush(const Domain::Tile *tile) const {
     };
 
     if (item->getOwnerBrushId() != InvalidBrushId) {
-      if (auto *match = consider(dynamic_cast<WallBrush *>(
+      if (auto *match = consider(asBrush<WallBrush>(
               registry_.getBrushById(item->getOwnerBrushId())))) {
         return match;
       }
@@ -238,7 +239,7 @@ WallBrush *DoorBrush::findWallBrush(const Domain::Tile *tile) const {
 
     for (auto *brush :
          registry_.getBrushesForItem(static_cast<uint16_t>(item->getServerId()))) {
-      if (auto *match = consider(dynamic_cast<WallBrush *>(brush))) {
+      if (auto *match = consider(asBrush<WallBrush>(brush))) {
         return match;
       }
     }

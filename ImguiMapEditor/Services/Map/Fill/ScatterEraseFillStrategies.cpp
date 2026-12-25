@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/EraserBrush.h"
+#include "Core/BrushId.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -383,9 +384,9 @@ FillPlan EraserFillStrategy::plan(
       if (after->hasGround() && after->getGround()->getServerId() == matchItemId &&
           !(leaveUnique && after->getGround()->hasSpecialAttributes())) {
         after->removeGround();
-        after->setGroundBrushId(::MapEditor::Brushes::InvalidBrushId);
+        after->setGroundBrushId(Core::InvalidBrushId);
         after->setOptionalBorder(false);
-        after->setOptionalBorderBrushId(::MapEditor::Brushes::InvalidBrushId);
+        after->setOptionalBorderBrushId(Core::InvalidBrushId);
         after->markDirty();
         erased = true;
       }

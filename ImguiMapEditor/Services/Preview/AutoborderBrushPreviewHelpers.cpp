@@ -2,11 +2,18 @@
 
 #include "Brushes/BrushFloorBelowOps.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Core/IBrush.h"
+#include "Brushes/Types/BorderBrush.h"
 #include "Brushes/Types/BrushUtils.h"
+#include "Brushes/Types/CarpetBrush.h"
+#include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
+#include "Brushes/Types/TableBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Brushes/Types/WallDecorationBrush.h"
+#include "Core/BrushId.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -44,6 +51,110 @@ void cloneNeighborhood3x3(Domain::ChunkedMap &scratchMap,
       cloneTileIfMissing(scratchMap, sourceMap,
                          {center.x + dx, center.y + dy, center.z});
     }
+  }
+}
+
+void applyDirectDrawOnTile(const Brushes::IBrush &brush, Domain::Tile &tile,
+                           const Brushes::DrawContext &ctx) {
+  switch (brush.getType()) {
+  case Brushes::BrushType::Ground:
+    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(&brush)) {
+      gb->placeGroundTile(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::Wall:
+    if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(&brush)) {
+      wb->placeWallTile(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::WallDecoration:
+    if (const auto *wd =
+            Brushes::asBrush<Brushes::WallDecorationBrush>(&brush)) {
+      wd->applyToTile(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::Carpet:
+    if (const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(&brush)) {
+      if (Brushes::CarpetBrush::isEffectiveStackMode(ctx)) {
+        cb->placeStackedTile(tile, ctx);
+      } else {
+        cb->placeCenterTile(tile, ctx);
+      }
+    }
+    break;
+  case Brushes::BrushType::Table:
+    if (const auto *tb = Brushes::asBrush<Brushes::TableBrush>(&brush)) {
+      tb->placeAloneTile(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::Border:
+    if (const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(&brush)) {
+      bb->placeTile(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::OptionalBorder:
+    if (const auto *ob =
+            Brushes::asBrush<Brushes::OptionalBorderBrush>(&brush)) {
+      ob->applyToTile(tile, ctx.ownerBrushId);
+    }
+    break;
+  case Brushes::BrushType::Eraser:
+    if (const auto *eb = Brushes::asBrush<Brushes::EraserBrush>(&brush)) {
+      eb->applyErase(tile, ctx, false);
+    }
+    break;
+  default:
+    break;
+  }
+}
+
+void applyDirectUndrawOnTile(const Brushes::IBrush &brush, Domain::Tile &tile,
+                             const Brushes::DrawContext &ctx) {
+  switch (brush.getType()) {
+  case Brushes::BrushType::Ground:
+    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(&brush)) {
+      gb->eraseFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::Wall:
+    if (const auto *wb = Brushes::asBrush<Brushes::WallBrush>(&brush)) {
+      wb->eraseFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::WallDecoration:
+    if (const auto *wd =
+            Brushes::asBrush<Brushes::WallDecorationBrush>(&brush)) {
+      wd->removeFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::Carpet:
+    if (const auto *cb = Brushes::asBrush<Brushes::CarpetBrush>(&brush)) {
+      cb->eraseForContext(tile, ctx);
+    }
+    break;
+  case Brushes::BrushType::Table:
+    if (const auto *tb = Brushes::asBrush<Brushes::TableBrush>(&brush)) {
+      tb->eraseFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::Border:
+    if (const auto *bb = Brushes::asBrush<Brushes::BorderBrush>(&brush)) {
+      bb->eraseFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::OptionalBorder:
+    if (const auto *ob =
+            Brushes::asBrush<Brushes::OptionalBorderBrush>(&brush)) {
+      ob->removeFromTile(tile);
+    }
+    break;
+  case Brushes::BrushType::Eraser:
+    if (const auto *eb = Brushes::asBrush<Brushes::EraserBrush>(&brush)) {
+      eb->applyErase(tile, ctx, true);
+    }
+    break;
+  default:
+    break;
   }
 }
 
@@ -101,8 +212,7 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
     bounds_.expand(punchTile.relativePosition);
     tiles_.push_back(std::move(punchTile));
   }
-  const auto *gb =
-      dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_);
+  const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush_);
   if (!gb) return;
 
   Autoborder::AutoborderExperimentalConfig floorBelowExpCfg;
@@ -120,8 +230,8 @@ void AutoborderBrushPreviewProvider::buildFloorBelowPreview(
   localCtx.clientData = clientData_;
   localCtx.experimentalConfig = expCfg ? &floorBelowExpCfg : nullptr;
   localCtx.activeStrokeBrush = brush_;
-  localCtx.ownerBrushId = registry_ ? registry_->getBrushId(brush_)
-                                    : ::MapEditor::Brushes::InvalidBrushId;
+  localCtx.ownerBrushId =
+      registry_ ? registry_->getBrushId(brush_) : Core::InvalidBrushId;
   std::mt19937 localRng(::MapEditor::Brushes::buildFloorBelowRngSeed(
       *brush_, localCtx, belowPositions, currentSeedValue()));
   localCtx.rng = &localRng;
@@ -223,8 +333,7 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
                                   pos.z - anchor_.z);
       if (auto *tempTile = scratchMap.getTile(pos)) {
         const auto *origTile = map_->getTile(pos);
-        const_cast<Brushes::IBrush *>(brush_)->undraw(scratchMap, tempTile,
-                                                      localIntent.context);
+        applyDirectUndrawOnTile(*brush_, *tempTile, localIntent.context);
         const auto *afterTile = scratchMap.getTile(pos);
         const bool mutated =
             !origTile || !afterTile || !origTile->hasSameState(afterTile);
@@ -264,14 +373,13 @@ void AutoborderBrushPreviewProvider::buildDirectDrawPreview(
     }
     if (brush_->getType() == Brushes::BrushType::WallDecoration) {
       const auto *decoBrush =
-          dynamic_cast<const Brushes::WallDecorationBrush *>(brush_);
+          Brushes::asBrush<Brushes::WallDecorationBrush>(brush_);
       if (!decoBrush ||
           !decoBrush->applyToTile(*tempTile, localIntent.context)) {
         continue;
       }
     } else {
-      const_cast<Brushes::IBrush *>(brush_)->draw(scratchMap, tempTile,
-                                                  localIntent.context);
+      applyDirectDrawOnTile(*brush_, *tempTile, localIntent.context);
     }
 
     const auto *afterTile = scratchMap.getTile(pos);
@@ -308,7 +416,7 @@ void AutoborderBrushPreviewProvider::appendFallbackFootprintPreview(
   const auto type = brush_->getType();
   if (type == Brushes::BrushType::OptionalBorder) {
     const auto *optBrush =
-        dynamic_cast<const ::MapEditor::Brushes::OptionalBorderBrush *>(brush_);
+        Brushes::asBrush<Brushes::OptionalBorderBrush>(brush_);
     const bool forcePlace =
         (modifiers_ & ::MapEditor::Brushes::Modifiers::Alt) != 0u;
     tiles_.reserve(positions.size());

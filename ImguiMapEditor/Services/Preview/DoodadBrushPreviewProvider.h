@@ -39,6 +39,11 @@ public:
     return contentRevision_;
   }
 
+  bool applySeedState(uint32_t nonce, size_t variation) override {
+    setSeedState(nonce, variation);
+    return true;
+  }
+
   void setSeedState(uint32_t nonce, size_t variation);
 
 private:

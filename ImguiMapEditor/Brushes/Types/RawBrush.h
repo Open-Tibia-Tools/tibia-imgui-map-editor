@@ -17,6 +17,8 @@ namespace MapEditor::Brushes {
  */
 class RawBrush : public BrushBase {
 public:
+    static constexpr BrushType kStaticType = BrushType::Raw;
+
     /**
      * Construct a raw brush for the given item ID.
      * 
@@ -27,7 +29,7 @@ public:
     
     // ─── IBrush Implementation ────────────────────────────────────────────
     
-    BrushType getType() const override { return BrushType::Raw; }
+    BrushType getType() const override { return kStaticType; }
     [[nodiscard]] BrushTraits getTraits() const override {
         return {.actionFamily = BrushActionFamily::GroundLike,
                 .singleTileHistory = true,

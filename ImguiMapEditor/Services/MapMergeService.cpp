@@ -1,5 +1,6 @@
 #include "MapMergeService.h"
 #include "Application/EditorSession.h"
+#include "Core/BrushId.h"
 #include "Domain/House.h"
 #include "Domain/Tile.h"
 #include "Domain/Zones/IZoneStore.h"
@@ -13,7 +14,7 @@ namespace {
 void stripOrphanHouseMetadata(Domain::Tile &tile) {
     if (tile.isHouseTile()) {
         tile.setHouseId(0);
-        tile.setHouseBrushId(Brushes::InvalidBrushId);
+        tile.setHouseBrushId(Core::InvalidBrushId);
     }
     if (tile.isHouseExit()) {
         tile.clearHouseExitIds();

@@ -11,13 +11,15 @@ namespace MapEditor::Brushes {
 
   class CreatureBrush : public IBrush {
   public:
+    static constexpr BrushType kStaticType = BrushType::Creature;
+
     explicit CreatureBrush(const std::string& name, const Domain::Outfit& outfit,
                            bool isNpc = false);
     ~CreatureBrush() override = default;
 
     // IBrush interface
     const std::string& getName() const override { return name_; }
-    BrushType getType() const override { return BrushType::Creature; }
+    BrushType getType() const override { return kStaticType; }
     [[nodiscard]] BrushTraits getTraits() const override {
       return {.actionFamily = BrushActionFamily::PointLike,
               .singleTileHistory = true,

@@ -60,7 +60,7 @@ void MemoryNodeFileReadHandle::assign(
     }
 
     // Non-owning view over caller-provided immutable memory buffer.
-    cache_ = const_cast<uint8_t*>(data);
+    cache_ = data;
     cache_size_ = size;
     cache_length_ = size;
 }

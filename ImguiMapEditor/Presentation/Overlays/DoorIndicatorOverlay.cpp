@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Enums/BrushEnums.h"
 #include "Brushes/Types/WallBrush.h"
+#include "Core/BrushId.h"
 #include "Core/Config.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
@@ -107,7 +108,7 @@ void DoorIndicatorOverlay::rebuildChunkCache(
       std::optional<Brushes::WallAlign> align;
 
       if (brush_registry &&
-          (is_door || item->getOwnerBrushId() != Brushes::InvalidBrushId ||
+          (is_door || item->getOwnerBrushId() != Core::InvalidBrushId ||
            !brush_registry->getBrushesForItem(sid).empty())) {
         if (const auto *wb =
                 Brushes::WallBrush::resolveWallBrushForItem(*item,

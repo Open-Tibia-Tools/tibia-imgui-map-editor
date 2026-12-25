@@ -6,6 +6,9 @@
 #include <cerrno>
 #include <cstring>
 #include <system_error>
+#ifndef ZLIB_CONST
+#define ZLIB_CONST
+#endif
 #include <zlib.h>
 
 namespace MapEditor::IO {
@@ -214,7 +217,7 @@ bool NodeFileWriteHandle::deflateBytes(const uint8_t* data, size_t size, int flu
         const bool is_last = (offset + chunk_in == size);
         const int mode = is_last ? flush_mode : Z_NO_FLUSH;
 
-        zs.next_in = (chunk_in > 0) ? const_cast<Bytef*>(data + offset) : nullptr;
+        zs.next_in = (chunk_in > 0) ? reinterpret_cast<const Bytef*>(data + offset) : nullptr;
         zs.avail_in = chunk_in;
         offset += chunk_in;
 

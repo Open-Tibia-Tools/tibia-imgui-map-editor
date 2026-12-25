@@ -1,4 +1,5 @@
 #include "MapCleanupService.h"
+#include "Core/BrushId.h"
 #include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
@@ -203,7 +204,7 @@ CleanupResult MapCleanupService::cleanInvalidZones(
                                                   Domain::TileFlag::PvpZone}) {
                         if (tile->hasFlag(flag)) {
                             tile->removeFlag(flag);
-                            tile->setZoneBrushId(flag, Brushes::InvalidBrushId);
+                            tile->setZoneBrushId(flag, Core::InvalidBrushId);
                             result.items_removed++;
                             tileChanged = true;
                         }
@@ -252,7 +253,7 @@ CleanupResult MapCleanupService::clearInvalidHouses(
                 const uint32_t tileHouseId = tile->getHouseId();
                 if (tileHouseId != 0 && map.getHouse(tileHouseId) == nullptr) {
                     tile->setHouseId(0);
-                    tile->setHouseBrushId(Brushes::InvalidBrushId);
+                    tile->setHouseBrushId(Core::InvalidBrushId);
                     tile->removeFlag(Domain::TileFlag::ProtectionZone);
                     result.items_removed++;
                     tileChanged = true;
@@ -279,7 +280,7 @@ CleanupResult MapCleanupService::clearInvalidHouses(
                         }
                     }
                     if (!tile->isHouseExit() && !staleExitIds.empty()) {
-                        tile->setHouseExitBrushId(Brushes::InvalidBrushId);
+                        tile->setHouseExitBrushId(Core::InvalidBrushId);
                     }
                 }
 

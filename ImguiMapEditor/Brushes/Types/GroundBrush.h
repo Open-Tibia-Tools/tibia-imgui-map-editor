@@ -29,9 +29,11 @@ public:
     bool targetNone = false;
   };
 
+  static constexpr BrushType kStaticType = BrushType::Ground;
+
   GroundBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
 
-  BrushType getType() const override { return BrushType::Ground; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = false,

@@ -15,9 +15,11 @@ enum class HouseExitRejectReason : uint8_t {
 
 class HouseExitBrush : public BrushBase {
 public:
+  static constexpr BrushType kStaticType = BrushType::HouseExit;
+
   HouseExitBrush();
 
-  BrushType getType() const override { return BrushType::HouseExit; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::PointLike,
             .singleTileHistory = false,

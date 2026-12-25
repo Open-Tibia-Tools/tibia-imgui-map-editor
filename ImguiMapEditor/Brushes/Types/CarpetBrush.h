@@ -31,11 +31,12 @@ class BrushRegistry;
  */
 class CarpetBrush : public BrushBase {
 public:
+  static constexpr BrushType kStaticType = BrushType::Carpet;
   static constexpr size_t kEdgeTypeCount = 14;
 
   CarpetBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
 
-  BrushType getType() const override { return BrushType::Carpet; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::WallLike,
             .singleTileHistory = false,

@@ -206,7 +206,7 @@ protected:
     virtual bool renewCache() = 0;
     
     bool last_was_start_ = false;
-    uint8_t* cache_ = nullptr;
+    const uint8_t* cache_ = nullptr;
     size_t cache_size_ = Config::Data::FILE_BUFFER_SIZE;
     size_t cache_length_ = 0;
     size_t local_read_index_ = 0;
@@ -247,6 +247,7 @@ protected:
     
     FILE* file_ = nullptr;
     size_t file_size_ = 0;
+    std::vector<uint8_t> disk_cache_;
 };
 
 /**

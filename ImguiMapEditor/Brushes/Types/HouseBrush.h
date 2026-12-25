@@ -10,6 +10,8 @@ namespace MapEditor::Brushes {
  */
 class HouseBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::House;
+
   HouseBrush() noexcept;
   ~HouseBrush() override = default;
 
@@ -27,7 +29,7 @@ public:
                      const DrawContext &ctx) const;
 
   const std::string &getName() const override { return name_; }
-  BrushType getType() const override { return BrushType::House; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = true,

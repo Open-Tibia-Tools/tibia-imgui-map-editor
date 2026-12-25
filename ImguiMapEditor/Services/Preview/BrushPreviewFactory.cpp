@@ -1,5 +1,6 @@
 #include "BrushPreviewFactory.h"
 #include "AutoborderBrushPreviewProvider.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoorBrush.h"
@@ -61,8 +62,7 @@ BrushPreviewFactory::createProvider(
         clientData ? clientData->getItemTypeByServerId(itemId) : nullptr;
     std::optional<RawBrushPreviewProvider::PlacedItemTraits> fallbackTraits;
     if (!type && !clientData) {
-      if (const auto *rawBrush =
-              dynamic_cast<const Brushes::RawBrush *>(brush)) {
+      if (const auto *rawBrush = Brushes::asBrush<Brushes::RawBrush>(brush)) {
         type = rawBrush->getCachedType();
       }
       if (type) {
@@ -83,8 +83,7 @@ BrushPreviewFactory::createProvider(
   }
 
   case Brushes::CanvasPreviewKind::Creature: {
-    const auto *creatureBrush =
-        dynamic_cast<const Brushes::CreatureBrush *>(brush);
+    const auto *creatureBrush = Brushes::asBrush<Brushes::CreatureBrush>(brush);
     if (!creatureBrush) {
       return nullptr;
     }
@@ -102,7 +101,7 @@ BrushPreviewFactory::createProvider(
         brush, settings, map, registry, clientData);
 
   case Brushes::CanvasPreviewKind::Door: {
-    const auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(brush);
+    const auto *doorBrush = Brushes::asBrush<Brushes::DoorBrush>(brush);
     return doorBrush
                ? std::make_unique<DoorBrushPreviewProvider>(doorBrush, settings,
                                                             map)
@@ -110,8 +109,7 @@ BrushPreviewFactory::createProvider(
   }
 
   case Brushes::CanvasPreviewKind::Doodad: {
-    const auto *doodadBrush =
-        dynamic_cast<const Brushes::DoodadBrush *>(brush);
+    const auto *doodadBrush = Brushes::asBrush<Brushes::DoodadBrush>(brush);
     return doodadBrush
                ? std::make_unique<DoodadBrushPreviewProvider>(*doodadBrush,
                                                               settings, map)
@@ -123,7 +121,7 @@ BrushPreviewFactory::createProvider(
         0u, settings, true, Core::TileIndicatorType::HouseEntry, brush, map);
 
   case Brushes::CanvasPreviewKind::Flag: {
-    const auto *flagBrush = dynamic_cast<const Brushes::FlagBrush *>(brush);
+    const auto *flagBrush = Brushes::asBrush<Brushes::FlagBrush>(brush);
     if (!flagBrush) {
       return nullptr;
     }

@@ -2,7 +2,6 @@
 #include "Rendering/Sprites/SpriteAlphaMaskCache.h"
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 
 namespace MapEditor::AppLogic {
@@ -142,8 +141,10 @@ void SpriteContourBuilder::build(
       tight_max_y = std::max(tight_max_y, y1 - 1);
       const size_t span_w = static_cast<size_t>(x1 - x0);
       for (int my = y0; my < y1; ++my) {
-        std::memset(hit_mask.data() + static_cast<size_t>(my) * width + x0, 1u,
-                    span_w);
+        std::fill_n(hit_mask.data() + static_cast<size_t>(my) *
+                                          static_cast<size_t>(width) +
+                        static_cast<size_t>(x0),
+                    span_w, uint8_t{1u});
       }
       continue;
     }

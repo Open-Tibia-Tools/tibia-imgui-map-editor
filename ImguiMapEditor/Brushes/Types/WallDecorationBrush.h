@@ -7,9 +7,11 @@ namespace MapEditor::Brushes {
 /* Wall decoration brush that reuses wall loading and placement behavior. */
 class WallDecorationBrush final : public WallBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::WallDecoration;
+
   using WallBrush::WallBrush;
 
-  BrushType getType() const override { return BrushType::WallDecoration; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::WallLike,
             .singleTileHistory = true,

@@ -4,6 +4,7 @@
 #include "Brushes/Types/FlagBrush.h"
 #include "Brushes/Types/HouseBrush.h"
 #include "Brushes/Types/ZoneBrush.h"
+#include "Core/BrushId.h"
 #include "Domain/MapFormatProfile.h"
 #include "Domain/Zones/TileZoneStoreBase.h"
 #include "Services/Map/Fill/FillRegionUtils.h"
@@ -219,7 +220,7 @@ FillApplyResult RoomOverlayFillStrategy::apply(
   drawCtx.brushSettings = ctx.brushSettings;
   drawCtx.clientData = ctx.clientData;
   drawCtx.ownerBrushId =
-      ctx.registry ? ctx.registry->getBrushId(ctx.brush) : ::MapEditor::Brushes::InvalidBrushId;
+      ctx.registry ? ctx.registry->getBrushId(ctx.brush) : Core::InvalidBrushId;
 
   const auto type = ctx.brush->getType();
   const auto actionType = plan.eraseMode ? Domain::History::ActionType::Delete

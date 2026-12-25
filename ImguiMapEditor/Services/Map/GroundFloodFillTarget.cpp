@@ -1,6 +1,7 @@
 #include "GroundFloodFillTarget.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
@@ -55,8 +56,8 @@ bool isOwnedByOtherGroundBrush(const Brushes::BrushRegistry &registry,
                                uint16_t sid,
                                const Brushes::GroundBrush *targetGb) {
   for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(sid)) {
-    if (!b || b == targetGb || b->getType() != Brushes::BrushType::Ground) continue;
-    const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
+    if (b == targetGb) continue;
+    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb) continue;
     if (gb->isBorderItem(sid)) return true;
     for (const auto &[gid, chance] : gb->getGroundItems()) {
@@ -105,8 +106,7 @@ const Brushes::GroundBrush *findMatchingGroundBrushVisualOrName(
   };
   auto scanAll = [&](bool vis, bool nm) -> const Brushes::GroundBrush * {
     for (Brushes::IBrush *brush : registry.getAllBrushes()) {
-      if (!brush || brush->getType() != Brushes::BrushType::Ground) continue;
-      if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(brush);
+      if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(brush);
           matches(gb, vis, nm)) return gb;
     }
     return nullptr;
@@ -173,8 +173,8 @@ const Brushes::GroundBrush *resolveBorderItemToGroundBrush(
   // 3. Registry owners: prefer name match (e.g. "grass" over "grass pitfall").
   const Brushes::GroundBrush *firstCandidate = nullptr;
   for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(sid)) {
-    if (!b || b == &activeBrush || b->getType() != Brushes::BrushType::Ground) continue;
-    const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
+    if (b == &activeBrush) continue;
+    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb || !gb->isBorderItem(sid)) continue;
     if (def && !def->name.empty() && namesEqualCI(gb->getName(), def->name)) return gb;
     if (!firstCandidate) firstCandidate = gb;
@@ -290,7 +290,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
 
   // Pass 1: Direct ground items including chance="0" variants (e.g. 470, 8315..8322).
   for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
-    if (const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
+    if (const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
         gb && groundBrushHasGroundItemId(*gb, groundId)) return gb;
   }
 
@@ -300,7 +300,7 @@ const Brushes::GroundBrush *resolveGroundBrushForTile(
   const Brushes::GroundBrush *nameMatch = nullptr;
   const Brushes::GroundBrush *firstBorderMatch = nullptr;
   for (Brushes::IBrush *b : registry.getRegisteredBrushesForItem(groundId)) {
-    const auto *gb = dynamic_cast<const Brushes::GroundBrush *>(b);
+    const auto *gb = Brushes::asBrush<Brushes::GroundBrush>(b);
     if (!gb || !gb->isBorderItem(groundId)) continue;
     for (int32_t dy = -1; dy <= 1; ++dy) {
       for (int32_t dx = -1; dx <= 1; ++dx) {

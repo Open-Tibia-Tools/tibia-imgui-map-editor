@@ -1,6 +1,7 @@
 #include "SurfaceFillStrategies.h"
 
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/BrushCast.h"
 #include "Brushes/Helpers/AlignedBrushHelpers.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
 #include "Brushes/Types/CarpetBrush.h"
@@ -61,7 +62,7 @@ const BrushT *findBrushOnTile(
     if (!*it) {
       continue;
     }
-    if (const auto *b = dynamic_cast<const BrushT *>(
+    if (const auto *b = ::MapEditor::Brushes::asBrush<BrushT>(
             ::MapEditor::Brushes::Helpers::resolveAlignedBrushForItem(
                 it->get(), registry, kExpectedType));
         b && b->ownsItem(it->get())) {
@@ -404,11 +405,13 @@ const ::MapEditor::Brushes::IBrush *resolveTopSurfaceBrush(
 bool hasDrawableSurfaceItems(
     const ::MapEditor::Brushes::IBrush &brush) noexcept {
   if (const auto *carpet =
-          dynamic_cast<const ::MapEditor::Brushes::CarpetBrush *>(&brush)) {
+          ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::CarpetBrush>(
+              &brush)) {
     return hasPositiveEntry(carpet->getItemsByEdge());
   }
   if (const auto *table =
-          dynamic_cast<const ::MapEditor::Brushes::TableBrush *>(&brush)) {
+          ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::TableBrush>(
+              &brush)) {
     return hasPositiveEntry(table->getItemsByAlign());
   }
   return false;
@@ -452,11 +455,13 @@ FillPlan CarpetTableFillStrategy::plan(
     return {};
   }
   if (const auto *carpet =
-          dynamic_cast<const ::MapEditor::Brushes::CarpetBrush *>(ctx.brush)) {
+          ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::CarpetBrush>(
+              ctx.brush)) {
     return planAlignedSurface(ctx, *carpet, cursorPos, selectionMask);
   }
   if (const auto *table =
-          dynamic_cast<const ::MapEditor::Brushes::TableBrush *>(ctx.brush)) {
+          ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::TableBrush>(
+              ctx.brush)) {
     return planAlignedSurface(ctx, *table, cursorPos, selectionMask);
   }
   return {};
@@ -490,7 +495,8 @@ FillPlan WallDecorationFillStrategy::plan(
     return out;
   }
   const auto *decoBrush =
-      dynamic_cast<const ::MapEditor::Brushes::WallDecorationBrush *>(ctx.brush);
+      ::MapEditor::Brushes::asBrush<::MapEditor::Brushes::WallDecorationBrush>(
+          ctx.brush);
   if (!decoBrush) {
     return out;
   }

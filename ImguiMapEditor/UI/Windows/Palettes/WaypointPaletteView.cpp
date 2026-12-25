@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushController.h"
 #include "Brushes/Types/WaypointBrush.h"
+#include "Core/BrushId.h"
 #include "Core/ICanvasModeService.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -456,7 +457,7 @@ void WaypointPaletteView::renderModals(const HardcodedPaletteContext &ctx) {
       if (isPlaced(wpPos)) ctx.history->recordTileBefore(wpPos, ctx.map->getTile(wpPos));
     }
     if (isPlaced(wpPos)) {
-      if (auto *tile = ctx.map->getTile(wpPos)) tile->setWaypointBrushId(Brushes::InvalidBrushId);
+      if (auto *tile = ctx.map->getTile(wpPos)) tile->setWaypointBrushId(Core::InvalidBrushId);
     }
     ctx.map->removeWaypointByName(delName);
     if (ctx.history) ctx.history->endOperation(ctx.map);

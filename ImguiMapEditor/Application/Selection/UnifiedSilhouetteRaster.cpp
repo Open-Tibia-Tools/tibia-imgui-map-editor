@@ -32,8 +32,10 @@ void TargetBlockGrid::markRect(int cx0, int cy0, int cx1, int cy1) {
   }
   const size_t span = static_cast<size_t>(bx1 - bx0 + 1);
   for (int by = by0; by <= by1; ++by) {
-    std::memset(blocks.data() + static_cast<size_t>(by) * block_w + bx0, 1u,
-                span);
+    std::fill_n(blocks.data() + static_cast<size_t>(by) *
+                                    static_cast<size_t>(block_w) +
+                    static_cast<size_t>(bx0),
+                span, uint8_t{1u});
   }
 }
 
@@ -155,7 +157,7 @@ void rasterizeSolidRect(int ox, int oy, int pw, int ph, int min_x, int min_y,
   for (int my = cy0; my < cy1; ++my) {
     uint8_t *row = mask.data() + static_cast<size_t>(my) * mask_w;
     if (value == 1u) {
-      std::memset(row + cx0, 1u, span_w);
+      std::fill_n(row + cx0, span_w, uint8_t{1u});
     } else {
       for (int mx = cx0; mx < cx1; ++mx) {
         if (row[mx] == 1u) {
@@ -222,8 +224,10 @@ void rasterizeOpaquePart(int pl, int pt, int vw, int vh, int min_x, int min_y,
     t_max_y = std::max(t_max_y, cy1 - 1);
     grid.markRect(cx0, cy0, cx1, cy1);
     for (int my = cy0; my < cy1; ++my) {
-      std::memset(mask.data() + static_cast<size_t>(my) * mask_w + cx0, 1u,
-                  span_w);
+      std::fill_n(mask.data() + static_cast<size_t>(my) *
+                                    static_cast<size_t>(mask_w) +
+                      static_cast<size_t>(cx0),
+                  span_w, uint8_t{1u});
     }
     return;
   }

@@ -15,6 +15,8 @@ namespace MapEditor::Brushes {
  */
 class TownTempleBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::TownTemple;
+
   using PickCallback = std::function<void(const Domain::Position &)>;
   using CancelCallback = std::function<void()>;
   using CompletedCallback = std::function<void()>;
@@ -24,7 +26,7 @@ public:
 
   [[nodiscard]] const std::string &getName() const override { return name_; }
   [[nodiscard]] BrushType getType() const override {
-    return BrushType::TownTemple;
+    return kStaticType;
   }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::PointLike,

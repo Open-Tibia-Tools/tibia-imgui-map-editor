@@ -11,6 +11,8 @@ namespace MapEditor::Brushes {
  */
 class WaypointBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::Waypoint;
+
   WaypointBrush();
   ~WaypointBrush() override = default;
 
@@ -22,7 +24,7 @@ public:
   bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   const std::string &getName() const override { return name_; }
-  BrushType getType() const override { return BrushType::Waypoint; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::PointLike,
             .singleTileHistory = true,

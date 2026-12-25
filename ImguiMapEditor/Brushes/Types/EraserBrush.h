@@ -21,6 +21,8 @@ class BrushRegistry;
  */
 class EraserBrush : public IBrush {
 public:
+  static constexpr BrushType kStaticType = BrushType::Eraser;
+
   EraserBrush() noexcept;
   ~EraserBrush() override = default;
 
@@ -39,7 +41,7 @@ public:
               const DrawContext &ctx) override;
 
   const std::string &getName() const override { return name_; }
-  BrushType getType() const override { return BrushType::Eraser; }
+  BrushType getType() const override { return kStaticType; }
   [[nodiscard]] BrushTraits getTraits() const override {
     return {.actionFamily = BrushActionFamily::GroundLike,
             .singleTileHistory = false,
