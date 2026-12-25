@@ -10,11 +10,19 @@
 #include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "IO/ISpriteSource.h"
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/OutfitXmlParser.h"
 #include "IO/SpawnXmlWriter.h"
 #include "IO/XmlUtils.h"
+#include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Resources/ShaderLoader.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Rendering/Tile/CreatureRenderer.h"
+#include "Rendering/Tile/SpriteGeometry.h"
+#include "Rendering/Tile/TileColor.h"
+#include "Rendering/Utils/SpriteEmitter.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
 #include "Services/ClientVersionRegistry.h"
@@ -524,6 +532,101 @@ void testOutfitXmlParserAndXmlUtils() {
           "XmlUtils::collectXmlFiles on missing directory must return empty without throwing");
 }
 
+void testCreatureRendererAndGeometryKindStrictParity() {
+  TestHarness::ScopedTempDir tmp("tme_creature_kind_strict_headless");
+  const fs::path creaturesXml = tmp.path / "creatures.xml";
+  writeTextFile(creaturesXml,
+                R"(<?xml version="1.0"?>
+<creatures>
+  <creature name="Armenius" type="monster" looktype="151"/>
+  <creature name="Armenius" type="npc" looktype="128"/>
+  <creature name="OnlyMonster" type="monster" looktype="151"/>
+</creatures>)");
+
+  Services::ClientDataService clientData;
+  require(clientData.loadCreatureData(creaturesXml),
+          "Failed loading kind-strict headless creatures.xml");
+
+  IO::ClientItem monOutfit;
+  monOutfit.id = 151;
+  monOutfit.sprite_ids = {1510u};
+
+  IO::ClientItem npcOutfit;
+  npcOutfit.id = 128;
+  npcOutfit.pattern_z = 2;
+  npcOutfit.has_offset = true;
+  npcOutfit.offset_x = 8;
+  npcOutfit.offset_y = 8;
+  npcOutfit.sprite_ids = {1280u, 1281u};
+
+  IO::ClientItem mountOutfit;
+  mountOutfit.id = 370;
+  mountOutfit.has_offset = true;
+  mountOutfit.offset_x = 8;
+  mountOutfit.offset_y = 8;
+  mountOutfit.sprite_ids = {3700u};
+
+  clientData.registerOutfitData(monOutfit);
+  clientData.registerOutfitData(npcOutfit);
+  clientData.registerOutfitData(mountOutfit);
+
+  // 1. Headless CreatureRenderer::queue resolves kind-strict Monster vs NPC outfits.
+  Services::SpriteManager spriteMgr(std::shared_ptr<IO::ISpriteSource>{}, true);
+  Rendering::SpriteBatch batch;
+  Rendering::SpriteEmitter emitter(batch);
+  Rendering::CreatureRenderer renderer(emitter, spriteMgr, &clientData, nullptr);
+  const Rendering::AnimationTicks ticks{};
+  const Rendering::TileColor white(1.0f, 1.0f, 1.0f);
+
+  Domain::Creature monCreature("Armenius", 60, 2, false);
+  Domain::Creature npcCreature("Armenius", 60, 2, true);
+  std::vector<uint32_t> monMissing;
+  std::vector<uint32_t> npcMissing;
+  renderer.queue(&monCreature, 0.0f, 0.0f, 32.0f, 1, 1, 7, ticks, white, 1.0f,
+                 2, false, 0.0f, monMissing);
+  renderer.queue(&npcCreature, 0.0f, 0.0f, 32.0f, 2, 1, 7, ticks, white, 1.0f,
+                 2, false, 0.0f, npcMissing);
+  require(monMissing.size() == 1u && monMissing[0] == 1510u,
+          "CreatureRenderer::queue must resolve Monster 'Armenius' (is_npc=false) to sprite 1510");
+  require(npcMissing.size() == 1u && npcMissing[0] == 1280u,
+          "CreatureRenderer::queue must resolve NPC 'Armenius' (is_npc=true) to sprite 1280");
+
+  // 2. SpriteGeometry::computeCreaturePartRects matches kind-strict lookup & mount (+8,+8) parity.
+  const Rendering::SpriteDimensionsResolver defaultDims{};
+  Rendering::CreaturePartGeometryParams params{};
+  params.origin_x = 64.0f;
+  params.origin_y = 64.0f;
+  params.show_animations = false;
+
+  std::vector<Rendering::SpritePartRect> parts;
+  require(Rendering::computeCreaturePartRects(monCreature, params, &clientData,
+                                              defaultDims, parts) &&
+              parts.size() == 1u && parts[0].spriteId == 1510u,
+          "SpriteGeometry must resolve Monster 'Armenius' to sprite 1510");
+  require(Rendering::computeCreaturePartRects(npcCreature, params, &clientData,
+                                              defaultDims, parts) &&
+              parts.size() == 1u && parts[0].spriteId == 1280u,
+          "SpriteGeometry must resolve NPC 'Armenius' to sprite 1280");
+
+  Domain::Creature mismatchedNpc("OnlyMonster", 60, 2, true);
+  require(!Rendering::computeCreaturePartRects(mismatchedNpc, params,
+                                               &clientData, defaultDims, parts) &&
+              parts.empty(),
+          "SpriteGeometry must not resolve Monster-only creature when is_npc=true");
+
+  Domain::Creature mountedCreature("Mounted", 60, 2, false);
+  mountedCreature.outfit.lookType = 128;
+  mountedCreature.outfit.lookMount = 370;
+  require(Rendering::computeCreaturePartRects(mountedCreature, params,
+                                              &clientData, defaultDims, parts) &&
+              parts.size() == 2u,
+          "SpriteGeometry mounted creature must emit mount + rider parts");
+  require(parts[0].spriteId == 3700u && parts[0].left == 48.0f &&
+              parts[0].top == 48.0f && parts[1].spriteId == 1281u &&
+              parts[1].left == 56.0f && parts[1].top == 56.0f,
+          "SpriteGeometry mounted outfit must match OTClient (+8,+8) rider offset parity");
+}
+
 } // namespace
 
 int main() {
@@ -535,6 +638,7 @@ int main() {
     testMapTabManagerBackgroundCloseGuard();
     testAsciiStringUtils();
     testOutfitXmlParserAndXmlUtils();
+    testCreatureRendererAndGeometryKindStrictParity();
     std::cout << "SidecarAndInfraRegressionTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

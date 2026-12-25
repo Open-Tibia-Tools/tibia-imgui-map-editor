@@ -415,7 +415,15 @@ bool computeOutfitPartRects(const Domain::Outfit &outfit,
   int z_pattern = 0;
   if (outfit.lookMount > 0 && outfit_data->pattern_z > 1 && mount_data) {
     z_pattern = 1;
-    // Pass unshifted draw_x/draw_y so appendOutfitGridParts subtracts mount offset once.
+    const float mount_ox = (mount_data->has_offset ? mount_data->offset_x : 0) * scale;
+    const float mount_oy = (mount_data->has_offset ? mount_data->offset_y : 0) * scale;
+    const float outfit_ox = (outfit_data->has_offset ? outfit_data->offset_x : 0) * scale;
+    const float outfit_oy = (outfit_data->has_offset ? outfit_data->offset_y : 0) * scale;
+    // Match CreatureRenderer / OTClient mount offset parity:
+    // mount draws at (draw - mount_offset) - mount_offset; rider draws at
+    // (draw - mount_offset + outfit_offset) - outfit_offset = draw - mount_offset.
+    draw_x -= mount_ox;
+    draw_y -= mount_oy;
     const ResolvedCreatureFrame mres = CreatureAnimation::resolveStandingFrame(
         *mount_data, animate, params.anim_creature_ms);
     const auto &msprites = selectOutfitSprites(*mount_data, mres.use_walking_group);
@@ -428,12 +436,8 @@ bool computeOutfitPartRects(const Domain::Outfit &outfit,
                             mres.frame, 0, 1, 0, draw_x, draw_y, scale, dims,
                             out_parts);
     }
-    const float mount_ox = (mount_data->has_offset ? mount_data->offset_x : 0) * scale;
-    const float mount_oy = (mount_data->has_offset ? mount_data->offset_y : 0) * scale;
-    const float outfit_ox = (outfit_data->has_offset ? outfit_data->offset_x : 0) * scale;
-    const float outfit_oy = (outfit_data->has_offset ? outfit_data->offset_y : 0) * scale;
-    draw_x = draw_x - mount_ox + outfit_ox;
-    draw_y = draw_y - mount_oy + outfit_oy;
+    draw_x += outfit_ox;
+    draw_y += outfit_oy;
   }
 
   appendOutfitGridParts(*outfit_data, sprites, resolved.use_walking_group, dir,
@@ -453,7 +457,8 @@ bool computeCreaturePartRects(const Domain::Creature &creature,
   Domain::Outfit outfit{};
   if (creature.outfit.lookType > 0 || creature.outfit.lookItem > 0) {
     outfit = creature.outfit;
-  } else if (const auto *ct = client_data->getCreatureType(creature.name)) {
+  } else if (const auto *ct =
+                 client_data->getCreatureType(creature.name, creature.is_npc)) {
     outfit = ct->outfit;
   } else {
     return false;

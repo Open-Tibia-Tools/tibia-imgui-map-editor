@@ -8,16 +8,11 @@
 #include "Services/ViewSettings.h"
 #include "Services/ClientDataService.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "../../Core/Config.h"
+#include "Core/Config.h"
 #include <vector>
 #include <cstdint>
 
 namespace MapEditor {
-
-namespace Services {
-    class SpriteManager;
-    class ClientDataService;
-}
 
 namespace Rendering {
 
