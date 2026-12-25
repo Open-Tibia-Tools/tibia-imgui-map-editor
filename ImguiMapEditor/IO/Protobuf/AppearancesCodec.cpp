@@ -1,5 +1,6 @@
 #include "AppearancesCodec.h"
 #include "ProtobufWire.h"
+#include "Utils/PathUtf8.h"
 
 #include <format>
 #include <fstream>
@@ -431,21 +432,22 @@ bool AppearancesCodec::loadFromFile(const std::filesystem::path& path,
     out = {};
     error.clear();
 
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in.is_open()) {
-        error = std::format("Failed to open '{}' for reading.", path.string());
+        error = std::format("Failed to open '{}' for reading.", path_utf8);
         return false;
     }
 
     const std::ifstream::pos_type end_pos = in.tellg();
     if (end_pos < std::ifstream::pos_type{0}) {
-        error = std::format("Failed to determine file size of '{}'.", path.string());
+        error = std::format("Failed to determine file size of '{}'.", path_utf8);
         return false;
     }
 
     const auto file_size = static_cast<uint64_t>(end_pos);
     if (file_size > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
-        error = std::format("Protobuf appearances file '{}' exceeds maximum supported size.", path.string());
+        error = std::format("Protobuf appearances file '{}' exceeds maximum supported size.", path_utf8);
         return false;
     }
 
@@ -454,7 +456,7 @@ bool AppearancesCodec::loadFromFile(const std::filesystem::path& path,
     if (!bytes.empty()) {
         in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!in) {
-            error = std::format("Failed to read protobuf appearances file '{}'.", path.string());
+            error = std::format("Failed to read protobuf appearances file '{}'.", path_utf8);
             return false;
         }
     }

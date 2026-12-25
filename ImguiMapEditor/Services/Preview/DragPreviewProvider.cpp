@@ -5,6 +5,7 @@
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include <algorithm>
 #include <unordered_map>
 
@@ -123,17 +124,13 @@ void DragPreviewProvider::buildPreview() {
     }
 
     if (group.has_creature && tile->hasCreature()) {
-      if (const Domain::Creature *creature = tile->getCreature()) {
-        preview_tile.creature_name = creature->name;
-        preview_tile.creature_direction =
-            static_cast<uint8_t>(creature->direction);
-      }
+      copyCreatureToPreview(preview_tile, tile->getCreature());
     }
 
     if (group.has_spawn && tile->hasSpawn()) {
       if (const Domain::Spawn *spawn = tile->getSpawn()) {
         preview_tile.has_spawn = true;
-        preview_tile.spawn_radius = spawn->radius;
+        preview_tile.spawn_radius = std::max(spawn->radius, spawn->npc_radius);
       }
     }
 

@@ -234,19 +234,6 @@ bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item) {
   }
 }
 
-std::string toLowerAscii(std::string_view input) {
-  std::string out;
-  out.reserve(input.size());
-  for (char c : input) {
-    if (c >= 'A' && c <= 'Z') {
-      out.push_back(static_cast<char>(c - 'A' + 'a'));
-    } else {
-      out.push_back(c);
-    }
-  }
-  return out;
-}
-
 bool parseTileZoneChild(const uint8_t *child_node_start, const uint8_t *&cur,
                         const uint8_t *end, FastPayload &child,
                         Domain::Tile &tile, std::vector<uint8_t> &scratch,

@@ -40,6 +40,8 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   paletteShowDogEar = config.get<bool>("palette.showDogEar", true);
   paletteShowDecayMarkers = config.get<bool>("palette.showDecayMarkers", true);
   paletteFilterAll = config.get<bool>("palette.filterAll", false);
+  paletteAllItemsHideEmpty =
+      config.get<bool>("palette.allItemsHideEmpty", true);
   paletteTooltipEnabled = config.get<bool>("palette.tooltipEnabled", true);
   paletteTooltipDelayMs = clampPaletteTooltipDelayMs(
       config.get<int>("palette.tooltipDelayMs", DEFAULT_PALETTE_TOOLTIP_DELAY_MS));
@@ -108,6 +110,7 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("palette.showDogEar", paletteShowDogEar);
   config.set("palette.showDecayMarkers", paletteShowDecayMarkers);
   config.set("palette.filterAll", paletteFilterAll);
+  config.set("palette.allItemsHideEmpty", paletteAllItemsHideEmpty);
   config.set("palette.tooltipEnabled", paletteTooltipEnabled);
   config.set("palette.tooltipDelayMs", sanitizedTooltipDelay);
   config.set("palette.tooltipTileSize", sanitizedTooltipTileSize);

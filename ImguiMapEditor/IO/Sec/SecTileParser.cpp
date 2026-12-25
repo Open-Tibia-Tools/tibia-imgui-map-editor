@@ -1,26 +1,13 @@
 #include "SecTileParser.h"
-#include "SecItemParser.h"
-#include "../SecReader.h"
-#include "Domain/Tile.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/Tile.h"
+#include "IO/Sec/SecItemParser.h"
+#include "IO/SecReader.h"
+#include "Utils/AsciiStringUtils.h"
 #include <spdlog/spdlog.h>
-#include <algorithm>
-#include <cctype>
 
 namespace MapEditor {
 namespace IO {
-
-namespace {
-
-// Convert string to lowercase for case-insensitive comparison
-std::string toLower(const std::string& str) {
-    std::string result = str;
-    std::transform(result.begin(), result.end(), result.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return result;
-}
-
-} // anonymous namespace
 
 bool SecTileParser::parseSector(
     ScriptReader& script,
@@ -75,7 +62,7 @@ bool SecTileParser::parseSector(
         
         // Parse tile flags or content
         if (script.token == TokenType::Identifier && current_tile) {
-            std::string id = toLower(script.getIdentifier());
+            std::string id = Utils::toLowerAscii(script.getIdentifier());
             
             // Check for tile flags
             uint32_t flag = parseTileFlag(id);

@@ -66,7 +66,6 @@ void applyCopiedTileToMap(
   if (options.replace_mode) {
     if (target_tile.hasSpawn()) {
       target_tile.removeSpawn();
-      map.notifySpawnChange(world_pos, false);
     }
     target_tile.clearItems();
     target_tile.removeGround();
@@ -113,18 +112,16 @@ void applyCopiedTileToMap(
     creature->deselect();
     creature->setPosition(world_pos);
     target_tile.setCreature(std::move(creature));
+    target_tile.setCreatureBrushId(ct.tile->getCreatureBrushId());
     pasted.creatures.push_back(world_pos);
   }
 
   if (ct.tile->hasSpawn() && (!effective_merge || !target_tile.hasSpawn())) {
-    if (target_tile.hasSpawn()) {
-      map.notifySpawnChange(world_pos, false);
-    }
     auto spawn = std::make_unique<Domain::Spawn>(*ct.tile->getSpawn());
     spawn->deselect();
     spawn->position = world_pos;
     target_tile.setSpawn(std::move(spawn));
-    map.notifySpawnChange(world_pos, true);
+    target_tile.setSpawnBrushId(ct.tile->getSpawnBrushId());
     pasted.spawns.push_back(world_pos);
   }
 }

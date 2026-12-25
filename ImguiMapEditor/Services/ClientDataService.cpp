@@ -1,8 +1,8 @@
 #include "ClientDataService.h"
 #include "IO/MountXmlReader.h"
 #include "ItemDefinitionResolver.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <limits>
 #include <spdlog/spdlog.h>
@@ -12,13 +12,6 @@ namespace MapEditor {
 namespace Services {
 
 namespace {
-
-std::string toLowerCopy(std::string value) {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return value;
-}
 
 bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
@@ -249,7 +242,7 @@ ClientDataResult ClientDataService::load(
   auto spr_result = spr_reader_->open(spr_path, expected_spr_sig, spr_extended,
                                       client_version.isTransparent());
   if (!spr_result.success) {
-    spdlog::warn("Failed to open SPR file: {}", spr_path.string());
+    spdlog::warn("Failed to open SPR file: {}", Utils::fromUtf8Path(spr_path));
     result.error = "Failed to open SPR file: " + spr_result.error;
     return result;
   }
@@ -284,9 +277,18 @@ bool ClientDataService::loadItemData(
   size_t merged_count = 0;
   auto &items = item_store_.getItemTypes();
   for (const auto &xml_fragment : xml_result.items) {
-    auto *item = (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value())
-                     ? item_store_.getItemTypeByClientId(*xml_fragment.client_id)
-                     : item_store_.getItemTypeByServerId(xml_fragment.server_id);
+    if (xml_fragment.server_id == 0 && xml_fragment.client_id.has_value()) {
+      const auto matchingServerIds =
+          item_store_.findAllByClientId(*xml_fragment.client_id);
+      for (const uint32_t sid : matchingServerIds) {
+        if (auto *matchItem = item_store_.getItemTypeByServerId(sid)) {
+          ItemDefinitionResolver::mergeXmlOverride(*matchItem, xml_fragment);
+          merged_count++;
+        }
+      }
+      continue;
+    }
+    auto *item = item_store_.getItemTypeByServerId(xml_fragment.server_id);
     if (!item) continue;
     if (xml_fragment.server_id != 0 && xml_fragment.client_id.has_value()) {
       const auto server_it = server_item_fragment_index_.find(xml_fragment.server_id);
@@ -463,7 +465,7 @@ bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_pa
   for (size_t i = 0; i < mounts_.size(); ++i) {
     mount_by_client_id_.emplace(mounts_[i].client_id, i);
   }
-  spdlog::info("Loaded {} mounts from {}", mounts_.size(), mounts_xml_path.string());
+  spdlog::info("Loaded {} mounts from {}", mounts_.size(), Utils::fromUtf8Path(mounts_xml_path));
   return true;
 }
 

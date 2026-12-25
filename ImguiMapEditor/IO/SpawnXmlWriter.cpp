@@ -2,19 +2,171 @@
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
-#include "IO/SidecarPathUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
+#include <cstdint>
+#include <format>
 #include <map>
 #include <pugixml.hpp>
 #include <set>
+#include <spdlog/spdlog.h>
+#include <string_view>
 #include <system_error>
 
 namespace MapEditor::IO {
 
+namespace {
+
+std::map<Domain::Position, const Domain::Spawn*> collectSpawnsByPosition(
+    const Domain::ChunkedMap& map) {
+    std::map<Domain::Position, const Domain::Spawn*> spawnMap;
+    map.forEachChunk([&spawnMap](const Domain::Chunk* chunk, int16_t) {
+        if (!chunk || !chunk->hasSpawns()) {
+            return;
+        }
+        for (const Domain::Tile* tile : chunk->getSpawnTiles()) {
+            if (!tile) {
+                continue;
+            }
+            if (const Domain::Spawn* spawn = tile->getSpawn()) {
+                spawnMap[tile->getPosition()] = spawn;
+            }
+        }
+    });
+    return spawnMap;
+}
+
+void appendCreatureXml(pugi::xml_node& spawnNode,
+                       const char* tag,
+                       const std::string& name,
+                       int32_t dx,
+                       int32_t dy,
+                       int16_t z,
+                       int32_t spawnTime,
+                       int32_t direction,
+                       uint32_t weight,
+                       bool isSplitSpawns,
+                       bool emitWeight) {
+    pugi::xml_node node = spawnNode.append_child(tag);
+    node.append_attribute("name") = name.c_str();
+    node.append_attribute("x") = dx;
+    node.append_attribute("y") = dy;
+    if (isSplitSpawns) {
+        node.append_attribute("z") = static_cast<int>(z);
+    }
+    node.append_attribute("spawntime") = std::max<int32_t>(1, spawnTime);
+    node.append_attribute("direction") = direction;
+    if (emitWeight) {
+        node.append_attribute("weight") = weight;
+    }
+}
+
+void appendCreatureAndAlternatives(pugi::xml_node& spawnNode,
+                                   const Domain::Creature& creature,
+                                   int32_t dx,
+                                   int32_t dy,
+                                   const Domain::Position& checkPos,
+                                   bool isSplitSpawns,
+                                   std::string_view pathUtf8,
+                                   std::vector<std::string>* warningsOut) {
+    const char* creatureTag = creature.is_npc ? "npc" : "monster";
+    const bool emitWeight = isSplitSpawns && !creature.is_npc && creature.weight > 0u;
+    appendCreatureXml(spawnNode, creatureTag, creature.name, dx, dy, checkPos.z,
+                      creature.spawn_time, creature.direction, creature.weight,
+                      isSplitSpawns, emitWeight);
+
+    if (creature.alternatives.empty()) {
+        return;
+    }
+
+    if (isSplitSpawns && !creature.is_npc) {
+        for (const auto& alt : creature.alternatives) {
+            appendCreatureXml(spawnNode, "monster", alt.name, dx, dy, checkPos.z,
+                              alt.spawn_time, alt.direction, alt.weight,
+                              true, alt.weight > 0u);
+        }
+    } else if (!isSplitSpawns) {
+        const std::string warning = std::format(
+            "Skipping {} split-spawn alternative(s) on creature '{}' at ({},{},{}) during unified <spawns> save to '{}'",
+            creature.alternatives.size(), creature.name,
+            checkPos.x, checkPos.y, checkPos.z, pathUtf8);
+        spdlog::warn("[SpawnXmlWriter] {}", warning);
+        if (warningsOut) {
+            warningsOut->push_back(warning);
+        }
+    }
+}
+
+void writeSpawnArea(pugi::xml_node& rootNode,
+                    const char* spawnTag,
+                    const Domain::Position& pos,
+                    const Domain::Spawn& spawn,
+                    const Domain::ChunkedMap& map,
+                    SpawnKindFilter filter,
+                    std::string_view pathUtf8,
+                    std::set<Domain::Position>& savedCreatures,
+                    std::vector<std::string>* warningsOut) {
+    const int32_t writeRadius =
+        filter == SpawnKindFilter::NpcsOnly
+            ? spawn.effectiveRadius(true)
+            : (filter == SpawnKindFilter::MonstersOnly
+                   ? spawn.effectiveRadius(false)
+                   : std::max(spawn.radius, spawn.npc_radius));
+    if (writeRadius < 1) {
+        return;
+    }
+
+    const bool isSplitSpawns = (filter != SpawnKindFilter::All);
+    pugi::xml_node spawnNode = rootNode.append_child(spawnTag);
+    spawnNode.append_attribute("centerx") = pos.x;
+    spawnNode.append_attribute("centery") = pos.y;
+    spawnNode.append_attribute("centerz") = static_cast<int>(pos.z);
+    spawnNode.append_attribute("radius") = writeRadius;
+
+    bool sawOtherKind = false;
+
+    for (int dx = -writeRadius; dx <= writeRadius; dx++) {
+        for (int dy = -writeRadius; dy <= writeRadius; dy++) {
+            const int32_t tx = pos.x + dx;
+            const int32_t ty = pos.y + dy;
+            if (tx < 0 || ty < 0) {
+                continue;
+            }
+            const Domain::Position checkPos(tx, ty, pos.z);
+            const Domain::Tile* tile = map.getTile(checkPos);
+            const Domain::Creature* creature =
+                (tile && tile->hasCreature()) ? tile->getCreature() : nullptr;
+            if (!creature) {
+                continue;
+            }
+
+            if (isSplitSpawns && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
+                sawOtherKind = true;
+                continue;
+            }
+            if (savedCreatures.contains(checkPos)) {
+                continue;
+            }
+
+            appendCreatureAndAlternatives(spawnNode, *creature, dx, dy, checkPos,
+                                          isSplitSpawns, pathUtf8, warningsOut);
+            savedCreatures.insert(checkPos);
+        }
+    }
+
+    if (isSplitSpawns && !spawnNode.first_child() &&
+        (sawOtherKind || filter == SpawnKindFilter::NpcsOnly)) {
+        rootNode.remove_child(spawnNode);
+    }
+}
+
+} // namespace
+
 bool SpawnXmlWriter::write(const std::filesystem::path& path,
                            const Domain::ChunkedMap& map,
                            SpawnKindFilter filter,
-                           std::string* error_out) {
+                           std::string* error_out,
+                           std::vector<std::string>* warnings_out) {
     if (path.empty()) {
         if (error_out) {
             *error_out = "Spawn XML output path is empty";
@@ -22,13 +174,14 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
         return false;
     }
 
+    const std::string pathUtf8 = Utils::fromUtf8Path(path);
     const auto parent = path.parent_path();
     if (!parent.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(parent, ec);
         if (ec) {
             if (error_out) {
-                *error_out = "Failed to create directory '" + fromUtf8Path(parent) +
+                *error_out = "Failed to create directory '" + Utils::fromUtf8Path(parent) +
                              "': " + ec.message();
             }
             return false;
@@ -39,7 +192,7 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
     pugi::xml_node decl = doc.prepend_child(pugi::node_declaration);
     if (!decl) {
         if (error_out) {
-            *error_out = "Failed to create XML declaration for '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to create XML declaration for '" + pathUtf8 + "'";
         }
         return false;
     }
@@ -48,7 +201,6 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
 
     const char* rootTag = "spawns";
     const char* spawnTag = "spawn";
-    const bool is_split_spawns = (filter != SpawnKindFilter::All);
     if (filter == SpawnKindFilter::MonstersOnly) {
         rootTag = "monsters";
         spawnTag = "monster";
@@ -60,122 +212,23 @@ bool SpawnXmlWriter::write(const std::filesystem::path& path,
     pugi::xml_node rootNode = doc.append_child(rootTag);
     if (!rootNode) {
         if (error_out) {
-            *error_out = "Failed to create root node for '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to create root node for '" + pathUtf8 + "'";
         }
         return false;
     }
 
-    std::map<Domain::Position, const Domain::Spawn*> spawn_map;
-    map.forEachChunk([&spawn_map](const Domain::Chunk* chunk, int16_t) {
-        if (!chunk || !chunk->hasSpawns()) {
-            return;
-        }
-        for (const Domain::Tile* tile : chunk->getSpawnTiles()) {
-            if (!tile) {
-                continue;
-            }
-            if (const Domain::Spawn* spawn = tile->getSpawn()) {
-                spawn_map[tile->getPosition()] = spawn;
-            }
-        }
-    });
-
-    std::set<Domain::Position> saved_creatures;
-
-    for (const auto& [pos, spawn] : spawn_map) {
-        if (!spawn) {
-            continue;
-        }
-        const int32_t writeRadius =
-            filter == SpawnKindFilter::NpcsOnly
-                ? spawn->effectiveRadius(true)
-                : (filter == SpawnKindFilter::MonstersOnly
-                       ? spawn->effectiveRadius(false)
-                       : std::max(spawn->radius, spawn->npc_radius));
-        if (writeRadius < 1) {
-            continue;
-        }
-
-        pugi::xml_node spawnNode = rootNode.append_child(spawnTag);
-        spawnNode.append_attribute("centerx") = pos.x;
-        spawnNode.append_attribute("centery") = pos.y;
-        spawnNode.append_attribute("centerz") = static_cast<int>(pos.z);
-        spawnNode.append_attribute("radius") = writeRadius;
-
-        bool saw_other_kind = false;
-
-        for (int dx = -writeRadius; dx <= writeRadius; dx++) {
-            for (int dy = -writeRadius; dy <= writeRadius; dy++) {
-                const int32_t tx = pos.x + dx;
-                const int32_t ty = pos.y + dy;
-                if (tx < 0 || ty < 0) {
-                    continue;
-                }
-                const Domain::Position checkPos(tx, ty, pos.z);
-                const Domain::Tile* tile = map.getTile(checkPos);
-                if (!tile || !tile->hasCreature()) {
-                    continue;
-                }
-
-                const Domain::Creature* creature = tile->getCreature();
-                if (!creature) {
-                    continue;
-                }
-
-                if (is_split_spawns && creature->is_npc != (filter == SpawnKindFilter::NpcsOnly)) {
-                    saw_other_kind = true;
-                    continue;
-                }
-
-                if (saved_creatures.contains(checkPos)) {
-                    continue;
-                }
-
-                const char* creatureTag = creature->is_npc ? "npc" : "monster";
-                const bool emitWeight =
-                    is_split_spawns && !creature->is_npc &&
-                    (creature->weight != 100u || !creature->alternatives.empty());
-                pugi::xml_node creatureNode = spawnNode.append_child(creatureTag);
-                creatureNode.append_attribute("name") = creature->name.c_str();
-                creatureNode.append_attribute("x") = dx;
-                creatureNode.append_attribute("y") = dy;
-                if (is_split_spawns) {
-                    creatureNode.append_attribute("z") = static_cast<int>(pos.z);
-                }
-                creatureNode.append_attribute("spawntime") =
-                    std::max<int32_t>(1, creature->spawn_time);
-                creatureNode.append_attribute("direction") = creature->direction;
-                if (emitWeight) {
-                    creatureNode.append_attribute("weight") = creature->weight;
-                }
-
-                if (is_split_spawns && !creature->is_npc) {
-                    for (const auto& alt : creature->alternatives) {
-                        pugi::xml_node altNode = spawnNode.append_child("monster");
-                        altNode.append_attribute("name") = alt.name.c_str();
-                        altNode.append_attribute("x") = dx;
-                        altNode.append_attribute("y") = dy;
-                        altNode.append_attribute("z") = static_cast<int>(pos.z);
-                        altNode.append_attribute("spawntime") =
-                            std::max<int32_t>(1, creature->spawn_time);
-                        altNode.append_attribute("direction") = creature->direction;
-                        altNode.append_attribute("weight") = alt.weight;
-                    }
-                }
-
-                saved_creatures.insert(checkPos);
-            }
-        }
-
-        if (is_split_spawns && !spawnNode.first_child() &&
-            (saw_other_kind || filter == SpawnKindFilter::NpcsOnly)) {
-            rootNode.remove_child(spawnNode);
+    const auto spawnMap = collectSpawnsByPosition(map);
+    std::set<Domain::Position> savedCreatures;
+    for (const auto& [pos, spawn] : spawnMap) {
+        if (spawn) {
+            writeSpawnArea(rootNode, spawnTag, pos, *spawn, map, filter,
+                           pathUtf8, savedCreatures, warnings_out);
         }
     }
 
     if (!doc.save_file(path.c_str(), "\t", pugi::format_default, pugi::encoding_utf8)) {
         if (error_out) {
-            *error_out = "Failed to write spawns XML to '" + fromUtf8Path(path) + "'";
+            *error_out = "Failed to write spawns XML to '" + pathUtf8 + "'";
         }
         return false;
     }

@@ -6,11 +6,14 @@
 #include "BrushXmlReader.h"
 
 #include "BrushXmlCommon.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include "XmlUtils.h"
 #include <filesystem>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
+#include <system_error>
 
 namespace MapEditor::IO {
 
@@ -19,12 +22,15 @@ namespace fs = std::filesystem;
 BrushXmlReader::BrushXmlReader(Dependencies deps) : deps_(std::move(deps)) {}
 
 bool BrushXmlReader::loadFile(const fs::path &path) {
-  if (!fs::exists(path)) {
-    spdlog::warn("[BrushXmlReader] File not found: {}", path.string());
+  std::error_code ec;
+  if (!fs::exists(path, ec) || ec) {
+    spdlog::warn("[BrushXmlReader] File not found: {}",
+                 Utils::fromUtf8Path(path));
     return false;
   }
 
-  std::string absPath = fs::absolute(path).string();
+  const std::string absPath =
+      Utils::toGenericUtf8Path(Utils::safeAbsolutePath(path));
   if (loadedFiles_.contains(absPath)) {
     return true;
   }
@@ -32,31 +38,24 @@ bool BrushXmlReader::loadFile(const fs::path &path) {
 
   pugi::xml_document doc;
   std::string error;
-  pugi::xml_node root = XmlUtils::loadXmlFile(path, "brushes", doc, error);
+  pugi::xml_node root =
+      XmlUtils::loadXmlDocument(path, {"brushes", "materials"}, doc, error);
   if (!root) {
-    root = XmlUtils::loadXmlFile(path, "materials", doc, error);
-    if (!root) {
-      spdlog::error("[BrushXmlReader] {}", error);
-      return false;
-    }
+    spdlog::error("[BrushXmlReader] {}", error);
+    return false;
   }
 
   lastLoadCount_ = 0;
   parseBrushesRoot(root, path);
   spdlog::info("[BrushXmlReader] Loaded {} brushes from {}", lastLoadCount_,
-               path.filename().string());
+               Utils::fromUtf8Path(path.filename()));
   return true;
 }
 
 size_t BrushXmlReader::loadDirectory(const fs::path &dir) {
-  if (!fs::is_directory(dir)) {
-    return 0;
-  }
-
   size_t totalLoaded = 0;
-  for (const auto &entry : fs::directory_iterator(dir)) {
-    if (entry.is_regular_file() && entry.path().extension() == ".xml" &&
-        loadFile(entry.path())) {
+  for (const auto &xmlFile : XmlUtils::collectXmlFiles(dir, false)) {
+    if (loadFile(xmlFile)) {
       totalLoaded += lastLoadCount_;
     }
   }
@@ -87,7 +86,7 @@ void BrushXmlReader::parseBrush(const pugi::xml_node &node,
   if (equalsIgnoreCaseAscii(name, "all") ||
       equalsIgnoreCaseAscii(name, "none")) {
     spdlog::warn("[BrushXmlReader] Rejecting reserved brush name '{}' in {}",
-                 name, sourceFile.filename().string());
+                 name, Utils::fromUtf8Path(sourceFile.filename()));
     return;
   }
 

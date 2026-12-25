@@ -1,15 +1,21 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
-#include <memory>
+#include <functional>
+#include <optional>
 #include <pugixml.hpp>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
 class IBrush;
+}
+
+namespace MapEditor::Domain {
+class ItemDefinitionStore;
 }
 
 namespace MapEditor::Domain::Tileset {
@@ -37,8 +43,18 @@ namespace MapEditor::IO {
  */
 class TilesetXmlReader {
 public:
+  struct PendingPlaceholder {
+    Domain::Tileset::Tileset *tileset = nullptr;
+    size_t entryIndex = 0;
+    std::string name;
+    bool isCreature = false;
+    std::optional<bool> preferNpc;
+    bool collectionTileset = false;
+  };
+
   TilesetXmlReader(Brushes::BrushRegistry &brushRegistry,
-                   Domain::Tileset::TilesetRegistry &tilesetRegistry);
+                   Domain::Tileset::TilesetRegistry &tilesetRegistry,
+                   const Domain::ItemDefinitionStore *itemDefinitions = nullptr);
   ~TilesetXmlReader();
 
   /**
@@ -49,7 +65,26 @@ public:
    */
   bool loadTilesetFile(const std::filesystem::path &path);
 
+  /**
+   * Extract any still-unresolved placeholder references so callers can resolve
+   * them after late creature/brush definitions load (e.g. map creatures.xml).
+   */
+  [[nodiscard]] std::vector<PendingPlaceholder> takePendingPlaceholders();
+
+  /**
+   * Resolve pending placeholder entries against the current BrushRegistry.
+   * Preserves per-placeholder collection scoping and removes duplicates cleanly.
+   * @return Number of placeholders resolved.
+   */
+  static size_t resolvePendingPlaceholders(
+      std::vector<PendingPlaceholder> &pending,
+      Brushes::BrushRegistry &brushRegistry,
+      const std::function<bool(const Domain::Tileset::Tileset &)>
+          &isCollectionTileset = {});
+
 private:
+  struct EntryContext;
+
   /**
    * Parse a <tileset> node and register it.
    * @param node The tileset XML node
@@ -63,17 +98,20 @@ private:
    */
   void parseEntries(const pugi::xml_node &node,
                     Domain::Tileset::Tileset &tileset,
-                    bool collectionTileset);
+                    bool collectionTileset,
+                    std::optional<bool> defaultCreatureIsNpc);
 
-  void recordPlaceholder(std::string name, bool isCreature = false);
-  void decrementPlaceholderUsage(const std::string &name);
-  void resolvePlaceholders(bool collectionTileset);
+  void parseBrushEntry(const pugi::xml_node &child, EntryContext &ctx);
+  void parseItemEntry(const pugi::xml_node &child, EntryContext &ctx);
+  void parseCreatureEntry(const pugi::xml_node &child, EntryContext &ctx);
+
+  void resolvePlaceholders();
 
   Brushes::BrushRegistry &brush_registry_;
   Domain::Tileset::TilesetRegistry &tileset_registry_;
+  const Domain::ItemDefinitionStore *item_definitions_ = nullptr;
   std::unordered_set<std::string> loaded_files_;
-  std::unordered_map<std::string, size_t> placeholder_usage_;
-  std::unordered_set<std::string> creature_placeholders_;
+  std::vector<PendingPlaceholder> pending_placeholders_;
 };
 
 } // namespace MapEditor::IO

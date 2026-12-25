@@ -1,7 +1,7 @@
-#define GLFW_INCLUDE_NONE
 #include "IO/HotkeyTomlReader.h"
 
 #include "IO/AtomicFile.h"
+#include "Utils/PathUtf8.h"
 
 #include <cstdint>
 #include <fstream>
@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 
+#define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
 #include <toml++/toml.hpp>
@@ -183,21 +184,23 @@ int HotkeyTomlReader::parseModifier(const std::string& mod) {
     if (mod == "Ctrl") return GLFW_MOD_CONTROL;
     if (mod == "Shift") return GLFW_MOD_SHIFT;
     if (mod == "Alt") return GLFW_MOD_ALT;
+    if (mod == "Super") return GLFW_MOD_SUPER;
     return 0;
 }
 
 bool HotkeyTomlReader::load(const std::filesystem::path& path, Domain::HotkeyBindingMap& bindings) {
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     std::ifstream file(path, std::ios::binary);
     if (!file.is_open()) {
-        spdlog::warn("[HotkeyTomlReader] Could not open {}", path.string());
+        spdlog::warn("[HotkeyTomlReader] Could not open {}", path_utf8);
         return false;
     }
 
     try {
-        const toml::table root = toml::parse(file, path.string());
+        const toml::table root = toml::parse(file, path_utf8);
         const auto* bindings_tbl = root["bindings"].as_table();
         if (!bindings_tbl) {
-            spdlog::warn("[HotkeyTomlReader] No [bindings] table in {}", path.string());
+            spdlog::warn("[HotkeyTomlReader] No [bindings] table in {}", path_utf8);
             return false;
         }
 
@@ -243,35 +246,27 @@ bool HotkeyTomlReader::load(const std::filesystem::path& path, Domain::HotkeyBin
                     }
                 }
 
-                if (binding.action_id == "BRUSH_RESTORE_LAST") {
-                    continue;
-                }
-
-                if (binding.action_id == "SHOW_SHADE" &&
-                    binding.key == GLFW_KEY_Q && binding.mods == 0) {
-                    binding.key = GLFW_KEY_F9;
-                }
-
                 temp.emplace(binding.action_id, std::move(binding));
             }
         }
 
         bindings.swap(temp);
         spdlog::info("[HotkeyTomlReader] Loaded {} hotkeys from {}",
-                     bindings.size(), path.string());
+                     bindings.size(), path_utf8);
         return true;
     } catch (const toml::parse_error& e) {
         spdlog::error("[HotkeyTomlReader] TOML parse error in {}: {}",
-                      path.string(), e.description());
+                      path_utf8, e.description());
         return false;
     } catch (const std::exception& e) {
         spdlog::error("[HotkeyTomlReader] Failed to load {}: {}",
-                      path.string(), e.what());
+                      path_utf8, e.what());
         return false;
     }
 }
 
 bool HotkeyTomlReader::save(const std::filesystem::path& path, const Domain::HotkeyBindingMap& bindings) {
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     toml::table root;
     root.insert("version", "1.0");
 
@@ -291,6 +286,7 @@ bool HotkeyTomlReader::save(const std::filesystem::path& path, const Domain::Hot
         if (binding.mods & GLFW_MOD_CONTROL) mods.push_back("Ctrl");
         if (binding.mods & GLFW_MOD_SHIFT) mods.push_back("Shift");
         if (binding.mods & GLFW_MOD_ALT) mods.push_back("Alt");
+        if (binding.mods & GLFW_MOD_SUPER) mods.push_back("Super");
         if (!mods.empty()) {
             entry.insert("mods", std::move(mods));
         }
@@ -320,12 +316,12 @@ bool HotkeyTomlReader::save(const std::filesystem::path& path, const Domain::Hot
     const auto write_result = writeFileAtomically(path, oss.str(), /*create_backup=*/false);
     if (!write_result.ok) {
         spdlog::error("[HotkeyTomlReader] Failed to save hotkeys to '{}': {}",
-                      path.string(), write_result.error);
+                      path_utf8, write_result.error);
         return false;
     }
 
     spdlog::info("[HotkeyTomlReader] Saved {} hotkeys to {}",
-                 bindings.size(), path.string());
+                 bindings.size(), path_utf8);
     return true;
 }
 

@@ -14,10 +14,11 @@
 #include "IO/CreatureXmlReader.h"
 #include "IO/ItemXmlReader.h"
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
-#include <functional>
 
 namespace MapEditor {
 namespace Services {
@@ -81,7 +82,9 @@ public:
     /**
      * Load creature data from creatures.xml.
      */
-    bool loadCreatureData(const std::filesystem::path& creatures_xml_path);
+    bool loadCreatureData(
+        const std::filesystem::path& creatures_xml_path,
+        std::vector<const Domain::CreatureType*>* out_loaded = nullptr);
 
     /**
      * Load mount catalog from mounts.xml.
@@ -120,6 +123,7 @@ public:
 
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
     const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
+    [[nodiscard]] const Domain::CreatureType* findCreatureTypeAnyKind(std::string_view name) const;
     Domain::CreatureType* addMissingCreatureType(const std::string& name, bool isNpc);
     const std::vector<Domain::MountDefinition>& getMounts() const { return mounts_; }
     const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const;

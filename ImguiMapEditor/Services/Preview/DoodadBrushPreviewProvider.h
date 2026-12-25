@@ -3,7 +3,6 @@
 #include "IPreviewProvider.h"
 #include <cstdint>
 #include <optional>
-#include <utility>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -55,7 +54,6 @@ private:
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = true;
-  mutable std::vector<std::pair<int, int>> cachedOffsets_;
   mutable uint32_t previewNonce_ = 1337u;
   mutable uint32_t currentSeed_ = 0;
   mutable size_t lastVariation_ = 0;
@@ -65,6 +63,7 @@ private:
   mutable bool lastUseCustomThickness_ = false;
   mutable float lastCustomThicknessMod_ = -1.0f;
   mutable uint32_t lastMapRevision_ = 0;
+  mutable uint64_t cachedSettingsRevision_ = 0;
   uint32_t modifiers_ = 0;
   mutable bool lastForcePlace_ = false;
   mutable bool lastCtrlErase_ = false;

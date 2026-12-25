@@ -1,4 +1,5 @@
 #include "CipBmpLzma.h"
+#include "Utils/PathUtf8.h"
 
 #include <lzma.h>
 
@@ -411,6 +412,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     error.clear();
     out_rgba.clear();
 
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
 #ifdef _WIN32
     FILE* file = nullptr;
     if (_wfopen_s(&file, path.c_str(), L"rb") != 0) file = nullptr;
@@ -418,7 +420,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     FILE* file = std::fopen(path.c_str(), "rb");
 #endif
     if (!file) {
-        error = std::format("Failed to open CipSoft sprite sheet '{}'", path.string());
+        error = std::format("Failed to open CipSoft sprite sheet '{}'", path_utf8);
         return false;
     }
 
@@ -426,13 +428,13 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     const long size = std::ftell(file);
     if (size <= 0) {
         std::fclose(file);
-        error = std::format("CipSoft sprite sheet '{}' is empty", path.string());
+        error = std::format("CipSoft sprite sheet '{}' is empty", path_utf8);
         return false;
     }
     if (static_cast<uint64_t>(size) > kMaxCompressedFileBytes) {
         std::fclose(file);
         error = std::format("CipSoft sprite sheet '{}' exceeds {} byte limit",
-                            path.string(), kMaxCompressedFileBytes);
+                            path_utf8, kMaxCompressedFileBytes);
         return false;
     }
 
@@ -442,7 +444,7 @@ bool CipBmpLzma::decodeFile(const std::filesystem::path& path,
     const size_t got = std::fread(buffer.data(), 1u, buffer.size(), file);
     std::fclose(file);
     if (got != buffer.size()) {
-        error = std::format("Failed to read CipSoft sprite sheet '{}'", path.string());
+        error = std::format("Failed to read CipSoft sprite sheet '{}'", path_utf8);
         return false;
     }
 

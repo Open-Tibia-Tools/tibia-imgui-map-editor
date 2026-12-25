@@ -50,11 +50,6 @@ size_t countItemsOnTile(const Domain::Tile &tile) noexcept;
 bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item);
 
 /**
- * Lowercase ASCII helper for case-insensitive waypoint deduplication.
- */
-std::string toLowerAscii(std::string_view input);
-
-/**
  * Parse a Canary OTBM_TILE_ZONE child node, preserving malformed or nested
  * variants recursively as opaque child nodes.
  */

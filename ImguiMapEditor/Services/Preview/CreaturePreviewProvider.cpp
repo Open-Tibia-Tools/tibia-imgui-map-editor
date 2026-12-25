@@ -1,7 +1,10 @@
 #include "CreaturePreviewProvider.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Core/Config.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/SpawnQueries.h"
+#include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/BrushSettingsService.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
@@ -49,6 +52,14 @@ void CreaturePreviewProvider::updateCursorPosition(
   }
 }
 
+void CreaturePreviewProvider::updateModifiers(uint32_t modifiers) {
+  const uint32_t relevant = modifiers & Brushes::Modifiers::Ctrl;
+  if (relevant != modifiers_) {
+    modifiers_ = relevant;
+    needsRegen_ = true;
+  }
+}
+
 void CreaturePreviewProvider::regenerate() {
   buildPreview();
   needsRegen_ = false;
@@ -61,6 +72,11 @@ void CreaturePreviewProvider::invalidate() {
 void CreaturePreviewProvider::buildPreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds{};
+  lastMapRevision_ = map_ ? map_->getRevision() : 0u;
+  lastSettingsRevision_ = brushSettings_ ? brushSettings_->getRevision() : 0u;
+  if (++contentRevision_ == 0u) {
+    contentRevision_ = 1u;
+  }
 
   if (creatureName_.empty()) {
     return;
@@ -70,18 +86,28 @@ void CreaturePreviewProvider::buildPreview() const {
       brush_ ? static_cast<uint8_t>(brush_->getVariation()) : direction_;
   lastDirection_ = effectiveDirection;
 
-  // Creature brush is always 1x1
-  std::vector<std::pair<int, int>> offsets = {{0, 0}};
-
-  // Cache offsets for change detection
-  cachedOffsets_ = offsets;
+  if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0) {
+    PreviewTileData tile(0, 0, 0);
+    tile.zone_color = kCtrlEraseFootprintColor;
+    if (map_ && hasCursor_) {
+      if (const auto *existing = map_->getTile(anchor_);
+          existing && existing->hasCreature()) {
+        tile.is_erase_preview = true;
+      }
+    }
+    tiles_.push_back(std::move(tile));
+    bounds_.expand(0, 0, 0);
+    return;
+  }
 
   bool canDraw = true;
   bool previewAutoSpawn = false;
   int previewSpawnRadius = Config::Spawn::DEFAULT_RADIUS;
   if (map_ && brush_ && hasCursor_) {
     canDraw = brush_->canDrawWithSettings(*map_, anchor_, brushSettings_);
+    const Domain::Tile *existing = map_->getTile(anchor_);
     if (canDraw && brushSettings_ && brushSettings_->getAutoCreateSpawn() &&
+        existing != nullptr && !existing->hasSpawn() &&
         !Domain::hasCoveringSpawn(*map_, anchor_, Config::Spawn::MAX_RADIUS,
                                   brush_->isNpc())) {
       previewAutoSpawn = true;
@@ -91,25 +117,24 @@ void CreaturePreviewProvider::buildPreview() const {
     }
   }
 
-  // Build preview tiles
-  for (const auto &[dx, dy] : offsets) {
-    PreviewTileData tile(dx, dy, 0);
-    tile.creature_name = creatureName_;
-    if (brush_) {
-      tile.creature_outfit = brush_->getOutfit();
-    }
-    tile.creature_direction = effectiveDirection;
-    tile.is_invalid = !canDraw;
-    if (previewAutoSpawn) {
-      tile.has_spawn = true;
-      tile.spawn_radius = previewSpawnRadius;
-    }
-    tiles_.push_back(std::move(tile));
-    bounds_.expand(dx, dy, 0);
-    if (previewAutoSpawn) {
-      bounds_.expand(-previewSpawnRadius, -previewSpawnRadius, 0);
-      bounds_.expand(previewSpawnRadius, previewSpawnRadius, 0);
-    }
+  // Creature brush is always 1x1
+  PreviewTileData tile(0, 0, 0);
+  tile.creature_name = creatureName_;
+  if (brush_) {
+    tile.creature_outfit = brush_->getOutfit();
+    tile.creature_is_npc = brush_->isNpc();
+  }
+  tile.creature_direction = effectiveDirection;
+  tile.is_invalid = !canDraw;
+  if (previewAutoSpawn) {
+    tile.has_spawn = true;
+    tile.spawn_radius = previewSpawnRadius;
+  }
+  tiles_.push_back(std::move(tile));
+  bounds_.expand(0, 0, 0);
+  if (previewAutoSpawn) {
+    bounds_.expand(-previewSpawnRadius, -previewSpawnRadius, 0);
+    bounds_.expand(previewSpawnRadius, previewSpawnRadius, 0);
   }
 
   spdlog::debug("[CreaturePreviewProvider] Built preview with {} tiles",
@@ -119,7 +144,16 @@ void CreaturePreviewProvider::buildPreview() const {
 bool CreaturePreviewProvider::checkSettingsChanged() const {
   const uint8_t effectiveDirection =
       brush_ ? static_cast<uint8_t>(brush_->getVariation()) : direction_;
-  return effectiveDirection != lastDirection_;
+  if (effectiveDirection != lastDirection_) {
+    return true;
+  }
+  if (map_ && map_->getRevision() != lastMapRevision_) {
+    return true;
+  }
+  if (brushSettings_ && brushSettings_->getRevision() != lastSettingsRevision_) {
+    return true;
+  }
+  return false;
 }
 
 } // namespace MapEditor::Services::Preview

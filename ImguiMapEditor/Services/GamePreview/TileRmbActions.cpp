@@ -6,11 +6,10 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <string>
 
 namespace MapEditor::Services::GamePreview {
 namespace {
@@ -35,14 +34,6 @@ const Domain::ItemType* resolveItemType(
     if (!item) return nullptr;
     if (const auto* type = item->getType()) return type;
     return client_data ? client_data->getItemTypeByServerId(item->getServerId()) : nullptr;
-}
-
-std::string toLowerCopy(const std::string& text) {
-    std::string out = text;
-    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    return out;
 }
 
 bool isTopUseCandidate(const Domain::Item* item, const ClientDataService* client_data) {
@@ -96,7 +87,7 @@ RmbActionResult checkItemRmbAction(
 
     const auto* type = resolveItemType(item, client_data);
     if (type && !type->description.empty()) {
-        if (toLowerCopy(type->description).find("hole in the ceiling") != std::string::npos) {
+        if (Utils::containsInsensitive(type->description, "hole in the ceiling")) {
             if (target_pos.z > Config::Map::MIN_FLOOR) {
                 return {
                     RmbActionType::Teleport,

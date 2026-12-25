@@ -2,23 +2,12 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Position.h"
-#include <spdlog/spdlog.h>
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace IO {
-
-namespace {
-
-std::string toLower(const std::string& str) {
-    std::string result = str;
-    std::transform(result.begin(), result.end(), result.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return result;
-}
-
-} // anonymous namespace
 
 std::vector<std::unique_ptr<Domain::Item>> SecItemParser::parseItemList(
     ScriptReader& script,
@@ -114,7 +103,7 @@ std::unique_ptr<Domain::Item> SecItemParser::parseItem(
     // ContainerLiquidType, PoolLiquidType, AbsTeleportDestination,
     // Responsible, RemainingExpireTime, SavedExpireTime, RemainingUses
     while (script.token == TokenType::Identifier) {
-        std::string attr_name = toLower(script.getIdentifier());
+        std::string attr_name = Utils::toLowerAscii(script.getIdentifier());
         
         // Text attributes (String="...", Editor="...")
         if (attr_name == "string") {

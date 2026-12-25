@@ -1,7 +1,6 @@
 #include "MapFormatDetector.h"
 #include "IO/SidecarPathUtils.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
 #include <format>
 #include <pugixml.hpp>
 #include <system_error>
@@ -15,15 +14,6 @@ bool isRegularFile(const std::filesystem::path &p) {
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
 }
 
-std::string toLowerAscii(std::string_view input) {
-  std::string out;
-  out.reserve(input.size());
-  for (unsigned char ch : input) {
-    out.push_back(static_cast<char>(std::tolower(ch)));
-  }
-  return out;
-}
-
 std::string readXmlRootName(const std::filesystem::path &path) {
   if (!isRegularFile(path)) {
     return {};
@@ -35,7 +25,7 @@ std::string readXmlRootName(const std::filesystem::path &path) {
   const pugi::xml_node root = doc.first_child();
   for (pugi::xml_node n = root; n; n = n.next_sibling()) {
     if (n.type() == pugi::node_element) {
-      return toLowerAscii(n.name());
+      return Utils::toLowerAscii(n.name());
     }
   }
   return {};
@@ -53,7 +43,7 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
     }
   }
 
-  const std::string root_lower = toLowerAscii(input.detected_xml_root);
+  const std::string root_lower = Utils::toLowerAscii(input.detected_xml_root);
   if (root_lower == "monsters" || root_lower == "npcs") {
     return Domain::SpawnStorageMode::SplitMonsterNpc;
   }
@@ -64,9 +54,8 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
 
   if (!input.header_spawn_file.empty() &&
       isSafeSidecarPath(input.header_spawn_file)) {
-    const std::string fname_lower = toLowerAscii(input.header_spawn_file);
-    if (fname_lower.ends_with("-monster.xml") ||
-        fname_lower.ends_with("-npc.xml")) {
+    if (Utils::endsWithInsensitive(input.header_spawn_file, "-monster.xml") ||
+        Utils::endsWithInsensitive(input.header_spawn_file, "-npc.xml")) {
       return Domain::SpawnStorageMode::SplitMonsterNpc;
     }
     const std::string xml_root =

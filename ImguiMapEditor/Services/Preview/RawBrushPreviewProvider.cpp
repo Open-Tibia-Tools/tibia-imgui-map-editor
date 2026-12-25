@@ -27,9 +27,10 @@ struct KeptItem {
   const Domain::ItemType *type = nullptr;
 };
 
-std::optional<uint16_t>
-placedExplicitSubtype(const Domain::ItemType *type, uint16_t subtype) noexcept {
-  if (type && (type->isFluidContainer() || type->isSplash())) {
+std::optional<uint16_t> placedExplicitSubtype(
+    const std::optional<RawBrushPreviewProvider::PlacedItemTraits> &traits,
+    uint16_t subtype) noexcept {
+  if (traits && (traits->isFluidContainer || traits->isSplash)) {
     return subtype;
   }
   return std::nullopt;
@@ -39,18 +40,6 @@ void appendExistingItem(PreviewTileData &previewTile,
                         const Domain::Item &item) {
   const uint16_t sub = static_cast<uint16_t>(item.getSubtype());
   previewTile.addItem(item.getServerId(), sub, 0.0f, sub);
-}
-
-void copyCreatureToPreview(PreviewTileData &previewTile,
-                           const Domain::Creature *creature) {
-  if (!creature) {
-    return;
-  }
-  previewTile.creature_name = creature->name;
-  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
-    previewTile.creature_outfit = creature->outfit;
-  }
-  previewTile.creature_direction = static_cast<uint8_t>(creature->direction);
 }
 
 PreviewTileData buildSimulatedEraseTile(int dx, int dy,
@@ -91,23 +80,25 @@ PreviewTileData buildSimulatedEraseTile(int dx, int dy,
   return previewTile;
 }
 
-PreviewTileData buildSimulatedDrawTile(int dx, int dy,
-                                       const Domain::Tile *existing,
-                                       uint32_t itemId, uint16_t subtype,
-                                       const Domain::ItemType *type,
-                                       bool applyRawLikeSimone,
-                                       const ClientDataService *clientData,
-                                       std::vector<KeptItem> &keptItems) {
-  const auto placedSub = placedExplicitSubtype(type, subtype);
-  if (!existing || !type) {
+PreviewTileData buildSimulatedDrawTile(
+    int dx, int dy, const Domain::Tile *existing, uint32_t itemId,
+    uint16_t subtype,
+    const std::optional<RawBrushPreviewProvider::PlacedItemTraits> &traits,
+    bool applyRawLikeSimone, const ClientDataService *clientData,
+    std::vector<KeptItem> &keptItems) {
+  const auto placedSub = placedExplicitSubtype(traits, subtype);
+  if (!existing || !traits) {
     PreviewTileData previewTile(dx, dy, 0);
     previewTile.addItem(itemId, subtype, 0.0f, placedSub);
     return previewTile;
   }
 
-  if (type->isGround()) {
+  if (traits->isGround) {
     PreviewTileData previewTile(dx, dy, 0);
     previewTile.addItem(itemId, subtype, 0.0f, placedSub);
+    if (existing->hasGround()) {
+      previewTile.is_erase_preview = true;
+    }
     if (!existing->getItems().empty() || existing->hasCreature()) {
       for (const auto &item : existing->getItems()) {
         if (item) {
@@ -120,10 +111,10 @@ PreviewTileData buildSimulatedDrawTile(int dx, int dy,
     return previewTile;
   }
 
-  const int newLayer = classifyItemRenderLayer(type);
+  const int newLayer = traits->renderLayer();
   const bool newOnTop = (newLayer == 3);
   const bool newOnBottom = (newLayer == 1);
-  const int8_t newOrder = type->alwaysOnTopOrder();
+  const int8_t newOrder = traits->alwaysOnTopOrder;
 
   keptItems.clear();
   bool simoneReplacedAny = false;
@@ -195,18 +186,36 @@ PreviewTileData buildSimulatedDrawTile(int dx, int dy,
   }
   copyCreatureToPreview(previewTile, existing->getCreature());
   previewTile.replace_map_hooks = true;
+  if (simoneReplacedAny) {
+    previewTile.is_erase_preview = true;
+  }
   return previewTile;
 }
 
 } // namespace
 
+RawBrushPreviewProvider::PlacedItemTraits
+RawBrushPreviewProvider::PlacedItemTraits::fromItemType(
+    const Domain::ItemType &type) noexcept {
+  return {
+      .isGround = type.isGround(),
+      .isFluidContainer = type.isFluidContainer(),
+      .isSplash = type.isSplash(),
+      .isOnTop = type.isOnTop(),
+      .isOnBottom = type.isOnBottom(),
+      .alwaysOnTopOrder = type.alwaysOnTopOrder(),
+  };
+}
+
 RawBrushPreviewProvider::RawBrushPreviewProvider(
     uint32_t itemId, uint16_t subtype, const BrushSettingsService *brushSettings,
     const Domain::ChunkedMap *map,
     const ::MapEditor::Brushes::BrushRegistry *registry,
-    const ClientDataService *clientData)
+    const ClientDataService *clientData,
+    std::optional<PlacedItemTraits> fallbackTraits)
     : itemId_(itemId), subtype_(subtype), brushSettings_(brushSettings),
-      map_(map), registry_(registry), clientData_(clientData) {
+      map_(map), registry_(registry), clientData_(clientData),
+      fallbackTraits_(fallbackTraits) {
   buildPreview();
 }
 
@@ -224,10 +233,7 @@ bool RawBrushPreviewProvider::checkSettingsChanged() const {
   if (map_ && map_->getRevision() != cachedMapRevision_) {
     return true;
   }
-  if (!customPositions_.empty() || !brushSettings_) {
-    return false;
-  }
-  return brushSettings_->getBrushOffsets() != cachedOffsets_;
+  return false;
 }
 
 const std::vector<PreviewTileData> &RawBrushPreviewProvider::getTiles() const {
@@ -249,6 +255,18 @@ PreviewStyle RawBrushPreviewProvider::getStyle() const {
   return PreviewStyle::Ghost;
 }
 
+std::optional<RawBrushPreviewProvider::PlacedItemTraits>
+RawBrushPreviewProvider::resolvePlacedItemTraits() const noexcept {
+  if (clientData_) {
+    if (const auto *resolved =
+            clientData_->getItemTypeByServerId(static_cast<uint16_t>(itemId_))) {
+      return PlacedItemTraits::fromItemType(*resolved);
+    }
+    return std::nullopt;
+  }
+  return fallbackTraits_;
+}
+
 bool RawBrushPreviewProvider::isCursorDependent() const noexcept {
   if (!customPositions_.empty()) {
     return true;
@@ -256,7 +274,7 @@ bool RawBrushPreviewProvider::isCursorDependent() const noexcept {
   if (!map_ || itemId_ == 0) {
     return false;
   }
-  if (cachedOffsets_.size() <= kMaxSimulatedTiles) {
+  if (cachedOffsetCount_ <= kMaxSimulatedTiles) {
     return true;
   }
   if ((modifiers_ & Brushes::Modifiers::Ctrl) != 0u) {
@@ -268,11 +286,8 @@ bool RawBrushPreviewProvider::isCursorDependent() const noexcept {
   if (!altActive && !useLatchedAlt) {
     return false;
   }
-  const Domain::ItemType *type =
-      clientData_
-          ? clientData_->getItemTypeByServerId(static_cast<uint16_t>(itemId_))
-          : nullptr;
-  return type != nullptr && type->isGround();
+  const auto traits = resolvePlacedItemTraits();
+  return traits.has_value() && traits->isGround;
 }
 
 void RawBrushPreviewProvider::updateCursorPosition(
@@ -314,7 +329,7 @@ void RawBrushPreviewProvider::buildPreview() const {
   }
 
   if (itemId_ == 0) {
-    cachedOffsets_.clear();
+    cachedOffsetCount_ = 0;
     return;
   }
 
@@ -328,18 +343,14 @@ void RawBrushPreviewProvider::buildPreview() const {
     }
   }
 
-  // Cache actual offsets for change detection
-  cachedOffsets_ = offsets;
+  cachedOffsetCount_ = offsets.size();
 
   const bool isCtrlErase = (modifiers_ & Brushes::Modifiers::Ctrl) != 0;
   const bool altActive = (modifiers_ & Brushes::Modifiers::Alt) != 0;
   const bool useLatchedAlt =
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
-  const Domain::ItemType *type =
-      clientData_
-          ? clientData_->getItemTypeByServerId(static_cast<uint16_t>(itemId_))
-          : nullptr;
-  const bool isGroundItem = (type != nullptr && type->isGround());
+  const auto traits = resolvePlacedItemTraits();
+  const bool isGroundItem = traits.has_value() && traits->isGround;
   const bool filterAltGround =
       !isCtrlErase && map_ != nullptr && isGroundItem &&
       (altActive || useLatchedAlt);
@@ -360,9 +371,9 @@ void RawBrushPreviewProvider::buildPreview() const {
   const bool rawLikeSimone =
       brushSettings_ ? brushSettings_->getRawLikeSimone() : true;
   const bool applyRawLikeSimone =
-      !isCtrlErase && rawLikeSimone && !altActive &&
-      Brushes::RawBrush::isSimoneReplaceable(type);
-  const auto placedSub = placedExplicitSubtype(type, subtype_);
+      !isCtrlErase && rawLikeSimone && !altActive && traits.has_value() &&
+      traits->isSimoneReplaceable();
+  const auto placedSub = placedExplicitSubtype(traits, subtype_);
 
   std::vector<KeptItem> keptItems;
   if (withinSimulationCap && map_ != nullptr) {
@@ -401,9 +412,9 @@ void RawBrushPreviewProvider::buildPreview() const {
       }
     }
 
-    if (withinSimulationCap && map_ != nullptr && type != nullptr) {
+    if (withinSimulationCap && map_ != nullptr && traits.has_value()) {
       tiles_.push_back(buildSimulatedDrawTile(dx, dy, existing, itemId_,
-                                              subtype_, type,
+                                              subtype_, traits,
                                               applyRawLikeSimone, clientData_,
                                               keptItems));
     } else {

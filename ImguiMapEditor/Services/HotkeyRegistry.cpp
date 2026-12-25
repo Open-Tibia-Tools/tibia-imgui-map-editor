@@ -2,16 +2,23 @@
 #include "Domain/HotkeyActionIds.h"
 #include "IO/HotkeyTomlReader.h"
 #include "Services/StoragePaths.h"
+#include "Utils/PathUtf8.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#include <filesystem>
 #include <spdlog/spdlog.h>
 #include <sstream>
-#include <filesystem>
 #include <system_error>
-#include <bit>
 
 namespace MapEditor {
 namespace Services {
+
+namespace {
+
+constexpr int32_t kPrimaryMods =
+    GLFW_MOD_CONTROL | GLFW_MOD_SHIFT | GLFW_MOD_ALT | GLFW_MOD_SUPER;
+
+} // namespace
 
 void HotkeyRegistry::registerBinding(const Domain::HotkeyBinding& binding) {
     bindings_[binding.action_id] = binding;
@@ -23,28 +30,39 @@ const Domain::HotkeyBinding* HotkeyRegistry::findByAction(const std::string& act
 }
 
 const Domain::HotkeyBinding* HotkeyRegistry::findByKey(int32_t key, int32_t mods) const {
-    const Domain::HotkeyBinding* bestMatch = nullptr;
-    int maxModCount = -1;
+    const int32_t maskedMods = mods & kPrimaryMods;
 
-    for (const auto& [id, binding] : bindings_) {
-        // Check if this binding could match: same key and all required mods are pressed
-        if (binding.key == key && (mods & binding.mods) == binding.mods) {
-            // Select the most specific match (highest modifier count)
-            int modCount = std::popcount(static_cast<unsigned int>(binding.mods));
-            if (modCount > maxModCount ||
-                (modCount == maxModCount && bestMatch &&
-                 binding.action_id < bestMatch->action_id)) {
-                bestMatch = &binding;
-                maxModCount = modCount;
+    auto findExact = [this, key](int32_t targetMods) -> const Domain::HotkeyBinding* {
+        const Domain::HotkeyBinding* match = nullptr;
+        for (const auto& [id, binding] : bindings_) {
+            if (binding.key == key && (binding.mods & kPrimaryMods) == targetMods) {
+                if (!match || binding.action_id < match->action_id) {
+                    match = &binding;
+                }
             }
         }
+        return match;
+    };
+
+    if (const auto* exact = findExact(maskedMods)) {
+        return exact;
     }
-    return bestMatch;
+
+    // Targeted shifted-symbol allowance: '+' is Shift+'=' on US keyboards, so
+    // allow Shift+GLFW_KEY_EQUAL to match an unshifted '=' binding (e.g. '+' /
+    // Ctrl+'+') when no explicit Shift+Equal binding exists.
+    if (key == GLFW_KEY_EQUAL && (maskedMods & GLFW_MOD_SHIFT) != 0) {
+        return findExact(maskedMods & ~GLFW_MOD_SHIFT);
+    }
+
+    return nullptr;
 }
 
 bool HotkeyRegistry::hasConflict(int32_t key, int32_t mods, const std::string& exclude_action) const {
+    const int32_t maskedMods = mods & kPrimaryMods;
     for (const auto& [id, binding] : bindings_) {
-        if (id != exclude_action && binding.key == key && binding.mods == mods) {
+        if (id != exclude_action && binding.key == key &&
+            (binding.mods & kPrimaryMods) == maskedMods) {
             return true;
         }
     }
@@ -63,10 +81,12 @@ std::vector<const Domain::HotkeyBinding*> HotkeyRegistry::getBindingsByCategory(
 
 std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding) {
     std::ostringstream oss;
-    
-    if (binding.mods & GLFW_MOD_CONTROL) oss << "Ctrl+";
-    if (binding.mods & GLFW_MOD_SHIFT) oss << "Shift+";
-    if (binding.mods & GLFW_MOD_ALT) oss << "Alt+";
+
+    const int32_t maskedMods = binding.mods & kPrimaryMods;
+    if (maskedMods & GLFW_MOD_CONTROL) oss << "Ctrl+";
+    if (maskedMods & GLFW_MOD_SHIFT) oss << "Shift+";
+    if (maskedMods & GLFW_MOD_ALT) oss << "Alt+";
+    if (maskedMods & GLFW_MOD_SUPER) oss << "Super+";
     
     // Convert GLFW key to string
     if (binding.key >= GLFW_KEY_A && binding.key <= GLFW_KEY_Z) {
@@ -75,7 +95,7 @@ std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding)
         oss << static_cast<char>('0' + (binding.key - GLFW_KEY_0));
     } else if (binding.key >= GLFW_KEY_KP_0 && binding.key <= GLFW_KEY_KP_9) {
         oss << "Num" << static_cast<char>('0' + (binding.key - GLFW_KEY_KP_0));
-    } else if (binding.key >= GLFW_KEY_F1 && binding.key <= GLFW_KEY_F12) {
+    } else if (binding.key >= GLFW_KEY_F1 && binding.key <= GLFW_KEY_F25) {
         oss << 'F' << (binding.key - GLFW_KEY_F1 + 1);
     } else {
         switch (binding.key) {
@@ -83,11 +103,41 @@ std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding)
             case GLFW_KEY_MINUS: oss << "-"; break;
             case GLFW_KEY_LEFT_BRACKET: oss << "["; break;
             case GLFW_KEY_RIGHT_BRACKET: oss << "]"; break;
+            case GLFW_KEY_APOSTROPHE: oss << "'"; break;
+            case GLFW_KEY_COMMA: oss << ","; break;
+            case GLFW_KEY_PERIOD: oss << "."; break;
+            case GLFW_KEY_SLASH: oss << "/"; break;
+            case GLFW_KEY_SEMICOLON: oss << ";"; break;
+            case GLFW_KEY_BACKSLASH: oss << "\\"; break;
+            case GLFW_KEY_GRAVE_ACCENT: oss << "`"; break;
             case GLFW_KEY_SPACE: oss << "Space"; break;
-            case GLFW_KEY_PAGE_UP: oss << "PgUp"; break;
-            case GLFW_KEY_PAGE_DOWN: oss << "PgDn"; break;
+            case GLFW_KEY_TAB: oss << "Tab"; break;
+            case GLFW_KEY_ENTER: oss << "Enter"; break;
+            case GLFW_KEY_BACKSPACE: oss << "Backspace"; break;
+            case GLFW_KEY_INSERT: oss << "Insert"; break;
             case GLFW_KEY_DELETE: oss << "Del"; break;
             case GLFW_KEY_ESCAPE: oss << "Esc"; break;
+            case GLFW_KEY_HOME: oss << "Home"; break;
+            case GLFW_KEY_END: oss << "End"; break;
+            case GLFW_KEY_PAGE_UP: oss << "PgUp"; break;
+            case GLFW_KEY_PAGE_DOWN: oss << "PgDn"; break;
+            case GLFW_KEY_UP: oss << "Up"; break;
+            case GLFW_KEY_DOWN: oss << "Down"; break;
+            case GLFW_KEY_LEFT: oss << "Left"; break;
+            case GLFW_KEY_RIGHT: oss << "Right"; break;
+            case GLFW_KEY_CAPS_LOCK: oss << "CapsLock"; break;
+            case GLFW_KEY_SCROLL_LOCK: oss << "ScrollLock"; break;
+            case GLFW_KEY_NUM_LOCK: oss << "NumLock"; break;
+            case GLFW_KEY_PRINT_SCREEN: oss << "PrintScreen"; break;
+            case GLFW_KEY_PAUSE: oss << "Pause"; break;
+            case GLFW_KEY_KP_DECIMAL: oss << "Num."; break;
+            case GLFW_KEY_KP_DIVIDE: oss << "Num/"; break;
+            case GLFW_KEY_KP_MULTIPLY: oss << "Num*"; break;
+            case GLFW_KEY_KP_SUBTRACT: oss << "Num-"; break;
+            case GLFW_KEY_KP_ADD: oss << "Num+"; break;
+            case GLFW_KEY_KP_ENTER: oss << "NumEnter"; break;
+            case GLFW_KEY_KP_EQUAL: oss << "Num="; break;
+            case GLFW_KEY_MENU: oss << "Menu"; break;
             default: oss << "?"; break;
         }
     }
@@ -96,11 +146,6 @@ std::string HotkeyRegistry::formatShortcut(const Domain::HotkeyBinding& binding)
 }
 
 namespace {
-
-void stripRetiredBindings(Domain::HotkeyBindingMap &bindings) {
-    bindings.erase("BRUSH_REFRESH_CURRENT");
-    bindings.erase("BRUSH_RESTORE_LAST");
-}
 
 void mergeMissingBindings(HotkeyRegistry &registry,
                           const HotkeyRegistry &defaults) {
@@ -112,6 +157,21 @@ void mergeMissingBindings(HotkeyRegistry &registry,
 }
 
 } // namespace
+
+void HotkeyRegistry::migrateLegacyBindings(Domain::HotkeyBindingMap& bindings) {
+    std::erase_if(bindings, [](const auto& entry) {
+        const std::string& id = entry.first;
+        return id == "BRUSH_REFRESH_CURRENT" ||
+               id == "BRUSH_RESTORE_LAST" ||
+               id.starts_with("BRUSH_SLOT_") ||
+               id.starts_with("BRUSH_STORE_SLOT_");
+    });
+    if (const auto it = bindings.find(Domain::Actions::SHOW_SHADE);
+        it != bindings.end() && !it->second.is_mouse &&
+        it->second.key == GLFW_KEY_Q && (it->second.mods & kPrimaryMods) == 0) {
+        it->second.key = GLFW_KEY_F9;
+    }
+}
 
 HotkeyRegistry HotkeyRegistry::createDefaults() {
     HotkeyRegistry registry;
@@ -167,8 +227,6 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({FLOOR_DOWN, GLFW_KEY_PAGE_DOWN, 0, "navigation"});
 
     // Brush actions
-    // BRUSH_REFRESH_CURRENT (Ctrl+Space) intentionally removed per user feedback
-    // BRUSH_RESTORE_LAST (Q) intentionally removed per user feedback
     registry.registerBinding({BRUSH_TOGGLE_SELECTION_TOOL, GLFW_KEY_SPACE, 0, "brush"});
     registry.registerBinding({BRUSH_VARIATION_PREV, GLFW_KEY_Z, 0, "brush"});
     registry.registerBinding({BRUSH_VARIATION_NEXT, GLFW_KEY_X, 0, "brush"});
@@ -179,24 +237,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({BRUSH_SIZE_INC_ALT, GLFW_KEY_EQUAL, 0, "brush"});
     registry.registerBinding({BRUSH_SIZE_DEC_ALT, GLFW_KEY_MINUS, 0, "brush"});
 
-    for (int slot = 0; slot < 10; ++slot) {
-        const auto slot_suffix = std::to_string(slot);
-        registry.registerBinding({
-            "BRUSH_SLOT_" + slot_suffix,
-            GLFW_KEY_0 + slot,
-            0,
-            "brush",
-        });
-        registry.registerBinding({
-            "BRUSH_STORE_SLOT_" + slot_suffix,
-            GLFW_KEY_0 + slot,
-            GLFW_MOD_CONTROL,
-            "brush",
-        });
-    }
-
     // Selection
-    // SELECT_ALL intentionally removed per user feedback
     registry.registerBinding({DESELECT, GLFW_KEY_ESCAPE, 0, "selection"});
 
     // Search
@@ -207,7 +248,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({EDIT_TOWNS, GLFW_KEY_T, GLFW_MOD_CONTROL, "map"});
     registry.registerBinding({MAP_PROPERTIES, GLFW_KEY_P, GLFW_MOD_CONTROL, "map"});
 
-    // Palette switching & Phase 2.0 overlays
+    // Palette switching & overlays
     registry.registerBinding({PALETTE_HOUSE, GLFW_KEY_H, 0, "palette"});
     registry.registerBinding({PALETTE_WAYPOINT, GLFW_KEY_W, 0, "palette"});
     registry.registerBinding({PALETTE_TOWN, GLFW_KEY_T, 0, "palette"});
@@ -226,7 +267,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!user_path.empty() && std::filesystem::exists(user_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(user_path, registry.bindings_)) {
-            stripRetiredBindings(registry.bindings_);
+            migrateLegacyBindings(registry.bindings_);
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -238,7 +279,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
     if (!bundled_path.empty() && std::filesystem::exists(bundled_path, ec) && !ec) {
         HotkeyRegistry registry;
         if (IO::HotkeyTomlReader::load(bundled_path, registry.bindings_)) {
-            stripRetiredBindings(registry.bindings_);
+            migrateLegacyBindings(registry.bindings_);
             mergeMissingBindings(registry, createDefaults());
             return registry;
         }
@@ -256,10 +297,11 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults() {
 HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::string>& data_paths) {
     std::error_code ec;
     for (const auto& path : data_paths) {
-        if (std::filesystem::exists(path, ec) && !ec) {
+        const auto fs_path = Utils::toUtf8Path(path);
+        if (std::filesystem::exists(fs_path, ec) && !ec) {
             HotkeyRegistry registry;
-            if (IO::HotkeyTomlReader::load(path, registry.bindings_)) {
-                stripRetiredBindings(registry.bindings_);
+            if (IO::HotkeyTomlReader::load(fs_path, registry.bindings_)) {
+                migrateLegacyBindings(registry.bindings_);
                 mergeMissingBindings(registry, createDefaults());
                 return registry;
             }
@@ -271,7 +313,7 @@ HotkeyRegistry HotkeyRegistry::loadOrCreateDefaults(const std::vector<std::strin
     HotkeyRegistry defaults = createDefaults();
 
     for (const auto& path : data_paths) {
-        std::filesystem::path fs_path(path);
+        const auto fs_path = Utils::toUtf8Path(path);
         const auto parent = fs_path.parent_path();
         if (parent.empty() || (std::filesystem::exists(parent, ec) && !ec)) {
             IO::HotkeyTomlReader::save(fs_path, defaults.bindings_);

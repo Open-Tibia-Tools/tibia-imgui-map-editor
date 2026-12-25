@@ -14,6 +14,7 @@ public:
     static std::filesystem::path getHotkeysTomlPath();
     static std::filesystem::path getImGuiIniPath();
     static std::filesystem::path getBundledDataDir();
+    static std::filesystem::path findBundledShadersDir();
     static std::filesystem::path findBundledTemplatesToml();
     static std::filesystem::path findBundledHotkeysToml();
     static std::filesystem::path findBundledMenuBarToml();

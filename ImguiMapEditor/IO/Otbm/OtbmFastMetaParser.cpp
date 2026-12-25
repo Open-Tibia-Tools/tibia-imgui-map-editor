@@ -3,6 +3,7 @@
 #include "Domain/Tile.h"
 #include "IO/Otbm/OtbmFastOpaqueParser.h"
 #include "IO/SidecarPathUtils.h"
+#include "Utils/AsciiStringUtils.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -104,7 +105,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
                                              std::to_string(y) + ":" +
                                              std::to_string(z));
     } else {
-      const std::string key = toLowerAscii(name);
+      const std::string key = Utils::toLowerAscii(name);
       if (!seen_lower.insert(key).second) {
         appendOtbmWarning(result.warnings,
                           "Duplicate waypoint '" + name +

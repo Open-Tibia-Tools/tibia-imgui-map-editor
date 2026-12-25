@@ -4,9 +4,10 @@
 #include "IO/OtfiReader.h"
 #include "IO/Protobuf/AppearancesCodec.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
-#include <cctype>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -41,12 +42,6 @@ DatProbeSummary probeDatConsensus(const std::filesystem::path &dat_path, uint32_
 
 namespace {
 
-[[nodiscard]] std::string toLowerCopy(std::string_view s) {
-  std::string out(s);
-  for (char &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return out;
-}
-
 [[nodiscard]] bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
   return !p.empty() && std::filesystem::is_regular_file(p, ec);
@@ -61,7 +56,7 @@ namespace {
 }
 
 [[nodiscard]] bool isJsonFileName(std::string_view raw) {
-  return !raw.empty() && toLowerCopy(std::filesystem::path(raw).extension().string()) == ".json";
+  return !raw.empty() && Utils::equalsInsensitive(Utils::fromUtf8Path(Utils::toUtf8Path(raw).extension()), ".json");
 }
 
 [[nodiscard]] std::filesystem::path resolveSinglePath(const std::filesystem::path &base_dir, std::string_view cand) {
@@ -90,28 +85,30 @@ namespace {
                                              const std::filesystem::path &base_dir) {
   std::error_code ec;
   if (auto rel = std::filesystem::relative(file, base_dir, ec); !ec && !rel.empty()) {
-    std::string s = rel.generic_string();
+    std::string s = Utils::toGenericUtf8Path(rel);
     if (!s.starts_with("..") && s != ".") return s;
   }
-  return file.lexically_normal().make_preferred().string();
+  return Utils::fromUtf8Path(file.lexically_normal().make_preferred());
 }
 
 [[nodiscard]] std::optional<uint32_t> readU32FromFile(const std::filesystem::path &path,
                                                       std::vector<std::string> &warnings) {
   std::ifstream file(path, std::ios::binary);
-  if (!file) { warnings.push_back("Could not open file: " + path.string()); return std::nullopt; }
+  if (!file) { warnings.push_back("Could not open file: " + Utils::fromUtf8Path(path)); return std::nullopt; }
   uint32_t val = 0;
   if (!file.read(reinterpret_cast<char *>(&val), 4)) {
-    warnings.push_back("Could not read header from: " + path.string());
+    warnings.push_back("Could not read header from: " + Utils::fromUtf8Path(path));
     return std::nullopt;
   }
   return val;
 }
 
 [[nodiscard]] bool looksLikeProtobufHint(std::string_view meta, std::string_view spr) {
-  const std::string m = toLowerCopy(meta), s = toLowerCopy(spr);
-  return m.find("catalog-content") != std::string::npos || m.find("appearances") != std::string::npos ||
-         m.ends_with(".json") || s.find("catalog-content") != std::string::npos || s.ends_with(".json");
+  return Utils::containsInsensitive(meta, "catalog-content") ||
+         Utils::containsInsensitive(meta, "appearances") ||
+         Utils::endsWithInsensitive(meta, ".json") ||
+         Utils::containsInsensitive(spr, "catalog-content") ||
+         Utils::endsWithInsensitive(spr, ".json");
 }
 
 [[nodiscard]] std::vector<std::filesystem::path>
@@ -119,10 +116,10 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   std::vector<std::filesystem::path> files;
   std::error_code ec;
   for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
-    if (e.is_regular_file(ec) && toLowerCopy(e.path().extension().string()) == lower_ext) files.push_back(e.path());
+    if (e.is_regular_file(ec) && Utils::equalsInsensitive(Utils::fromUtf8Path(e.path().extension()), lower_ext)) files.push_back(e.path());
   }
   std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
-    return toLowerCopy(a.filename().string()) < toLowerCopy(b.filename().string());
+    return Utils::compareInsensitive(Utils::fromUtf8Path(a.filename()), Utils::fromUtf8Path(b.filename())) < 0;
   });
   return files;
 }
@@ -130,7 +127,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
 [[nodiscard]] std::filesystem::path findFileIgnoreCase(const std::filesystem::path &dir, std::string_view lower_name) {
   std::error_code ec;
   for (const auto &e : std::filesystem::directory_iterator(dir, ec)) {
-    if (e.is_regular_file(ec) && toLowerCopy(e.path().filename().string()) == lower_name) return e.path();
+    if (e.is_regular_file(ec) && Utils::equalsInsensitive(Utils::fromUtf8Path(e.path().filename()), lower_name)) return e.path();
   }
   return {};
 }
@@ -140,7 +137,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   if (otfi_path.empty()) return std::nullopt;
   auto parsed = IO::OtfiReader::loadFromFile(otfi_path);
   if (parsed) out.otfi_file_name = toRelativeOrString(otfi_path, client_path);
-  else out.base.warnings.push_back("Found OTFI file '" + otfi_path.filename().string() + "' but failed to parse it.");
+  else out.base.warnings.push_back("Found OTFI file '" + Utils::fromUtf8Path(otfi_path.filename()) + "' but failed to parse it.");
   return parsed;
 }
 
@@ -151,7 +148,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   if (!metadata_file.empty() && !isJsonFileName(metadata_file)) {
     if (auto meta = resolveSinglePath(client_path, metadata_file); !meta.empty()) {
       const auto sib = IO::OtfiReader::resolveSiblingPath(meta);
-      return isRegularFile(sib) ? sib : findFileIgnoreCase(meta.parent_path(), toLowerCopy(sib.filename().string()));
+      return isRegularFile(sib) ? sib : findFileIgnoreCase(meta.parent_path(), Utils::fromUtf8Path(sib.filename()));
     }
   }
   return {};
@@ -167,7 +164,7 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
   std::error_code ec;
   for (const auto &e : std::filesystem::directory_iterator(catalog_dir, ec)) {
     if (!e.is_regular_file(ec)) continue;
-    const std::string fn = toLowerCopy(e.path().filename().string());
+    const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(e.path().filename()));
     if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) return e.path();
   }
   return {};
@@ -178,8 +175,8 @@ listFilesByExtension(const std::filesystem::path &dir, std::string_view lower_ex
     const std::optional<uint32_t> &matched_version) {
   std::string dir_name;
   if (matched_data_dir && !matched_data_dir->empty()) {
-    std::filesystem::path p(*matched_data_dir);
-    dir_name = (p.has_parent_path() && p.parent_path().filename() == "data") ? p.filename().string() : *matched_data_dir;
+    std::filesystem::path p = Utils::toUtf8Path(*matched_data_dir);
+    dir_name = (p.has_parent_path() && p.parent_path().filename() == "data") ? Utils::fromUtf8Path(p.filename()) : *matched_data_dir;
   } else if (matched_version && *matched_version > 0u) {
     dir_name = std::to_string(*matched_version);
   }
@@ -197,11 +194,11 @@ void detectCompanionItemFiles(const std::filesystem::path &client_path, const st
         ? std::initializer_list<std::string_view>{"items.srv", "items.otb", "items/items.srv", "items/items.otb"}
         : std::initializer_list<std::string_view>{"items.otb", "items.srv", "items/items.otb", "items/items.srv"};
     if (auto local = resolveCandidate(client_path, db_names); !local.empty()) {
-      out.items_db_path = local.lexically_normal().make_preferred().string();
+      out.items_db_path = Utils::fromUtf8Path(local.lexically_normal().make_preferred());
       out.items_db_origin = AssetSourceOrigin::ClientFolder;
     } else if (!bundled_dir.empty()) {
       if (auto b = resolveCandidate(bundled_dir, db_names); !b.empty()) {
-        out.items_db_path = b.lexically_normal().make_preferred().string();
+        out.items_db_path = Utils::fromUtf8Path(b.lexically_normal().make_preferred());
         out.items_db_origin = AssetSourceOrigin::BundledData;
       }
     }
@@ -209,7 +206,7 @@ void detectCompanionItemFiles(const std::filesystem::path &client_path, const st
   // items.xml is always resolved strictly from bundled Data Directory unless explicitly overridden by user.
   if (!bundled_dir.empty()) {
     if (auto b = resolveCandidate(bundled_dir, {"items/items.xml", "items.xml"}); !b.empty()) {
-      out.items_xml_path = b.lexically_normal().make_preferred().string();
+      out.items_xml_path = Utils::fromUtf8Path(b.lexically_normal().make_preferred());
       out.items_xml_origin = AssetSourceOrigin::BundledData;
     }
   }
@@ -317,7 +314,7 @@ void reconcileOtfiMetadata(const IO::OtfiMetadata &otfi, DetailedAssetDetection 
 
 [[nodiscard]] std::filesystem::path findMatchingStem(
     const std::vector<std::filesystem::path> &files, std::string_view lower_stem) {
-  for (const auto &f : files) if (toLowerCopy(f.stem().string()) == lower_stem) return f;
+  for (const auto &f : files) if (Utils::equalsInsensitive(Utils::fromUtf8Path(f.stem()), lower_stem)) return f;
   return files.size() == 1u ? files.front() : std::filesystem::path{};
 }
 
@@ -338,20 +335,20 @@ void discoverLegacyDatSprPair(const std::filesystem::path &client_path, const st
   if (dat_cand.empty() && spr_cand.empty()) {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> pairs;
     for (const auto &d : dats) {
-      const std::string stem = toLowerCopy(d.stem().string());
-      for (const auto &s : sprs) if (toLowerCopy(s.stem().string()) == stem) { pairs.emplace_back(d, s); break; }
+      const std::string stem = Utils::fromUtf8Path(d.stem());
+      for (const auto &s : sprs) if (Utils::equalsInsensitive(Utils::fromUtf8Path(s.stem()), stem)) { pairs.emplace_back(d, s); break; }
     }
     if (!pairs.empty()) {
       std::tie(dat_cand, spr_cand) = pairs.front();
       if (pairs.size() > 1u)
         warnings.push_back(std::format("Multiple .dat/.spr pairs found; selected '{}' / '{}'.",
-                                       dat_cand.filename().string(), spr_cand.filename().string()));
+                                       Utils::fromUtf8Path(dat_cand.filename()), Utils::fromUtf8Path(spr_cand.filename())));
     } else {
       if (dats.size() == 1u) dat_cand = dats.front();
       if (sprs.size() == 1u) spr_cand = sprs.front();
     }
-  } else if (dat_cand.empty()) dat_cand = findMatchingStem(dats, toLowerCopy(spr_cand.stem().string()));
-  else spr_cand = findMatchingStem(sprs, toLowerCopy(dat_cand.stem().string()));
+  } else if (dat_cand.empty()) dat_cand = findMatchingStem(dats, Utils::fromUtf8Path(spr_cand.stem()));
+  else spr_cand = findMatchingStem(sprs, Utils::fromUtf8Path(dat_cand.stem()));
 }
 
 } // namespace
@@ -385,7 +382,7 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
   DetailedAssetDetection out;
   std::error_code ec;
   if (client_path.empty() || !std::filesystem::exists(client_path, ec)) {
-    out.fatal_error = "Client path does not exist: " + client_path.string();
+    out.fatal_error = "Client path does not exist: " + Utils::fromUtf8Path(client_path);
     out.base.warnings.push_back(out.fatal_error);
     return out;
   }
@@ -409,18 +406,18 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
                            dat_cand, spr_cand, out.base.warnings);
   if (!otfi_meta && !dat_cand.empty()) {
     const auto sib = IO::OtfiReader::resolveSiblingPath(dat_cand);
-    otfi_meta = tryLoadOtfi(isRegularFile(sib) ? sib : findFileIgnoreCase(dat_cand.parent_path(), toLowerCopy(sib.filename().string())),
+    otfi_meta = tryLoadOtfi(isRegularFile(sib) ? sib : findFileIgnoreCase(dat_cand.parent_path(), Utils::fromUtf8Path(sib.filename())),
                             client_path, out);
   }
 
   if (!dat_cand.empty()) {
     out.base.metadata_file_name = toRelativeOrString(dat_cand, client_path);
     out.base.dat_signature = readU32FromFile(dat_cand, out.base.warnings);
-  } else out.base.warnings.push_back("DAT file not found in: " + client_path.string());
+  } else out.base.warnings.push_back("DAT file not found in: " + Utils::fromUtf8Path(client_path));
   if (!spr_cand.empty()) {
     out.base.sprites_file_name = toRelativeOrString(spr_cand, client_path);
     out.base.spr_signature = readU32FromFile(spr_cand, out.base.warnings);
-  } else out.base.warnings.push_back("SPR file not found in: " + client_path.string());
+  } else out.base.warnings.push_back("SPR file not found in: " + Utils::fromUtf8Path(client_path));
 
   // 4. Explicit Tibia 11 'ENC3' encrypted archive check
   if ((out.base.dat_signature && *out.base.dat_signature == kEnc3Magic) ||

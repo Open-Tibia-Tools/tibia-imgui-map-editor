@@ -1,8 +1,9 @@
 #pragma once
 
-#include <string>
-#include <fstream>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <vector>
 
 namespace MapEditor {
@@ -35,9 +36,10 @@ public:
 
     /**
      * Open a script file for reading
-     * @param filename Path to the script file
+     * @param path Path to the script file
      * @return true if successful
      */
+    bool open(const std::filesystem::path& path);
     bool open(const std::string& filename);
 
     /**

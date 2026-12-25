@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Brushes/Core/IBrush.h"
+#include "IO/XmlUtils.h"
 #include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -226,19 +228,14 @@ parsePreviewDescriptor(const pugi::xml_node &node) {
 }
 
 inline bool isCollectionSourceFile(const std::filesystem::path &sourceFile) {
-  std::string filename = sourceFile.filename().string();
-  std::transform(filename.begin(), filename.end(), filename.begin(),
-                 [](char ch) { return Utils::toLowerAsciiChar(ch); });
-  if (filename.find("collection") != std::string::npos) {
+  if (Utils::containsInsensitive(
+          Utils::toGenericUtf8Path(sourceFile.filename()), "collection")) {
     return true;
   }
 
-  std::string normalizedPath = sourceFile.generic_string();
-  std::transform(normalizedPath.begin(), normalizedPath.end(),
-                 normalizedPath.begin(),
-                 [](char ch) { return Utils::toLowerAsciiChar(ch); });
-  return normalizedPath.find("/collections/") != std::string::npos ||
-         normalizedPath.starts_with("collections/");
+  const std::string normalizedPath = Utils::toGenericUtf8Path(sourceFile);
+  return Utils::containsInsensitive(normalizedPath, "/collections/") ||
+         Utils::startsWithInsensitive(normalizedPath, "collections/");
 }
 
 inline void markBrushMetadata(Brushes::IBrush &brush,

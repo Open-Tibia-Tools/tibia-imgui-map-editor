@@ -1,9 +1,9 @@
 #pragma once
 
+#include "Utils/PathUtf8.h"
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <utility>
 
 namespace MapEditor::IO {
 
@@ -21,34 +21,27 @@ namespace Detail {
 
 /**
  * Convert a UTF-8 byte string into std::filesystem::path without using
- * the platform narrow code page (avoids ACP failures on Windows).
+ * the platform narrow code page (delegates to Utils/PathUtf8.h).
  */
 [[nodiscard]] inline std::filesystem::path toUtf8Path(std::string_view utf8) {
-    if (utf8.empty()) {
-        return {};
-    }
-    return std::filesystem::path(
-        std::u8string_view(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+    return Utils::toUtf8Path(utf8);
 }
 
 /**
- * Convert std::filesystem::path into a UTF-8 std::string.
+ * Convert std::filesystem::path into a UTF-8 std::string (delegates to Utils/PathUtf8.h).
  */
 [[nodiscard]] inline std::string fromUtf8Path(const std::filesystem::path& path) {
-    const std::u8string u8 = path.u8string();
-    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+    return Utils::fromUtf8Path(path);
 }
 
 /**
- * Append a UTF-8 suffix directly to a path without narrow-codepage transcoding.
+ * Append a UTF-8 suffix directly to a path (delegates to Utils/PathUtf8.h).
  */
 [[nodiscard]] inline std::filesystem::path appendUtf8Suffix(
     const std::filesystem::path& path,
     std::string_view suffix
 ) {
-    std::u8string u8 = path.u8string();
-    u8.append(reinterpret_cast<const char8_t*>(suffix.data()), suffix.size());
-    return std::filesystem::path(std::move(u8));
+    return Utils::appendUtf8Suffix(path, suffix);
 }
 
 /**

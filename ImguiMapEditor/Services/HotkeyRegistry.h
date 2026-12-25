@@ -84,6 +84,11 @@ public:
     static bool saveToUserConfig(const Domain::HotkeyBindingMap& bindings);
     
     /**
+     * Strip retired bindings and migrate legacy default key assignments.
+     */
+    static void migrateLegacyBindings(Domain::HotkeyBindingMap& bindings);
+
+    /**
      * Format a binding as display string (e.g., "Ctrl+S").
      */
     static std::string formatShortcut(const Domain::HotkeyBinding& binding);

@@ -5,6 +5,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
+#include "PreviewInternalHelpers.h"
 #include "Services/BrushSettingsService.h"
 #include "Utils/HashUtils.h"
 #include <random>
@@ -13,7 +14,6 @@ namespace MapEditor::Services::Preview {
 
 namespace {
 
-constexpr uint32_t kEraseFootprintTint = 0x50FF4444u;
 constexpr uint32_t kEraseDoomedTint = 0x90FF3333u;
 constexpr uint32_t kEraseProtectedTint = 0x35888888u;
 
@@ -67,7 +67,7 @@ bool DoodadBrushPreviewProvider::checkSettingsChanged() const {
     return false;
   }
 
-  return brushSettings_->getBrushOffsets() != cachedOffsets_;
+  return brushSettings_->getRevision() != cachedSettingsRevision_;
 }
 
 const std::vector<PreviewTileData> &DoodadBrushPreviewProvider::getTiles() const {
@@ -193,10 +193,10 @@ void DoodadBrushPreviewProvider::buildErasePreview() const {
       } else if (hasProtectedOrUnmatched) {
         previewTile.zone_color = kEraseProtectedTint;
       } else {
-        previewTile.zone_color = kEraseFootprintTint;
+        previewTile.zone_color = kCtrlEraseFootprintColor;
       }
     } else {
-      previewTile.zone_color = kEraseFootprintTint;
+      previewTile.zone_color = kCtrlEraseFootprintColor;
     }
     tiles_.push_back(std::move(previewTile));
   }
@@ -245,8 +245,7 @@ void DoodadBrushPreviewProvider::buildPreview() const {
 
   bounds_ = PreviewBounds();
   needsRegen_ = false;
-  cachedOffsets_ = brushSettings_ ? brushSettings_->getBrushOffsets()
-                                  : std::vector<std::pair<int, int>>{{0, 0}};
+  cachedSettingsRevision_ = brushSettings_ ? brushSettings_->getRevision() : 0u;
   for (const auto &tile : tiles_) {
     bounds_.expand(tile.relativePosition);
   }

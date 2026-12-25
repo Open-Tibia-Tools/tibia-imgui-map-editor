@@ -1,5 +1,6 @@
 #include "DatReaderBase.h"
-#include "../Flags/CanonicalFlags.h"
+#include "IO/Flags/CanonicalFlags.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <array>
@@ -14,15 +15,16 @@ using namespace CanonicalFlags;
 DatResult DatReaderBase::read(const std::filesystem::path& path, uint32_t expected_signature) {
     DatResult result;
 
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     BinaryReader reader(path);
     if (!reader.isOpen()) {
-        result.error = "Failed to open DAT file: " + path.string();
+        result.error = "Failed to open DAT file: " + path_utf8;
         return result;
     }
 
     result.signature = reader.readU32();
     if (!reader.good()) {
-        result.error = "Failed to read DAT signature: " + path.string();
+        result.error = "Failed to read DAT signature: " + path_utf8;
         return result;
     }
 
@@ -38,7 +40,7 @@ DatResult DatReaderBase::read(const std::filesystem::path& path, uint32_t expect
     result.max_effect_id = reader.readU16();
     result.max_missile_id = reader.readU16();
     if (!reader.good()) {
-        result.error = "Failed to read DAT header counts: " + path.string();
+        result.error = "Failed to read DAT header counts: " + path_utf8;
         return result;
     }
 

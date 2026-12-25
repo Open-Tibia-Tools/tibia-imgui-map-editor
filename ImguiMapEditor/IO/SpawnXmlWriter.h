@@ -3,6 +3,7 @@
 #include "IO/SpawnXmlReader.h"
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace MapEditor::IO {
 
@@ -17,13 +18,15 @@ public:
      * @param map Map containing spawn data
      * @param filter Which spawn kind/format to write
      * @param error_out Optional output error message on failure
+     * @param warnings_out Optional output list for non-fatal write warnings
      * @return true on success
      */
     static bool write(
         const std::filesystem::path& path,
         const Domain::ChunkedMap& map,
         SpawnKindFilter filter = SpawnKindFilter::All,
-        std::string* error_out = nullptr
+        std::string* error_out = nullptr,
+        std::vector<std::string>* warnings_out = nullptr
     );
 
 private:

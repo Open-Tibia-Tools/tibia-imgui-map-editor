@@ -1,5 +1,6 @@
 #include "ProtobufSpriteStore.h"
 #include "CipBmpLzma.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <cstring>
@@ -11,8 +12,7 @@ namespace MapEditor::IO {
 namespace {
 
 std::filesystem::path utf8ToPath(std::string_view utf8) {
-    return std::filesystem::path(std::u8string_view(
-        reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+    return Utils::toUtf8Path(utf8);
 }
 
 } // namespace

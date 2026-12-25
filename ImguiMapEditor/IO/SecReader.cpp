@@ -1,11 +1,13 @@
 #include "SecReader.h"
-#include "Sec/SecTileParser.h"
-#include "ScriptReader.h"
 #include "Domain/ItemDefinitionStore.h"
-#include <spdlog/spdlog.h>
+#include "ScriptReader.h"
+#include "Sec/SecTileParser.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
+#include <spdlog/spdlog.h>
+#include <system_error>
 #include <vector>
-#include <cstdio>
 
 namespace MapEditor {
 namespace IO {
@@ -32,8 +34,10 @@ SecResult SecReader::read(
         return result;
     }
     
-    if (!std::filesystem::exists(directory) || !std::filesystem::is_directory(directory)) {
-        result.error = "Directory does not exist: " + directory.string();
+    std::error_code ec;
+    if (!std::filesystem::exists(directory, ec) || ec ||
+        !std::filesystem::is_directory(directory, ec) || ec) {
+        result.error = "Directory does not exist: " + Utils::fromUtf8Path(directory);
         return result;
     }
     
@@ -42,18 +46,19 @@ SecResult SecReader::read(
     // Collect all .sec files
     std::vector<SectorFile> sector_files;
     
-    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
-        if (!entry.is_regular_file()) continue;
+    for (std::filesystem::directory_iterator it(directory, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code entry_ec;
+        if (!it->is_regular_file(entry_ec) || entry_ec) continue;
         
-        auto ext = entry.path().extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(), 
-            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        
-        if (ext != ".sec") continue;
+        if (!Utils::equalsIgnoreCaseAscii(
+                Utils::fromUtf8Path(it->path().extension()), ".sec")) {
+            continue;
+        }
         
         int x, y, z;
-        if (parseFilename(entry.path().filename().string(), x, y, z)) {
-            sector_files.push_back({entry.path(), x, y, z});
+        if (parseFilename(Utils::fromUtf8Path(it->path().filename()), x, y, z)) {
+            sector_files.push_back({it->path(), x, y, z});
             
             // Update bounds
             result.sector_x_min = std::min(result.sector_x_min, x);
@@ -118,22 +123,25 @@ SecResult SecReader::read(
 SecResult SecReader::scanBounds(const std::filesystem::path& directory) {
     SecResult result;
     
-    if (!std::filesystem::exists(directory) || !std::filesystem::is_directory(directory)) {
+    std::error_code ec;
+    if (!std::filesystem::exists(directory, ec) || ec ||
+        !std::filesystem::is_directory(directory, ec) || ec) {
         result.error = "Directory does not exist";
         return result;
     }
     
-    for (const auto& entry : std::filesystem::directory_iterator(directory)) {
-        if (!entry.is_regular_file()) continue;
+    for (std::filesystem::directory_iterator it(directory, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code entry_ec;
+        if (!it->is_regular_file(entry_ec) || entry_ec) continue;
         
-        auto ext = entry.path().extension().string();
-        std::transform(ext.begin(), ext.end(), ext.begin(),
-            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        
-        if (ext != ".sec") continue;
+        if (!Utils::equalsIgnoreCaseAscii(
+                Utils::fromUtf8Path(it->path().extension()), ".sec")) {
+            continue;
+        }
         
         int x, y, z;
-        if (parseFilename(entry.path().filename().string(), x, y, z)) {
+        if (parseFilename(Utils::fromUtf8Path(it->path().filename()), x, y, z)) {
             result.sector_count++;
             result.sector_x_min = std::min(result.sector_x_min, x);
             result.sector_x_max = std::max(result.sector_x_max, x);
@@ -161,8 +169,8 @@ bool SecReader::readSector(
     SecResult& result) {
     
     ScriptReader script;
-    if (!script.open(file.string())) {
-        spdlog::warn("SecReader: Failed to open {}", file.string());
+    if (!script.open(file)) {
+        spdlog::warn("SecReader: Failed to open {}", Utils::fromUtf8Path(file));
         return false;
     }
     

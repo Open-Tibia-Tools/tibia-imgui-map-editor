@@ -10,8 +10,8 @@
 #include "IO/Readers/DatReaderFactory.h"
 #include "ItemDefinitionResolver.h"
 #include "StoragePaths.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <system_error>
 
@@ -45,9 +45,7 @@ std::filesystem::path findSecondaryAppearances(const std::filesystem::path& cata
     }
     for (const auto& entry : std::filesystem::directory_iterator(catalog_path.parent_path(), ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        std::string fn = entry.path().filename().string();
-        std::transform(fn.begin(), fn.end(), fn.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(entry.path().filename()));
         if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
             return entry.path();
         }
@@ -122,7 +120,7 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     SecondaryClientResult result;
     clear();
 
-    spdlog::info("SecondaryClientData: Loading from folder {}", folder_path.string());
+    spdlog::info("SecondaryClientData: Loading from folder {}", Utils::fromUtf8Path(folder_path));
 
     auto dat_path = folder_path / "Tibia.dat";
     if (!std::filesystem::exists(dat_path)) dat_path = folder_path / "tibia.dat";

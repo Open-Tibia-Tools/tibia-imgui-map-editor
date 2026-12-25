@@ -48,6 +48,7 @@ struct PreviewTileData {
   std::optional<std::string> creature_name;
   std::optional<Domain::Outfit> creature_outfit;
   uint8_t creature_direction = 2; // 0=North, 1=East, 2=South, 3=West
+  bool creature_is_npc = false;
 
   // Spawn indicator for spawn drag preview
   bool has_spawn = false;

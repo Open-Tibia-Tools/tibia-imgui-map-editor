@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cstdio>
+#include <format>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
@@ -62,10 +62,8 @@ std::string formatHexRgba(const std::array<float, 4> &rgba) {
     return static_cast<unsigned>(
         std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255));
   };
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", toByte(rgba[0]),
-                toByte(rgba[1]), toByte(rgba[2]), toByte(rgba[3]));
-  return std::string(buf);
+  return std::format("#{:02X}{:02X}{:02X}{:02X}", toByte(rgba[0]),
+                     toByte(rgba[1]), toByte(rgba[2]), toByte(rgba[3]));
 }
 
 bool parseHexRgba(std::string_view text, std::array<float, 4> &out) {
@@ -116,8 +114,6 @@ bool SettingsRegistry::load() {
 
   technical_items_.loadFromConfig(*config_service_);
 
-  bookmark_slots_.loadFromConfig(*config_service_);
-
   hotkey_registry_ = HotkeyRegistry::loadOrCreateDefaults();
 
   spdlog::info("Configuration and settings loaded");
@@ -141,8 +137,6 @@ void SettingsRegistry::save() {
   otbm_settings_.saveToConfig(*config_service_);
 
   technical_items_.saveToConfig(*config_service_);
-
-  bookmark_slots_.saveToConfig(*config_service_);
 
   config_service_->save();
 }

@@ -185,6 +185,7 @@ size_t ClipboardService::copy(
         auto copy_c = std::make_unique<Domain::Creature>(*creature);
         copy_c->deselect();
         partial_tile->setCreature(std::move(copy_c));
+        partial_tile->setCreatureBrushId(src_tile->getCreatureBrushId());
       }
     }
 
@@ -193,6 +194,7 @@ size_t ClipboardService::copy(
         auto copy_s = std::make_unique<Domain::Spawn>(*spawn);
         copy_s->deselect();
         partial_tile->setSpawn(std::move(copy_s));
+        partial_tile->setSpawnBrushId(src_tile->getSpawnBrushId());
       }
     }
 
@@ -335,7 +337,6 @@ size_t ClipboardService::cut(
 
     if (group.has_spawn && tile->hasSpawn()) {
       tile->removeSpawn();
-      map->notifySpawnChange(pos, false);
       tile_modified = true;
     }
 

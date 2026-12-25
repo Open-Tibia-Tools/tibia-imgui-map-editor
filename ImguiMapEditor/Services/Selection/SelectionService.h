@@ -5,6 +5,7 @@
 #include "Domain/Selection/SelectionSnapshot.h"
 #include "ISelectionObserver.h"
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -204,6 +205,10 @@ public:
   }
   [[nodiscard]] Domain::Position getMaxBound() const noexcept {
     return bucket_.getMaxBound();
+  }
+  [[nodiscard]] std::optional<Domain::Position>
+  getFirstPosition() const noexcept {
+    return bucket_.firstPosition();
   }
 
   template <typename Func>

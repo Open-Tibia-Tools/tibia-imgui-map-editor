@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "IO/BrushXmlCommon.h"
+#include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <cstdint>
 #include <functional>
@@ -148,14 +149,15 @@ bool parseDoodadBrush(const pugi::xml_node &node, const std::string &name,
     if (existing->getType() != Brushes::BrushType::Doodad) {
       spdlog::warn("[DoodadXmlHelper] Duplicate brush '{}' in '{}' has "
                    "mismatched type; keeping existing brush",
-                   name, sourceFile.filename().string());
+                   name, Utils::fromUtf8Path(sourceFile.filename()));
       return false;
     }
     effectiveName = resolveUniqueDoodadName(name, brushRegistry);
     brushRegistry.registerDuplicateBrushAlias(name, effectiveName);
     spdlog::warn("[DoodadXmlHelper] Duplicate doodad brush '{}' in '{}'; "
                  "registering separately as '{}'",
-                 name, sourceFile.filename().string(), effectiveName);
+                 name, Utils::fromUtf8Path(sourceFile.filename()),
+                 effectiveName);
   }
 
   auto owned = std::make_unique<Brushes::DoodadBrush>(

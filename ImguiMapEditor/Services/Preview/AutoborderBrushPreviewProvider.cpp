@@ -6,7 +6,6 @@
 #include "Brushes/Types/BrushUtils.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Brushes/Types/OptionalBorderBrush.h"
-#include "Brushes/Types/RawBrush.h"
 #include "Brushes/WallHollowStroke.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
@@ -34,29 +33,6 @@ bool canDrawOptionalBorder(const ::MapEditor::Brushes::IBrush *brush,
     return optBrush->canDraw(map, pos, forcePlace);
   }
   return brush && brush->canDraw(map, pos);
-}
-
-bool isGroundOrRawGroundBrush(const Brushes::IBrush *brush,
-                              const ClientDataService *clientData) {
-  if (!brush) {
-    return false;
-  }
-  if (brush->getType() == Brushes::BrushType::Ground) {
-    return true;
-  }
-  if (const auto *rawBrush =
-          dynamic_cast<const Brushes::RawBrush *>(brush)) {
-    if (const auto *cached = rawBrush->getCachedType()) {
-      return cached->isGround();
-    }
-    const uint16_t id = rawBrush->getItemId();
-    if (clientData && id != 0) {
-      if (const auto *type = clientData->getItemTypeByServerId(id)) {
-        return type->isGround();
-      }
-    }
-  }
-  return false;
 }
 
 bool isBorderArtPosInBounds(const Domain::ChunkedMap &map, int64_t tx,
@@ -371,10 +347,15 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
   const uint32_t eraserTint =
       isCtrl ? kEraserSuperFootprintColor : kEraserFootprintColor;
 
-  const bool floorBelowActive =
+  const bool drawOnFloorBelow =
       brushType == Brushes::BrushType::Ground && brushSettings_ &&
-      brushSettings_->isDrawOnFloorBelow() && !isEraseMode && !isAlt &&
-      anchor_.z < Config::Map::MAX_FLOOR;
+      brushSettings_->isDrawOnFloorBelow() && !isEraseMode && !isAlt;
+  const bool floorBelowActive =
+      drawOnFloorBelow && anchor_.z < Config::Map::MAX_FLOOR;
+  if (drawOnFloorBelow && !floorBelowActive) {
+    // At z >= MAX_FLOOR, commit is a no-op; emit empty preview to match.
+    return;
+  }
   const auto *groundBrush =
       (brushType == Brushes::BrushType::Ground)
           ? dynamic_cast<const ::MapEditor::Brushes::GroundBrush *>(brush_)
@@ -414,7 +395,8 @@ void AutoborderBrushPreviewProvider::buildPreview() const {
       latchedAltReplace_.has_value() && latchedAltReplace_->active;
   const bool altReplaceActive =
       !isEraseMode && !borderArtActive &&
-      isGroundOrRawGroundBrush(brush_, clientData_) && (isAlt || useLatchedAlt);
+      Brushes::Types::isGroundOrRawGroundBrush(brush_, clientData_) &&
+      (isAlt || useLatchedAlt);
   if (altReplaceActive) {
     altReplace = useLatchedAlt
                      ? *latchedAltReplace_

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "IO/TilesetXmlReader.h"
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -16,6 +18,7 @@ class BrushRegistry;
 
 namespace MapEditor::Domain {
 struct CreatureType;
+class ItemDefinitionStore;
 }
 
 namespace MapEditor::Domain::Tileset {
@@ -27,6 +30,18 @@ class PaletteRegistry;
 }
 
 namespace MapEditor::IO {
+
+/**
+ * Structured report returned by MaterialsXmlReader::load() and
+ * TilesetService::loadMaterials() so callers can fall back per missing section.
+ */
+struct MaterialsLoadReport {
+  bool ok = false;
+  bool loaded_creatures = false;
+  bool loaded_items = false;
+  bool loaded_tilesets = false;
+  bool loaded_palettes = false;
+};
 
 /**
  * Reads the materials.xml file and orchestrates loading of all material types.
@@ -48,12 +63,17 @@ namespace MapEditor::IO {
  */
 class MaterialsXmlReader {
 public:
+  using BeforeTilesetsCallback =
+      std::function<void(const MaterialsLoadReport &)>;
+
   struct DataHooks {
     using CreatureVisitor = std::function<void(const Domain::CreatureType &)>;
     std::function<bool(const std::filesystem::path &, const CreatureVisitor &)>
         load_creatures;
-    std::function<void(const std::filesystem::path &)> load_items;
+    std::function<bool(const std::filesystem::path &)> load_items;
     std::function<void(uint16_t)> on_metaitem;
+    BeforeTilesetsCallback before_tilesets;
+    const Domain::ItemDefinitionStore *item_definitions = nullptr;
   };
 
   MaterialsXmlReader(Brushes::BrushRegistry &brushRegistry,
@@ -64,9 +84,15 @@ public:
   /**
    * Load all materials from the given materials.xml file.
    * @param path Path to materials.xml
-   * @return true if loading succeeded
+   * @return Structured load report with per-section completion flags
    */
-  bool load(const std::filesystem::path &path);
+  [[nodiscard]] MaterialsLoadReport load(const std::filesystem::path &path);
+
+  /**
+   * Extract any still-unresolved tileset placeholders collected during load().
+   */
+  [[nodiscard]] std::vector<TilesetXmlReader::PendingPlaceholder>
+  takePendingPlaceholders();
 
 private:
   // Section processors
@@ -74,13 +100,13 @@ private:
                           const std::filesystem::path &basePath);
   void processBrushesNode(const pugi::xml_node &node,
                           const std::filesystem::path &basePath);
-  void processCreaturesNode(const pugi::xml_node &node,
+  bool processCreaturesNode(const pugi::xml_node &node,
                             const std::filesystem::path &basePath);
-  void processItemsNode(const pugi::xml_node &node,
+  bool processItemsNode(const pugi::xml_node &node,
                         const std::filesystem::path &basePath);
-  void processTilesetsNode(const pugi::xml_node &node,
+  bool processTilesetsNode(const pugi::xml_node &node,
                            const std::filesystem::path &basePath);
-  void processPalettesNode(const pugi::xml_node &node,
+  bool processPalettesNode(const pugi::xml_node &node,
                            const std::filesystem::path &basePath);
 
   /**
@@ -93,20 +119,12 @@ private:
       const pugi::xml_node &node, const std::filesystem::path &basePath,
       std::function<void(const std::filesystem::path &)> fileProcessor);
 
-  /**
-   * Collect all XML files from a folder.
-   * @param folder Folder to scan
-   * @param recursive Whether to scan subfolders
-   * @return List of XML file paths
-   */
-  std::vector<std::filesystem::path>
-  collectXmlFiles(const std::filesystem::path &folder, bool recursive);
-
   Brushes::BrushRegistry &brushRegistry_;
   Domain::Tileset::TilesetRegistry &tilesetRegistry_;
   Domain::Palette::PaletteRegistry &paletteRegistry_;
   DataHooks hooks_;
   std::unordered_set<std::string> loadedFiles_; // Prevent circular includes
+  std::vector<TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
 };
 
 } // namespace MapEditor::IO

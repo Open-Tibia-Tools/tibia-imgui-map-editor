@@ -1,7 +1,8 @@
 #include "ScriptReader.h"
-#include <spdlog/spdlog.h>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <cctype>
-#include <algorithm>
+#include <spdlog/spdlog.h>
 
 namespace MapEditor {
 namespace IO {
@@ -12,21 +13,26 @@ ScriptReader::~ScriptReader() {
     }
 }
 
-bool ScriptReader::open(const std::string& filename) {
+bool ScriptReader::open(const std::filesystem::path& path) {
     if (file_.is_open()) {
         file_.close();
     }
-    
-    file_.open(filename, std::ios::binary);
+
+    const std::string utf8_name = Utils::fromUtf8Path(path);
+    file_.open(path, std::ios::binary);
     if (!file_.is_open()) {
-        spdlog::error("ScriptReader: Cannot open file '{}'", filename);
+        spdlog::error("ScriptReader: Cannot open file '{}'", utf8_name);
         return false;
     }
-    
-    filename_ = filename;
+
+    filename_ = utf8_name;
     line_ = 1;
     token = TokenType::EndOfFile;
     return true;
+}
+
+bool ScriptReader::open(const std::string& filename) {
+    return open(Utils::toUtf8Path(filename));
 }
 
 void ScriptReader::close() {
@@ -187,9 +193,10 @@ void ScriptReader::nextToken() {
             string_value_ += static_cast<char>(getChar());
         }
         
-        // Convert to lowercase
-        std::transform(string_value_.begin(), string_value_.end(), 
-                       string_value_.begin(), [](unsigned char c){ return std::tolower(c); });
+        // Convert to lowercase (ASCII)
+        for (char& ch : string_value_) {
+            ch = Utils::toLowerAsciiChar(ch);
+        }
         
         token = TokenType::Identifier;
         return;

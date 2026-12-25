@@ -16,10 +16,6 @@ namespace MapEditor::Brushes {
 class BrushRegistry;
 }
 
-namespace MapEditor::Services {
-class ClientDataService;
-}
-
 namespace MapEditor::IO {
 
 /**
@@ -46,8 +42,6 @@ class BrushXmlReader {
 public:
   struct Dependencies {
     MapEditor::Brushes::BrushRegistry *brushRegistry = nullptr;
-
-    Services::ClientDataService *clientData = nullptr;
   };
 
   explicit BrushXmlReader(Dependencies deps);

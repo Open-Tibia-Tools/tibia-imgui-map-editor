@@ -8,8 +8,10 @@
  */
 
 #include "Brushes/Core/IBrush.h"
+#include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "PreviewTypes.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
 #include <optional>
@@ -17,6 +19,19 @@
 namespace MapEditor::Services::Preview {
 
 inline constexpr uint32_t kCtrlEraseFootprintColor = 0x55FF4444u;
+
+inline void copyCreatureToPreview(PreviewTileData &previewTile,
+                                  const Domain::Creature *creature) {
+  if (!creature) {
+    return;
+  }
+  previewTile.creature_name = creature->name;
+  previewTile.creature_is_npc = creature->is_npc;
+  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
+    previewTile.creature_outfit = creature->outfit;
+  }
+  previewTile.creature_direction = static_cast<uint8_t>(creature->direction);
+}
 
 [[nodiscard]] inline bool altReplaceEquals(
     const ::MapEditor::Brushes::DrawContext::AltGroundReplaceState &a,

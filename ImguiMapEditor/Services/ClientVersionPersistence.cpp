@@ -1,6 +1,7 @@
 #include "ClientVersionPersistence.h"
 #include "IO/AtomicFile.h"
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <charconv>
 #include <format>
 #include <fstream>
@@ -16,19 +17,9 @@ namespace Services {
 
 namespace {
 
-std::string_view trimAscii(std::string_view sv) {
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
 uint32_t parseHexU32(std::string_view raw, std::string_view field_name,
                      std::string_view client_label) {
-  std::string_view sv = trimAscii(raw);
+  std::string_view sv = Utils::trimAscii(raw);
   if (sv.empty()) return 0;
   if (sv.starts_with("0x") || sv.starts_with("0X")) {
     sv.remove_prefix(2);
@@ -143,8 +134,8 @@ std::string escapeTomlString(std::string_view input) {
 
 std::string stripPathIfAbsolute(const std::string &path_str) {
   if (path_str.empty()) return {};
-  const std::filesystem::path p(path_str);
-  return p.is_absolute() ? p.filename().string() : path_str;
+  const std::filesystem::path p = Utils::toUtf8Path(path_str);
+  return p.is_absolute() ? Utils::fromUtf8Path(p.filename()) : path_str;
 }
 
 void appendClientTomlEntry(std::ostringstream &out,
@@ -200,7 +191,7 @@ void appendClientTomlEntry(std::ostringstream &out,
                         : client.getSpritesFile();
 
   if (!strip_local_paths && !client.getClientPath().empty()) {
-    out << "clientPath = " << escapeTomlString(client.getClientPath().string()) << '\n';
+    out << "clientPath = " << escapeTomlString(Utils::fromUtf8Path(client.getClientPath())) << '\n';
   }
   if (!metadata_file.empty()) {
     out << "metadataFile = " << escapeTomlString(metadata_file) << '\n';
@@ -209,10 +200,10 @@ void appendClientTomlEntry(std::ostringstream &out,
     out << "spritesFile = " << escapeTomlString(sprites_file) << '\n';
   }
   if (!strip_local_paths && !client.getCustomItemsDbPath().empty()) {
-    out << "itemsDbFile = " << escapeTomlString(client.getCustomItemsDbPath().string()) << '\n';
+    out << "itemsDbFile = " << escapeTomlString(Utils::fromUtf8Path(client.getCustomItemsDbPath())) << '\n';
   }
   if (!strip_local_paths && !client.getCustomItemsXmlPath().empty()) {
-    out << "itemsXmlFile = " << escapeTomlString(client.getCustomItemsXmlPath().string()) << '\n';
+    out << "itemsXmlFile = " << escapeTomlString(Utils::fromUtf8Path(client.getCustomItemsXmlPath())) << '\n';
   }
 
   out << "transparency = " << (client.isTransparent() ? "true" : "false") << '\n';
@@ -229,7 +220,7 @@ bool parseTomlFile(const std::filesystem::path &path, toml::table &out_tbl,
                    std::string *out_error) {
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
-    const std::string msg = std::format("File not found: {}", path.string());
+    const std::string msg = std::format("File not found: {}", Utils::fromUtf8Path(path));
     if (out_error) *out_error = msg;
     spdlog::error("ClientVersionPersistence: {}", msg);
     return false;
@@ -237,18 +228,18 @@ bool parseTomlFile(const std::filesystem::path &path, toml::table &out_tbl,
 
   std::ifstream file(path, std::ios::binary);
   if (!file.is_open()) {
-    const std::string msg = std::format("Failed to open file: {}", path.string());
+    const std::string msg = std::format("Failed to open file: {}", Utils::fromUtf8Path(path));
     if (out_error) *out_error = msg;
     spdlog::error("ClientVersionPersistence: {}", msg);
     return false;
   }
 
   try {
-    out_tbl = toml::parse(file, path.generic_string());
+    out_tbl = toml::parse(file, Utils::toGenericUtf8Path(path));
     return true;
   } catch (const toml::parse_error &e) {
     const std::string msg = std::format("Failed to parse TOML '{}': {}",
-                                        path.filename().string(), e.description());
+                                        Utils::fromUtf8Path(path.filename()), e.description());
     if (out_error) *out_error = msg;
     spdlog::error("ClientVersionPersistence: {}", msg);
     return false;
@@ -325,7 +316,7 @@ ClientVersionPersistence::loadFromToml(const std::filesystem::path &path) {
   const auto *clients_arr = root["clients"].as_array();
   if (!clients_arr) {
     spdlog::error("Invalid {} structure: missing '[[clients]]' array",
-                  path.filename().string());
+                  Utils::fromUtf8Path(path.filename()));
     return {versions, default_index};
   }
 
@@ -339,7 +330,7 @@ ClientVersionPersistence::loadFromToml(const std::filesystem::path &path) {
     const uint32_t idx = parsed->getIndex();
     if (versions.find(idx) != versions.end()) {
       spdlog::warn("Duplicate client index {} ('{}') in {}, skipping",
-                   idx, parsed->getName(), path.filename().string());
+                   idx, parsed->getName(), Utils::fromUtf8Path(path.filename()));
       continue;
     }
 
@@ -353,7 +344,7 @@ ClientVersionPersistence::loadFromToml(const std::filesystem::path &path) {
     versions.emplace(idx, std::move(*parsed));
   }
 
-  spdlog::info("Loaded {} client versions from {}", versions.size(), path.string());
+  spdlog::info("Loaded {} client versions from {}", versions.size(), Utils::fromUtf8Path(path));
   return {versions, default_index};
 }
 
@@ -373,11 +364,11 @@ bool ClientVersionPersistence::saveToToml(
   const auto result = IO::writeFileAtomically(path, out.str(), true);
   if (!result.ok) {
     if (out_error) *out_error = result.error;
-    spdlog::error("Failed to save clients to {}: {}", path.string(), result.error);
+    spdlog::error("Failed to save clients to {}: {}", Utils::fromUtf8Path(path), result.error);
     return false;
   }
 
-  spdlog::info("Saved {} clients to {}", versions.size(), path.string());
+  spdlog::info("Saved {} clients to {}", versions.size(), Utils::fromUtf8Path(path));
   return true;
 }
 
@@ -393,7 +384,7 @@ std::vector<Domain::ClientTemplate> ClientVersionPersistence::loadTemplatesFromT
   const auto *clients_arr = root["clients"].as_array();
   if (!clients_arr) {
     spdlog::error("Invalid templates file {}: missing '[[clients]]' array",
-                  path.filename().string());
+                  Utils::fromUtf8Path(path.filename()));
     return templates;
   }
 
@@ -404,7 +395,7 @@ std::vector<Domain::ClientTemplate> ClientVersionPersistence::loadTemplatesFromT
 
     const uint32_t ver = readU32(*entry, "version", 0);
     if (ver == 0) {
-      spdlog::warn("Skipping template with version == 0 in {}", path.filename().string());
+      spdlog::warn("Skipping template with version == 0 in {}", Utils::fromUtf8Path(path.filename()));
       continue;
     }
 
@@ -447,11 +438,11 @@ bool ClientVersionPersistence::exportProfileToToml(
   const auto result = IO::writeFileAtomically(path, out.str(), false);
   if (!result.ok) {
     if (out_error) *out_error = result.error;
-    spdlog::error("Failed to export client profile to {}: {}", path.string(), result.error);
+    spdlog::error("Failed to export client profile to {}: {}", Utils::fromUtf8Path(path), result.error);
     return false;
   }
 
-  spdlog::info("Exported client profile '{}' to {}", profile.getName(), path.string());
+  spdlog::info("Exported client profile '{}' to {}", profile.getName(), Utils::fromUtf8Path(path));
   return true;
 }
 

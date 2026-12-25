@@ -1,9 +1,10 @@
 #pragma once
 #include "Brushes/Core/IBrush.h"
+#include "Domain/ItemType.h"
 #include "IPreviewProvider.h"
+#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <utility>
 #include <vector>
 
 namespace MapEditor {
@@ -34,6 +35,40 @@ namespace Preview {
 class RawBrushPreviewProvider : public IPreviewProvider {
 public:
   /**
+   * Value-copied item metadata snapshot used strictly as an offline fallback
+   * when `clientData` is null. Avoids retaining any raw pointer into
+   * `ItemDefinitionStore` across client-data reloads.
+   */
+  struct PlacedItemTraits {
+    bool isGround = false;
+    bool isFluidContainer = false;
+    bool isSplash = false;
+    bool isOnTop = false;
+    bool isOnBottom = false;
+    int8_t alwaysOnTopOrder = 0;
+
+    [[nodiscard]] int renderLayer() const noexcept {
+      if (isGround) {
+        return 0;
+      }
+      if (isOnTop) {
+        return 3;
+      }
+      if (isOnBottom) {
+        return 1;
+      }
+      return 2;
+    }
+
+    [[nodiscard]] bool isSimoneReplaceable() const noexcept {
+      return !isOnTop && isOnBottom && alwaysOnTopOrder == 2;
+    }
+
+    [[nodiscard]] static PlacedItemTraits
+    fromItemType(const Domain::ItemType &type) noexcept;
+  };
+
+  /**
    * Create RAW brush preview.
    * @param itemId Server ID of item to preview
    * @param subtype Optional subtype (stack count, fluid type)
@@ -44,7 +79,8 @@ public:
       const BrushSettingsService *brushSettings = nullptr,
       const Domain::ChunkedMap *map = nullptr,
       const ::MapEditor::Brushes::BrushRegistry *registry = nullptr,
-      const ClientDataService *clientData = nullptr);
+      const ClientDataService *clientData = nullptr,
+      std::optional<PlacedItemTraits> fallbackTraits = std::nullopt);
 
   // IPreviewProvider interface
   bool isActive() const override;
@@ -79,6 +115,7 @@ private:
   const Domain::ChunkedMap *map_ = nullptr;
   const ::MapEditor::Brushes::BrushRegistry *registry_ = nullptr;
   const ClientDataService *clientData_ = nullptr;
+  std::optional<PlacedItemTraits> fallbackTraits_;
   uint32_t modifiers_ = 0;
   std::optional<::MapEditor::Brushes::DrawContext::AltGroundReplaceState>
       latchedAltReplace_;
@@ -90,12 +127,12 @@ private:
   mutable uint64_t cachedSettingsRevision_ = 0;
   mutable uint32_t cachedMapRevision_ = 0;
   mutable uint64_t contentRevision_ = 1;
-
-  // Cached settings for change detection (actual offsets, not just count)
-  mutable std::vector<std::pair<int, int>> cachedOffsets_;
+  mutable size_t cachedOffsetCount_ = 0;
 
   void buildPreview() const;
   bool checkSettingsChanged() const;
+  [[nodiscard]] std::optional<PlacedItemTraits>
+  resolvePlacedItemTraits() const noexcept;
   [[nodiscard]] bool isCursorDependent() const noexcept;
 };
 

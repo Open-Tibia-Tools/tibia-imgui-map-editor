@@ -1,25 +1,17 @@
 #include "BrushPreviewFactory.h"
 #include "AutoborderBrushPreviewProvider.h"
-#include "MultiItemBrushPreviewProvider.h"
-#include "PreviewTypes.h"
 #include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/DoorBrush.h"
-#include "Brushes/Types/EraserBrush.h"
 #include "Brushes/Types/FlagBrush.h"
-#include "Brushes/Types/HouseBrush.h"
-#include "Brushes/Types/HouseExitBrush.h"
 #include "Brushes/Types/RawBrush.h"
-#include "Brushes/Types/SpawnBrush.h"
-#include "Brushes/Types/TownTempleBrush.h"
-#include "Brushes/Types/WaypointBrush.h"
-#include "Brushes/Types/ZoneBrush.h"
 #include "Core/TileIndicatorTypes.h"
 #include "CreaturePreviewProvider.h"
 #include "DoodadBrushPreviewProvider.h"
 #include "DoorBrushPreviewProvider.h"
 #include "Domain/FluidColorMap.h"
 #include "IPreviewProvider.h"
+#include "PreviewTypes.h"
 #include "RawBrushPreviewProvider.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/ClientDataService.h"
@@ -58,144 +50,126 @@ BrushPreviewFactory::createProvider(
     return nullptr;
   }
 
-  // RAW Brush -> RawBrushPreviewProvider
-  if (auto *rawBrush = dynamic_cast<const Brushes::RawBrush *>(brush)) {
+  switch (brush->getTraits().previewKind) {
+  case Brushes::CanvasPreviewKind::RawItem: {
+    const uint16_t itemId = brush->getPreviewItemId();
+    if (itemId == 0) {
+      return nullptr;
+    }
     uint16_t previewSubtype = 1;
-    if (clientData) {
-      if (const auto *type =
-              clientData->getItemTypeByServerId(rawBrush->getItemId())) {
-        if (type->isFluidContainer()) {
-          previewSubtype = Domain::LIQUID_NONE;
-        } else if (type->isSplash()) {
-          previewSubtype = Domain::LIQUID_WATER;
-        }
+    const Domain::ItemType *type =
+        clientData ? clientData->getItemTypeByServerId(itemId) : nullptr;
+    std::optional<RawBrushPreviewProvider::PlacedItemTraits> fallbackTraits;
+    if (!type && !clientData) {
+      if (const auto *rawBrush =
+              dynamic_cast<const Brushes::RawBrush *>(brush)) {
+        type = rawBrush->getCachedType();
+      }
+      if (type) {
+        fallbackTraits =
+            RawBrushPreviewProvider::PlacedItemTraits::fromItemType(*type);
       }
     }
-    spdlog::debug("[BrushPreviewFactory] Creating RawBrushPreviewProvider for "
-                  "item {}",
-                  rawBrush->getItemId());
+    if (type) {
+      if (type->isFluidContainer()) {
+        previewSubtype = Domain::LIQUID_NONE;
+      } else if (type->isSplash()) {
+        previewSubtype = Domain::LIQUID_WATER;
+      }
+    }
     return std::make_unique<RawBrushPreviewProvider>(
-        rawBrush->getItemId(), previewSubtype, settings, map, registry,
-        clientData);
+        itemId, previewSubtype, settings, map, registry, clientData,
+        fallbackTraits);
   }
 
-  // Creature Brush -> CreaturePreviewProvider
-  if (auto *creatureBrush =
-          dynamic_cast<const Brushes::CreatureBrush *>(brush)) {
-    spdlog::debug(
-        "[BrushPreviewFactory] Creating CreaturePreviewProvider for: {}",
-        creatureBrush->getName());
+  case Brushes::CanvasPreviewKind::Creature: {
+    const auto *creatureBrush =
+        dynamic_cast<const Brushes::CreatureBrush *>(brush);
+    if (!creatureBrush) {
+      return nullptr;
+    }
     return std::make_unique<CreaturePreviewProvider>(
         creatureBrush->getName(), settings,
         static_cast<uint8_t>(creatureBrush->getVariation()), creatureBrush,
         map);
   }
 
-  // Spawn Brush -> SpawnPreviewProvider (shows radius box + invalid tint)
-  if (auto *spawnBrush = dynamic_cast<const Brushes::SpawnBrush *>(brush)) {
-    (void)spawnBrush;
-    spdlog::debug("[BrushPreviewFactory] Creating SpawnPreviewProvider");
+  case Brushes::CanvasPreviewKind::Spawn:
     return std::make_unique<SpawnPreviewProvider>(settings, map);
-  }
 
-  switch (brush->getType()) {
-  case Brushes::BrushType::Ground:
-  case Brushes::BrushType::WallDecoration:
-  case Brushes::BrushType::Wall:
-  case Brushes::BrushType::Carpet:
-  case Brushes::BrushType::Border:
-  case Brushes::BrushType::Table:
-  case Brushes::BrushType::OptionalBorder:
+  case Brushes::CanvasPreviewKind::Autoborder:
     return std::make_unique<AutoborderBrushPreviewProvider>(
         brush, settings, map, registry, clientData);
-  default:
-    break;
+
+  case Brushes::CanvasPreviewKind::Door: {
+    const auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(brush);
+    return doorBrush
+               ? std::make_unique<DoorBrushPreviewProvider>(doorBrush, settings,
+                                                            map)
+               : nullptr;
   }
 
-  if (auto *doorBrush = dynamic_cast<const Brushes::DoorBrush *>(brush)) {
-    return std::make_unique<DoorBrushPreviewProvider>(doorBrush, settings, map);
+  case Brushes::CanvasPreviewKind::Doodad: {
+    const auto *doodadBrush =
+        dynamic_cast<const Brushes::DoodadBrush *>(brush);
+    return doodadBrush
+               ? std::make_unique<DoodadBrushPreviewProvider>(*doodadBrush,
+                                                              settings, map)
+               : nullptr;
   }
 
-  if (auto *doodadBrush = dynamic_cast<const Brushes::DoodadBrush *>(brush)) {
-    return std::make_unique<DoodadBrushPreviewProvider>(*doodadBrush, settings,
-                                                        map);
-  }
-
-  if (auto *houseExitBrush =
-          dynamic_cast<const Brushes::HouseExitBrush *>(brush)) {
+  case Brushes::CanvasPreviewKind::HouseExit:
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::HouseEntry,
-        houseExitBrush, map);
-  }
+        0u, settings, true, Core::TileIndicatorType::HouseEntry, brush, map);
 
-  // Flag Brush -> ZoneBrushPreviewProvider (shared TileFlagColors palette)
-  if (auto *flagBrush = dynamic_cast<const Brushes::FlagBrush *>(brush)) {
-    spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
-                  "FlagBrush");
+  case Brushes::CanvasPreviewKind::Flag: {
+    const auto *flagBrush = dynamic_cast<const Brushes::FlagBrush *>(brush);
+    if (!flagBrush) {
+      return nullptr;
+    }
     return std::make_unique<ZoneBrushPreviewProvider>(
         flagBrushPreviewColor(flagBrush->getFlag()), settings, false,
         Core::TileIndicatorType::None, flagBrush, map);
   }
 
-  // Eraser Brush -> erase-aware live preview when auto-border + border preview
-  // are enabled, or semi-transparent red footprint fallback otherwise.
-  if (auto *eraserBrush = dynamic_cast<const Brushes::EraserBrush *>(brush)) {
-    (void)eraserBrush;
+  case Brushes::CanvasPreviewKind::Eraser: {
     const bool useLiveErasePreview =
         map != nullptr &&
         (!settings ||
          (settings->getAutoBorder() && settings->getPreviewBorder()));
     if (useLiveErasePreview) {
-      spdlog::debug("[BrushPreviewFactory] Creating "
-                    "AutoborderBrushPreviewProvider for EraserBrush");
       return std::make_unique<AutoborderBrushPreviewProvider>(
           brush, settings, map, registry, clientData);
     }
-    spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
-                  "EraserBrush");
-    return std::make_unique<ZoneBrushPreviewProvider>(
-        kEraserBrushColor, settings);
+    return std::make_unique<ZoneBrushPreviewProvider>(kEraserBrushColor,
+                                                      settings);
   }
 
-  // House Brush -> ZoneBrushPreviewProvider (Redux active house green + validity)
-  if (auto *houseBrush = dynamic_cast<const Brushes::HouseBrush *>(brush)) {
-    spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
-                  "HouseBrush");
+  case Brushes::CanvasPreviewKind::House:
     return std::make_unique<ZoneBrushPreviewProvider>(
         packPreviewArgb(
             Core::getTileIndicatorVisual(Core::TileIndicatorType::House)),
-        settings, false, Core::TileIndicatorType::None, houseBrush, map);
-  }
+        settings, false, Core::TileIndicatorType::None, brush, map);
 
-  // Waypoint Brush -> single-tile Waypoint indicator preview + validity
-  if (auto *waypointBrush =
-          dynamic_cast<const Brushes::WaypointBrush *>(brush)) {
-    spdlog::debug("[BrushPreviewFactory] Creating ZoneBrushPreviewProvider for "
-                  "WaypointBrush");
+  case Brushes::CanvasPreviewKind::Waypoint:
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::Waypoint, waypointBrush,
-        map);
-  }
+        0u, settings, true, Core::TileIndicatorType::Waypoint, brush, map);
 
-  // Town Temple Brush -> single-tile TownTemple indicator preview + validity
-  if (auto *townTempleBrush =
-          dynamic_cast<const Brushes::TownTempleBrush *>(brush)) {
+  case Brushes::CanvasPreviewKind::TownTemple:
     return std::make_unique<ZoneBrushPreviewProvider>(
-        0u, settings, true, Core::TileIndicatorType::TownTemple,
-        townTempleBrush, map);
-  }
+        0u, settings, true, Core::TileIndicatorType::TownTemple, brush, map);
 
-  // Zone Brush -> dynamic Golden-Ratio HSV color + live validity
-  if (auto *zoneBrush = dynamic_cast<const Brushes::ZoneBrush *>(brush)) {
+  case Brushes::CanvasPreviewKind::Zone:
     return std::make_unique<ZoneBrushPreviewProvider>(
         kEraserBrushColor, settings, false, Core::TileIndicatorType::None,
-        zoneBrush, map);
-  }
+        brush, map);
 
-  // Unknown brush type - no preview
-  spdlog::debug("[BrushPreviewFactory] No preview provider for brush type: {}",
-                brush->getName());
-  return nullptr;
+  case Brushes::CanvasPreviewKind::None:
+  default:
+    spdlog::debug("[BrushPreviewFactory] No preview provider for brush: {}",
+                  brush->getName());
+    return nullptr;
+  }
 }
 
 } // namespace MapEditor::Services::Preview

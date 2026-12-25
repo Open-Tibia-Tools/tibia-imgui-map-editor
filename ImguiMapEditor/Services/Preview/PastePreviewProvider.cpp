@@ -1,4 +1,5 @@
 #include "PastePreviewProvider.h"
+#include "PreviewInternalHelpers.h"
 #include <algorithm>
 
 namespace MapEditor::Services::Preview {
@@ -63,13 +64,9 @@ void PastePreviewProvider::buildPreview() {
       }
     }
 
-    // Add creature if present (store name + direction for render lookup)
+    // Add creature if present (preserve outfit + direction for colliding NPCs)
     if (ct.tile->hasCreature()) {
-      if (const auto *creature = ct.tile->getCreature()) {
-        previewTile.creature_name = creature->name;
-        previewTile.creature_direction =
-            static_cast<uint8_t>(creature->direction);
-      }
+      copyCreatureToPreview(previewTile, ct.tile->getCreature());
     }
 
     // Add spawn if present (preserve effective radius across split kinds)

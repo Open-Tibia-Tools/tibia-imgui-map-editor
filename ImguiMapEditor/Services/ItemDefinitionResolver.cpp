@@ -1,8 +1,8 @@
 #include "ItemDefinitionResolver.h"
 #include "IO/Readers/DatReaderBase.h"
+#include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <unordered_map>
 
@@ -22,18 +22,9 @@ void setFlag(Domain::ItemType &item, ItemFlag flag, bool enabled) {
   item.flags = enabled ? (item.flags | flag) : (item.flags & ~flag);
 }
 
-std::string toLower(std::string value) {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return value;
-}
-
 bool marksLockedDoor(const Domain::ItemType &item) {
-  const auto suffix = toLower(item.editor_suffix);
-  const auto description = toLower(item.description);
-  return suffix.find("locked") != std::string::npos ||
-         description.find("it is locked") != std::string::npos;
+  return Utils::containsInsensitive(item.editor_suffix, "locked") ||
+         Utils::containsInsensitive(item.description, "it is locked");
 }
 
 ItemGroup datGroup(const IO::ClientItem &dat) {

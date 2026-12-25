@@ -1,11 +1,12 @@
 #include "Services/StoragePaths.h"
 
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -95,11 +96,56 @@ std::filesystem::path findFirstExistingFile(
     return {};
 }
 
-std::string toLowerAscii(std::string value) {
-    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    return value;
+bool isValidShadersDir(const std::filesystem::path& dir) {
+    if (dir.empty()) {
+        return false;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec) || ec) {
+        return false;
+    }
+    ec.clear();
+    if (!std::filesystem::is_regular_file(dir / "sprite_batch.vert", ec) || ec) {
+        return false;
+    }
+    ec.clear();
+    return std::filesystem::is_regular_file(dir / "sprite_batch.frag", ec) && !ec;
+}
+
+std::filesystem::path findBundledFile(std::string_view relative_path,
+                                      bool include_source_tree_fallbacks = false) {
+    const auto exe_dir = StoragePaths::getExecutableDir();
+    const auto cwd = safeCurrentPath();
+    const auto rel = Utils::toUtf8Path(relative_path);
+
+    std::vector<std::filesystem::path> candidates;
+    if (!exe_dir.empty()) {
+        candidates.push_back(exe_dir / "data" / rel);
+        candidates.push_back(exe_dir / rel);
+        if (include_source_tree_fallbacks) {
+            candidates.push_back(exe_dir / ".." / "ImguiMapEditor" / rel);
+        }
+        candidates.push_back(exe_dir / ".." / "data" / rel);
+        if (include_source_tree_fallbacks) {
+            candidates.push_back(exe_dir / ".." / ".." / "ImguiMapEditor" / rel);
+        } else {
+            candidates.push_back(exe_dir / ".." / ".." / "data" / rel);
+        }
+    }
+    if (!cwd.empty()) {
+        candidates.push_back(cwd / "data" / rel);
+        if (include_source_tree_fallbacks) {
+            candidates.push_back(cwd / rel);
+            candidates.push_back(cwd / "ImguiMapEditor" / rel);
+            candidates.push_back(cwd / ".." / "data" / rel);
+            candidates.push_back(cwd / ".." / "ImguiMapEditor" / rel);
+        } else {
+            candidates.push_back(cwd / ".." / "data" / rel);
+            candidates.push_back(cwd / rel);
+        }
+    }
+
+    return findFirstExistingFile(candidates);
 }
 
 std::filesystem::path stripLeadingDataSegment(const std::filesystem::path& path) {
@@ -107,7 +153,7 @@ std::filesystem::path stripLeadingDataSegment(const std::filesystem::path& path)
     while (it != path.end() && (*it == "." || *it == "..")) {
         ++it;
     }
-    if (it != path.end() && toLowerAscii(it->string()) == "data") {
+    if (it != path.end() && Utils::equalsInsensitive(Utils::fromUtf8Path(*it), "data")) {
         ++it;
         std::filesystem::path stripped;
         for (; it != path.end(); ++it) {
@@ -231,67 +277,51 @@ std::filesystem::path StoragePaths::getBundledDataDir() {
                            : (exe_dir / "data").lexically_normal();
 }
 
-std::filesystem::path StoragePaths::findBundledTemplatesToml() {
+std::filesystem::path StoragePaths::findBundledShadersDir() {
     const auto exe_dir = getExecutableDir();
     const auto cwd = safeCurrentPath();
 
     std::vector<std::filesystem::path> candidates;
     if (!exe_dir.empty()) {
-        candidates.push_back(exe_dir / "data" / "clients_templates.toml");
-        candidates.push_back(exe_dir / "clients_templates.toml");
-        candidates.push_back(exe_dir / ".." / "ImguiMapEditor" / "clients_templates.toml");
-        candidates.push_back(exe_dir / ".." / "data" / "clients_templates.toml");
-        candidates.push_back(exe_dir / ".." / ".." / "ImguiMapEditor" / "clients_templates.toml");
+        candidates.push_back(exe_dir / "data" / "shaders");
+        candidates.push_back(exe_dir / "shaders");
+    }
+    for (const auto& root : bundledDataRoots()) {
+        candidates.push_back(root / "shaders");
     }
     if (!cwd.empty()) {
-        candidates.push_back(cwd / "data" / "clients_templates.toml");
-        candidates.push_back(cwd / "clients_templates.toml");
-        candidates.push_back(cwd / "ImguiMapEditor" / "clients_templates.toml");
-        candidates.push_back(cwd / ".." / "data" / "clients_templates.toml");
-        candidates.push_back(cwd / ".." / "ImguiMapEditor" / "clients_templates.toml");
+        candidates.push_back(cwd / "data" / "shaders");
+        candidates.push_back(cwd / "shaders");
+    }
+    // Dev-only source tree fallbacks when running out of build directories.
+    if (!exe_dir.empty()) {
+        candidates.push_back(exe_dir / ".." / "ImguiMapEditor" / "shaders");
+        candidates.push_back(exe_dir / ".." / ".." / "ImguiMapEditor" / "shaders");
+        candidates.push_back(exe_dir / ".." / ".." / ".." / "ImguiMapEditor" / "shaders");
+    }
+    if (!cwd.empty()) {
+        candidates.push_back(cwd / "ImguiMapEditor" / "shaders");
+        candidates.push_back(cwd / ".." / "ImguiMapEditor" / "shaders");
     }
 
-    return findFirstExistingFile(candidates);
+    for (const auto& candidate : candidates) {
+        if (isValidShadersDir(candidate)) {
+            return candidate.lexically_normal();
+        }
+    }
+    return {};
+}
+
+std::filesystem::path StoragePaths::findBundledTemplatesToml() {
+    return findBundledFile("clients_templates.toml", true);
 }
 
 std::filesystem::path StoragePaths::findBundledHotkeysToml() {
-    const auto exe_dir = getExecutableDir();
-    const auto cwd = safeCurrentPath();
-
-    std::vector<std::filesystem::path> candidates;
-    if (!exe_dir.empty()) {
-        candidates.push_back(exe_dir / "data" / "hotkeys.toml");
-        candidates.push_back(exe_dir / "hotkeys.toml");
-        candidates.push_back(exe_dir / ".." / "data" / "hotkeys.toml");
-        candidates.push_back(exe_dir / ".." / ".." / "data" / "hotkeys.toml");
-    }
-    if (!cwd.empty()) {
-        candidates.push_back(cwd / "data" / "hotkeys.toml");
-        candidates.push_back(cwd / ".." / "data" / "hotkeys.toml");
-        candidates.push_back(cwd / "hotkeys.toml");
-    }
-
-    return findFirstExistingFile(candidates);
+    return findBundledFile("hotkeys.toml");
 }
 
 std::filesystem::path StoragePaths::findBundledMenuBarToml() {
-    const auto exe_dir = getExecutableDir();
-    const auto cwd = safeCurrentPath();
-
-    std::vector<std::filesystem::path> candidates;
-    if (!exe_dir.empty()) {
-        candidates.push_back(exe_dir / "data" / "menubar.toml");
-        candidates.push_back(exe_dir / "menubar.toml");
-        candidates.push_back(exe_dir / ".." / "data" / "menubar.toml");
-        candidates.push_back(exe_dir / ".." / ".." / "data" / "menubar.toml");
-    }
-    if (!cwd.empty()) {
-        candidates.push_back(cwd / "data" / "menubar.toml");
-        candidates.push_back(cwd / ".." / "data" / "menubar.toml");
-        candidates.push_back(cwd / "menubar.toml");
-    }
-
-    return findFirstExistingFile(candidates);
+    return findBundledFile("menubar.toml");
 }
 
 std::filesystem::path StoragePaths::resolveVersionDataDir(

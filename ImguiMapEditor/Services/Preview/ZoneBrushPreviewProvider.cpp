@@ -64,8 +64,7 @@ bool ZoneBrushPreviewProvider::checkSettingsChanged() const {
   if (!brushSettings_) {
     return false;
   }
-  auto offsets = brushSettings_->getBrushOffsets();
-  return offsets != cachedOffsets_;
+  return brushSettings_->getRevision() != cachedSettingsRevision_;
 }
 
 const std::vector<PreviewTileData> &ZoneBrushPreviewProvider::getTiles() const {
@@ -97,9 +96,15 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   tiles_.clear();
   bounds_ = PreviewBounds();
   needsRegen_ = false;
+  if (++contentRevision_ == 0u) {
+    contentRevision_ = 1u;
+  }
 
   const uint32_t activeColor = resolveActiveColor();
   cachedColor_ = activeColor;
+  if (brushSettings_) {
+    cachedSettingsRevision_ = brushSettings_->getRevision();
+  }
   if (map_) {
     cachedMapRevision_ = map_->getRevision();
   }
@@ -108,7 +113,6 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   }
 
   if (activeColor == 0 && indicator_ == Core::TileIndicatorType::None) {
-    cachedOffsets_.clear();
     return;
   }
 
@@ -127,8 +131,6 @@ void ZoneBrushPreviewProvider::buildPreview() const {
   } else {
     offsets.emplace_back(0, 0);
   }
-
-  cachedOffsets_ = offsets;
 
   // Create a preview tile for each offset with zone color / indicator
   for (const auto &[dx, dy] : offsets) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "IO/Loader/SourceFragments.h"
+#include <cstdint>
 #include <filesystem>
 #include <vector>
 #include <string>
@@ -36,12 +37,20 @@ public:
     [[nodiscard]] static ItemXmlResult load(const std::filesystem::path& xml_path);
 
 private:
+    static void parseServerIdRangeNode(
+        const pugi::xml_node& itemNode,
+        ItemXmlResult& result);
+
+    static void parseClientIdRangeNode(
+        const pugi::xml_node& itemNode,
+        ItemXmlResult& result);
+
     static void parseItemNode(
         const pugi::xml_node& itemNode,
         uint16_t id,
         std::vector<XmlItemFragment>& items,
         std::vector<std::string>& warnings);
-        
+
     static void parseAttributes(
         const pugi::xml_node& itemNode,
         XmlItemFragment& item,

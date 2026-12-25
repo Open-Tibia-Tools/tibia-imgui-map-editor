@@ -1,9 +1,12 @@
 #pragma once
 
-#include "../Domain/Palette/Palette.h"
-#include "../Domain/Tileset/TilesetRegistry.h"
+#include "Domain/Palette/Palette.h"
+#include "Domain/Tileset/TilesetRegistry.h"
+#include "IO/MaterialsXmlReader.h"
+#include "IO/TilesetXmlReader.h"
+#include <cstddef>
 #include <filesystem>
-#include <memory>
+#include <vector>
 
 namespace MapEditor::Brushes {
 class BrushRegistry;
@@ -12,13 +15,6 @@ class BrushRegistry;
 namespace MapEditor::Services {
 
 class ClientDataService;
-
-namespace Brushes {
-class BorderLookupService;
-class WallLookupService;
-class TableLookupService;
-class CarpetLookupService;
-} // namespace Brushes
 
 /**
  * Service responsible for loading and managing tilesets and palettes.
@@ -58,10 +54,20 @@ public:
 
   /**
    * Load the full materials graph rooted at materials.xml.
-   * This loads border templates, brushes, tilesets, and palettes in reference
-   * order.
+   * This loads border templates, brushes, creatures, items, tilesets, and
+   * palettes in reference order, invoking optional beforeTilesets right before
+   * tilesets filter against ItemDefinitionStore.
    */
-  bool loadMaterials(const std::filesystem::path &dataPath);
+  [[nodiscard]] IO::MaterialsLoadReport loadMaterials(
+      const std::filesystem::path &dataPath,
+      IO::MaterialsXmlReader::BeforeTilesetsCallback beforeTilesets = {});
+
+  /**
+   * Resolve any pending PlaceholderBrush entries across loaded tilesets
+   * (for example, after custom map/client creatures.xml definitions load).
+   * @return Number of placeholders resolved.
+   */
+  size_t resolveAllPlaceholders();
 
   void setClientDataService(ClientDataService *clientData) {
     clientData_ = clientData;
@@ -96,14 +102,8 @@ private:
   MapEditor::Brushes::BrushRegistry &brushRegistry_;
   Domain::Tileset::TilesetRegistry tilesetRegistry_;
   Domain::Palette::PaletteRegistry paletteRegistry_;
+  std::vector<IO::TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
   ClientDataService *clientData_ = nullptr;
-  std::unique_ptr<MapEditor::Services::Brushes::BorderLookupService>
-      borderLookup_;
-  std::unique_ptr<MapEditor::Services::Brushes::WallLookupService> wallLookup_;
-  std::unique_ptr<MapEditor::Services::Brushes::TableLookupService>
-      tableLookup_;
-  std::unique_ptr<MapEditor::Services::Brushes::CarpetLookupService>
-      carpetLookup_;
   bool loaded_ = false;
 };
 

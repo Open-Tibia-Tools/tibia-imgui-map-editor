@@ -36,6 +36,9 @@ public:
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  [[nodiscard]] uint64_t getContentRevision() const noexcept override {
+    return contentRevision_;
+  }
 
   void regenerate() override;
   void setCustomFootprintOverride(std::vector<Domain::Position> positions) override {
@@ -61,10 +64,11 @@ private:
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = false;
 
-  mutable std::vector<std::pair<int, int>> cachedOffsets_;
+  mutable uint64_t cachedSettingsRevision_ = 0;
   mutable uint32_t cachedColor_ = 0;
   mutable uint32_t cachedMapRevision_ = 0;
   mutable bool cachedAnchorValid_ = true;
+  mutable uint64_t contentRevision_ = 1;
 
   [[nodiscard]] uint32_t resolveActiveColor() const;
   void buildPreview() const;

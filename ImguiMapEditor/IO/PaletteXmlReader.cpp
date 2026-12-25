@@ -1,13 +1,15 @@
-#include "BrushXmlCommon.h"
 #include "PaletteXmlReader.h"
 
 #include "Brushes/Core/IBrush.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
+#include "IO/BrushXmlCommon.h"
 #include "IO/XmlUtils.h"
-#include <algorithm>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <pugixml.hpp>
 #include <spdlog/spdlog.h>
+#include <system_error>
 
 namespace MapEditor::IO {
 
@@ -21,8 +23,10 @@ PaletteXmlReader::PaletteXmlReader(
     : tileset_registry_(tilesetRegistry), palette_registry_(paletteRegistry) {}
 
 bool PaletteXmlReader::load(const fs::path &path) {
-  if (!fs::exists(path)) {
-    spdlog::error("[PaletteXmlReader] File not found: {}", path.string());
+  std::error_code ec;
+  if (!fs::exists(path, ec) || ec) {
+    spdlog::error("[PaletteXmlReader] File not found: {}",
+                  Utils::toGenericUtf8Path(path));
     return false;
   }
 
@@ -35,9 +39,7 @@ bool PaletteXmlReader::load(const fs::path &path) {
     return false;
   }
 
-  fs::path basePath = path.parent_path();
-  loadedFiles_.clear();
-  loadedFiles_.insert(fs::absolute(path).string());
+  const fs::path basePath = path.parent_path();
 
   int paletteCount = 0;
   for (pugi::xml_node paletteNode : root.children("palette")) {
@@ -46,7 +48,7 @@ bool PaletteXmlReader::load(const fs::path &path) {
   }
 
   spdlog::info("[PaletteXmlReader] Loaded {} palettes from {}", paletteCount,
-               path.string());
+               Utils::toGenericUtf8Path(path));
   return true;
 }
 
@@ -80,7 +82,7 @@ void PaletteXmlReader::parsePaletteNode(const pugi::xml_node &node,
       if (tileset) {
         if (isCollectionPalette) {
           for (auto *brush : tileset->getBrushes()) {
-            if (brush) {
+            if (brush && brush->getType() != Brushes::BrushType::Placeholder) {
               brush->setCollection();
             }
           }
@@ -107,14 +109,13 @@ void PaletteXmlReader::parsePaletteNode(const pugi::xml_node &node,
 std::vector<Tileset *>
 PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
                                          const fs::path &basePath) {
-
   std::vector<Tileset *> tilesets;
 
   for (pugi::xml_node include : tilesetNode.children("include")) {
     // Check for file include
     std::string file = include.attribute("file").as_string();
     if (!file.empty()) {
-      fs::path filePath = basePath / file;
+      const fs::path filePath = basePath / Utils::toUtf8Path(file);
 
       // Check if specific tileset attribute is set
       std::string specificTileset = include.attribute("tileset").as_string();
@@ -125,8 +126,8 @@ PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
         continue;
       }
 
-      if (auto *tileset =
-              tileset_registry_.getTilesetBySourceFile(fs::absolute(filePath))) {
+      if (auto *tileset = tileset_registry_.getTilesetBySourceFile(
+              Utils::safeAbsolutePath(filePath))) {
         tilesets.push_back(tileset);
         continue;
       }
@@ -144,14 +145,16 @@ PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
     // Check for folder include
     std::string folder = include.attribute("folder").as_string();
     if (!folder.empty()) {
-      fs::path folderPath = basePath / folder;
-      bool recursive = include.attribute("subfolders").as_bool(false);
+      const fs::path folderPath = basePath / Utils::toUtf8Path(folder);
+      const bool recursive = include.attribute("subfolders").as_bool(false);
 
-      if (fs::exists(folderPath) && fs::is_directory(folderPath)) {
-        auto files = collectXmlFiles(folderPath, recursive);
+      std::error_code ec;
+      if (fs::exists(folderPath, ec) && !ec &&
+          fs::is_directory(folderPath, ec) && !ec) {
+        auto files = XmlUtils::collectXmlFiles(folderPath, recursive);
         for (const auto &xmlFile : files) {
-          if (auto *tileset =
-                  tileset_registry_.getTilesetBySourceFile(fs::absolute(xmlFile))) {
+          if (auto *tileset = tileset_registry_.getTilesetBySourceFile(
+                  Utils::safeAbsolutePath(xmlFile))) {
             tilesets.push_back(tileset);
             continue;
           }
@@ -170,43 +173,18 @@ PaletteXmlReader::processTilesetIncludes(const pugi::xml_node &tilesetNode,
   return tilesets;
 }
 
-std::vector<fs::path> PaletteXmlReader::collectXmlFiles(const fs::path &folder,
-                                                        bool recursive) {
-
-  std::vector<fs::path> result;
-
-  try {
-    if (recursive) {
-      for (const auto &entry : fs::recursive_directory_iterator(folder)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".xml") {
-          result.push_back(entry.path());
-        }
-      }
-    } else {
-      for (const auto &entry : fs::directory_iterator(folder)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".xml") {
-          result.push_back(entry.path());
-        }
-      }
-    }
-  } catch (const fs::filesystem_error &e) {
-    spdlog::error("[PaletteXmlReader] Error scanning folder {}: {}",
-                  folder.string(), e.what());
-  }
-
-  std::sort(result.begin(), result.end());
-  return result;
-}
-
 std::string PaletteXmlReader::getTilesetNameFromFile(const fs::path &file) {
-  if (!fs::exists(file)) {
-    spdlog::warn("[PaletteXmlReader] File not found: {}", file.string());
+  std::error_code ec;
+  if (!fs::exists(file, ec) || ec) {
+    spdlog::warn("[PaletteXmlReader] File not found: {}",
+                 Utils::toGenericUtf8Path(file));
     return "";
   }
 
   pugi::xml_document doc;
-  if (!doc.load_file(file.string().c_str())) {
-    spdlog::warn("[PaletteXmlReader] Failed to parse: {}", file.string());
+  if (!doc.load_file(file.c_str())) {
+    spdlog::warn("[PaletteXmlReader] Failed to parse: {}",
+                 Utils::toGenericUtf8Path(file));
     return "";
   }
 

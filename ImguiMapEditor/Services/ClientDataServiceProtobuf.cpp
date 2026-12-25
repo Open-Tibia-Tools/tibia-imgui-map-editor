@@ -2,8 +2,8 @@
 #include "IO/Protobuf/AppearancesCodec.h"
 #include "IO/Protobuf/CatalogContentCodec.h"
 #include "IO/Protobuf/ProtobufToDatConverter.h"
-#include <algorithm>
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <system_error>
 
@@ -11,13 +11,6 @@ namespace MapEditor {
 namespace Services {
 
 namespace {
-
-std::string toLowerCopy(std::string value) {
-  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return value;
-}
 
 bool isRegularFile(const std::filesystem::path &p) {
   std::error_code ec;
@@ -28,11 +21,11 @@ std::filesystem::path resolveProtobufCatalogPath(
     const std::filesystem::path &client_path,
     const Domain::ClientVersion &cv) {
   const auto cat = cv.getCatalogPath();
-  if (isRegularFile(cat) && toLowerCopy(cat.extension().string()) == ".json") {
+  if (isRegularFile(cat) && Utils::equalsInsensitive(Utils::fromUtf8Path(cat.extension()), ".json")) {
     return cat;
   }
   const auto spr = cv.getSprPath();
-  if (isRegularFile(spr) && toLowerCopy(spr.extension().string()) == ".json") {
+  if (isRegularFile(spr) && Utils::equalsInsensitive(Utils::fromUtf8Path(spr.extension()), ".json")) {
     return spr;
   }
   const auto dat = cv.getDatPath();
@@ -69,13 +62,13 @@ std::filesystem::path resolveProtobufAppearancesPath(
     }
   }
   const auto dat = cv.getDatPath();
-  if (isRegularFile(dat) && toLowerCopy(dat.extension().string()) == ".dat") {
+  if (isRegularFile(dat) && Utils::equalsInsensitive(Utils::fromUtf8Path(dat.extension()), ".dat")) {
     return dat;
   }
   std::error_code ec;
   for (const auto &entry : std::filesystem::directory_iterator(catalog_path.parent_path(), ec)) {
     if (!entry.is_regular_file(ec)) continue;
-    const std::string fn = toLowerCopy(entry.path().filename().string());
+    const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(entry.path().filename()));
     if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
       return entry.path();
     }

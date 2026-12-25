@@ -2,7 +2,6 @@
 #include <memory>
 
 #include "Services/AppSettings.h"
-#include "Services/BookmarkSlotService.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ConfigService.h"
 #include "Services/HotkeyRegistry.h"
@@ -55,9 +54,6 @@ public:
   TechnicalItemRegistry &getTechnicalItems();
   const TechnicalItemRegistry &getTechnicalItems() const;
 
-  BookmarkSlotService &getBookmarkSlots() { return bookmark_slots_; }
-  const BookmarkSlotService &getBookmarkSlots() const { return bookmark_slots_; }
-
 private:
   std::unique_ptr<ConfigService> config_service_;
   std::unique_ptr<ClientVersionRegistry> version_registry_;
@@ -69,7 +65,6 @@ private:
   Domain::SelectionSettings selection_settings_;
   HotkeyRegistry hotkey_registry_;
   TechnicalItemRegistry technical_items_;
-  BookmarkSlotService bookmark_slots_;
 };
 
 } // namespace MapEditor::Services

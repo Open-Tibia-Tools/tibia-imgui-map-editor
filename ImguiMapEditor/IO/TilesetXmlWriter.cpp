@@ -1,8 +1,9 @@
 #include "TilesetXmlWriter.h"
 
-#include "../Domain/Tileset/Tileset.h"
-#include "../Brushes/Types/CreatureBrush.h"
-#include "../Brushes/Types/RawBrush.h"
+#include "Brushes/Types/CreatureBrush.h"
+#include "Brushes/Types/RawBrush.h"
+#include "Domain/Tileset/Tileset.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 
 namespace MapEditor::IO {
@@ -27,10 +28,10 @@ bool TilesetXmlWriter::write(const std::filesystem::path& path,
   bool success = doc.save_file(path.c_str(), "  ");
   if (success) {
     spdlog::info("[TilesetXmlWriter] Saved tileset '{}' to {}",
-                 tileset.getName(), path.string());
+                 tileset.getName(), Utils::fromUtf8Path(path));
   } else {
     spdlog::error("[TilesetXmlWriter] Failed to save tileset to {}",
-                  path.string());
+                  Utils::fromUtf8Path(path));
   }
   return success;
 }

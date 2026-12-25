@@ -1,4 +1,5 @@
 #include "CatalogContentCodec.h"
+#include "Utils/PathUtf8.h"
 
 #include <algorithm>
 #include <array>
@@ -346,21 +347,22 @@ bool CatalogContentCodec::loadFromFile(const std::filesystem::path& path,
         return false;
     }
 
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
-        error = std::format("Catalog file '{}' does not exist or is not a regular file.", path.string());
+        error = std::format("Catalog file '{}' does not exist or is not a regular file.", path_utf8);
         return false;
     }
 
     const uintmax_t file_size = std::filesystem::file_size(path, ec);
     if (ec) {
-        error = std::format("Failed to query size of '{}': {}", path.string(), ec.message());
+        error = std::format("Failed to query size of '{}': {}", path_utf8, ec.message());
         return false;
     }
 
     std::ifstream stream(path, std::ios::in | std::ios::binary);
     if (!stream.is_open()) {
-        error = std::format("Failed to open catalog file '{}'.", path.string());
+        error = std::format("Failed to open catalog file '{}'.", path_utf8);
         return false;
     }
 
@@ -368,7 +370,7 @@ bool CatalogContentCodec::loadFromFile(const std::filesystem::path& path,
     if (file_size > 0u) {
         stream.read(content.data(), static_cast<std::streamsize>(file_size));
         if (!stream.good() && static_cast<size_t>(stream.gcount()) != static_cast<size_t>(file_size)) {
-            error = std::format("Failed to read catalog file '{}'.", path.string());
+            error = std::format("Failed to read catalog file '{}'.", path_utf8);
             return false;
         }
     }

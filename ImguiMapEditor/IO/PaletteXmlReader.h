@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace pugi {
@@ -67,12 +66,6 @@ private:
                          const std::filesystem::path &basePath);
 
   /**
-   * Collect all XML files from a folder.
-   */
-  std::vector<std::filesystem::path>
-  collectXmlFiles(const std::filesystem::path &folder, bool recursive);
-
-  /**
    * Extract tileset name from an XML file.
    * Returns empty string if not a valid tileset file.
    */
@@ -80,7 +73,6 @@ private:
 
   Domain::Tileset::TilesetRegistry &tileset_registry_;
   Domain::Palette::PaletteRegistry &palette_registry_;
-  std::unordered_set<std::string> loadedFiles_;
 };
 
 } // namespace MapEditor::IO

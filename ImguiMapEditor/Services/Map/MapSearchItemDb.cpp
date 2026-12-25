@@ -1,6 +1,7 @@
 #include "MapSearchService.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
+#include "Utils/AsciiStringUtils.h"
 #include <cstdint>
 #include <stdexcept>
 
@@ -89,7 +90,7 @@ std::vector<const Domain::ItemType*> MapSearchService::searchItemDatabase(
         return results;
     }
 
-    const std::string query_lower = toLower(query);
+    const std::string query_lower = Utils::toLowerAscii(query);
     uint16_t search_id = 0;
     bool is_numeric = false;
     if (!query.empty()) {

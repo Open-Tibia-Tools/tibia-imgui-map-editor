@@ -5,8 +5,8 @@
 #include "Domain/ItemType.h"
 #include "Domain/Creature.h"
 #include "Services/ClientDataService.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <functional>
 #include <unordered_set>
@@ -26,7 +26,7 @@ std::vector<Domain::Search::MapSearchResult> MapSearchService::search(
         return results;
     }
     
-    std::string query_lower = toLower(query);
+    std::string query_lower = Utils::toLowerAscii(query);
     uint16_t search_id = 0;
     
     // Parse ID for ID-based searches
@@ -76,8 +76,9 @@ std::vector<Domain::Search::MapSearchResult> MapSearchService::search(
                     result.position = tile->getPosition();
                     result.item_id = 0;
                     result.creature_name = creature->name;
+                    result.creature_is_npc = creature->is_npc;
                     result.display_name = creature->name;
-                    result.info_line = "Creature";
+                    result.info_line = creature->is_npc ? "NPC" : "Monster";
                     results.push_back(result);
                 }
             }
@@ -90,7 +91,7 @@ std::vector<Domain::Search::MapSearchResult> MapSearchService::search(
 MapSearchService::MultiQuery MapSearchService::prepareMultiQuery(
     const std::string& query, bool search_items, bool search_creatures) const {
     MultiQuery q;
-    q.query_lower = toLower(query);
+    q.query_lower = Utils::toLowerAscii(query);
     q.search_items = search_items;
     q.search_creatures = search_creatures;
     try {
@@ -161,8 +162,9 @@ void MapSearchService::searchChunkMulti(
                 result.position = tile->getPosition();
                 result.item_id = 0;
                 result.creature_name = creature->name;
+                result.creature_is_npc = creature->is_npc;
                 result.display_name = creature->name;
-                result.info_line = "Creature";
+                result.info_line = creature->is_npc ? "NPC" : "Monster";
                 results.push_back(result);
             }
         }
@@ -246,17 +248,9 @@ void MapSearchService::searchContainerItems(
     }
 }
 
-bool MapSearchService::matchesFuzzy(const std::string& text, 
+bool MapSearchService::matchesFuzzy(const std::string& text,
                                      const std::string& query) const {
-    std::string text_lower = toLower(text);
-    return text_lower.find(query) != std::string::npos;
-}
-
-std::string MapSearchService::toLower(const std::string& str) const {
-    std::string result = str;
-    std::transform(result.begin(), result.end(), result.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-    return result;
+    return Utils::containsInsensitive(text, query);
 }
 
 // searchItemDatabase() is implemented in MapSearchItemDb.cpp

@@ -1,30 +1,13 @@
 #include "WaypointXmlReader.h"
-#include "IO/SidecarPathUtils.h"
-#include "XmlUtils.h"
+#include "IO/XmlUtils.h"
+#include "Utils/AsciiStringUtils.h"
+#include "Utils/PathUtf8.h"
 #include <spdlog/spdlog.h>
 #include <string>
-#include <string_view>
 #include <unordered_set>
 
 namespace MapEditor {
 namespace IO {
-
-namespace {
-
-std::string toAsciiLower(std::string_view input) {
-    std::string out;
-    out.reserve(input.size());
-    for (unsigned char c : input) {
-        if (c >= 'A' && c <= 'Z') {
-            out.push_back(static_cast<char>(c - 'A' + 'a'));
-        } else {
-            out.push_back(static_cast<char>(c));
-        }
-    }
-    return out;
-}
-
-} // namespace
 
 WaypointXmlReader::Result WaypointXmlReader::read(const std::filesystem::path& path,
                                                   Domain::ChunkedMap& map) {
@@ -38,10 +21,10 @@ WaypointXmlReader::Result WaypointXmlReader::read(const std::filesystem::path& p
 
     std::unordered_set<std::string> seen_names_lower;
     for (const auto& existing : map.getWaypoints()) {
-        seen_names_lower.insert(toAsciiLower(existing.name));
+        seen_names_lower.insert(Utils::toLowerAscii(existing.name));
     }
 
-    const std::string path_utf8 = fromUtf8Path(path);
+    const std::string path_utf8 = Utils::fromUtf8Path(path);
     for (pugi::xml_node wpNode : root.children("waypoint")) {
         const std::string name = wpNode.attribute("name").as_string();
         if (name.empty()) {
@@ -59,7 +42,7 @@ WaypointXmlReader::Result WaypointXmlReader::read(const std::filesystem::path& p
             continue;
         }
 
-        const std::string lower_name = toAsciiLower(name);
+        const std::string lower_name = Utils::toLowerAscii(name);
         if (!seen_names_lower.insert(lower_name).second) {
             spdlog::warn("Duplicate waypoint name '{}' in '{}', skipping", name, path_utf8);
             continue;

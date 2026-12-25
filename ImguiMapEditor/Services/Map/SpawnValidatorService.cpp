@@ -167,17 +167,21 @@ SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
           const Domain::CreatureType *type =
               client_data->getCreatureType(name, is_npc);
           if (isMissingPlaceholder(type)) {
-            pushIssue(
-                name, check_pos, spawn_pos, spawntime, is_npc,
-                SpawnIssueType::UnknownCreature,
-                std::format("Creature '{}' not found in loaded creature database.",
-                            name));
-          } else if (type->is_npc != is_npc) {
-            pushIssue(name, check_pos, spawn_pos, spawntime, is_npc,
-                      SpawnIssueType::KindMismatch,
-                      std::format("'{}' registered as {} but placed as {}.", name,
-                                  type->is_npc ? "NPC" : "Monster",
-                                  is_npc ? "NPC" : "Monster"));
+            const Domain::CreatureType *any_kind =
+                client_data->findCreatureTypeAnyKind(name);
+            if (!isMissingPlaceholder(any_kind) && any_kind->is_npc != is_npc) {
+              pushIssue(name, check_pos, spawn_pos, spawntime, is_npc,
+                        SpawnIssueType::KindMismatch,
+                        std::format("'{}' registered as {} but placed as {}.",
+                                    name, any_kind->is_npc ? "NPC" : "Monster",
+                                    is_npc ? "NPC" : "Monster"));
+            } else {
+              pushIssue(
+                  name, check_pos, spawn_pos, spawntime, is_npc,
+                  SpawnIssueType::UnknownCreature,
+                  std::format("Creature '{}' not found in loaded creature database.",
+                              name));
+            }
           }
 
           // 4. Split-spawn alternative monsters
@@ -188,18 +192,22 @@ SpawnValidatorService::scanMap(const Domain::ChunkedMap &map,
             const Domain::CreatureType *alt_type =
                 client_data->getCreatureType(alt.name, false);
             if (isMissingPlaceholder(alt_type)) {
-              pushIssue(
-                  alt.name, check_pos, spawn_pos, spawntime, false,
-                  SpawnIssueType::UnknownCreature,
-                  std::format("Alternative #{} creature '{}' not found in database.",
-                              alt_idx + 1, alt.name),
-                  true, alt_idx);
-            } else if (alt_type->is_npc) {
-              pushIssue(alt.name, check_pos, spawn_pos, spawntime, false,
-                        SpawnIssueType::KindMismatch,
-                        std::format("Alternative #{} '{}' is an NPC, not a monster.",
-                                    alt_idx + 1, alt.name),
-                        true, alt_idx);
+              const Domain::CreatureType *any_alt =
+                  client_data->findCreatureTypeAnyKind(alt.name);
+              if (!isMissingPlaceholder(any_alt) && any_alt->is_npc) {
+                pushIssue(alt.name, check_pos, spawn_pos, spawntime, false,
+                          SpawnIssueType::KindMismatch,
+                          std::format("Alternative #{} '{}' is an NPC, not a monster.",
+                                      alt_idx + 1, alt.name),
+                          true, alt_idx);
+              } else {
+                pushIssue(
+                    alt.name, check_pos, spawn_pos, spawntime, false,
+                    SpawnIssueType::UnknownCreature,
+                    std::format("Alternative #{} creature '{}' not found in database.",
+                                alt_idx + 1, alt.name),
+                    true, alt_idx);
+              }
             }
           }
         }
@@ -277,7 +285,6 @@ size_t SpawnValidatorService::removeIssues(
 
     if (plan.remove_spawn && tile->hasSpawn()) {
       tile->removeSpawn();
-      map.notifySpawnChange(pos, false);
       tile_changed = true;
       ++removed_count;
     }

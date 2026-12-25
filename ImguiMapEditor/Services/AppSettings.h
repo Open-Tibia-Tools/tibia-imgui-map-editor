@@ -149,6 +149,7 @@ struct AppSettings {
   bool paletteShowDogEar = true;
   bool paletteShowDecayMarkers = true;
   bool paletteFilterAll = false;
+  bool paletteAllItemsHideEmpty = true;
   bool paletteTooltipEnabled = true;
   int paletteTooltipDelayMs = DEFAULT_PALETTE_TOOLTIP_DELAY_MS;
   int paletteTooltipTileSize = DEFAULT_PALETTE_TOOLTIP_TILE_SIZE;

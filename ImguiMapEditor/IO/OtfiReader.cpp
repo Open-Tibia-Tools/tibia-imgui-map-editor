@@ -1,6 +1,6 @@
 #include "IO/OtfiReader.h"
 
-#include <cctype>
+#include "Utils/AsciiStringUtils.h"
 #include <charconv>
 #include <fstream>
 #include <system_error>
@@ -12,20 +12,6 @@ namespace {
 
 constexpr uintmax_t kMaxOtfiFileBytes = 1024u * 1024u;
 
-[[nodiscard]] std::string_view trimRightAscii(std::string_view sv) noexcept {
-  while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r')) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
-[[nodiscard]] std::string_view trimAscii(std::string_view sv) noexcept {
-  while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r')) {
-    sv.remove_prefix(1);
-  }
-  return trimRightAscii(sv);
-}
-
 [[nodiscard]] std::string_view stripMatchingQuotes(std::string_view sv) noexcept {
   if (sv.size() >= 2 &&
       ((sv.front() == '"' && sv.back() == '"') ||
@@ -36,28 +22,14 @@ constexpr uintmax_t kMaxOtfiFileBytes = 1024u * 1024u;
   return sv;
 }
 
-[[nodiscard]] bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < a.size(); ++i) {
-    const auto ca = static_cast<unsigned char>(a[i]);
-    const auto cb = static_cast<unsigned char>(b[i]);
-    if (std::tolower(ca) != std::tolower(cb)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 [[nodiscard]] std::optional<bool> parseOtfiBool(std::string_view val) noexcept {
   if (val.empty() || val == "~") {
     return false;
   }
-  if (equalsIgnoreCaseAscii(val, "true") || val == "1") {
+  if (Utils::equalsInsensitive(val, "true") || val == "1") {
     return true;
   }
-  if (equalsIgnoreCaseAscii(val, "false") || val == "0") {
+  if (Utils::equalsInsensitive(val, "false") || val == "0") {
     return false;
   }
   return std::nullopt;
@@ -117,7 +89,7 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
       ++indent;
     }
 
-    const std::string_view trimmed = trimAscii(line.substr(indent));
+    const std::string_view trimmed = Utils::trimAscii(line.substr(indent));
     if (trimmed.empty() || trimmed.starts_with("//") || trimmed.starts_with('#')) {
       continue;
     }
@@ -137,8 +109,8 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
           in_dat_spr = true;
         }
       } else {
-        const std::string_view root_tag = trimAscii(trimmed.substr(0, colon));
-        const std::string_view root_val = trimAscii(trimmed.substr(colon + 1));
+        const std::string_view root_tag = Utils::trimAscii(trimmed.substr(0, colon));
+        const std::string_view root_val = Utils::trimAscii(trimmed.substr(colon + 1));
         if (root_tag == "DatSpr") {
           if (!root_val.empty()) {
             return std::nullopt;
@@ -170,8 +142,8 @@ std::optional<OtfiMetadata> OtfiReader::parse(std::string_view text,
       continue;
     }
 
-    const std::string_view key = trimAscii(trimmed.substr(0, colon));
-    const std::string_view val = stripMatchingQuotes(trimAscii(trimmed.substr(colon + 1)));
+    const std::string_view key = Utils::trimAscii(trimmed.substr(0, colon));
+    const std::string_view val = stripMatchingQuotes(Utils::trimAscii(trimmed.substr(colon + 1)));
     if (key.empty()) {
       return std::nullopt;
     }

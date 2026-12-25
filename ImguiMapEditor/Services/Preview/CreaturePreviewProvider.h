@@ -43,6 +43,10 @@ public:
   const std::vector<PreviewTileData> &getTiles() const override;
   PreviewBounds getBounds() const override;
   void updateCursorPosition(const Domain::Position &cursor) override;
+  void updateModifiers(uint32_t modifiers) override;
+  [[nodiscard]] uint64_t getContentRevision() const noexcept override {
+    return contentRevision_;
+  }
 
   // Regeneration support for brush size/direction changes
   void regenerate() override;
@@ -55,14 +59,15 @@ private:
   const Domain::ChunkedMap *map_ = nullptr;
   uint8_t direction_ = 2;
   mutable uint8_t lastDirection_ = 2;
+  uint32_t modifiers_ = 0;
+  mutable uint32_t lastMapRevision_ = 0;
+  mutable uint64_t lastSettingsRevision_ = 0;
   Domain::Position anchor_{0, 0, 0};
   bool hasCursor_ = false;
   mutable std::vector<PreviewTileData> tiles_;
   mutable PreviewBounds bounds_;
   mutable bool needsRegen_ = false;
-
-  // Cached settings for change detection
-  mutable std::vector<std::pair<int, int>> cachedOffsets_;
+  mutable uint64_t contentRevision_ = 1;
 
   void buildPreview() const;
   bool checkSettingsChanged() const;
