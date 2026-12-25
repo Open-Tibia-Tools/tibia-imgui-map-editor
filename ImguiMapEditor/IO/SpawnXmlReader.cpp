@@ -228,6 +228,13 @@ uint32_t parseCreatureWeight(const pugi::xml_node& creatureNode,
     };
 }
 
+void invalidateSpawnTile(Domain::Tile& centerTile) {
+    if (auto* chunk = centerTile.getParentChunk()) {
+        chunk->invalidateSpawns();
+    }
+    centerTile.markDirty();
+}
+
 void applyCreatureToMap(const ParsedCreatureEntry& entry,
                         Domain::ChunkedMap& map,
                         Domain::Tile& centerTile,
@@ -242,16 +249,24 @@ void applyCreatureToMap(const ParsedCreatureEntry& entry,
     }
 
     if (auto* activeSpawn = centerTile.getSpawn()) {
-        SpawnXmlReader::expandSpawnRadiusForCreature(
-            *activeSpawn, spawnPos, entry.pos, entry.is_npc, npcSplitContext);
+        if (SpawnXmlReader::expandSpawnRadiusForCreature(
+                *activeSpawn, spawnPos, entry.pos, entry.is_npc, npcSplitContext)) {
+            invalidateSpawnTile(centerTile);
+        }
     }
 
     if (creatureTile->hasCreature()) {
         auto* existing = creatureTile->getCreature();
         if (existing && !existing->is_npc && !entry.is_npc) {
-            existing->alternatives.push_back(
-                Domain::CreatureAlternative{entry.name, entry.weight, entry.spawn_time, entry.direction});
-            creaturesLoaded++;
+            const Domain::CreatureAlternative candidate{
+                entry.name, entry.weight, entry.spawn_time, entry.direction};
+            if (SpawnXmlReader::appendUniqueCreatureAlternative(*existing, candidate)) {
+                creatureTile->markDirty();
+                creaturesLoaded++;
+            } else {
+                spdlog::warn("SpawnXmlReader: Duplicate creature alternative '{}' at {},{},{}",
+                             entry.name, entry.pos.x, entry.pos.y, entry.pos.z);
+            }
             return;
         }
         spdlog::warn("SpawnXmlReader: Duplicate creature '{}' at {},{},{}",
@@ -311,7 +326,7 @@ bool SpawnXmlReader::mergeSpawnData(Domain::Spawn& existing,
            existing.npc_radius != prevNpcRadius;
 }
 
-void SpawnXmlReader::expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
+bool SpawnXmlReader::expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
                                                   const Domain::Position& spawnPos,
                                                   const Domain::Position& creaturePos,
                                                   bool isNpc,
@@ -320,8 +335,10 @@ void SpawnXmlReader::expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
         std::abs(creaturePos.x - spawnPos.x),
         std::abs(creaturePos.y - spawnPos.y));
     if (offsetDist <= 0) {
-        return;
+        return false;
     }
+    const int32_t prevRadius = activeSpawn.radius;
+    const int32_t prevNpcRadius = activeSpawn.npc_radius;
     const int32_t neededRadius = std::min(offsetDist, Config::Spawn::MAX_RADIUS);
     if (isNpc && npcSplitContext) {
         activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
@@ -334,6 +351,31 @@ void SpawnXmlReader::expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
             activeSpawn.npc_radius = std::max(activeSpawn.npc_radius, neededRadius);
         }
     }
+    return activeSpawn.radius != prevRadius ||
+           activeSpawn.npc_radius != prevNpcRadius;
+}
+
+bool SpawnXmlReader::hasCreatureVariant(
+    const Domain::Creature& existing,
+    const Domain::CreatureAlternative& candidate) noexcept {
+    if (existing.name == candidate.name &&
+        existing.weight == candidate.weight &&
+        existing.spawn_time == candidate.spawn_time &&
+        existing.direction == candidate.direction) {
+        return true;
+    }
+    return std::ranges::find(existing.alternatives, candidate) !=
+           existing.alternatives.end();
+}
+
+bool SpawnXmlReader::appendUniqueCreatureAlternative(
+    Domain::Creature& target,
+    const Domain::CreatureAlternative& candidate) {
+    if (hasCreatureVariant(target, candidate)) {
+        return false;
+    }
+    target.alternatives.push_back(candidate);
+    return true;
 }
 
 ParsedSpawnFile SpawnXmlReader::parseFile(const std::filesystem::path& path,
@@ -430,9 +472,7 @@ SpawnXmlReader::Result SpawnXmlReader::read(const std::filesystem::path& path,
             makeSpawn(spawnEntry.center, spawnEntry.radius, spawnEntry.kind);
         if (auto* existingSpawn = centerTile->getSpawn()) {
             if (mergeSpawnData(*existingSpawn, incoming)) {
-                if (auto* chunk = centerTile->getParentChunk()) {
-                    chunk->invalidateSpawns();
-                }
+                invalidateSpawnTile(*centerTile);
             }
         } else {
             centerTile->setSpawn(std::make_unique<Domain::Spawn>(incoming));

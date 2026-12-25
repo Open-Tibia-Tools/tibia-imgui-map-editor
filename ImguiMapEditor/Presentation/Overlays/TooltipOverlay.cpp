@@ -4,10 +4,28 @@
 #include "UI/Core/Typography.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <iterator>
 
 namespace MapEditor::Presentation {
+
+namespace {
+
+[[nodiscard]] std::string_view truncateUtf8Prefix(std::string_view text,
+                                                  size_t max_bytes) noexcept {
+  if (text.size() <= max_bytes) {
+    return text;
+  }
+  size_t len = max_bytes;
+  while (len > 0 &&
+         (static_cast<unsigned char>(text[len]) & 0xC0u) == 0x80u) {
+    --len;
+  }
+  return text.substr(0, len);
+}
+
+} // namespace
 
 TooltipOverlay::TooltipOverlay() {
   scratch_text_.reserve(Config::Performance::TOOLTIP_TEXT_RESERVE);
@@ -175,7 +193,7 @@ void TooltipOverlay::renderHoverTooltip(
     if (!text.empty()) {
       if (text.size() > kMaxHoverTextLength) {
         std::format_to(out, "text: {}...\n",
-                       text.substr(0, kMaxHoverTextLength));
+                       truncateUtf8Prefix(text, kMaxHoverTextLength));
       } else {
         std::format_to(out, "text: {}\n", text);
       }

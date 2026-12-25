@@ -1,6 +1,5 @@
 #include "Presentation/Dialogs/ImportMonstersController.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -76,18 +75,6 @@ void stampCreatureOutfit(Domain::Creature &creature,
   }
 }
 
-[[nodiscard]] bool hasCreatureVariant(
-    const Domain::Creature &existing,
-    const Domain::CreatureAlternative &candidate) noexcept {
-  if (existing.name == candidate.name && existing.weight == candidate.weight &&
-      existing.spawn_time == candidate.spawn_time &&
-      existing.direction == candidate.direction) {
-    return true;
-  }
-  return std::ranges::find(existing.alternatives, candidate) !=
-         existing.alternatives.end();
-}
-
 void recordAffectedPosition(const Domain::Position &pos,
                             PositionSet &affected_set,
                             ImportResult &result) {
@@ -157,8 +144,7 @@ void applyParsedCreature(const IO::ParsedCreatureEntry &entry,
 
     const Domain::CreatureAlternative candidate{
         entry.name, entry.weight, entry.spawn_time, entry.direction};
-    if (state.mode == MergeMode::Merge &&
-        hasCreatureVariant(*existing, candidate)) {
+    if (IO::SpawnXmlReader::hasCreatureVariant(*existing, candidate)) {
       ++state.result.creatures_skipped;
       return;
     }
@@ -203,7 +189,7 @@ void applyParsedSpawn(const IO::ParsedSpawnEntry &spawn_entry,
   for (const auto &creature : spawn_entry.creatures) {
     if (creature.pos == spawn_entry.center ||
         state.map.getTile(creature.pos) != nullptr) {
-      IO::SpawnXmlReader::expandSpawnRadiusForCreature(
+      (void)IO::SpawnXmlReader::expandSpawnRadiusForCreature(
           incoming, spawn_entry.center, creature.pos, creature.is_npc,
           state.npc_split_context);
     }

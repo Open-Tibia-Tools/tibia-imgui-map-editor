@@ -4,7 +4,6 @@
 
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
-#include "Utils/PathUtf8.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 
 namespace MapEditor::UI {
@@ -85,7 +84,6 @@ ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float frame_h) {
   });
 
   if (action == ImportDialogHelpers::FooterAction::Confirmed) {
-    options_.source_path = MapEditor::Utils::toUtf8Path(path_buffer_);
     is_open_ = false;
     return Result::Confirmed;
   }

@@ -1,6 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/Position.h"
 #include "Domain/Spawn.h"
 #include <cstdint>
@@ -79,12 +80,31 @@ public:
     /**
      * Expand activeSpawn radius (clamped to Config::Spawn::MAX_RADIUS) to
      * cover a creature at creaturePos relative to spawnPos.
+     * Returns true iff radius or npc_radius actually grew.
      */
-    static void expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
-                                             const Domain::Position& spawnPos,
-                                             const Domain::Position& creaturePos,
-                                             bool isNpc,
-                                             bool npcSplitContext) noexcept;
+    [[nodiscard]] static bool
+    expandSpawnRadiusForCreature(Domain::Spawn& activeSpawn,
+                                 const Domain::Position& spawnPos,
+                                 const Domain::Position& creaturePos,
+                                 bool isNpc,
+                                 bool npcSplitContext) noexcept;
+
+    /**
+     * Returns true iff existing already matches candidate on its primary
+     * variant or in existing.alternatives (name, weight, spawn_time, direction).
+     */
+    [[nodiscard]] static bool
+    hasCreatureVariant(const Domain::Creature& existing,
+                       const Domain::CreatureAlternative& candidate) noexcept;
+
+    /**
+     * Appends candidate to target.alternatives iff no identical
+     * (name, weight, spawn_time, direction) variant already exists on target.
+     * Returns true iff candidate was appended.
+     */
+    [[nodiscard]] static bool
+    appendUniqueCreatureAlternative(Domain::Creature& target,
+                                    const Domain::CreatureAlternative& candidate);
 
     /**
      * Reads spawns from XML and populates the map.
