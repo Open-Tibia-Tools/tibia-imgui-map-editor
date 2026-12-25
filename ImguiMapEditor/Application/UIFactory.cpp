@@ -13,6 +13,7 @@
 #include "Core/ICanvasModeService.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
+#include "Presentation/Overlays/OverlayManager.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientVersionRegistry.h"
 #include "Services/ClipboardService.h"
@@ -51,7 +52,8 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.startup_dialog = std::make_unique<UI::StartupDialog>();
   components.startup_dialog->initialize(&ctx.version_registry, &ctx.config);
 
-  components.map_panel = std::make_unique<UI::MapPanel>();
+  components.map_panel = std::make_unique<UI::MapPanel>(
+      std::make_unique<Presentation::OverlayManager>());
   components.map_panel->setViewSettings(ctx.view_settings);
   components.map_panel->setTechnicalItemRegistry(ctx.technical_items);
   if (!ctx.shader_directory.empty()) {

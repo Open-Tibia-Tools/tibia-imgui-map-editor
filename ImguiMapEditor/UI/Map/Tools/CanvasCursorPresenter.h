@@ -9,7 +9,6 @@ struct ImDrawList;
 
 namespace MapEditor::Rendering {
 class OverlaySpriteCache;
-class SelectionOverlay;
 }
 
 namespace MapEditor::Services {
@@ -17,14 +16,15 @@ class ClientDataService;
 }
 
 namespace MapEditor::UI {
+class IMapOverlayHost;
 class MapViewCamera;
-}
+} // namespace MapEditor::UI
 
 namespace MapEditor::UI::Tools {
 
 void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
                        const MapViewCamera &camera,
-                       Rendering::SelectionOverlay *selectionOverlay,
+                       IMapOverlayHost *overlayHost,
                        const std::optional<Core::CanvasCursorSpec> &spec,
                        bool showIconChip,
                        Services::ClientDataService *clientData = nullptr,

@@ -1,0 +1,166 @@
+#pragma once
+
+#include "Core/FloorVisibilityMode.h"
+#include "Domain/Position.h"
+#include "Services/Preview/PreviewTypes.h"
+#include "Services/Selection/FloorScopeHelper.h"
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <glm/glm.hpp>
+#include <imgui.h>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace MapEditor {
+namespace Brushes {
+class BrushRegistry;
+}
+namespace Domain {
+class ChunkedMap;
+class ICoordinateTransformer;
+struct SelectionSettings;
+} // namespace Domain
+namespace Rendering {
+struct AnimationTicks;
+class ISelectionDataProvider;
+struct OverlayCollector;
+class OverlaySpriteCache;
+} // namespace Rendering
+namespace Services {
+class ClientDataService;
+class SpriteManager;
+class TechnicalItemRegistry;
+struct ViewSettings;
+namespace Selection {
+struct BucketPreviewData;
+struct HoverTargetInfo;
+struct MagicWandPreview;
+class SelectionService;
+} // namespace Selection
+} // namespace Services
+} // namespace MapEditor
+
+namespace MapEditor::UI {
+
+struct OverlaySessionBinding {
+  Services::Selection::SelectionService *selectionService = nullptr;
+  const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
+  bool clearCaches = false;
+};
+
+struct SelectionOverlayRequest {
+  ImDrawList *drawList = nullptr;
+  const Domain::ICoordinateTransformer *camera = nullptr;
+  bool showGrid = true;
+  bool showAllFloors = true;
+  Core::FloorVisibilityMode floorVisibilityMode =
+      Core::FloorVisibilityMode::ClientVisible;
+  const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
+  const Domain::SelectionSettings *selectionSettings = nullptr;
+  const Services::Selection::MagicWandPreview *magicWandPreview = nullptr;
+  const Services::Selection::BucketPreviewData *bucketPreview = nullptr;
+  const Services::Selection::HoverTargetInfo *hoverTarget = nullptr;
+  glm::vec2 mousePos{0.0f, 0.0f};
+  bool showDragBox = false;
+  glm::vec2 dragStartScreen{0.0f, 0.0f};
+  Services::Selection::SelectionOperationMode dragBoxMode =
+      Services::Selection::SelectionOperationMode::Replace;
+  bool showLasso = false;
+  const std::vector<glm::vec2> *lassoPoints = nullptr;
+  glm::vec2 lassoCurrentMouse{0.0f, 0.0f};
+  Services::Selection::SelectionOperationMode lassoMode =
+      Services::Selection::SelectionOperationMode::Replace;
+  bool lassoShowHandles = true;
+};
+
+struct WorldOverlayRequest {
+  ImDrawList *drawList = nullptr;
+  const Domain::ICoordinateTransformer *camera = nullptr;
+  Domain::ChunkedMap *map = nullptr;
+  Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  Rendering::OverlaySpriteCache *overlaySpriteCache = nullptr;
+  const Services::ViewSettings *viewSettings = nullptr;
+  const Rendering::OverlayCollector *overlayCollector = nullptr;
+  const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
+  const Brushes::BrushRegistry *brushRegistry = nullptr;
+  uint32_t activeHouseId = 0;
+  uint16_t activeZoneId = 0;
+  bool isZoneBrushActive = false;
+};
+
+struct PreviewOverlayRequest {
+  ImDrawList *drawList = nullptr;
+  Services::ClientDataService *clientData = nullptr;
+  Services::SpriteManager *spriteManager = nullptr;
+  Rendering::OverlaySpriteCache *spriteCache = nullptr;
+  const std::vector<Services::Preview::PreviewTileData> *tiles = nullptr;
+  Domain::Position anchorWorldPos{};
+  glm::vec2 cameraPos{0.0f, 0.0f};
+  glm::vec2 viewportPos{0.0f, 0.0f};
+  glm::vec2 viewportSize{0.0f, 0.0f};
+  float zoom = 1.0f;
+  Services::Preview::PreviewStyle style =
+      Services::Preview::PreviewStyle::Ghost;
+  const Domain::ChunkedMap *map = nullptr;
+  const Rendering::AnimationTicks *animTicks = nullptr;
+  bool animateItems = false;
+  bool animateCreatures = false;
+  bool showSpecialTiles = true;
+  bool showAllFloors = true;
+  Core::FloorVisibilityMode floorVisibilityMode =
+      Core::FloorVisibilityMode::ClientVisible;
+  std::optional<int> currentFloor;
+  uint64_t previewRevision = 0;
+  uint64_t providerId = 0;
+};
+
+struct CursorBadgeRequest {
+  ImDrawList *drawList = nullptr;
+  glm::vec2 cursorScreen{0.0f, 0.0f};
+  const Domain::ICoordinateTransformer *camera = nullptr;
+  std::string_view text;
+  uint32_t accentColorArgb = 0;
+  const char *iconGlyph = nullptr;
+  ImTextureID swatchTex = 0;
+};
+
+struct StatusOverlayRequest {
+  ImDrawList *drawList = nullptr;
+  const Domain::ICoordinateTransformer *camera = nullptr;
+  size_t selectionCount = 0;
+  bool showCursorInStatus = false;
+  float framerate = 0.0f;
+  size_t uniqueTileCount = 0;
+};
+
+/**
+ * Narrow UI-facing contract for map canvas overlays.
+ * Implemented in Presentation/Overlays/OverlayManager so UI/Map never depends
+ * on concrete Presentation overlay classes.
+ */
+class IMapOverlayHost {
+public:
+  virtual ~IMapOverlayHost() = default;
+
+  virtual void setTechnicalItemRegistry(
+      const Services::TechnicalItemRegistry *tech_items) = 0;
+  virtual void setShaderDirectory(std::filesystem::path shader_directory) = 0;
+  virtual void setActiveZoneId(uint16_t zone_id) noexcept = 0;
+  virtual void setLODMode(bool enabled) = 0;
+  virtual void bindSession(const OverlaySessionBinding &binding) = 0;
+
+  [[nodiscard]] virtual bool
+  isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept = 0;
+  [[nodiscard]] virtual bool isGpuSilhouetteAvailable() = 0;
+
+  virtual void renderSelectionOverlays(const SelectionOverlayRequest &req) = 0;
+  virtual void renderWorldOverlays(const WorldOverlayRequest &req) = 0;
+  virtual void renderPreviewOverlay(const PreviewOverlayRequest &req) = 0;
+  virtual void renderCursorBadge(const CursorBadgeRequest &req) = 0;
+  virtual void renderStatusOverlay(const StatusOverlayRequest &req) = 0;
+};
+
+} // namespace MapEditor::UI

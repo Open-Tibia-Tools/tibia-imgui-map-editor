@@ -5,84 +5,50 @@
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
-#include "Presentation/Overlays/DoorIndicatorOverlay.h"
-#include "Presentation/Overlays/GridOverlay.h"
-#include "Presentation/Overlays/HouseOverlay.h"
-#include "Presentation/Overlays/OverlayManager.h"
-#include "Presentation/Overlays/OverlayRenderer.h"
-#include "Presentation/Overlays/PreviewOverlay.h"
-#include "Presentation/Overlays/SelectionOverlay.h"
-#include "Presentation/Overlays/StatusOverlay.h"
-#include "Presentation/Overlays/TileFlagOverlay.h"
-#include "Presentation/Overlays/ZoneOverlay.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/DragPreviewProvider.h"
 #include "Services/Preview/PreviewService.h"
-#include "Services/Selection/SelectionPreviewTypes.h"
 #include "Services/Selection/SelectionService.h"
+#include "UI/Map/IMapOverlayHost.h"
 #include "UI/Map/Tools/CanvasCursorPresenter.h"
 #include "UI/Map/Tools/CanvasToolRouter.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <memory>
+#include <utility>
 
 namespace MapEditor::UI {
 
-namespace {
+MapPanel::MapPanel() = default;
 
-void renderBucketPreviewOverlay(
-    ImDrawList *draw_list, const MapViewCamera &camera,
-    Rendering::SelectionOverlay &selection_overlay,
-    const Services::Selection::BucketPreviewData &bucket_pv,
-    const Domain::SelectionSettings *selection_settings) {
-  const bool draw_out =
-      !selection_settings || selection_settings->bucket_preview_outline;
-  std::array<float, 4> bc =
-      selection_settings
-          ? selection_settings->bucket_preview_color
-          : Domain::SelectionSettings::kDefaultBucketPreviewColor;
-  if (bucket_pv.visual_kind == Services::Map::Fill::BucketVisualKind::EraseFill) {
-    bc = Domain::SelectionSettings::kDefaultBucketEraseColor;
-  } else if (bucket_pv.visual_kind ==
-             Services::Map::Fill::BucketVisualKind::BorderSwap) {
-    bc = Domain::SelectionSettings::kDefaultBucketSwapColor;
-    if (selection_settings) {
-      bc[3] = selection_settings->bucket_preview_color[3];
-    }
+MapPanel::MapPanel(std::unique_ptr<IMapOverlayHost> overlay_host)
+    : overlay_host_(std::move(overlay_host)) {}
+
+MapPanel::~MapPanel() = default;
+
+void MapPanel::setTechnicalItemRegistry(
+    const Services::TechnicalItemRegistry *tech_items) {
+  if (overlay_host_) {
+    overlay_host_->setTechnicalItemRegistry(tech_items);
   }
-  const ImU32 b_outline =
-      ImGui::ColorConvertFloat4ToU32({bc[0], bc[1], bc[2], bc[3]});
-  const int hatch_pct = std::clamp(
-      selection_settings ? selection_settings->bucket_preview_hatch_opacity : 25,
-      5, 60);
-  const ImU32 b_hatch =
-      (!selection_settings || selection_settings->bucket_preview_hatch)
-          ? ImGui::ColorConvertFloat4ToU32(
-                {bc[0], bc[1], bc[2], static_cast<float>(hatch_pct) / 100.0f})
-          : 0u;
-  const int wash_pct = std::clamp(
-      selection_settings ? selection_settings->bucket_preview_wash_opacity : 12,
-      5, 50);
-  const ImU32 b_wash =
-      (selection_settings && selection_settings->bucket_preview_wash)
-          ? ImGui::ColorConvertFloat4ToU32(
-                {bc[0], bc[1], bc[2], static_cast<float>(wash_pct) / 100.0f})
-          : 0u;
-  selection_overlay.renderBucketPreview(draw_list, camera, bucket_pv, b_outline,
-                                        b_hatch, b_wash, draw_out);
 }
 
-} // namespace
+void MapPanel::setShaderDirectory(std::filesystem::path shader_directory) {
+  if (overlay_host_) {
+    overlay_host_->setShaderDirectory(std::move(shader_directory));
+  }
+}
 
-MapPanel::MapPanel() {
-  overlay_manager_ = std::make_unique<Rendering::OverlayManager>();
+void MapPanel::setActiveZoneId(uint16_t zone_id) noexcept {
+  if (overlay_host_) {
+    overlay_host_->setActiveZoneId(zone_id);
+  }
 }
 
 void MapPanel::resetInputState() {
@@ -94,23 +60,20 @@ void MapPanel::resetInputState() {
 }
 
 void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
-  if (session_ != session) {
+  const bool session_changed = (session_ != session);
+  if (session_changed) {
     resetInputState();
-    if (overlay_manager_) {
-      overlay_manager_->getDoorIndicatorOverlay().clearCache();
-    }
   }
   session_ = session;
   selection_adapter_.setService(
       session ? &session->getSelectionService() : nullptr);
-  if (!session_ && overlay_manager_) {
-    overlay_manager_->getStatusOverlay().clearBounds();
-  }
-  if (overlay_manager_) {
-    overlay_manager_->bindSelectionService(
-        session ? &session->getSelectionService() : nullptr);
-    overlay_manager_->setSelectionProvider(
-        session ? &selection_adapter_ : nullptr);
+  if (overlay_host_) {
+    overlay_host_->bindSession(OverlaySessionBinding{
+        .selectionService =
+            session ? &session->getSelectionService() : nullptr,
+        .selectionProvider = session ? &selection_adapter_ : nullptr,
+        .clearCaches = session_changed,
+    });
   }
 }
 
@@ -149,8 +112,8 @@ MapPanel::FrameCapture MapPanel::captureCanvasFrame(float x, float y, float w,
   const bool window_hovered_for_overlay =
       ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
   frame.over_status_overlay =
-      !frame.any_popup_open && window_hovered_for_overlay && overlay_manager_ &&
-      overlay_manager_->getStatusOverlay().isPointOverOverlay(frame.mouse_pos);
+      !frame.any_popup_open && window_hovered_for_overlay && overlay_host_ &&
+      overlay_host_->isPointOverStatusOverlay(frame.mouse_pos);
   const bool canvas_hovered_raw = ImGui::IsItemHovered() && !frame.any_popup_open;
   frame.canvas_active = ImGui::IsItemActive();
 
@@ -237,8 +200,7 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
   if (out_tab_preview_active) {
     input_controller_->clearBucketPreview();
     input_controller_->setGpuSilhouetteEnabled(
-        overlay_manager_ &&
-        overlay_manager_->getSelectionOverlay().isGpuSilhouetteAvailable());
+        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     input_controller_->updateMagicWandPreview(
         camera_, tile_pos, pixel_offset, io.KeyCtrl, session_, anim_item_ms);
     input_controller_->clearHoverTarget();
@@ -246,8 +208,7 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     input_controller_->clearMagicWandPreview();
     input_controller_->clearHoverTarget();
     input_controller_->setGpuSilhouetteEnabled(
-        overlay_manager_ &&
-        overlay_manager_->getSelectionOverlay().isGpuSilhouetteAvailable());
+        overlay_host_ && overlay_host_->isGpuSilhouetteAvailable());
     const uint32_t eff_mods =
         brush_controller_->resolveEffectiveBucketModifiers(
             MapPanelInput::readBrushModifiers(io));
@@ -323,8 +284,8 @@ void MapPanel::renderCanvas(
   renderer->setCurrentHouseId(active_house_id);
   const bool is_lod_active = Rendering::LODPolicy::isLodActive(camera_.getZoom());
   renderer->setLODMode(is_lod_active);
-  if (overlay_manager_) {
-    overlay_manager_->setLODMode(is_lod_active);
+  if (overlay_host_) {
+    overlay_host_->setLODMode(is_lod_active);
   }
   renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
                    static_cast<int>(camera_.getViewportSize().y),
@@ -343,84 +304,37 @@ void MapPanel::renderSelectionOverlays(
     ImDrawList *draw_list,
     const Rendering::ISelectionDataProvider *selection_provider,
     const glm::vec2 &mouse_pos) {
-  if (!overlay_manager_) {
+  if (!overlay_host_) {
     return;
   }
 
-  const bool grid_visible =
-      view_settings_ ? view_settings_->show_grid : show_grid_;
-  if (grid_visible) {
-    overlay_manager_->getGridOverlay().render(
-        draw_list, camera_.getCameraPosition(), camera_.getViewportPos(),
-        camera_.getViewportSize(), camera_.getZoom());
-  }
-
-  auto &selection_overlay = overlay_manager_->getSelectionOverlay();
-  const bool show_all_floors =
-      view_settings_ ? view_settings_->show_all_floors : true;
-  const Core::FloorVisibilityMode vis_mode =
-      view_settings_ ? view_settings_->floor_visibility_mode
-                     : Core::FloorVisibilityMode::ClientVisible;
-
-  if (selection_provider && !selection_provider->isEmpty()) {
-    selection_overlay.render(draw_list, camera_, selection_provider,
-                             show_all_floors, vis_mode);
-  }
-
-  const auto &hc_outline =
-      selection_settings_
-          ? selection_settings_->hover_highlight_color
-          : Domain::SelectionSettings::kDefaultHoverHighlightColor;
-  const ImU32 hover_col = ImGui::ColorConvertFloat4ToU32(
-      ImVec4(hc_outline[0], hc_outline[1], hc_outline[2], hc_outline[3]));
-  ImU32 hatch_col = 0;
-  if (selection_settings_ && selection_settings_->hover_highlight_hatch) {
-    const auto &hc = selection_settings_->hover_highlight_hatch_sync_color
-                         ? selection_settings_->hover_highlight_color
-                         : selection_settings_->hover_highlight_hatch_color;
-    const float hatch_a =
-        static_cast<float>(std::clamp(
-            selection_settings_->hover_highlight_hatch_opacity, 5, 60)) /
-        100.0f;
-    hatch_col =
-        ImGui::ColorConvertFloat4ToU32(ImVec4(hc[0], hc[1], hc[2], hatch_a));
-  }
-
-  if (input_controller_) {
-    if (const auto *wand_preview = input_controller_->getMagicWandPreview();
-        wand_preview && wand_preview->valid) {
-      selection_overlay.renderMagicWandPreview(
-          draw_list, camera_, *wand_preview, mouse_pos, hover_col, hatch_col);
-    } else if (const auto *bucket_pv = input_controller_->getBucketPreview();
-               bucket_pv && bucket_pv->valid) {
-      renderBucketPreviewOverlay(draw_list, camera_, selection_overlay,
-                                 *bucket_pv, selection_settings_);
-    }
-  }
-
-  if (selection_settings_ && selection_settings_->hover_highlight &&
-      input_controller_ && input_controller_->getHoverTarget().isValid()) {
-    selection_overlay.renderHoverTarget(draw_list, camera_,
-                                        input_controller_->getHoverTarget(),
-                                        hover_col, hatch_col);
-  }
-
-  if (input_.isDragSelecting() && input_.shouldShowBoxOverlay()) {
-    const auto box_mode = input_.getActiveBoxMode();
-    selection_overlay.renderDragBox(draw_list, input_.getDragStartScreen(),
-                                    mouse_pos, box_mode);
-    selection_overlay.renderDragDimensions(
-        draw_list, input_.getDragStartScreen(), mouse_pos, camera_, box_mode);
-  }
-
-  if (input_.shouldShowLassoOverlay()) {
-    const auto &points = input_.getLassoPoints();
-    if (!points.empty()) {
-      selection_overlay.renderLassoOverlay(
-          draw_list, points, input_.getCurrentMousePos(),
-          input_.getActiveLassoMode(), !input_.isLassoFreehand());
-    }
-  }
+  overlay_host_->renderSelectionOverlays(SelectionOverlayRequest{
+      .drawList = draw_list,
+      .camera = &camera_,
+      .showGrid = view_settings_ ? view_settings_->show_grid : show_grid_,
+      .showAllFloors = view_settings_ ? view_settings_->show_all_floors : true,
+      .floorVisibilityMode =
+          view_settings_ ? view_settings_->floor_visibility_mode
+                         : Core::FloorVisibilityMode::ClientVisible,
+      .selectionProvider = selection_provider,
+      .selectionSettings = selection_settings_,
+      .magicWandPreview =
+          input_controller_ ? input_controller_->getMagicWandPreview()
+                            : nullptr,
+      .bucketPreview =
+          input_controller_ ? input_controller_->getBucketPreview() : nullptr,
+      .hoverTarget =
+          input_controller_ ? &input_controller_->getHoverTarget() : nullptr,
+      .mousePos = mouse_pos,
+      .showDragBox = input_.isDragSelecting() && input_.shouldShowBoxOverlay(),
+      .dragStartScreen = input_.getDragStartScreen(),
+      .dragBoxMode = input_.getActiveBoxMode(),
+      .showLasso = input_.shouldShowLassoOverlay(),
+      .lassoPoints = &input_.getLassoPoints(),
+      .lassoCurrentMouse = input_.getCurrentMousePos(),
+      .lassoMode = input_.getActiveLassoMode(),
+      .lassoShowHandles = !input_.isLassoFreehand(),
+  });
 }
 
 void MapPanel::renderWorldOverlays(
@@ -430,50 +344,36 @@ void MapPanel::renderWorldOverlays(
     const Rendering::ISelectionDataProvider *selection_provider,
     uint32_t active_house_id, const FrameCapture &frame,
     const Core::ActiveCanvasToolState &tool_state, bool tab_preview_active) {
-  if (!map || !overlay_manager_ || !view_settings_) {
+  if (!map || !overlay_host_ || !view_settings_) {
     return;
   }
-
-  overlay_manager_->setSelectionProvider(selection_provider);
-  overlay_manager_->getOverlayRenderer().render(
-      map, renderer ? renderer->getClientData() : nullptr,
-      renderer ? renderer->getSpriteManager() : nullptr,
-      renderer ? renderer->getOverlaySpriteCache() : nullptr, *view_settings_,
-      camera_.getViewportPos(), camera_.getViewportSize(),
-      camera_.getCameraPosition(), camera_.getZoom(), camera_.getCurrentFloor(),
-      &state.overlay_collector);
-
-  overlay_manager_->getTileFlagOverlay().render(
-      draw_list, camera_, map, camera_.getCurrentFloor(),
-      view_settings_->show_special_tiles && !view_settings_->show_as_minimap,
-      view_settings_->show_zone_borders, view_settings_->always_show_zones);
-
-  overlay_manager_->getHouseOverlay().render(
-      draw_list, camera_, map, camera_.getCurrentFloor(),
-      view_settings_->show_houses, view_settings_->show_as_minimap,
-      active_house_id);
-
-  overlay_manager_->getDoorIndicatorOverlay().render(
-      draw_list, camera_, map, renderer ? renderer->getClientData() : nullptr,
-      brush_controller_ ? brush_controller_->getBrushRegistry() : nullptr,
-      camera_.getCurrentFloor(), view_settings_->highlight_locked_doors,
-      view_settings_->show_as_minimap);
 
   const bool is_zone_brush_active =
       brush_controller_ && brush_controller_->getCurrentBrush() &&
       brush_controller_->getCurrentBrush()->getType() ==
           Brushes::BrushType::Zone;
-  auto &zone_overlay = overlay_manager_->getZoneOverlay();
   const uint16_t live_zone_id =
       (is_zone_brush_active && brush_controller_->getZoneBrush())
           ? brush_controller_->getZoneBrush()->getZoneId()
           : 0;
-  zone_overlay.setActiveZoneId(live_zone_id);
-  const bool draw_zones = Rendering::ZoneOverlay::shouldRender(
-      map->getFormatProfile().hasZones(), view_settings_->show_zones,
-      is_zone_brush_active, view_settings_->show_as_minimap, camera_.getZoom());
-  zone_overlay.render(draw_list, camera_, map, camera_.getCurrentFloor(),
-                      draw_zones, view_settings_->show_zone_borders);
+
+  overlay_host_->renderWorldOverlays(WorldOverlayRequest{
+      .drawList = draw_list,
+      .camera = &camera_,
+      .map = map,
+      .clientData = renderer ? renderer->getClientData() : nullptr,
+      .spriteManager = renderer ? renderer->getSpriteManager() : nullptr,
+      .overlaySpriteCache =
+          renderer ? renderer->getOverlaySpriteCache() : nullptr,
+      .viewSettings = view_settings_,
+      .overlayCollector = &state.overlay_collector,
+      .selectionProvider = selection_provider,
+      .brushRegistry =
+          brush_controller_ ? brush_controller_->getBrushRegistry() : nullptr,
+      .activeHouseId = active_house_id,
+      .activeZoneId = live_zone_id,
+      .isZoneBrushActive = is_zone_brush_active,
+  });
 
   if (input_.shouldShowDragPreview() && session_ &&
       !input_.dragStartedWithBrush()) {
@@ -518,9 +418,8 @@ void MapPanel::renderWorldOverlays(
       !frame.any_popup_open && (is_hovered_ || brush_stroke_active ||
                                 tool_state.isPanning || tool_state.isLassoActive);
   Tools::applyCanvasCursor(
-      draw_list, frame.mouse_pos, camera_,
-      &overlay_manager_->getSelectionOverlay(), cursor_spec, show_cursor_chip,
-      renderer ? renderer->getClientData() : nullptr,
+      draw_list, frame.mouse_pos, camera_, overlay_host_.get(), cursor_spec,
+      show_cursor_chip, renderer ? renderer->getClientData() : nullptr,
       renderer ? renderer->getOverlaySpriteCache() : nullptr, swatch_id);
 }
 
@@ -573,10 +472,9 @@ void MapPanel::renderBackground() {
 }
 
 void MapPanel::renderOverlay(bool show_cursor_in_status) {
-  if (!overlay_manager_) {
+  if (!overlay_host_) {
     return;
   }
-  ImDrawList *draw_list = ImGui::GetWindowDrawList();
 
   size_t selection_count = 0;
   size_t unique_tile_count = 0;
@@ -585,9 +483,14 @@ void MapPanel::renderOverlay(bool show_cursor_in_status) {
     selection_count = sel.size();
     unique_tile_count = sel.getUniqueTileCount();
   }
-  overlay_manager_->getStatusOverlay().render(
-      draw_list, camera_, selection_count, show_cursor_in_status,
-      ImGui::GetIO().Framerate, unique_tile_count);
+  overlay_host_->renderStatusOverlay(StatusOverlayRequest{
+      .drawList = ImGui::GetWindowDrawList(),
+      .camera = &camera_,
+      .selectionCount = selection_count,
+      .showCursorInStatus = show_cursor_in_status,
+      .framerate = ImGui::GetIO().Framerate,
+      .uniqueTileCount = unique_tile_count,
+  });
 }
 
 void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
@@ -595,7 +498,7 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
                                     Rendering::MapRenderer *renderer,
                                     const Rendering::AnimationTicks *anim_ticks,
                                     const glm::vec2 &mouse_pos) {
-  if (!session_ || !overlay_manager_ || !view_settings_) {
+  if (!session_ || !overlay_host_ || !view_settings_) {
     return;
   }
   const Domain::Position mouse_tile = camera_.screenToTile(mouse_pos);
@@ -624,12 +527,8 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
 
   const auto &preview_tiles = preview_service.getPreviewTiles();
   const uint64_t preview_rev = preview_service.getContentRevision();
-  auto &preview_overlay = overlay_manager_->getPreviewOverlay();
-  preview_overlay.setShowSpecialTiles(view_settings_->show_special_tiles);
-  preview_overlay.setShowAllFloors(view_settings_->show_all_floors);
-  preview_overlay.setFloorVisibilityMode(view_settings_->floor_visibility_mode);
 
-  preview_overlay.render(Presentation::PreviewRenderRequest{
+  overlay_host_->renderPreviewOverlay(PreviewOverlayRequest{
       .drawList = draw_list,
       .clientData = renderer ? renderer->getClientData() : nullptr,
       .spriteManager = renderer ? renderer->getSpriteManager() : nullptr,
@@ -645,6 +544,9 @@ void MapPanel::renderPreviewOverlay(ImDrawList *draw_list,
       .animTicks = anim_ticks,
       .animateItems = view_settings_->animate_items,
       .animateCreatures = view_settings_->animate_creatures,
+      .showSpecialTiles = view_settings_->show_special_tiles,
+      .showAllFloors = view_settings_->show_all_floors,
+      .floorVisibilityMode = view_settings_->floor_visibility_mode,
       .currentFloor = camera_.getCurrentFloor(),
       .previewRevision = preview_rev,
       .providerId = preview_service.getProviderGeneration(),

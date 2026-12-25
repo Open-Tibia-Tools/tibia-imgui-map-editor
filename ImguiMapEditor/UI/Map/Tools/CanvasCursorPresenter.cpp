@@ -1,19 +1,17 @@
 #include "CanvasCursorPresenter.h"
 
 #include "Domain/ItemType.h"
-#include "Presentation/Overlays/SelectionOverlay.h"
 #include "Rendering/Overlays/OverlaySpriteCache.h"
 #include "Services/ClientDataService.h"
+#include "UI/Map/IMapOverlayHost.h"
 #include "UI/Map/MapViewCamera.h"
-#include <algorithm>
-#include <cmath>
 #include <imgui.h>
 
 namespace MapEditor::UI::Tools {
 
 void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
                        const MapViewCamera &camera,
-                       Rendering::SelectionOverlay *selectionOverlay,
+                       IMapOverlayHost *overlayHost,
                        const std::optional<Core::CanvasCursorSpec> &spec,
                        bool showIconChip,
                        Services::ClientDataService *clientData,
@@ -49,7 +47,7 @@ void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
   const bool hasIcon =
       showIconChip && spec->iconGlyph && spec->iconGlyph[0] != '\0';
 
-  if (selectionOverlay && (!spec->badgeText.empty() || hasIcon)) {
+  if (overlayHost && (!spec->badgeText.empty() || hasIcon)) {
     ImTextureID swatchTex = 0;
     if (!spec->badgeText.empty() && previewItemId != 0 && clientData &&
         spriteCache) {
@@ -63,9 +61,15 @@ void applyCanvasCursor(ImDrawList *drawList, const glm::vec2 &mousePos,
         }
       }
     }
-    selectionOverlay->renderCursorBadge(
-        drawList, mousePos, camera, spec->badgeText, spec->badgeAccentArgb,
-        hasIcon ? spec->iconGlyph : nullptr, swatchTex);
+    overlayHost->renderCursorBadge(CursorBadgeRequest{
+        .drawList = drawList,
+        .cursorScreen = mousePos,
+        .camera = &camera,
+        .text = spec->badgeText,
+        .accentColorArgb = spec->badgeAccentArgb,
+        .iconGlyph = hasIcon ? spec->iconGlyph : nullptr,
+        .swatchTex = swatchTex,
+    });
   }
 }
 

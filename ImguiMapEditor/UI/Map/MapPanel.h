@@ -6,18 +6,15 @@
 #include "Domain/SelectionSettings.h"
 #include "MapPanelInput.h"
 #include "MapViewCamera.h"
-#include "Presentation/IUIComponent.h"
-#include "Presentation/Overlays/OverlayManager.h"
-#include "Presentation/Overlays/OverlayRenderer.h"
-#include "Presentation/Overlays/SelectionOverlay.h"
-#include "Presentation/Overlays/ZoneOverlay.h"
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/IUIComponent.h"
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
-#include <utility>
+
+struct ImDrawList;
 
 namespace MapEditor {
 namespace Rendering {
@@ -43,15 +40,18 @@ class TechnicalItemRegistry;
 
 namespace UI {
 
+class IMapOverlayHost;
+
 /**
  * Map canvas panel for displaying and interacting with the map.
  * Coordinates camera, input, and overlay rendering through extracted
  * sub-components.
  */
-class MapPanel : public Presentation::IUIComponent {
+class MapPanel : public IUIComponent {
 public:
   MapPanel();
-  ~MapPanel() = default;
+  explicit MapPanel(std::unique_ptr<IMapOverlayHost> overlay_host);
+  ~MapPanel() override;
 
   void render(Domain::ChunkedMap *map, Rendering::RenderState &state,
               Rendering::MapRenderer *renderer);
@@ -117,21 +117,9 @@ public:
     input_controller_ = controller;
   }
   void setTechnicalItemRegistry(
-      const Services::TechnicalItemRegistry *tech_items) {
-    if (overlay_manager_) {
-      overlay_manager_->setTechnicalItemRegistry(tech_items);
-    }
-  }
-  void setShaderDirectory(std::filesystem::path shader_directory) {
-    if (overlay_manager_) {
-      overlay_manager_->setShaderDirectory(std::move(shader_directory));
-    }
-  }
-  void setActiveZoneId(uint16_t zone_id) noexcept {
-    if (overlay_manager_) {
-      overlay_manager_->getZoneOverlay().setActiveZoneId(zone_id);
-    }
-  }
+      const Services::TechnicalItemRegistry *tech_items);
+  void setShaderDirectory(std::filesystem::path shader_directory);
+  void setActiveZoneId(uint16_t zone_id) noexcept;
   void setSelectionSettings(Domain::SelectionSettings *settings) {
     selection_settings_ = settings;
   }
@@ -205,7 +193,7 @@ private:
 
   MapViewCamera camera_;
   MapPanelInput input_;
-  std::unique_ptr<Rendering::OverlayManager> overlay_manager_;
+  std::unique_ptr<IMapOverlayHost> overlay_host_;
 
   bool show_grid_ = true;
 
