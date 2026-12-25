@@ -7,6 +7,7 @@
 #include "Rendering/Light/LightOverlay.h"
 #include "Rendering/Light/LightTexture.h"
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -20,7 +21,8 @@ namespace Rendering {
 
 class LightManager {
 public:
-  explicit LightManager(Services::ClientDataService *client_data);
+  explicit LightManager(Services::ClientDataService *client_data,
+                        std::filesystem::path shader_directory = {});
   ~LightManager();
 
   LightManager(const LightManager &) = delete;
@@ -79,6 +81,7 @@ private:
   void resetDirtyBox();
 
   Services::ClientDataService *client_data_ = nullptr;
+  std::filesystem::path shader_directory_;
 
   std::unique_ptr<LightCache> cache_;
   std::unique_ptr<LightTexture> texture_;

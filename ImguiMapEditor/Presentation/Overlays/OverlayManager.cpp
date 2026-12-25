@@ -1,6 +1,5 @@
 #include "OverlayManager.h"
 #include "Application/EditorSession.h"
-#include "Core/Config.h"
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
@@ -11,6 +10,7 @@
 #include "Presentation/Overlays/TileFlagOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
 #include "Services/Selection/SelectionService.h"
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
@@ -21,7 +21,7 @@ OverlayManager::OverlayManager() {
   house_overlay_ = std::make_unique<HouseOverlay>();
   status_overlay_ = std::make_unique<StatusOverlay>();
   selection_overlay_ = std::make_unique<SelectionOverlay>();
-  preview_overlay_ = std::make_unique<PreviewOverlay>();
+  preview_overlay_ = std::make_unique<Presentation::PreviewOverlay>();
   tile_flag_overlay_ = std::make_unique<TileFlagOverlay>();
   zone_overlay_ = std::make_unique<ZoneOverlay>();
   overlay_renderer_ = std::make_unique<OverlayRenderer>();
@@ -59,7 +59,7 @@ SelectionOverlay &OverlayManager::getSelectionOverlay() {
   return *selection_overlay_;
 }
 
-PreviewOverlay &OverlayManager::getPreviewOverlay() {
+Presentation::PreviewOverlay &OverlayManager::getPreviewOverlay() {
   return *preview_overlay_;
 }
 
@@ -105,6 +105,16 @@ void OverlayManager::setTechnicalItemRegistry(
     const Services::TechnicalItemRegistry *techItems) {
   if (preview_overlay_) {
     preview_overlay_->setTechnicalItemRegistry(techItems);
+  }
+}
+
+void OverlayManager::setShaderDirectory(
+    std::filesystem::path shader_directory) {
+  if (selection_overlay_) {
+    selection_overlay_->setShaderDirectory(shader_directory);
+  }
+  if (preview_overlay_) {
+    preview_overlay_->setShaderDirectory(std::move(shader_directory));
   }
 }
 

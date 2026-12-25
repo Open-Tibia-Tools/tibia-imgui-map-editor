@@ -29,7 +29,7 @@ inline int32_t clampCenterWindow(int32_t &cmin, int32_t &cmax) {
 bool LightManager::initialize() {
   cache_ = std::make_unique<LightCache>();
   texture_ = std::make_unique<LightTexture>();
-  overlay_ = std::make_unique<LightOverlay>();
+  overlay_ = std::make_unique<LightOverlay>(shader_directory_);
   gatherer_ = std::make_unique<LightGatherer>();
 
   if (!texture_->initialize()) {

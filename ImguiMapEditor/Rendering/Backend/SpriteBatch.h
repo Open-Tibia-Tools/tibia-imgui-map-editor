@@ -7,6 +7,7 @@
 #include "Rendering/Core/Shader.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include <algorithm>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 #include <vector>
@@ -96,8 +97,13 @@ public:
       Config::Performance::MAX_SPRITES_PER_BATCH;
   static constexpr size_t MAX_ATLASES = Config::Performance::MAX_ATLASES;
 
-  SpriteBatch();
+  explicit SpriteBatch(std::filesystem::path shader_directory = {});
   ~SpriteBatch();
+
+  [[nodiscard]] const std::filesystem::path &
+  getShaderDirectory() const noexcept {
+    return shader_directory_;
+  }
 
   // Non-copyable, but movable
   SpriteBatch(const SpriteBatch &) = delete;
@@ -253,6 +259,7 @@ private:
 
   RenderOverlayUniforms overlay_uniforms_{};
 
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;      // Legacy UV-based shader
   std::unique_ptr<Shader> tile_shader_; // New ID-based shader
 

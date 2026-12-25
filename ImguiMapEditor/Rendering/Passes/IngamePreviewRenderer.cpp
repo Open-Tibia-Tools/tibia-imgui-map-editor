@@ -1,6 +1,7 @@
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 
 #include "Core/Config.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/LightingPolicy.h"
@@ -323,6 +324,9 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
 
 bool IngamePreviewRenderer::ensureLightOverlayInitialized() {
   if (light_overlay_init_failed_) return false;
+  if (!sprite_batch_.getShaderDirectory().empty()) {
+    light_overlay_.setShaderDirectory(sprite_batch_.getShaderDirectory());
+  }
   if (!light_overlay_.initialize()) {
     light_overlay_init_failed_ = true;
     spdlog::warn("IngamePreviewRenderer: Failed to initialize LightOverlay");
@@ -395,7 +399,7 @@ bool IngamePreviewRenderer::ensureFadeCompositorInitialized() {
   glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
   glBindBuffer(GL_ARRAY_BUFFER, 0);
   glBindVertexArray(0);

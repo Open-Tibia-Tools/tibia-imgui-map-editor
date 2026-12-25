@@ -7,6 +7,7 @@
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include <cstdint>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <string_view>
@@ -121,6 +122,9 @@ public:
 
   bool isDirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
+  void setShaderDirectory(std::filesystem::path shader_directory) {
+    silhouette_renderer_.setShaderDirectory(std::move(shader_directory));
+  }
   [[nodiscard]] bool isGpuSilhouetteAvailable() {
     return silhouette_renderer_.ensureInitialized();
   }

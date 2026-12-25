@@ -2,6 +2,7 @@
 #include "Domain/ChunkedMap.h"
 #include <spdlog/spdlog.h>
 #include <unordered_set>
+#include <utility>
 
 namespace MapEditor::Rendering {
 
@@ -41,8 +42,10 @@ struct ChunkKeyHash {
 
 } // namespace
 
-RenderState::RenderState(Services::ClientDataService* client_data) {
-    light_manager = std::make_unique<LightManager>(client_data);
+RenderState::RenderState(Services::ClientDataService* client_data,
+                         std::filesystem::path shader_directory) {
+    light_manager = std::make_unique<LightManager>(
+        client_data, std::move(shader_directory));
     if (!light_manager->initialize()) {
         spdlog::warn("Failed to initialize LightManager for RenderState");
     }

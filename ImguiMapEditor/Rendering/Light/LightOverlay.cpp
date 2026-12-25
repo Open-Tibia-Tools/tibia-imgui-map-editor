@@ -1,9 +1,13 @@
 #include "LightOverlay.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/ShaderLoader.h"
+#include "Utils/PathUtf8.h"
+#include <array>
 #include <filesystem>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
@@ -43,9 +47,14 @@ void main() {
 
 } // namespace
 
-LightOverlay::LightOverlay() = default;
+LightOverlay::LightOverlay(std::filesystem::path shader_directory)
+    : shader_directory_(std::move(shader_directory)) {}
 
 LightOverlay::~LightOverlay() = default;
+
+void LightOverlay::setShaderDirectory(std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
+}
 
 bool LightOverlay::initialize() {
   if (initialized_) {
@@ -67,14 +76,12 @@ bool LightOverlay::initialize() {
 }
 
 bool LightOverlay::createShader() {
-  const auto &shader_dir = ShaderLoader::getShaderDirectory();
-  const auto vert_path = shader_dir / "light_overlay.vert";
-  const auto frag_path = shader_dir / "light_overlay.frag";
-
-  std::error_code ec;
-  if (std::filesystem::exists(vert_path, ec) &&
-      std::filesystem::exists(frag_path, ec)) {
-    if (auto loaded = ShaderLoader::load("light_overlay");
+  const auto effective_dir =
+      ShaderLoader::resolveEffectiveDirectory(shader_directory_);
+  if (const auto resolved =
+          ShaderLoader::resolveShaderPaths("light_overlay", effective_dir)) {
+    if (auto loaded =
+            ShaderLoader::loadFromFiles(resolved->vertex, resolved->fragment);
         loaded && loaded->isValid()) {
       shader_ = std::move(loaded);
       return true;
@@ -83,7 +90,7 @@ bool LightOverlay::createShader() {
 
   spdlog::warn(
       "LightOverlay: shader files unavailable in '{}', using inline GLSL fallback",
-      shader_dir.string());
+      Utils::fromUtf8Path(effective_dir));
   auto fallback =
       std::make_unique<Shader>(kFallbackVertexShader, kFallbackFragmentShader);
   if (!fallback->isValid()) {
@@ -97,7 +104,7 @@ bool LightOverlay::createShader() {
 }
 
 bool LightOverlay::createQuad() {
-  constexpr float vertices[] = {
+  constexpr std::array<float, 24> vertices = {
       0.0f, 0.0f, 0.0f, 0.0f,
       1.0f, 0.0f, 1.0f, 0.0f,
       1.0f, 1.0f, 1.0f, 1.0f,
@@ -115,13 +122,15 @@ bool LightOverlay::createQuad() {
   glBindVertexArray(vao_.get());
 
   glBindBuffer(GL_ARRAY_BUFFER, vbo_.get());
-  glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+  glBufferData(GL_ARRAY_BUFFER,
+               static_cast<GLsizeiptr>(vertices.size() * sizeof(float)),
+               vertices.data(), GL_STATIC_DRAW);
 
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
 
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
 
   glBindBuffer(GL_ARRAY_BUFFER, 0);

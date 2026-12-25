@@ -1,18 +1,22 @@
 #include "Rendering/Passes/WallOutlineRenderer.h"
 #include "Core/Config.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ViewSettings.h"
 #include <glad/glad.h>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
 
 WallOutlineRenderer::WallOutlineRenderer(
-    Services::ClientDataService *client_data)
-    : client_data_(client_data) {}
+    Services::ClientDataService *client_data,
+    std::filesystem::path shader_directory)
+    : client_data_(client_data),
+      shader_directory_(std::move(shader_directory)) {}
 
 WallOutlineRenderer::~WallOutlineRenderer() = default;
 
@@ -20,8 +24,7 @@ bool WallOutlineRenderer::initialize() {
   if (initialized_)
     return true;
 
-  // Load shader using the convenient load() method that handles paths
-  shader_ = ShaderLoader::load("color_overlay");
+  shader_ = ShaderLoader::load("color_overlay", shader_directory_);
   if (!shader_) {
     spdlog::error("WallOutlineRenderer: Failed to load color_overlay shader");
     return false;
@@ -35,10 +38,10 @@ bool WallOutlineRenderer::initialize() {
   glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
 
   // Vertex format: x, y, r, g, b, a (6 floats per vertex)
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
 
   glBindVertexArray(0);
@@ -51,10 +54,10 @@ bool WallOutlineRenderer::initialize() {
   glBindBuffer(GL_ARRAY_BUFFER, line_vbo_.get());
 
   // Same vertex format for lines
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
 
   glBindVertexArray(0);

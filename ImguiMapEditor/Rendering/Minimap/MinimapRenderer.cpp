@@ -1,6 +1,7 @@
 #include "MinimapRenderer.h"
 #include "Core/Config.h"
 #include "MinimapGlStateGuard.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <format>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
@@ -21,6 +23,11 @@ void MinimapRenderer::setDataSource(IMinimapDataSource *source) {
     data_source_ = source;
     view_dirty_ = true;
   }
+}
+
+void MinimapRenderer::setShaderDirectory(
+    std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
 }
 
 void MinimapRenderer::setViewCenter(double x, double y) {
@@ -177,7 +184,7 @@ uint32_t MinimapRenderer::getTextureId() const {
 
 bool MinimapRenderer::ensureGpuResources() {
   if (!shader_) {
-    shader_ = ShaderLoader::load("minimap");
+    shader_ = ShaderLoader::load("minimap", shader_directory_);
     if (!shader_ || !shader_->isValid()) {
       spdlog::error("MinimapRenderer: failed to load minimap shader");
       shader_.reset();
@@ -208,10 +215,10 @@ bool MinimapRenderer::ensureGpuResources() {
     glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 24, nullptr, GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
-                          reinterpret_cast<void *>(0));
+                          nullptr);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
-                          reinterpret_cast<void *>(sizeof(float) * 2));
+                          glByteOffset(sizeof(float) * 2));
   }
   return true;
 }

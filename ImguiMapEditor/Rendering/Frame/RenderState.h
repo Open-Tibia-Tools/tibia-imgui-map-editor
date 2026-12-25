@@ -2,6 +2,7 @@
 #include "Rendering/Light/LightManager.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Tile/ChunkSpriteCache.h"
+#include <filesystem>
 #include <memory>
 #include <span>
 
@@ -29,7 +30,8 @@ namespace Rendering {
  */
 class RenderState {
 public:
-  explicit RenderState(Services::ClientDataService *client_data = nullptr);
+  explicit RenderState(Services::ClientDataService *client_data = nullptr,
+                       std::filesystem::path shader_directory = {});
   ~RenderState();
 
   // Non-copyable, movable

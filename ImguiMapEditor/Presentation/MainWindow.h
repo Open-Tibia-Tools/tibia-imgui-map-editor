@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Application/MapTabManager.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Position.h"
@@ -10,12 +11,11 @@
 #include "UI/Dialogs/Properties/SpawnPropertiesDialog.h"
 #include "UI/Map/MapContextMenu.h"
 #include "UI/Map/MapPanel.h"
-#include "UI/Panels/NewMapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
+#include <cstdint>
 #include <functional>
-#include <memory>
-#include <optional>
-#include <filesystem>
+#include <string>
+#include <utility>
 
 namespace MapEditor::Rendering {
 class MapRenderer;
@@ -26,62 +26,56 @@ class RenderingManager;
 namespace MapEditor {
 namespace AppLogic {
 class ClipboardService;
-}
-namespace Services {
-class ClientVersionRegistry;
-}
+class EditorSession;
+} // namespace AppLogic
 namespace Presentation {
 
 /**
  * Main window UI orchestrator - Editor mode only.
- * 
+ *
  * StartupDialog handles Startup state directly.
- * MainWindow is now focused solely on the map editing interface.
+ * MainWindow is focused solely on the map editing interface.
  */
 class MainWindow {
 public:
-  MainWindow(Services::ViewSettings &view_settings,
-             Services::ClientVersionRegistry &version_registry,
-             UI::MapPanel &map_panel, UI::IngameBoxWindow &ingame_box_window,
-             MenuBar &menu_bar, AppLogic::MapTabManager *tab_manager = nullptr);
+  MainWindow(Services::ViewSettings &view_settings, UI::MapPanel &map_panel,
+             UI::IngameBoxWindow &ingame_box_window, MenuBar &menu_bar,
+             AppLogic::MapTabManager *tab_manager = nullptr);
 
   ~MainWindow() = default;
 
-  // Non-copyable
   MainWindow(const MainWindow &) = delete;
   MainWindow &operator=(const MainWindow &) = delete;
 
   /**
-   * Render the editor UI.
-   * Called only when in Editor state.
+   * Render the editor UI. Called only when in Editor state.
    */
   void renderEditor(Domain::ChunkedMap *current_map,
                     Rendering::RenderingManager *rendering_manager,
                     const Rendering::AnimationTicks *anim_ticks = nullptr);
 
-  /**
-   * Set clipboard service for context menu operations.
-   */
   void setClipboardService(AppLogic::ClipboardService *clipboard) {
     clipboard_ = clipboard;
   }
 
-  /**
-   * Open the properties dialog for a specific item.
-   */
-  void openPropertiesDialog(Domain::Item *item);
+  void openPropertiesDialog(Domain::Item *item, const Domain::Position &pos);
   void openSpawnPropertiesDialog(Domain::Spawn *spawn,
                                  const Domain::Position &pos);
   void openCreaturePropertiesDialog(Domain::Creature *creature,
                                     const std::string &name,
                                     const Domain::Position &creature_pos);
 
+  /**
+   * Close all open non-modal properties dialogs and clear their callbacks
+   * (called on tab switch, tab close, session unbind, and map reload).
+   */
+  void closeAllPropertiesDialogs();
+
   void setCloseTabCallback(std::function<void(int)> callback) {
     on_close_requested_ = std::move(callback);
   }
 
-  void setBrowseTileCallback(
-      std::function<void(const Domain::Position &, uint16_t)> callback) {
+  void setBrowseTileCallback(std::function<void(uint16_t)> callback) {
     context_menu_.setBrowseTileCallback(std::move(callback));
   }
 
@@ -91,6 +85,11 @@ public:
 
   void setRotateItemCallback(UI::MapContextMenu::RotateItemCallback callback) {
     context_menu_.setRotateItemCallback(std::move(callback));
+  }
+
+  void setRotateCreatureCallback(
+      UI::MapContextMenu::RotateCreatureCallback callback) {
+    context_menu_.setRotateCreatureCallback(std::move(callback));
   }
 
   void setCanRotateItemCallback(
@@ -146,39 +145,32 @@ public:
     context_menu_.setFillSelectionCallback(std::move(callback));
   }
 
-  // === Editor-state modal dialogs ===
-  void showNewMapDialog();
-  void showOpenSecDialog();
-  
-  void setNewMapCallback(std::function<void(const UI::NewMapPanel::State&)> callback) {
-    new_map_callback_ = std::move(callback);
-  }
-  void setOpenSecMapCallback(std::function<void(const std::filesystem::path&, uint32_t)> callback) {
-    open_sec_callback_ = std::move(callback);
-  }
-
 private:
+  [[nodiscard]] AppLogic::EditorSession *
+  resolveActiveSessionById(uint64_t session_id) const;
+  void renderLightingToolbar();
+  bool renderMapTab(int tab_index, AppLogic::EditorSession &session,
+                    Rendering::RenderingManager *rendering_manager,
+                    Rendering::MapRenderer *map_renderer,
+                    const Rendering::AnimationTicks *anim_ticks);
+  void renderIngamePreview(Domain::ChunkedMap *current_map,
+                           Rendering::MapRenderer *map_renderer,
+                           const Rendering::AnimationTicks *anim_ticks);
+
   std::function<void(int)> on_close_requested_;
 
   Services::ViewSettings &view_settings_;
-  Services::ClientVersionRegistry &version_registry_;  // Constructor-injected reference
   UI::MapPanel &map_panel_;
   UI::IngameBoxWindow &ingame_box_window_;
   MenuBar &menu_bar_;
   AppLogic::MapTabManager *tab_manager_ = nullptr;
   AppLogic::ClipboardService *clipboard_ = nullptr;
 
-  // Context menu for right-click actions
   UI::MapContextMenu context_menu_;
 
-  // Item properties dialog
   UI::ItemPropertiesDialog properties_dialog_;
   UI::SpawnPropertiesDialog spawn_properties_dialog_;
   UI::CreaturePropertiesDialog creature_properties_dialog_;
-
-  // Editor-state modal dialog callbacks
-  std::function<void(const UI::NewMapPanel::State&)> new_map_callback_;
-  std::function<void(const std::filesystem::path&, uint32_t)> open_sec_callback_;
 };
 
 } // namespace Presentation

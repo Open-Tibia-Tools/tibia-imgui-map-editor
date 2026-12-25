@@ -1,4 +1,5 @@
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include "Rendering/Sprites/SpriteManager.h"
@@ -8,11 +9,13 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <numeric>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
 
-SpriteBatch::SpriteBatch() {
+SpriteBatch::SpriteBatch(std::filesystem::path shader_directory)
+    : shader_directory_(std::move(shader_directory)) {
   // Reserve capacity upfront to avoid reallocations
   pending_sprites_.reserve(MAX_SPRITES_PER_BATCH);
 }
@@ -24,6 +27,7 @@ SpriteBatch::~SpriteBatch() {
 
 SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
     : overlay_uniforms_(other.overlay_uniforms_),
+      shader_directory_(std::move(other.shader_directory_)),
       shader_(std::move(other.shader_)),
       tile_shader_(std::move(other.tile_shader_)), vao_(std::move(other.vao_)),
       quad_vbo_(std::move(other.quad_vbo_)),
@@ -61,6 +65,7 @@ SpriteBatch::SpriteBatch(SpriteBatch &&other) noexcept
 SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
   if (this != &other) {
     overlay_uniforms_ = other.overlay_uniforms_;
+    shader_directory_ = std::move(other.shader_directory_);
     shader_ = std::move(other.shader_);
     tile_shader_ = std::move(other.tile_shader_);
     vao_ = std::move(other.vao_);
@@ -104,7 +109,7 @@ SpriteBatch &SpriteBatch::operator=(SpriteBatch &&other) noexcept {
 
 bool SpriteBatch::initialize() {
   // Load shader from external files
-  shader_ = ShaderLoader::load("sprite_batch");
+  shader_ = ShaderLoader::load("sprite_batch", shader_directory_);
   if (!shader_ || !shader_->isValid()) {
     spdlog::error("SpriteBatch: Failed to load shader: {}",
                   shader_ ? shader_->getError() : "file not found");
@@ -147,12 +152,12 @@ bool SpriteBatch::initialize() {
 
   // Vertex attributes for quad
   // Location 0: position (vec2)
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
 
   // Location 1: texcoord (vec2)
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
 
   // Bind ring buffer for instance attributes
@@ -160,37 +165,37 @@ bool SpriteBatch::initialize() {
 
   // Location 2: rect (vec4) - x, y, w, h
   glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                        (void *)0);
+                        nullptr);
   glEnableVertexAttribArray(2);
   glVertexAttribDivisor(2, 1); // Per-instance
 
   // Location 3: uv (vec4) - u_min, v_min, u_max, v_max
   glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                        (void *)(4 * sizeof(float)));
+                        glByteOffset(4 * sizeof(float)));
   glEnableVertexAttribArray(3);
   glVertexAttribDivisor(3, 1); // Per-instance
 
   // Location 4: tint (vec4) - r, g, b, a
   glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                        (void *)(8 * sizeof(float)));
+                        glByteOffset(8 * sizeof(float)));
   glEnableVertexAttribArray(4);
   glVertexAttribDivisor(4, 1); // Per-instance
 
   // Location 5: atlas layer (float) - for texture array sampling
   glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                        (void *)(12 * sizeof(float)));
+                        glByteOffset(12 * sizeof(float)));
   glEnableVertexAttribArray(5);
   glVertexAttribDivisor(5, 1); // Per-instance
 
   // Location 6: flags (uint32) - Core::TileRenderFlags
   glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
-                         (void *)offsetof(SpriteInstance, flags));
+                         glByteOffset(offsetof(SpriteInstance, flags)));
   glEnableVertexAttribArray(6);
   glVertexAttribDivisor(6, 1);
 
   // Location 7: house_id (uint32)
   glVertexAttribIPointer(7, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
-                         (void *)offsetof(SpriteInstance, house_id));
+                         glByteOffset(offsetof(SpriteInstance, house_id)));
   glEnableVertexAttribArray(7);
   glVertexAttribDivisor(7, 1);
 
@@ -343,21 +348,21 @@ void SpriteBatch::flush(const AtlasManager &atlas_manager) {
     // Note: Using glVertexAttribPointer repeatedly inside render loop is not
     // ideal but safe. For static drawing we do this anyway.
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                          (void *)(section_offset + 0));
+                          glByteOffset(section_offset));
     glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                          (void *)(section_offset + 16));
+                          glByteOffset(section_offset + 16));
     glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                          (void *)(section_offset + 32));
+                          glByteOffset(section_offset + 32));
     glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, sizeof(SpriteInstance),
-                          (void *)(section_offset + 48));
+                          glByteOffset(section_offset + 48));
     glVertexAttribIPointer(
         6, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
-        (void *)(section_offset + offsetof(SpriteInstance, flags)));
+        glByteOffset(section_offset + offsetof(SpriteInstance, flags)));
     glVertexAttribIPointer(
         7, 1, GL_UNSIGNED_INT, sizeof(SpriteInstance),
-        (void *)(section_offset + offsetof(SpriteInstance, house_id)));
+        glByteOffset(section_offset + offsetof(SpriteInstance, house_id)));
 
-    glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0,
+    glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
                             static_cast<GLsizei>(batch_size));
 
     draw_call_count_++;

@@ -1,4 +1,5 @@
 #include "Rendering/Backend/SpriteBatch.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/ShaderLoader.h"
 #include "Rendering/Resources/SpriteAtlasLUT.h"
 #include <glad/glad.h>
@@ -44,17 +45,18 @@ void SpriteBatch::drawTileInstances(GLuint vbo, size_t count,
 
   glBindBuffer(GL_ARRAY_BUFFER, vbo);
   glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                        (void *)0);
+                        nullptr);
   glVertexAttribIPointer(3, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                         (void *)(4 * sizeof(float)));
+                         glByteOffset(4 * sizeof(float)));
   glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                         (void *)(4 * sizeof(float) + sizeof(uint32_t)));
-  glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                        (void *)(4 * sizeof(float) + 2 * sizeof(uint32_t)));
+                         glByteOffset(4 * sizeof(float) + sizeof(uint32_t)));
+  glVertexAttribPointer(
+      4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
+      glByteOffset(4 * sizeof(float) + 2 * sizeof(uint32_t)));
   glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                         (void *)offsetof(TileInstance, house_id));
+                         glByteOffset(offsetof(TileInstance, house_id)));
 
-  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0,
+  glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
                           static_cast<GLsizei>(count));
 
   draw_call_count_++;
@@ -77,7 +79,7 @@ bool SpriteBatch::ensureTileShaderInitialized() {
   if (tile_shader_initialized_)
     return true;
 
-  tile_shader_ = ShaderLoader::load("tile_batch");
+  tile_shader_ = ShaderLoader::load("tile_batch", shader_directory_);
   if (!tile_shader_ || !tile_shader_->isValid()) {
     spdlog::error("SpriteBatch: Failed to load tile_batch shader: {}",
                   tile_shader_ ? tile_shader_->getError() : "file not found");
@@ -88,10 +90,10 @@ bool SpriteBatch::ensureTileShaderInitialized() {
   glBindVertexArray(tile_vao_.get());
 
   glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_.get());
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
   glEnableVertexAttribArray(0);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        (void *)(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
   glEnableVertexAttribArray(1);
 
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, quad_ebo_.get());
@@ -166,15 +168,16 @@ void SpriteBatch::queueArenaChunk(GLuint slab_vbo, uint32_t base_instance,
 
     glBindBuffer(GL_ARRAY_BUFFER, slab_vbo);
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                          (void *)0);
+                          nullptr);
     glVertexAttribIPointer(3, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                           (void *)(4 * sizeof(float)));
+                           glByteOffset(4 * sizeof(float)));
     glVertexAttribIPointer(5, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                           (void *)(4 * sizeof(float) + sizeof(uint32_t)));
-    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                          (void *)(4 * sizeof(float) + 2 * sizeof(uint32_t)));
+                           glByteOffset(4 * sizeof(float) + sizeof(uint32_t)));
+    glVertexAttribPointer(
+        4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
+        glByteOffset(4 * sizeof(float) + 2 * sizeof(uint32_t)));
     glVertexAttribIPointer(6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                           (void *)offsetof(TileInstance, house_id));
+                           glByteOffset(offsetof(TileInstance, house_id)));
   }
 
   if (mdi_renderer_.getCommandCount() >=
@@ -221,18 +224,18 @@ void SpriteBatch::flushArenaDraws() {
       const size_t base_bytes =
           static_cast<size_t>(cmd.baseInstance) * sizeof(TileInstance);
       glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-                            (void *)(base_bytes + 0));
+                            glByteOffset(base_bytes));
       glVertexAttribIPointer(3, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-                             (void *)(base_bytes + 4 * sizeof(float)));
+                             glByteOffset(base_bytes + 4 * sizeof(float)));
       glVertexAttribIPointer(
           5, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-          (void *)(base_bytes + 4 * sizeof(float) + sizeof(uint32_t)));
+          glByteOffset(base_bytes + 4 * sizeof(float) + sizeof(uint32_t)));
       glVertexAttribPointer(
           4, 4, GL_FLOAT, GL_FALSE, sizeof(TileInstance),
-          (void *)(base_bytes + 4 * sizeof(float) + 2 * sizeof(uint32_t)));
+          glByteOffset(base_bytes + 4 * sizeof(float) + 2 * sizeof(uint32_t)));
       glVertexAttribIPointer(
           6, 1, GL_UNSIGNED_INT, sizeof(TileInstance),
-          (void *)(base_bytes + offsetof(TileInstance, house_id)));
+          glByteOffset(base_bytes + offsetof(TileInstance, house_id)));
       glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr,
                               static_cast<GLsizei>(cmd.instanceCount));
       draw_call_count_++;

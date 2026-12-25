@@ -3,6 +3,7 @@
 #include "Rendering/Core/GLHandle.h"
 #include "Rendering/Core/Shader.h"
 #include <cstdint>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -11,11 +12,13 @@ namespace Rendering {
 
 class LightOverlay {
 public:
-  LightOverlay();
+  explicit LightOverlay(std::filesystem::path shader_directory = {});
   ~LightOverlay();
 
   LightOverlay(const LightOverlay &) = delete;
   LightOverlay &operator=(const LightOverlay &) = delete;
+
+  void setShaderDirectory(std::filesystem::path shader_directory);
 
   bool initialize();
 
@@ -40,6 +43,7 @@ private:
   bool createShader();
   bool createQuad();
 
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;
   DeferredVAOHandle vao_;
   DeferredVBOHandle vbo_;

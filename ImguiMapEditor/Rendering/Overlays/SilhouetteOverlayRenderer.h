@@ -3,6 +3,7 @@
 #include "Rendering/Core/GLHandle.h"
 #include "Rendering/Core/Shader.h"
 #include <cstdint>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 
@@ -46,6 +47,8 @@ public:
   SilhouetteOverlayRenderer &
   operator=(const SilhouetteOverlayRenderer &) = delete;
 
+  void setShaderDirectory(std::filesystem::path shader_directory);
+
   [[nodiscard]] bool ensureInitialized();
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
@@ -66,6 +69,7 @@ public:
 private:
   bool initialized_ = false;
   bool init_attempted_ = false;
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;
   DeferredVAOHandle vao_;
   DeferredVBOHandle vbo_;

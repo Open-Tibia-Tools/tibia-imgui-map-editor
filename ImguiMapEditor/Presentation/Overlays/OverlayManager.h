@@ -1,7 +1,7 @@
 #pragma once
+#include <filesystem>
 #include <imgui.h>
 #include <memory>
-#include <vector>
 
 // Forward declarations
 namespace MapEditor {
@@ -14,6 +14,9 @@ class TechnicalItemRegistry;
 namespace Services::Selection {
 class SelectionService;
 }
+namespace Presentation {
+class PreviewOverlay;
+}
 namespace Rendering {
 class DoorIndicatorOverlay;
 class GridOverlay;
@@ -24,7 +27,6 @@ class SelectionOverlay;
 class OverlayRenderer;
 class OverlaySpriteCache;
 struct OverlayCollector;
-class PreviewOverlay;
 class TileFlagOverlay;
 class ZoneOverlay;
 } // namespace Rendering
@@ -67,7 +69,7 @@ public:
   HouseOverlay &getHouseOverlay();
   StatusOverlay &getStatusOverlay();
   SelectionOverlay &getSelectionOverlay();
-  PreviewOverlay &getPreviewOverlay();
+  Presentation::PreviewOverlay &getPreviewOverlay();
   TileFlagOverlay &getTileFlagOverlay();
   ZoneOverlay &getZoneOverlay();
   OverlayRenderer &getOverlayRenderer();
@@ -91,6 +93,7 @@ public:
   void setSelectionProvider(const ISelectionDataProvider *provider);
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *techItems);
+  void setShaderDirectory(std::filesystem::path shader_directory);
 
 private:
   std::unique_ptr<DoorIndicatorOverlay> door_indicator_overlay_;
@@ -98,7 +101,7 @@ private:
   std::unique_ptr<HouseOverlay> house_overlay_;
   std::unique_ptr<StatusOverlay> status_overlay_;
   std::unique_ptr<SelectionOverlay> selection_overlay_;
-  std::unique_ptr<PreviewOverlay> preview_overlay_;
+  std::unique_ptr<Presentation::PreviewOverlay> preview_overlay_;
   std::unique_ptr<TileFlagOverlay> tile_flag_overlay_;
   std::unique_ptr<ZoneOverlay> zone_overlay_;
   std::unique_ptr<OverlayRenderer> overlay_renderer_;

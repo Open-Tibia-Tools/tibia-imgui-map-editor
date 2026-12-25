@@ -21,6 +21,7 @@
 #include "Rendering/Visibility/ChunkVisibilityManager.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ViewSettings.h"
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 #include <vector>
@@ -98,6 +99,7 @@ public:
   void setCurrentHouseId(uint32_t house_id) noexcept {
     current_house_id_ = house_id;
   }
+  void setShaderDirectory(std::filesystem::path shader_directory);
 
   // Output
   uint32_t getTextureId() const override;
@@ -146,6 +148,7 @@ private:
   Services::ViewSettings *view_settings_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
+  std::filesystem::path shader_directory_;
 
   // OpenGL resources
   RenderTarget render_target_; // RAII wrapper for Framebuffer + projection

@@ -1,4 +1,5 @@
 #include "OverlayAtlasBatch.h"
+#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Overlays/OverlayGLHelpers.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Resources/ShaderLoader.h"
@@ -7,8 +8,17 @@
 #include <glad/glad.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Rendering {
+
+void OverlayAtlasBatch::setShaderDirectory(
+    std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
+  if (!initialized_) {
+    init_attempted_ = false;
+  }
+}
 
 bool OverlayAtlasBatch::ensureInitialized() {
   if (initialized_) {
@@ -24,7 +34,7 @@ bool OverlayAtlasBatch::ensureInitialized() {
   }
   init_attempted_ = true;
 
-  shader_ = ShaderLoader::load("sprite_batch");
+  shader_ = ShaderLoader::load("sprite_batch", shader_directory_);
   if (!shader_ || !shader_->isValid()) {
     spdlog::warn("OverlayAtlasBatch: sprite_batch shader load failed, using fallback");
     shader_.reset();
@@ -52,7 +62,7 @@ bool OverlayAtlasBatch::ensureInitialized() {
   glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
   glEnableVertexAttribArray(1);
   glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float),
-                        reinterpret_cast<const void *>(2 * sizeof(float)));
+                        glByteOffset(2 * sizeof(float)));
 
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo_.get());
   glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kIndices), kIndices,
@@ -108,7 +118,7 @@ void OverlayAtlasBatch::uploadInstances(
 void OverlayAtlasBatch::bindInstanceAttribs(size_t base_bytes) const {
   const GLsizei stride = static_cast<GLsizei>(sizeof(SpriteInstance));
   auto ptr = [base_bytes](size_t off) noexcept {
-    return reinterpret_cast<const void *>(base_bytes + off);
+    return glByteOffset(base_bytes + off);
   };
   glEnableVertexAttribArray(2);
   glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, ptr(offsetof(SpriteInstance, x)));

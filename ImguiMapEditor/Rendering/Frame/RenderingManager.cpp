@@ -3,6 +3,7 @@
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Rendering {
 
@@ -14,6 +15,9 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
   spdlog::info("  - sprite_manager: {}", sprite_manager ? "valid" : "null");
 
   auto renderer = std::make_unique<MapRenderer>(client_data, sprite_manager);
+  if (!shader_directory_.empty()) {
+    renderer->setShaderDirectory(shader_directory_);
+  }
   renderer->setTechnicalItemRegistry(technical_items_);
   renderer->setCurrentHouseId(current_house_id_);
   spdlog::info(
@@ -54,6 +58,14 @@ void RenderingManager::setCurrentHouseId(uint32_t house_id) {
   }
 }
 
+void RenderingManager::setShaderDirectory(
+    std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
+  if (renderer_) {
+    renderer_->setShaderDirectory(shader_directory_);
+  }
+}
+
 void RenderingManager::invalidateCache() {
   // Renderer is stateless, so we only need to invalidate session states.
 
@@ -80,7 +92,7 @@ RenderingManager::createRenderState(SessionID session_id,
                                     Services::ClientDataService *client_data) {
   spdlog::info("RenderingManager: Creating RenderState for session {}",
                session_id);
-  auto state = std::make_unique<RenderState>(client_data);
+  auto state = std::make_unique<RenderState>(client_data, shader_directory_);
   auto *ptr = state.get();
   session_states_[session_id] = std::move(state);
   return ptr;

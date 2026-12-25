@@ -1,4 +1,5 @@
 #include "VertexArray.h"
+#include "Rendering/Core/GLOffset.h"
 #include <glad/glad.h>
 
 namespace MapEditor {
@@ -75,7 +76,7 @@ void VertexArray::setVertexBuffer(const void* data, size_t size, uint32_t stride
             attr.type,
             attr.normalized ? GL_TRUE : GL_FALSE,
             static_cast<GLsizei>(stride),
-            reinterpret_cast<const void*>(static_cast<uintptr_t>(attr.offset))
+            glByteOffset(attr.offset)
         );
     }
     

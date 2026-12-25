@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <span>
@@ -49,6 +50,7 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items);
   void setCurrentHouseId(uint32_t house_id);
+  void setShaderDirectory(std::filesystem::path shader_directory);
 
   /**
    * Get non-owning pointer to renderer. May be null.
@@ -85,6 +87,7 @@ private:
   std::unique_ptr<MapRenderer> renderer_;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   uint32_t current_house_id_ = 0;
+  std::filesystem::path shader_directory_;
 
   // Render states for all active sessions, keyed by SessionID
   std::unordered_map<SessionID, std::unique_ptr<RenderState>> session_states_;

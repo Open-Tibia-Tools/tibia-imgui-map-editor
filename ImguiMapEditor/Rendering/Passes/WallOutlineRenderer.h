@@ -5,6 +5,7 @@
 #include "Rendering/Core/GLHandle.h"
 #include "Rendering/Core/IRenderPass.h"
 #include "Rendering/Core/Shader.h"
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -29,7 +30,8 @@ namespace Rendering {
  */
 class WallOutlineRenderer : public IRenderPass {
 public:
-  WallOutlineRenderer(Services::ClientDataService *client_data);
+  explicit WallOutlineRenderer(Services::ClientDataService *client_data,
+                               std::filesystem::path shader_directory = {});
   ~WallOutlineRenderer();
 
   // Non-copyable
@@ -99,6 +101,7 @@ private:
   Services::ClientDataService *client_data_ = nullptr;
 
   // Shader
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;
 
   // GPU resources

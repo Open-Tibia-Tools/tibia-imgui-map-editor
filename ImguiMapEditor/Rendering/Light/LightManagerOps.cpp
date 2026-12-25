@@ -10,6 +10,7 @@
 #include <glm/vec4.hpp>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
@@ -101,8 +102,10 @@ struct LightManager::LightWorkerPool {
   }
 };
 
-LightManager::LightManager(Services::ClientDataService *client_data)
-    : client_data_(client_data) {}
+LightManager::LightManager(Services::ClientDataService *client_data,
+                           std::filesystem::path shader_directory)
+    : client_data_(client_data),
+      shader_directory_(std::move(shader_directory)) {}
 
 LightManager::~LightManager() = default;
 

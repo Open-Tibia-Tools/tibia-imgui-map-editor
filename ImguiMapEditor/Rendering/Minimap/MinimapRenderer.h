@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +53,7 @@ public:
 
   void setDataSource(IMinimapDataSource *source);
   IMinimapDataSource *getDataSource() const noexcept { return data_source_; }
+  void setShaderDirectory(std::filesystem::path shader_directory);
 
   void setViewCenter(double x, double y);
   void panByPixels(double dx, double dy);
@@ -136,6 +138,7 @@ private:
   std::chrono::steady_clock::time_point last_dirty_sync_{};
 
   RenderTarget render_target_;
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;
   DeferredTextureHandle palette_tex_;
   DeferredTextureHandle fallback_tex_;

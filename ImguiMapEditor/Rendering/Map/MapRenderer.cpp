@@ -15,6 +15,7 @@
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor {
 namespace Rendering {
@@ -74,7 +75,7 @@ bool MapRenderer::initialize() {
   }
 
   // Create sprite batch
-  sprite_batch_ = std::make_unique<SpriteBatch>();
+  sprite_batch_ = std::make_unique<SpriteBatch>(shader_directory_);
   if (!sprite_batch_->initialize()) {
     spdlog::error("Failed to initialize sprite batch");
     return false;
@@ -106,7 +107,8 @@ bool MapRenderer::initialize() {
       *tile_renderer_, *sprite_batch_, chunk_visibility_, *sprite_manager_));
 
   // 5. Wall Outline Pass (un-darkened overlay)
-  auto wall_pass = std::make_unique<WallOutlineRenderer>(client_data_);
+  auto wall_pass =
+      std::make_unique<WallOutlineRenderer>(client_data_, shader_directory_);
   if (!wall_pass->initialize()) {
     spdlog::warn(
         "Failed to initialize wall outline renderer - overlays disabled");
@@ -250,6 +252,10 @@ void MapRenderer::setTechnicalItemRegistry(
   if (tile_renderer_) {
     tile_renderer_->setTechnicalItemRegistry(tech_items);
   }
+}
+
+void MapRenderer::setShaderDirectory(std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
 }
 } // namespace Rendering
 } // namespace MapEditor

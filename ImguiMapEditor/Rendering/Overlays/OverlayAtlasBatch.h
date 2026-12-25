@@ -4,6 +4,7 @@
 #include "Rendering/Core/GLHandle.h"
 #include "Rendering/Core/Shader.h"
 #include <cstddef>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <memory>
 #include <span>
@@ -27,6 +28,8 @@ public:
   OverlayAtlasBatch(const OverlayAtlasBatch &) = delete;
   OverlayAtlasBatch &operator=(const OverlayAtlasBatch &) = delete;
 
+  void setShaderDirectory(std::filesystem::path shader_directory);
+
   [[nodiscard]] bool ensureInitialized();
   [[nodiscard]] bool isInitialized() const noexcept { return initialized_; }
 
@@ -47,6 +50,7 @@ private:
   void bindInstanceAttribs(size_t base_bytes) const;
   bool initialized_ = false;
   bool init_attempted_ = false;
+  std::filesystem::path shader_directory_;
   std::unique_ptr<Shader> shader_;
   DeferredVAOHandle vao_;
   DeferredVBOHandle quad_vbo_;

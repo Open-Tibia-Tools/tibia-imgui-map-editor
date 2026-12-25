@@ -5,8 +5,17 @@
 #include <cmath>
 #include <glad/glad.h>
 #include <spdlog/spdlog.h>
+#include <utility>
 
 namespace MapEditor::Rendering {
+
+void SilhouetteOverlayRenderer::setShaderDirectory(
+    std::filesystem::path shader_directory) {
+  shader_directory_ = std::move(shader_directory);
+  if (!initialized_) {
+    init_attempted_ = false;
+  }
+}
 
 bool SilhouetteOverlayRenderer::ensureInitialized() {
   if (initialized_) {
@@ -23,7 +32,7 @@ bool SilhouetteOverlayRenderer::ensureInitialized() {
   }
   init_attempted_ = true;
 
-  shader_ = ShaderLoader::load("silhouette_overlay");
+  shader_ = ShaderLoader::load("silhouette_overlay", shader_directory_);
   if (!shader_ || !shader_->isValid()) {
     spdlog::warn("SilhouetteOverlayRenderer: shader load failed, falling back to CPU overlay");
     shader_.reset();
