@@ -6,7 +6,6 @@
 #include "Brushes/BrushSystem.h"
 #include "ClientVersionManager.h"
 #include "Controllers/HotkeyController.h"
-#include "Controllers/SearchController.h"
 #include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
@@ -16,8 +15,6 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/SecondaryClientData.h"
-#include "Services/ViewSettings.h"
-#include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -27,7 +24,6 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/PreferencesDialog.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
-#include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include "Utils/PathUtf8.h"
@@ -97,7 +93,7 @@ void wireFileAndImportMenuCallbacks(const CallbackMediator::Context &ctx) {
       });
 }
 
-void wireMapAndSearchMenuCallbacks(const CallbackMediator::Context &ctx) {
+void wireMapMenuCallbacks(const CallbackMediator::Context &ctx) {
   ctx.menu_bar->setEditTownsCallback([pwm = ctx.palette_window_manager]() {
     if (pwm) {
       pwm->showOrFocusPalette("hardcoded:town");
@@ -127,36 +123,6 @@ void wireMapAndSearchMenuCallbacks(const CallbackMediator::Context &ctx) {
   ctx.menu_bar->setConvertToClientIdCallback([ctx]() {
     if (ctx.map_operations) {
       ctx.map_operations->handleConvertToClientId();
-    }
-  });
-
-  ctx.menu_bar->setFindItemsCallback([ctx]() {
-    if (ctx.advanced_search) {
-      ctx.advanced_search->open();
-    }
-  });
-  ctx.menu_bar->setFindUniqueCallback([ctx]() {
-    if (ctx.search_controller) {
-      ctx.search_controller->searchUniqueAsync();
-      ctx.view_settings->show_search_results = true;
-    }
-  });
-  ctx.menu_bar->setFindActionCallback([ctx]() {
-    if (ctx.search_controller) {
-      ctx.search_controller->searchActionAsync();
-      ctx.view_settings->show_search_results = true;
-    }
-  });
-  ctx.menu_bar->setFindContainerCallback([ctx]() {
-    if (ctx.search_controller) {
-      ctx.search_controller->searchContainerAsync();
-      ctx.view_settings->show_search_results = true;
-    }
-  });
-  ctx.menu_bar->setFindWriteableCallback([ctx]() {
-    if (ctx.search_controller) {
-      ctx.search_controller->searchWriteableAsync();
-      ctx.view_settings->show_search_results = true;
     }
   });
 }
@@ -190,6 +156,7 @@ void wirePaletteWindowCallbacks(const CallbackMediator::Context &ctx) {
     if (ctx.tab_manager) {
       if (auto *session = ctx.tab_manager->getActiveSession()) {
         session->setModified(true);
+        session->reconcileTrackedSearchResults();
       }
     }
     if (ctx.rendering_manager) {
@@ -250,7 +217,7 @@ void CallbackMediator::wireMenuCallbacks(Context &ctx) {
   wireCloseMapLogic(ctx, [ctx](std::function<void()> cb) {
     ctx.menu_bar->setCloseMapCallback(cb);
   });
-  wireMapAndSearchMenuCallbacks(ctx);
+  wireMapMenuCallbacks(ctx);
   wirePaletteWindowCallbacks(ctx);
 }
 
@@ -445,31 +412,6 @@ void CallbackMediator::wireCleanupCallbacks(Context &ctx) {
       ctx.trigger_randomize_map();
     }
   });
-}
-
-void CallbackMediator::wireSearchCallbacks(Context &ctx) {
-  if (ctx.hotkey && ctx.advanced_search) {
-    ctx.hotkey->setQuickSearchCallback(
-        [as = ctx.advanced_search]() { as->open(); });
-  }
-
-  if (ctx.hotkey && ctx.view_settings) {
-    ctx.hotkey->setAdvancedSearchCallback([vs = ctx.view_settings]() {
-      vs->show_search_results = !vs->show_search_results;
-    });
-  }
-
-  if (ctx.search_results && ctx.map_panel) {
-    ctx.search_results->setNavigateCallback(
-        [mp = ctx.map_panel](const Domain::Position &pos) {
-          mp->setCameraCenter(pos.x, pos.y, pos.z);
-        });
-  }
-
-  if (ctx.search_results && ctx.advanced_search) {
-    ctx.search_results->setOpenAdvancedSearchCallback(
-        [ads = ctx.advanced_search]() { ads->open(); });
-  }
 }
 
 } // namespace MapEditor

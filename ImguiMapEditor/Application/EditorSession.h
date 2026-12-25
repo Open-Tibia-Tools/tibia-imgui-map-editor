@@ -5,9 +5,11 @@
 #include "Domain/MapBrushSessionState.h"
 #include "Domain/MapInstance.h"
 #include "Domain/MinimapViewState.h"
+#include "Domain/Search/SearchSessionState.h"
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Search/SearchResultLiveTracker.h"
 #include "Services/Selection/SelectionService.h"
 #include <cstddef>
 #include <cstdint>
@@ -151,6 +153,12 @@ public:
   // Precise tile invalidation + dirty state notification (avoids invalidateAll)
   void notifyTilesMutated(std::span<const Domain::Position> positions) override;
 
+  // Incrementally reconciles Search Results & active canvas pulse for mutated tiles
+  void reconcileSearchResults(std::span<const Domain::Position> positions);
+
+  // Reconciles all tracked Search Results & active pulse after bulk map ops
+  void reconcileTrackedSearchResults();
+
   // Modified callback (Delegated)
   using ModifiedCallback = Domain::MapInstance::ModifiedCallback;
   void setOnModifiedCallback(ModifiedCallback cb) {
@@ -205,6 +213,23 @@ public:
     return map_brush_state_;
   }
 
+  // Per-tab search state (preserved across tab switches)
+  Domain::Search::SearchSessionState &getSearchState() noexcept {
+    return search_state_;
+  }
+  const Domain::Search::SearchSessionState &getSearchState() const noexcept {
+    return search_state_;
+  }
+
+  // Per-tab search canvas pulse target (preserved across tab switches)
+  const Domain::Search::SearchCanvasPulseTarget &
+  getSearchPulseTarget() const noexcept override {
+    return search_state_.canvasPulse();
+  }
+  void dismissSearchCanvasPulse() noexcept override {
+    search_state_.dismissCanvasPulse();
+  }
+
   // Preview service (centralized preview system)
   Services::Preview::PreviewService &getPreviewService() override {
     return preview_service_;
@@ -235,6 +260,8 @@ private:
   IngamePreviewState ingame_preview_state_;
   BrowseTileState browse_tile_state_;
   Domain::MapBrushSessionState map_brush_state_;
+  Domain::Search::SearchSessionState search_state_;
+  Services::Search::SearchResultLiveTracker search_live_tracker_;
 
   // Preview service
   Services::Preview::PreviewService preview_service_;

@@ -21,6 +21,9 @@ namespace Domain {
 class ChunkedMap;
 class ICoordinateTransformer;
 struct SelectionSettings;
+namespace Search {
+struct SearchCanvasPulseTarget;
+} // namespace Search
 } // namespace Domain
 namespace Rendering {
 struct AnimationTicks;
@@ -86,6 +89,9 @@ struct WorldOverlayRequest {
   const Rendering::OverlayCollector *overlayCollector = nullptr;
   const Rendering::ISelectionDataProvider *selectionProvider = nullptr;
   const Brushes::BrushRegistry *brushRegistry = nullptr;
+  const Domain::Search::SearchCanvasPulseTarget *searchPulseTarget = nullptr;
+  const Rendering::AnimationTicks *animTicks = nullptr;
+  uint64_t mapMutationEpoch = 0;
   uint32_t activeHouseId = 0;
   uint16_t activeZoneId = 0;
   bool isZoneBrushActive = false;

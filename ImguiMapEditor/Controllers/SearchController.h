@@ -1,134 +1,186 @@
 #pragma once
-#include "Services/Map/MapSearchService.h"
-#include "Services/ViewSettings.h"
+
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
+#include <functional>
 #include <optional>
-#include <unordered_set>
+#include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
-namespace MapEditor {
+#include "Domain/Search/SearchSessionState.h"
+#include "Domain/Search/SearchTypes.h"
+#include "Services/Search/ItemCatalogService.h"
+#include "Services/Search/MapSearchScanner.h"
 
-namespace Domain {
-namespace Search { struct MapSearchResult; }
-}
+namespace MapEditor::Brushes {
+class BrushRegistry;
+} // namespace MapEditor::Brushes
 
-namespace UI {
-class AdvancedSearchDialog;
-class SearchResultsWidget;
-}
+namespace MapEditor::Domain {
+class ChunkedMap;
+} // namespace MapEditor::Domain
 
-namespace Services {
-    class ClientDataService;
-    class SpriteManager;
-}
+namespace MapEditor::Services {
+class ClientDataService;
+namespace Selection {
+class SelectionService;
+} // namespace Selection
+} // namespace MapEditor::Services
 
-namespace Domain {
-    class ChunkedMap;
-}
+namespace MapEditor::Controllers {
 
-namespace AppLogic {
+using SessionID = uint64_t;
 
 /**
- * Orchestrates search functionality, managing search services and UI widgets.
+ * Lightweight, non-owning snapshot of a session's search-relevant state,
+ * returned by SessionResolver so SearchController remains decoupled from
+ * MapTabManager / EditorSession / RenderingManager and headless-testable.
+ */
+struct SearchSessionBinding {
+  const Domain::ChunkedMap *map = nullptr;
+  Domain::Search::SearchSessionState *search_state = nullptr;
+  const Services::Selection::SelectionService *selection = nullptr;
+  uint64_t mutation_epoch = 0;
+
+  [[nodiscard]] bool isValid() const noexcept {
+    return map != nullptr && search_state != nullptr;
+  }
+};
+
+using SessionResolver = std::function<SearchSessionBinding(SessionID)>;
+
+/**
+ * Designated-initializer construction context for SearchController.
+ */
+struct SearchControllerContext {
+  SessionResolver session_resolver;
+  const Services::ClientDataService *client_data = nullptr;
+  const Brushes::BrushRegistry *brush_registry = nullptr;
+  std::function<void(SessionID)> on_search_started;
+  std::function<void(SessionID, size_t)> on_search_completed;
+};
+
+/**
+ * Coordinates non-blocking, time-sliced map & selection searches across open
+ * editor sessions and owns the shared ItemCatalogService cache.
  *
- * Incremental searches ("Async" API) scan populated chunks incrementally on the
- * main thread within a per-frame time budget inside processAsyncSearch().
- * Because all ChunkedMap reads stay on the main thread, searches are completely
- * free of data races against live edits, undo/redo, and tab closing, and can be
- * cancelled instantaneously without blocking.
+ * All operations run on the main thread (with bounded fork-join worker batches
+ * inside MapSearchScanner::step()). Default processFrame() applies a 28 ms
+ * first-frame burst so typical maps finish immediately, then a 12 ms
+ * continuation budget so giant RL maps stay smooth and cancellable.
  */
 class SearchController {
 public:
-    SearchController();
-    ~SearchController();
+  using SessionID = MapEditor::Controllers::SessionID;
 
-    /**
-     * Update search components when a map is loaded.
-     * Wires services with the new map and client data.
-     */
-    void onMapLoaded(
-        Domain::ChunkedMap* map,
-        Services::ClientDataService* client_data,
-        Services::SpriteManager* sprite_manager,
-        Services::ViewSettings* view_settings
-    );
+  static constexpr std::chrono::milliseconds kFirstFrameBudget{28};
+  static constexpr std::chrono::milliseconds kContinuationBudget{12};
 
-    /** Launch async map-wide search for items with unique ID. */
-    void searchUniqueAsync();
+  explicit SearchController(SearchControllerContext ctx = {});
+  ~SearchController() = default;
 
-    /** Launch async map-wide search for items with action ID. */
-    void searchActionAsync();
+  SearchController(const SearchController &) = delete;
+  SearchController &operator=(const SearchController &) = delete;
 
-    /** Launch async map-wide search for container items. */
-    void searchContainerAsync();
+  void setSessionResolver(SessionResolver resolver) {
+    session_resolver_ = std::move(resolver);
+  }
+  void setOnSearchStarted(std::function<void(SessionID)> cb) {
+    on_search_started_ = std::move(cb);
+  }
+  void setOnSearchCompleted(std::function<void(SessionID, size_t)> cb) {
+    on_search_completed_ = std::move(cb);
+  }
 
-    /** Launch async map-wide search for writeable items. */
-    void searchWriteableAsync();
+  void setClientContext(const Services::ClientDataService *client_data,
+                        const Brushes::BrushRegistry *brush_registry);
 
-    /** Launch async text-based search (name or ID) with smart mode detection. */
-    void searchTextAsync(const std::string& query, bool search_items, bool search_creatures);
+  [[nodiscard]] Services::Search::ItemCatalogService &
+  getCatalogService() noexcept {
+    return catalog_service_;
+  }
+  [[nodiscard]] const Services::Search::ItemCatalogService &
+  getCatalogService() const noexcept {
+    return catalog_service_;
+  }
 
-    /** Process completed async search results. Must be called each frame from the main thread. */
-    void processAsyncSearch();
+  bool startQuery(SessionID session_id, Domain::Search::SearchQuery query);
 
-    /** Cancel any in-flight async search. Blocks until the background task finishes. */
-    void cancelAsyncSearch();
+  bool startCategorySearch(SessionID session_id,
+                           Domain::Search::SearchCategory category,
+                           Domain::Search::SearchScope scope);
 
-    /** Remove cached results for a session about to be destroyed. */
-    void forgetSessionMap(const Domain::ChunkedMap* map);
+  bool startItemSearch(SessionID session_id, uint32_t server_id,
+                       Domain::Search::SearchScope scope);
 
-    // Accessors for UI components (needed for rendering and callbacks)
-    UI::AdvancedSearchDialog* getAdvancedSearchDialog() const;
-    UI::SearchResultsWidget* getSearchResultsWidget() const;
+  bool startCreatureSearch(SessionID session_id, std::string creature_name,
+                           Domain::Search::SearchScope scope);
+
+  bool refreshCurrentSearch(SessionID session_id);
+
+  void cancelActiveSearch(SessionID session_id);
+
+  /**
+   * Advances active scans using kFirstFrameBudget (28 ms) when the prioritized
+   * scan is on its first frame, or kContinuationBudget (12 ms) otherwise.
+   */
+  void processFrame();
+
+  /**
+   * Advances active scans strictly honoring the explicit budget (including 0us
+   * single-step mode for deterministic headless tests).
+   */
+  void processFrame(std::chrono::microseconds budget);
+
+  void setActiveSession(SessionID session_id) noexcept {
+    active_session_id_ = session_id;
+  }
+  void clearActiveSession() noexcept { active_session_id_.reset(); }
+
+  void onSessionDestroyed(SessionID session_id);
+  void onClientDataUnloaded();
+
+  [[nodiscard]] bool hasActiveSearch(SessionID session_id) const noexcept;
+  [[nodiscard]] bool hasAnyActiveSearch() const noexcept {
+    return !active_scans_.empty();
+  }
+  [[nodiscard]] std::optional<SessionID> getActiveSession() const noexcept {
+    return active_session_id_;
+  }
+
+  [[nodiscard]] static std::string
+  formatCategoryQueryTitle(Domain::Search::SearchCategory category,
+                           Domain::Search::SearchScope scope);
 
 private:
-    struct ChunkRef {
-        int32_t cx = 0;
-        int32_t cy = 0;
-        int16_t z = 0;
-    };
+  struct ActiveScan {
+    Services::Search::MapSearchJob job;
+    Domain::Search::SearchQuery query;
+    const Domain::ChunkedMap *map = nullptr;
+    uint64_t started_mutation_epoch = 0;
+    bool first_frame = true;
+  };
 
-    struct ActiveSearch {
-        const Domain::ChunkedMap* map = nullptr;
-        std::vector<ChunkRef> chunks;
-        size_t next_index = 0;
-        size_t limit = 100000;
-        std::vector<Domain::Search::MapSearchResult> results;
-        std::unordered_set<uint64_t> seen;
-        bool is_multi = false;
-        Services::MapSearchService::MultiQuery multi_query;
-        Services::MapSearchService::SearchCondition condition =
-            Services::MapSearchService::SearchCondition::Unique;
-    };
+  void recycleScanner(Services::Search::MapSearchJob &&job);
+  void cancelAllActiveScans();
+  void buildScanOrder();
 
-    void startConditionSearch(Services::MapSearchService::SearchCondition cond,
-                              size_t limit = 100000);
-    std::vector<ChunkRef> collectChunks(const Domain::ChunkedMap& map) const;
-    void finishActiveSearch();
+  SessionResolver session_resolver_;
+  const Services::ClientDataService *client_data_ = nullptr;
+  const Brushes::BrushRegistry *brush_registry_ = nullptr;
+  std::function<void(SessionID)> on_search_started_;
+  std::function<void(SessionID, size_t)> on_search_completed_;
 
-    // UI Components (unique_ptr to allow forward declarations in header)
-    std::unique_ptr<UI::AdvancedSearchDialog> advanced_search_dialog_;
-    std::unique_ptr<UI::SearchResultsWidget> search_results_widget_;
+  Services::Search::ItemCatalogService catalog_service_;
+  std::unordered_map<SessionID, ActiveScan> active_scans_;
+  std::optional<Services::Search::MapSearchJob> recycled_job_;
+  std::optional<SessionID> active_session_id_;
 
-    // Services
-    std::unique_ptr<Services::MapSearchService> map_search_service_;
-
-    // State tracking
-    Services::ClientDataService* current_client_data_ = nullptr;
-
-    // Active incremental search (main-thread time-sliced)
-    std::optional<ActiveSearch> active_search_;
-
-    // Pending search queue (stored when a new query arrives while one is running)
-    struct PendingTextSearch {
-        std::string query;
-        bool search_items = true;
-        bool search_creatures = true;
-    };
-    std::optional<PendingTextSearch> pending_text_search_;
+  std::vector<SessionID> scan_order_scratch_;
+  std::vector<std::pair<SessionID, size_t>> completed_scratch_;
 };
 
-} // namespace AppLogic
-} // namespace MapEditor
+} // namespace MapEditor::Controllers

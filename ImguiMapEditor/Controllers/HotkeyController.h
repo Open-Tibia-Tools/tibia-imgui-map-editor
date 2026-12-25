@@ -55,14 +55,14 @@ public:
     
     // Action callbacks for operations that require Application orchestration
     void setSaveCallback(ActionCallback cb) { on_save_ = std::move(cb); }
-    void setQuickSearchCallback(ActionCallback cb) { on_quick_search_ = std::move(cb); }
-    void setAdvancedSearchCallback(ActionCallback cb) { on_advanced_search_ = std::move(cb); }
     void setNewMapCallback(ActionCallback cb) { on_new_map_ = std::move(cb); }
     void setOpenMapCallback(ActionCallback cb) { on_open_map_ = std::move(cb); }
     void setSaveAsMapCallback(ActionCallback cb) { on_save_as_map_ = std::move(cb); }
     void setCloseMapCallback(ActionCallback cb) { on_close_map_ = std::move(cb); }
     void setEditTownsCallback(ActionCallback cb) { on_edit_towns_ = std::move(cb); }
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
+    void setFindItemCallback(ActionCallback cb) { on_find_item_ = std::move(cb); }
+    void setJumpToItemCallback(ActionCallback cb) { on_jump_to_item_ = std::move(cb); }
     void setOpenHardcodedPaletteCallback(std::function<void(std::string_view)> cb) {
         on_open_hardcoded_palette_ = std::move(cb);
     }
@@ -91,14 +91,14 @@ private:
     Domain::SelectionSettings* selection_settings_ = nullptr;
     
     ActionCallback on_save_;
-    ActionCallback on_quick_search_;
-    ActionCallback on_advanced_search_;
     ActionCallback on_new_map_;
     ActionCallback on_open_map_;
     ActionCallback on_save_as_map_;
     ActionCallback on_close_map_;
     ActionCallback on_edit_towns_;
     ActionCallback on_map_properties_;
+    ActionCallback on_find_item_;
+    ActionCallback on_jump_to_item_;
     std::function<void(std::string_view)> on_open_hardcoded_palette_;
 };
 

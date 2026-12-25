@@ -238,6 +238,11 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
   }
 }
 
+void MapPanel::centerOnTile(const Domain::Position &pos) {
+  camera_.centerOnTile(pos);
+  syncCameraSettings();
+}
+
 void MapPanel::syncCameraSettings() {
   if (view_settings_) {
     view_settings_->zoom = camera_.getZoom();
@@ -376,6 +381,10 @@ void MapPanel::renderWorldOverlays(
       .selectionProvider = selection_provider,
       .brushRegistry =
           brush_controller_ ? brush_controller_->getBrushRegistry() : nullptr,
+      .searchPulseTarget =
+          session_ ? &session_->getSearchPulseTarget() : nullptr,
+      .animTicks = anim_ticks,
+      .mapMutationEpoch = session_ ? session_->getMapMutationEpoch() : 0u,
       .activeHouseId = active_house_id,
       .activeZoneId = live_zone_id,
       .isZoneBrushActive = is_zone_brush_active,

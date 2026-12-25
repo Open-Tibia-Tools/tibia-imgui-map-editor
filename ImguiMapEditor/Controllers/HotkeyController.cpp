@@ -171,9 +171,13 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
         // ImGui handle navigation and activation keys without triggering hotkeys
         // (except Escape when cancelling an active override/mode, or Space when
         // exiting toggled Magic Wand back to the canvas tool).
+        const auto *active_session = tab_manager_.getActiveSession();
+        const bool has_search_pulse =
+            active_session && active_session->getSearchPulseTarget().active;
         const bool cancel_special_mode =
-            ((key == GLFW_KEY_ESCAPE) && mode_coordinator_ &&
-             mode_coordinator_->hasCancelableOverride()) ||
+            ((key == GLFW_KEY_ESCAPE) &&
+             ((mode_coordinator_ && mode_coordinator_->hasCancelableOverride()) ||
+              has_search_pulse)) ||
             (key == GLFW_KEY_SPACE && primary_mods == 0 && mode_coordinator_ &&
              mode_coordinator_->isMagicWandToggled());
         if (io.NavVisible && isImGuiNavControlKey(key, mods) && !cancel_special_mode) {
@@ -199,7 +203,9 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
 
     spdlog::debug("[HOTKEY] Action: {}, Key: {}, Mods: {}", binding->action_id, key, mods);
     if (is_repeat && (binding->action_id == Domain::Actions::DESELECT ||
-                      binding->action_id == Domain::Actions::FLOOD_FILL_GROUND)) {
+                      binding->action_id == Domain::Actions::FLOOD_FILL_GROUND ||
+                      binding->action_id == Domain::Actions::FIND_ITEM ||
+                      binding->action_id == Domain::Actions::JUMP_TO_ITEM)) {
         return;
     }
     handleAction(binding->action_id);
@@ -336,19 +342,19 @@ void HotkeyController::handleAction(const std::string& action) {
         if (on_save_) on_save_();
     }
     // Selection: Escape clears 1 layer per press:
-    // ActiveGesture -> Paste -> TownTemplePick -> MagicWandToggle -> Selection -> Bucket.
+    // ActiveGesture -> Paste -> TownTemplePick -> MagicWandToggle -> Selection
+    // -> Bucket -> SearchPulse.
     else if (action == DESELECT) {
         const bool has_active_gesture =
             map_panel_ && map_panel_->hasActiveInteraction();
+        bool handled = false;
         if (mode_coordinator_) {
-            mode_coordinator_->unwindEscapeLayer(has_active_gesture);
+            handled = mode_coordinator_->unwindEscapeLayer(has_active_gesture);
         }
-    }
-    // Search
-    else if (action == ADVANCED_SEARCH) {
-        if (on_advanced_search_) on_advanced_search_();
-    } else if (action == QUICK_SEARCH) {
-        if (on_quick_search_) on_quick_search_();
+        if (!handled && !has_active_gesture && session &&
+            session->getSearchPulseTarget().active) {
+            session->dismissSearchCanvasPulse();
+        }
     }
     // File operations
     else if (action == NEW_MAP) {
@@ -365,6 +371,12 @@ void HotkeyController::handleAction(const std::string& action) {
         if (on_edit_towns_) on_edit_towns_();
     } else if (action == MAP_PROPERTIES) {
         if (on_map_properties_) on_map_properties_();
+    }
+    // Search & Navigation
+    else if (action == FIND_ITEM) {
+        if (on_find_item_) on_find_item_();
+    } else if (action == JUMP_TO_ITEM) {
+        if (on_jump_to_item_) on_jump_to_item_();
     }
     // Palette switching
     else if (action == PALETTE_HOUSE) {

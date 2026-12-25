@@ -48,15 +48,15 @@ inline constexpr const char* SHOW_TOOLTIPS    = "SHOW_TOOLTIPS";
 inline constexpr const char* SHOW_PREVIEW     = "SHOW_PREVIEW";
 
 // Navigation
-inline constexpr const char* FLOOR_UP   = "FLOOR_UP";
-inline constexpr const char* FLOOR_DOWN = "FLOOR_DOWN";
+inline constexpr const char* FLOOR_UP     = "FLOOR_UP";
+inline constexpr const char* FLOOR_DOWN   = "FLOOR_DOWN";
+inline constexpr const char* JUMP_TO_ITEM = "JUMP_TO_ITEM";
 
 // Selection
 inline constexpr const char* DESELECT   = "DESELECT";
 
 // Search
-inline constexpr const char* QUICK_SEARCH    = "QUICK_SEARCH";
-inline constexpr const char* ADVANCED_SEARCH = "ADVANCED_SEARCH";
+inline constexpr const char* FIND_ITEM = "FIND_ITEM";
 
 // Map menu
 inline constexpr const char* EDIT_TOWNS     = "EDIT_TOWNS";

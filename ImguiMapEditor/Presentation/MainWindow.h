@@ -162,6 +162,16 @@ public:
     context_menu_.setFillSelectionCallback(std::move(callback));
   }
 
+  void setSearchItemOnMapCallback(
+      UI::MapContextMenu::SearchItemOnMapCallback callback) {
+    context_menu_.setSearchItemOnMapCallback(std::move(callback));
+  }
+
+  void setSearchCreatureOnMapCallback(
+      UI::MapContextMenu::SearchCreatureOnMapCallback callback) {
+    context_menu_.setSearchCreatureOnMapCallback(std::move(callback));
+  }
+
 private:
   [[nodiscard]] AppLogic::EditorSession *
   resolveActiveSessionById(uint64_t session_id) const;

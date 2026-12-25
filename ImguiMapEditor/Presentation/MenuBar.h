@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Domain/MenuBarDefinition.h"
+#include "Domain/Search/FindItemFilter.h"
+#include "Domain/Search/SearchTypes.h"
 #include "Domain/SelectionSettings.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
@@ -42,6 +44,10 @@ class MenuBar {
 public:
     using ActionCallback = std::function<void()>;
     using OpenRecentCallback = std::function<void(const std::filesystem::path&, uint32_t)>;
+    using FindItemCallback = std::function<void(Domain::Search::SearchScope,
+                                                Domain::Search::FindItemDefaultAction)>;
+    using SearchCategoryCallback = std::function<void(Domain::Search::SearchCategory,
+                                                      Domain::Search::SearchScope)>;
 
     MenuBar(Services::ViewSettings& view_settings,
             Domain::SelectionSettings& selection_settings,
@@ -90,12 +96,16 @@ public:
     void setConvertToServerIdCallback(ActionCallback cb) { on_convert_to_server_id_ = std::move(cb); }
     void setConvertToClientIdCallback(ActionCallback cb) { on_convert_to_client_id_ = std::move(cb); }
 
-    // Search menu callbacks
-    void setFindItemsCallback(ActionCallback cb) { on_find_items_ = std::move(cb); }
-    void setFindUniqueCallback(ActionCallback cb) { on_find_unique_ = std::move(cb); }
-    void setFindActionCallback(ActionCallback cb) { on_find_action_ = std::move(cb); }
-    void setFindContainerCallback(ActionCallback cb) { on_find_container_ = std::move(cb); }
-    void setFindWriteableCallback(ActionCallback cb) { on_find_writeable_ = std::move(cb); }
+    // Search & Navigation callbacks
+    void setFindItemCallback(FindItemCallback cb) { on_find_item_ = std::move(cb); }
+    void setSearchCategoryCallback(SearchCategoryCallback cb) {
+        on_search_category_ = std::move(cb);
+    }
+    void setShowSearchResultsCallback(ActionCallback cb) {
+        on_show_search_results_ = std::move(cb);
+    }
+
+    // Window menu callbacks
     void setNewPaletteCallback(ActionCallback cb) { on_new_palette_ = std::move(cb); }
 
     // Theme persistence & injected dependencies
@@ -197,11 +207,10 @@ private:
     ActionCallback on_convert_to_server_id_;
     ActionCallback on_convert_to_client_id_;
 
-    ActionCallback on_find_items_;
-    ActionCallback on_find_unique_;
-    ActionCallback on_find_action_;
-    ActionCallback on_find_container_;
-    ActionCallback on_find_writeable_;
+    FindItemCallback on_find_item_;
+    SearchCategoryCallback on_search_category_;
+    ActionCallback on_show_search_results_;
+
     ActionCallback on_new_palette_;
 
     ThemeType* current_theme_ = nullptr;

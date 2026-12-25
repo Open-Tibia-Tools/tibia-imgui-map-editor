@@ -73,6 +73,49 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   previewFloorFadeMs = std::clamp(config.get<int>("preview.floor_fade_ms", 500), 0, 1000);
   previewUndergroundShadePercent =
       std::clamp(config.get<int>("preview.underground_shade_percent", 50), 0, 100);
+
+  searchFinder.query_text =
+      config.get<std::string>("search_finder.query_text", "");
+  searchFinder.type_filter_bits =
+      static_cast<uint32_t>(std::max<int64_t>(
+          0, config.get<int64_t>("search_finder.type_filter_bits", 0))) &
+      SearchFinderSettings::TYPE_FILTER_VALID_MASK;
+  searchFinder.property_filter_bits =
+      static_cast<uint32_t>(std::max<int64_t>(
+          0, config.get<int64_t>("search_finder.property_filter_bits", 0))) &
+      SearchFinderSettings::PROPERTY_FILTER_VALID_MASK;
+  searchFinder.selected_server_id = static_cast<uint32_t>(std::max<int64_t>(
+      0, config.get<int64_t>("search_finder.selected_server_id", 0)));
+  searchFinder.selected_creature_name =
+      config.get<std::string>("search_finder.selected_creature_name", "");
+  searchFinder.grid_mode = config.get<bool>("search_finder.grid_mode", true);
+  searchFinder.tile_size = normalizeSearchFinderTileSize(config.get<int>(
+      "search_finder.tile_size", SearchFinderSettings::DEFAULT_TILE_SIZE));
+  searchFinder.grid_spacing = normalizePaletteGridSpacing(config.get<int>(
+      "search_finder.grid_spacing", SearchFinderSettings::DEFAULT_GRID_SPACING));
+  searchFinder.show_labels =
+      config.get<bool>("search_finder.show_labels", false);
+  searchFinder.show_brush_indicator =
+      config.get<bool>("search_finder.show_brush_indicator", true);
+  searchFinder.sort_key = normalizeSearchFinderSortKey(static_cast<uint8_t>(
+      std::clamp(config.get<int>("search_finder.sort_key", 0), 0, 2)));
+  searchFinder.sort_dir = normalizeSearchFinderSortDir(static_cast<uint8_t>(
+      std::clamp(config.get<int>("search_finder.sort_dir", 0), 0, 1)));
+  const float loadedFinderW = config.get<float>(
+      "search_finder.window_width", SearchFinderSettings::DEFAULT_WINDOW_WIDTH);
+  const float loadedFinderH = config.get<float>(
+      "search_finder.window_height",
+      SearchFinderSettings::DEFAULT_WINDOW_HEIGHT);
+  searchFinder.window_width =
+      std::isfinite(loadedFinderW)
+          ? std::clamp(loadedFinderW, SearchFinderSettings::MIN_WINDOW_WIDTH,
+                       3840.0f)
+          : SearchFinderSettings::DEFAULT_WINDOW_WIDTH;
+  searchFinder.window_height =
+      std::isfinite(loadedFinderH)
+          ? std::clamp(loadedFinderH, SearchFinderSettings::MIN_WINDOW_HEIGHT,
+                       2160.0f)
+          : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
       static_cast<int>(theme), paletteIconSize,
@@ -137,6 +180,44 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   config.set("preview.floor_fade_ms", std::clamp(previewFloorFadeMs, 0, 1000));
   config.set("preview.underground_shade_percent",
              std::clamp(previewUndergroundShadePercent, 0, 100));
+
+  config.set("search_finder.query_text", searchFinder.query_text);
+  config.set("search_finder.type_filter_bits",
+             searchFinder.type_filter_bits &
+                 SearchFinderSettings::TYPE_FILTER_VALID_MASK);
+  config.set("search_finder.property_filter_bits",
+             searchFinder.property_filter_bits &
+                 SearchFinderSettings::PROPERTY_FILTER_VALID_MASK);
+  config.set("search_finder.selected_server_id",
+             searchFinder.selected_server_id);
+  config.set("search_finder.selected_creature_name",
+             searchFinder.selected_creature_name);
+  config.set("search_finder.grid_mode", searchFinder.grid_mode);
+  config.set("search_finder.tile_size",
+             normalizeSearchFinderTileSize(searchFinder.tile_size));
+  config.set("search_finder.grid_spacing",
+             normalizePaletteGridSpacing(searchFinder.grid_spacing));
+  config.set("search_finder.show_labels", searchFinder.show_labels);
+  config.set("search_finder.show_brush_indicator",
+             searchFinder.show_brush_indicator);
+  config.set("search_finder.sort_key",
+             static_cast<int>(
+                 normalizeSearchFinderSortKey(searchFinder.sort_key)));
+  config.set("search_finder.sort_dir",
+             static_cast<int>(
+                 normalizeSearchFinderSortDir(searchFinder.sort_dir)));
+  const float sanitizedFinderW =
+      std::isfinite(searchFinder.window_width)
+          ? std::clamp(searchFinder.window_width,
+                       SearchFinderSettings::MIN_WINDOW_WIDTH, 3840.0f)
+          : SearchFinderSettings::DEFAULT_WINDOW_WIDTH;
+  const float sanitizedFinderH =
+      std::isfinite(searchFinder.window_height)
+          ? std::clamp(searchFinder.window_height,
+                       SearchFinderSettings::MIN_WINDOW_HEIGHT, 2160.0f)
+          : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
+  config.set("search_finder.window_width", sanitizedFinderW);
+  config.set("search_finder.window_height", sanitizedFinderH);
 }
 
 // apply() removed - theme and typography application belong in the UI/Application layer.

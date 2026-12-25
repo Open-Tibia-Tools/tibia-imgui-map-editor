@@ -6,7 +6,6 @@
 // Forward declarations
 namespace MapEditor::Domain {
 struct Position;
-class ChunkedMap;
 namespace Tileset {
 class TilesetRegistry;
 }
@@ -52,11 +51,6 @@ public:
   struct SessionHooks {
     std::function<void(Services::ClientDataService *)> on_client_data_changed;
     std::function<void(Services::SpriteManager *)> on_sprite_manager_changed;
-    std::function<void(Domain::ChunkedMap *, Services::ClientDataService *,
-                       Services::SpriteManager *, Services::ViewSettings *)>
-        on_search_map_loaded;
-    std::function<void(const Domain::ChunkedMap *)> on_search_forget_map;
-    std::function<void()> on_search_cancel;
     std::function<void()> on_close_properties_dialogs;
   };
 
@@ -87,6 +81,16 @@ public:
    */
   void unbindSession();
 
+  using SearchSessionBoundCallback =
+      std::function<void(const AppLogic::EditorSession *,
+                         Services::ClientDataService *)>;
+  void setSearchSessionBoundCallback(SearchSessionBoundCallback cb) {
+    on_search_session_bound_ = std::move(cb);
+  }
+  void setSearchSessionUnboundCallback(std::function<void()> cb) {
+    on_search_session_unbound_ = std::move(cb);
+  }
+
 private:
   UI::MapPanel &map_panel_;
   UI::MinimapWindow &minimap_window_;
@@ -95,7 +99,8 @@ private:
   Brushes::BrushController &brush_controller_;
   Core::ICanvasModeService &mode_service_;
   SessionHooks hooks_;
-  const Domain::ChunkedMap* current_map_ = nullptr;
+  SearchSessionBoundCallback on_search_session_bound_;
+  std::function<void()> on_search_session_unbound_;
 };
 
 } // namespace MapEditor::Presentation

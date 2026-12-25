@@ -22,10 +22,10 @@
 #include "Services/RecentLocationsService.h"
 #include "Services/TilesetService.h"
 #include "Services/ViewSettings.h"
-#include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Panels/BrushSettingsPanel.h"
+#include "UI/Panels/SearchResultsPanel.h"
 #include "UI/Ribbon/Panels/BrushesPanel.h"
 #include "UI/Ribbon/Panels/EditPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
@@ -35,7 +35,6 @@
 #include "UI/Ribbon/Panels/ViewPanel.h"
 #include "UI/Ribbon/RibbonController.h"
 #include "UI/Utils/IconTextureCache.h"
-#include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -115,6 +114,11 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.input_controller->setModeCoordinator(&ctx.mode_coordinator);
   components.input_controller->setViewSettings(&ctx.view_settings);
   components.input_controller->setBrushSystem(&ctx.brush_system);
+
+  components.search_controller =
+      std::make_unique<Controllers::SearchController>();
+  components.search_results_panel =
+      std::make_unique<UI::Panels::SearchResultsPanel>();
 
   components.map_panel->setInputController(components.input_controller.get());
   components.map_panel->setSelectionSettings(&ctx.selection_settings);
@@ -196,14 +200,6 @@ void createOperationsAndRibbon(const UIFactoryContext &ctx,
 
 void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
                                             UIComponentContainer &components) {
-  components.search_controller = std::make_unique<AppLogic::SearchController>();
-  if (auto *adv = components.search_controller->getAdvancedSearchDialog()) {
-    adv->setTechnicalItemRegistry(ctx.technical_items);
-  }
-  if (auto *res = components.search_controller->getSearchResultsWidget()) {
-    res->setTechnicalItemRegistry(ctx.technical_items);
-  }
-
   components.main_window = std::make_unique<Presentation::MainWindow>(
       ctx.view_settings, *components.map_panel, *components.ingame_box_window,
       *components.menu_bar, &ctx.tab_manager);
@@ -215,7 +211,6 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
   components.main_window->setTechnicalItemRegistry(ctx.technical_items);
   components.main_window->setBrushRegistry(&ctx.brush_registry);
 
-  auto *search_ctrl = components.search_controller.get();
   auto *input_ctrl = components.input_controller.get();
   auto *main_window = components.main_window.get();
   Presentation::WorkspaceController::SessionHooks workspace_hooks{
@@ -227,18 +222,6 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
           [input_ctrl](Services::SpriteManager *sprites) {
             input_ctrl->setSpriteManager(sprites);
           },
-      .on_search_map_loaded =
-          [search_ctrl](Domain::ChunkedMap *map,
-                        Services::ClientDataService *data,
-                        Services::SpriteManager *sprites,
-                        Services::ViewSettings *view) {
-            search_ctrl->onMapLoaded(map, data, sprites, view);
-          },
-      .on_search_forget_map =
-          [search_ctrl](const Domain::ChunkedMap *map) {
-            search_ctrl->forgetSessionMap(map);
-          },
-      .on_search_cancel = [search_ctrl]() { search_ctrl->cancelAsyncSearch(); },
       .on_close_properties_dialogs =
           [main_window]() {
             if (main_window) {

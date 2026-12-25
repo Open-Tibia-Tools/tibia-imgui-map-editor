@@ -1,203 +1,395 @@
 #include "Controllers/SearchController.h"
-#include "Services/ClientDataService.h"
-#include "Rendering/Sprites/SpriteManager.h"
-#include "UI/Dialogs/AdvancedSearchDialog.h"
-#include "UI/Widgets/SearchResultsWidget.h"
-#include "Domain/ChunkedMap.h"
-#include "Domain/Search/MapSearchResult.h"
-#include "Utils/AsciiStringUtils.h"
+
 #include <algorithm>
-#include <chrono>
-#include <spdlog/spdlog.h>
-namespace MapEditor {
-namespace AppLogic {
+#include <format>
+#include <string_view>
+#include <utility>
 
-static void sortResultsByName(std::vector<Domain::Search::MapSearchResult>& results) {
-    std::sort(results.begin(), results.end(),
-        [](const auto& a, const auto& b) {
-            return Utils::compareIgnoreCaseAscii(a.display_name, b.display_name) < 0;
-        });
+#include "Domain/ItemType.h"
+#include "Services/ClientDataService.h"
+
+namespace MapEditor::Controllers {
+
+using Domain::Search::SearchCategory;
+using Domain::Search::SearchQuery;
+using Domain::Search::SearchResultGroup;
+using Domain::Search::SearchScope;
+
+SearchController::SearchController(SearchControllerContext ctx)
+    : session_resolver_(std::move(ctx.session_resolver)),
+      client_data_(ctx.client_data), brush_registry_(ctx.brush_registry),
+      on_search_started_(std::move(ctx.on_search_started)),
+      on_search_completed_(std::move(ctx.on_search_completed)) {}
+
+void SearchController::recycleScanner(
+    Services::Search::MapSearchJob &&job) {
+  if (!recycled_job_.has_value()) {
+    recycled_job_.emplace(std::move(job));
+  }
 }
 
-SearchController::SearchController()
-    : advanced_search_dialog_(std::make_unique<UI::AdvancedSearchDialog>()),
-      search_results_widget_(std::make_unique<UI::SearchResultsWidget>()) {}
-
-SearchController::~SearchController() = default;
-
-UI::AdvancedSearchDialog* SearchController::getAdvancedSearchDialog() const { return advanced_search_dialog_.get(); }
-UI::SearchResultsWidget* SearchController::getSearchResultsWidget() const { return search_results_widget_.get(); }
-
-std::vector<SearchController::ChunkRef> SearchController::collectChunks(
-    const Domain::ChunkedMap& map) const {
-    std::vector<ChunkRef> chunks;
-    map.forEachChunk([&](const Domain::Chunk* chunk, int z) {
-        if (!chunk) return;
-        chunks.push_back(ChunkRef{
-            chunk->world_x >> 5,
-            chunk->world_y >> 5,
-            static_cast<int16_t>(z),
-        });
-    });
-    return chunks;
+void SearchController::setClientContext(
+    const Services::ClientDataService *client_data,
+    const Brushes::BrushRegistry *brush_registry) {
+  if (client_data == nullptr) {
+    cancelAllActiveScans();
+    catalog_service_.invalidate();
+  } else if (client_data_ != nullptr &&
+             (client_data != client_data_ ||
+              brush_registry != brush_registry_)) {
+    cancelAllActiveScans();
+    if (client_data != client_data_) {
+      catalog_service_.invalidate();
+    }
+  }
+  client_data_ = client_data;
+  brush_registry_ = brush_registry;
 }
 
-void SearchController::startConditionSearch(
-    Services::MapSearchService::SearchCondition cond, size_t limit) {
-    if (!map_search_service_ || active_search_.has_value()) return;
-    const auto* map = map_search_service_->getMapAddr();
-    if (!map) return;
+bool SearchController::startQuery(SessionID session_id, SearchQuery query) {
+  if (query.isEmpty() || !session_resolver_) {
+    return false;
+  }
 
-    ActiveSearch state;
-    state.map = map;
-    state.chunks = collectChunks(*map);
-    state.limit = limit;
-    state.is_multi = false;
-    state.condition = cond;
-    active_search_ = std::move(state);
+  const SearchSessionBinding binding = session_resolver_(session_id);
+  if (!binding.isValid()) {
+    if (auto it = active_scans_.find(session_id); it != active_scans_.end()) {
+      it->second.job.cancel();
+      recycleScanner(std::move(it->second.job));
+      active_scans_.erase(it);
+    }
+    return false;
+  }
+
+  cancelActiveSearch(session_id);
+
+  if (query.title.empty()) {
+    query.title = "Search";
+  }
+
+  auto [it, inserted] = active_scans_.try_emplace(session_id);
+  (void)inserted;
+  ActiveScan &scan = it->second;
+  if (recycled_job_.has_value()) {
+    scan.job = std::move(*recycled_job_);
+    recycled_job_.reset();
+  }
+  scan.query = std::move(query);
+  scan.map = binding.map;
+  scan.started_mutation_epoch = binding.mutation_epoch;
+  scan.first_frame = true;
+
+  Services::Search::MapSearchJobContext job_ctx{
+      .map = binding.map,
+      .item_store = client_data_ != nullptr
+                        ? &client_data_->getItemDefinitionStore()
+                        : nullptr,
+      .client_data = client_data_,
+      .selection = binding.selection,
+      .brush_registry = brush_registry_,
+      .query = scan.query,
+  };
+  scan.job.start(job_ctx);
+  binding.search_state->progress = scan.job.getProgress();
+
+  if (on_search_started_) {
+    on_search_started_(session_id);
+  }
+  return true;
 }
 
-void SearchController::onMapLoaded(
-    Domain::ChunkedMap* map,
-    Services::ClientDataService* client_data,
-    Services::SpriteManager* sprite_manager,
-    Services::ViewSettings* view_settings
-) {
-    cancelAsyncSearch();
+bool SearchController::startCategorySearch(SessionID session_id,
+                                           SearchCategory category,
+                                           SearchScope scope) {
+  if (category == SearchCategory::None) {
+    return false;
+  }
 
-    if (map_search_service_) {
-        map_search_service_->setMap(map);
+  SearchQuery query;
+  query.scope = scope;
+  query.categories = category;
+  query.title = formatCategoryQueryTitle(category, scope);
+  return startQuery(session_id, std::move(query));
+}
+
+bool SearchController::startItemSearch(SessionID session_id, uint32_t server_id,
+                                       SearchScope scope) {
+  if (server_id == 0) {
+    return false;
+  }
+
+  std::string title;
+  if (client_data_ != nullptr) {
+    if (const Domain::ItemType *type =
+            client_data_->getItemTypeByServerId(server_id);
+        type != nullptr && !type->name.empty()) {
+      title = std::format("Search: {}", type->name);
+    }
+  }
+  if (title.empty()) {
+    title = std::format("Search: #{}", server_id);
+  }
+
+  SearchQuery query;
+  query.scope = scope;
+  query.categories = SearchCategory::ItemId;
+  query.title = std::move(title);
+  query.target_item_ids.push_back(server_id);
+  return startQuery(session_id, std::move(query));
+}
+
+bool SearchController::startCreatureSearch(SessionID session_id,
+                                           std::string creature_name,
+                                           SearchScope scope) {
+  if (creature_name.empty()) {
+    return false;
+  }
+
+  SearchQuery query;
+  query.scope = scope;
+  query.categories = SearchCategory::None;
+  query.title = std::format("Search: {}", creature_name);
+  query.target_creature_names.push_back(std::move(creature_name));
+  return startQuery(session_id, std::move(query));
+}
+
+bool SearchController::refreshCurrentSearch(SessionID session_id) {
+  if (!session_resolver_) {
+    return false;
+  }
+
+  const SearchSessionBinding binding = session_resolver_(session_id);
+  if (!binding.isValid() || !binding.search_state->canRefresh()) {
+    return false;
+  }
+
+  SearchQuery query = binding.search_state->last_query;
+  return startQuery(session_id, std::move(query));
+}
+
+void SearchController::cancelActiveSearch(SessionID session_id) {
+  if (auto it = active_scans_.find(session_id); it != active_scans_.end()) {
+    it->second.job.cancel();
+    recycleScanner(std::move(it->second.job));
+    active_scans_.erase(it);
+  }
+
+  if (session_resolver_) {
+    const SearchSessionBinding binding = session_resolver_(session_id);
+    if (binding.search_state != nullptr) {
+      binding.search_state->progress.reset();
+    }
+  }
+}
+
+void SearchController::processFrame() {
+  if (active_scans_.empty()) {
+    return;
+  }
+
+  bool use_first_frame_burst = false;
+  if (active_session_id_.has_value()) {
+    if (const auto it = active_scans_.find(*active_session_id_);
+        it != active_scans_.end()) {
+      use_first_frame_burst = it->second.first_frame;
+    }
+  }
+  if (!use_first_frame_burst) {
+    for (const auto &[_, scan] : active_scans_) {
+      if (scan.first_frame) {
+        use_first_frame_burst = true;
+        break;
+      }
+    }
+  }
+
+  const std::chrono::microseconds budget =
+      use_first_frame_burst ? std::chrono::microseconds(kFirstFrameBudget)
+                            : std::chrono::microseconds(kContinuationBudget);
+  processFrame(budget);
+}
+
+void SearchController::processFrame(std::chrono::microseconds budget) {
+  if (active_scans_.empty()) {
+    return;
+  }
+  if (!session_resolver_) {
+    cancelAllActiveScans();
+    return;
+  }
+
+  buildScanOrder();
+  completed_scratch_.clear();
+
+  const auto frame_deadline = std::chrono::steady_clock::now() + budget;
+  bool stepped_any = false;
+
+  for (const SessionID session_id : scan_order_scratch_) {
+    const auto it = active_scans_.find(session_id);
+    if (it == active_scans_.end()) {
+      continue;
     }
 
-    if (!client_data) return;
-
-    if (!map_search_service_) {
-        map_search_service_ = std::make_unique<Services::MapSearchService>();
-        search_results_widget_->setMapSearchService(map_search_service_.get());
-        advanced_search_dialog_->setMapSearchService(map_search_service_.get());
-        advanced_search_dialog_->setSearchResultsWidget(search_results_widget_.get());
+    const SearchSessionBinding binding = session_resolver_(session_id);
+    if (!binding.isValid() || binding.map != it->second.map) {
+      it->second.job.cancel();
+      if (binding.search_state != nullptr) {
+        binding.search_state->progress.reset();
+      }
+      recycleScanner(std::move(it->second.job));
+      active_scans_.erase(it);
+      continue;
     }
 
-    map_search_service_->setClientData(client_data);
-    if (map) map_search_service_->setMap(map);
-
-    search_results_widget_->setClientData(client_data);
-    search_results_widget_->setSpriteManager(sprite_manager);
-
-    advanced_search_dialog_->setClientDataService(client_data);
-    advanced_search_dialog_->setSpriteManager(sprite_manager);
-
-    if (view_settings) {
-        advanced_search_dialog_->setShowSearchResultsToggle(&view_settings->show_search_results);
+    const auto now = std::chrono::steady_clock::now();
+    if (stepped_any && now >= frame_deadline) {
+      break;
     }
 
-    search_results_widget_->setSearchAsyncCallback(
-        [this](const std::string& query, bool search_items, bool search_creatures) {
-            searchTextAsync(query, search_items, search_creatures);
-        });
+    const auto remaining =
+        (now < frame_deadline)
+            ? std::chrono::duration_cast<std::chrono::microseconds>(
+                  frame_deadline - now)
+            : std::chrono::microseconds::zero();
 
-    current_client_data_ = client_data;
-}
-
-void SearchController::searchUniqueAsync() {
-    startConditionSearch(Services::MapSearchService::SearchCondition::Unique);
-}
-void SearchController::searchActionAsync() {
-    startConditionSearch(Services::MapSearchService::SearchCondition::Action);
-}
-void SearchController::searchContainerAsync() {
-    startConditionSearch(Services::MapSearchService::SearchCondition::Container);
-}
-void SearchController::searchWriteableAsync() {
-    startConditionSearch(Services::MapSearchService::SearchCondition::Writeable);
-}
-
-void SearchController::searchTextAsync(const std::string& query, bool search_items, bool search_creatures) {
-    if (!map_search_service_ || query.empty()) return;
-
-    if (active_search_.has_value()) {
-        pending_text_search_ = PendingTextSearch{query, search_items, search_creatures};
-        return;
+    stepped_any = true;
+    it->second.first_frame = false;
+    const bool finished = it->second.job.step(remaining);
+    if (!finished) {
+      binding.search_state->progress = it->second.job.getProgress();
+      continue;
     }
 
-    const auto* map = map_search_service_->getMapAddr();
-    if (!map) return;
+    std::vector<SearchResultGroup> groups;
+    size_t total_matches = 0;
+    it->second.job.takeResults(groups, total_matches);
+    const uint64_t snapshot_epoch = it->second.started_mutation_epoch;
+    binding.search_state->last_query = std::move(it->second.query);
+    binding.search_state->applyResults(std::move(groups), snapshot_epoch);
 
-    ActiveSearch state;
-    state.map = map;
-    state.chunks = collectChunks(*map);
-    state.limit = 100000;
-    state.is_multi = true;
-    state.multi_query = map_search_service_->prepareMultiQuery(query, search_items, search_creatures);
-    active_search_ = std::move(state);
+    recycleScanner(std::move(it->second.job));
+    active_scans_.erase(it);
+    completed_scratch_.emplace_back(session_id, total_matches);
+  }
+
+  if (on_search_completed_ && !completed_scratch_.empty()) {
+    // Move to a local copy so re-entrant callbacks cannot alias scratch state.
+    auto completed = std::move(completed_scratch_);
+    completed_scratch_.clear();
+    for (const auto &[session_id, total_matches] : completed) {
+      on_search_completed_(session_id, total_matches);
+    }
+  }
 }
 
-void SearchController::forgetSessionMap(const Domain::ChunkedMap* map) {
-    if (active_search_ && active_search_->map == map) {
-        cancelAsyncSearch();
-    }
-    if (search_results_widget_) {
-        search_results_widget_->forgetMap(map);
-    }
+void SearchController::onSessionDestroyed(SessionID session_id) {
+  if (auto it = active_scans_.find(session_id); it != active_scans_.end()) {
+    it->second.job.cancel();
+    recycleScanner(std::move(it->second.job));
+    active_scans_.erase(it);
+  }
+  if (active_session_id_.has_value() && *active_session_id_ == session_id) {
+    active_session_id_.reset();
+  }
 }
 
-void SearchController::cancelAsyncSearch() {
-    active_search_.reset();
-    pending_text_search_.reset();
+void SearchController::onClientDataUnloaded() {
+  cancelAllActiveScans();
+  recycled_job_.reset();
+  active_session_id_.reset();
+  client_data_ = nullptr;
+  brush_registry_ = nullptr;
+  catalog_service_.invalidate();
 }
 
-void SearchController::finishActiveSearch() {
-    auto state = std::move(*active_search_);
-    active_search_.reset();
-
-    const Domain::ChunkedMap* current_map = map_search_service_ ? map_search_service_->getMapAddr() : nullptr;
-    if (state.map == current_map) {
-        sortResultsByName(state.results);
-        if (search_results_widget_) {
-            search_results_widget_->setResults(state.results);
-        }
-    }
-
-    if (pending_text_search_) {
-        auto pending = std::move(*pending_text_search_);
-        pending_text_search_.reset();
-        searchTextAsync(pending.query, pending.search_items, pending.search_creatures);
-    }
+bool SearchController::hasActiveSearch(SessionID session_id) const noexcept {
+  return active_scans_.contains(session_id);
 }
 
-void SearchController::processAsyncSearch() {
-    if (!active_search_ || !map_search_service_) return;
+std::string SearchController::formatCategoryQueryTitle(SearchCategory category,
+                                                       SearchScope scope) {
+  const std::string_view scope_label =
+      (scope == SearchScope::Selection) ? "Selection" : "Map";
 
-    auto& state = *active_search_;
-    const Domain::ChunkedMap* current_map = map_search_service_->getMapAddr();
-    if (!current_map || state.map != current_map) {
-        cancelAsyncSearch();
-        return;
-    }
-
-    constexpr auto kFrameBudget = std::chrono::milliseconds(4);
-    const auto start = std::chrono::steady_clock::now();
-
-    while (state.next_index < state.chunks.size() && state.results.size() < state.limit) {
-        const auto& ref = state.chunks[state.next_index++];
-        if (const auto* chunk = current_map->getChunk(ref.cx, ref.cy, ref.z)) {
-            if (state.is_multi) {
-                map_search_service_->searchChunkMulti(
-                    *chunk, state.multi_query, state.seen, state.results, state.limit);
-            } else {
-                map_search_service_->searchChunkByCondition(
-                    *chunk, state.condition, state.results, state.limit);
-            }
-        }
-        if (std::chrono::steady_clock::now() - start >= kFrameBudget) {
-            break;
-        }
-    }
-
-    if (state.next_index >= state.chunks.size() || state.results.size() >= state.limit) {
-        finishActiveSearch();
-    }
+  std::string_view prefix = "Custom Search";
+  switch (category) {
+  case SearchCategory::UniqueId:
+    prefix = "Find Unique ID";
+    break;
+  case SearchCategory::ActionId:
+    prefix = "Find Action ID";
+    break;
+  case SearchCategory::Container:
+    prefix = "Find Containers";
+    break;
+  case SearchCategory::Writeable:
+    prefix = "Find Writeables";
+    break;
+  case SearchCategory::Teleport:
+    prefix = "Find Teleports";
+    break;
+  case SearchCategory::Creature:
+    prefix = "Find Creatures";
+    break;
+  case SearchCategory::Pickupable:
+    prefix = "Find Pickupable";
+    break;
+  case SearchCategory::MissingGround:
+    prefix = "Find Missing Grounds";
+    break;
+  case SearchCategory::Everything:
+    prefix = "Find Everything";
+    break;
+  case SearchCategory::ItemId:
+    prefix = "Find Item";
+    break;
+  case SearchCategory::None:
+    prefix = "Search";
+    break;
+  default:
+    prefix = "Custom Search";
+    break;
+  }
+  return std::format("{} ({})", prefix, scope_label);
 }
 
-} // namespace AppLogic
-} // namespace MapEditor
+void SearchController::cancelAllActiveScans() {
+  for (auto &[session_id, scan] : active_scans_) {
+    scan.job.cancel();
+    if (session_resolver_) {
+      const SearchSessionBinding binding = session_resolver_(session_id);
+      if (binding.search_state != nullptr) {
+        binding.search_state->progress.reset();
+      }
+    }
+    recycleScanner(std::move(scan.job));
+  }
+  active_scans_.clear();
+}
+
+void SearchController::buildScanOrder() {
+  scan_order_scratch_.clear();
+  scan_order_scratch_.reserve(active_scans_.size());
+
+  const bool prioritize_active =
+      active_session_id_.has_value() &&
+      active_scans_.contains(*active_session_id_);
+  if (prioritize_active) {
+    scan_order_scratch_.push_back(*active_session_id_);
+  }
+
+  const size_t bg_begin = scan_order_scratch_.size();
+  for (const auto &[session_id, _] : active_scans_) {
+    if (!prioritize_active || session_id != *active_session_id_) {
+      scan_order_scratch_.push_back(session_id);
+    }
+  }
+
+  if (scan_order_scratch_.size() - bg_begin > 1u) {
+    std::sort(scan_order_scratch_.begin() +
+                  static_cast<std::ptrdiff_t>(bg_begin),
+              scan_order_scratch_.end());
+  }
+}
+
+} // namespace MapEditor::Controllers

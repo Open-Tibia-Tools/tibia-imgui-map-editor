@@ -24,12 +24,11 @@ class MapTabManager;
 class MapOperationHandler;
 class HotkeyController;
 class EditorSession;
-class MapSearchService;
-class SearchController;
 } // namespace AppLogic
 
 namespace Controllers {
 class MapInputController;
+class SearchController;
 } // namespace Controllers
 
 namespace Core {
@@ -47,6 +46,7 @@ class ConfigService;
 class ClientVersionRegistry;
 class RecentLocationsService;
 class ClientDataService;
+class SettingsRegistry;
 class SpriteManager;
 struct ViewSettings;
 } // namespace Services
@@ -76,8 +76,14 @@ class MapPropertiesDialog;
 class SetOutfitDialog;
 class ConfirmationDialog;
 class SpawnValidatorDialog;
-class AdvancedSearchDialog;
-class SearchResultsWidget;
+
+namespace Dialogs {
+class FindItemDialog;
+} // namespace Dialogs
+
+namespace Panels {
+class SearchResultsPanel;
+} // namespace Panels
 
 namespace Ribbon {
 class FilePanel;
@@ -87,6 +93,8 @@ class FilePanel;
 namespace Presentation {
 class MainWindow;
 class MenuBar;
+class SearchClearConfirmController;
+class WorkspaceController;
 } // namespace Presentation
 } // namespace MapEditor
 
@@ -115,6 +123,7 @@ public:
     // Services
     Services::AppSettings *app_settings = nullptr;
     Services::ConfigService *config = nullptr;
+    Services::SettingsRegistry *settings_registry = nullptr;
     Services::ClientVersionRegistry *versions = nullptr;
     Services::RecentLocationsService *recent = nullptr;
     Services::ViewSettings *view_settings = nullptr;
@@ -137,9 +146,18 @@ public:
     // Controllers
     AppLogic::HotkeyController *hotkey = nullptr;
     Controllers::MapInputController *input_controller = nullptr;
+    Controllers::SearchController *search_controller = nullptr;
     AppLogic::MapOperationHandler *map_operations = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     Core::ICanvasModeService *mode_coordinator = nullptr;
+    Presentation::WorkspaceController *workspace_controller = nullptr;
+
+    // Search UI
+    UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
+    UI::Dialogs::FindItemDialog *find_item_dialog = nullptr;
+    UI::ConfirmationDialog *search_clear_confirm = nullptr;
+    Presentation::SearchClearConfirmController *search_clear_controller =
+        nullptr;
 
     // Dialogs
     UI::UnsavedChangesModal *unsaved_modal = nullptr;
@@ -149,11 +167,6 @@ public:
     UI::PreferencesDialog *preferences = nullptr;
     UI::MapPropertiesDialog *map_properties = nullptr;
     UI::SetOutfitDialog *set_outfit = nullptr;
-
-    // Search components
-    UI::AdvancedSearchDialog *advanced_search = nullptr;
-    UI::SearchResultsWidget *search_results = nullptr;
-    AppLogic::SearchController *search_controller = nullptr;
     UI::ConfirmationDialog *cleanup_confirm = nullptr;
     UI::SpawnValidatorDialog *spawn_validator = nullptr;
 
@@ -194,7 +207,6 @@ private:
   void wireSecondaryClientCallbacks(Context &ctx);
   void wireRibbonCallbacks(Context &ctx);
   void wireCleanupCallbacks(Context &ctx);
-  void wireSearchCallbacks(Context &ctx);
   void wireInputCallbacks(Context &ctx);
   void wireMinimapCallbacks(Context &ctx);
   static void closePropertiesDialogs(const Context &ctx);

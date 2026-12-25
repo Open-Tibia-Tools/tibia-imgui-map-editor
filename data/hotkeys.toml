@@ -34,6 +34,7 @@ MAP_PROPERTIES = { key = "P", mods = ["Ctrl"] }
 [bindings.navigation]
 FLOOR_DOWN = { key = "PageDown" }
 FLOOR_UP = { key = "PageUp" }
+JUMP_TO_ITEM = { key = "J", mods = ["Ctrl"] }
 
 [bindings.overlay]
 HIGHLIGHT_ITEMS = { key = "V" }
@@ -60,8 +61,7 @@ SHOW_PREVIEW = { key = "L" }
 SHOW_TOOLTIPS = { key = "Y" }
 
 [bindings.search]
-ADVANCED_SEARCH = { key = "F", mods = ["Ctrl", "Shift"] }
-QUICK_SEARCH = { key = "F", mods = ["Ctrl"] }
+FIND_ITEM = { key = "F", mods = ["Ctrl"] }
 
 [bindings.selection]
 DESELECT = { key = "Escape" }

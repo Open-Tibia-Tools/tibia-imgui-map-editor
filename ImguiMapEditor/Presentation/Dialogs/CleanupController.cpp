@@ -199,10 +199,11 @@ void CleanupController::processResult(const Context &ctx) {
   if (cleanup_result.items_removed > 0 || cleanup_result.tiles_removed > 0 ||
       map_mutated_tiles > 0) {
     session->getMap()->markChanged();
+    session->setModified(true);
     if (map_mutated_tiles > 0) {
-      session->setModified(true);
       session->getSelectionService().clear();
     }
+    session->reconcileTrackedSearchResults();
     if (ctx.rendering_manager) {
       if (auto *state =
               ctx.rendering_manager->getRenderState(session->getID())) {

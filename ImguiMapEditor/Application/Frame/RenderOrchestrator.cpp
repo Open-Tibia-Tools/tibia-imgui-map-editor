@@ -5,14 +5,18 @@
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
+#include "Brushes/BrushSystem.h"
+#include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/ImGuiBackend.h"
 #include "Core/Config.h"
+#include "Core/UiAnimationMode.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
+#include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -20,16 +24,16 @@
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
+#include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
-#include "UI/Dialogs/AdvancedSearchDialog.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Panels/BrushSettingsPanel.h"
 #include "UI/Ribbon/Panels/FilePanel.h"
 #include "UI/Ribbon/RibbonController.h"
-#include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
@@ -39,6 +43,8 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <span>
+#include <utility>
+#include <variant>
 #include <vector>
 
 // ImGuiToast integration
@@ -67,21 +73,30 @@ void RenderOrchestrator::render(Context &ctx) {
   // Only render MainWindow in Editor state
   // (Startup state is handled by StartupDialog directly)
   if (ctx.state_manager->isInState(AppStateManager::State::Editor)) {
-
     // Calculate independent animation ticks for items and creatures
     Rendering::AnimationTicks anim_ticks;
+    int64_t ui_elapsed_ms = 0;
     if (session) {
       auto now = std::chrono::steady_clock::now();
       int64_t frame_time =
           std::chrono::duration_cast<std::chrono::milliseconds>(
               now.time_since_epoch())
               .count();
+      ui_elapsed_ms = frame_time;
       const bool anim_items =
           !ctx.view_settings || ctx.view_settings->animate_items;
       const bool anim_creatures =
           !ctx.view_settings || ctx.view_settings->animate_creatures;
       anim_ticks = Rendering::AnimationTicks::calculate(
           anim_items ? frame_time : 0, anim_creatures ? frame_time : 0);
+    }
+
+    // Suppress canvas RMB while/after FindItemDialog double-right-click Select
+    // Item dismissal so MapContextMenu never opens on button release.
+    if (ctx.map_panel) {
+      const bool suppress_rmb =
+          ctx.dialogs && ctx.dialogs->find_item.shouldSuppressCanvasRightClick();
+      ctx.map_panel->setSuppressRightClick(suppress_rmb);
     }
 
     // Update FilePanel state
@@ -111,7 +126,7 @@ void RenderOrchestrator::render(Context &ctx) {
     ctx.main_window->renderEditor(current_map, ctx.rendering_manager,
                                   &anim_ticks);
 
-    renderEditorState(ctx, session);
+    renderEditorState(ctx, session, ui_elapsed_ms);
   }
 
   renderDialogs(ctx);
@@ -125,13 +140,18 @@ void RenderOrchestrator::beginFrame(Context &ctx) {
 }
 
 void RenderOrchestrator::renderEditorState(Context &ctx,
-                                           AppLogic::EditorSession *session) {
+                                           AppLogic::EditorSession *session,
+                                           int64_t ui_elapsed_ms) {
   // Render ribbon
   if (ctx.ribbon) {
     ctx.ribbon->Render();
   }
 
   auto *current_map = session ? session->getMap() : nullptr;
+  auto *client_data =
+      ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+  auto *sprite_manager =
+      ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
 
   if (current_map) {
     // Sync minimap with parallax-adjusted main camera visible rect
@@ -164,6 +184,62 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
     // Brush settings panel (dockable)
     if (ctx.brush_settings_panel && ctx.view_settings) {
       ctx.brush_settings_panel->render(&ctx.view_settings->show_brush_settings);
+    }
+  }
+
+  // Strict Editor-only render gate for SearchResultsPanel & FindItemDialog
+  if (session && client_data) {
+    if (ctx.search_results_panel) {
+      const UI::Panels::SearchResultsPanelRenderContext panel_ctx{
+          .state = &session->getSearchState(),
+          .client_data = client_data,
+          .sprite_manager = sprite_manager,
+          .technical_items = ctx.technical_items,
+          .current_mutation_epoch = session->getMapMutationEpoch(),
+          .animation_mode = ctx.app_settings
+                                ? ctx.app_settings->uiAnimationMode
+                                : UiAnimationMode::OnHover,
+          .elapsed_ms = ui_elapsed_ms,
+      };
+      const auto action = ctx.search_results_panel->render(panel_ctx);
+      if (!ctx.search_results_panel->isOpen() &&
+          session->getSearchPulseTarget().active) {
+        session->dismissSearchCanvasPulse();
+      }
+      if (!std::holds_alternative<std::monostate>(action) &&
+          ctx.on_search_results_action) {
+        ctx.on_search_results_action(action);
+      }
+    }
+
+    if (ctx.dialogs) {
+      const UI::Dialogs::FindItemDialogRenderContext find_ctx{
+          .client_data = client_data,
+          .sprite_manager = sprite_manager,
+          .brush_registry =
+              ctx.brush_system ? &ctx.brush_system->getRegistry() : nullptr,
+          .technical_items = ctx.technical_items,
+          .catalog_service =
+              ctx.search_controller
+                  ? &ctx.search_controller->getCatalogService()
+                  : nullptr,
+          .app_settings = ctx.app_settings,
+      };
+      auto result = ctx.dialogs->find_item.render(find_ctx);
+      if (ctx.dialogs->find_item.consumeSettingsDirty() &&
+          ctx.settings_registry) {
+        ctx.settings_registry->save();
+      }
+      if (!std::holds_alternative<std::monostate>(result) &&
+          ctx.on_find_item_result) {
+        ctx.on_find_item_result(std::move(result));
+      }
+    }
+  } else if (ctx.dialogs && ctx.dialogs->find_item.isOpen()) {
+    ctx.dialogs->find_item.close(ctx.app_settings);
+    if (ctx.dialogs->find_item.consumeSettingsDirty() &&
+        ctx.settings_registry) {
+      ctx.settings_registry->save();
     }
   }
 }
@@ -240,6 +316,27 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
        ctx.rendering_manager, // Pass rendering_manager instead of renderer
        &dialogs.cleanup_confirm, ctx.brush_system});
 
+  // Search Results clear-item-properties confirmation
+  {
+    auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    dialogs.search_clear_controller.processFrame(
+        Presentation::SearchClearConfirmController::ProcessContext{
+            .dialog = &dialogs.search_clear_confirm,
+            .map = active ? active->getMap() : nullptr,
+            .history = active ? &active->getHistoryManager() : nullptr,
+            .active_session_id = active ? active->getID() : 0u,
+            .on_mutated =
+                [active](std::span<const Domain::Position> mutated,
+                         size_t /*cleared_count*/) {
+                  if (active && !mutated.empty()) {
+                    active->notifyTilesMutated(mutated);
+                  }
+                },
+            .show_notifications = true,
+        });
+  }
+
   // Spawn Validator window (Map -> Validate Spawns...)
   {
     auto *active = ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
@@ -277,16 +374,6 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
       };
       dialogs.spawn_validator_dialog.render(sv_ctx);
     }
-  }
-
-  // Advanced Search dialog (Ctrl+F)
-  if (ctx.advanced_search_dialog) {
-    ctx.advanced_search_dialog->render();
-  }
-
-  // Search Results widget (dockable)
-  if (ctx.search_results_widget && ctx.view_settings) {
-    ctx.search_results_widget->render(&ctx.view_settings->show_search_results);
   }
 
   // Map compatibility popup (for second map loading)

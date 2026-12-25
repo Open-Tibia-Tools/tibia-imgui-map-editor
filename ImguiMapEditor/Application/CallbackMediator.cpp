@@ -17,6 +17,7 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
 #include "Services/ViewSettings.h"
+#include "Application/SearchMediator.h"
 #include "SessionWiringService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
@@ -25,7 +26,6 @@
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
 #include "UI/Map/MapPanel.h"
-#include "UI/Widgets/SearchResultsWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -70,6 +70,33 @@ void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
   }
 }
 
+namespace {
+
+SearchMediator::Context
+makeSearchMediatorContext(const CallbackMediator::Context &ctx) noexcept {
+  return SearchMediator::Context{
+      .tab_manager = ctx.tab_manager,
+      .version_manager = ctx.version_manager,
+      .app_settings = ctx.app_settings,
+      .settings_registry = ctx.settings_registry,
+      .brush_system = ctx.brush_system,
+      .mode_coordinator = ctx.mode_coordinator,
+      .map_panel = ctx.map_panel,
+      .palette_window_manager = ctx.palette_window_manager,
+      .main_window = ctx.main_window,
+      .menu_bar = ctx.menu_bar,
+      .hotkey = ctx.hotkey,
+      .workspace_controller = ctx.workspace_controller,
+      .search_controller = ctx.search_controller,
+      .search_results_panel = ctx.search_results_panel,
+      .find_item_dialog = ctx.find_item_dialog,
+      .search_clear_confirm = ctx.search_clear_confirm,
+      .search_clear_controller = ctx.search_clear_controller,
+  };
+}
+
+} // namespace
+
 void CallbackMediator::wireAll(Context &ctx) {
   if (ctx.map_properties && ctx.versions) {
     ctx.map_properties->initialize(ctx.versions);
@@ -92,9 +119,9 @@ void CallbackMediator::wireAll(Context &ctx) {
   wireSecondaryClientCallbacks(ctx);
   wireRibbonCallbacks(ctx);
   wireCleanupCallbacks(ctx);
-  wireSearchCallbacks(ctx);
   wireInputCallbacks(ctx);
   wireMinimapCallbacks(ctx);
+  SearchMediator::wire(makeSearchMediatorContext(ctx));
   spdlog::info("CallbackMediator: All callbacks wired");
 }
 
@@ -424,10 +451,6 @@ void wireTabSessionCallbacks(
       ctx.ingame_box->restoreState(session->getIngamePreviewState());
       ctx.browse_tile->restoreState(*session);
 
-      if (ctx.search_results) {
-        ctx.search_results->setActiveMap(session->getMap());
-      }
-
       ctx.browse_tile->setMap(session->getMap(),
                               ctx.version_manager->getClientData(),
                               ctx.version_manager->getSpriteManager());
@@ -436,9 +459,6 @@ void wireTabSessionCallbacks(
     } else {
       if (ctx.minimap) {
         ctx.minimap->setMap(nullptr, nullptr);
-      }
-      if (ctx.search_results) {
-        ctx.search_results->setActiveMap(nullptr);
       }
       if (ctx.browse_tile) {
         ctx.browse_tile->setMap(nullptr, nullptr, nullptr);
@@ -454,6 +474,8 @@ void wireTabSessionCallbacks(
           ctx.palette_window_manager, ctx.rendering_manager,
           ctx.version_manager ? ctx.version_manager->getClientData() : nullptr);
     }
+
+    SearchMediator::onTabChanged(makeSearchMediatorContext(ctx), session);
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(
@@ -501,6 +523,8 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
           if (!session) {
             return;
           }
+
+          session->reconcileSearchResults(positions);
 
           if (ctx.rendering_manager) {
             ctx.rendering_manager->invalidateTiles(session->getID(),

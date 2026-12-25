@@ -97,6 +97,9 @@ public:
       Domain::Creature *, const std::string &, const Domain::Position &)>;
   using FillSelectionLabelCallback = std::function<std::string()>;
   using FillSelectionCallback = std::function<bool()>;
+  using SearchItemOnMapCallback = std::function<void(uint32_t server_id)>;
+  using SearchCreatureOnMapCallback =
+      std::function<void(const std::string &creature_name)>;
 
   MapContextMenu();
 
@@ -175,6 +178,12 @@ public:
   void setFillSelectionCallback(FillSelectionCallback cb) {
     fill_selection_callback_ = std::move(cb);
   }
+  void setSearchItemOnMapCallback(SearchItemOnMapCallback cb) {
+    search_item_on_map_callback_ = std::move(cb);
+  }
+  void setSearchCreatureOnMapCallback(SearchCreatureOnMapCallback cb) {
+    search_creature_on_map_callback_ = std::move(cb);
+  }
 
   [[nodiscard]] bool isOpen() const { return is_open_; }
 
@@ -230,6 +239,8 @@ private:
   CreaturePropertiesCallback creature_properties_callback_;
   FillSelectionLabelCallback fill_selection_label_callback_;
   FillSelectionCallback fill_selection_callback_;
+  SearchItemOnMapCallback search_item_on_map_callback_;
+  SearchCreatureOnMapCallback search_creature_on_map_callback_;
 };
 
 } // namespace MapEditor::UI

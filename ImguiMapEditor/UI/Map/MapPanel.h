@@ -72,6 +72,9 @@ public:
   void setCameraCenter(int32_t x, int32_t y, int16_t z) {
     camera_.setCameraCenter(x, y, z);
   }
+  /// Switch to pos.z (clamped) and center the viewport on tile pos with
+  /// upper-floor parallax compensation, syncing ViewSettings and ViewState.
+  void centerOnTile(const Domain::Position &pos);
   void setMapBounds(int32_t w, int32_t h) { camera_.setMapBounds(w, h); }
   float getZoom() const { return camera_.getZoom(); }
   void setZoom(float zoom) { camera_.setZoom(zoom); }
@@ -135,6 +138,9 @@ public:
   // Context menu state
   bool shouldShowContextMenu() const { return input_.shouldShowContextMenu(); }
   void clearContextMenuFlag() { input_.clearContextMenuFlag(); }
+  void setSuppressRightClick(bool suppress) noexcept {
+    input_.setSuppressRightClick(suppress);
+  }
   Domain::Position getContextMenuPosition() const {
     return input_.getContextMenuPosition();
   }

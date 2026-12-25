@@ -8,12 +8,14 @@
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/CleanupController.h"
+#include "Presentation/Dialogs/SearchClearConfirmController.h"
 namespace MapEditor {
 
 /**
@@ -34,6 +36,10 @@ struct DialogContainer {
     UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
     UI::SpawnValidatorDialog spawn_validator_dialog;
+
+    // Search dialogs
+    UI::Dialogs::FindItemDialog find_item;
+    UI::ConfirmationDialog search_clear_confirm;
     
     // Dialog controllers
     Presentation::ClientConfigurationController client_config_controller;
@@ -41,6 +47,7 @@ struct DialogContainer {
     Presentation::ImportMapController import_controller;
     Presentation::ImportMonstersController import_monsters_controller;
     Presentation::CleanupController cleanup_controller;
+    Presentation::SearchClearConfirmController search_clear_controller;
 };
 
 } // namespace MapEditor

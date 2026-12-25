@@ -1,7 +1,9 @@
 #include "Presentation/MenuBar.h"
 
+#include <array>
 #include <format>
 #include <string>
+#include <utility>
 
 #include "Application/MapTabManager.h"
 #include "Core/UiAnimationMode.h"
@@ -159,11 +161,34 @@ void MenuBar::registerActions() {
     bindAction("ZOOM_NORMAL", [this]() { view_settings_.zoomReset(); }, {}, ZOOM_RESET);
 
     // === Search ===
-    bindCallback("FIND_ITEM", on_find_items_, {}, QUICK_SEARCH);
-    bindCallback("SEARCH_ON_MAP_UNIQUE", on_find_unique_, hasSession);
-    bindCallback("SEARCH_ON_MAP_ACTION", on_find_action_, hasSession);
-    bindCallback("SEARCH_ON_MAP_CONTAINER", on_find_container_, hasSession);
-    bindCallback("SEARCH_ON_MAP_WRITEABLE", on_find_writeable_, hasSession);
+    using SearchCategory = Domain::Search::SearchCategory;
+    using SearchScope = Domain::Search::SearchScope;
+    using FindItemDefaultAction = Domain::Search::FindItemDefaultAction;
+
+    bindAction("FIND_ITEM", [this]() {
+        if (on_find_item_) {
+            on_find_item_(SearchScope::Map, FindItemDefaultAction::SearchMap);
+        }
+    }, hasSession, FIND_ITEM);
+
+    constexpr std::array<std::pair<const char*, SearchCategory>, 9> kMapSearchActions{{
+        {"SEARCH_ON_MAP_UNIQUE", SearchCategory::UniqueId},
+        {"SEARCH_ON_MAP_ACTION", SearchCategory::ActionId},
+        {"SEARCH_ON_MAP_CONTAINER", SearchCategory::Container},
+        {"SEARCH_ON_MAP_WRITEABLE", SearchCategory::Writeable},
+        {"SEARCH_ON_MAP_TELEPORT", SearchCategory::Teleport},
+        {"SEARCH_ON_MAP_CREATURE", SearchCategory::Creature},
+        {"SEARCH_ON_MAP_PICKUPABLE", SearchCategory::Pickupable},
+        {"SEARCH_ON_MAP_MISSING_GROUND", SearchCategory::MissingGround},
+        {"SEARCH_ON_MAP_EVERYTHING", SearchCategory::Everything},
+    }};
+    for (const auto& [action_id, category] : kMapSearchActions) {
+        bindAction(action_id, [this, category]() {
+            if (on_search_category_) {
+                on_search_category_(category, SearchScope::Map);
+            }
+        }, hasSession);
+    }
 
     // === Map ===
     bindCallback("EDIT_TOWNS", on_edit_towns_, hasSession, EDIT_TOWNS);
@@ -178,6 +203,31 @@ void MenuBar::registerActions() {
                nullptr, hasSession);
 
     // === Selection ===
+    bindAction("SEARCH_ON_SELECTION_ITEM", [this]() {
+        if (on_find_item_) {
+            on_find_item_(SearchScope::Selection, FindItemDefaultAction::SelectItem);
+        }
+    }, hasSelection);
+
+    constexpr std::array<std::pair<const char*, SearchCategory>, 9> kSelectionSearchActions{{
+        {"SEARCH_ON_SELECTION_EVERYTHING", SearchCategory::Everything},
+        {"SEARCH_ON_SELECTION_UNIQUE", SearchCategory::UniqueId},
+        {"SEARCH_ON_SELECTION_ACTION", SearchCategory::ActionId},
+        {"SEARCH_ON_SELECTION_CONTAINER", SearchCategory::Container},
+        {"SEARCH_ON_SELECTION_WRITEABLE", SearchCategory::Writeable},
+        {"SEARCH_ON_SELECTION_TELEPORT", SearchCategory::Teleport},
+        {"SEARCH_ON_SELECTION_CREATURE", SearchCategory::Creature},
+        {"SEARCH_ON_SELECTION_PICKUPABLE", SearchCategory::Pickupable},
+        {"SEARCH_ON_SELECTION_MISSING_GROUND", SearchCategory::MissingGround},
+    }};
+    for (const auto& [action_id, category] : kSelectionSearchActions) {
+        bindAction(action_id, [this, category]() {
+            if (on_search_category_) {
+                on_search_category_(category, SearchScope::Selection);
+            }
+        }, hasSelection);
+    }
+
     auto syncAfterFloorVisibilityChange = [this]() {
         if (!view_settings_.show_all_floors) {
             selection_settings_.floor_scope = Scope::CurrentFloor;
@@ -312,6 +362,7 @@ void MenuBar::registerActions() {
     bindToggle("SHOW_TECHNICAL_ITEMS", &view_settings_.show_technical_items, SHOW_TECHNICAL_ITEMS);
     bindToggle("SHOW_INVALID_TILES", &view_settings_.show_invalid_tiles);
     bindToggle("SHOW_INVALID_ZONES", &view_settings_.show_invalid_zones);
+    bindToggle("SHOW_MISSING_GROUND", &view_settings_.show_missing_ground);
     auto hasZoneSystem = [this]() {
         auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
         return s && s->getMap() && s->getMap()->getFormatProfile().hasZones();
@@ -325,6 +376,12 @@ void MenuBar::registerActions() {
     bindToggle("HIGHLIGHT_LOCKED_DOORS", &view_settings_.highlight_locked_doors, HIGHLIGHT_LOCKED);
 
     // === Navigate ===
+    bindAction("JUMP_TO_ITEM_BRUSH", [this]() {
+        if (on_find_item_) {
+            on_find_item_(SearchScope::Map, FindItemDefaultAction::SelectItem);
+        }
+    }, hasSession, JUMP_TO_ITEM);
+
     for (int floor = 0; floor < 16; ++floor) {
         const std::string action_id = std::format("FLOOR_{}", floor);
         actions_[action_id] = MenuActionBinding{
@@ -348,7 +405,7 @@ void MenuBar::registerActions() {
     bindToggle("WIN_MINIMAP", &view_settings_.show_minimap_window, SHOW_MINIMAP);
     bindToggle("WIN_TOOL_OPTIONS", &view_settings_.show_brush_settings);
     bindToggle("WIN_TILE_PROPERTIES", &view_settings_.show_browse_tile, SHOW_BROWSE_TILE);
-    bindToggle("WIN_SEARCH_RESULTS", &view_settings_.show_search_results, ADVANCED_SEARCH);
+    bindCallback("WIN_SEARCH_RESULTS", on_show_search_results_, hasSession);
     bindToggle("WIN_INGAME_PREVIEW", &view_settings_.show_ingame_box, SHOW_INGAME_BOX);
     bindCallback("NEW_PALETTE", on_new_palette_);
 }

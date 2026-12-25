@@ -52,6 +52,55 @@ normalizePaletteTooltipTileSize(int tileSize) noexcept {
   return 32;
 }
 
+[[nodiscard]] constexpr int
+normalizeSearchFinderTileSize(int tileSize) noexcept {
+  if (tileSize == 32 || tileSize == 48 || tileSize == 64 || tileSize == 96 ||
+      tileSize == 128) {
+    return tileSize;
+  }
+  return 48;
+}
+
+[[nodiscard]] constexpr uint8_t
+normalizeSearchFinderSortKey(uint8_t key) noexcept {
+  return key <= 2u ? key : 0u;
+}
+
+[[nodiscard]] constexpr uint8_t
+normalizeSearchFinderSortDir(uint8_t dir) noexcept {
+  return dir <= 1u ? dir : 0u;
+}
+
+/**
+ * Persisted state for FindItemDialog in SearchAndSelect mode ([search_finder]).
+ * Decay markers reuse global AppSettings::paletteShowDecayMarkers.
+ */
+struct SearchFinderSettings {
+  static constexpr int DEFAULT_TILE_SIZE = 48;
+  static constexpr int DEFAULT_GRID_SPACING = 4;
+  static constexpr float DEFAULT_WINDOW_WIDTH = 960.0f;
+  static constexpr float DEFAULT_WINDOW_HEIGHT = 680.0f;
+  static constexpr float MIN_WINDOW_WIDTH = 680.0f;
+  static constexpr float MIN_WINDOW_HEIGHT = 460.0f;
+  static constexpr uint32_t TYPE_FILTER_VALID_MASK = (1u << 15u) - 1u;
+  static constexpr uint32_t PROPERTY_FILTER_VALID_MASK = (1u << 22u) - 1u;
+
+  std::string query_text;
+  uint32_t type_filter_bits = 0;
+  uint32_t property_filter_bits = 0;
+  uint32_t selected_server_id = 0;
+  std::string selected_creature_name;
+  bool grid_mode = true;
+  int tile_size = DEFAULT_TILE_SIZE;
+  int grid_spacing = DEFAULT_GRID_SPACING;
+  bool show_labels = false;
+  bool show_brush_indicator = true;
+  uint8_t sort_key = 0;
+  uint8_t sort_dir = 0;
+  float window_width = DEFAULT_WINDOW_WIDTH;
+  float window_height = DEFAULT_WINDOW_HEIGHT;
+};
+
 [[nodiscard]] inline const char *
 paletteViewModeToString(PaletteViewMode mode) noexcept {
   switch (mode) {
@@ -162,6 +211,9 @@ struct AppSettings {
 
   // Last directory used for minimap export
   std::string minimapExportDir;
+
+  // Persisted FindItemDialog state ([search_finder])
+  SearchFinderSettings searchFinder;
 
   // Persisted Ingame Preview player profile
   Domain::Outfit previewOutfit{

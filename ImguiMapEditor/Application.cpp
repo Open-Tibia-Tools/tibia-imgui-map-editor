@@ -34,6 +34,7 @@
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Panels/BrushSettingsPanel.h"
+#include "UI/Panels/SearchResultsPanel.h"
 #include "UI/Ribbon/RibbonController.h"
 #include "UI/Utils/IconTextureCache.h"
 #include "UI/Windows/MinimapWindow.h"
@@ -224,6 +225,7 @@ void Application::wireCallbacks() {
       // Services
       .app_settings = &settings_registry_->getAppSettings(),
       .config = &settings_registry_->getConfig(),
+      .settings_registry = settings_registry_.get(),
       .versions = &settings_registry_->getVersionRegistry(),
       .recent = &settings_registry_->getRecentLocations(),
       .view_settings = &settings_registry_->getViewSettings(),
@@ -243,9 +245,16 @@ void Application::wireCallbacks() {
       // Controllers
       .hotkey = ui_.hotkey_controller.get(),
       .input_controller = ui_.input_controller.get(),
+      .search_controller = ui_.search_controller.get(),
       .map_operations = ui_.map_operations.get(),
       .brush_controller = &brush_system_->getController(),
       .mode_coordinator = mode_coordinator_.get(),
+      .workspace_controller = ui_.workspace_controller.get(),
+      // Search UI
+      .search_results_panel = ui_.search_results_panel.get(),
+      .find_item_dialog = &dialogs_.find_item,
+      .search_clear_confirm = &dialogs_.search_clear_confirm,
+      .search_clear_controller = &dialogs_.search_clear_controller,
       // Dialogs (via container)
       .unsaved_modal = &dialogs_.unsaved_changes,
       .export_minimap = &dialogs_.export_minimap,
@@ -254,10 +263,6 @@ void Application::wireCallbacks() {
       .preferences = &dialogs_.preferences,
       .map_properties = &dialogs_.map_properties,
       .set_outfit = &dialogs_.set_outfit,
-      // Search components
-      .advanced_search = ui_.search_controller->getAdvancedSearchDialog(),
-      .search_results = ui_.search_controller->getSearchResultsWidget(),
-      .search_controller = ui_.search_controller.get(),
       .cleanup_confirm = &dialogs_.cleanup_confirm,
       .spawn_validator = &dialogs_.spawn_validator_dialog,
       // Callbacks back to Application
@@ -286,13 +291,22 @@ void Application::wireCallbacks() {
             Presentation::showNotification(type, message);
           }};
 
-  // Wire session-destroy callback to evict cached search and minimap results
+  // Wire session-destroy callback to cancel active search, pending clear
+  // confirmation, and evict minimap cache
   if (session_lifecycle_) {
     session_lifecycle_->setSessionDestroyCallback(
-        [sc = ui_.search_controller.get(), mm = ui_.minimap_window.get()](
+        [mm = ui_.minimap_window.get(),
+         sc = ui_.search_controller.get(),
+         scc = &dialogs_.search_clear_controller,
+         scd = &dialogs_.search_clear_confirm](
             const AppLogic::EditorSession &session) {
+          if (scc) {
+            scc->cancelIfSession(session.getID(), scd);
+          }
+          if (sc) {
+            sc->onSessionDestroyed(session.getID());
+          }
           if (auto *map = session.getMap()) {
-            if (sc) sc->forgetSessionMap(map);
             if (mm) mm->forgetMap(map);
           }
         });
@@ -307,6 +321,9 @@ void Application::onMapLoaded(
     std::unique_ptr<Services::SpriteManager> sprite_manager,
     const Domain::Position &camera_center) {
   const bool loaded_new_client = (client_data != nullptr);
+  if (loaded_new_client) {
+    SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+  }
 
   // Delegate resource wiring to SessionWiringService
   auto *session = session_wiring_->wireResources(
@@ -343,6 +360,8 @@ void Application::onMapLoaded(
 }
 
 void Application::shutdown() {
+  SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+
   // Save palette window state before persisting settings
   if (ui_.palette_window_manager) {
     ui_.palette_window_manager->saveState();
@@ -427,6 +446,8 @@ void Application::processDeferredActions() {
   session_lifecycle_->processDeferredActions(
       tab_manager_, rendering_manager_, ui_.workspace_controller.get(),
       state_manager_, [this]() {
+        // Cancel any active searches and clear catalog before releasing client
+        SearchMediator::onClientUnloaded(buildSearchMediatorContext());
         // Release rendering resources
         rendering_manager_.release();
         // Clear client data ownership
@@ -452,16 +473,41 @@ void Application::requestCloseTab(int index) {
 
 void Application::quit() { should_quit_ = true; }
 
+SearchMediator::Context Application::buildSearchMediatorContext() noexcept {
+  return SearchMediator::Context{
+      .tab_manager = &tab_manager_,
+      .version_manager = &version_manager_,
+      .app_settings =
+          settings_registry_ ? &settings_registry_->getAppSettings() : nullptr,
+      .settings_registry = settings_registry_.get(),
+      .brush_system = brush_system_.get(),
+      .mode_coordinator = mode_coordinator_.get(),
+      .map_panel = ui_.map_panel.get(),
+      .palette_window_manager = ui_.palette_window_manager.get(),
+      .main_window = ui_.main_window.get(),
+      .menu_bar = ui_.menu_bar.get(),
+      .hotkey = ui_.hotkey_controller.get(),
+      .workspace_controller = ui_.workspace_controller.get(),
+      .search_controller = ui_.search_controller.get(),
+      .search_results_panel = ui_.search_results_panel.get(),
+      .find_item_dialog = &dialogs_.find_item,
+      .search_clear_confirm = &dialogs_.search_clear_confirm,
+      .search_clear_controller = &dialogs_.search_clear_controller,
+  };
+}
+
 void Application::update() {
   version_manager_.update();
-  dialogs_.client_config_controller.processAsync();
   if (ui_.search_controller) {
-    ui_.search_controller->processAsyncSearch();
+    ui_.search_controller->processFrame();
   }
+  dialogs_.client_config_controller.processAsync();
   state_manager_.update();
 }
 
 void Application::render() {
+  const SearchMediator::Context search_ctx = buildSearchMediatorContext();
+
   // Build render context with all dependencies
   RenderOrchestrator::Context ctx{
       // Platform
@@ -474,7 +520,9 @@ void Application::render() {
       // Services
       .app_settings = &settings_registry_->getAppSettings(),
       .config = &settings_registry_->getConfig(),
+      .settings_registry = settings_registry_.get(),
       .view_settings = &settings_registry_->getViewSettings(),
+      .technical_items = &settings_registry_->getTechnicalItems(),
       // Rendering
       .rendering_manager = &rendering_manager_,
       // UI Components
@@ -484,9 +532,6 @@ void Application::render() {
       .ribbon = ui_.ribbon_controller.get(),
       .file_panel = ui_.file_panel_ptr,
       .main_window = ui_.main_window.get(),
-      .advanced_search_dialog =
-          ui_.search_controller->getAdvancedSearchDialog(),
-      .search_results_widget = ui_.search_controller->getSearchResultsWidget(),
       .palette_window_manager = ui_.palette_window_manager.get(),
       .startup_dialog = ui_.startup_dialog.get(),
       .startup_controller = ui_.startup_controller.get(),
@@ -496,6 +541,17 @@ void Application::render() {
       .brush_system = brush_system_.get(),
       .brush_controller = &brush_system_->getController(),
       .brush_settings_panel = ui_.brush_settings_panel.get(),
+      // Search components (Editor-only render gate)
+      .search_controller = ui_.search_controller.get(),
+      .search_results_panel = ui_.search_results_panel.get(),
+      .on_find_item_result =
+          [search_ctx](UI::Dialogs::FindItemDialogResult &&result) {
+            SearchMediator::handleFindItemResult(search_ctx, std::move(result));
+          },
+      .on_search_results_action =
+          [search_ctx](const UI::Panels::SearchResultsPanelAction &action) {
+            SearchMediator::handleSearchResultsAction(search_ctx, action);
+          },
       // Map operations (for compatibility popup)
       .map_operations = ui_.map_operations.get(),
       // Callbacks

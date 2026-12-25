@@ -9,12 +9,12 @@
 namespace MapEditor {
 namespace AppLogic {
 class HotkeyController;
-class SearchController;
 class MapOperationHandler;
 class StartupController;
 } // namespace AppLogic
 namespace Controllers {
 class MapInputController;
+class SearchController;
 }
 namespace Services {
 class ClipboardService;
@@ -29,6 +29,7 @@ class PaletteWindowManager;
 class IconTextureCache;
 namespace Panels {
 class BrushSettingsPanel;
+class SearchResultsPanel;
 } // namespace Panels
 namespace Ribbon {
 class RibbonController;
@@ -55,11 +56,11 @@ struct UIComponentContainer {
   std::unique_ptr<AppLogic::HotkeyController> hotkey_controller;
   std::unique_ptr<Presentation::MenuBar> menu_bar;
   std::unique_ptr<Controllers::MapInputController> input_controller;
+  std::unique_ptr<Controllers::SearchController> search_controller;
   std::unique_ptr<Services::ClipboardService> clipboard_service;
   std::unique_ptr<AppLogic::MapOperationHandler> map_operations;
   std::unique_ptr<AppLogic::StartupController> startup_controller;
   std::unique_ptr<UI::Ribbon::RibbonController> ribbon_controller;
-  std::unique_ptr<AppLogic::SearchController> search_controller;
   std::unique_ptr<Presentation::MainWindow> main_window;
   std::unique_ptr<Presentation::WorkspaceController> workspace_controller;
 
@@ -69,6 +70,7 @@ struct UIComponentContainer {
   std::unique_ptr<UI::BrowseTileWindow> browse_tile_window;
   std::unique_ptr<UI::PaletteWindowManager> palette_window_manager;
   std::unique_ptr<UI::Panels::BrushSettingsPanel> brush_settings_panel;
+  std::unique_ptr<UI::Panels::SearchResultsPanel> search_results_panel;
   std::unique_ptr<UI::IconTextureCache> icon_texture_cache;
   std::unique_ptr<IO::ZoneCodecRegistry> zone_codecs;
   std::unique_ptr<Services::ZoneToolRegistry> zone_tools;

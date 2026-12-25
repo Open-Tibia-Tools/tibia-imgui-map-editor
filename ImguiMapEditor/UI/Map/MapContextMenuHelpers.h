@@ -5,6 +5,7 @@
 #include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Tile.h"
@@ -273,6 +274,40 @@ inline void copyTextToClipboard(const std::string &text,
                                 Core::INotificationSink *notification_sink) {
   ImGui::SetClipboardText(text.c_str());
   Core::notifySuccess(notification_sink, success_message);
+}
+
+struct ContextSearchTarget {
+  uint32_t item_server_id = 0;
+  std::string_view creature_name;
+
+  [[nodiscard]] bool hasItem() const noexcept { return item_server_id != 0u; }
+  [[nodiscard]] bool hasCreature() const noexcept {
+    return !creature_name.empty();
+  }
+};
+
+[[nodiscard]] inline ContextSearchTarget resolveContextSearchTarget(
+    const Domain::Tile *tile, const Domain::Item *selected_item,
+    SelectionContextType selection_type) noexcept {
+  ContextSearchTarget target{};
+  const bool explicit_creature =
+      selection_type == SelectionContextType::Creature;
+  const bool explicit_item_or_ground =
+      selection_type == SelectionContextType::Item ||
+      selection_type == SelectionContextType::Ground;
+
+  if (!explicit_creature && selected_item != nullptr &&
+      selected_item->getServerId() != 0u) {
+    target.item_server_id = selected_item->getServerId();
+  }
+
+  if (!explicit_item_or_ground && tile != nullptr && tile->hasCreature()) {
+    if (const Domain::Creature *creature = tile->getCreature();
+        creature != nullptr && !creature->name.empty()) {
+      target.creature_name = creature->name;
+    }
+  }
+  return target;
 }
 
 

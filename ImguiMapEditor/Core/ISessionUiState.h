@@ -2,6 +2,10 @@
 
 namespace MapEditor {
 
+namespace Domain::Search {
+struct SearchCanvasPulseTarget;
+}
+
 namespace Services::Preview {
 class PreviewService;
 }
@@ -47,6 +51,9 @@ public:
   getPreviewService() = 0;
   [[nodiscard]] virtual const Services::Preview::PreviewService &
   getPreviewService() const = 0;
+  [[nodiscard]] virtual const Domain::Search::SearchCanvasPulseTarget &
+  getSearchPulseTarget() const = 0;
+  virtual void dismissSearchCanvasPulse() = 0;
 
 protected:
   ISessionUiState() = default;

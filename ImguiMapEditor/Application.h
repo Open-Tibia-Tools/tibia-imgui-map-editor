@@ -9,6 +9,7 @@
 #include "Application/MapTabManager.h"
 #include "Application/PersistenceManager.h"
 #include "Application/PlatformManager.h"
+#include "Application/SearchMediator.h"
 #include "Application/ServiceContainer.h"
 #include "Application/SessionLifecycleManager.h"
 #include "Application/UIComponentContainer.h"
@@ -17,7 +18,6 @@
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
-#include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WindowController.h"
 #include "Controllers/WorkspaceController.h"
@@ -149,6 +149,7 @@ private:
 
   // Helper to create the coordinator
   Coordination::VersionSwitchCoordinator createVersionCoordinator();
+  [[nodiscard]] SearchMediator::Context buildSearchMediatorContext() noexcept;
 };
 
 } // namespace MapEditor

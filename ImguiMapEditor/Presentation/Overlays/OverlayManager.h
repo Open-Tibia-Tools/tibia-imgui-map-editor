@@ -16,6 +16,7 @@ class DoorIndicatorOverlay;
 class GridOverlay;
 class HouseOverlay;
 class ISelectionDataProvider;
+class MissingGroundOverlay;
 class OverlayRenderer;
 class SelectionOverlay;
 class StatusOverlay;
@@ -27,6 +28,7 @@ class ZoneOverlay;
 namespace MapEditor::Presentation {
 
 class PreviewOverlay;
+class SearchTargetPulseOverlay;
 
 /**
  * Owns all map canvas overlay instances and orchestrates their rendering
@@ -76,6 +78,8 @@ private:
   std::unique_ptr<PreviewOverlay> preview_overlay_;
   std::unique_ptr<Rendering::TileFlagOverlay> tile_flag_overlay_;
   std::unique_ptr<Rendering::ZoneOverlay> zone_overlay_;
+  std::unique_ptr<Rendering::MissingGroundOverlay> missing_ground_overlay_;
+  std::unique_ptr<SearchTargetPulseOverlay> search_target_pulse_overlay_;
   std::unique_ptr<Rendering::OverlayRenderer> overlay_renderer_;
 
   // Declared after selection_overlay_ so it detaches before selection_overlay_

@@ -159,9 +159,21 @@ void mergeMissingBindings(HotkeyRegistry &registry,
 } // namespace
 
 void HotkeyRegistry::migrateLegacyBindings(Domain::HotkeyBindingMap& bindings) {
+    if (auto node = bindings.extract("QUICK_SEARCH"); !node.empty()) {
+        if (!bindings.contains(Domain::Actions::FIND_ITEM)) {
+            node.key() = Domain::Actions::FIND_ITEM;
+            node.mapped().action_id = Domain::Actions::FIND_ITEM;
+            if (node.mapped().category.empty()) {
+                node.mapped().category = "search";
+            }
+            bindings.insert(std::move(node));
+        }
+    }
+
     std::erase_if(bindings, [](const auto& entry) {
         const std::string& id = entry.first;
-        return id == "BRUSH_REFRESH_CURRENT" ||
+        return id == "ADVANCED_SEARCH" ||
+               id == "BRUSH_REFRESH_CURRENT" ||
                id == "BRUSH_RESTORE_LAST" ||
                id.starts_with("BRUSH_SLOT_") ||
                id.starts_with("BRUSH_STORE_SLOT_");
@@ -225,6 +237,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     // Navigation
     registry.registerBinding({FLOOR_UP, GLFW_KEY_PAGE_UP, 0, "navigation"});
     registry.registerBinding({FLOOR_DOWN, GLFW_KEY_PAGE_DOWN, 0, "navigation"});
+    registry.registerBinding({JUMP_TO_ITEM, GLFW_KEY_J, GLFW_MOD_CONTROL, "navigation"});
 
     // Brush actions
     registry.registerBinding({BRUSH_TOGGLE_SELECTION_TOOL, GLFW_KEY_SPACE, 0, "brush"});
@@ -241,8 +254,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({DESELECT, GLFW_KEY_ESCAPE, 0, "selection"});
 
     // Search
-    registry.registerBinding({QUICK_SEARCH, GLFW_KEY_F, GLFW_MOD_CONTROL, "search"});
-    registry.registerBinding({ADVANCED_SEARCH, GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "search"});
+    registry.registerBinding({FIND_ITEM, GLFW_KEY_F, GLFW_MOD_CONTROL, "search"});
 
     // Map menu
     registry.registerBinding({EDIT_TOWNS, GLFW_KEY_T, GLFW_MOD_CONTROL, "map"});

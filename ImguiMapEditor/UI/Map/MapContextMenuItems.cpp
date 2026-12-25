@@ -304,6 +304,24 @@ void MapContextMenu::renderItemActions(
                         notification_sink_);
   }
 
+  const auto search_target = resolveContextSearchTarget(
+      current_tile_, selected_item,
+      getSelectionContextType(history, position_));
+
+  if (search_target.hasItem() && search_item_on_map_callback_ &&
+      Utils::menuItemWithIcon(
+          "Find Item on Map",
+          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
+    search_item_on_map_callback_(search_target.item_server_id);
+  }
+
+  if (search_target.hasCreature() && search_creature_on_map_callback_ &&
+      Utils::menuItemWithIcon(
+          "Find Creature on Map",
+          Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
+    search_creature_on_map_callback_(std::string(search_target.creature_name));
+  }
+
   if (can_rotate &&
       Utils::menuItemWithIcon(
           "Rotate Item",
@@ -319,7 +337,8 @@ void MapContextMenu::renderItemActions(
         }
       }
       if (document) {
-        document->setModified(true);
+        const std::array<Domain::Position, 1> mutated{position_};
+        document->notifyTilesMutated(mutated);
       }
     }
   }

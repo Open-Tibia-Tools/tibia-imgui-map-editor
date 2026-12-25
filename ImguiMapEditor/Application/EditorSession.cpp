@@ -186,11 +186,35 @@ void EditorSession::notifyTilesMutated(
     return;
   }
   ++map_mutation_epoch_;
+  reconcileSearchResults(positions);
   if (on_tiles_mutated_callback_) {
     on_tiles_mutated_callback_(positions);
   } else if (document_) {
     document_->setModified(true);
   }
+}
+
+void EditorSession::reconcileSearchResults(
+    std::span<const Domain::Position> positions) {
+  const Domain::ChunkedMap *map = getMap();
+  if (!map || positions.empty()) {
+    return;
+  }
+  const Domain::ItemDefinitionStore *item_store =
+      client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  search_live_tracker_.reconcileMutatedTiles(search_state_, *map, item_store,
+                                             client_data_, positions);
+}
+
+void EditorSession::reconcileTrackedSearchResults() {
+  const Domain::ChunkedMap *map = getMap();
+  if (!map) {
+    return;
+  }
+  const Domain::ItemDefinitionStore *item_store =
+      client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
+  search_live_tracker_.reconcileTrackedEntries(search_state_, *map, item_store,
+                                               client_data_);
 }
 
 void EditorSession::deleteSelection() {
@@ -294,9 +318,13 @@ size_t EditorSession::rotateSelection(bool clockwise) {
 std::string EditorSession::undo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
-  std::string desc = document_->undo(store, selection_service_.get());
+  std::vector<Domain::Position> affected;
+  std::string desc = document_->undo(store, selection_service_.get(), &affected);
   if (!desc.empty()) {
     ++map_mutation_epoch_;
+    if (!affected.empty()) {
+      reconcileSearchResults(affected);
+    }
   }
   return desc;
 }
@@ -304,9 +332,13 @@ std::string EditorSession::undo() {
 std::string EditorSession::redo() {
   const auto *store =
       client_data_ ? &client_data_->getItemDefinitionStore() : nullptr;
-  std::string desc = document_->redo(store, selection_service_.get());
+  std::vector<Domain::Position> affected;
+  std::string desc = document_->redo(store, selection_service_.get(), &affected);
   if (!desc.empty()) {
     ++map_mutation_epoch_;
+    if (!affected.empty()) {
+      reconcileSearchResults(affected);
+    }
   }
   return desc;
 }

@@ -1,5 +1,8 @@
 #pragma once
 #include "Presentation/BackgroundRenderer.h"
+#include "UI/Dialogs/Search/FindItemDialog.h"
+#include "UI/Panels/SearchResultsPanel.h"
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -14,8 +17,14 @@ class GlfwWindow;
 namespace Services {
 struct AppSettings;
 class ConfigService;
+class SettingsRegistry;
+class TechnicalItemRegistry;
 struct ViewSettings;
 } // namespace Services
+
+namespace Controllers {
+class SearchController;
+} // namespace Controllers
 
 namespace AppLogic {
 class MapTabManager;
@@ -33,8 +42,6 @@ namespace UI {
 class MapPanel;
 class MinimapWindow;
 class BrowseTileWindow;
-class AdvancedSearchDialog;
-class SearchResultsWidget;
 class StartupDialog;
 class PaletteWindowManager;
 struct RecentFileEntry;
@@ -87,7 +94,9 @@ public:
     // Services
     Services::AppSettings *app_settings = nullptr;
     Services::ConfigService *config = nullptr;
+    Services::SettingsRegistry *settings_registry = nullptr;
     Services::ViewSettings *view_settings = nullptr;
+    const Services::TechnicalItemRegistry *technical_items = nullptr;
 
     // Rendering
     Rendering::RenderingManager *rendering_manager = nullptr;
@@ -99,8 +108,6 @@ public:
     UI::Ribbon::RibbonController *ribbon = nullptr;
     UI::Ribbon::FilePanel *file_panel = nullptr;
     Presentation::MainWindow *main_window = nullptr;
-    UI::AdvancedSearchDialog *advanced_search_dialog = nullptr;
-    UI::SearchResultsWidget *search_results_widget = nullptr;
     UI::PaletteWindowManager *palette_window_manager = nullptr;
     UI::StartupDialog *startup_dialog = nullptr;
     AppLogic::StartupController *startup_controller = nullptr;
@@ -112,6 +119,14 @@ public:
     Brushes::BrushSystem *brush_system = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     UI::Panels::BrushSettingsPanel *brush_settings_panel = nullptr;
+
+    // Search components (Editor-only render gate)
+    Controllers::SearchController *search_controller = nullptr;
+    UI::Panels::SearchResultsPanel *search_results_panel = nullptr;
+    std::function<void(UI::Dialogs::FindItemDialogResult &&)>
+        on_find_item_result;
+    std::function<void(const UI::Panels::SearchResultsPanelAction &)>
+        on_search_results_action;
 
     // Map operations (for compatibility popup)
     AppLogic::MapOperationHandler *map_operations = nullptr;
@@ -133,7 +148,8 @@ public:
 
 private:
   void beginFrame(Context &ctx);
-  void renderEditorState(Context &ctx, AppLogic::EditorSession *session);
+  void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
+                         int64_t ui_elapsed_ms);
   void renderDialogs(Context &ctx);
   void renderNotifications();
   void endFrame(Context &ctx);

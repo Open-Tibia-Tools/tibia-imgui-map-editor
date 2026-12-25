@@ -2,6 +2,7 @@
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
+#include "Presentation/Overlays/SilhouetteImGuiBridge.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
@@ -156,15 +157,7 @@ private:
   uint64_t preview_cached_rev_ = 0;
   Domain::Position preview_cached_origin_;
   size_t preview_cached_count_ = 0;
-  uint64_t last_mask_rev_ = 0;
-  Domain::Position last_mask_origin_{};
-  int last_mask_min_x_ = 0;
-  int last_mask_min_y_ = 0;
-  int last_mask_step_ = 0;
-  int last_mask_w_ = 0;
-  int last_mask_h_ = 0;
-  const uint8_t *last_mask_ptr_ = nullptr;
-  uint64_t mask_upload_seq_ = 0;
+  Presentation::SilhouetteMaskUploadTracker mask_upload_tracker_{};
 
   void emitUnifiedMaskGpu(ImDrawList *draw_list,
                           const Domain::ICoordinateTransformer &camera,
@@ -184,12 +177,7 @@ private:
 
   // Dirty flag - set by observer callbacks, cleared after render
   SilhouetteOverlayRenderer silhouette_renderer_;
-  struct SilhouetteCbPayload {
-    SilhouetteOverlayRenderer *renderer = nullptr;
-    SilhouetteDrawParams params{};
-  } silhouette_cb_payload_{};
-  static void silhouetteCallback(const ImDrawList *parent,
-                                 const ImDrawCmd *cmd);
+  Presentation::SilhouetteCbPayload silhouette_cb_payload_{};
   bool dirty_ = false;
 };
 

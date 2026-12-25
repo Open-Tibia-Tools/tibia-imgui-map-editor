@@ -177,6 +177,7 @@ items = [
   { action = "SEARCH_ON_SELECTION_TELEPORT", name = "Find Teleports", icon = "magnifying-glass", help = "Find all teleporters on selected area." },
   { action = "SEARCH_ON_SELECTION_CREATURE", name = "Find Creatures", icon = "magnifying-glass", help = "Find all creatures on selected area." },
   { action = "SEARCH_ON_SELECTION_PICKUPABLE", name = "Find Pickupable Items", icon = "magnifying-glass", help = "Find all pickupable items on selected area." },
+  { action = "SEARCH_ON_SELECTION_MISSING_GROUND", name = "Find Missing Grounds", icon = "magnifying-glass", help = "Find tiles without ground enclosed by grounded neighbours on selected area." },
 ]
 
 [[submenu]]

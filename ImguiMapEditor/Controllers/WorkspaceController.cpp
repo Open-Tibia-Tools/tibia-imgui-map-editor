@@ -25,14 +25,13 @@ WorkspaceController::WorkspaceController(
 void WorkspaceController::bindSession(
     AppLogic::EditorSession *session, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager,
-    Services::ViewSettings *view_settings,
+    Services::ViewSettings * /*view_settings*/,
     Domain::Tileset::TilesetRegistry *tileset_registry,
     Domain::Palette::PaletteRegistry *palette_registry,
     const Domain::Position *initial_camera_pos) {
   if (hooks_.on_close_properties_dialogs) {
     hooks_.on_close_properties_dialogs();
   }
-  current_map_ = session ? session->getMap() : nullptr;
 
   map_panel_.setEditorSession(session);
   if (session && session->getMap()) {
@@ -49,10 +48,6 @@ void WorkspaceController::bindSession(
   }
   if (hooks_.on_sprite_manager_changed) {
     hooks_.on_sprite_manager_changed(sprite_manager);
-  }
-  if (hooks_.on_search_map_loaded) {
-    hooks_.on_search_map_loaded(session ? session->getMap() : nullptr,
-                                client_data, sprite_manager, view_settings);
   }
 
   // 4. Update Minimap
@@ -87,24 +82,19 @@ void WorkspaceController::bindSession(
     brush_controller_.setSelectionService(&session->getSelectionService());
     brush_controller_.refreshPreviewProvider();
   }
+
+  if (on_search_session_bound_) {
+    on_search_session_bound_(session, client_data);
+  }
 }
 
 void WorkspaceController::unbindSession() {
   if (hooks_.on_close_properties_dialogs) {
     hooks_.on_close_properties_dialogs();
   }
-
-  // Cancel incremental search and clean up cached results for this session's map
-  if (current_map_ && hooks_.on_search_forget_map) {
-    hooks_.on_search_forget_map(current_map_);
+  if (on_search_session_unbound_) {
+    on_search_session_unbound_();
   }
-  if (hooks_.on_search_cancel) {
-    hooks_.on_search_cancel();
-  }
-  if (hooks_.on_search_map_loaded) {
-    hooks_.on_search_map_loaded(nullptr, nullptr, nullptr, nullptr);
-  }
-  current_map_ = nullptr;
 
   map_panel_.setEditorSession(nullptr);
 

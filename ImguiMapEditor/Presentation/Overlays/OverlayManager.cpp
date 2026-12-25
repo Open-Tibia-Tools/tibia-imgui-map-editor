@@ -6,8 +6,10 @@
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
+#include "Presentation/Overlays/MissingGroundOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
+#include "Presentation/Overlays/SearchTargetPulseOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
 #include "Presentation/Overlays/TileFlagOverlay.h"
@@ -80,6 +82,8 @@ OverlayManager::OverlayManager()
       preview_overlay_(std::make_unique<PreviewOverlay>()),
       tile_flag_overlay_(std::make_unique<Rendering::TileFlagOverlay>()),
       zone_overlay_(std::make_unique<Rendering::ZoneOverlay>()),
+      missing_ground_overlay_(std::make_unique<Rendering::MissingGroundOverlay>()),
+      search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
       overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
       selection_observer_(selection_overlay_.get()) {}
 
@@ -96,6 +100,9 @@ void OverlayManager::setShaderDirectory(
     std::filesystem::path shader_directory) {
   if (selection_overlay_) {
     selection_overlay_->setShaderDirectory(shader_directory);
+  }
+  if (search_target_pulse_overlay_) {
+    search_target_pulse_overlay_->setShaderDirectory(shader_directory);
   }
   if (preview_overlay_) {
     preview_overlay_->setShaderDirectory(std::move(shader_directory));
@@ -115,8 +122,16 @@ void OverlayManager::setLODMode(bool enabled) {
 }
 
 void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
-  if (binding.clearCaches && door_indicator_overlay_) {
-    door_indicator_overlay_->clearCache();
+  if (binding.clearCaches) {
+    if (door_indicator_overlay_) {
+      door_indicator_overlay_->clearCache();
+    }
+    if (missing_ground_overlay_) {
+      missing_ground_overlay_->invalidateCache();
+    }
+    if (search_target_pulse_overlay_) {
+      search_target_pulse_overlay_->clearCache();
+    }
   }
   if (!binding.selectionService && status_overlay_) {
     status_overlay_->clearBounds();
@@ -253,6 +268,20 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
         req.camera->getZoom());
     zone_overlay_->render(req.drawList, *req.camera, req.map, floor_i16,
                           draw_zones, req.viewSettings->show_zone_borders);
+  }
+
+  if (missing_ground_overlay_) {
+    missing_ground_overlay_->render(
+        req.drawList, *req.camera, req.map, req.clientData, req.brushRegistry,
+        floor_i16, req.mapMutationEpoch, req.viewSettings->show_missing_ground,
+        req.viewSettings->show_as_minimap);
+  }
+
+  if (search_target_pulse_overlay_) {
+    search_target_pulse_overlay_->render(
+        req.drawList, *req.camera, req.map, req.clientData, req.spriteManager,
+        floor_i16, req.mapMutationEpoch, req.searchPulseTarget,
+        req.viewSettings, req.brushRegistry, req.animTicks);
   }
 }
 

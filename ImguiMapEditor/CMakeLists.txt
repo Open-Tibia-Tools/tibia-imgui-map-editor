@@ -351,8 +351,6 @@ set(SERVICES_SOURCES
     Services/Map/MapSavingService.cpp
     Services/Map/MapCleanupService.cpp
     Services/Map/SpawnValidatorService.cpp
-    Services/Map/MapSearchService.cpp
-    Services/Map/MapSearchItemDb.cpp
     Services/Map/MinimapExportService.cpp
     Services/Map/MinimapExportOtmm.cpp
     Services/ClipboardService.cpp
@@ -370,6 +368,7 @@ set(SERVICES_SOURCES
     Services/Selection/LassoSelectionProcessor.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/EntityPropertyService.cpp
+    Services/Map/ItemPropertyClearService.cpp
     Services/Map/GroundFloodFill.cpp
     Services/Map/GroundFloodFillPlanner.cpp
     Services/Map/GroundFloodFillTarget.cpp
@@ -391,10 +390,14 @@ set(SERVICES_SOURCES
     Services/Brushes/TableLookupService.cpp
     Services/Brushes/CarpetLookupService.cpp
     Services/Zones/ZoneToolRegistry.cpp
+    Services/Search/MissingGroundClassifier.cpp
+    Services/Search/MapSearchScanner.cpp
+    Services/Search/ItemCatalogService.cpp
+    Services/Search/SearchResultLiveTracker.cpp
+    Services/Search/SearchResultProjector.cpp
 )
 
 set(UI_SOURCES
-    UI/Dialogs/AdvancedSearchDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.cpp
     UI/Dialogs/ClientConfiguration/ClientListPanel.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
@@ -421,6 +424,7 @@ set(UI_SOURCES
     UI/Dialogs/SpawnValidatorDialogPanels.cpp
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
+    UI/Dialogs/Search/FindItemDialog.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
@@ -440,6 +444,7 @@ set(UI_SOURCES
     UI/Panels/Zones/CanaryZonePanelView.cpp
     UI/Panels/Zones/CanaryZonePanelModals.cpp
     UI/Panels/Zones/TfsZonePanelView.cpp
+    UI/Panels/SearchResultsPanel.cpp
     UI/Utils/IconTextureCache.cpp
     UI/Utils/MenuIconWidgets.cpp
     UI/Helpers/BrushToolOptionsModel.cpp
@@ -470,7 +475,6 @@ set(UI_SOURCES
     UI/Widgets/Properties/PropertyPanelRenderer.cpp
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
-    UI/Widgets/SearchResultsWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -480,6 +484,10 @@ set(UI_SOURCES
     UI/Widgets/TileIndicatorPainter.cpp
     UI/Widgets/TilesetGridWidget.cpp
     UI/Widgets/TilesetGridRender.cpp
+    UI/Widgets/Search/SearchSlotBadges.cpp
+    UI/Widgets/Search/SearchResultCardRenderer.cpp
+    UI/Widgets/Search/FindItemResultsView.cpp
+    UI/Widgets/Search/SearchResultsContextMenus.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/ItemsListRenderer.cpp
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
@@ -527,6 +535,7 @@ set(APPLICATION_SOURCES
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
+    Application/SearchMediator.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
     Application/Selection/PixelPerfectHitTester.cpp
@@ -542,6 +551,7 @@ set(APPLICATION_SOURCES
     Application/Selection/UnifiedSilhouetteMask.cpp
     Application/Selection/UnifiedSilhouetteRaster.cpp
     Application/Selection/BucketRegionPreview.cpp
+    Application/Selection/SearchTargetSilhouetteBuilder.cpp
     Application/SessionLifecycleManager.cpp
     Application/SessionWiringService.cpp
     Application/UIFactory.cpp
@@ -578,14 +588,18 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/HouseOverlay.cpp
     Presentation/Overlays/SelectionOverlay.cpp
     Presentation/Overlays/SelectionOverlayMagicWand.cpp
+    Presentation/Overlays/SilhouetteImGuiBridge.cpp
     Presentation/Overlays/StatusOverlay.cpp
     Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
+    Presentation/Overlays/MissingGroundOverlay.cpp
+    Presentation/Overlays/SearchTargetPulseOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/ImportMonstersController.cpp
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
+    Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
 )
 
@@ -881,6 +895,9 @@ add_tme_test(PropertyPanelRendererTests Tests/PropertyPanelRendererTests.cpp LAB
 add_tme_test(ImportMonstersTests Tests/ImportMonstersTests.cpp LABELS core io ui)
 add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
 add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests.cpp LABELS core brush io services rendering)
+add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)
+add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
+add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

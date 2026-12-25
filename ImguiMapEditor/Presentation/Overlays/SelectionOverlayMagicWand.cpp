@@ -17,13 +17,6 @@ uint64_t packTileZXY(int16_t z, int32_t x, int32_t y) noexcept {
          static_cast<uint64_t>(static_cast<uint32_t>(y) & 0xFFFFFFu);
 }
 
-glm::vec4 imColToVec4(ImU32 c) noexcept {
-  return {static_cast<float>((c >> IM_COL32_R_SHIFT) & 0xFFu) / 255.0f,
-          static_cast<float>((c >> IM_COL32_G_SHIFT) & 0xFFu) / 255.0f,
-          static_cast<float>((c >> IM_COL32_B_SHIFT) & 0xFFu) / 255.0f,
-          static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f};
-}
-
 void drawSilhouetteSegments(
     ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
     const std::vector<Services::Selection::ContourSegment> &segs, ImU32 color,
@@ -91,106 +84,27 @@ void renderSilhouettePreview(
 
 } // namespace
 
-void SelectionOverlay::silhouetteCallback(const ImDrawList *,
-                                          const ImDrawCmd *cmd) {
-  const auto *p =
-      static_cast<const SilhouetteCbPayload *>(cmd->UserCallbackData);
-  if (!p || !p->renderer) {
-    return;
-  }
-  ImDrawData *dd = ImGui::GetDrawData();
-  if (!dd || dd->DisplaySize.x <= 0.0f || dd->DisplaySize.y <= 0.0f) {
-    return;
-  }
-
-  SilhouetteDrawParams dp = p->params;
-  dp.display_pos_px = {dd->DisplayPos.x, dd->DisplayPos.y};
-  dp.display_size_px = {dd->DisplaySize.x, dd->DisplaySize.y};
-  dp.fb_scale = {dd->FramebufferScale.x, dd->FramebufferScale.y};
-  dp.fb_size_px = {
-      static_cast<int>(std::lround(dp.display_size_px.x * dp.fb_scale.x)),
-      static_cast<int>(std::lround(dp.display_size_px.y * dp.fb_scale.y))};
-  dp.scissor_screen_px = {
-      static_cast<int>(std::floor(
-          std::max(static_cast<float>(p->params.scissor_screen_px.x),
-                   cmd->ClipRect.x))),
-      static_cast<int>(std::floor(
-          std::max(static_cast<float>(p->params.scissor_screen_px.y),
-                   cmd->ClipRect.y))),
-      static_cast<int>(std::ceil(
-          std::min(static_cast<float>(p->params.scissor_screen_px.z),
-                   cmd->ClipRect.z))),
-      static_cast<int>(std::ceil(
-          std::min(static_cast<float>(p->params.scissor_screen_px.w),
-                   cmd->ClipRect.w)))};
-  p->renderer->draw(dp);
-}
-
 void SelectionOverlay::emitUnifiedMaskGpu(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
     const Services::Selection::UnifiedMaskData &m, float zoom,
     ImU32 outline_color, ImU32 halo_col, float halo_thickness,
     float core_thickness, ImU32 hatch_color, float hatch_thickness,
     ImU32 wash_color) {
-  if (m.revision == 0u || m.revision != last_mask_rev_ ||
-      m.origin != last_mask_origin_ || m.min_x != last_mask_min_x_ ||
-      m.min_y != last_mask_min_y_ || m.step != last_mask_step_ ||
-      m.width != last_mask_w_ || m.height != last_mask_h_ ||
-      m.packed_r8.data() != last_mask_ptr_) {
-    ++mask_upload_seq_;
-    last_mask_rev_ = m.revision;
-    last_mask_origin_ = m.origin;
-    last_mask_min_x_ = m.min_x;
-    last_mask_min_y_ = m.min_y;
-    last_mask_step_ = m.step;
-    last_mask_w_ = m.width;
-    last_mask_h_ = m.height;
-    last_mask_ptr_ = m.packed_r8.data();
-  }
-  silhouette_renderer_.uploadMask(m.width, m.height, m.packed_r8.data(),
-                                  mask_upload_seq_);
-  const glm::vec2 vp_pos = camera.getViewportPos();
-  const glm::vec2 vp_size = camera.getViewportSize();
-  const float vp_max_x = vp_pos.x + vp_size.x;
-  const float vp_max_y = vp_pos.y + vp_size.y;
-  const glm::vec2 mask_origin_screen =
-      camera.tileToScreen(m.origin) +
-      glm::vec2(static_cast<float>(m.min_x), static_cast<float>(m.min_y)) * zoom;
-  const float pad = halo_thickness * 0.5f + 1.5f;
-  const float qx0 = std::max(vp_pos.x, mask_origin_screen.x + (m.min_local_px.x - m.min_x) * zoom - pad);
-  const float qy0 = std::max(vp_pos.y, mask_origin_screen.y + (m.min_local_px.y - m.min_y) * zoom - pad);
-  const float qx1 = std::min(vp_max_x, mask_origin_screen.x + (m.max_local_px.x - m.min_x) * zoom + pad);
-  const float qy1 = std::min(vp_max_y, mask_origin_screen.y + (m.max_local_px.y - m.min_y) * zoom + pad);
-  if (qx1 <= qx0 || qy1 <= qy0) {
-    return;
-  }
-
-  silhouette_cb_payload_.renderer = &silhouette_renderer_;
-  auto &dp = silhouette_cb_payload_.params;
-  dp.quad_screen_px = {qx0, qy0, qx1, qy1};
-  dp.scissor_screen_px = {
-      static_cast<int>(std::floor(vp_pos.x)),
-      static_cast<int>(std::floor(vp_pos.y)),
-      static_cast<int>(std::ceil(vp_max_x)),
-      static_cast<int>(std::ceil(vp_max_y))};
-  dp.mask_origin_screen_px = mask_origin_screen;
-  dp.mask_world_min_px = {
-      static_cast<float>(m.origin.x) * 32.0f + static_cast<float>(m.min_x),
-      static_cast<float>(m.origin.y) * 32.0f + static_cast<float>(m.min_y)};
-  dp.zoom = zoom;
-  dp.step_world_px = static_cast<float>(m.step);
-  dp.wash_color = imColToVec4(wash_color);
-  dp.hatch_color = imColToVec4(hatch_color);
-  dp.hatch_period_world_px =
-      static_cast<float>(AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom));
-  dp.hatch_width_px = hatch_thickness;
-  dp.halo_color = imColToVec4(halo_col);
-  dp.core_color = imColToVec4(outline_color);
-  dp.halo_width_px = halo_thickness;
-  dp.core_width_px = core_thickness;
-  draw_list->AddCallback(&SelectionOverlay::silhouetteCallback,
-                         &silhouette_cb_payload_);
-  draw_list->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+  const Presentation::SilhouetteOverlayStyle style{
+      .outline_color = outline_color,
+      .halo_color = halo_col,
+      .hatch_color = hatch_color,
+      .wash_color = wash_color,
+      .halo_width_px = halo_thickness,
+      .core_width_px = core_thickness,
+      .hatch_width_px = hatch_thickness,
+      .hatch_period_world_px = static_cast<float>(
+          AppLogic::SpriteContourBuilder::computeHatchPeriodPx(zoom)),
+      .max_search_radius = 4,
+  };
+  (void)Presentation::submitUnifiedSilhouetteMask(
+      draw_list, camera, m, silhouette_renderer_, mask_upload_tracker_,
+      silhouette_cb_payload_, style);
 }
 
 void SelectionOverlay::drawTileSpanFallback(
