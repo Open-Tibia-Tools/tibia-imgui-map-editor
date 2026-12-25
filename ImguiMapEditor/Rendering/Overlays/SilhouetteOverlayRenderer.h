@@ -28,6 +28,7 @@ struct SilhouetteDrawParams {
   glm::vec4 core_color{0.45f, 0.92f, 1.0f, 0.96f};
   float halo_width_px = 3.0f;
   float core_width_px = 1.6f;
+  int max_search_radius = 4; // clamped [1, 8]; default 4 preserves Magic Wand/Bucket cost
 };
 
 /**
@@ -99,6 +100,7 @@ private:
   int u_halo_width_ = -1;
   int u_core_width_ = -1;
   int u_search_radius_ = -1;
+  int u_max_search_radius_ = -1;
 };
 
 } // namespace MapEditor::Rendering

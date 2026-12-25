@@ -69,8 +69,8 @@ void MapPanelInput::handleLassoInput(
       (camera.getZoom() != lasso_start_zoom_) ||
       (camera.getCurrentFloor() != lasso_start_floor_);
   if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-      ImGui::IsMouseClicked(ImGuiMouseButton_Right) || !is_focused ||
-      io.AppFocusLost || view_changed) {
+      (!suppress_right_click_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ||
+      !is_focused || io.AppFocusLost || view_changed) {
     cancelLasso(true);
     return;
   }
@@ -141,7 +141,8 @@ void MapPanelInput::handleNormalSelectionInput(
   // TownTemple / Selection / Bucket unwind is owned by HotkeyController::DESELECT.
   const bool cancelViaEsc =
       !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-  const bool cancelViaRmb = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+  const bool cancelViaRmb =
+      !suppress_right_click_ && ImGui::IsMouseClicked(ImGuiMouseButton_Right);
   if (is_drag_selecting_ && (cancelViaEsc || cancelViaRmb)) {
     if (drag_notified_ && input_controller) {
       input_controller->cancelActiveDrag(session);

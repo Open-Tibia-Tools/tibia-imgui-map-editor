@@ -3,6 +3,7 @@
 #include "UI/Core/Typography.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string_view>
 
@@ -134,6 +135,151 @@ void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
   dl->PopClipRect();
 }
 
+struct MapTileChromeGeometry {
+  float x0 = 0.0f;
+  float y0 = 0.0f;
+  float x1 = 0.0f;
+  float y1 = 0.0f;
+  float w = 0.0f;
+  float h = 0.0f;
+  float inner_x0 = 0.0f;
+  float inner_y0 = 0.0f;
+  float inner_x1 = 0.0f;
+  float inner_y1 = 0.0f;
+  ImU32 zBlack = 0;
+  ImU32 zWhite = 0;
+  ImU32 zWash = 0;
+};
+
+[[nodiscard]] MapTileChromeGeometry
+computeMapTileChromeGeometry(uint8_t r, uint8_t g, uint8_t b, ImVec2 minPos,
+                             ImVec2 maxPos, float alpha) noexcept {
+  MapTileChromeGeometry geom{};
+  geom.x0 = std::round(minPos.x);
+  geom.y0 = std::round(minPos.y);
+  geom.x1 = std::round(maxPos.x);
+  geom.y1 = std::round(maxPos.y);
+  geom.w = geom.x1 - geom.x0;
+  geom.h = geom.y1 - geom.y0;
+
+  const float clampedAlpha = std::clamp(alpha, 0.0f, 1.0f);
+  const uint8_t blackA =
+      static_cast<uint8_t>(std::lround(250.0f * clampedAlpha));
+  const uint8_t washA =
+      static_cast<uint8_t>(std::lround(128.0f * clampedAlpha));
+  const uint8_t textA =
+      static_cast<uint8_t>(std::lround(255.0f * clampedAlpha));
+
+  geom.zBlack = IM_COL32(13, 13, 18, blackA);
+  geom.zWash = IM_COL32(r, g, b, washA);
+  geom.zWhite = IM_COL32(255, 255, 255, textA);
+
+  const float border_x = std::max(1.0f, std::round(geom.w / 32.0f));
+  const float border_y = std::max(1.0f, std::round(geom.h / 32.0f));
+  geom.inner_x0 = geom.x0 + border_x * 2.0f;
+  geom.inner_y0 = geom.y0 + border_y * 2.0f;
+  geom.inner_x1 = geom.x1 - border_x * 2.0f;
+  geom.inner_y1 = geom.y1 - border_y * 2.0f;
+  return geom;
+}
+
+void drawMapTileBevelAndWash(ImDrawList *dl, const MapTileChromeGeometry &geom,
+                             uint8_t r, uint8_t g, uint8_t b, float alpha) {
+  const float clampedAlpha = std::clamp(alpha, 0.0f, 1.0f);
+  const uint8_t hiA = static_cast<uint8_t>(std::lround(217.0f * clampedAlpha));
+  const uint8_t shA = static_cast<uint8_t>(std::lround(191.0f * clampedAlpha));
+
+  const ImU32 bevelTopLeft =
+      scaleChannelColor(r, g, b, 0.35f, 255.0f * 0.65f, hiA);
+  const ImU32 bevelBotRight =
+      scaleChannelColor(r, g, b, 0.70f, 255.0f * 0.30f, shA);
+
+  const float bx = std::max(1.0f, std::round(geom.w / 32.0f));
+  const float by = std::max(1.0f, std::round(geom.h / 32.0f));
+
+  // Layer 1: Outer 1-cell border (4 non-overlapping strips; NEVER fills interior).
+  dl->AddRectFilled({geom.x0, geom.y0}, {geom.x1, geom.y0 + by}, geom.zBlack,
+                    0.0f);
+  dl->AddRectFilled({geom.x0, geom.y1 - by}, {geom.x1, geom.y1}, geom.zBlack,
+                    0.0f);
+  dl->AddRectFilled({geom.x0, geom.y0 + by}, {geom.x0 + bx, geom.y1 - by},
+                    geom.zBlack, 0.0f);
+  dl->AddRectFilled({geom.x1 - bx, geom.y0 + by}, {geom.x1, geom.y1 - by},
+                    geom.zBlack, 0.0f);
+
+  // Layer 2: Inner 1-cell bevel (top/left highlight + bottom/right softer bevel).
+  const float bx2 = bx * 2.0f;
+  const float by2 = by * 2.0f;
+  if (geom.w > bx2 * 2.0f && geom.h > by2 * 2.0f) {
+    dl->AddRectFilled({geom.x0 + bx, geom.y0 + by},
+                      {geom.x1 - bx, geom.y0 + by2}, bevelTopLeft, 0.0f);
+    dl->AddRectFilled({geom.x0 + bx, geom.y0 + by2},
+                      {geom.x0 + bx2, geom.y1 - by}, bevelTopLeft, 0.0f);
+    dl->AddRectFilled({geom.x0 + bx2, geom.y1 - by2},
+                      {geom.x1 - bx, geom.y1 - by}, bevelBotRight, 0.0f);
+    dl->AddRectFilled({geom.x1 - bx2, geom.y0 + by2},
+                      {geom.x1 - bx, geom.y1 - by2}, bevelBotRight, 0.0f);
+
+    // Layer 3: Interior 50% translucent wash so underlying map tiles stay visible.
+    dl->AddRectFilled({geom.inner_x0, geom.inner_y0},
+                      {geom.inner_x1, geom.inner_y1}, geom.zWash, 0.0f);
+  } else {
+    dl->AddRectFilled({geom.x0 + bx, geom.y0 + by},
+                      {geom.x1 - bx, geom.y1 - by}, geom.zWash, 0.0f);
+  }
+}
+
+void emitIndicatorBitRuns(ImDrawList *dl, const MapTileChromeGeometry &geom,
+                          int ly, uint32_t bits, ImU32 color) {
+  auto px = [&geom](int cell) noexcept -> float {
+    return std::round(geom.x0 + (geom.w * static_cast<float>(cell)) / 32.0f);
+  };
+  auto py = [&geom](int cell) noexcept -> float {
+    return std::round(geom.y0 + (geom.h * static_cast<float>(cell)) / 32.0f);
+  };
+
+  const float ry0 = std::clamp(py(ly), geom.inner_y0, geom.inner_y1);
+  const float ry1 =
+      std::clamp(std::max(ry0 + 1.0f, py(ly + 1)), geom.inner_y0, geom.inner_y1);
+  if (ry1 <= ry0) {
+    return;
+  }
+
+  int lx = 2;
+  while (lx <= 29) {
+    if (((bits >> lx) & 1u) == 0u) {
+      ++lx;
+      continue;
+    }
+    const int runStart = lx;
+    while (lx <= 29 && ((bits >> lx) & 1u) != 0u) {
+      ++lx;
+    }
+    const float rx0 = std::clamp(px(runStart), geom.inner_x0, geom.inner_x1);
+    const float rx1 =
+        std::clamp(std::max(rx0 + 1.0f, px(lx)), geom.inner_x0, geom.inner_x1);
+    if (rx1 > rx0) {
+      dl->AddRectFilled({rx0, ry0}, {rx1, ry1}, color, 0.0f);
+    }
+  }
+}
+
+void accumulateBandBits(const std::array<uint32_t, 7> &mask, int rowBase,
+                        int ly, uint32_t &textBits,
+                        uint32_t &dilatedBits) noexcept {
+  const int row = ly - rowBase;
+  if (row >= 0 && row < 7) {
+    textBits |= mask[static_cast<size_t>(row)];
+  }
+  for (int dy = -1; dy <= 1; ++dy) {
+    const int r = row + dy;
+    if (r >= 0 && r < 7) {
+      const uint32_t m = mask[static_cast<size_t>(r)];
+      dilatedBits |= m | (m << 1) | (m >> 1);
+    }
+  }
+}
+
 } // namespace
 
 Core::TileIndicatorType
@@ -245,180 +391,92 @@ void drawMapTileIndicator(ImDrawList *dl, Core::TileIndicatorType type,
   if (!dl || !Core::isGpuTileIndicator(type)) {
     return;
   }
-  const float x0 = std::round(minPos.x);
-  const float y0 = std::round(minPos.y);
-  const float x1 = std::round(maxPos.x);
-  const float y1 = std::round(maxPos.y);
-  const float w = x1 - x0;
-  const float h = y1 - y0;
-  if (w < 4.0f || h < 4.0f) {
+  const auto visual = Core::getTileIndicatorVisual(type);
+  const MapTileChromeGeometry geom = computeMapTileChromeGeometry(
+      visual.r, visual.g, visual.b, minPos, maxPos, alpha);
+  if (geom.w < 4.0f || geom.h < 4.0f) {
     return;
   }
 
-  auto px = [x0, w](int cell) noexcept -> float {
-    return std::round(x0 + (w * static_cast<float>(cell)) / 32.0f);
-  };
-  auto py = [y0, h](int cell) noexcept -> float {
-    return std::round(y0 + (h * static_cast<float>(cell)) / 32.0f);
-  };
-
-  const float clampedAlpha = std::clamp(alpha, 0.0f, 1.0f);
-  const auto visual = Core::getTileIndicatorVisual(type);
-
-  const uint8_t blackA = static_cast<uint8_t>(std::lround(250.0f * clampedAlpha));
-  const uint8_t hiA = static_cast<uint8_t>(std::lround(217.0f * clampedAlpha));
-  const uint8_t shA = static_cast<uint8_t>(std::lround(191.0f * clampedAlpha));
-  const uint8_t washA = static_cast<uint8_t>(std::lround(128.0f * clampedAlpha));
-  const uint8_t textA = static_cast<uint8_t>(std::lround(255.0f * clampedAlpha));
-
-  const ImU32 zBlack = IM_COL32(13, 13, 18, blackA);
-  const ImU32 bevelTopLeft = scaleChannelColor(visual.r, visual.g, visual.b,
-                                               0.35f, 255.0f * 0.65f, hiA);
-  const ImU32 bevelBotRight = scaleChannelColor(visual.r, visual.g, visual.b,
-                                                0.70f, 255.0f * 0.30f, shA);
-  const ImU32 zWash = IM_COL32(visual.r, visual.g, visual.b, washA);
-  const ImU32 zWhite = IM_COL32(255, 255, 255, textA);
-
-  // Layer 1: Outer 1-cell border (4 non-overlapping strips; NEVER fills interior).
-  dl->AddRectFilled({px(0), py(0)}, {px(32), py(1)}, zBlack, 0.0f);
-  dl->AddRectFilled({px(0), py(31)}, {px(32), py(32)}, zBlack, 0.0f);
-  dl->AddRectFilled({px(0), py(1)}, {px(1), py(31)}, zBlack, 0.0f);
-  dl->AddRectFilled({px(31), py(1)}, {px(32), py(31)}, zBlack, 0.0f);
-
-  // Layer 2: Inner 1-cell bevel (matches evaluateTileIndicator lines 90-93).
-  dl->AddRectFilled({px(1), py(1)}, {px(31), py(2)}, bevelTopLeft, 0.0f);
-  dl->AddRectFilled({px(1), py(2)}, {px(2), py(31)}, bevelTopLeft, 0.0f);
-  dl->AddRectFilled({px(2), py(30)}, {px(31), py(31)}, bevelBotRight, 0.0f);
-  dl->AddRectFilled({px(30), py(2)}, {px(31), py(30)}, bevelBotRight, 0.0f);
-
-  // Layer 3: Interior 50% translucent wash so underlying map tiles stay visible.
-  dl->AddRectFilled({px(2), py(2)}, {px(30), py(30)}, zWash, 0.0f);
+  drawMapTileBevelAndWash(dl, geom, visual.r, visual.g, visual.b, alpha);
 
   // Layer 4: Zoom-scaled 32x32 bitmap text + 8-way black outline (ly = 11..19).
   const auto mask = Core::getTileIndicatorBitmapMask(type);
   constexpr uint32_t kInnerMask = 0x3FFFFFFCu; // bits 2..29
-  auto emitBitRuns = [&](int ly, uint32_t bits, ImU32 color) {
-    const float ry0 = py(ly);
-    const float ry1 = py(ly + 1);
-    int lx = 2;
-    while (lx <= 29) {
-      if (((bits >> lx) & 1u) == 0u) {
-        ++lx;
-        continue;
-      }
-      const int runStart = lx;
-      while (lx <= 29 && ((bits >> lx) & 1u) != 0u) {
-        ++lx;
-      }
-      dl->AddRectFilled({px(runStart), ry0}, {px(lx), ry1}, color, 0.0f);
-    }
-  };
-
   for (int ly = 11; ly <= 19; ++ly) {
-    const int row = ly - 12;
-    const uint32_t textBits =
-        (row >= 0 && row < 7) ? (mask[row] & kInnerMask) : 0u;
+    uint32_t textBits = 0u;
     uint32_t dilated = 0u;
-    for (int dy = -1; dy <= 1; ++dy) {
-      const int r = row + dy;
-      if (r >= 0 && r < 7) {
-        const uint32_t m = mask[r];
-        dilated |= m | (m << 1) | (m >> 1);
-      }
-    }
+    accumulateBandBits(mask, 12, ly, textBits, dilated);
+    textBits &= kInnerMask;
     const uint32_t outlineBits = (dilated & ~textBits) & kInnerMask;
     if (outlineBits != 0u) {
-      emitBitRuns(ly, outlineBits, zBlack);
+      emitIndicatorBitRuns(dl, geom, ly, outlineBits, geom.zBlack);
     }
     if (textBits != 0u) {
-      emitBitRuns(ly, textBits, zWhite);
+      emitIndicatorBitRuns(dl, geom, ly, textBits, geom.zWhite);
     }
   }
 }
 
-void drawIndicatorBadgeImpl(ImDrawList *dl, uint8_t r, uint8_t g, uint8_t b,
-                            std::string_view fullSv, std::string_view shortSv,
-                            ImVec2 minPos, ImVec2 maxPos, float alpha,
-                            float fontSize) {
+void drawTwoLineMapTileIndicator(ImDrawList *dl,
+                                 const TwoLineTileIndicatorSpec &spec,
+                                 ImVec2 minPos, ImVec2 maxPos, float alpha) {
   if (!dl) {
     return;
   }
-  const float x0 = std::floor(minPos.x);
-  const float y0 = std::floor(minPos.y);
-  const float x1 = std::floor(maxPos.x);
-  const float y1 = std::floor(maxPos.y);
-  const float w = x1 - x0;
-  const float h = y1 - y0;
-  if (w <= 4.0f || h <= 4.0f) {
+  const MapTileChromeGeometry geom = computeMapTileChromeGeometry(
+      spec.r, spec.g, spec.b, minPos, maxPos, alpha);
+  const float tile_px = std::min(geom.w, geom.h);
+  if (tile_px < 2.0f) {
     return;
   }
 
-  const float clampedAlpha = std::clamp(alpha, 0.0f, 1.0f);
-  const uint8_t outerA =
-      static_cast<uint8_t>(std::lround(255.0f * clampedAlpha));
-  const uint8_t fillA =
-      static_cast<uint8_t>(std::lround(128.0f * clampedAlpha));
-  const uint8_t hiA = static_cast<uint8_t>(std::lround(220.0f * clampedAlpha));
-  const uint8_t shA = static_cast<uint8_t>(std::lround(180.0f * clampedAlpha));
-
-  const ImU32 outerCol = IM_COL32(13, 13, 18, outerA);
-  const ImU32 fillCol = IM_COL32(r, g, b, fillA);
-  const ImU32 hiCol = scaleChannelColor(r, g, b, 0.35f, 255.0f * 0.65f, hiA);
-  const ImU32 shCol = scaleChannelColor(r, g, b, 0.30f, 0.0f, shA);
-
-  // Dark neutral slot base (matches Redux DrawNanoVGIndicatorBadge) so UI
-  // indicator badges remain vivid and uniform across light and dark themes.
-  dl->AddRectFilled({x0, y0}, {x1, y1}, outerCol, 0.0f);
-  dl->AddRectFilled({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f}, fillCol,
-                    0.0f);
-  drawBevel1px(dl, x0 + 1.0f, y0 + 1.0f, x1 - 1.0f, y1 - 1.0f, hiCol, shCol);
-
-  if (ImGui::GetCurrentContext() == nullptr) {
+  // Zoom LOD Tier 1 (< 8px): translucent wash square + thin 1px dark outline.
+  if (tile_px < 8.0f) {
+    dl->AddRectFilled({geom.x0, geom.y0}, {geom.x1, geom.y1}, geom.zWash, 0.0f);
+    dl->AddRect({geom.x0, geom.y0}, {geom.x1, geom.y1}, geom.zBlack, 0.0f, 0,
+                1.0f);
     return;
   }
 
-  float chosenFontSize = fontSize;
-  if (chosenFontSize <= 0.0f) {
-    if (w >= 80.0f) {
-      chosenFontSize = Typography::getSize(Typography::Role::Title);
-    } else if (w >= 44.0f) {
-      chosenFontSize = Typography::getSize(Typography::Role::Body);
-    } else if (w >= 26.0f) {
-      chosenFontSize = std::clamp(
-          w * 0.30f, 8.0f, Typography::getSize(Typography::Role::Small));
-    } else {
-      chosenFontSize = Typography::getSize(Typography::Role::Small);
+  // Zoom LOD Tier 2 (8..16px): bordered + beveled wash without sub-pixel text.
+  drawMapTileBevelAndWash(dl, geom, spec.r, spec.g, spec.b, alpha);
+  if (tile_px < 16.0f) {
+    return;
+  }
+
+  // Zoom LOD Tier 3 (>= 16px): full 2-line pixel bitmap text + 8-way outline.
+  constexpr uint32_t kInnerMask = 0x3FFFFFFCu; // bits 2..29
+  const int min_ly =
+      std::max(2, std::min(spec.line1RowBase, spec.line2RowBase) - 1);
+  const int max_ly =
+      std::min(29, std::max(spec.line1RowBase, spec.line2RowBase) + 7);
+  for (int ly = min_ly; ly <= max_ly; ++ly) {
+    uint32_t textBits = 0u;
+    uint32_t dilated = 0u;
+    accumulateBandBits(spec.line1Mask, spec.line1RowBase, ly, textBits,
+                       dilated);
+    accumulateBandBits(spec.line2Mask, spec.line2RowBase, ly, textBits,
+                       dilated);
+    textBits &= kInnerMask;
+    const uint32_t outlineBits = (dilated & ~textBits) & kInnerMask;
+    if (outlineBits != 0u) {
+      emitIndicatorBitRuns(dl, geom, ly, outlineBits, geom.zBlack);
+    }
+    if (textBits != 0u) {
+      emitIndicatorBitRuns(dl, geom, ly, textBits, geom.zWhite);
     }
   }
-  ScopedBadgeFont badgeFont(chosenFontSize);
-  const ImVec2 fullSz =
-      ImGui::CalcTextSize(fullSv.data(), fullSv.data() + fullSv.size());
-  const bool useShort =
-      !shortSv.empty() && (w < 26.0f || fullSz.x > w - 3.0f);
-  const std::string_view text = useShort ? shortSv : fullSv;
-  if (text.empty()) {
+}
+
+void drawMissingGroundTileIndicator(ImDrawList *draw_list, ImVec2 tile_min,
+                                    ImVec2 tile_max, float zoom, float alpha) {
+  constexpr float kMinMissingGroundZoom = 0.1f; // Redux kZoomLODCutoff = 10%
+  if (!draw_list || zoom < kMinMissingGroundZoom) {
     return;
   }
-
-  const ImVec2 textSz =
-      useShort ? ImGui::CalcTextSize(text.data(), text.data() + text.size())
-               : fullSz;
-  const float tx = std::floor(x0 + (w - textSz.x) * 0.5f);
-  const float ty = std::floor(y0 + (h - textSz.y) * 0.5f);
-
-  dl->PushClipRect({x0 + 1.0f, y0 + 1.0f}, {x1 - 1.0f, y1 - 1.0f}, true);
-  const ImU32 shadowCol = IM_COL32(10, 10, 15, outerA);
-  const ImU32 textCol = IM_COL32(255, 255, 255, outerA);
-  static constexpr float kOffsets[8][2] = {
-      {-1.0f, -1.0f}, {0.0f, -1.0f}, {1.0f, -1.0f}, {-1.0f, 0.0f},
-      {1.0f, 0.0f},   {-1.0f, 1.0f}, {0.0f, 1.0f},  {1.0f, 1.0f},
-  };
-  for (const auto &off : kOffsets) {
-    dl->AddText({tx + off[0], ty + off[1]}, shadowCol, text.data(),
-                text.data() + text.size());
-  }
-  dl->AddText({tx, ty}, textCol, text.data(), text.data() + text.size());
-  dl->PopClipRect();
+  drawTwoLineMapTileIndicator(draw_list, kMissingGroundIndicatorSpec, tile_min,
+                              tile_max, alpha);
 }
 
 } // namespace MapEditor::UI

@@ -18,7 +18,8 @@ uniform vec4 uHaloColor;          // dark contrast halo under outline core
 uniform vec4 uCoreColor;          // bright silhouette outline core
 uniform float uHaloWidthPx;
 uniform float uCoreWidthPx;
-uniform int uSearchRadius;        // clamped [1..4]
+uniform int uSearchRadius;        // effective radius clamped [1..uMaxSearchRadius]
+uniform int uMaxSearchRadius;     // clamped [1..8] (default 4 for full-screen masks)
 
 int fetchBits(ivec2 cell) {
     if (cell.x < 0 || cell.y < 0 || cell.x >= uMaskSize.x || cell.y >= uMaskSize.y) {
@@ -74,8 +75,10 @@ void main() {
 
     // Distance to nearest precomputed perimeter edge bit (bits 2..5: T/B/L/R).
     float minEdgeCells = 1e6;
-    for (int dy = -uSearchRadius; dy <= uSearchRadius; ++dy) {
-        for (int dx = -uSearchRadius; dx <= uSearchRadius; ++dx) {
+    int maxRadius = (uMaxSearchRadius > 0) ? clamp(uMaxSearchRadius, 1, 8) : 4;
+    int searchRadius = clamp(uSearchRadius, 1, maxRadius);
+    for (int dy = -searchRadius; dy <= searchRadius; ++dy) {
+        for (int dx = -searchRadius; dx <= searchRadius; ++dx) {
             ivec2 nc = cell + ivec2(dx, dy);
             int b = fetchBits(nc);
             if ((b & 60) == 0) continue; // fast skip: no edge bits (0x3C)

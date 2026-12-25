@@ -76,6 +76,7 @@ bool SilhouetteOverlayRenderer::ensureInitialized() {
   u_halo_width_ = glGetUniformLocation(prog, "uHaloWidthPx");
   u_core_width_ = glGetUniformLocation(prog, "uCoreWidthPx");
   u_search_radius_ = glGetUniformLocation(prog, "uSearchRadius");
+  u_max_search_radius_ = glGetUniformLocation(prog, "uMaxSearchRadius");
 
   initialized_ = true;
   return true;
@@ -138,10 +139,11 @@ void SilhouetteOverlayRenderer::draw(const SilhouetteDrawParams &params) const {
   }
 
   const float cell_screen_px = params.step_world_px * params.zoom;
+  const int max_r = std::clamp(params.max_search_radius, 1, 8);
   const int search_r = std::clamp(
       static_cast<int>(std::ceil((0.5f * params.halo_width_px + 0.5f) /
                                  std::max(cell_screen_px, 0.25f))),
-      1, 4);
+      1, max_r);
 
   glm::ivec4 gl_scissor{};
   if (!OverlayGL::computeFramebufferScissor(
@@ -184,6 +186,9 @@ void SilhouetteOverlayRenderer::draw(const SilhouetteDrawParams &params) const {
   glUniform1f(u_halo_width_, params.halo_width_px);
   glUniform1f(u_core_width_, params.core_width_px);
   glUniform1i(u_search_radius_, search_r);
+  if (u_max_search_radius_ >= 0) {
+    glUniform1i(u_max_search_radius_, max_r);
+  }
 
   glBindVertexArray(vao_.get());
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);

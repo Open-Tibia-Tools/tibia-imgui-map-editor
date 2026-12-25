@@ -1,6 +1,6 @@
 #include "MapViewCamera.h"
 #include "Core/Config.h"
-#include "Rendering/Visibility/FloorIterator.h"
+#include "Core/FloorIterator.h"
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +52,15 @@ void MapViewCamera::setCameraCenter(const Domain::Position &pos) {
 
 void MapViewCamera::setCameraCenter(int32_t x, int32_t y, int16_t z) {
   setCameraCenter(Domain::Position(x, y, z));
+}
+
+void MapViewCamera::centerOnTile(const Domain::Position &pos) {
+  setCurrentFloor(pos.z);
+  const float offset_tiles =
+      Core::FloorIterator::getFloorOffset(current_floor_, current_floor_) /
+      Config::Rendering::TILE_SIZE;
+  setCameraPosition(static_cast<float>(pos.x) + 0.5f - offset_tiles,
+                    static_cast<float>(pos.y) + 0.5f - offset_tiles);
 }
 
 Domain::Position MapViewCamera::getCameraCenter() const {
@@ -116,7 +125,7 @@ MapViewCamera::screenToTile(const glm::vec2 &screen_pos) const {
   // Tiles are rendered at (world_pos - floor_offset), so we add it back when
   // converting
   float floor_offset =
-      Rendering::FloorIterator::getFloorOffset(current_floor_, current_floor_);
+      Core::FloorIterator::getFloorOffset(current_floor_, current_floor_);
   float offset_tiles = floor_offset / Config::Rendering::TILE_SIZE;
 
   glm::vec2 local = screen_pos - viewport_pos_ - viewport_size_ * 0.5f;
@@ -139,7 +148,7 @@ glm::vec2 MapViewCamera::tileToScreen(const Domain::Position &tile_pos) const {
   // Apply floor offset to match rendering parallax effect
   // Tiles on floors 0-6 are rendered shifted diagonally
   float floor_offset =
-      Rendering::FloorIterator::getFloorOffset(current_floor_, tile_pos.z);
+      Core::FloorIterator::getFloorOffset(current_floor_, tile_pos.z);
   float offset_tiles = floor_offset / Config::Rendering::TILE_SIZE;
 
   glm::vec2 offset(

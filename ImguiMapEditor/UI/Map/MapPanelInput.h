@@ -108,6 +108,12 @@ public:
   // Context menu state
   bool shouldShowContextMenu() const { return show_context_menu_; }
   void clearContextMenuFlag() { show_context_menu_ = false; }
+  void setSuppressRightClick(bool suppress) noexcept {
+    suppress_right_click_ = suppress;
+    if (suppress) {
+      show_context_menu_ = false;
+    }
+  }
   Domain::Position getContextMenuPosition() const { return context_menu_pos_; }
 
   void setBrushController(Brushes::BrushController *brush_controller) {
@@ -229,6 +235,7 @@ private:
 
   // Context menu state
   bool show_context_menu_ = false;
+  bool suppress_right_click_ = false;
   Domain::Position context_menu_pos_;
 
   // Brush size modifier & mode coordination (non-owning)

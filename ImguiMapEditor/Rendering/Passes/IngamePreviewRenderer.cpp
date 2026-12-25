@@ -49,6 +49,7 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
   s.ghost_higher_floors = s.ghost_lower_floors = s.show_shade = false;
   s.show_spawns = s.show_spawn_radius = s.show_blocking = false;
   s.show_special_tiles = s.always_show_zones = s.show_houses = false;
+  s.show_missing_ground = false;
   s.highlight_items = s.highlight_locked_doors = s.show_invalid_items = false;
   s.show_tooltips = s.show_as_minimap = s.show_wall_outline = false;
   s.show_wall_hooks = s.show_waypoints = s.show_towns = false;

@@ -76,6 +76,7 @@ void MapPanelInput::reset(Controllers::MapInputController *input_controller,
   lasso_left_down_ = false;
   swallow_left_release_ = false;
   show_context_menu_ = false;
+  suppress_right_click_ = false;
   bucket_hold_suppressed_until_release_ = false;
   bucket_hold_no_brush_notified_ = false;
   was_bucket_hold_active_ = false;
@@ -138,7 +139,8 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
 
   // Cancel paste on right click over canvas via CanvasModeCoordinator
   // (Escape is also owned by CanvasModeCoordinator).
-  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+  if (is_hovered && !suppress_right_click_ &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     if (mode_coordinator_) {
       (void)mode_coordinator_->cancelPasteIfActive();
     }
@@ -175,7 +177,8 @@ void MapPanelInput::handleBucketMode(
   }
 
   // Unified canvas right-click dispatch (Magic Wand toggle / Bucket / Context Menu).
-  if (is_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+  if (is_hovered && !suppress_right_click_ &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
                           anim_time_ms);
     return;
@@ -379,7 +382,7 @@ void MapPanelInput::handleTileSelection(
   }
 
   // Unified canvas right-click dispatch (TownTemple / Magic Wand / Paint / Context Menu).
-  if (is_hovered && !is_drag_selecting_ &&
+  if (is_hovered && !suppress_right_click_ && !is_drag_selecting_ &&
       ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
     handleRightClickInput(camera, session, input_controller, mouse_pos, mods,
                           anim_time_ms);

@@ -32,6 +32,7 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   show_technical_items = config.get<bool>("view.show_technical_items", true);
   show_invalid_tiles = config.get<bool>("view.show_invalid_tiles", true);
   show_invalid_zones = config.get<bool>("view.show_invalid_zones", true);
+  show_missing_ground = config.get<bool>("view.show_missing_ground", false);
   highlight_items = config.get<bool>("view.highlight_items", false);
   highlight_locked_doors =
       config.get<bool>("view.highlight_locked_doors", true);
@@ -109,6 +110,7 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   config.set("view.show_technical_items", show_technical_items);
   config.set("view.show_invalid_tiles", show_invalid_tiles);
   config.set("view.show_invalid_zones", show_invalid_zones);
+  config.set("view.show_missing_ground", show_missing_ground);
   config.set("view.highlight_items", highlight_items);
   config.set("view.highlight_locked_doors", highlight_locked_doors);
   config.set("view.show_invalid_items", show_invalid_items);

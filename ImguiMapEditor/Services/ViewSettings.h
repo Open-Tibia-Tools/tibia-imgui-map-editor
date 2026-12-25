@@ -44,6 +44,7 @@ struct ViewSettings {
   bool show_technical_items = true; // Invisible stairs/walk/block/light indicators
   bool show_invalid_tiles = true;   // Invalid ground/item indicator tiles
   bool show_invalid_zones = true;   // Preserved opaque OTBM tile data indicator
+  bool show_missing_ground = false; // Highlight hidden or structural missing-ground tiles
   bool highlight_items = false;
   bool highlight_locked_doors = true;
   bool show_invalid_items = false; // Red overlay on items with invalid IDs
@@ -73,7 +74,6 @@ struct ViewSettings {
   int minimap_update_delay_ms = 200; // Debounce interval for live minimap edits
   bool show_browse_tile = false;     // Browse Tile dockable window
   bool show_brush_settings = true;  // Tool Options dockable window
-  bool show_search_results = false; // Search Results dockable window
   bool show_waypoints = true;
   bool show_wall_hooks = false;
   bool show_wall_outline =
