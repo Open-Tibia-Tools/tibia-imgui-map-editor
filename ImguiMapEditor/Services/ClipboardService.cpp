@@ -20,6 +20,7 @@
 #include "Services/TileMetadataTransfer.h"
 #include "Utils/PositionUtils.h"
 #include <algorithm>
+#include <span>
 #include <unordered_map>
 
 namespace MapEditor::Services {
@@ -246,11 +247,15 @@ size_t ClipboardService::cut(
             selection_has_ground);
   }
 
-  const size_t count =
-      cut(map, selection, &history.getHistoryManager(), affected_ptr, opts);
-  if (count > 0) {
-    if (!affected_ptr->empty()) {
-      document.notifyTilesMutated(*affected_ptr);
+  const size_t prev_affected_size = affected_ptr->size();
+  bool modified_any = false;
+  const size_t count = cutImpl(map, selection, &history.getHistoryManager(),
+                               affected_ptr, opts, &modified_any);
+  if (modified_any) {
+    if (affected_ptr->size() > prev_affected_size) {
+      document.notifyTilesMutated(
+          std::span<const Domain::Position>(*affected_ptr)
+              .subspan(prev_affected_size));
     } else {
       document.setModified(true);
     }
@@ -263,6 +268,17 @@ size_t ClipboardService::cut(
     Domain::History::HistoryManager *history,
     std::vector<Domain::Position> *out_affected_tiles,
     const CutOptions &options) {
+  return cutImpl(map, selection, history, out_affected_tiles, options, nullptr);
+}
+
+size_t ClipboardService::cutImpl(
+    Domain::ChunkedMap *map, Services::Selection::SelectionService &selection,
+    Domain::History::HistoryManager *history,
+    std::vector<Domain::Position> *out_affected_tiles,
+    const CutOptions &options, bool *out_modified) {
+  if (out_modified) {
+    *out_modified = false;
+  }
   if (!map || selection.isEmpty()) {
     return 0;
   }
@@ -382,11 +398,14 @@ size_t ClipboardService::cut(
     }
   }
 
+  if (out_modified) {
+    *out_modified = modified_any;
+  }
+
   return copied_count;
 }
 
-size_t ClipboardService::paste(Core::ISessionPasteView &paste_view,
-                               const Domain::Position & /*target_pos*/) {
+size_t ClipboardService::paste(Core::ISessionPasteView &paste_view) {
   if (buffer_.empty()) {
     return 0;
   }

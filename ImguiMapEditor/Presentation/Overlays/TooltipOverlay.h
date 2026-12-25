@@ -4,11 +4,19 @@
 #include "Rendering/Overlays/OverlayCollector.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace MapEditor::Presentation {
+
+struct ParchmentTooltipStyle {
+  ImU32 bg_color = Config::Colors::PARCHMENT_BG;
+  ImU32 border_color = Config::Colors::PARCHMENT_BORDER;
+  ImU32 text_color = Config::Colors::PARCHMENT_TEXT;
+  std::optional<ImU32> inner_border_color = IM_COL32(139, 69, 19, 100);
+};
 
 /**
  * Renders speech bubble tooltips on tiles with special attributes.
@@ -52,11 +60,8 @@ private:
                         float scale) const;
 
   void drawParchmentTooltip(ImDrawList *draw_list, const glm::vec2 &pos,
-                            std::string_view text) const;
-
-  void drawParchmentTooltipColored(ImDrawList *draw_list, const glm::vec2 &pos,
-                                   std::string_view text, ImU32 bg_color,
-                                   ImU32 text_color) const;
+                            std::string_view text,
+                            const ParchmentTooltipStyle &style = {}) const;
 };
 
 } // namespace MapEditor::Presentation

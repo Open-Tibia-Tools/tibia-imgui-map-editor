@@ -1,7 +1,8 @@
 #include "ImportMapController.h"
-#include "../NotificationHelper.h"
+#include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Services/ClientDataService.h"
+#include <format>
 
 namespace MapEditor::Presentation {
 
@@ -38,16 +39,23 @@ void ImportMapController::processResult(const Context &ctx) {
       merge_service_.merge(*import_session, *read_result.map, merge_opts);
 
   if (merge_result.success) {
-    showSuccess("Imported " + std::to_string(merge_result.tiles_merged) +
-                " tiles");
-    if (ctx.rendering_manager && import_session) {
-      if (auto *state =
-              ctx.rendering_manager->getRenderState(import_session->getID())) {
-        state->invalidateAll();
+    if (merge_result.tiles_merged > 0) {
+      showSuccess(
+          std::format("Imported {} tiles", merge_result.tiles_merged));
+      if (ctx.rendering_manager && import_session) {
+        if (auto *state = ctx.rendering_manager->getRenderState(
+                import_session->getID())) {
+          state->invalidateAll();
+        }
       }
+    } else if (merge_result.tiles_skipped > 0) {
+      showInfo(std::format("No tiles imported ({} skipped out of bounds)",
+                           merge_result.tiles_skipped));
+    } else {
+      showInfo("No tiles imported (source map is empty)");
     }
   } else {
-    showError(std::string("Import failed: ") + merge_result.error);
+    showError(std::format("Import failed: {}", merge_result.error));
   }
 }
 

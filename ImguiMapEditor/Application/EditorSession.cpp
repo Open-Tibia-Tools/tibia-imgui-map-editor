@@ -262,8 +262,10 @@ void EditorSession::deleteSelection() {
     std::vector<Domain::Position> rebuilt_tiles;
     Services::Selection::SelectionActions::borderizeTiles(
         *map, *brush_system_, affected_positions, &rebuilt_tiles,
-        /*expand_neighbors=*/true, /*align_structures=*/true,
-        /*borderize_ground=*/border_flags.has_ground, &history);
+        {.expand_neighbors = true,
+         .align_structures = true,
+         .borderize_ground = border_flags.has_ground},
+        &history);
     affected_positions.insert(affected_positions.end(), rebuilt_tiles.begin(),
                               rebuilt_tiles.end());
   }

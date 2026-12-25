@@ -281,12 +281,18 @@ void testForeignCarpetPropagationAndBucketBorderize(Real1098Env &env) {
   map.getTile(leg)->clearItems();
   std::vector<Position> mutated;
   Services::Selection::SelectionActions::borderizeTiles(
-      map, env.bs, singleMask, &mutated, true, true, false);
+      map, env.bs, singleMask, &mutated,
+      {.expand_neighbors = true,
+       .align_structures = true,
+       .borderize_ground = false});
   requireBar(0, 5, EdgeType::Center, "borderizeTiles remove must revert run");
   map.getTile(leg)->addItem(
       makeTyped(env.cd, env.redId(EdgeType::Center), reg.getBrushId(env.red)));
   Services::Selection::SelectionActions::borderizeTiles(
-      map, env.bs, singleMask, &mutated, true, true, false);
+      map, env.bs, singleMask, &mutated,
+      {.expand_neighbors = true,
+       .align_structures = true,
+       .borderize_ground = false});
   requireBar(1, 5, EdgeType::S, "borderizeTiles add must propagate run");
 }
 

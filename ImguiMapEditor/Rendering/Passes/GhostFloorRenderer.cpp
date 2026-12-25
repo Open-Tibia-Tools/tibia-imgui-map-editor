@@ -37,13 +37,11 @@ void GhostFloorRenderer::render(const RenderContext &context) {
       *context.view_settings, !tile_renderer_.canParallelPrewarm());
 
   // Ghost higher floor
-  int ghost_higher = FloorIterator::getGhostHigherFloor(
-      context.current_floor, context.view_settings->ghost_higher_floors);
-
-  if (ghost_higher >= 0) {
+  if (const auto ghost_higher = FloorIterator::getGhostHigherFloor(
+          context.current_floor, context.view_settings->ghost_higher_floors)) {
     renderSingleFloor(
         context.map, context.state, context.visible_bounds,
-        context.current_floor, ghost_higher, context.camera.getZoom(),
+        context.current_floor, *ghost_higher, context.camera.getZoom(),
         FloorIterator::GHOST_ALPHA,
         glm::vec2(context.viewport_width, context.viewport_height),
         context.camera.getPosition(), context.mvp_matrix, context.anim_ticks,
@@ -51,13 +49,11 @@ void GhostFloorRenderer::render(const RenderContext &context) {
   }
 
   // Ghost lower floor
-  int ghost_lower = FloorIterator::getGhostLowerFloor(
-      context.current_floor, context.view_settings->ghost_lower_floors);
-
-  if (ghost_lower >= 0) {
+  if (const auto ghost_lower = FloorIterator::getGhostLowerFloor(
+          context.current_floor, context.view_settings->ghost_lower_floors)) {
     renderSingleFloor(
         context.map, context.state, context.visible_bounds,
-        context.current_floor, ghost_lower, context.camera.getZoom(),
+        context.current_floor, *ghost_lower, context.camera.getZoom(),
         FloorIterator::GHOST_ALPHA,
         glm::vec2(context.viewport_width, context.viewport_height),
         context.camera.getPosition(), context.mvp_matrix, context.anim_ticks,

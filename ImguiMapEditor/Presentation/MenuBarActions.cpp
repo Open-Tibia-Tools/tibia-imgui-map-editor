@@ -1,6 +1,5 @@
 #include "Presentation/MenuBar.h"
 
-#include <cmath>
 #include <format>
 #include <string>
 
@@ -135,20 +134,9 @@ void MenuBar::registerActions() {
     }, hasSelection, COPY);
 
     bindAction("PASTE", [this]() {
-        auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr;
-        if (!s) {
-            return;
+        if (auto* s = tab_manager_ ? tab_manager_->getActiveSession() : nullptr) {
+            tab_manager_->getClipboard().paste(*s);
         }
-        Domain::Position target_pos;
-        if (map_panel_) {
-            target_pos = map_panel_->getCameraCenter();
-        } else {
-            const auto& view = s->getViewState();
-            target_pos = {static_cast<int32_t>(std::floor(view.camera_x)),
-                          static_cast<int32_t>(std::floor(view.camera_y)),
-                          static_cast<int16_t>(view.current_floor)};
-        }
-        tab_manager_->getClipboard().paste(*s, target_pos);
     }, [this]() {
         return tab_manager_ && tab_manager_->getClipboard().canPaste();
     }, PASTE);

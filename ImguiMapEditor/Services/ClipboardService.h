@@ -74,8 +74,7 @@ public:
    * Start interactive paste preview mode in session.
    * @return Number of tiles in clipboard
    */
-  size_t paste(Core::ISessionPasteView &paste_view,
-               const Domain::Position &target_pos = {});
+  size_t paste(Core::ISessionPasteView &paste_view);
 
   // Convenience overloads for composite session types implementing both roles.
   template <typename Session>
@@ -129,6 +128,12 @@ public:
   [[nodiscard]] const Domain::CopyBuffer &getBuffer() const { return buffer_; }
 
 private:
+  size_t cutImpl(Domain::ChunkedMap *map,
+                 Services::Selection::SelectionService &selection,
+                 Domain::History::HistoryManager *history,
+                 std::vector<Domain::Position> *out_affected_tiles,
+                 const CutOptions &options, bool *out_modified);
+
   Domain::CopyBuffer &buffer_;
 };
 

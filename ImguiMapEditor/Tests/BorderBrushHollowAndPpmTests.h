@@ -370,8 +370,10 @@ inline void testSimultaneousBorderBrushHollowRebuild() {
     }
 
     Services::Selection::SelectionActions::borderizeTiles(
-        map, env.bs, block4x3, nullptr, /*expand_neighbors=*/false,
-        /*align_structures=*/true, /*borderize_ground=*/false);
+        map, env.bs, block4x3, nullptr,
+        {.expand_neighbors = false,
+         .align_structures = true,
+         .borderize_ground = false});
 
     require(map.getTile({10, 10, 7})->getItemCount() == 0 &&
                 map.getTile({11, 10, 7})->getItemCount() == 0,

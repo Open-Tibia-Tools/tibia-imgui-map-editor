@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -118,8 +119,30 @@ void testFloorVisibilityModeAndPersistence() {
 
   const auto off =
       FloorIterator::calculateRangeWithToggle(9, false, FloorVisibilityMode::AllVisible);
-  require(off.start_z == 9 && off.end_z == 9,
+  require(off.start_z == 9 && off.end_z == 9 && off.super_end_z == 9,
           "show_all_floors=false must override AllVisible to single floor");
+
+  const auto clamped_low =
+      FloorIterator::calculateRangeWithToggle(-3, false, FloorVisibilityMode::AllVisible);
+  require(clamped_low.start_z == 0 && clamped_low.end_z == 0 &&
+              clamped_low.super_end_z == 0,
+          "show_all_floors=false must clamp negative floor to MIN_FLOOR");
+  const auto clamped_high =
+      FloorIterator::calculateRangeWithToggle(99, false, FloorVisibilityMode::AllVisible);
+  require(clamped_high.start_z == 15 && clamped_high.end_z == 15 &&
+              clamped_high.super_end_z == 15,
+          "show_all_floors=false must clamp floor above MAX_FLOOR");
+
+  require(FloorIterator::getGhostHigherFloor(7, true) == std::optional<int>(6) &&
+              !FloorIterator::getGhostHigherFloor(0, true).has_value() &&
+              !FloorIterator::getGhostHigherFloor(7, false).has_value() &&
+              !FloorIterator::getGhostHigherFloor(16, true).has_value(),
+          "getGhostHigherFloor optional contract mismatch");
+  require(FloorIterator::getGhostLowerFloor(7, true) == std::optional<int>(8) &&
+              !FloorIterator::getGhostLowerFloor(15, true).has_value() &&
+              !FloorIterator::getGhostLowerFloor(7, false).has_value() &&
+              !FloorIterator::getGhostLowerFloor(-1, true).has_value(),
+          "getGhostLowerFloor optional contract mismatch");
 
   // ViewSettings config default + round-trip.
   {

@@ -239,7 +239,10 @@ void testOwnerBrushIdTinyCollisionAndRawFallthrough(TinyCollisionEnv &env) {
           "Carpet draw must preserve water-owned colliding border");
   env.redCarpet->undraw(map, map.getTile(pB), rCtx);
   Services::Selection::SelectionActions::borderizeTiles(
-      map, env.bs, std::array<Position, 1>{pB}, nullptr, false, true, false);
+      map, env.bs, std::array<Position, 1>{pB}, nullptr,
+      {.expand_neighbors = false,
+       .align_structures = true,
+       .borderize_ground = false});
   require(tileItemIds(map.getTile(pB)) == std::vector<uint16_t>{TinyCollisionEnv::kShared} &&
               map.getTile(pB)->getItem(0)->getOwnerBrushId() == wId,
           "Carpet undraw & SelectionActions must preserve water-owned border");

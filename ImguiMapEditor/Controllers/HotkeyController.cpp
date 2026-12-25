@@ -15,7 +15,6 @@
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include <array>
-#include <cmath>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
 #include <string_view>
@@ -48,19 +47,6 @@ bool isImGuiNavControlKey(int key, int mods) {
     default:
         return false;
     }
-}
-
-Domain::Position resolvePasteTargetPos(const UI::MapPanel *map_panel,
-                                       const EditorSession &session) {
-    if (map_panel) {
-        return map_panel->getCameraCenter();
-    }
-    const auto &view = session.getViewState();
-    return Domain::Position{
-        static_cast<int32_t>(std::floor(view.camera_x)),
-        static_cast<int32_t>(std::floor(view.camera_y)),
-        static_cast<int16_t>(view.current_floor),
-    };
 }
 
 bool handleViewAndOverlayAction(std::string_view action,
@@ -333,9 +319,7 @@ void HotkeyController::handleAction(const std::string& action) {
         }
     } else if (action == PASTE) {
         if (session) {
-            const Domain::Position target_pos =
-                resolvePasteTargetPos(map_panel_, *session);
-            tab_manager_.getClipboard().paste(*session, target_pos);
+            tab_manager_.getClipboard().paste(*session);
         }
     } else if (action == PASTE_REPLACE) {
         // Ctrl+Shift+V - paste with replace mode (clears destination tiles)

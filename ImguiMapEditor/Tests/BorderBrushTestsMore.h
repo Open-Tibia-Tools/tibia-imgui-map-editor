@@ -644,8 +644,10 @@ inline void testSelectionAndMapBorderizeVariantAB() {
 
       const std::vector<Position> targets{{10, 10, 7}};
       Services::Selection::SelectionActions::borderizeTiles(
-          map, env.bs, targets, nullptr, /*expand_neighbors=*/false,
-          /*align_structures=*/false, /*borderize_ground=*/true);
+          map, env.bs, targets, nullptr,
+          {.expand_neighbors = false,
+           .align_structures = false,
+           .borderize_ground = true});
 
       const Tile *t = map.getTile({10, 10, 7});
       if (mergeVariantB) {

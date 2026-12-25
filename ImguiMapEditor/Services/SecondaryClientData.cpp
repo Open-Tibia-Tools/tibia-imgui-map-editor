@@ -19,11 +19,20 @@ namespace MapEditor::Services {
 
 namespace {
 
-std::filesystem::path findSecondaryCatalog(const std::filesystem::path& folder) {
+[[nodiscard]] bool pathExists(const std::filesystem::path& path) noexcept {
     std::error_code ec;
+    return std::filesystem::exists(path, ec) && !ec;
+}
+
+[[nodiscard]] bool isRegularFile(const std::filesystem::path& path) noexcept {
+    std::error_code ec;
+    return std::filesystem::is_regular_file(path, ec) && !ec;
+}
+
+std::filesystem::path findSecondaryCatalog(const std::filesystem::path& folder) {
     for (const auto& cand : {folder / "assets" / "catalog-content.json",
                              folder / "catalog-content.json"}) {
-        if (std::filesystem::is_regular_file(cand, ec)) {
+        if (isRegularFile(cand)) {
             return cand;
         }
     }
@@ -33,21 +42,23 @@ std::filesystem::path findSecondaryCatalog(const std::filesystem::path& folder) 
 std::filesystem::path findSecondaryAppearances(const std::filesystem::path& catalog_path,
                                                const std::filesystem::path& folder,
                                                const IO::CatalogContentDocument& doc) {
-    std::error_code ec;
     if (auto app_file = doc.appearancesFile()) {
         for (const auto& cand : {catalog_path.parent_path() / *app_file,
                                  folder / *app_file,
                                  folder / "assets" / *app_file}) {
-            if (std::filesystem::is_regular_file(cand, ec)) {
+            if (isRegularFile(cand)) {
                 return cand;
             }
         }
     }
-    for (const auto& entry : std::filesystem::directory_iterator(catalog_path.parent_path(), ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(entry.path().filename()));
+    std::error_code ec;
+    std::filesystem::directory_iterator it(catalog_path.parent_path(), ec);
+    for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+        std::error_code file_ec;
+        if (!it->is_regular_file(file_ec) || file_ec) continue;
+        const std::string fn = Utils::toLowerAscii(Utils::fromUtf8Path(it->path().filename()));
         if ((fn.starts_with("appearances-") || fn == "appearances.dat") && fn.ends_with(".dat")) {
-            return entry.path();
+            return it->path();
         }
     }
     return {};
@@ -123,22 +134,22 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
     spdlog::info("SecondaryClientData: Loading from folder {}", Utils::fromUtf8Path(folder_path));
 
     auto dat_path = folder_path / "Tibia.dat";
-    if (!std::filesystem::exists(dat_path)) dat_path = folder_path / "tibia.dat";
+    if (!pathExists(dat_path)) dat_path = folder_path / "tibia.dat";
     auto spr_path = folder_path / "Tibia.spr";
-    if (!std::filesystem::exists(spr_path)) spr_path = folder_path / "tibia.spr";
+    if (!pathExists(spr_path)) spr_path = folder_path / "tibia.spr";
     auto otb_path = folder_path / "items.otb";
 
     const auto catalog_path = findSecondaryCatalog(folder_path);
-    if (!std::filesystem::exists(dat_path) && !catalog_path.empty()) {
+    if (!pathExists(dat_path) && !catalog_path.empty()) {
         return loadProtobufFromFolder(folder_path, catalog_path, registry);
     }
 
-    if (!std::filesystem::exists(dat_path)) {
+    if (!pathExists(dat_path)) {
         result.error = "Tibia.dat not found in folder";
         spdlog::error("{}", result.error);
         return result;
     }
-    if (!std::filesystem::exists(spr_path)) {
+    if (!pathExists(spr_path)) {
         result.error = "Tibia.spr not found in folder";
         spdlog::error("{}", result.error);
         return result;
@@ -153,14 +164,14 @@ SecondaryClientResult SecondaryClientData::loadFromFolder(
         return result;
     }
 
-    if (!std::filesystem::exists(otb_path) && profile) {
+    if (!pathExists(otb_path) && profile) {
         const auto fallback_otb = profile->getItemMetadataPath(
             Domain::ItemDataSource::OTB, StoragePaths::getBundledDataDir());
-        if (!fallback_otb.empty() && std::filesystem::exists(fallback_otb)) {
+        if (!fallback_otb.empty() && pathExists(fallback_otb)) {
             otb_path = fallback_otb;
         }
     }
-    if (!std::filesystem::exists(otb_path)) {
+    if (!pathExists(otb_path)) {
         result.error = "items.otb not found in folder";
         spdlog::error("{}", result.error);
         return result;

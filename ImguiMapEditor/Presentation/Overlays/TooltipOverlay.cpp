@@ -212,13 +212,16 @@ void TooltipOverlay::renderHoverTooltip(
   }
 
   if (has_content) {
-    if (has_waypoint) {
-      drawParchmentTooltipColored(draw_list, mouse_pos_screen, scratch_text_,
-                                  Config::Colors::TOOLTIP_WAYPOINT_BG,
-                                  Config::Colors::TOOLTIP_WAYPOINT_TEXT);
-    } else {
-      drawParchmentTooltip(draw_list, mouse_pos_screen, scratch_text_);
-    }
+    const ParchmentTooltipStyle style =
+        has_waypoint
+            ? ParchmentTooltipStyle{
+                  .bg_color = Config::Colors::TOOLTIP_WAYPOINT_BG,
+                  .border_color = IM_COL32(0, 80, 0, 255),
+                  .text_color = Config::Colors::TOOLTIP_WAYPOINT_TEXT,
+                  .inner_border_color = std::nullopt,
+              }
+            : ParchmentTooltipStyle{};
+    drawParchmentTooltip(draw_list, mouse_pos_screen, scratch_text_, style);
 
     // Draw hover tile outline
     const glm::vec2 tile_screen = Rendering::Utils::tileToScreen(
@@ -279,9 +282,9 @@ void TooltipOverlay::drawSpeechBubble(ImDrawList *draw_list,
                      text_color, text_begin, text_end, kMaxTextWidth);
 }
 
-void TooltipOverlay::drawParchmentTooltip(ImDrawList *draw_list,
-                                          const glm::vec2 &pos,
-                                          std::string_view text) const {
+void TooltipOverlay::drawParchmentTooltip(
+    ImDrawList *draw_list, const glm::vec2 &pos, std::string_view text,
+    const ParchmentTooltipStyle &style) const {
   const ImVec2 padding(10.0f, 10.0f);
   const char *text_begin = text.empty() ? "" : text.data();
   const char *text_end = text_begin + text.size();
@@ -292,42 +295,16 @@ void TooltipOverlay::drawParchmentTooltip(ImDrawList *draw_list,
   const ImVec2 top_left(pos.x + 15.0f, pos.y + 15.0f);
   const ImVec2 bottom_right(top_left.x + size.x, top_left.y + size.y);
 
-  const ImU32 bg_color = Config::Colors::PARCHMENT_BG;
-  const ImU32 border_color = Config::Colors::PARCHMENT_BORDER;
-  const ImU32 text_color = Config::Colors::PARCHMENT_TEXT;
-
-  draw_list->AddRectFilled(top_left, bottom_right, bg_color, 4.0f);
-  draw_list->AddRect(top_left, bottom_right, border_color, 4.0f, 0, 2.0f);
-  draw_list->AddRect(ImVec2(top_left.x + 3.0f, top_left.y + 3.0f),
-                     ImVec2(bottom_right.x - 3.0f, bottom_right.y - 3.0f),
-                     IM_COL32(139, 69, 19, 100), 2.0f, 0, 1.0f);
+  draw_list->AddRectFilled(top_left, bottom_right, style.bg_color, 4.0f);
+  draw_list->AddRect(top_left, bottom_right, style.border_color, 4.0f, 0, 2.0f);
+  if (style.inner_border_color.has_value()) {
+    draw_list->AddRect(ImVec2(top_left.x + 3.0f, top_left.y + 3.0f),
+                       ImVec2(bottom_right.x - 3.0f, bottom_right.y - 3.0f),
+                       *style.inner_border_color, 2.0f, 0, 1.0f);
+  }
 
   draw_list->AddText(ImVec2(top_left.x + padding.x, top_left.y + padding.y),
-                     text_color, text_begin, text_end);
-}
-
-void TooltipOverlay::drawParchmentTooltipColored(ImDrawList *draw_list,
-                                                 const glm::vec2 &pos,
-                                                 std::string_view text,
-                                                 ImU32 bg_color,
-                                                 ImU32 text_col) const {
-  const ImVec2 padding(10.0f, 10.0f);
-  const char *text_begin = text.empty() ? "" : text.data();
-  const char *text_end = text_begin + text.size();
-  const ImVec2 text_size = ImGui::CalcTextSize(text_begin, text_end);
-  const ImVec2 size(text_size.x + padding.x * 2.0f,
-                    text_size.y + padding.y * 2.0f);
-
-  const ImVec2 top_left(pos.x + 15.0f, pos.y + 15.0f);
-  const ImVec2 bottom_right(top_left.x + size.x, top_left.y + size.y);
-
-  const ImU32 border_color = IM_COL32(0, 80, 0, 255);
-
-  draw_list->AddRectFilled(top_left, bottom_right, bg_color, 4.0f);
-  draw_list->AddRect(top_left, bottom_right, border_color, 4.0f, 0, 2.0f);
-
-  draw_list->AddText(ImVec2(top_left.x + padding.x, top_left.y + padding.y),
-                     text_col, text_begin, text_end);
+                     style.text_color, text_begin, text_end);
 }
 
 } // namespace MapEditor::Presentation

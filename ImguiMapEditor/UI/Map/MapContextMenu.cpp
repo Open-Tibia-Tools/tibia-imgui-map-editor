@@ -119,7 +119,7 @@ void MapContextMenu::renderClipboardActions(
 
   if (ImGui::MenuItem(ICON_FA_PASTE " Paste", "Ctrl+V", false, can_paste)) {
     if (clipboard && session.paste) {
-      const size_t count = clipboard->paste(*session.paste, position_);
+      const size_t count = clipboard->paste(*session.paste);
       Core::notifySuccess(notification_sink_,
                           std::format("Pasted {} tiles", count));
     }

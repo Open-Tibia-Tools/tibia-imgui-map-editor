@@ -33,6 +33,12 @@ namespace Selection {
 
 class SelectionService;
 
+struct BorderizeOptions {
+  bool expand_neighbors = true;
+  bool align_structures = true;
+  bool borderize_ground = true;
+};
+
 /**
  * High-level selection transformation actions (Borderize, Randomize, Rotate).
  * All session-level actions record a single undoable HistoryManager operation
@@ -40,6 +46,8 @@ class SelectionService;
  */
 class SelectionActions {
 public:
+  using BorderizeOptions = Selection::BorderizeOptions;
+
   /**
    * Reusable in-place borderize helper for a set of tiles (optionally expanded
    * to their 3x3 neighborhoods and optionally realigning walls/carpets/tables).
@@ -52,18 +60,16 @@ public:
       Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushSystem &brush_system,
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
-      bool expand_neighbors = true, bool align_structures = true,
-      bool borderize_ground = true,
+      BorderizeOptions options = {},
       Domain::History::HistoryManager *history = nullptr);
 
   static size_t borderizeTiles(
       Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
       std::span<const Domain::Position> positions,
       std::vector<Domain::Position> *out_mutated_tiles = nullptr,
-      bool expand_neighbors = true, bool align_structures = true,
+      BorderizeOptions options = {},
       const Autoborder::AutoborderExperimentalConfig *experimental_config =
           nullptr,
-      bool borderize_ground = true,
       Domain::History::HistoryManager *history = nullptr);
 
   /**

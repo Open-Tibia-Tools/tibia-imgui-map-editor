@@ -475,6 +475,57 @@ void testHouseMetadataCleanupAndBeds(const Fixtures &fx) {
   }
   std::cout << "[PASS] House metadata, cleanup, merge, and beds round-trip\n";
 }
+
+void testMapMergeZeroTilesLeavesDocumentClean(const Fixtures &fx) {
+  auto dstOwned = std::make_unique<ChunkedMap>();
+  dstOwned->createNew(64, 64, 1098, 2, 3, 57);
+  auto *dstMap = dstOwned.get();
+  putGround(*dstMap, fx, {10, 10, 7});
+  dstMap->clearChanges();
+
+  EditorSession session(std::make_unique<MapInstance>(std::move(dstOwned)), 3);
+  require(!session.isModified() && !dstMap->hasChanges(),
+          "Fresh EditorSession must start unmodified");
+
+  MapMergeService merger;
+
+  // 1. Empty source map (both merge and overwrite modes) must leave document clean.
+  ChunkedMap emptySrc;
+  emptySrc.createNew(16, 16, 1098, 2, 3, 57);
+  for (bool overwrite : {false, true}) {
+    const auto res = merger.merge(session, emptySrc, {{0, 0, 0}, overwrite});
+    require(res.success && res.tiles_merged == 0 && res.tiles_skipped == 0 &&
+                !session.isModified() && !dstMap->hasChanges(),
+            "Zero-tile empty-source merge must not mark target modified");
+  }
+
+  // 2. Non-empty source map where every tile is out of target bounds (XY and Z).
+  ChunkedMap populatedSrc;
+  populatedSrc.createNew(16, 16, 1098, 2, 3, 57);
+  putGround(populatedSrc, fx, {1, 2, 7});
+  putGround(populatedSrc, fx, {3, 4, 7});
+
+  const auto oobXy = merger.merge(session, populatedSrc, {{100, 100, 0}, true});
+  require(oobXy.success && oobXy.tiles_merged == 0 && oobXy.tiles_skipped == 2 &&
+              !session.isModified() && !dstMap->hasChanges(),
+          "Out-of-bounds XY merge skipping all tiles must not mark target modified");
+
+  const auto oobZ = merger.merge(session, populatedSrc, {{0, 0, 10}, false});
+  require(oobZ.success && oobZ.tiles_merged == 0 && oobZ.tiles_skipped == 2 &&
+              !session.isModified() && !dstMap->hasChanges(),
+          "Out-of-bounds Z merge skipping all tiles must not mark target modified");
+
+  // 3. Positive control: an in-bounds merge DOES merge tiles and mark modified.
+  const auto inBounds = merger.merge(session, populatedSrc, {{20, 20, 0}, false});
+  require(inBounds.success && inBounds.tiles_merged == 2 &&
+              inBounds.tiles_skipped == 0 && session.isModified() &&
+              dstMap->hasChanges() &&
+              dstMap->getTile({21, 22, 7}) != nullptr &&
+              dstMap->getTile({23, 24, 7}) != nullptr,
+          "In-bounds merge must merge tiles and mark target modified");
+
+  std::cout << "[PASS] MapMergeService zero-tile merge guard\n";
+}
 } // namespace
 
 int main() {
@@ -483,6 +534,7 @@ int main() {
     testHouseBrushParity(fx);
     testHouseExitParity(fx);
     testHouseMetadataCleanupAndBeds(fx);
+    testMapMergeZeroTilesLeavesDocumentClean(fx);
     std::cout << "ALL TechnicalHouseParityTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

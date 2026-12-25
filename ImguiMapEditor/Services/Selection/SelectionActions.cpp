@@ -238,17 +238,17 @@ size_t borderizeTilesImpl(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     const Services::BrushSettingsService *brush_settings,
     std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
-    bool align_structures,
+    std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
     const Services::Autoborder::AutoborderExperimentalConfig
         *experimental_config,
-    bool borderize_ground, Domain::History::HistoryManager *history) {
-  if (positions.empty() || (!borderize_ground && !align_structures)) {
+    Domain::History::HistoryManager *history) {
+  if (positions.empty() ||
+      (!options.borderize_ground && !options.align_structures)) {
     return 0;
   }
 
   auto initial_targets =
-      collectBorderizeTargets(map, positions, expand_neighbors);
+      collectBorderizeTargets(map, positions, options.expand_neighbors);
   if (initial_targets.empty()) {
     return 0;
   }
@@ -262,7 +262,7 @@ size_t borderizeTilesImpl(
   const bool carpet_stack_mode =
       brush_settings && brush_settings->getCarpetStackMode();
   const auto plan = expandAlignedBorderizeTargets(
-      map, registry, std::move(initial_targets), align_structures,
+      map, registry, std::move(initial_targets), options.align_structures,
       carpet_stack_mode);
 
   if (history) {
@@ -294,7 +294,7 @@ size_t borderizeTilesImpl(
         std::binary_search(plan.base_targets.begin(), plan.base_targets.end(),
                            pos);
 
-    if (borderize_ground && is_base_target) {
+    if (options.borderize_ground && is_base_target) {
       const Domain::Tile *tile = map.getTile(pos);
       const ::MapEditor::Brushes::GroundBrush *ground_brush =
           tile ? ::MapEditor::Brushes::GroundBrush::resolveGroundBrush(registry, *tile)
@@ -307,7 +307,7 @@ size_t borderizeTilesImpl(
       }
     }
 
-    if (align_structures) {
+    if (options.align_structures) {
       const bool is_carpet_target =
           is_base_target ||
           (!plan.carpet_targets.empty() &&
@@ -317,7 +317,7 @@ size_t borderizeTilesImpl(
     }
   }
 
-  if (align_structures) {
+  if (options.align_structures) {
     rebuildBorderBrushesSimultaneous(map, registry, plan, border_ctx);
   }
 
@@ -347,28 +347,24 @@ size_t borderizeTilesImpl(
 size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushSystem &brush_system,
     std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
-    bool align_structures, bool borderize_ground,
+    std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
     Domain::History::HistoryManager *history) {
   const auto &settings = brush_system.getSettingsService();
   return borderizeTilesImpl(
       map, brush_system.getRegistry(), &settings, positions, out_mutated_tiles,
-      expand_neighbors, align_structures, &settings.getExperimentalAutoborder(),
-      borderize_ground, history);
+      options, &settings.getExperimentalAutoborder(), history);
 }
 
 size_t SelectionActions::borderizeTiles(
     Domain::ChunkedMap &map, ::MapEditor::Brushes::BrushRegistry &registry,
     std::span<const Domain::Position> positions,
-    std::vector<Domain::Position> *out_mutated_tiles, bool expand_neighbors,
-    bool align_structures,
+    std::vector<Domain::Position> *out_mutated_tiles, BorderizeOptions options,
     const Services::Autoborder::AutoborderExperimentalConfig
         *experimental_config,
-    bool borderize_ground, Domain::History::HistoryManager *history) {
+    Domain::History::HistoryManager *history) {
   return borderizeTilesImpl(map, registry, nullptr, positions,
-                            out_mutated_tiles, expand_neighbors,
-                            align_structures, experimental_config,
-                            borderize_ground, history);
+                            out_mutated_tiles, options, experimental_config,
+                            history);
 }
 
 std::function<void(const std::vector<Domain::Position> &)>
@@ -380,8 +376,10 @@ SelectionActions::makeBorderizeCallback(
           borderize_ground](const std::vector<Domain::Position> &tiles) {
     std::vector<Domain::Position> rebuilt;
     borderizeTiles(map, brush_system, tiles, &rebuilt,
-                   /*expand_neighbors=*/true, /*align_structures=*/true,
-                   borderize_ground, history);
+                   {.expand_neighbors = true,
+                    .align_structures = true,
+                    .borderize_ground = borderize_ground},
+                   history);
     if (out_affected_tiles && !rebuilt.empty()) {
       out_affected_tiles->insert(out_affected_tiles->end(), rebuilt.begin(),
                                  rebuilt.end());
@@ -456,8 +454,10 @@ size_t SelectionActions::borderizeSelection(
   std::vector<Domain::Position> mutated;
   const size_t changed = borderizeTiles(
       *map, *brush_system, selected_positions, &mutated,
-      /*expand_neighbors=*/false, /*align_structures=*/false,
-      /*borderize_ground=*/true, &history);
+      {.expand_neighbors = false,
+       .align_structures = false,
+       .borderize_ground = true},
+      &history);
   if (changed == 0) {
     history.cancelOperation();
     return 0;

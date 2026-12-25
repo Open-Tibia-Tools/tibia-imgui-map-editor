@@ -163,10 +163,8 @@ MapMergeService::MergeResult MapMergeService::merge(
 
     if (result.tiles_merged > 0) {
         target_map->markChanged();
+        target.setModified(true);
     }
-
-    // Mark document as modified
-    target.setModified(true);
 
     spdlog::info("Map merge complete: {} tiles merged, {} skipped",
                  result.tiles_merged, result.tiles_skipped);

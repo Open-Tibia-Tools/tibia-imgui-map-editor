@@ -3,6 +3,7 @@
 #include "Core/Config.h"
 #include "Core/FloorVisibilityMode.h"
 #include <algorithm>
+#include <optional>
 
 namespace MapEditor::Core {
 
@@ -78,6 +79,9 @@ public:
       int current_floor, bool show_all_floors,
       FloorVisibilityMode mode = FloorVisibilityMode::ClientVisible) noexcept {
     if (!show_all_floors) {
+      current_floor = std::clamp(current_floor,
+                                 static_cast<int>(Config::Map::MIN_FLOOR),
+                                 static_cast<int>(Config::Map::MAX_FLOOR));
       FloorVisibilityRange range{};
       range.start_z = current_floor;
       range.end_z = current_floor;
@@ -87,18 +91,20 @@ public:
     return calculateRange(current_floor, mode);
   }
 
-  [[nodiscard]] static int getGhostHigherFloor(int current_floor,
-                                               bool ghost_higher_enabled) noexcept {
-    if (!ghost_higher_enabled || current_floor <= 0) {
-      return -1;
+  [[nodiscard]] static std::optional<int>
+  getGhostHigherFloor(int current_floor, bool ghost_higher_enabled) noexcept {
+    if (!ghost_higher_enabled || current_floor <= Config::Map::MIN_FLOOR ||
+        current_floor > Config::Map::MAX_FLOOR) {
+      return std::nullopt;
     }
     return current_floor - 1;
   }
 
-  [[nodiscard]] static int getGhostLowerFloor(int current_floor,
-                                              bool ghost_lower_enabled) noexcept {
-    if (!ghost_lower_enabled || current_floor >= Config::Map::MAX_FLOOR) {
-      return -1;
+  [[nodiscard]] static std::optional<int>
+  getGhostLowerFloor(int current_floor, bool ghost_lower_enabled) noexcept {
+    if (!ghost_lower_enabled || current_floor < Config::Map::MIN_FLOOR ||
+        current_floor >= Config::Map::MAX_FLOOR) {
+      return std::nullopt;
     }
     return current_floor + 1;
   }

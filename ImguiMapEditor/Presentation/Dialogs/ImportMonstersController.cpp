@@ -83,6 +83,13 @@ void recordAffectedPosition(const Domain::Position &pos,
   }
 }
 
+void invalidateSpawnCenter(Domain::Tile &tile) {
+  if (Domain::Chunk *chunk = tile.getParentChunk()) {
+    chunk->invalidateSpawns();
+  }
+  tile.markDirty();
+}
+
 void clearExistingSpawnsAndCreatures(ImportApplyState &state) {
   std::vector<Domain::Position> positions_to_clear;
   state.map.forEachChunk(
@@ -144,13 +151,13 @@ void applyParsedCreature(const IO::ParsedCreatureEntry &entry,
 
     const Domain::CreatureAlternative candidate{
         entry.name, entry.weight, entry.spawn_time, entry.direction};
-    if (IO::SpawnXmlReader::hasCreatureVariant(*existing, candidate)) {
+    state.history.recordTileBefore(entry.pos, dst_tile);
+    if (!IO::SpawnXmlReader::appendUniqueCreatureAlternative(*existing,
+                                                             candidate)) {
       ++state.result.creatures_skipped;
       return;
     }
 
-    state.history.recordTileBefore(entry.pos, dst_tile);
-    existing->alternatives.push_back(candidate);
     stampCreatureOutfit(*existing, state.client_data);
     dst_tile->markDirty();
     ++state.result.creatures_imported;
@@ -199,10 +206,7 @@ void applyParsedSpawn(const IO::ParsedSpawnEntry &spawn_entry,
     if (already_imported_center) {
       if (IO::SpawnXmlReader::mergeSpawnData(*existing_center->getSpawn(),
                                              incoming)) {
-        if (Domain::Chunk *chunk = existing_center->getParentChunk()) {
-          chunk->invalidateSpawns();
-        }
-        existing_center->markDirty();
+        invalidateSpawnCenter(*existing_center);
       }
     } else {
       Domain::Spawn merged = *existing_center->getSpawn();
@@ -211,10 +215,7 @@ void applyParsedSpawn(const IO::ParsedSpawnEntry &spawn_entry,
       } else {
         state.history.recordTileBefore(spawn_entry.center, existing_center);
         *existing_center->getSpawn() = merged;
-        if (Domain::Chunk *chunk = existing_center->getParentChunk()) {
-          chunk->invalidateSpawns();
-        }
-        existing_center->markDirty();
+        invalidateSpawnCenter(*existing_center);
         ++state.result.spawns_merged;
         recordAffectedPosition(spawn_entry.center, state.affected_set,
                                state.result);
