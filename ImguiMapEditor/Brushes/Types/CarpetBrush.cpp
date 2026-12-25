@@ -22,37 +22,38 @@ bool CarpetBrush::isEffectiveStackMode(const DrawContext &ctx) noexcept {
   return ((ctx.modifiers & Modifiers::Alt) != 0u) ? !base : base;
 }
 
-void CarpetBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool CarpetBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   if (isEffectiveStackMode(ctx)) {
     if (!placeStackedTile(*tile, ctx)) {
-      return;
+      return false;
     }
     map.markChanged();
-    return;
+    return true;
   }
 
   if (!placeCenterTile(*tile, ctx)) {
-    return;
+    return false;
   }
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
     rebuildAround(map, tile->getPosition(), &ctx);
   }
   map.markChanged();
+  return true;
 }
 
-void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, true);
+bool CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, true);
 }
 
-void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   if (!tile || !eraseForContext(*tile, ctx)) {
-    return;
+    return false;
   }
   const bool stackMode =
       ctx.brushSettings && ctx.brushSettings->getCarpetStackMode();
@@ -64,17 +65,19 @@ void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
     rebuildAround(map, tile->getPosition(), &rebuildCtx);
   }
   map.markChanged();
+  return true;
 }
 
-void CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool CarpetBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          bool autoBorder) {
   if (!tile || !eraseAnyCarpetFromTile(*tile)) {
-    return;
+    return false;
   }
   if (autoBorder) {
     rebuildAround(map, tile->getPosition());
   }
   map.markChanged();
+  return true;
 }
 
 bool CarpetBrush::ownsItem(const Domain::Item *item) const {

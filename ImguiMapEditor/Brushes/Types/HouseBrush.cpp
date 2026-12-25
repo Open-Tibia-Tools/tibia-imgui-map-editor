@@ -36,14 +36,17 @@ bool HouseBrush::canDraw(const Domain::ChunkedMap & /*map*/,
   return houseId_ != 0;
 }
 
-void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
   if (!tile || houseId_ == 0) {
-    return;
+    return false;
   }
 
   const Domain::Position pos = tile->getPosition();
   const uint32_t oldHouseId = tile->getHouseId();
+  bool mutated = (oldHouseId != houseId_) ||
+                 (tile->getHouseBrushId() != ctx.ownerBrushId) ||
+                 !tile->hasFlag(Domain::TileFlag::ProtectionZone);
   if (oldHouseId != 0 && oldHouseId != houseId_) {
     map.removeHouseTile(oldHouseId, pos);
   }
@@ -52,6 +55,7 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     auto house = std::make_unique<Domain::House>(houseId_);
     house->name = "House " + std::to_string(houseId_);
     map.addHouse(std::move(house));
+    mutated = true;
   }
 
   map.addHouseTile(houseId_, pos);
@@ -60,10 +64,12 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   tile->addFlag(Domain::TileFlag::ProtectionZone);
 
   if (ctx.brushSettings && ctx.brushSettings->getHouseBrushRemoveItems()) {
-    tile->removeItemsIf([&](const Domain::Item *item) {
-      const auto *type = resolveItemType(item, ctx.clientData);
-      return type && type->isMoveable();
-    });
+    if (tile->removeItemsIf([&](const Domain::Item *item) {
+          const auto *type = resolveItemType(item, ctx.clientData);
+          return type && type->isMoveable();
+        }) > 0) {
+      mutated = true;
+    }
   }
 
   if (ctx.brushSettings && ctx.brushSettings->getAutoAssignDoorId()) {
@@ -77,6 +83,7 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
           const auto *type = resolveItemType(item.get(), ctx.clientData);
           if (type && type->isDoor() && item->getDoorId() != 0) {
             item->setDoorId(0);
+            mutated = true;
           }
         }
       }
@@ -89,8 +96,8 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
           continue;
         }
         if (ctx.brushRegistry) {
-          if (const auto *wb = WallBrush::resolveWallBrushForItem(
-                  *item, const_cast<BrushRegistry &>(*ctx.brushRegistry))) {
+          if (const auto *wb =
+                  WallBrush::resolveWallBrushForItem(*item, *ctx.brushRegistry)) {
             if (wb->getType() == BrushType::WallDecoration) {
               continue;
             }
@@ -109,24 +116,27 @@ void HouseBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
         }
         item->setDoorId(Domain::findEmptyHouseDoorId(map, *house));
         tile->markDirty();
+        mutated = true;
       }
     }
   }
 
-  map.markChanged();
-
-  spdlog::trace("[HouseBrush] Set house ID {} at ({},{},{})", houseId_,
-                pos.x, pos.y, pos.z);
+  if (mutated) {
+    map.markChanged();
+    spdlog::trace("[HouseBrush] Set house ID {} at ({},{},{})", houseId_,
+                  pos.x, pos.y, pos.z);
+  }
+  return mutated;
 }
 
-void HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, DrawContext{});
+bool HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, DrawContext{});
 }
 
-void HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                         const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   const Domain::Position pos = tile->getPosition();
@@ -160,6 +170,7 @@ void HouseBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
     spdlog::trace("[HouseBrush] Cleared house {} from ({},{},{})", tileHouseId,
                   pos.x, pos.y, pos.z);
   }
+  return modified;
 }
 
 } // namespace MapEditor::Brushes

@@ -1,19 +1,29 @@
 #include "WallHollowStroke.h"
-#include "BrushController.h"
-#include "BrushRegistry.h"
+
+#include "Brushes/Types/WallBrush.h"
 #include "Domain/ChunkedMap.h"
+#include "Domain/History/HistoryManager.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
 #include "Services/Preview/PreviewService.h"
-#include "Types/WallBrush.h"
 #include "Utils/HashUtils.h"
 #include <algorithm>
-#include <cstdint>
-#include <memory>
 #include <random>
-#include <unordered_map>
+#include <utility>
 
 namespace MapEditor::Brushes {
+
+namespace {
+
+void append3x3(const Domain::Position &p, std::vector<Domain::Position> &out) {
+  for (int dy = -1; dy <= 1; ++dy) {
+    for (int dx = -1; dx <= 1; ++dx) {
+      out.emplace_back(p.x + dx, p.y + dy, p.z);
+    }
+  }
+}
+
+} // namespace
 
 std::vector<Domain::Position>
 computeOuterBoundary8(std::span<const Domain::Position> filledPositions) {
@@ -70,10 +80,7 @@ computeOuterBoundary8(std::span<const Domain::Position> filledPositions) {
         bool isEdge = false;
         for (int dy = -1; dy <= 1 && !isEdge; ++dy) {
           for (int dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dy == 0) {
-              continue;
-            }
-            if (!hasTile(x + dx, y + dy)) {
+            if ((dx != 0 || dy != 0) && !hasTile(x + dx, y + dy)) {
               isEdge = true;
               break;
             }
@@ -97,10 +104,8 @@ computeOuterBoundary8(std::span<const Domain::Position> filledPositions) {
     bool isEdge = false;
     for (int dy = -1; dy <= 1 && !isEdge; ++dy) {
       for (int dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) {
-          continue;
-        }
-        if (!filledSet.contains(Domain::Position{p.x + dx, p.y + dy, p.z})) {
+        if ((dx != 0 || dy != 0) &&
+            !filledSet.contains(Domain::Position{p.x + dx, p.y + dy, p.z})) {
           isEdge = true;
           break;
         }
@@ -152,110 +157,86 @@ diffWallHollowBoundary(const WallHollowPosSet &activeBoundary,
   return diff;
 }
 
-struct BrushController::WallHollowStrokeState {
-  WallHollowPosSet filledUnion;
-  WallHollowPosSet activeBoundary;
-  WallHollowPosSet placedBoundary;
-  std::unordered_map<Domain::Position, std::unique_ptr<Domain::Tile>,
-                     WallHollowPositionHash>
-      preStrokeTiles;
-};
-
-void BrushController::WallHollowStrokeDeleter::operator()(
-    WallHollowStrokeState *ptr) const noexcept {
-  delete ptr;
+void WallHollowUnionStroke::reset() noexcept {
+  filledUnion_.clear();
+  activeBoundary_.clear();
+  placedBoundary_.clear();
+  preStrokeTiles_.clear();
 }
 
-void BrushController::resetWallHollowStrokeState() {
-  wallHollowStroke_.reset();
-}
-
-bool BrushController::continueWallHollowUnionStroke(
-    const std::vector<Domain::Position> &linePositions,
-    const Domain::Position &pos) {
-  if (!map_ || !historyManager_ || !currentBrush_ || !brushSettingsService_) {
+bool WallHollowUnionStroke::continueStroke(
+    const Context &ctx, std::span<const Domain::Position> linePositions,
+    std::vector<Domain::Position> &outPlacedBoundary) {
+  if (!ctx.map || !ctx.history || !ctx.activeBrush || !ctx.settings) {
     return false;
   }
-  const auto *wallBrush = dynamic_cast<const WallBrush *>(currentBrush_);
+  const auto *wallBrush = dynamic_cast<const WallBrush *>(ctx.activeBrush);
   if (!wallBrush || wallBrush->getType() != BrushType::Wall) {
     return false;
   }
 
-  if (!wallHollowStroke_) {
-    wallHollowStroke_.reset(new WallHollowStrokeState());
-  }
-  auto &state = *wallHollowStroke_;
-
-  // Expand full filled brush footprints along the drag line into the union.
   bool unionChanged = false;
   for (const auto &linePos : linePositions) {
-    for (const auto &fp : brushSettingsService_->getBrushPositions(linePos, false)) {
-      if (state.filledUnion.insert(fp).second) {
+    for (const auto &fp : ctx.settings->getBrushPositions(linePos, false)) {
+      if (filledUnion_.insert(fp).second) {
         unionChanged = true;
       }
     }
   }
   if (!unionChanged) {
-    lastStrokePos_ = pos;
     return true;
   }
 
-  std::vector<Domain::Position> filledVec;
-  filledVec.reserve(state.filledUnion.size());
-  for (const auto &p : state.filledUnion) {
-    filledVec.push_back(p);
-  }
+  std::vector<Domain::Position> filledVec(filledUnion_.begin(),
+                                          filledUnion_.end());
   const auto newBoundary = computeOuterBoundary8(filledVec);
-  const auto diff = diffWallHollowBoundary(state.activeBoundary, newBoundary);
+  const auto diff = diffWallHollowBoundary(activeBoundary_, newBoundary);
   if (diff.removed.empty() && diff.added.empty()) {
-    lastStrokePos_ = pos;
     return true;
   }
 
-  // Restore only interior tiles that were placed or mutated by this stroke.
   bool removedAny = false;
   for (const auto &p : diff.removed) {
-    const bool wasPlaced = (state.placedBoundary.erase(p) > 0);
-    const auto it = state.preStrokeTiles.find(p);
-    const Domain::Tile *cur = map_->getTile(p);
+    const bool wasPlaced = (placedBoundary_.erase(p) > 0);
+    const auto it = preStrokeTiles_.find(p);
+    const Domain::Tile *cur = ctx.map->getTile(p);
     const bool differsFromPreStroke =
-        (it != state.preStrokeTiles.end()) &&
+        (it != preStrokeTiles_.end()) &&
         ((cur == nullptr) != (it->second == nullptr) ||
          (cur && it->second && !cur->hasSameState(it->second.get())));
     if (!wasPlaced && !differsFromPreStroke) {
       continue;
     }
-    historyManager_->recordTileAndNeighborsBefore(map_, p);
-    if (it == state.preStrokeTiles.end() || !it->second) {
-      map_->removeTile(p);
+    ctx.history->recordTileAndNeighborsBefore(ctx.map, p);
+    if (it == preStrokeTiles_.end() || !it->second) {
+      ctx.map->removeTile(p);
     } else {
-      map_->setTile(p, it->second->clone());
+      ctx.map->setTile(p, it->second->clone());
     }
     removedAny = true;
   }
 
   for (const auto &p : diff.added) {
-    historyManager_->recordTileAndNeighborsBefore(map_, p);
-    if (!state.preStrokeTiles.contains(p)) {
-      const auto *existing = map_->getTile(p);
-      state.preStrokeTiles.emplace(p, existing ? existing->clone() : nullptr);
+    ctx.history->recordTileAndNeighborsBefore(ctx.map, p);
+    if (!preStrokeTiles_.contains(p)) {
+      const auto *existing = ctx.map->getTile(p);
+      preStrokeTiles_.emplace(p, existing ? existing->clone() : nullptr);
     }
   }
 
   uint32_t seed =
-      (previewService_ && previewService_->getCurrentSeed().has_value())
-          ? *previewService_->getCurrentSeed()
+      (ctx.previewService && ctx.previewService->getCurrentSeed().has_value())
+          ? *ctx.previewService->getCurrentSeed()
           : Utils::kFnvOffsetBasis;
   Utils::mixSeed(seed, wallBrush->getName());
   Utils::mixSeed(seed, static_cast<uint32_t>(wallBrush->getType()));
-  Utils::mixSeed(seed, strokeModifiers_);
+  Utils::mixSeed(seed, ctx.strokeModifiers);
   std::mt19937 rng(seed);
 
-  auto ctx = createDrawContext(strokeModifiers_, false);
-  ctx.rng = &rng;
-  ctx.isDragging = true;
+  DrawContext drawCtx = ctx.drawContext;
+  drawCtx.rng = &rng;
+  drawCtx.isDragging = true;
 
-  // Place walls on newly exposed outer boundary tiles.
   bool placedAny = false;
   for (const auto &p : diff.added) {
     uint32_t tileSeed = seed;
@@ -263,78 +244,58 @@ bool BrushController::continueWallHollowUnionStroke(
     Utils::mixSeed(tileSeed, static_cast<uint32_t>(p.y));
     Utils::mixSeed(tileSeed, static_cast<uint32_t>(p.z));
     std::mt19937 tileRng(tileSeed);
-    ctx.rng = &tileRng;
-    if (auto *existingTile = map_->getTile(p)) {
-      if (wallBrush->placeWallTile(*existingTile, ctx).changed) {
-        state.placedBoundary.insert(p);
+    drawCtx.rng = &tileRng;
+    if (auto *existingTile = ctx.map->getTile(p)) {
+      if (wallBrush->placeWallTile(*existingTile, drawCtx).changed) {
+        placedBoundary_.insert(p);
         placedAny = true;
       }
     } else {
       auto tempTile = std::make_unique<Domain::Tile>(p);
-      if (wallBrush->placeWallTile(*tempTile, ctx).changed) {
-        map_->setTile(p, std::move(tempTile));
-        state.placedBoundary.insert(p);
+      if (wallBrush->placeWallTile(*tempTile, drawCtx).changed) {
+        ctx.map->setTile(p, std::move(tempTile));
+        placedBoundary_.insert(p);
         placedAny = true;
       }
     }
   }
-  ctx.rng = &rng;
+  drawCtx.rng = &rng;
 
+  activeBoundary_.clear();
+  activeBoundary_.reserve(newBoundary.size());
+  for (const auto &p : newBoundary) {
+    activeBoundary_.insert(p);
+  }
   if (!removedAny && !placedAny) {
-    state.activeBoundary.clear();
-    state.activeBoundary.reserve(newBoundary.size());
-    for (const auto &p : newBoundary) {
-      state.activeBoundary.insert(p);
-    }
-    lastStrokePos_ = pos;
     return true;
   }
 
-  const bool autoBorder =
-      !brushSettingsService_ || brushSettingsService_->getAutoBorder();
   std::vector<Domain::Position> affected;
   affected.reserve((diff.removed.size() + diff.added.size()) * 9);
   for (const auto &p : diff.removed) {
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        affected.emplace_back(p.x + dx, p.y + dy, p.z);
-      }
-    }
+    append3x3(p, affected);
   }
   for (const auto &p : diff.added) {
-    for (int dy = -1; dy <= 1; ++dy) {
-      for (int dx = -1; dx <= 1; ++dx) {
-        affected.emplace_back(p.x + dx, p.y + dy, p.z);
-      }
-    }
+    append3x3(p, affected);
   }
   std::sort(affected.begin(), affected.end());
   affected.erase(std::unique(affected.begin(), affected.end()), affected.end());
 
-  if (autoBorder && !affected.empty()) {
+  if ((!ctx.settings || ctx.settings->getAutoBorder()) && !affected.empty()) {
     for (const auto &ap : affected) {
-      if (!state.preStrokeTiles.contains(ap)) {
-        const auto *existing = map_->getTile(ap);
-        state.preStrokeTiles.emplace(ap, existing ? existing->clone() : nullptr);
+      if (!preStrokeTiles_.contains(ap)) {
+        const auto *existing = ctx.map->getTile(ap);
+        preStrokeTiles_.emplace(ap, existing ? existing->clone() : nullptr);
       }
     }
-    wallBrush->rebuildTiles(*map_, affected, &rng);
+    wallBrush->rebuildTiles(*ctx.map, affected, &rng);
   }
 
-  state.activeBoundary.clear();
-  state.activeBoundary.reserve(newBoundary.size());
-  for (const auto &p : newBoundary) {
-    state.activeBoundary.insert(p);
+  outPlacedBoundary.assign(placedBoundary_.begin(), placedBoundary_.end());
+  ctx.map->markChanged();
+  if (ctx.onTilesMutated && !affected.empty()) {
+    ctx.onTilesMutated(affected);
   }
-  paintedPositions_.clear();
-  paintedPositions_.reserve(state.placedBoundary.size());
-  for (const auto &p : state.placedBoundary) {
-    paintedPositions_.insert(std::make_tuple(p.x, p.y, p.z));
-  }
-
-  map_->markChanged();
-  notifyTilesMutated(affected);
-  lastStrokePos_ = pos;
   return true;
 }
 

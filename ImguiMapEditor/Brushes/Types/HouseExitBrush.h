@@ -18,9 +18,17 @@ public:
   HouseExitBrush();
 
   BrushType getType() const override { return BrushType::HouseExit; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::PointLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = false,
+            .canSmear = false,
+            .previewKind = CanvasPreviewKind::HouseExit,
+            .mapScoped = true,
+            .requiresCanDrawGate = true};
+  }
   bool isDraggable() const override { return false; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
-  [[nodiscard]] bool canSmear() const override { return false; }
   [[nodiscard]] HouseExitRejectReason
   diagnoseDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const;
@@ -29,9 +37,9 @@ public:
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override;
 
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   void setHouseId(uint32_t houseId) { houseId_ = houseId; }
   uint32_t getHouseId() const { return houseId_; }

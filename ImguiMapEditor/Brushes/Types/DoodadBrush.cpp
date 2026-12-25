@@ -224,10 +224,10 @@ DoodadBrush::findVariantIndexForItem(uint16_t serverId) const {
   return found;
 }
 
-void DoodadBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool DoodadBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   const auto plan =
@@ -235,10 +235,10 @@ void DoodadBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          static_cast<size_t>(ctx.variation), &map,
                          ctx.forcePlace);
   if (plan.layout.empty()) {
-    return;
+    return false;
   }
 
-  applyPlacementPlan(map, tile->getPosition(), plan, ctx);
+  return applyPlacementPlan(map, tile->getPosition(), plan, ctx);
 }
 
 bool DoodadBrush::ownsItem(const Domain::Item *item) const {
@@ -249,7 +249,10 @@ bool DoodadBrush::ownsItem(const Domain::Item *item) const {
   const auto brushId = registry_.getBrushId(this);
   if (const auto ownerBrushId = item->getOwnerBrushId();
       ownerBrushId != InvalidBrushId) {
-    return brushId != InvalidBrushId && ownerBrushId == brushId;
+    const IBrush *ownerBrush = registry_.getBrushById(ownerBrushId);
+    if (!ownerBrush || ownerBrush->getType() != BrushType::Raw) {
+      return brushId != InvalidBrushId && ownerBrushId == brushId;
+    }
   }
 
   return ownedItemIds_.contains(static_cast<uint16_t>(item->getServerId()));

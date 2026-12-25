@@ -96,14 +96,14 @@ GroundBrush::GroundBrush(std::string name, uint32_t lookId,
     : BrushBase(std::move(name), lookId, true), registry_(registry),
       normalizedName_(normalizeName(getName())) {}
 
-void GroundBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool GroundBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   if (!placeGroundTile(*tile, ctx)) {
-    return;
+    return false;
   }
 
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
@@ -114,29 +114,37 @@ void GroundBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     }
     rebuildAround(map, tile->getPosition(), &rebuildCtx);
   }
+  map.markChanged();
+  return true;
 }
 
-void GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile) {
-    return;
+    return false;
   }
 
-  eraseFromTile(*tile);
+  if (!eraseFromTile(*tile)) {
+    return false;
+  }
   rebuildAround(map, tile->getPosition());
   map.markChanged();
+  return true;
 }
 
-void GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool GroundBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
-  eraseFromTile(*tile);
+  if (!eraseFromTile(*tile)) {
+    return false;
+  }
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
     rebuildAround(map, tile->getPosition(), &ctx);
   }
   map.markChanged();
+  return true;
 }
 
 uint16_t GroundBrush::getPreviewItemId() const {
@@ -170,24 +178,29 @@ bool GroundBrush::placeGroundTile(Domain::Tile &tile,
   return true;
 }
 
-void GroundBrush::eraseFromTile(Domain::Tile &tile) const {
+bool GroundBrush::eraseFromTile(Domain::Tile &tile) const {
   const auto *ground = tile.getGround();
   const BrushId myBrushId = registry_.getBrushId(this);
   const bool ownsGround =
       ground && (ownsItem(ground) ||
                  (myBrushId != InvalidBrushId &&
                   tile.getGroundBrushId() == myBrushId));
+  bool removed = false;
   if (ownsGround) {
     tile.removeGround();
     tile.setGroundBrushId(InvalidBrushId);
     tile.setOptionalBorder(false);
     tile.setOptionalBorderBrushId(InvalidBrushId);
+    removed = true;
   }
 
-  tile.removeItemsIf([this](const Domain::Item *item) {
-    return Helpers::isItemGroundBorder(item, registry_) &&
-           isBorderItem(static_cast<uint16_t>(item->getServerId()));
-  });
+  if (tile.removeItemsIf([this](const Domain::Item *item) {
+        return Helpers::isItemGroundBorder(item, registry_) &&
+               isBorderItem(static_cast<uint16_t>(item->getServerId()));
+      }) > 0) {
+    removed = true;
+  }
+  return removed;
 }
 
 void GroundBrush::rebuildAround(Domain::ChunkedMap &map,

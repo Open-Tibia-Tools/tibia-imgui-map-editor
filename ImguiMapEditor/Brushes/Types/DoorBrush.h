@@ -14,6 +14,14 @@ public:
             BrushRegistry &registry);
 
   BrushType getType() const override { return BrushType::Door; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::DoorLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = false,
+            .canSmear = false,
+            .previewKind = CanvasPreviewKind::Door,
+            .requiresCanDrawGate = true};
+  }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   [[nodiscard]] uint16_t getPreviewItemId() const override {
     return getFallbackItemId();
@@ -23,10 +31,10 @@ public:
   [[nodiscard]] bool canUndraw(const Domain::ChunkedMap &map,
                                const Domain::Position &pos) const;
 
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
 

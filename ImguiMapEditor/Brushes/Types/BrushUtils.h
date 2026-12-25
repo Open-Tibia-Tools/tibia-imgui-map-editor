@@ -33,4 +33,8 @@ captureAltGroundReplaceState(const BrushRegistry *registry,
                                                 const Domain::Tile &tile,
                                                 const DrawContext &ctx);
 
+[[nodiscard]] bool
+isGroundOrRawGroundBrush(const IBrush *brush,
+                         const Services::ClientDataService *clientData);
+
 } // namespace MapEditor::Brushes::Types

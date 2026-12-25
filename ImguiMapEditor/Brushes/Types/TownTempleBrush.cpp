@@ -47,34 +47,36 @@ bool TownTempleBrush::canDraw(const Domain::ChunkedMap &map,
   return townId_ != 0 && map.getTown(townId_) != nullptr;
 }
 
-void TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool TownTempleBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                            const DrawContext & /*ctx*/) {
   if (!tile || !tile->hasGround()) {
-    return;
+    return false;
   }
   const Domain::Position pos = tile->getPosition();
   if (pos.x < 1 || pos.y < 1 || pos.z < Config::Map::MIN_FLOOR ||
       pos.z > Config::Map::MAX_FLOOR) {
-    return;
+    return false;
   }
   if ((map.getWidth() > 0 && pos.x > static_cast<int32_t>(map.getWidth())) ||
       (map.getHeight() > 0 && pos.y > static_cast<int32_t>(map.getHeight()))) {
-    return;
+    return false;
   }
   if (pickCallback_) {
     pendingPickedPos_ = pos;
-    return;
+    return false;
   }
   if (townId_ == 0) {
-    return;
+    return false;
   }
   if (auto *town = map.getTown(townId_)) {
+    appliedDirect_ = true;
     if (town->temple_position != pos) {
       town->temple_position = pos;
       map.markChanged();
+      return true;
     }
-    appliedDirect_ = true;
   }
+  return false;
 }
 
 bool TownTempleBrush::consumeCompletion(bool &outShouldRestore) {

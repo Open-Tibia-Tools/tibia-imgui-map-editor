@@ -56,10 +56,10 @@ bool EraserBrush::applyErase(Domain::Tile &tile, const DrawContext &ctx,
   return removedAny;
 }
 
-void EraserBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool EraserBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   if (applyErase(*tile, ctx, false)) {
@@ -67,23 +67,32 @@ void EraserBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     spdlog::trace("[EraserBrush] Erased items at ({},{},{})",
                   tile->getPosition().x, tile->getPosition().y,
                   tile->getPosition().z);
+    return true;
   }
+  return false;
 }
 
-void EraserBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  if (!tile) {
-    return;
-  }
-
+bool EraserBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   DrawContext ctx;
   ctx.brushRegistry = registry_;
   ctx.brushSettings = settings_;
+  return undraw(map, tile, ctx);
+}
+
+bool EraserBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+                         const DrawContext &ctx) {
+  if (!tile) {
+    return false;
+  }
+
   if (applyErase(*tile, ctx, true)) {
     map.markChanged();
     spdlog::trace("[EraserBrush] Super-erased at ({},{},{})",
                   tile->getPosition().x, tile->getPosition().y,
                   tile->getPosition().z);
+    return true;
   }
+  return false;
 }
 
 } // namespace MapEditor::Brushes

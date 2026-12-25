@@ -19,6 +19,12 @@ void ZoneBrush::setZoneId(uint16_t zoneId, std::string label) {
   }
 }
 
+bool ZoneBrush::hasVoidUndrawTarget(const Domain::ChunkedMap &map,
+                                    const Domain::Position &pos) const noexcept {
+  const auto *store = map.getZoneStore();
+  return store != nullptr && store->hasDataAt(pos);
+}
+
 bool ZoneBrush::canDraw(const Domain::ChunkedMap &map,
                         const Domain::Position &pos) const {
   if (!toolRegistry_) {
@@ -36,31 +42,31 @@ bool ZoneBrush::canDraw(const Domain::ChunkedMap &map,
   return tool->canDraw(map, pos);
 }
 
-void ZoneBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool ZoneBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext & /*ctx*/) {
   if (!toolRegistry_ || !tile) {
-    return;
+    return false;
   }
   const auto &sys = map.getFormatProfile().zone_system_id;
   auto *tool = toolRegistry_->find(sys);
   if (!tool) {
-    return;
+    return false;
   }
   tool->setActiveZoneId(activeZoneId_);
-  tool->draw(map, tile->getPosition(), nullptr);
+  return tool->draw(map, tile->getPosition(), nullptr);
 }
 
-void ZoneBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool ZoneBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!toolRegistry_ || !tile) {
-    return;
+    return false;
   }
   const auto &sys = map.getFormatProfile().zone_system_id;
   auto *tool = toolRegistry_->find(sys);
   if (!tool) {
-    return;
+    return false;
   }
   tool->setActiveZoneId(activeZoneId_);
-  tool->undraw(map, tile->getPosition(), nullptr);
+  return tool->undraw(map, tile->getPosition(), nullptr);
 }
 
 } // namespace MapEditor::Brushes

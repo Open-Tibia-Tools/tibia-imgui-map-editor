@@ -5,14 +5,14 @@
 #include "Services/BrushSettingsService.h"
 #include <cstddef>
 #include <cstdint>
-#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace MapEditor::Brushes {
 
 struct BrushCursorBadge {
-  std::string text;
+  std::string_view text;
   uint32_t accentColorArgb = 0xFF82E1FFu;
 };
 
@@ -42,5 +42,15 @@ computeGeometricDragMetrics(const IBrush &brush, Services::BrushShape shape,
 computeSpawnDragRect(const Domain::Position &start,
                      const Domain::Position &current,
                      const Services::BrushSettingsService *settings);
+
+[[nodiscard]] std::vector<Domain::Position>
+computeBresenhamLine(const Domain::Position &from, const Domain::Position &to);
+
+[[nodiscard]] std::vector<Domain::Position>
+computeBrushFootprint(const IBrush *brush,
+                      const Services::BrushSettingsService *settings,
+                      const Domain::Position &center,
+                      bool geometricDragActive = false,
+                      bool spawnRectActive = false);
 
 } // namespace MapEditor::Brushes

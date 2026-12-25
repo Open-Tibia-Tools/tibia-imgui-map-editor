@@ -179,44 +179,50 @@ bool OptionalBorderBrush::removeFromTile(Domain::Tile &tile) const {
   return changed;
 }
 
-void OptionalBorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool OptionalBorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                                const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
   const auto *registry = ctx.brushRegistry ? ctx.brushRegistry : registry_;
   if (!registry) {
-    return;
+    return false;
   }
 
   const auto pos = tile->getPosition();
   if (!canDrawWithRegistry(*registry, map, pos, ctx.forcePlace)) {
-    return;
+    return false;
   }
 
   const auto *neighborOpt = findOptionalNeighborBrush(map, *registry, pos);
   if (!neighborOpt) {
-    return;
+    return false;
   }
 
+  const size_t itemsBefore = tile->getItemCount();
   const bool changed = applyToTile(*tile, ctx.ownerBrushId);
   neighborOpt->rebuildTile(map, pos, ctx);
-  if (changed) {
+  const auto *afterTile = map.getTile(pos);
+  const bool mutated =
+      changed || !afterTile || afterTile->getItemCount() != itemsBefore;
+  if (mutated) {
     map.markChanged();
   }
+  return mutated;
 }
 
-void OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, DrawContext{});
+bool OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, DrawContext{});
 }
 
-void OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                                  const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
   const auto *registry = ctx.brushRegistry ? ctx.brushRegistry : registry_;
   const auto pos = tile->getPosition();
+  const size_t itemsBefore = tile->getItemCount();
   bool changed = removeFromTile(*tile);
 
   if (registry) {
@@ -235,13 +241,19 @@ void OptionalBorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
       }
       if (!tile->hasGround() && Domain::canPruneEmptyTile(map, *tile)) {
         map.removeTile(pos);
+        changed = true;
       }
     }
   }
 
+  const auto *afterTile = map.getTile(pos);
+  if (!afterTile || afterTile->getItemCount() != itemsBefore) {
+    changed = true;
+  }
   if (changed) {
     map.markChanged();
   }
+  return changed;
 }
 
 } // namespace MapEditor::Brushes

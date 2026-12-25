@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/RawBrush.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
@@ -26,7 +27,8 @@ std::unique_ptr<Domain::Item> createTypedItem(const DrawContext &ctx,
 
   const auto *type =
       ctx.clientData ? ctx.clientData->getItemTypeByServerId(itemId) : nullptr;
-  return applyOwnership(Services::ItemFactory::create(itemId, type, subtype));
+  return applyOwnership(Services::ItemFactory::create(
+      itemId, type, Services::ItemInitParams{.subtype = subtype}));
 }
 
 void updateItemVisuals(Domain::Item &item,
@@ -143,6 +145,28 @@ bool tileHasBlockingContents(const Domain::Tile *tile) {
     }
   }
 
+  return false;
+}
+
+bool isGroundOrRawGroundBrush(const IBrush *brush,
+                              const Services::ClientDataService *clientData) {
+  if (!brush) {
+    return false;
+  }
+  if (brush->getType() == BrushType::Ground) {
+    return true;
+  }
+  if (brush->getType() == BrushType::Raw) {
+    const auto *rawBrush = dynamic_cast<const RawBrush *>(brush);
+    if (!rawBrush) {
+      return false;
+    }
+    const Domain::ItemType *type = rawBrush->getCachedType();
+    if (!type && clientData) {
+      type = clientData->getItemTypeByServerId(rawBrush->getItemId());
+    }
+    return type && type->isGround();
+  }
   return false;
 }
 

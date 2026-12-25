@@ -11,14 +11,21 @@ namespace MapEditor::Brushes {
 
         const std::string& getName() const override { return name_; }
         BrushType getType() const override { return BrushType::Placeholder; }
+        [[nodiscard]] BrushTraits getTraits() const override {
+            return {.actionFamily = BrushActionFamily::PointLike,
+                    .singleTileHistory = false,
+                    .supportsGeometricDrag = false,
+                    .canSmear = false,
+                    .previewKind = CanvasPreviewKind::None};
+        }
         uint32_t getLookId() const override { return 0; } // No ID
         
         bool isDraggable() const override { return false; }
         bool hasCollection() const override { return hasCollection_; }
         void setCollection() override { hasCollection_ = true; }
         
-        void draw(Domain::ChunkedMap&, Domain::Tile*, const DrawContext&) override {}
-        void undraw(Domain::ChunkedMap&, Domain::Tile*) override {}
+        bool draw(Domain::ChunkedMap&, Domain::Tile*, const DrawContext&) override { return false; }
+        bool undraw(Domain::ChunkedMap&, Domain::Tile*) override { return false; }
 
     private:
         std::string name_;

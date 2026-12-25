@@ -28,13 +28,20 @@ public:
     // ─── IBrush Implementation ────────────────────────────────────────────
     
     BrushType getType() const override { return BrushType::Raw; }
+    [[nodiscard]] BrushTraits getTraits() const override {
+        return {.actionFamily = BrushActionFamily::GroundLike,
+                .singleTileHistory = true,
+                .supportsGeometricDrag = true,
+                .canSmear = true,
+                .previewKind = CanvasPreviewKind::RawItem};
+    }
     uint16_t getPreviewItemId() const override { return itemId_; }
     
-    void draw(Domain::ChunkedMap& map, 
+    bool draw(Domain::ChunkedMap& map, 
               Domain::Tile* tile,
               const DrawContext& ctx) override;
     
-    void undraw(Domain::ChunkedMap& map, 
+    bool undraw(Domain::ChunkedMap& map, 
                 Domain::Tile* tile) override;
     
     bool ownsItem(const Domain::Item* item) const override;

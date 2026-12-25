@@ -18,10 +18,10 @@ TableBrush::TableBrush(std::string name, uint32_t lookId,
                        BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry) {}
 
-void TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   std::vector<const TableBrush *> swappedOthers;
@@ -31,7 +31,7 @@ void TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   if (!placeAloneTile(*tile, ctx)) {
-    return;
+    return false;
   }
 
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
@@ -41,32 +41,35 @@ void TableBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     }
   }
   map.markChanged();
+  return true;
 }
 
-void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, true);
+bool TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, true);
 }
 
-void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                         const DrawContext &ctx) {
   if (!tile || !eraseFromTile(*tile)) {
-    return;
+    return false;
   }
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
     rebuildAround(map, tile->getPosition(), ctx.rng, &ctx);
   }
   map.markChanged();
+  return true;
 }
 
-void TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool TableBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                         bool autoBorder) {
   if (!tile || !eraseFromTile(*tile)) {
-    return;
+    return false;
   }
   if (autoBorder) {
     rebuildAround(map, tile->getPosition());
   }
   map.markChanged();
+  return true;
 }
 
 bool TableBrush::ownsItem(const Domain::Item *item) const {

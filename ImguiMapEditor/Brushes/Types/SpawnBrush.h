@@ -26,16 +26,24 @@ public:
   // IBrush interface
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::Spawn; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::PointLike,
+            .singleTileHistory = true,
+            .supportsGeometricDrag = false,
+            .canSmear = false,
+            .previewKind = CanvasPreviewKind::Spawn,
+            .requiresCanDrawGate = true};
+  }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
   uint32_t getLookId() const override { return 0; } // No item preview
 
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx, int radius);
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   // Spawn-specific
   void setSettingsService(Services::BrushSettingsService *service) {

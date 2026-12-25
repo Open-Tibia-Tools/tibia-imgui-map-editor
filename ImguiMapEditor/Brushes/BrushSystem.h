@@ -2,7 +2,6 @@
 #include "BrushController.h"
 #include "BrushRegistry.h"
 #include "Services/BrushSettingsService.h"
-#include "Services/Map/Fill/FillStrategyRegistry.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/TilesetService.h"
 
@@ -57,7 +56,6 @@ private:
   Services::BrushSettingsService
       settings_service_; // Must be before controller/panel
   Services::Preview::BrushPreviewFactory preview_factory_; // Preview factory
-  Services::Map::Fill::FillStrategyRegistry fill_strategy_registry_;
   BrushController controller_;
   Services::ConfigService *config_service_ = nullptr;
 };

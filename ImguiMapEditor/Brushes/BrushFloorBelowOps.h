@@ -34,7 +34,7 @@ class GroundBrush;
 bool applyGroundFloorBelow(
     Domain::ChunkedMap &map, Domain::History::HistoryManager &history,
     const BrushRegistry *registry, const GroundBrush &brush,
-    const std::vector<Domain::Position> &footprintTiles, const DrawContext &ctx,
+    std::span<const Domain::Position> footprintTiles, const DrawContext &ctx,
     int offsetX, int offsetY, bool autoBorder,
     std::vector<Domain::Position> &mutatedOut, uint32_t seedNonce = 0);
 

@@ -21,14 +21,26 @@ public:
 
   [[nodiscard]] const std::string &getName() const override { return name_; }
   [[nodiscard]] BrushType getType() const override { return BrushType::Zone; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::GroundLike,
+            .singleTileHistory = true,
+            .supportsGeometricDrag = true,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::Zone,
+            .mapScoped = true,
+            .allowsVoidUndraw = true};
+  }
   [[nodiscard]] uint32_t getLookId() const override { return 0; }
   [[nodiscard]] bool isDraggable() const override { return true; }
 
+  [[nodiscard]] bool
+  hasVoidUndrawTarget(const Domain::ChunkedMap &map,
+                      const Domain::Position &pos) const noexcept override;
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
 
   void setZoneToolRegistry(Services::ZoneToolRegistry *registry) noexcept {
     toolRegistry_ = registry;

@@ -59,6 +59,43 @@ enum class BrushType {
   Placeholder     // For missing/undefined brushes
 };
 
+enum class BrushActionFamily : uint8_t {
+  GroundLike,
+  WallLike,
+  DoorLike,
+  DoodadLike,
+  PointLike,
+};
+
+enum class CanvasPreviewKind : uint8_t {
+  None,
+  RawItem,
+  Creature,
+  Spawn,
+  Autoborder,
+  Door,
+  Doodad,
+  Eraser,
+  Flag,
+  House,
+  HouseExit,
+  Waypoint,
+  TownTemple,
+  Zone,
+};
+
+struct BrushTraits {
+  BrushActionFamily actionFamily = BrushActionFamily::PointLike;
+  bool singleTileHistory = false;
+  bool supportsGeometricDrag = false;
+  bool canSmear = true;
+  CanvasPreviewKind previewKind = CanvasPreviewKind::None;
+  bool mapScoped = false;
+  bool allowsVoidUndraw = false;
+  bool requiresCanDrawGate = false;
+  bool supportsStructureProtection = false;
+};
+
 enum class BrushPreviewKind : uint8_t {
   None,
   ServerItem,
@@ -255,9 +292,25 @@ public:
   [[nodiscard]] virtual bool oneSizeFitsAll() const { return false; }
 
   /**
+   * Static behavioral traits describing stroke family, history scope,
+   * geometric drag, smearing, canvas preview kind, and map scoping.
+   */
+  [[nodiscard]] virtual BrushTraits getTraits() const { return {}; }
+
+  /**
    * Whether drag-smearing applies to this brush.
    */
-  [[nodiscard]] virtual bool canSmear() const { return true; }
+  [[nodiscard]] virtual bool canSmear() const { return getTraits().canSmear; }
+
+  /**
+   * Whether undraw can target a position that currently has no Tile instance
+   * (e.g., map-level zone or waypoint records).
+   */
+  [[nodiscard]] virtual bool
+  hasVoidUndrawTarget(const Domain::ChunkedMap & /*map*/,
+                      const Domain::Position & /*pos*/) const noexcept {
+    return false;
+  }
 
   // --- Variations (for brushes with alternates) -----------------------------
 
@@ -288,29 +341,29 @@ public:
 
   /**
    * Draw the brush at the given tile.
-   * This is called when the user left-clicks or drags.
    *
    * @param map The map being modified
    * @param tile The target tile
    * @param ctx Draw parameters (variation, dragging state, etc.)
+   * @return true if the map or tile state was mutated
    */
-  virtual void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  virtual bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                     const DrawContext &ctx) = 0;
 
   /**
    * Undraw (erase) the brush from the given tile.
-   * This is called when the user right-clicks.
    * The brush should remove items it "owns" from the tile.
    *
    * @param map The map being modified
    * @param tile The target tile
+   * @return true if the map or tile state was mutated
    */
-  virtual void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) = 0;
+  virtual bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) = 0;
 
-  virtual void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  virtual bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
     (void)ctx;
-    undraw(map, tile);
+    return undraw(map, tile);
   }
 
   // --- Ownership (for undraw-by-brush-type) ---------------------------------

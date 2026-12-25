@@ -9,6 +9,13 @@ public:
   OptionalBorderBrush();
 
   BrushType getType() const override { return BrushType::OptionalBorder; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::GroundLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = true,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::Autoborder};
+  }
 
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
@@ -21,10 +28,10 @@ public:
                                            bool forcePlace);
   bool applyToTile(Domain::Tile &tile, BrushId ownerBrushId) const;
   bool removeFromTile(Domain::Tile &tile) const;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
 
   void setBrushRegistry(const BrushRegistry *registry) { registry_ = registry; }

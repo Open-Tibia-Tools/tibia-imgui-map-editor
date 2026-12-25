@@ -26,15 +26,26 @@ public:
   [[nodiscard]] BrushType getType() const override {
     return BrushType::TownTemple;
   }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::PointLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = false,
+            .canSmear = false,
+            .previewKind = CanvasPreviewKind::TownTemple,
+            .mapScoped = true,
+            .requiresCanDrawGate = true};
+  }
   [[nodiscard]] uint32_t getLookId() const override { return 0; }
   [[nodiscard]] bool isDraggable() const override { return false; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
 
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap & /*map*/, Domain::Tile * /*tile*/) override {}
+  bool undraw(Domain::ChunkedMap & /*map*/, Domain::Tile * /*tile*/) override {
+    return false;
+  }
 
   void setTownId(uint32_t townId, std::string townName = {});
   [[nodiscard]] uint32_t getTownId() const noexcept { return townId_; }

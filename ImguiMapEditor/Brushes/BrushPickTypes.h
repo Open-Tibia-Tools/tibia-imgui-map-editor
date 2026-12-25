@@ -37,6 +37,7 @@ struct ResolvedBrushSelection {
   std::string displayName;
   int variation = 0;
   std::optional<uint16_t> rawItemId;
+  std::optional<bool> creatureIsNpc;
   std::optional<uint32_t> houseId;
   std::optional<uint32_t> houseExitHouseId;
   std::optional<std::string> waypointName;

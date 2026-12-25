@@ -107,28 +107,26 @@ bool WallDecorationBrush::removeFromTile(Domain::Tile &tile) const {
   return removed;
 }
 
-void WallDecorationBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool WallDecorationBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                                const DrawContext &ctx) {
-  if (!tile) {
-    return;
+  if (!tile || !applyToTile(*tile, ctx)) {
+    return false;
   }
-  if (applyToTile(*tile, ctx)) {
-    map.markChanged();
-  }
+  map.markChanged();
+  return true;
 }
 
-void WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  if (!tile) {
-    return;
+bool WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  if (!tile || !removeFromTile(*tile)) {
+    return false;
   }
-  if (removeFromTile(*tile)) {
-    map.markChanged();
-  }
+  map.markChanged();
+  return true;
 }
 
-void WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool WallDecorationBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                                  const DrawContext &) {
-  undraw(map, tile);
+  return undraw(map, tile);
 }
 
 } // namespace MapEditor::Brushes

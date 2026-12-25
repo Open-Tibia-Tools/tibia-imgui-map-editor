@@ -6,9 +6,9 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/BrushSettingsService.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <functional>
 #include <tuple>
 #include <unordered_set>
@@ -18,10 +18,7 @@ namespace MapEditor::Brushes {
 namespace {
 
 std::string normalizeName(const std::string &value) {
-  std::string normalized = value;
-  std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return normalized;
+  return Utils::toLowerAscii(value);
 }
 
 } // namespace
@@ -55,43 +52,44 @@ WallBrush::WallBrush(std::string name, uint32_t lookId, BrushRegistry &registry)
     : BrushBase(std::move(name), lookId, true), registry_(registry),
       normalizedName_(normalizeName(getName())) {}
 
-void WallBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool WallBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   const auto placement = placeWallTile(*tile, ctx);
   if (!placement.changed) {
-    return;
+    return false;
   }
 
-  if (placement.requiresRebuild && (!ctx.brushSettings || ctx.brushSettings->getAutoBorder())) {
+  if (placement.requiresRebuild &&
+      (!ctx.brushSettings || ctx.brushSettings->getAutoBorder())) {
     rebuildAround(map, tile->getPosition());
   }
   map.markChanged();
+  return true;
 }
 
-void WallBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  if (!tile) {
-    return;
-  }
-  if (!eraseFromTile(*tile)) {
-    return;
+bool WallBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  if (!tile || !eraseFromTile(*tile)) {
+    return false;
   }
   rebuildAround(map, tile->getPosition());
   map.markChanged();
+  return true;
 }
 
-void WallBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool WallBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile || !eraseFromTile(*tile)) {
-    return;
+    return false;
   }
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
     rebuildAround(map, tile->getPosition());
   }
   map.markChanged();
+  return true;
 }
 
 WallBrush::DirectPlacementResult

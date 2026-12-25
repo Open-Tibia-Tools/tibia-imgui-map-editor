@@ -38,12 +38,12 @@ bool CreatureBrush::canDrawWithSettings(
   return settings != nullptr && settings->getAutoCreateSpawn();
 }
 
-void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   const Services::BrushSettingsService *settings =
       ctx.brushSettings ? ctx.brushSettings : settings_;
   if (!tile || !canDrawWithSettings(map, tile->getPosition(), settings)) {
-    return;
+    return false;
   }
 
   const Domain::Position pos = tile->getPosition();
@@ -80,17 +80,9 @@ void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
       isNpc_ ? Domain::SpawnKind::Npc : Domain::SpawnKind::Monster;
   Domain::forEachCoveringSpawnMutable(
       map, pos, Config::Spawn::MAX_RADIUS, isNpc_,
-      [&](Domain::Tile *spawnTile, Domain::Spawn *spawn) {
+      [&](Domain::Tile * /*spawnTile*/, Domain::Spawn *spawn) {
         withinExistingSpawn = true;
         spawn->kinds |= placedKind;
-        if (isNpc_ && splitSpawns && spawn->npc_radius > 0) {
-          const int32_t dist = std::max(std::abs(pos.x - spawnTile->getX()),
-                                        std::abs(pos.y - spawnTile->getY()));
-          const int32_t minNpcRadius = std::max(1, dist);
-          spawn->npc_radius = std::clamp(
-              std::max(spawn->npc_radius, minNpcRadius),
-              Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
-        }
       });
 
   // Auto-create spawn if enabled and not covered by any existing spawn
@@ -112,16 +104,17 @@ void CreatureBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   }
 
   map.markChanged();
+  return true;
 }
 
-void CreatureBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool CreatureBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile || !tile->hasCreature()) {
-    return;
+    return false;
   }
-  // Remove creature from tile
   tile->removeCreature();
   tile->setCreatureBrushId(InvalidBrushId);
   map.markChanged();
+  return true;
 }
 
 } // namespace MapEditor::Brushes

@@ -16,14 +16,22 @@ public:
   // IBrush interface
   [[nodiscard]] bool canDraw(const Domain::ChunkedMap &map,
                              const Domain::Position &pos) const override;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
 
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::House; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::GroundLike,
+            .singleTileHistory = true,
+            .supportsGeometricDrag = true,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::House,
+            .mapScoped = true};
+  }
   uint32_t getLookId() const override { return 0; }
 
   // House ID configuration

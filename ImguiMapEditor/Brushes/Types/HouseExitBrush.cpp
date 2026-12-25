@@ -55,38 +55,48 @@ bool HouseExitBrush::canDraw(const Domain::ChunkedMap &map,
   return diagnoseDraw(map, pos) == HouseExitRejectReason::None;
 }
 
-void HouseExitBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool HouseExitBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                           const DrawContext &ctx) {
   if (!tile || !tile->hasGround() || tile->isHouseTile() ||
       tile->isBlocking() || houseId_ == 0) {
-    return;
+    return false;
   }
 
-  if (auto *house = map.getHouse(houseId_)) {
-    if (house->entry_position.x > 0 && house->entry_position.y > 0 &&
-        house->entry_position != tile->getPosition()) {
-      if (auto *previousTile = map.getTile(house->entry_position)) {
-        if (previousTile->removeHouseExitId(houseId_) &&
-            !previousTile->isHouseExit()) {
-          previousTile->setHouseExitBrushId(InvalidBrushId);
-        }
+  auto *house = map.getHouse(houseId_);
+  if (!house) {
+    return false;
+  }
+
+  if (house->entry_position == tile->getPosition() &&
+      tile->hasHouseExit(houseId_) &&
+      tile->getHouseExitBrushId() == ctx.ownerBrushId) {
+    return false;
+  }
+
+  if (house->entry_position.x > 0 && house->entry_position.y > 0 &&
+      house->entry_position != tile->getPosition()) {
+    if (auto *previousTile = map.getTile(house->entry_position)) {
+      if (previousTile->removeHouseExitId(houseId_) &&
+          !previousTile->isHouseExit()) {
+        previousTile->setHouseExitBrushId(InvalidBrushId);
       }
     }
-    house->entry_position = tile->getPosition();
-    tile->setHouseExitBrushId(ctx.ownerBrushId);
-    tile->addHouseExitId(houseId_);
-    map.markChanged();
   }
+  house->entry_position = tile->getPosition();
+  tile->setHouseExitBrushId(ctx.ownerBrushId);
+  tile->addHouseExitId(houseId_);
+  map.markChanged();
+  return true;
 }
 
-void HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile) {
-    return;
+    return false;
   }
   const uint32_t targetHouseId =
       (houseId_ != 0) ? houseId_ : tile->getHouseExitHouseId();
   if (targetHouseId == 0) {
-    return;
+    return false;
   }
 
   bool modified = false;
@@ -107,6 +117,7 @@ void HouseExitBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (modified) {
     map.markChanged();
   }
+  return modified;
 }
 
 } // namespace MapEditor::Brushes

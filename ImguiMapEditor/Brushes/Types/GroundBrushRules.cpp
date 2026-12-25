@@ -2,8 +2,8 @@
 
 #include "Brushes/BrushRegistry.h"
 #include "Domain/Item.h"
+#include "Utils/AsciiStringUtils.h"
 #include <algorithm>
-#include <cctype>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -78,12 +78,7 @@ bool blockHasItemOnEdge(const BorderBlock &block, uint16_t itemId,
 } // namespace
 
 std::string GroundBrush::normalizeName(const std::string &value) {
-  std::string normalized = value;
-  std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-                 [](unsigned char ch) {
-                   return static_cast<char>(std::tolower(ch));
-                 });
-  return normalized;
+  return Utils::toLowerAscii(value);
 }
 
 bool GroundBrush::ownsItem(const Domain::Item *item) const {

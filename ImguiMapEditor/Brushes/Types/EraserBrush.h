@@ -32,12 +32,21 @@ public:
   bool applyErase(Domain::Tile &tile, const DrawContext &ctx,
                   bool superUndraw) const;
 
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+              const DrawContext &ctx) override;
 
   const std::string &getName() const override { return name_; }
   BrushType getType() const override { return BrushType::Eraser; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::GroundLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = true,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::Eraser};
+  }
   uint32_t getLookId() const override { return 0; }
   [[nodiscard]] bool needBorders() const override { return true; }
 

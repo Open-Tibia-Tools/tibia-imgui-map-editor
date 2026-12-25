@@ -32,13 +32,21 @@ public:
   GroundBrush(std::string name, uint32_t lookId, BrushRegistry &registry);
 
   BrushType getType() const override { return BrushType::Ground; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::GroundLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = true,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::Autoborder,
+            .supportsStructureProtection = true};
+  }
   bool needsBorderUpdate() const override { return true; }
   bool needBorders() const override { return true; }
 
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
   bool ownsItem(const Domain::Item *item) const override;
   void collectOwnedItemIds(std::vector<uint16_t> &out) const override;
@@ -86,7 +94,7 @@ public:
   void rebuildTile(Domain::ChunkedMap &map, const Domain::Position &pos,
                    const DrawContext &ctx) const;
   bool placeGroundTile(Domain::Tile &tile, const DrawContext &ctx) const;
-  void eraseFromTile(Domain::Tile &tile) const;
+  bool eraseFromTile(Domain::Tile &tile) const;
   bool isBorderItem(uint16_t itemId) const;
   [[nodiscard]] bool connectsTo(const GroundBrush *other) const;
   [[nodiscard]] bool isEnemyOf(const GroundBrush *other) const noexcept;

@@ -56,10 +56,10 @@ bool BorderBrush::isReplaceMode(const DrawContext &ctx) noexcept {
   return (ctx.modifiers & Modifiers::Alt) != 0u;
 }
 
-void BorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool BorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
   const bool autoBorder =
       !ctx.brushSettings || ctx.brushSettings->getAutoBorder();
@@ -67,30 +67,33 @@ void BorderBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     if (eraseFromTile(*tile)) {
       rebuildAround(map, tile->getPosition(), &ctx);
       map.markChanged();
+      return true;
     }
-    return;
+    return false;
   }
   if (!placeTile(*tile, ctx)) {
-    return;
+    return false;
   }
   if (autoBorder) {
     rebuildAround(map, tile->getPosition(), &ctx);
   }
   map.markChanged();
+  return true;
 }
 
-void BorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool BorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile || !eraseFromTile(*tile)) {
-    return;
+    return false;
   }
   rebuildAround(map, tile->getPosition(), nullptr);
   map.markChanged();
+  return true;
 }
 
-void BorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool BorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   if (!tile || !eraseFromTile(*tile)) {
-    return;
+    return false;
   }
   if (!ctx.brushSettings || ctx.brushSettings->getAutoBorder()) {
     DrawContext rebuildCtx = ctx;
@@ -98,6 +101,7 @@ void BorderBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
     rebuildAround(map, tile->getPosition(), &rebuildCtx);
   }
   map.markChanged();
+  return true;
 }
 
 bool BorderBrush::ownsItem(const Domain::Item *item) const {

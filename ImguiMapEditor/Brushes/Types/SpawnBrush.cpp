@@ -23,7 +23,7 @@ bool SpawnBrush::canDraw(const Domain::ChunkedMap &map,
   return !(tile && tile->hasSpawn());
 }
 
-void SpawnBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool SpawnBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                       const DrawContext &ctx) {
   int radius = Config::Spawn::DEFAULT_RADIUS;
   if (ctx.brushSettings) {
@@ -31,13 +31,13 @@ void SpawnBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   } else if (settingsService_) {
     radius = settingsService_->getDefaultSpawnRadius();
   }
-  drawWithRadius(map, tile, ctx, radius);
+  return drawWithRadius(map, tile, ctx, radius);
 }
 
-void SpawnBrush::drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool SpawnBrush::drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
                                 const DrawContext &ctx, int radius) {
   if (!tile || tile->hasSpawn()) {
-    return;
+    return false;
   }
   const int clampedRadius =
       std::clamp(radius, Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
@@ -49,17 +49,18 @@ void SpawnBrush::drawWithRadius(Domain::ChunkedMap &map, Domain::Tile *tile,
   tile->setSpawn(std::move(spawn));
   tile->setSpawnBrushId(ctx.ownerBrushId);
   map.markChanged();
+  return true;
 }
 
-void SpawnBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  if (!tile)
-    return;
-
-  if (tile->hasSpawn()) {
-    tile->removeSpawn();
-    tile->setSpawnBrushId(InvalidBrushId);
-    map.markChanged();
+bool SpawnBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  if (!tile || !tile->hasSpawn()) {
+    return false;
   }
+
+  tile->removeSpawn();
+  tile->setSpawnBrushId(InvalidBrushId);
+  map.markChanged();
+  return true;
 }
 
 } // namespace MapEditor::Brushes

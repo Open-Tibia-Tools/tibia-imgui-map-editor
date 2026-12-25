@@ -13,13 +13,18 @@ RawBrush::RawBrush(uint16_t itemId, const Domain::ItemType *type)
     : BrushBase("RAW:" + std::to_string(itemId), itemId, true),
       itemId_(itemId), cachedType_(type) {}
 
-void RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                     const DrawContext &ctx) {
-  if (!tile) {
-    return;
+  if (!tile || itemId_ == 0) {
+    return false;
   }
 
-  auto item = Types::createTypedItem(ctx, static_cast<uint16_t>(itemId_));
+  // RAW items are literal/unowned (do not stamp RawBrush ownerBrushId onto
+  // tiles or items, avoiding TileExtraData allocations and Doodad/Ground
+  // ownership conflicts).
+  DrawContext rawCtx = ctx;
+  rawCtx.ownerBrushId = InvalidBrushId;
+  auto item = Types::createTypedItem(rawCtx, static_cast<uint16_t>(itemId_));
   if (!item) {
     item = std::make_unique<Domain::Item>(static_cast<uint16_t>(itemId_));
   }
@@ -37,7 +42,7 @@ void RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
     }
   }
   if (!type && ctx.clientData) {
-    return;
+    return false;
   }
 
   const bool rawLikeSimone =
@@ -62,18 +67,19 @@ void RawBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   const bool isGroundItem = type && type->isGround();
   if (isGroundItem &&
       Types::shouldSkipAltGroundPlacement(ctx.brushRegistry, *tile, ctx)) {
-    return;
+    return false;
   }
   tile->addItem(std::move(item));
   if (isGroundItem) {
     tile->setGroundBrushId(InvalidBrushId);
   }
   map.markChanged();
+  return true;
 }
 
-void RawBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+bool RawBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (!tile) {
-    return;
+    return false;
   }
 
   bool removed = false;
@@ -91,6 +97,7 @@ void RawBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
   if (removed) {
     map.markChanged();
   }
+  return removed;
 }
 
 bool RawBrush::ownsItem(const Domain::Item *item) const {

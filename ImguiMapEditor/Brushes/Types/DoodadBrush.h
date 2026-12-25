@@ -49,6 +49,13 @@ public:
               bool draggable);
 
   BrushType getType() const override { return BrushType::Doodad; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::DoodadLike,
+            .singleTileHistory = false,
+            .supportsGeometricDrag = false,
+            .canSmear = isDraggable(),
+            .previewKind = CanvasPreviewKind::Doodad};
+  }
   bool needsBorderUpdate() const override { return redoBorders_; }
   [[nodiscard]] bool oneSizeFitsAll() const override { return oneSize_; }
   [[nodiscard]] bool supportsUnboundedVariation() const override {
@@ -80,12 +87,12 @@ public:
     return alternatives_;
   }
 
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               EraseOptions options, bool autoBorder = true);
   bool applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
                       EraseOptions options, bool autoBorder = true) const;
@@ -144,11 +151,11 @@ public:
                        const Domain::ChunkedMap *map = nullptr,
                        bool forcePlace = false,
                        std::optional<uint32_t> seed = std::nullopt) const;
-  void applyPlacementLayout(Domain::ChunkedMap &map,
+  bool applyPlacementLayout(Domain::ChunkedMap &map,
                             const Domain::Position &center,
                             const DoodadLayout &layout,
                             const DrawContext &ctx) const;
-  void applyPlacementPlan(Domain::ChunkedMap &map,
+  bool applyPlacementPlan(Domain::ChunkedMap &map,
                           const Domain::Position &center,
                           const PlacementPlan &plan,
                           const DrawContext &ctx) const;

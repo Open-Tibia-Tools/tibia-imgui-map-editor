@@ -1,0 +1,188 @@
+#pragma once
+
+#include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Types/DoorBrush.h"
+#include "Brushes/Types/EraserBrush.h"
+#include "Brushes/Types/FlagBrush.h"
+#include "Brushes/Types/HouseBrush.h"
+#include "Brushes/Types/HouseExitBrush.h"
+#include "Brushes/Types/OptionalBorderBrush.h"
+#include "Brushes/Types/SpawnBrush.h"
+#include "Brushes/Types/TownTempleBrush.h"
+#include "Brushes/Types/WaypointBrush.h"
+#include "Brushes/Types/ZoneBrush.h"
+#include "Domain/Tile.h"
+#include <memory>
+#include <type_traits>
+
+namespace MapEditor::Domain {
+class ChunkedMap;
+struct MapBrushSessionState;
+struct Position;
+namespace History {
+class HistoryManager;
+}
+} // namespace MapEditor::Domain
+
+namespace MapEditor::Services {
+class BrushSettingsService;
+class ZoneToolRegistry;
+} // namespace MapEditor::Services
+
+namespace MapEditor::Brushes {
+
+class BrushRegistry;
+class IBrush;
+
+/**
+ * Owns the built-in non-registry tool brushes (Spawn, Flags, Eraser, House,
+ * HouseExit, Waypoint, TownTemple, Zone, OptionalBorder) plus the 8 DoorBrush
+ * instances bound to the active BrushRegistry.
+ */
+class BuiltinBrushSet {
+public:
+  BuiltinBrushSet() noexcept = default;
+  ~BuiltinBrushSet() = default;
+
+  BuiltinBrushSet(const BuiltinBrushSet &) = delete;
+  BuiltinBrushSet &operator=(const BuiltinBrushSet &) = delete;
+
+  void bindRegistry(BrushRegistry *previousRegistry,
+                    BrushRegistry *newRegistry);
+  void detachFromRegistry(BrushRegistry *registry);
+  void resetDoorBrushes() noexcept;
+  void onRegistryDestroyed() noexcept;
+
+  void setBrushSettingsService(Services::BrushSettingsService *service);
+  void setZoneToolRegistry(Services::ZoneToolRegistry *registry);
+  void syncEraserContext(const BrushRegistry *registry,
+                         const Services::BrushSettingsService *settings);
+
+  [[nodiscard]] bool owns(const IBrush *brush) const noexcept;
+  [[nodiscard]] IBrush *findMutable(const IBrush *brush) noexcept;
+  [[nodiscard]] DoorBrush *getDoorBrushForType(DoorType type) const noexcept;
+  [[nodiscard]] FlagBrush *getFlagBrush(Domain::TileFlag flag) noexcept;
+
+  void resetMapScopedValues();
+  void saveMapScopedState(const IBrush *activeBrush,
+                          const Domain::ChunkedMap *map,
+                          Domain::MapBrushSessionState &out) const;
+  [[nodiscard]] IBrush *
+  restoreMapScopedValues(const Domain::MapBrushSessionState &state,
+                         const Domain::ChunkedMap *map);
+  void recordSpecialBrushHistoryBefore(Domain::ChunkedMap &map,
+                                       Domain::History::HistoryManager &history,
+                                       const IBrush *brush,
+                                       const Domain::Position &pos,
+                                       bool eraseMode) const;
+
+  // Built-in brush accessors
+  [[nodiscard]] SpawnBrush *spawn() noexcept { return &spawnBrush_; }
+  [[nodiscard]] const SpawnBrush *spawn() const noexcept { return &spawnBrush_; }
+  [[nodiscard]] FlagBrush *pz() noexcept { return &pzBrush_; }
+  [[nodiscard]] FlagBrush *noPvp() noexcept { return &noPvpBrush_; }
+  [[nodiscard]] FlagBrush *noLogout() noexcept { return &noLogoutBrush_; }
+  [[nodiscard]] FlagBrush *pvpZone() noexcept { return &pvpZoneBrush_; }
+  [[nodiscard]] EraserBrush *eraser() noexcept { return &eraserBrush_; }
+  [[nodiscard]] HouseBrush *house() noexcept { return &houseBrush_; }
+  [[nodiscard]] const HouseBrush *house() const noexcept { return &houseBrush_; }
+  [[nodiscard]] HouseExitBrush *houseExit() noexcept { return &houseExitBrush_; }
+  [[nodiscard]] const HouseExitBrush *houseExit() const noexcept {
+    return &houseExitBrush_;
+  }
+  [[nodiscard]] WaypointBrush *waypoint() noexcept { return &waypointBrush_; }
+  [[nodiscard]] const WaypointBrush *waypoint() const noexcept {
+    return &waypointBrush_;
+  }
+  [[nodiscard]] TownTempleBrush *townTemple() noexcept {
+    return &townTempleBrush_;
+  }
+  [[nodiscard]] const TownTempleBrush *townTemple() const noexcept {
+    return &townTempleBrush_;
+  }
+  [[nodiscard]] ZoneBrush *zone() noexcept { return &zoneBrush_; }
+  [[nodiscard]] const ZoneBrush *zone() const noexcept { return &zoneBrush_; }
+  [[nodiscard]] OptionalBorderBrush *optionalBorder() noexcept {
+    return &optionalBorderBrush_;
+  }
+
+  [[nodiscard]] DoorBrush *normalDoor() const noexcept {
+    return normalDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *normalAltDoor() const noexcept {
+    return normalAltDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *lockedDoor() const noexcept {
+    return lockedDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *questDoor() const noexcept {
+    return questDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *magicDoor() const noexcept {
+    return magicDoorBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *archway() const noexcept {
+    return archwayBrush_.get();
+  }
+  [[nodiscard]] DoorBrush *window() const noexcept { return windowBrush_.get(); }
+  [[nodiscard]] DoorBrush *hatchWindow() const noexcept {
+    return hatchWindowBrush_.get();
+  }
+
+private:
+  template <typename Self, typename Fn>
+  static void forEachBuiltinImpl(Self &self, Fn &&fn) {
+    using Ptr =
+        std::conditional_t<std::is_const_v<Self>, const IBrush *, IBrush *>;
+    for (Ptr brush : {static_cast<Ptr>(&self.spawnBrush_),
+                      static_cast<Ptr>(&self.pzBrush_),
+                      static_cast<Ptr>(&self.noPvpBrush_),
+                      static_cast<Ptr>(&self.noLogoutBrush_),
+                      static_cast<Ptr>(&self.pvpZoneBrush_),
+                      static_cast<Ptr>(&self.eraserBrush_),
+                      static_cast<Ptr>(&self.houseBrush_),
+                      static_cast<Ptr>(&self.houseExitBrush_),
+                      static_cast<Ptr>(&self.waypointBrush_),
+                      static_cast<Ptr>(&self.townTempleBrush_),
+                      static_cast<Ptr>(&self.zoneBrush_),
+                      static_cast<Ptr>(&self.optionalBorderBrush_),
+                      static_cast<Ptr>(self.normalDoorBrush_.get()),
+                      static_cast<Ptr>(self.normalAltDoorBrush_.get()),
+                      static_cast<Ptr>(self.lockedDoorBrush_.get()),
+                      static_cast<Ptr>(self.questDoorBrush_.get()),
+                      static_cast<Ptr>(self.magicDoorBrush_.get()),
+                      static_cast<Ptr>(self.archwayBrush_.get()),
+                      static_cast<Ptr>(self.windowBrush_.get()),
+                      static_cast<Ptr>(self.hatchWindowBrush_.get())}) {
+      if (brush) {
+        fn(brush);
+      }
+    }
+  }
+
+  void forEachBuiltin(auto &&fn) { forEachBuiltinImpl(*this, fn); }
+  void forEachBuiltin(auto &&fn) const { forEachBuiltinImpl(*this, fn); }
+
+  SpawnBrush spawnBrush_;
+  FlagBrush pzBrush_{Domain::TileFlag::ProtectionZone, "PZ"};
+  FlagBrush noPvpBrush_{Domain::TileFlag::NoPvp, "NoPvP"};
+  FlagBrush noLogoutBrush_{Domain::TileFlag::NoLogout, "NoLogout"};
+  FlagBrush pvpZoneBrush_{Domain::TileFlag::PvpZone, "PvPZone"};
+  EraserBrush eraserBrush_;
+  HouseBrush houseBrush_;
+  HouseExitBrush houseExitBrush_;
+  WaypointBrush waypointBrush_;
+  TownTempleBrush townTempleBrush_;
+  ZoneBrush zoneBrush_;
+  OptionalBorderBrush optionalBorderBrush_;
+  std::unique_ptr<DoorBrush> normalDoorBrush_;
+  std::unique_ptr<DoorBrush> normalAltDoorBrush_;
+  std::unique_ptr<DoorBrush> lockedDoorBrush_;
+  std::unique_ptr<DoorBrush> questDoorBrush_;
+  std::unique_ptr<DoorBrush> magicDoorBrush_;
+  std::unique_ptr<DoorBrush> archwayBrush_;
+  std::unique_ptr<DoorBrush> windowBrush_;
+  std::unique_ptr<DoorBrush> hatchWindowBrush_;
+};
+
+} // namespace MapEditor::Brushes

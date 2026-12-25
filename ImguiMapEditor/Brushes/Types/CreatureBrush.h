@@ -18,6 +18,14 @@ namespace MapEditor::Brushes {
     // IBrush interface
     const std::string& getName() const override { return name_; }
     BrushType getType() const override { return BrushType::Creature; }
+    [[nodiscard]] BrushTraits getTraits() const override {
+      return {.actionFamily = BrushActionFamily::PointLike,
+              .singleTileHistory = true,
+              .supportsGeometricDrag = false,
+              .canSmear = true,
+              .previewKind = CanvasPreviewKind::Creature,
+              .requiresCanDrawGate = true};
+    }
     [[nodiscard]] bool oneSizeFitsAll() const override { return true; }
     bool hasCollection() const override { return hasCollection_; }
     void setCollection() override { hasCollection_ = true; }
@@ -33,14 +41,15 @@ namespace MapEditor::Brushes {
                         const Domain::Position& pos,
                         const Services::BrushSettingsService* settings) const;
 
-    void draw(Domain::ChunkedMap& map, Domain::Tile* tile, const DrawContext& ctx) override;
-    void undraw(Domain::ChunkedMap& map, Domain::Tile* tile) override;
+    bool draw(Domain::ChunkedMap& map, Domain::Tile* tile, const DrawContext& ctx) override;
+    bool undraw(Domain::ChunkedMap& map, Domain::Tile* tile) override;
 
     size_t getMaxVariation() const override { return 4; }
     void setVariation(size_t index) override { direction_ = static_cast<uint8_t>(index % 4); }
     [[nodiscard]] size_t getVariation() const override { return direction_; }
     [[nodiscard]] bool isNpc() const noexcept { return isNpc_; }
     [[nodiscard]] const Domain::Outfit& getOutfit() const noexcept { return outfit_; }
+    void setOutfit(const Domain::Outfit& outfit) noexcept { outfit_ = outfit; }
     void setSettingsService(Services::BrushSettingsService* settings) noexcept {
       settings_ = settings;
     }

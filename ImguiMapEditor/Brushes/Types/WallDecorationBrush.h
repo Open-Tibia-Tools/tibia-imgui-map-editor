@@ -10,13 +10,20 @@ public:
   using WallBrush::WallBrush;
 
   BrushType getType() const override { return BrushType::WallDecoration; }
+  [[nodiscard]] BrushTraits getTraits() const override {
+    return {.actionFamily = BrushActionFamily::WallLike,
+            .singleTileHistory = true,
+            .supportsGeometricDrag = false,
+            .canSmear = true,
+            .previewKind = CanvasPreviewKind::Autoborder};
+  }
   uint16_t getPreviewItemId() const override;
   bool applyToTile(Domain::Tile &tile, const DrawContext &ctx) const;
   bool removeFromTile(Domain::Tile &tile) const;
-  void draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool draw(Domain::ChunkedMap &map, Domain::Tile *tile,
             const DrawContext &ctx) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
-  void undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile) override;
+  bool undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
               const DrawContext &ctx) override;
 };
 

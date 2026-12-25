@@ -69,10 +69,10 @@ bool DoorBrush::canUndraw(const Domain::ChunkedMap &map,
   return findWallBrushWithDoor(tile) != nullptr;
 }
 
-void DoorBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool DoorBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   if (auto *wallBrush = findWallBrush(tile)) {
@@ -83,29 +83,35 @@ void DoorBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
         ctx.brushSettings && ctx.brushSettings->getLockDoors();
     const bool autoAssignDoorId =
         ctx.brushSettings ? ctx.brushSettings->getAutoAssignDoorId() : true;
-    wallBrush->applyDoor(map, *tile, doorType_, open,
-                         doorType_ == DoorType::Locked || lockedPref,
-                         InvalidBrushId, autoAssignDoorId);
+    return wallBrush->applyDoor(map, *tile, doorType_, open,
+                                doorType_ == DoorType::Locked || lockedPref,
+                                InvalidBrushId, autoAssignDoorId);
   }
+  return false;
 }
 
-void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, DrawContext{});
+bool DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, DrawContext{});
 }
 
-void DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool DoorBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                        const DrawContext &ctx) {
   if (!tile) {
-    return;
+    return false;
   }
 
   bool wasHateMe = false;
   if (auto *wallBrush = findWallBrushWithDoor(tile, &wasHateMe)) {
-    if (wallBrush->removeDoor(map, *tile) && wasHateMe &&
+    if (!wallBrush->removeDoor(map, *tile)) {
+      return false;
+    }
+    if (wasHateMe &&
         (!ctx.brushSettings || ctx.brushSettings->getAutoBorder())) {
       wallBrush->rebuildAround(map, tile->getPosition());
     }
+    return true;
   }
+  return false;
 }
 
 uint16_t DoorBrush::resolvePreviewItemId(const Domain::ChunkedMap &map,
@@ -185,13 +191,15 @@ WallBrush *DoorBrush::findWallBrushWithDoor(const Domain::Tile *tile,
   if (!tile) {
     return nullptr;
   }
-  const auto resolved =
-      resolveDoorTarget(const_cast<Domain::Tile *>(tile), &registry_, nullptr);
+  const auto resolved = resolveDoorTarget(tile, &registry_, nullptr);
   if (resolved.wallBrush && resolved.item && outWasHateMe) {
     *outWasHateMe = resolved.wallBrush->isWallHateMeItem(
         static_cast<uint16_t>(resolved.item->getServerId()));
   }
-  return resolved.wallBrush;
+  return resolved.wallBrush
+             ? dynamic_cast<WallBrush *>(
+                   registry_.getBrushById(registry_.getBrushId(resolved.wallBrush)))
+             : nullptr;
 }
 
 WallBrush *DoorBrush::findWallBrush(const Domain::Tile *tile) const {

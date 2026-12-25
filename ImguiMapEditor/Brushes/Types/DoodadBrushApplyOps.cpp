@@ -192,11 +192,11 @@ bool itemOwnerNeedsRedoBorders(const BrushRegistry &registry,
 
 } // namespace
 
-void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
-  undraw(map, tile, EraseOptions{}, true);
+bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  return undraw(map, tile, EraseOptions{}, true);
 }
 
-void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          const DrawContext &ctx) {
   const EraseOptions options{
       .matchingBrushOnly =
@@ -206,13 +206,13 @@ void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   };
   const bool autoBorder =
       !ctx.brushSettings || ctx.brushSettings->getAutoBorder();
-  undraw(map, tile, options, autoBorder);
+  return undraw(map, tile, options, autoBorder);
 }
 
-void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
                          EraseOptions options, bool autoBorder) {
   if (!tile) {
-    return;
+    return false;
   }
 
   const Domain::Position pos = tile->getPosition();
@@ -248,7 +248,7 @@ void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
       removedAny;
 
   if (!removedAny) {
-    return;
+    return false;
   }
 
   if (Domain::canPruneEmptyTile(map, *tile)) {
@@ -257,7 +257,7 @@ void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   map.markChanged();
 
   if (!needsRedo || !autoBorder) {
-    return;
+    return true;
   }
 
   const auto redoPositions = buildDoodadRedoBorderPositions(
@@ -265,6 +265,7 @@ void DoodadBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile,
   for (const auto &position : redoPositions) {
     rebuildBrushesAtPosition(map, registry_, position, nullptr);
   }
+  return true;
 }
 
 bool DoodadBrush::applyErasePlan(Domain::ChunkedMap &map, const ErasePlan &plan,
@@ -347,14 +348,14 @@ bool DoodadBrush::shouldEraseDoodadItem(const Domain::Item *item,
   return false;
 }
 
-void DoodadBrush::applyPlacementLayout(Domain::ChunkedMap &map,
+bool DoodadBrush::applyPlacementLayout(Domain::ChunkedMap &map,
                                        const Domain::Position &center,
                                        const DoodadLayout &layout,
                                        const DrawContext &ctx) const {
-  applyPlacementPlan(map, center, {.layout = layout}, ctx);
+  return applyPlacementPlan(map, center, {.layout = layout}, ctx);
 }
 
-void DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
+bool DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
                                      const Domain::Position &center,
                                      const PlacementPlan &plan,
                                      const DrawContext &ctx) const {
@@ -442,13 +443,14 @@ void DoodadBrush::applyPlacementPlan(Domain::ChunkedMap &map,
   }
 
   if (!redoBorders_ || !doAutoBorder) {
-    return;
+    return placedAny;
   }
 
   for (const auto &position :
        buildDoodadRedoBorderPositions(redoTouches, &map)) {
     rebuildBrushesAtPosition(map, registry_, position, ctx.rng);
   }
+  return placedAny;
 }
 
 } // namespace MapEditor::Brushes

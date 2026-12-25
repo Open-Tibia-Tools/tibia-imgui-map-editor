@@ -14,16 +14,16 @@ bool FlagBrush::canDraw(const Domain::ChunkedMap &map,
   return tile != nullptr && tile->hasGround();
 }
 
-void FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
+bool FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
                      const DrawContext &ctx) {
-  if (!tile || !tile->hasGround())
-    return;
-
-  if (tile->hasFlag(flag_) && tile->getZoneBrushId(flag_) == ctx.ownerBrushId) {
-    return;
+  if (!tile || !tile->hasGround()) {
+    return false;
   }
 
-  // Add the flag to this tile
+  if (tile->hasFlag(flag_) && tile->getZoneBrushId(flag_) == ctx.ownerBrushId) {
+    return false;
+  }
+
   tile->addFlag(flag_);
   tile->setZoneBrushId(flag_, ctx.ownerBrushId);
   map.markChanged();
@@ -31,13 +31,14 @@ void FlagBrush::draw(Domain::ChunkedMap &map, Domain::Tile *tile,
   spdlog::trace("[FlagBrush] Added {} flag to ({},{},{})", name_,
                 tile->getPosition().x, tile->getPosition().y,
                 tile->getPosition().z);
+  return true;
 }
 
-void FlagBrush::undraw(Domain::ChunkedMap& map, Domain::Tile* tile) {
-  if (!tile || !tile->hasFlag(flag_))
-    return;
+bool FlagBrush::undraw(Domain::ChunkedMap &map, Domain::Tile *tile) {
+  if (!tile || !tile->hasFlag(flag_)) {
+    return false;
+  }
 
-  // Remove the flag from this tile
   tile->removeFlag(flag_);
   tile->setZoneBrushId(flag_, InvalidBrushId);
   map.markChanged();
@@ -45,6 +46,7 @@ void FlagBrush::undraw(Domain::ChunkedMap& map, Domain::Tile* tile) {
   spdlog::trace("[FlagBrush] Removed {} flag from ({},{},{})", name_,
                 tile->getPosition().x, tile->getPosition().y,
                 tile->getPosition().z);
+  return true;
 }
 
 } // namespace MapEditor::Brushes
