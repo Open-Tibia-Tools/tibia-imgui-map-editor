@@ -1,6 +1,5 @@
 #include "UI/Windows/IngameBoxWindow.h"
 
-#include "Application/EditorSession.h"
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Animation/AnimationTicks.h"
@@ -448,8 +447,7 @@ void IngameBoxWindow::saveProfileToAppSettings(bool persist_now) {
     if (persist_now && on_persist_profile_) on_persist_profile_();
 }
 
-void IngameBoxWindow::saveState(AppLogic::EditorSession& session) {
-    auto& dst = session.getIngamePreviewState();
+void IngameBoxWindow::saveState(Domain::IngamePreviewState& dst) {
     dst.initialized = true;
     state_.is_open = is_open_;
     dst.is_open = is_open_;
@@ -462,8 +460,7 @@ void IngameBoxWindow::saveState(AppLogic::EditorSession& session) {
     saveProfileToAppSettings(false);
 }
 
-void IngameBoxWindow::restoreState(const AppLogic::EditorSession& session) {
-    const auto& src = session.getIngamePreviewState();
+void IngameBoxWindow::restoreState(const Domain::IngamePreviewState& src) {
     state_ = src.initialized ? src.game_state : Domain::GamePreviewState{};
     applyPersistedProfile();
     state_.viewport = Domain::sanitizeViewportConfig(state_.viewport);

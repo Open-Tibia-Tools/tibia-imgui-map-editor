@@ -20,8 +20,8 @@ class SpriteManager;
 class TechnicalItemRegistry;
 }
 
-namespace AppLogic {
-class EditorSession;
+namespace Core {
+class IEditorSessionView;
 }
 
 namespace UI {
@@ -44,11 +44,11 @@ class ItemsListRenderer {
 public:
   ItemsListRenderer(Domain::ChunkedMap *map,
                     Services::SpriteManager *spriteManager,
-                    AppLogic::EditorSession *session);
+                    Core::IEditorSessionView *session);
 
   void setContext(Domain::ChunkedMap *map,
                   Services::SpriteManager *spriteManager,
-                  AppLogic::EditorSession *session);
+                  Core::IEditorSessionView *session);
   void setTechnicalItemContext(
       const Services::ClientDataService *clientData,
       const Services::TechnicalItemRegistry *techItems);
@@ -76,7 +76,7 @@ public:
 private:
   Domain::ChunkedMap *map_ = nullptr;
   Services::SpriteManager *sprite_manager_ = nullptr;
-  AppLogic::EditorSession *session_ = nullptr;
+  Core::IEditorSessionView *session_ = nullptr;
   const Services::ClientDataService *client_data_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
 

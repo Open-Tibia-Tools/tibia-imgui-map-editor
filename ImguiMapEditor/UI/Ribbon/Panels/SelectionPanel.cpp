@@ -1,7 +1,9 @@
 #include "SelectionPanel.h"
-#include "Application/MapTabManager.h"
+#include "Core/IActiveSessionProvider.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/SelectionMode.h"
 #include "IconsFontAwesome6.h"
+#include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include <format>
@@ -13,15 +15,17 @@ namespace UI {
 namespace Ribbon {
 
 SelectionPanel::SelectionPanel(Domain::SelectionSettings &selection_settings,
-                               AppLogic::MapTabManager *tab_manager,
+                               Core::IActiveSessionProvider *session_provider,
                                const Services::ViewSettings *view_settings)
-    : selection_settings_(selection_settings), tab_manager_(tab_manager),
-      view_settings_(view_settings) {}
+    : selection_settings_(selection_settings),
+      session_provider_(session_provider), view_settings_(view_settings) {}
 
 void SelectionPanel::Render() {
-  bool has_session = tab_manager_ && tab_manager_->getActiveSession();
-  bool has_selection =
-      has_session && !tab_manager_->getActiveSession()->getSelectionService().isEmpty();
+  auto *active_session = session_provider_
+                             ? session_provider_->getActiveSessionView()
+                             : nullptr;
+  const bool has_selection =
+      active_session && !active_session->getSelectionService().isEmpty();
 
   // Selection Type: Smart vs Pixel Perfect (Radio behavior)
   bool is_smart = !selection_settings_.use_pixel_perfect;
@@ -108,14 +112,14 @@ void SelectionPanel::Render() {
   // Clear Selection with count
   std::string clear_label = " Clear";
   if (has_selection) {
-    size_t count = tab_manager_->getActiveSession()->getSelectionService().size();
+    const size_t count = active_session->getSelectionService().size();
     clear_label = std::format(" Clear ({})", count);
   }
 
   Utils::RenderButton(ICON_FA_XMARK, clear_label.c_str(), has_selection,
                       "Clear Selection (Esc)", nullptr, [this]() {
-                        if (auto *session = tab_manager_
-                                                ? tab_manager_->getActiveSession()
+                        if (auto *session = session_provider_
+                                                ? session_provider_->getActiveSessionView()
                                                 : nullptr) {
                           session->clearSelection();
                         }

@@ -11,6 +11,7 @@
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/ZoneOverlay.h"
+#include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/ViewSettings.h"
 #include <cstdint>
 #include <filesystem>
@@ -25,15 +26,15 @@ class RenderState;
 struct AnimationTicks;
 class ISelectionDataProvider;
 } // namespace Rendering
-namespace AppLogic {
-class EditorSession;
+namespace Controllers {
 class MapInputController;
-} // namespace AppLogic
+} // namespace Controllers
 namespace Brushes {
 class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
+class IEditorSessionView;
 class INotificationSink;
 } // namespace Core
 namespace Services {
@@ -101,8 +102,8 @@ public:
   void setViewSettings(Services::ViewSettings &settings) {
     view_settings_ = &settings;
   }
-  void setEditorSession(AppLogic::EditorSession *session);
-  AppLogic::EditorSession *getEditorSession() const { return session_; }
+  void setEditorSession(Core::IEditorSessionView *session);
+  Core::IEditorSessionView *getEditorSession() const { return session_; }
   void resetInputState();
   [[nodiscard]] bool hasActiveInteraction() const noexcept {
     return input_.hasActiveInteraction();
@@ -112,7 +113,7 @@ public:
     input_.syncToolShortcuts(session_, selection_settings_, is_hovered,
                              is_focused, any_popup_open);
   }
-  void setInputController(AppLogic::MapInputController *controller) {
+  void setInputController(Controllers::MapInputController *controller) {
     input_controller_ = controller;
   }
   void setTechnicalItemRegistry(
@@ -210,8 +211,9 @@ private:
 
   // Dependencies (non-owning)
   Services::ViewSettings *view_settings_ = nullptr;
-  AppLogic::EditorSession *session_ = nullptr;
-  AppLogic::MapInputController *input_controller_ = nullptr;
+  Core::IEditorSessionView *session_ = nullptr;
+  Controllers::MapInputController *input_controller_ = nullptr;
+  Rendering::SelectionDataProviderAdapter selection_adapter_;
   Domain::SelectionSettings *selection_settings_ = nullptr;
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;

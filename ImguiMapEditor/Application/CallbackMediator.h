@@ -23,11 +23,14 @@ namespace AppLogic {
 class MapTabManager;
 class MapOperationHandler;
 class HotkeyController;
-class MapInputController;
 class EditorSession;
 class MapSearchService;
 class SearchController;
 } // namespace AppLogic
+
+namespace Controllers {
+class MapInputController;
+} // namespace Controllers
 
 namespace Core {
 class ICanvasModeService;
@@ -133,7 +136,7 @@ public:
 
     // Controllers
     AppLogic::HotkeyController *hotkey = nullptr;
-    AppLogic::MapInputController *input_controller = nullptr;
+    Controllers::MapInputController *input_controller = nullptr;
     AppLogic::MapOperationHandler *map_operations = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     Core::ICanvasModeService *mode_coordinator = nullptr;

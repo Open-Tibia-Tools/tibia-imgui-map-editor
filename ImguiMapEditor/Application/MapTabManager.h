@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/IActiveSessionProvider.h"
 #include "Services/ClipboardService.h"
 #include "Domain/CopyBuffer.h"
 #include "EditorSession.h"
@@ -22,10 +23,10 @@ namespace MapEditor::AppLogic {
  * Manages multiple editor sessions (tabs).
  * Owns the shared CopyBuffer for cross-tab clipboard operations.
  */
-class MapTabManager {
+class MapTabManager : public Core::IActiveSessionProvider {
 public:
   MapTabManager();
-  ~MapTabManager();
+  ~MapTabManager() override;
 
   // Set client data service for session creation
   void setClientData(Services::ClientDataService *client_data) {
@@ -84,6 +85,20 @@ public:
   EditorSession *getActiveSession();
   const EditorSession *getActiveSession() const;
 
+  // Core::IActiveSessionProvider interface
+  Core::IEditorSessionView *getActiveSessionView() override {
+    return getActiveSession();
+  }
+  const Core::IEditorSessionView *getActiveSessionView() const override {
+    return getActiveSession();
+  }
+  Services::ClipboardService *getClipboardService() override {
+    return &clipboard_;
+  }
+  const Services::ClipboardService *getClipboardService() const override {
+    return &clipboard_;
+  }
+
   // Tab queries
   int getTabCount() const { return static_cast<int>(sessions_.size()); }
   EditorSession *getSession(int index);
@@ -91,8 +106,8 @@ public:
   bool hasUnsavedChanges() const;
 
   // Clipboard (shared across all tabs)
-  ClipboardService &getClipboard() { return clipboard_; }
-  const ClipboardService &getClipboard() const { return clipboard_; }
+  Services::ClipboardService &getClipboard() { return clipboard_; }
+  const Services::ClipboardService &getClipboard() const { return clipboard_; }
   Domain::CopyBuffer &getCopyBuffer() { return copybuffer_; }
 
   // Unnamed map counter (monotonic, never reuses, resets on app restart)
@@ -122,7 +137,7 @@ private:
   int active_index_ = -1;
 
   Domain::CopyBuffer copybuffer_; // Shared across all tabs
-  ClipboardService clipboard_;
+  Services::ClipboardService clipboard_;
   TabChangedCallback on_tab_changed_;
   SessionModifiedCallback on_session_modified_;
   SessionTilesMutatedCallback on_session_tiles_mutated_;

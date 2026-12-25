@@ -40,11 +40,9 @@ class SessionWiringService;
 
 namespace AppLogic {
 class HotkeyController;
-class MapInputController;
 class MapOperationHandler;
 class SearchController;
 class SessionLifecycleManager;
-class ClipboardService;
 } // namespace AppLogic
 
 namespace Core {

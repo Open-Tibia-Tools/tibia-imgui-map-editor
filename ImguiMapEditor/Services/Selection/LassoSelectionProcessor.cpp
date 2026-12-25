@@ -1,9 +1,10 @@
-#include "LassoSelectionProcessor.h"
-#include "Application/EditorSession.h"
-#include "Application/Selection/FloorScopeHelper.h"
+#include "Services/Selection/LassoSelectionProcessor.h"
+
 #include "Core/Config.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -11,7 +12,7 @@
 #include <cmath>
 #include <vector>
 
-namespace MapEditor::Application::Selection {
+namespace MapEditor::Services::Selection {
 
 namespace {
 
@@ -212,7 +213,6 @@ bool LassoSelectionProcessor::doesTileIntersectPolygon(
   for (size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
     const glm::vec2 &p0 = polygon[j];
     const glm::vec2 &p1 = polygon[i];
-    // Quick segment AABB reject
     if (std::max(p0.x, p1.x) < min_x || std::min(p0.x, p1.x) > max_x ||
         std::max(p0.y, p1.y) < min_y || std::min(p0.y, p1.y) > max_y) {
       continue;
@@ -228,22 +228,35 @@ bool LassoSelectionProcessor::doesTileIntersectPolygon(
 }
 
 void LassoSelectionProcessor::process(
-    AppLogic::EditorSession *session,
+    Core::IEditorSessionView *session,
+    const Domain::ICoordinateTransformer &camera,
+    const Domain::SelectionSettings *selection_settings,
+    std::span<const glm::vec2> polygon_points, SelectionMode mode,
+    const Services::ViewSettings *view_settings,
+    const Services::ClientDataService *client_data) {
+  if (!session || !session->getMap()) {
+    return;
+  }
+  const Services::ViewSettings *effective_view =
+      view_settings ? view_settings : session->getViewSettings();
+  const Services::ClientDataService *effective_client =
+      client_data ? client_data : session->getClientData();
+  process(session->getMap(), session->getSelectionService(), camera,
+          selection_settings, polygon_points, mode, effective_view,
+          effective_client);
+}
+
+void LassoSelectionProcessor::process(
+    Domain::ChunkedMap *map, SelectionService &selection_service,
     const Domain::ICoordinateTransformer &camera,
     const Domain::SelectionSettings *selection_settings,
     std::span<const glm::vec2> polygon_points, SelectionMode mode,
     const Services::ViewSettings *view_settings,
     const Services::ClientDataService * /*client_data*/) {
-  if (!session || !session->getMap() || polygon_points.size() < 3) {
+  if (!map || polygon_points.size() < 3) {
     return;
   }
 
-  Domain::ChunkedMap *map = session->getMap();
-  auto &selection_service = session->getSelectionService();
-  const Services::ViewSettings *effective_view =
-      view_settings ? view_settings : session->getViewSettings();
-
-  // Compute screen-space polygon bounding box
   float min_sx = polygon_points[0].x;
   float max_sx = polygon_points[0].x;
   float min_sy = polygon_points[0].y;
@@ -269,18 +282,18 @@ void LassoSelectionProcessor::process(
   const bool compensated =
       selection_settings ? selection_settings->compensated : true;
   const bool show_all_floors =
-      effective_view ? effective_view->show_all_floors : true;
+      view_settings ? view_settings->show_all_floors : true;
   const Core::FloorVisibilityMode vis_mode =
-      effective_view ? effective_view->floor_visibility_mode
-                     : Core::FloorVisibilityMode::ClientVisible;
+      view_settings ? view_settings->floor_visibility_mode
+                    : Core::FloorVisibilityMode::ClientVisible;
 
   const auto floor_range =
-      AppLogic::getFloorRange(scope, current_floor, show_all_floors, vis_mode);
-  const auto filter = AppLogic::buildSelectionFilter(effective_view);
+      getFloorRange(scope, current_floor, show_all_floors, vis_mode);
+  const auto filter = buildSelectionFilter(view_settings);
   const float tile_size_screen =
       camera.getZoom() * Config::Rendering::TILE_SIZE;
 
-  Services::Selection::SelectionService::BatchScope batch(selection_service);
+  SelectionService::BatchScope batch(selection_service);
   if (mode == SelectionMode::Replace) {
     selection_service.clear();
   }
@@ -290,7 +303,7 @@ void LassoSelectionProcessor::process(
 
   for (int16_t z = floor_range.start_z; z >= floor_range.end_z; --z) {
     const int32_t shift =
-        AppLogic::getCompensatedFloorShift(current_floor, z, scope, compensated);
+        getCompensatedFloorShift(current_floor, z, scope, compensated);
     const int32_t edge_pad =
         (current_floor < Config::Map::GROUND_LAYER && shift < 0) ? -shift : 0;
     const int32_t f_min_x = b_min_x + shift;
@@ -313,8 +326,6 @@ void LassoSelectionProcessor::process(
     const int32_t grid_w = use_hit_mask ? static_cast<int32_t>(span_w) : 0;
     const int32_t grid_h = use_hit_mask ? static_cast<int32_t>(span_h) : 0;
 
-    // Build an O(Area + V) tile hit mask when bounded; fall back to exact
-    // per-tile polygon tests on huge zoomed-out viewports to avoid OOM/overflow.
     std::vector<uint8_t> hit_mask;
     if (use_hit_mask) {
       rasterizeLassoHitMask(polygon_points, base_origin, grid_w, grid_h,
@@ -376,4 +387,4 @@ void LassoSelectionProcessor::process(
   }
 }
 
-} // namespace MapEditor::Application::Selection
+} // namespace MapEditor::Services::Selection

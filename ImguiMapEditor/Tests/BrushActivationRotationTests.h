@@ -118,7 +118,7 @@ inline void runAll() {
 
   Domain::SelectionSettings selSettings;
   selSettings.use_pixel_perfect = false;
-  AppLogic::MapInputController inputCtrl(selSettings, &cd);
+  Controllers::MapInputController inputCtrl(selSettings, &cd);
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&modeCoord);
 

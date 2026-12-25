@@ -34,7 +34,6 @@ namespace UI {
 class MapPanel;
 }
 namespace AppLogic {
-class MapInputController;
 class MapConversionHandler;
 } // namespace AppLogic
 

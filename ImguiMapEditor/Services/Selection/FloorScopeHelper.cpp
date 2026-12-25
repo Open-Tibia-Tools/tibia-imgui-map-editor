@@ -1,10 +1,11 @@
-#include "FloorScopeHelper.h"
+#include "Services/Selection/FloorScopeHelper.h"
+
 #include "Core/Config.h"
+#include "Core/FloorIterator.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
-#include "Rendering/Visibility/FloorIterator.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
@@ -12,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Services::Selection {
 
 using namespace Domain::Selection;
 
@@ -40,7 +41,7 @@ FloorRange getFloorRange(Domain::SelectionFloorScope scope,
     return {Config::Map::MAX_FLOOR, clamped};
 
   case Domain::SelectionFloorScope::VisibleFloors: {
-    const auto visible = Rendering::FloorIterator::calculateRangeWithToggle(
+    const auto visible = Core::FloorIterator::calculateRangeWithToggle(
         clamped, show_all_floors, vis_mode);
     return {static_cast<int16_t>(visible.start_z),
             static_cast<int16_t>(visible.end_z)};
@@ -64,9 +65,10 @@ int32_t getCompensatedFloorShift(int16_t current_floor, int16_t target_floor,
   return static_cast<int32_t>(current_floor - clamped_target);
 }
 
-std::optional<Domain::Position> findSelectedLowerFloorTile(
-    const Services::Selection::SelectionService &selection_service,
-    const Domain::Position &pos, const Services::ViewSettings *view_settings) {
+std::optional<Domain::Position>
+findSelectedLowerFloorTile(const SelectionService &selection_service,
+                           const Domain::Position &pos,
+                           const Services::ViewSettings *view_settings) {
   if (selection_service.isEmpty() || !view_settings ||
       !view_settings->show_all_floors) {
     return std::nullopt;
@@ -74,13 +76,13 @@ std::optional<Domain::Position> findSelectedLowerFloorTile(
 
   const int16_t active_floor = std::clamp(pos.z, Config::Map::MIN_FLOOR,
                                           Config::Map::MAX_FLOOR);
-  const auto vis = Rendering::FloorIterator::calculateRangeWithToggle(
+  const auto vis = Core::FloorIterator::calculateRangeWithToggle(
       active_floor, true, view_settings->floor_visibility_mode);
   const float base_off =
-      Rendering::FloorIterator::getFloorOffset(active_floor, active_floor);
+      Core::FloorIterator::getFloorOffset(active_floor, active_floor);
   for (int16_t z = static_cast<int16_t>(active_floor + 1);
        z <= static_cast<int16_t>(vis.start_z); ++z) {
-    const float z_off = Rendering::FloorIterator::getFloorOffset(active_floor, z);
+    const float z_off = Core::FloorIterator::getFloorOffset(active_floor, z);
     const int32_t shift = static_cast<int32_t>(
         std::lround((z_off - base_off) / Config::Rendering::TILE_SIZE));
     const Domain::Position lower{pos.x + shift, pos.y + shift, z};
@@ -93,9 +95,8 @@ std::optional<Domain::Position> findSelectedLowerFloorTile(
 
 bool hasSelectionInTileStack(
     const Domain::ChunkedMap * /*map*/,
-    const Services::Selection::SelectionService &selection_service,
-    const Domain::Position &pos, Domain::SelectionFloorScope scope,
-    bool compensated, bool show_all_floors,
+    const SelectionService &selection_service, const Domain::Position &pos,
+    Domain::SelectionFloorScope scope, bool compensated, bool show_all_floors,
     const Services::ClientDataService * /*client_data*/,
     Core::FloorVisibilityMode vis_mode) {
   const FloorRange range =
@@ -113,8 +114,7 @@ bool hasSelectionInTileStack(
 }
 
 void selectTileStackAcrossFloors(
-    Domain::ChunkedMap *map,
-    Services::Selection::SelectionService &selection_service,
+    Domain::ChunkedMap *map, SelectionService &selection_service,
     const Domain::Position &pos, Domain::SelectionFloorScope scope,
     SelectionOperationMode mode, bool compensated, bool show_all_floors,
     const Services::ViewSettings *view_settings,
@@ -124,7 +124,7 @@ void selectTileStackAcrossFloors(
     return;
   }
 
-  Services::Selection::SelectionService::BatchScope batch(selection_service);
+  SelectionService::BatchScope batch(selection_service);
   if (mode == SelectionOperationMode::Replace) {
     selection_service.clear();
   }
@@ -147,8 +147,8 @@ void selectTileStackAcrossFloors(
 }
 
 void selectBoxRegion(Domain::ChunkedMap *map,
-                     Services::Selection::SelectionService &selection_service,
-                     int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y,
+                     SelectionService &selection_service, int32_t min_x,
+                     int32_t min_y, int32_t max_x, int32_t max_y,
                      int16_t current_floor,
                      const Domain::SelectionSettings *selection_settings,
                      SelectionOperationMode mode,
@@ -180,7 +180,7 @@ void selectBoxRegion(Domain::ChunkedMap *map,
       getFloorRange(scope, current_floor, show_all_floors, vis_mode);
   const SelectionFilter filter = buildSelectionFilter(view_settings);
 
-  Services::Selection::SelectionService::BatchScope batch(selection_service);
+  SelectionService::BatchScope batch(selection_service);
   if (mode == SelectionOperationMode::Replace) {
     selection_service.clear();
   }
@@ -230,4 +230,4 @@ void selectBoxRegion(Domain::ChunkedMap *map,
   }
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Services::Selection

@@ -1,5 +1,5 @@
 #include "ItemsListRenderer.h"
-#include "Application/EditorSession.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -18,12 +18,12 @@ namespace MapEditor::UI::BrowseTile {
 
 ItemsListRenderer::ItemsListRenderer(Domain::ChunkedMap *map,
                                      Services::SpriteManager *spriteManager,
-                                     AppLogic::EditorSession *session)
+                                     Core::IEditorSessionView *session)
     : map_(map), sprite_manager_(spriteManager), session_(session) {}
 
 void ItemsListRenderer::setContext(Domain::ChunkedMap *map,
                                    Services::SpriteManager *spriteManager,
-                                   AppLogic::EditorSession *session) {
+                                   Core::IEditorSessionView *session) {
   map_ = map;
   sprite_manager_ = spriteManager;
   session_ = session;

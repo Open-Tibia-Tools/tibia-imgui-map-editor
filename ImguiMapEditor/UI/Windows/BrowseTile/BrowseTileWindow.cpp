@@ -1,6 +1,6 @@
 #include "BrowseTileWindow.h"
 
-#include "Application/EditorSession.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -41,7 +41,7 @@ void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
   ensureRenderersInitialized();
 }
 
-void BrowseTileWindow::setSession(AppLogic::EditorSession *session) {
+void BrowseTileWindow::setSession(Core::IEditorSessionView *session) {
   session_ = session;
   ensureRenderersInitialized();
 }
@@ -59,11 +59,11 @@ void BrowseTileWindow::setTechnicalItemRegistry(
   }
 }
 
-void BrowseTileWindow::saveState(AppLogic::EditorSession &session) {
+void BrowseTileWindow::saveState(Core::IEditorSessionView &session) {
   session.getBrowseTileState().is_open = visible_;
 }
 
-void BrowseTileWindow::restoreState(const AppLogic::EditorSession &session) {
+void BrowseTileWindow::restoreState(const Core::IEditorSessionView &session) {
   visible_ = session.getBrowseTileState().is_open;
 }
 

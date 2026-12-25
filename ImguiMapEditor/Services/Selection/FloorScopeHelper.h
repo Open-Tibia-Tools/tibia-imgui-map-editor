@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionFilter.h"
@@ -17,11 +18,8 @@ namespace Services {
 class ClientDataService;
 struct ViewSettings;
 namespace Selection {
-class SelectionService;
-}
-} // namespace Services
 
-namespace AppLogic {
+class SelectionService;
 
 /**
  * Operation mode for region, stack, and lasso selection actions.
@@ -53,7 +51,7 @@ buildSelectionFilter(const Services::ViewSettings *view_settings) noexcept;
  * FloorVisibilityMode (1:1 REDUX ComputeSelectionFloorScope):
  * - CurrentFloor: only z = current_floor
  * - AllFloors: z = 15 down to z = current_floor
- * - VisibleFloors: delegates to Rendering::FloorIterator::calculateRangeWithToggle
+ * - VisibleFloors: delegates to Core::FloorIterator::calculateRangeWithToggle
  */
 [[nodiscard]] FloorRange getFloorRange(
     Domain::SelectionFloorScope scope, int16_t current_floor,
@@ -79,20 +77,19 @@ getCompensatedFloorShift(int16_t current_floor, int16_t target_floor,
 /**
  * 1:1 REDUX FindSelectedTileUnderCursor parity:
  * When show_all_floors is enabled and there is an active selection, searches
- * visible lower floors aligned via FloorIterator::getFloorOffset for an
+ * visible lower floors aligned via Core::FloorIterator::getFloorOffset for an
  * already-selected tile beneath pos (used for drag-start and right-click).
  */
 [[nodiscard]] std::optional<Domain::Position> findSelectedLowerFloorTile(
-    const Services::Selection::SelectionService &selection_service,
-    const Domain::Position &pos, const Services::ViewSettings *view_settings);
+    const SelectionService &selection_service, const Domain::Position &pos,
+    const Services::ViewSettings *view_settings);
 
 /**
  * Returns true if any tile in the floor scope stack at pos currently has at
  * least one selected entity.
  */
 [[nodiscard]] bool hasSelectionInTileStack(
-    const Domain::ChunkedMap *map,
-    const Services::Selection::SelectionService &selection_service,
+    const Domain::ChunkedMap *map, const SelectionService &selection_service,
     const Domain::Position &pos, Domain::SelectionFloorScope scope,
     bool compensated = true, bool show_all_floors = true,
     const Services::ClientDataService *client_data = nullptr,
@@ -104,8 +101,7 @@ getCompensatedFloorShift(int16_t current_floor, int16_t target_floor,
  * Wrapped in a single SelectionService::BatchScope.
  */
 void selectTileStackAcrossFloors(
-    Domain::ChunkedMap *map,
-    Services::Selection::SelectionService &selection_service,
+    Domain::ChunkedMap *map, SelectionService &selection_service,
     const Domain::Position &pos, Domain::SelectionFloorScope scope,
     SelectionOperationMode mode, bool compensated = true,
     bool show_all_floors = true,
@@ -121,13 +117,14 @@ void selectTileStackAcrossFloors(
  * ViewSettings visibility filters (no roof cover skipping, matching REDUX).
  */
 void selectBoxRegion(Domain::ChunkedMap *map,
-                     Services::Selection::SelectionService &selection_service,
-                     int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y,
+                     SelectionService &selection_service, int32_t min_x,
+                     int32_t min_y, int32_t max_x, int32_t max_y,
                      int16_t current_floor,
                      const Domain::SelectionSettings *selection_settings,
                      SelectionOperationMode mode,
                      const Services::ViewSettings *view_settings = nullptr,
                      const Services::ClientDataService *client_data = nullptr);
 
-} // namespace AppLogic
+} // namespace Selection
+} // namespace Services
 } // namespace MapEditor

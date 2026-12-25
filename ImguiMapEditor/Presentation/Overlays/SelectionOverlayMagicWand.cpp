@@ -1,6 +1,4 @@
 #include "SelectionOverlay.h"
-#include "Application/Selection/BucketRegionPreview.h"
-#include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/SpriteContourBuilder.h"
 #include "Core/Config.h"
 #include <algorithm>
@@ -26,11 +24,11 @@ glm::vec4 imColToVec4(ImU32 c) noexcept {
           static_cast<float>((c >> IM_COL32_A_SHIFT) & 0xFFu) / 255.0f};
 }
 
-void drawSilhouetteSegments(ImDrawList *draw_list, const glm::vec2 &origin,
-                            float zoom,
-                            const std::vector<AppLogic::ContourSegment> &segs,
-                            ImU32 color, float thickness, bool snap_round,
-                            float vp_x0, float vp_y0, float vp_x1, float vp_y1) {
+void drawSilhouetteSegments(
+    ImDrawList *draw_list, const glm::vec2 &origin, float zoom,
+    const std::vector<Services::Selection::ContourSegment> &segs, ImU32 color,
+    float thickness, bool snap_round, float vp_x0, float vp_y0, float vp_x1,
+    float vp_y1) {
   for (const auto &seg : segs) {
     const float x0 = origin.x + seg.x0 * zoom;
     const float y0 = origin.y + seg.y0 * zoom;
@@ -49,12 +47,12 @@ void drawSilhouetteSegments(ImDrawList *draw_list, const glm::vec2 &origin,
 
 void renderSilhouettePreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::MagicWandPreview &preview, float zoom,
+    const Services::Selection::MagicWandPreview &preview, float zoom,
     const glm::vec2 &vp_pos, float vp_max_x, float vp_max_y,
     ImU32 outline_color, ImU32 halo_col, float halo_thickness,
     float core_thickness, bool snap_round, ImU32 hatch_color,
     float hatch_thickness) {
-  auto isVisible = [&](const AppLogic::MagicWandEntitySilhouette &sil,
+  auto isVisible = [&](const Services::Selection::MagicWandEntitySilhouette &sil,
                        const glm::vec2 &origin) noexcept {
     const float sx0 = origin.x + sil.min_local_px.x * zoom;
     const float sy0 = origin.y + sil.min_local_px.y * zoom;
@@ -130,9 +128,10 @@ void SelectionOverlay::silhouetteCallback(const ImDrawList *,
 
 void SelectionOverlay::emitUnifiedMaskGpu(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::UnifiedMaskData &m, float zoom, ImU32 outline_color,
-    ImU32 halo_col, float halo_thickness, float core_thickness,
-    ImU32 hatch_color, float hatch_thickness, ImU32 wash_color) {
+    const Services::Selection::UnifiedMaskData &m, float zoom,
+    ImU32 outline_color, ImU32 halo_col, float halo_thickness,
+    float core_thickness, ImU32 hatch_color, float hatch_thickness,
+    ImU32 wash_color) {
   if (m.revision == 0u || m.revision != last_mask_rev_ ||
       m.origin != last_mask_origin_ || m.min_x != last_mask_min_x_ ||
       m.min_y != last_mask_min_y_ || m.step != last_mask_step_ ||
@@ -330,8 +329,8 @@ void SelectionOverlay::drawTileSpanFallback(
 
 void SelectionOverlay::renderMagicWandPreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::MagicWandPreview &preview, const glm::vec2 &mouse_screen,
-    ImU32 outline_color, ImU32 hatch_color) {
+    const Services::Selection::MagicWandPreview &preview,
+    const glm::vec2 &mouse_screen, ImU32 outline_color, ImU32 hatch_color) {
   if (!draw_list || !preview.valid || preview.tiles.empty()) return;
   const float zoom = camera.getZoom();
   if (Config::Rendering::TILE_SIZE * zoom <= 0.0f) return;
@@ -401,7 +400,7 @@ void SelectionOverlay::renderMagicWandPreview(
 
 void SelectionOverlay::renderBucketPreview(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::BucketPreviewData &preview, ImU32 outline_color,
+    const Services::Selection::BucketPreviewData &preview, ImU32 outline_color,
     ImU32 hatch_color, ImU32 wash_color, bool draw_outline) {
   if (!draw_list || !preview.valid) return;
   const float zoom = camera.getZoom();
@@ -445,7 +444,7 @@ void SelectionOverlay::renderBucketPreview(
         int run_x = -1;
         for (int x = 0; x <= m.width; ++x) {
           const bool vis = (x < m.width) &&
-              ((m.at(x, y) & AppLogic::UnifiedMaskData::kBitVisible) != 0u);
+              ((m.at(x, y) & Services::Selection::UnifiedMaskData::kBitVisible) != 0u);
           if (vis && run_x < 0) {
             run_x = x;
           } else if (!vis && run_x >= 0) {

@@ -198,7 +198,7 @@ void testBrushDisplayIdentity() {
 
 void testClickFallthroughRegression() {
   Domain::SelectionSettings selSettings;
-  AppLogic::MapInputController input(selSettings, nullptr);
+  Controllers::MapInputController input(selSettings, nullptr);
   auto map = std::make_unique<Domain::ChunkedMap>();
   map->setSize(64, 64);
   const Domain::Position pos{10, 10, 7};

@@ -14,6 +14,7 @@ void testTileFlagsAndZoneIdsTransfer() {
   using MapEditor::Domain::Item;
   using MapEditor::Domain::Position;
   using MapEditor::Domain::TileFlag;
+  using MapEditor::Services::ClipboardService;
   using MapEditor::Services::MapEditingService;
   using MapEditor::Services::Selection::SelectionService;
 
@@ -161,6 +162,7 @@ void testBorderSelectionIsolationAndDragParity() {
   using MapEditor::Domain::Position;
   using MapEditor::Domain::SelectionSettings;
   using MapEditor::Services::ClientDataService;
+  using MapEditor::Services::ClipboardService;
 
   ClientDataService cd;
   ItemDefinition groundDef;
@@ -222,7 +224,7 @@ void testBorderSelectionIsolationAndDragParity() {
   settings.borderize_drag = true;
   settings.borderize_paste = true;
   session.setSelectionSettings(&settings);
-  MapInputController input(settings, &cd);
+  MapEditor::Controllers::MapInputController input(settings, &cd);
   input.setBrushSystem(&bs);
 
   // 1a. Standard selection + border_is_ground=true: clicking border tile selects ground + border;

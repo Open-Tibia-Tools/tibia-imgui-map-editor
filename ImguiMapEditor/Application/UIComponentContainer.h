@@ -9,12 +9,16 @@
 namespace MapEditor {
 namespace AppLogic {
 class HotkeyController;
-class MapInputController;
-class ClipboardService;
 class SearchController;
 class MapOperationHandler;
 class StartupController;
 } // namespace AppLogic
+namespace Controllers {
+class MapInputController;
+}
+namespace Services {
+class ClipboardService;
+}
 namespace UI {
 class StartupDialog;
 class MapPanel;
@@ -50,8 +54,8 @@ struct UIComponentContainer {
   std::unique_ptr<UI::MapPanel> map_panel;
   std::unique_ptr<AppLogic::HotkeyController> hotkey_controller;
   std::unique_ptr<Presentation::MenuBar> menu_bar;
-  std::unique_ptr<AppLogic::MapInputController> input_controller;
-  std::unique_ptr<AppLogic::ClipboardService> clipboard_service;
+  std::unique_ptr<Controllers::MapInputController> input_controller;
+  std::unique_ptr<Services::ClipboardService> clipboard_service;
   std::unique_ptr<AppLogic::MapOperationHandler> map_operations;
   std::unique_ptr<AppLogic::StartupController> startup_controller;
   std::unique_ptr<UI::Ribbon::RibbonController> ribbon_controller;

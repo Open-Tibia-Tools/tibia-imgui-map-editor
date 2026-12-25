@@ -90,7 +90,7 @@
       MapEditor::AppLogic::EditorSession contextSession(
           std::move(contextDocument), 1);
       MapEditor::Domain::SelectionSettings selectionSettings;
-      MapEditor::AppLogic::MapInputController inputController(
+      MapEditor::Controllers::MapInputController inputController(
           selectionSettings, nullptr);
       MapEditor::Domain::History::HistoryManager contextHistory;
       MapEditor::Brushes::BrushController contextBrushController;

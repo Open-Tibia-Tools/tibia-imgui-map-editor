@@ -13,35 +13,46 @@ namespace Rendering {
 
 namespace {
 
-const char *modeBadgeLabel(AppLogic::SelectionOperationMode mode) noexcept {
+const char *
+modeBadgeLabel(Services::Selection::SelectionOperationMode mode) noexcept {
   switch (mode) {
-  case AppLogic::SelectionOperationMode::Add: return "[Add]";
-  case AppLogic::SelectionOperationMode::Subtract: return "[Subtract]";
+  case Services::Selection::SelectionOperationMode::Add: return "[Add]";
+  case Services::Selection::SelectionOperationMode::Subtract: return "[Subtract]";
   default: return "[Replace]";
   }
 }
 
-const char *lassoBadgeLabel(AppLogic::SelectionOperationMode mode) noexcept {
+const char *
+lassoBadgeLabel(Services::Selection::SelectionOperationMode mode) noexcept {
   switch (mode) {
-  case AppLogic::SelectionOperationMode::Add: return "Lasso [Add] - Release Alt to apply";
-  case AppLogic::SelectionOperationMode::Subtract: return "Lasso [Sub] - Release Alt to apply";
-  default: return "Lasso [Replace] - Release Alt to apply";
+  case Services::Selection::SelectionOperationMode::Add:
+    return "Lasso [Add] - Release Alt to apply";
+  case Services::Selection::SelectionOperationMode::Subtract:
+    return "Lasso [Sub] - Release Alt to apply";
+  default:
+    return "Lasso [Replace] - Release Alt to apply";
   }
 }
 
-ImU32 modeBorderColor(AppLogic::SelectionOperationMode mode) noexcept {
+ImU32 modeBorderColor(Services::Selection::SelectionOperationMode mode) noexcept {
   switch (mode) {
-  case AppLogic::SelectionOperationMode::Add: return IM_COL32(125, 215, 255, 245);
-  case AppLogic::SelectionOperationMode::Subtract: return IM_COL32(255, 130, 120, 245);
-  default: return IM_COL32(255, 255, 255, 245);
+  case Services::Selection::SelectionOperationMode::Add:
+    return IM_COL32(125, 215, 255, 245);
+  case Services::Selection::SelectionOperationMode::Subtract:
+    return IM_COL32(255, 130, 120, 245);
+  default:
+    return IM_COL32(255, 255, 255, 245);
   }
 }
 
-ImU32 modeFillColor(AppLogic::SelectionOperationMode mode) noexcept {
+ImU32 modeFillColor(Services::Selection::SelectionOperationMode mode) noexcept {
   switch (mode) {
-  case AppLogic::SelectionOperationMode::Add: return IM_COL32(100, 185, 255, 36);
-  case AppLogic::SelectionOperationMode::Subtract: return IM_COL32(255, 110, 100, 36);
-  default: return IM_COL32(255, 255, 255, 36);
+  case Services::Selection::SelectionOperationMode::Add:
+    return IM_COL32(100, 185, 255, 36);
+  case Services::Selection::SelectionOperationMode::Subtract:
+    return IM_COL32(255, 110, 100, 36);
+  default:
+    return IM_COL32(255, 255, 255, 36);
   }
 }
 
@@ -149,10 +160,10 @@ void SelectionOverlay::render(
   }
 }
 
-void SelectionOverlay::renderDragBox(ImDrawList *draw_list,
-                                     const glm::vec2 &start_screen,
-                                     const glm::vec2 &current_screen,
-                                     AppLogic::SelectionOperationMode mode) {
+void SelectionOverlay::renderDragBox(
+    ImDrawList *draw_list, const glm::vec2 &start_screen,
+    const glm::vec2 &current_screen,
+    Services::Selection::SelectionOperationMode mode) {
   if (!draw_list) {
     return;
   }
@@ -178,8 +189,8 @@ void SelectionOverlay::renderDragBox(ImDrawList *draw_list,
 
 void SelectionOverlay::renderLassoOverlay(
     ImDrawList *draw_list, const std::vector<glm::vec2> &points,
-    const glm::vec2 &current_mouse, AppLogic::SelectionOperationMode mode,
-    bool show_handles) {
+    const glm::vec2 &current_mouse,
+    Services::Selection::SelectionOperationMode mode, bool show_handles) {
   if (!draw_list || points.empty()) {
     return;
   }
@@ -237,7 +248,7 @@ void SelectionOverlay::renderDragDimensions(
     ImDrawList *draw_list, const glm::vec2 &start_screen,
     const glm::vec2 &current_screen,
     const Domain::ICoordinateTransformer &camera,
-    AppLogic::SelectionOperationMode mode) {
+    Services::Selection::SelectionOperationMode mode) {
   if (!draw_list) {
     return;
   }
@@ -358,8 +369,8 @@ void SelectionOverlay::renderCursorBadge(
 
 void SelectionOverlay::renderHoverTarget(
     ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-    const AppLogic::HoverTargetInfo &hover_target, ImU32 outline_color,
-    ImU32 hatch_color) {
+    const Services::Selection::HoverTargetInfo &hover_target,
+    ImU32 outline_color, ImU32 hatch_color) {
   if (!draw_list || !hover_target.isValid()) {
     return;
   }

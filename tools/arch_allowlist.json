@@ -1,13 +1,6 @@
 {
   "_note": "Strict ratchet for pre-existing legacy UI -> Application and UI -> Presentation edges. Do NOT add new entries; ZERO CanvasModeCoordinator, ItemPropertiesDialog, Domain -> Rendering/Brushes, or cross-controller exceptions are allowed.",
   "forbidden_includes": [
-    "UI/Map/MapContextMenu.cpp -> Application/EditorSession.h",
-    "UI/Map/MapContextMenu.h -> namespace AppLogic",
-    "UI/Map/MapContextMenuHelpers.h -> Application/EditorSession.h",
-    "UI/Map/MapContextMenuItems.cpp -> Application/EditorSession.h",
-    "UI/Map/MapPanel.cpp -> Application/EditorSession.h",
-    "UI/Map/MapPanel.cpp -> Application/Selection/BucketRegionPreview.h",
-    "UI/Map/MapPanel.cpp -> Application/Selection/MagicWandSelector.h",
     "UI/Map/MapPanel.cpp -> Presentation/Overlays/DoorIndicatorOverlay.h",
     "UI/Map/MapPanel.cpp -> Presentation/Overlays/GridOverlay.h",
     "UI/Map/MapPanel.cpp -> Presentation/Overlays/HouseOverlay.h",
@@ -23,25 +16,6 @@
     "UI/Map/MapPanel.h -> Presentation/Overlays/OverlayRenderer.h",
     "UI/Map/MapPanel.h -> Presentation/Overlays/SelectionOverlay.h",
     "UI/Map/MapPanel.h -> Presentation/Overlays/ZoneOverlay.h",
-    "UI/Map/MapPanel.h -> namespace AppLogic",
-    "UI/Map/MapPanelInput.cpp -> Application/EditorSession.h",
-    "UI/Map/MapPanelInput.cpp -> Application/Selection/FloorScopeHelper.h",
-    "UI/Map/MapPanelInput.h -> Application/Selection/FloorScopeHelper.h",
-    "UI/Map/MapPanelInput.h -> namespace AppLogic",
-    "UI/Map/MapPanelSelectionInput.cpp -> Application/EditorSession.h",
-    "UI/Map/MapPanelSelectionInput.cpp -> Application/Selection/FloorScopeHelper.h",
-    "UI/Map/MapPanelSelectionInput.cpp -> Application/Selection/LassoSelectionProcessor.h",
-    "UI/Map/MapPanelToolShortcuts.cpp -> Application/EditorSession.h",
-    "UI/Map/Tools/CanvasCursorPresenter.cpp -> Presentation/Overlays/SelectionOverlay.h",
-    "UI/Ribbon/Panels/EditPanel.cpp -> Application/MapTabManager.h",
-    "UI/Ribbon/Panels/EditPanel.h -> namespace AppLogic",
-    "UI/Ribbon/Panels/SelectionPanel.cpp -> Application/MapTabManager.h",
-    "UI/Ribbon/Panels/SelectionPanel.h -> namespace AppLogic",
-    "UI/Windows/BrowseTile/BrowseTileWindow.cpp -> Application/EditorSession.h",
-    "UI/Windows/BrowseTile/BrowseTileWindow.h -> namespace AppLogic",
-    "UI/Windows/BrowseTile/ItemsListRenderer.cpp -> Application/EditorSession.h",
-    "UI/Windows/BrowseTile/ItemsListRenderer.h -> namespace AppLogic",
-    "UI/Windows/IngameBoxWindow.cpp -> Application/EditorSession.h",
-    "UI/Windows/IngameBoxWindow.h -> namespace AppLogic"
+    "UI/Map/Tools/CanvasCursorPresenter.cpp -> Presentation/Overlays/SelectionOverlay.h"
   ]
 }

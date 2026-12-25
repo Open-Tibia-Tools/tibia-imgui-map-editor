@@ -30,8 +30,8 @@ class SpriteManager;
 class TechnicalItemRegistry;
 } // namespace Services
 
-namespace AppLogic {
-class EditorSession;
+namespace Core {
+class IEditorSessionView;
 }
 
 namespace UI {
@@ -61,7 +61,7 @@ public:
   /**
    * Set editor session for item operations (undo/redo)
    */
-  void setSession(AppLogic::EditorSession *session);
+  void setSession(Core::IEditorSessionView *session);
   void setSelectRawCallback(std::function<void(uint16_t)> cb) {
     on_select_raw_ = std::move(cb);
   }
@@ -97,8 +97,8 @@ public:
   void toggleVisible() { visible_ = !visible_; }
 
   // Session state persistence
-  void saveState(AppLogic::EditorSession &session);
-  void restoreState(const AppLogic::EditorSession &session);
+  void saveState(Core::IEditorSessionView &session);
+  void restoreState(const Core::IEditorSessionView &session);
 
   // Programmatic selection (for syncing with map viewport clicks)
   void selectItemByServerId(uint16_t server_id);
@@ -132,7 +132,7 @@ private:
   bool creature_selected_ = false; // True if creature row selected
 
   // Editor session for undo/redo actions
-  AppLogic::EditorSession *session_ = nullptr;
+  Core::IEditorSessionView *session_ = nullptr;
   std::function<void(uint16_t)> on_select_raw_;
   std::function<bool(const Domain::Position &, const Domain::Item *)>
       can_switch_door_;

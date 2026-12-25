@@ -2,8 +2,8 @@
 #include "../Interfaces/IRibbonPanel.h"
 #include "Domain/SelectionSettings.h"
 namespace MapEditor {
-namespace AppLogic {
-class MapTabManager;
+namespace Core {
+class IActiveSessionProvider;
 }
 namespace Services {
 struct ViewSettings;
@@ -18,7 +18,7 @@ namespace Ribbon {
 class SelectionPanel : public IRibbonPanel {
 public:
     SelectionPanel(Domain::SelectionSettings& selection_settings, 
-                   AppLogic::MapTabManager* tab_manager,
+                   Core::IActiveSessionProvider* session_provider,
                    const Services::ViewSettings* view_settings = nullptr);
     ~SelectionPanel() override = default;
     
@@ -29,7 +29,7 @@ public:
 
 private:
     Domain::SelectionSettings& selection_settings_;
-    AppLogic::MapTabManager* tab_manager_;
+    Core::IActiveSessionProvider* session_provider_;
     const Services::ViewSettings* view_settings_ = nullptr;
 };
 

@@ -1,12 +1,12 @@
 #include "MagicWandMatcher.h"
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/MagicWandVisualMatcher.h"
 #include "Core/Config.h"
-#include "Services/Map/Fill/FillRegionUtils.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/SelectionSettings.h"
 #include "Domain/Tile.h"
+#include "Services/Map/Fill/FillRegionUtils.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/ViewSettings.h"
 #include <algorithm>
 #include <array>
@@ -16,6 +16,9 @@
 namespace MapEditor::AppLogic {
 
 using namespace Domain::Selection;
+using Services::Selection::FloorRange;
+using Services::Selection::getCompensatedFloorShift;
+using Services::Selection::getFloorRange;
 using Bounds = MagicWandSelector::ViewportTileBounds;
 
 namespace {

@@ -25,9 +25,11 @@ class RenderingManager;
 
 namespace MapEditor {
 namespace AppLogic {
-class ClipboardService;
 class EditorSession;
 } // namespace AppLogic
+namespace Services {
+class ClipboardService;
+} // namespace Services
 namespace Core {
 class INotificationSink;
 } // namespace Core
@@ -57,7 +59,7 @@ public:
                     Rendering::RenderingManager *rendering_manager,
                     const Rendering::AnimationTicks *anim_ticks = nullptr);
 
-  void setClipboardService(AppLogic::ClipboardService *clipboard) {
+  void setClipboardService(Services::ClipboardService *clipboard) {
     clipboard_ = clipboard;
   }
 
@@ -171,7 +173,7 @@ private:
   UI::IngameBoxWindow &ingame_box_window_;
   MenuBar &menu_bar_;
   AppLogic::MapTabManager *tab_manager_ = nullptr;
-  AppLogic::ClipboardService *clipboard_ = nullptr;
+  Services::ClipboardService *clipboard_ = nullptr;
 
   UI::MapContextMenu context_menu_;
 

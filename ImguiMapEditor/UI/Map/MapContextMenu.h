@@ -7,14 +7,11 @@
 #include <vector>
 
 namespace MapEditor {
-namespace AppLogic {
-    class EditorSession;
-    class ClipboardService;
-}
 namespace Brushes {
     class IBrush;
 }
 namespace Core {
+    class IEditorSessionView;
     class INotificationSink;
 }
 namespace Domain {
@@ -24,6 +21,7 @@ namespace Domain {
     class Item;
 }
 namespace Services {
+    class ClipboardService;
     class SpriteManager;
 }
 }
@@ -97,8 +95,8 @@ public:
      * Render the context menu. Call each frame.
      */
     void render(
-        AppLogic::EditorSession* session,
-        AppLogic::ClipboardService* clipboard,
+        Core::IEditorSessionView* session,
+        Services::ClipboardService* clipboard,
         PropertiesCallback on_properties = nullptr,
         GotoCallback on_goto = nullptr
     );
@@ -141,16 +139,16 @@ public:
     bool isOpen() const { return is_open_; }
     
 private:
-    void renderTileActions(AppLogic::EditorSession* session);
-    void renderItemActions(AppLogic::EditorSession* session);
+    void renderTileActions(Core::IEditorSessionView* session);
+    void renderItemActions(Core::IEditorSessionView* session);
     void renderClipboardActions(
-        AppLogic::EditorSession* session,
-        AppLogic::ClipboardService* clipboard
+        Core::IEditorSessionView* session,
+        Services::ClipboardService* clipboard
     );
     void renderNavigationActions();
-    void renderBrushSelectionActions(AppLogic::EditorSession* session);
+    void renderBrushSelectionActions(Core::IEditorSessionView* session);
     void renderGroundBrushSubmenu(const char* label,
-                                  AppLogic::EditorSession* session);
+                                  Core::IEditorSessionView* session);
     void invalidateGroundCandidatesCache() noexcept;
     
     bool is_open_ = false;

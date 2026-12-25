@@ -7,6 +7,7 @@
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Services/Map/Fill/BucketRegionCollector.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -40,23 +41,7 @@ using Services::Map::Fill::BucketRegionCollector;
 using Services::Map::Fill::BucketRegionInput;
 using Services::Map::Fill::BucketRegionResult;
 using Services::Map::Fill::BucketVisualKind;
-
-struct BucketPreviewData {
-  bool valid = false;
-  bool outside_selection_mask = false;
-  bool use_sprite_silhouettes = false;
-  BucketVisualKind visual_kind = BucketVisualKind::NormalFill;
-  uint64_t revision = 0;
-  Domain::Position origin{};
-  std::string badge_text;
-  uint32_t badge_accent_argb = 0xFF4AE8D8u;
-  size_t total_matched_count = 0;
-  bool viewport_clipped = false;
-  UnifiedMaskData unified_mask;
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
-  std::vector<Domain::Position> fallback_tiles;
-};
+using Services::Selection::BucketPreviewData;
 
 struct BucketPreviewRequest {
   const Domain::ChunkedMap *map = nullptr;

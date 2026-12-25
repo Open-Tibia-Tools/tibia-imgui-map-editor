@@ -35,7 +35,7 @@
 
 namespace {
 
-using MapEditor::AppLogic::ClipboardService;
+using MapEditor::Services::ClipboardService;
 using MapEditor::AppLogic::EditorSession;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::CopyBuffer;

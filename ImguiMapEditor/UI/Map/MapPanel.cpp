@@ -1,12 +1,10 @@
 #include "MapPanel.h"
 
-#include "Application/EditorSession.h"
-#include "Application/Selection/BucketRegionPreview.h"
-#include "Application/Selection/MagicWandSelector.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
@@ -22,6 +20,9 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Rendering/Visibility/LODPolicy.h"
 #include "Services/Preview/DragPreviewProvider.h"
+#include "Services/Preview/PreviewService.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
+#include "Services/Selection/SelectionService.h"
 #include "UI/Map/Tools/CanvasCursorPresenter.h"
 #include "UI/Map/Tools/CanvasToolRouter.h"
 #include <algorithm>
@@ -39,7 +40,7 @@ namespace {
 void renderBucketPreviewOverlay(
     ImDrawList *draw_list, const MapViewCamera &camera,
     Rendering::SelectionOverlay &selection_overlay,
-    const AppLogic::BucketPreviewData &bucket_pv,
+    const Services::Selection::BucketPreviewData &bucket_pv,
     const Domain::SelectionSettings *selection_settings) {
   const bool draw_out =
       !selection_settings || selection_settings->bucket_preview_outline;
@@ -47,9 +48,10 @@ void renderBucketPreviewOverlay(
       selection_settings
           ? selection_settings->bucket_preview_color
           : Domain::SelectionSettings::kDefaultBucketPreviewColor;
-  if (bucket_pv.visual_kind == AppLogic::BucketVisualKind::EraseFill) {
+  if (bucket_pv.visual_kind == Services::Map::Fill::BucketVisualKind::EraseFill) {
     bc = Domain::SelectionSettings::kDefaultBucketEraseColor;
-  } else if (bucket_pv.visual_kind == AppLogic::BucketVisualKind::BorderSwap) {
+  } else if (bucket_pv.visual_kind ==
+             Services::Map::Fill::BucketVisualKind::BorderSwap) {
     bc = Domain::SelectionSettings::kDefaultBucketSwapColor;
     if (selection_settings) {
       bc[3] = selection_settings->bucket_preview_color[3];
@@ -91,7 +93,7 @@ void MapPanel::resetInputState() {
   input_.reset(input_controller_, session_);
 }
 
-void MapPanel::setEditorSession(AppLogic::EditorSession *session) {
+void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
   if (session_ != session) {
     resetInputState();
     if (overlay_manager_) {
@@ -99,6 +101,8 @@ void MapPanel::setEditorSession(AppLogic::EditorSession *session) {
     }
   }
   session_ = session;
+  selection_adapter_.setService(
+      session ? &session->getSelectionService() : nullptr);
   if (!session_ && overlay_manager_) {
     overlay_manager_->getStatusOverlay().clearBounds();
   }
@@ -106,7 +110,7 @@ void MapPanel::setEditorSession(AppLogic::EditorSession *session) {
     overlay_manager_->bindSelectionService(
         session ? &session->getSelectionService() : nullptr);
     overlay_manager_->setSelectionProvider(
-        session ? session->getSelectionProvider() : nullptr);
+        session ? &selection_adapter_ : nullptr);
   }
 }
 
@@ -540,7 +544,7 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
   syncCameraSettings();
 
   const Rendering::ISelectionDataProvider *selection_provider =
-      session_ ? session_->getSelectionProvider() : nullptr;
+      session_ ? &selection_adapter_ : nullptr;
   const uint32_t active_house_id = resolveActiveHouseId();
 
   renderCanvas(map, state, renderer, anim_ticks, selection_provider,
@@ -577,10 +581,9 @@ void MapPanel::renderOverlay(bool show_cursor_in_status) {
   size_t selection_count = 0;
   size_t unique_tile_count = 0;
   if (session_) {
-    if (const auto *provider = session_->getSelectionProvider()) {
-      selection_count = provider->getSelectionCount();
-      unique_tile_count = provider->getUniqueTileCount();
-    }
+    const auto &sel = session_->getSelectionService();
+    selection_count = sel.size();
+    unique_tile_count = sel.getUniqueTileCount();
   }
   overlay_manager_->getStatusOverlay().render(
       draw_list, camera_, selection_count, show_cursor_in_status,

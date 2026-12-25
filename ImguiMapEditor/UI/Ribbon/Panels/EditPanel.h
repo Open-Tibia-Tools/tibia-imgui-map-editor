@@ -2,8 +2,8 @@
 #include "../Interfaces/IRibbonPanel.h"
 
 namespace MapEditor {
-namespace AppLogic {
-class MapTabManager;
+namespace Core {
+class IActiveSessionProvider;
 }
 namespace UI {
 namespace Ribbon {
@@ -14,7 +14,7 @@ namespace Ribbon {
  */
 class EditPanel : public IRibbonPanel {
 public:
-    explicit EditPanel(AppLogic::MapTabManager* tab_manager);
+    explicit EditPanel(Core::IActiveSessionProvider* session_provider);
     ~EditPanel() override = default;
     
     // IRibbonPanel interface
@@ -23,7 +23,7 @@ public:
     void Render() override;
 
 private:
-    AppLogic::MapTabManager* tab_manager_;
+    Core::IActiveSessionProvider* session_provider_;
 };
 
 } // namespace Ribbon

@@ -1,7 +1,10 @@
 #include "EditPanel.h"
-#include "Application/MapTabManager.h"
+#include "Core/IActiveSessionProvider.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/Position.h"
 #include "IconsFontAwesome6.h"
+#include "Services/ClipboardService.h"
+#include "Services/Selection/SelectionService.h"
 #include "UI/Ribbon/Utils/RibbonUtils.h"
 #include <cmath>
 #include <format>
@@ -21,29 +24,36 @@ std::string MakeSelectionTooltip(const char* action, const char* shortcut, size_
 }
 } // namespace
 
-EditPanel::EditPanel(AppLogic::MapTabManager *tab_manager)
-    : tab_manager_(tab_manager) {}
+EditPanel::EditPanel(Core::IActiveSessionProvider *session_provider)
+    : session_provider_(session_provider) {}
 
 void EditPanel::Render() {
-  bool has_session = tab_manager_ && tab_manager_->getActiveSession();
-  bool has_selection =
-      has_session && !tab_manager_->getActiveSession()->getSelectionService().isEmpty();
-  bool can_paste = tab_manager_ && tab_manager_->getClipboard().canPaste();
-  bool can_undo = has_session && tab_manager_->getActiveSession()->canUndo();
-  bool can_redo = has_session && tab_manager_->getActiveSession()->canRedo();
+  auto *active_session = session_provider_
+                             ? session_provider_->getActiveSessionView()
+                             : nullptr;
+  auto *clipboard = session_provider_
+                        ? session_provider_->getClipboardService()
+                        : nullptr;
+  const bool has_session = active_session != nullptr;
+  const bool has_selection =
+      has_session && !active_session->getSelectionService().isEmpty();
+  const bool can_paste = clipboard && clipboard->canPaste();
+  const bool can_undo = has_session && active_session->canUndo();
+  const bool can_redo = has_session && active_session->canRedo();
 
   // Undo/Redo
   std::string undo_tooltip = "Undo (Ctrl+Z)";
   if (can_undo) {
-      // Future: Get actual action name from history manager
-      // For now, at least show it's available
       undo_tooltip = "Undo last action (Ctrl+Z)";
   }
 
   Utils::RenderButton(ICON_FA_ROTATE_LEFT, nullptr, can_undo, undo_tooltip.c_str(),
                       "Nothing to undo", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getActiveSession()->undo();
+                        if (auto *session = session_provider_
+                                                ? session_provider_->getActiveSessionView()
+                                                : nullptr) {
+                          session->undo();
+                        }
                       });
 
   ImGui::SameLine();
@@ -55,8 +65,11 @@ void EditPanel::Render() {
 
   Utils::RenderButton(ICON_FA_ROTATE_RIGHT, nullptr, can_redo, redo_tooltip.c_str(),
                       "Nothing to redo", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getActiveSession()->redo();
+                        if (auto *session = session_provider_
+                                                ? session_provider_->getActiveSessionView()
+                                                : nullptr) {
+                          session->redo();
+                        }
                       });
 
   ImGui::SameLine();
@@ -65,7 +78,7 @@ void EditPanel::Render() {
 
   size_t selection_count = 0;
   if (has_session) {
-      selection_count = tab_manager_->getActiveSession()->getSelectionService().size();
+      selection_count = active_session->getSelectionService().size();
   }
 
   // Cut/Copy/Paste
@@ -73,9 +86,14 @@ void EditPanel::Render() {
 
   Utils::RenderButton(ICON_FA_SCISSORS, nullptr, has_selection, cut_tooltip.c_str(),
                       "Select items first", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getClipboard().cut(
-                              *tab_manager_->getActiveSession());
+                        if (!session_provider_) {
+                          return;
+                        }
+                        auto *session = session_provider_->getActiveSessionView();
+                        auto *clip = session_provider_->getClipboardService();
+                        if (session && clip) {
+                          clip->cut(*session);
+                        }
                       });
 
   ImGui::SameLine();
@@ -84,9 +102,14 @@ void EditPanel::Render() {
 
   Utils::RenderButton(ICON_FA_COPY, nullptr, has_selection, copy_tooltip.c_str(),
                       "Select items first", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getClipboard().copy(
-                              *tab_manager_->getActiveSession());
+                        if (!session_provider_) {
+                          return;
+                        }
+                        auto *session = session_provider_->getActiveSessionView();
+                        auto *clip = session_provider_->getClipboardService();
+                        if (session && clip) {
+                          clip->copy(*session);
+                        }
                       });
 
   ImGui::SameLine();
@@ -94,7 +117,7 @@ void EditPanel::Render() {
   // Determine paste tooltip text
   std::string paste_tooltip = "Paste (Ctrl+V)";
   if (can_paste) {
-      size_t clipboard_size = tab_manager_->getClipboard().getItemCount();
+      const size_t clipboard_size = clipboard->getItemCount();
       if (clipboard_size > 0) {
           paste_tooltip = std::format("Paste {} items from clipboard (Ctrl+V)", clipboard_size);
       } else {
@@ -104,17 +127,18 @@ void EditPanel::Render() {
 
   Utils::RenderButton(ICON_FA_PASTE, nullptr, can_paste, paste_tooltip.c_str(),
                       "Clipboard is empty", [this]() {
-                        if (tab_manager_) {
-                          auto *session = tab_manager_->getActiveSession();
-                          if (session) {
-                            const auto &view = session->getViewState();
-                            Domain::Position target_pos{
-                                static_cast<int32_t>(std::floor(view.camera_x)),
-                                static_cast<int32_t>(std::floor(view.camera_y)),
-                                static_cast<int16_t>(view.current_floor)};
-                            tab_manager_->getClipboard().paste(*session,
-                                                               target_pos);
-                          }
+                        if (!session_provider_) {
+                          return;
+                        }
+                        auto *session = session_provider_->getActiveSessionView();
+                        auto *clip = session_provider_->getClipboardService();
+                        if (session && clip) {
+                          const auto &view = session->getViewState();
+                          Domain::Position target_pos{
+                              static_cast<int32_t>(std::floor(view.camera_x)),
+                              static_cast<int32_t>(std::floor(view.camera_y)),
+                              static_cast<int16_t>(view.current_floor)};
+                          clip->paste(*session, target_pos);
                         }
                       });
 
@@ -127,8 +151,11 @@ void EditPanel::Render() {
 
   Utils::RenderButton(ICON_FA_TRASH, nullptr, has_selection, delete_tooltip.c_str(),
                       "Select items first", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getActiveSession()->deleteSelection();
+                        if (auto *session = session_provider_
+                                                ? session_provider_->getActiveSessionView()
+                                                : nullptr) {
+                          session->deleteSelection();
+                        }
                       });
 
   ImGui::SameLine();
@@ -136,8 +163,11 @@ void EditPanel::Render() {
   // Deselect
   Utils::RenderButton(ICON_FA_ERASER, nullptr, has_selection, "Deselect All (Esc)",
                       "Nothing selected", [this]() {
-                        if (tab_manager_)
-                          tab_manager_->getActiveSession()->clearSelection();
+                        if (auto *session = session_provider_
+                                                ? session_provider_->getActiveSessionView()
+                                                : nullptr) {
+                          session->clearSelection();
+                        }
                       });
 }
 

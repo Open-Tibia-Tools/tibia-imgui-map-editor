@@ -107,7 +107,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.menu_bar->setHotkeyRegistry(&ctx.hotkey_registry);
   components.menu_bar->setThemePtr(&ctx.app_settings.theme);
 
-  components.input_controller = std::make_unique<AppLogic::MapInputController>(
+  components.input_controller = std::make_unique<Controllers::MapInputController>(
       ctx.selection_settings, nullptr);
   components.input_controller->setBrushController(&ctx.brush_controller);
   components.input_controller->setModeCoordinator(&ctx.mode_coordinator);
@@ -120,7 +120,7 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
   components.map_panel->setModeCoordinator(&ctx.mode_coordinator);
   components.map_panel->setNotificationSink(&ctx.notification_sink);
 
-  components.clipboard_service = std::make_unique<AppLogic::ClipboardService>(
+  components.clipboard_service = std::make_unique<Services::ClipboardService>(
       ctx.tab_manager.getCopyBuffer());
 }
 

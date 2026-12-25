@@ -19,9 +19,11 @@ namespace MapEditor::Services::Selection {
 class SelectionService;
 }
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Core {
+class IEditorSessionView;
+}
 
-class EditorSession; // Forward declaration
+namespace MapEditor::Services {
 
 /**
  * Handles pointer-free copy/cut/paste operations between editor sessions.
@@ -56,21 +58,22 @@ public:
    * Copy selected entities from session to buffer.
    * @return Number of tiles copied
    */
-  size_t copy(const EditorSession &session);
+  size_t copy(const Core::IEditorSessionView &session);
 
   /**
    * Cut selected entities (copy + undoable delete from map).
    * Records a full HistoryManager operation via session.getHistoryManager().
    * @return Number of tiles cut
    */
-  size_t cut(EditorSession &session,
+  size_t cut(Core::IEditorSessionView &session,
              std::vector<Domain::Position> *out_affected_tiles = nullptr);
 
   /**
    * Start interactive paste preview mode in session.
    * @return Number of tiles in clipboard
    */
-  size_t paste(EditorSession &session, const Domain::Position &target_pos);
+  size_t paste(Core::IEditorSessionView &session,
+               const Domain::Position &target_pos);
 
   // === Pure Service-Level API (for direct callers & headless tests) ===
 
@@ -108,4 +111,4 @@ private:
   Domain::CopyBuffer &buffer_;
 };
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Services

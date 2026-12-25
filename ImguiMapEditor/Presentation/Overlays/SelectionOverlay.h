@@ -1,11 +1,11 @@
 #pragma once
-#include "Application/Selection/FloorScopeHelper.h"
-#include "Application/Selection/ISelectionStrategy.h"
 #include "Core/FloorVisibilityMode.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
 #include "Rendering/Overlays/SilhouetteOverlayRenderer.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstdint>
 #include <filesystem>
 #include <glm/glm.hpp>
@@ -15,12 +15,6 @@
 #include <vector>
 
 namespace MapEditor {
-namespace AppLogic {
-class EditorSession;
-struct BucketPreviewData;
-struct MagicWandPreview;
-struct UnifiedMaskData;
-}
 
 namespace Rendering {
 
@@ -55,8 +49,8 @@ public:
   void renderDragBox(
       ImDrawList *draw_list, const glm::vec2 &start_screen,
       const glm::vec2 &current_screen,
-      AppLogic::SelectionOperationMode mode =
-          AppLogic::SelectionOperationMode::Replace);
+      Services::Selection::SelectionOperationMode mode =
+          Services::Selection::SelectionOperationMode::Replace);
 
   /**
    * Render lasso selection polygon outline using a hoisted scratch buffer.
@@ -64,8 +58,8 @@ public:
   void renderLassoOverlay(
       ImDrawList *draw_list, const std::vector<glm::vec2> &points,
       const glm::vec2 &current_mouse,
-      AppLogic::SelectionOperationMode mode =
-          AppLogic::SelectionOperationMode::Replace,
+      Services::Selection::SelectionOperationMode mode =
+          Services::Selection::SelectionOperationMode::Replace,
       bool show_handles = true);
 
   /**
@@ -75,7 +69,7 @@ public:
                             const glm::vec2 &start_screen,
                             const glm::vec2 &current_screen,
                             const Domain::ICoordinateTransformer &camera,
-                            AppLogic::SelectionOperationMode mode);
+                            Services::Selection::SelectionOperationMode mode);
 
   void renderCursorBadge(ImDrawList *draw_list,
                          const glm::vec2 &cursor_screen,
@@ -89,7 +83,7 @@ public:
    */
   void renderHoverTarget(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const AppLogic::HoverTargetInfo &hover_target,
+      const Services::Selection::HoverTargetInfo &hover_target,
       ImU32 outline_color = IM_COL32(115, 235, 255, 245),
       ImU32 hatch_color = 0);
 
@@ -98,7 +92,8 @@ public:
    */
   void renderMagicWandPreview(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const AppLogic::MagicWandPreview &preview, const glm::vec2 &mouse_screen,
+      const Services::Selection::MagicWandPreview &preview,
+      const glm::vec2 &mouse_screen,
       ImU32 outline_color = IM_COL32(115, 235, 255, 235),
       ImU32 hatch_color = 0);
 
@@ -108,7 +103,7 @@ public:
    */
   void renderBucketPreview(
       ImDrawList *draw_list, const Domain::ICoordinateTransformer &camera,
-      const AppLogic::BucketPreviewData &preview,
+      const Services::Selection::BucketPreviewData &preview,
       ImU32 outline_color = IM_COL32(74, 232, 216, 245),
       ImU32 hatch_color = 0, ImU32 wash_color = 0, bool draw_outline = true);
 
@@ -173,8 +168,8 @@ private:
 
   void emitUnifiedMaskGpu(ImDrawList *draw_list,
                           const Domain::ICoordinateTransformer &camera,
-                          const AppLogic::UnifiedMaskData &m, float zoom,
-                          ImU32 outline_color, ImU32 halo_col,
+                          const Services::Selection::UnifiedMaskData &m,
+                          float zoom, ImU32 outline_color, ImU32 halo_col,
                           float halo_thickness, float core_thickness,
                           ImU32 hatch_color, float hatch_thickness,
                           ImU32 wash_color);

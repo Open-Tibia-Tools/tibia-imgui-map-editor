@@ -114,4 +114,15 @@ struct GamePreviewState {
     int client_ambient_percent = 0;
 };
 
+struct IngamePreviewState {
+    bool initialized = false;
+    bool is_open = false;
+    int32_t locked_x = 0;
+    int32_t locked_y = 0;
+    int16_t locked_z = 7;
+    int width_tiles = 15;
+    int height_tiles = 11;
+    GamePreviewState game_state;
+};
+
 } // namespace MapEditor::Domain

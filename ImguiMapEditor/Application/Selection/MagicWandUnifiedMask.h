@@ -1,5 +1,6 @@
 #pragma once
 #include "Application/Selection/ISelectionStrategy.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstdint>
 
 namespace MapEditor {
@@ -18,7 +19,7 @@ class ClientDataService;
 
 namespace AppLogic {
 
-struct MagicWandPreview;
+using Services::Selection::MagicWandPreview;
 
 /**
  * Rasterizes all visible selected entities of a Magic Wand preview into one

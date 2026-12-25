@@ -3,6 +3,7 @@
 #include "Application/Selection/ISelectionStrategy.h"
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -25,51 +26,13 @@ class ClientDataService;
 
 namespace AppLogic {
 
+using Services::Selection::UnifiedMaskData;
+
 enum class SilhouetteMaskRole : uint8_t {
   Ignore = 0,
   Target = 1,
   SurfaceCutout = 2,
   Occluder = 3
-};
-
-/**
- * Packed GL_R8 silhouette mask shared by Magic Wand and Bucket Fill previews.
- * Bit layout per texel:
- *   bit 0 (0x01): VISIBLE  (mask == 1)
- *   bit 1 (0x02): OCCLUDED (mask == 2)
- *   bit 2 (0x04): EDGE_TOP
- *   bit 3 (0x08): EDGE_BOT
- *   bit 4 (0x10): EDGE_LEFT
- *   bit 5 (0x20): EDGE_RIGHT
- */
-struct UnifiedMaskData {
-  static constexpr uint8_t kBitVisible = 0x01u;
-  static constexpr uint8_t kBitOccluded = 0x02u;
-  static constexpr uint8_t kBitEdgeTop = 0x04u;
-  static constexpr uint8_t kBitEdgeBot = 0x08u;
-  static constexpr uint8_t kBitEdgeLeft = 0x10u;
-  static constexpr uint8_t kBitEdgeRight = 0x20u;
-  static constexpr uint8_t kEdgeMask = 0x3Cu;
-
-  Domain::Position origin{};
-  int min_x = 0; // relative to origin in world pixels
-  int min_y = 0;
-  int width = 0;
-  int height = 0;
-  int step = 1;
-  glm::vec2 min_local_px{0.0f, 0.0f};
-  glm::vec2 max_local_px{0.0f, 0.0f};
-  uint64_t revision = 0;
-  std::vector<uint8_t> packed_r8;
-
-  [[nodiscard]] bool isValid() const noexcept {
-    return width > 0 && height > 0 && !packed_r8.empty();
-  }
-  [[nodiscard]] uint8_t at(int x, int y) const noexcept {
-    if (x < 0 || y < 0 || x >= width || y >= height) return 0u;
-    return packed_r8[static_cast<size_t>(y) * static_cast<size_t>(width) +
-                     static_cast<size_t>(x)];
-  }
 };
 
 struct UnifiedSilhouetteInput {

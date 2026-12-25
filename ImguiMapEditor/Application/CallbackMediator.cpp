@@ -446,7 +446,7 @@ void wireTabSessionCallbacks(
       state.ambient_light = ctx.view_settings->map_ambient_light;
       state.show_ingame_box = ctx.view_settings->show_ingame_box;
       ctx.minimap->saveState(old_session->getMinimapState());
-      ctx.ingame_box->saveState(*old_session);
+      ctx.ingame_box->saveState(old_session->getIngamePreviewState());
       ctx.browse_tile->saveState(*old_session);
     }
 
@@ -485,7 +485,7 @@ void wireTabSessionCallbacks(
       ctx.minimap->setMap(session->getMap(),
                           ctx.version_manager->getClientData());
       ctx.minimap->restoreState(session->getMinimapState());
-      ctx.ingame_box->restoreState(*session);
+      ctx.ingame_box->restoreState(session->getIngamePreviewState());
       ctx.browse_tile->restoreState(*session);
 
       if (ctx.search_results) {

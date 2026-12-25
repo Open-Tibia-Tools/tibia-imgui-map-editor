@@ -113,7 +113,7 @@ void testToolStateAndMagicWandCoexistence() {
   Domain::SelectionSettings selSettings;
   selSettings.magic_wand_mode =
       static_cast<int>(Domain::MagicWandMode::Neighbour);
-  AppLogic::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(selSettings, nullptr);
   inputCtrl.setBrushController(&ctrl);
   inputCtrl.setModeCoordinator(&sessionMode);
   ctrl.initialize(session.getMap(), &session.getHistoryManager(), nullptr);
@@ -181,7 +181,7 @@ void testStyleASelectionMaskAndContextMenuFill() {
   Services::BrushSettingsService settings;
   settings.setAutoBorder(false);
   Domain::SelectionSettings selSettings;
-  AppLogic::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(selSettings, nullptr);
 
   BrushController ctrl;
   ctrl.initialize(&map, &hist, nullptr);
@@ -347,7 +347,7 @@ void testTownTempleRegistryAndRightClickPreservation() {
   reg.addBrush(std::move(g1));
 
   Domain::SelectionSettings selSettings;
-  AppLogic::MapInputController inputCtrl(selSettings, nullptr);
+  Controllers::MapInputController inputCtrl(selSettings, nullptr);
   Services::BrushSettingsService settings;
   Services::Preview::PreviewService preview;
   BrushController ctrl;

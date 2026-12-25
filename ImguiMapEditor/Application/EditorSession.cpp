@@ -350,7 +350,7 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
   }
 
   std::vector<Domain::Position> affected_tiles;
-  ClipboardService::PasteOptions opts{};
+  Services::ClipboardService::PasteOptions opts{};
   opts.replace_mode = replace_mode || paste_replace_mode_;
   opts.merge_paste =
       !opts.replace_mode && selection_settings_ && selection_settings_->merge_paste;
@@ -387,7 +387,7 @@ void EditorSession::confirmPaste(const Domain::Position &target_pos,
   opts.out_affected_tiles = &affected_tiles;
   opts.zone_payload = paste_zone_payload_.get();
 
-  const size_t pasted_count = ClipboardService::commitTiles(
+  const size_t pasted_count = Services::ClipboardService::commitTiles(
       paste_preview_, map, selection_service_.get(),
       &document_->getHistoryManager(), target_pos, opts);
 

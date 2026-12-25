@@ -1,12 +1,13 @@
 #include "MapPanelInput.h"
 
-#include "Application/EditorSession.h"
-#include "Application/Selection/FloorScopeHelper.h"
-#include "Application/Selection/LassoSelectionProcessor.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/SelectionSettings.h"
+#include "Services/Selection/FloorScopeHelper.h"
+#include "Services/Selection/LassoSelectionProcessor.h"
+#include "Services/Selection/SelectionService.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -57,7 +58,7 @@ void MapPanelInput::cancelLasso(bool swallow_if_down) noexcept {
 }
 
 void MapPanelInput::handleLassoInput(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
     const Domain::SelectionSettings *selection_settings,
     const glm::vec2 &mouse_pos, bool is_hovered, bool is_focused) {
   const ImGuiIO &io = ImGui::GetIO();
@@ -128,8 +129,8 @@ void MapPanelInput::handleLassoDrag(const glm::vec2 &mouse_pos) {
 }
 
 void MapPanelInput::handleNormalSelectionInput(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, const glm::vec2 &mouse_pos,
     const Domain::Position &tile_pos, int mods, int64_t anim_time_ms) {
@@ -178,10 +179,10 @@ void MapPanelInput::handleNormalSelectionInput(
 }
 
 void MapPanelInput::handleSelectionMouseDown(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller, const glm::vec2 &mouse_pos,
-    const Domain::Position &tile_pos, int mods, const ImGuiIO & /*io*/,
-    int64_t anim_time_ms) {
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
+    const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods,
+    const ImGuiIO & /*io*/, int64_t anim_time_ms) {
   clearDragState();
   is_drag_selecting_ = true;
   drag_start_screen_ = mouse_pos;
@@ -247,8 +248,8 @@ void MapPanelInput::handleSelectionMouseDown(
 }
 
 void MapPanelInput::handleDragState(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings,
     const glm::vec2 &mouse_pos, int64_t anim_time_ms) {
   if (!is_drag_selecting_) {
@@ -314,8 +315,8 @@ void MapPanelInput::handleDragState(
 }
 
 void MapPanelInput::handleDragRelease(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings,
     const glm::vec2 &mouse_pos, int64_t anim_time_ms) {
   const Domain::Position end_tile = camera.screenToTile(mouse_pos);
@@ -327,7 +328,7 @@ void MapPanelInput::handleDragRelease(
                                 (mods_at_down_ & GLFW_MOD_ALT) != 0;
 
   if (started_with_shift_ && (box_drag_active_ || dist_sq >= kBoxDragDeadzoneSq)) {
-    const AppLogic::SelectionOperationMode mode = getActiveBoxMode();
+    const Services::Selection::SelectionOperationMode mode = getActiveBoxMode();
     if (input_controller && session) {
       input_controller->applyBoxSelection(drag_start_tile_, end_tile, mode,
                                           session);
@@ -336,7 +337,7 @@ void MapPanelInput::handleDragRelease(
       const int32_t max_x = std::max(drag_start_tile_.x, end_tile.x);
       const int32_t min_y = std::min(drag_start_tile_.y, end_tile.y);
       const int32_t max_y = std::max(drag_start_tile_.y, end_tile.y);
-      AppLogic::selectBoxRegion(
+      Services::Selection::selectBoxRegion(
           session->getMap(), session->getSelectionService(), min_x, min_y,
           max_x, max_y, static_cast<int16_t>(camera.getCurrentFloor()),
           selection_settings, mode, session->getViewSettings(),
@@ -376,20 +377,20 @@ void MapPanelInput::handleDragRelease(
 }
 
 void MapPanelInput::finalizeLassoSelection(
-    AppLogic::EditorSession *session, const MapViewCamera &camera,
+    Core::IEditorSessionView *session, const MapViewCamera &camera,
     const Domain::SelectionSettings *selection_settings) {
-  using Application::Selection::LassoSelectionProcessor;
+  using Services::Selection::LassoSelectionProcessor;
 
   LassoSelectionProcessor::SelectionMode mode =
       LassoSelectionProcessor::SelectionMode::Replace;
   switch (getActiveLassoMode()) {
-  case AppLogic::SelectionOperationMode::Add:
+  case Services::Selection::SelectionOperationMode::Add:
     mode = LassoSelectionProcessor::SelectionMode::Add;
     break;
-  case AppLogic::SelectionOperationMode::Subtract:
+  case Services::Selection::SelectionOperationMode::Subtract:
     mode = LassoSelectionProcessor::SelectionMode::Subtract;
     break;
-  case AppLogic::SelectionOperationMode::Replace:
+  case Services::Selection::SelectionOperationMode::Replace:
   default:
     mode = LassoSelectionProcessor::SelectionMode::Replace;
     break;

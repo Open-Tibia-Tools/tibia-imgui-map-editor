@@ -1,13 +1,12 @@
 #include "MapInputController.h"
-#include "Application/EditorSession.h"
 #include "Application/Selection/BucketRegionPreview.h"
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/PixelPerfectSelectionStrategy.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -18,6 +17,8 @@
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Preview/PreviewService.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
 #define GLFW_INCLUDE_NONE
@@ -26,9 +27,21 @@
 #include <spdlog/spdlog.h>
 #include <vector>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Controllers {
 
 using namespace Domain::Selection;
+using AppLogic::BucketRegionPreviewCache;
+using AppLogic::MagicWandPreviewCache;
+using AppLogic::MagicWandSelector;
+using AppLogic::PixelPerfectSelectionStrategy;
+using AppLogic::SelectionPickContext;
+using AppLogic::SmartSelectionStrategy;
+using Services::Selection::HoverTargetInfo;
+using Services::Selection::SelectionOperationMode;
+using Services::Selection::findSelectedLowerFloorTile;
+using Services::Selection::hasSelectionInTileStack;
+using Services::Selection::selectBoxRegion;
+using Services::Selection::selectTileStackAcrossFloors;
 
 namespace {
 
@@ -92,7 +105,8 @@ MapInputController::MapInputController(Domain::SelectionSettings &settings,
 
 MapInputController::~MapInputController() = default;
 
-void MapInputController::ensureCorrectStrategy(const EditorSession *session) {
+void MapInputController::ensureCorrectStrategy(
+    const Core::IEditorSessionView *session) {
   auto *effective_client =
       client_data_ ? client_data_ : (session ? session->getClientData() : nullptr);
   const bool want_pixel_perfect =
@@ -120,7 +134,7 @@ void MapInputController::setSpriteManager(Services::SpriteManager *sprite_manage
 }
 SelectionPickContext MapInputController::buildPickContext(
     const Domain::Position &pos, float zoom, int64_t anim_time_ms,
-    bool allow_lazy_decode, const EditorSession *session) const {
+    bool allow_lazy_decode, const Core::IEditorSessionView *session) const {
   SelectionPickContext ctx{};
   ctx.view_settings = view_settings_;
   ctx.selection_settings = &settings_;
@@ -136,8 +150,8 @@ SelectionPickContext MapInputController::buildPickContext(
 
 void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
                                      const glm::vec2 &pixel_offset,
-                                     EditorSession *session, float zoom,
-                                     int64_t anim_time_ms) {
+                                     Core::IEditorSessionView *session,
+                                     float zoom, int64_t anim_time_ms) {
   if (!session) return;
 
   auto *map = session->getMap();
@@ -205,11 +219,9 @@ void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
                             effective_border_is_ground, client);
 }
 
-bool MapInputController::isSomethingSelectedAt(const Domain::Position &pos,
-                                               const glm::vec2 &pixel_offset,
-                                               EditorSession *session,
-                                               float zoom,
-                                               int64_t anim_time_ms) {
+bool MapInputController::isSomethingSelectedAt(
+    const Domain::Position &pos, const glm::vec2 &pixel_offset,
+    Core::IEditorSessionView *session, float zoom, int64_t anim_time_ms) {
   if (!session || !session->getMap()) return false;
   ensureCorrectStrategy(session);
   const auto entry = current_strategy_->selectAt(
@@ -225,8 +237,8 @@ bool MapInputController::isSomethingSelectedAt(const Domain::Position &pos,
 
 void MapInputController::onRightClick(const Domain::Position &pos, int mods,
                                       const glm::vec2 &pixel_offset,
-                                      EditorSession *session, float zoom,
-                                      int64_t anim_time_ms) {
+                                      Core::IEditorSessionView *session,
+                                      float zoom, int64_t anim_time_ms) {
   if (!session) return;
   auto *map = session->getMap();
   auto &selection = session->getSelectionService();
@@ -282,8 +294,8 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
 
 void MapInputController::onDoubleClick(const Domain::Position &pos,
                                        const glm::vec2 &pixel_offset,
-                                       EditorSession *session, float zoom,
-                                       int64_t anim_time_ms) {
+                                       Core::IEditorSessionView *session,
+                                       float zoom, int64_t anim_time_ms) {
   if (!session || (brush_controller_ && brush_controller_->hasBrush())) return;
   auto *map = session->getMap();
   if (!map) return;
@@ -322,7 +334,7 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
 void MapInputController::applyBoxSelection(const Domain::Position &start_tile,
                                            const Domain::Position &end_tile,
                                            SelectionOperationMode mode,
-                                           EditorSession *session) {
+                                           Core::IEditorSessionView *session) {
   if (!session || !session->getMap()) return;
   const auto *view = view_settings_ ? view_settings_ : session->getViewSettings();
   const auto *client = client_data_ ? client_data_ : session->getClientData();
@@ -333,7 +345,7 @@ void MapInputController::applyBoxSelection(const Domain::Position &start_tile,
 
 size_t MapInputController::onMagicWandClick(
     const Domain::ICoordinateTransformer &camera, const Domain::Position &pos,
-    const glm::vec2 &pixel_offset, int mods, EditorSession *session,
+    const glm::vec2 &pixel_offset, int mods, Core::IEditorSessionView *session,
     int64_t anim_time_ms) {
   if (!session || !session->getMap()) return 0;
   ensureCorrectStrategy(session);
@@ -348,7 +360,7 @@ size_t MapInputController::onMagicWandClick(
 }
 MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
     const Domain::Position &pos, const glm::vec2 &pixel_offset, float zoom,
-    int64_t anim_time_ms, const EditorSession *session,
+    int64_t anim_time_ms, const Core::IEditorSessionView *session,
     const SelectionPickContext &pick_ctx) const {
   const auto *vs = pick_ctx.view_settings;
   PickCacheBaseKey key{};
@@ -377,8 +389,8 @@ MapInputController::PickCacheBaseKey MapInputController::buildPickCacheBaseKey(
 
 void MapInputController::updateMagicWandPreview(
     const Domain::ICoordinateTransformer &camera, const Domain::Position &pos,
-    const glm::vec2 &pixel_offset, bool additive, EditorSession *session,
-    int64_t anim_time_ms) {
+    const glm::vec2 &pixel_offset, bool additive,
+    Core::IEditorSessionView *session, int64_t anim_time_ms) {
   if (!session || !session->getMap() || !magic_wand_preview_cache_) {
     clearMagicWandPreview();
     return;
@@ -421,11 +433,11 @@ void MapInputController::updateMagicWandPreview(
   wand_call_cache_key_ = key;
 }
 
-void MapInputController::cancelActiveDrag(EditorSession *session) {
+void MapInputController::cancelActiveDrag(Core::IEditorSessionView *session) {
   if (is_brush_dragging_) { is_brush_dragging_ = false; if (brush_controller_) brush_controller_->cancelStroke(); }
   if (is_dragging_) { is_dragging_ = false; if (session) session->getPreviewService().clearPreview(); }
 }
-void MapInputController::resetInputState(EditorSession *session) {
+void MapInputController::resetInputState(Core::IEditorSessionView *session) {
   cancelActiveDrag(session);
   show_context_menu_ = false;
   hover_target_ = HoverTargetInfo::invalid();
@@ -434,7 +446,7 @@ void MapInputController::resetInputState(EditorSession *session) {
   clearBucketPreview();
 }
 void MapInputController::updateHoverTarget(const Domain::Position &pos, const glm::vec2 &pixel_offset,
-                                           EditorSession *session, float zoom, int64_t anim_time_ms) {
+                                           Core::IEditorSessionView *session, float zoom, int64_t anim_time_ms) {
   if (!session || !session->getMap() || !settings_.hover_highlight ||
       (brush_controller_ && brush_controller_->hasBrush()) || is_dragging_ ||
       is_brush_dragging_) {
@@ -453,7 +465,7 @@ void MapInputController::updateHoverTarget(const Domain::Position &pos, const gl
 }
 uint16_t MapInputController::pickPixelPerfectHoveredItemId(
     const Domain::Position &pos, const glm::vec2 &pixel_offset,
-    EditorSession *session, float zoom, int64_t anim_time_ms) {
+    Core::IEditorSessionView *session, float zoom, int64_t anim_time_ms) {
   if (!settings_.use_pixel_perfect || !session || !session->getMap()) {
     return 0;
   }
@@ -468,4 +480,4 @@ uint16_t MapInputController::pickPixelPerfectHoveredItemId(
   return entry.item_id;
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Controllers

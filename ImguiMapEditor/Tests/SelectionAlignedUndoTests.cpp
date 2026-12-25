@@ -36,6 +36,7 @@ using namespace MapEditor::Brushes;
 using namespace MapEditor::Domain;
 using namespace MapEditor::Tests::AlignedFixtures;
 using MapEditor::Domain::History::HistoryManager;
+using MapEditor::Services::ClipboardService;
 using MapEditor::Services::MapEditingService;
 using MapEditor::Services::Selection::SelectionService;
 

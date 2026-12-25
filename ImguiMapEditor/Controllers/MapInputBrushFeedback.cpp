@@ -1,5 +1,4 @@
 #include "MapInputController.h"
-#include "Application/EditorSession.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/Selection/BucketRegionPreview.h"
 #include "Application/Selection/MagicWandSelector.h"
@@ -8,6 +7,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Types/HouseExitBrush.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
 #include "Domain/ICoordinateTransformer.h"
@@ -25,7 +25,16 @@
 #include <span>
 #include <vector>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Controllers {
+
+using AppLogic::BucketPreviewRequest;
+using AppLogic::BucketRegionPreview;
+using AppLogic::MagicWandSelector;
+using AppLogic::MapOperationHandler;
+using AppLogic::SelectionActions;
+using Services::Selection::BucketPreviewData;
+using Services::Selection::HoverTargetInfo;
+using Services::Selection::MagicWandPreview;
 
 namespace {
 
@@ -35,9 +44,8 @@ bool brushOwnsDirtyNotification(const Brushes::BrushController *brush_ctrl) {
 
 } // namespace
 
-bool MapInputController::applySingleBrushClick(const Domain::Position &pos,
-                                               int mods,
-                                               EditorSession *session) {
+bool MapInputController::applySingleBrushClick(
+    const Domain::Position &pos, int mods, Core::IEditorSessionView *session) {
   const auto modifiers = static_cast<uint32_t>(mods);
   const bool erase_mode = (mods & GLFW_MOD_CONTROL) != 0;
   const auto *brush = brush_controller_->getCurrentBrush();
@@ -90,7 +98,7 @@ bool MapInputController::applySingleBrushClick(const Domain::Position &pos,
 }
 
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
-                                         EditorSession *session) {
+                                         Core::IEditorSessionView *session) {
   if (!session) {
     return;
   }
@@ -122,7 +130,7 @@ void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
 }
 
 void MapInputController::onLeftDragEnd(const Domain::Position &pos,
-                                       EditorSession *session,
+                                       Core::IEditorSessionView *session,
                                        std::optional<int> release_mods) {
   if (is_brush_dragging_) {
     is_brush_dragging_ = false;
@@ -200,7 +208,7 @@ void MapInputController::onLeftDragEnd(const Domain::Position &pos,
 }
 
 void MapInputController::onMouseMove(const Domain::Position &pos,
-                                     EditorSession *session,
+                                     Core::IEditorSessionView *session,
                                      std::optional<int> live_mods) {
   if (!is_brush_dragging_ || !brush_controller_ || !session) {
     return;
@@ -234,7 +242,7 @@ MapInputController::getMagicWandPreview() const noexcept {
 
 void MapInputController::updateBucketPreview(
     const Domain::ICoordinateTransformer &camera, const Domain::Position &pos,
-    bool ignore_room_walls, bool erase_mode, EditorSession *session,
+    bool ignore_room_walls, bool erase_mode, Core::IEditorSessionView *session,
     int64_t anim_item_ms, int64_t anim_creature_ms,
     std::optional<glm::vec2> pixel_offset) {
   if (!session || !session->getMap() || !bucket_preview_cache_ ||
@@ -350,4 +358,4 @@ MapInputController::getBucketPreview() const noexcept {
   return bucket_preview_cache_ ? &bucket_preview_cache_->preview : nullptr;
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Controllers

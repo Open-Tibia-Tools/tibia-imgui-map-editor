@@ -1,7 +1,7 @@
 #include "MapPanelInput.h"
-#include "Application/EditorSession.h"
 #include "Brushes/BrushController.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
 #include "Core/INotificationSink.h"
 #include "Domain/SelectionSettings.h"
 #include <imgui.h>
@@ -10,7 +10,7 @@ namespace MapEditor {
 namespace UI {
 
 void MapPanelInput::syncToolShortcuts(
-    AppLogic::EditorSession *session,
+    Core::IEditorSessionView *session,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, bool any_popup_open) {
   const bool pressToHold =

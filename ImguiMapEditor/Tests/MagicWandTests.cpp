@@ -1,5 +1,4 @@
 #include "Application/EditorSession.h"
-#include "Application/Selection/LassoSelectionProcessor.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/SmartSelectionStrategy.h"
 #include "Brushes/BrushRegistry.h"
@@ -14,6 +13,7 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/Selection/LassoSelectionProcessor.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
@@ -427,7 +427,7 @@ struct TestCamera final : MapEditor::Domain::ICoordinateTransformer {
 };
 
 void testLassoConcaveAndModes() {
-  using MapEditor::Application::Selection::LassoSelectionProcessor;
+  using MapEditor::Services::Selection::LassoSelectionProcessor;
   auto map = std::make_unique<ChunkedMap>(); map->createNew(16, 16, 1098);
   for (int32_t y = 2; y <= 6; ++y)
     for (int32_t x = 2; x <= 7; ++x)

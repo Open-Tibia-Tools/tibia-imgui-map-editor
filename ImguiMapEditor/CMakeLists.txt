@@ -359,6 +359,8 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionService.cpp
     Services/Selection/SelectionServiceEntities.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
+    Services/Selection/FloorScopeHelper.cpp
+    Services/Selection/LassoSelectionProcessor.cpp
     Services/Map/MapEditingService.cpp
     Services/Map/EntityPropertyService.cpp
     Services/Map/GroundFloodFill.cpp
@@ -523,8 +525,6 @@ set(APPLICATION_SOURCES
     Application/Selection/HoverContourOcclusion.cpp
     Application/Selection/SpriteContourBuilder.cpp
     Application/Selection/TilePartCollector.cpp
-    Application/Selection/FloorScopeHelper.cpp
-    Application/Selection/LassoSelectionProcessor.cpp
     Application/Selection/MagicWandTargetResolver.cpp
     Application/Selection/MagicWandVisualMatcher.cpp
     Application/Selection/MagicWandMatcher.cpp

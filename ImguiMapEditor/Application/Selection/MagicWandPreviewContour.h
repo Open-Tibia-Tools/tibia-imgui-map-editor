@@ -1,5 +1,6 @@
 #pragma once
 #include "Application/Selection/ISelectionStrategy.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstddef>
 
 namespace MapEditor {
@@ -18,7 +19,7 @@ class ClientDataService;
 
 namespace AppLogic {
 
-struct MagicWandPreview;
+using Services::Selection::MagicWandPreview;
 struct MagicWandTarget;
 
 /**

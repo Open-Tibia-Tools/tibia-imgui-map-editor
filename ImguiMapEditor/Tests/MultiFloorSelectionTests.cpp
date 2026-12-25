@@ -1,4 +1,3 @@
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Application/Selection/MagicWandPreviewContour.h"
 #include "Application/Selection/MagicWandSelector.h"
 #include "Application/Selection/MagicWandTargetResolver.h"
@@ -19,6 +18,7 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
@@ -32,7 +32,7 @@
 namespace {
 
 using namespace MapEditor;
-using AppLogic::findSelectedLowerFloorTile;
+using Services::Selection::findSelectedLowerFloorTile;
 using AppLogic::MagicWandPreviewCache;
 using AppLogic::MagicWandPreviewContour;
 using AppLogic::MagicWandSelector;

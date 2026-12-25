@@ -1,8 +1,9 @@
 #pragma once
 
 #include "MapContextMenu.h"
-#include "Application/EditorSession.h"
+#include "Core/IEditorSessionView.h"
 #include "Core/INotificationSink.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -37,7 +38,7 @@ inline const Domain::Item *getTopItem(const Domain::Tile *tile) {
   return tile->getGround();
 }
 
-inline const Domain::Item *getSelectedContextItem(AppLogic::EditorSession *session,
+inline const Domain::Item *getSelectedContextItem(Core::IEditorSessionView *session,
                                            const Domain::Position &position) {
   if (!session || !session->getMap()) {
     return nullptr;
@@ -76,7 +77,7 @@ inline const Domain::Item *getActiveItem(const Domain::Tile *tile,
   return getTopItem(tile);
 }
 
-inline const Domain::Item *getTopSelectedItem(AppLogic::EditorSession *session,
+inline const Domain::Item *getTopSelectedItem(Core::IEditorSessionView *session,
                                        const Domain::Tile *tile,
                                        const Domain::Position &position) {
   if (!session || !tile) {
@@ -113,7 +114,7 @@ enum class SelectionContextType : uint8_t {
   Multiple,
 };
 
-inline SelectionContextType getSelectionContextType(AppLogic::EditorSession *session,
+inline SelectionContextType getSelectionContextType(Core::IEditorSessionView *session,
                                              const Domain::Position &position) {
   if (!session) {
     return SelectionContextType::None;
@@ -150,7 +151,7 @@ struct BrushMenuContext {
   SelectionContextType selection_type = SelectionContextType::None;
 };
 
-inline BrushMenuContext buildBrushMenuContext(AppLogic::EditorSession *session,
+inline BrushMenuContext buildBrushMenuContext(Core::IEditorSessionView *session,
                                        const Domain::Tile *tile,
                                        const Domain::Position &position) {
   const auto *selectedItem = getSelectedContextItem(session, position);
@@ -239,7 +240,7 @@ inline bool shouldOfferBrushOption(BrushPickMode mode,
   return false;
 }
 
-inline Domain::Item *getMutableActiveItem(AppLogic::EditorSession *session,
+inline Domain::Item *getMutableActiveItem(Core::IEditorSessionView *session,
                                    const Domain::Position &position,
                                    const Domain::Item *preferred_item,
                                    bool fallback_to_top = false) {

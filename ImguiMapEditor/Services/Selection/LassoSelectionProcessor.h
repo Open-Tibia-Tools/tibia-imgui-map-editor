@@ -1,4 +1,5 @@
 #pragma once
+
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Position.h"
 #include "Domain/SelectionSettings.h"
@@ -7,17 +8,21 @@
 
 namespace MapEditor {
 
+namespace Core {
+class IEditorSessionView;
+}
+
+namespace Domain {
+class ChunkedMap;
+}
+
 namespace Services {
 class ClientDataService;
 struct ViewSettings;
-} // namespace Services
 
-namespace AppLogic {
-class EditorSession;
-}
-
-namespace Application {
 namespace Selection {
+
+class SelectionService;
 
 /**
  * Handles the business logic for Lasso Selection.
@@ -35,10 +40,22 @@ public:
   };
 
   /**
-   * Process lasso selection for screen-space polygon_points.
+   * Process lasso selection against explicit map + selection service.
+   */
+  static void process(Domain::ChunkedMap *map,
+                      SelectionService &selection_service,
+                      const Domain::ICoordinateTransformer &camera,
+                      const Domain::SelectionSettings *selection_settings,
+                      std::span<const glm::vec2> polygon_points,
+                      SelectionMode mode,
+                      const Services::ViewSettings *view_settings = nullptr,
+                      const Services::ClientDataService *client_data = nullptr);
+
+  /**
+   * Process lasso selection for screen-space polygon_points via session view.
    * When view_settings or client_data are nullptr, falls back to session values.
    */
-  static void process(AppLogic::EditorSession *session,
+  static void process(Core::IEditorSessionView *session,
                       const Domain::ICoordinateTransformer &camera,
                       const Domain::SelectionSettings *selection_settings,
                       std::span<const glm::vec2> polygon_points,
@@ -57,5 +74,5 @@ private:
 };
 
 } // namespace Selection
-} // namespace Application
+} // namespace Services
 } // namespace MapEditor

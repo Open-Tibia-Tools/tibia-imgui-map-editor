@@ -31,10 +31,6 @@ class SpriteManager;
 struct ViewSettings;
 } // namespace Services
 
-namespace AppLogic {
-class EditorSession;
-} // namespace AppLogic
-
 namespace UI {
 
 // Shared lighting UI helpers (implemented in IngameBoxToolbar.cpp).
@@ -79,8 +75,8 @@ public:
     const Domain::GamePreviewState& getState() const { return state_; }
 
     // Session state save/restore for tab switching
-    void saveState(AppLogic::EditorSession& session);
-    void restoreState(const AppLogic::EditorSession& session);
+    void saveState(Domain::IngamePreviewState& state);
+    void restoreState(const Domain::IngamePreviewState& state);
 
 private:
     void syncLightingFromSettings(Services::ViewSettings& settings) noexcept;

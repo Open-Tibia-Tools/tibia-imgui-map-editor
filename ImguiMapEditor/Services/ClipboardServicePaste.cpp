@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Services {
 
 namespace {
 
@@ -298,4 +298,4 @@ size_t ClipboardService::commitTiles(
   return pasted_tile_count;
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Services

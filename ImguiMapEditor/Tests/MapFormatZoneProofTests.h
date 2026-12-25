@@ -155,14 +155,14 @@ void testThirdRectZoneSystemProof(const fs::path &root,
   // Clipboard copy/cut/paste + cross-system safe ignore (MockRect -> Canary)
   Services::Selection::SelectionService sel;
   CopyBuffer buf;
-  AppLogic::ClipboardService clip(buf);
+  Services::ClipboardService clip(buf);
   sel.selectTile(&map, p_min);
   require(clip.copy(&map, sel) == 1, "MockRect copy failed");
 
   ChunkedMap canary_map;
   canary_map.createNew(64, 64, 1525, static_cast<uint32_t>(OtbmVersion::V5), 0, 0);
   canary_map.setZoneStore(std::make_unique<CanaryZoneStore>());
-  AppLogic::ClipboardService::PasteOptions opts;
+  Services::ClipboardService::PasteOptions opts;
   require(clip.pasteAt(&canary_map, nullptr, nullptr, Position{20, 20, 7}, opts) == 1,
           "Cross-system paste into Canary failed");
   require(canary_map.getCanaryZoneStore()->empty(),

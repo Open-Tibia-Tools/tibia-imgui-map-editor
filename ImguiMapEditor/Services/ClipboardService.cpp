@@ -1,9 +1,9 @@
 #include "ClipboardService.h"
-#include "Application/EditorSession.h"
 #include "Application/Selection/SelectionActions.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/BrushSystem.h"
 #include "Brushes/Helpers/BorderOwnershipHelpers.h"
+#include "Core/IEditorSessionView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
@@ -20,7 +20,7 @@
 #include <algorithm>
 #include <unordered_map>
 
-namespace MapEditor::AppLogic {
+namespace MapEditor::Services {
 
 namespace {
 
@@ -112,7 +112,7 @@ bool hasCutBorderizableContent(
 ClipboardService::ClipboardService(Domain::CopyBuffer &buffer)
     : buffer_(buffer) {}
 
-size_t ClipboardService::copy(const EditorSession &session) {
+size_t ClipboardService::copy(const Core::IEditorSessionView &session) {
   return copy(session.getMap(), session.getSelectionService());
 }
 
@@ -218,7 +218,7 @@ size_t ClipboardService::copy(
 }
 
 size_t ClipboardService::cut(
-    EditorSession &session,
+    Core::IEditorSessionView &session,
     std::vector<Domain::Position> *out_affected_tiles) {
   std::vector<Domain::Position> local_affected;
   std::vector<Domain::Position> *affected_ptr =
@@ -235,8 +235,8 @@ size_t ClipboardService::cut(
                              ? session.getClientData()
                              : bs->getRegistry().getClientDataService();
     const bool selection_has_ground =
-        SelectionActions::selectionHasGround(*map, selection, client);
-    opts.on_borderize_tiles = SelectionActions::makeBorderizeCallback(
+        AppLogic::SelectionActions::selectionHasGround(*map, selection, client);
+    opts.on_borderize_tiles = AppLogic::SelectionActions::makeBorderizeCallback(
         *map, *bs, &session.getHistoryManager(), affected_ptr,
         selection_has_ground);
   }
@@ -380,7 +380,7 @@ size_t ClipboardService::cut(
   return copied_count;
 }
 
-size_t ClipboardService::paste(EditorSession &session,
+size_t ClipboardService::paste(Core::IEditorSessionView &session,
                                const Domain::Position & /*target_pos*/) {
   if (buffer_.empty()) {
     return 0;
@@ -412,4 +412,4 @@ int32_t ClipboardService::getClipboardHeight() const {
   return buffer_.getHeight();
 }
 
-} // namespace MapEditor::AppLogic
+} // namespace MapEditor::Services

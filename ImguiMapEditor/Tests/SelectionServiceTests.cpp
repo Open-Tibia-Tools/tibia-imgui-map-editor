@@ -1,4 +1,3 @@
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/WallBrush.h"
 #include "Core/FloorVisibilityMode.h"
@@ -12,6 +11,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/ISelectionObserver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
@@ -22,14 +22,14 @@
 
 namespace {
 
-using MapEditor::AppLogic::FloorRange;
-using MapEditor::AppLogic::getCompensatedFloorShift;
-using MapEditor::AppLogic::getFloorRange;
-using MapEditor::AppLogic::hasSelectionInTileStack;
-using MapEditor::AppLogic::selectBoxRegion;
 using MapEditor::Core::FloorVisibilityMode;
-using MapEditor::AppLogic::SelectionOperationMode;
-using MapEditor::AppLogic::selectTileStackAcrossFloors;
+using MapEditor::Services::Selection::FloorRange;
+using MapEditor::Services::Selection::SelectionOperationMode;
+using MapEditor::Services::Selection::getCompensatedFloorShift;
+using MapEditor::Services::Selection::getFloorRange;
+using MapEditor::Services::Selection::hasSelectionInTileStack;
+using MapEditor::Services::Selection::selectBoxRegion;
+using MapEditor::Services::Selection::selectTileStackAcrossFloors;
 using MapEditor::Domain::ChunkedMap;
 using MapEditor::Domain::Creature;
 using MapEditor::Domain::Item;

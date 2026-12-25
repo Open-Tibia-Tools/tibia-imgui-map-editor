@@ -97,7 +97,7 @@ struct CanvasTestHarness {
   MapEditor::Brushes::BrushController ctrl;
   MapEditor::AppLogic::CanvasModeCoordinator coord;
   MapEditor::Domain::SelectionSettings selSettings;
-  MapEditor::AppLogic::MapInputController input;
+  MapEditor::Controllers::MapInputController input;
   MapEditor::Services::HotkeyRegistry hkReg;
   MapEditor::Services::ViewSettings viewSettings;
   MapEditor::UI::IngameBoxWindow ingameBox;

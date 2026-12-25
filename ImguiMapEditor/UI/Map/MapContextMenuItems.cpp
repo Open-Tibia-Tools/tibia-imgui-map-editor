@@ -1,8 +1,9 @@
 #include "MapContextMenu.h"
 
-#include "Application/EditorSession.h"
 #include "Brushes/Core/IBrush.h"
+#include "Core/IEditorSessionView.h"
 #include "Core/INotificationSink.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -31,7 +32,7 @@
 
 namespace MapEditor::UI {
 
-void MapContextMenu::renderItemActions(AppLogic::EditorSession *session) {
+void MapContextMenu::renderItemActions(Core::IEditorSessionView *session) {
   if (!has_single_selection_context_ || !current_tile_) {
     return;
   }
@@ -147,7 +148,7 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
 } // namespace
 
 void MapContextMenu::renderGroundBrushSubmenu(const char *label,
-                                              AppLogic::EditorSession *session) {
+                                              Core::IEditorSessionView *session) {
   if (!ImGui::BeginMenu(label)) {
     return;
   }
@@ -228,7 +229,7 @@ void MapContextMenu::renderGroundBrushSubmenu(const char *label,
 }
 
 void MapContextMenu::renderBrushSelectionActions(
-    AppLogic::EditorSession *session) {
+    Core::IEditorSessionView *session) {
   const bool callbacks_ready = static_cast<bool>(select_brush_callback_) &&
                                static_cast<bool>(can_select_brush_callback_);
   if (!callbacks_ready || !current_tile_ || !has_single_selection_context_) {

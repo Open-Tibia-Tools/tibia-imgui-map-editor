@@ -1,13 +1,14 @@
 #include "MapPanelInput.h"
 
-#include "Application/EditorSession.h"
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Brushes/BrushController.h"
 #include "Controllers/MapInputController.h"
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
+#include "Core/IEditorSessionView.h"
 #include "Core/INotificationSink.h"
 #include "Domain/SelectionSettings.h"
+#include "Services/Selection/FloorScopeHelper.h"
+#include "Services/Selection/SelectionService.h"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -28,8 +29,8 @@ int readGlfwModifiers(const ImGuiIO &io) noexcept {
 
 size_t dispatchMagicWandClick(const MapViewCamera &camera,
                               const glm::vec2 &mouse_pos, int mods,
-                              AppLogic::MapInputController *input_controller,
-                              AppLogic::EditorSession *session,
+                              Controllers::MapInputController *input_controller,
+                              Core::IEditorSessionView *session,
                               int64_t anim_time_ms) {
   if (!input_controller || !session) {
     return 0;
@@ -62,8 +63,8 @@ void MapPanelInput::clearDragState() noexcept {
   mods_at_down_ = 0;
 }
 
-void MapPanelInput::reset(AppLogic::MapInputController *input_controller,
-                          AppLogic::EditorSession *session) {
+void MapPanelInput::reset(Controllers::MapInputController *input_controller,
+                          Core::IEditorSessionView *session) {
   if (input_controller) {
     input_controller->resetInputState(session);
   }
@@ -85,8 +86,8 @@ void MapPanelInput::reset(AppLogic::MapInputController *input_controller,
 }
 
 bool MapPanelInput::handleInput(
-    MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
   // Handle paste mode intercept
@@ -128,7 +129,7 @@ bool MapPanelInput::handleInput(
 }
 
 void MapPanelInput::handlePasteMode(MapViewCamera &camera,
-                                    AppLogic::EditorSession *session,
+                                    Core::IEditorSessionView *session,
                                     bool is_hovered) {
   if (!session) {
     return;
@@ -154,8 +155,8 @@ void MapPanelInput::handlePasteMode(MapViewCamera &camera,
 }
 
 void MapPanelInput::handleBucketMode(
-    MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     int64_t anim_time_ms) {
   if (!brush_controller_) {
@@ -300,26 +301,28 @@ void MapPanelInput::handleFloorChange(MapViewCamera &camera, bool is_hovered,
   }
 }
 
-AppLogic::SelectionOperationMode MapPanelInput::getActiveBoxMode() const {
+Services::Selection::SelectionOperationMode
+MapPanelInput::getActiveBoxMode() const {
   const ImGuiIO &io = ImGui::GetIO();
   if (io.KeyAlt) {
-    return AppLogic::SelectionOperationMode::Subtract;
+    return Services::Selection::SelectionOperationMode::Subtract;
   }
   if (io.KeyCtrl) {
-    return AppLogic::SelectionOperationMode::Add;
+    return Services::Selection::SelectionOperationMode::Add;
   }
-  return AppLogic::SelectionOperationMode::Replace;
+  return Services::Selection::SelectionOperationMode::Replace;
 }
 
-AppLogic::SelectionOperationMode MapPanelInput::getActiveLassoMode() const {
+Services::Selection::SelectionOperationMode
+MapPanelInput::getActiveLassoMode() const {
   const ImGuiIO &io = ImGui::GetIO();
   if (io.KeyCtrl) {
-    return AppLogic::SelectionOperationMode::Subtract;
+    return Services::Selection::SelectionOperationMode::Subtract;
   }
   if (io.KeyShift) {
-    return AppLogic::SelectionOperationMode::Add;
+    return Services::Selection::SelectionOperationMode::Add;
   }
-  return AppLogic::SelectionOperationMode::Replace;
+  return Services::Selection::SelectionOperationMode::Replace;
 }
 
 bool MapPanelInput::shouldShowBoxOverlay() const {
@@ -348,8 +351,8 @@ bool MapPanelInput::shouldShowLassoOverlay() const {
 }
 
 void MapPanelInput::handleTileSelection(
-    MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const Domain::SelectionSettings *selection_settings, bool is_hovered,
     bool is_focused, int64_t anim_time_ms) {
   ImGuiIO &io = ImGui::GetIO();
@@ -431,8 +434,8 @@ void MapPanelInput::handleTileSelection(
 }
 
 void MapPanelInput::handleRightClickInput(
-    const MapViewCamera &camera, AppLogic::EditorSession *session,
-    AppLogic::MapInputController *input_controller,
+    const MapViewCamera &camera, Core::IEditorSessionView *session,
+    Controllers::MapInputController *input_controller,
     const glm::vec2 &mouse_pos, int mods, int64_t anim_time_ms) {
   Domain::Position pos = camera.screenToTile(mouse_pos);
   const glm::vec2 click_tile_screen = camera.tileToScreen(pos);

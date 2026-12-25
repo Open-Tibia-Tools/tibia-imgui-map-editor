@@ -1,7 +1,8 @@
 #include "MapContextMenu.h"
 
-#include "Application/EditorSession.h"
+#include "Core/IEditorSessionView.h"
 #include "Core/INotificationSink.h"
+#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -42,8 +43,8 @@ void MapContextMenu::show(const Domain::Position &pos) {
   ImGui::OpenPopup("MapContextMenu");
 }
 
-void MapContextMenu::render(AppLogic::EditorSession *session,
-                            AppLogic::ClipboardService *clipboard,
+void MapContextMenu::render(Core::IEditorSessionView *session,
+                            Services::ClipboardService *clipboard,
                             PropertiesCallback on_properties,
                             GotoCallback on_goto) {
   properties_callback_ = on_properties;
@@ -80,7 +81,7 @@ void MapContextMenu::render(AppLogic::EditorSession *session,
 }
 
 void MapContextMenu::renderClipboardActions(
-    AppLogic::EditorSession *session, AppLogic::ClipboardService *clipboard) {
+    Core::IEditorSessionView *session, Services::ClipboardService *clipboard) {
   const bool has_selection =
       session && !session->getSelectionService().isEmpty();
   const bool can_paste = clipboard && clipboard->canPaste();
@@ -143,7 +144,7 @@ void MapContextMenu::renderClipboardActions(
   }
 }
 
-void MapContextMenu::renderTileActions(AppLogic::EditorSession *session) {
+void MapContextMenu::renderTileActions(Core::IEditorSessionView *session) {
   if (!session || !session->getMap() || !has_single_selection_context_ ||
       !current_tile_) {
     return;

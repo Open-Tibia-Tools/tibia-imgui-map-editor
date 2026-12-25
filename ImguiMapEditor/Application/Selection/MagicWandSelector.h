@@ -7,6 +7,7 @@
 #include "Domain/Position.h"
 #include "Domain/Selection/SelectionEntry.h"
 #include "Domain/SelectionMode.h"
+#include "Services/Selection/SelectionPreviewTypes.h"
 #include <cstddef>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -37,31 +38,8 @@ namespace AppLogic {
 
 struct MagicWandPreviewCache;
 
-/**
- * Result of a dry-run Magic Wand resolve for Tab-held live preview.
- */
-struct MagicWandEntitySilhouette {
-  Domain::Position pos;
-  glm::vec2 min_local_px{0.0f, 0.0f};
-  glm::vec2 max_local_px{32.0f, 32.0f};
-  std::vector<ContourSegment> contour_segments;
-  std::vector<ContourSegment> hatch_segments;
-};
-
-struct MagicWandPreview {
-  bool valid = false;
-  bool additive = false;
-  Domain::MagicWandMode mode = Domain::MagicWandMode::Viewport;
-  bool use_sprite_silhouettes = false;
-  uint64_t revision = 0;
-  size_t floor_count = 0;
-  Domain::Position origin;
-  std::string target_label;
-  std::vector<Domain::Selection::SelectionEntry> entries;
-  std::vector<Domain::Position> tiles;
-  std::vector<MagicWandEntitySilhouette> silhouettes;
-  UnifiedMaskData unified_mask;
-};
+using Services::Selection::MagicWandEntitySilhouette;
+using Services::Selection::MagicWandPreview;
 
 /**
  * Magic Wand selector (Tab + Click) and shared Tab-hold live preview.

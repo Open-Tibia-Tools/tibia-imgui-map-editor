@@ -1,7 +1,7 @@
 #pragma once
-#include "Application/Selection/FloorScopeHelper.h"
 #include "Domain/Position.h"
 #include "MapViewCamera.h"
+#include "Services/Selection/FloorScopeHelper.h"
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
@@ -9,15 +9,15 @@
 struct ImGuiIO; // Forward declaration
 
 namespace MapEditor {
-namespace AppLogic {
-class EditorSession;
+namespace Controllers {
 class MapInputController;
-} // namespace AppLogic
+} // namespace Controllers
 namespace Brushes {
 class BrushController;
 }
 namespace Core {
 class ICanvasModeService;
+class IEditorSessionView;
 class INotificationSink;
 } // namespace Core
 namespace Domain {
@@ -47,8 +47,8 @@ public:
    * Process all input for current frame.
    * @return true if input was handled and should block further processing
    */
-  bool handleInput(MapViewCamera &camera, AppLogic::EditorSession *session,
-                   AppLogic::MapInputController *input_controller,
+  bool handleInput(MapViewCamera &camera, Core::IEditorSessionView *session,
+                   Controllers::MapInputController *input_controller,
                    const Domain::SelectionSettings *selection_settings,
                    bool is_hovered, bool is_focused, int64_t anim_time_ms = 0);
 
@@ -56,7 +56,7 @@ public:
    * Synchronize Tab (Magic Wand) and Ctrl+D (Bucket) shortcut state every frame
    * according to SelectionSettings::tool_shortcuts_press_to_hold.
    */
-  void syncToolShortcuts(AppLogic::EditorSession *session,
+  void syncToolShortcuts(Core::IEditorSessionView *session,
                          const Domain::SelectionSettings *selection_settings,
                          bool is_hovered, bool is_focused, bool any_popup_open);
 
@@ -67,8 +67,8 @@ public:
    * Reset all transient drag, box, lasso, pan, and context-menu state.
    * Also cancels any active drag/stroke on input_controller.
    */
-  void reset(AppLogic::MapInputController *input_controller = nullptr,
-             AppLogic::EditorSession *session = nullptr);
+  void reset(Controllers::MapInputController *input_controller = nullptr,
+             Core::IEditorSessionView *session = nullptr);
 
   /**
    * Returns true while a mouse capture gesture (pan, drag, box, lasso) is active
@@ -87,8 +87,10 @@ public:
   }
   bool shouldShowBoxOverlay() const;
   bool shouldShowDragPreview() const;
-  [[nodiscard]] AppLogic::SelectionOperationMode getActiveBoxMode() const;
-  [[nodiscard]] AppLogic::SelectionOperationMode getActiveLassoMode() const;
+  [[nodiscard]] Services::Selection::SelectionOperationMode
+  getActiveBoxMode() const;
+  [[nodiscard]] Services::Selection::SelectionOperationMode
+  getActiveLassoMode() const;
   glm::vec2 getDragStartScreen() const { return drag_start_screen_; }
   Domain::Position getDragStartTile() const { return drag_start_tile_; }
 
@@ -130,10 +132,10 @@ private:
   static constexpr float kLassoSampleSpacingSq =
       kLassoSampleSpacingPx * kLassoSampleSpacingPx;
 
-  void handlePasteMode(MapViewCamera &camera, AppLogic::EditorSession *session,
+  void handlePasteMode(MapViewCamera &camera, Core::IEditorSessionView *session,
                        bool is_hovered);
-  void handleBucketMode(MapViewCamera &camera, AppLogic::EditorSession *session,
-                        AppLogic::MapInputController *input_controller,
+  void handleBucketMode(MapViewCamera &camera, Core::IEditorSessionView *session,
+                        Controllers::MapInputController *input_controller,
                         const Domain::SelectionSettings *selection_settings,
                         bool is_hovered, int64_t anim_time_ms);
 
@@ -142,20 +144,20 @@ private:
   void handleFloorChange(MapViewCamera &camera, bool is_hovered,
                          bool is_focused);
   void handleTileSelection(MapViewCamera &camera,
-                           AppLogic::EditorSession *session,
-                           AppLogic::MapInputController *input_controller,
+                           Core::IEditorSessionView *session,
+                           Controllers::MapInputController *input_controller,
                            const Domain::SelectionSettings *selection_settings,
                            bool is_hovered, bool is_focused,
                            int64_t anim_time_ms);
 
   void handleRightClickInput(const MapViewCamera &camera,
-                             AppLogic::EditorSession *session,
-                             AppLogic::MapInputController *input_controller,
+                             Core::IEditorSessionView *session,
+                             Controllers::MapInputController *input_controller,
                              const glm::vec2 &mouse_pos, int mods,
                              int64_t anim_time_ms);
 
   void handleLassoInput(const MapViewCamera &camera,
-                        AppLogic::EditorSession *session,
+                        Core::IEditorSessionView *session,
                         const Domain::SelectionSettings *selection_settings,
                         const glm::vec2 &mouse_pos, bool is_hovered,
                         bool is_focused);
@@ -165,35 +167,34 @@ private:
   void cancelLasso(bool swallow_if_down = true) noexcept;
 
   void handleNormalSelectionInput(
-      const MapViewCamera &camera, AppLogic::EditorSession *session,
-      AppLogic::MapInputController *input_controller,
+      const MapViewCamera &camera, Core::IEditorSessionView *session,
+      Controllers::MapInputController *input_controller,
       const Domain::SelectionSettings *selection_settings, bool is_hovered,
       bool is_focused, const glm::vec2 &mouse_pos,
       const Domain::Position &tile_pos, int mods, int64_t anim_time_ms);
 
-  void handleSelectionMouseDown(const MapViewCamera &camera,
-                                AppLogic::EditorSession *session,
-                                AppLogic::MapInputController *input_controller,
-                                const glm::vec2 &mouse_pos,
-                                const Domain::Position &tile_pos, int mods,
-                                const ImGuiIO &io, int64_t anim_time_ms);
+  void handleSelectionMouseDown(
+      const MapViewCamera &camera, Core::IEditorSessionView *session,
+      Controllers::MapInputController *input_controller,
+      const glm::vec2 &mouse_pos, const Domain::Position &tile_pos, int mods,
+      const ImGuiIO &io, int64_t anim_time_ms);
 
   void handleDragState(const MapViewCamera &camera,
-                       AppLogic::EditorSession *session,
-                       AppLogic::MapInputController *input_controller,
+                       Core::IEditorSessionView *session,
+                       Controllers::MapInputController *input_controller,
                        const Domain::SelectionSettings *selection_settings,
                        const glm::vec2 &mouse_pos, int64_t anim_time_ms);
 
   void handleDragRelease(const MapViewCamera &camera,
-                         AppLogic::EditorSession *session,
-                         AppLogic::MapInputController *input_controller,
+                         Core::IEditorSessionView *session,
+                         Controllers::MapInputController *input_controller,
                          const Domain::SelectionSettings *selection_settings,
                          const glm::vec2 &mouse_pos, int64_t anim_time_ms);
 
   void clearDragState() noexcept;
 
   void finalizeLassoSelection(
-      AppLogic::EditorSession *session, const MapViewCamera &camera,
+      Core::IEditorSessionView *session, const MapViewCamera &camera,
       const Domain::SelectionSettings *selection_settings);
 
   // Panning state
