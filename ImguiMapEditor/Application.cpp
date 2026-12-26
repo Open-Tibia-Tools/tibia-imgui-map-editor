@@ -67,6 +67,8 @@ bool Application::initialize() {
   dialogs_.preferences.setThemePtr(&settings_registry_->getAppSettings().theme);
   dialogs_.preferences.setClientConfigCallback([this]() { openClientConfiguration(); });
   dialogs_.preferences.setApplySettingsCallback([this]() {
+    ui_style_context_.slot_style = settings_registry_->getAppSettings().slotStyle;
+    UI::setActiveSlotStyle(ui_style_context_.slot_style);
     if (brush_system_) brush_system_->saveSettings();
     if (version_manager_.hasSecondaryClient()) {
       version_manager_.getSecondaryClient()->saveSettingsToConfig(
@@ -128,9 +130,11 @@ bool Application::initializePlatform() {
   if (!platform_manager_.initialize(settings_registry_->getConfig()))
     return false;
 
-  // Apply theme and typography AFTER ImGui context exists.
+  // Apply theme, slot style, and typography AFTER ImGui context exists.
   ApplyTheme(settings_registry_->getAppSettings().theme);
   UI::Typography::setBaseSize(settings_registry_->getAppSettings().getUiFontSize());
+  ui_style_context_.slot_style = settings_registry_->getAppSettings().slotStyle;
+  UI::attachUiStyleContext(&ui_style_context_);
 
   return true;
 }
@@ -392,6 +396,7 @@ void Application::shutdown() {
 
   if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
   rendering_manager_.release();
+  UI::detachUiStyleContext(&ui_style_context_);
   platform_manager_.shutdown();
   spdlog::info("Application shutdown complete");
 }

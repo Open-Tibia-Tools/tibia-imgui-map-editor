@@ -16,6 +16,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -84,7 +85,8 @@ struct SlotVisuals {
 void drawListSlotIcon(ImDrawList *dl, ImVec2 s_min, ImVec2 s_max, const SlotVisuals &vis,
                       bool show_dog_ear, bool selected, bool hovered,
                       const PaletteSlotColors &colors) {
-  drawSunkenSlotChrome(dl, s_min, s_max, selected, hovered, colors);
+  drawSpriteSlotChrome(dl, s_min, s_max, {.selected = selected, .hovered = hovered},
+                       &colors);
   const ImVec2 i_min(s_min.x + kPaletteSlotIconInset, s_min.y + kPaletteSlotIconInset);
   const ImVec2 i_max(s_max.x - kPaletteSlotIconInset, s_max.y - kPaletteSlotIconInset);
   if (vis.indicator != Core::TileIndicatorType::None) drawTileIndicator(dl, vis.indicator, i_min, i_max);

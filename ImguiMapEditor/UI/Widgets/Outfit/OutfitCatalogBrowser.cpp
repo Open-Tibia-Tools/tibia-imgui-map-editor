@@ -1,4 +1,5 @@
 #include "UI/Widgets/Outfit/OutfitCatalogBrowser.h"
+#include "UI/Core/SlotChrome.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/CreatureType.h"
 #include "Services/AppSettings.h"
@@ -184,6 +185,7 @@ bool OutfitCatalogBrowser::renderGrid(
       (filtered_indices_.size() + static_cast<size_t>(cols) - 1u) /
       static_cast<size_t>(cols));
 
+  const SlotChromeColors slot_colors = resolveSlotChromeColors();
   ImGuiListClipper clipper;
   clipper.Begin(rows);
   while (clipper.Step()) {
@@ -213,7 +215,8 @@ bool OutfitCatalogBrowser::renderGrid(
             entry.name.empty() ? std::format("ID #{}", entry.id)
                                : std::format("#{} - {}", entry.id, entry.name);
         if (OutfitWidgets::drawBrowserCard("##card", tex, caption, tip, kCardW,
-                                           kThumb, selected_id == entry.id)) {
+                                           kThumb, selected_id == entry.id,
+                                           &slot_colors)) {
           out_picked_id = entry.id;
           picked = true;
         }

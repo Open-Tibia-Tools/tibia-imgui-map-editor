@@ -469,6 +469,7 @@ set(UI_SOURCES
     UI/Helpers/AllItemsModel.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
+    UI/Core/SlotChrome.cpp
     UI/Core/ThemeDark.cpp
     UI/Core/ThemeDocument.cpp
     UI/Core/ThemeLight.cpp
@@ -915,6 +916,7 @@ add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS renderin
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)
 add_tme_test(PaletteGridModelTests Tests/PaletteGridModelTests.cpp LABELS core ui)
+add_tme_test(SlotStyleTests Tests/SlotStyleTests.cpp LABELS core services ui)
 add_tme_test(PaletteTooltipModelTests Tests/PaletteTooltipModelTests.cpp LABELS core ui)
 add_tme_test(MapFormatAndZonesTests Tests/MapFormatAndZonesTests.cpp LABELS core io services ui)
 add_tme_test(TileIndicatorTests Tests/TileIndicatorTests.cpp LABELS core services rendering)

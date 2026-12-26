@@ -34,6 +34,7 @@
 #include "Services/ConfigService.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Dialogs/Startup/StartupDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Map/MapPanel.h"
@@ -187,6 +188,9 @@ void RenderOrchestrator::render(Context &ctx) {
 
 void RenderOrchestrator::beginFrame(Context &ctx) {
   ctx.imgui_backend->newFrame();
+  if (ctx.app_settings) {
+    UI::setActiveSlotStyle(ctx.app_settings->slotStyle);
+  }
 }
 
 void RenderOrchestrator::renderEditorState(

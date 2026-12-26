@@ -77,9 +77,4 @@ GetCreaturePreview(Services::ClientDataService &clientData,
                    const Domain::Outfit &outfit,
                    CreaturePreviewOptions options = {});
 
-// Renders a preview texture inside a rounded card with aspect-ratio preservation.
-bool RenderPreviewCard(Rendering::Texture *texture, float size,
-                       bool is_selected, float rounding = 4.0f,
-                       float padding = 2.0f);
-
 } // namespace MapEditor::UI::Utils

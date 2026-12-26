@@ -18,6 +18,7 @@
 #include "Services/Preview/PreviewService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Windows/IngameBoxWindow.h"
 #include <imgui.h>
 #include <memory>
@@ -28,6 +29,7 @@ namespace TestHarness {
 
 struct ScopedHeadlessImGui {
   std::string clipboard;
+  MapEditor::UI::UiStyleContext ui_style_context{};
   ImGuiContext *prev = nullptr;
   ImGuiContext *ctx = nullptr;
 
@@ -35,6 +37,7 @@ struct ScopedHeadlessImGui {
     prev = ImGui::GetCurrentContext();
     ctx = ImGui::CreateContext();
     ImGui::SetCurrentContext(ctx);
+    MapEditor::UI::attachUiStyleContext(&ui_style_context);
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.DisplaySize = displaySize;
@@ -62,6 +65,7 @@ struct ScopedHeadlessImGui {
   ~ScopedHeadlessImGui() {
     if (ctx) {
       ImGui::SetCurrentContext(ctx);
+      MapEditor::UI::detachUiStyleContext(&ui_style_context);
       ImGui::GetPlatformIO().Platform_ClipboardUserData = nullptr;
       ImGui::DestroyContext(ctx);
     }

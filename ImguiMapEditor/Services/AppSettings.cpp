@@ -21,6 +21,8 @@ void AppSettings::setUiFontSize(float size) noexcept {
 void AppSettings::loadFromConfig(const ConfigService &config) {
   theme = static_cast<ThemeType>(
       config.get<int>("app.theme", static_cast<int>(ThemeType::DocumentLight)));
+  slotStyle = Core::slotStyleFromString(
+      config.get<std::string>("app.slotStyle", "rounded"));
   const float loadedIconSize =
       config.get<float>("app.paletteIconSize", DEFAULT_PALETTE_ICON_SIZE);
   paletteIconSize =
@@ -124,10 +126,10 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
   useLargeContainerIcons =
       config.get<bool>("properties.useLargeContainerIcons", true);
   spdlog::info(
-      "AppSettings: Loaded theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
-      static_cast<int>(theme), paletteIconSize,
-      paletteViewModeToString(paletteViewMode), paletteGridSpacing,
-      ui_font_size_, openPaletteNames);
+      "AppSettings: Loaded theme={}, slotStyle={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
+      static_cast<int>(theme), Core::slotStyleToString(slotStyle),
+      paletteIconSize, paletteViewModeToString(paletteViewMode),
+      paletteGridSpacing, ui_font_size_, openPaletteNames);
 }
 
 void AppSettings::saveToConfig(ConfigService &config) const {
@@ -143,11 +145,12 @@ void AppSettings::saveToConfig(ConfigService &config) const {
   const int sanitizedTooltipTileSize =
       normalizePaletteTooltipTileSize(paletteTooltipTileSize);
   spdlog::info(
-      "AppSettings: Saving theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
-      static_cast<int>(theme), sanitizedIconSize,
-      paletteViewModeToString(paletteViewMode), sanitizedGridSpacing,
-      ui_font_size_, openPaletteNames);
+      "AppSettings: Saving theme={}, slotStyle={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
+      static_cast<int>(theme), Core::slotStyleToString(slotStyle),
+      sanitizedIconSize, paletteViewModeToString(paletteViewMode),
+      sanitizedGridSpacing, ui_font_size_, openPaletteNames);
   config.set("app.theme", static_cast<int>(theme));
+  config.set("app.slotStyle", Core::slotStyleToString(slotStyle));
   config.set("app.paletteIconSize", sanitizedIconSize);
   config.set("palette.viewMode",
              std::string(paletteViewModeToString(paletteViewMode)));

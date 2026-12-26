@@ -1,5 +1,6 @@
 #include "UI/Widgets/PaletteEntityCard.h"
 
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -99,8 +100,9 @@ void drawPaletteEntityCard(ImDrawList *dl, const PaletteEntityCardSpec &spec,
     return;
   }
 
-  drawSunkenSlotChrome(dl, {x0, y0}, {x1, y1}, spec.selected, spec.hovered,
-                       colors, -1.0f, 0.0f);
+  drawSpriteSlotChrome(dl, {x0, y0}, {x1, y1},
+                       {.selected = spec.selected, .hovered = spec.hovered},
+                       &colors);
 
   float cursorX = x0 + 6.0f;
   float rightX = x1 - 8.0f;
@@ -134,18 +136,20 @@ void drawPaletteEntityCard(ImDrawList *dl, const PaletteEntityCardSpec &spec,
   } else if (spec.indicator != Core::TileIndicatorType::None) {
     drawTileIndicator(dl, spec.indicator, iconMin, iconMax);
   } else if (spec.swatchColor.has_value()) {
-    dl->AddRectFilled(iconMin, iconMax, *spec.swatchColor, 0.0f);
-    dl->AddRect(iconMin, iconMax, colors.outerShadow, 0.0f);
+    const float swR = activeSlotRounding(2.0f, colors.style);
+    const ImU32 swBorder = (colors.style == Core::SlotStyle::Rounded)
+                               ? colors.roundedBorderNormal
+                               : colors.outerShadow;
+    dl->AddRectFilled(iconMin, iconMax, *spec.swatchColor, swR);
+    dl->AddRect(iconMin, iconMax, swBorder, swR);
   } else {
-    dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell, 0.0f);
+    dl->AddRectFilled(iconMin, iconMax, colors.missingSpriteWell,
+                      activeSlotRounding(2.0f, colors.style));
   }
 
   const float divX = iconMax.x + 4.0f;
   if (divX + 2.0f < rightX) {
-    dl->AddRectFilled({divX, y0 + 3.0f}, {divX + 1.0f, y1 - 3.0f},
-                      colors.dividerShadow, 0.0f);
-    dl->AddRectFilled({divX + 1.0f, y0 + 3.0f}, {divX + 2.0f, y1 - 3.0f},
-                      colors.dividerLip, 0.0f);
+    drawSlotDividerVertical(dl, divX, y0 + 3.0f, y1 - 3.0f, colors);
     cursorX = divX + 8.0f;
   } else {
     cursorX = iconMax.x + 6.0f;

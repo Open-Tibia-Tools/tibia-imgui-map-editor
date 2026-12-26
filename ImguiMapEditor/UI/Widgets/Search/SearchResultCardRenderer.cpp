@@ -9,6 +9,7 @@
 
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 
@@ -286,7 +287,9 @@ struct ChildCardFrame {
   out.colors = resolveSearchSlotColors(ctx);
   out.tokens = resolveSearchTokenColors(out.colors.isLightTheme);
   out.hit = captureCardInteraction(card_min, ImVec2(card_w, card_h), button_id);
-  drawSunkenSlotChrome(dl, card_min, card_max, spec.selected, out.hit.hovered, out.colors);
+  drawSpriteSlotChrome(dl, card_min, card_max,
+                       {.selected = spec.selected, .hovered = out.hit.hovered},
+                       &out.colors);
 
   std::array<char, 24> idx_buf{};
   const auto res = std::format_to_n(idx_buf.data(), idx_buf.size() - 1, "#{}", spec.display_index);
@@ -341,7 +344,9 @@ CardInteraction renderGroupHeader(ImDrawList *draw_list, const GroupHeaderSpec &
   const SearchTokenColors tokens = resolveSearchTokenColors(colors.isLightTheme);
   ImGui::PushID(spec.id);
   const CardInteraction hit = captureCardInteraction(card_min, ImVec2(card_w, card_h), "##hdr");
-  drawSunkenSlotChrome(draw_list, card_min, card_max, spec.selected, hit.hovered, colors);
+  drawSpriteSlotChrome(draw_list, card_min, card_max,
+                       {.selected = spec.selected, .hovered = hit.hovered},
+                       &colors);
   drawChevronTriangle(draw_list, card_min.x + 11.0f, std::floor(card_min.y + card_h * 0.5f),
                       spec.expanded, (hit.hovered || spec.selected) ? colors.textPrimary : tokens.meta_muted);
 
@@ -429,7 +434,7 @@ CardInteraction renderNormalChild(ImDrawList *draw_list, const ChildCardSpec &sp
   const ChildCardFrame card = drawChildCardFrame(draw_list, cmin, cmax, spec, ctx, "##child");
   const ImVec2 imin(card.slot_min.x + 1.0f, card.slot_min.y + 1.0f);
   const ImVec2 imax(card.slot_max.x - 1.0f, card.slot_max.y - 1.0f);
-  drawSunkenSlotChrome(draw_list, card.slot_min, card.slot_max, false, false, card.colors);
+  drawSpriteSlotChrome(draw_list, card.slot_min, card.slot_max, {}, &card.colors);
 
   const auto &entry = *spec.entry;
   if (entry.usesMissingGroundBadge()) {
@@ -444,7 +449,8 @@ CardInteraction renderNormalChild(ImDrawList *draw_list, const ChildCardSpec &sp
   if (entry.is_removed) {
     const ImU32 veil = card.colors.isLightTheme ? IM_COL32(235, 235, 240, 145)
                                                 : IM_COL32(18, 20, 24, 155);
-    draw_list->AddRectFilled(imin, imax, veil, 0.0f);
+    draw_list->AddRectFilled(imin, imax, veil,
+                             activeSlotRounding(2.0f, card.colors.style));
   }
 
   drawTwoLineTextBlock(draw_list, card.slot_max.x + 8.0f, card.card_max.x - 8.0f,
@@ -466,17 +472,20 @@ CardInteraction renderContainerChild(ImDrawList *draw_list, const ChildCardSpec 
   const ImVec2 imin(card.slot_min.x + 1.0f, card.slot_min.y + 1.0f);
   const ImVec2 imax(card.slot_max.x - 1.0f, card.slot_max.y - 1.0f);
   const bool main_hovered = card.hit.hovered && pointInRect(ImGui::GetIO().MousePos, card.slot_min, card.slot_max);
-  drawSunkenSlotChrome(draw_list, card.slot_min, card.slot_max, false, main_hovered, card.colors);
+  drawSpriteSlotChrome(
+      draw_list, card.slot_min, card.slot_max,
+      {.hovered = main_hovered,
+       .accent_border = main_hovered ? card.tokens.overflow_accent : 0u,
+       .accent_thickness = 1.0f},
+      &card.colors);
 
   const auto &entry = *spec.entry;
   drawItemSpriteInSlot(draw_list, imin, imax, entry.item_id, entry.subtype, ctx, main_hovered);
   if (entry.is_removed) {
     const ImU32 veil = card.colors.isLightTheme ? IM_COL32(235, 235, 240, 145)
                                                 : IM_COL32(18, 20, 24, 155);
-    draw_list->AddRectFilled(imin, imax, veil, 0.0f);
-  }
-  if (main_hovered) {
-    draw_list->AddRect(card.slot_min, card.slot_max, card.tokens.overflow_accent, 0.0f, 0, 1.0f);
+    draw_list->AddRectFilled(imin, imax, veil,
+                             activeSlotRounding(2.0f, card.colors.style));
   }
 
   const float content_x = card.slot_max.x + 8.0f, right_x = card.card_max.x - 8.0f;

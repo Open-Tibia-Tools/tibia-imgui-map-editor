@@ -435,7 +435,8 @@ void testDecayResolutionAndCompositeBrushes() {
 
 void testAppSettingsDefaultsAndRoundTrip() {
   AppSettings def;
-  require(def.paletteIconSize == 32.0f && def.paletteGridSpacing == 4 &&
+  require(def.slotStyle == Core::SlotStyle::Rounded &&
+              def.paletteIconSize == 32.0f && def.paletteGridSpacing == 4 &&
               def.paletteViewMode == PaletteViewMode::Grid &&
               def.paletteSortKey == PaletteSortKey::Default &&
               def.paletteSortDir == PaletteSortDirection::Ascending &&
@@ -455,6 +456,7 @@ void testAppSettingsDefaultsAndRoundTrip() {
   ScopedTempFile tomlGuard(tomlPath);
 
   AppSettings saved;
+  saved.slotStyle = Core::SlotStyle::Sunken;
   saved.paletteIconSize = 64.0f; saved.paletteViewMode = PaletteViewMode::List;
   saved.paletteSortKey = PaletteSortKey::ByName; saved.paletteSortDir = PaletteSortDirection::Descending;
   saved.paletteShowLabels = true; saved.paletteGridSpacing = 4; // 4px must survive TOML reload
@@ -471,7 +473,8 @@ void testAppSettingsDefaultsAndRoundTrip() {
   loaded.paletteGridSpacing = 2;
   loaded.loadFromConfig(readCfg);
 
-  require(loaded.paletteIconSize == 64.0f && loaded.paletteViewMode == PaletteViewMode::List &&
+  require(loaded.slotStyle == Core::SlotStyle::Sunken &&
+              loaded.paletteIconSize == 64.0f && loaded.paletteViewMode == PaletteViewMode::List &&
               loaded.paletteSortKey == PaletteSortKey::ByName &&
               loaded.paletteSortDir == PaletteSortDirection::Descending &&
               loaded.paletteShowLabels && loaded.paletteGridSpacing == 4 &&

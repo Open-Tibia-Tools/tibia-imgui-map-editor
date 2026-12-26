@@ -6,6 +6,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Sprites/UiSpriteFactory.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
@@ -113,7 +114,8 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
 
 bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
                      const std::string &caption, const std::string &tooltip,
-                     float card_w, float thumb_sz, bool selected) {
+                     float card_w, float thumb_sz, bool selected,
+                     const SlotChromeColors *pre_resolved) {
   const float pad = 4.0f;
   const float card_h = thumb_sz + pad * 3.0f + ImGui::GetTextLineHeight();
   const ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -122,13 +124,13 @@ bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
   const bool hovered = ImGui::IsItemHovered();
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  const ImU32 bg_col = selected
-      ? ImGui::GetColorU32(SemanticColors::BadgeBg(SemanticColors::INFO))
-      : ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
-  dl->AddRectFilled(pos, max_p, bg_col, 4.0f);
-
   const ImVec2 tmin(pos.x + (card_w - thumb_sz) * 0.5f, pos.y + pad);
   const ImVec2 tmax(tmin.x + thumb_sz, tmin.y + thumb_sz);
+  drawSpriteSlotChrome(
+      dl, pos, max_p,
+      {.selected = selected, .hovered = hovered, .divider_y = tmax.y + 2.0f},
+      pre_resolved);
+
   drawFittedTexture(dl, tex, tmin, tmax, 2.0f);
 
   dl->PushClipRect(ImVec2(pos.x + pad, tmax.y), ImVec2(max_p.x - pad, max_p.y), true);
@@ -136,10 +138,6 @@ bool drawBrowserCard(const char *id, const Rendering::Texture *tex,
               ImGui::GetColorU32(ImGuiCol_Text), caption.c_str());
   dl->PopClipRect();
 
-  const ImU32 border_col = selected
-      ? ImGui::GetColorU32(SemanticColors::INFO)
-      : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled : ImGuiCol_Border);
-  dl->AddRect(pos, max_p, border_col, 4.0f, 0, selected ? 2.0f : 1.0f);
   if (hovered && !tooltip.empty()) {
     ImGui::SetTooltip("%s", tooltip.c_str());
   }

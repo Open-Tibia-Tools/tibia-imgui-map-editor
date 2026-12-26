@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/SlotStyle.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Outfit.h"
 #include <algorithm>
@@ -185,6 +186,9 @@ struct AppSettings {
 
   // Theme (ThemeType is in global namespace from theme.h)
   ThemeType theme;
+
+  // Global sprite/tile slot chrome style (Rounded vs Classic Sunken)
+  Core::SlotStyle slotStyle = Core::SlotStyle::Rounded;
 
   // Palette icon size (32-128 pixels, default 32)
   float paletteIconSize = DEFAULT_PALETTE_ICON_SIZE;

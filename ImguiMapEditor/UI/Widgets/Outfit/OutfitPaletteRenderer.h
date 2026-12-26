@@ -16,6 +16,10 @@ class ClientDataService;
 class SpriteManager;
 } // namespace Services
 
+namespace UI {
+struct SlotChromeColors;
+} // namespace UI
+
 namespace UI::OutfitWidgets {
 
 inline constexpr int kPaletteColorCount = 19 * 7; // 133 Tibia outfit colors
@@ -40,11 +44,10 @@ void drawFittedTexture(ImDrawList *dl, const Rendering::Texture *tex,
                        ImVec2 box_min, ImVec2 box_max, float pad,
                        const char *empty_label = "No Preview");
 
-[[nodiscard]] bool drawBrowserCard(const char *id,
-                                   const Rendering::Texture *tex,
-                                   const std::string &caption,
-                                   const std::string &tooltip, float card_w,
-                                   float thumb_sz, bool selected);
+[[nodiscard]] bool drawBrowserCard(
+    const char *id, const Rendering::Texture *tex, const std::string &caption,
+    const std::string &tooltip, float card_w, float thumb_sz, bool selected,
+    const SlotChromeColors *pre_resolved = nullptr);
 
 [[nodiscard]] float calcOutfitPartRowMinWidth() noexcept;
 
