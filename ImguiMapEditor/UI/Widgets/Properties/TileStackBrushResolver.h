@@ -23,7 +23,7 @@ namespace Services {
 class ClientDataService;
 } // namespace Services
 
-namespace UI::BrowseFieldContextMenu {
+namespace UI::Properties {
 
 struct ItemBrushCandidate {
   Brushes::ResolvedBrushSelection selection;
@@ -64,5 +64,5 @@ resolveSpawnBrushSelection(
     const Brushes::BrushController *brush_controller,
     const Brushes::BrushRegistry *registry, const Domain::Position &pos);
 
-} // namespace UI::BrowseFieldContextMenu
+} // namespace UI::Properties
 } // namespace MapEditor

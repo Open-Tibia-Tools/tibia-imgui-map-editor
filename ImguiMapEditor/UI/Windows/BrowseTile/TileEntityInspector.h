@@ -4,15 +4,9 @@
 #include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
-#include "UI/Widgets/Outfit/OutfitPickerWidget.h"
-#include "UI/Widgets/Properties/ContainerGridWidget.h"
-#include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
-#include <optional>
 #include <string_view>
-#include <vector>
 
 namespace MapEditor {
 
@@ -23,12 +17,10 @@ class BrushRegistry;
 namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
-struct TeleportPreviewProvider;
 } // namespace Core
 
 namespace Domain {
 class ChunkedMap;
-class Item;
 class Tile;
 } // namespace Domain
 
@@ -45,9 +37,9 @@ class PropertyUniquenessIndex;
 namespace UI::BrowseTile {
 
 /**
- * Cohesive right-column inspector collaborator for dockable BrowseTileWindow.
- * Owns entity edit buffers, capability cache, inline container clipboard,
- * validation state, and CommitOnDeactivate persistence via Services/Properties.
+ * Cohesive inspector collaborator for dockable BrowseTileWindow (Hybrid A1+A3).
+ * Owns entity edit buffers, capability cache, validation state, and
+ * CommitOnDeactivate persistence via Services/Properties.
  */
 class TileEntityInspector {
 public:
@@ -63,19 +55,10 @@ public:
     const Brushes::BrushRegistry *brushes = nullptr;
     const Services::AppSettings *app_settings = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
-    const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
     int32_t max_spawn_radius = Config::Spawn::MAX_RADIUS;
 
     std::function<void(const Services::Properties::PropertyTarget &)>
         on_open_properties;
-    std::function<void(const Domain::Position &, uint64_t,
-                       std::optional<size_t>)>
-        on_open_container_add;
-    std::function<bool(const Domain::Position &, uint64_t, size_t)>
-        on_remove_container_item;
-    std::function<void(const Domain::Position &)> on_jump_to_pos;
-    std::function<void(const Services::Properties::PropertyTarget &)>
-        on_pick_teleport_on_map;
     std::function<void(Core::NotificationLevel, std::string_view)> on_notify;
   };
 
@@ -87,6 +70,10 @@ public:
   void render(const Services::Properties::PropertyTarget &target,
               const Context &ctx);
 
+  [[nodiscard]] const Services::Properties::ItemPropertyCapabilities &
+  getItemCapabilities() const noexcept {
+    return item_caps_;
+  }
   [[nodiscard]] const Services::Properties::ItemPropertyEdit &
   getItemEdit() const noexcept {
     return item_edit_;
@@ -111,11 +98,6 @@ private:
                           const Context &ctx);
   void commitSpawnEdit(const Services::Properties::PropertyTarget &target,
                        const Context &ctx);
-  void handleInlineContainerAction(const Domain::Item &container,
-                                   const Properties::ContainerGridAction &act,
-                                   const Context &ctx);
-  void notifyUser(const Context &ctx, Core::NotificationLevel level,
-                  std::string_view msg) const;
   [[nodiscard]] static uint64_t currentMapEpoch(const Context &ctx) noexcept;
   [[nodiscard]] static uint32_t currentMapRevision(const Context &ctx) noexcept;
 
@@ -128,8 +110,6 @@ private:
   Services::Properties::CreaturePropertyEdit creature_edit_{};
   Services::Properties::SpawnPropertyEdit spawn_edit_{};
   Services::Properties::ValidationResult validation_{};
-  OutfitPickerWidget outfit_picker_{};
-  std::vector<std::unique_ptr<Domain::Item>> container_clipboard_;
 };
 
 } // namespace UI::BrowseTile

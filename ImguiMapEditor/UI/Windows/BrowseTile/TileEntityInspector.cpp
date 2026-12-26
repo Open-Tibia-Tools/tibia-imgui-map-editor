@@ -4,25 +4,20 @@
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
-#include "Domain/History/HistoryManager.h"
 #include "Domain/Item.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
-#include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Properties/PropertyValidator.h"
-#include "Services/Selection/SelectionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Widgets/Properties/CreatureSpawnSections.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
-#include <array>
-#include <format>
 #include <imgui.h>
 
 namespace MapEditor::UI::BrowseTile {
@@ -47,14 +42,6 @@ uint32_t TileEntityInspector::currentMapRevision(const Context &ctx) noexcept {
   return ctx.map ? ctx.map->getRevision() : 0u;
 }
 
-void TileEntityInspector::notifyUser(const Context &ctx,
-                                     Core::NotificationLevel level,
-                                     std::string_view msg) const {
-  if (ctx.on_notify && !msg.empty()) {
-    ctx.on_notify(level, msg);
-  }
-}
-
 void TileEntityInspector::reset() noexcept {
   last_synced_target_ = {};
   last_map_epoch_ = 0u;
@@ -64,8 +51,6 @@ void TileEntityInspector::reset() noexcept {
   creature_edit_ = {};
   spawn_edit_ = {};
   validation_.issues.clear();
-  outfit_picker_.reset();
-  container_clipboard_.clear();
 }
 
 void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
@@ -83,9 +68,6 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
   last_map_epoch_ = epoch;
   last_map_rev_ = rev;
   validation_.issues.clear();
-  if (target_changed) {
-    outfit_picker_.reset();
-  }
 
   if (!ctx.map || !ctx.tile || !target.isValid()) {
     item_caps_ = {};
@@ -104,10 +86,12 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
       item_edit_ = PropertyPlanner::readItemProperties(*item);
     }
   } else if (target.kind == PropertyTargetKind::Creature) {
+    item_caps_ = {};
     if (const Domain::Creature *creature = ctx.tile->getCreature()) {
       creature_edit_ = PropertyPlanner::readCreatureProperties(*creature);
     }
   } else if (target.kind == PropertyTargetKind::Spawn) {
+    item_caps_ = {};
     if (const Domain::Spawn *spawn = ctx.tile->getSpawn()) {
       spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *spawn);
     }
@@ -135,16 +119,10 @@ void TileEntityInspector::render(const PropertyTarget &target,
         .sprite_manager = ctx.sprite_manager,
         .technical_items = ctx.technical_items,
         .app_settings = ctx.app_settings,
-        .outfit_picker_widget = &outfit_picker_,
-        .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
-        .show_header = true,
-        .show_inline_container = true,
+        .show_header = false,
         .compact_layout = true,
-        .use_large_container_icons =
-            ctx.app_settings ? ctx.app_settings->useLargeContainerIcons : true,
         .teleport_picking_active = false,
-        .container_has_clipboard = !container_clipboard_.empty(),
         .initial_focus = Properties::ItemInitialFocus::None,
         .header_subtitle = {},
         .id_scope = "BrowseTileItemProps",
@@ -154,18 +132,17 @@ void TileEntityInspector::render(const PropertyTarget &target,
         *item, item_edit_, item_caps_,
         Properties::PropertyCommitMode::CommitOnDeactivate, item_ctx);
 
-    if (res.go_to_teleport && item_edit_.teleport_dest.has_value() &&
-        ctx.on_jump_to_pos) {
-      ctx.on_jump_to_pos(*item_edit_.teleport_dest);
-    }
-    if (res.pick_teleport_on_map && ctx.on_pick_teleport_on_map) {
-      ctx.on_pick_teleport_on_map(target);
-    }
     if (res.committed) {
       commitItemEdit(target, ctx);
     }
-    if (res.container_action.hasAction()) {
-      handleInlineContainerAction(*item, res.container_action, ctx);
+    if (res.open_properties_instance_id.has_value() && ctx.map &&
+        ctx.on_open_properties) {
+      const PropertyTarget child_tgt =
+          PropertyTargetResolver::resolveByInstanceId(
+              *ctx.map, ctx.tile_pos, *res.open_properties_instance_id);
+      if (child_tgt.isValid()) {
+        ctx.on_open_properties(child_tgt);
+      }
     }
   } else if (target.kind == PropertyTargetKind::Creature) {
     const Domain::Creature *creature = ctx.tile->getCreature();
@@ -178,7 +155,7 @@ void TileEntityInspector::render(const PropertyTarget &target,
         .app_settings = ctx.app_settings,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .tile_pos = ctx.tile_pos,
-        .show_header = true,
+        .show_header = false,
         .compact_layout = true,
         .id_scope = "BrowseTileCreatureProps",
     };
@@ -197,7 +174,7 @@ void TileEntityInspector::render(const PropertyTarget &target,
         .map = ctx.map,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .max_radius = ctx.max_spawn_radius,
-        .show_header = true,
+        .show_header = false,
         .compact_layout = true,
         .id_scope = "BrowseTileSpawnProps",
     };
@@ -303,132 +280,6 @@ void TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
         t && t->getSpawn()) {
       spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *t->getSpawn());
     }
-  }
-}
-
-void TileEntityInspector::handleInlineContainerAction(
-    const Domain::Item &container, const Properties::ContainerGridAction &act,
-    const Context &ctx) {
-  if (!ctx.map || !act.hasAction()) {
-    return;
-  }
-  const uint64_t container_id = container.getInstanceId();
-  const auto &children = container.getContainerItems();
-
-  switch (act.kind) {
-  case Properties::ContainerGridActionKind::None:
-  case Properties::ContainerGridActionKind::FocusContainer:
-  case Properties::ContainerGridActionKind::CloseContainerPanel:
-  case Properties::ContainerGridActionKind::SelectSlot:
-    return;
-
-  case Properties::ContainerGridActionKind::EditSlot:
-  case Properties::ContainerGridActionKind::OpenContainerSlot:
-    if (act.slot_index < children.size() && children[act.slot_index] &&
-        ctx.on_open_properties) {
-      const PropertyTarget child_tgt =
-          PropertyTargetResolver::resolveByInstanceId(
-              *ctx.map, ctx.tile_pos, children[act.slot_index]->getInstanceId());
-      if (child_tgt.isValid()) {
-        ctx.on_open_properties(child_tgt);
-      }
-    }
-    return;
-
-  case Properties::ContainerGridActionKind::AddAtSlot:
-    if (ctx.on_open_container_add) {
-      const std::optional<size_t> insert_idx =
-          (act.slot_index < children.size())
-              ? std::optional<size_t>(act.slot_index)
-              : std::nullopt;
-      ctx.on_open_container_add(ctx.tile_pos, container_id, insert_idx);
-    }
-    return;
-
-  case Properties::ContainerGridActionKind::RemoveSlot:
-    if (ctx.on_remove_container_item) {
-      (void)ctx.on_remove_container_item(ctx.tile_pos, container_id,
-                                         act.slot_index);
-    } else if (ctx.document && ctx.history) {
-      (void)PropertyApplier::removeContainerItem(
-          *ctx.document, *ctx.history, ctx.tile_pos, container_id,
-          act.slot_index);
-    }
-    return;
-
-  case Properties::ContainerGridActionKind::MoveSlot:
-    if (ctx.document && ctx.history) {
-      (void)PropertyApplier::moveContainerItem(
-          *ctx.document, *ctx.history, ctx.tile_pos, container_id,
-          act.src_slot_index, container_id, act.slot_index);
-    }
-    return;
-
-  case Properties::ContainerGridActionKind::DropIntoContainerSlot:
-    if (ctx.document && ctx.history && act.slot_index < children.size() &&
-        children[act.slot_index]) {
-      const uint64_t dst_id = children[act.slot_index]->getInstanceId();
-      const size_t dst_end =
-          children[act.slot_index]->getContainerItems().size();
-      (void)PropertyApplier::moveContainerItem(
-          *ctx.document, *ctx.history, ctx.tile_pos, container_id,
-          act.src_slot_index, dst_id, dst_end);
-    }
-    return;
-
-  case Properties::ContainerGridActionKind::CopyContents:
-    container_clipboard_.clear();
-    container_clipboard_.reserve(children.size());
-    for (const auto &child : children) {
-      if (child) {
-        container_clipboard_.push_back(child->clone());
-      }
-    }
-    notifyUser(ctx, Core::NotificationLevel::Info,
-               std::format("Copied {} container item(s).",
-                           container_clipboard_.size()));
-    return;
-
-  case Properties::ContainerGridActionKind::PasteContents: {
-    if (!ctx.document || !ctx.history || container_clipboard_.empty()) {
-      return;
-    }
-    Domain::Tile *tile = ctx.map->getTile(ctx.tile_pos);
-    Domain::Item *mutable_cont =
-        tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, container_id)
-             : nullptr;
-    if (!mutable_cont) return;
-    const uint16_t cap = ContainerEditSession::resolveContainerCapacity(
-        *mutable_cont, resolveStore(ctx.client_data));
-    if (mutable_cont->getContainerItems().size() >= cap) {
-      notifyUser(ctx, Core::NotificationLevel::Warning, "Container is full.");
-      return;
-    }
-    auto &hist = ctx.history->getHistoryManager();
-    hist.beginOperation("Paste container contents",
-                        Domain::History::ActionType::Properties,
-                        &ctx.history->getSelectionService());
-    hist.recordTileBefore(ctx.tile_pos, tile);
-    size_t pasted = 0u;
-    for (const auto &src : container_clipboard_) {
-      if (!src || mutable_cont->getContainerItems().size() >= cap) break;
-      tile->addContainerItem(*mutable_cont, src->clone());
-      ++pasted;
-    }
-    if (pasted > 0u) {
-      tile->markDirty();
-      ctx.map->markChanged();
-      hist.endOperation(ctx.map, &ctx.history->getSelectionService());
-      const std::array<Domain::Position, 1> pos_arr{ctx.tile_pos};
-      ctx.document->notifyTilesMutated(pos_arr);
-      if (ctx.uniqueness_index && ctx.uniqueness_index->isBuilt()) {
-        ctx.uniqueness_index->onTilesMutated(*ctx.map, pos_arr);
-      }
-    } else {
-      hist.cancelOperation();
-    }
-    return;
-  }
   }
 }
 

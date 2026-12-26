@@ -1,0 +1,484 @@
+#include "UI/Widgets/Properties/TileEntitiesSection.h"
+
+#include "Core/TileIndicatorTypes.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/Spawn.h"
+#include "Domain/Tile.h"
+#include "Rendering/Core/Texture.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
+#include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/Properties/PropertyHeaderWidget.h"
+#include "UI/Widgets/Properties/TileStackContextMenu.h"
+#include "UI/Widgets/TileIndicatorPainter.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <imgui.h>
+#include <string>
+#include <vector>
+
+namespace MapEditor::UI::Properties::TileEntitiesSection {
+
+namespace {
+
+namespace SC = SemanticColors;
+
+constexpr float kEmptyChildH = 34.0f;
+
+struct CollectedMarkers {
+  const Domain::Creature *creature = nullptr;
+  const Domain::Spawn *spawn = nullptr;
+  std::vector<const Domain::ChunkedMap::Waypoint *> waypoints;
+  std::vector<const Domain::ChunkedMap::Town *> towns;
+
+  [[nodiscard]] size_t totalCount() const noexcept {
+    return (creature ? 1u : 0u) + (spawn ? 1u : 0u) + waypoints.size() +
+           towns.size();
+  }
+};
+
+[[nodiscard]] CollectedMarkers collectMarkers(const TileStackRenderContext &ctx) {
+  CollectedMarkers out{};
+  if (ctx.tile) {
+    out.creature = ctx.tile->getCreature();
+    out.spawn = ctx.tile->getSpawn();
+  }
+  if (ctx.map && ctx.tile_pos.isValid()) {
+    for (const auto &wp : ctx.map->getWaypoints()) {
+      if (wp.position == ctx.tile_pos) {
+        out.waypoints.push_back(&wp);
+      }
+    }
+    for (const auto &town : ctx.map->getTowns()) {
+      if (town.temple_position == ctx.tile_pos) {
+        out.towns.push_back(&town);
+      }
+    }
+  }
+  return out;
+}
+
+void drawIconFrame(ImDrawList *dl, ImVec2 icon_min, ImVec2 icon_max,
+                   ImU32 fill_col) {
+  dl->AddRectFilled(icon_min, icon_max, fill_col, 2.0f);
+  dl->AddRect(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+}
+
+void drawCenteredGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,
+                       const char *glyph, ImU32 color) {
+  const ImVec2 sz = ImGui::CalcTextSize(glyph);
+  dl->AddText(
+      ImVec2(std::floor(box_min.x + (box_max.x - box_min.x - sz.x) * 0.5f),
+             std::floor(box_min.y + (box_max.y - box_min.y - sz.y) * 0.5f)),
+      color, glyph);
+}
+
+void drawSelectedOutline(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max) {
+  ImVec4 border = SC::INFO;
+  border.w = SC::IsLightTheme() ? 0.72f : 0.85f;
+  dl->AddRect(ImVec2(row_min.x + 0.5f, row_min.y + 0.5f),
+              ImVec2(row_max.x - 0.5f, row_max.y - 0.5f),
+              ImGui::ColorConvertFloat4ToU32(border), 3.0f, 0, 1.0f);
+}
+
+void renderCreatureRow(const Domain::Creature &creature,
+                       const TileStackRenderContext &ctx,
+                       const TileStackViewOptions &opts,
+                       TileStackAction &action) {
+  ImGui::PushID("BFEntityCreature");
+  const ImVec2 row_min = ImGui::GetCursorScreenPos();
+  const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+  const ImVec2 row_max(row_min.x + avail_w, row_min.y + kEntityRowH);
+
+  const bool is_selected =
+      opts.selectable_entities &&
+      ctx.selected_target.kind ==
+          Services::Properties::PropertyTargetKind::Creature &&
+      ctx.selected_target.instance_id == creature.getInstanceId();
+
+  if (ImGui::Selectable("##CreatureRowSel", is_selected,
+                        ImGuiSelectableFlags_AllowDoubleClick,
+                        ImVec2(avail_w, kEntityRowH))) {
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      action = TileStackAction{
+          .kind = TileStackActionKind::OpenCreatureProperties,
+          .item_instance_id = creature.getInstanceId(),
+      };
+    } else if (opts.selectable_entities) {
+      action = TileStackAction{
+          .kind = TileStackActionKind::SelectCreature,
+          .item_instance_id = creature.getInstanceId(),
+      };
+    }
+  }
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  if (opts.selectable_entities && is_hovered &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !action.hasAction()) {
+    action = TileStackAction{
+        .kind = TileStackActionKind::SelectCreature,
+        .item_instance_id = creature.getInstanceId(),
+    };
+  }
+
+  TileStackContextMenu::renderCreatureContextMenu(creature, ctx, action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(
+        opts.selectable_entities
+            ? "Click to inspect | Double-click for full properties (Right-click for options)"
+            : "Double-click to edit creature properties (Right-click for options)");
+    ImGui::EndTooltip();
+  }
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(row_min, row_max, true);
+  if (is_selected) {
+    drawSelectedOutline(dl, row_min, row_max);
+  }
+
+  const float left_x = opts.always_show_entities_section ? 4.0f : 20.0f;
+  const float icon_y =
+      std::floor(row_min.y + (kEntityRowH - kEntityIconSz) * 0.5f);
+  const ImVec2 icon_min(row_min.x + left_x, icon_y);
+  const ImVec2 icon_max(icon_min.x + kEntityIconSz, icon_min.y + kEntityIconSz);
+  drawIconFrame(dl, icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_FrameBg));
+
+  bool drew_sprite = false;
+  if (ctx.client_data && ctx.sprite_manager) {
+    const PropertyHeaderContext hdr_ctx{
+        .client_data = ctx.client_data,
+        .sprite_manager = ctx.sprite_manager,
+        .technical_items = ctx.technical_items,
+    };
+    if (const auto *tex = resolveCreatureDirectionTexture(creature, hdr_ctx,
+                                                          creature.direction);
+        tex && tex->isValid()) {
+      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+          ImVec2(icon_min.x + 2.0f, icon_min.y + 2.0f),
+          ImVec2(icon_max.x - 2.0f, icon_max.y - 2.0f),
+          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
+          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+                   ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+      drew_sprite = true;
+    }
+  }
+  if (!drew_sprite) {
+    const ImU32 glyph_col = ImGui::ColorConvertFloat4ToU32(
+        creature.is_npc ? SC::InfoText() : SC::DangerText());
+    drawCenteredGlyph(dl, icon_min, icon_max,
+                      creature.is_npc ? ICON_FA_USER : ICON_FA_DRAGON,
+                      glyph_col);
+  }
+
+  const float text_x = icon_max.x + 8.0f;
+  const char *display_name =
+      creature.name.empty() ? "Unnamed Creature" : creature.name.c_str();
+  {
+    Typography::ScopedFont bold_f(Typography::Role::Body,
+                                  Typography::Weight::Bold);
+    dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f)),
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), display_name);
+  }
+  {
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const std::string meta = std::format(
+        "{} - {}s", creature.is_npc ? "NPC" : "Monster", creature.spawn_time);
+    const float meta_y =
+        std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
+    dl->AddText(ImVec2(text_x, meta_y),
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
+  }
+  dl->PopClipRect();
+  ImGui::PopID();
+}
+
+void renderSpawnRow(const Domain::Spawn &spawn,
+                    const TileStackRenderContext &ctx,
+                    const TileStackViewOptions &opts,
+                    TileStackAction &action) {
+  ImGui::PushID("BFEntitySpawn");
+  const ImVec2 row_min = ImGui::GetCursorScreenPos();
+  const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+  const ImVec2 row_max(row_min.x + avail_w, row_min.y + kEntityRowH);
+
+  const bool is_selected =
+      opts.selectable_entities &&
+      ctx.selected_target.kind ==
+          Services::Properties::PropertyTargetKind::Spawn &&
+      ctx.selected_target.instance_id == spawn.getInstanceId();
+
+  if (ImGui::Selectable("##SpawnRowSel", is_selected,
+                        ImGuiSelectableFlags_AllowDoubleClick,
+                        ImVec2(avail_w, kEntityRowH))) {
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+      action = TileStackAction{
+          .kind = TileStackActionKind::OpenSpawnProperties,
+          .item_instance_id = spawn.getInstanceId(),
+      };
+    } else if (opts.selectable_entities) {
+      action = TileStackAction{
+          .kind = TileStackActionKind::SelectSpawn,
+          .item_instance_id = spawn.getInstanceId(),
+      };
+    }
+  }
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  if (opts.selectable_entities && is_hovered &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !action.hasAction()) {
+    action = TileStackAction{
+        .kind = TileStackActionKind::SelectSpawn,
+        .item_instance_id = spawn.getInstanceId(),
+    };
+  }
+
+  TileStackContextMenu::renderSpawnContextMenu(spawn, ctx, action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(
+        opts.selectable_entities
+            ? "Click to inspect | Double-click for full properties (Right-click for options)"
+            : "Double-click to edit spawn properties (Right-click for options)");
+    ImGui::EndTooltip();
+  }
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(row_min, row_max, true);
+  if (is_selected) {
+    drawSelectedOutline(dl, row_min, row_max);
+  }
+
+  const float left_x = opts.always_show_entities_section ? 4.0f : 20.0f;
+  const float icon_y =
+      std::floor(row_min.y + (kEntityRowH - kEntityIconSz) * 0.5f);
+  const ImVec2 icon_min(row_min.x + left_x, icon_y);
+  const ImVec2 icon_max(icon_min.x + kEntityIconSz, icon_min.y + kEntityIconSz);
+  UI::drawTileIndicator(dl, Core::TileIndicatorType::Spawn, icon_min, icon_max);
+
+  const float text_x = icon_max.x + 8.0f;
+  {
+    Typography::ScopedFont bold_f(Typography::Role::Body,
+                                  Typography::Weight::Bold);
+    dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f)),
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()), "Spawn Point");
+  }
+  {
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const int32_t r = spawn.radius;
+    const int32_t side = std::max<int32_t>(1, r * 2 + 1);
+    const bool split_mode =
+        ctx.map && ctx.map->getFormatProfile().usesSplitSpawns();
+    const bool show_split_npc =
+        split_mode && spawn.npc_radius > 0 && spawn.npc_radius != spawn.radius;
+    const std::string meta =
+        show_split_npc
+            ? std::format("Radius: {} ({}x{}) | NPC r={}", r, side, side,
+                          spawn.npc_radius)
+            : std::format("Radius: {} ({}x{})", r, side, side);
+    const float meta_y =
+        std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
+    dl->AddText(ImVec2(text_x, meta_y),
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
+  }
+  dl->PopClipRect();
+  ImGui::PopID();
+}
+
+void renderMarkerRow(Core::TileIndicatorType indicator,
+                     const std::string &label, const std::string &inline_title,
+                     const std::string &sublabel, const std::string &tooltip,
+                     const char *name_toast_subject,
+                     const std::string &copy_name,
+                     const Domain::Position &tile_pos,
+                     const TileStackViewOptions &opts,
+                     TileStackAction &action) {
+  const ImVec2 row_min = ImGui::GetCursorScreenPos();
+  const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+  const ImVec2 row_max(row_min.x + avail_w, row_min.y + kMarkerRowH);
+
+  (void)ImGui::Selectable("##MarkerRowSel", false, ImGuiSelectableFlags_None,
+                          ImVec2(avail_w, kMarkerRowH));
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  TileStackContextMenu::renderMarkerContextMenu(name_toast_subject, copy_name,
+                                                tile_pos, action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(tooltip.data(), tooltip.data() + tooltip.size());
+    ImGui::EndTooltip();
+  }
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  dl->PushClipRect(row_min, row_max, true);
+
+  const float left_x = opts.always_show_entities_section ? 5.0f : 21.0f;
+  const float icon_y =
+      std::floor(row_min.y + (kMarkerRowH - kMarkerIconSz) * 0.5f);
+  const ImVec2 icon_min(row_min.x + left_x, icon_y);
+  const ImVec2 icon_max(icon_min.x + kMarkerIconSz, icon_min.y + kMarkerIconSz);
+  UI::drawTileIndicator(dl, indicator, icon_min, icon_max);
+
+  const float text_x = icon_max.x + 8.0f;
+  if (opts.always_show_entities_section) {
+    const float text_y = std::floor(
+        row_min.y + (kMarkerRowH - ImGui::GetTextLineHeight()) * 0.5f);
+    dl->AddText(ImVec2(text_x, text_y),
+                ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
+                label.c_str());
+  } else {
+    dl->AddText(ImVec2(text_x, std::floor(row_min.y + 2.0f)),
+                ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
+                inline_title.empty() ? label.c_str() : inline_title.c_str());
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const float sub_y =
+        std::floor(row_max.y - ImGui::GetTextLineHeight() - 2.0f);
+    dl->AddText(ImVec2(text_x, sub_y),
+                ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                sublabel.c_str());
+  }
+  dl->PopClipRect();
+}
+
+void renderMarkerRowsList(const CollectedMarkers &markers,
+                          const TileStackRenderContext &ctx,
+                          const TileStackViewOptions &opts,
+                          TileStackAction &action) {
+  if (markers.creature) {
+    renderCreatureRow(*markers.creature, ctx, opts, action);
+  }
+  if (markers.spawn) {
+    renderSpawnRow(*markers.spawn, ctx, opts, action);
+  }
+  for (size_t i = 0; i < markers.waypoints.size(); ++i) {
+    const auto *wp = markers.waypoints[i];
+    ImGui::PushID(static_cast<int>(i));
+    const std::string label = std::format("Waypoint: {}", wp->name);
+    const std::string tip = std::format(
+        "Waypoint '{}' at ({}, {}, {}) (Right-click to copy)", wp->name,
+        wp->position.x, wp->position.y, wp->position.z);
+    renderMarkerRow(Core::TileIndicatorType::Waypoint, label, wp->name,
+                    "Waypoint", tip, "Waypoint", wp->name, ctx.tile_pos, opts,
+                    action);
+    ImGui::PopID();
+  }
+  for (size_t i = 0; i < markers.towns.size(); ++i) {
+    const auto *town = markers.towns[i];
+    ImGui::PushID(static_cast<int>(10000u + i));
+    const std::string label =
+        std::format("Town Temple: {} (#{})", town->name, town->id);
+    const std::string inline_title =
+        std::format("{} (#{})", town->name, town->id);
+    const std::string tip = std::format(
+        "Town '{}' (#{}) temple at ({}, {}, {}) (Right-click to copy)",
+        town->name, town->id, town->temple_position.x, town->temple_position.y,
+        town->temple_position.z);
+    renderMarkerRow(Core::TileIndicatorType::TownTemple, label, inline_title,
+                    "Town Temple", tip, "Town", town->name, ctx.tile_pos, opts,
+                    action);
+    ImGui::PopID();
+  }
+}
+
+} // namespace
+
+bool hasAny(const TileStackRenderContext &ctx) noexcept {
+  if (ctx.tile && (ctx.tile->hasCreature() || ctx.tile->hasSpawn())) {
+    return true;
+  }
+  if (ctx.map && ctx.tile_pos.isValid()) {
+    for (const auto &wp : ctx.map->getWaypoints()) {
+      if (wp.position == ctx.tile_pos) return true;
+    }
+    for (const auto &town : ctx.map->getTowns()) {
+      if (town.temple_position == ctx.tile_pos) return true;
+    }
+  }
+  return false;
+}
+
+float estimatePreferredHeight(const TileStackRenderContext &ctx,
+                              float max_height) noexcept {
+  const auto markers = collectMarkers(ctx);
+  if (markers.totalCount() == 0u) {
+    return std::min(kEmptyChildH, std::max(28.0f, max_height));
+  }
+  const float item_sp =
+      ImGui::GetCurrentContext() ? ImGui::GetStyle().ItemSpacing.y : 4.0f;
+  const float pad_y = ImGui::GetCurrentContext()
+                          ? ImGui::GetStyle().WindowPadding.y * 2.0f
+                          : 12.0f;
+  const size_t entity_rows =
+      (markers.creature ? 1u : 0u) + (markers.spawn ? 1u : 0u);
+  const size_t marker_rows = markers.waypoints.size() + markers.towns.size();
+  const size_t total = entity_rows + marker_rows;
+  const float content_h =
+      static_cast<float>(entity_rows) * kEntityRowH +
+      static_cast<float>(marker_rows) * kMarkerRowH +
+      static_cast<float>(total > 1u ? total - 1u : 0u) * item_sp + pad_y + 2.0f;
+  return std::clamp(content_h, kEmptyChildH, std::max(kEmptyChildH, max_height));
+}
+
+void renderSection(const TileStackRenderContext &ctx,
+                   const TileStackViewOptions &opts, float child_height,
+                   TileStackAction &action) {
+  const auto markers = collectMarkers(ctx);
+  const size_t total = markers.totalCount();
+
+  {
+    Typography::ScopedFont bold_f(Typography::Role::Body,
+                                  Typography::Weight::Bold);
+    ImGui::TextColored(SC::HeaderText(), "Tile Entities & Markers");
+  }
+  if (total > 0u) {
+    ImGui::SameLine();
+    Typography::ScopedFont small_f(Typography::Role::Small);
+    const std::string cnt = std::format("{}", total);
+    const float avail_x = ImGui::GetContentRegionAvail().x;
+    const float txt_w = ImGui::CalcTextSize(cnt.c_str()).x;
+    if (avail_x > txt_w) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - txt_w);
+    }
+    ImGui::TextColored(SC::MutedText(), "%s", cnt.c_str());
+  }
+
+  const char *child_id =
+      opts.entities_child_id ? opts.entities_child_id : "##BrowseFieldEntities";
+  if (ImGui::BeginChild(child_id, ImVec2(0.0f, child_height),
+                        ImGuiChildFlags_Borders)) {
+    if (total == 0u) {
+      Typography::ScopedFont small_f(Typography::Role::Small);
+      const float inner_h = ImGui::GetContentRegionAvail().y;
+      const float line_h = ImGui::GetTextLineHeight();
+      if (inner_h > line_h) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                             std::floor((inner_h - line_h) * 0.5f));
+      }
+      ImGui::TextColored(SC::MutedText(),
+                         "No creature, spawn, waypoint, or town on this tile");
+    } else {
+      renderMarkerRowsList(markers, ctx, opts, action);
+    }
+  }
+  ImGui::EndChild();
+}
+
+void renderInlineRows(const TileStackRenderContext &ctx,
+                      const TileStackViewOptions &opts,
+                      TileStackAction &action) {
+  const auto markers = collectMarkers(ctx);
+  if (markers.totalCount() == 0u) {
+    return;
+  }
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::Spacing();
+  renderMarkerRowsList(markers, ctx, opts, action);
+}
+
+} // namespace MapEditor::UI::Properties::TileEntitiesSection

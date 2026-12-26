@@ -134,38 +134,16 @@ void PropertiesWiring::cancelForSession(DialogContainer *dialogs,
 void PropertiesWiring::wire(const Context &ctx) {
   if (ctx.browse_tile) {
     ctx.browse_tile->setBrushRegistry(resolveBrushRegistry(ctx));
+    ctx.browse_tile->setBrushController(ctx.brush_controller);
     ctx.browse_tile->setAppSettings(ctx.app_settings);
     ctx.browse_tile->setViewSettings(ctx.view_settings);
+    if (ctx.selection_settings) {
+      ctx.browse_tile->setSelectionSettings(ctx.selection_settings);
+    }
     ctx.browse_tile->setCallbacks(UI::BrowseTileWindow::Callbacks{
         .on_open_properties =
             [ctx](const PropertyTarget &target) {
               (void)openEntityProperties(ctx, target);
-            },
-        .on_open_container_add =
-            [ctx](const Domain::Position &pos, uint64_t container_id,
-                  std::optional<size_t> insert_index) {
-              auto *session = ctx.tab_manager
-                                  ? ctx.tab_manager->getActiveSession()
-                                  : nullptr;
-              if (!session || !ctx.dialogs) return;
-              ctx.dialogs->entity_properties_controller
-                  .requestDirectContainerItemPick(
-                      {.session_id = session->getID(),
-                       .pos = pos,
-                       .container_instance_id = container_id,
-                       .insert_index = insert_index},
-                      &ctx.dialogs->find_item, ctx.app_settings);
-            },
-        .on_remove_container_item =
-            [ctx](const Domain::Position &pos, uint64_t container_id,
-                  size_t child_index) -> bool {
-              auto *session = ctx.tab_manager
-                                  ? ctx.tab_manager->getActiveSession()
-                                  : nullptr;
-              if (!session || !session->getMap()) return false;
-              return PropertyApplier::removeContainerItem(
-                         *session, *session, pos, container_id, child_index)
-                  .applied;
             },
         .on_jump_to_pos =
             [mp = ctx.map_panel](const Domain::Position &pos) {
@@ -212,6 +190,15 @@ void PropertiesWiring::wire(const Context &ctx) {
             },
         .on_select_raw =
             [ctx](uint16_t sid) { selectRawBrush(ctx, sid); },
+        .on_context_action =
+            [ctx](const UI::MapContextAction &action) -> bool {
+              auto *session = ctx.tab_manager
+                                  ? ctx.tab_manager->getActiveSession()
+                                  : nullptr;
+              if (!session) return false;
+              return Presentation::MapContextActionDispatcher::dispatch(
+                  action, buildContextMenuDispatchContext(ctx, *session));
+            },
         .on_notify =
             [](Core::NotificationLevel level, std::string_view msg) {
               Presentation::showNotification(Presentation::mapToToastType(level),

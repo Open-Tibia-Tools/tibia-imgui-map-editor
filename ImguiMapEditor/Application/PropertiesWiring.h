@@ -31,6 +31,10 @@ namespace Core {
 class ICanvasModeService;
 } // namespace Core
 
+namespace Domain {
+struct SelectionSettings;
+} // namespace Domain
+
 namespace Presentation {
 class WorkspaceController;
 } // namespace Presentation
@@ -70,6 +74,7 @@ public:
     ClientVersionManager *version_manager = nullptr;
     Services::AppSettings *app_settings = nullptr;
     Services::ViewSettings *view_settings = nullptr;
+    const Domain::SelectionSettings *selection_settings = nullptr;
     Brushes::BrushSystem *brush_system = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     Core::ICanvasModeService *mode_coordinator = nullptr;

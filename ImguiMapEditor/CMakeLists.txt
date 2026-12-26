@@ -487,18 +487,20 @@ set(UI_SOURCES
     UI/Ribbon/RibbonController.cpp
     # Properties System Rework
     UI/Dialogs/Properties/EntityPropertiesWindow.cpp
-    UI/Dialogs/Properties/BrowseFieldBrushResolver.cpp
-    UI/Dialogs/Properties/BrowseFieldContextMenu.cpp
     UI/Dialogs/Properties/BrowseFieldDialog.cpp
-    UI/Dialogs/Properties/BrowseFieldDragVisuals.cpp
-    UI/Dialogs/Properties/BrowseFieldEntitiesSection.cpp
     UI/Widgets/Properties/PropertyHeaderWidget.cpp
     UI/Widgets/Properties/TeleportPreviewWidget.cpp
     UI/Widgets/Properties/PropertyFormWidgets.cpp
     UI/Widgets/Properties/ContainerGridWidget.cpp
+    UI/Widgets/Properties/CompactItemSummarySections.cpp
     UI/Widgets/Properties/ItemPropertySections.cpp
     UI/Widgets/Properties/CreatureSpawnSections.cpp
     UI/Widgets/Properties/SpawnCreaturesPanel.cpp
+    UI/Widgets/Properties/TileStackBrushResolver.cpp
+    UI/Widgets/Properties/TileStackVisuals.cpp
+    UI/Widgets/Properties/TileStackContextMenu.cpp
+    UI/Widgets/Properties/TileEntitiesSection.cpp
+    UI/Widgets/Properties/TileStackView.cpp
     UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
@@ -515,9 +517,8 @@ set(UI_SOURCES
     UI/Widgets/Search/SearchResultCardRenderer.cpp
     UI/Widgets/Search/FindItemResultsView.cpp
     UI/Widgets/Search/SearchResultsContextMenus.cpp
+    UI/Windows/BrowseTile/BrowseTileFrameChrome.cpp
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
-    UI/Windows/BrowseTile/ItemsListRenderer.cpp
-    UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
     UI/Windows/BrowseTile/TileEntityInspector.cpp
     UI/Windows/IngameBoxToolbar.cpp
     UI/Windows/IngameBoxWindow.cpp

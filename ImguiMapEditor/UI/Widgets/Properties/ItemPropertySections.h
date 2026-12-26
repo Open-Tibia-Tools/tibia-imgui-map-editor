@@ -1,9 +1,9 @@
 #pragma once
 
 #include "Services/Properties/PropertyTypes.h"
-#include "UI/Widgets/Properties/ContainerGridWidget.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace MapEditor {
@@ -53,12 +53,8 @@ struct ItemSectionContext {
   const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
   const Services::Properties::ValidationResult *validation = nullptr;
   bool show_header = true;
-  // Inline ContainerGridWidget (ONLY true for dockable BrowseTileWindow).
-  bool show_inline_container = false;
   bool compact_layout = false;
-  bool use_large_container_icons = true;
   bool teleport_picking_active = false;
-  bool container_has_clipboard = false;
   ItemInitialFocus initial_focus = ItemInitialFocus::None;
   std::string_view header_subtitle;
   const char *id_scope = "ItemPropertySections";
@@ -69,12 +65,12 @@ struct ItemSectionResult {
   bool committed = false;
   bool go_to_teleport = false;
   bool pick_teleport_on_map = false;
-  ContainerGridAction container_action{};
   bool multiline_text_active = false;
+  std::optional<uint64_t> open_properties_instance_id;
 };
 
 // Shared additive capability-driven item property section renderer used by both
-// EntityPropertiesWindow (modal) and BrowseTileWindow (dockable inspector).
+// EntityPropertiesWindow (full modal) and BrowseTileWindow (compact A1+A3).
 [[nodiscard]] ItemSectionResult renderItemPropertySections(
     const Domain::Item &item, Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,

@@ -1,0 +1,473 @@
+#pragma once
+
+#include "Application/Coordination/CanvasModeCoordinator.h"
+#include "Brushes/BrushController.h"
+#include "Brushes/BrushRegistry.h"
+#include "Brushes/Types/GroundBrush.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/House.h"
+#include "Domain/Item.h"
+#include "Domain/ItemType.h"
+#include "Domain/MapFormatProfile.h"
+#include "Domain/OtbmVersion.h"
+#include "Domain/Outfit.h"
+#include "Domain/SelectionSettings.h"
+#include "Domain/Spawn.h"
+#include "Domain/Tile.h"
+#include "Presentation/MapContextActionDispatcher.h"
+#include "Services/AppSettings.h"
+#include "Services/Properties/PropertyTypes.h"
+#include "Services/ViewSettings.h"
+#include "Tests/PropertiesUiTestFixture.h"
+#include "Tests/TestImGuiHarness.h"
+#include "UI/Core/Theme.h"
+#include "UI/Widgets/Properties/TileEntitiesSection.h"
+#include "UI/Widgets/Properties/TileStackVisuals.h"
+#include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <cstdint>
+#include <imgui.h>
+#include <imgui_internal.h>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace PropertiesTilePropsUiTests {
+
+inline void runAll() {
+  using namespace MapEditor;
+  using namespace MapEditor::Brushes;
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::Presentation;
+  using namespace MapEditor::Services::Properties;
+  using namespace MapEditor::UI;
+  using namespace MapEditor::UI::Properties;
+  using PropertiesUiTestSupport::MockDocumentSession;
+  using PropertiesUiTestSupport::PropertiesTestFixture;
+  using PropertiesUiTestSupport::require;
+  using TestHarness::runImGuiFrame;
+  using TestHarness::ScopedHeadlessImGui;
+
+  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
+  PropertiesTestFixture fx;
+  {
+    ItemType pod{};
+    pod.server_id = 35973;
+    pod.client_id = 35973;
+    pod.name = "podium of renown";
+    pod.item_type = ItemTypeEnum::Podium;
+    fx.cd.getItemTypes().push_back(std::move(pod));
+
+    ItemType book{};
+    book.server_id = 1950;
+    book.client_id = 1950;
+    book.name = "book";
+    book.flags =
+        ItemFlag::CanReadText | ItemFlag::CanWriteText | ItemFlag::Pickupable;
+    book.maxTextLen = 512;
+    fx.cd.getItemTypes().push_back(std::move(book));
+    fx.cd.rebuildItemIndexes();
+  }
+
+  BrushRegistry reg;
+  reg.setClientDataService(&fx.cd);
+  auto gb = std::make_unique<GroundBrush>("grass_ground", 100u, reg);
+  gb->addGroundItem(100u, 10u);
+  auto *gb_ptr = gb.get();
+  reg.addBrush(std::move(gb));
+
+  ChunkedMap map;
+  map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+  MockDocumentSession doc(map, &fx.cd);
+
+  BrushController brush_ctrl;
+  brush_ctrl.setBrushRegistry(&reg);
+  brush_ctrl.initialize(&map, &doc.getHistoryManager(), &fx.cd);
+  AppLogic::CanvasModeCoordinator mode_coord(brush_ctrl, {});
+
+  // Build showcase tiles covering Teleport, Container+Markers, Podium(House), Spawn+Creature, Writable
+  const Position tp_pos{10, 10, 7};
+  const Position tp_dest{22, 22, 7};
+  map.getOrCreateTile(tp_dest)->setGround(fx.makeItem(100));
+  Tile *tp_tile = map.getOrCreateTile(tp_pos);
+  tp_tile->setGround(fx.makeItem(100));
+  auto tp_item = fx.makeItem(1387);
+  tp_item->setTeleportDestination(tp_dest);
+  tp_tile->addItem(std::move(tp_item));
+  const uint64_t tp_id = tp_tile->getItem(0)->getInstanceId();
+
+  const Position bp_pos{12, 10, 7};
+  Tile *bp_tile = map.getOrCreateTile(bp_pos);
+  bp_tile->setGround(fx.makeItem(100));
+  auto bp_item = fx.makeItem(1988);
+  Item *bp_ptr = bp_item.get();
+  bp_tile->addItem(std::move(bp_item));
+  bp_tile->addContainerItem(*bp_ptr, fx.makeItem(2148, 50)); // gold coin
+  bp_tile->addContainerItem(*bp_ptr, fx.makeItem(2376));     // sword
+  bp_tile->addItem(fx.makeItem(2376));                       // stacked sword above bp
+  map.addWaypoint("Showcase Center", bp_pos);
+  map.addTown(1u, "Thais", bp_pos);
+  const uint64_t bp_gnd_id = bp_tile->getGround()->getInstanceId();
+  const uint64_t bp_id = bp_tile->getItem(0)->getInstanceId();
+  const uint64_t bp_child0_id = bp_ptr->getContainerItems()[0]->getInstanceId();
+  const uint64_t bp_sword_id = bp_tile->getItem(1)->getInstanceId();
+
+  const Position pod_pos{14, 10, 7};
+  auto house = std::make_unique<House>(1u);
+  house->addTile(pod_pos);
+  map.addHouse(std::move(house));
+  Tile *pod_tile = map.getOrCreateTile(pod_pos);
+  pod_tile->setHouseId(1u);
+  pod_tile->addFlag(TileFlag::ProtectionZone);
+  pod_tile->setGround(fx.makeItem(100));
+  auto pod_item = fx.makeItem(35973);
+  PodiumData pd{};
+  pd.look_type = 134;
+  pd.look_mount = 373;
+  pd.direction = 2;
+  pod_item->setPodiumData(pd);
+  pod_tile->addItem(std::move(pod_item));
+  const uint64_t pod_id = pod_tile->getItem(0)->getInstanceId();
+
+  const Position sp_pos{16, 10, 7};
+  Tile *sp_tile = map.getOrCreateTile(sp_pos);
+  sp_tile->setGround(fx.makeItem(100));
+  sp_tile->setCreature(std::make_unique<Creature>("Dragon", 60, 2, false));
+  sp_tile->setSpawn(
+      std::make_unique<Spawn>(sp_pos, 5, SpawnKind::Monster | SpawnKind::Npc, 2));
+  const uint64_t cr_id = sp_tile->getCreature()->getInstanceId();
+  const uint64_t sp_id = sp_tile->getSpawn()->getInstanceId();
+
+  const Position bk_pos{18, 10, 7};
+  Tile *bk_tile = map.getOrCreateTile(bk_pos);
+  bk_tile->setGround(fx.makeItem(100));
+  auto bk_item = fx.makeItem(1950);
+  bk_item->setText("Hybrid A1+A3 test note.");
+  bk_tile->addItem(std::move(bk_item));
+  const uint64_t bk_id = bk_tile->getItem(0)->getInstanceId();
+
+  Services::AppSettings app_settings;
+  Services::ViewSettings view_settings;
+  Domain::SelectionSettings sel_settings;
+
+  std::optional<PropertyTarget> opened_props;
+  std::optional<Position> jumped_to;
+  std::optional<PropertyTarget> picked_tp;
+  const MapContextActionDispatcher::Context dispatch_ctx{
+      .document = &doc,
+      .history = &doc,
+      .session_id = 42,
+      .client_data = &fx.cd,
+      .brush_controller = &brush_ctrl,
+      .brush_registry = &reg,
+      .mode_coordinator = &mode_coord,
+      .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+      .show_notifications = false,
+  };
+
+  BrowseTileWindow bt;
+  bt.setMap(&map, &fx.cd, nullptr);
+  bt.setSession(&doc, &doc);
+  bt.setSelection(&doc.getSelectionService());
+  bt.setSelectionSettings(&sel_settings);
+  bt.setBrushRegistry(&reg);
+  bt.setBrushController(&brush_ctrl);
+  bt.setAppSettings(&app_settings);
+  bt.setViewSettings(&view_settings);
+  bt.setCallbacks({
+      .on_open_properties =
+          [&](const PropertyTarget &t) { opened_props = t; },
+      .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+      .on_pick_teleport_on_map =
+          [&](const PropertyTarget &t) { picked_tp = t; },
+      .on_context_action =
+          [&](const MapContextAction &act) {
+            return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
+          },
+  });
+
+  auto findWin = [](std::string_view needle) -> ImGuiWindow * {
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    if (!g) return nullptr;
+    for (ImGuiWindow *w : g->Windows) {
+      if (w && w->Name &&
+          std::string_view(w->Name).find(needle) != std::string_view::npos) {
+        return w;
+      }
+    }
+    return nullptr;
+  };
+
+  bool visible = true;
+  auto renderAtSize = [&](ImVec2 sz) {
+    runImGuiFrame([&]() {
+      ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_Always);
+      ImGui::SetNextWindowSize(sz, ImGuiCond_Always);
+      bt.setSelection(&doc.getSelectionService()); // Simulate per-frame RenderOrchestrator call
+      bt.render(&visible);
+    });
+  };
+  auto clickAt = [&](ImVec2 sz, float x, float y) {
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddMousePosEvent(x, y);
+    renderAtSize(sz);
+    io.AddMouseButtonEvent(0, true);
+    renderAtSize(sz);
+    io.AddMouseButtonEvent(0, false);
+    renderAtSize(sz);
+  };
+  auto openPopupAt = [&](ImVec2 sz, float x, float y) -> ImGuiWindow * {
+    ImGuiIO &io = ImGui::GetIO();
+    io.AddMousePosEvent(x, y);
+    renderAtSize(sz);
+    io.AddMouseButtonEvent(1, true);
+    renderAtSize(sz);
+    io.AddMouseButtonEvent(1, false);
+    renderAtSize(sz);
+    ImGuiContext *g = ImGui::GetCurrentContext();
+    return (g && !g->OpenPopupStack.empty()) ? g->OpenPopupStack.back().Window
+                                             : nullptr;
+  };
+
+  // 1. Adaptive A1+A3 Layout Breakpoints + Hysteresis + Both Light & Dark Themes
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectItem(&map, tp_pos, 0u);
+
+  const ImVec2 kNarrow{330.0f, 620.0f};
+  const ImVec2 kWide{620.0f, 520.0f};
+  const ImVec2 kBottomDock{680.0f, 300.0f};
+  const ImVec2 kWideShort{500.0f, 300.0f};
+  const ImVec2 kHyst{530.0f, 520.0f};
+
+  ApplyDocumentLightTheme();
+  renderAtSize(kNarrow);
+  require(!bt.isWideLayout(), "WaveB A1+A3: 330x620 must use Narrow vertical split");
+  renderAtSize(kHyst);
+  require(!bt.isWideLayout(), "WaveB A1+A3: 530x520 from Narrow must stay Narrow (hysteresis)");
+  renderAtSize(kWide);
+  require(bt.isWideLayout(), "WaveB A1+A3: 620x520 must switch to Wide horizontal split");
+  renderAtSize(kHyst);
+  require(bt.isWideLayout(), "WaveB A1+A3: 530x520 from Wide must stay Wide (hysteresis)");
+  renderAtSize(kNarrow);
+  require(!bt.isWideLayout(), "WaveB A1+A3: 330x620 must switch back to Narrow");
+  renderAtSize(kWideShort);
+  require(bt.isWideLayout(), "WaveB A1+A3: 500x300 wide-short dock must switch to Wide");
+  renderAtSize(kBottomDock);
+  require(bt.isWideLayout(), "WaveB A1+A3: 680x300 bottom dock must use Wide");
+
+  // Teleport: CTA == "Preview", Pick/Go To/Preview footer actions work in Wide & Dark theme
+  ApplyDocumentDarkTheme();
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == tp_id &&
+              std::string_view(bt.resolveInspectorCtaLabel()) == "Preview",
+          "WaveB A1+A3: Teleport CTA must be 'Preview'");
+  ImGuiWindow *insp_pane = findWin("##BrowseTileInspectorPane");
+  require(insp_pane != nullptr, "WaveB: ##BrowseTileInspectorPane exists");
+  const float ftr_y = insp_pane->InnerRect.Max.y - 16.0f;
+  picked_tp.reset();
+  clickAt(kWide, insp_pane->InnerRect.Min.x + 28.0f, ftr_y);
+  require(picked_tp.has_value() && picked_tp->instance_id == tp_id,
+          "WaveB A1+A3: clicking Teleport footer Pick button must emit on_pick_teleport_on_map");
+  jumped_to.reset();
+  const float pick_w = ImGui::CalcTextSize(ICON_FA_CROSSHAIRS " Pick").x + 16.0f;
+  clickAt(kWide, insp_pane->InnerRect.Min.x + 8.0f + pick_w + 28.0f, ftr_y);
+  require(jumped_to == tp_dest,
+          "WaveB A1+A3: clicking Teleport footer Go To button must invoke on_jump_to_pos");
+  opened_props.reset();
+  clickAt(kWide, insp_pane->InnerRect.Max.x - 36.0f, ftr_y);
+  require(opened_props.has_value() && opened_props->instance_id == tp_id,
+          "WaveB A1+A3: clicking bottom-right Preview CTA must emit on_open_properties");
+
+  // 2. Backpack (Container): CTA == "Open Stack", clicking compact child thumbnail escalates to child!
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectItem(&map, bp_pos, 0u);
+  ApplyDocumentLightTheme();
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == bp_id &&
+              std::string_view(bt.resolveInspectorCtaLabel()) == "Open Stack",
+          "WaveB A1+A3: Backpack CTA must be 'Open Stack'");
+  ImGuiWindow *props_scroll = findWin("##BrowseTilePropsScroll");
+  require(props_scroll != nullptr, "WaveB: ##BrowseTilePropsScroll exists");
+  opened_props.reset();
+  // Action ID row + Unique ID row + Separator -> Contents row thumbnail 0
+  const float fh = ImGui::GetFrameHeightWithSpacing();
+  const float thumb0_x = props_scroll->DC.CursorStartPos.x + 82.0f + 14.0f;
+  const float thumb0_y = props_scroll->DC.CursorStartPos.y + fh * 2.0f + 18.0f;
+  clickAt(kWide, thumb0_x, thumb0_y);
+  require(opened_props.has_value() &&
+              opened_props->kind == PropertyTargetKind::Item &&
+              opened_props->instance_id == bp_child0_id &&
+              opened_props->isNestedContainerItem(),
+          "WaveB A1+A3: clicking compact Container child thumbnail must escalate to floating Properties for that child");
+
+  // Render across all 3 geometries + Dark theme for Podium, Spawn, Creature, Writable
+  auto verifyEntityCta = [&](const Position &p, uint64_t expected_id,
+                             std::string_view expected_cta, auto select_fn) {
+    doc.getSelectionService().clear();
+    select_fn();
+    for (const ImVec2 &sz : {kNarrow, kWide, kBottomDock}) {
+      ApplyDocumentLightTheme();
+      renderAtSize(sz);
+      ApplyDocumentDarkTheme();
+      renderAtSize(sz);
+    }
+    require(bt.getSelectedTarget().instance_id == expected_id &&
+                std::string_view(bt.resolveInspectorCtaLabel()) == expected_cta,
+            std::string("WaveB A1+A3: CTA mismatch for ") +
+                std::string(expected_cta));
+  };
+
+  verifyEntityCta(pod_pos, pod_id, "Customize",
+                  [&]() { doc.getSelectionService().selectItem(&map, pod_pos, 0u); });
+
+  // House-PZ lock & NoPvP toggle in 30px top context bar on pod_pos (House #1)
+  {
+    renderAtSize(kWide);
+    ImGuiWindow *bt_win = findWin("Tile Properties###BrowseTile");
+    require(bt_win != nullptr, "WaveB TopBar: Tile Properties window exists");
+    const float flag_sz = std::max(22.0f, ImGui::GetFrameHeight() - 1.0f);
+    const float flag_gap = 4.0f;
+    const float flags_total = flag_sz * 4.0f + flag_gap * 3.0f;
+    const float flags_x0 = bt_win->InnerRect.Max.x - 8.0f - flags_total;
+    const float flag_y = bt_win->InnerRect.Min.y + 15.0f;
+
+    clickAt(kWide, flags_x0 + flag_sz * 0.5f, flag_y); // PZ (locked by House #1)
+    require(pod_tile->hasFlag(TileFlag::ProtectionZone),
+            "WaveB TopBar: PZ flag on house tile must stay locked enabled");
+    clickAt(kWide, flags_x0 + (flag_sz + flag_gap) + flag_sz * 0.5f, flag_y); // NoPvP
+    require(pod_tile->hasFlag(TileFlag::NoPvp) && doc.canUndo(),
+            "WaveB TopBar: clicking NoPvP flag toggle must apply with undo history");
+    require(!doc.undo().empty() && !pod_tile->hasFlag(TileFlag::NoPvp),
+            "WaveB TopBar: Undo must revert tile flag toggle");
+  }
+
+  verifyEntityCta(sp_pos, sp_id, "Creatures",
+                  [&]() { doc.getSelectionService().selectSpawn(&map, sp_pos); });
+  verifyEntityCta(sp_pos, cr_id, "Properties",
+                  [&]() { doc.getSelectionService().selectCreature(&map, sp_pos); });
+  verifyEntityCta(bk_pos, bk_id, "Full Editor",
+                  [&]() { doc.getSelectionService().selectItem(&map, bk_pos, 0u); });
+
+  // 3. Selection -> Tile Properties Item Focus Sync Fix (same-tile focus switching + local click + Move Up)
+  sel_settings.use_pixel_perfect = true;
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectItem(&map, bp_pos, 0u); // backpack
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == bp_id,
+          "WaveB Sync: clicking backpack must focus backpack");
+
+  // Pixel-Perfect click on ground on the EXACT SAME tile -> must switch focus to ground!
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectGround(&map, bp_pos);
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == bp_gnd_id,
+          "WaveB Sync: pixel-perfect clicking ground on SAME tile must switch focus to ground");
+
+  // Click backpack on canvas again on SAME tile -> must switch focus back to backpack!
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectItem(&map, bp_pos, 0u);
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == bp_id,
+          "WaveB Sync: clicking backpack on SAME tile must switch focus back to backpack");
+
+  // Local in-panel click on stacked sword (row 2) must stay local without mutating SelectionService
+  ImGuiWindow *stack_list = findWin("##BrowseTileStackList");
+  require(stack_list != nullptr, "WaveB: ##BrowseTileStackList exists");
+  const float row_stride =
+      TileStackVisuals::kRowHeight + ImGui::GetStyle().ItemSpacing.y;
+  const float stack_x = stack_list->InnerRect.Min.x + 60.0f;
+  const float sword_row_y =
+      stack_list->DC.CursorStartPos.y + row_stride * 2.0f + 19.0f;
+  clickAt(kWide, stack_x, sword_row_y);
+  // Render extra frames with repeated setSelection(&sel) to confirm zero reset/feedback loop
+  renderAtSize(kWide);
+  renderAtSize(kWide);
+  require(bt.getSelectedTarget().instance_id == bp_sword_id &&
+              doc.getSelectionService().isItemSelected(bp_pos, 0u) &&
+              !doc.getSelectionService().isItemSelected(bp_pos, 1u),
+          "WaveB Sync: in-panel row click must focus sword locally without mutating SelectionService");
+
+  // Click Stack Footer [Move Up] on sword -> moves sword to index 0 AND keeps focus pinned on sword!
+  ImGuiWindow *stack_pane = findWin("##BrowseTileStackPane");
+  require(stack_pane != nullptr, "WaveB: ##BrowseTileStackPane exists");
+  const float move_up_x = stack_pane->InnerRect.Min.x + 19.0f;
+  const float stack_ftr_y = stack_pane->InnerRect.Max.y - 16.0f;
+  clickAt(kWide, move_up_x, stack_ftr_y);
+  renderAtSize(kWide);
+  require(bp_tile->getItem(0)->getInstanceId() == bp_sword_id &&
+              bt.getSelectedTarget().instance_id == bp_sword_id,
+          "WaveB Sync: internal Move Up must reorder stack and preserve focus without snapping back");
+  require(!doc.undo().empty() && bp_tile->getItem(0)->getInstanceId() == bp_id,
+          "WaveB Sync: Undo must revert internal Move Up");
+
+  // 4. Tile Properties PPM Context Menu Dispatch via MapContextActionDispatcher
+  //    + inline TileIndicatorType Waypoint/Town rows
+  renderAtSize(kWide);
+  stack_list = findWin("##BrowseTileStackList");
+  require(stack_list != nullptr, "WaveB PPM: ##BrowseTileStackList exists");
+  const float gnd_row_y = stack_list->DC.CursorStartPos.y + 19.0f;
+  ImGuiWindow *row_popup = openPopupAt(kWide, stack_x, gnd_row_y);
+  require(row_popup != nullptr,
+          "WaveB PPM: right-clicking row in Tile Properties must open context menu");
+  const float menu_h =
+      ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+  // Ground menu: [0] Properties..., sep, [1] Select RAW, [2] Select Ground Brush
+  clickAt(kWide, (row_popup->InnerRect.Min.x + row_popup->InnerRect.Max.x) * 0.5f,
+          row_popup->DC.CursorStartPos.y + menu_h * 2.5f + 8.0f);
+  require(brush_ctrl.getCurrentBrush() == gb_ptr,
+          "WaveB PPM: Select Ground Brush in Tile Properties must dispatch to MapContextActionDispatcher");
+
+  // Right-click inline Waypoint row (below 3 item rows + hairline separator) -> Copy Name
+  const float sp_y = ImGui::GetStyle().ItemSpacing.y;
+  const float wp_inline_y =
+      stack_list->DC.CursorStartPos.y + row_stride * 3.0f + sp_y * 3.0f +
+      TileEntitiesSection::kMarkerRowH * 0.5f;
+  ImGuiWindow *wp_popup = openPopupAt(kWide, stack_x, wp_inline_y);
+  require(wp_popup != nullptr,
+          "WaveB Markers: inline Waypoint row with TileIndicatorType must open PPM menu in Tile Properties");
+  clickAt(kWide, (wp_popup->InnerRect.Min.x + wp_popup->InnerRect.Max.x) * 0.5f,
+          wp_popup->DC.CursorStartPos.y + menu_h * 0.5f);
+  require(std::string_view(ImGui::GetClipboardText()) == "Showcase Center",
+          "WaveB Markers: Copy Name on inline Waypoint row must copy waypoint name");
+
+  // 5. Inline Creature & Spawn row single-click selection in Tile Properties
+  doc.getSelectionService().clear();
+  doc.getSelectionService().selectGround(&map, sp_pos);
+  renderAtSize(kWide);
+  stack_list = findWin("##BrowseTileStackList");
+  const float cr_inline_y =
+      stack_list->DC.CursorStartPos.y + row_stride * 1.0f + sp_y * 3.0f +
+      TileEntitiesSection::kEntityRowH * 0.5f;
+  const float sp_inline_y =
+      cr_inline_y + TileEntitiesSection::kEntityRowH + sp_y;
+  clickAt(kWide, stack_x, cr_inline_y);
+  require(bt.getSelectedTarget().kind == PropertyTargetKind::Creature &&
+              bt.getSelectedTarget().instance_id == cr_id,
+          "WaveB Entities: single-clicking Creature row in Tile Properties must focus Creature");
+  clickAt(kWide, stack_x, sp_inline_y);
+  require(bt.getSelectedTarget().kind == PropertyTargetKind::Spawn &&
+              bt.getSelectedTarget().instance_id == sp_id,
+          "WaveB Entities: single-clicking Spawn row in Tile Properties must focus Spawn");
+
+  // Internal Delete via Stack Footer trash button deletes Spawn & advances focus cleanly
+  stack_pane = findWin("##BrowseTileStackPane");
+  require(stack_pane != nullptr, "WaveB Delete: stack pane exists");
+  clickAt(kWide, stack_pane->InnerRect.Max.x - 19.0f,
+          stack_pane->InnerRect.Max.y - 16.0f);
+  renderAtSize(kWide);
+  require(!sp_tile->hasSpawn() && bt.getSelectedTarget().isValid() &&
+              bt.getSelectedTarget().kind != PropertyTargetKind::Spawn,
+          "WaveB Delete: Stack Footer trash button must delete selected Spawn and advance focus");
+  require(!doc.undo().empty() && sp_tile->hasSpawn(),
+          "WaveB Delete: Undo must restore deleted Spawn");
+
+  std::cout
+      << "[PASS] Wave B Hybrid A1+A3 Tile Properties (Narrow/Wide/Bottom-Dock, Light/Dark, Selection Sync, PPM, Markers)\n";
+}
+
+} // namespace PropertiesTilePropsUiTests

@@ -72,46 +72,6 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
   active_dialog_ = ctx.dialog;
   const Domain::ChunkedMap &map = *ctx.document->getMap();
   const Domain::Tile *tile = map.getTile(tile_pos_);
-  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
-
-  bool can_select_raw = false;
-  bool can_switch_door = false;
-  bool can_rotate = false;
-
-  if (tile) {
-    const uint64_t sel_id = ctx.dialog->getSelectedInstanceId();
-    const Domain::Item *sel_item =
-        sel_id != 0u ? PropertyPlanner::findItemByInstanceId(*tile, sel_id)
-                     : nullptr;
-    if (!sel_item) {
-      if (tile->getGround()) {
-        sel_item = tile->getGround();
-      } else if (tile->getItemCount() > 0u) {
-        sel_item = tile->getItem(0u);
-      }
-    }
-    if (sel_item) {
-      const uint32_t sid = sel_item->getServerId();
-      const bool has_raw_handler =
-          static_cast<bool>(ctx.on_select_raw) ||
-          static_cast<bool>(ctx.on_context_action) ||
-          (ctx.context_dispatch != nullptr &&
-           ctx.context_dispatch->brush_controller != nullptr &&
-           ctx.context_dispatch->mode_coordinator != nullptr);
-      can_select_raw = !sel_item->isInvalidOtbmItem() && sid > 0u &&
-                       sid <= 0xFFFFu && has_raw_handler;
-      const PropertyTarget sel_target{
-          .kind = PropertyTargetKind::Item,
-          .pos = tile_pos_,
-          .instance_id = sel_item->getInstanceId(),
-      };
-      can_switch_door = PropertyPlanner::planDoorSwitch(
-                            map, sel_target, ctx.brushes, ctx.client_data)
-                            .has_changes;
-      can_rotate =
-          PropertyPlanner::planItemRotate(map, sel_target, store).has_changes;
-    }
-  }
 
   const UI::BrowseFieldDialog::RenderContext render_ctx{
       .map = &map,
@@ -122,9 +82,6 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
       .brushes = ctx.brushes,
       .brush_controller = ctx.brush_controller,
       .technical_items = ctx.technical_items,
-      .selected_can_select_raw = can_select_raw,
-      .selected_can_switch_door = can_switch_door,
-      .selected_can_rotate = can_rotate,
   };
 
   const auto action = ctx.dialog->render(render_ctx);

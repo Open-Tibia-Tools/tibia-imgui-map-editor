@@ -220,16 +220,12 @@ void RenderOrchestrator::renderEditorState(
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
     // Browse tile window
-    std::optional<Core::TeleportPreviewProvider> bt_tp_provider;
     if (ctx.view_settings->show_browse_tile) {
       ctx.browse_tile->setSelection(&session->getSelectionService());
+      ctx.browse_tile->setSelectionSettings(session->getSelectionSettings());
       ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
-      bt_tp_provider = PropertiesWiring::buildTeleportPreviewProvider(
-          makePropertiesContext(ctx, anim_ticks), session);
-      ctx.browse_tile->setTeleportPreviewProvider(&*bt_tp_provider);
     }
     ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
-    ctx.browse_tile->setTeleportPreviewProvider(nullptr);
 
     // Tileset/Palettes widget (brush selection)
     // New PaletteWindowManager - render all category and detached windows

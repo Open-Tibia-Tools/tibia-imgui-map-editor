@@ -26,6 +26,8 @@ namespace {
 
 constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East",
                                                           "South", "West"};
+constexpr std::array<const char *, 4> kShortDirectionLabels = {"N", "E", "S",
+                                                               "W"};
 constexpr std::array<const char *, 4> kDirectionArrows = {
     ICON_FA_ARROW_UP, ICON_FA_ARROW_RIGHT, ICON_FA_ARROW_DOWN,
     ICON_FA_ARROW_LEFT};
@@ -78,15 +80,15 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   bool changed = false;
   direction = std::clamp<int32_t>(direction, 0, 3);
 
-  constexpr float kGap = 6.0f;
+  constexpr float kGap = 4.0f;
   const float avail_w = std::max(140.0f, ImGui::GetContentRegionAvail().x);
-  const bool two_by_two = compact && (avail_w < 210.0f);
+  const bool two_by_two = compact && (avail_w < 170.0f);
   const int cols = two_by_two ? 2 : 4;
   const float tile_w = std::clamp(
       std::floor((avail_w - kGap * static_cast<float>(cols - 1)) /
                  static_cast<float>(cols)),
-      48.0f, compact ? 64.0f : 78.0f);
-  const float sprite_h = compact ? 32.0f : 38.0f;
+      38.0f, compact ? 64.0f : 78.0f);
+  const float sprite_h = compact ? 28.0f : 38.0f;
   constexpr float kPad = 4.0f;
 
   float label_h = 0.0f;
@@ -154,7 +156,9 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
       Typography::ScopedFont lbl_font(Typography::Role::Small,
                                       selected ? Typography::Weight::Bold
                                                : Typography::Weight::Regular);
-      const char *lbl = kDirectionLabels[static_cast<size_t>(d)];
+      const char *lbl = (compact && tile_w < 56.0f)
+                            ? kShortDirectionLabels[static_cast<size_t>(d)]
+                            : kDirectionLabels[static_cast<size_t>(d)];
       const ImVec2 lsz = ImGui::CalcTextSize(lbl);
       const ImU32 lbl_col = selected
           ? ImGui::ColorConvertFloat4ToU32(SemanticColors::HeaderText())
@@ -257,11 +261,12 @@ EntitySectionResult renderCreaturePropertySection(
     ImGui::Spacing();
   }
 
-  const float label_w = ctx.compact_layout ? 104.0f : 118.0f;
+  const float label_w = ctx.compact_layout ? 86.0f : 118.0f;
   const std::string time_tip = std::format("Respawn time in seconds ({}-{})",
                                            Config::Spawn::MIN_SPAWN_TIME,
                                            Config::Spawn::MAX_SPAWN_TIME);
-  renderLabeledRow("Spawn Time (s)", label_w, [&]() {
+  renderLabeledRow(ctx.compact_layout ? "Respawn (s)" : "Spawn Time (s)",
+                   label_w, [&]() {
     const auto field = inputIntRange(
         "##SpawnTime", edit.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
         Config::Spawn::MAX_SPAWN_TIME, commit_mode,
@@ -318,12 +323,14 @@ EntitySectionResult renderSpawnPropertySection(
   const bool npc_only = split_spawns && spawn.hasNpcs() && !spawn.hasMonsters();
   const bool separate_mode = split_spawns && edit.separate_npc_radius;
   const float label_w =
-      ctx.compact_layout ? (npc_only ? 116.0f : 104.0f)
+      ctx.compact_layout ? (npc_only ? 108.0f : (separate_mode ? 98.0f : 82.0f))
                          : (npc_only ? 132.0f : 118.0f);
 
   const char *primary_label =
-      separate_mode ? "Monster Radius"
-                    : (npc_only ? "NPC Spawn Radius" : "Spawn Radius");
+      separate_mode
+          ? "Monster Radius"
+          : (npc_only ? "NPC Spawn Radius"
+                      : (ctx.compact_layout ? "Radius" : "Spawn Radius"));
   const std::string primary_tip =
       separate_mode
           ? std::format("Canary *-monster.xml spawn radius ({}-{} tiles)",

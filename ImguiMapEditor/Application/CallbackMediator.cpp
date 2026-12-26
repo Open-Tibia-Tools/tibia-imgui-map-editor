@@ -106,6 +106,7 @@ makePropertiesWiringContext(const CallbackMediator::Context &ctx) noexcept {
       .version_manager = ctx.version_manager,
       .app_settings = ctx.app_settings,
       .view_settings = ctx.view_settings,
+      .selection_settings = ctx.selection_settings,
       .brush_system = ctx.brush_system,
       .brush_controller = ctx.brush_controller,
       .mode_coordinator = ctx.mode_coordinator,

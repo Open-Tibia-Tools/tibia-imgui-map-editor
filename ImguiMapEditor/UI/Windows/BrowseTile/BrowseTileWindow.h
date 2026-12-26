@@ -4,17 +4,21 @@
 #include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "UI/Map/MapContextAction.h"
+#include "UI/Widgets/Properties/TileStackView.h"
+#include "UI/Windows/BrowseTile/BrowseTileFrameChrome.h"
 #include "UI/Windows/BrowseTile/TileEntityInspector.h"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace MapEditor {
 
 namespace Brushes {
+class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 
@@ -22,11 +26,11 @@ namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
 class ISessionUiState;
-struct TeleportPreviewProvider;
 } // namespace Core
 
 namespace Domain {
 class ChunkedMap;
+struct SelectionSettings;
 class Tile;
 } // namespace Domain
 
@@ -46,36 +50,27 @@ class SelectionService;
 
 namespace UI {
 
-namespace BrowseTile {
-class ItemsListRenderer;
-class SpawnCreatureRenderer;
-struct ItemListAction;
-enum class SpawnCreatureActionKind : uint8_t;
-} // namespace BrowseTile
-
 /**
  * Dockable Tile Properties inspector panel ("Window -> Tile Properties", Ctrl+B).
  *
- * Pure UI view coordinating ItemsListRenderer (left-top), SpawnCreatureRenderer
- * (left-bottom), and TileEntityInspector (right column, CommitOnDeactivate).
- * All cross-layer actions route through designated-initializer Callbacks.
+ * Hybrid A1+A3 ("Symetryczna Rama") adaptive layout:
+ * - Narrow (< 540px): vertical resizable split; Wide (>= 540px or wide-short):
+ *   horizontal 44/56 resizable split with 520/540px hysteresis.
+ * - Coordinates BrowseTileFrameChrome (top 30px bar, symmetric 28px headers &
+ *   32px footers), shared Properties::TileStackView, and TileEntityInspector.
  */
 class BrowseTileWindow {
 public:
   struct Callbacks {
     std::function<void(const Services::Properties::PropertyTarget &)>
         on_open_properties;
-    std::function<void(const Domain::Position &, uint64_t,
-                       std::optional<size_t>)>
-        on_open_container_add;
-    std::function<bool(const Domain::Position &, uint64_t, size_t)>
-        on_remove_container_item;
     std::function<void(const Domain::Position &)> on_jump_to_pos;
     std::function<void(const Services::Properties::PropertyTarget &)>
         on_pick_teleport_on_map;
     std::function<bool(const Domain::Position &, uint64_t)> on_rotate_item;
     std::function<bool(const Domain::Position &, uint64_t)> on_switch_door;
     std::function<void(uint16_t)> on_select_raw;
+    std::function<bool(const MapContextAction &)> on_context_action;
     std::function<void(Core::NotificationLevel, std::string_view)> on_notify;
   };
 
@@ -84,19 +79,38 @@ public:
 
   void setMap(Domain::ChunkedMap *map, Services::ClientDataService *client_data,
               Services::SpriteManager *sprite_manager);
-  void setSession(Core::IMapDocumentView *document,
-                  Core::ISessionHistoryView *history);
   void setSelection(const Services::Selection::SelectionService *selection);
+  void setSession(Core::IMapDocumentView *document,
+                  Core::ISessionHistoryView *history) noexcept {
+    document_ = document;
+    history_ = history;
+  }
+  void setSelectionSettings(
+      const Domain::SelectionSettings *selection_settings) noexcept {
+    selection_settings_ = selection_settings;
+  }
   void setTechnicalItemRegistry(
-      const Services::TechnicalItemRegistry *tech_items);
-  void setBrushRegistry(const Brushes::BrushRegistry *brushes);
-  void setAppSettings(const Services::AppSettings *app_settings);
-  void setViewSettings(const Services::ViewSettings *view_settings);
+      const Services::TechnicalItemRegistry *tech_items) noexcept {
+    technical_items_ = tech_items;
+  }
+  void setBrushRegistry(const Brushes::BrushRegistry *brushes) noexcept {
+    brushes_ = brushes;
+  }
+  void setBrushController(
+      const Brushes::BrushController *brush_controller) noexcept {
+    brush_controller_ = brush_controller;
+  }
+  void setAppSettings(const Services::AppSettings *app_settings) noexcept {
+    app_settings_ = app_settings;
+  }
+  void setViewSettings(const Services::ViewSettings *view_settings) noexcept {
+    view_settings_ = view_settings;
+  }
   void setUniquenessIndex(
-      Services::Properties::PropertyUniquenessIndex *uniqueness_index);
-  void setTeleportPreviewProvider(
-      const Core::TeleportPreviewProvider *provider);
-  void setCallbacks(Callbacks callbacks);
+      Services::Properties::PropertyUniquenessIndex *uniqueness_index) noexcept {
+    uniqueness_index_ = uniqueness_index;
+  }
+  void setCallbacks(Callbacks callbacks) { callbacks_ = std::move(callbacks); }
 
   void render(bool *p_visible = nullptr);
 
@@ -140,20 +154,29 @@ public:
   [[nodiscard]] bool hasPendingSelection() const noexcept {
     return pending_select_instance_id_ != 0u;
   }
+  [[nodiscard]] bool isWideLayout() const noexcept { return is_wide_layout_; }
+  [[nodiscard]] float getSplitRatioH() const noexcept { return split_ratio_h_; }
+  [[nodiscard]] float getSplitRatioV() const noexcept { return split_ratio_v_; }
+  [[nodiscard]] const char *resolveInspectorCtaLabel() const noexcept;
 
 private:
   void resetInspectorState() noexcept;
+  void absorbSelectionRevision() noexcept;
   void refreshFromSelection();
   [[nodiscard]] BrowseTile::TileEntityInspector::Context
   buildInspectorContext() const;
-  void renderItemsColumn();
-  void renderPropertiesColumn();
-  void renderTileProperties();
-  void renderFooter() const;
-  void handleItemListAction(const BrowseTile::ItemListAction &action);
-  void handleSpawnCreatureAction(BrowseTile::SpawnCreatureActionKind action);
+  [[nodiscard]] BrowseTile::ChromeRenderContext
+  buildChromeContext() const noexcept;
+
+  void updateLayoutMode(float avail_w, float avail_h) noexcept;
+  void renderStackPane(float width, float height, float hdr_h, float ftr_h);
+  void renderInspectorPane(float width, float height, float hdr_h, float ftr_h);
+
+  void handleStackAction(const Properties::TileStackAction &action);
   void deleteTarget(const Services::Properties::PropertyTarget &target);
-  void ensureRenderersInitialized();
+  [[nodiscard]] Services::Properties::PropertyTarget
+  computeSurvivingTargetAfterDelete(
+      const Services::Properties::PropertyTarget &deleted) const noexcept;
   [[nodiscard]] std::optional<size_t>
   findSelectedItemStackIndex() const noexcept;
 
@@ -162,10 +185,11 @@ private:
   Services::SpriteManager *sprite_manager_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   const Brushes::BrushRegistry *brushes_ = nullptr;
+  const Brushes::BrushController *brush_controller_ = nullptr;
   const Services::AppSettings *app_settings_ = nullptr;
   const Services::ViewSettings *view_settings_ = nullptr;
+  const Domain::SelectionSettings *selection_settings_ = nullptr;
   Services::Properties::PropertyUniquenessIndex *uniqueness_index_ = nullptr;
-  const Core::TeleportPreviewProvider *teleport_preview_provider_ = nullptr;
   const Services::Selection::SelectionService *selection_ = nullptr;
   Core::IMapDocumentView *document_ = nullptr;
   Core::ISessionHistoryView *history_ = nullptr;
@@ -174,14 +198,17 @@ private:
   Domain::Position current_pos_{-1, -1, -1};
   const Domain::Tile *current_tile_ = nullptr;
   Services::Properties::PropertyTarget selected_target_{};
-  uint64_t pending_select_instance_id_ = 0;
+  uint64_t pending_select_instance_id_ = 0u;
+  uint64_t last_selection_revision_ = 0u;
 
   BrowseTile::TileEntityInspector inspector_;
-  std::unique_ptr<BrowseTile::ItemsListRenderer> items_list_renderer_;
-  std::unique_ptr<BrowseTile::SpawnCreatureRenderer> spawn_creature_renderer_;
+  Properties::TileStackView stack_view_;
 
   bool visible_ = true;
   bool focus_requested_ = false;
+  bool is_wide_layout_ = false;
+  float split_ratio_h_ = 0.44f;
+  float split_ratio_v_ = 0.45f;
   int32_t max_spawn_radius_ = Config::Spawn::MAX_RADIUS;
 };
 

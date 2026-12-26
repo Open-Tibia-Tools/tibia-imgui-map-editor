@@ -28,11 +28,13 @@
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
-#include "UI/Dialogs/Properties/BrowseFieldBrushResolver.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Map/MapContextMenuHelpers.h"
+#include "UI/Widgets/Properties/TileEntitiesSection.h"
+#include "UI/Widgets/Properties/TileStackBrushResolver.h"
+#include "UI/Widgets/Properties/TileStackView.h"
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -52,7 +54,6 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
   using namespace MapEditor::Presentation;
   using namespace MapEditor::Services::Properties;
   using namespace MapEditor::UI;
-  using namespace MapEditor::UI::BrowseFieldContextMenu;
   using namespace MapEditor::UI::Properties;
   using PropertiesUiTestSupport::MockDocumentSession;
   using PropertiesUiTestSupport::require;
@@ -244,6 +245,44 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     };
   };
 
+  // Wave B: Verify default selection fallback picks topmost stacked item (not ground!)
+  // and trimmed 4-icon toolbar (#3: Properties, Move Up, Move Down, Delete)
+  require(TileStackView::kToolbarButtonCount == 4,
+          "WaveB #3: TileStackView toolbar must contain exactly 4 icon buttons");
+  require(bf_ctrl.openForTile(bf_pos, {&bf_dlg, &bf_map, 95, 0u}),
+          "WaveB: open BrowseFieldDialog with initial_id=0");
+  runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+  require(bf_dlg.getSelectedInstanceId() == bf_tile->getItem(4)->getInstanceId(),
+          "WaveB: BrowseFieldDialog default selection must prefer topmost stacked item over ground");
+
+  // Click the 4th toolbar icon button in BrowseFieldDialog -> must be Delete (not Select RAW!)
+  ImGuiWindow *bf_win = findWin("Browse Field###BrowseFieldDialog");
+  require(bf_win != nullptr, "WaveB: BrowseFieldDialog window exists");
+  {
+    const float fh = ImGui::GetFrameHeight();
+    const float sp_x = ImGui::GetStyle().ItemSpacing.x;
+    const float tb_y = bf_win->DC.CursorStartPos.y + ImGui::GetTextLineHeightWithSpacing() +
+                       ImGui::GetStyle().ItemSpacing.y + fh * 0.5f;
+    const float fourth_btn_x =
+        bf_win->InnerRect.Min.x + ImGui::GetStyle().WindowPadding.x +
+        (fh + sp_x) * 3.0f + fh * 0.5f;
+    ImGuiIO &tb_io = ImGui::GetIO();
+    tb_io.AddMousePosEvent(fourth_btn_x, tb_y);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    tb_io.AddMouseButtonEvent(0, true);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    tb_io.AddMouseButtonEvent(0, false);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    require(bf_tile->getItemCount() == 4u,
+            "WaveB #3: 4th toolbar button in BrowseFieldDialog must be Delete");
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    require(bf_dlg.getSelectedInstanceId() == bf_tile->getItem(3)->getInstanceId(),
+            "WaveB: deleting topmost item must fall back to new topmost stacked item (table)");
+    require(!bf_doc.undo().empty() && bf_tile->getItemCount() == 5u,
+            "WaveB: Undo must restore item deleted via trimmed 4-icon toolbar");
+  }
+  bf_ctrl.cancel(&bf_dlg);
+
   require(bf_ctrl.openForTile(
               bf_pos, {&bf_dlg, &bf_map, 95, bf_tile->getItem(4)->getInstanceId()}),
           "Round3B: open BrowseFieldDialog for context menu dispatch");
@@ -310,10 +349,13 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
   const float ex = ent_w->InnerRect.Min.x + 80.0f;
   const float ent_top = ent_w->DC.CursorStartPos.y;
   const float ent_sp = ImGui::GetStyle().ItemSpacing.y;
-  const float cr_row_y = ent_top + 19.0f;
-  const float sp_row_y = ent_top + (38.0f + ent_sp) + 19.0f;
-  const float wp_row_y = ent_top + (38.0f + ent_sp) * 2.0f + 13.0f;
-  const float town_row_y = ent_top + (38.0f + ent_sp) * 2.0f + (26.0f + ent_sp) + 13.0f;
+  const float ent_h = TileEntitiesSection::kEntityRowH;
+  const float mkr_h = TileEntitiesSection::kMarkerRowH;
+  const float cr_row_y = ent_top + ent_h * 0.5f;
+  const float sp_row_y = ent_top + (ent_h + ent_sp) + ent_h * 0.5f;
+  const float wp_row_y = ent_top + (ent_h + ent_sp) * 2.0f + mkr_h * 0.5f;
+  const float town_row_y =
+      ent_top + (ent_h + ent_sp) * 2.0f + (mkr_h + ent_sp) + mkr_h * 0.5f;
 
   // Click "Select Creature Brush" (2nd item in Creature context menu)
   ImGuiWindow *cr_popup = openPopupAt(ex, cr_row_y);

@@ -220,11 +220,8 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = ctx.validation,
         .show_header = true,
-        .show_inline_container = false,
         .compact_layout = false,
-        .use_large_container_icons = ctx.use_large_container_icons,
         .teleport_picking_active = ctx.teleport_picking_active,
-        .container_has_clipboard = false,
         .initial_focus = (initial_field_focus_pending_ &&
                           !ctx.teleport_picking_active)
                              ? resolveInitialItemFocus(*ctx.item_caps)
@@ -343,12 +340,8 @@ void EntityPropertiesWindow::renderContainerStackBody(
           .teleport_preview_provider = ctx.teleport_preview_provider,
           .validation = ctx.validation,
           .show_header = true,
-          .show_inline_container = false,
           .compact_layout = false,
-          .use_large_container_icons = ctx.use_large_container_icons,
           .teleport_picking_active = ctx.teleport_picking_active,
-          .container_has_clipboard =
-              ctx.container_session->hasClipboardContents(),
           .initial_focus = (initial_field_focus_pending_ &&
                             !ctx.teleport_picking_active)
                                ? resolveInitialItemFocus(*ctx.item_caps)

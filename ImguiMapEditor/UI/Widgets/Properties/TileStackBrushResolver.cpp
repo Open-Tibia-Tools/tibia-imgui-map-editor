@@ -1,4 +1,4 @@
-#include "UI/Dialogs/Properties/BrowseFieldBrushResolver.h"
+#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
@@ -23,7 +23,7 @@
 #include <tuple>
 #include <utility>
 
-namespace MapEditor::UI::BrowseFieldContextMenu {
+namespace MapEditor::UI::Properties {
 
 namespace {
 
@@ -409,4 +409,4 @@ std::optional<bool> queryItemDoorOpenState(
   return std::nullopt;
 }
 
-} // namespace MapEditor::UI::BrowseFieldContextMenu
+} // namespace MapEditor::UI::Properties

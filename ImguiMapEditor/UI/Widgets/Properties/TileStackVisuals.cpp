@@ -1,4 +1,4 @@
-#include "UI/Dialogs/Properties/BrowseFieldDragVisuals.h"
+#include "UI/Widgets/Properties/TileStackVisuals.h"
 
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -17,7 +17,7 @@
 #include <optional>
 #include <string_view>
 
-namespace MapEditor::UI::BrowseFieldDragVisuals {
+namespace MapEditor::UI::Properties::TileStackVisuals {
 
 namespace {
 namespace SC = SemanticColors;
@@ -25,7 +25,7 @@ namespace SC = SemanticColors;
 
 const Domain::ItemType *
 resolveItemType(const Domain::Item &item,
-                const BrowseFieldDialog::RenderContext &ctx) noexcept {
+                const TileStackRenderContext &ctx) noexcept {
   if (const auto *t = item.getType()) {
     return t;
   }
@@ -72,24 +72,27 @@ ImU32 scaleAlphaU32(ImVec4 color, float alpha_scale) noexcept {
 
 void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
                      const Domain::ItemType *type, ImVec2 icon_min,
-                     const BrowseFieldDialog::RenderContext &ctx,
-                     float alpha_scale) {
-  const ImVec2 icon_max(icon_min.x + kIconBoxSize, icon_min.y + kIconBoxSize);
-  dl->AddRectFilled(
-      icon_min, icon_max,
-      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), alpha_scale),
-      2.0f);
-  dl->AddRect(
-      icon_min, icon_max,
-      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_Border), alpha_scale),
-      2.0f);
+                     const TileStackRenderContext &ctx, float alpha_scale,
+                     float box_size, bool draw_frame) {
+  const ImVec2 icon_max(icon_min.x + box_size, icon_min.y + box_size);
+  if (draw_frame) {
+    dl->AddRectFilled(
+        icon_min, icon_max,
+        scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), alpha_scale),
+        2.0f);
+    dl->AddRect(
+        icon_min, icon_max,
+        scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_Border), alpha_scale),
+        2.0f);
+  }
 
-  const ImVec2 inner_min(icon_min.x + 2.0f, icon_min.y + 2.0f);
-  const ImVec2 inner_max(icon_max.x - 2.0f, icon_max.y - 2.0f);
+  const float pad = draw_frame ? (box_size >= 24.0f ? 2.0f : 1.0f) : 0.0f;
+  const ImVec2 inner_min(icon_min.x + pad, icon_min.y + pad);
+  const ImVec2 inner_max(icon_max.x - pad, icon_max.y - pad);
   const auto indicator =
       Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
   if (indicator != Core::TileIndicatorType::None) {
-    drawTileIndicator(dl, indicator, inner_min, inner_max);
+    drawTileIndicator(dl, indicator, inner_min, inner_max, alpha_scale);
     return;
   }
   if (ctx.sprite_manager && type) {
@@ -113,8 +116,8 @@ void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
     }
   }
   const ImVec2 gsz = ImGui::CalcTextSize(ICON_FA_CUBE);
-  dl->AddText(ImVec2(std::floor(icon_min.x + (kIconBoxSize - gsz.x) * 0.5f),
-                     std::floor(icon_min.y + (kIconBoxSize - gsz.y) * 0.5f)),
+  dl->AddText(ImVec2(std::floor(icon_min.x + (box_size - gsz.x) * 0.5f),
+                     std::floor(icon_min.y + (box_size - gsz.y) * 0.5f)),
               scaleAlphaU32(SC::MutedText(), alpha_scale), ICON_FA_CUBE);
 }
 
@@ -146,9 +149,17 @@ void drawDragGhostChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max) {
 void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                         const Domain::Item &item, const Domain::ItemType *type,
                         const RowVisualParams &params,
-                        const BrowseFieldDialog::RenderContext &ctx) {
+                        const TileStackRenderContext &ctx) {
   const bool is_movable = !params.is_ground;
   dl->PushClipRect(row_min, row_max, true);
+
+  if (params.is_selected && params.content_alpha >= 0.99f) {
+    ImVec4 sel_border = SC::INFO;
+    sel_border.w = SC::IsLightTheme() ? 0.72f : 0.85f;
+    dl->AddRect(ImVec2(row_min.x + 0.5f, row_min.y + 0.5f),
+                ImVec2(row_max.x - 0.5f, row_max.y - 0.5f),
+                ImGui::ColorConvertFloat4ToU32(sel_border), 3.0f, 0, 1.0f);
+  }
 
   if (is_movable) {
     Typography::ScopedFont small_f(Typography::Role::Small);
@@ -203,8 +214,8 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
         badges.empty()
             ? std::format("SID: {}", item.getServerId())
             : std::format("SID: {}  {}", item.getServerId(), badges);
-    const float meta_y =
-        std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f + params.lift_y);
+    const float meta_y = std::floor(
+        row_max.y - ImGui::GetTextLineHeight() - 3.0f + params.lift_y);
     dl->AddText(ImVec2(text_x, meta_y),
                 scaleAlphaU32(SC::MutedText(), params.content_alpha),
                 meta.c_str());
@@ -230,7 +241,7 @@ void drawDropInsertionBar(ImDrawList *dl, float bar_y, float min_x, float max_x,
 }
 
 void drawDragBubbleCard(const Domain::Item &item,
-                        const BrowseFieldDialog::RenderContext &ctx) {
+                        const TileStackRenderContext &ctx) {
   const Domain::ItemType *type = resolveItemType(item, ctx);
   const std::string name = formatItemName(item, type);
   constexpr const char *kSubtext = "Drop to reorder";
@@ -284,7 +295,8 @@ void drawDragBubbleCard(const Domain::Item &item,
   for (int layer = 3; layer >= 1; --layer) {
     const float spread = static_cast<float>(layer) * 2.0f;
     const float offset_y = static_cast<float>(layer) * 1.8f;
-    const float a = base_shadow_a * (1.25f - static_cast<float>(layer) * 0.25f);
+    const float a =
+        base_shadow_a * (1.25f - static_cast<float>(layer) * 0.25f);
     dl->AddRectFilled(
         ImVec2(pos.x - spread * 0.4f, pos.y + offset_y),
         ImVec2(card_max.x + spread * 0.4f,
@@ -325,4 +337,4 @@ void drawDragBubbleCard(const Domain::Item &item,
   dl->PopClipRect();
 }
 
-} // namespace MapEditor::UI::BrowseFieldDragVisuals
+} // namespace MapEditor::UI::Properties::TileStackVisuals

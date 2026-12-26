@@ -12,6 +12,7 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
+#include "UI/Widgets/Properties/CompactItemSummarySections.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -27,6 +28,8 @@
 namespace MapEditor::UI::Properties {
 
 namespace {
+
+namespace SC = SemanticColors;
 
 template <std::invocable ControlFn>
 void renderLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
@@ -116,30 +119,19 @@ void renderCountChargesOrFluidSection(
   }
 }
 
-void renderRotateVariantsSection(
+void drawRotateVariantTiles(
     const Domain::Item &item, Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,
-    const ItemSectionContext &ctx, ItemSectionResult &res) {
-  if (caps.rotate_variants.size() <= 1u) {
-    return;
-  }
-  if (ctx.sprite_manager) {
-    ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
-        ctx.sprite_manager->getGeneration());
-  }
-
-  ImGui::Separator();
-  ImGui::TextColored(SemanticColors::HeaderText(), "Rotate to");
-
+    const ItemSectionContext &ctx, float tile_sz, ItemSectionResult &res) {
   const uint32_t active_sid =
       (edit.server_id != 0u) ? static_cast<uint32_t>(edit.server_id)
                              : item.getServerId();
-  constexpr float kTileSz = 40.0f;
-  constexpr float kTilePad = 4.0f;
+  const float tile_pad = tile_sz >= 36.0f ? 4.0f : 3.0f;
   constexpr float kGap = 4.0f;
-  const float avail_w = std::max(kTileSz, ImGui::GetContentRegionAvail().x);
+  const float start_x = ImGui::GetCursorPosX();
+  const float avail_w = std::max(tile_sz, ImGui::GetContentRegionAvail().x);
   const int max_per_row = std::max(
-      1, static_cast<int>(std::floor((avail_w + kGap) / (kTileSz + kGap))));
+      1, static_cast<int>(std::floor((avail_w + kGap) / (tile_sz + kGap))));
   ImDrawList *dl = ImGui::GetWindowDrawList();
 
   ImGui::PushID("RotateVariants");
@@ -148,12 +140,14 @@ void renderRotateVariantsSection(
     const uint16_t variant_id = caps.rotate_variants[i];
     if (col > 0) {
       ImGui::SameLine(0.0f, kGap);
+    } else if (i > 0u) {
+      ImGui::SetCursorPosX(start_x);
     }
 
     ImGui::PushID(static_cast<int>(i));
     const ImVec2 t_min = ImGui::GetCursorScreenPos();
-    const ImVec2 t_max(t_min.x + kTileSz, t_min.y + kTileSz);
-    if (ImGui::InvisibleButton("##RotTile", ImVec2(kTileSz, kTileSz))) {
+    const ImVec2 t_max(t_min.x + tile_sz, t_min.y + tile_sz);
+    if (ImGui::InvisibleButton("##RotTile", ImVec2(tile_sz, tile_sz))) {
       if (edit.server_id != variant_id) {
         edit.server_id = variant_id;
         res.changed = true;
@@ -161,16 +155,14 @@ void renderRotateVariantsSection(
       }
     }
     const bool selected = (active_sid == variant_id);
-    const bool hovered =
-        ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+    const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
     const ImU32 bg_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(
-              SemanticColors::FieldTint(SemanticColors::INFO, 0.24f))
+        ? ImGui::ColorConvertFloat4ToU32(SC::FieldTint(SC::INFO, 0.24f))
         : ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered
                                      : ImGuiCol_FrameBg);
     const ImU32 border_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(SemanticColors::INFO)
+        ? ImGui::ColorConvertFloat4ToU32(SC::INFO)
         : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled : ImGuiCol_Border);
     dl->AddRectFilled(t_min, t_max, bg_col, 3.0f);
     dl->AddRect(t_min, t_max, border_col, 3.0f, 0, selected ? 2.0f : 1.0f);
@@ -178,17 +170,17 @@ void renderRotateVariantsSection(
     const Domain::ItemType *var_type =
         ctx.client_data ? ctx.client_data->getItemTypeByServerId(variant_id)
                         : nullptr;
-    const ImVec2 icon_min(t_min.x + kTilePad, t_min.y + kTilePad);
-    const ImVec2 icon_max(t_max.x - kTilePad, t_max.y - kTilePad);
+    const ImVec2 icon_min(t_min.x + tile_pad, t_min.y + tile_pad);
+    const ImVec2 icon_max(t_max.x - tile_pad, t_max.y - tile_pad);
     bool drew_sprite = false;
-    const auto indicator =
-        Utils::resolveItemIndicator(var_type, ctx.client_data, ctx.technical_items);
+    const auto indicator = Utils::resolveItemIndicator(
+        var_type, ctx.client_data, ctx.technical_items);
     if (indicator != Core::TileIndicatorType::None) {
       drawTileIndicator(dl, indicator, icon_min, icon_max);
       drew_sprite = true;
     } else if (ctx.sprite_manager && var_type) {
-      if (const auto *tex =
-              Utils::GetItemPreview(*ctx.sprite_manager, var_type, std::nullopt, 0);
+      if (const auto *tex = Utils::GetItemPreview(*ctx.sprite_manager, var_type,
+                                                  std::nullopt, 0);
           tex && tex->isValid()) {
         const Utils::FittedRect fit = Utils::FitSpriteInSlot(
             icon_min, icon_max,
@@ -203,11 +195,10 @@ void renderRotateVariantsSection(
     }
     if (!drew_sprite) {
       const ImVec2 gsz = ImGui::CalcTextSize(ICON_FA_CUBE);
-      dl->AddText(
-          ImVec2(std::floor(t_min.x + (kTileSz - gsz.x) * 0.5f),
-                 std::floor(t_min.y + (kTileSz - gsz.y) * 0.5f)),
-          ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText()),
-          ICON_FA_CUBE);
+      dl->AddText(ImVec2(std::floor(t_min.x + (tile_sz - gsz.x) * 0.5f),
+                         std::floor(t_min.y + (tile_sz - gsz.y) * 0.5f)),
+                  ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                  ICON_FA_CUBE);
     }
 
     const std::string tip = std::format("ID: {}", variant_id);
@@ -221,6 +212,31 @@ void renderRotateVariantsSection(
   ImGui::PopID();
 }
 
+void renderRotateVariantsSection(
+    const Domain::Item &item, Services::Properties::ItemPropertyEdit &edit,
+    const Services::Properties::ItemPropertyCapabilities &caps,
+    const ItemSectionContext &ctx, float label_w, ItemSectionResult &res) {
+  if (caps.rotate_variants.size() <= 1u) {
+    return;
+  }
+  if (ctx.sprite_manager) {
+    ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
+        ctx.sprite_manager->getGeneration());
+  }
+
+  if (ctx.compact_layout) {
+    ImGui::Spacing();
+    renderLabeledRow("Rotate", label_w, [&]() {
+      drawRotateVariantTiles(item, edit, caps, ctx, 32.0f, res);
+    });
+    return;
+  }
+
+  ImGui::Separator();
+  ImGui::TextColored(SC::HeaderText(), "Rotate to");
+  drawRotateVariantTiles(item, edit, caps, ctx, 40.0f, res);
+}
+
 void renderTierSection(
     Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,
@@ -230,7 +246,7 @@ void renderTierSection(
     Typography::ScopedFont small_font(Typography::Role::Small);
     const std::string cls =
         std::format("Forge Classification: {}", caps.classification);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", cls.c_str());
+    ImGui::TextColored(SC::MutedText(), "%s", cls.c_str());
   }
   renderLabeledRow("Tier", label_w, [&]() {
     mergeFieldResult(
@@ -273,10 +289,15 @@ void renderDoorSection(
 
 void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
                            PropertyCommitMode commit_mode,
-                           const ItemSectionContext &ctx,
+                           const ItemSectionContext &ctx, float label_w,
                            ItemSectionResult &res) {
+  if (ctx.compact_layout) {
+    renderCompactTeleportDestination(edit, commit_mode, ctx, label_w, res);
+    return;
+  }
+
   ImGui::Separator();
-  ImGui::TextColored(SemanticColors::HeaderText(), "Teleport Destination");
+  ImGui::TextColored(SC::HeaderText(), "Teleport Destination");
 
   const TeleportDestStatus dest_status =
       evaluateTeleportDestination(ctx.map, edit.teleport_dest);
@@ -291,14 +312,14 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
       edit.teleport_dest,
       {.map_width = ctx.map ? static_cast<uint32_t>(ctx.map->getWidth()) : 0u,
        .map_height = ctx.map ? static_cast<uint32_t>(ctx.map->getHeight()) : 0u,
-       .allow_eyedropper = ctx.compact_layout,
+       .allow_eyedropper = false,
        .eyedropper_active = ctx.teleport_picking_active,
        .allow_clear = true,
-       .allow_go_to = ctx.compact_layout,
+       .allow_go_to = false,
        .can_go_to = can_go_to,
        .go_to_disabled_tooltip = disabled_tip,
        .commit_mode = commit_mode,
-       .compact = ctx.compact_layout,
+       .compact = false,
        .focus_x = (ctx.initial_focus == ItemInitialFocus::TeleportX),
        .id_scope = "TeleDest"});
 
@@ -313,33 +334,36 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
                          .provider = ctx.teleport_preview_provider,
                          .state = ctx.teleport_preview_state,
                          .picking_active = ctx.teleport_picking_active,
-                         .compact = ctx.compact_layout});
+                         .compact = false});
 
-  if (!ctx.compact_layout) {
-    ImGui::Spacing();
-    const auto btns = renderTeleportActionButtons(ctx.teleport_picking_active,
-                                                  can_go_to, disabled_tip);
-    res.pick_teleport_on_map |= btns.pick_on_map;
-    res.go_to_teleport |= btns.go_to_destination;
-  }
+  ImGui::Spacing();
+  const auto btns = renderTeleportActionButtons(ctx.teleport_picking_active,
+                                                can_go_to, disabled_tip);
+  res.pick_teleport_on_map |= btns.pick_on_map;
+  res.go_to_teleport |= btns.go_to_destination;
 }
 
 void renderPodiumSection(
     Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,
-    const ItemSectionContext &ctx, ItemSectionResult &res) {
+    const ItemSectionContext &ctx, float label_w, ItemSectionResult &res) {
+  if (ctx.compact_layout) {
+    renderCompactPodiumSummary(edit, caps, ctx, label_w);
+    return;
+  }
+
   ImGui::Separator();
-  ImGui::TextColored(SemanticColors::HeaderText(), "Podium Outfit");
+  ImGui::TextColored(SC::HeaderText(), "Podium Outfit");
   ImGui::Spacing();
 
   if (!ctx.outfit_picker_widget) {
     Typography::ScopedFont small_font(Typography::Role::Small);
     if (caps.podium_omitted_by_format) {
       ImGui::TextColored(
-          SemanticColors::WarningText(),
+          SC::WarningText(),
           "Note: Podium outfit is omitted when saving as OTBM v5.");
     }
-    ImGui::TextColored(SemanticColors::MutedText(), "Outfit picker unavailable");
+    ImGui::TextColored(SC::MutedText(), "Outfit picker unavailable");
     return;
   }
 
@@ -350,8 +374,7 @@ void renderPodiumSection(
       .app_settings = ctx.app_settings,
   };
   const PodiumOutfitPickerOptions podium_opts{
-      .layout = ctx.compact_layout ? OutfitPickerLayout::Compact
-                                   : OutfitPickerLayout::Full,
+      .layout = OutfitPickerLayout::Full,
       .preview_size = 0.0f,
       .show_platform_toggle = true,
       .allow_randomize = true,
@@ -392,7 +415,7 @@ ItemSectionResult renderItemPropertySections(
     ImGui::Spacing();
   }
 
-  const float label_w = ctx.compact_layout ? 86.0f : 98.0f;
+  const float label_w = ctx.compact_layout ? 82.0f : 98.0f;
 
   // 1. Action ID & Unique ID (always shown)
   renderLabeledRow("Action ID", label_w, [&]() {
@@ -426,7 +449,7 @@ ItemSectionResult renderItemPropertySections(
 
   // 2b. Rotate-to orientation visual picker
   if (caps.rotate_variants.size() > 1u) {
-    renderRotateVariantsSection(item, edit, caps, ctx, res);
+    renderRotateVariantsSection(item, edit, caps, ctx, label_w, res);
   }
 
   // 3. Forge Classification + Tier (or read-only OTBM v5 format note)
@@ -438,7 +461,7 @@ ItemSectionResult renderItemPropertySections(
     const std::string note = std::format(
         "Forge Classification: {} (Tier omitted in OTBM v5)",
         caps.classification);
-    ImGui::TextColored(SemanticColors::MutedText(), "%s", note.c_str());
+    ImGui::TextColored(SC::MutedText(), "%s", note.c_str());
   }
 
   // 4. Door ID
@@ -446,9 +469,9 @@ ItemSectionResult renderItemPropertySections(
     renderDoorSection(edit, caps, commit_mode, ctx, label_w, res);
   }
 
-  // 5. Teleport (inputPositionWithPaste + interactive 7x7 / 5x5 Preview)
+  // 5. Teleport (compact X/Y/Z in docked inspector; 15x11 FBO preview in modal)
   if (caps.is_teleport) {
-    renderTeleportSection(edit, commit_mode, ctx, res);
+    renderTeleportSection(edit, commit_mode, ctx, label_w, res);
   }
 
   // 6. Depot Town
@@ -473,7 +496,7 @@ ItemSectionResult renderItemPropertySections(
          .writable_once = caps.writable_once,
          .allow_dist_read = caps.allow_dist_read,
          .commit_mode = commit_mode,
-         .default_height = ctx.compact_layout ? 88.0f : 112.0f,
+         .default_height = ctx.compact_layout ? 76.0f : 112.0f,
          .request_focus = (ctx.initial_focus == ItemInitialFocus::Text),
          .id_scope = "ItemWritableText"});
     res.changed |= txt_res.changed;
@@ -481,32 +504,14 @@ ItemSectionResult renderItemPropertySections(
     res.multiline_text_active |= txt_res.is_active;
   }
 
-  // 8. Podium
+  // 8. Podium (compact preview summary in docked inspector; 3-col picker in modal)
   if (caps.is_podium) {
-    renderPodiumSection(edit, caps, ctx, res);
+    renderPodiumSection(edit, caps, ctx, label_w, res);
   }
 
-  // 9. Inline Container Grid (ONLY when show_inline_container == true for dockable inspector)
-  if (caps.is_container && ctx.show_inline_container) {
-    ImGui::Separator();
-    res.container_action = renderContainerGrid(
-        item,
-        {.client_data = ctx.client_data,
-         .sprite_manager = ctx.sprite_manager,
-         .technical_items = ctx.technical_items},
-        {.panel_index = 0u,
-         .parent_slot_index = std::nullopt,
-         .show_header = true,
-         .is_container_active = false,
-         .active_slot_index = std::nullopt,
-         .use_large_icons = ctx.use_large_container_icons,
-         .dockable_mode = true,
-         .has_clipboard_contents = ctx.container_has_clipboard,
-         .allow_copy_paste = true,
-         .allow_drag_drop = true,
-         .allow_add_remove = true,
-         .capacity_override = caps.container_volume,
-         .id_scope = "InlineContainerGrid"});
+  // 9. Compact Container Thumbnail Strip (docked inspector only)
+  if (caps.is_container && ctx.compact_layout) {
+    renderCompactContainerSummary(item, caps, ctx, label_w, res);
   }
 
   ImGui::PopID();

@@ -9,6 +9,7 @@
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/PropertiesPolishUiTests.h"
+#include "Tests/PropertiesTilePropsUiTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/PropertiesWave4Tests.h"
 #include "Tests/TestImGuiHarness.h"
@@ -650,6 +651,7 @@ int main() {
     PropertiesPolishUiTests::runAll();
     std::cout << "[PASS] UX Polish Round 1 UI (hover-only tooltips, Rotate-to, Count presets, 3-col Podium, Creature 4-dir)\n";
     PropertiesWave4Tests::runAll();
+    PropertiesTilePropsUiTests::runAll();
     return 0;
   } catch (const std::exception &ex) {
     std::cerr << "[FAIL] PropertiesUiControllerTests: " << ex.what() << "\n";

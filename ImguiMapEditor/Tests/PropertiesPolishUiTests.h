@@ -20,6 +20,7 @@
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "UI/Widgets/Properties/TileStackTypes.h"
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -444,10 +445,11 @@ inline void runAll() {
     runImGuiFrame([&]() {
       bf_ctrl.processFrame(bfProc());
       const ImGuiPayload *p = ImGui::GetDragDropPayload();
-      saw_border_drag = (p != nullptr && p->IsDataType("TME_BROWSE_FIELD_ITEM"));
+      saw_border_drag =
+          (p != nullptr && p->IsDataType(kTileStackDragPayloadType));
     });
     require(saw_border_drag,
-            "Round3B: dragging an unlocked border row must activate TME_BROWSE_FIELD_ITEM drag payload");
+            "Round3B: dragging an unlocked border row must activate TME_TILE_STACK_ITEM drag payload");
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     io.AddMouseButtonEvent(0, false);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
@@ -469,10 +471,11 @@ inline void runAll() {
     runImGuiFrame([&]() {
       bf_ctrl.processFrame(bfProc());
       const ImGuiPayload *p = ImGui::GetDragDropPayload();
-      saw_drag_payload = (p != nullptr && p->IsDataType("TME_BROWSE_FIELD_ITEM"));
+      saw_drag_payload =
+          (p != nullptr && p->IsDataType(kTileStackDragPayloadType));
     });
     require(saw_drag_payload,
-            "Round2: dragging movable row must activate TME_BROWSE_FIELD_ITEM drag source & bubble");
+            "Round2: dragging movable row must activate TME_TILE_STACK_ITEM drag source & bubble");
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); }); // Hover target + insertion bar
     io.AddMouseButtonEvent(0, false);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });

@@ -11,7 +11,7 @@
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
-#include "UI/Dialogs/Properties/BrowseFieldBrushResolver.h"
+#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 #include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/MenuIconWidgets.h"
@@ -85,7 +85,7 @@ void renderCreatureRowContextMenu(
   if (ctx.map && ctx.brushes) {
     if (const Domain::Tile *tile = ctx.map->getTile(entry.pos);
         tile && tile->getCreature()) {
-      brush_sel = BrowseFieldContextMenu::resolveCreatureBrushSelection(
+      brush_sel = resolveCreatureBrushSelection(
           *tile, *tile->getCreature(), ctx.brushes, ctx.brush_controller);
     }
   }

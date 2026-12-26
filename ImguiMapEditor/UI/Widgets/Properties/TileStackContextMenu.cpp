@@ -1,4 +1,4 @@
-#include "UI/Dialogs/Properties/BrowseFieldContextMenu.h"
+#include "UI/Widgets/Properties/TileStackContextMenu.h"
 
 #include "Brushes/BrushController.h"
 #include "Domain/ChunkedMap.h"
@@ -18,6 +18,7 @@
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/UIUtils.h"
+#include "UI/Widgets/Properties/TileStackBrushResolver.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <format>
@@ -25,7 +26,7 @@
 #include <string>
 #include <utility>
 
-namespace MapEditor::UI::BrowseFieldContextMenu {
+namespace MapEditor::UI::Properties::TileStackContextMenu {
 
 namespace {
 
@@ -37,8 +38,8 @@ using namespace Brushes;
                                       : uint16_t{0};
 }
 
-[[nodiscard]] BrowseFieldAction
-makeRowAction(BrowseFieldActionKind kind, const Domain::Item &item,
+[[nodiscard]] TileStackAction
+makeRowAction(TileStackActionKind kind, const Domain::Item &item,
               size_t stack_index, bool is_ground) noexcept {
   return {.kind = kind,
           .item_instance_id = item.getInstanceId(),
@@ -47,11 +48,11 @@ makeRowAction(BrowseFieldActionKind kind, const Domain::Item &item,
           .server_id = safeServerId(item)};
 }
 
-[[nodiscard]] BrowseFieldAction
+[[nodiscard]] TileStackAction
 makeContextAction(MapContextAction ctx_act, uint64_t instance_id = 0u,
                   size_t stack_index = 0u, bool is_ground = false,
                   uint16_t server_id = 0u) {
-  return {.kind = BrowseFieldActionKind::MapContext,
+  return {.kind = TileStackActionKind::MapContext,
           .item_instance_id = instance_id,
           .stack_index = stack_index,
           .is_ground = is_ground,
@@ -139,19 +140,18 @@ makeTextureIcon(const Rendering::Texture *tex,
 void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
                               bool is_ground, uint16_t sid,
                               const BrushRegistry *reg,
-                              const BrowseFieldDialog::RenderContext &ctx,
+                              const TileStackRenderContext &ctx,
                               ImGuiID &pressed_submenu_header_id,
-                              BrowseFieldAction &action) {
+                              TileStackAction &action) {
   if (!ctx.tile) return;
   const auto groups = resolveItemBrushGroups(
       *ctx.tile, item, is_ground, reg, ctx.brush_controller, ctx.client_data);
   for (const auto &group : groups) {
     if (group.candidates.size() == 1u) {
       const auto &only = group.candidates.front();
-      const auto icon = resolveSelectionIcon(only.selection, group.icon,
-                                             ctx.client_data,
-                                             ctx.sprite_manager,
-                                             ctx.technical_items);
+      const auto icon = resolveSelectionIcon(
+          only.selection, group.icon, ctx.client_data, ctx.sprite_manager,
+          ctx.technical_items);
       if (Utils::menuItemWithIcon(group.label, icon)) {
         action = makeContextAction(
             ContextActions::SelectBrushCandidateAction{
@@ -198,11 +198,13 @@ void renderBrushGroupsSection(const Domain::Item &item, size_t stack_index,
 
 } // namespace
 
-void renderItemRowContextMenu(
-    const Domain::Item &item, const Domain::ItemType *type, size_t stack_index,
-    bool is_ground, bool can_move_up, bool can_move_down,
-    const BrowseFieldDialog::RenderContext &ctx,
-    ImGuiID &pressed_submenu_header_id, BrowseFieldAction &action) {
+void renderItemRowContextMenu(const Domain::Item &item,
+                              const Domain::ItemType *type, size_t stack_index,
+                              bool is_ground, bool can_move_up,
+                              bool can_move_down,
+                              const TileStackRenderContext &ctx,
+                              ImGuiID &pressed_submenu_header_id,
+                              TileStackAction &action) {
   if (!ImGui::BeginPopupContextItem("##RowCtx")) return;
 
   const uint16_t sid = safeServerId(item);
@@ -245,7 +247,7 @@ void renderItemRowContextMenu(
 
   if (Utils::menuItemWithIcon(
           "Properties...", Utils::MenuVisualIcon::fromGlyph(ICON_FA_SLIDERS))) {
-    action = makeRowAction(BrowseFieldActionKind::OpenProperties, item,
+    action = makeRowAction(TileStackActionKind::OpenProperties, item,
                            stack_index, is_ground);
   }
   ImGui::Separator();
@@ -273,7 +275,7 @@ void renderItemRowContextMenu(
         Utils::menuItemWithIcon(
             "Rotate Item",
             Utils::MenuVisualIcon::fromGlyph(ICON_FA_ROTATE_RIGHT))) {
-      action = makeRowAction(BrowseFieldActionKind::Rotate, item, stack_index,
+      action = makeRowAction(TileStackActionKind::Rotate, item, stack_index,
                              is_ground);
     }
     if (can_switch_door) {
@@ -285,7 +287,7 @@ void renderItemRowContextMenu(
                                                   : ICON_FA_DOOR_OPEN;
       if (Utils::menuItemWithIcon(
               door_lbl, Utils::MenuVisualIcon::fromGlyph(door_ico))) {
-        action = makeRowAction(BrowseFieldActionKind::SwitchDoor, item,
+        action = makeRowAction(TileStackActionKind::SwitchDoor, item,
                                stack_index, is_ground);
       }
     }
@@ -360,7 +362,7 @@ void renderItemRowContextMenu(
   if (Utils::menuItemWithIcon("Move Up",
                               Utils::MenuVisualIcon::fromGlyph(ICON_FA_ARROW_UP),
                               nullptr, false, can_move_up)) {
-    action = makeRowAction(BrowseFieldActionKind::MoveUp, item, stack_index,
+    action = makeRowAction(TileStackActionKind::MoveUp, item, stack_index,
                            is_ground);
   }
   if (!can_move_up && ground_tip) {
@@ -369,7 +371,7 @@ void renderItemRowContextMenu(
   if (Utils::menuItemWithIcon(
           "Move Down", Utils::MenuVisualIcon::fromGlyph(ICON_FA_ARROW_DOWN),
           nullptr, false, can_move_down)) {
-    action = makeRowAction(BrowseFieldActionKind::MoveDown, item, stack_index,
+    action = makeRowAction(TileStackActionKind::MoveDown, item, stack_index,
                            is_ground);
   }
   if (!can_move_down && ground_tip) {
@@ -377,7 +379,7 @@ void renderItemRowContextMenu(
   }
   if (Utils::menuItemWithIcon("Delete",
                               Utils::MenuVisualIcon::fromGlyph(ICON_FA_TRASH))) {
-    action = makeRowAction(BrowseFieldActionKind::Delete, item, stack_index,
+    action = makeRowAction(TileStackActionKind::Delete, item, stack_index,
                            is_ground);
   }
 
@@ -388,14 +390,14 @@ void renderItemRowContextMenu(
 }
 
 void renderCreatureContextMenu(const Domain::Creature &creature,
-                               const EntityMenuContext &ctx,
-                               BrowseFieldAction &action) {
+                               const TileStackRenderContext &ctx,
+                               TileStackAction &action) {
   if (!ImGui::BeginPopupContextItem("##CreatureRowCtx")) return;
 
   if (Utils::menuItemWithIcon(
           "Properties...", Utils::MenuVisualIcon::fromGlyph(ICON_FA_SLIDERS))) {
-    action = BrowseFieldAction{
-        .kind = BrowseFieldActionKind::OpenCreatureProperties,
+    action = TileStackAction{
+        .kind = TileStackActionKind::OpenCreatureProperties,
         .item_instance_id = creature.getInstanceId(),
     };
   }
@@ -445,8 +447,8 @@ void renderCreatureContextMenu(const Domain::Creature &creature,
   ImGui::Separator();
   if (Utils::menuItemWithIcon(
           "Delete Creature", Utils::MenuVisualIcon::fromGlyph(ICON_FA_TRASH))) {
-    action = BrowseFieldAction{
-        .kind = BrowseFieldActionKind::DeleteCreature,
+    action = TileStackAction{
+        .kind = TileStackActionKind::DeleteCreature,
         .item_instance_id = creature.getInstanceId(),
     };
   }
@@ -454,14 +456,14 @@ void renderCreatureContextMenu(const Domain::Creature &creature,
 }
 
 void renderSpawnContextMenu(const Domain::Spawn &spawn,
-                            const EntityMenuContext &ctx,
-                            BrowseFieldAction &action) {
+                            const TileStackRenderContext &ctx,
+                            TileStackAction &action) {
   if (!ImGui::BeginPopupContextItem("##SpawnRowCtx")) return;
 
   if (Utils::menuItemWithIcon(
           "Properties...", Utils::MenuVisualIcon::fromGlyph(ICON_FA_SLIDERS))) {
-    action = BrowseFieldAction{
-        .kind = BrowseFieldActionKind::OpenSpawnProperties,
+    action = TileStackAction{
+        .kind = TileStackActionKind::OpenSpawnProperties,
         .item_instance_id = spawn.getInstanceId(),
     };
   }
@@ -472,7 +474,7 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
                                        ctx.brush_controller)
           : std::nullopt;
   const auto spawn_icon = Utils::MenuVisualIcon::fromIndicator(
-      Core::TileIndicatorType::Spawn, ICON_FA_FIRE);
+      Core::TileIndicatorType::Spawn, ICON_FA_CROSSHAIRS);
   if (Utils::menuItemWithIcon("Select Spawn Brush", spawn_icon, nullptr, false,
                               brush_sel.has_value()) &&
       brush_sel.has_value()) {
@@ -500,8 +502,8 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
   ImGui::Separator();
   if (Utils::menuItemWithIcon(
           "Delete Spawn", Utils::MenuVisualIcon::fromGlyph(ICON_FA_TRASH))) {
-    action = BrowseFieldAction{
-        .kind = BrowseFieldActionKind::DeleteSpawn,
+    action = TileStackAction{
+        .kind = TileStackActionKind::DeleteSpawn,
         .item_instance_id = spawn.getInstanceId(),
     };
   }
@@ -511,7 +513,7 @@ void renderSpawnContextMenu(const Domain::Spawn &spawn,
 void renderMarkerContextMenu(const char *name_toast_subject,
                              const std::string &name,
                              const Domain::Position &tile_pos,
-                             BrowseFieldAction &action) {
+                             TileStackAction &action) {
   if (!ImGui::BeginPopupContextItem("##MarkerRowCtx")) return;
   if (!name.empty() &&
       Utils::menuItemWithIcon(
@@ -532,4 +534,4 @@ void renderMarkerContextMenu(const char *name_toast_subject,
   ImGui::EndPopup();
 }
 
-} // namespace MapEditor::UI::BrowseFieldContextMenu
+} // namespace MapEditor::UI::Properties::TileStackContextMenu

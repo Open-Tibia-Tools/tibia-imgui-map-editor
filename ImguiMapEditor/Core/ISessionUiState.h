@@ -33,6 +33,8 @@ struct SessionViewState {
  */
 struct BrowseTileState {
   bool is_open = false;
+  float split_ratio_v = 0.45f;
+  float split_ratio_h = 0.44f;
 };
 
 /**
