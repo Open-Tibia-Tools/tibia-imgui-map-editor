@@ -85,14 +85,13 @@ bool ClientVersionRegistry::migrateDataDirectories(
   for (auto &[index, cv] : versions_) {
     (void)index;
     const std::string current = cv.getDataDirectory();
-    const bool current_exists = !resolveDirInRoot(data_root, current).empty();
 
     if (cv.getDataSource() == Domain::ItemDataSource::Protobuf &&
         cv.getVersion() >= 1330u) {
       const bool is_stale_proto_dir =
           current.empty() ||
           Utils::equalsIgnoreCaseAscii(current, "1330") ||
-          Utils::equalsIgnoreCaseAscii(current, "1525") || !current_exists;
+          Utils::equalsIgnoreCaseAscii(current, "1525");
       if (!is_stale_proto_dir) {
         continue;
       }

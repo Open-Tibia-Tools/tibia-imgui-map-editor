@@ -290,11 +290,11 @@ void testProtobufTemplatesAndDataDirMigration(const fs::path &root) {
 
 void testFallbackOutfit128AndCreatureFlags(const fs::path &root) {
   ClientDataService cd;
-  IO::ClientItem outfit128;
+  ClientItem outfit128;
   outfit128.id = 128;
   outfit128.sprite_ids = {1280u};
   cd.registerOutfitData(outfit128);
-  IO::ClientItem outfit21;
+  ClientItem outfit21;
   outfit21.id = 21;
   outfit21.sprite_ids = {210u};
   cd.registerOutfitData(outfit21);
@@ -480,10 +480,13 @@ void testOtbm5HeaderHybridSidecarsAndSpawnReader(const fs::path &root) {
   //    -npcs.xml fallback + missing NPC synthesis into "Creature" -> "Imported".
   {
     const fs::path map_dir = root / "tab2_hybrid";
+    std::error_code dir_ec;
+    fs::create_directories(map_dir, dir_ec);
+    require(!dir_ec, "Failed to create tab2_hybrid directory");
     ClientDataService cd;
     populateMinimalGround(cd, 100);
     for (uint32_t lt : {21u, 128u, 134u}) {
-      IO::ClientItem ci;
+      ClientItem ci;
       ci.id = lt;
       ci.sprite_ids = {lt * 10u};
       cd.registerOutfitData(ci);

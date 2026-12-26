@@ -113,6 +113,9 @@ public:
 
   void resetFloorFade() noexcept { floor_fade_.reset(); }
 
+  [[nodiscard]] static Services::ViewSettings
+  makeCleanPreviewSettings() noexcept;
+
 private:
   struct QueuedLight {
     float px = 0.0f;
@@ -201,8 +204,6 @@ private:
   bool ensureLightOverlayInitialized();
   bool ensureFadeCompositorInitialized();
   void compositeFadeTexture(uint32_t texture_id, float alpha);
-
-  static Services::ViewSettings makeCleanPreviewSettings() noexcept;
 
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;

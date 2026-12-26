@@ -4,7 +4,6 @@
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
-#include "Domain/CreatureType.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
@@ -40,18 +39,14 @@ CreatureHudOverlay::CreatureHudOverlay() {
 Domain::Outfit CreatureHudOverlay::resolveDisplayOutfit(
     const Domain::Creature &creature,
     const Services::ClientDataService *client_data) {
-  if (creature.outfit.lookType > 0 || creature.outfit.lookItem > 0) {
-    return creature.outfit;
-  }
   if (!client_data) {
-    return creature.outfit;
+    return Domain::hasAppearance(creature.outfit)
+               ? creature.outfit
+               : Domain::kDefaultUnknownCreatureOutfit;
   }
-  const Domain::CreatureType *ct =
-      client_data->getCreatureType(creature.name, creature.is_npc);
-  if (!ct) {
-    ct = client_data->getCreatureType(creature.name);
-  }
-  return ct ? ct->outfit : creature.outfit;
+  const bool effective_is_npc = resolveEffectiveIsNpc(creature, client_data);
+  return client_data->resolveCreatureDisplayOutfit(
+      creature.outfit, creature.name, effective_is_npc);
 }
 
 CreatureHudOverlay::SpriteDisplacement
@@ -75,7 +70,7 @@ CreatureHudOverlay::resolveSpriteDisplacement(
                              : nullptr;
   if (!outfit_data) {
     outfit_data = client_data->getOutfitData(
-        Core::CreatureHud::kDefaultUnknownCreatureOutfit);
+        Domain::kDefaultUnknownCreatureOutfit.lookType);
   }
   if (outfit_data && outfit_data->has_offset) {
     return {static_cast<int>(outfit_data->offset_x),

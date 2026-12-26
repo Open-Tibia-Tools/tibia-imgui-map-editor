@@ -498,8 +498,10 @@ void testCreatureKindStrictLookupParity(
     Rendering::SpriteBatch &batch, const OffscreenFbo &fbo_cached,
     const OffscreenFbo &fbo_dynamic, const glm::mat4 &mvp) {
   source.add(70, 32, 32, 220, 40, 40, 255); // Monster lookType=151 (red)
-  source.add(71, 32, 32, 40, 90, 230, 255); // NPC lookType=128 (blue)
-  require(sprite_mgr.preloadSprite(70) && sprite_mgr.preloadSprite(71),
+  source.add(71, 32, 32, 40, 90, 230, 255); // NPC lookType=130 (blue)
+  source.add(72, 32, 32, 40, 210, 80, 255); // Fallback citizen lookType=128 (green)
+  require(sprite_mgr.preloadSprite(70) && sprite_mgr.preloadSprite(71) &&
+              sprite_mgr.preloadSprite(72),
           "Kind-strict creature sprite preload failed");
   sprite_mgr.syncLUTWithAtlas();
 
@@ -511,7 +513,7 @@ void testCreatureKindStrictLookupParity(
     out << R"(<?xml version="1.0"?>
 <creatures>
   <creature name="Armenius" type="monster" looktype="151"/>
-  <creature name="Armenius" type="npc" looktype="128"/>
+  <creature name="Armenius" type="npc" looktype="130"/>
   <creature name="OnlyMonster" type="monster" looktype="151"/>
 </creatures>)";
   }
@@ -523,10 +525,14 @@ void testCreatureKindStrictLookupParity(
   mon_outfit.id = 151;
   mon_outfit.sprite_ids = {70};
   IO::ClientItem npc_outfit;
-  npc_outfit.id = 128;
+  npc_outfit.id = 130;
   npc_outfit.sprite_ids = {71};
+  IO::ClientItem fallback_outfit;
+  fallback_outfit.id = 128;
+  fallback_outfit.sprite_ids = {72};
   cd.registerOutfitData(mon_outfit);
   cd.registerOutfitData(npc_outfit);
+  cd.registerOutfitData(fallback_outfit);
 
   Domain::ItemType ground_t;
   ground_t.server_id = 100;
@@ -601,10 +607,11 @@ void testCreatureKindStrictLookupParity(
   require(npc_px[0] == 40 && npc_px[1] == 90 && npc_px[2] == 230,
           "NPC 'Armenius' (is_npc=true) must resolve NPC outfit (blue), not Monster outfit");
 
-  // Tile (6,2) -> [192..223, 64..95] OnlyMonster with is_npc=true -> magenta placeholder (not red monster)
+  // Tile (6,2) -> [192..223, 64..95] OnlyMonster with is_npc=true ->
+  // default unknown citizen outfit 128 (green), never Monster outfit (red)
   const auto miss_px = pixelAt(px_c, kFboW, kFboH, 208, 80);
-  require(miss_px[0] > 150 && miss_px[2] > 150 && miss_px[1] < 60,
-          "NPC lookup for Monster-only creature must render magenta placeholder, not Monster outfit");
+  require(miss_px[0] == 40 && miss_px[1] == 210 && miss_px[2] == 80,
+          "NPC lookup for Monster-only creature must render fallback citizen outfit 128 (green), not Monster outfit");
 }
 
 void runParityTests() {

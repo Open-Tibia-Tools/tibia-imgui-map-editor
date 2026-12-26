@@ -54,7 +54,6 @@ inline constexpr float kHealthHeight = kBarHeight - 2.0f * kHealthInset; // 2.0f
 inline constexpr float kDefaultTextHeight = 12.0f;
 inline constexpr float kMinNameBarSpacing = 2.0f;
 inline constexpr float kTimerPadding = 2.0f;
-inline constexpr uint32_t kDefaultUnknownCreatureOutfit = 128u;
 
 // 8-direction 1px outline offsets (constant logical screen px)
 inline constexpr std::array<std::array<float, 2>, 8> kOutlineOffsets{{

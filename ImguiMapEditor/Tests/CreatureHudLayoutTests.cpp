@@ -72,8 +72,8 @@ void testConstantsAndPalette() {
   requireNear(kDefaultTextHeight, 12.0f, "kDefaultTextHeight");
   requireNear(kMinNameBarSpacing, 2.0f, "kMinNameBarSpacing");
   requireNear(kTimerPadding, 2.0f, "kTimerPadding");
-  require(kDefaultUnknownCreatureOutfit == 128u,
-          "kDefaultUnknownCreatureOutfit must be 128");
+  require(Domain::kDefaultUnknownCreatureOutfit.lookType == 128u,
+          "Domain::kDefaultUnknownCreatureOutfit.lookType must be 128");
 
   constexpr std::array<std::array<float, 2>, 8> kExpectedOffsets{{
       {{-1.0f, -1.0f}},
@@ -225,7 +225,7 @@ void testDisplacementAndAmendmentA4Fallback() {
   Services::ClientDataService client_data;
 
   IO::ClientItem citizen128{};
-  citizen128.id = kDefaultUnknownCreatureOutfit;
+  citizen128.id = Domain::kDefaultUnknownCreatureOutfit.lookType;
   citizen128.category = IO::DatCategory::Outfit;
   citizen128.has_offset = true;
   citizen128.offset_x = 8;
@@ -320,7 +320,7 @@ void testDisplacementAndAmendmentA4Fallback() {
 void testDisplayOutfitNpcAndElevationHelpers() {
   Services::ClientDataService client_data;
   if (auto *npc_only = client_data.addMissingCreatureType("Seymour", true)) {
-    npc_only->outfit.lookType = 128;
+    npc_only->outfit.lookType = 135;
   }
   if (auto *shared_monster =
           client_data.addMissingCreatureType("Guardian", false)) {
@@ -336,8 +336,29 @@ void testDisplayOutfitNpcAndElevationHelpers() {
                                                     &client_data),
           "NPC-only catalog entry resolves as NPC");
   require(CreatureHudOverlay::resolveDisplayOutfit(legacy_seymour, &client_data)
-                  .lookType == 128,
-          "empty creature outfit resolves from catalog fallback");
+                  .lookType == 135,
+          "empty creature outfit resolves from NPC catalog via WS1 resolver");
+
+  // Unknown creature with empty outfit falls back to single-source outfit 128
+  Domain::Creature unknown_npc("TotallyUnknownNpc", 60, 2, true);
+  require(CreatureHudOverlay::resolveDisplayOutfit(unknown_npc, &client_data) ==
+              Domain::kDefaultUnknownCreatureOutfit,
+          "A4: unknown creature resolves to Domain::kDefaultUnknownCreatureOutfit");
+  require(CreatureHudOverlay::resolveDisplayOutfit(unknown_npc, nullptr) ==
+              Domain::kDefaultUnknownCreatureOutfit,
+          "A4: null client_data empty creature resolves to outfit 128");
+
+  // Out-of-DAT lookType falls back to outfit 128 through ClientDataService
+  Services::ClientDataService dat_client;
+  IO::ClientItem citizen{};
+  citizen.id = Domain::kDefaultUnknownCreatureOutfit.lookType;
+  citizen.category = IO::DatCategory::Outfit;
+  dat_client.registerOutfitData(citizen);
+  Domain::Creature bad_look("BadLookNpc", 60, 2, true);
+  bad_look.outfit.lookType = 9999;
+  require(CreatureHudOverlay::resolveDisplayOutfit(bad_look, &dat_client) ==
+              Domain::kDefaultUnknownCreatureOutfit,
+          "A4: out-of-DAT lookType falls back to outfit 128");
 
   // Same-name monster + NPC disambiguation preserves monster kind
   Domain::Creature monster_guardian("Guardian", 90, 2, false);

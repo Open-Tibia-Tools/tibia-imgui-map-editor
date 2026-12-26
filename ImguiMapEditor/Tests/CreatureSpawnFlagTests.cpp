@@ -30,6 +30,7 @@
 #include "Services/Map/MapCleanupService.h"
 #include "Services/Preview/BrushPreviewFactory.h"
 #include "Services/Preview/CreaturePreviewProvider.h"
+#include "Services/Preview/PreviewInternalHelpers.h"
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestTempDir.h"

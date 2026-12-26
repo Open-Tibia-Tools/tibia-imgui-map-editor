@@ -12,7 +12,6 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <optional>
-#include <string>
 
 namespace MapEditor {
 namespace Rendering {
@@ -60,7 +59,6 @@ computeMountedDrawOrigins(const glm::vec2 &screen_pos,
  * - Multi-tile / multi-layer lookItem disguises
  * - Multi-layer outfit sprite rendering (base + addons + mounts)
  * - Direction-based sprite selection
- * - Name label rendering
  *
  * Single responsibility: outfit sprite composition and rendering.
  */
@@ -73,12 +71,6 @@ public:
    * @return true if at least one sprite quad was emitted.
    */
   bool render(const OutfitRenderParams &params);
-
-  /**
-   * Render creature name label above sprite.
-   */
-  void renderName(ImDrawList *draw_list, const std::string &name,
-                  const glm::vec2 &center, float sprite_height, float zoom);
 
 private:
   bool renderLookItem(const OutfitRenderParams &params, uint16_t look_item);

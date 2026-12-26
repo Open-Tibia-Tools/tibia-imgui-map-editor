@@ -172,6 +172,7 @@ void runP1XmlSearchAllBrushesAndRenderingTests(const fs::path &root,
   using MapEditor::Brushes::BrushRegistry;
   using MapEditor::Brushes::BrushType;
   using MapEditor::Brushes::CreatureBrush;
+  using MapEditor::Domain::Search::FindItemQuery;
 
   // 1. Case-insensitive CreatureXmlReader + top-level looktypeex/lookex
   const fs::path ci_xml = root / "case_insensitive_creatures.xml";

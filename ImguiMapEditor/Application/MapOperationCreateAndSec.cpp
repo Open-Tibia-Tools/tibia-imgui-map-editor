@@ -10,6 +10,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Utils/PathUtf8.h"
 #include "Utils/ScopedFlag.h"
+#include <format>
 #include <spdlog/spdlog.h>
 
 namespace MapEditor {
@@ -177,6 +178,10 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
                                           uint32_t index,
                                           bool ignore_signatures) {
   MapLoadingResult result;
+  const size_t missing_creatures_before =
+      existing_client_data_
+          ? existing_client_data_->getMissingCreatureTypes().size()
+          : 0u;
 
   if (index > 0) {
     current_client_index_ = index;
@@ -242,6 +247,23 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
       notify(NotificationType::Warning,
              "Map loaded with " + std::to_string(result.warnings.size()) +
                  " warning(s). Check log for details.");
+    }
+    const Services::ClientDataService *loaded_client_data =
+        result.client_data ? result.client_data.get() : existing_client_data_;
+    if (loaded_client_data && loaded_client_data->hasMissingCreatureTypes()) {
+      const size_t missing_after =
+          loaded_client_data->getMissingCreatureTypes().size();
+      if (missing_after > missing_creatures_before) {
+        const size_t added_missing = missing_after - missing_creatures_before;
+        spdlog::warn("Map referenced {} unknown creature/NPC definition(s); "
+                     "using default citizen outfit (128)",
+                     added_missing);
+        notify(NotificationType::Warning,
+               std::format("{} unknown creature/NPC definition(s) defaulted "
+                           "to citizen outfit (128). Use File -> Import -> "
+                           "Import Monsters/NPCs... to load definitions.",
+                           added_missing));
+      }
     }
     config_.addRecentFile(Utils::fromUtf8Path(path));
     recent_locations_.addRecentMap(path, current_client_index_);

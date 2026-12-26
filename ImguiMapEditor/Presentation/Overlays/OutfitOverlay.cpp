@@ -386,23 +386,5 @@ bool OutfitOverlay::renderOutfitLayer(
   return any_rendered;
 }
 
-void OutfitOverlay::renderName(ImDrawList *draw_list, const std::string &name,
-                               const glm::vec2 &center, float sprite_height,
-                               float /*zoom*/) {
-  if (!draw_list || name.empty()) {
-    return;
-  }
-
-  ImVec2 text_size = ImGui::CalcTextSize(name.c_str());
-  ImVec2 text_pos(center.x - text_size.x / 2.0f,
-                  center.y - sprite_height / 2.0f - text_size.y - 4.0f);
-  constexpr float padding = 2.0f;
-  draw_list->AddRectFilled(
-      ImVec2(text_pos.x - padding, text_pos.y - 1),
-      ImVec2(text_pos.x + text_size.x + padding, text_pos.y + text_size.y + 1),
-      IM_COL32(0, 0, 0, 180), 2.0f);
-  draw_list->AddText(text_pos, Config::Colors::SPAWN_TEXT, name.c_str());
-}
-
 } // namespace Rendering
 } // namespace MapEditor

@@ -93,6 +93,16 @@ bool Application::initialize() {
     version_manager_.getSecondaryClient()->loadSettingsFromConfig(
         settings_registry_->getConfig());
   }
+  if (brush_system_) {
+    dialogs_.import_monsters_controller.setDefinitionImportServices(
+        &brush_system_->getRegistry(), &brush_system_->getTilesetService(),
+        [this]() {
+          if (ui_.palette_window_manager) {
+            ui_.palette_window_manager->refreshAfterCatalogMutation();
+          }
+          rendering_manager_.invalidateCache();
+        });
+  }
 
   // === State Handlers ===
   state_manager_.setStartupUpdater([this]() { onUpdateStartup(); });
@@ -361,6 +371,9 @@ void Application::onMapLoaded(
         &settings_registry_->getViewSettings(),
         &tileset_service.getTilesetRegistry(),
         &tileset_service.getPaletteRegistry(), &camera_center);
+  }
+  if (ui_.palette_window_manager) {
+    ui_.palette_window_manager->refreshAfterCatalogMutation();
   }
 
   state_manager_.transition(AppStateManager::State::Editor);

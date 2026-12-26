@@ -294,7 +294,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
        ctx.rendering_manager, // Pass rendering_manager instead of renderer
        &dialogs.import_map});
 
-  // Import monsters/NPCs (spawns.xml) dialog
+  // Import monsters/NPCs (definitions / spawns XML) dialog
   dialogs.import_monsters_controller.processResult(
       {ctx.tab_manager,
        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr,
