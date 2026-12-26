@@ -227,6 +227,7 @@ struct ValidationResult {
 struct PropertyApplyResult {
   bool applied = false;
   bool target_missing = false;
+  bool rejected_not_pickupable = false;
   std::vector<Domain::Position> mutated_positions;
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Domain/Position.h"
+#include "Presentation/MapContextActionDispatcher.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
 #include <cstdint>
@@ -9,6 +10,7 @@
 namespace MapEditor {
 
 namespace Brushes {
+class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 
@@ -44,6 +46,8 @@ public:
   using OpenPropertiesCallback =
       std::function<void(const Services::Properties::PropertyTarget &)>;
   using SelectRawCallback = std::function<void(uint16_t)>;
+  using DispatchContextActionCallback =
+      std::function<bool(const UI::MapContextAction &)>;
 
   struct OpenContext {
     UI::BrowseFieldDialog *dialog = nullptr;
@@ -59,11 +63,14 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
+    const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
+    const MapContextActionDispatcher::Context *context_dispatch = nullptr;
     SessionID active_session_id = 0;
     OpenPropertiesCallback on_open_properties;
     SelectRawCallback on_select_raw;
+    DispatchContextActionCallback on_context_action;
     bool show_notifications = true;
   };
 

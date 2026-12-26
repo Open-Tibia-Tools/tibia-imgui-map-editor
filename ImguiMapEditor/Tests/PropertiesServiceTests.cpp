@@ -121,40 +121,43 @@ struct TestCatalog {
     });
     reg(102, "blocking rock", [](ItemType &t) { t.flags = ItemFlag::Unpassable; });
     reg(103, "arch top", [](ItemType &t) { t.flags = ItemFlag::OnTop; });
-    reg(200, "gold coin", [](ItemType &t) { t.flags = ItemFlag::Stackable; });
+    reg(200, "gold coin", [](ItemType &t) { t.flags = ItemFlag::Stackable | ItemFlag::Pickupable; });
     reg(201, "sd rune", [](ItemType &t) {
-      t.flags = ItemFlag::ClientCharges;
+      t.flags = ItemFlag::ClientCharges | ItemFlag::Pickupable;
       t.charges = 3;
     });
     reg(202, "exercise wand", [](ItemType &t) {
-      t.flags = ItemFlag::ClientCharges;
+      t.flags = ItemFlag::ClientCharges | ItemFlag::Pickupable;
       t.extra_chargeable = true;
     });
     reg(203, "splash", [](ItemType &t) {
       t.group = ItemGroup::Splash;
       t.flags = ItemFlag::Stackable;
     });
-    reg(204, "vial", [](ItemType &t) { t.group = ItemGroup::Fluid; });
+    reg(204, "vial", [](ItemType &t) { t.group = ItemGroup::Fluid; t.flags = ItemFlag::Pickupable; });
     reg(300, "depot chest", [](ItemType &t) {
       t.item_type = ItemTypeEnum::Depot;
       t.volume = 30;
     });
     reg(301, "backpack", [](ItemType &t) {
       t.item_type = ItemTypeEnum::Container;
+      t.flags = ItemFlag::Pickupable;
       t.volume = 4;
     });
     reg(302, "small bag", [](ItemType &t) {
       t.item_type = ItemTypeEnum::Container;
+      t.flags = ItemFlag::Pickupable;
       t.volume = 2;
     });
     reg(400, "book", [](ItemType &t) {
-      t.flags = ItemFlag::CanReadText | ItemFlag::CanWriteText;
+      t.flags = ItemFlag::CanReadText | ItemFlag::CanWriteText | ItemFlag::Pickupable;
       t.maxTextLen = 10;
     });
     reg(500, "magic forcefield", [](ItemType &t) { t.item_type = ItemTypeEnum::Teleport; });
     reg(600, "podium", [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
     reg(700, "soulcutter", [](ItemType &t) {
       t.weapon_type = WeaponType::Sword;
+      t.flags = ItemFlag::Pickupable;
       t.classification = 4;
     });
     reg(800, "wooden door", [](ItemType &t) { t.item_type = ItemTypeEnum::Door; });

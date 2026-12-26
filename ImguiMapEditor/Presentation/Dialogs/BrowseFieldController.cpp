@@ -12,6 +12,7 @@
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
+#include <variant>
 
 namespace MapEditor::Presentation {
 
@@ -91,8 +92,14 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
     }
     if (sel_item) {
       const uint32_t sid = sel_item->getServerId();
+      const bool has_raw_handler =
+          static_cast<bool>(ctx.on_select_raw) ||
+          static_cast<bool>(ctx.on_context_action) ||
+          (ctx.context_dispatch != nullptr &&
+           ctx.context_dispatch->brush_controller != nullptr &&
+           ctx.context_dispatch->mode_coordinator != nullptr);
       can_select_raw = !sel_item->isInvalidOtbmItem() && sid > 0u &&
-                       sid <= 0xFFFFu && static_cast<bool>(ctx.on_select_raw);
+                       sid <= 0xFFFFu && has_raw_handler;
       const PropertyTarget sel_target{
           .kind = PropertyTargetKind::Item,
           .pos = tile_pos_,
@@ -113,6 +120,7 @@ void BrowseFieldController::processFrame(const ProcessContext &ctx) {
       .client_data = ctx.client_data,
       .sprite_manager = ctx.sprite_manager,
       .brushes = ctx.brushes,
+      .brush_controller = ctx.brush_controller,
       .technical_items = ctx.technical_items,
       .selected_can_select_raw = can_select_raw,
       .selected_can_switch_door = can_switch_door,
@@ -213,11 +221,64 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
   }
 
   case UI::BrowseFieldActionKind::SelectRaw:
-    if (action.server_id > 0u && ctx.on_select_raw) {
-      ctx.on_select_raw(action.server_id);
-      return true;
+    if (action.server_id > 0u) {
+      if (ctx.context_dispatch) {
+        const UI::MapContextAction act =
+            UI::ContextActions::SelectBrushCandidateAction{
+                .selection = Brushes::ResolvedBrushSelection{
+                    .mode = Brushes::BrushPickMode::Raw,
+                    .displayName = "RAW Item",
+                    .rawItemId = action.server_id,
+                    .previewItemId = action.server_id,
+                }};
+        if (MapContextActionDispatcher::dispatch(act, *ctx.context_dispatch)) {
+          return true;
+        }
+      }
+      if (ctx.on_select_raw) {
+        ctx.on_select_raw(action.server_id);
+        return true;
+      }
     }
     return false;
+
+  case UI::BrowseFieldActionKind::MapContext: {
+    if (std::holds_alternative<std::monostate>(action.context_action)) {
+      return false;
+    }
+    if (ctx.on_context_action) {
+      return ctx.on_context_action(action.context_action);
+    }
+    if (ctx.context_dispatch) {
+      return MapContextActionDispatcher::dispatch(action.context_action,
+                                                  *ctx.context_dispatch);
+    }
+    if (const auto *sel_brush =
+            std::get_if<UI::ContextActions::SelectBrushCandidateAction>(
+                &action.context_action);
+        sel_brush && sel_brush->selection.rawItemId.has_value() &&
+        ctx.on_select_raw) {
+      ctx.on_select_raw(*sel_brush->selection.rawItemId);
+      return true;
+    }
+    if (const auto *open_props =
+            std::get_if<UI::ContextActions::OpenPropertiesAction>(
+                &action.context_action);
+        open_props && ctx.on_open_properties) {
+      ctx.on_open_properties(open_props->target);
+      return true;
+    }
+    const MapContextActionDispatcher::Context fallback{
+        .document = ctx.document,
+        .history = ctx.history,
+        .session_id = ctx.active_session_id,
+        .client_data = ctx.client_data,
+        .uniqueness_index = ctx.uniqueness_index,
+        .show_notifications = ctx.show_notifications,
+    };
+    return MapContextActionDispatcher::dispatch(action.context_action,
+                                                fallback);
+  }
 
   case UI::BrowseFieldActionKind::SwitchDoor: {
     if (!ctx.history) {
@@ -238,12 +299,21 @@ bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
       return false;
     }
     const auto plan = PropertyPlanner::planItemRotate(map, target, store);
-    const auto res =
-        PropertyApplier::applyItemRotate(*ctx.document, *ctx.history, plan);
-    if (!res.applied && ctx.show_notifications) {
+    if (plan.has_changes) {
+      return PropertyApplier::applyItemRotate(*ctx.document, *ctx.history, plan)
+          .applied;
+    }
+    if (ctx.context_dispatch) {
+      const UI::MapContextAction act = UI::ContextActions::RotateItemAction{
+          .pos = tile_pos_, .instance_id = action.item_instance_id};
+      if (MapContextActionDispatcher::dispatch(act, *ctx.context_dispatch)) {
+        return true;
+      }
+    }
+    if (ctx.show_notifications) {
       showInfo("Selected item cannot be rotated.", 2000);
     }
-    return res.applied;
+    return false;
   }
 
   case UI::BrowseFieldActionKind::Delete: {

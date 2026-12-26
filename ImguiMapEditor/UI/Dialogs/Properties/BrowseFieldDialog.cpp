@@ -9,6 +9,7 @@
 #include "Services/Properties/TileActionService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Properties/BrowseFieldContextMenu.h"
 #include "UI/Dialogs/Properties/BrowseFieldDragVisuals.h"
 #include "UI/Dialogs/Properties/BrowseFieldEntitiesSection.h"
 #include "UI/Utils/ToolbarButtons.h"
@@ -105,35 +106,13 @@ BrowseFieldDialog::findRowByInstanceId(uint64_t id) const noexcept {
   return nullptr;
 }
 
-bool BrowseFieldDialog::isStackIndexBorder(size_t stack_index) const noexcept {
-  for (const auto &row : rows_) {
-    if (!row.is_ground && row.stack_index == stack_index) {
-      return row.is_border;
-    }
-  }
-  return false;
-}
-
-bool BrowseFieldDialog::areInSameMovableRun(size_t idx_a,
-                                            size_t idx_b) const noexcept {
-  const size_t lo = std::min(idx_a, idx_b);
-  const size_t hi = std::max(idx_a, idx_b);
-  for (size_t i = lo; i <= hi; ++i) {
-    if (isStackIndexBorder(i)) return false;
-  }
-  return true;
-}
-
 bool BrowseFieldDialog::canReorderUp(const RowEntry &row) const noexcept {
-  return !row.is_ground && !row.is_border && row.stack_index > 0u &&
-         !isStackIndexBorder(row.stack_index - 1u);
+  return !row.is_ground && row.stack_index > 0u;
 }
 
 bool BrowseFieldDialog::canReorderDown(const RowEntry &row,
                                        size_t stacked_count) const noexcept {
-  return !row.is_ground && !row.is_border &&
-         (row.stack_index + 1u < stacked_count) &&
-         !isStackIndexBorder(row.stack_index + 1u);
+  return !row.is_ground && (row.stack_index + 1u < stacked_count);
 }
 
 bool BrowseFieldDialog::isSelectedRowBorder() const noexcept {
@@ -215,6 +194,8 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
         .tile_pos = ctx.tile_pos,
         .client_data = ctx.client_data,
         .sprite_manager = ctx.sprite_manager,
+        .brushes = ctx.brushes,
+        .brush_controller = ctx.brush_controller,
         .technical_items = ctx.technical_items,
     };
     const float footer_h =
@@ -231,6 +212,8 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
 
     bool any_row_pressed = false;
     std::optional<DropIndicator> drop_indicator;
+    const bool popup_was_open =
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
 
     if (ImGui::BeginChild("##BrowseFieldList", ImVec2(0.0f, list_h),
                           ImGuiChildFlags_Borders)) {
@@ -272,12 +255,13 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
     ImGui::Spacing();
     renderFooter(action);
 
+    const bool any_popup_now =
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     if (!action.hasAction() &&
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-        !ImGui::IsAnyItemActive() &&
-        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        !ImGui::IsAnyItemActive() && !popup_was_open && !any_popup_now) {
       selected_row = findSelectedRow();
-      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape) && !had_popup_open_last_frame_) {
         action.kind = BrowseFieldActionKind::Close;
       } else if (selected_row && selected_row->item) {
         if (ImGui::IsKeyPressed(ImGuiKey_Delete)) {
@@ -292,6 +276,7 @@ BrowseFieldAction BrowseFieldDialog::render(const RenderContext &ctx) {
         }
       }
     }
+    had_popup_open_last_frame_ = any_popup_now;
   }
   ImGui::End();
 
@@ -316,7 +301,6 @@ void BrowseFieldDialog::renderToolbar(const RenderContext &ctx,
                                       size_t stacked_count,
                                       BrowseFieldAction &action) {
   const bool has_sel = (selected_row != nullptr && selected_row->item != nullptr);
-  const bool sel_border = has_sel && selected_row->is_border;
   const bool sel_ground = has_sel && selected_row->is_ground;
   const bool can_up = has_sel && canReorderUp(*selected_row);
   const bool can_down = has_sel && canReorderDown(*selected_row, stacked_count);
@@ -324,20 +308,12 @@ void BrowseFieldDialog::renderToolbar(const RenderContext &ctx,
 
   const char *up_off_tip =
       !has_sel     ? "Select an item to reorder"
-      : sel_border ? "Border items cannot be reordered"
       : sel_ground ? "Ground items cannot be reordered"
-      : (selected_row->stack_index > 0u &&
-         isStackIndexBorder(selected_row->stack_index - 1u))
-          ? "Cannot move item past locked border items"
-          : "Cannot move item higher in stack";
+                   : "Cannot move item higher in stack";
   const char *down_off_tip =
       !has_sel     ? "Select an item to reorder"
-      : sel_border ? "Border items cannot be reordered"
       : sel_ground ? "Ground items cannot be reordered"
-      : (selected_row->stack_index + 1u < stacked_count &&
-         isStackIndexBorder(selected_row->stack_index + 1u))
-          ? "Cannot move item past locked border items"
-          : "Cannot move item lower in stack";
+                   : "Cannot move item lower in stack";
 
   auto emit = [&](BrowseFieldActionKind kind) {
     if (has_sel) {
@@ -387,7 +363,7 @@ void BrowseFieldDialog::renderRow(
   const Domain::Item &item = *row.item;
   const Domain::ItemType *type = Visuals::resolveItemType(item, ctx);
   const bool is_selected = (row.instance_id == selected_instance_id_);
-  const bool is_movable = !row.is_ground && !row.is_border;
+  const bool is_movable = !row.is_ground;
   const bool is_dragging_this =
       (active_drag_id != 0u && active_drag_id == row.instance_id);
 
@@ -472,79 +448,40 @@ void BrowseFieldDialog::renderRow(
             ImGui::AcceptDragDropPayload(kDragPayloadType, kAcceptFlags);
         p && p->DataSize == sizeof(BrowseFieldDragPayload)) {
       const auto *drag = static_cast<const BrowseFieldDragPayload *>(p->Data);
-      if (areInSameMovableRun(drag->source_stack_index, row.stack_index)) {
-        const bool insert_before =
-            ImGui::GetMousePos().y < (row_min.y + row_max.y) * 0.5f;
-        const size_t raw_slot =
-            insert_before ? row.stack_index : (row.stack_index + 1u);
-        const bool is_noop = (raw_slot == drag->source_stack_index ||
-                              raw_slot == drag->source_stack_index + 1u);
-        if (!is_noop) {
-          drop_indicator = DropIndicator{
-              .y = insert_before ? row_min.y : row_max.y,
-              .min_x = row_min.x,
-              .max_x = row_max.x,
+      const bool insert_before =
+          ImGui::GetMousePos().y < (row_min.y + row_max.y) * 0.5f;
+      const size_t raw_slot =
+          insert_before ? row.stack_index : (row.stack_index + 1u);
+      const bool is_noop = (raw_slot == drag->source_stack_index ||
+                            raw_slot == drag->source_stack_index + 1u);
+      if (!is_noop) {
+        drop_indicator = DropIndicator{
+            .y = insert_before ? row_min.y : row_max.y,
+            .min_x = row_min.x,
+            .max_x = row_max.x,
+        };
+        if (p->IsDelivery()) {
+          const size_t target_idx = (raw_slot > drag->source_stack_index)
+                                        ? (raw_slot - 1u)
+                                        : raw_slot;
+          action = BrowseFieldAction{
+              .kind = BrowseFieldActionKind::MoveItemToIndex,
+              .item_instance_id = drag->instance_id,
+              .stack_index = drag->source_stack_index,
+              .is_ground = false,
+              .server_id = 0u,
+              .target_stack_index = target_idx,
           };
-          if (p->IsDelivery()) {
-            const size_t target_idx = (raw_slot > drag->source_stack_index)
-                                          ? (raw_slot - 1u)
-                                          : raw_slot;
-            action = BrowseFieldAction{
-                .kind = BrowseFieldActionKind::MoveItemToIndex,
-                .item_instance_id = drag->instance_id,
-                .stack_index = drag->source_stack_index,
-                .is_ground = false,
-                .server_id = 0u,
-                .target_stack_index = target_idx,
-            };
-          }
         }
       }
     }
     ImGui::EndDragDropTarget();
   }
 
-  if (ImGui::BeginPopupContextItem("##RowCtx")) {
-    const bool can_up = canReorderUp(row);
-    const bool can_down = canReorderDown(row, stacked_count);
-    const bool can_raw = !item.isInvalidOtbmItem() && safeServerId(item) > 0u;
-    const bool can_rot =
-        is_selected ? ctx.selected_can_rotate
-                    : (type != nullptr && type->rotateTo != 0u);
-    const bool can_door =
-        is_selected ? ctx.selected_can_switch_door
-                    : (type != nullptr && type->isDoor());
-
-    auto itemMenu = [&](const char *lbl, BrowseFieldActionKind kind,
-                        bool enabled = true,
-                        const char *disabled_tip = nullptr) {
-      if (ImGui::MenuItem(lbl, nullptr, false, enabled)) {
-        action = makeRowAction(kind, item, row.stack_index, row.is_ground);
-      }
-      if (!enabled && disabled_tip) {
-        Utils::SetTooltipOnHover(disabled_tip,
-                                 ImGuiHoveredFlags_AllowWhenDisabled);
-      }
-    };
-    const char *lock_tip =
-        row.is_border ? "Border items cannot be reordered" : nullptr;
-    itemMenu(ICON_FA_SLIDERS " Properties...",
-             BrowseFieldActionKind::OpenProperties);
-    itemMenu(ICON_FA_EYE_DROPPER " Select RAW",
-             BrowseFieldActionKind::SelectRaw, can_raw);
-    itemMenu(ICON_FA_DOOR_OPEN " Switch Door",
-             BrowseFieldActionKind::SwitchDoor, can_door);
-    itemMenu(ICON_FA_ROTATE_RIGHT " Rotate", BrowseFieldActionKind::Rotate,
-             can_rot);
-    ImGui::Separator();
-    itemMenu(ICON_FA_ARROW_UP " Move Up", BrowseFieldActionKind::MoveUp, can_up,
-             lock_tip);
-    itemMenu(ICON_FA_ARROW_DOWN " Move Down", BrowseFieldActionKind::MoveDown,
-             can_down, lock_tip);
-    ImGui::Separator();
-    itemMenu(ICON_FA_TRASH " Delete", BrowseFieldActionKind::Delete);
-    ImGui::EndPopup();
-  }
+  BrowseFieldContextMenu::renderItemRowContextMenu(
+      item, type, row.stack_index, row.is_ground, canReorderUp(row),
+      canReorderDown(row, stacked_count), ctx, pressed_submenu_header_id_,
+      action);
 
   ImGui::PopID();
   ImGui::PopID();

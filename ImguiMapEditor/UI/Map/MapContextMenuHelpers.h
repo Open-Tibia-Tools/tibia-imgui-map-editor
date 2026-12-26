@@ -10,9 +10,16 @@
 #include "Services/Selection/SelectionService.h"
 #include "UI/Map/MapContextMenu.h"
 #include <cstdint>
+#include <format>
+#include <string>
 #include <string_view>
 
 namespace MapEditor::UI {
+
+[[nodiscard]] inline std::string
+formatCopyPosition(const Domain::Position &pos) {
+  return std::format("{}, {}, {}", pos.x, pos.y, static_cast<int>(pos.z));
+}
 
 inline const Domain::Item *getTopItem(const Domain::Tile *tile) {
   if (!tile) {

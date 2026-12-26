@@ -1,14 +1,17 @@
 #pragma once
 
 #include "Domain/Position.h"
+#include "UI/Map/MapContextAction.h"
 #include <cstddef>
 #include <cstdint>
+#include <imgui.h>
 #include <optional>
 #include <vector>
 
 namespace MapEditor {
 
 namespace Brushes {
+class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 
@@ -40,6 +43,7 @@ enum class BrowseFieldActionKind : uint8_t {
   OpenSpawnProperties,
   DeleteCreature,
   DeleteSpawn,
+  MapContext,
   Close,
 };
 
@@ -50,6 +54,7 @@ struct BrowseFieldAction {
   bool is_ground = false;
   uint16_t server_id = 0;
   size_t target_stack_index = 0; // Destination index for MoveItemToIndex
+  MapContextAction context_action{};
 
   [[nodiscard]] bool hasAction() const noexcept {
     return kind != BrowseFieldActionKind::None;
@@ -70,6 +75,7 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
+    const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     bool selected_can_select_raw = false;
     bool selected_can_switch_door = false;
@@ -82,6 +88,8 @@ public:
     selected_instance_id_ = initial_selected_instance_id;
     pressed_instance_id_ = 0u;
     press_start_time_ = 0.0;
+    pressed_submenu_header_id_ = 0;
+    had_popup_open_last_frame_ = false;
   }
 
   void close() noexcept {
@@ -90,6 +98,8 @@ public:
     selected_instance_id_ = 0u;
     pressed_instance_id_ = 0u;
     press_start_time_ = 0.0;
+    pressed_submenu_header_id_ = 0;
+    had_popup_open_last_frame_ = false;
     rows_.clear();
   }
 
@@ -125,9 +135,6 @@ private:
   void rebuildRows(const RenderContext &ctx);
   [[nodiscard]] const RowEntry *findSelectedRow() const noexcept;
   [[nodiscard]] const RowEntry *findRowByInstanceId(uint64_t id) const noexcept;
-  [[nodiscard]] bool isStackIndexBorder(size_t stack_index) const noexcept;
-  [[nodiscard]] bool
-  areInSameMovableRun(size_t idx_a, size_t idx_b) const noexcept;
   [[nodiscard]] bool canReorderUp(const RowEntry &row) const noexcept;
   [[nodiscard]] bool canReorderDown(const RowEntry &row,
                                     size_t stacked_count) const noexcept;
@@ -146,6 +153,8 @@ private:
   uint64_t pressed_instance_id_ = 0u;
   double press_start_time_ = 0.0;
   size_t last_stacked_count_ = 0u;
+  ImGuiID pressed_submenu_header_id_ = 0;
+  bool had_popup_open_last_frame_ = false;
   std::vector<RowEntry> rows_;
 };
 

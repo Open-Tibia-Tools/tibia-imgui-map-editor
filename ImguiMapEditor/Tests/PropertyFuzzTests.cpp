@@ -88,21 +88,21 @@ struct FuzzCatalog {
     };
     add(100, "grass", [](ItemType &t) { t.group = ItemGroup::Ground; });
     add(200, "crate", [](ItemType &) {});
-    add(201, "gold coin", [](ItemType &t) { t.flags = ItemFlag::Stackable; });
-    add(202, "sd rune", [](ItemType &t) { t.flags = ItemFlag::ClientCharges; t.charges = 3; });
-    add(203, "wand", [](ItemType &t) { t.flags = ItemFlag::ClientCharges; t.extra_chargeable = true; });
-    add(204, "vial", [](ItemType &t) { t.group = ItemGroup::Fluid; });
+    add(201, "gold coin", [](ItemType &t) { t.flags = ItemFlag::Stackable | ItemFlag::Pickupable; });
+    add(202, "sd rune", [](ItemType &t) { t.flags = ItemFlag::ClientCharges | ItemFlag::Pickupable; t.charges = 3; });
+    add(203, "wand", [](ItemType &t) { t.flags = ItemFlag::ClientCharges | ItemFlag::Pickupable; t.extra_chargeable = true; });
+    add(204, "vial", [](ItemType &t) { t.group = ItemGroup::Fluid; t.flags = ItemFlag::Pickupable; });
     add(205, "splash", [](ItemType &t) { t.group = ItemGroup::Splash; t.flags = ItemFlag::Stackable; });
     add(300, "depot", [](ItemType &t) { t.item_type = ItemTypeEnum::Depot; t.volume = 12; });
-    add(301, "backpack", [](ItemType &t) { t.item_type = ItemTypeEnum::Container; t.volume = 8; });
-    add(302, "bag", [](ItemType &t) { t.item_type = ItemTypeEnum::Container; t.volume = 4; });
+    add(301, "backpack", [](ItemType &t) { t.item_type = ItemTypeEnum::Container; t.flags = ItemFlag::Pickupable; t.volume = 8; });
+    add(302, "bag", [](ItemType &t) { t.item_type = ItemTypeEnum::Container; t.flags = ItemFlag::Pickupable; t.volume = 4; });
     add(400, "book", [](ItemType &t) {
-      t.group = ItemGroup::Writeable; t.flags = ItemFlag::CanReadText | ItemFlag::CanWriteText; t.maxTextLen = 200;
+      t.group = ItemGroup::Writeable; t.flags = ItemFlag::CanReadText | ItemFlag::CanWriteText | ItemFlag::Pickupable; t.maxTextLen = 200;
     });
     add(401, "sign", [](ItemType &t) { t.flags = ItemFlag::CanReadText; });
     add(500, "teleport", [](ItemType &t) { t.item_type = ItemTypeEnum::Teleport; });
     add(600, "podium", [](ItemType &t) { t.item_type = ItemTypeEnum::Podium; });
-    add(700, "soulcutter", [](ItemType &t) { t.weapon_type = WeaponType::Sword; t.classification = 4; });
+    add(700, "soulcutter", [](ItemType &t) { t.weapon_type = WeaponType::Sword; t.flags = ItemFlag::Pickupable; t.classification = 4; });
     add(800, "door", [](ItemType &t) { t.item_type = ItemTypeEnum::Door; });
     store.setItems(std::move(items));
   }

@@ -159,6 +159,8 @@ TileStackMovePlan planTileStackMove(
     uint64_t item_instance_id, size_t target_index,
     const Domain::ItemDefinitionStore *item_store,
     const Brushes::BrushRegistry *brushes) {
+  (void)item_store;
+  (void)brushes;
   TileStackMovePlan plan{
       .pos = pos,
       .item_instance_id = item_instance_id,
@@ -189,26 +191,7 @@ TileStackMovePlan planTileStackMove(
   }
 
   plan.from_index = src_index;
-  if (isBorderItem(*items[src_index], item_store, brushes)) {
-    plan.blocked_by_border = true;
-    plan.target_index = src_index;
-    return plan;
-  }
-
-  // Clamp target_index inside the contiguous movable range containing src_index
-  // so movable items never cross locked border items at the bottom (or top).
-  size_t min_movable = src_index;
-  while (min_movable > 0u && items[min_movable - 1u] &&
-         !isBorderItem(*items[min_movable - 1u], item_store, brushes)) {
-    --min_movable;
-  }
-  size_t max_movable = src_index;
-  while (max_movable + 1u < items.size() && items[max_movable + 1u] &&
-         !isBorderItem(*items[max_movable + 1u], item_store, brushes)) {
-    ++max_movable;
-  }
-
-  const size_t clamped_target = std::clamp(target_index, min_movable, max_movable);
+  const size_t clamped_target = std::min(target_index, items.size() - 1u);
   plan.target_index = clamped_target;
   plan.has_changes = (clamped_target != src_index);
   return plan;
@@ -385,7 +368,7 @@ PropertyApplyResult applyTileStackMove(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *sel, const TileStackMovePlan &plan) {
   if (plan.target_missing) return {.applied = false, .target_missing = true};
-  if (!plan.has_changes || plan.blocked_by_ground || plan.blocked_by_border) {
+  if (!plan.has_changes || plan.blocked_by_ground) {
     return {.applied = false, .target_missing = false};
   }
   Domain::Tile *tile = map.getTile(plan.pos);

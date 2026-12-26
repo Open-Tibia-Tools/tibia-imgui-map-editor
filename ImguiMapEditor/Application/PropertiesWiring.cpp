@@ -24,6 +24,7 @@
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include <format>
+#include <optional>
 #include <string>
 
 namespace MapEditor {
@@ -371,6 +372,11 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
   ctx.dialogs->entity_properties_controller.processFrame(
       buildEntityProcessContext(ctx, active));
 
+  std::optional<Presentation::MapContextActionDispatcher::Context> dispatch_ctx;
+  if (active) {
+    dispatch_ctx = buildContextMenuDispatchContext(ctx, *active);
+  }
+
   ctx.dialogs->browse_field_controller.processFrame(
       Presentation::BrowseFieldController::ProcessContext{
           .dialog = &ctx.dialogs->browse_field,
@@ -383,8 +389,10 @@ void PropertiesWiring::processDialogsFrame(const Context &ctx,
                                 ? ctx.version_manager->getSpriteManager()
                                 : nullptr,
           .brushes = resolveBrushRegistry(ctx),
+          .brush_controller = ctx.brush_controller,
           .technical_items = ctx.technical_items,
           .uniqueness_index = active ? &active->getUniquenessIndex() : nullptr,
+          .context_dispatch = dispatch_ctx ? &*dispatch_ctx : nullptr,
           .active_session_id = active ? active->getID() : 0u,
           .on_open_properties =
               [ctx](const PropertyTarget &target) {

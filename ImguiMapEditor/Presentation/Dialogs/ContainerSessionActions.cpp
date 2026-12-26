@@ -233,14 +233,27 @@ ContainerActionOutcome applyGridAction(
     if (!tryFlushActive()) {
       return outcome;
     }
-    const size_t pasted = session.pasteContents(panel_path, store);
+    size_t rejected_non_pickupable = 0u;
+    const size_t pasted =
+        session.pasteContents(panel_path, store, &rejected_non_pickupable);
     if (pasted > 0u) {
       outcome.mutated_working_tree = true;
       if (ctx.show_notifications) {
-        showInfo(std::format("Pasted {} item(s) into container.", pasted), 2000);
+        if (rejected_non_pickupable > 0u) {
+          showWarning("Only pickupable items can be placed inside a container.",
+                      2500);
+        } else {
+          showInfo(std::format("Pasted {} item(s) into container.", pasted),
+                   2000);
+        }
       }
     } else if (ctx.show_notifications) {
-      showWarning("Container is full.", 2000);
+      if (rejected_non_pickupable > 0u) {
+        showWarning("Only pickupable items can be placed inside a container.",
+                    2500);
+      } else {
+        showWarning("Container is full.", 2000);
+      }
     }
     break;
   }

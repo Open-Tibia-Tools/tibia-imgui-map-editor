@@ -14,7 +14,6 @@
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <format>
 #include <imgui.h>
 #include <string>
 
@@ -163,9 +162,7 @@ void MapContextMenu::renderClipboardActions(const RenderContext &ctx,
     out_action = ContextActions::CopySelectionAction{};
   }
 
-  const std::string pos_str = std::format("{}, {}, {}", position_.x,
-                                          position_.y,
-                                          static_cast<int>(position_.z));
+  const std::string pos_str = formatCopyPosition(position_);
   if (Utils::menuItemWithIcon(
           "Copy Position",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_LOCATION_DOT), nullptr,

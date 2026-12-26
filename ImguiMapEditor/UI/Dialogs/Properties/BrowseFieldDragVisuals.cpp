@@ -147,7 +147,7 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                         const Domain::Item &item, const Domain::ItemType *type,
                         const RowVisualParams &params,
                         const BrowseFieldDialog::RenderContext &ctx) {
-  const bool is_movable = !params.is_ground && !params.is_border;
+  const bool is_movable = !params.is_ground;
   dl->PushClipRect(row_min, row_max, true);
 
   if (is_movable) {
@@ -167,13 +167,14 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
   float text_max_x = row_max.x - 6.0f;
   if (params.is_border) {
     Typography::ScopedFont small_f(Typography::Role::Small);
-    constexpr const char *kBorderCue = "Border " ICON_FA_LOCK;
+    constexpr const char *kBorderCue = "Border";
     const ImVec2 cue_sz = ImGui::CalcTextSize(kBorderCue);
     const float cue_x = std::floor(row_max.x - cue_sz.x - 8.0f);
     const float cue_y =
-        std::floor(row_min.y + (kRowHeight - cue_sz.y) * 0.5f);
+        std::floor(row_min.y + (kRowHeight - cue_sz.y) * 0.5f + params.lift_y);
     dl->AddText(ImVec2(cue_x, cue_y),
-                ImGui::ColorConvertFloat4ToU32(SC::MutedText()), kBorderCue);
+                scaleAlphaU32(SC::MutedText(), params.content_alpha),
+                kBorderCue);
     text_max_x = std::max(row_min.x + kGripColWidth + kIconBoxSize + 12.0f,
                           cue_x - 8.0f);
   }

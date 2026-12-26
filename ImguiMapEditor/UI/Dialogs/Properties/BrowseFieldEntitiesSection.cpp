@@ -9,8 +9,8 @@
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Properties/BrowseFieldContextMenu.h"
 #include "UI/Utils/PreviewUtils.h"
-#include "UI/Utils/UIUtils.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -96,8 +96,25 @@ void renderCreatureRow(const Domain::Creature &creature, const Context &ctx,
         .item_instance_id = creature.getInstanceId(),
     };
   }
-  Utils::SetTooltipOnHover(
-      "Double-click to edit creature properties (Right-click for options)");
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  BrowseFieldContextMenu::renderCreatureContextMenu(
+      creature,
+      BrowseFieldContextMenu::EntityMenuContext{
+          .tile = ctx.tile,
+          .tile_pos = ctx.tile_pos,
+          .client_data = ctx.client_data,
+          .sprite_manager = ctx.sprite_manager,
+          .brushes = ctx.brushes,
+          .brush_controller = ctx.brush_controller,
+          .technical_items = ctx.technical_items,
+      },
+      action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(
+        "Double-click to edit creature properties (Right-click for options)");
+    ImGui::EndTooltip();
+  }
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
@@ -154,23 +171,6 @@ void renderCreatureRow(const Domain::Creature &creature, const Context &ctx,
                 ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
   }
   dl->PopClipRect();
-
-  if (ImGui::BeginPopupContextItem("##CreatureRowCtx")) {
-    if (ImGui::MenuItem(ICON_FA_SLIDERS " Properties...")) {
-      action = BrowseFieldAction{
-          .kind = BrowseFieldActionKind::OpenCreatureProperties,
-          .item_instance_id = creature.getInstanceId(),
-      };
-    }
-    ImGui::Separator();
-    if (ImGui::MenuItem(ICON_FA_TRASH " Delete Creature")) {
-      action = BrowseFieldAction{
-          .kind = BrowseFieldActionKind::DeleteCreature,
-          .item_instance_id = creature.getInstanceId(),
-      };
-    }
-    ImGui::EndPopup();
-  }
   ImGui::PopID();
 }
 
@@ -190,8 +190,25 @@ void renderSpawnRow(const Domain::Spawn &spawn, const Context &ctx,
         .item_instance_id = spawn.getInstanceId(),
     };
   }
-  Utils::SetTooltipOnHover(
-      "Double-click to edit spawn properties (Right-click for options)");
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  BrowseFieldContextMenu::renderSpawnContextMenu(
+      spawn,
+      BrowseFieldContextMenu::EntityMenuContext{
+          .tile = ctx.tile,
+          .tile_pos = ctx.tile_pos,
+          .client_data = ctx.client_data,
+          .sprite_manager = ctx.sprite_manager,
+          .brushes = ctx.brushes,
+          .brush_controller = ctx.brush_controller,
+          .technical_items = ctx.technical_items,
+      },
+      action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(
+        "Double-click to edit spawn properties (Right-click for options)");
+    ImGui::EndTooltip();
+  }
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
@@ -227,34 +244,28 @@ void renderSpawnRow(const Domain::Spawn &spawn, const Context &ctx,
                 ImGui::ColorConvertFloat4ToU32(SC::MutedText()), meta.c_str());
   }
   dl->PopClipRect();
-
-  if (ImGui::BeginPopupContextItem("##SpawnRowCtx")) {
-    if (ImGui::MenuItem(ICON_FA_SLIDERS " Properties...")) {
-      action = BrowseFieldAction{
-          .kind = BrowseFieldActionKind::OpenSpawnProperties,
-          .item_instance_id = spawn.getInstanceId(),
-      };
-    }
-    ImGui::Separator();
-    if (ImGui::MenuItem(ICON_FA_TRASH " Delete Spawn")) {
-      action = BrowseFieldAction{
-          .kind = BrowseFieldActionKind::DeleteSpawn,
-          .item_instance_id = spawn.getInstanceId(),
-      };
-    }
-    ImGui::EndPopup();
-  }
   ImGui::PopID();
 }
 
 void renderMarkerRow(const char *icon, const ImVec4 &icon_color,
-                     const std::string &label, const std::string &tooltip) {
+                     const std::string &label, const std::string &tooltip,
+                     const char *name_toast_subject, const std::string &name,
+                     const Domain::Position &tile_pos,
+                     BrowseFieldAction &action) {
   const ImVec2 row_min = ImGui::GetCursorScreenPos();
   const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const ImVec2 row_max(row_min.x + avail_w, row_min.y + kMarkerRowH);
 
-  ImGui::Dummy(ImVec2(avail_w, kMarkerRowH));
-  Utils::SetTooltipOnHover(tooltip);
+  (void)ImGui::Selectable("##MarkerRowSel", false, ImGuiSelectableFlags_None,
+                          ImVec2(avail_w, kMarkerRowH));
+  const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+  BrowseFieldContextMenu::renderMarkerContextMenu(name_toast_subject, name,
+                                                  tile_pos, action);
+  if (is_hovered && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+    ImGui::BeginTooltip();
+    ImGui::TextUnformatted(tooltip.data(), tooltip.data() + tooltip.size());
+    ImGui::EndTooltip();
+  }
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
@@ -338,9 +349,10 @@ void render(const Context &ctx, float child_height, BrowseFieldAction &action) {
         ImGui::PushID(static_cast<int>(i));
         const std::string label = std::format("Waypoint: {}", wp->name);
         const std::string tip = std::format(
-            "Waypoint '{}' at ({}, {}, {})", wp->name, wp->position.x,
-            wp->position.y, wp->position.z);
-        renderMarkerRow(ICON_FA_LOCATION_DOT, SC::InfoText(), label, tip);
+            "Waypoint '{}' at ({}, {}, {}) (Right-click to copy)", wp->name,
+            wp->position.x, wp->position.y, wp->position.z);
+        renderMarkerRow(ICON_FA_LOCATION_DOT, SC::InfoText(), label, tip,
+                        "Waypoint", wp->name, ctx.tile_pos, action);
         ImGui::PopID();
       }
       for (size_t i = 0; i < markers.towns.size(); ++i) {
@@ -349,10 +361,11 @@ void render(const Context &ctx, float child_height, BrowseFieldAction &action) {
         const std::string label =
             std::format("Town Temple: {} (#{})", town->name, town->id);
         const std::string tip = std::format(
-            "Town '{}' (#{}) temple at ({}, {}, {})", town->name, town->id,
-            town->temple_position.x, town->temple_position.y,
-            town->temple_position.z);
-        renderMarkerRow(ICON_FA_CITY, SC::WarningText(), label, tip);
+            "Town '{}' (#{}) temple at ({}, {}, {}) (Right-click to copy)",
+            town->name, town->id, town->temple_position.x,
+            town->temple_position.y, town->temple_position.z);
+        renderMarkerRow(ICON_FA_CITY, SC::WarningText(), label, tip, "Town",
+                        town->name, ctx.tile_pos, action);
         ImGui::PopID();
       }
     }

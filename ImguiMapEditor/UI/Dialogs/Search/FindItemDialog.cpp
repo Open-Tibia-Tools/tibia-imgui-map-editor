@@ -400,6 +400,11 @@ void FindItemDialog::renderRightPane(const FindItemDialogRenderContext &ctx,
                                      Widgets::Search::FindItemViewEvent &view_event_out) {
   if (ImGui::BeginChild("##FindItemRightPane", ImVec2(0.0f, body_h), ImGuiChildFlags_None)) {
     ImGui::TextColored(SC::HeaderText(), "Results");
+    if (options_.only_pickupables) {
+      ImGui::SameLine();
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      ImGui::TextColored(SC::MutedText(), "(Pickupable items only)");
+    }
     renderRightToolbar(ctx);
     if (ImGui::BeginTabBar("##FindItemViewTabs")) {
       const auto tabFlag = [&](bool target) {

@@ -112,6 +112,23 @@ bool ContainerEditSession::isItemContainer(
   return !item.getContainerItems().empty();
 }
 
+bool ContainerEditSession::canPlaceInContainer(
+    uint16_t server_id, const Domain::ItemDefinitionStore *store) noexcept {
+  if (server_id == 0u) return false;
+  const Domain::ItemType *type =
+      store ? store->getItemTypeByServerId(server_id) : nullptr;
+  return type == nullptr || type->isPickupable();
+}
+
+bool ContainerEditSession::canPlaceInContainer(
+    const Domain::Item &item, const Domain::ItemDefinitionStore *store) noexcept {
+  const Domain::ItemType *type =
+      item.getType()
+          ? item.getType()
+          : (store ? store->getItemTypeByServerId(item.getServerId()) : nullptr);
+  return type == nullptr || type->isPickupable();
+}
+
 uint16_t ContainerEditSession::resolveContainerCapacity(
     const Domain::Item &container, const Domain::ItemDefinitionStore *store) noexcept {
   const Domain::ItemType *type =
@@ -269,7 +286,7 @@ bool ContainerEditSession::addItem(const ContainerPath &container_path,
                                    const Domain::ItemDefinitionStore *store,
                                    std::optional<size_t> insert_index) {
   Domain::Item *container = getMutableItemAt(container_path);
-  if (!container || server_id == 0u) return false;
+  if (!container || !canPlaceInContainer(server_id, store)) return false;
 
   const uint16_t capacity = resolveContainerCapacity(*container, store);
   if (std::as_const(*container).getContainerItems().size() >= capacity) {
@@ -428,22 +445,35 @@ size_t ContainerEditSession::copyContents(const ContainerPath &container_path) {
 
 size_t
 ContainerEditSession::pasteContents(const ContainerPath &dst_container_path,
-                                    const Domain::ItemDefinitionStore *store) {
+                                    const Domain::ItemDefinitionStore *store,
+                                    size_t *out_rejected_non_pickupable) {
+  if (out_rejected_non_pickupable) *out_rejected_non_pickupable = 0u;
   if (clipboard_.empty()) return 0u;
   Domain::Item *dst = getMutableItemAt(dst_container_path);
   if (!dst) return 0u;
 
   const uint16_t capacity = resolveContainerCapacity(*dst, store);
   const size_t current_size = std::as_const(*dst).getContainerItems().size();
-  if (current_size >= capacity) return 0u;
+  size_t remaining = (current_size < capacity)
+                         ? (static_cast<size_t>(capacity) - current_size)
+                         : 0u;
 
-  const size_t to_paste =
-      std::min(static_cast<size_t>(capacity) - current_size, clipboard_.size());
+  size_t pasted = 0u;
+  size_t rejected = 0u;
   auto &dst_children = dst->getContainerItems();
-  for (size_t i = 0; i < to_paste; ++i) {
-    dst_children.push_back(clipboard_[i]->clone());
+  for (const auto &clip_item : clipboard_) {
+    if (!clip_item) continue;
+    if (!canPlaceInContainer(*clip_item, store)) {
+      ++rejected;
+      continue;
+    }
+    if (remaining == 0u) continue;
+    dst_children.push_back(clip_item->clone());
+    ++pasted;
+    --remaining;
   }
-  return to_paste;
+  if (out_rejected_non_pickupable) *out_rejected_non_pickupable = rejected;
+  return pasted;
 }
 
 bool ContainerEditSession::applyEditToItem(

@@ -235,40 +235,50 @@ inline void runAll() {
             "Round2: open BrowseFieldDialog with border selected");
 
     // Verify both Dark and Light theme renders cleanly with Creature + Spawn + Waypoint + Town
+    // Round 3B: border row keeps subtle border visual detection while UNLOCKING reorder!
     ApplyDocumentDarkTheme();
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     require(bf_dlg.isOpen() && bf_dlg.isSelectedRowBorder() &&
-                !bf_dlg.canMoveSelectedUp() && !bf_dlg.canMoveSelectedDown(),
-            "Round2: border row must report border lock and disable Move Up/Down");
+                !bf_dlg.canMoveSelectedUp() && bf_dlg.canMoveSelectedDown(),
+            "Round3B: border row at index 0 must keep border tag while enabling Move Down");
 
     ApplyDocumentLightTheme();
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
 
-    // Border cannot move via MoveUp/MoveDown/MoveItemToIndex
-    require(!bf_ctrl.handleAction(
-                {BrowseFieldActionKind::MoveDown, border_id, 0u, false, 4542u},
-                bfProc()),
-            "Round2: MoveDown on border row must be rejected");
-    require(!bf_ctrl.handleAction(
-                {.kind = BrowseFieldActionKind::MoveItemToIndex,
-                 .item_instance_id = border_id,
-                 .stack_index = 0u,
-                 .target_stack_index = 2u},
-                bfProc()),
-            "Round2: MoveItemToIndex on border row must be rejected");
+    // Ground stays immovable; border CAN move freely via MoveDown & MoveItemToIndex
+    bf_dlg.setSelectedInstanceId(bf_tile->getGround()->getInstanceId());
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    require(!bf_dlg.canMoveSelectedUp() && !bf_dlg.canMoveSelectedDown(),
+            "Round3B: Ground row must remain immovable");
 
-    // First movable item directly after border cannot move up past border
+    bf_dlg.setSelectedInstanceId(border_id);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    require(bf_ctrl.handleAction(
+                {BrowseFieldActionKind::MoveDown, border_id, 0u, false, 4542u},
+                bfProc()) &&
+                bf_tile->getItem(0)->getInstanceId() == chair_id &&
+                bf_tile->getItem(1)->getInstanceId() == border_id,
+            "Round3B: MoveDown on border row must succeed");
+    require(!bf_doc.undo().empty() &&
+                bf_tile->getItem(0)->getInstanceId() == border_id,
+            "Round3B: Undo must revert MoveDown on border row");
+
+    // Item immediately after border CAN move up past border (idx 1 -> idx 0)
     bf_dlg.setSelectedInstanceId(chair_id);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
-    require(!bf_dlg.isSelectedRowBorder() && !bf_dlg.canMoveSelectedUp() &&
+    require(!bf_dlg.isSelectedRowBorder() && bf_dlg.canMoveSelectedUp() &&
                 bf_dlg.canMoveSelectedDown(),
-            "Round2: movable item immediately below border must disable Move Up only");
-    require(!bf_ctrl.handleAction(
+            "Round3B: item below border must enable both Move Up and Move Down");
+    require(bf_ctrl.handleAction(
                 {BrowseFieldActionKind::MoveUp, chair_id, 1u, false, 1650u},
-                bfProc()),
-            "Round2: MoveUp into locked border slot must be rejected");
+                bfProc()) &&
+                bf_tile->getItem(0)->getInstanceId() == chair_id &&
+                bf_tile->getItem(1)->getInstanceId() == border_id &&
+                !bf_doc.undo().empty() &&
+                bf_tile->getItem(0)->getInstanceId() == border_id,
+            "Round3B: MoveUp past border must succeed and undo cleanly");
 
-    // Drag-drop MoveItemToIndex reorders movable items atomically + 1-step Undo/Redo
+    // Drag-drop MoveItemToIndex reorders freely across borders + 1-step Undo/Redo
     require(bf_ctrl.handleAction(
                 {.kind = BrowseFieldActionKind::MoveItemToIndex,
                  .item_instance_id = sword_id,
@@ -279,25 +289,35 @@ inline void runAll() {
                 bf_tile->getItem(1)->getInstanceId() == sword_id &&
                 bf_tile->getItem(2)->getInstanceId() == chair_id &&
                 bf_tile->getItem(3)->getInstanceId() == door_id,
-            "Round2: MoveItemToIndex must reorder movable item cleanly");
+            "Round3B: MoveItemToIndex must reorder item cleanly");
     require(!bf_doc.undo().empty() &&
                 bf_tile->getItem(1)->getInstanceId() == chair_id &&
                 bf_tile->getItem(3)->getInstanceId() == sword_id,
-            "Round2: 1-step Undo must revert Browse Field drag reorder");
+            "Round3B: 1-step Undo must revert Browse Field drag reorder");
     require(!bf_doc.redo().empty() &&
                 bf_tile->getItem(1)->getInstanceId() == sword_id,
-            "Round2: Redo must re-apply Browse Field drag reorder");
+            "Round3B: Redo must re-apply Browse Field drag reorder");
 
-    // Dropping a movable item onto target index 0 clamps above border (index 1)
+    // Dropping an item onto target index 0 now moves all the way to index 0 (past border!)
     require(bf_ctrl.handleAction(
                 {.kind = BrowseFieldActionKind::MoveItemToIndex,
                  .item_instance_id = door_id,
                  .stack_index = 3u,
                  .target_stack_index = 0u},
                 bfProc()) &&
+                bf_tile->getItem(0)->getInstanceId() == door_id &&
+                bf_tile->getItem(1)->getInstanceId() == border_id,
+            "Round3B: MoveItemToIndex to index 0 must move item past border to index 0");
+    // Move border back to index 0 so downstream assertions start from [border, door, sword, chair]
+    require(bf_ctrl.handleAction(
+                {.kind = BrowseFieldActionKind::MoveItemToIndex,
+                 .item_instance_id = border_id,
+                 .stack_index = 1u,
+                 .target_stack_index = 0u},
+                bfProc()) &&
                 bf_tile->getItem(0)->getInstanceId() == border_id &&
                 bf_tile->getItem(1)->getInstanceId() == door_id,
-            "Round2: MoveItemToIndex to index 0 must clamp past locked border");
+            "Round3B: border row must move back to index 0 via MoveItemToIndex");
 
     // Border item Properties and Delete stay 100% enabled
     opened_target.reset();
@@ -394,22 +414,48 @@ inline void runAll() {
     const float row_x = list_win->InnerRect.Min.x + 80.0f;
     const float list_top = list_win->DC.CursorStartPos.y;
     // Row 0 = ground, Row 1 = border(idx 0), Row 2 = door(idx 1), Row 3 = sword(idx 2), Row 4 = chair(idx 3)
+    const float ground_y = list_top + 19.0f;
     const float border_y = list_top + stride * 1.0f + 19.0f;
     const float door_upper_y = list_top + stride * 2.0f + 8.0f;
     const float chair_y = list_top + stride * 4.0f + 19.0f;
+    const float chair_lower_y = list_top + stride * 4.0f + 30.0f;
 
     ImGuiIO &io = ImGui::GetIO();
-    // 1) Attempting to drag border row must NOT activate TME_BROWSE_FIELD_ITEM drag payload
-    io.AddMousePosEvent(row_x, border_y);
+    // 1) Attempting to drag Ground row must NOT activate TME_BROWSE_FIELD_ITEM drag payload
+    io.AddMousePosEvent(row_x, ground_y);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     io.AddMouseButtonEvent(0, true);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     io.AddMousePosEvent(row_x, chair_y);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
     require(ImGui::GetDragDropPayload() == nullptr,
-            "Round2: dragging a locked border row must never start drag-and-drop");
+            "Round3B: dragging the Ground row must never start drag-and-drop");
     io.AddMouseButtonEvent(0, false);
     runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+
+    // 1b) Dragging an UNLOCKED border row (row 1, idx 0) onto lower half of chair (row 4, idx 3)
+    //     must activate drag payload and move border to idx 3, then Undo restores it!
+    io.AddMousePosEvent(row_x, border_y);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    io.AddMouseButtonEvent(0, true);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    io.AddMousePosEvent(row_x, chair_lower_y);
+    bool saw_border_drag = false;
+    runImGuiFrame([&]() {
+      bf_ctrl.processFrame(bfProc());
+      const ImGuiPayload *p = ImGui::GetDragDropPayload();
+      saw_border_drag = (p != nullptr && p->IsDataType("TME_BROWSE_FIELD_ITEM"));
+    });
+    require(saw_border_drag,
+            "Round3B: dragging an unlocked border row must activate TME_BROWSE_FIELD_ITEM drag payload");
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    io.AddMouseButtonEvent(0, false);
+    runImGuiFrame([&]() { bf_ctrl.processFrame(bfProc()); });
+    require(bf_tile->getItem(3)->getInstanceId() == border_id,
+            "Round3B: dropping unlocked border row on lower half of chair must move border to index 3");
+    require(!bf_doc.undo().empty() &&
+                bf_tile->getItem(0)->getInstanceId() == border_id,
+            "Round3B: Undo must restore dragged border row back to index 0");
 
     // 2) Dragging movable chair (row 4, idx 3) onto upper half of door (row 2, idx 1)
     //    must engage press-hold lift, bubble card, drop bar, and reorder to idx 1!

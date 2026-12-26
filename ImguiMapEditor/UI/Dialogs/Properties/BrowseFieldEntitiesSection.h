@@ -5,6 +5,11 @@
 
 namespace MapEditor {
 
+namespace Brushes {
+class BrushController;
+class BrushRegistry;
+} // namespace Brushes
+
 namespace Domain {
 class ChunkedMap;
 class Tile;
@@ -24,6 +29,8 @@ struct Context {
   Domain::Position tile_pos{};
   Services::ClientDataService *client_data = nullptr;
   Services::SpriteManager *sprite_manager = nullptr;
+  const Brushes::BrushRegistry *brushes = nullptr;
+  const Brushes::BrushController *brush_controller = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
 };
 

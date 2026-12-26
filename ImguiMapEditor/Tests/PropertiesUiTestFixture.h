@@ -135,11 +135,13 @@ struct PropertiesTestFixture {
     add(1987, "Bag", [](ItemType &t) {
       t.group = ItemGroup::Container;
       t.item_type = ItemTypeEnum::Container;
+      t.flags = ItemFlag::Pickupable;
       t.volume = 8;
     });
     add(1988, "Backpack", [](ItemType &t) {
       t.group = ItemGroup::Container;
       t.item_type = ItemTypeEnum::Container;
+      t.flags = ItemFlag::Pickupable;
       t.volume = 20;
     });
     add(2148, "Gold Coin",

@@ -103,7 +103,8 @@ public:
 
   size_t copyContents(const ContainerPath &container_path);
   size_t pasteContents(const ContainerPath &dst_container_path,
-                       const Domain::ItemDefinitionStore *store = nullptr);
+                       const Domain::ItemDefinitionStore *store = nullptr,
+                       size_t *out_rejected_non_pickupable = nullptr);
 
   [[nodiscard]] bool hasClipboardContents() const noexcept {
     return !clipboard_.empty();
@@ -132,6 +133,12 @@ public:
   [[nodiscard]] static bool
   isItemContainer(const Domain::Item &item,
                   const Domain::ItemDefinitionStore *store) noexcept;
+  [[nodiscard]] static bool
+  canPlaceInContainer(uint16_t server_id,
+                      const Domain::ItemDefinitionStore *store) noexcept;
+  [[nodiscard]] static bool
+  canPlaceInContainer(const Domain::Item &item,
+                      const Domain::ItemDefinitionStore *store) noexcept;
   [[nodiscard]] static std::unique_ptr<Domain::Item>
   cloneSubtreePreservingIds(const Domain::Item &source);
 

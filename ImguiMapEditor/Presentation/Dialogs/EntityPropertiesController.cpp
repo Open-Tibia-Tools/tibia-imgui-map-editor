@@ -292,6 +292,7 @@ void EntityPropertiesController::handleWindowAction(
         Domain::Search::FindItemOpenOptions opts{};
         opts.window_title = "Add Item to Container";
         opts.action_set = Domain::Search::FindItemActionSet::ConfirmOnly;
+        opts.only_pickupables = true;
         opts.include_creatures = false;
         ctx.find_item_dialog->open(opts, ctx.app_settings);
       }
@@ -312,9 +313,15 @@ bool EntityPropertiesController::handleFindItemResult(
   if (const auto *confirmed = std::get_if<UI::Dialogs::ConfirmItemAction>(&result)) {
     if (!confirmed->is_creature && confirmed->server_id > 0u &&
         confirmed->server_id <= 0xFFFFu && container_session_.isOpen()) {
-      if (container_session_.addItem(pick->container_path,
-                                     static_cast<uint16_t>(confirmed->server_id),
-                                     resolveStore(cd), pick->insert_index)) {
+      const uint16_t sid = static_cast<uint16_t>(confirmed->server_id);
+      const Domain::ItemDefinitionStore *store = resolveStore(cd);
+      if (!ContainerEditSession::canPlaceInContainer(sid, store)) {
+        if (show_notifications) {
+          showWarning("Only pickupable items can be placed inside a container.",
+                      2500);
+        }
+      } else if (container_session_.addItem(pick->container_path, sid, store,
+                                            pick->insert_index)) {
         has_user_edits_ = true;
         if (map) {
           if (const Domain::Item *active = container_session_.getActiveItem()) {
@@ -355,9 +362,13 @@ bool EntityPropertiesController::handleFindItemResult(
           ctx.uniqueness_index->onTilesMutated(*ctx.document->getMap(),
                                                res.mutated_positions);
         } else if (!res.applied && ctx.show_notifications) {
-          showWarning(res.target_missing ? "Target container no longer exists."
-                                         : "Container is full.",
-                      2000);
+          showWarning(
+              res.target_missing
+                  ? "Target container no longer exists."
+                  : (res.rejected_not_pickupable
+                         ? "Only pickupable items can be placed inside a container."
+                         : "Container is full."),
+              2500);
         }
       }
       return true;
@@ -384,6 +395,7 @@ void EntityPropertiesController::requestDirectContainerItemPick(
   Domain::Search::FindItemOpenOptions opts{};
   opts.window_title = "Add Item to Container";
   opts.action_set = Domain::Search::FindItemActionSet::ConfirmOnly;
+  opts.only_pickupables = true;
   opts.include_creatures = false;
   find_item_dialog->open(opts, app_settings);
 }

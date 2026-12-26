@@ -11,6 +11,7 @@
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/Overlays/OverlayManager.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "Tests/PropertiesRound3BUiTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
@@ -289,6 +290,8 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
          .mousePos = glm::vec2(-5000.0f, -5000.0f)});
     ImGui::End();
   });
+
+  PropertiesRound3BUiTests::runAll(fx);
 }
 
 } // namespace PropertiesRound3UiTests

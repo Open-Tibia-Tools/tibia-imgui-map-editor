@@ -486,6 +486,8 @@ set(UI_SOURCES
     UI/Ribbon/RibbonController.cpp
     # Properties System Rework
     UI/Dialogs/Properties/EntityPropertiesWindow.cpp
+    UI/Dialogs/Properties/BrowseFieldBrushResolver.cpp
+    UI/Dialogs/Properties/BrowseFieldContextMenu.cpp
     UI/Dialogs/Properties/BrowseFieldDialog.cpp
     UI/Dialogs/Properties/BrowseFieldDragVisuals.cpp
     UI/Dialogs/Properties/BrowseFieldEntitiesSection.cpp

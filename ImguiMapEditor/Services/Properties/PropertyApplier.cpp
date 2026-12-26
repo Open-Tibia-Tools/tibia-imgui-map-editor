@@ -259,12 +259,17 @@ PropertyApplyResult addContainerItem(
            : nullptr;
   if (!tile || !container) return {.applied = false, .target_missing = true};
 
+  const Domain::ItemType *type =
+      item_store ? item_store->getItemTypeByServerId(server_id) : nullptr;
+  if (type != nullptr && !type->isPickupable()) {
+    return {.applied = false,
+            .target_missing = false,
+            .rejected_not_pickupable = true};
+  }
   const uint16_t cap = ContainerEditSession::resolveContainerCapacity(*container, item_store);
   if (std::as_const(*container).getContainerItems().size() >= cap) {
     return {.applied = false, .target_missing = false};
   }
-  const Domain::ItemType *type =
-      item_store ? item_store->getItemTypeByServerId(server_id) : nullptr;
   auto child = ItemFactory::create(server_id, type);
   if (!child) return {.applied = false, .target_missing = false};
 
