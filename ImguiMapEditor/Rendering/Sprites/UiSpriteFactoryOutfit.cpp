@@ -41,6 +41,25 @@ bool shouldReverseAddons(const IO::DatItemFragment &data, int dir) noexcept {
   return false;
 }
 
+const std::vector<uint32_t> &
+selectDatSprites(const IO::DatItemFragment &data, bool use_walking) noexcept {
+  if (use_walking && data.has_frame_groups && !data.walk_sprite_ids.empty()) {
+    return data.walk_sprite_ids;
+  }
+  if (data.has_frame_groups && !data.idle_sprite_ids.empty()) {
+    return data.idle_sprite_ids;
+  }
+  return data.sprite_ids;
+}
+
+bool hasAnyDatSprites(const IO::DatItemFragment *data) noexcept {
+  if (!data) {
+    return false;
+  }
+  return !data->sprite_ids.empty() || !data->idle_sprite_ids.empty() ||
+         !data->walk_sprite_ids.empty();
+}
+
 void gatherOutfitDrawParts(IO::ISpriteSource *src,
                            const IO::DatItemFragment &data,
                            const std::vector<uint32_t> &sprites,
@@ -123,6 +142,47 @@ void gatherOutfitDrawParts(IO::ISpriteSource *src,
   }
 }
 
+SpriteFrame composeMountOnlyFrame(IO::ISpriteSource *src,
+                                  const IO::DatItemFragment &mount_data,
+                                  const Domain::Outfit &outfit, int dir,
+                                  int mount_frame, bool mount_walking) {
+  const bool use_mount_walk = mount_walking && mount_data.has_frame_groups &&
+                              !mount_data.walk_sprite_ids.empty();
+  const auto &mount_sprites = selectDatSprites(mount_data, use_mount_walk);
+  if (mount_sprites.empty()) {
+    return {};
+  }
+
+  std::vector<DecodedGridPart> mount_parts;
+  std::vector<int> mount_cw;
+  std::vector<int> mount_rh;
+  Domain::Outfit no_addons{};
+  gatherOutfitDrawParts(
+      src, mount_data, mount_sprites, use_mount_walk, no_addons,
+      static_cast<uint8_t>(outfit.lookMountHead),
+      static_cast<uint8_t>(outfit.lookMountBody),
+      static_cast<uint8_t>(outfit.lookMountLegs),
+      static_cast<uint8_t>(outfit.lookMountFeet), dir, 0, mount_frame,
+      mount_parts, mount_cw, mount_rh);
+  if (mount_parts.empty()) {
+    return {};
+  }
+
+  std::vector<bool> mount_occ(mount_cw.size() * mount_rh.size(), true);
+  return compositeGridParts(
+      mount_parts, mount_cw, mount_rh,
+      UiSpriteFactory::computeOccupiedGridBounds(mount_cw, mount_rh, mount_occ));
+}
+
+bool isMountOnlyRequest(const IO::DatItemFragment *outfit_data,
+                        const Domain::Outfit &outfit,
+                        const IO::DatItemFragment *mount_data) noexcept {
+  if (outfit_data == nullptr) {
+    return mount_data != nullptr;
+  }
+  return outfit.lookType == 0 && outfit.lookMount != 0 && mount_data != nullptr;
+}
+
 } // namespace
 
 uint64_t UiSpriteFactory::makeOutfitKey(uint32_t outfit_id,
@@ -155,29 +215,37 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
     const Domain::Outfit &outfit, int dir, int body_frame, bool body_walking,
     const IO::DatItemFragment *mount_data, int mount_frame,
     bool mount_walking) {
-  if (!src || !outfit_data) {
+  if (!src) {
+    return {};
+  }
+
+  // Mount-only rendering (e.g. Podium with show_outfit=false, show_mount=true)
+  if (isMountOnlyRequest(outfit_data, outfit, mount_data)) {
+    return composeMountOnlyFrame(src, *mount_data, outfit, dir, mount_frame,
+                                 mount_walking);
+  }
+  if (!outfit_data) {
     return {};
   }
 
   const bool use_body_walk = body_walking && outfit_data->has_frame_groups &&
                              !outfit_data->walk_sprite_ids.empty();
-  const auto &body_sprites =
-      use_body_walk ? outfit_data->walk_sprite_ids
-                    : (outfit_data->has_frame_groups &&
-                               !outfit_data->idle_sprite_ids.empty()
-                           ? outfit_data->idle_sprite_ids
-                           : outfit_data->sprite_ids);
+  const auto &body_sprites = selectDatSprites(*outfit_data, use_body_walk);
   if (body_sprites.empty()) {
-    return {};
+    return hasAnyDatSprites(mount_data)
+               ? composeMountOnlyFrame(src, *mount_data, outfit, dir,
+                                       mount_frame, mount_walking)
+               : SpriteFrame{};
   }
 
   const bool has_mount =
       (mount_data != nullptr && outfit_data->pattern_z > 1 &&
-       !mount_data->sprite_ids.empty());
+       hasAnyDatSprites(mount_data));
   const int body_z = has_mount ? 1 : 0;
 
   std::vector<DecodedGridPart> body_parts;
-  std::vector<int> body_cw, body_rh;
+  std::vector<int> body_cw;
+  std::vector<int> body_rh;
   gatherOutfitDrawParts(
       src, *outfit_data, body_sprites, use_body_walk, outfit,
       static_cast<uint8_t>(outfit.lookHead),
@@ -199,28 +267,8 @@ SpriteFrame UiSpriteFactory::composeOutfitFrame(
     return body_frame_img;
   }
 
-  const bool use_mount_walk = mount_walking && mount_data->has_frame_groups &&
-                              !mount_data->walk_sprite_ids.empty();
-  const auto &mount_sprites =
-      use_mount_walk ? mount_data->walk_sprite_ids
-                     : (mount_data->has_frame_groups &&
-                                !mount_data->idle_sprite_ids.empty()
-                            ? mount_data->idle_sprite_ids
-                            : mount_data->sprite_ids);
-  std::vector<DecodedGridPart> mount_parts;
-  std::vector<int> mount_cw, mount_rh;
-  Domain::Outfit mo;
-  gatherOutfitDrawParts(
-      src, *mount_data, mount_sprites, use_mount_walk, mo,
-      static_cast<uint8_t>(outfit.lookMountHead),
-      static_cast<uint8_t>(outfit.lookMountBody),
-      static_cast<uint8_t>(outfit.lookMountLegs),
-      static_cast<uint8_t>(outfit.lookMountFeet), dir, 0, mount_frame,
-      mount_parts, mount_cw, mount_rh);
-  std::vector<bool> mount_occ(mount_cw.size() * mount_rh.size(), true);
-  SpriteFrame mount_img = compositeGridParts(
-      mount_parts, mount_cw, mount_rh,
-      computeOccupiedGridBounds(mount_cw, mount_rh, mount_occ));
+  SpriteFrame mount_img = composeMountOnlyFrame(
+      src, *mount_data, outfit, dir, mount_frame, mount_walking);
 
   if (mount_img.empty()) {
     return body_frame_img;
@@ -262,13 +310,20 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
     int dir, int body_frame, bool body_walking,
     const IO::DatItemFragment *mount_data, int mount_frame,
     bool mount_walking) {
-  if (!sprite_source_ || !outfit_data) {
+  if (!sprite_source_) {
     return nullptr;
   }
+  const bool mount_only = isMountOnlyRequest(outfit_data, outfit, mount_data);
+  if (!mount_only && !outfit_data) {
+    return nullptr;
+  }
+  const uint32_t outfit_id = (!mount_only && outfit_data) ? outfit_data->id : 0u;
   const uint32_t mount_id = mount_data ? mount_data->id : 0u;
-  const uint64_t key = makeOutfitKey(outfit_data->id, outfit, dir, body_frame,
-                                     mount_frame, body_walking, mount_walking,
-                                     mount_id);
+  const int key_body_frame = mount_only ? 0 : body_frame;
+  const bool key_body_walk = !mount_only && body_walking;
+  const uint64_t key =
+      makeOutfitKey(outfit_id, outfit, dir, key_body_frame, mount_frame,
+                    key_body_walk, mount_walking, mount_id);
   if (auto it = texture_cache_.find(key); it != texture_cache_.end()) {
     tex_lru_order_.splice(tex_lru_order_.begin(), tex_lru_order_,
                           it->second.lru_it);
@@ -282,7 +337,8 @@ Rendering::Texture *UiSpriteFactory::getOutfitTexture(
                                            outfit, dir, body_frame,
                                            body_walking, mount_data,
                                            mount_frame, mount_walking));
-  return getOrUploadTexture(key, composed, body_frame > 0 || mount_frame > 0);
+  return getOrUploadTexture(key, composed,
+                            key_body_frame > 0 || mount_frame > 0);
 }
 
 } // namespace MapEditor::Services

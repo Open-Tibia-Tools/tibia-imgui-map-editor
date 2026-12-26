@@ -384,6 +384,34 @@ void CreatureRenderer::queueOutfit(
                       walk_elapsed_ms, true, missing_sprites, snap_coords);
 }
 
+void CreatureRenderer::queueStandingOutfit(
+    const Domain::Outfit &outfit, uint8_t direction, float screen_x,
+    float screen_y, float size, const TileColor &color, float alpha,
+    float elevation_offset, const AnimationTicks &anim_ticks,
+    bool animate_outfit, std::vector<uint32_t> &missing_sprites,
+    bool snap_coords) {
+  if (!client_data_ || outfit.lookType == 0) {
+    return;
+  }
+  const IO::ClientItem *outfit_data =
+      client_data_->getOutfitData(outfit.lookType);
+  if (!outfit_data) {
+    return;
+  }
+  const ResolvedCreatureFrame resolved = CreatureAnimation::resolveStandingFrame(
+      *outfit_data, animate_outfit, anim_ticks.creature_ms);
+  const std::vector<uint32_t> &sprites =
+      selectOutfitSprites(*outfit_data, resolved.use_walking_group);
+  if (sprites.empty()) {
+    return;
+  }
+  const auto [shifted_x, shifted_y] =
+      applyElevationOffset(screen_x, screen_y, size, elevation_offset);
+  queueResolvedOutfit(outfit, outfit_data, resolved, direction, shifted_x,
+                      shifted_y, size, color, alpha, anim_ticks, animate_outfit,
+                      false, 0, 0, 0, false, missing_sprites, snap_coords);
+}
+
 void CreatureRenderer::queueResolvedOutfit(
     const Domain::Outfit &outfit, const IO::ClientItem *outfit_data,
     const ResolvedCreatureFrame &resolved, uint8_t direction, float shifted_x,

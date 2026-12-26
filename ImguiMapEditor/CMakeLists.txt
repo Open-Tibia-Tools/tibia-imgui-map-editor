@@ -210,6 +210,7 @@ set(RENDERING_SOURCES
     Rendering/Tile/ItemRenderer.cpp
     Rendering/Tile/GroundRenderer.cpp
     Rendering/Tile/CreatureRenderer.cpp
+    Rendering/Tile/PodiumRenderer.cpp
     Rendering/Tile/ChunkAnimationPatcher.cpp
     Rendering/Tile/ChunkRenderingStrategy.cpp
     Rendering/Passes/SpawnTintPass.cpp
@@ -398,6 +399,17 @@ set(SERVICES_SOURCES
     Services/Search/ItemCatalogService.cpp
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
+    # Properties System Rework
+    Utils/PositionParser.cpp
+    Services/Properties/PropertyUniquenessIndex.cpp
+    Services/Properties/PropertyTargetResolver.cpp
+    Services/Properties/PropertyCapabilityResolver.cpp
+    Services/Properties/PropertyValidator.cpp
+    Services/Properties/PropertyPlanner.cpp
+    Services/Properties/TileActionService.cpp
+    Services/Properties/ContainerEditSession.cpp
+    Services/Properties/PropertyApplier.cpp
+    Services/Properties/MapPropertyService.cpp
 )
 
 set(UI_SOURCES
@@ -479,6 +491,9 @@ set(UI_SOURCES
     UI/Widgets/Properties/PropertyPanelRenderer.cpp
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
+    UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
+    UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
+    UI/Widgets/Outfit/OutfitPickerWidget.cpp
     UI/Widgets/PaletteSlotRenderer.cpp
     UI/Widgets/PaletteEntityCard.cpp
     UI/Widgets/EntityListToolbar.cpp
@@ -911,6 +926,7 @@ add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core
 
 # Properties System Rework
 add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
+add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

@@ -106,6 +106,7 @@ private:
   TileRenderer &tile_renderer_;
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
+  std::vector<const Domain::Chunk *> prewarm_candidates_;
 
   struct ParallelBuildPool;
   std::unique_ptr<ParallelBuildPool> build_pool_;

@@ -29,7 +29,9 @@ TileRenderer::TileRenderer(SpriteBatch &sprite_batch,
       view_settings_(view_settings),
       item_renderer_(emitter_, sprite_manager, client_data),
       ground_renderer_(item_renderer_, client_data),
-      creature_renderer_(emitter_, sprite_manager, client_data, &item_renderer_) {}
+      creature_renderer_(emitter_, sprite_manager, client_data, &item_renderer_) {
+  item_renderer_.setCreatureRenderer(&creature_renderer_);
+}
 
 void TileRenderer::queueTile(const Domain::Tile &tile, float screen_x,
                              float screen_y, float zoom,
@@ -225,6 +227,12 @@ void TileRenderer::queueTile(const Domain::Tile &tile, int tile_x, int tile_y,
       }
     }
     tile_hooks.finalize();
+
+    const bool animate_podiums =
+        !is_lod_active_ && view_settings_ &&
+        view_settings_->animate_creatures &&
+        current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+    item_renderer_.setAnimatePodiumOutfits(animate_podiums);
 
     item_renderer_.queueAll(render_cache_, screen_x, screen_y, size, tile_x,
                             tile_y, tile_z, anim_ticks, ground_color,

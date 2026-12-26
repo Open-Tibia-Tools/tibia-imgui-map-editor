@@ -15,7 +15,31 @@
 
 namespace {
 constexpr float TILE_SIZE = MapEditor::Config::Rendering::TILE_SIZE;
+
+// Podium outfits use CreatureSpriteService (main-thread GPU atlas/LUT uploads),
+// so chunks containing podium outfits must bake on the main thread just like
+// creature-bearing chunks.
+bool chunkHasPodiumOutfit(const MapEditor::Domain::Chunk &chunk) noexcept {
+  bool found = false;
+  chunk.forEachTile([&](const MapEditor::Domain::Tile *tile) {
+    if (found || !tile) {
+      return;
+    }
+    if (const auto *ground = tile->getGround();
+        ground && ground->hasPodiumOutfit()) {
+      found = true;
+      return;
+    }
+    for (const auto &item : tile->getItems()) {
+      if (item && item->hasPodiumOutfit()) {
+        found = true;
+        return;
+      }
+    }
+  });
+  return found;
 }
+} // namespace
 
 namespace MapEditor {
 namespace Rendering {
@@ -193,8 +217,8 @@ void ChunkRenderingStrategy::prewarmColdChunks(
   const uint64_t global_gen = cache.getGlobalGeneration();
   const size_t current_atlas_count = sprite_manager_.getAtlasSpriteCount();
 
-  // First count eligible cold chunks without allocating pool unless needed
-  size_t cold_count = 0;
+  // Collect eligible cold chunks in a single pass (zero per-frame allocations).
+  prewarm_candidates_.clear();
   for (const VisibleChunk &vc : visible_chunks) {
     const Domain::Chunk *c = vc.chunk;
     if (!c || c->getCreatureCount() > 0 ||
@@ -210,11 +234,11 @@ void ChunkRenderingStrategy::prewarmColdChunks(
         existing->selection_revision == 0 &&
         (!existing->has_pending_sprites ||
          existing->atlas_sprite_count == current_atlas_count);
-    if (!valid) {
-      ++cold_count;
+    if (!valid && !chunkHasPodiumOutfit(*c)) {
+      prewarm_candidates_.push_back(c);
     }
   }
-  if (cold_count < 16u) {
+  if (prewarm_candidates_.size() < 16u) {
     return;
   }
 
@@ -225,31 +249,9 @@ void ChunkRenderingStrategy::prewarmColdChunks(
   }
 
   auto &jobs = build_pool_->jobs;
-  jobs.resize(cold_count);
-  size_t k = 0;
-  for (const VisibleChunk &vc : visible_chunks) {
-    const Domain::Chunk *c = vc.chunk;
-    if (!c || c->getCreatureCount() > 0 ||
-        tile_renderer_.hasSelectionOverlap(c->world_x, c->world_y, floor_z)) {
-      continue;
-    }
-    const auto *existing =
-        cache.get(c->world_x >> 5, c->world_y >> 5, static_cast<int8_t>(floor_z));
-    const bool valid =
-        existing && existing->generation >= global_gen &&
-        existing->chunk_version == c->getContentVersion() &&
-        existing->view_key == view_key &&
-        existing->selection_revision == 0 &&
-        (!existing->has_pending_sprites ||
-         existing->atlas_sprite_count == current_atlas_count);
-    if (!valid && k < cold_count) {
-      jobs[k].chunk = c;
-      ++k;
-    }
-  }
-  jobs.resize(k);
-  if (jobs.empty()) {
-    return;
+  jobs.resize(prewarm_candidates_.size());
+  for (size_t k = 0; k < prewarm_candidates_.size(); ++k) {
+    jobs[k].chunk = prewarm_candidates_[k];
   }
 
   // Fork-join build on immutable ChunkedMap + AtlasManager (zero GL calls)

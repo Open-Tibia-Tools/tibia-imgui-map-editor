@@ -30,6 +30,8 @@ class TechnicalItemRegistry;
 
 namespace Rendering {
 
+class CreatureRenderer;
+
 /**
  * Handles item sprite rendering with stacking, patterns, and animation.
  *
@@ -62,6 +64,14 @@ public:
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) noexcept {
     technical_items_ = tech_items;
+  }
+
+  void setCreatureRenderer(CreatureRenderer *creature_renderer) noexcept {
+    creature_renderer_ = creature_renderer;
+  }
+
+  void setAnimatePodiumOutfits(bool enabled) noexcept {
+    animate_podium_outfits_ = enabled;
   }
 
   void queueIndicator(float screen_x, float screen_y, float size,
@@ -156,8 +166,10 @@ private:
   Services::SpriteManager &sprite_manager_;
   const Services::ClientDataService *client_data_; // Non-owning, read-only
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  CreatureRenderer *creature_renderer_ = nullptr; // Non-owning, for podiums
   Services::SecondaryClientHandle secondary_client_;
   bool readonly_lookup_ = false;
+  bool animate_podium_outfits_ = false;
 };
 
 // Template implementation must be in header

@@ -1,0 +1,336 @@
+#include "Services/Properties/PropertyApplier.h"
+
+#include "Domain/Chunk.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
+#include "Domain/History/HistoryManager.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/Spawn.h"
+#include "Domain/Tile.h"
+#include "Services/ClientDataService.h"
+#include "Services/ItemFactory.h"
+#include "Services/Selection/SelectionService.h"
+#include <algorithm>
+#include <utility>
+
+namespace MapEditor::Services::Properties::PropertyApplier {
+
+namespace {
+
+using Domain::History::ActionType;
+
+[[nodiscard]] bool itemContainsPointer(const Domain::Item *root,
+                                       const Domain::Item *target) noexcept {
+  if (!root || !target) return false;
+  if (root == target) return true;
+  if (!root->isContainer()) return false;
+  for (const auto &child : root->getContainerItems()) {
+    if (itemContainsPointer(child.get(), target)) return true;
+  }
+  return false;
+}
+
+template <typename MutateFn>
+PropertyApplyResult commitSingleTile(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *selection, Domain::Tile &tile,
+    const Domain::Position &pos, const std::string &label, ActionType type,
+    MutateFn &&mutate) {
+  if (history) {
+    history->beginOperation(label, type, selection);
+    history->recordTileBefore(pos, &tile);
+  }
+  if (!mutate()) {
+    if (history) history->cancelOperation();
+    return {.applied = false, .target_missing = false};
+  }
+  tile.markDirty();
+  map.markChanged();
+  if (history) history->endOperation(&map, selection);
+  return {.applied = true, .target_missing = false, .mutated_positions = {pos}};
+}
+
+template <typename Fn>
+PropertyApplyResult applyWithDocument(Core::IMapDocumentView &document,
+                                      Fn &&fn) {
+  Domain::ChunkedMap *map = document.getMap();
+  if (!map) return {.applied = false, .target_missing = true};
+  PropertyApplyResult result = fn(*map);
+  if (result.applied && !result.mutated_positions.empty()) {
+    document.notifyTilesMutated(result.mutated_positions);
+  }
+  return result;
+}
+
+const Domain::ItemDefinitionStore *
+getItemStore(const Core::IMapDocumentView &document) noexcept {
+  const auto *client = document.getClientData();
+  return client ? &client->getItemDefinitionStore() : nullptr;
+}
+
+} // namespace
+
+PropertyApplyResult applyItemEdit(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *selection,
+    const ItemPropertyPlan &plan) {
+  if (plan.target_missing || !plan.target.isValid() ||
+      plan.target.kind != PropertyTargetKind::Item) {
+    return {.applied = false, .target_missing = true};
+  }
+  Domain::Tile *tile = map.getTile(plan.target.pos);
+  Domain::Item *item =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, plan.target.instance_id)
+           : nullptr;
+  if (!tile || !item) return {.applied = false, .target_missing = true};
+  if (!plan.has_changes) return {.applied = false, .target_missing = false};
+
+  return commitSingleTile(
+      map, history, selection, *tile, plan.target.pos, "Edit item properties",
+      ActionType::Properties,
+      [&] { return PropertyPlanner::applyItemPlanToItem(*item, plan); });
+}
+
+PropertyApplyResult applyCreatureEdit(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *selection,
+    const CreaturePropertyPlan &plan) {
+  if (plan.target_missing || !plan.target.isValid() ||
+      plan.target.kind != PropertyTargetKind::Creature) {
+    return {.applied = false, .target_missing = true};
+  }
+  Domain::Tile *tile = map.getTile(plan.target.pos);
+  Domain::Creature *creature = tile ? tile->getCreature() : nullptr;
+  if (!tile || !creature || creature->getInstanceId() != plan.target.instance_id) {
+    return {.applied = false, .target_missing = true};
+  }
+  if (!plan.has_changes) return {.applied = false, .target_missing = false};
+
+  return commitSingleTile(
+      map, history, selection, *tile, plan.target.pos, "Edit creature properties",
+      ActionType::Properties, [&] {
+        creature->spawn_time = plan.spawn_time;
+        creature->direction = plan.direction;
+        return true;
+      });
+}
+
+PropertyApplyResult applySpawnEdit(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    Services::Selection::SelectionService *selection,
+    const SpawnPropertyPlan &plan) {
+  if (plan.target_missing || !plan.target.isValid() ||
+      plan.target.kind != PropertyTargetKind::Spawn) {
+    return {.applied = false, .target_missing = true};
+  }
+  Domain::Tile *tile = map.getTile(plan.target.pos);
+  Domain::Spawn *spawn = tile ? tile->getSpawn() : nullptr;
+  if (!tile || !spawn || spawn->getInstanceId() != plan.target.instance_id) {
+    return {.applied = false, .target_missing = true};
+  }
+  if (!plan.has_changes) return {.applied = false, .target_missing = false};
+
+  return commitSingleTile(
+      map, history, selection, *tile, plan.target.pos, "Edit spawn properties",
+      ActionType::Properties, [&] {
+        spawn->radius = plan.radius;
+        spawn->npc_radius = plan.npc_radius;
+        if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
+        return true;
+      });
+}
+
+PropertyApplyResult addContainerItem(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const Domain::Position &pos, uint64_t container_instance_id,
+    uint16_t server_id, const Domain::ItemDefinitionStore *item_store,
+    std::optional<size_t> insert_index) {
+  if (container_instance_id == 0u || server_id == 0u) {
+    return {.applied = false, .target_missing = (container_instance_id == 0u)};
+  }
+  Domain::Tile *tile = map.getTile(pos);
+  Domain::Item *container =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, container_instance_id)
+           : nullptr;
+  if (!tile || !container) return {.applied = false, .target_missing = true};
+
+  const uint16_t cap = ContainerEditSession::resolveContainerCapacity(*container, item_store);
+  if (std::as_const(*container).getContainerItems().size() >= cap) {
+    return {.applied = false, .target_missing = false};
+  }
+  const Domain::ItemType *type =
+      item_store ? item_store->getItemTypeByServerId(server_id) : nullptr;
+  auto child = ItemFactory::create(server_id, type);
+  if (!child) return {.applied = false, .target_missing = false};
+
+  return commitSingleTile(
+      map, history, nullptr, *tile, pos, "Add container item", ActionType::Properties, [&] {
+        tile->addContainerItem(*container, std::move(child));
+        auto &children = container->getContainerItems();
+        if (insert_index.has_value() && *insert_index + 1u < children.size()) {
+          std::rotate(children.begin() + static_cast<std::ptrdiff_t>(*insert_index),
+                      children.end() - 1, children.end());
+        }
+        return true;
+      });
+}
+
+PropertyApplyResult removeContainerItem(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const Domain::Position &pos, uint64_t container_instance_id,
+    size_t child_index) {
+  Domain::Tile *tile = container_instance_id != 0u ? map.getTile(pos) : nullptr;
+  Domain::Item *container =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, container_instance_id)
+           : nullptr;
+  if (!tile || !container) return {.applied = false, .target_missing = true};
+  if (child_index >= std::as_const(*container).getContainerItems().size()) {
+    return {.applied = false, .target_missing = false};
+  }
+
+  return commitSingleTile(
+      map, history, nullptr, *tile, pos, "Remove container item", ActionType::Properties, [&] {
+        auto &children = container->getContainerItems();
+        children.erase(children.begin() + static_cast<std::ptrdiff_t>(child_index));
+        return true;
+      });
+}
+
+PropertyApplyResult moveContainerItem(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const Domain::Position &pos, uint64_t src_container_instance_id,
+    size_t src_index, uint64_t dst_container_instance_id, size_t dst_index,
+    const Domain::ItemDefinitionStore *item_store) {
+  Domain::Tile *tile = (src_container_instance_id != 0u && dst_container_instance_id != 0u)
+                           ? map.getTile(pos)
+                           : nullptr;
+  Domain::Item *src =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, src_container_instance_id)
+           : nullptr;
+  Domain::Item *dst =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, dst_container_instance_id)
+           : nullptr;
+  if (!tile || !src || !dst) return {.applied = false, .target_missing = true};
+
+  const size_t src_size = std::as_const(*src).getContainerItems().size();
+  if (src_index >= src_size) return {.applied = false, .target_missing = false};
+  if (itemContainsPointer(std::as_const(*src).getContainerItems()[src_index].get(), dst)) {
+    return {.applied = false, .target_missing = false};
+  }
+
+  size_t final_dst = 0u;
+  if (src == dst) {
+    final_dst = std::min(dst_index, src_size - 1u);
+    if (final_dst == src_index) return {.applied = false, .target_missing = false};
+  } else {
+    const uint16_t cap = ContainerEditSession::resolveContainerCapacity(*dst, item_store);
+    const size_t dst_size = std::as_const(*dst).getContainerItems().size();
+    if (dst_size >= cap) return {.applied = false, .target_missing = false};
+    final_dst = std::min(dst_index, dst_size);
+  }
+
+  return commitSingleTile(
+      map, history, nullptr, *tile, pos, "Move container item", ActionType::Properties, [&] {
+        auto &src_children = src->getContainerItems();
+        auto moved = std::move(src_children[src_index]);
+        src_children.erase(src_children.begin() + static_cast<std::ptrdiff_t>(src_index));
+        auto &dst_children = dst->getContainerItems();
+        dst_children.insert(dst_children.begin() + static_cast<std::ptrdiff_t>(final_dst),
+                            std::move(moved));
+        return true;
+      });
+}
+
+PropertyApplyResult applyContainerSessionCommit(
+    Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
+    const ContainerEditSession &session) {
+  if (!session.isOpen() || session.getRootInstanceId() == 0u) {
+    return {.applied = false, .target_missing = true};
+  }
+  const Domain::Position &pos = session.getTilePosition();
+  Domain::Tile *tile = map.getTile(pos);
+  Domain::Item *live_root =
+      tile ? PropertyPlanner::findItemByInstanceIdMutable(*tile, session.getRootInstanceId())
+           : nullptr;
+  if (!tile || !live_root) return {.applied = false, .target_missing = true};
+  if (!session.hasChanges(map)) return {.applied = false, .target_missing = false};
+
+  auto cloned_root = session.cloneWorkingRootPreservingIds();
+  if (!cloned_root) return {.applied = false, .target_missing = true};
+
+  return commitSingleTile(
+      map, history, nullptr, *tile, pos, "Edit container properties", ActionType::Properties, [&] {
+        std::vector<std::unique_ptr<Domain::Item>> new_children;
+        if (cloned_root->isContainer()) {
+          new_children = std::move(cloned_root->getContainerItems());
+          cloned_root->clearContainerItems();
+        }
+        const uint64_t saved_root_id = live_root->getInstanceId();
+        *live_root = *cloned_root;
+        live_root->setInstanceId(saved_root_id);
+        for (auto &child : new_children) {
+          if (child) tile->addContainerItem(*live_root, std::move(child));
+        }
+        return true;
+      });
+}
+
+// === Session-View Overloads ===
+
+PropertyApplyResult applyItemEdit(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                  const ItemPropertyPlan &plan) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return applyItemEdit(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan);
+  });
+}
+
+PropertyApplyResult applyCreatureEdit(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                      const CreaturePropertyPlan &plan) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return applyCreatureEdit(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan);
+  });
+}
+
+PropertyApplyResult applySpawnEdit(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                   const SpawnPropertyPlan &plan) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return applySpawnEdit(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan);
+  });
+}
+
+PropertyApplyResult addContainerItem(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                     const Domain::Position &pos, uint64_t container_id,
+                                     uint16_t server_id, std::optional<size_t> insert_index) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return addContainerItem(m, &hist.getHistoryManager(), pos, container_id, server_id,
+                            getItemStore(doc), insert_index);
+  });
+}
+
+PropertyApplyResult removeContainerItem(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                        const Domain::Position &pos, uint64_t container_id,
+                                        size_t child_index) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return removeContainerItem(m, &hist.getHistoryManager(), pos, container_id, child_index);
+  });
+}
+
+PropertyApplyResult moveContainerItem(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
+                                      const Domain::Position &pos, uint64_t src_container_id,
+                                      size_t src_index, uint64_t dst_container_id,
+                                      size_t dst_index) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return moveContainerItem(m, &hist.getHistoryManager(), pos, src_container_id, src_index,
+                             dst_container_id, dst_index, getItemStore(doc));
+  });
+}
+
+PropertyApplyResult applyContainerSessionCommit(Core::IMapDocumentView &doc,
+                                                Core::ISessionHistoryView &hist,
+                                                const ContainerEditSession &session) {
+  return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
+    return applyContainerSessionCommit(m, &hist.getHistoryManager(), session);
+  });
+}
+
+} // namespace MapEditor::Services::Properties::PropertyApplier

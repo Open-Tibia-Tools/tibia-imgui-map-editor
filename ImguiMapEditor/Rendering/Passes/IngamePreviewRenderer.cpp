@@ -73,6 +73,7 @@ IngamePreviewRenderer::IngamePreviewRenderer(
                                  &preview_item_renderer_),
       floor_calculator_(std::make_unique<FloorVisibilityCalculator>(client_data)),
       start_time_(std::chrono::steady_clock::now()) {
+  preview_item_renderer_.setCreatureRenderer(&preview_creature_renderer_);
   missing_sprites_.reserve(Config::Performance::MISSING_SPRITES_RESERVE);
   border_items_.reserve(16);
   bottom_items_.reserve(16);

@@ -107,6 +107,7 @@ void IngamePreviewRenderer::renderFloorTiles(
   const int z_shift = fc.cam_z - fc.z;
   const bool check_opened = !state.player.opened_preview_tiles.empty();
   const TileColor white(1.0f, 1.0f, 1.0f);
+  preview_item_renderer_.setAnimatePodiumOutfits(anim_creatures);
 
   floor_lights_.clear();
   floor_shade_resets_.clear();

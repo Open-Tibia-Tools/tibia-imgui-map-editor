@@ -63,6 +63,19 @@ public:
                      std::vector<uint32_t>& missing_sprites,
                      bool snap_coords = true);
 
+    /**
+     * Queue a standing outfit (and optional mount) using CreatureAnimation::resolveStandingFrame.
+     * Silently skips if outfit data is missing (no invalid-creature placeholder).
+     */
+    void queueStandingOutfit(const Domain::Outfit& outfit, uint8_t direction,
+                             float screen_x, float screen_y, float size,
+                             const TileColor& color, float alpha,
+                             float elevation_offset,
+                             const AnimationTicks& anim_ticks,
+                             bool animate_outfit,
+                             std::vector<uint32_t>& missing_sprites,
+                             bool snap_coords = true);
+
 private:
     void queueResolvedOutfit(const Domain::Outfit& outfit,
                              const IO::ClientItem* outfit_data,

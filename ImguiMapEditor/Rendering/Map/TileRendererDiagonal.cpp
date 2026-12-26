@@ -90,6 +90,7 @@ void TileRenderer::queueChunk(
   const bool animate_creatures =
       !is_lod_active_ && view_settings_->animate_creatures &&
       current_zoom_ >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;
+  item_renderer_.setAnimatePodiumOutfits(animate_creatures);
 
   constexpr int kSize = Domain::Chunk::SIZE;
   constexpr int kNumDiagonals = kSize + kSize - 1;
