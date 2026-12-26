@@ -94,6 +94,7 @@ public:
   getItemCapabilities() const noexcept {
     return caps_;
   }
+  [[nodiscard]] bool showsNpcRadius() const noexcept;
 
   // Typed DTO snapshot accessors and commit entry point
   [[nodiscard]] Services::Map::ItemPropertyEdit getItemEditValues() const;
@@ -113,7 +114,6 @@ private:
   [[nodiscard]] static ActiveTarget
   resolveActiveTarget(const Context &ctx) noexcept;
   [[nodiscard]] const Domain::Item *activeItem() const noexcept;
-  [[nodiscard]] const Domain::Spawn *activeSpawn() const noexcept;
   void clearActiveTarget() noexcept;
 
   [[nodiscard]] PanelType detectPanelType() const noexcept;

@@ -234,8 +234,9 @@ inline void testSpawnCreatureAbaAndExternalSync() {
                     .tile_pos = pos,
                     .map = &map,
                     .history = &history});
-  require(panel.getCurrentPanelType() == PanelType::Spawn,
-          "Spawn context must select PanelType::Spawn");
+  require(panel.getCurrentPanelType() == PanelType::Spawn &&
+              panel.showsNpcRadius(),
+          "Split-spawn context must select PanelType::Spawn and show NPC Radius");
   panel.setSpawnEditValues({.radius = 999, .npc_radius = 5});
   TestHarness::runImGuiFrame([&] { panel.render(); });
   require(panel.consumeApplied() &&

@@ -7,6 +7,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Map/EntityPropertyService.h"
@@ -14,6 +15,7 @@
 #include "UI/Dialogs/Properties/CreaturePropertiesDialog.h"
 #include "UI/Dialogs/Properties/ItemPropertiesDialog.h"
 #include "UI/Dialogs/Properties/SpawnPropertiesDialog.h"
+#include "UI/Widgets/Properties/PropertyPanelRenderer.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -39,6 +41,8 @@ inline void testCreatureAndSpawnPropertiesDialogs() {
 
   ChunkedMap map;
   map.createNew(16, 16, 1098);
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
 
   // 1) CreaturePropertiesDialog: real valid-value edit, cancel, no-op, undo/redo, ABA close.
@@ -132,7 +136,7 @@ inline void testCreatureAndSpawnPropertiesDialogs() {
         .position = sPos,
         .initial_radius = s->radius,
         .initial_npc_radius = s->npc_radius,
-        .show_npc_radius = true,
+        .show_npc_radius = map.getFormatProfile().usesSplitSpawns(),
         .on_apply =
             [&map, &history, sPos, id](const SpawnPropertyEdit &edit) {
               return EntityPropertyService::applySpawnProperties(
@@ -146,6 +150,8 @@ inline void testCreatureAndSpawnPropertiesDialogs() {
   };
 
   openSpawnDlg(sTile->getSpawn()->getInstanceId());
+  requireCheck(sDlg.showsNpcRadius(),
+               "Split-spawn map must show NPC Radius in SpawnPropertiesDialog");
   sDlg.setEditValues({.radius = 7, .npc_radius = 5});
   const auto sVals = sDlg.getEditValues();
   requireCheck(sVals.radius == 7 && sVals.npc_radius == std::optional<int32_t>(5),
@@ -254,6 +260,8 @@ inline void testItemPropertiesDialogLifecycleAndContainerRemoval() {
 
   ChunkedMap map;
   map.createNew(16, 16, 1098);
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
 
   ItemType bagType{};
@@ -356,8 +364,133 @@ inline void testItemPropertiesDialogLifecycleAndContainerRemoval() {
       "ItemPropertiesDialog::render() must auto-close when target item is removed");
 }
 
+inline void testUnifiedSpawnPropertiesUiHidesNpcRadiusAndShrinks() {
+  using namespace MapEditor;
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::Services::Map;
+  using namespace MapEditor::UI::Properties;
+
+  TestHarness::ScopedHeadlessImGui imgui;
+
+  ChunkedMap map;
+  map.createNew(16, 16, 1098);
+  requireCheck(!map.getFormatProfile().usesSplitSpawns(),
+               "Default 10.98 test map must use Unified spawn mode");
+
+  // 1) SpawnPropertiesDialog on unified <spawns> (radius=5, npc_radius=5).
+  {
+    History::HistoryManager history;
+    const Position pos{5, 5, 7};
+    auto *tile = map.getOrCreateTile(pos);
+    tile->setSpawn(std::make_unique<Spawn>(
+        pos, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
+    const uint64_t spawnId = tile->getSpawn()->getInstanceId();
+
+    UI::SpawnPropertiesDialog dlg;
+    const Spawn *s = tile->getSpawn();
+    dlg.open(UI::SpawnPropertiesDialog::OpenArgs{
+        .position = pos,
+        .initial_radius = s->radius,
+        .initial_npc_radius = s->npc_radius,
+        .show_npc_radius = map.getFormatProfile().usesSplitSpawns(),
+        .has_monsters = s->hasMonsters(),
+        .has_npcs = s->hasNpcs(),
+        .on_apply =
+            [&map, &history, pos, spawnId](const SpawnPropertyEdit &edit) {
+              return EntityPropertyService::applySpawnProperties(
+                  map, &history, pos, spawnId, edit);
+            },
+        .is_target_alive =
+            [&map, pos, spawnId]() {
+              return EntityPropertyService::isSpawnAlive(&map, pos, spawnId);
+            },
+    });
+
+    requireCheck(!dlg.showsNpcRadius() &&
+                     !dlg.getEditValues().npc_radius.has_value() &&
+                     dlg.getEditValues().radius == 5,
+                 "Unified SpawnPropertiesDialog must hide NPC Radius even when npc_radius > 0");
+    TestHarness::runImGuiFrame([&] { dlg.render(); });
+    requireCheck(dlg.isOpen(),
+                 "Unified SpawnPropertiesDialog must render cleanly and stay open");
+
+    // Clicking OK unchanged at radius 5 is a no-op with zero undo entry.
+    requireCheck(!dlg.onSave() && !history.canUndo() &&
+                     tile->getSpawn()->radius == 5 &&
+                     tile->getSpawn()->npc_radius == 5,
+                 "Unchanged unified SpawnPropertiesDialog onSave() must be no-op");
+
+    // Shrinking Radius 5 -> 3 normalizes npc_radius to 0, with full undo/redo.
+    dlg.setEditValues({.radius = 3, .npc_radius = 5});
+    requireCheck(!dlg.getEditValues().npc_radius.has_value() &&
+                     dlg.getEditValues().radius == 3,
+                 "Unified SpawnPropertiesDialog must keep npc_radius nullopt");
+    requireCheck(dlg.onSave() && tile->getSpawn()->radius == 3 &&
+                     tile->getSpawn()->npc_radius == 0,
+                 "Unified SpawnPropertiesDialog shrink 5->3 must set radius=3, npc_radius=0");
+    requireCheck(!dlg.onSave(),
+                 "Second unchanged SpawnPropertiesDialog onSave() must be no-op");
+    requireCheck(!history.undo(&map, nullptr).empty() &&
+                     tile->getSpawn()->radius == 5 &&
+                     tile->getSpawn()->npc_radius == 5,
+                 "Undo unified SpawnPropertiesDialog shrink must restore (5, 5)");
+    requireCheck(!history.redo(&map, nullptr).empty() &&
+                     tile->getSpawn()->radius == 3 &&
+                     tile->getSpawn()->npc_radius == 0,
+                 "Redo unified SpawnPropertiesDialog shrink must re-apply (3, 0)");
+  }
+
+  // 2) PropertyPanelRenderer on unified <spawns> (radius=5, npc_radius=5).
+  {
+    History::HistoryManager history;
+    const Position pos{6, 6, 7};
+    auto *tile = map.getOrCreateTile(pos);
+    tile->setSpawn(std::make_unique<Spawn>(
+        pos, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
+
+    PropertyPanelRenderer panel;
+    panel.setContext({.spawn = tile->getSpawn(),
+                      .tile_pos = pos,
+                      .map = &map,
+                      .history = &history});
+    requireCheck(panel.getCurrentPanelType() == PanelType::Spawn &&
+                     !panel.showsNpcRadius() &&
+                     !panel.getSpawnEditValues().npc_radius.has_value() &&
+                     panel.getSpawnEditValues().radius == 5,
+                 "Unified PropertyPanelRenderer must hide NPC Radius even when npc_radius > 0");
+    TestHarness::runImGuiFrame([&] { panel.render(); });
+    requireCheck(!panel.consumeApplied() && !history.canUndo(),
+                 "Initial unified PropertyPanelRenderer render must not mutate or push undo");
+
+    // Unchanged apply at radius 5 is a no-op with zero undo push.
+    panel.setSpawnEditValues({.radius = 5, .npc_radius = 5});
+    requireCheck(!panel.getSpawnEditValues().npc_radius.has_value(),
+                 "Unified PropertyPanelRenderer must keep npc_radius nullopt");
+    requireCheck(!panel.applyPendingChanges() && !history.canUndo() &&
+                     tile->getSpawn()->radius == 5 &&
+                     tile->getSpawn()->npc_radius == 5,
+                 "Unchanged unified PropertyPanelRenderer apply must be no-op");
+
+    // Shrinking Radius 5 -> 3 normalizes npc_radius to 0, with full undo/redo.
+    panel.setSpawnEditValues({.radius = 3});
+    TestHarness::runImGuiFrame([&] { panel.render(); });
+    requireCheck(panel.consumeApplied() && tile->getSpawn()->radius == 3 &&
+                     tile->getSpawn()->npc_radius == 0,
+                 "Unified PropertyPanelRenderer shrink 5->3 must set radius=3, npc_radius=0");
+    requireCheck(!history.undo(&map, nullptr).empty() &&
+                     tile->getSpawn()->radius == 5 &&
+                     tile->getSpawn()->npc_radius == 5,
+                 "Undo unified PropertyPanelRenderer shrink must restore (5, 5)");
+    requireCheck(!history.redo(&map, nullptr).empty() &&
+                     tile->getSpawn()->radius == 3 &&
+                     tile->getSpawn()->npc_radius == 0,
+                 "Redo unified PropertyPanelRenderer shrink must re-apply (3, 0)");
+  }
+}
+
 inline void runAll() {
   testCreatureAndSpawnPropertiesDialogs();
+  testUnifiedSpawnPropertiesUiHidesNpcRadiusAndShrinks();
   testItemPropertiesDialogLifecycleAndContainerRemoval();
 }
 

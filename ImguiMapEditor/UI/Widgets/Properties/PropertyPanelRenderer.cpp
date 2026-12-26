@@ -69,9 +69,8 @@ const Domain::Item *PropertyPanelRenderer::activeItem() const noexcept {
   return ptr ? *ptr : nullptr;
 }
 
-const Domain::Spawn *PropertyPanelRenderer::activeSpawn() const noexcept {
-  const auto *ptr = std::get_if<const Domain::Spawn *>(&target_);
-  return ptr ? *ptr : nullptr;
+bool PropertyPanelRenderer::showsNpcRadius() const noexcept {
+  return map_ != nullptr && map_->getFormatProfile().usesSplitSpawns();
 }
 
 void PropertyPanelRenderer::clearActiveTarget() noexcept {
@@ -218,7 +217,7 @@ void PropertyPanelRenderer::loadValuesFromContext() {
           },
           [this](const Domain::Spawn *spawn) {
             edit_.spawn_radius = spawn->radius;
-            edit_.spawn_npc_radius = spawn->npc_radius;
+            edit_.spawn_npc_radius = showsNpcRadius() ? spawn->npc_radius : 0;
           },
       },
       target_);
@@ -300,14 +299,10 @@ void PropertyPanelRenderer::setItemEditValues(
 
 Services::Map::SpawnPropertyEdit
 PropertyPanelRenderer::getSpawnEditValues() const {
-  const Domain::Spawn *spawn = activeSpawn();
-  const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
-                        (spawn && spawn->npc_radius > 0) ||
-                        edit_.spawn_npc_radius > 0;
   return Services::Map::SpawnPropertyEdit{
       .radius = std::clamp(edit_.spawn_radius, Config::Spawn::MIN_RADIUS,
                            Config::Spawn::MAX_RADIUS),
-      .npc_radius = show_npc
+      .npc_radius = showsNpcRadius()
                         ? std::optional<int32_t>{std::clamp(
                               edit_.spawn_npc_radius, 0,
                               Config::Spawn::MAX_RADIUS)}
@@ -319,7 +314,7 @@ void PropertyPanelRenderer::setSpawnEditValues(
     const Services::Map::SpawnPropertyEdit &edit) {
   edit_.spawn_radius = std::clamp(edit.radius, Config::Spawn::MIN_RADIUS,
                                   Config::Spawn::MAX_RADIUS);
-  if (edit.npc_radius.has_value()) {
+  if (showsNpcRadius() && edit.npc_radius.has_value()) {
     edit_.spawn_npc_radius =
         std::clamp(*edit.npc_radius, 0, Config::Spawn::MAX_RADIUS);
   }
@@ -646,9 +641,7 @@ void PropertyPanelRenderer::renderSpawnSection(const Domain::Spawn &spawn) {
   ImGui::Separator();
   dirty_ |= PropertyWidgets::inputSpawnRadius(edit_.spawn_radius,
                                               Config::Spawn::MAX_RADIUS);
-  const bool show_npc = (map_ && map_->getFormatProfile().usesSplitSpawns()) ||
-                        spawn.npc_radius > 0;
-  if (show_npc) {
+  if (showsNpcRadius()) {
     dirty_ |= ImGui::SliderInt("NPC Radius", &edit_.spawn_npc_radius, 0,
                                Config::Spawn::MAX_RADIUS);
     if (ImGui::IsItemHovered()) {

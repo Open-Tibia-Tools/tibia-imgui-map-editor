@@ -38,6 +38,9 @@ public:
 
   void setEditValues(const Services::Map::SpawnPropertyEdit &edit) noexcept;
   [[nodiscard]] Services::Map::SpawnPropertyEdit getEditValues() const noexcept;
+  [[nodiscard]] bool showsNpcRadius() const noexcept {
+    return show_npc_radius_;
+  }
 
   // BasePropertiesDialog implementation
   void renderContent() override;

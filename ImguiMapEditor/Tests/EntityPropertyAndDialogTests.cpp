@@ -162,7 +162,7 @@ void testEntityPropertyServiceSpawnAndAba() {
               tile->getSpawn()->npc_radius == 4,
           "applySpawnProperties with nullopt npc_radius must preserve npc_radius on split maps");
 
-  // Unified map clears stale npc_radius when npc_radius is nullopt so shrink takes effect.
+  // Unified map clears stale npc_radius regardless of edit.npc_radius so shrink takes effect.
   {
     ChunkedMap unifiedMap;
     unifiedMap.createNew(16, 16, 1098);
@@ -178,17 +178,28 @@ void testEntityPropertyServiceSpawnAndAba() {
     require(!uNoOp.applied && !uNoOp.target_missing && !unifiedHistory.canUndo() &&
                 uTile->getSpawn()->radius == 5 && uTile->getSpawn()->npc_radius == 5,
             "Unchanged unified spawn edit must be a no-op without pushing undo");
+    const auto uNoOpStaleNpc = EntityPropertyService::applySpawnProperties(
+        unifiedMap, &unifiedHistory, uPos, uId,
+        {.radius = 5, .npc_radius = 5});
+    require(!uNoOpStaleNpc.applied && !uNoOpStaleNpc.target_missing &&
+                !unifiedHistory.canUndo() &&
+                uTile->getSpawn()->radius == 5 && uTile->getSpawn()->npc_radius == 5,
+            "Unchanged unified spawn edit with stale npc_radius must remain a no-op");
     const auto shrunk = EntityPropertyService::applySpawnProperties(
         unifiedMap, &unifiedHistory, uPos, uId,
-        {.radius = 3, .npc_radius = std::nullopt});
+        {.radius = 3, .npc_radius = 5});
     require(shrunk.applied && !shrunk.target_missing &&
                 uTile->getSpawn()->radius == 3 &&
                 uTile->getSpawn()->npc_radius == 0,
-            "Unified map spawn shrink must clear stale npc_radius to 0");
+            "Unified map spawn shrink must normalize npc_radius to 0");
     require(!unifiedHistory.undo(&unifiedMap, nullptr).empty() &&
                 uTile->getSpawn()->radius == 5 &&
                 uTile->getSpawn()->npc_radius == 5,
             "Undo unified spawn shrink must restore prior radius and npc_radius");
+    require(!unifiedHistory.redo(&unifiedMap, nullptr).empty() &&
+                uTile->getSpawn()->radius == 3 &&
+                uTile->getSpawn()->npc_radius == 0,
+            "Redo unified spawn shrink must re-apply radius 3 and npc_radius 0");
   }
 
   // ABA safety: deleting and recreating a spawn invalidates stale instance_id.

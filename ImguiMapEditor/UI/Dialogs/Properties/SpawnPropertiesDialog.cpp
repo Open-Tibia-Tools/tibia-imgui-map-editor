@@ -13,14 +13,14 @@ void SpawnPropertiesDialog::open(OpenArgs args) {
   on_apply_ = std::move(args.on_apply);
   is_target_alive_ = std::move(args.is_target_alive);
   save_callback_ = std::move(args.on_saved);
-  show_npc_radius_ = args.show_npc_radius || args.initial_npc_radius > 0;
+  show_npc_radius_ = args.show_npc_radius;
   has_monsters_ = args.has_monsters;
   has_npcs_ = args.has_npcs;
   is_open_ = true;
 
   radius_ = std::clamp(static_cast<int>(args.initial_radius),
                        Config::Spawn::MIN_RADIUS, Config::Spawn::MAX_RADIUS);
-  npc_radius_ = args.initial_npc_radius > 0
+  npc_radius_ = (show_npc_radius_ && args.initial_npc_radius > 0)
                     ? std::clamp(static_cast<int>(args.initial_npc_radius),
                                  Config::Spawn::MIN_RADIUS,
                                  Config::Spawn::MAX_RADIUS)
@@ -31,7 +31,7 @@ void SpawnPropertiesDialog::setEditValues(
     const Services::Map::SpawnPropertyEdit &edit) noexcept {
   radius_ = std::clamp(static_cast<int>(edit.radius), Config::Spawn::MIN_RADIUS,
                        Config::Spawn::MAX_RADIUS);
-  if (edit.npc_radius.has_value()) {
+  if (show_npc_radius_ && edit.npc_radius.has_value()) {
     npc_radius_ = std::clamp(static_cast<int>(*edit.npc_radius), 0,
                              Config::Spawn::MAX_RADIUS);
   }

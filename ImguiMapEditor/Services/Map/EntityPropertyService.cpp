@@ -355,9 +355,11 @@ EntityPropertyUpdateResult applySpawnProperties(
   const int32_t next_radius = std::clamp(edit.radius, Config::Spawn::MIN_RADIUS,
                                          Config::Spawn::MAX_RADIUS);
   const int32_t next_npc_radius =
-      edit.npc_radius.has_value()
-          ? std::clamp(*edit.npc_radius, 0, Config::Spawn::MAX_RADIUS)
-          : (uses_split ? spawn->npc_radius : 0);
+      uses_split ? (edit.npc_radius.has_value()
+                        ? std::clamp(*edit.npc_radius, 0,
+                                     Config::Spawn::MAX_RADIUS)
+                        : spawn->npc_radius)
+                 : 0;
 
   if (spawn->radius == next_radius &&
       (uses_split ? spawn->npc_radius == next_npc_radius

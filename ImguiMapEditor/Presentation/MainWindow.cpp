@@ -196,13 +196,12 @@ void MainWindow::openSpawnPropertiesDialog(Domain::Spawn *spawn,
   if (spawn_id == 0) {
     return;
   }
-  const bool show_npc_radius =
-      map->getFormatProfile().usesSplitSpawns() || spawn->npc_radius > 0;
+  const bool show_npc_radius = map->getFormatProfile().usesSplitSpawns();
 
   spawn_properties_dialog_.open(UI::SpawnPropertiesDialog::OpenArgs{
       .position = pos,
       .initial_radius = spawn->radius,
-      .initial_npc_radius = spawn->npc_radius,
+      .initial_npc_radius = show_npc_radius ? spawn->npc_radius : 0,
       .show_npc_radius = show_npc_radius,
       .has_monsters = spawn->hasMonsters(),
       .has_npcs = spawn->hasNpcs(),
