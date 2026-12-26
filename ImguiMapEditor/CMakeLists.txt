@@ -182,6 +182,7 @@ set(RENDERING_SOURCES
     Rendering/Map/TileRendererDiagonal.cpp
     Rendering/Tile/ChunkSpriteCache.cpp
     Rendering/Frame/RenderState.cpp
+    Rendering/Passes/FloorFadeCompositor.cpp
     Rendering/Passes/IngameFloorFade.cpp
     Rendering/Passes/IngamePreviewRenderer.cpp
     Rendering/Passes/IngamePreviewTilePass.cpp
@@ -318,6 +319,7 @@ set(SERVICES_SOURCES
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
+    Services/GamePreview/PreviewItemResolver.cpp
     Services/GamePreview/TileTraversalRules.cpp
     Services/GamePreview/TileRmbActions.cpp
     Services/GamePreview/PreviewPathfinder.cpp

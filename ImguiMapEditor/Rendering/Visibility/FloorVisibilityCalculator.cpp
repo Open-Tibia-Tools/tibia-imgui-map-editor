@@ -1,5 +1,5 @@
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
-#include "Services/GamePreview/TileTraversalRules.h"
+#include "Services/GamePreview/PreviewItemResolver.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -41,8 +41,8 @@ enum class ClientStackPriority : int {
     const std::unordered_set<uint64_t>* opened_preview_tiles,
     int x, int y, int z) noexcept {
     if (!opened_preview_tiles || opened_preview_tiles->empty()) return false;
-    return opened_preview_tiles->contains(Services::GamePreview::packTilePos(
-        Domain::Position{x, y, static_cast<int16_t>(z)}));
+    return opened_preview_tiles->contains(
+        Domain::Position{x, y, static_cast<int16_t>(z)}.pack());
 }
 
 } // namespace
@@ -90,7 +90,7 @@ bool FloorVisibilityCalculator::isTileFullGround(const Domain::Tile* tile) const
 }
 
 bool FloorVisibilityCalculator::tileLimitsFloorsView(
-    const Domain::Tile* tile, bool is_free_view, bool tile_opened) const
+    const Domain::Tile* tile, FloorViewMode view_mode, bool tile_opened) const
 {
     if (!tile) return false;
 
@@ -102,7 +102,7 @@ bool FloorVisibilityCalculator::tileLimitsFloorsView(
         return false;
     }
 
-    if (is_free_view) {
+    if (view_mode == FloorViewMode::FreeView) {
         return first.type->isGround() || isClientOnBottom(first.type);
     }
     return first.type->isGround() ||
@@ -202,20 +202,18 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
     const Domain::ChunkedMap& map,
     int camera_x, int camera_y, int camera_z) const
 {
-    return calcFirstVisibleFloor(map, camera_x, camera_y, camera_z, true, -1, nullptr);
+    return calcFirstVisibleFloor(map, camera_x, camera_y, camera_z, FloorVisibilityOptions{});
 }
 
 int FloorVisibilityCalculator::calcFirstVisibleFloor(
     const Domain::ChunkedMap& map,
     int camera_x, int camera_y, int camera_z,
-    bool check_limits_floors_view,
-    int locked_floor,
-    const std::unordered_set<uint64_t>* opened_preview_tiles) const
+    const FloorVisibilityOptions& options) const
 {
     using FC = FloorConstants;
 
-    if (locked_floor >= 0) {
-        return std::clamp(locked_floor, 0, static_cast<int>(FC::MAX_Z));
+    if (options.locked_floor.has_value()) {
+        return std::clamp(*options.locked_floor, 0, static_cast<int>(FC::MAX_Z));
     }
 
     const int cz = std::clamp(camera_z, 0, static_cast<int>(FC::MAX_Z));
@@ -227,12 +225,12 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
     }
 
     // Check 3x3 area around camera matching OTClient MapView::calcFirstVisibleFloor
-    for (int ix = -1; check_limits_floors_view && ix <= 1 && first_floor < cz; ++ix) {
-        for (int iy = -1; check_limits_floors_view && iy <= 1 && first_floor < cz; ++iy) {
+    for (int ix = -1; options.check_limits_floors_view && ix <= 1 && first_floor < cz; ++ix) {
+        for (int iy = -1; options.check_limits_floors_view && iy <= 1 && first_floor < cz; ++iy) {
             const int pos_x = camera_x + ix;
             const int pos_y = camera_y + iy;
             const bool is_look_possible =
-                isLookPossible(map, pos_x, pos_y, cz, opened_preview_tiles);
+                isLookPossible(map, pos_x, pos_y, cz, options.opened_preview_tiles);
 
             // Process center tile OR cardinal neighbors where we can look through
             if ((ix == 0 && iy == 0) || ((std::abs(ix) != std::abs(iy)) && is_look_possible)) {
@@ -250,8 +248,11 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
 
                     if (const Domain::Tile* upper_tile = map.getTile(pos_x, pos_y, upper_z)) {
                         const bool upper_opened =
-                            isTileOpenedAt(opened_preview_tiles, pos_x, pos_y, upper_z);
-                        if (tileLimitsFloorsView(upper_tile, !is_look_possible, upper_opened)) {
+                            isTileOpenedAt(options.opened_preview_tiles, pos_x, pos_y, upper_z);
+                        const FloorViewMode upper_mode = is_look_possible
+                            ? FloorViewMode::PhysicallyAbove
+                            : FloorViewMode::FreeView;
+                        if (tileLimitsFloorsView(upper_tile, upper_mode, upper_opened)) {
                             first_floor = upper_z + 1;
                             break;
                         }
@@ -259,8 +260,11 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
 
                     if (const Domain::Tile* covered_tile = map.getTile(covered_x, covered_y, upper_z)) {
                         const bool covered_opened =
-                            isTileOpenedAt(opened_preview_tiles, covered_x, covered_y, upper_z);
-                        if (tileLimitsFloorsView(covered_tile, is_look_possible, covered_opened)) {
+                            isTileOpenedAt(options.opened_preview_tiles, covered_x, covered_y, upper_z);
+                        const FloorViewMode covered_mode = is_look_possible
+                            ? FloorViewMode::FreeView
+                            : FloorViewMode::PhysicallyAbove;
+                        if (tileLimitsFloorsView(covered_tile, covered_mode, covered_opened)) {
                             first_floor = upper_z + 1;
                             break;
                         }
@@ -273,19 +277,16 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
     return std::clamp(first_floor, 0, static_cast<int>(FC::MAX_Z));
 }
 
-int FloorVisibilityCalculator::calcLastVisibleFloor(int camera_z) const {
-    return calcLastVisibleFloor(camera_z, -1);
-}
-
-int FloorVisibilityCalculator::calcLastVisibleFloor(int camera_z, int locked_floor) const {
+int FloorVisibilityCalculator::calcLastVisibleFloor(
+    int camera_z, std::optional<int> locked_floor) const {
     using FC = FloorConstants;
 
     int z = (camera_z > FC::SEA_FLOOR)
                 ? (camera_z + FC::AWARE_UNDERGROUND_FLOOR_RANGE)
                 : static_cast<int>(FC::SEA_FLOOR);
 
-    if (locked_floor >= 0) {
-        z = std::max(locked_floor, z);
+    if (locked_floor.has_value()) {
+        z = std::max(*locked_floor, z);
     }
 
     return std::clamp(z, 0, static_cast<int>(FC::MAX_Z));

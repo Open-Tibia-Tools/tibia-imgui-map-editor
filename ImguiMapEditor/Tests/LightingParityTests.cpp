@@ -241,10 +241,17 @@ void testFloorVisibilityCalculator() {
   auto *mixed_tile = first_thing_map.getOrCreateTile(10, 10, 6);
   mixed_tile->addItem(makeItem(window));       // non-blocking AlwaysOnBottom as firstThing
   mixed_tile->addItem(makeItem(bottom_block)); // blocking item behind firstThing
-  require(!calc.tileLimitsFloorsView(mixed_tile, false),
+  require(!calc.tileLimitsFloorsView(mixed_tile, Rendering::FloorViewMode::PhysicallyAbove),
           "tileLimitsFloorsView must inspect only firstThing (window first -> false)");
-  require(calc.tileLimitsFloorsView(mixed_tile, true),
+  require(calc.tileLimitsFloorsView(mixed_tile, Rendering::FloorViewMode::FreeView),
           "Free-view tileLimitsFloorsView returns true when firstThing is AlwaysOnBottom");
+
+  // Locked floor override via std::optional<int>
+  require(calc.calcFirstVisibleFloor(map, 10, 10, 7,
+                                     Rendering::FloorVisibilityOptions{.locked_floor = 5}) == 5,
+          "Explicit locked_floor option must override automatic visibility");
+  require(calc.calcLastVisibleFloor(7, 9) == 9,
+          "Explicit locked_floor on calcLastVisibleFloor must extend deeper");
 
   // Underground unclipped floor range stays within [max(cam_z - 2, 8), cam_z]
   require(calc.calcFirstVisibleFloor(map, 10, 10, 12) == 10,
@@ -293,7 +300,8 @@ void testFloorVisibilityCalculator() {
   Domain::ChunkedMap border_map;
   border_map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &ground);
   border_map.getOrCreateTile(11, 11, 6)->addItem(makeItem(ground_border));
-  require(!calc.tileLimitsFloorsView(border_map.getTile(11, 11, 6), true),
+  require(!calc.tileLimitsFloorsView(border_map.getTile(11, 11, 6),
+                                     Rendering::FloorViewMode::FreeView),
           "GroundBorder (order 1) must not limit floor view in free view");
   require(calc.calcFirstVisibleFloor(border_map, 10, 10, 7) == 0,
           "Roof overhang GroundBorder alone must not hide floor 6");
@@ -305,13 +313,15 @@ void testFloorVisibilityCalculator() {
   auto *common_then_wall = otbm_order_map.getOrCreateTile(10, 10, 6);
   common_then_wall->addItemDirect(makeItem(common_lamp));
   common_then_wall->addItemDirect(makeItem(on_bottom_wall));
-  require(calc.tileLimitsFloorsView(common_then_wall, false),
+  require(calc.tileLimitsFloorsView(common_then_wall,
+                                    Rendering::FloorViewMode::PhysicallyAbove),
           "Unsorted OTBM tile [Common, OnBottomWall] must resolve wall as firstThing");
 
   auto *wall_then_border = otbm_order_map.getOrCreateTile(12, 12, 6);
   wall_then_border->addItemDirect(makeItem(on_bottom_wall));
   wall_then_border->addItemDirect(makeItem(ground_border));
-  require(!calc.tileLimitsFloorsView(wall_then_border, true),
+  require(!calc.tileLimitsFloorsView(wall_then_border,
+                                     Rendering::FloorViewMode::FreeView),
           "Unsorted OTBM tile [OnBottomWall, GroundBorder] must resolve GroundBorder (prio 1) as firstThing");
 
   Domain::ItemType on_top_arch;
@@ -321,7 +331,8 @@ void testFloorVisibilityCalculator() {
   auto *top_then_wall = otbm_order_map.getOrCreateTile(13, 13, 6);
   top_then_wall->addItemDirect(makeItem(on_top_arch));
   top_then_wall->addItemDirect(makeItem(on_bottom_wall));
-  require(calc.tileLimitsFloorsView(top_then_wall, false),
+  require(calc.tileLimitsFloorsView(top_then_wall,
+                                    Rendering::FloorViewMode::PhysicallyAbove),
           "Unsorted OTBM tile [OnTop (order 3), OnBottomWall (order 2)] must resolve wall as firstThing");
 
   // Opened preview doors update isLookPossible & calcFirstVisibleFloor without mutating map.
@@ -349,12 +360,13 @@ void testFloorVisibilityCalculator() {
 
   Rendering::FloorVisibilityCalculator door_calc(&door_cd);
   std::unordered_set<uint64_t> opened_tiles;
-  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 0,
+  const Rendering::FloorVisibilityOptions opened_opts{.opened_preview_tiles = &opened_tiles};
+  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 0,
           "Standing south of closed door must keep roof visible");
   opened_tiles.insert(Domain::Position{10, 10, 7}.pack());
   require(door_calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
           "Opened preview door must make doorway look-possible");
-  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 7,
+  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 7,
           "Standing south of opened preview door must reveal interior / hide roof");
 
   // Unpaired-door fallback (client_data == nullptr) must still invert projectile blocking.
@@ -362,7 +374,7 @@ void testFloorVisibilityCalculator() {
           "Closed door without opened_preview_tiles must block look");
   require(calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
           "Unpaired opened door fallback must make doorway look-possible");
-  require(calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 7,
+  require(calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 7,
           "Unpaired opened door fallback must reveal interior / hide roof");
 
   // isLookPossible on open cardinal vs blocked diagonal

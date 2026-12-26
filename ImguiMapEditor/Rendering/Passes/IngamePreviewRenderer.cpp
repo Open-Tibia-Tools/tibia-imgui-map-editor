@@ -1,12 +1,12 @@
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 
 #include "Core/Config.h"
-#include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/CreatureHudMetadata.h"
 #include "Services/LightingPolicy.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glad/glad.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -18,29 +18,6 @@ namespace {
 constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr int kSpriteOverflowPadTiles = 2;
 constexpr int64_t kDefaultFadeDurationMs = 500;
-
-constexpr const char *kFadeVert = R"(
-#version 330 core
-layout(location = 0) in vec2 aPos;
-layout(location = 1) in vec2 aUV;
-out vec2 vUV;
-void main() {
-  gl_Position = vec4(aPos, 0.0, 1.0);
-  vUV = aUV;
-}
-)";
-
-constexpr const char *kFadeFrag = R"(
-#version 330 core
-in vec2 vUV;
-out vec4 FragColor;
-uniform sampler2D uFloorTex;
-uniform float uAlpha;
-void main() {
-  vec4 c = texture(uFloorTex, vUV);
-  FragColor = vec4(c.rgb * uAlpha, c.a * uAlpha);
-}
-)";
 
 } // namespace
 
@@ -65,23 +42,10 @@ IngamePreviewRenderer::IngamePreviewRenderer(
     SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
     Services::ClientDataService *client_data)
     : sprite_batch_(sprite_batch), sprite_manager_(sprite_manager),
-      client_data_(client_data), preview_clean_settings_(makeCleanPreviewSettings()),
-      preview_emitter_(sprite_batch),
-      preview_item_renderer_(preview_emitter_, sprite_manager, client_data),
-      preview_ground_renderer_(preview_item_renderer_, client_data),
-      preview_creature_renderer_(preview_emitter_, sprite_manager, client_data,
-                                 &preview_item_renderer_),
-      floor_calculator_(std::make_unique<FloorVisibilityCalculator>(client_data)),
-      start_time_(std::chrono::steady_clock::now()) {
-  missing_sprites_.reserve(Config::Performance::MISSING_SPRITES_RESERVE);
-  border_items_.reserve(16);
-  bottom_items_.reserve(16);
-  common_items_.reserve(32);
-  on_top_items_.reserve(16);
-  diag_slots_.reserve(32);
-  floor_lights_.reserve(64);
-  floor_shade_resets_.reserve(256);
-}
+      floor_calculator_(client_data),
+      tile_pass_(sprite_batch, sprite_manager, client_data, floor_calculator_,
+                 makeCleanPreviewSettings()),
+      start_time_(std::chrono::steady_clock::now()) {}
 
 IngamePreviewRenderer::IngamePreviewRenderer(
     TileRenderer &, SpriteBatch &sprite_batch,
@@ -119,19 +83,17 @@ FramebufferCrop IngamePreviewRenderer::computeFramebufferCrop(
   const float src_y = std::clamp(
       kTileSizeF + walk_offset_y, 0.0f,
       std::max(0.0f, static_cast<float>(fbo_h) - src_visible_h));
-  const float src_w = src_visible_w;
-  const float src_h = src_visible_h;
 
   crop.src_x_px = src_x;
   crop.src_y_px = src_y;
-  crop.src_w_px = src_w;
-  crop.src_h_px = src_h;
+  crop.src_w_px = src_visible_w;
+  crop.src_h_px = src_visible_h;
   const float inv_w = (fbo_w > 0) ? (1.0f / static_cast<float>(fbo_w)) : 0.0f;
   const float inv_h = (fbo_h > 0) ? (1.0f / static_cast<float>(fbo_h)) : 0.0f;
   crop.uv0_x = src_x * inv_w;
-  crop.uv1_x = (src_x + src_w) * inv_w;
+  crop.uv1_x = (src_x + src_visible_w) * inv_w;
   crop.uv0_y = 1.0f - (src_y * inv_h);
-  crop.uv1_y = 1.0f - ((src_y + src_h) * inv_h);
+  crop.uv1_y = 1.0f - ((src_y + src_visible_h) * inv_h);
   return crop;
 }
 
@@ -190,7 +152,8 @@ void IngamePreviewRenderer::render(const Domain::ChunkedMap &map,
 
   const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now() - start_time_).count();
-  const Services::ViewSettings &settings_ref = view_settings ? *view_settings : preview_clean_settings_;
+  const Services::ViewSettings &settings_ref =
+      view_settings ? *view_settings : tile_pass_.getCleanSettings();
   const AnimationTicks anim_ticks = AnimationTicks::calculate(
       settings_ref.animate_items ? now_ms : 0,
       settings_ref.animate_creatures ? now_ms : 0);
@@ -215,17 +178,17 @@ void IngamePreviewRenderer::drawUndergroundShadow(const FrameRenderParams &fp,
   const float shadow_a =
       static_cast<float>(std::clamp(shadow_intensity_percent, 0, 100)) / 100.0f;
   sprite_batch_.begin(fp.mvp);
-  preview_emitter_.emit(fp.ortho_l, fp.ortho_t, fp.ortho_r - fp.ortho_l,
-                        fp.ortho_b - fp.ortho_t, *white_pixel, 0.0f, 0.0f, 0.0f,
-                        shadow_a);
+  sprite_batch_.draw(fp.ortho_l, fp.ortho_t, fp.ortho_r - fp.ortho_l,
+                     fp.ortho_b - fp.ortho_t, *white_pixel, 0.0f, 0.0f, 0.0f,
+                     shadow_a);
   sprite_batch_.end(sprite_manager_.getAtlasManager());
 }
 
 void IngamePreviewRenderer::commitFloorLighting() {
-  for (const ShadeReset &sr : floor_shade_resets_) {
+  for (const IngamePreviewTilePass::ShadeReset &sr : tile_pass_.getFloorShadeResets()) {
     preview_light_map_.resetShade(sr.gx, sr.gy);
   }
-  for (const QueuedLight &ql : floor_lights_) {
+  for (const IngamePreviewTilePass::QueuedLight &ql : tile_pass_.getFloorLights()) {
     preview_light_map_.addLight(ql.px, ql.py, ql.intensity, ql.color);
   }
 }
@@ -244,40 +207,35 @@ void IngamePreviewRenderer::renderFloorLayer(
   // [0.99, 1.0) gap can skip shading on high-refresh-rate frame 1.
   const bool needs_fade_fbo =
       (floor_alpha < IngameFloorFade::OPAQUE_THRESHOLD) || base_lit_applied;
-  const bool use_fade_fbo = needs_fade_fbo && ensureFadeCompositorInitialized() &&
-                            floor_fade_fbo_.resize(fp.vp_w, fp.vp_h);
-
-  if (use_fade_fbo) {
-    floor_fade_fbo_.bind();
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-  }
+  const bool use_fade_fbo =
+      needs_fade_fbo && fade_compositor_.beginLayer(fp.vp_w, fp.vp_h);
 
   sprite_batch_.begin(fp.mvp, use_fade_fbo ? AlphaBlendMode::Accumulate
                                            : AlphaBlendMode::PreserveDest);
-  const FloorRenderContext fc{
+  const IngamePreviewTilePass::FloorPassParams pass_params{
       .z = z,
       .cam_x = fp.cam_x,
       .cam_y = fp.cam_y,
       .cam_z = fp.cam_z,
+      .virtual_center_x = crop.virtual_center_x,
+      .virtual_center_y = crop.virtual_center_y,
       .min_gx = fp.min_gx,
       .min_gy = fp.min_gy,
       .max_gx = fp.max_gx,
       .max_gy = fp.max_gy,
-      .min_diag = fp.min_gx + fp.min_gy,
-      .max_diag = fp.max_gx + fp.max_gy,
       .draw_alpha = use_fade_fbo ? 1.0f : floor_alpha,
       .collect_lighting = fp.collect_lighting,
       .show_creatures = fp.show_creatures,
+      .animate_creatures = fp.anim_creatures,
       .show_player = fp.show_player,
       .walking_tile = fp.walking_tile,
   };
-  renderFloorTiles(map, state, crop, fc, anim_ticks, fp.anim_creatures);
+  tile_pass_.renderFloor(map, state, pass_params, anim_ticks);
   sprite_batch_.end(sprite_manager_.getAtlasManager());
   const bool has_floor_sprites = (sprite_batch_.getSpriteCount() > 0);
 
   const bool has_light_changes =
-      !floor_shade_resets_.empty() || !floor_lights_.empty();
+      !tile_pass_.getFloorShadeResets().empty() || !tile_pass_.getFloorLights().empty();
   if (use_fade_fbo && !has_floor_sprites && !has_light_changes) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fp.caller_draw_fbo);
     glViewport(0, 0, fp.vp_w, fp.vp_h);
@@ -291,7 +249,9 @@ void IngamePreviewRenderer::renderFloorLayer(
     glViewport(0, 0, fp.vp_w, fp.vp_h);
     applyCurrentLightMap(fp);
     base_lit_applied = true;
-    floor_fade_fbo_.bind();
+    if (has_floor_sprites) {
+      fade_compositor_.bindLayer();
+    }
   }
 
   const bool apply_floor_lighting =
@@ -307,7 +267,7 @@ void IngamePreviewRenderer::renderFloorLayer(
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fp.caller_draw_fbo);
     glViewport(0, 0, fp.vp_w, fp.vp_h);
     if (has_floor_sprites) {
-      compositeFadeTexture(floor_fade_fbo_.getTextureId(), floor_alpha);
+      fade_compositor_.composite(floor_alpha);
     }
   }
 }
@@ -332,25 +292,25 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
   struct GlPreviewStateGuard {
     GLint draw_fbo = 0;
     GLint read_fbo = 0;
-    GLint viewport[4] = {0, 0, 0, 0};
+    std::array<GLint, 4> viewport = {0, 0, 0, 0};
     GLboolean scissor_enabled = GL_FALSE;
     GLboolean blend_enabled = GL_FALSE;
     GLint src_rgb = GL_SRC_ALPHA;
     GLint dst_rgb = GL_ONE_MINUS_SRC_ALPHA;
     GLint src_alpha = GL_ONE;
     GLint dst_alpha = GL_ZERO;
-    GLfloat clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::array<GLfloat, 4> clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
     GlPreviewStateGuard() {
       glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_fbo);
       glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo);
-      glGetIntegerv(GL_VIEWPORT, viewport);
+      glGetIntegerv(GL_VIEWPORT, viewport.data());
       scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
       blend_enabled = glIsEnabled(GL_BLEND);
       glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
       glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
       glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
       glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
-      glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color);
+      glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color.data());
     }
     ~GlPreviewStateGuard() {
       glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw_fbo));
@@ -379,9 +339,10 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
   const int cam_z = std::clamp(static_cast<int>(cam_pos.z), 0, FloorConstants::MAX_Z);
   const auto *opened_tiles =
       state.player.opened_preview_tiles.empty() ? nullptr : &state.player.opened_preview_tiles;
-  const int first_vis = floor_calculator_->calcFirstVisibleFloor(
-      map, cam_x, cam_y, cam_z, true, -1, opened_tiles);
-  const int last_vis = floor_calculator_->calcLastVisibleFloor(cam_z, -1);
+  const int first_vis = floor_calculator_.calcFirstVisibleFloor(
+      map, cam_x, cam_y, cam_z,
+      FloorVisibilityOptions{.opened_preview_tiles = opened_tiles});
+  const int last_vis = floor_calculator_.calcLastVisibleFloor(cam_z);
   // Match OTClient v8 (mapview.cpp:595): underground unclipped floor stays within range.
   const int unclipped_first =
       (cam_z > FloorConstants::SEA_FLOOR)
@@ -430,10 +391,10 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
       .show_creatures = view_settings.show_creatures,
       .show_player = show_player,
       .anim_creatures = view_settings.animate_creatures,
-      .walking_tile = show_player ? computeWalkingTile(state.player) : Domain::Position{},
+      .walking_tile = show_player ? tile_pass_.computeWalkingTile(state.player) : Domain::Position{},
   };
 
-  missing_sprites_.clear();
+  tile_pass_.beginFrame();
   bool base_lit_applied = false;
   for (int z = fade.render_start_z; z >= fade.render_end_z; --z) {
     const float floor_alpha = floor_fade_.getFloorAlpha(z);
@@ -445,7 +406,9 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
                      crop, fp, anim_ticks, base_lit_applied);
   }
 
-  if (!missing_sprites_.empty()) sprite_manager_.requestSpritesAsync(missing_sprites_);
+  if (!tile_pass_.getMissingSprites().empty()) {
+    sprite_manager_.requestSpritesAsync(tile_pass_.getMissingSprites());
+  }
   if (collect_lighting && !base_lit_applied) {
     applyCurrentLightMap(fp);
   }
@@ -515,55 +478,8 @@ bool IngamePreviewRenderer::computePlayerHudAnchor(
 
 bool IngamePreviewRenderer::isTileCovered(const Domain::ChunkedMap &map, int x,
                                           int y, int z) const {
-  return floor_calculator_->isTileCovered(
+  return floor_calculator_.isTileCovered(
       map, x, y, z, floor_fade_.getCachedFirstVisibleFloor());
-}
-
-bool IngamePreviewRenderer::ensureFadeCompositorInitialized() {
-  if (fade_init_failed_) return false;
-  if (fade_shader_ && fade_shader_->isValid() && fade_vao_.isValid()) return true;
-  fade_shader_ = std::make_unique<Shader>(kFadeVert, kFadeFrag);
-  if (!fade_shader_->isValid()) {
-    spdlog::warn("IngamePreviewRenderer: fade shader failed: {}", fade_shader_->getError());
-    fade_init_failed_ = true;
-    return false;
-  }
-  constexpr float kQuad[] = {
-      -1.0f, -1.0f, 0.0f, 0.0f,
-       1.0f, -1.0f, 1.0f, 0.0f,
-       1.0f,  1.0f, 1.0f, 1.0f,
-      -1.0f, -1.0f, 0.0f, 0.0f,
-       1.0f,  1.0f, 1.0f, 1.0f,
-      -1.0f,  1.0f, 0.0f, 1.0f,
-  };
-  fade_vao_.create();
-  fade_vbo_.create();
-  glBindVertexArray(fade_vao_.get());
-  glBindBuffer(GL_ARRAY_BUFFER, fade_vbo_.get());
-  glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
-  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
-  glEnableVertexAttribArray(0);
-  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), glByteOffset(2 * sizeof(float)));
-  glEnableVertexAttribArray(1);
-  glBindBuffer(GL_ARRAY_BUFFER, 0);
-  glBindVertexArray(0);
-  return true;
-}
-
-void IngamePreviewRenderer::compositeFadeTexture(uint32_t texture_id, float alpha) {
-  if (!fade_shader_ || !fade_shader_->isValid() || !fade_vao_.isValid() || texture_id == 0) return;
-  glEnable(GL_BLEND);
-  glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
-  fade_shader_->use();
-  fade_shader_->setFloat("uAlpha", alpha);
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, texture_id);
-  fade_shader_->setInt("uFloorTex", 0);
-  glBindVertexArray(fade_vao_.get());
-  glDrawArrays(GL_TRIANGLES, 0, 6);
-  glBindVertexArray(0);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  fade_shader_->unbind();
 }
 
 } // namespace MapEditor::Rendering

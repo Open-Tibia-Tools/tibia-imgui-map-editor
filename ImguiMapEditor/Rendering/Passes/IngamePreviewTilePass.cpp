@@ -1,4 +1,4 @@
-#include "Rendering/Passes/IngamePreviewRenderer.h"
+#include "Rendering/Passes/IngamePreviewTilePass.h"
 
 #include "Core/Config.h"
 #include "Domain/Item.h"
@@ -10,12 +10,11 @@
 #include "Rendering/Tile/TileHookUtils.h"
 #include "Rendering/Tile/TileOcclusionRules.h"
 #include "Services/ClientDataService.h"
+#include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/GamePreview/PreviewPathfinder.h"
-#include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/LightingPolicy.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 namespace MapEditor::Rendering {
 namespace {
@@ -29,9 +28,8 @@ bool tileAboveHasTranslucentLight(const Domain::ChunkedMap &map, int tx, int ty,
       map.getTile(tx, ty, static_cast<int16_t>(FloorConstants::SEA_FLOOR));
   if (!above) return false;
   auto isTrans = [&](const Domain::Item *item) -> bool {
-    if (!item) return false;
-    const Domain::ItemType *t = item->getType();
-    if (!t && client_data) t = client_data->getItemTypeByServerId(item->getServerId());
+    const Domain::ItemType *t =
+        Services::GamePreview::resolveItemType(item, client_data);
     return t && t->hasFlag(Domain::ItemFlag::Translucent);
   };
   if (isTrans(above->getGround())) return true;
@@ -43,7 +41,29 @@ bool tileAboveHasTranslucentLight(const Domain::ChunkedMap &map, int tx, int ty,
 
 } // namespace
 
-Domain::Position IngamePreviewRenderer::computeWalkingTile(
+IngamePreviewTilePass::IngamePreviewTilePass(
+    SpriteBatch &sprite_batch, Services::SpriteManager &sprite_manager,
+    Services::ClientDataService *client_data,
+    const FloorVisibilityCalculator &floor_calculator,
+    Services::ViewSettings clean_settings)
+    : sprite_manager_(sprite_manager), client_data_(client_data),
+      floor_calculator_(floor_calculator),
+      preview_clean_settings_(std::move(clean_settings)),
+      preview_emitter_(sprite_batch),
+      preview_item_renderer_(preview_emitter_, sprite_manager, client_data),
+      preview_ground_renderer_(preview_item_renderer_, client_data),
+      preview_creature_renderer_(preview_emitter_, sprite_manager, client_data,
+                                 &preview_item_renderer_) {
+  missing_sprites_.reserve(Config::Performance::MISSING_SPRITES_RESERVE);
+  bottom_items_.reserve(16);
+  common_items_.reserve(32);
+  on_top_items_.reserve(16);
+  diag_slots_.reserve(32);
+  floor_lights_.reserve(64);
+  floor_shade_resets_.reserve(256);
+}
+
+Domain::Position IngamePreviewTilePass::computeWalkingTile(
     const Domain::PreviewPlayerState &player) const noexcept {
   // OTClient Redemption NW/SE diagonal half-step hysteresis (creature.cpp:765-770).
   if (player.walking && player.diagonal_step &&
@@ -90,7 +110,7 @@ Domain::Position IngamePreviewRenderer::computeWalkingTile(
   return player.pos;
 }
 
-void IngamePreviewRenderer::emitPreviewItem(
+void IngamePreviewTilePass::emitPreviewItem(
     const ItemRenderer::RenderItem &entry, int tx, int ty, int z, float px,
     float py, float tile_alpha, bool hook_south, bool hook_east,
     const AnimationTicks &anim_ticks, bool collect_lighting, float *elev_out) {
@@ -100,50 +120,256 @@ void IngamePreviewRenderer::emitPreviewItem(
       1.0f, 1.0f, 1.0f, tile_alpha, elev_out, entry.item, 0, hook_south, hook_east);
 }
 
-void IngamePreviewRenderer::renderFloorTiles(
-    const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
-    const FramebufferCrop &crop, const FloorRenderContext &fc,
-    const AnimationTicks &anim_ticks, bool anim_creatures) {
-  const int z_shift = fc.cam_z - fc.z;
-  const bool check_opened = !state.player.opened_preview_tiles.empty();
-  const TileColor white(1.0f, 1.0f, 1.0f);
+void IngamePreviewTilePass::emitPlayerAtFloor(
+    const Domain::GamePreviewState &state, const FloorPassParams &params,
+    float alpha, const AnimationTicks &anim_ticks) {
+  const int z_shift = params.cam_z - params.z;
+  const float p_px =
+      static_cast<float>(params.virtual_center_x + (state.player.pos.x - params.cam_x) -
+                         z_shift) *
+      kTileSizeF;
+  const float p_py =
+      static_cast<float>(params.virtual_center_y + (state.player.pos.y - params.cam_y) -
+                         z_shift) *
+      kTileSizeF;
+  drawPlayer(state.player, p_px, p_py, alpha, anim_ticks,
+             params.collect_lighting, state.server_light);
+}
 
-  floor_lights_.clear();
-  floor_shade_resets_.clear();
+void IngamePreviewTilePass::renderGroundPass(
+    const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+    const FloorPassParams &params, const AnimationTicks &anim_ticks) {
+  const int z_shift = params.cam_z - params.z;
+  const bool check_opened = !state.player.opened_preview_tiles.empty();
+  const int min_diag = params.min_gx + params.min_gy;
+  const int max_diag = params.max_gx + params.max_gy;
 
   // Pass 1 (OTClient v8 GameMapDrawGroundFirst): flat 1x1 grounds & borders.
-  for (int diag = fc.min_diag; diag <= fc.max_diag; ++diag) {
-    const int gx_start = std::max(fc.min_gx, diag - fc.max_gy);
-    const int gx_end = std::min(fc.max_gx, diag - fc.min_gy);
+  for (int diag = min_diag; diag <= max_diag; ++diag) {
+    const int gx_start = std::max(params.min_gx, diag - params.max_gy);
+    const int gx_end = std::min(params.max_gx, diag - params.min_gy);
     for (int gx = gx_start; gx <= gx_end; ++gx) {
       const int gy = diag - gx;
-      const int tx = fc.cam_x + z_shift + (gx - crop.virtual_center_x);
-      const int ty = fc.cam_y + z_shift + (gy - crop.virtual_center_y);
+      const int tx = params.cam_x + z_shift + (gx - params.virtual_center_x);
+      const int ty = params.cam_y + z_shift + (gy - params.virtual_center_y);
       const float px = static_cast<float>(gx) * kTileSizeF;
       const float py = static_cast<float>(gy) * kTileSizeF;
 
-      if (fc.collect_lighting && fc.z == FloorConstants::UNDERGROUND_FLOOR &&
+      if (params.collect_lighting && params.z == FloorConstants::UNDERGROUND_FLOOR &&
           tileAboveHasTranslucentLight(map, tx, ty, client_data_)) {
         floor_lights_.push_back({px + 16.0f, py + 16.0f, 1u, 215u});
       }
 
-      const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(fc.z));
+      const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(params.z));
       if (!tile) continue;
 
-      const float tile_alpha = fc.draw_alpha;
-
-      if (fc.collect_lighting &&
-          floor_calculator_->tileCanShade(tile, client_data_)) {
+      if (params.collect_lighting &&
+          floor_calculator_.tileCanShade(tile, client_data_)) {
         floor_shade_resets_.push_back({gx, gy});
       }
 
       const bool tile_opened = check_opened &&
-          state.player.opened_preview_tiles.contains(Services::GamePreview::packTilePos(
-              Domain::Position{tx, ty, static_cast<int16_t>(fc.z)}));
-      drawTileGround(*tile, tx, ty, fc.z, px, py, tile_alpha, tile_opened,
-                     anim_ticks, fc.collect_lighting);
+          state.player.opened_preview_tiles.contains(
+              Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack());
+      drawTileGround(*tile, tx, ty, params.z, px, py, params.draw_alpha,
+                     tile_opened, anim_ticks, params.collect_lighting);
     }
   }
+}
+
+void IngamePreviewTilePass::collectDiagonalSlots(
+    int diag, const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+    const FloorPassParams &params) {
+  const int z_shift = params.cam_z - params.z;
+  const bool check_opened = !state.player.opened_preview_tiles.empty();
+
+  diag_slots_.clear();
+  bottom_items_.clear();
+  common_items_.clear();
+  on_top_items_.clear();
+
+  const int gx_start = std::max(params.min_gx, diag - params.max_gy);
+  const int gx_end = std::min(params.max_gx, diag - params.min_gy);
+  for (int gx = gx_start; gx <= gx_end; ++gx) {
+    const int gy = diag - gx;
+    const int tx = params.cam_x + z_shift + (gx - params.virtual_center_x);
+    const int ty = params.cam_y + z_shift + (gy - params.virtual_center_y);
+    const bool draw_player_here = params.show_player && params.z == state.player.pos.z &&
+                                  tx == params.walking_tile.x && ty == params.walking_tile.y;
+    const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(params.z));
+    if (!tile && !draw_player_here) continue;
+
+    DiagTileSlot slot;
+    slot.tile = tile;
+    slot.tx = tx;
+    slot.ty = ty;
+    slot.px = static_cast<float>(gx) * kTileSizeF;
+    slot.py = static_cast<float>(gy) * kTileSizeF;
+    slot.tile_alpha = params.draw_alpha;
+    slot.draw_player_here = draw_player_here;
+    slot.tile_opened = tile && check_opened &&
+        state.player.opened_preview_tiles.contains(
+            Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack());
+    slot.bottom_begin = bottom_items_.size();
+    slot.common_begin = common_items_.size();
+    slot.on_top_begin = on_top_items_.size();
+
+    if (tile) {
+      ResolvedTileHooks hooks;
+      slot.ground = tile->getGround();
+      slot.gtype = Services::GamePreview::resolvePreviewItemType(
+          slot.ground, slot.tile_opened, client_data_);
+      slot.tile_ground_is_flat =
+          (slot.ground == nullptr) ||
+          (slot.gtype != nullptr && isSingleTileSurface(slot.gtype, sprite_manager_));
+      if (slot.ground) {
+        hooks.accumulate(slot.gtype, slot.ground->getServerId(), client_data_);
+      }
+      bool has_blocking_multi = false;
+      // Defense-in-depth: if a non-ground blocking multi-tile common item
+      // (e.g. railing 1571/1573) sits in slot.ground, route it through the
+      // common-item path so it defers to Stage 2d after creatures/player.
+      if (slot.ground && slot.gtype &&
+          isBlockingMultiTileCommon(slot.gtype, sprite_manager_)) {
+        common_items_.push_back({slot.ground, slot.gtype});
+        has_blocking_multi = true;
+        slot.ground = nullptr;
+        slot.gtype = nullptr;
+        slot.tile_ground_is_flat = true;
+      }
+      for (const auto &item_ptr : tile->getItems()) {
+        const Domain::Item *item = item_ptr.get();
+        if (!item) continue;
+        const Domain::ItemType *type =
+            Services::GamePreview::resolvePreviewItemType(item, slot.tile_opened, client_data_);
+        if (!type || !type->isValidForRendering()) continue;
+        hooks.accumulate(type, item->getServerId(), client_data_);
+        if (type->isOnTop()) {
+          on_top_items_.push_back({item, type});
+        } else if (type->isOnBottom()) {
+          if (slot.tile_ground_is_flat && type->isBorder() &&
+              isSingleTileSurface(type, sprite_manager_)) {
+            if (type->hasElevation()) {
+              slot.elevation = std::min(
+                  kMaxElevation, slot.elevation + static_cast<float>(type->elevation));
+            }
+          } else {
+            bottom_items_.push_back({item, type});
+          }
+        } else {
+          common_items_.push_back({item, type});
+          if (isBlockingMultiTileCommon(type, sprite_manager_)) {
+            has_blocking_multi = true;
+          }
+        }
+      }
+      hooks.finalize();
+      slot.hook_south = hooks.hook_south;
+      slot.hook_east = hooks.hook_east;
+      const bool has_visible_creature = params.show_creatures && tile->hasCreature();
+      slot.defer_common_after_creatures =
+          has_blocking_multi && !draw_player_here && !has_visible_creature;
+    }
+    slot.bottom_count = bottom_items_.size() - slot.bottom_begin;
+    slot.common_count = common_items_.size() - slot.common_begin;
+    slot.on_top_count = on_top_items_.size() - slot.on_top_begin;
+    diag_slots_.push_back(slot);
+  }
+}
+
+void IngamePreviewTilePass::emitDiagonalSlots(
+    const Domain::GamePreviewState &state, const FloorPassParams &params,
+    const AnimationTicks &anim_ticks, bool player_ne_sw_before_tile,
+    bool &player_drawn) {
+  const TileColor white(1.0f, 1.0f, 1.0f);
+
+  // Stage 2a: NE/SW walking corner player, non-flat grounds, and bottom walls.
+  for (auto &slot : diag_slots_) {
+    if (slot.draw_player_here && player_ne_sw_before_tile && !player_drawn) {
+      emitPlayerAtFloor(state, params, slot.tile_alpha, anim_ticks);
+      player_drawn = true;
+    }
+    if (!slot.tile) continue;
+    if (slot.ground) {
+      if (!slot.tile_ground_is_flat) {
+        if (slot.gtype) {
+          if (params.collect_lighting) {
+            recordItemLight(slot.gtype, slot.px, slot.py, slot.elevation);
+          }
+          preview_item_renderer_.queueWithColor(
+              slot.gtype, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+              anim_ticks, missing_sprites_, 1.0f, 1.0f, 1.0f, slot.tile_alpha,
+              &slot.elevation, slot.ground, 0, slot.hook_south, slot.hook_east);
+        } else {
+          preview_ground_renderer_.queue(
+              slot.ground, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+              anim_ticks, white, slot.tile_alpha, false, &preview_clean_settings_,
+              missing_sprites_, &slot.elevation);
+        }
+      } else if (slot.gtype && slot.gtype->hasElevation()) {
+        slot.elevation = std::min(
+            kMaxElevation, slot.elevation + static_cast<float>(slot.gtype->elevation));
+      }
+    }
+    for (size_t i = 0; i < slot.bottom_count; ++i) {
+      emitPreviewItem(bottom_items_[slot.bottom_begin + i], slot.tx, slot.ty, params.z,
+                      slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
+                      anim_ticks, params.collect_lighting, &slot.elevation);
+    }
+  }
+
+  // Stage 2b: non-deferred common items.
+  for (auto &slot : diag_slots_) {
+    if (!slot.tile || slot.defer_common_after_creatures) continue;
+    for (size_t i = 0; i < slot.common_count; ++i) {
+      emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, params.z,
+                      slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
+                      anim_ticks, params.collect_lighting, &slot.elevation);
+    }
+  }
+
+  // Stage 2c: map creatures and local player.
+  for (auto &slot : diag_slots_) {
+    if (params.show_creatures && slot.tile && slot.tile->hasCreature()) {
+      if (const Domain::Creature *creature = slot.tile->getCreature()) {
+        preview_creature_renderer_.queue(
+            creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, params.z,
+            anim_ticks, white, slot.tile_alpha, static_cast<uint8_t>(creature->direction),
+            params.animate_creatures, slot.elevation, missing_sprites_);
+      }
+    }
+    if (slot.draw_player_here && !player_drawn) {
+      emitPlayerAtFloor(state, params, slot.tile_alpha, anim_ticks);
+      player_drawn = true;
+    }
+  }
+
+  // Stage 2d: deferred blocking multi-tile common stacks + OnTop items.
+  for (auto &slot : diag_slots_) {
+    if (!slot.tile) continue;
+    if (slot.defer_common_after_creatures) {
+      for (size_t i = 0; i < slot.common_count; ++i) {
+        emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, params.z,
+                        slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
+                        anim_ticks, params.collect_lighting, &slot.elevation);
+      }
+    }
+    slot.elevation = 0.0f;
+    for (size_t i = 0; i < slot.on_top_count; ++i) {
+      emitPreviewItem(on_top_items_[slot.on_top_begin + i], slot.tx, slot.ty, params.z,
+                      slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
+                      anim_ticks, params.collect_lighting, nullptr);
+    }
+  }
+}
+
+void IngamePreviewTilePass::renderFloor(
+    const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+    const FloorPassParams &params, const AnimationTicks &anim_ticks) {
+  floor_lights_.clear();
+  floor_shade_resets_.clear();
+
+  renderGroundPass(map, state, params, anim_ticks);
 
   // Pass 2: 4-stage per-diagonal ordering so blocking multi-tile common items
   // (e.g. railings 1571/1573) occlude creatures on the same diagonal while
@@ -153,197 +379,22 @@ void IngamePreviewRenderer::renderFloorTiles(
       state.player.walking &&
       (state.player.last_step_dir == Services::GamePreview::DIR_NORTHEAST ||
        state.player.last_step_dir == Services::GamePreview::DIR_SOUTHWEST) &&
-      fc.walking_tile != state.player.pos;
-  auto emitPlayerAt = [&](float alpha) {
-    const float p_px = static_cast<float>(
-        crop.virtual_center_x + (state.player.pos.x - fc.cam_x) - z_shift) * kTileSizeF;
-    const float p_py = static_cast<float>(
-        crop.virtual_center_y + (state.player.pos.y - fc.cam_y) - z_shift) * kTileSizeF;
-    drawPlayer(state.player, p_px, p_py, alpha, anim_ticks,
-               fc.collect_lighting, state.server_light);
-    player_drawn = true;
-  };
+      params.walking_tile != state.player.pos;
 
-  for (int diag = fc.min_diag; diag <= fc.max_diag; ++diag) {
-    diag_slots_.clear();
-    bottom_items_.clear();
-    common_items_.clear();
-    on_top_items_.clear();
-
-    const int gx_start = std::max(fc.min_gx, diag - fc.max_gy);
-    const int gx_end = std::min(fc.max_gx, diag - fc.min_gy);
-    for (int gx = gx_start; gx <= gx_end; ++gx) {
-      const int gy = diag - gx;
-      const int tx = fc.cam_x + z_shift + (gx - crop.virtual_center_x);
-      const int ty = fc.cam_y + z_shift + (gy - crop.virtual_center_y);
-      const bool draw_player_here = fc.show_player && fc.z == state.player.pos.z &&
-                                    tx == fc.walking_tile.x && ty == fc.walking_tile.y;
-      const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(fc.z));
-      if (!tile && !draw_player_here) continue;
-
-      const float tile_alpha = fc.draw_alpha;
-
-      DiagTileSlot slot;
-      slot.tile = tile;
-      slot.tx = tx;
-      slot.ty = ty;
-      slot.px = static_cast<float>(gx) * kTileSizeF;
-      slot.py = static_cast<float>(gy) * kTileSizeF;
-      slot.tile_alpha = tile_alpha;
-      slot.draw_player_here = draw_player_here;
-      slot.tile_opened = tile && check_opened &&
-          state.player.opened_preview_tiles.contains(Services::GamePreview::packTilePos(
-              Domain::Position{tx, ty, static_cast<int16_t>(fc.z)}));
-      slot.bottom_begin = bottom_items_.size();
-      slot.common_begin = common_items_.size();
-      slot.on_top_begin = on_top_items_.size();
-
-      if (tile) {
-        ResolvedTileHooks hooks;
-        slot.ground = tile->getGround();
-        slot.gtype = Services::GamePreview::resolvePreviewItemType(
-            slot.ground, slot.tile_opened, client_data_);
-        slot.tile_ground_is_flat =
-            (slot.ground == nullptr) ||
-            (slot.gtype != nullptr && isSingleTileSurface(slot.gtype, sprite_manager_));
-        if (slot.ground) {
-          hooks.accumulate(slot.gtype, slot.ground->getServerId(), client_data_);
-        }
-        bool has_blocking_multi = false;
-        // Defense-in-depth: if a non-ground blocking multi-tile common item
-        // (e.g. railing 1571/1573) sits in slot.ground, route it through the
-        // common-item path so it defers to Stage 2d after creatures/player.
-        if (slot.ground && slot.gtype &&
-            isBlockingMultiTileCommon(slot.gtype, sprite_manager_)) {
-          common_items_.push_back({slot.ground, slot.gtype});
-          has_blocking_multi = true;
-          slot.ground = nullptr;
-          slot.gtype = nullptr;
-          slot.tile_ground_is_flat = true;
-        }
-        for (const auto &item_ptr : tile->getItems()) {
-          const Domain::Item *item = item_ptr.get();
-          if (!item) continue;
-          const Domain::ItemType *type =
-              Services::GamePreview::resolvePreviewItemType(item, slot.tile_opened, client_data_);
-          if (!type || !type->isValidForRendering()) continue;
-          hooks.accumulate(type, item->getServerId(), client_data_);
-          if (type->isOnTop()) {
-            on_top_items_.push_back({item, type});
-          } else if (type->isOnBottom()) {
-            if (slot.tile_ground_is_flat && type->isBorder() &&
-                isSingleTileSurface(type, sprite_manager_)) {
-              if (type->hasElevation()) {
-                slot.elevation = std::min(
-                    kMaxElevation, slot.elevation + static_cast<float>(type->elevation));
-              }
-            } else {
-              bottom_items_.push_back({item, type});
-            }
-          } else {
-            common_items_.push_back({item, type});
-            if (isBlockingMultiTileCommon(type, sprite_manager_)) {
-              has_blocking_multi = true;
-            }
-          }
-        }
-        hooks.finalize();
-        slot.hook_south = hooks.hook_south;
-        slot.hook_east = hooks.hook_east;
-        const bool has_visible_creature = fc.show_creatures && tile->hasCreature();
-        slot.defer_common_after_creatures =
-            has_blocking_multi && !draw_player_here && !has_visible_creature;
-      }
-      slot.bottom_count = bottom_items_.size() - slot.bottom_begin;
-      slot.common_count = common_items_.size() - slot.common_begin;
-      slot.on_top_count = on_top_items_.size() - slot.on_top_begin;
-      diag_slots_.push_back(slot);
-    }
-
+  const int min_diag = params.min_gx + params.min_gy;
+  const int max_diag = params.max_gx + params.max_gy;
+  for (int diag = min_diag; diag <= max_diag; ++diag) {
+    collectDiagonalSlots(diag, map, state, params);
     if (diag_slots_.empty()) continue;
-
-    // Stage 2a: NE/SW walking corner player, non-flat grounds, and bottom walls.
-    for (auto &slot : diag_slots_) {
-      if (slot.draw_player_here && player_ne_sw_before_tile && !player_drawn) {
-        emitPlayerAt(slot.tile_alpha);
-      }
-      if (!slot.tile) continue;
-      if (slot.ground) {
-        if (!slot.tile_ground_is_flat) {
-          if (slot.gtype) {
-            if (fc.collect_lighting) recordItemLight(slot.gtype, slot.px, slot.py, slot.elevation);
-            preview_item_renderer_.queueWithColor(
-                slot.gtype, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, fc.z,
-                anim_ticks, missing_sprites_, 1.0f, 1.0f, 1.0f, slot.tile_alpha,
-                &slot.elevation, slot.ground, 0, slot.hook_south, slot.hook_east);
-          } else {
-            preview_ground_renderer_.queue(
-                slot.ground, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, fc.z,
-                anim_ticks, white, slot.tile_alpha, false, &preview_clean_settings_,
-                missing_sprites_, &slot.elevation);
-          }
-        } else if (slot.gtype && slot.gtype->hasElevation()) {
-          slot.elevation = std::min(
-              kMaxElevation, slot.elevation + static_cast<float>(slot.gtype->elevation));
-        }
-      }
-      for (size_t i = 0; i < slot.bottom_count; ++i) {
-        emitPreviewItem(bottom_items_[slot.bottom_begin + i], slot.tx, slot.ty, fc.z,
-                        slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                        anim_ticks, fc.collect_lighting, &slot.elevation);
-      }
-    }
-
-    // Stage 2b: non-deferred common items.
-    for (auto &slot : diag_slots_) {
-      if (!slot.tile || slot.defer_common_after_creatures) continue;
-      for (size_t i = 0; i < slot.common_count; ++i) {
-        emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, fc.z,
-                        slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                        anim_ticks, fc.collect_lighting, &slot.elevation);
-      }
-    }
-
-    // Stage 2c: map creatures and local player.
-    for (auto &slot : diag_slots_) {
-      if (fc.show_creatures && slot.tile && slot.tile->hasCreature()) {
-        if (const Domain::Creature *creature = slot.tile->getCreature()) {
-          preview_creature_renderer_.queue(
-              creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, fc.z,
-              anim_ticks, white, slot.tile_alpha, static_cast<uint8_t>(creature->direction),
-              anim_creatures, slot.elevation, missing_sprites_);
-        }
-      }
-      if (slot.draw_player_here && !player_drawn) {
-        emitPlayerAt(slot.tile_alpha);
-      }
-    }
-
-    // Stage 2d: deferred blocking multi-tile common stacks + OnTop items.
-    for (auto &slot : diag_slots_) {
-      if (!slot.tile) continue;
-      if (slot.defer_common_after_creatures) {
-        for (size_t i = 0; i < slot.common_count; ++i) {
-          emitPreviewItem(common_items_[slot.common_begin + i], slot.tx, slot.ty, fc.z,
-                          slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                          anim_ticks, fc.collect_lighting, &slot.elevation);
-        }
-      }
-      slot.elevation = 0.0f;
-      for (size_t i = 0; i < slot.on_top_count; ++i) {
-        emitPreviewItem(on_top_items_[slot.on_top_begin + i], slot.tx, slot.ty, fc.z,
-                        slot.px, slot.py, slot.tile_alpha, slot.hook_south, slot.hook_east,
-                        anim_ticks, fc.collect_lighting, nullptr);
-      }
-    }
+    emitDiagonalSlots(state, params, anim_ticks, player_ne_sw_before_tile, player_drawn);
   }
 
-  if (fc.show_player && fc.z == state.player.pos.z && !player_drawn) {
-    emitPlayerAt(fc.draw_alpha);
+  if (params.show_player && params.z == state.player.pos.z && !player_drawn) {
+    emitPlayerAtFloor(state, params, params.draw_alpha, anim_ticks);
   }
 }
 
-void IngamePreviewRenderer::drawTileGround(
+void IngamePreviewTilePass::drawTileGround(
     const Domain::Tile &tile, int tx, int ty, int z, float px, float py,
     float tile_alpha, bool tile_opened, const AnimationTicks &anim_ticks,
     bool collect_lighting) {
@@ -393,7 +444,7 @@ void IngamePreviewRenderer::drawTileGround(
   }
 }
 
-void IngamePreviewRenderer::drawPlayer(
+void IngamePreviewTilePass::drawPlayer(
     const Domain::PreviewPlayerState &player, float px, float py, float alpha,
     const AnimationTicks &anim_ticks, bool collect_lighting,
     const Domain::WorldLight &server_light) {
@@ -434,7 +485,7 @@ void IngamePreviewRenderer::drawPlayer(
   }
 }
 
-void IngamePreviewRenderer::recordItemLight(const Domain::ItemType *type,
+void IngamePreviewTilePass::recordItemLight(const Domain::ItemType *type,
                                             float px, float py, float elevation) {
   if (!type || type->light_level == 0) return;
   const float elev = std::clamp(elevation, 0.0f, kMaxElevation);

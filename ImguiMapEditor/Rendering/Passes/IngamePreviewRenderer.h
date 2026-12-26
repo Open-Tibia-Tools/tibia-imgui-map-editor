@@ -5,24 +5,17 @@
 #include "Domain/Position.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
-#include "Rendering/Core/Framebuffer.h"
-#include "Rendering/Core/GLHandle.h"
-#include "Rendering/Core/Shader.h"
 #include "Rendering/Light/LightOverlay.h"
 #include "Rendering/Light/PreviewLightMap.h"
+#include "Rendering/Passes/FloorFadeCompositor.h"
 #include "Rendering/Passes/IngameFloorFade.h"
-#include "Rendering/Tile/CreatureRenderer.h"
-#include "Rendering/Tile/GroundRenderer.h"
-#include "Rendering/Tile/ItemRenderer.h"
-#include "Rendering/Utils/SpriteEmitter.h"
+#include "Rendering/Passes/IngamePreviewTilePass.h"
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
 #include "Services/ViewSettings.h"
 #include <chrono>
 #include <cstdint>
 #include <glm/glm.hpp>
-#include <memory>
 #include <optional>
-#include <vector>
 
 namespace MapEditor {
 
@@ -58,10 +51,9 @@ struct FramebufferCrop {
 /**
  * Isolated OTClient v8 parity renderer for the Ingame Preview window.
  *
- * Uses its own clean ViewSettings and sub-renderers (no editor overlays,
- * selection highlights, or LOD), two-pass ground-first tile rendering,
- * OTClient viewport geometry, uniform FBO floor fading, walkingTile player
- * injection, real door/hole substitution, and PreviewLightMap shading.
+ * Orchestrates viewport geometry, GL state hygiene, floor visibility and fading
+ * (FloorVisibilityCalculator + IngameFloorFade + FloorFadeCompositor), per-floor
+ * tile/creature rendering (IngamePreviewTilePass), and PreviewLightMap shading.
  */
 class IngamePreviewRenderer {
 public:
@@ -126,18 +118,6 @@ public:
   makeCleanPreviewSettings() noexcept;
 
 private:
-  struct QueuedLight {
-    float px = 0.0f;
-    float py = 0.0f;
-    uint8_t intensity = 0;
-    uint8_t color = 0;
-  };
-
-  struct ShadeReset {
-    int gx = 0;
-    int gy = 0;
-  };
-
   struct FrameRenderParams {
     uint32_t caller_draw_fbo = 0;
     int vp_w = 0;
@@ -161,48 +141,6 @@ private:
     Domain::Position walking_tile{};
   };
 
-  struct FloorRenderContext {
-    int z = 7;
-    int cam_x = 0;
-    int cam_y = 0;
-    int cam_z = 7;
-    int min_gx = 0;
-    int min_gy = 0;
-    int max_gx = 0;
-    int max_gy = 0;
-    int min_diag = 0;
-    int max_diag = 0;
-    float draw_alpha = 1.0f;
-    bool collect_lighting = false;
-    bool show_creatures = true;
-    bool show_player = false;
-    Domain::Position walking_tile{};
-  };
-
-  struct DiagTileSlot {
-    const Domain::Tile *tile = nullptr;
-    const Domain::Item *ground = nullptr;
-    const Domain::ItemType *gtype = nullptr;
-    int tx = 0;
-    int ty = 0;
-    float px = 0.0f;
-    float py = 0.0f;
-    float tile_alpha = 1.0f;
-    float elevation = 0.0f;
-    bool tile_opened = false;
-    bool hook_south = false;
-    bool hook_east = false;
-    bool draw_player_here = false;
-    bool defer_common_after_creatures = false;
-    bool tile_ground_is_flat = true;
-    size_t bottom_begin = 0;
-    size_t bottom_count = 0;
-    size_t common_begin = 0;
-    size_t common_count = 0;
-    size_t on_top_begin = 0;
-    size_t on_top_count = 0;
-  };
-
   FramebufferCrop renderInternal(const Domain::ChunkedMap &map,
                                  const Domain::GamePreviewState &state,
                                  const Services::ViewSettings &view_settings,
@@ -223,72 +161,19 @@ private:
                         const FrameRenderParams &fp,
                         const AnimationTicks &anim_ticks,
                         bool &base_lit_applied);
-
-  // Implemented in IngamePreviewTilePass.cpp
-  [[nodiscard]] Domain::Position
-  computeWalkingTile(const Domain::PreviewPlayerState &player) const noexcept;
-
-  void renderFloorTiles(const Domain::ChunkedMap &map,
-                        const Domain::GamePreviewState &state,
-                        const FramebufferCrop &crop,
-                        const FloorRenderContext &fc,
-                        const AnimationTicks &anim_ticks,
-                        bool anim_creatures);
-
-  void drawTileGround(const Domain::Tile &tile, int tx, int ty, int z, float px,
-                      float py, float tile_alpha, bool tile_opened,
-                      const AnimationTicks &anim_ticks, bool collect_lighting);
-
-  void emitPreviewItem(const ItemRenderer::RenderItem &entry, int tx, int ty,
-                       int z, float px, float py, float tile_alpha,
-                       bool hook_south, bool hook_east,
-                       const AnimationTicks &anim_ticks, bool collect_lighting,
-                       float *elev_out);
-
-  void drawPlayer(const Domain::PreviewPlayerState &player, float px, float py,
-                  float alpha, const AnimationTicks &anim_ticks,
-                  bool collect_lighting, const Domain::WorldLight &server_light);
-
-  void recordItemLight(const Domain::ItemType *type, float px, float py,
-                       float elevation);
   bool ensureLightOverlayInitialized();
-  bool ensureFadeCompositorInitialized();
-  void compositeFadeTexture(uint32_t texture_id, float alpha);
 
   SpriteBatch &sprite_batch_;
   Services::SpriteManager &sprite_manager_;
-  Services::ClientDataService *client_data_;
 
-  // Isolated preview-only rendering stack (zero editor overlays/selection/LOD).
-  Services::ViewSettings preview_clean_settings_;
-  SpriteEmitter preview_emitter_;
-  ItemRenderer preview_item_renderer_;
-  GroundRenderer preview_ground_renderer_;
-  CreatureRenderer preview_creature_renderer_;
-
-  std::unique_ptr<FloorVisibilityCalculator> floor_calculator_;
+  FloorVisibilityCalculator floor_calculator_;
+  IngamePreviewTilePass tile_pass_;
   IngameFloorFade floor_fade_;
+  FloorFadeCompositor fade_compositor_;
 
   PreviewLightMap preview_light_map_;
   LightOverlay light_overlay_;
   bool light_overlay_init_failed_ = false;
-
-  // Offscreen FBO for artifact-free uniform per-floor alpha compositing.
-  Framebuffer floor_fade_fbo_;
-  std::unique_ptr<Shader> fade_shader_;
-  DeferredVAOHandle fade_vao_;
-  DeferredVBOHandle fade_vbo_;
-  bool fade_init_failed_ = false;
-
-  // Pre-allocated per-frame scratch buffers (zero allocations in render()).
-  std::vector<uint32_t> missing_sprites_;
-  std::vector<ItemRenderer::RenderItem> border_items_;
-  std::vector<ItemRenderer::RenderItem> bottom_items_;
-  std::vector<ItemRenderer::RenderItem> common_items_;
-  std::vector<ItemRenderer::RenderItem> on_top_items_;
-  std::vector<DiagTileSlot> diag_slots_;
-  std::vector<QueuedLight> floor_lights_;
-  std::vector<ShadeReset> floor_shade_resets_;
 
   std::chrono::steady_clock::time_point start_time_;
 };

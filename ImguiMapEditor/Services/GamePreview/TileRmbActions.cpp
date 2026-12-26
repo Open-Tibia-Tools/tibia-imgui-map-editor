@@ -6,6 +6,7 @@
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
+#include "Services/GamePreview/PreviewItemResolver.h"
 #include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
