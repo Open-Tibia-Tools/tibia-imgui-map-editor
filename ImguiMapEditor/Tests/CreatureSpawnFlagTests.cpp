@@ -23,6 +23,7 @@
 #include "IO/Otbm/OtbmWriter.h"
 #include "IO/SpawnXmlReader.h"
 #include "IO/SpawnXmlWriter.h"
+#include "Presentation/Overlays/SpawnLabelOverlay.h"
 #include "Rendering/Overlays/OverlayCollector.h"
 #include "Rendering/Passes/SpawnTintPass.h"
 #include "Services/BrushSettingsService.h"
@@ -34,11 +35,13 @@
 #include "Services/Preview/PreviewService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/TestTempDir.h"
+#include "UI/Core/Typography.h"
 #include "Utils/TileFlagClusters.h"
 #include "Utils/TileFlagColors.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <imgui.h>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -628,6 +631,86 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
   }
 }
 
+void testSpawnLabelOverlayFloorFiltering() {
+  Domain::ChunkedMap map;
+  const Domain::Position f15Pos{100, 100, 15};
+  auto *f15Tile = map.getOrCreateTile(f15Pos);
+  f15Tile->setSpawn(std::make_unique<Domain::Spawn>(f15Pos, 1));
+  f15Tile->setCreature(
+      std::make_unique<Domain::Creature>("Prezil", 60, 2, false));
+
+  Rendering::OverlayCollector collector;
+  Services::ViewSettings view;
+  view.show_spawns = true;
+  view.show_spawn_radius = true;
+  std::vector<Domain::Chunk *> chunkBuf;
+  Rendering::SpawnTintPass::collectVisibleSpawns(
+      map, 15, Rendering::VisibleBounds{95, 95, 105, 105}, collector, view,
+      chunkBuf);
+  Rendering::SpawnTintPass::collectVisibleSpawns(
+      map, 14, Rendering::VisibleBounds{95, 95, 105, 105}, collector, view,
+      chunkBuf);
+  require(collector.spawn_radii.size() == 1 &&
+              collector.spawn_radii[0].floor == 15 &&
+              collector.spawn_radii[0].creature_count == 1,
+          "Only Floor 15 spawn should be collected with creature_count == 1");
+
+  struct ImGuiGuard {
+    ImGuiContext *ctx = nullptr;
+    ~ImGuiGuard() {
+      if (ctx) {
+        ImGui::EndFrame();
+        ImGui::DestroyContext(ctx);
+      }
+    }
+  } guard{ImGui::CreateContext()};
+  ImGuiIO &io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.DisplaySize = ImVec2(256.0f, 256.0f);
+  io.DeltaTime = 1.0f / 60.0f;
+  io.FontDefault = io.Fonts->AddFontDefault();
+  unsigned char *pixels = nullptr;
+  int w = 0, h = 0;
+  io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+  UI::Typography::setBaseSize(15.0f);
+  ImGui::NewFrame();
+
+  Rendering::SpawnLabelOverlay overlay;
+  ImDrawList dl(ImGui::GetDrawListSharedData());
+
+  // Viewing Floor 14: Floor 15 spawn border and count badge MUST NOT render.
+  dl._ResetForNewFrame();
+  dl.PushTexture(io.Fonts->TexRef);
+  dl.PushClipRectFullScreen();
+  overlay.renderFromCollector(&dl, &collector, &map, view, true,
+                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
+                              glm::vec2(256.0f, 256.0f), 14, 1.0f);
+  const int f14Verts = dl.VtxBuffer.Size;
+
+  // Viewing Floor 15: Floor 15 spawn border and count badge '1' MUST render.
+  dl._ResetForNewFrame();
+  dl.PushTexture(io.Fonts->TexRef);
+  dl.PushClipRectFullScreen();
+  overlay.renderFromCollector(&dl, &collector, &map, view, true,
+                              glm::vec2(100.5f, 100.5f), glm::vec2(0.0f, 0.0f),
+                              glm::vec2(256.0f, 256.0f), 15, 1.0f);
+  bool hasBorder = false;
+  bool hasCountText = false;
+  for (int i = 0; i < dl.VtxBuffer.Size; ++i) {
+    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_RADIUS_BORDER) {
+      hasBorder = true;
+    }
+    if (dl.VtxBuffer[i].col == Config::Colors::SPAWN_BADGE_TEXT) {
+      hasCountText = true;
+    }
+  }
+
+  require(f14Verts == 0,
+          "SpawnLabelOverlay must emit 0 vertices on Floor 14 for Floor 15 spawn");
+  require(hasBorder && hasCountText,
+          "SpawnLabelOverlay must render magenta border and count badge on Floor 15");
+}
+
 } // namespace
 
 #include "CreatureSpawnFlagTestsExtra.h"
@@ -653,6 +736,7 @@ int main() {
     CreatureSpawnFlagTestParts::testHouseExitParity(&groundType, &blockingType);
     CreatureSpawnFlagTestParts::testCreaturePreviewParityAndOcclusion(
         &groundType);
+    testSpawnLabelOverlayFloorFiltering();
 
     std::cout << "CreatureSpawnFlagTests PASSED\n";
     return 0;

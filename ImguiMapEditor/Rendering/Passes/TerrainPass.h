@@ -15,6 +15,7 @@ class TileRenderer;
 class ChunkVisibilityManager;
 class SpriteBatch;
 class ShadeRenderer;
+class SpawnTintPass;
 class ChunkRenderingStrategy;
 class FrameDataCollector;
 
@@ -53,6 +54,7 @@ private:
 
   // Components owned by this pass
   std::unique_ptr<ShadeRenderer> shade_renderer_;
+  std::unique_ptr<SpawnTintPass> spawn_tint_pass_;
   std::unique_ptr<ChunkRenderingStrategy> chunk_strategy_;
 
   // Helper for rendering a single floor

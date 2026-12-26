@@ -1,11 +1,8 @@
 #include "Rendering/Passes/GhostFloorRenderer.h"
 #include "Rendering/Passes/LightingPass.h"
-#include "Rendering/Passes/SpawnTintPass.h"
 #include "Rendering/Passes/TerrainPass.h"
 #include "Rendering/Passes/WallOutlineRenderer.h"
-#include "Rendering/Visibility/LODPolicy.h"
 
-// ... (Keep other includes)
 #include "Core/Config.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Services/ClientDataService.h"
@@ -19,48 +16,6 @@
 
 namespace MapEditor {
 namespace Rendering {
-
-namespace {
-
-class SpawnTintRenderPass final : public IRenderPass {
-public:
-  SpawnTintRenderPass(SpriteBatch &batch, Services::SpriteManager &sprites)
-      : sprite_batch_(batch), sprite_manager_(sprites),
-        spawn_tint_pass_(batch, sprites) {}
-
-  void setLODMode(bool enabled) override { is_lod_active_ = enabled; }
-
-  void render(const RenderContext &context) override {
-    if (!context.view_settings || !context.view_settings->show_spawns ||
-        context.view_settings->show_as_minimap) {
-      return;
-    }
-    if (is_lod_active_ && !LODPolicy::SHOW_SPAWN_LABELS) {
-      return;
-    }
-
-    const FloorRange floor_range = FloorIterator::calculateRangeWithToggle(
-        context.current_floor, context.view_settings->show_all_floors,
-        context.view_settings->floor_visibility_mode);
-    sprite_batch_.begin(context.mvp_matrix);
-    for (int map_z = floor_range.start_z; map_z >= floor_range.end_z; --map_z) {
-      const float floor_offset =
-          FloorIterator::getFloorOffset(context.current_floor, map_z);
-      spawn_tint_pass_.renderFromCollector(
-          context.state.overlay_collector, map_z, floor_offset, 1.0f,
-          context.view_settings->show_spawn_radius);
-    }
-    sprite_batch_.end(sprite_manager_.getAtlasManager());
-  }
-
-private:
-  SpriteBatch &sprite_batch_;
-  Services::SpriteManager &sprite_manager_;
-  SpawnTintPass spawn_tint_pass_;
-  bool is_lod_active_ = false;
-};
-
-} // namespace
 
 MapRenderer::MapRenderer(Services::ClientDataService *client_data,
                          Services::SpriteManager *sprite_manager)
@@ -89,24 +44,21 @@ bool MapRenderer::initialize() {
   // --- Initialize Rendering Pipeline ---
   render_pipeline_.clear();
 
-  // 1. Terrain Pass (Main map terrain + inter-floor shade + overlay collection)
+  // 1. Terrain Pass (Main map terrain + per-floor spawn/town/waypoint overlays
+  //    + inter-floor shade + overlay collection)
   auto terrain_pass = std::make_unique<TerrainPass>(
       *tile_renderer_, chunk_visibility_, *sprite_batch_, *sprite_manager_,
       frame_data_collector_);
   render_pipeline_.addPass(std::move(terrain_pass));
 
-  // 2. Lighting Pass (multiplies terrain ONLY)
+  // 2. Lighting Pass (multiplies terrain and per-floor overlays, matching RME)
   render_pipeline_.addPass(std::make_unique<LightingPass>());
 
-  // 3. Spawn Tint Pass (un-darkened spawn overlays collected by TerrainPass)
-  render_pipeline_.addPass(
-      std::make_unique<SpawnTintRenderPass>(*sprite_batch_, *sprite_manager_));
-
-  // 4. Ghost Floor Pass (un-darkened)
+  // 3. Ghost Floor Pass (un-darkened)
   render_pipeline_.addPass(std::make_unique<GhostFloorRenderer>(
       *tile_renderer_, *sprite_batch_, chunk_visibility_, *sprite_manager_));
 
-  // 5. Wall Outline Pass (un-darkened overlay)
+  // 4. Wall Outline Pass (un-darkened overlay)
   auto wall_pass =
       std::make_unique<WallOutlineRenderer>(client_data_, shader_directory_);
   if (!wall_pass->initialize()) {

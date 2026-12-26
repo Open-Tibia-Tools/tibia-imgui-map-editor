@@ -25,6 +25,10 @@ void SpawnTintPass::queueCenterIndicator(float screen_x, float screen_y,
 void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
                                         int floor_z, float floor_offset,
                                         float alpha, bool draw_radius_tint) {
+  if (collector.spawn_radii.empty()) {
+    return;
+  }
+
   // Use constant TILE_SIZE (32.0f) because the MVP matrix handles Zoom.
   constexpr float tile_size = Config::Rendering::TILE_SIZE;
 
@@ -38,11 +42,12 @@ void SpawnTintPass::renderFromCollector(const OverlayCollector &collector,
         if (entry.floor != floor_z)
           continue;
 
+        const int32_t radius = std::max(0, entry.radius);
         const float center_world_x = entry.center_x * tile_size - floor_offset;
         const float center_world_y = entry.center_y * tile_size - floor_offset;
-        const float radius_px = (entry.radius * 2 + 1) * tile_size;
-        const float top_left_x = center_world_x - entry.radius * tile_size;
-        const float top_left_y = center_world_y - entry.radius * tile_size;
+        const float radius_px = (radius * 2 + 1) * tile_size;
+        const float top_left_x = center_world_x - radius * tile_size;
+        const float top_left_y = center_world_y - radius * tile_size;
 
         sprite_batch_.draw(top_left_x, top_left_y, radius_px, radius_px,
                            *white_pixel, Config::Colors::SPAWN_RADIUS_TINT_R,

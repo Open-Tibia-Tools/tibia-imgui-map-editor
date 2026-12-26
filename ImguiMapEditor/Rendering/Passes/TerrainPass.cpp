@@ -4,6 +4,7 @@
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Passes/ShadeRenderer.h"
+#include "Rendering/Passes/SpawnTintPass.h"
 #include "Rendering/Selection/ISelectionDataProvider.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Rendering/Tile/ChunkRenderingStrategy.h"
@@ -25,6 +26,8 @@ TerrainPass::TerrainPass(TileRenderer &tile_renderer,
       sprite_batch_(batch), sprite_manager_(sprite_manager),
       frame_data_collector_(frame_data_collector) {
   shade_renderer_ = std::make_unique<ShadeRenderer>();
+  spawn_tint_pass_ =
+      std::make_unique<SpawnTintPass>(sprite_batch_, sprite_manager_);
   chunk_strategy_ = std::make_unique<ChunkRenderingStrategy>(
       tile_renderer_, sprite_batch_, sprite_manager);
   was_lod_active_ = false;
@@ -98,8 +101,10 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
                            static_cast<int8_t>(floor), floor_offset);
 
   const bool show_spawn_overlays =
-      !is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS;
-  if (show_spawn_overlays && context.view_settings->show_spawns) {
+      !context.view_settings->show_as_minimap &&
+      context.view_settings->show_spawns &&
+      (!is_lod_active_ || LODPolicy::SHOW_SPAWN_LABELS);
+  if (show_spawn_overlays) {
     frame_data_collector_.collectSpawns(context.map, floor, floor_bounds,
                                         context.state.overlay_collector,
                                         *context.view_settings);
@@ -217,6 +222,12 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
     if (batch_mode != ChunkBatchMode::Sprite) {
       sprite_batch_.begin(context.mvp_matrix);
     }
+  }
+
+  if (show_spawn_overlays && spawn_tint_pass_) {
+    spawn_tint_pass_->renderFromCollector(
+        context.state.overlay_collector, floor, floor_offset, 1.0f,
+        context.view_settings->show_spawn_radius);
   }
 
   if (!context.view_settings->show_as_minimap &&

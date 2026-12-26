@@ -893,6 +893,7 @@ add_tme_test(CreatureSpawnFlagTests Tests/CreatureSpawnFlagTests.cpp LABELS core
 add_tme_test(DataPacksXmlTests Tests/DataPacksXmlTests.cpp SOURCE_DIR_MACRO DATA_PACKS_TESTS_SOURCE_DIR LABELS core io)
 add_tme_test(BrushStrokePolishTests Tests/BrushStrokePolishTests.cpp SOURCE_DIR_MACRO BRUSH_STROKE_POLISH_TESTS_SOURCE_DIR LABELS core brush services ui)
 add_tme_test(TileIndicatorGpuParityTests Tests/TileIndicatorGpuParityTests.cpp SOURCE_DIR_MACRO TILE_INDICATOR_GPU_SOURCE_DIR LABELS rendering gl)
+add_tme_test(SpawnFloorOcclusionGlTests Tests/SpawnFloorOcclusionGlTests.cpp SOURCE_DIR_MACRO SPAWN_FLOOR_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(TechnicalEraserNavTests Tests/TechnicalEraserNavTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalHouseParityTests Tests/TechnicalHouseParityTests.cpp LABELS core brush io services)
 add_tme_test(TechnicalZoneSpawnTests Tests/TechnicalZoneSpawnTests.cpp LABELS core brush io services ui)
