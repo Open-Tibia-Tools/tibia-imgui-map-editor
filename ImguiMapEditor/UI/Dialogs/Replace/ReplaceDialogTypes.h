@@ -214,6 +214,8 @@ struct ChangeOklabFilterAction {
       Domain::Replace::SuggestionFilterMode::None;
 };
 
+struct ToggleOklabTuningDialogAction {};
+
 // Saved Rules
 struct SaveActiveRuleSetAction {};
 struct OpenSaveAsDialogAction {};
@@ -264,7 +266,8 @@ using ReplaceDialogAction = std::variant<
     BeginChanceScrubAction, LiveChanceScrubAction, CommitChancePopoverAction,
     ApplyBrushWeightsAction, DistributeEvenlyAction, RuleUndoAction,
     RuleRedoAction, ClearAllRulesRequestedAction, AutoMatchBrushAction,
-    ChangeOklabProfileAction, ChangeOklabFilterAction, SaveActiveRuleSetAction,
+    ChangeOklabProfileAction, ChangeOklabFilterAction,
+    ToggleOklabTuningDialogAction, SaveActiveRuleSetAction,
     OpenSaveAsDialogAction, LoadRuleSetAction, OpenRenameDialogAction,
     DeleteRuleSetRequestedAction, ChangeScopeAction,
     TriggerManualDryRunCountAction, ToggleLivePreviewAction,
@@ -304,6 +307,7 @@ struct ReplaceDialogRenderContext {
       Domain::Replace::SimilarityProfile::Balanced;
   Domain::Replace::SuggestionFilterMode oklab_filter_mode =
       Domain::Replace::SuggestionFilterMode::None;
+  bool oklab_tuning_open = false;
   Domain::Replace::VisualIndexingProgress indexing_progress{};
 
   // P01 per-row live telemetry

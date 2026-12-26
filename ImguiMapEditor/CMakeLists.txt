@@ -451,6 +451,7 @@ set(UI_SOURCES
     UI/Dialogs/Replace/RuleChanceEditor.cpp
     UI/Dialogs/Replace/RuleBuilderWidget.cpp
     UI/Dialogs/Replace/SmartSuggestionsPanel.cpp
+    UI/Dialogs/Replace/OklabTuningDialog.cpp
     UI/Dialogs/Replace/SavedRulesPanel.cpp
     UI/Dialogs/Replace/ReplaceDialog.cpp
     UI/Dialogs/Replace/RuleChanceDialog.cpp

@@ -95,8 +95,7 @@ private:
     std::shared_ptr<SharedState> state_;
 };
 
-IO::DecodedSprite makeSprite(uint16_t w, uint16_t h,
-                             const std::function<std::array<uint8_t, 4>(int, int)>& fn) {
+IO::DecodedSprite makeSprite(uint16_t w, uint16_t h, const std::function<std::array<uint8_t, 4>(int, int)>& fn) {
     IO::DecodedSprite s{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0u)};
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -106,30 +105,20 @@ IO::DecodedSprite makeSprite(uint16_t w, uint16_t h,
         }
     return s;
 }
-
 IO::DecodedSprite makeSolidSprite(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) {
     return makeSprite(32u, 32u, [=](int, int) { return std::array<uint8_t, 4>{r, g, b, a}; });
 }
-
-IO::DecodedSprite makeMaskedSprite(uint16_t w, uint16_t h, std::array<uint8_t, 4> fg,
-                                   const std::function<bool(int, int)>& pred) {
-    return makeSprite(w, h, [=](int x, int y) {
-        return pred(x, y) ? fg : std::array<uint8_t, 4>{0u, 0u, 0u, 0u};
-    });
+IO::DecodedSprite makeMaskedSprite(uint16_t w, uint16_t h, std::array<uint8_t, 4> fg, const std::function<bool(int, int)>& pred) {
+    return makeSprite(w, h, [=](int x, int y) { return pred(x, y) ? fg : std::array<uint8_t, 4>{0u, 0u, 0u, 0u}; });
 }
-
 Domain::ItemType makeItem(uint16_t id, uint32_t sprite_id, uint8_t w = 1u, uint8_t h = 1u) {
-    Domain::ItemType item;
-    item.server_id = item.client_id = id; item.width = w; item.height = h;
+    Domain::ItemType item; item.server_id = item.client_id = id; item.width = w; item.height = h;
     item.sprite_ids.assign(static_cast<size_t>(w) * h, sprite_id);
     return item;
 }
-
 bool containsId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
-    return std::any_of(matches.begin(), matches.end(),
-                       [id](const SimilarItemMatch& m) { return m.item_id == id; });
+    return std::any_of(matches.begin(), matches.end(), [id](const SimilarItemMatch& m) { return m.item_id == id; });
 }
-
 float scoreForId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
     for (const auto& m : matches) if (m.item_id == id) return m.score;
     return -1.0f;
@@ -382,7 +371,27 @@ void testP08OklabHybridProfilesAndClassicParity() {
     const auto shape_res = svc.findSimilar(ctx, {.item_id = 306u, .profile = SimilarityProfile::ShapeOnly, .min_score = 0.0});
     require(scoreForId(shape_res, 307u) > 0.90f && !containsId(shape_res, 308u),
             "ShapeOnly must prefer identical L-shape regardless of color and reject disjoint shape");
-    std::cout << "[PASS] P08 OKLab Hybrid profiles & ReduxClassic parity\n";
+
+    // Live OklabTuningParams: custom color-heavy weights invert ranking on identical query tuple (cache hash check)
+    OklabTuningParams color_only{};
+    color_only.trans_silhouette_weight = 0.0f;
+    color_only.trans_color_weight = 90.0f;
+    color_only.trans_structure_weight = 5.0f;
+    color_only.trans_attributes_weight = 5.0f;
+    color_only.trans_name_weight = 0.0f;
+    const auto custom_col = svc.findSimilar(ctx, {.item_id = 306u, .profile = SimilarityProfile::Balanced,
+                                                  .min_score = kDefaultOklabMinScore, .oklab_tuning = color_only});
+    require(!custom_col.empty() && custom_col.front().item_id == 308u &&
+                scoreForId(custom_col, 308u) > scoreForId(custom_col, 307u),
+            "Custom OklabTuningParams (color=90, sil=0) must rank red 308 above cyan 307");
+
+    // min_score = 0.15 (kDefaultOklabMinScore) admits 0.15..0.55 matches while ReduxClassic keeps 0.55
+    const auto low_thresh = svc.findSimilar(ctx, {.item_id = 301u, .profile = SimilarityProfile::Balanced,
+                                                  .min_score = kDefaultOklabMinScore});
+    require(containsId(low_thresh, 302u) && containsId(low_thresh, 303u) &&
+                low_thresh.front().item_id == 302u && scoreForId(low_thresh, 303u) < 0.55f,
+            "min_score=0.15 must include 0.15..0.55 matches ranked below strong matches");
+    std::cout << "[PASS] P08 OKLab Hybrid profiles, tuning weights, 15% threshold & Classic parity\n";
 }
 
 void testOklabHybridSmartRankingRegressions() {
@@ -504,22 +513,46 @@ void testOklabHybridSmartRankingRegressions() {
     const auto wl = svc.findSimilar(ctx, {.item_id = 633u, .profile = SimilarityProfile::Balanced});
     require(containsId(wl, 634u) && scoreForId(wl, 634u) > 0.90f && !containsId(wl, 601u),
             "Quasi-opaque: 1-px alpha corner wall must match opaque wall and exclude transparent pillars");
+    // OklabTuningParams: separate_opaque_classes=false, quasi_opaque_fill_ratio=1.0, attr_container_weight=0.0
+    OklabTuningParams cross_cfg{};
+    cross_cfg.separate_opaque_classes = false;
+    const auto cross_pil = svc.findSimilar(ctx, {.item_id = 601u, .profile = SimilarityProfile::Balanced,
+                                                 .min_score = kDefaultOklabMinScore, .oklab_tuning = cross_cfg});
+    require(containsId(cross_pil, 607u), "separate_opaque_classes=false must allow transparent->opaque match");
+    OklabTuningParams strict_fill{};
+    strict_fill.quasi_opaque_fill_ratio = 1.0f;
+    require(!containsId(svc.findSimilar(ctx, {.item_id = 633u, .profile = SimilarityProfile::Balanced,
+                                              .min_score = kDefaultOklabMinScore, .oklab_tuning = strict_fill}),
+                        634u),
+            "quasi_opaque_fill_ratio=1.0 must separate 1-px alpha corner wall from 100% opaque wall");
+    OklabTuningParams no_cont{};
+    no_cont.attr_container_weight = 0.0f;
+    const auto cnt_no_w = svc.findSimilar(ctx, {.item_id = 620u, .profile = SimilarityProfile::Balanced,
+                                                .min_score = kDefaultOklabMinScore, .oklab_tuning = no_cont});
+    require((scoreForId(cnt, 621u) - scoreForId(cnt, 622u)) >
+                (scoreForId(cnt_no_w, 621u) - scoreForId(cnt_no_w, 622u)) + 0.005f,
+            "attr_container_weight=0.0 must reduce container vs armor score separation");
     Domain::ItemDefinitionStore meta_store;
     auto ft_a = makeItem(700u, 1u); ft_a.flags = Domain::ItemFlag::FullTile;
     auto ft_b = makeItem(701u, 1u); ft_b.flags = Domain::ItemFlag::FullTile;
     auto ft_no = makeItem(702u, 1u);
-    meta_store.setItems({ft_a, ft_b, ft_no, makeItem(703u, 1u, 2u, 1u), makeItem(704u, 1u, 2u, 2u)});
+    auto cont_a = makeItem(705u, 1u); cont_a.item_type = Domain::ItemTypeEnum::Container; cont_a.volume = 12u;
+    meta_store.setItems({ft_a, ft_b, ft_no, makeItem(703u, 1u, 2u, 1u), makeItem(704u, 1u, 2u, 2u), cont_a});
     SemanticFlagTable flags_tbl; flags_tbl.ensureBuilt(&meta_store, nullptr, 1u, 1u);
     SmartMetaTable meta_tbl; meta_tbl.ensureBuilt(&meta_store, flags_tbl, nullptr, 1u, 1u);
     const auto* m_ft_a = meta_tbl.find(700u); const auto* m_ft_b = meta_tbl.find(701u);
-    const auto* m_ft_no = meta_tbl.find(702u); const auto* m_2x1 = meta_tbl.find(703u); const auto* m_2x2 = meta_tbl.find(704u);
-    require(m_ft_a && m_ft_b && m_ft_no && m_2x1 && m_2x2 &&
+    const auto* m_ft_no = meta_tbl.find(702u); const auto* m_2x1 = meta_tbl.find(703u);
+    const auto* m_2x2 = meta_tbl.find(704u); const auto* m_cont = meta_tbl.find(705u);
+    require(m_ft_a && m_ft_b && m_ft_no && m_2x1 && m_2x2 && m_cont &&
                 std::abs(computeSmartAttributeSimilarity(*m_ft_a, *m_ft_b) - 1.0) < 1e-9 &&
                 computeSmartAttributeSimilarity(*m_ft_a, *m_ft_no) < 0.90 &&
                 computeSmartAttributeSimilarity(*m_2x1, *m_2x2) > computeSmartAttributeSimilarity(*m_ft_no, *m_2x1) &&
-                computeSmartAttributeSimilarity(*m_ft_no, *m_2x1) > 0.85,
-            "SmartMetaTable must softly score FullTile in isolation and gently score 1x1 vs multi-tile");
-    std::cout << "[PASS] OKLab Hybrid smart-ranking (pillar, 1x1/2x1 tree, sword, container, opaque ground/wall)\n";
+                computeSmartAttributeSimilarity(*m_ft_no, *m_2x1) > 0.85 &&
+                computeSmartAttributeSimilarity(*m_cont, *m_ft_no) < 0.55 &&
+                computeSmartAttributeSimilarity(*m_cont, *m_ft_no, no_cont) >
+                    computeSmartAttributeSimilarity(*m_cont, *m_ft_no) + 0.25,
+            "SmartMetaTable must respect FullTile, footprint, and attr_container_weight=0.0");
+    std::cout << "[PASS] OKLab Hybrid smart-ranking & OklabTuningParams\n";
 }
 
 void testCacheQ8EpochQ3AndIncrementalStepping() {
@@ -601,48 +634,32 @@ void testP09BinaryCacheCodecAndBackgroundIndexing() {
 
     // Direct codec round-trip + fingerprint/scorer mismatch + corrupt payload checksum
     VisualIndexSnapshot snap;
-    snap.header.schema_version = kVisualIndexCacheSchemaVersion;
-    snap.header.scorer_flags = kVisualIndexScorerFlags;
-    snap.header.content_fingerprint = fp1;
-    snap.header.item_count = static_cast<uint32_t>(sync_svc.getIndexedEntries().size());
+    snap.header = {.schema_version = kVisualIndexCacheSchemaVersion, .scorer_flags = kVisualIndexScorerFlags,
+                   .content_fingerprint = fp1, .item_count = static_cast<uint32_t>(sync_svc.getIndexedEntries().size())};
     snap.entries = sync_svc.getIndexedEntries();
-
     const auto direct_path = tmp.path / "direct_roundtrip.bin";
     require(IO::VisualIndexCacheCodec::saveToFile(direct_path, snap).ok, "saveToFile failed");
     const auto loaded = IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1, kVisualIndexScorerFlags);
     require(loaded.has_value() && loaded->entries == snap.entries, "Binary round-trip mismatch");
-    require(!IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1 ^ 1ULL, kVisualIndexScorerFlags).has_value(),
-            "Fingerprint mismatch must return nullopt");
-    require(!IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1, kVisualIndexScorerFlags ^ 1u).has_value(),
-            "Scorer flags mismatch must return nullopt");
-
+    require(!IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1 ^ 1ULL, kVisualIndexScorerFlags).has_value() &&
+                !IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1, kVisualIndexScorerFlags ^ 1u).has_value(),
+            "Fingerprint/scorer mismatch must return nullopt");
     {
         std::fstream f(direct_path, std::ios::in | std::ios::out | std::ios::binary);
-        f.seekg(40, std::ios::beg);
-        char b = 0; f.read(&b, 1); b ^= static_cast<char>(0xFF);
+        f.seekg(40, std::ios::beg); char b = 0; f.read(&b, 1); b ^= static_cast<char>(0xFF);
         f.seekp(40, std::ios::beg); f.write(&b, 1);
     }
     require(!IO::VisualIndexCacheCodec::loadFromFile(direct_path, fp1, kVisualIndexScorerFlags).has_value(),
             "Corrupt checksum must return nullopt");
-
-    // ensureCacheReadme creates README.md without clobbering an existing one
     const auto readme_dir = tmp.path / "readme_test";
     require(IO::VisualIndexCacheCodec::ensureCacheReadme(readme_dir) &&
-                std::filesystem::is_regular_file(readme_dir / "README.md"),
-            "ensureCacheReadme must create README.md");
+                std::filesystem::is_regular_file(readme_dir / "README.md"), "ensureCacheReadme failed");
     { std::ofstream out(readme_dir / "README.md", std::ios::trunc); out << "KEEP_ME"; }
     require(IO::VisualIndexCacheCodec::ensureCacheReadme(readme_dir), "ensureCacheReadme re-check failed");
-    {
-        std::ifstream in(readme_dir / "README.md");
-        std::string line; std::getline(in, line);
-        require(line == "KEEP_ME", "ensureCacheReadme must preserve existing README.md");
-    }
-
-    // Background cold start -> identical index + writes cache .bin & README.md
-    sprites->state().cached_calls.store(0u);
-    sprites->state().uncached_calls.store(0u);
+    { std::ifstream in(readme_dir / "README.md"); std::string line; std::getline(in, line);
+      require(line == "KEEP_ME", "ensureCacheReadme must preserve existing README.md"); }
+    sprites->state().cached_calls.store(0u); sprites->state().uncached_calls.store(0u);
     sprites->state().thread_local_readers.store(0u);
-
     VisualSimilarityService bg_svc;
     require(bg_svc.startBackgroundIndexing(ctx), "Cold start must launch background workers");
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -651,18 +668,14 @@ void testP09BinaryCacheCodecAndBackgroundIndexing() {
         if (bg_svc.pollBackgroundIndexing()) { done = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    require(done && bg_svc.isIndexed(ctx) && !bg_svc.getIndexingProgress().loaded_from_cache,
-            "Cold background indexing failed to finish");
-    require(bg_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
-            "Background jthread index must match indexAll exactly");
-    require(sprites->state().cached_calls.load() == 0u &&
-                sprites->state().thread_local_readers.load() >= 1u,
-            "Background workers must use thread-local readers & uncached reads");
-    require(std::filesystem::is_regular_file(expected_path) &&
+    require(done && bg_svc.isIndexed(ctx) && !bg_svc.getIndexingProgress().loaded_from_cache &&
+                bg_svc.getIndexedEntries() == sync_svc.getIndexedEntries() &&
+                sprites->state().cached_calls.load() == 0u && sprites->state().thread_local_readers.load() >= 1u &&
+                std::filesystem::is_regular_file(expected_path) &&
                 std::filesystem::is_regular_file(cache_dir / "README.md"),
-            "Cold finish must write cache .bin and README.md");
+            "Cold background indexing, thread-local uncached reads, or cache write failed");
 
-    // Warm start from disk cache (zero sprite decodes!)
+    // Warm start, flag mutation fingerprint check, corrupt cache recovery, asset hash change & cancellation
     sprites->state().uncached_calls.store(0u);
     VisualSimilarityService warm_svc;
     require(!warm_svc.startBackgroundIndexing(ctx) && warm_svc.isIndexed(ctx) &&
@@ -670,36 +683,26 @@ void testP09BinaryCacheCodecAndBackgroundIndexing() {
                 sprites->state().uncached_calls.load() == 0u &&
                 warm_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
             "Warm start must load instantly from binary cache with zero decodes");
-
-    // Item definition flag mutation changes fingerprint even with identical sprite fingerprint
     {
         Domain::ItemDefinitionStore mutated_store;
         auto mutated_items = store.getItemTypes();
         mutated_items.front().flags = mutated_items.front().flags | Domain::ItemFlag::Unpassable;
         mutated_store.setItems(std::move(mutated_items));
-        const uint64_t fp_flags = VisualSimilarityService::computeClientAssetFingerprint(
-            &mutated_store, sprites.get());
-        require(fp_flags != fp1 && fp_flags != 0u,
-                "Mutating item flags must change content fingerprint");
+        const uint64_t fp_flags = VisualSimilarityService::computeClientAssetFingerprint(&mutated_store, sprites.get());
+        require(fp_flags != fp1 && fp_flags != 0u, "Mutating item flags must change content fingerprint");
     }
-
-    // Corrupt on-disk cache triggers silent rebuild and overwrites with valid cache
     {
         std::fstream corrupt(expected_path, std::ios::in | std::ios::out | std::ios::binary);
-        corrupt.seekg(40, std::ios::beg);
-        char b = 0; corrupt.read(&b, 1); b ^= static_cast<char>(0xAA);
+        corrupt.seekg(40, std::ios::beg); char b = 0; corrupt.read(&b, 1); b ^= static_cast<char>(0xAA);
         corrupt.seekp(40, std::ios::beg); corrupt.write(&b, 1);
     }
     VisualSimilarityService recover_svc;
-    require(recover_svc.startBackgroundIndexing(ctx),
-            "Corrupt on-disk cache must trigger background rebuild");
+    require(recover_svc.startBackgroundIndexing(ctx), "Corrupt on-disk cache must trigger background rebuild");
     while (!recover_svc.pollBackgroundIndexing()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     require(!recover_svc.getIndexingProgress().loaded_from_cache &&
                 recover_svc.getIndexedEntries() == sync_svc.getIndexedEntries() &&
                 IO::VisualIndexCacheCodec::loadFromFile(expected_path, fp1, kVisualIndexScorerFlags).has_value(),
             "Rebuild after corrupt cache must restore valid binary file");
-
-    // Asset hash change -> cache miss -> rebuilds under new fingerprint
     sprites->state().fingerprint = 0xDEADBEEF12345678ULL;
     const uint64_t fp2 = VisualSimilarityService::computeClientAssetFingerprint(&store, sprites.get());
     require(fp2 != fp1, "Changing sprite fingerprint must change asset hash");
@@ -707,23 +710,17 @@ void testP09BinaryCacheCodecAndBackgroundIndexing() {
     require(rebuild_svc.startBackgroundIndexing(ctx), "Asset hash mismatch must rebuild");
     while (!rebuild_svc.pollBackgroundIndexing()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     require(!rebuild_svc.getIndexingProgress().loaded_from_cache &&
-                std::filesystem::is_regular_file(
-                    IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(cache_dir, fp2)),
+                std::filesystem::is_regular_file(IO::VisualIndexCacheCodec::cacheFilePathForFingerprint(cache_dir, fp2)),
             "Rebuild must save new fingerprint cache file");
-
-    // Clean stopBackgroundIndexing() and onClientUnloaded() cancellation during active slow job
     sprites->state().decode_delay = std::chrono::milliseconds(2);
     sprites->state().fingerprint = 0x9988776655443322ULL;
     VisualSimilarityService cancel_svc;
-    require(cancel_svc.startBackgroundIndexing(ctx) && cancel_svc.isBackgroundIndexing(),
-            "Slow job should launch background workers");
+    require(cancel_svc.startBackgroundIndexing(ctx) && cancel_svc.isBackgroundIndexing(), "Slow job should launch background workers");
     cancel_svc.stopBackgroundIndexing();
-    require(!cancel_svc.isBackgroundIndexing() && !cancel_svc.isIndexed(ctx),
-            "stopBackgroundIndexing must stop and join cleanly");
+    require(!cancel_svc.isBackgroundIndexing() && !cancel_svc.isIndexed(ctx), "stopBackgroundIndexing must stop and join cleanly");
     require(cancel_svc.startBackgroundIndexing(ctx), "Restart slow job failed");
     cancel_svc.onClientUnloaded();
-    require(!cancel_svc.isBackgroundIndexing() && !cancel_svc.isIndexed(ctx),
-            "onClientUnloaded must stop workers and clear index");
+    require(!cancel_svc.isBackgroundIndexing() && !cancel_svc.isIndexed(ctx), "onClientUnloaded must stop workers and clear index");
     std::cout << "[PASS] P09 Binary cache codec, hash keying & background jthread indexing\n";
 }
 

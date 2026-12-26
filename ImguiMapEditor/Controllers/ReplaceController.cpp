@@ -144,6 +144,7 @@ ReplaceController::getOrCreateSession(SessionID session_id) {
   if (inserted) {
     it->second.oklab_profile = default_oklab_profile_;
     it->second.oklab_filter_mode = default_oklab_filter_mode_;
+    it->second.oklab_tuning = makeDefaultOklabTuningParams(default_oklab_profile_);
     it->second.auto_match_options.strict_door_matching = default_strict_door_matching_;
   }
   return it->second;
@@ -461,13 +462,15 @@ void ReplaceController::selectSuggestionSourceItem(SessionID session_id, uint16_
 
 void ReplaceController::setOklabProfile(SessionID session_id, SimilarityProfile profile) {
   SessionState &s = getOrCreateSession(session_id);
-  if (s.oklab_profile == profile) return;
+  OklabTuningParams next = makeDefaultOklabTuningParams(profile);
+  next.min_score = s.oklab_tuning.min_score;
+  if (s.oklab_profile == profile && s.oklab_tuning == next) return;
   s.oklab_profile = profile;
+  s.oklab_tuning = next;
   if (s.selected_suggestion_item_id != 0u) {
-    refreshSuggestionsInternal(
-        s, resolveBinding(session_id),
-        s.suggestions.populated &&
-            s.suggestions.source_item_id == s.selected_suggestion_item_id);
+    refreshSuggestionsInternal(s, resolveBinding(session_id),
+                               s.suggestions.populated &&
+                                   s.suggestions.source_item_id == s.selected_suggestion_item_id);
   }
 }
 
@@ -476,10 +479,20 @@ void ReplaceController::setOklabFilterMode(SessionID session_id, SuggestionFilte
   if (s.oklab_filter_mode == mode) return;
   s.oklab_filter_mode = mode;
   if (s.selected_suggestion_item_id != 0u) {
-    refreshSuggestionsInternal(
-        s, resolveBinding(session_id),
-        s.suggestions.populated &&
-            s.suggestions.source_item_id == s.selected_suggestion_item_id);
+    refreshSuggestionsInternal(s, resolveBinding(session_id),
+                               s.suggestions.populated &&
+                                   s.suggestions.source_item_id == s.selected_suggestion_item_id);
+  }
+}
+
+void ReplaceController::setOklabTuningParams(SessionID session_id, const OklabTuningParams &params) {
+  SessionState &s = getOrCreateSession(session_id);
+  if (s.oklab_tuning == params) return;
+  s.oklab_tuning = params;
+  if (s.selected_suggestion_item_id != 0u) {
+    refreshSuggestionsInternal(s, resolveBinding(session_id),
+                               s.suggestions.populated &&
+                                   s.suggestions.source_item_id == s.selected_suggestion_item_id);
   }
 }
 
@@ -607,22 +620,18 @@ void ReplaceController::onSessionDestroyed(SessionID session_id) {
   sessions_.erase(session_id);
   if (active_session_id_ && *active_session_id_ == session_id) active_session_id_.reset();
 }
-
 void ReplaceController::onAllSessionsClosed() {
   cancelActivePlan(); sessions_.clear(); active_session_id_.reset();
   visual_similarity_.onClientUnloaded();
 }
-
 void ReplaceController::onClientUnloaded() {
   cancelActivePlan(); visual_similarity_.onClientUnloaded();
   for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true);
 }
-
 void ReplaceController::onClientLoaded() {
   visual_similarity_.reset();
   for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true);
 }
-
 void ReplaceController::onSelectionChanged(SessionID session_id) {
   const auto it = sessions_.find(session_id);
   if (it == sessions_.end()) return;
@@ -630,7 +639,6 @@ void ReplaceController::onSelectionChanged(SessionID session_id) {
   it->second.selection_items_dirty = true;
   if (it->second.scope == ReplaceScope::Selection) invalidateSessionCaches(it->second, false, false, false);
 }
-
 bool ReplaceController::isVisualIndexReady(SessionID session_id) const {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   return b.isValid() && visual_similarity_.isIndexed(buildVisualContext(b));
@@ -671,17 +679,20 @@ void ReplaceController::refreshSuggestionsInternal(SessionState &s, const Replac
   const VisualSimilarityContext vctx = buildVisualContext(b);
   if (!visual_similarity_.isIndexed(vctx)) { s.suggestions.clear(); return; }
 
-  auto query = [&](SuggestionFilterMode mode, SimilarityProfile profile) {
-    return visual_similarity_.findSimilar(
-        vctx, {.item_id = id, .max_results = kDefaultSimilarLimit, .filter_mode = mode,
-               .profile = profile, .min_score = kMinimumSimilarityScore});
-  };
   if (!oklab_only) {
-    s.suggestions.classic_none = query(SuggestionFilterMode::None, SimilarityProfile::ReduxClassic);
-    s.suggestions.classic_similar = query(SuggestionFilterMode::Similar, SimilarityProfile::ReduxClassic);
-    s.suggestions.classic_exact = query(SuggestionFilterMode::Exact, SimilarityProfile::ReduxClassic);
+    auto classicQuery = [&](SuggestionFilterMode mode) {
+      return visual_similarity_.findSimilar(
+          vctx, {.item_id = id, .max_results = kDefaultSimilarLimit, .filter_mode = mode,
+                 .profile = SimilarityProfile::ReduxClassic, .min_score = kMinimumSimilarityScore});
+    };
+    s.suggestions.classic_none = classicQuery(SuggestionFilterMode::None);
+    s.suggestions.classic_similar = classicQuery(SuggestionFilterMode::Similar);
+    s.suggestions.classic_exact = classicQuery(SuggestionFilterMode::Exact);
   }
-  s.suggestions.oklab_hybrid = query(s.oklab_filter_mode, s.oklab_profile);
+  s.suggestions.oklab_hybrid = visual_similarity_.findSimilar(
+      vctx, {.item_id = id, .max_results = kDefaultSimilarLimit, .filter_mode = s.oklab_filter_mode,
+             .profile = s.oklab_profile, .min_score = static_cast<double>(s.oklab_tuning.min_score),
+             .oklab_tuning = s.oklab_tuning});
   s.suggestions.source_item_id = id;
   s.suggestions.populated = true;
 }

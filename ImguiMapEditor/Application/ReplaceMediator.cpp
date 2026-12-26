@@ -20,6 +20,7 @@
 #include "Services/Replace/BrushAutoMatcher.h"
 #include "Services/SettingsRegistry.h"
 #include "Services/ViewSettings.h"
+#include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
 #include "UI/Map/MapPanel.h"
 
@@ -57,6 +58,7 @@ void ReplaceMediator::wire(const Context &ctx) {
   modals_.bind(ReplaceModalCoordinator::Refs{
       .controller = ctx_.replace_controller,
       .replace_dialog = ctx_.replace_dialog,
+      .oklab_tuning_dialog = ctx_.oklab_tuning_dialog,
       .rule_chance_dialog = ctx_.rule_chance_dialog,
       .rule_name_dialog = ctx_.rule_name_dialog,
       .replace_confirm = ctx_.replace_confirm,
@@ -267,28 +269,23 @@ void ReplaceMediator::syncPreviewOverlay(
 void ReplaceMediator::renderEditorWindow(
     AppLogic::EditorSession *session, Services::ClientDataService *client_data,
     Services::SpriteManager *sprite_manager) {
-  if (!ctx_.replace_dialog || !ctx_.replace_controller) {
-    return;
-  }
-  if (!session || !client_data) {
-    if (ctx_.replace_dialog->isOpen()) {
-      ctx_.replace_dialog->close();
+  if (!ctx_.replace_dialog || !ctx_.replace_controller) return;
+  auto closeWindows = [&]() {
+    if (ctx_.replace_dialog->isOpen()) ctx_.replace_dialog->close();
+    if (ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen()) {
+      ctx_.oklab_tuning_dialog->close();
     }
-    return;
-  }
+  };
+  if (!session || !client_data) { closeWindows(); return; }
 
   const Controllers::SessionID sid = session->getID();
   if (!ctx_.replace_controller->isWindowOpen(sid)) {
-    if (ctx_.replace_dialog->isOpen()) {
-      ctx_.replace_dialog->close();
-    }
+    closeWindows();
     flushDeferredSettingsSave();
     return;
   }
 
-  if (!ctx_.replace_dialog->isOpen()) {
-    ctx_.replace_dialog->open();
-  }
+  if (!ctx_.replace_dialog->isOpen()) ctx_.replace_dialog->open();
   if (const uint64_t ep = ctx_.replace_controller->getFocusRequestEpoch();
       ep != last_focus_epoch_) {
     last_focus_epoch_ = ep;
@@ -296,9 +293,7 @@ void ReplaceMediator::renderEditorWindow(
   }
 
   const auto *state = ctx_.replace_controller->findSessionState(sid);
-  if (!state) {
-    return;
-  }
+  if (!state) return;
 
   refreshAllItemsCache(*client_data);
   const auto saved_names = ctx_.replace_controller->listRuleSetNames();
@@ -327,6 +322,8 @@ void ReplaceMediator::renderEditorWindow(
       .oklab_hybrid_results = state->suggestions.oklab_hybrid,
       .oklab_profile = state->oklab_profile,
       .oklab_filter_mode = state->oklab_filter_mode,
+      .oklab_tuning_open =
+          ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen(),
       .indexing_progress = ctx_.replace_controller->getVisualIndexingProgress(),
       .row_telemetry = state->row_telemetry,
       .saved_rule_names = saved_names,
@@ -364,11 +361,19 @@ void ReplaceMediator::renderEditorWindow(
   };
 
   const auto actions = ctx_.replace_dialog->render(rctx);
-  if (settings_dirty) {
-    settings_save_pending_ = true;
-  }
-  for (const auto &action : actions) {
-    dispatchAction(sid, action);
+  if (settings_dirty) settings_save_pending_ = true;
+  for (const auto &action : actions) dispatchAction(sid, action);
+
+  if (ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen()) {
+    if (!ctx_.replace_controller->isWindowOpen(sid)) {
+      ctx_.oklab_tuning_dialog->close();
+    } else if (const auto *cur = ctx_.replace_controller->findSessionState(sid)) {
+      const auto res = ctx_.oklab_tuning_dialog->render(
+          {.active_profile = cur->oklab_profile, .params = cur->oklab_tuning});
+      if (res.params_changed) {
+        ctx_.replace_controller->setOklabTuningParams(sid, res.updated_params);
+      }
+    }
   }
   flushDeferredSettingsSave();
 }
@@ -510,6 +515,8 @@ void ReplaceMediator::dispatchAction(
                 static_cast<int>(a.filter_mode);
             settings_save_pending_ = true;
           }
+        } else if constexpr (std::is_same_v<T, ToggleOklabTuningDialogAction>) {
+          if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->toggle();
         } else if constexpr (std::is_same_v<T, SaveActiveRuleSetAction>) {
           const auto *st = ctrl->findSessionState(sid);
           if (!st || st->active_rule_set_name.empty()) {
@@ -550,9 +557,8 @@ void ReplaceMediator::dispatchAction(
             modals_.confirmUnsavedClose(sid);
           } else {
             ctrl->close(sid);
-            if (ctx_.replace_dialog) {
-              ctx_.replace_dialog->close();
-            }
+            if (ctx_.replace_dialog) ctx_.replace_dialog->close();
+            if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->close();
           }
         }
       },
@@ -561,26 +567,22 @@ void ReplaceMediator::dispatchAction(
 
 void ReplaceMediator::onTabChanged(AppLogic::EditorSession *session) {
   modals_.reset();
-  if (ctx_.replace_dialog) {
-    ctx_.replace_dialog->resetSessionUiState();
-  }
+  if (ctx_.replace_dialog) ctx_.replace_dialog->resetSessionUiState();
   bindSelectionObserver(session);
 
   if (ctx_.replace_controller) {
     if (session) {
       ctx_.replace_controller->onTabChanged(session->getID());
+      const bool open = ctx_.replace_controller->isWindowOpen(session->getID());
       if (ctx_.replace_dialog) {
-        if (ctx_.replace_controller->isWindowOpen(session->getID())) {
-          ctx_.replace_dialog->open();
-        } else {
-          ctx_.replace_dialog->close();
-        }
+        if (open) ctx_.replace_dialog->open();
+        else ctx_.replace_dialog->close();
       }
+      if (!open && ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->close();
     } else {
       ctx_.replace_controller->onAllSessionsClosed();
-      if (ctx_.replace_dialog) {
-        ctx_.replace_dialog->close();
-      }
+      if (ctx_.replace_dialog) ctx_.replace_dialog->close();
+      if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->close();
     }
   }
   if (ctx_.map_panel) {
@@ -627,12 +629,9 @@ void ReplaceMediator::onAllSessionsClosed() {
     ctx_.replace_dialog->resetSessionUiState();
     ctx_.replace_dialog->close();
   }
-  if (ctx_.replace_controller) {
-    ctx_.replace_controller->onAllSessionsClosed();
-  }
-  if (ctx_.map_panel) {
-    ctx_.map_panel->setReplacePreview(nullptr, false);
-  }
+  if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->close();
+  if (ctx_.replace_controller) ctx_.replace_controller->onAllSessionsClosed();
+  if (ctx_.map_panel) ctx_.map_panel->setReplacePreview(nullptr, false);
 }
 
 void ReplaceMediator::onClientUnloaded() {
@@ -646,12 +645,9 @@ void ReplaceMediator::onClientUnloaded() {
     ctx_.replace_dialog->resetSessionUiState();
     ctx_.replace_dialog->close();
   }
-  if (ctx_.replace_controller) {
-    ctx_.replace_controller->onClientUnloaded();
-  }
-  if (ctx_.map_panel) {
-    ctx_.map_panel->setReplacePreview(nullptr, false);
-  }
+  if (ctx_.oklab_tuning_dialog) ctx_.oklab_tuning_dialog->close();
+  if (ctx_.replace_controller) ctx_.replace_controller->onClientUnloaded();
+  if (ctx_.map_panel) ctx_.map_panel->setReplacePreview(nullptr, false);
 }
 
 void ReplaceMediator::onClientLoaded() {

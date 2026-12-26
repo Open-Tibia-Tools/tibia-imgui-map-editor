@@ -24,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <iostream>
@@ -518,25 +519,43 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
   ctrl.selectSuggestionSourceItem(1u, 301u);
   waitUntilVisualReady(ctrl, 1u);
 
-  const auto &sug = ctrl.findSessionState(1u)->suggestions;
+  const auto *st = ctrl.findSessionState(1u);
+  const auto &sug = st->suggestions;
   auto hasMatch = [](const std::vector<SimilarItemMatch> &v, uint16_t id) {
     return std::any_of(v.begin(), v.end(), [id](const auto &m) { return m.item_id == id; });
   };
-  require(sug.populated && hasMatch(sug.classic_none, 303u) &&
-              !sug.oklab_hybrid.empty() && sug.oklab_hybrid.front().item_id == 302u &&
-              !hasMatch(sug.oklab_hybrid, 303u),
-          "P08 Balanced oklab_hybrid must diverge cleanly from ReduxClassic tabs");
+  require(std::abs(st->oklab_tuning.min_score - static_cast<float>(kDefaultOklabMinScore)) < 1e-6f &&
+              sug.populated && hasMatch(sug.classic_none, 303u) &&
+              sug.oklab_hybrid.size() >= 2u && sug.oklab_hybrid.front().item_id == 302u &&
+              hasMatch(sug.oklab_hybrid, 303u) && sug.oklab_hybrid[0].score > sug.oklab_hybrid[1].score + 0.35f,
+          "P08 default min_score=15% must rank green 302 #1 above red 303 while Classic stays 55%");
 
   const auto classic_snap = sug.classic_none;
+  OklabTuningParams strict_min = st->oklab_tuning;
+  strict_min.min_score = 0.60f;
+  ctrl.setOklabTuningParams(1u, strict_min);
+  require(sug.classic_none == classic_snap && sug.oklab_hybrid.size() == 1u &&
+              sug.oklab_hybrid.front().item_id == 302u && !hasMatch(sug.oklab_hybrid, 303u),
+          "setOklabTuningParams must live-update 4th tab without recomputing classic tabs");
+
   ctrl.setOklabProfile(1u, SimilarityProfile::ColorPalette);
-  require(sug.classic_none == classic_snap &&
+  require(sug.classic_none == classic_snap && st->oklab_tuning.opaque_color_weight == 70.0f &&
+              std::abs(st->oklab_tuning.min_score - 0.60f) < 1e-6f &&
               !sug.oklab_hybrid.empty() && sug.oklab_hybrid.front().item_id == 302u,
-          "ColorPalette must update oklab_hybrid independently of classic tabs");
+          "setOklabProfile must load ColorPalette preset weights while preserving min_score");
+
   ctrl.selectSuggestionSourceItem(1u, 304u);
   ctrl.setOklabProfile(1u, SimilarityProfile::ShapeOnly);
   require(hasMatch(sug.oklab_hybrid, 305u),
           "ShapeOnly must match identical cyan L-shape 305 to red L-shape 304");
-  std::cout << "[PASS] P08 4th-tab OKLab Hybrid independent from 3 Classic tabs\n";
+  OklabTuningParams color_only = st->oklab_tuning;
+  color_only.trans_silhouette_weight = 0.0f; color_only.trans_color_weight = 100.0f;
+  color_only.trans_structure_weight = 0.0f; color_only.trans_attributes_weight = 0.0f;
+  color_only.min_score = 0.15f;
+  ctrl.setOklabTuningParams(1u, color_only);
+  require(!hasMatch(sug.oklab_hybrid, 305u),
+          "setOklabTuningParams(color=100, sil=0) must live-drop disjoint-color 305");
+  std::cout << "[PASS] P08 4th-tab OKLab Hybrid, 15% default & live tuning params\n";
 }
 
 void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
@@ -580,17 +599,11 @@ void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
   std::cout << "[PASS] P09 cancelActivePlan, warm cache & onClientUnloaded cleanup\n";
 }
 
-struct P10Brushes {
-  GroundBrush *grass = nullptr;
-  GroundBrush *dirt = nullptr;
-  WallBrush *wall_b = nullptr;
-};
-
+struct P10Brushes { GroundBrush *grass = nullptr; GroundBrush *dirt = nullptr; WallBrush *wall_b = nullptr; };
 P10Brushes registerP10Brushes(BrushRegistry &reg) {
   auto grass = std::make_unique<GroundBrush>("grass", 100, reg);
   grass->setZOrder(10); grass->addGroundItem(100, 100);
   GroundBrush *grass_ptr = grass.get(); reg.addBrush(std::move(grass));
-
   auto dirt = std::make_unique<GroundBrush>("dirt", 101, reg);
   dirt->setZOrder(20); dirt->addGroundItem(101, 100);
   BorderBlock b; b.setOwnerBrush("dirt"); b.setTemplateId(1);
@@ -598,18 +611,13 @@ P10Brushes registerP10Brushes(BrushRegistry &reg) {
       EdgeType::N, EdgeType::E, EdgeType::S, EdgeType::W,
       EdgeType::CNW, EdgeType::CNE, EdgeType::CSW, EdgeType::CSE,
       EdgeType::DNW, EdgeType::DNE, EdgeType::DSW, EdgeType::DSE};
-  for (size_t i = 0; i < kEdges.size(); ++i)
-    b.addItem(kEdges[i], static_cast<uint32_t>(500u + i), 100);
-  reg.registerBorderTemplate(1, b);
-  dirt->addBorderRule({.block = b, .outer = true});
+  for (size_t i = 0; i < kEdges.size(); ++i) b.addItem(kEdges[i], static_cast<uint32_t>(500u + i), 100);
+  reg.registerBorderTemplate(1, b); dirt->addBorderRule({.block = b, .outer = true});
   GroundBrush *dirt_ptr = dirt.get(); reg.addBrush(std::move(dirt));
-
   auto wa = std::make_unique<WallBrush>("wall_a", 250, reg);
   wa->addWallItem(WallAlign::Horizontal, 250, 100);
   DoorNode dn; dn.items = {251}; dn.type = DoorType::Quest;
-  wa->addDoorItem(WallAlign::Horizontal, dn);
-  reg.addBrush(std::move(wa));
-
+  wa->addDoorItem(WallAlign::Horizontal, dn); reg.addBrush(std::move(wa));
   auto wb = std::make_unique<WallBrush>("wall_b", 260, reg);
   wb->addWallItem(WallAlign::Horizontal, 260, 100);
   WallBrush *wb_ptr = wb.get(); reg.addBrush(std::move(wb));
@@ -707,12 +715,9 @@ void testAppSettingsReplaceToolRoundTrip() {
                 r.oklab_profile == 2 && r.oklab_filter_mode == 2 && r.strict_door_matching,
             "ReplaceToolSettings round-trip mismatch");
   }
-  ConfigService cfg;
-  cfg.setConfigPath(tmp.path / "clamped.toml");
-  cfg.set("replace_tool.window_width", 100.0);
-  cfg.set("replace_tool.window_height", std::numeric_limits<double>::quiet_NaN());
-  cfg.set("replace_tool.oklab_profile", 99);
-  cfg.set("replace_tool.oklab_filter_mode", -5);
+  ConfigService cfg; cfg.setConfigPath(tmp.path / "clamped.toml");
+  cfg.set("replace_tool.window_width", 100.0); cfg.set("replace_tool.window_height", std::numeric_limits<double>::quiet_NaN());
+  cfg.set("replace_tool.oklab_profile", 99); cfg.set("replace_tool.oklab_filter_mode", -5);
   cfg.set("replace_tool.library_tile_size", 777);
   AppSettings c; c.loadFromConfig(cfg);
   require(c.replaceTool.window_width == ReplaceToolSettings::MIN_WINDOW_WIDTH &&
@@ -722,25 +727,15 @@ void testAppSettingsReplaceToolRoundTrip() {
           "ReplaceToolSettings clamping failed");
   std::cout << "[PASS] AppSettings [replace_tool] round-trip & clamping\n";
 }
-
 } // namespace
-
 int main() {
-  // Run all test cases
   try {
-    testSessionIsolationAndRuleCrudAndEntryPoints();
-    testSessionDestroyedDuringMultiStepPlan();
-    testStalePlanDetectionOnMapMutation();
-    testP04NonDestructiveLivePreviewAndBitExactCommit();
-    testP01TelemetryAndPostExecuteToasts();
-    testP08OklabHybridFourthTabIndependentFromClassic();
-    testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup();
-    testP10RunAutoMatchAndPostBorderizeSingleUndo();
+    testSessionIsolationAndRuleCrudAndEntryPoints(); testSessionDestroyedDuringMultiStepPlan();
+    testStalePlanDetectionOnMapMutation(); testP04NonDestructiveLivePreviewAndBitExactCommit();
+    testP01TelemetryAndPostExecuteToasts(); testP08OklabHybridFourthTabIndependentFromClassic();
+    testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup(); testP10RunAutoMatchAndPostBorderizeSingleUndo();
     testAppSettingsReplaceToolRoundTrip();
     std::cout << "ALL ReplaceControllerTests PASSED\n";
     return 0;
-  } catch (const std::exception &e) {
-    std::cerr << "ReplaceControllerTests FAILED: " << e.what() << "\n";
-    return 1;
-  }
+  } catch (const std::exception &e) { std::cerr << "ReplaceControllerTests FAILED: " << e.what() << "\n"; return 1; }
 }

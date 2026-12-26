@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <stop_token>
@@ -42,6 +43,45 @@ constexpr size_t kMaxBackgroundWorkers = 8u;
     copy.elevation = src.elevation;
     copy.sprite_ids = src.sprite_ids;
     return copy;
+}
+
+[[nodiscard]] uint64_t hashOklabTuningParams(
+    const Domain::Replace::OklabTuningParams& p) noexcept {
+    constexpr uint64_t kFnvOffset = 14695981039346656037ULL;
+    constexpr uint64_t kFnvPrime = 1099511628211ULL;
+    uint64_t h = kFnvOffset;
+    const auto mixU32 = [&](uint32_t v) noexcept {
+        for (unsigned shift = 0u; shift < 32u; shift += 8u) {
+            h ^= static_cast<uint64_t>((v >> shift) & 0xFFu);
+            h *= kFnvPrime;
+        }
+    };
+    const auto mixFloat = [&](float f) noexcept {
+        if (!std::isfinite(f) || f == 0.0f) {
+            f = 0.0f;
+        }
+        mixU32(std::bit_cast<uint32_t>(f));
+    };
+
+    mixFloat(p.min_score);
+    mixU32(p.separate_opaque_classes ? 1u : 0u);
+    mixFloat(p.quasi_opaque_fill_ratio);
+    mixFloat(p.trans_silhouette_weight);
+    mixFloat(p.trans_color_weight);
+    mixFloat(p.trans_structure_weight);
+    mixFloat(p.trans_attributes_weight);
+    mixFloat(p.trans_name_weight);
+    mixFloat(p.opaque_color_weight);
+    mixFloat(p.opaque_structure_weight);
+    mixFloat(p.opaque_attributes_weight);
+    mixFloat(p.opaque_name_weight);
+    mixFloat(p.attr_footprint_weight);
+    mixFloat(p.attr_physical_flags_weight);
+    mixFloat(p.attr_brush_category_weight);
+    mixFloat(p.attr_container_weight);
+    mixFloat(p.attr_combat_weight);
+    mixFloat(p.attr_ground_speed_weight);
+    return h;
 }
 
 [[nodiscard]] std::vector<uint16_t> collectIndexableItemIds(
@@ -551,6 +591,15 @@ VisualSimilarityService::findSimilar(
     smart_meta_.ensureBuilt(ctx.item_store, semantic_flags_, ctx.brush_registry,
                             ctx.catalog_epoch, ctx.brush_epoch);
 
+    const bool is_classic =
+        query.profile == Domain::Replace::SimilarityProfile::ReduxClassic;
+    const Domain::Replace::OklabTuningParams effective_tuning =
+        (!is_classic &&
+         query.profile != Domain::Replace::SimilarityProfile::Balanced &&
+         query.oklab_tuning == Domain::Replace::OklabTuningParams{})
+            ? Domain::Replace::makeDefaultOklabTuningParams(query.profile)
+            : query.oklab_tuning;
+
     const double min_score =
         std::isfinite(query.min_score)
             ? std::clamp(query.min_score, 0.0, 1.0)
@@ -562,6 +611,7 @@ VisualSimilarityService::findSimilar(
         .filter_mode = query.filter_mode,
         .profile = query.profile,
         .min_score_quantized = min_score_q,
+        .tuning_hash = is_classic ? 0u : hashOklabTuningParams(effective_tuning),
     };
 
     // Q8-safe lookup: cache always stores up to kDefaultSimilarLimit (300).
@@ -626,7 +676,8 @@ VisualSimilarityService::findSimilar(
         const SmartMetaEntry* tgt_meta =
             src_meta ? smart_meta_.find(target.item_id) : nullptr;
         const double score = scoreVisualCandidate(
-            *source_entry, target, query.profile, min_score, src_meta, tgt_meta);
+            *source_entry, target, query.profile, min_score,
+            src_meta, tgt_meta, effective_tuning);
         if (score > 0.0 && score >= min_score) {
             candidates.push_back(ScoredCandidate{target.item_id, score});
         }

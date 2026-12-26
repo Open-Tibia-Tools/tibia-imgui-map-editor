@@ -2,6 +2,7 @@
 
 #include "Domain/ItemDefinitionStore.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
 #include "UI/Dialogs/Replace/RuleChanceDialog.h"
 #include "UI/Dialogs/Replace/RuleNameDialog.h"
@@ -224,6 +225,9 @@ void ReplaceModalCoordinator::closeReplaceWindow(Controllers::SessionID sid) {
   }
   if (refs_.replace_dialog) {
     refs_.replace_dialog->close();
+  }
+  if (refs_.oklab_tuning_dialog) {
+    refs_.oklab_tuning_dialog->close();
   }
 }
 

@@ -107,6 +107,7 @@ private:
         Domain::Replace::SimilarityProfile profile =
             Domain::Replace::SimilarityProfile::ReduxClassic;
         uint32_t min_score_quantized = 55000u;
+        uint64_t tuning_hash = 0u;
 
         [[nodiscard]] bool operator==(const ResultCacheKey&) const noexcept = default;
     };
@@ -118,12 +119,13 @@ private:
                 (static_cast<uint64_t>(key.filter_mode) << 16u) |
                 (static_cast<uint64_t>(key.profile) << 20u) |
                 (static_cast<uint64_t>(key.min_score_quantized) << 24u);
-            return std::hash<uint64_t>{}(packed);
+            return std::hash<uint64_t>{}(
+                packed ^ (key.tuning_hash * 0x9E3779B97F4A7C15ULL));
         }
     };
 
     static constexpr uint32_t kInvalidEntryIndex = 0xFFFF'FFFFu;
-    static constexpr size_t kMaxResultCacheEntries = 4096u;
+    static constexpr size_t kMaxResultCacheEntries = 256u;
 
     [[nodiscard]] bool epochsMatch(const VisualSimilarityContext& ctx) const noexcept;
     void ensureEpochAndSyncPlan(const VisualSimilarityContext& ctx);

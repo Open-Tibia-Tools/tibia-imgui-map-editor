@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Domain/Replace/ReplaceTypes.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -94,10 +96,12 @@ private:
 
 /**
  * Soft weighted attribute similarity in [0.0, 1.0] across structural/brush/flag
- * identity and conditional gameplay/XML/Proto/OTB attributes.
+ * identity and conditional gameplay/XML/Proto/OTB attributes, scaled by the
+ * sub-group multipliers in `tuning`.
  */
 [[nodiscard]] double computeSmartAttributeSimilarity(
     const SmartMetaEntry& src,
-    const SmartMetaEntry& tgt) noexcept;
+    const SmartMetaEntry& tgt,
+    const Domain::Replace::OklabTuningParams& tuning = {}) noexcept;
 
 } // namespace MapEditor::Services::Replace

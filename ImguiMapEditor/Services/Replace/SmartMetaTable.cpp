@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -299,8 +300,14 @@ double computeSmartNameSimilarity(const SmartMetaEntry& src,
     return (2.0 * static_cast<double>(shared)) / static_cast<double>(total);
 }
 
-double computeSmartAttributeSimilarity(const SmartMetaEntry& src,
-                                       const SmartMetaEntry& tgt) noexcept {
+double computeSmartAttributeSimilarity(
+    const SmartMetaEntry& src,
+    const SmartMetaEntry& tgt,
+    const Domain::Replace::OklabTuningParams& tuning) noexcept {
+    const auto cleanWeight = [](float w) noexcept -> double {
+        return (std::isfinite(w) && w > 0.0f) ? static_cast<double>(w) : 0.0;
+    };
+
     double matched = 0.0;
     double total = 0.0;
     const auto addSignal = [&](double weight, double sim) noexcept {
@@ -320,123 +327,145 @@ double computeSmartAttributeSimilarity(const SmartMetaEntry& src,
         }
     };
 
-    // 1. Multi-tile footprint & core physical interaction flags (always active)
-    if (src.tile_width == tgt.tile_width && src.tile_height == tgt.tile_height) {
-        addSignal(1.0, 1.0);
-    } else {
-        const bool src_multi = src.tile_width > 1u || src.tile_height > 1u;
-        const bool tgt_multi = tgt.tile_width > 1u || tgt.tile_height > 1u;
-        addSignal(1.0, (src_multi && tgt_multi) ? 0.6 : 0.3);
-    }
-    addCoreFlag(SmartStructuralBit::IsBlocking, 1.0);
-    addCoreFlag(SmartStructuralBit::BlockProjectile, 0.75);
-    addCoreFlag(SmartStructuralBit::BlockPathfind, 0.5);
-    addCoreFlag(SmartStructuralBit::IsPickupable, 1.0);
-    addCoreFlag(SmartStructuralBit::IsMoveable, 0.75);
-    addCoreFlag(SmartStructuralBit::HasLight, 0.75);
-    addCoreFlag(SmartStructuralBit::IsAnimated, 0.75);
-    addCoreFlag(SmartStructuralBit::HasElevation, 0.75);
-
-    // 2. Conditional structural / brush / category identity
-    addCondFlag(SmartStructuralBit::IsGround, 3.0);
-    addCondFlag(SmartStructuralBit::IsWall, 2.5);
-    addCondFlag(SmartStructuralBit::IsBorder, 2.5);
-    addCondFlag(SmartStructuralBit::IsTable, 2.5);
-    addCondFlag(SmartStructuralBit::IsCarpet, 2.5);
-    addCondFlag(SmartStructuralBit::IsDoor, 2.5);
-    addCondFlag(SmartStructuralBit::IsContainer, 3.5);
-    addCondFlag(SmartStructuralBit::IsFluidOrSplash, 2.5);
-    addCondFlag(SmartStructuralBit::IsMagicField, 2.5);
-    addCondFlag(SmartStructuralBit::IsRune, 2.5);
-    addCondFlag(SmartStructuralBit::IsCorpse, 2.5);
-    addCondFlag(SmartStructuralBit::IsFloorChange, 2.5);
-    addCondFlag(SmartStructuralBit::IsHangable, 2.0);
-    addCondFlag(SmartStructuralBit::IsStackable, 1.5);
-    addCondFlag(SmartStructuralBit::FullTile, 1.5);
-
-    if (src.group != 0u || tgt.group != 0u) {
-        addSignal(2.0, src.group == tgt.group ? 1.0 : 0.0);
-    }
-    if (src.item_type != 0u || tgt.item_type != 0u) {
-        addSignal(2.0, src.item_type == tgt.item_type ? 1.0 : 0.0);
+    // 1. Multi-tile footprint
+    if (const double w_fp = cleanWeight(tuning.attr_footprint_weight); w_fp > 0.0) {
+        if (src.tile_width == tgt.tile_width && src.tile_height == tgt.tile_height) {
+            addSignal(w_fp, 1.0);
+        } else {
+            const bool src_multi = src.tile_width > 1u || src.tile_height > 1u;
+            const bool tgt_multi = tgt.tile_width > 1u || tgt.tile_height > 1u;
+            addSignal(w_fp, (src_multi && tgt_multi) ? 0.6 : 0.3);
+        }
     }
 
-    // 3. Conditional gameplay / XML / Proto / OTB attributes
-    const auto src_wt = static_cast<Domain::WeaponType>(src.weapon_type);
-    const auto tgt_wt = static_cast<Domain::WeaponType>(tgt.weapon_type);
-    const bool src_is_weapon =
-        src_wt != Domain::WeaponType::None ||
-        src.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
-    const bool tgt_is_weapon =
-        tgt_wt != Domain::WeaponType::None ||
-        tgt.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
-    if (src_is_weapon || tgt_is_weapon) {
-        double sim = 0.0;
-        if (src_is_weapon && tgt_is_weapon) {
-            if (src_wt != Domain::WeaponType::None && src_wt == tgt_wt) {
-                sim = 1.0;
-            } else if (src_wt == Domain::WeaponType::None ||
-                       tgt_wt == Domain::WeaponType::None ||
-                       weaponFamily(src_wt) == weaponFamily(tgt_wt)) {
-                sim = 0.70;
-            } else {
-                sim = 0.40;
+    // 2. Core physical interaction flags (base scale = 1.0)
+    if (const double w_phys = cleanWeight(tuning.attr_physical_flags_weight); w_phys > 0.0) {
+        addCoreFlag(SmartStructuralBit::IsBlocking, 1.0 * w_phys);
+        addCoreFlag(SmartStructuralBit::BlockProjectile, 0.75 * w_phys);
+        addCoreFlag(SmartStructuralBit::BlockPathfind, 0.5 * w_phys);
+        addCoreFlag(SmartStructuralBit::IsPickupable, 1.0 * w_phys);
+        addCoreFlag(SmartStructuralBit::IsMoveable, 0.75 * w_phys);
+        addCoreFlag(SmartStructuralBit::HasLight, 0.75 * w_phys);
+        addCoreFlag(SmartStructuralBit::IsAnimated, 0.75 * w_phys);
+        addCoreFlag(SmartStructuralBit::HasElevation, 0.75 * w_phys);
+
+        const bool src_decays =
+            hasStructuralBit(src.structural_bits, SmartStructuralBit::Decays);
+        const bool tgt_decays =
+            hasStructuralBit(tgt.structural_bits, SmartStructuralBit::Decays);
+        if (src_decays || tgt_decays) {
+            double sim = 0.0;
+            if (src_decays && tgt_decays) {
+                sim = (src.decay_duration > 0u && tgt.decay_duration > 0u)
+                          ? softNumericProximity(src.decay_duration, tgt.decay_duration)
+                          : 1.0;
             }
+            addSignal(1.0 * w_phys, sim);
         }
-        addSignal(3.5, sim);
     }
 
-    if (src.attack > 0 || tgt.attack > 0) {
-        const uint32_t a = src.attack > 0 ? static_cast<uint32_t>(src.attack) : 0u;
-        const uint32_t b = tgt.attack > 0 ? static_cast<uint32_t>(tgt.attack) : 0u;
-        addSignal(2.5, softNumericProximity(a, b));
-    }
-    if (src.defense > 0 || tgt.defense > 0) {
-        const uint32_t a = src.defense > 0 ? static_cast<uint32_t>(src.defense) : 0u;
-        const uint32_t b = tgt.defense > 0 ? static_cast<uint32_t>(tgt.defense) : 0u;
-        addSignal(2.0, softNumericProximity(a, b));
-    }
-    if (src.armor > 0 || tgt.armor > 0) {
-        const uint32_t a = src.armor > 0 ? static_cast<uint32_t>(src.armor) : 0u;
-        const uint32_t b = tgt.armor > 0 ? static_cast<uint32_t>(tgt.armor) : 0u;
-        addSignal(2.5, softNumericProximity(a, b));
-    }
-    if (src.slot_position != 0u || tgt.slot_position != 0u) {
-        const uint32_t inter = static_cast<uint32_t>(
-            std::popcount(static_cast<uint16_t>(src.slot_position & tgt.slot_position)));
-        const uint32_t uni = static_cast<uint32_t>(
-            std::popcount(static_cast<uint16_t>(src.slot_position | tgt.slot_position)));
-        addSignal(3.0, uni > 0u
-                           ? static_cast<double>(inter) / static_cast<double>(uni)
-                           : 0.0);
-    }
-    if (src.volume > 0u || tgt.volume > 0u) {
-        addSignal(2.0, softNumericProximity(src.volume, tgt.volume));
-    }
-    const bool either_ground =
-        hasStructuralBit(src.structural_bits, SmartStructuralBit::IsGround) ||
-        hasStructuralBit(tgt.structural_bits, SmartStructuralBit::IsGround);
-    if (either_ground && (src.ground_speed > 0u || tgt.ground_speed > 0u)) {
-        addSignal(1.5, softNumericProximity(src.ground_speed, tgt.ground_speed));
-    }
-    if (src.charges > 0u || tgt.charges > 0u) {
-        addSignal(1.5, softNumericProximity(src.charges, tgt.charges));
-    }
-    if (src.shoot_range > 0u || tgt.shoot_range > 0u) {
-        addSignal(1.5, softNumericProximity(src.shoot_range, tgt.shoot_range));
-    }
-    const bool src_decays =
-        hasStructuralBit(src.structural_bits, SmartStructuralBit::Decays);
-    const bool tgt_decays =
-        hasStructuralBit(tgt.structural_bits, SmartStructuralBit::Decays);
-    if (src_decays || tgt_decays) {
-        double sim = 0.0;
-        if (src_decays && tgt_decays) {
-            sim = (src.decay_duration > 0u && tgt.decay_duration > 0u)
-                      ? softNumericProximity(src.decay_duration, tgt.decay_duration)
-                      : 1.0;
+    // 3. Conditional structural / brush / category identity (default multiplier = 2.5)
+    if (const double w_cat = cleanWeight(tuning.attr_brush_category_weight); w_cat > 0.0) {
+        const double s_cat = w_cat / 2.5;
+        addCondFlag(SmartStructuralBit::IsGround, 3.0 * s_cat);
+        addCondFlag(SmartStructuralBit::IsWall, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsBorder, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsTable, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsCarpet, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsDoor, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsFluidOrSplash, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsMagicField, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsRune, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsCorpse, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsFloorChange, 2.5 * s_cat);
+        addCondFlag(SmartStructuralBit::IsHangable, 2.0 * s_cat);
+        addCondFlag(SmartStructuralBit::IsStackable, 1.5 * s_cat);
+        addCondFlag(SmartStructuralBit::FullTile, 1.5 * s_cat);
+
+        if (src.group != 0u || tgt.group != 0u) {
+            addSignal(2.0 * s_cat, src.group == tgt.group ? 1.0 : 0.0);
         }
-        addSignal(1.0, sim);
+        if (src.item_type != 0u || tgt.item_type != 0u) {
+            addSignal(2.0 * s_cat, src.item_type == tgt.item_type ? 1.0 : 0.0);
+        }
+    }
+
+    // 4. Container & volume signals (default multiplier = 3.5)
+    if (const double w_cont = cleanWeight(tuning.attr_container_weight); w_cont > 0.0) {
+        const double s_cont = w_cont / 3.5;
+        addCondFlag(SmartStructuralBit::IsContainer, 3.5 * s_cont);
+        if (src.volume > 0u || tgt.volume > 0u) {
+            addSignal(2.0 * s_cont, softNumericProximity(src.volume, tgt.volume));
+        }
+    }
+
+    // 5. Combat, equipment slots, charges & range signals (default multiplier = 3.0)
+    if (const double w_combat = cleanWeight(tuning.attr_combat_weight); w_combat > 0.0) {
+        const double s_combat = w_combat / 3.0;
+        const auto src_wt = static_cast<Domain::WeaponType>(src.weapon_type);
+        const auto tgt_wt = static_cast<Domain::WeaponType>(tgt.weapon_type);
+        const bool src_is_weapon =
+            src_wt != Domain::WeaponType::None ||
+            src.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
+        const bool tgt_is_weapon =
+            tgt_wt != Domain::WeaponType::None ||
+            tgt.group == static_cast<uint8_t>(Domain::ItemGroup::Weapon);
+        if (src_is_weapon || tgt_is_weapon) {
+            double sim = 0.0;
+            if (src_is_weapon && tgt_is_weapon) {
+                if (src_wt != Domain::WeaponType::None && src_wt == tgt_wt) {
+                    sim = 1.0;
+                } else if (src_wt == Domain::WeaponType::None ||
+                           tgt_wt == Domain::WeaponType::None ||
+                           weaponFamily(src_wt) == weaponFamily(tgt_wt)) {
+                    sim = 0.70;
+                } else {
+                    sim = 0.40;
+                }
+            }
+            addSignal(3.5 * s_combat, sim);
+        }
+
+        if (src.attack > 0 || tgt.attack > 0) {
+            const uint32_t a = src.attack > 0 ? static_cast<uint32_t>(src.attack) : 0u;
+            const uint32_t b = tgt.attack > 0 ? static_cast<uint32_t>(tgt.attack) : 0u;
+            addSignal(2.5 * s_combat, softNumericProximity(a, b));
+        }
+        if (src.defense > 0 || tgt.defense > 0) {
+            const uint32_t a = src.defense > 0 ? static_cast<uint32_t>(src.defense) : 0u;
+            const uint32_t b = tgt.defense > 0 ? static_cast<uint32_t>(tgt.defense) : 0u;
+            addSignal(2.0 * s_combat, softNumericProximity(a, b));
+        }
+        if (src.armor > 0 || tgt.armor > 0) {
+            const uint32_t a = src.armor > 0 ? static_cast<uint32_t>(src.armor) : 0u;
+            const uint32_t b = tgt.armor > 0 ? static_cast<uint32_t>(tgt.armor) : 0u;
+            addSignal(2.5 * s_combat, softNumericProximity(a, b));
+        }
+        if (src.slot_position != 0u || tgt.slot_position != 0u) {
+            const uint32_t inter = static_cast<uint32_t>(
+                std::popcount(static_cast<uint16_t>(src.slot_position & tgt.slot_position)));
+            const uint32_t uni = static_cast<uint32_t>(
+                std::popcount(static_cast<uint16_t>(src.slot_position | tgt.slot_position)));
+            addSignal(3.0 * s_combat, uni > 0u
+                                          ? static_cast<double>(inter) / static_cast<double>(uni)
+                                          : 0.0);
+        }
+        if (src.charges > 0u || tgt.charges > 0u) {
+            addSignal(1.5 * s_combat, softNumericProximity(src.charges, tgt.charges));
+        }
+        if (src.shoot_range > 0u || tgt.shoot_range > 0u) {
+            addSignal(1.5 * s_combat, softNumericProximity(src.shoot_range, tgt.shoot_range));
+        }
+    }
+
+    // 6. Ground speed signal (default weight = 1.5)
+    if (const double w_speed = cleanWeight(tuning.attr_ground_speed_weight); w_speed > 0.0) {
+        const bool either_ground =
+            hasStructuralBit(src.structural_bits, SmartStructuralBit::IsGround) ||
+            hasStructuralBit(tgt.structural_bits, SmartStructuralBit::IsGround);
+        if (either_ground && (src.ground_speed > 0u || tgt.ground_speed > 0u)) {
+            addSignal(w_speed, softNumericProximity(src.ground_speed, tgt.ground_speed));
+        }
     }
 
     return total > 0.0 ? std::clamp(matched / total, 0.0, 1.0) : 1.0;

@@ -22,6 +22,7 @@ inline constexpr size_t kMaxRuleSetNameLength = 64;
 inline constexpr size_t kRuleUndoMaxDepth = 64;
 inline constexpr size_t kDefaultSimilarLimit = 300;
 inline constexpr double kMinimumSimilarityScore = 0.55;
+inline constexpr double kDefaultOklabMinScore = 0.15;
 inline constexpr size_t kVisualIndexSparseOklabBins = 24;
 inline constexpr size_t kCanonicalMaskWords = 16;
 inline constexpr uint32_t kVisualIndexCacheSchemaVersion = 1;
@@ -302,12 +303,76 @@ struct SimilarItemMatch {
     [[nodiscard]] bool operator==(const SimilarItemMatch&) const noexcept = default;
 };
 
+struct OklabTuningParams {
+    float min_score = static_cast<float>(kDefaultOklabMinScore); // 0.00 .. 0.95 (15% default)
+    bool separate_opaque_classes = true;
+    float quasi_opaque_fill_ratio = 0.96f; // 0.80 .. 1.00
+
+    // Transparent weights (auto-normalized by active sum)
+    float trans_silhouette_weight = 75.0f;
+    float trans_color_weight = 10.0f;
+    float trans_structure_weight = 5.0f;
+    float trans_attributes_weight = 6.0f;
+    float trans_name_weight = 4.0f;
+
+    // Opaque / quasi-opaque full-tile weights (auto-normalized by active sum)
+    float opaque_color_weight = 45.0f;
+    float opaque_structure_weight = 35.0f;
+    float opaque_attributes_weight = 12.0f;
+    float opaque_name_weight = 8.0f;
+
+    // Soft attribute sub-group weights inside S_attr (0.0 disables group)
+    float attr_footprint_weight = 1.0f;
+    float attr_physical_flags_weight = 1.0f;
+    float attr_brush_category_weight = 2.5f;
+    float attr_container_weight = 3.5f;
+    float attr_combat_weight = 3.0f;
+    float attr_ground_speed_weight = 1.5f;
+
+    [[nodiscard]] bool operator==(const OklabTuningParams&) const noexcept = default;
+};
+
+[[nodiscard]] constexpr OklabTuningParams
+makeDefaultOklabTuningParams(SimilarityProfile profile) noexcept {
+    OklabTuningParams p{};
+    switch (profile) {
+        case SimilarityProfile::ColorPalette:
+            p.trans_silhouette_weight = 25.0f;
+            p.trans_color_weight = 55.0f;
+            p.trans_structure_weight = 6.0f;
+            p.trans_attributes_weight = 9.0f;
+            p.trans_name_weight = 5.0f;
+            p.opaque_color_weight = 70.0f;
+            p.opaque_structure_weight = 14.0f;
+            p.opaque_attributes_weight = 10.0f;
+            p.opaque_name_weight = 6.0f;
+            break;
+        case SimilarityProfile::ShapeOnly:
+            p.trans_silhouette_weight = 80.0f;
+            p.trans_color_weight = 0.0f;
+            p.trans_structure_weight = 14.0f;
+            p.trans_attributes_weight = 6.0f;
+            p.trans_name_weight = 0.0f;
+            p.opaque_color_weight = 14.0f;
+            p.opaque_structure_weight = 78.0f;
+            p.opaque_attributes_weight = 8.0f;
+            p.opaque_name_weight = 0.0f;
+            break;
+        case SimilarityProfile::Balanced:
+        case SimilarityProfile::ReduxClassic:
+        default:
+            break;
+    }
+    return p;
+}
+
 struct SimilarItemsQuery {
     uint16_t item_id = 0;
     size_t max_results = kDefaultSimilarLimit;
     SuggestionFilterMode filter_mode = SuggestionFilterMode::None;
     SimilarityProfile profile = SimilarityProfile::ReduxClassic;
     double min_score = kMinimumSimilarityScore;
+    OklabTuningParams oklab_tuning{};
 
     [[nodiscard]] bool operator==(const SimilarItemsQuery&) const noexcept = default;
 };

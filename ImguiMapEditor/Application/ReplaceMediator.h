@@ -43,6 +43,7 @@ class ConfirmationDialog;
 class MapPanel;
 class UnsavedChangesModal;
 namespace Dialogs {
+class OklabTuningDialog;
 class ReplaceDialog;
 class RuleChanceDialog;
 class RuleNameDialog;
@@ -72,6 +73,7 @@ public:
     Presentation::WorkspaceController *workspace_controller = nullptr;
     Controllers::ReplaceController *replace_controller = nullptr;
     UI::Dialogs::ReplaceDialog *replace_dialog = nullptr;
+    UI::Dialogs::OklabTuningDialog *oklab_tuning_dialog = nullptr;
     UI::Dialogs::RuleChanceDialog *rule_chance_dialog = nullptr;
     UI::Dialogs::RuleNameDialog *rule_name_dialog = nullptr;
     UI::ConfirmationDialog *replace_confirm = nullptr;

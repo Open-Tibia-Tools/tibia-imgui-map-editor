@@ -2,7 +2,9 @@
 
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 
 #include <algorithm>
 #include <array>
@@ -136,8 +138,12 @@ void SmartSuggestionsPanel::renderOklabControls(
     const ReplaceDialogRenderContext &ctx,
     ReplaceActionList &actions_out) const {
   Typography::ScopedFont small_font(Typography::Role::Small);
-  const float avail = std::max(120.0f, ImGui::GetContentRegionAvail().x);
-  const float half_w = std::max(70.0f, (avail - 8.0f) * 0.5f);
+  const float btn_sz = ImGui::GetFrameHeight();
+  constexpr float kGap = 4.0f;
+  constexpr float kGroupGap = 6.0f;
+  const float avail = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+  const float combos_avail = std::max(100.0f, avail - btn_sz - kGroupGap);
+  const float half_w = std::max(60.0f, (combos_avail - kGroupGap) * 0.5f);
 
   const SimilarityProfile effective_profile =
       (ctx.oklab_profile == SimilarityProfile::ReduxClassic)
@@ -146,9 +152,9 @@ void SmartSuggestionsPanel::renderOklabControls(
 
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(SC::MutedText(), "Profile:");
-  ImGui::SameLine(0.0f, 4.0f);
+  ImGui::SameLine(0.0f, kGap);
   const float profile_combo_w =
-      std::max(64.0f, half_w - ImGui::CalcTextSize("Profile:").x - 8.0f);
+      std::max(54.0f, half_w - ImGui::CalcTextSize("Profile:").x - kGap);
   ImGui::SetNextItemWidth(profile_combo_w);
   if (ImGui::BeginCombo("##OklabProfileCombo", profileLabel(effective_profile))) {
     for (size_t i = 0u; i < kOklabProfiles.size(); ++i) {
@@ -170,11 +176,11 @@ void SmartSuggestionsPanel::renderOklabControls(
   }
   Utils::SetTooltipOnHover(profileTooltip(effective_profile));
 
-  ImGui::SameLine(0.0f, 8.0f);
+  ImGui::SameLine(0.0f, kGroupGap);
   ImGui::TextColored(SC::MutedText(), "Filter:");
-  ImGui::SameLine(0.0f, 4.0f);
+  ImGui::SameLine(0.0f, kGap);
   const float filter_combo_w =
-      std::max(64.0f, ImGui::GetContentRegionAvail().x);
+      std::max(54.0f, ImGui::GetContentRegionAvail().x - btn_sz - kGroupGap);
   ImGui::SetNextItemWidth(filter_combo_w);
   if (ImGui::BeginCombo("##OklabFilterCombo", filterLabel(ctx.oklab_filter_mode))) {
     for (size_t i = 0u; i < kOklabFilters.size(); ++i) {
@@ -192,6 +198,14 @@ void SmartSuggestionsPanel::renderOklabControls(
       ImGui::PopID();
     }
     ImGui::EndCombo();
+  }
+
+  ImGui::SameLine(0.0f, kGroupGap);
+  if (Utils::RenderSquareIconButton(
+          "oklab_tuning_btn", ICON_FA_SLIDERS,
+          "Open OKLab Hybrid weight & threshold tuning panel",
+          ctx.oklab_tuning_open, false, SC::INFO, btn_sz)) {
+    actions_out.push_back(ToggleOklabTuningDialogAction{});
   }
 }
 

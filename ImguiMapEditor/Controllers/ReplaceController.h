@@ -160,6 +160,7 @@ public:
         Domain::Replace::SimilarityProfile::Balanced;
     Domain::Replace::SuggestionFilterMode oklab_filter_mode =
         Domain::Replace::SuggestionFilterMode::None;
+    Domain::Replace::OklabTuningParams oklab_tuning{};
 
     // P01 Dry-Run Telemetry
     std::vector<Domain::Replace::RuleRowTelemetry> row_telemetry;
@@ -258,6 +259,8 @@ public:
                        Domain::Replace::SimilarityProfile profile);
   void setOklabFilterMode(SessionID session_id,
                           Domain::Replace::SuggestionFilterMode mode);
+  void setOklabTuningParams(SessionID session_id,
+                            const Domain::Replace::OklabTuningParams &params);
   void triggerManualDryRunCount(SessionID session_id);
 
   // P04 Non-Destructive Live Preview Controls

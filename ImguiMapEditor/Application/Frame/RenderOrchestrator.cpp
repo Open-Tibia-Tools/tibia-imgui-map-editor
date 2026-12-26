@@ -135,8 +135,13 @@ void RenderOrchestrator::render(Context &ctx) {
                                   &anim_ticks);
 
     renderEditorState(ctx, session, ui_elapsed_ms);
-  } else if (ctx.on_sync_replace_preview) {
-    ctx.on_sync_replace_preview(nullptr, nullptr);
+  } else {
+    if (ctx.on_sync_replace_preview) {
+      ctx.on_sync_replace_preview(nullptr, nullptr);
+    }
+    if (ctx.dialogs && ctx.dialogs->oklab_tuning_dialog.isOpen()) {
+      ctx.dialogs->oklab_tuning_dialog.close();
+    }
   }
 
   renderDialogs(ctx);

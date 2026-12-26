@@ -59,6 +59,7 @@ extractItemFeatures(const Domain::ItemType& type,
     Domain::Replace::SimilarityProfile profile,
     double min_score,
     const SmartMetaEntry* src_meta = nullptr,
-    const SmartMetaEntry* tgt_meta = nullptr) noexcept;
+    const SmartMetaEntry* tgt_meta = nullptr,
+    const Domain::Replace::OklabTuningParams& tuning = {}) noexcept;
 
 } // namespace MapEditor::Services::Replace

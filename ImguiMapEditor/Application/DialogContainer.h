@@ -10,6 +10,7 @@
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
+#include "UI/Dialogs/Replace/OklabTuningDialog.h"
 #include "UI/Dialogs/Replace/ReplaceDialog.h"
 #include "UI/Dialogs/Replace/RuleChanceDialog.h"
 #include "UI/Dialogs/Replace/RuleNameDialog.h"
@@ -48,6 +49,7 @@ struct DialogContainer {
 
     // Replace Tool dialogs (value members, unique popup IDs)
     UI::Dialogs::ReplaceDialog replace_dialog;
+    UI::Dialogs::OklabTuningDialog oklab_tuning_dialog;
     UI::Dialogs::RuleChanceDialog rule_chance_dialog;
     UI::Dialogs::RuleNameDialog rule_name_dialog;
     UI::ConfirmationDialog replace_confirm;
