@@ -404,17 +404,19 @@ void IngameBoxWindow::renderPlayerHud(const Domain::ChunkedMap& map,
     const float bar_gap = std::max(1.0f, std::round(kBarGap * ui_scale));
     const float outline_px = std::max(1.0f, std::round(ui_scale));
     const float cx = img_min_x + anchor_x;
-    float bar_top_y = img_min_y + anchor_y - 2.0f;
+    const float head_anchor_y = img_min_y + anchor_y;
+    float name_ref_y = head_anchor_y;
 
     if (player.show_bars) {
         const float bars_h = bar_h * 2.0f + bar_gap;
         const float bar_x = std::clamp(std::round(cx - bar_w * 0.5f), img_min_x + 1.0f,
                                        std::max(img_min_x + 1.0f, img_max.x - bar_w - 1.0f));
-        const float hp_y = std::clamp(std::round(bar_top_y - bars_h), img_min_y + 1.0f,
+        const float hp_y = std::clamp(std::round(head_anchor_y - 2.0f * ui_scale - bars_h),
+                                      img_min_y + 1.0f,
                                       std::max(img_min_y + 1.0f, img_max.y - bars_h - 1.0f));
         drawStatusMeter(dl, ImVec2(bar_x, hp_y), primary_col, bar_w, bar_h, bar_inset);
         drawStatusMeter(dl, ImVec2(bar_x, hp_y + bar_h + bar_gap), mana_col, bar_w, bar_h, bar_inset);
-        bar_top_y = hp_y;
+        name_ref_y = hp_y;
     }
     if (player.show_nameplate && !player.nickname.empty()) {
         Typography::ScopedFont scoped_font(Typography::Role::Small, Typography::Weight::Bold);
@@ -422,14 +424,17 @@ void IngameBoxWindow::renderPlayerHud(const Domain::ChunkedMap& map,
         if (font) {
             const float font_size = ImGui::GetFontSize();
             const ImFontBaked* baked = font->GetFontBaked(font_size);
-            const float ascent = (baked && baked->Ascent > 0.0f) ? baked->Ascent : 0.0f;
+            const float ascent =
+                baked ? Core::CreatureHud::scaleFontAscent(baked->Ascent, baked->Size, font_size)
+                      : 0.0f;
             const ImVec2 text_sz = ImGui::CalcTextSize(player.nickname.c_str());
-            const float name_x = std::clamp(std::round(cx - text_sz.x * 0.5f), img_min_x + 2.0f,
-                                            std::max(img_min_x + 2.0f, img_max.x - text_sz.x - 2.0f));
+            const float pad_x = std::max(2.0f, outline_px);
+            const float name_x = std::clamp(std::round(cx - text_sz.x * 0.5f), img_min_x + pad_x,
+                                            std::max(img_min_x + pad_x, img_max.x - text_sz.x - pad_x));
             const float desired_y = Core::CreatureHud::computeNameTextTopY(
-                bar_top_y, text_sz.y, ascent, ui_scale);
-            const float name_y = std::clamp(desired_y, img_min_y + 1.0f,
-                                            std::max(img_min_y + 1.0f, img_max.y - text_sz.y - 1.0f));
+                name_ref_y, text_sz.y, ascent, ui_scale);
+            const float name_y = std::clamp(desired_y, img_min_y + outline_px,
+                                            std::max(img_min_y + outline_px, img_max.y - text_sz.y - outline_px));
             drawOutlinedText(dl, font, font_size, ImVec2(name_x, name_y), primary_col,
                              player.nickname.c_str(), outline_px);
         }

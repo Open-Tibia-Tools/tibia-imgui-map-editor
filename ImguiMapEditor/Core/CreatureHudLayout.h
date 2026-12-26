@@ -29,10 +29,9 @@ struct ColorRgba {
 };
 
 struct NameBarLayout {
-  float anchor_x = 0.0f;      // Horizontal center of name (rounded screen px)
-  float name_bottom_y = 0.0f; // Bottom edge of name text (2px above bar top)
-  Rect bar_background{};      // 31x4 black border rect
-  Rect health_fill{};         // 29x2 #00BC00 fill rect (inset by 1px)
+  float anchor_x = 0.0f; // Horizontal center of name (rounded screen px)
+  Rect bar_background{}; // 31x4 black border rect (at 1x DPI)
+  Rect health_fill{};    // 29x2 #00BC00 fill rect (inset by 1px at 1x DPI)
 };
 
 struct TimerLayout {
@@ -52,7 +51,6 @@ inline constexpr float kBarHeight = 4.0f;
 inline constexpr float kHealthInset = 1.0f;
 inline constexpr float kHealthWidth = kBarWidth - 2.0f * kHealthInset;  // 29.0f
 inline constexpr float kHealthHeight = kBarHeight - 2.0f * kHealthInset; // 2.0f
-inline constexpr float kDefaultTextHeight = 12.0f;
 inline constexpr float kMinNameBarSpacing = 2.0f;
 // Baseline distance above the health bar top edge (matches Real Tibia / OTClientV8:
 // non-descender outline sits 2px above the bar; descenders y/g/p/q/j clear the bar by 1px).
@@ -82,18 +80,27 @@ inline constexpr std::array<std::array<float, 2>, 8> kOutlineOffsets{{
   return (std::isfinite(ui_scale) && ui_scale > 1.0f) ? ui_scale : 1.0f;
 }
 
+// Converts a font bake's ascent into rendered pixel units for font_size
+// (identity for TrueType dynamic bakes where baked_size == font_size; scales
+// bitmap/fallback fonts such as ProggyClean accurately at HiDPI and custom sizes).
+[[nodiscard]] inline float scaleFontAscent(float baked_ascent, float baked_size,
+                                           float font_size) noexcept {
+  if (!(baked_ascent > 0.0f) || !(baked_size > 0.0f) || !(font_size > 0.0f)) {
+    return 0.0f;
+  }
+  return baked_ascent * (font_size / baked_size);
+}
+
 [[nodiscard]] inline NameBarLayout computeCreatureNameBarLayout(
     float tile_screen_x, float tile_screen_y, float zoom, int displacement_x,
     int displacement_y, float elevation_x = 0.0f, float elevation_y = 0.0f,
-    float measured_glyph_height = 0.0f, float ui_scale = 1.0f) noexcept {
+    float ui_scale = 1.0f) noexcept {
   const float scale = sanitizeUiScale(ui_scale);
   const float bar_w = std::round(kBarWidth * scale);
   const float bar_h = std::round(kBarHeight * scale);
   const float inset = std::max(1.0f, std::round(kHealthInset * scale));
   const float fill_w = std::max(1.0f, bar_w - 2.0f * inset);
   const float fill_h = std::max(1.0f, bar_h - 2.0f * inset);
-  const float min_spacing = std::round(kMinNameBarSpacing * scale);
-  const float default_text_h = std::round(kDefaultTextHeight * scale);
 
   const float raw_anchor_x =
       tile_screen_x +
@@ -104,21 +111,11 @@ inline constexpr std::array<std::array<float, 2>, 8> kOutlineOffsets{{
       (-static_cast<float>(displacement_y) - 2.0f - elevation_y) * zoom;
 
   const float anchor_x = std::round(raw_anchor_x);
-  const float anchor_y = std::round(raw_anchor_y);
   const float bar_x = std::round(raw_anchor_x - bar_w * 0.5f);
-  float bar_y = anchor_y;
-
-  if (measured_glyph_height > 0.0f) {
-    const float text_top = anchor_y - default_text_h;
-    const float text_bottom = text_top + measured_glyph_height;
-    if (bar_y - text_bottom < min_spacing) {
-      bar_y = std::round(text_bottom + min_spacing);
-    }
-  }
+  const float bar_y = std::round(raw_anchor_y);
 
   return NameBarLayout{
       .anchor_x = anchor_x,
-      .name_bottom_y = bar_y - min_spacing,
       .bar_background = Rect{bar_x, bar_y, bar_w, bar_h},
       .health_fill = Rect{bar_x + inset, bar_y + inset, fill_w, fill_h},
   };
@@ -139,14 +136,14 @@ inline constexpr std::array<std::array<float, 2>, 8> kOutlineOffsets{{
 }
 
 // Computes pixel-snapped top-Y for AddText() on digit-only spawn timers ("90s"),
-// stripping unused descender padding so the outline rests snugly at bottom_y.
+// aligning the font baseline directly to bottom_y (which already includes
+// kTimerPadding * ui_scale) so the bottom outline sits consistently
+// (kTimerPadding * ui_scale - outline_px) inside the tile bottom at all DPIs.
 [[nodiscard]] inline float
-computeTimerTextTopY(float bottom_y, float font_size, float font_ascent,
-                     float ui_scale = 1.0f) noexcept {
-  const float scale = sanitizeUiScale(ui_scale);
+computeTimerTextTopY(float bottom_y, float font_size,
+                     float font_ascent) noexcept {
   if (font_ascent > 0.0f) {
-    const float outline_pad = std::max(1.0f, std::round(scale)) - 1.0f;
-    return std::round(bottom_y - outline_pad - font_ascent);
+    return std::round(bottom_y - font_ascent);
   }
   return std::round(bottom_y - font_size);
 }

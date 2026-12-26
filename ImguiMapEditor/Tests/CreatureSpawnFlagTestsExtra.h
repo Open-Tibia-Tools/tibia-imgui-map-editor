@@ -668,6 +668,18 @@ void testCreaturePreviewParityAndOcclusion(
     require(rDemon.reachX == 2 && rDemon.reachY == 2,
             "2x2 + offset(8,8) lookType creature must have reach (2,2)");
 
+    Domain::CreatureType demonCat{};
+    demonCat.name = "Demon Outcast";
+    demonCat.outfit.lookType = 590;
+    cd.upsertCreatureType(demonCat);
+    Services::Preview::PreviewTileData staleDemonTile(0, 0, 0);
+    staleDemonTile.creature_name = "Demon Outcast";
+    staleDemonTile.creature_outfit = Domain::Outfit{.lookType = 9999};
+    const auto rStaleDemon =
+        Services::Preview::computeCreatureTileReach(staleDemonTile, 0, &cd);
+    require(rStaleDemon.reachX == 2 && rStaleDemon.reachY == 2,
+            "Out-of-DAT lookType must resolve catalog reach (2,2) via resolveCreatureDisplayOutfitPtr");
+
     Services::Preview::PreviewTileData mountedTile(0, 0, 0);
     mountedTile.creature_name = "Rider";
     mountedTile.creature_outfit = Domain::Outfit{.lookType = 128, .lookMount = 368};

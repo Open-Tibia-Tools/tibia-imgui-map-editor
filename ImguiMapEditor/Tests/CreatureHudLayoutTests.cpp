@@ -1,22 +1,19 @@
 #include "Core/Config.h"
 #include "Core/CreatureHudLayout.h"
-#include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/CreatureType.h"
-#include "Domain/ICoordinateTransformer.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
 #include "IO/Loader/SourceFragments.h"
-#include "IO/SpawnXmlReader.h"
 #include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Services/ClientDataService.h"
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
-#include "UI/Core/Typography.h"
+#include "Tests/CreatureHudRenderTests.h"
 
 #include <array>
 #include <chrono>
@@ -24,9 +21,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <glm/glm.hpp>
-#include <imgui.h>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -76,7 +70,6 @@ void testConstantsAndPalette() {
   requireNear(kHealthInset, 1.0f, "kHealthInset");
   requireNear(kHealthWidth, 29.0f, "kHealthWidth");
   requireNear(kHealthHeight, 2.0f, "kHealthHeight");
-  requireNear(kDefaultTextHeight, 12.0f, "kDefaultTextHeight");
   requireNear(kMinNameBarSpacing, 2.0f, "kMinNameBarSpacing");
   requireNear(kTimerPadding, 2.0f, "kTimerPadding");
   require(Domain::kDefaultUnknownCreatureOutfit.lookType == 128u,
@@ -109,7 +102,6 @@ void testNameBarLayoutAnchorAndZoom() {
   requireNear(at_1x.health_fill.y, 191.0f, "1x fill_y");
   requireNear(at_1x.health_fill.w, 29.0f, "1x fill_w");
   requireNear(at_1x.health_fill.h, 2.0f, "1x fill_h");
-  requireNear(at_1x.name_bottom_y, 188.0f, "1x name_bottom_y");
 
   // 200% zoom: anchor shifts by 2x tile offset; bar & spacing stay constant px
   const NameBarLayout at_2x =
@@ -121,7 +113,6 @@ void testNameBarLayoutAnchorAndZoom() {
   requireNear(at_2x.bar_background.h, 4.0f, "2x bar_h constant");
   requireNear(at_2x.health_fill.w, 29.0f, "2x fill_w constant");
   requireNear(at_2x.health_fill.h, 2.0f, "2x fill_h constant");
-  requireNear(at_2x.name_bottom_y, 178.0f, "2x name_bottom_y constant 2px gap");
 
   // 50% zoom: anchor shifts by 0.5x tile offset; bar & spacing stay constant px
   const NameBarLayout at_half =
@@ -130,7 +121,6 @@ void testNameBarLayoutAnchorAndZoom() {
   requireNear(at_half.bar_background.y, 195.0f, "0.5x bar_y");
   requireNear(at_half.bar_background.w, 31.0f, "0.5x bar_w constant");
   requireNear(at_half.health_fill.w, 29.0f, "0.5x fill_w constant");
-  requireNear(at_half.name_bottom_y, 193.0f, "0.5x name_bottom_y");
 
   // lookItem creature (displacement 0, 0) centers at tile_x + 16, tile_y - 2
   const NameBarLayout item_disguise =
@@ -143,27 +133,6 @@ void testNameBarLayoutAnchorAndZoom() {
       computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 12.0f, 12.0f);
   requireNear(elevated.anchor_x, 96.0f, "elevated anchor_x");
   requireNear(elevated.bar_background.y, 178.0f, "elevated bar_y");
-  requireNear(elevated.name_bottom_y, 176.0f, "elevated name_bottom_y");
-}
-
-void testNameBarSpacingPushGuard() {
-  // Tight glyph height <= 10px (12 - 2) leaves bar_y untouched
-  const NameBarLayout fit =
-      computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 0.0f, 0.0f, 10.0f);
-  requireNear(fit.bar_background.y, 190.0f, "10px glyph does not push bar");
-  requireNear(fit.name_bottom_y, 188.0f, "10px glyph keeps 2px gap");
-
-  // Tall glyph height 14px pushes bar down by 4px to preserve 2px separation
-  const NameBarLayout pushed =
-      computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 0.0f, 0.0f, 14.0f);
-  requireNear(pushed.bar_background.y, 194.0f, "14px glyph pushes bar_y down");
-  requireNear(pushed.health_fill.y, 195.0f, "14px glyph moves fill_y with bar");
-  requireNear(pushed.name_bottom_y, 192.0f, "14px glyph preserves 2px gap");
-
-  // Negative measured height is ignored safely
-  const NameBarLayout neg =
-      computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 0.0f, 0.0f, -5.0f);
-  requireNear(neg.bar_background.y, 190.0f, "negative glyph height ignored");
 }
 
 void testTimerLayoutVisibilityAndFormatting() {
@@ -512,198 +481,37 @@ void testBaselineTypographyAndHiDpiLayout() {
   requireNear(sanitizeUiScale(std::numeric_limits<float>::infinity()), 1.0f, "sanitizeUiScale Inf");
   requireNear(sanitizeUiScale(1.5f), 1.5f, "sanitizeUiScale 1.5");
   requireNear(sanitizeUiScale(2.0f), 2.0f, "sanitizeUiScale 2.0");
+  requireNear(scaleFontAscent(10.0f, 13.0f, 13.0f), 10.0f, "scaleFontAscent 1:1");
+  requireNear(scaleFontAscent(10.0f, 13.0f, 26.0f), 20.0f, "scaleFontAscent 2x bitmap");
+  requireNear(scaleFontAscent(0.0f, 13.0f, 26.0f), 0.0f, "scaleFontAscent zero ascent");
+  requireNear(scaleFontAscent(10.0f, 0.0f, 26.0f), 0.0f, "scaleFontAscent zero baked size");
 
   const NameBarLayout hidpi =
-      computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 0.0f, 0.0f, 0.0f, 2.0f);
+      computeCreatureNameBarLayout(100.0f, 200.0f, 1.0f, 8, 8, 0.0f, 0.0f, 2.0f);
   requireNear(hidpi.bar_background.w, 62.0f, "2x DPI bar_w");
   requireNear(hidpi.bar_background.h, 8.0f, "2x DPI bar_h");
   requireNear(hidpi.health_fill.x, hidpi.bar_background.x + 2.0f, "2x DPI fill inset x");
   requireNear(hidpi.health_fill.y, hidpi.bar_background.y + 2.0f, "2x DPI fill inset y");
   requireNear(hidpi.health_fill.w, 58.0f, "2x DPI fill_w");
   requireNear(hidpi.health_fill.h, 4.0f, "2x DPI fill_h");
-  requireNear(hidpi.name_bottom_y, hidpi.bar_background.y - 4.0f, "2x DPI name_bottom_y");
 
-  const TimerLayout timer_hidpi = computeCreatureTimerLayout(100.0f, 200.0f, 1.0f, 2.0f);
-  requireNear(timer_hidpi.right_x, 128.0f, "2x DPI timer right_x");
-  requireNear(timer_hidpi.bottom_y, 228.0f, "2x DPI timer bottom_y");
+  const TimerLayout timer_1x = computeCreatureTimerLayout(100.0f, 200.0f, 1.0f, 1.0f);
+  const TimerLayout timer_2x = computeCreatureTimerLayout(100.0f, 200.0f, 1.0f, 2.0f);
+  requireNear(timer_2x.right_x, 128.0f, "2x DPI timer right_x");
+  requireNear(timer_2x.bottom_y, 228.0f, "2x DPI timer bottom_y");
 
   requireNear(computeNameTextTopY(190.0f, 13.0f, 11.0f, 1.0f), 176.0f, "1x name text_y");
   requireNear(computeNameTextTopY(190.0f, 26.0f, 22.0f, 2.0f), 162.0f, "2x DPI name text_y");
   requireNear(computeNameTextTopY(190.0f, 13.0f, 0.0f, 1.0f), 175.0f, "zero-ascent name fallback");
-  requireNear(computeTimerTextTopY(230.0f, 13.0f, 11.0f, 1.0f), 219.0f, "1x timer text_y");
-  requireNear(computeTimerTextTopY(230.0f, 26.0f, 22.0f, 2.0f), 207.0f, "2x DPI timer text_y");
-  requireNear(computeTimerTextTopY(230.0f, 13.0f, 0.0f, 1.0f), 217.0f, "zero-ascent timer fallback");
-}
 
-struct MockCamera final : public Domain::ICoordinateTransformer {
-  glm::vec2 origin_tile{98.0f, 98.0f};
-  glm::vec2 viewport_pos{0.0f, 0.0f};
-  glm::vec2 viewport_size{800.0f, 600.0f};
-  float zoom = 2.0f;
-  int floor = 7;
-
-  Domain::Position screenToTile(const glm::vec2 &p) const override {
-    const float tp = Config::Rendering::TILE_SIZE * zoom;
-    return Domain::Position(static_cast<int32_t>(std::floor(origin_tile.x + (p.x - viewport_pos.x) / tp)),
-                            static_cast<int32_t>(std::floor(origin_tile.y + (p.y - viewport_pos.y) / tp)),
-                            static_cast<int16_t>(floor));
-  }
-  glm::vec2 tileToScreen(const Domain::Position &t) const override {
-    const float tp = Config::Rendering::TILE_SIZE * zoom;
-    return viewport_pos + glm::vec2((static_cast<float>(t.x) - origin_tile.x) * tp,
-                                    (static_cast<float>(t.y) - origin_tile.y) * tp);
-  }
-  glm::vec2 getCameraPosition() const override { return origin_tile; }
-  float getZoom() const override { return zoom; }
-  int getCurrentFloor() const override { return floor; }
-  glm::vec2 getViewportPos() const override { return viewport_pos; }
-  glm::vec2 getViewportSize() const override { return viewport_size; }
-};
-
-void writeTextFile(const std::filesystem::path &path, std::string_view content) {
-  std::ofstream out(path, std::ios::binary);
-  require(out.is_open(), "Failed to create temp XML test file");
-  out.write(content.data(), static_cast<std::streamsize>(content.size()));
-  require(out.good(), "Failed to write temp XML test file");
-}
-
-size_t countVertsInRect(const ImDrawList &dl, float x0, float y0, float x1, float y1,
-                        ImU32 required_col = 0u) {
-  size_t count = 0;
-  for (int i = 0; i < dl.VtxBuffer.Size; ++i) {
-    const ImDrawVert &v = dl.VtxBuffer[i];
-    if (v.pos.x >= x0 && v.pos.x <= x1 && v.pos.y >= y0 && v.pos.y <= y1 &&
-        (required_col == 0u || v.col == required_col)) {
-      ++count;
-    }
-  }
-  return count;
-}
-
-void testEndToEndMonsterTimerAndNameHudRender() {
-  Domain::ChunkedMap map;
-  const Domain::Position cat_pos{100, 100, 7};
-  const Domain::Position lizzie_pos{104, 100, 7};
-  require(map.getOrCreateTile(cat_pos) != nullptr, "create Cat tile");
-  require(map.getOrCreateTile(lizzie_pos) != nullptr, "create Lizzie tile");
-
-  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  TempFileGuard monster_xml{std::filesystem::temp_directory_path() /
-                            std::format("tme_hud_monsters_{}.xml", stamp)};
-  TempFileGuard npc_xml{std::filesystem::temp_directory_path() /
-                        std::format("tme_hud_npcs_{}.xml", stamp)};
-  writeTextFile(monster_xml.path,
-                "<?xml version=\"1.0\"?>\n<monsters>\n"
-                "  <monster centerx=\"100\" centery=\"100\" centerz=\"7\" radius=\"2\">\n"
-                "    <monster name=\"Cat\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"90\" direction=\"2\" />\n"
-                "  </monster>\n</monsters>\n");
-  writeTextFile(npc_xml.path,
-                "<?xml version=\"1.0\"?>\n<npcs>\n"
-                "  <npc centerx=\"104\" centery=\"100\" centerz=\"7\" radius=\"1\">\n"
-                "    <npc name=\"Lizzie\" x=\"0\" y=\"0\" z=\"7\" spawntime=\"60\" direction=\"2\" />\n"
-                "  </npc>\n</npcs>\n");
-
-  const auto m_res = IO::SpawnXmlReader::read(monster_xml.path, map, IO::SpawnKindFilter::MonstersOnly);
-  const auto n_res = IO::SpawnXmlReader::read(npc_xml.path, map, IO::SpawnKindFilter::NpcsOnly);
-  require(m_res.success && m_res.creatures_loaded == 1, "SpawnXmlReader loaded Cat monster");
-  require(n_res.success && n_res.creatures_loaded == 1, "SpawnXmlReader loaded Lizzie NPC");
-  const Domain::Creature *cat = map.getTile(cat_pos)->getCreature();
-  const Domain::Creature *lizzie = map.getTile(lizzie_pos)->getCreature();
-  require(cat && !cat->is_npc && cat->spawn_time == 90, "Cat is monster with 90s spawn_time");
-  require(lizzie && lizzie->is_npc && lizzie->spawn_time == 60, "Lizzie is NPC with 60s spawn_time");
-
-  struct ImGuiGuard {
-    ImGuiContext *ctx = nullptr;
-    ~ImGuiGuard() {
-      UI::Typography::setBoldFont(nullptr);
-      if (ctx) ImGui::DestroyContext(ctx);
-    }
-  } guard{ImGui::CreateContext()};
-
-  ImGuiIO &io = ImGui::GetIO();
-  io.IniFilename = nullptr;
-  io.DisplaySize = ImVec2(800.0f, 600.0f);
-  io.DeltaTime = 1.0f / 60.0f;
-  ImFont *regular_font = io.Fonts->AddFontDefault();
-  ImFont *bold_font = io.Fonts->AddFontDefault();
-  io.FontDefault = regular_font;
-  unsigned char *pixels = nullptr;
-  int tex_w = 0, tex_h = 0;
-  io.Fonts->GetTexDataAsRGBA32(&pixels, &tex_w, &tex_h);
-
-  UI::Typography::setBoldFont(nullptr);
-  require(UI::Typography::resolveFont(UI::Typography::Weight::Bold) == regular_font,
-          "resolveFont(Bold) falls back to regular font when bold is unset");
-  UI::Typography::setBoldFont(bold_font);
-  require(UI::Typography::resolveFont(UI::Typography::Weight::Bold) == bold_font,
-          "resolveFont(Bold) returns registered bold font");
-  require(UI::Typography::resolveFont(UI::Typography::Weight::Regular) == regular_font,
-          "resolveFont(Regular) returns regular font");
-
-  ImGui::NewFrame();
-  {
-    UI::Typography::ScopedFont bold_scope(UI::Typography::Role::Small, UI::Typography::Weight::Bold);
-    require(ImGui::GetFont() == bold_font, "ScopedFont(Bold) activates bold font");
-    UI::Typography::ScopedFont nested_reg(UI::Typography::Role::Body, UI::Typography::Weight::Regular);
-    require(ImGui::GetFont() == regular_font, "Nested ScopedFont(Regular) restores regular font");
-  }
-
-  MockCamera camera;
-  CreatureHudOverlay overlay;
-  ImDrawList dl(ImGui::GetDrawListSharedData());
-  const ImU32 col_green = IM_COL32(kGreen.r, kGreen.g, kGreen.b, kGreen.a);
-  const ImU32 col_black = IM_COL32(kBlack.r, kBlack.g, kBlack.b, kBlack.a);
-  const glm::vec2 cat_tl = camera.tileToScreen(cat_pos);
-  const glm::vec2 liz_tl = camera.tileToScreen(lizzie_pos);
-  const float tile_px = kTileSize * camera.zoom;
-
-  auto runPass = [&](bool show_creatures, bool show_names, bool show_timers) {
-    dl._ResetForNewFrame();
-    dl.PushTexture(io.Fonts->TexRef);
-    dl.PushClipRectFullScreen();
-    Services::ViewSettings settings{};
-    settings.show_creatures = show_creatures;
-    settings.show_creature_names = show_names;
-    settings.show_creature_timers = show_timers;
-    settings.show_as_minimap = false;
-    overlay.render(&dl, camera, &map, nullptr, settings, 7);
-  };
-
-  // A: Both ON -> Cat gets name+bar AND bottom-right "90s"; Lizzie gets name+bar only
-  runPass(true, true, true);
-  require(countVertsInRect(dl, cat_tl.x + tile_px * 0.4f, cat_tl.y + tile_px * 0.5f,
-                           cat_tl.x + tile_px, cat_tl.y + tile_px, col_green) > 0 &&
-              countVertsInRect(dl, cat_tl.x + tile_px * 0.4f, cat_tl.y + tile_px * 0.5f,
-                               cat_tl.x + tile_px, cat_tl.y + tile_px, col_black) > 0,
-          "Cat monster must render outlined #00BC00 spawn timer in bottom-right corner");
-  require(countVertsInRect(dl, liz_tl.x + tile_px * 0.4f, liz_tl.y + tile_px * 0.5f,
-                           liz_tl.x + tile_px, liz_tl.y + tile_px) == 0,
-          "Lizzie NPC must NOT render a spawn timer in bottom-right corner");
-  require(countVertsInRect(dl, liz_tl.x - 20.0f, liz_tl.y - 40.0f,
-                           liz_tl.x + tile_px + 20.0f, liz_tl.y + 4.0f, col_green) > 0,
-          "Lizzie NPC must still render name and health bar");
-
-  // B: Names ON, Timers OFF -> Cat bottom-right corner has zero timer vertices
-  runPass(true, true, false);
-  require(countVertsInRect(dl, cat_tl.x + tile_px * 0.4f, cat_tl.y + tile_px * 0.5f,
-                           cat_tl.x + tile_px, cat_tl.y + tile_px) == 0,
-          "show_creature_timers=false must suppress Cat spawn timer");
-  require(dl.VtxBuffer.Size > 0, "show_creature_names=true still emits names and bars");
-
-  // C: Names OFF, Timers ON -> Only Cat bottom-right timer renders; no bars/names above tiles
-  runPass(true, false, true);
-  require(countVertsInRect(dl, cat_tl.x + tile_px * 0.4f, cat_tl.y + tile_px * 0.5f,
-                           cat_tl.x + tile_px, cat_tl.y + tile_px, col_green) > 0,
-          "Timers-only mode must still render Cat spawn timer");
-  require(countVertsInRect(dl, cat_tl.x - 20.0f, cat_tl.y - 40.0f,
-                           cat_tl.x + tile_px + 20.0f, cat_tl.y + 4.0f) == 0,
-          "show_creature_names=false must suppress names and bars");
-
-  // D: Master show_creatures OFF -> Zero vertices emitted
-  runPass(false, true, true);
-  require(dl.VtxBuffer.Size == 0, "show_creatures=false must suppress all creature HUD");
-
-  ImGui::Render();
+  // Bottom outline sits consistently (kTimerPadding * ui_scale - outline_px) == 1 * ui_scale inside tile bottom (232)
+  const float timer_y_1x = computeTimerTextTopY(timer_1x.bottom_y, 13.0f, 11.0f);
+  const float timer_y_2x = computeTimerTextTopY(timer_2x.bottom_y, 26.0f, 22.0f);
+  requireNear(timer_y_1x, 219.0f, "1x timer text_y");
+  requireNear(232.0f - (timer_y_1x + 11.0f + 1.0f), 1.0f, "1x timer bottom outline 1px inside tile");
+  requireNear(timer_y_2x, 206.0f, "2x DPI timer text_y");
+  requireNear(232.0f - (timer_y_2x + 22.0f + 2.0f), 2.0f, "2x DPI timer bottom outline 2px inside tile");
+  requireNear(computeTimerTextTopY(230.0f, 13.0f, 0.0f), 217.0f, "zero-ascent timer fallback");
 }
 
 } // namespace
@@ -712,14 +520,13 @@ int main() {
   try {
     testConstantsAndPalette();
     testNameBarLayoutAnchorAndZoom();
-    testNameBarSpacingPushGuard();
     testTimerLayoutVisibilityAndFormatting();
     testRenderGatingThresholds();
     testDisplacementAndAmendmentA4Fallback();
     testDisplayOutfitNpcAndElevationHelpers();
     testViewSettingsPersistenceAndPreviewDefaults();
     testBaselineTypographyAndHiDpiLayout();
-    testEndToEndMonsterTimerAndNameHudRender();
+    CreatureHudRenderTests::testEndToEndMonsterTimerAndNameHudRender();
     std::cout << "CreatureHudLayoutTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

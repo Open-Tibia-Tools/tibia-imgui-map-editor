@@ -190,7 +190,10 @@ void CreatureHudOverlay::render(
   }
   const float font_size = ImGui::GetFontSize();
   const ImFontBaked *baked = font->GetFontBaked(font_size);
-  const float font_ascent = (baked && baked->Ascent > 0.0f) ? baked->Ascent : 0.0f;
+  const float font_ascent =
+      baked ? Core::CreatureHud::scaleFontAscent(baked->Ascent, baked->Size,
+                                                 font_size)
+            : 0.0f;
   const float ui_scale =
       Core::CreatureHud::sanitizeUiScale(ImGui::GetStyle().FontScaleDpi);
   const float outline_px = std::max(1.0f, std::round(ui_scale));
@@ -261,7 +264,7 @@ void CreatureHudOverlay::collectVisibleEntries(
         const Core::CreatureHud::NameBarLayout layout =
             Core::CreatureHud::computeCreatureNameBarLayout(
                 tile_screen.x, tile_screen.y, bounds.zoom, disp.x, disp.y,
-                elev_px, elev_px, 0.0f, ui_scale);
+                elev_px, elev_px, ui_scale);
         const char *begin = creature->name.data();
         const char *end = begin + creature->name.size();
         const ImVec2 text_sz =
@@ -296,7 +299,7 @@ void CreatureHudOverlay::collectVisibleEntries(
                 font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
             entry.text_x = std::round(timer_layout.right_x - text_sz.x);
             entry.text_y = Core::CreatureHud::computeTimerTextTopY(
-                timer_layout.bottom_y, text_sz.y, font_ascent, ui_scale);
+                timer_layout.bottom_y, text_sz.y, font_ascent);
             visible_timers_.push_back(entry);
           }
         }

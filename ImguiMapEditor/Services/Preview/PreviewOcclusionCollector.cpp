@@ -372,21 +372,15 @@ ItemTileReach computeCreatureTileReach(const PreviewTileData &tile,
 
   // Safe lower bound for standard creatures and unloaded fallback outfits.
   ItemTileReach reach{1, 1};
-  const Domain::Outfit *outfit = nullptr;
-  if (tile.creature_outfit.has_value() &&
-      (tile.creature_outfit->lookType > 0 ||
-       tile.creature_outfit->lookItem > 0)) {
-    outfit = &*tile.creature_outfit;
-  } else if (clientData) {
-    if (const auto *creatureType = clientData->getCreatureType(
-            *tile.creature_name, tile.creature_is_npc);
-        creatureType && (creatureType->outfit.lookType > 0 ||
-                         creatureType->outfit.lookItem > 0)) {
-      outfit = &creatureType->outfit;
-    }
+  if (!clientData) {
+    return reach;
   }
 
-  if (!outfit || !clientData) {
+  const Domain::Outfit *inst =
+      tile.creature_outfit.has_value() ? &*tile.creature_outfit : nullptr;
+  const Domain::Outfit *outfit = clientData->resolveCreatureDisplayOutfitPtr(
+      inst, *tile.creature_name, tile.creature_is_npc);
+  if (!outfit) {
     return reach;
   }
 

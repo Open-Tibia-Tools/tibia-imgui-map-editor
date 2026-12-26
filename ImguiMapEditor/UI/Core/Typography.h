@@ -57,10 +57,13 @@ inline void setBoldFont(ImFont* font) noexcept {
         }
     }
     if (ImGui::GetCurrentContext() != nullptr) {
-        if (ImFont* def = ImGui::GetIO().FontDefault; def != nullptr) {
-            return def;
+        const ImGuiIO& io = ImGui::GetIO();
+        if (io.FontDefault != nullptr) {
+            return io.FontDefault;
         }
-        return ImGui::GetFont();
+        if (io.Fonts != nullptr && !io.Fonts->Fonts.empty()) {
+            return io.Fonts->Fonts[0];
+        }
     }
     return nullptr;
 }
@@ -108,13 +111,7 @@ class ScopedFont {
 public:
     explicit ScopedFont(Role role, Weight weight = Weight::Regular) noexcept {
         if (ImGui::GetCurrentContext() != nullptr && ImGui::GetFont() != nullptr) {
-            ImFont* bold = getBoldFont();
-            ImFont* target = (weight == Weight::Bold)
-                ? bold
-                : ((bold != nullptr && ImGui::GetFont() == bold)
-                       ? ImGui::GetIO().FontDefault
-                       : nullptr);
-            ImGui::PushFont(target, getSize(role));
+            ImGui::PushFont(resolveFont(weight), getSize(role));
             pushed_ = true;
         }
     }

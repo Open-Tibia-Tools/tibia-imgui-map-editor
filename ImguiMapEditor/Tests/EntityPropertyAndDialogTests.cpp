@@ -172,11 +172,17 @@ void testEntityPropertyServiceSpawnAndAba() {
     uTile->setSpawn(std::make_unique<Spawn>(
         uPos, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
     const uint64_t uId = uTile->getSpawn()->getInstanceId();
+    const auto uNoOp = EntityPropertyService::applySpawnProperties(
+        unifiedMap, &unifiedHistory, uPos, uId,
+        {.radius = 5, .npc_radius = std::nullopt});
+    require(!uNoOp.applied && !uNoOp.target_missing && !unifiedHistory.canUndo() &&
+                uTile->getSpawn()->radius == 5 && uTile->getSpawn()->npc_radius == 5,
+            "Unchanged unified spawn edit must be a no-op without pushing undo");
     const auto shrunk = EntityPropertyService::applySpawnProperties(
         unifiedMap, &unifiedHistory, uPos, uId,
-        {.radius = 2, .npc_radius = std::nullopt});
+        {.radius = 3, .npc_radius = std::nullopt});
     require(shrunk.applied && !shrunk.target_missing &&
-                uTile->getSpawn()->radius == 2 &&
+                uTile->getSpawn()->radius == 3 &&
                 uTile->getSpawn()->npc_radius == 0,
             "Unified map spawn shrink must clear stale npc_radius to 0");
     require(!unifiedHistory.undo(&unifiedMap, nullptr).empty() &&
