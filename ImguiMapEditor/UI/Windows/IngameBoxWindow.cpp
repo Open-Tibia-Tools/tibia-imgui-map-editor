@@ -1,6 +1,7 @@
 #include "UI/Windows/IngameBoxWindow.h"
 
 #include "Core/Config.h"
+#include "Core/CreatureHudLayout.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -26,8 +27,8 @@ namespace {
 namespace SC = SemanticColors;
 namespace GP = Services::GamePreview;
 
-constexpr float kBarWidth = 31.0f;
-constexpr float kBarHeight = 4.0f;
+constexpr float kBarWidth = Core::CreatureHud::kBarWidth;
+constexpr float kBarHeight = Core::CreatureHud::kBarHeight;
 constexpr float kBarGap = 1.0f;
 
 struct DirKeyTriple { ImGuiKey wasd; ImGuiKey arrow; ImGuiKey numpad; };
@@ -67,19 +68,24 @@ bool findDirectDiagonal(uint8_t& out_dir) noexcept {
     return false;
 }
 
-void drawOutlinedText(ImDrawList* dl, const ImVec2& pos, ImU32 color, const char* text) {
+void drawOutlinedText(ImDrawList* dl, ImFont* font, float font_size,
+                      const ImVec2& pos, ImU32 color, const char* text,
+                      float outline_px = 1.0f) {
     constexpr ImU32 kOutline = IM_COL32(0, 0, 0, 255);
-    dl->AddText(ImVec2(pos.x - 1.0f, pos.y), kOutline, text);
-    dl->AddText(ImVec2(pos.x + 1.0f, pos.y), kOutline, text);
-    dl->AddText(ImVec2(pos.x, pos.y - 1.0f), kOutline, text);
-    dl->AddText(ImVec2(pos.x, pos.y + 1.0f), kOutline, text);
-    dl->AddText(pos, color, text);
+    for (const auto& [ox, oy] : Core::CreatureHud::kOutlineOffsets) {
+        dl->AddText(font, font_size,
+                    ImVec2(pos.x + ox * outline_px, pos.y + oy * outline_px),
+                    kOutline, text);
+    }
+    dl->AddText(font, font_size, pos, color, text);
 }
 
-void drawStatusMeter(ImDrawList* dl, const ImVec2& pos, ImU32 fill_color) {
-    const ImVec2 end(pos.x + kBarWidth, pos.y + kBarHeight);
+void drawStatusMeter(ImDrawList* dl, const ImVec2& pos, ImU32 fill_color,
+                     float bar_w, float bar_h, float inset) {
+    const ImVec2 end(pos.x + bar_w, pos.y + bar_h);
     dl->AddRectFilled(pos, end, IM_COL32(0, 0, 0, 255));
-    dl->AddRectFilled(ImVec2(pos.x + 1.0f, pos.y + 1.0f), ImVec2(end.x - 1.0f, end.y - 1.0f), fill_color);
+    dl->AddRectFilled(ImVec2(pos.x + inset, pos.y + inset),
+                      ImVec2(end.x - inset, end.y - inset), fill_color);
 }
 
 } // namespace
@@ -391,27 +397,42 @@ void IngameBoxWindow::renderPlayerHud(const Domain::ChunkedMap& map,
 
     const ImU32 primary_col = covered ? IM_COL32(96, 96, 96, 255) : IM_COL32(0, 188, 0, 255);
     const ImU32 mana_col = covered ? IM_COL32(96, 96, 96, 255) : IM_COL32(0, 96, 255, 255);
+    const float ui_scale = Core::CreatureHud::sanitizeUiScale(ImGui::GetStyle().FontScaleDpi);
+    const float bar_w = std::round(kBarWidth * ui_scale);
+    const float bar_h = std::round(kBarHeight * ui_scale);
+    const float bar_inset = std::max(1.0f, std::round(Core::CreatureHud::kHealthInset * ui_scale));
+    const float bar_gap = std::max(1.0f, std::round(kBarGap * ui_scale));
+    const float outline_px = std::max(1.0f, std::round(ui_scale));
     const float cx = img_min_x + anchor_x;
-    float y_bottom = img_min_y + anchor_y - 2.0f;
+    float bar_top_y = img_min_y + anchor_y - 2.0f;
 
     if (player.show_bars) {
-        const float bars_h = kBarHeight * 2.0f + kBarGap;
-        const float bar_x = std::clamp(std::floor(cx - kBarWidth * 0.5f), img_min_x + 1.0f,
-                                       std::max(img_min_x + 1.0f, img_max.x - kBarWidth - 1.0f));
-        const float hp_y = std::clamp(std::floor(y_bottom - bars_h), img_min_y + 1.0f,
+        const float bars_h = bar_h * 2.0f + bar_gap;
+        const float bar_x = std::clamp(std::round(cx - bar_w * 0.5f), img_min_x + 1.0f,
+                                       std::max(img_min_x + 1.0f, img_max.x - bar_w - 1.0f));
+        const float hp_y = std::clamp(std::round(bar_top_y - bars_h), img_min_y + 1.0f,
                                       std::max(img_min_y + 1.0f, img_max.y - bars_h - 1.0f));
-        drawStatusMeter(dl, ImVec2(bar_x, hp_y), primary_col);
-        drawStatusMeter(dl, ImVec2(bar_x, hp_y + kBarHeight + kBarGap), mana_col);
-        y_bottom = hp_y - 2.0f;
+        drawStatusMeter(dl, ImVec2(bar_x, hp_y), primary_col, bar_w, bar_h, bar_inset);
+        drawStatusMeter(dl, ImVec2(bar_x, hp_y + bar_h + bar_gap), mana_col, bar_w, bar_h, bar_inset);
+        bar_top_y = hp_y;
     }
     if (player.show_nameplate && !player.nickname.empty()) {
-        Typography::ScopedFont scoped_font(Typography::Role::Small);
-        const ImVec2 text_sz = ImGui::CalcTextSize(player.nickname.c_str());
-        const float name_x = std::clamp(std::floor(cx - text_sz.x * 0.5f), img_min_x + 2.0f,
-                                        std::max(img_min_x + 2.0f, img_max.x - text_sz.x - 2.0f));
-        const float name_y = std::clamp(std::floor(y_bottom - text_sz.y), img_min_y + 1.0f,
-                                        std::max(img_min_y + 1.0f, img_max.y - text_sz.y - 1.0f));
-        drawOutlinedText(dl, ImVec2(name_x, name_y), primary_col, player.nickname.c_str());
+        Typography::ScopedFont scoped_font(Typography::Role::Small, Typography::Weight::Bold);
+        ImFont* font = ImGui::GetFont();
+        if (font) {
+            const float font_size = ImGui::GetFontSize();
+            const ImFontBaked* baked = font->GetFontBaked(font_size);
+            const float ascent = (baked && baked->Ascent > 0.0f) ? baked->Ascent : 0.0f;
+            const ImVec2 text_sz = ImGui::CalcTextSize(player.nickname.c_str());
+            const float name_x = std::clamp(std::round(cx - text_sz.x * 0.5f), img_min_x + 2.0f,
+                                            std::max(img_min_x + 2.0f, img_max.x - text_sz.x - 2.0f));
+            const float desired_y = Core::CreatureHud::computeNameTextTopY(
+                bar_top_y, text_sz.y, ascent, ui_scale);
+            const float name_y = std::clamp(desired_y, img_min_y + 1.0f,
+                                            std::max(img_min_y + 1.0f, img_max.y - text_sz.y - 1.0f));
+            drawOutlinedText(dl, font, font_size, ImVec2(name_x, name_y), primary_col,
+                             player.nickname.c_str(), outline_px);
+        }
     }
     dl->PopClipRect();
 }

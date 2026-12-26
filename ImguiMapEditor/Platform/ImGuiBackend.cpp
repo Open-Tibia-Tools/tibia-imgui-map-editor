@@ -30,6 +30,11 @@ constexpr float kMinDpiScale = 0.75f;
 constexpr float kMaxDpiScale = 4.0f;
 constexpr float kScaleEpsilon = 1e-3f;
 constexpr float kReferenceFontSize = UI::Typography::DEFAULT_BASE_SIZE;
+// Matches Tibia / OTClientV8 verdana-11px-rounded & REDUX-WX 11px EM Verdana Bold:
+// verdanab.ttf has (ascent - descent) / unitsPerEm = 2489 / 2048 = 1.21533, so
+// 11.1px EM == 13.5px in ImGui's ScaleForPixelHeight (Role::Small 13px * 1.0385).
+constexpr float kBoldHudExtraSizeScale = 13.5f / 13.0f;
+constexpr float kBoldHudRasterizerMultiply = 1.40f;
 
 [[nodiscard]] std::string pathToUtf8(const std::filesystem::path& path) {
     const auto u8 = path.u8string();
@@ -130,6 +135,49 @@ constexpr float kReferenceFontSize = UI::Typography::DEFAULT_BASE_SIZE;
     candidates.emplace_back("/usr/share/fonts/truetype/msttcorefonts/verdana.ttf");
     candidates.emplace_back("/usr/share/fonts/TTF/verdana.ttf");
     candidates.emplace_back("/usr/share/fonts/TTF/Verdana.ttf");
+#endif
+
+    return findFirstRegularFile(candidates);
+}
+
+[[nodiscard]] std::filesystem::path findVerdanaBoldFontPath() {
+    std::vector<std::filesystem::path> candidates;
+    const auto exe_dir = Services::StoragePaths::getExecutableDir();
+    const auto cwd = safeCurrentPath();
+    const auto bundled_data = Services::StoragePaths::getBundledDataDir();
+
+    auto appendBundled = [&candidates](const std::filesystem::path& base) {
+        if (base.empty()) {
+            return;
+        }
+        candidates.push_back(base / "verdanab.ttf");
+        candidates.push_back(base / "Verdana_Bold.ttf");
+        candidates.push_back(base / "Verdana Bold.ttf");
+    };
+
+    if (!exe_dir.empty()) {
+        appendBundled(exe_dir / "data" / "fonts");
+    }
+    if (!cwd.empty()) {
+        appendBundled(cwd / "data" / "fonts");
+    }
+    if (!bundled_data.empty()) {
+        appendBundled(bundled_data / "fonts");
+    }
+
+#ifdef _WIN32
+    candidates.emplace_back(R"(C:\Windows\Fonts\verdanab.ttf)");
+    if (const auto windir = getWinDirPath(); !windir.empty()) {
+        candidates.push_back(windir / "Fonts" / "verdanab.ttf");
+    }
+#elif defined(__APPLE__)
+    candidates.emplace_back("/System/Library/Fonts/Supplemental/Verdana Bold.ttf");
+    candidates.emplace_back("/Library/Fonts/Verdana Bold.ttf");
+#else
+    candidates.emplace_back("/usr/share/fonts/truetype/msttcorefonts/Verdana_Bold.ttf");
+    candidates.emplace_back("/usr/share/fonts/truetype/msttcorefonts/verdanab.ttf");
+    candidates.emplace_back("/usr/share/fonts/TTF/verdanab.ttf");
+    candidates.emplace_back("/usr/share/fonts/TTF/Verdana_Bold.ttf");
 #endif
 
     return findFirstRegularFile(candidates);
@@ -369,6 +417,37 @@ bool ImGuiBackend::initialize(IWindow& window, const char* ini_path) {
         spdlog::warn("FontAwesome icon font (fa-solid-900.ttf) not found.");
     }
 
+    // Load crisp pixel-snapped Verdana Bold (same Verdana font family) for
+    // Tibia / OTClient-style map HUD overlays (creature names, spawn timers,
+    // In-Game Preview nameplate). Falls back cleanly to primary font when absent.
+    ImFont* bold_font = nullptr;
+    const auto verdana_bold_path = findVerdanaBoldFontPath();
+    if (!verdana_bold_path.empty()) {
+        ImFontConfig bold_cfg{};
+        bold_cfg.SizePixels = kReferenceFontSize;
+        bold_cfg.PixelSnapH = true;
+        bold_cfg.OversampleH = 1;
+        bold_cfg.OversampleV = 1;
+        bold_cfg.ExtraSizeScale = kBoldHudExtraSizeScale;
+        bold_cfg.RasterizerMultiply = kBoldHudRasterizerMultiply;
+        bold_cfg.Flags |= ImFontFlags_NoLoadError;
+        const std::string utf8_bold_path = pathToUtf8(verdana_bold_path);
+        bold_font = io.Fonts->AddFontFromFileTTF(utf8_bold_path.c_str(),
+                                                 kReferenceFontSize,
+                                                 &bold_cfg);
+        if (bold_font) {
+            spdlog::info("Loaded bold Verdana font: {}", utf8_bold_path);
+        } else {
+            spdlog::warn(
+                "Found Verdana Bold at '{}' but failed to load; falling back to primary Verdana.",
+                utf8_bold_path);
+        }
+    } else {
+        spdlog::debug(
+            "Verdana Bold (verdanab.ttf) not found; HUD overlays will fall back to primary Verdana.");
+    }
+    UI::Typography::setBoldFont(bold_font);
+
     spdlog::info("ImGui initialized with {} (DPI scale: {:.2f}x, base font: {:.0f} pt)",
                  glsl_version, dpi_scale_, base_font_size);
     initialized_ = true;
@@ -380,6 +459,7 @@ void ImGuiBackend::shutdown() {
         return;
     }
 
+    UI::Typography::setBoldFont(nullptr);
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

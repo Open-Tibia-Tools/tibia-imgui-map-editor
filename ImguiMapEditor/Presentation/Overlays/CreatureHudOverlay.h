@@ -101,11 +101,13 @@ private:
   void collectVisibleEntries(const Domain::ICoordinateTransformer &camera,
                              const Services::ClientDataService *client_data,
                              const CollectBounds &bounds, ImFont *font,
-                             float font_size);
+                             float font_size, float font_ascent,
+                             float ui_scale);
 
   void submitBatchedDrawCalls(ImDrawList *draw_list, ImFont *font,
-                              float font_size, float vp_left, float vp_top,
-                              float vp_right, float vp_bottom) const;
+                              float font_size, float outline_px, float vp_left,
+                              float vp_top, float vp_right,
+                              float vp_bottom) const;
 
   // Pre-allocated scratch buffers reused every frame (zero heap allocations)
   std::vector<Domain::Chunk *> chunk_buffer_;

@@ -9,13 +9,18 @@ namespace MapEditor::UI::Typography {
 
 // Editor-wide 3-role typography standard (single font family: Verdana).
 // Every role is strictly within +/- ROLE_DELTA (2.0 pt) of the global base size:
-//   Small = Base - 2.0f  (footnotes, secondary metadata/hints, less important info)
+//   Small = Base - 2.0f  (footnotes, secondary metadata/hints, creature HUD labels)
 //   Body  = Base         (default: readable text, menus, toolbars, buttons, inputs, tables, tabs)
 //   Title = Base + 2.0f  (rare primary titles only)
 enum class Role : uint8_t {
     Small,
     Body,
     Title,
+};
+
+enum class Weight : uint8_t {
+    Regular,
+    Bold,
 };
 
 inline constexpr float DEFAULT_BASE_SIZE = 15.0f;
@@ -30,7 +35,35 @@ namespace detail {
     return base_size;
 }
 
+[[nodiscard]] inline ImFont*& boldFontStorage() noexcept {
+    static ImFont* bold_font = nullptr;
+    return bold_font;
+}
+
 } // namespace detail
+
+inline void setBoldFont(ImFont* font) noexcept {
+    detail::boldFontStorage() = font;
+}
+
+[[nodiscard]] inline ImFont* getBoldFont() noexcept {
+    return detail::boldFontStorage();
+}
+
+[[nodiscard]] inline ImFont* resolveFont(Weight weight) noexcept {
+    if (weight == Weight::Bold) {
+        if (ImFont* bold = getBoldFont(); bold != nullptr) {
+            return bold;
+        }
+    }
+    if (ImGui::GetCurrentContext() != nullptr) {
+        if (ImFont* def = ImGui::GetIO().FontDefault; def != nullptr) {
+            return def;
+        }
+        return ImGui::GetFont();
+    }
+    return nullptr;
+}
 
 [[nodiscard]] inline float clampBaseSize(float size) noexcept {
     if (!std::isfinite(size)) {
@@ -73,9 +106,15 @@ inline void setBaseSize(float size) noexcept {
 // Dear ImGui automatically applies style.FontScaleMain and style.FontScaleDpi.
 class ScopedFont {
 public:
-    explicit ScopedFont(Role role) noexcept {
+    explicit ScopedFont(Role role, Weight weight = Weight::Regular) noexcept {
         if (ImGui::GetCurrentContext() != nullptr && ImGui::GetFont() != nullptr) {
-            ImGui::PushFont(nullptr, getSize(role));
+            ImFont* bold = getBoldFont();
+            ImFont* target = (weight == Weight::Bold)
+                ? bold
+                : ((bold != nullptr && ImGui::GetFont() == bold)
+                       ? ImGui::GetIO().FontDefault
+                       : nullptr);
+            ImGui::PushFont(target, getSize(role));
             pushed_ = true;
         }
     }

@@ -181,18 +181,26 @@ void CreatureHudOverlay::render(
     return;
   }
 
-  UI::Typography::ScopedFont hud_font(UI::Typography::Role::Small);
+  UI::Typography::ScopedFont hud_font(UI::Typography::Role::Small,
+                                      UI::Typography::Weight::Bold);
   ImFont *font = ImGui::GetFont();
   if (!font) {
     chunk_buffer_.clear();
     return;
   }
   const float font_size = ImGui::GetFontSize();
+  const ImFontBaked *baked = font->GetFontBaked(font_size);
+  const float font_ascent = (baked && baked->Ascent > 0.0f) ? baked->Ascent : 0.0f;
+  const float ui_scale =
+      Core::CreatureHud::sanitizeUiScale(ImGui::GetStyle().FontScaleDpi);
+  const float outline_px = std::max(1.0f, std::round(ui_scale));
 
-  collectVisibleEntries(camera, client_data, bounds, font, font_size);
+  collectVisibleEntries(camera, client_data, bounds, font, font_size,
+                        font_ascent, ui_scale);
   if (!visible_names_.empty() || !visible_timers_.empty()) {
-    submitBatchedDrawCalls(draw_list, font, font_size, bounds.vp_left,
-                           bounds.vp_top, bounds.vp_right, bounds.vp_bottom);
+    submitBatchedDrawCalls(draw_list, font, font_size, outline_px,
+                           bounds.vp_left, bounds.vp_top, bounds.vp_right,
+                           bounds.vp_bottom);
   }
 
   // Retain capacity for zero-alloc reuse while never holding stale pointers
@@ -204,7 +212,7 @@ void CreatureHudOverlay::render(
 void CreatureHudOverlay::collectVisibleEntries(
     const Domain::ICoordinateTransformer &camera,
     const Services::ClientDataService *client_data, const CollectBounds &bounds,
-    ImFont *font, float font_size) {
+    ImFont *font, float font_size, float font_ascent, float ui_scale) {
   visible_names_.clear();
   visible_timers_.clear();
 
@@ -253,7 +261,7 @@ void CreatureHudOverlay::collectVisibleEntries(
         const Core::CreatureHud::NameBarLayout layout =
             Core::CreatureHud::computeCreatureNameBarLayout(
                 tile_screen.x, tile_screen.y, bounds.zoom, disp.x, disp.y,
-                elev_px, elev_px, 0.0f);
+                elev_px, elev_px, 0.0f, ui_scale);
         const char *begin = creature->name.data();
         const char *end = begin + creature->name.size();
         const ImVec2 text_sz =
@@ -262,7 +270,8 @@ void CreatureHudOverlay::collectVisibleEntries(
             .text_begin = begin,
             .text_end = end,
             .text_x = std::round(layout.anchor_x - text_sz.x * 0.5f),
-            .text_y = std::round(layout.name_bottom_y - text_sz.y),
+            .text_y = Core::CreatureHud::computeNameTextTopY(
+                layout.bar_background.y, text_sz.y, font_ascent, ui_scale),
             .bar_bg = layout.bar_background,
             .bar_fill = layout.health_fill,
         });
@@ -280,13 +289,14 @@ void CreatureHudOverlay::collectVisibleEntries(
             entry.text_len = static_cast<uint8_t>(formatted.size());
             const Core::CreatureHud::TimerLayout timer_layout =
                 Core::CreatureHud::computeCreatureTimerLayout(
-                    tile_screen.x, tile_screen.y, bounds.zoom);
+                    tile_screen.x, tile_screen.y, bounds.zoom, ui_scale);
             const char *begin = entry.text_buf.data();
             const char *end = begin + entry.text_len;
             const ImVec2 text_sz =
                 font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
             entry.text_x = std::round(timer_layout.right_x - text_sz.x);
-            entry.text_y = std::round(timer_layout.bottom_y - text_sz.y);
+            entry.text_y = Core::CreatureHud::computeTimerTextTopY(
+                timer_layout.bottom_y, text_sz.y, font_ascent, ui_scale);
             visible_timers_.push_back(entry);
           }
         }
@@ -296,8 +306,8 @@ void CreatureHudOverlay::collectVisibleEntries(
 }
 
 void CreatureHudOverlay::submitBatchedDrawCalls(
-    ImDrawList *draw_list, ImFont *font, float font_size, float vp_left,
-    float vp_top, float vp_right, float vp_bottom) const {
+    ImDrawList *draw_list, ImFont *font, float font_size, float outline_px,
+    float vp_left, float vp_top, float vp_right, float vp_bottom) const {
   const ImU32 col_black =
       IM_COL32(Core::CreatureHud::kBlack.r, Core::CreatureHud::kBlack.g,
                Core::CreatureHud::kBlack.b, Core::CreatureHud::kBlack.a);
@@ -308,7 +318,7 @@ void CreatureHudOverlay::submitBatchedDrawCalls(
   draw_list->PushClipRect(ImVec2(vp_left, vp_top), ImVec2(vp_right, vp_bottom),
                           true);
 
-  // Pass 1: Health bar black outer borders (31x4)
+  // Pass 1: Health bar black outer borders (31x4 at 1x DPI)
   for (const NameEntry &entry : visible_names_) {
     draw_list->AddRectFilled(
         ImVec2(entry.bar_bg.x, entry.bar_bg.y),
@@ -317,7 +327,7 @@ void CreatureHudOverlay::submitBatchedDrawCalls(
         col_black);
   }
 
-  // Pass 2: Health bar #00BC00 inner fills (29x2)
+  // Pass 2: Health bar #00BC00 inner fills (29x2 at 1x DPI)
   for (const NameEntry &entry : visible_names_) {
     draw_list->AddRectFilled(
         ImVec2(entry.bar_fill.x, entry.bar_fill.y),
@@ -326,21 +336,23 @@ void CreatureHudOverlay::submitBatchedDrawCalls(
         col_green);
   }
 
-  // Pass 3: 8-way 1px #000000 outlines (names, then timers)
+  // Pass 3: 8-way #000000 outlines (names, then timers)
   for (const NameEntry &entry : visible_names_) {
     for (const auto &[ox, oy] : Core::CreatureHud::kOutlineOffsets) {
-      draw_list->AddText(font, font_size,
-                         ImVec2(entry.text_x + ox, entry.text_y + oy),
-                         col_black, entry.text_begin, entry.text_end);
+      draw_list->AddText(
+          font, font_size,
+          ImVec2(entry.text_x + ox * outline_px, entry.text_y + oy * outline_px),
+          col_black, entry.text_begin, entry.text_end);
     }
   }
   for (const TimerEntry &entry : visible_timers_) {
     const char *begin = entry.text_buf.data();
     const char *end = begin + entry.text_len;
     for (const auto &[ox, oy] : Core::CreatureHud::kOutlineOffsets) {
-      draw_list->AddText(font, font_size,
-                         ImVec2(entry.text_x + ox, entry.text_y + oy),
-                         col_black, begin, end);
+      draw_list->AddText(
+          font, font_size,
+          ImVec2(entry.text_x + ox * outline_px, entry.text_y + oy * outline_px),
+          col_black, begin, end);
     }
   }
 
