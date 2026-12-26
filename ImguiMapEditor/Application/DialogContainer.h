@@ -12,6 +12,7 @@
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
+#include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
@@ -54,6 +55,7 @@ struct DialogContainer {
     Presentation::CleanupController cleanup_controller;
     Presentation::SearchClearConfirmController search_clear_controller;
     Presentation::BulkSpawnDialogController bulk_spawn_controller;
+    Presentation::MapPropertiesController map_properties_controller;
 };
 
 } // namespace MapEditor

@@ -492,6 +492,8 @@ set(UI_SOURCES
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
     # Properties System Rework
+    UI/Dialogs/Properties/EntityPropertiesWindow.cpp
+    UI/Dialogs/Properties/BrowseFieldDialog.cpp
     UI/Widgets/Properties/PropertyHeaderWidget.cpp
     UI/Widgets/Properties/TeleportPreviewWidget.cpp
     UI/Widgets/Properties/PropertyFormWidgets.cpp
@@ -630,6 +632,11 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/SearchClearConfirmController.cpp
     Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
+    # Properties System Rework
+    Presentation/Dialogs/ContainerSessionActions.cpp
+    Presentation/Dialogs/EntityPropertiesController.cpp
+    Presentation/Dialogs/BrowseFieldController.cpp
+    Presentation/Dialogs/MapPropertiesController.cpp
 )
 
 set(BRUSHES_SOURCES
@@ -934,6 +941,7 @@ add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core
 # Properties System Rework
 add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
 add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
+add_tme_test(PropertiesUiControllerTests Tests/PropertiesUiControllerTests.cpp LABELS core services ui)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

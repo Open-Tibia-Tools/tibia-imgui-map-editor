@@ -10,6 +10,7 @@
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
+#include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
@@ -18,7 +19,6 @@
 #include "Services/SecondaryClientData.h"
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
-#include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -103,8 +103,13 @@ void wireMapMenuCallbacks(const CallbackMediator::Context &ctx) {
 
   ctx.menu_bar->setMapPropertiesCallback([ctx]() {
     auto *session = ctx.tab_manager->getActiveSession();
-    if (session && session->getMap()) {
-      ctx.map_properties->show(session->getMap());
+    if (session && session->getMap() && ctx.map_properties_controller) {
+      (void)ctx.map_properties_controller->open({
+          .dialog = ctx.map_properties,
+          .map = session->getMap(),
+          .versions = ctx.versions,
+          .session_id = session->getID(),
+      });
     }
   });
 
@@ -201,6 +206,9 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
     }
     if (ctx.bulk_spawn_controller) {
       ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
+    }
+    if (ctx.map_properties_controller) {
+      ctx.map_properties_controller->cancel(ctx.map_properties);
     }
     if (ctx.on_map_loaded) {
       ctx.on_map_loaded(std::move(map), std::move(client_data),

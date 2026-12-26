@@ -1,0 +1,246 @@
+#include "Presentation/Dialogs/BrowseFieldController.h"
+
+#include "Core/IMapDocumentView.h"
+#include "Core/ISessionHistoryView.h"
+#include "Domain/ChunkedMap.h"
+#include "Domain/Item.h"
+#include "Domain/Tile.h"
+#include "Presentation/NotificationHelper.h"
+#include "Services/ClientDataService.h"
+#include "Services/Properties/PropertyApplier.h"
+#include "Services/Properties/PropertyPlanner.h"
+#include "Services/Properties/PropertyUniquenessIndex.h"
+
+namespace MapEditor::Presentation {
+
+namespace {
+
+using namespace Services::Properties;
+
+[[nodiscard]] const Domain::ItemDefinitionStore *
+resolveStore(const Services::ClientDataService *client_data) noexcept {
+  return client_data ? &client_data->getItemDefinitionStore() : nullptr;
+}
+
+} // namespace
+
+bool BrowseFieldController::openForTile(const Domain::Position &pos,
+                                        const OpenContext &ctx) {
+  if (!ctx.dialog || !ctx.map || !pos.isValid()) {
+    return false;
+  }
+
+  tile_pos_ = pos;
+  session_id_ = ctx.session_id;
+  open_ = true;
+  active_dialog_ = ctx.dialog;
+  ctx.dialog->open(ctx.initial_item_instance_id);
+  return true;
+}
+
+void BrowseFieldController::cancel(UI::BrowseFieldDialog *dialog) noexcept {
+  UI::BrowseFieldDialog *target = dialog ? dialog : active_dialog_;
+  if (target) {
+    target->close();
+  }
+  open_ = false;
+  session_id_ = 0u;
+  tile_pos_ = {};
+  active_dialog_ = nullptr;
+}
+
+void BrowseFieldController::cancelIfSession(
+    SessionID session_id, UI::BrowseFieldDialog *dialog) noexcept {
+  if (open_ && session_id_ == session_id) {
+    cancel(dialog);
+  }
+}
+
+void BrowseFieldController::processFrame(const ProcessContext &ctx) {
+  if (!open_ || !ctx.dialog) {
+    return;
+  }
+  if (!ctx.document || !ctx.document->getMap() ||
+      ctx.active_session_id != session_id_) {
+    cancel(ctx.dialog);
+    return;
+  }
+
+  active_dialog_ = ctx.dialog;
+  const Domain::ChunkedMap &map = *ctx.document->getMap();
+  const Domain::Tile *tile = map.getTile(tile_pos_);
+  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+
+  bool can_select_raw = false;
+  bool can_switch_door = false;
+  bool can_rotate = false;
+
+  if (tile) {
+    const uint64_t sel_id = ctx.dialog->getSelectedInstanceId();
+    const Domain::Item *sel_item =
+        sel_id != 0u ? PropertyPlanner::findItemByInstanceId(*tile, sel_id)
+                     : nullptr;
+    if (!sel_item) {
+      if (tile->getGround()) {
+        sel_item = tile->getGround();
+      } else if (tile->getItemCount() > 0u) {
+        sel_item = tile->getItem(0u);
+      }
+    }
+    if (sel_item) {
+      const uint32_t sid = sel_item->getServerId();
+      can_select_raw = !sel_item->isInvalidOtbmItem() && sid > 0u &&
+                       sid <= 0xFFFFu && static_cast<bool>(ctx.on_select_raw);
+      const PropertyTarget sel_target{
+          .kind = PropertyTargetKind::Item,
+          .pos = tile_pos_,
+          .instance_id = sel_item->getInstanceId(),
+      };
+      can_switch_door = PropertyPlanner::planDoorSwitch(
+                            map, sel_target, ctx.brushes, ctx.client_data)
+                            .has_changes;
+      can_rotate =
+          PropertyPlanner::planItemRotate(map, sel_target, store).has_changes;
+    }
+  }
+
+  const UI::BrowseFieldDialog::RenderContext render_ctx{
+      .tile = tile,
+      .tile_pos = tile_pos_,
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = ctx.technical_items,
+      .selected_can_select_raw = can_select_raw,
+      .selected_can_switch_door = can_switch_door,
+      .selected_can_rotate = can_rotate,
+  };
+
+  const auto action = ctx.dialog->render(render_ctx);
+  if (action.hasAction()) {
+    (void)handleAction(action, ctx);
+  }
+  if (!ctx.dialog->isOpen() && open_) {
+    open_ = false;
+    session_id_ = 0u;
+    tile_pos_ = {};
+    active_dialog_ = nullptr;
+  }
+}
+
+bool BrowseFieldController::handleAction(const UI::BrowseFieldAction &action,
+                                         const ProcessContext &ctx) {
+  if (!open_ || !action.hasAction()) {
+    return false;
+  }
+
+  if (action.kind == UI::BrowseFieldActionKind::Close) {
+    cancel(ctx.dialog);
+    return true;
+  }
+
+  if (!ctx.document || !ctx.document->getMap() ||
+      ctx.active_session_id != session_id_) {
+    return false;
+  }
+
+  Domain::ChunkedMap &map = *ctx.document->getMap();
+  const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+  const PropertyTarget target{
+      .kind = PropertyTargetKind::Item,
+      .pos = tile_pos_,
+      .instance_id = action.item_instance_id,
+  };
+
+  switch (action.kind) {
+  case UI::BrowseFieldActionKind::None:
+  case UI::BrowseFieldActionKind::Close:
+    return false;
+
+  case UI::BrowseFieldActionKind::OpenProperties:
+    if (PropertyPlanner::isTargetAlive(map, target) && ctx.on_open_properties) {
+      ctx.on_open_properties(target);
+      return true;
+    }
+    return false;
+
+  case UI::BrowseFieldActionKind::MoveUp: {
+    if (!ctx.history || action.is_ground || action.stack_index == 0u) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planTileStackSwap(
+        map, tile_pos_, action.stack_index, action.stack_index - 1u);
+    const auto res =
+        PropertyApplier::applyTileStackSwap(*ctx.document, *ctx.history, plan);
+    if (res.applied && ctx.dialog) {
+      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
+    }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::MoveDown: {
+    if (!ctx.history || action.is_ground) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planTileStackSwap(
+        map, tile_pos_, action.stack_index, action.stack_index + 1u);
+    const auto res =
+        PropertyApplier::applyTileStackSwap(*ctx.document, *ctx.history, plan);
+    if (res.applied && ctx.dialog) {
+      ctx.dialog->setSelectedInstanceId(action.item_instance_id);
+    }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::SelectRaw:
+    if (action.server_id > 0u && ctx.on_select_raw) {
+      ctx.on_select_raw(action.server_id);
+      return true;
+    }
+    return false;
+
+  case UI::BrowseFieldActionKind::SwitchDoor: {
+    if (!ctx.history) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planDoorSwitch(
+        map, target, ctx.brushes, ctx.client_data);
+    const auto res =
+        PropertyApplier::applyDoorSwitch(*ctx.document, *ctx.history, plan);
+    if (!res.applied && ctx.show_notifications) {
+      showInfo("Selected item is not a switchable door.", 2000);
+    }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::Rotate: {
+    if (!ctx.history) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planItemRotate(map, target, store);
+    const auto res =
+        PropertyApplier::applyItemRotate(*ctx.document, *ctx.history, plan);
+    if (!res.applied && ctx.show_notifications) {
+      showInfo("Selected item cannot be rotated.", 2000);
+    }
+    return res.applied;
+  }
+
+  case UI::BrowseFieldActionKind::Delete: {
+    if (!ctx.history) {
+      return false;
+    }
+    const auto plan = PropertyPlanner::planTileEntityDelete(map, target);
+    const auto res = PropertyApplier::applyTileEntityDelete(*ctx.document,
+                                                            *ctx.history, plan);
+    if (res.applied && ctx.uniqueness_index &&
+        ctx.uniqueness_index->isBuilt() && !res.mutated_positions.empty()) {
+      ctx.uniqueness_index->onTilesMutated(map, res.mutated_positions);
+    }
+    return res.applied;
+  }
+  }
+
+  return false;
+}
+
+} // namespace MapEditor::Presentation

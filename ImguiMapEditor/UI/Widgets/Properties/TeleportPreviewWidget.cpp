@@ -317,4 +317,44 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
   ImGui::EndGroup();
 }
 
+bool renderTeleportPickBanner(bool modal_popup_open) {
+  namespace SC = SemanticColors;
+  const ImGuiViewport *vp = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(
+      ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 14.0f),
+      ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, SC::BadgeBg(SC::INFO));
+  ImGui::PushStyleColor(ImGuiCol_Border, SC::INFO);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+
+  bool cancel_requested = false;
+  const ImGuiWindowFlags flags =
+      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+  if (ImGui::Begin("##TeleportPickBanner", nullptr, flags)) {
+    Typography::ScopedFont body_font(Typography::Role::Body);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(
+        SC::InfoText(),
+        ICON_FA_EYE_DROPPER
+        " Pick Teleport Destination: Click any tile (PageUp/PageDown floor, Esc to cancel)");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+      cancel_requested = true;
+    }
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(2);
+
+  if (!cancel_requested && !modal_popup_open &&
+      !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+      ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    cancel_requested = true;
+  }
+  return cancel_requested;
+}
+
 } // namespace MapEditor::UI::Properties

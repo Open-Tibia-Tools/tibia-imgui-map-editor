@@ -1,10 +1,12 @@
-#include "MapPropertiesDialog.h"
+#include "UI/Dialogs/Properties/MapPropertiesDialog.h"
+
 #include "Core/Config.h"
-#include "Core/INotificationSink.h"
 #include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
-#include <filesystem>
+#include <cfloat>
 #include <imgui.h>
 
 namespace MapEditor {
@@ -12,136 +14,167 @@ namespace UI {
 
 namespace SC = SemanticColors;
 
-void MapPropertiesDialog::initialize(Services::ClientVersionRegistry *registry) {
-  panel_.initialize(registry);
-}
-
-void MapPropertiesDialog::show(Domain::ChunkedMap *map) {
-  if (!map)
-    return;
-
-  map_ = map;
-  state_ = panel_.loadFromMap(map);
-  should_open_ = true;
+void MapPropertiesDialog::open(
+    const Services::Properties::MapPropertyEdit &edit,
+    const Services::Properties::MapMetadataSummary &metadata,
+    bool is_supported) {
+  edit_ = edit;
+  metadata_ = metadata;
+  is_supported_ = is_supported;
+  is_open_ = true;
+  just_opened_ = true;
 }
 
 MapPropertiesDialog::Result MapPropertiesDialog::render() {
-  Result result = Result::None;
-
-  if (should_open_) {
-    ImGui::OpenPopup("Map Properties###MapPropertiesDialog");
-    should_open_ = false;
-    is_open_ = true;
+  if (!is_open_) {
+    return Result::None;
   }
 
-  ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-  ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  constexpr float PROPERTIES_DIALOG_H = Config::UI::NEW_MAP_DIALOG_H + 50.0f;
-  ImGui::SetNextWindowSize(ImVec2(Config::UI::NEW_MAP_DIALOG_W, PROPERTIES_DIALOG_H), ImGuiCond_Appearing);
-  ImGui::SetNextWindowSizeConstraints(ImVec2(Config::UI::NEW_MAP_DIALOG_W, PROPERTIES_DIALOG_H),
-                                      ImVec2(FLT_MAX, FLT_MAX));
+  constexpr float kSupportedH = Config::UI::NEW_MAP_DIALOG_H + 50.0f;
+  constexpr float kUnsupportedW = 420.0f;
+  constexpr float kUnsupportedH = 148.0f;
 
-  ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 8.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+  if (just_opened_) {
+    const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    const ImVec2 init_size =
+        is_supported_
+            ? ImVec2(Config::UI::NEW_MAP_DIALOG_W, kSupportedH)
+            : ImVec2(kUnsupportedW, kUnsupportedH);
+    ImGui::SetNextWindowSize(init_size, ImGuiCond_Always);
+    ImGui::SetNextWindowFocus();
+    just_opened_ = false;
+  }
 
-  if (ImGui::BeginPopupModal("Map Properties###MapPropertiesDialog", nullptr,
-                              ImGuiWindowFlags_None)) {
+  if (is_supported_) {
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(Config::UI::NEW_MAP_DIALOG_W, kSupportedH),
+        ImVec2(FLT_MAX, FLT_MAX));
+  } else {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(kUnsupportedW, kUnsupportedH),
+                                        ImVec2(640.0f, 320.0f));
+  }
 
-    bool is_otbm = map_ &&
-                   std::filesystem::path(map_->getFilename()).extension() == ".otbm";
+  Result result = Result::None;
+  bool open_flag = is_open_;
+  const ImGuiWindowFlags flags =
+      ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking;
 
-    if (!is_otbm) {
+  if (ImGui::Begin("Map Properties###MapPropertiesDialog", &open_flag, flags)) {
+    Typography::ScopedFont body_font(Typography::Role::Body);
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float btn_pad_x = style.FramePadding.x * 2.0f + 16.0f;
+
+    if (!is_supported_) {
       ImGui::Spacing();
-      ImGui::TextColored(SC::TextDim(),
-                         ICON_FA_TRIANGLE_EXCLAMATION
-                         " Map properties are not supported for SEC maps.");
+      ImGui::TextColored(SC::WarningText(), "%s", ICON_FA_TRIANGLE_EXCLAMATION);
+      ImGui::SameLine();
+      ImGui::TextWrapped(
+          "Map properties are not supported for SEC maps.");
       ImGui::Spacing();
       ImGui::Separator();
       ImGui::Spacing();
 
-      float button_width = Config::UI::MODAL_BUTTON_W;
-      ImGui::SetCursorPosX((ImGui::GetWindowWidth() - button_width) / 2.0f);
-      if (ImGui::Button("Close", ImVec2(button_width, 0))) {
+      const char *close_label = "Close";
+      const float button_width = std::max(
+          Config::UI::MODAL_BUTTON_W,
+          ImGui::CalcTextSize(close_label).x + btn_pad_x);
+      const float start_x =
+          std::max(0.0f, ImGui::GetContentRegionAvail().x - button_width);
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
+      if (ImGui::Button(close_label, ImVec2(button_width, 0.0f))) {
         result = Result::Cancelled;
-        ImGui::CloseCurrentPopup();
-        is_open_ = false;
+      }
+      Utils::SetTooltipOnHover("Close window (Esc)");
+
+      if (result == Result::None &&
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          !ImGui::IsAnyItemActive() &&
+          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+          ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        result = Result::Cancelled;
       }
     } else {
-      // Content area: fill all space minus footer
-      float footer_h = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2;
-      float content_h = ImGui::GetContentRegionAvail().y - footer_h;
-      if (content_h < 100.0f) content_h = 100.0f;
+      const float footer_h =
+          ImGui::GetFrameHeightWithSpacing() + style.ItemSpacing.y * 2.0f;
+      const float content_h =
+          std::max(140.0f, ImGui::GetContentRegionAvail().y - footer_h);
 
-      ImGui::BeginChild("##content", ImVec2(0, content_h), ImGuiChildFlags_None);
-      panel_.render(state_);
+      MapPropertiesPanel::RenderResult panel_res{};
+      if (ImGui::BeginChild("##MapPropsContent", ImVec2(0.0f, content_h),
+                            ImGuiChildFlags_None)) {
+        panel_res = panel_.render(edit_, metadata_);
+      }
       ImGui::EndChild();
 
-      // Footer: always visible at the bottom (Pattern A: [OK] [Cancel])
+      // Pattern A right-aligned equal-width footer: [OK] [Cancel]
       ImGui::Separator();
+      ImGui::Spacing();
+
       const char *ok_label = ICON_FA_CHECK " OK";
       const char *cancel_label = "Cancel";
       const float button_width = std::max(
           Config::UI::MODAL_BUTTON_W,
           std::max(ImGui::CalcTextSize(ok_label).x,
                    ImGui::CalcTextSize(cancel_label).x) +
-              ImGui::GetStyle().FramePadding.x * 2.0f + 16.0f);
-      const float spacing = 10.0f;
+              btn_pad_x);
+      const float spacing = style.ItemSpacing.x;
       const float total_width = button_width * 2.0f + spacing;
-      ImGui::SetCursorPosX(std::max(0.0f, ImGui::GetWindowWidth() - total_width -
-                                              ImGui::GetStyle().WindowPadding.x));
+      const float start_x =
+          std::max(0.0f, ImGui::GetContentRegionAvail().x - total_width);
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + start_x);
 
       ImGui::PushStyleColor(ImGuiCol_Button, SC::INFO);
       ImGui::PushStyleColor(ImGuiCol_ButtonHovered, SC::Lighten(SC::INFO));
       ImGui::PushStyleColor(ImGuiCol_ButtonActive, SC::Darken(SC::INFO));
       ImGui::PushStyleColor(ImGuiCol_Text, SC::AccentButtonText(SC::INFO));
-      if (ImGui::Button(ok_label, ImVec2(button_width, 0))) {
-        applyToMap();
-        result = Result::Applied;
-        Core::notifySuccess(notification_sink_, "Map properties updated!");
-        ImGui::CloseCurrentPopup();
-        is_open_ = false;
+      if (ImGui::Button(ok_label, ImVec2(button_width, 0.0f))) {
+        result = Result::Confirmed;
       }
       ImGui::PopStyleColor(4);
+      Utils::SetTooltipOnHover("Apply map properties (Enter)");
 
-      ImGui::SameLine(0, spacing);
+      ImGui::SameLine(0.0f, spacing);
 
-      if (ImGui::Button(cancel_label, ImVec2(button_width, 0))) {
+      ImVec4 cancel_bg = ImGui::GetStyleColorVec4(ImGuiCol_Button);
+      cancel_bg.w *= 0.45f;
+      ImGui::PushStyleColor(ImGuiCol_Button, cancel_bg);
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+      if (ImGui::Button(cancel_label, ImVec2(button_width, 0.0f))) {
         result = Result::Cancelled;
-        ImGui::CloseCurrentPopup();
-        is_open_ = false;
+      }
+      ImGui::PopStyleVar(1);
+      ImGui::PopStyleColor(1);
+      Utils::SetTooltipOnHover("Discard changes (Esc)");
+
+      // Keyboard shortcuts (focused, no popup open)
+      if (result == Result::None &&
+          ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+                                   ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+        if (!ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+          result = Result::Cancelled;
+        } else if (enter_pressed &&
+                   (!panel_res.multiline_text_active ||
+                    ImGui::GetIO().KeyCtrl)) {
+          result = Result::Confirmed;
+        }
       }
     }
+  }
+  ImGui::End();
 
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-      result = Result::Cancelled;
-      ImGui::CloseCurrentPopup();
-      is_open_ = false;
-    }
-
-    ImGui::EndPopup();
-  } else if (is_open_) {
-    is_open_ = false;
+  if (!open_flag && result == Result::None) {
     result = Result::Cancelled;
   }
 
-  ImGui::PopStyleVar(3);
+  if (result != Result::None) {
+    is_open_ = false;
+    just_opened_ = false;
+  }
 
   return result;
-}
-
-
-void MapPropertiesDialog::applyToMap() {
-  if (!map_)
-    return;
-
-  map_->setDescription(state_.description);
-  map_->setHouseFile(state_.house_file);
-  map_->setSpawnFile(state_.spawn_file);
-  map_->setMonsterFile(state_.monster_file);
-  map_->setNpcFile(state_.npc_file);
-  map_->setZoneFile(state_.zone_file);
-  map_->setWaypointFile(state_.waypoint_file);
 }
 
 } // namespace UI

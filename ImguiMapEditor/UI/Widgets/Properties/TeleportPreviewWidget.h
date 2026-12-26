@@ -43,5 +43,9 @@ struct TeleportPreviewContext {
 void renderTeleportPreview(const std::optional<Domain::Position> &dest,
                            const TeleportPreviewContext &ctx);
 
+// FE-3: Renders the compact floating viewport status banner while teleport
+// eyedropper picking is active. Returns true when Cancel or Esc is triggered.
+[[nodiscard]] bool renderTeleportPickBanner(bool modal_popup_open);
+
 } // namespace UI::Properties
 } // namespace MapEditor

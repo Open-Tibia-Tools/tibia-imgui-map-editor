@@ -12,6 +12,7 @@
 #include "Platform/GlfwWindow.h"
 #include "Platform/PlatformCallbackRouter.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
+#include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -21,7 +22,6 @@
 #include "Application/SearchMediator.h"
 #include "SessionWiringService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
-#include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/UnsavedChangesModal.h"
 #include "UI/Helpers/PaletteGridModel.h"
@@ -72,6 +72,9 @@ void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
   if (ctx.bulk_spawn_controller) {
     ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
   }
+  if (ctx.map_properties_controller) {
+    ctx.map_properties_controller->cancel(ctx.map_properties);
+  }
 }
 
 namespace {
@@ -102,9 +105,6 @@ makeSearchMediatorContext(const CallbackMediator::Context &ctx) noexcept {
 } // namespace
 
 void CallbackMediator::wireAll(Context &ctx) {
-  if (ctx.map_properties && ctx.versions) {
-    ctx.map_properties->initialize(ctx.versions);
-  }
   if (ctx.ingame_box && ctx.set_outfit) {
     ctx.set_outfit->setAppSettings(ctx.app_settings);
     ctx.ingame_box->setOpenSetOutfitCallback(
@@ -420,6 +420,9 @@ void wireTabSessionCallbacks(
     if (ctx.bulk_spawn_controller) {
       ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
     }
+    if (ctx.map_properties_controller) {
+      ctx.map_properties_controller->cancel(ctx.map_properties);
+    }
     auto *old_session =
         (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;
     if (ctx.input_controller) {
@@ -601,8 +604,14 @@ void CallbackMediator::wireTabCallbacks(Context &ctx) {
     }
   });
   ctx.hotkey->setMapPropertiesCallback([ctx]() {
-    if (auto *s = ctx.tab_manager->getActiveSession(); s && s->getMap()) {
-      ctx.map_properties->show(s->getMap());
+    if (auto *s = ctx.tab_manager->getActiveSession();
+        s && s->getMap() && ctx.map_properties_controller) {
+      (void)ctx.map_properties_controller->open({
+          .dialog = ctx.map_properties,
+          .map = s->getMap(),
+          .versions = ctx.versions,
+          .session_id = s->getID(),
+      });
     }
   });
 

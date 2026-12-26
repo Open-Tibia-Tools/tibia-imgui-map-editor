@@ -95,6 +95,7 @@ namespace Presentation {
 class MainWindow;
 class MenuBar;
 class BulkSpawnDialogController;
+class MapPropertiesController;
 class SearchClearConfirmController;
 class WorkspaceController;
 } // namespace Presentation
@@ -168,6 +169,7 @@ public:
     UI::ImportMonstersDialog *import_monsters = nullptr;
     UI::PreferencesDialog *preferences = nullptr;
     UI::MapPropertiesDialog *map_properties = nullptr;
+    Presentation::MapPropertiesController *map_properties_controller = nullptr;
     UI::SetOutfitDialog *set_outfit = nullptr;
     UI::ConfirmationDialog *cleanup_confirm = nullptr;
     UI::SpawnValidatorDialog *spawn_validator = nullptr;

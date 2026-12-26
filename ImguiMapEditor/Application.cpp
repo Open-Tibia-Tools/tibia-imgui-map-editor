@@ -73,7 +73,6 @@ bool Application::initialize() {
     }
     settings_registry_->save();
   });
-  dialogs_.map_properties.setNotificationSink(notification_sink_.get());
   dialogs_.client_config_controller.init(
       &settings_registry_->getVersionRegistry(),
       [this]() {
@@ -271,6 +270,7 @@ void Application::wireCallbacks() {
       .import_monsters = &dialogs_.import_monsters,
       .preferences = &dialogs_.preferences,
       .map_properties = &dialogs_.map_properties,
+      .map_properties_controller = &dialogs_.map_properties_controller,
       .set_outfit = &dialogs_.set_outfit,
       .cleanup_confirm = &dialogs_.cleanup_confirm,
       .spawn_validator = &dialogs_.spawn_validator_dialog,
@@ -311,13 +311,18 @@ void Application::wireCallbacks() {
          scc = &dialogs_.search_clear_controller,
          scd = &dialogs_.search_clear_confirm,
          bsc = &dialogs_.bulk_spawn_controller,
-         bsd = &dialogs_.bulk_spawn_value](
+         bsd = &dialogs_.bulk_spawn_value,
+         mpc = &dialogs_.map_properties_controller,
+         mpd = &dialogs_.map_properties](
             const AppLogic::EditorSession &session) {
           if (scc) {
             scc->cancelIfSession(session.getID(), scd);
           }
           if (bsc) {
             bsc->cancelIfSession(session.getID(), bsd);
+          }
+          if (mpc) {
+            mpc->cancelIfSession(session.getID(), mpd);
           }
           if (sc) {
             sc->onSessionDestroyed(session.getID());
@@ -468,6 +473,7 @@ void Application::processDeferredActions() {
         // Cancel any active searches and clear catalog before releasing client
         SearchMediator::onClientUnloaded(buildSearchMediatorContext());
         dialogs_.bulk_spawn_controller.cancel(&dialogs_.bulk_spawn_value);
+        dialogs_.map_properties_controller.cancel(&dialogs_.map_properties);
         // Release rendering resources
         rendering_manager_.release();
         // Clear client data ownership
