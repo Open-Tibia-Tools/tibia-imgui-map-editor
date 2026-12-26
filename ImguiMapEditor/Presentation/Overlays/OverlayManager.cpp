@@ -3,6 +3,7 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/ICoordinateTransformer.h"
 #include "Domain/SelectionSettings.h"
+#include "Presentation/Overlays/CreatureHudOverlay.h"
 #include "Presentation/Overlays/DoorIndicatorOverlay.h"
 #include "Presentation/Overlays/GridOverlay.h"
 #include "Presentation/Overlays/HouseOverlay.h"
@@ -83,6 +84,7 @@ OverlayManager::OverlayManager()
       tile_flag_overlay_(std::make_unique<Rendering::TileFlagOverlay>()),
       zone_overlay_(std::make_unique<Rendering::ZoneOverlay>()),
       missing_ground_overlay_(std::make_unique<Rendering::MissingGroundOverlay>()),
+      creature_hud_overlay_(std::make_unique<CreatureHudOverlay>()),
       search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
       overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
       selection_observer_(selection_overlay_.get()) {}
@@ -275,6 +277,11 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
         req.drawList, *req.camera, req.map, req.clientData, req.brushRegistry,
         floor_i16, req.mapMutationEpoch, req.viewSettings->show_missing_ground,
         req.viewSettings->show_as_minimap);
+  }
+
+  if (creature_hud_overlay_) {
+    creature_hud_overlay_->render(req.drawList, *req.camera, req.map,
+                                  req.clientData, *req.viewSettings, floor_i16);
   }
 
   if (search_target_pulse_overlay_) {

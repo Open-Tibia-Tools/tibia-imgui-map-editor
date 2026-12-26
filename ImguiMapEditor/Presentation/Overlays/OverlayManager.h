@@ -27,6 +27,7 @@ class ZoneOverlay;
 
 namespace MapEditor::Presentation {
 
+class CreatureHudOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
 
@@ -79,6 +80,7 @@ private:
   std::unique_ptr<Rendering::TileFlagOverlay> tile_flag_overlay_;
   std::unique_ptr<Rendering::ZoneOverlay> zone_overlay_;
   std::unique_ptr<Rendering::MissingGroundOverlay> missing_ground_overlay_;
+  std::unique_ptr<CreatureHudOverlay> creature_hud_overlay_;
   std::unique_ptr<SearchTargetPulseOverlay> search_target_pulse_overlay_;
   std::unique_ptr<Rendering::OverlayRenderer> overlay_renderer_;
 

@@ -353,6 +353,8 @@ void MenuBar::registerActions() {
     bindUiAnim("UI_TILE_ANIMATION_OFF", UiAnimationMode::Off);
     bindToggle("SHOW_LIGHTS", &view_settings_.map_lighting_enabled, SHOW_LIGHTING);
     bindToggle("SHOW_CREATURES", &view_settings_.show_creatures, SHOW_CREATURES);
+    bindToggle("SHOW_CREATURE_NAMES", &view_settings_.show_creature_names);
+    bindToggle("SHOW_CREATURE_TIMERS", &view_settings_.show_creature_timers);
     bindToggle("SHOW_SPAWNS", &view_settings_.show_spawns, SHOW_SPAWNS);
     bindToggle("SHOW_SPECIAL", &view_settings_.show_special_tiles, SHOW_SPECIAL);
     bindToggle("SHOW_ZONE_BORDERS", &view_settings_.show_zone_borders);

@@ -1,11 +1,7 @@
 #pragma once
 #include "Core/Config.h"
 #include "Domain/ChunkedMap.h"
-#include "Presentation/Overlays/OutfitOverlay.h"
 #include "Rendering/Overlays/OverlayCollector.h"
-#include "Rendering/Overlays/OverlaySpriteCache.h"
-#include "Services/ClientDataService.h"
-#include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ViewSettings.h"
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -16,27 +12,26 @@ namespace Rendering {
 class ISelectionDataProvider;
 
 /**
- * Renders spawn markers and creature sprites on the map overlay.
- * Single responsibility: spawn visualization.
+ * Renders spawn selection highlights, spawn radius borders, and creature-count
+ * badges on the map overlay. Creature names, health bars, and spawn timers are
+ * handled by Presentation::CreatureHudOverlay.
  */
 class SpawnLabelOverlay {
 public:
   SpawnLabelOverlay() = default;
 
   /**
-   * Optimized rendering using pre-collected overlay entries.
-   * Now scans ALL visible tiles for creatures (stored per-tile).
+   * Optimized rendering using pre-collected spawn overlay entries.
    * Uses spawn_radii from collector for proper border rendering.
    */
-  void renderFromCollector(
-      ImDrawList *draw_list, const OverlayCollector *collector,
-      Domain::ChunkedMap *map, Services::ClientDataService *client_data,
-      Services::SpriteManager *sprite_manager,
-      OverlaySpriteCache *overlay_cache,
-      const Services::ViewSettings &settings, bool show_spawns,
-      bool show_creatures, const glm::vec2 &camera_pos,
-      const glm::vec2 &viewport_pos, const glm::vec2 &viewport_size, int floor,
-      float zoom);
+  void renderFromCollector(ImDrawList *draw_list,
+                           const OverlayCollector *collector,
+                           Domain::ChunkedMap *map,
+                           const Services::ViewSettings &settings,
+                           bool show_spawns, const glm::vec2 &camera_pos,
+                           const glm::vec2 &viewport_pos,
+                           const glm::vec2 &viewport_size, int floor,
+                           float zoom);
 
   /**
    * Set LOD mode to enable/disable simplified rendering.
@@ -50,7 +45,6 @@ public:
 private:
   bool is_lod_active_ = false;
   const ISelectionDataProvider *selection_provider_ = nullptr;
-  OutfitOverlay outfit_renderer_;
 
   /**
    * Render solid border around spawn radius area.

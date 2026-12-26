@@ -580,6 +580,7 @@ set(PRESENTATION_SOURCES
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp
+    Presentation/Overlays/CreatureHudOverlay.cpp
     Presentation/Overlays/OutfitOverlay.cpp
     Presentation/Overlays/TooltipOverlay.cpp
     Presentation/Overlays/PreviewOverlay.cpp
@@ -901,6 +902,7 @@ add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests
 add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
+add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

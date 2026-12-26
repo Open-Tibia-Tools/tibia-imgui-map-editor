@@ -10,8 +10,9 @@ OverlayRenderer::OverlayRenderer()
       zoom_(1.0f) {}
 
 void OverlayRenderer::render(
-    Domain::ChunkedMap *map, Services::ClientDataService *client_data,
-    Services::SpriteManager *sprite_manager, OverlaySpriteCache *overlay_cache,
+    Domain::ChunkedMap *map, Services::ClientDataService * /*client_data*/,
+    Services::SpriteManager * /*sprite_manager*/,
+    OverlaySpriteCache * /*overlay_cache*/,
     const Services::ViewSettings &settings, const glm::vec2 &viewport_pos,
     const glm::vec2 &viewport_size, const glm::vec2 &camera_pos, float zoom,
     int current_floor, const OverlayCollector *collector) {
@@ -21,11 +22,11 @@ void OverlayRenderer::render(
   camera_pos_ = camera_pos;
   zoom_ = zoom;
 
-  if (!map)
+  if (!map || settings.show_as_minimap)
     return;
 
   // PERFORMANCE: Skip detailed overlays at very low zoom (LOD mode)
-  // At ≤20% zoom, tiles are ~6px and overlays are illegible anyway
+  // At <=20% zoom, tiles are ~6px and overlays are illegible anyway
   bool skip_detailed_overlays =
       (zoom <= Config::Performance::OVERLAY_ZOOM_THRESHOLD);
 
@@ -39,12 +40,9 @@ void OverlayRenderer::render(
   if (collector) {
     // Skip spawn indicators/borders at very low zoom - they're too small to see
     if (!skip_detailed_overlays) {
-      // Render spawns and creatures (method handles its own
-      // show_spawns/show_creatures gating)
       spawn_renderer_.renderFromCollector(
-          draw_list, collector, map, client_data, sprite_manager, overlay_cache,
-          settings, settings.show_spawns, settings.show_creatures,
-          camera_pos, viewport_pos, viewport_size, current_floor, zoom);
+          draw_list, collector, map, settings, settings.show_spawns, camera_pos,
+          viewport_pos, viewport_size, current_floor, zoom);
     }
 
     if (settings.show_tooltips && !skip_detailed_overlays) {

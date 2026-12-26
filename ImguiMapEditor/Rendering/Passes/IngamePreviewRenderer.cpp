@@ -54,6 +54,8 @@ Services::ViewSettings IngamePreviewRenderer::makeCleanPreviewSettings() noexcep
   s.show_tooltips = s.show_as_minimap = s.show_wall_outline = false;
   s.show_wall_hooks = s.show_waypoints = s.show_towns = false;
   s.show_creatures = s.animate_items = s.animate_creatures = true;
+  s.show_creature_names = true;
+  s.show_creature_timers = false;
   s.zoom = 1.0f;
   return s;
 }

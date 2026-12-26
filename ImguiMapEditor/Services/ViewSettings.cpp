@@ -20,6 +20,8 @@ void ViewSettings::loadFromConfig(const ConfigService &config) {
   // Overlays
   show_spawns = config.get<bool>("view.show_spawns", true);
   show_creatures = config.get<bool>("view.show_creatures", true);
+  show_creature_names = config.get<bool>("view.show_creature_names", true);
+  show_creature_timers = config.get<bool>("view.show_creature_timers", true);
   show_spawn_radius = config.get<bool>("view.show_spawn_radius", true);
   animate_items = config.get<bool>("view.animate_items", true);
   animate_creatures = config.get<bool>("view.animate_creatures", true);
@@ -97,6 +99,8 @@ void ViewSettings::saveToConfig(ConfigService &config) const {
   // Overlays
   config.set("view.show_spawns", show_spawns);
   config.set("view.show_creatures", show_creatures);
+  config.set("view.show_creature_names", show_creature_names);
+  config.set("view.show_creature_timers", show_creature_timers);
   config.set("view.show_spawn_radius", show_spawn_radius);
   config.set("view.animate_items", animate_items);
   config.set("view.animate_creatures", animate_creatures);

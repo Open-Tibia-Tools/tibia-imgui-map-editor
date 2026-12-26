@@ -30,6 +30,8 @@ struct ViewSettings {
   // === Overlay Toggles ===
   bool show_spawns = true;
   bool show_creatures = true;
+  bool show_creature_names = true;  // Show creature names and health bars
+  bool show_creature_timers = true; // Show monster spawn timers
   bool show_spawn_radius = true; // Show spawn radius ground tint
   bool animate_items = true;     // Animate map items/grounds/effects
   bool animate_creatures = true; // Animate creatures in-place on tiles
