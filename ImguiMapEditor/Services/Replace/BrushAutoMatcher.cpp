@@ -36,18 +36,21 @@ using namespace Domain::Replace;
 
 [[nodiscard]] constexpr std::string_view doorTypeName(DoorType t) noexcept {
   constexpr std::array<std::string_view, 9> kNames = {
-      "undefined", "archway", "normal", "locked", "quest",
-      "magic", "normal_alt", "window", "hatch_window"};
+      "undefined", "archway", "normal", "locked", "quest", "magic", "normal_alt", "window", "hatch_window"};
   const auto i = static_cast<size_t>(t);
   return i < kNames.size() ? kNames[i] : "undefined";
 }
-
 [[nodiscard]] constexpr std::string_view edgeTypeName(EdgeType e) noexcept {
   constexpr std::array<std::string_view, 14> kNames = {
-      "none", "n", "e", "s", "w", "cnw", "cne",
-      "csw", "cse", "dnw", "dne", "dse", "dsw", "center"};
+      "none", "n", "e", "s", "w", "cnw", "cne", "csw", "cse", "dnw", "dne", "dse", "dsw", "center"};
   const auto i = static_cast<size_t>(e);
   return i < kNames.size() ? kNames[i] : "none";
+}
+[[nodiscard]] constexpr std::string_view tableAlignName(TableAlign a) noexcept {
+  constexpr std::array<std::string_view, 7> kNames = {
+      "north", "south", "east", "west", "horizontal", "vertical", "alone"};
+  const auto i = static_cast<size_t>(a);
+  return i < kNames.size() ? kNames[i] : "alone";
 }
 
 void emitDiag(std::vector<AutoMatchDiagnostic> *diags, size_t row, uint16_t src,
@@ -58,8 +61,7 @@ void emitDiag(std::vector<AutoMatchDiagnostic> *diags, size_t row, uint16_t src,
 [[nodiscard]] constexpr bool
 isSupportedTarget(BrushType type, const AutoMatchOptions &opt) noexcept {
   if (type == BrushType::Wall || type == BrushType::WallDecoration ||
-      type == BrushType::Carpet || type == BrushType::Table ||
-      type == BrushType::Ground) {
+      type == BrushType::Carpet || type == BrushType::Table || type == BrushType::Ground) {
     return true;
   }
   return opt.enable_extended_brushes &&
@@ -72,6 +74,7 @@ struct SourceRoleKey {
   uint8_t sub_a = 0;
   uint8_t sub_b = 0;
   uint8_t flags = 0;
+  uint8_t variant = 0;
   [[nodiscard]] bool operator==(const SourceRoleKey &) const noexcept = default;
 };
 
@@ -85,18 +88,15 @@ computeHamiltonPercentages(std::span<const uint64_t> weights) {
   const size_t n = weights.size();
   if (n == 0) return {};
   if (n == 1) return {kChanceMax};
-
   uint64_t total = 0;
   for (const uint64_t w : weights) total += w;
   const bool all_zero = (total == 0u);
   const uint64_t denom = all_zero ? static_cast<uint64_t>(n) : total;
-
   std::vector<int32_t> pct(n, 0);
   std::vector<uint64_t> rem(n, 0u);
   std::vector<size_t> rem_idx;
   rem_idx.reserve(n);
   int32_t assigned = 0;
-
   for (size_t i = 0; i < n; ++i) {
     const uint64_t w = all_zero ? 1u : weights[i];
     if (w == 0u) continue;
@@ -107,11 +107,8 @@ computeHamiltonPercentages(std::span<const uint64_t> weights) {
     if (rem[i] > 0u) rem_idx.push_back(i);
   }
   if (const int32_t leftover = kChanceMax - assigned; leftover > 0) {
-    std::stable_sort(rem_idx.begin(), rem_idx.end(),
-                     [&](size_t a, size_t b) { return rem[a] > rem[b]; });
-    for (size_t i = 0; i < std::min(static_cast<size_t>(leftover), rem_idx.size()); ++i) {
-      pct[rem_idx[i]] += 1;
-    }
+    std::stable_sort(rem_idx.begin(), rem_idx.end(), [&](size_t a, size_t b) { return rem[a] > rem[b]; });
+    for (size_t i = 0; i < std::min(static_cast<size_t>(leftover), rem_idx.size()); ++i) pct[rem_idx[i]] += 1;
   }
   return pct;
 }
@@ -120,9 +117,7 @@ computeHamiltonPercentages(std::span<const uint64_t> weights) {
 normalizeWeighted32(std::span<const std::pair<uint32_t, uint32_t>> items) {
   std::vector<std::pair<uint16_t, uint32_t>> narrowed;
   narrowed.reserve(items.size());
-  for (const auto &[id, w] : items) {
-    if (id > 0u && id <= 0xFFFFu) narrowed.emplace_back(static_cast<uint16_t>(id), w);
-  }
+  for (const auto &[id, w] : items) if (id > 0u && id <= 0xFFFFu) narrowed.emplace_back(static_cast<uint16_t>(id), w);
   return BrushAutoMatcher::normalizeWeightsToPercent(narrowed);
 }
 
@@ -133,9 +128,7 @@ collectDoodadSingles(const DoodadBrush &doodad, bool *has_composites = nullptr) 
   for (const auto &alt : doodad.getAlternatives()) {
     if (has_composites && !alt.getComposites().empty()) *has_composites = true;
     for (const auto &s : alt.getSingleItems()) {
-      if (s.itemId > 0u && s.itemId <= 0xFFFFu) {
-        singles.emplace_back(static_cast<uint16_t>(s.itemId), s.chance);
-      }
+      if (s.itemId > 0u && s.itemId <= 0xFFFFu) singles.emplace_back(static_cast<uint16_t>(s.itemId), s.chance);
     }
   }
   return singles;
@@ -158,12 +151,36 @@ void visitWallRedirects(const WallBrush &root, Fn &&fn) {
   }
 }
 
+[[nodiscard]] uint8_t findArchwayOrdinal(const WallBrush &wall, WallAlign align,
+                                         uint16_t source_id, bool is_open,
+                                         bool is_locked) {
+  const auto idx = static_cast<size_t>(align);
+  if (idx >= WallBrush::kWallAlignCount) return 0u;
+  uint8_t ord = 0u, found = 0u;
+  visitWallRedirects(wall, [&](const WallBrush &cur) {
+    for (const auto &d : cur.getDoorNodes()[idx]) {
+      if (d.type != DoorType::Archway || d.isOpen != is_open || d.isLocked != is_locked) continue;
+      if (std::ranges::find(d.items, static_cast<uint32_t>(source_id)) != d.items.end()) {
+        found = ord;
+        return true;
+      }
+      if (ord < 255u) ++ord;
+    }
+    return false;
+  });
+  return found;
+}
+
 [[nodiscard]] uint16_t findBestDoorInWall(const WallBrush &wall, WallAlign align,
-                                          DoorType type, bool want_open, bool want_locked) {
+                                          DoorType type, bool want_open, bool want_locked,
+                                          uint8_t archway_ordinal = 0u) {
   const auto idx = static_cast<size_t>(align);
   if (idx >= WallBrush::kWallAlignCount || type == DoorType::Undefined) return 0u;
+  const uint8_t want_ord = (type == DoorType::Archway) ? archway_ordinal : 0u;
   uint16_t best_id = 0u;
   int best_rank = -1;
+  bool best_exact_ord = false;
+  std::array<uint8_t, 5> seen_at_rank{};
   visitWallRedirects(wall, [&](const WallBrush &cur) {
     for (const auto &door : cur.getDoorNodes()[idx]) {
       if (door.type != type) continue;
@@ -175,10 +192,14 @@ void visitWallRedirects(const WallBrush &root, Fn &&fn) {
       const int rank = (door.isOpen == want_open && door.isLocked == want_locked) ? 4
                      : (door.isOpen == want_open) ? 3
                      : (door.isLocked == want_locked) ? 2 : 1;
-      if (rank > best_rank) {
+      auto &cnt = seen_at_rank[static_cast<size_t>(rank)];
+      const uint8_t cur_ord = cnt;
+      if (cnt < 255u) ++cnt;
+      if (rank > best_rank || (rank == best_rank && !best_exact_ord && cur_ord == want_ord)) {
         best_rank = rank;
         best_id = id;
-        if (best_rank == 4) return true;
+        best_exact_ord = (cur_ord == want_ord);
+        if (best_rank == 4 && best_exact_ord) return true;
       }
     }
     return false;
@@ -190,14 +211,16 @@ struct ResolvedSourceWall {
   const WallBrush *brush = nullptr;
   WallAlign align = WallAlign::Pole;
   std::optional<DoorNode> door;
+  uint8_t archway_ordinal = 0u;
 
   [[nodiscard]] SourceRoleKey toRoleKey() const noexcept {
     if (door && door->type != DoorType::Undefined) {
       const uint8_t fl = static_cast<uint8_t>((door->isOpen ? 1u : 0u) |
                                               (door->isLocked ? 2u : 0u));
-      return {2, static_cast<uint8_t>(align), static_cast<uint8_t>(door->type), fl};
+      return {2, static_cast<uint8_t>(align), static_cast<uint8_t>(door->type), fl,
+              archway_ordinal};
     }
-    return {1, static_cast<uint8_t>(align), 0, 0};
+    return {1, static_cast<uint8_t>(align), 0, 0, 0};
   }
 };
 
@@ -210,7 +233,12 @@ findSourceWall(uint16_t source_id, BrushType req_type, const BrushRegistry &reg)
     const auto door = wall->findDoorForItem(source_id);
     const auto align = wall->getAlignmentForItem(source_id);
     if (!align && !door) continue;
-    ResolvedSourceWall cand{wall, align.value_or(door->alignment), door};
+    const WallAlign resolved_align = align.value_or(door->alignment);
+    const uint8_t arch_ord =
+        (door && door->type == DoorType::Archway)
+            ? findArchwayOrdinal(*wall, resolved_align, source_id, door->isOpen, door->isLocked)
+            : 0u;
+    ResolvedSourceWall cand{wall, resolved_align, door, arch_ord};
     if (door && door->type != DoorType::Undefined) return cand;
     if (!fallback) fallback = cand;
   }
@@ -224,7 +252,7 @@ struct SourceBorderInfo {
 
   [[nodiscard]] SourceRoleKey toRoleKey() const noexcept {
     const uint8_t pol = is_outer ? (*is_outer ? 2u : 1u) : 0u;
-    return {6, static_cast<uint8_t>(edge), pol, static_cast<uint8_t>(is_optional ? 1u : 0u)};
+    return {6, static_cast<uint8_t>(edge), pol, static_cast<uint8_t>(is_optional ? 1u : 0u), 0};
   }
 };
 
@@ -265,14 +293,11 @@ resolveSourceBorderInfo(uint16_t source_id, const BrushRegistry &reg) {
       const auto &gb = *static_cast<const GroundBrush *>(b);
       if (const auto &opt = gb.getOptionalBorder()) inspectBlock(*opt, true, std::nullopt);
       for (const auto &rule : gb.getBorderRules()) inspectBlock(rule.block, false, rule.outer);
-    } else if (b->getType() == BrushType::Border) {
-      (void)inspectBorder(*static_cast<const BorderBrush *>(b));
-    }
+    } else if (b->getType() == BrushType::Border) (void)inspectBorder(*static_cast<const BorderBrush *>(b));
   }
   if (info.edge == EdgeType::None) {
-    for (const IBrush *b : reg.getAllBrushes()) {
+    for (const IBrush *b : reg.getAllBrushes())
       if (b && b->getType() == BrushType::Border && inspectBorder(*static_cast<const BorderBrush *>(b))) break;
-    }
   }
   if (seen_outer != seen_inner) info.is_outer = seen_outer;
   return info;
@@ -282,13 +307,15 @@ resolveSourceBorderInfo(uint16_t source_id, const BrushRegistry &reg) {
   if (ctx.brush_registry) {
     for (const IBrush *b : ctx.brush_registry->getRegisteredBrushesForItem(source_id)) {
       if (!b || b->getType() != BrushType::Ground) continue;
-      for (const auto &[id, _] : static_cast<const GroundBrush *>(b)->getGroundItems()) {
-        if (id == source_id) return true;
-      }
+      for (const auto &[id, _] : static_cast<const GroundBrush *>(b)->getGroundItems()) if (id == source_id) return true;
     }
   }
   const auto *def = ctx.item_store ? ctx.item_store->getItemTypeByServerId(source_id) : nullptr;
   return def && def->isGround();
+}
+
+[[nodiscard]] bool isDefaultBorderRule(const GroundBrush::BorderRule &r) noexcept {
+  return r.targetNone || r.normalizedTargetName.empty() || r.normalizedTargetName == "all";
 }
 
 [[nodiscard]] MatchOutcome
@@ -303,7 +330,7 @@ matchWallFamily(uint16_t source_id, const WallBrush &target_wall,
   if (src->door && src->door->type != DoorType::Undefined) {
     if (const uint16_t id = findBestDoorInWall(
             target_wall, src->align, src->door->type, src->door->isOpen,
-            src->door->isLocked);
+            src->door->isLocked, src->archway_ordinal);
         id != 0u) {
       out.targets.push_back({id, kChanceMax});
       return out;
@@ -337,16 +364,20 @@ matchGroundFamily(uint16_t source_id, const GroundBrush &target_ground,
         out.targets = normalizeWeighted32(blk.getItems(border.edge));
         return !out.targets.empty();
       };
+      auto tryRules = [&](bool want_default, std::optional<bool> want_outer) {
+        for (const auto &r : target_ground.getBorderRules()) {
+          if (isDefaultBorderRule(r) != want_default) continue;
+          if (want_outer && r.outer != *want_outer) continue;
+          if (tryBlock(r.block)) return true;
+        }
+        return false;
+      };
       if (border.is_optional && target_ground.getOptionalBorder() &&
           tryBlock(*target_ground.getOptionalBorder())) return out;
-      if (border.is_outer) {
-        for (const auto &r : target_ground.getBorderRules()) {
-          if (r.outer == *border.is_outer && tryBlock(r.block)) return out;
-        }
-      }
-      for (const auto &r : target_ground.getBorderRules()) {
-        if (tryBlock(r.block)) return out;
-      }
+      if ((border.is_outer && tryRules(true, border.is_outer)) ||
+          tryRules(true, std::nullopt) ||
+          (border.is_outer && tryRules(false, border.is_outer)) ||
+          tryRules(false, std::nullopt)) return out;
       emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::MissingBorderEdge,
                std::format("Target ground '{}' has no '{}' border for item {}.",
                            target_ground.getName(), edgeTypeName(border.edge), source_id));
@@ -354,7 +385,7 @@ matchGroundFamily(uint16_t source_id, const GroundBrush &target_ground,
     }
   }
   if (!isBaseGroundSource(source_id, ctx)) return {};
-  return {BrushAutoMatcher::normalizeWeightsToPercent(target_ground.getGroundItems()), {5, 0, 0, 0}};
+  return {BrushAutoMatcher::normalizeWeightsToPercent(target_ground.getGroundItems()), {5, 0, 0, 0, 0}};
 }
 
 [[nodiscard]] MatchOutcome
@@ -362,12 +393,16 @@ matchDoorFamily(uint16_t source_id, const DoorBrush &target_door,
                 const BrushAutoMatchContext &ctx,
                 std::vector<AutoMatchDiagnostic> *diags, size_t row) {
   if (!ctx.brush_registry) return {};
-  const auto src = findSourceWall(source_id, BrushType::Wall, *ctx.brush_registry);
+  auto src = findSourceWall(source_id, BrushType::Wall, *ctx.brush_registry);
+  if (!src || !src->door || src->door->type == DoorType::Undefined) {
+    src = findSourceWall(source_id, BrushType::WallDecoration, *ctx.brush_registry);
+  }
   if (!src || !src->door || src->door->type == DoorType::Undefined) return {};
   MatchOutcome out{{}, src->toRoleKey()};
   const DoorType t = target_door.getDoorType();
   if (const uint16_t id = findBestDoorInWall(
-          *src->brush, src->align, t, target_door.isOpen(), t == DoorType::Locked); id != 0u) {
+          *src->brush, src->align, t, target_door.isOpen(),
+          t == DoorType::Locked, src->archway_ordinal); id != 0u) {
     out.targets.push_back({id, kChanceMax});
     return out;
   }
@@ -394,7 +429,7 @@ matchDoodadFamily(uint16_t source_id, const DoodadBrush &target_doodad,
     }
   }
   if (!found) return {};
-  MatchOutcome out{{}, {7, 0, 0, static_cast<uint8_t>((is_comp && !is_single) ? 1u : 0u)}};
+  MatchOutcome out{{}, {7, 0, 0, static_cast<uint8_t>((is_comp && !is_single) ? 1u : 0u), 0}};
   if (is_comp && !is_single) {
     emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::SkippedCompositeDoodad,
              std::format("Skipped item {}: belongs to a multi-tile composite doodad.", source_id));
@@ -456,16 +491,33 @@ matchBorderOrOptional(uint16_t source_id, const IBrush &target_brush,
     }
     return false;
   };
-  for (const IBrush *b : reg->getRegisteredBrushesForItem(source_id)) {
+  for (const IBrush *b : reg->getRegisteredBrushesForItem(source_id))
     if (b && b->getType() == BrushType::Ground && tryOpt(b)) return out;
-  }
-  for (const IBrush *b : reg->getAllBrushes()) {
-    if (tryOpt(b)) return out;
-  }
+  for (const IBrush *b : reg->getAllBrushes()) if (tryOpt(b)) return out;
   emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::MissingBorderEdge,
-           std::format("No optional border template defines '{}' edge for item {}.",
-                       edgeTypeName(border.edge), source_id));
+           std::format("No optional border template defines '{}' edge for item {}.", edgeTypeName(border.edge), source_id));
   return out;
+}
+
+template <typename BrushT, typename SlotT, typename FindSlotFn, typename TargetItemsFn, typename DiagFn>
+[[nodiscard]] MatchOutcome matchAlignedSlotFamily(
+    uint16_t source_id, const BrushT &target, const BrushAutoMatchContext &ctx,
+    uint8_t role_kind, FindSlotFn &&find_slot, TargetItemsFn &&target_items, DiagFn &&on_missing) {
+  if (!ctx.brush_registry) return {};
+  std::optional<SlotT> first_slot;
+  for (const IBrush *b : ctx.brush_registry->getRegisteredBrushesForItem(source_id)) {
+    if (!b || b->getType() != BrushT::kStaticType) continue;
+    const auto slot = find_slot(*static_cast<const BrushT *>(b));
+    if (!slot) continue;
+    if (!first_slot) first_slot = *slot;
+    auto targets = BrushAutoMatcher::normalizeWeightsToPercent(target_items(target, *slot));
+    if (!targets.empty()) return {std::move(targets), {role_kind, static_cast<uint8_t>(*slot), 0, 0, 0}};
+  }
+  if (first_slot) {
+    on_missing(*first_slot);
+    return {{}, {role_kind, static_cast<uint8_t>(*first_slot), 0, 0, 0}};
+  }
+  return {};
 }
 
 [[nodiscard]] MatchOutcome
@@ -476,51 +528,42 @@ matchItemInternal(uint16_t source_id, const IBrush &target_brush,
   const BrushType type = target_brush.getType();
   if (!isSupportedTarget(type, opt)) {
     emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::UnsupportedBrushType,
-             std::format("Brush '{}' is not supported for auto-matching.",
-                         target_brush.getName()));
+             std::format("Brush '{}' is not supported for auto-matching.", target_brush.getName()));
     return {};
   }
   switch (type) {
   case BrushType::Wall:
   case BrushType::WallDecoration:
-    return matchWallFamily(source_id, static_cast<const WallBrush &>(target_brush),
-                           ctx, opt, diags, row);
+    return matchWallFamily(source_id, static_cast<const WallBrush &>(target_brush), ctx, opt, diags, row);
   case BrushType::Carpet:
-    if (ctx.brush_registry) {
-      for (const IBrush *b : ctx.brush_registry->getRegisteredBrushesForItem(source_id)) {
-        if (b && b->getType() == BrushType::Carpet) {
-          if (const auto e = static_cast<const CarpetBrush *>(b)->findEdgeForItem(source_id);
-              e && *e != EdgeType::None) {
-            return {BrushAutoMatcher::normalizeWeightsToPercent(
-                        static_cast<const CarpetBrush &>(target_brush).getItemsForEdge(*e)),
-                    {3, static_cast<uint8_t>(*e), 0, 0}};
-          }
-        }
-      }
-    }
-    return {};
+    return matchAlignedSlotFamily<CarpetBrush, EdgeType>(
+        source_id, static_cast<const CarpetBrush &>(target_brush), ctx, 3,
+        [source_id](const CarpetBrush &b) -> std::optional<EdgeType> {
+          const auto e = b.findEdgeForItem(source_id);
+          return (e && *e != EdgeType::None) ? e : std::nullopt;
+        },
+        [](const CarpetBrush &b, EdgeType e) { return b.getItemsForEdge(e); },
+        [&](EdgeType e) {
+          emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::MissingBorderEdge,
+                   std::format("Target carpet '{}' has no '{}' edge for item {}.",
+                               target_brush.getName(), edgeTypeName(e), source_id));
+        });
   case BrushType::Table:
-    if (ctx.brush_registry) {
-      for (const IBrush *b : ctx.brush_registry->getRegisteredBrushesForItem(source_id)) {
-        if (b && b->getType() == BrushType::Table) {
-          if (const auto a = static_cast<const TableBrush *>(b)->findAlignForItem(source_id)) {
-            return {BrushAutoMatcher::normalizeWeightsToPercent(
-                        static_cast<const TableBrush &>(target_brush).getItemsForAlign(*a)),
-                    {4, static_cast<uint8_t>(*a), 0, 0}};
-          }
-        }
-      }
-    }
-    return {};
+    return matchAlignedSlotFamily<TableBrush, TableAlign>(
+        source_id, static_cast<const TableBrush &>(target_brush), ctx, 4,
+        [source_id](const TableBrush &b) { return b.findAlignForItem(source_id); },
+        [](const TableBrush &b, TableAlign a) { return b.getItemsForAlign(a); },
+        [&](TableAlign a) {
+          emitDiag(diags, row, source_id, AutoMatchDiagnosticKind::NoCompatibleMatch,
+                   std::format("Target table '{}' has no '{}' alignment for item {}.",
+                               target_brush.getName(), tableAlignName(a), source_id));
+        });
   case BrushType::Ground:
-    return matchGroundFamily(source_id, static_cast<const GroundBrush &>(target_brush),
-                             ctx, diags, row);
+    return matchGroundFamily(source_id, static_cast<const GroundBrush &>(target_brush), ctx, diags, row);
   case BrushType::Door:
-    return matchDoorFamily(source_id, static_cast<const DoorBrush &>(target_brush),
-                           ctx, diags, row);
+    return matchDoorFamily(source_id, static_cast<const DoorBrush &>(target_brush), ctx, diags, row);
   case BrushType::Doodad:
-    return matchDoodadFamily(source_id, static_cast<const DoodadBrush &>(target_brush),
-                             ctx, diags, row);
+    return matchDoodadFamily(source_id, static_cast<const DoodadBrush &>(target_brush), ctx, diags, row);
   case BrushType::Border:
   case BrushType::OptionalBorder:
     return matchBorderOrOptional(source_id, target_brush, ctx, diags, row);
@@ -568,16 +611,13 @@ tryExtractFromBrush(std::span<const uint16_t> target_ids, const IBrush &brush) {
   case BrushType::Ground: {
     const auto &gb = static_cast<const GroundBrush &>(brush);
     if (auto r = tryExtractBucketWeights(target_ids, std::span(gb.getGroundItems()))) return r;
-    for (const auto &rule : gb.getBorderRules()) {
-      if (auto r = tryBlock(rule.block)) return r;
-    }
+    for (const auto &rule : gb.getBorderRules()) if (auto r = tryBlock(rule.block)) return r;
     return gb.getOptionalBorder() ? tryBlock(*gb.getOptionalBorder()) : std::nullopt;
   }
   case BrushType::Wall:
   case BrushType::WallDecoration:
-    for (const auto &n : static_cast<const WallBrush &>(brush).getWallNodes()) {
+    for (const auto &n : static_cast<const WallBrush &>(brush).getWallNodes())
       if (auto r = tryExtractBucketWeights(target_ids, std::span(n.getItems()))) return r;
-    }
     return std::nullopt;
   case BrushType::Carpet: return tryArr(static_cast<const CarpetBrush &>(brush).getItemsByEdge(), 1);
   case BrushType::Table: return tryArr(static_cast<const TableBrush &>(brush).getItemsByAlign(), 0);
@@ -605,22 +645,19 @@ std::vector<ReplacementTarget> BrushAutoMatcher::normalizeWeightsToPercent(
     if (id == 0u) continue;
     const auto [it, ins] = index_by_id.try_emplace(id, unique_ids.size());
     if (ins) { unique_ids.push_back(id); summed.push_back(w); }
-    else { summed[it->second] += w; }
+    else summed[it->second] += w;
   }
   if (unique_ids.empty()) return {};
   const auto pct = computeHamiltonPercentages(summed);
   std::vector<ReplacementTarget> targets;
   targets.reserve(unique_ids.size());
-  for (size_t i = 0; i < unique_ids.size(); ++i) {
-    if (pct[i] > 0) targets.push_back({unique_ids[i], pct[i]});
-  }
+  for (size_t i = 0; i < unique_ids.size(); ++i) if (pct[i] > 0) targets.push_back({unique_ids[i], pct[i]});
   return targets;
 }
 
 std::vector<ReplacementTarget> BrushAutoMatcher::matchItemToBrush(
-    uint16_t source_id, const IBrush &target_brush,
-    const BrushAutoMatchContext &ctx, const AutoMatchOptions &options,
-    std::vector<AutoMatchDiagnostic> *diagnostics, size_t row_index) {
+    uint16_t source_id, const IBrush &target_brush, const BrushAutoMatchContext &ctx,
+    const AutoMatchOptions &options, std::vector<AutoMatchDiagnostic> *diagnostics, size_t row_index) {
   return matchItemInternal(source_id, target_brush, ctx, options, diagnostics, row_index).targets;
 }
 
@@ -638,8 +675,7 @@ AutoMatchReport BrushAutoMatcher::autoMatchUnmatchedRules(
       }
     }
     emitDiag(&report.diagnostics, 0u, 0u, AutoMatchDiagnosticKind::UnsupportedBrushType,
-             std::format("Brush '{}' is not supported for auto-matching.",
-                         target_brush.getName()));
+             std::format("Brush '{}' is not supported for auto-matching.", target_brush.getName()));
     return report;
   }
 
@@ -649,26 +685,20 @@ AutoMatchReport BrushAutoMatcher::autoMatchUnmatchedRules(
     if (!rule || rule->remove || !rule->targets.empty() || rule->sources.empty()) continue;
     ++report.unmatched_rules_considered;
     const uint16_t primary_id = rule->sources.front();
-    auto primary = matchItemInternal(primary_id, target_brush, ctx, options,
-                                     &report.diagnostics, row);
+    auto primary = matchItemInternal(primary_id, target_brush, ctx, options, &report.diagnostics, row);
 
     for (size_t s = 1; s < rule->sources.size(); ++s) {
       const uint16_t other_id = rule->sources[s];
       const auto other = matchItemInternal(other_id, target_brush, ctx, options, nullptr, row);
       if (other.role != primary.role || other.targets != primary.targets) {
-        emitDiag(&report.diagnostics, row, other_id,
-                 AutoMatchDiagnosticKind::MixedSourceRoles,
-                 std::format("Rule {} mixes source roles (item {} differs from "
-                             "primary item {}); matched using primary source.",
+        emitDiag(&report.diagnostics, row, other_id, AutoMatchDiagnosticKind::MixedSourceRoles,
+                 std::format("Rule {} mixes source roles (item {} differs from primary item {}); matched using primary source.",
                              row + 1u, other_id, primary_id));
         break;
       }
     }
-    if (primary.targets.empty()) {
-      ++report.skipped_incompatible;
-    } else {
-      pending.emplace_back(row, std::move(primary.targets));
-    }
+    if (primary.targets.empty()) ++report.skipped_incompatible;
+    else pending.emplace_back(row, std::move(primary.targets));
   }
 
   if (pending.empty()) return report;
@@ -684,8 +714,7 @@ AutoMatchReport BrushAutoMatcher::autoMatchUnmatchedRules(
   return report;
 }
 
-std::optional<std::vector<int32_t>>
-BrushAutoMatcher::extractBrushWeightsForTargets(
+std::optional<std::vector<int32_t>> BrushAutoMatcher::extractBrushWeightsForTargets(
     std::span<const uint16_t> target_ids, const BrushAutoMatchContext &ctx) {
   if (target_ids.empty() || !ctx.brush_registry) return std::nullopt;
   if (std::ranges::any_of(target_ids, [](uint16_t id) { return id == 0u; })) return std::nullopt;
@@ -702,9 +731,7 @@ BrushAutoMatcher::extractBrushWeightsForTargets(
     if (auto w = tryBrush(ctx.brush_registry->getBorderBrush(meta->primaryTemplateId))) return w;
   }
   for (const IBrush *b : ctx.brush_registry->getAllBrushes()) {
-    if (b && b->getType() == BrushType::Border) {
-      if (auto w = tryBrush(b)) return w;
-    }
+    if (b && b->getType() == BrushType::Border) { if (auto w = tryBrush(b)) return w; }
   }
   return std::nullopt;
 }

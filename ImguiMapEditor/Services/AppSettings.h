@@ -130,6 +130,8 @@ struct ReplaceToolSettings {
   int library_grid_spacing = DEFAULT_GRID_SPACING;
   bool library_show_labels = false;
   bool library_show_brush_indicator = true;
+  bool library_hide_empty_items = true;
+  bool library_related_collapsed = false;
   int rule_icon_size = DEFAULT_TILE_SIZE;
   bool rule_show_labels = false;
   int suggestions_tile_size = DEFAULT_TILE_SIZE;

@@ -405,19 +405,24 @@ RuleModel::applyExternalDrop(const ExternalDropRequest &request) {
   RuleGroup &group = rules_[request.row];
   if (group.remove) return {.mutated = false, .focus_row = request.row};
 
-  const bool has_slot = request.replace_target_index.has_value() &&
-                        *request.replace_target_index < group.targets.size();
-  const auto ignore_slot = has_slot ? request.replace_target_index : std::nullopt;
+  // Single-slot replacement is reserved strictly for 1-item drops; multi-item
+  // drops ignore replace_target_index and append all unique items cleanly.
+  const bool replace_single_slot =
+      valid_ids.size() == 1u && request.replace_target_index.has_value() &&
+      *request.replace_target_index < group.targets.size();
+  const auto ignore_slot =
+      replace_single_slot ? request.replace_target_index : std::nullopt;
   const bool will_replace =
-      has_slot && !hasTargetId(group.targets, valid_ids.front(), ignore_slot) &&
+      replace_single_slot &&
+      !hasTargetId(group.targets, valid_ids.front(), ignore_slot) &&
       group.targets[*ignore_slot].id != valid_ids.front();
 
   std::vector<uint16_t> to_append;
-  for (size_t i = has_slot ? 1u : 0u; i < valid_ids.size(); ++i) {
-    const uint16_t id = valid_ids[i];
-    if ((!has_slot || id != valid_ids.front()) &&
-        !hasTargetId(group.targets, id, ignore_slot)) {
-      to_append.push_back(id);
+  if (!replace_single_slot) {
+    for (const uint16_t id : valid_ids) {
+      if (!hasTargetId(group.targets, id)) {
+        to_append.push_back(id);
+      }
     }
   }
   if (!will_replace && to_append.empty()) {

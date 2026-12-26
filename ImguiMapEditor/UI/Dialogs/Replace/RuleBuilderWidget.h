@@ -65,17 +65,12 @@ private:
                         const Domain::Replace::RuleGroup &group, float icon_sz,
                         bool show_labels, const ReplaceDialogRenderContext &ctx,
                         const PaletteSlotColors &slot_colors, int64_t anim_ms,
-                        uint16_t &hovered_item_out,
+                        uint16_t &hovered_item_out, bool &cell_swap_active_out,
                         ReplaceActionList &actions_out);
-  void renderAddSlot(size_t row, Services::Replace::DropZone zone,
-                     bool remove_mode, float icon_sz,
-                     const PaletteSlotColors &slot_colors,
-                     ReplaceActionList &actions_out);
+  void renderAddSlot(Services::Replace::DropZone zone, bool remove_mode,
+                     float icon_sz, const PaletteSlotColors &slot_colors);
   void renderActionPill(size_t row, const Domain::Replace::RuleGroup &group,
                         ReplaceActionList &actions_out);
-  void renderNewRuleDropZone(bool empty_rules,
-                             const PaletteSlotColors &slot_colors,
-                             ReplaceActionList &actions_out);
   void renderHoverTooltip(const ReplaceDialogRenderContext &ctx,
                           const PaletteSlotColors &slot_colors,
                           uint16_t hovered_item_id, int64_t anim_ms);

@@ -1,9 +1,14 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Domain/Replace/ReplaceTypes.h"
 
 #include <cstdint>
 #include <vector>
+
+namespace MapEditor::Brushes {
+class BrushRegistry;
+} // namespace MapEditor::Brushes
 
 namespace MapEditor::Domain {
 class ChunkedMap;
@@ -16,11 +21,29 @@ class SelectionService;
 namespace MapEditor::Services::Replace {
 
 /**
- * Collects unique, sorted item server IDs from a ViewportRegion or
- * SelectionService (ground + top-level tile items, matching RME Redux).
+ * Single-pass collector of unique, sorted item server IDs and canonically
+ * sorted catalog `Core::BrushId`s from a ViewportRegion or SelectionService
+ * (ground + top-level tile items, matching RME Redux).
  */
 class MapItemCollector {
 public:
+  struct CollectedMapScopeData {
+    std::vector<uint16_t> item_ids;
+    std::vector<Core::BrushId> brush_ids;
+  };
+
+  [[nodiscard]] static CollectedMapScopeData
+  collectViewportScope(const Domain::ChunkedMap &map,
+                       const Domain::Replace::ViewportRegion &viewport,
+                       const Brushes::BrushRegistry *brush_registry = nullptr);
+
+  [[nodiscard]] static CollectedMapScopeData collectSelectionScope(
+      const Domain::ChunkedMap &map,
+      const Services::Selection::SelectionService &selection,
+      const Brushes::BrushRegistry *brush_registry = nullptr,
+      Domain::Replace::SelectionTargetMode mode =
+          Domain::Replace::SelectionTargetMode::SelectedEntities);
+
   [[nodiscard]] static std::vector<uint16_t>
   collectViewportItemIds(const Domain::ChunkedMap &map,
                          const Domain::Replace::ViewportRegion &viewport);
@@ -31,5 +54,7 @@ public:
       Domain::Replace::SelectionTargetMode mode =
           Domain::Replace::SelectionTargetMode::SelectedEntities);
 };
+
+using CollectedMapScopeData = MapItemCollector::CollectedMapScopeData;
 
 } // namespace MapEditor::Services::Replace

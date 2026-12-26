@@ -137,7 +137,6 @@ private:
   void applyBrushWeightsToRow(Controllers::SessionID sid, size_t row);
   void bindSelectionObserver(AppLogic::EditorSession *session);
   void handleObservedSelectionChanged();
-  void refreshAllItemsCache(const Services::ClientDataService &client_data);
   void syncOklabPrefsToAppSettings(
       const Domain::Replace::OklabTuningParams &params);
   void flushDeferredSettingsSave();
@@ -150,9 +149,6 @@ private:
 
   bool settings_save_pending_ = false;
   uint64_t last_focus_epoch_ = 0u;
-
-  std::vector<uint16_t> cached_all_items_;
-  uint64_t cached_all_items_epoch_ = 0u;
 };
 
 } // namespace MapEditor

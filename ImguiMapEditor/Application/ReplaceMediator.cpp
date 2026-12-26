@@ -162,7 +162,7 @@ ReplaceMediator::resolveSessionBinding(Controllers::SessionID sid) const {
       .selection = &session->getSelectionService(),
       .brush_registry = registry,
       .catalog_epoch = client_data ? client_data->getCatalogEpoch() : 0u,
-      .brush_epoch = registry ? registry->getMutationEpoch() : 0u,
+      .brush_epoch = registry ? registry->getNamedBrushEpoch() : 0u,
       .map_mutation_epoch = session->getMapMutationEpoch(),
       .build_viewport_region = [this]() { return buildViewportRegion(); },
       .notify_tiles_mutated =
@@ -302,7 +302,6 @@ void ReplaceMediator::renderEditorWindow(
   const auto *state = ctx_.replace_controller->findSessionState(sid);
   if (!state) return;
 
-  refreshAllItemsCache(*client_data);
   const auto saved_names = ctx_.replace_controller->listRuleSetNames();
   const auto plan_progress = ctx_.replace_controller->getPlanProgress();
   const auto *registry =
@@ -319,12 +318,13 @@ void ReplaceMediator::renderEditorWindow(
       .visual_similarity =
           &ctx_.replace_controller->getVisualSimilarityService(),
       .catalog_epoch = client_data->getCatalogEpoch(),
-      .brush_epoch = registry ? registry->getMutationEpoch() : 0u,
+      .brush_epoch = registry ? registry->getNamedBrushEpoch() : 0u,
       .scope = state->scope,
       .has_selection = !session->getSelectionService().isEmpty(),
-      .all_items = cached_all_items_,
       .viewport_items = state->viewport_items,
       .selection_items = state->selection_items,
+      .viewport_brushes = state->viewport_brushes,
+      .selection_brushes = state->selection_brushes,
       .oklab_hybrid_results = state->suggestions.oklab_hybrid,
       .last_rerank_gate_count = state->suggestions.last_rerank_gate_count,
       .oklab_tuning = state->oklab_tuning,
@@ -636,8 +636,6 @@ void ReplaceMediator::onAllSessionsClosed() {
 void ReplaceMediator::onClientUnloaded() {
   selection_observer_.reset();
   observed_session_id_ = 0u;
-  cached_all_items_.clear();
-  cached_all_items_epoch_ = 0u;
   modals_.reset();
   if (ctx_.replace_dialog) {
     ctx_.replace_dialog->clearBrushReferences();
@@ -650,8 +648,6 @@ void ReplaceMediator::onClientUnloaded() {
 }
 
 void ReplaceMediator::onClientLoaded() {
-  cached_all_items_.clear();
-  cached_all_items_epoch_ = 0u;
   if (ctx_.replace_controller) {
     ctx_.replace_controller->onClientLoaded();
   }
@@ -671,27 +667,6 @@ void ReplaceMediator::handleObservedSelectionChanged() {
   if (ctx_.replace_controller && observed_session_id_ != 0u) {
     ctx_.replace_controller->onSelectionChanged(observed_session_id_);
   }
-}
-
-void ReplaceMediator::refreshAllItemsCache(
-    const Services::ClientDataService &client_data) {
-  const uint64_t epoch = client_data.getCatalogEpoch();
-  if (epoch == cached_all_items_epoch_ && !cached_all_items_.empty()) {
-    return;
-  }
-  cached_all_items_.clear();
-  const auto &types = client_data.getItemTypes();
-  cached_all_items_.reserve(types.size());
-  for (const auto &it : types) {
-    if (it.server_id >= 100u && it.server_id <= 0xFFFFu) {
-      cached_all_items_.push_back(static_cast<uint16_t>(it.server_id));
-    }
-  }
-  std::sort(cached_all_items_.begin(), cached_all_items_.end());
-  cached_all_items_.erase(
-      std::unique(cached_all_items_.begin(), cached_all_items_.end()),
-      cached_all_items_.end());
-  cached_all_items_epoch_ = epoch;
 }
 
 void ReplaceMediator::syncOklabPrefsToAppSettings(

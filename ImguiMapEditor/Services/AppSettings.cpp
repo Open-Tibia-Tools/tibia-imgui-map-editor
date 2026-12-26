@@ -140,6 +140,10 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<bool>("replace_tool.library_show_labels", false);
   replaceTool.library_show_brush_indicator =
       config.get<bool>("replace_tool.library_show_brush_indicator", true);
+  replaceTool.library_hide_empty_items =
+      config.get<bool>("replace_tool.library_hide_empty_items", true);
+  replaceTool.library_related_collapsed =
+      config.get<bool>("replace_tool.library_related_collapsed", false);
   replaceTool.rule_icon_size = normalizeReplaceToolTileSize(config.get<int>(
       "replace_tool.rule_icon_size", ReplaceToolSettings::DEFAULT_TILE_SIZE));
   replaceTool.rule_show_labels =
@@ -308,6 +312,10 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              replaceTool.library_show_labels);
   config.set("replace_tool.library_show_brush_indicator",
              replaceTool.library_show_brush_indicator);
+  config.set("replace_tool.library_hide_empty_items",
+             replaceTool.library_hide_empty_items);
+  config.set("replace_tool.library_related_collapsed",
+             replaceTool.library_related_collapsed);
   config.set("replace_tool.rule_icon_size",
              normalizeReplaceToolTileSize(replaceTool.rule_icon_size));
   config.set("replace_tool.rule_show_labels", replaceTool.rule_show_labels);

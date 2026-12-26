@@ -1,5 +1,6 @@
 #include "Controllers/ReplaceController.h"
 
+#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Core/FlatHashMap.h"
 #include "Domain/ChunkedMap.h"
@@ -24,7 +25,8 @@ using namespace Services::Replace;
 namespace {
 
 void invalidateSessionCaches(ReplaceController::SessionState &s,
-                             bool clear_sug, bool reset_diag, bool dirty_items) {
+                             bool clear_sug, bool reset_diag, bool dirty_items,
+                             bool clear_scope = false) {
   if (clear_sug) s.suggestions.clear();
   s.preview_snapshot = {};
   s.preview_cache_key.valid = false;
@@ -34,6 +36,14 @@ void invalidateSessionCaches(ReplaceController::SessionState &s,
   s.dry_run_dirty_since = std::chrono::steady_clock::now();
   if (reset_diag) { s.diag_item_store = nullptr; s.diag_catalog_epoch = 0ULL; }
   if (dirty_items) { s.viewport_items_loaded = false; s.selection_items_dirty = true; }
+  if (clear_scope) {
+    s.viewport_items.clear(); s.viewport_brushes.clear(); s.viewport_brush_epoch = 0ULL;
+    s.selection_items.clear(); s.selection_brushes.clear(); s.selection_brush_epoch = 0ULL;
+  }
+}
+
+[[nodiscard]] uint64_t namedBrushEpochOf(const ReplaceSessionBinding &b) noexcept {
+  return b.brush_registry ? b.brush_registry->getNamedBrushEpoch() : 0ULL;
 }
 
 [[nodiscard]] ReplaceController::TelemetryCacheKey
@@ -101,17 +111,41 @@ makeTelemetryKey(const ReplaceController::SessionState &s,
 }
 
 void collectSelectionInto(ReplaceController::SessionState &s, const ReplaceSessionBinding &b) {
-  s.selection_items = (b.map && b.selection)
-                          ? MapItemCollector::collectSelectionItemIds(*b.map, *b.selection)
-                          : std::vector<uint16_t>{};
+  if (b.map && b.selection) {
+    auto data = MapItemCollector::collectSelectionScope(*b.map, *b.selection, b.brush_registry);
+    s.selection_items = std::move(data.item_ids);
+    s.selection_brushes = std::move(data.brush_ids);
+  } else {
+    s.selection_items.clear(); s.selection_brushes.clear();
+  }
+  s.selection_brush_epoch = namedBrushEpochOf(b);
   s.selection_items_dirty = false;
 }
 
 void collectViewportInto(ReplaceController::SessionState &s, const ReplaceSessionBinding &b) {
-  s.viewport_items = (b.map && b.build_viewport_region)
-                         ? MapItemCollector::collectViewportItemIds(*b.map, b.build_viewport_region())
-                         : std::vector<uint16_t>{};
+  if (b.map && b.build_viewport_region) {
+    auto data = MapItemCollector::collectViewportScope(
+        *b.map, b.build_viewport_region(), b.brush_registry);
+    s.viewport_items = std::move(data.item_ids);
+    s.viewport_brushes = std::move(data.brush_ids);
+  } else {
+    s.viewport_items.clear(); s.viewport_brushes.clear();
+  }
+  s.viewport_brush_epoch = namedBrushEpochOf(b);
   s.viewport_items_loaded = true;
+}
+
+void syncScopeCachesIfStale(ReplaceController::SessionState &s, const ReplaceSessionBinding &b,
+                            bool load_viewport_if_unloaded) {
+  const uint64_t brush_epoch = namedBrushEpochOf(b);
+  if (b.build_viewport_region &&
+      ((load_viewport_if_unloaded && !s.viewport_items_loaded) ||
+       (s.viewport_items_loaded && s.viewport_brush_epoch != brush_epoch))) {
+    collectViewportInto(s, b);
+  }
+  if (b.selection && (s.selection_items_dirty || s.selection_brush_epoch != brush_epoch)) {
+    collectSelectionInto(s, b);
+  }
 }
 
 } // namespace
@@ -174,8 +208,7 @@ void ReplaceController::open(SessionID session_id, bool selection_only) {
     s.scope_initialized = true;
   }
   if (b.isValid()) {
-    if (!s.viewport_items_loaded && b.build_viewport_region) collectViewportInto(s, b);
-    if (s.selection_items_dirty && b.selection) collectSelectionInto(s, b);
+    syncScopeCachesIfStale(s, b, /*load_viewport_if_unloaded=*/true);
     syncStaticDiagnostics(s, b, /*force=*/true);
   }
   s.dry_run_dirty = true;
@@ -280,7 +313,7 @@ void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
 void ReplaceController::processActiveSessionFrame(SessionID session_id, SessionState &s) {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   if (!b.isValid()) return;
-  if (s.selection_items_dirty && b.selection) collectSelectionInto(s, b);
+  syncScopeCachesIfStale(s, b, /*load_viewport_if_unloaded=*/false);
 
   // 1. P09 background indexing (or warm binary cache hit) & Smart Suggestions.
   if (b.sprite_source) {
@@ -578,7 +611,7 @@ void ReplaceController::onTabChanged(SessionID session_id) {
   if (const auto it = sessions_.find(session_id); it != sessions_.end() && it->second.window_open) {
     const ReplaceSessionBinding b = resolveBinding(session_id);
     if (b.isValid()) {
-      if (it->second.selection_items_dirty && b.selection) collectSelectionInto(it->second, b);
+      syncScopeCachesIfStale(it->second, b, /*load_viewport_if_unloaded=*/false);
       syncStaticDiagnostics(it->second, b, false);
     }
     it->second.preview_cache_key.valid = false;
@@ -597,11 +630,11 @@ void ReplaceController::onAllSessionsClosed() {
 }
 void ReplaceController::onClientUnloaded() {
   cancelActivePlan(); visual_similarity_.onClientUnloaded();
-  for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true);
+  for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true, true);
 }
 void ReplaceController::onClientLoaded() {
   visual_similarity_.reset();
-  for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true);
+  for (auto &[_, s] : sessions_) invalidateSessionCaches(s, true, true, true, true);
 }
 void ReplaceController::onSelectionChanged(SessionID session_id) {
   const auto it = sessions_.find(session_id);

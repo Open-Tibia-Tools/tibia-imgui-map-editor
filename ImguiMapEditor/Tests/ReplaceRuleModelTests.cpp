@@ -305,6 +305,87 @@ void testUndoDepth64DedupCycleAndDiagnostics() {
           "last active duplicate row should not be shadowed and should reference peer");
 }
 
+void testMultiItemExternalDropSemantics() {
+  RuleModel model;
+  model.setRules({RuleGroup{.sources = {100}, .targets = {{200, 100}}}});
+
+  // 1. Multi-item drop (N > 1) onto an EXISTING Target cell (replace_target_index = 0)
+  //    MUST append all N items cleanly without overwriting targets[0] (200).
+  const std::array<uint16_t, 3> multi_targets{250, 251, 252};
+  const auto res_target = model.applyExternalDrop(ExternalDropRequest{
+      .zone = DropZone::Target,
+      .row = 0,
+      .replace_target_index = 0u,
+      .item_ids = multi_targets,
+  });
+  require(res_target.mutated && res_target.focus_row == 0u,
+          "multi-item drop onto existing target slot must succeed");
+  const auto &tgts = model.getRule(0)->targets;
+  require(tgts.size() == 4u && tgts[0].id == 200u && tgts[1].id == 250u &&
+              tgts[2].id == 251u && tgts[3].id == 252u,
+          "multi-item target drop must preserve existing target[0] and append all N unique items");
+  require(sumProbabilities(tgts) == kChanceMax && tgts[0].probability == 25 &&
+              tgts[1].probability == 25 && tgts[2].probability == 25 &&
+              tgts[3].probability == 25,
+          "multi-item target drop must rebalance evenly to 100%");
+
+  // Deduplicating multi-item target drop when free budget exists preserves existing probabilities.
+  model.setRules({RuleGroup{.sources = {100}, .targets = {{200, 60}}}});
+  const std::array<uint16_t, 3> mixed_targets{200, 260, 261};
+  const auto res_mixed = model.applyExternalDrop(ExternalDropRequest{
+      .zone = DropZone::Target,
+      .row = 0,
+      .replace_target_index = 0u,
+      .item_ids = mixed_targets,
+  });
+  require(res_mixed.mutated && model.getRule(0)->targets.size() == 3u &&
+              model.getRule(0)->targets[0].id == 200u &&
+              model.getRule(0)->targets[0].probability == 60 &&
+              model.getRule(0)->targets[1].id == 260u &&
+              model.getRule(0)->targets[1].probability == 20 &&
+              model.getRule(0)->targets[2].id == 261u &&
+              model.getRule(0)->targets[2].probability == 20,
+          "multi-item target drop must deduplicate and distribute free budget cleanly");
+
+  // Single-item drop (N == 1) onto existing Target cell STILL replaces that slot.
+  const std::array<uint16_t, 1> single_replace{299};
+  const auto res_single = model.applyExternalDrop(ExternalDropRequest{
+      .zone = DropZone::Target,
+      .row = 0,
+      .replace_target_index = 0u,
+      .item_ids = single_replace,
+  });
+  require(res_single.mutated && model.getRule(0)->targets.size() == 3u &&
+              model.getRule(0)->targets[0].id == 299u &&
+              model.getRule(0)->targets[0].probability == 60,
+          "single-item target drop must still replace the targeted slot");
+
+  // 2. Multi-item drop onto existing DropZone::Source appends all unique items to that 1 row.
+  const std::array<uint16_t, 3> multi_sources{101, 102, 103};
+  const auto res_src = model.applyExternalDrop(ExternalDropRequest{
+      .zone = DropZone::Source,
+      .row = 0,
+      .item_ids = multi_sources,
+  });
+  require(res_src.mutated && res_src.focus_row == 0u &&
+              model.getRuleCount() == 1u &&
+              model.getRule(0)->sources == std::vector<uint16_t>({100, 101, 102, 103}),
+          "multi-item Source drop must append all N unique items to the single target row");
+
+  // 3. Multi-item drop onto DropZone::NewRule creates N separate rules (skipping duplicates).
+  const std::array<uint16_t, 4> new_rules_drop{101, 110, 111, 112};
+  const auto res_new = model.applyExternalDrop(ExternalDropRequest{
+      .zone = DropZone::NewRule,
+      .item_ids = new_rules_drop,
+  });
+  require(res_new.mutated && res_new.focus_row == 1u &&
+              model.getRuleCount() == 4u &&
+              model.getRule(1)->sources == std::vector<uint16_t>({110}) &&
+              model.getRule(2)->sources == std::vector<uint16_t>({111}) &&
+              model.getRule(3)->sources == std::vector<uint16_t>({112}),
+          "multi-item NewRule drop must create 1 separate rule per unique new item");
+}
+
 } // namespace
 
 int main() {
@@ -314,6 +395,7 @@ int main() {
     testEvenDistributionAndPlaceNewTargetsInvariant();
     testP02ScrubCoalescingAndRebalanceWithLocks();
     testUndoDepth64DedupCycleAndDiagnostics();
+    testMultiItemExternalDropSemantics();
     std::cout << "ReplaceRuleModelTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

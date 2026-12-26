@@ -18,6 +18,7 @@
 #include "Services/ConfigService.h"
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Tests/MapItemCollectorAndBrushScopeTests.h"
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
@@ -660,12 +661,14 @@ void testAppSettingsReplaceToolRoundTrip() {
   const auto cfg_path = tmp.path / "config.toml";
   AppSettings saved;
   require(saved.replaceTool.window_width == 1400.0f && saved.replaceTool.window_height == 850.0f &&
-              saved.replaceTool.show_similarity_scores &&
+              saved.replaceTool.show_similarity_scores && saved.replaceTool.library_hide_empty_items &&
+              !saved.replaceTool.library_related_collapsed &&
               saved.replaceTool.oklab_sort_mode == 1 && saved.replaceTool.oklab_hard_filter == 0 &&
               saved.replaceTool.oklab_badge_metric == 0 && !saved.replaceTool.strict_door_matching,
           "ReplaceToolSettings defaults mismatch");
   saved.replaceTool = {.window_width = 1280.0f, .window_height = 720.0f, .library_tile_size = 48,
                        .library_grid_spacing = 6, .library_show_labels = true, .library_show_brush_indicator = false,
+                       .library_hide_empty_items = false, .library_related_collapsed = true,
                        .rule_icon_size = 64, .rule_show_labels = true, .suggestions_tile_size = 48,
                        .suggestions_grid_spacing = 2, .suggestions_show_labels = true, .suggestions_show_brush_indicator = false,
                        .show_similarity_scores = false, .oklab_sort_mode = 3,
@@ -675,7 +678,8 @@ void testAppSettingsReplaceToolRoundTrip() {
     ConfigService cfg; cfg.setConfigPath(cfg_path); require(cfg.load(), "ConfigService::load failed");
     AppSettings loaded; loaded.loadFromConfig(cfg); const auto &r = loaded.replaceTool;
     require(r.window_width == 1280.0f && r.window_height == 720.0f && r.library_tile_size == 48 && r.library_grid_spacing == 6 &&
-                r.library_show_labels && !r.library_show_brush_indicator && r.rule_icon_size == 64 && r.rule_show_labels &&
+                r.library_show_labels && !r.library_show_brush_indicator &&
+                !r.library_hide_empty_items && r.library_related_collapsed && r.rule_icon_size == 64 && r.rule_show_labels &&
                 r.suggestions_tile_size == 48 && r.suggestions_grid_spacing == 2 && r.suggestions_show_labels &&
                 !r.suggestions_show_brush_indicator && !r.show_similarity_scores &&
                 r.oklab_sort_mode == 3 && r.oklab_hard_filter == 1 && r.oklab_badge_metric == 1 && r.strict_door_matching,
@@ -713,6 +717,7 @@ int main() {
     testP01TelemetryAndPostExecuteToasts(); testP08OklabHybridUnifiedSmartSuggestions();
     testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup(); testP10RunAutoMatchAndPostBorderizeSingleUndo();
     testAppSettingsReplaceToolRoundTrip();
+    MapEditor::Tests::MapScopeBrushes::runAll();
     std::cout << "ALL ReplaceControllerTests PASSED\n";
     return 0;
   } catch (const std::exception &e) { std::cerr << "ReplaceControllerTests FAILED: " << e.what() << "\n"; return 1; }

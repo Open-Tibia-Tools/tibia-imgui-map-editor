@@ -18,6 +18,7 @@ public:
   ~SmartSuggestionsPanel() = default;
 
   void reset() noexcept;
+  bool clearMultiSelection() noexcept;
 
   void render(const ReplaceDialogRenderContext &ctx,
               ReplaceDialogViewSettings &settings,

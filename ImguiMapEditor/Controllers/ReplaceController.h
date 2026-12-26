@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Core/INotificationSink.h"
 #include "Domain/Position.h"
 #include "Domain/Replace/ReplaceTypes.h"
@@ -146,9 +147,13 @@ public:
     bool window_open = false;
     uint16_t selected_suggestion_item_id = 0u;
     std::vector<uint16_t> viewport_items;
+    std::vector<Core::BrushId> viewport_brushes;
     std::vector<uint16_t> selection_items;
+    std::vector<Core::BrushId> selection_brushes;
     bool viewport_items_loaded = false;
     bool selection_items_dirty = true;
+    uint64_t viewport_brush_epoch = 0ULL;
+    uint64_t selection_brush_epoch = 0ULL;
 
     SmartSuggestionsCache suggestions;
     Domain::Replace::OklabTuningParams oklab_tuning{};

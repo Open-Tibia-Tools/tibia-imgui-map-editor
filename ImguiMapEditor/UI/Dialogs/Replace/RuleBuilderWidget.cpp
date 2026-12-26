@@ -10,6 +10,7 @@
 #include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Replace/RuleDropTargetHelper.h"
 #include "UI/Dialogs/Replace/RuleTelemetryBadges.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
@@ -24,10 +25,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstring>
 #include <format>
 #include <imgui.h>
-#include <vector>
 
 namespace MapEditor::UI::Dialogs {
 namespace {
@@ -42,49 +41,6 @@ constexpr std::array<int, 4> kRuleIconSizePresets{24, 32, 48, 64};
 constexpr float kCellGap = 6.0f;
 constexpr float kActionColumnWidth = 88.0f;
 constexpr float kRemoveBadgeSize = 14.0f;
-
-[[nodiscard]] bool acceptItemDragDrop(DropZone zone, size_t row,
-                                      std::optional<size_t> replace_target_idx,
-                                      ReplaceActionList &actions_out) {
-  const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(kReplaceItemDragPayloadType);
-  if (!payload || payload->DataSize != static_cast<int>(sizeof(ReplaceItemDragPayload))) {
-    return false;
-  }
-  ReplaceItemDragPayload data{};
-  std::memcpy(&data, payload->Data, sizeof(data));
-  const auto span = data.span();
-  if (span.empty()) return false;
-  actions_out.push_back(DropItemsOnRuleAction{
-      .zone = zone, .row = row, .replace_target_index = replace_target_idx,
-      .item_ids = std::vector<uint16_t>(span.begin(), span.end()),
-  });
-  return true;
-}
-
-[[nodiscard]] bool acceptRuleCellDrop(DropZone zone, size_t to_row,
-                                      std::optional<size_t> replace_target_idx,
-                                      CellColumn required_column,
-                                      ReplaceActionList &actions_out) {
-  const ImGuiPayload *peek = ImGui::GetDragDropPayload();
-  if (!peek || !peek->IsDataType(kReplaceRuleCellDragPayloadType) ||
-      peek->DataSize != static_cast<int>(sizeof(ReplaceRuleCellDragPayload))) {
-    return false;
-  }
-  ReplaceRuleCellDragPayload preview{};
-  std::memcpy(&preview, peek->Data, sizeof(preview));
-  if (preview.from_column != required_column) return false;
-  if (const ImGuiPayload *accepted = ImGui::AcceptDragDropPayload(kReplaceRuleCellDragPayloadType)) {
-    ReplaceRuleCellDragPayload moved{};
-    std::memcpy(&moved, accepted->Data, sizeof(moved));
-    actions_out.push_back(MoveRuleCellAction{
-        .from_row = moved.from_row, .from_column = moved.from_column,
-        .from_index = moved.from_index, .to_zone = zone, .to_row = to_row,
-        .replace_target_index = replace_target_idx,
-    });
-    return true;
-  }
-  return false;
-}
 
 void drawRemoveCornerBadge(ImDrawList *dl, ImVec2 cell_min, ImVec2 cell_max, bool hovered) {
   const ImVec2 b_max(std::floor(cell_max.x - 1.0f), std::floor(cell_min.y + 1.0f + kRemoveBadgeSize));
@@ -145,17 +101,6 @@ void drawItemSlotVisual(ImDrawList *dl, ImVec2 c_min, ImVec2 c_max, float icon_s
     veil.w = 0.58f;
     dl->AddRectFilled(c_min, c_max, ImGui::ColorConvertFloat4ToU32(veil), 0.0f);
   }
-}
-
-void emitCellDragSource(size_t row, CellColumn col, size_t idx, uint16_t item_id) {
-  if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) return;
-  const ReplaceRuleCellDragPayload drag{row, col, idx, item_id};
-  ImGui::SetDragDropPayload(kReplaceRuleCellDragPayloadType, &drag, sizeof(drag));
-  std::array<char, 48> lbl{};
-  *std::format_to_n(lbl.data(), lbl.size() - 1u, "Move {} #{}",
-                    col == CellColumn::Source ? "source" : "target", item_id).out = '\0';
-  ImGui::TextUnformatted(lbl.data());
-  ImGui::EndDragDropSource();
 }
 
 } // namespace
@@ -301,13 +246,7 @@ void RuleBuilderWidget::renderSourceCell(size_t row, size_t idx, uint16_t item_i
     }
     ImGui::EndPopup();
   }
-  if (!in_remove_x) emitCellDragSource(row, CellColumn::Source, idx, item_id);
-  if (ImGui::BeginDragDropTarget()) {
-    static_cast<void>(acceptItemDragDrop(DropZone::Source, row, std::nullopt, actions_out));
-    static_cast<void>(acceptRuleCellDrop(DropZone::Source, row, std::nullopt,
-                                         CellColumn::Source, actions_out));
-    ImGui::EndDragDropTarget();
-  }
+  if (!in_remove_x) emitRuleCellDragSource(row, CellColumn::Source, idx, item_id);
 
   const bool selected = selection_ && selection_->row == row &&
                         selection_->column == CellColumn::Source && selection_->index == idx;
@@ -325,7 +264,7 @@ void RuleBuilderWidget::renderTargetCell(size_t row, size_t idx, const RuleGroup
                                          float icon_sz, bool show_labels,
                                          const ReplaceDialogRenderContext &ctx,
                                          const PaletteSlotColors &slot_colors, int64_t anim_ms,
-                                         uint16_t &hovered_item_out,
+                                         uint16_t &hovered_item_out, bool &cell_swap_active_out,
                                          ReplaceActionList &actions_out) {
   const float cell_w = paletteGridCellWidth(icon_sz);
   const float cell_h = paletteGridCellHeight(icon_sz, show_labels);
@@ -371,18 +310,23 @@ void RuleBuilderWidget::renderTargetCell(size_t row, size_t idx, const RuleGroup
   };
 
   renderTargetMenu("##tgt_cell_ctx");
-  if (!in_remove_x && !dimmed) emitCellDragSource(row, CellColumn::Target, idx, item_id);
-  if (!dimmed && ImGui::BeginDragDropTarget()) {
-    static_cast<void>(acceptItemDragDrop(DropZone::Target, row, idx, actions_out));
-    static_cast<void>(acceptRuleCellDrop(DropZone::Target, row, idx, CellColumn::Target, actions_out));
-    ImGui::EndDragDropTarget();
+  if (!in_remove_x && !dimmed) emitRuleCellDragSource(row, CellColumn::Target, idx, item_id);
+  bool swap_hovered = false;
+  if (!dimmed) {
+    static_cast<void>(acceptTargetCellSwapDrop(row, idx, swap_hovered, actions_out));
+    if (swap_hovered) cell_swap_active_out = true;
   }
 
   const bool selected = selection_ && selection_->row == row &&
                         selection_->column == CellColumn::Target && selection_->index == idx;
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  drawItemSlotVisual(dl, c_min, c_max, icon_sz, item_id, show_labels, selected, hovered, dimmed,
-                     ctx, slot_colors, anim_ms);
+  drawItemSlotVisual(dl, c_min, c_max, icon_sz, item_id, show_labels,
+                     selected || swap_hovered, hovered, dimmed, ctx,
+                     slot_colors, anim_ms);
+  if (swap_hovered) {
+    dl->AddRect(c_min, c_max, ImGui::ColorConvertFloat4ToU32(SC::InfoText()),
+                0.0f, 0, 2.0f);
+  }
   if (hovered) {
     drawRemoveCornerBadge(dl, c_min, c_max, in_remove_x);
     if (in_remove_x) Utils::SetTooltipOnHover("Remove target item");
@@ -398,9 +342,8 @@ void RuleBuilderWidget::renderTargetCell(size_t row, size_t idx, const RuleGroup
   ImGui::PopID();
 }
 
-void RuleBuilderWidget::renderAddSlot(size_t row, DropZone zone, bool remove_mode, float icon_sz,
-                                      const PaletteSlotColors &slot_colors,
-                                      ReplaceActionList &actions_out) {
+void RuleBuilderWidget::renderAddSlot(DropZone zone, bool remove_mode, float icon_sz,
+                                      const PaletteSlotColors &slot_colors) {
   const float slot_sz = paletteGridCellWidth(icon_sz);
   const ImVec2 pos = ImGui::GetCursorScreenPos();
   const ImVec2 s_min(std::floor(pos.x), std::floor(pos.y));
@@ -410,18 +353,10 @@ void RuleBuilderWidget::renderAddSlot(size_t row, DropZone zone, bool remove_mod
   ImGui::InvisibleButton(zone == DropZone::Source ? "##add_src" : "##add_tgt",
                          ImVec2(slot_sz, slot_sz));
   const bool hovered = ImGui::IsItemHovered();
-  bool drop_hovered = false;
   const bool accepts_drop = !(zone == DropZone::Target && remove_mode);
-  if (accepts_drop && ImGui::BeginDragDropTarget()) {
-    drop_hovered = true;
-    static_cast<void>(acceptItemDragDrop(zone, row, std::nullopt, actions_out));
-    const CellColumn req = (zone == DropZone::Source) ? CellColumn::Source : CellColumn::Target;
-    static_cast<void>(acceptRuleCellDrop(zone, row, std::nullopt, req, actions_out));
-    ImGui::EndDragDropTarget();
-  }
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  drawSunkenSlotChrome(dl, s_min, s_max, drop_hovered, hovered && accepts_drop, slot_colors);
+  drawSunkenSlotChrome(dl, s_min, s_max, false, hovered && accepts_drop, slot_colors);
   const char *glyph = (zone == DropZone::Target && remove_mode) ? ICON_FA_TRASH : ICON_FA_PLUS;
   const ImVec4 fg = (zone == DropZone::Target && remove_mode) ? SC::DangerText() : SC::MutedText();
   const ImVec2 tsz = ImGui::CalcTextSize(glyph);
@@ -432,9 +367,9 @@ void RuleBuilderWidget::renderAddSlot(size_t row, DropZone zone, bool remove_mod
   if (hovered) {
     Utils::SetTooltipOnHover(
         zone == DropZone::Source
-            ? "Drop item(s) here to add another source"
+            ? "Drop item(s) anywhere in IF FOUND to add sources"
             : (remove_mode ? "Row is in Remove mode - toggle the trash button to add targets"
-                           : "Drop item(s) here to add a replacement target"));
+                           : "Drop item(s) anywhere in THEN to add replacement targets"));
   }
 }
 
@@ -556,18 +491,27 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
       actions_out.push_back(DeleteRuleRowAction{row});
     }
 
+    ImVec2 src_col_min{};
+    float src_col_w = 0.0f;
+    ImVec2 tgt_col_min{};
+    float tgt_col_w = 0.0f;
+    bool tgt_cell_swap_active = false;
+    bool body_rendered = false;
+
     if (ImGui::BeginTable("##row_body", 3,
                           ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings)) {
+      body_rendered = true;
       ImGui::TableSetupColumn("Src", ImGuiTableColumnFlags_WidthStretch, 0.42f);
       ImGui::TableSetupColumn("Act", ImGuiTableColumnFlags_WidthFixed, kActionColumnWidth);
       ImGui::TableSetupColumn("Tgt", ImGuiTableColumnFlags_WidthStretch, 0.58f);
       ImGui::TableNextRow();
 
       ImGui::TableSetColumnIndex(0);
+      src_col_min = ImGui::GetCursorScreenPos();
+      src_col_w = std::max(cell_w, ImGui::GetContentRegionAvail().x);
       {
         const int per_line = std::max(
-            1, static_cast<int>(std::floor((std::max(cell_w, ImGui::GetContentRegionAvail().x) + kCellGap) /
-                                           (cell_w + kCellGap))));
+            1, static_cast<int>(std::floor((src_col_w + kCellGap) / (cell_w + kCellGap))));
         int placed = 0;
         for (size_t s = 0u; s < group.sources.size(); ++s) {
           if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
@@ -576,26 +520,27 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
           ++placed;
         }
         if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
-        renderAddSlot(row, DropZone::Source, false, icon_sz, slot_colors, actions_out);
+        renderAddSlot(DropZone::Source, false, icon_sz, slot_colors);
       }
 
       ImGui::TableSetColumnIndex(1);
       renderActionPill(row, group, actions_out);
 
       ImGui::TableSetColumnIndex(2);
+      tgt_col_min = ImGui::GetCursorScreenPos();
+      tgt_col_w = std::max(cell_w, ImGui::GetContentRegionAvail().x);
       {
         const int per_line = std::max(
-            1, static_cast<int>(std::floor((std::max(cell_w, ImGui::GetContentRegionAvail().x) + kCellGap) /
-                                           (cell_w + kCellGap))));
+            1, static_cast<int>(std::floor((tgt_col_w + kCellGap) / (cell_w + kCellGap))));
         int placed = 0;
         for (size_t t = 0u; t < group.targets.size(); ++t) {
           if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
           renderTargetCell(row, t, group, icon_sz, settings.rule_show_labels, ctx, slot_colors,
-                           anim_ms, hovered_item_out, actions_out);
+                           anim_ms, hovered_item_out, tgt_cell_swap_active, actions_out);
           ++placed;
         }
         if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
-        renderAddSlot(row, DropZone::Target, group.remove, icon_sz, slot_colors, actions_out);
+        renderAddSlot(DropZone::Target, group.remove, icon_sz, slot_colors);
 
         if (!group.remove && !group.targets.empty()) {
           ImGui::Dummy(ImVec2(0.0f, 2.0f));
@@ -604,6 +549,25 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
         }
       }
       ImGui::EndTable();
+    }
+
+    if (body_rendered) {
+      const float body_bottom_y = ImGui::GetCursorScreenPos().y;
+      const ImVec2 src_min(src_col_min.x - 2.0f, src_col_min.y - 2.0f);
+      const ImVec2 src_max(src_col_min.x + src_col_w + 2.0f,
+                           std::max(src_col_min.y + cell_w + 2.0f, body_bottom_y));
+      static_cast<void>(handleRuleColumnDropTarget(
+          ImGui::GetID("##src_col_drop"), src_min, src_max, row,
+          DropZone::Source, true, actions_out));
+
+      if (!tgt_cell_swap_active) {
+        const ImVec2 tgt_min(tgt_col_min.x - 2.0f, tgt_col_min.y - 2.0f);
+        const ImVec2 tgt_max(tgt_col_min.x + tgt_col_w + 2.0f,
+                             std::max(tgt_col_min.y + cell_w + 2.0f, body_bottom_y));
+        static_cast<void>(handleRuleColumnDropTarget(
+            ImGui::GetID("##tgt_col_drop"), tgt_min, tgt_max, row,
+            DropZone::Target, !group.remove, actions_out));
+      }
     }
 
     // RMB Context Menu #5: Row background (native ImGui NoOpenOverItems avoids cell menu overlap)
@@ -625,45 +589,6 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
 
   ImGui::Dummy(ImVec2(0.0f, 3.0f));
   ImGui::PopID();
-}
-
-void RuleBuilderWidget::renderNewRuleDropZone(bool empty_rules,
-                                              const PaletteSlotColors &slot_colors,
-                                              ReplaceActionList &actions_out) {
-  (void)slot_colors;
-  constexpr float kZoneH = 48.0f;
-  const float w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
-  const ImVec2 pos = ImGui::GetCursorScreenPos();
-  const ImVec2 z_min(std::floor(pos.x), std::floor(pos.y));
-  const ImVec2 z_max(z_min.x + w, z_min.y + kZoneH);
-
-  ImGui::InvisibleButton("##new_rule_drop_zone", ImVec2(w, kZoneH));
-  bool drop_hovered = false;
-  if (ImGui::BeginDragDropTarget()) {
-    drop_hovered = true;
-    static_cast<void>(acceptItemDragDrop(DropZone::NewRule, 0u, std::nullopt, actions_out));
-    static_cast<void>(acceptRuleCellDrop(DropZone::NewRule, 0u, std::nullopt,
-                                         CellColumn::Source, actions_out));
-    ImGui::EndDragDropTarget();
-  }
-
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(z_min, z_max,
-                    ImGui::ColorConvertFloat4ToU32(
-                        drop_hovered ? SC::BadgeBg(SC::INFO) : SC::FieldTint(SC::MUTED, 0.08f)),
-                    4.0f);
-  dl->AddRect(z_min, z_max,
-              drop_hovered ? ImGui::ColorConvertFloat4ToU32(SC::InfoText())
-                           : ImGui::GetColorU32(ImGuiCol_Border),
-              4.0f, 0, drop_hovered ? 2.0f : 1.0f);
-
-  const char *msg = empty_rules ? "Drop a tile here to create your first rule"
-                                : "Drop a tile here to add another rule";
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  const ImVec2 tsz = ImGui::CalcTextSize(msg);
-  dl->AddText(ImVec2(std::floor(z_min.x + (w - tsz.x) * 0.5f),
-                     std::floor(z_min.y + (kZoneH - tsz.y) * 0.5f)),
-              ImGui::ColorConvertFloat4ToU32(drop_hovered ? SC::InfoText() : SC::MutedText()), msg);
 }
 
 void RuleBuilderWidget::renderHoverTooltip(const ReplaceDialogRenderContext &ctx,
@@ -719,7 +644,7 @@ void RuleBuilderWidget::render(const ReplaceDialogRenderContext &ctx,
                       actions_out);
       }
     }
-    renderNewRuleDropZone(count == 0u, slot_colors, actions_out);
+    renderNewRuleDropZoneBanner(count == 0u, actions_out);
   }
   ImGui::EndChild();
 

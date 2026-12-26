@@ -3,6 +3,7 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/AppSettings.h"
 #include "UI/Dialogs/Replace/ReplaceDialogTypes.h"
+#include "UI/Dialogs/Replace/ReplaceGridSelectionState.h"
 #include "UI/Dialogs/Replace/ReplaceGridToolbar.h"
 #include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/PaletteTooltipCard.h"
@@ -22,9 +23,10 @@ namespace MapEditor::UI::Dialogs {
 
 /**
  * Reusable virtualized item & brush grid widget for the Replace Tool.
- * Supports ImGuiListClipper justified layout, PaletteSlotRenderer slots,
- * P01 similarity score captions below tiles, Ctrl/Shift multi-select,
- * "TME_ITEM_DRAG" source payloads, and PaletteTooltipCard hover previews.
+ * Supports ImGuiListClipper justified layout (with active drag-row pinning),
+ * PaletteSlotRenderer slots, P01 similarity score captions, deferred mouse-up
+ * Ctrl/Shift/Ctrl+A multi-select (via ReplaceGridSelectionState),
+ * "TME_ITEM_DRAG" multi-item & brush-item drag sources, and PaletteTooltipCard.
  */
 class ReplaceItemGridWidget {
 public:
@@ -32,12 +34,24 @@ public:
   ~ReplaceItemGridWidget() = default;
 
   void reset() noexcept;
+  void clearSelection() noexcept { selection_.clear(); }
+
+  [[nodiscard]] size_t selectedCount() const noexcept {
+    return selection_.selectedCount();
+  }
+  [[nodiscard]] bool hasMultiSelection() const noexcept {
+    return selection_.hasMultiSelection();
+  }
+  [[nodiscard]] size_t filteredCount() const noexcept {
+    return entries_.size();
+  }
 
   void renderItems(const char *child_id, const ReplaceDialogRenderContext &ctx,
                    const ReplaceGridToolbarState &toolbar,
                    std::span<const uint16_t> item_ids, bool allow_drag,
                    std::string_view empty_message,
-                   uint16_t *clicked_item_out = nullptr);
+                   uint16_t *clicked_item_out = nullptr,
+                   ReplaceActionList *actions_out = nullptr);
 
   void renderMatches(const char *child_id,
                      const ReplaceDialogRenderContext &ctx,
@@ -45,14 +59,18 @@ public:
                      std::span<const Domain::Replace::SimilarItemMatch> matches,
                      bool show_score_chips, bool allow_drag,
                      std::string_view empty_message,
-                     uint16_t *clicked_item_out = nullptr);
+                     uint16_t *clicked_item_out = nullptr,
+                     ReplaceActionList *actions_out = nullptr);
 
   void renderBrushes(const char *child_id,
                      const ReplaceDialogRenderContext &ctx,
                      const ReplaceGridToolbarState &toolbar,
                      std::span<const Brushes::IBrush *const> brushes,
                      std::string_view empty_message,
-                     const Brushes::IBrush **selected_brush_in_out = nullptr);
+                     const Brushes::IBrush **selected_brush_in_out = nullptr,
+                     std::span<const uint16_t> drag_scope_filter_sorted = {},
+                     bool *reset_filter_clicked_out = nullptr,
+                     const char *reset_filter_label = nullptr);
 
 private:
   struct FilteredEntry {
@@ -87,7 +105,8 @@ private:
                                       size_t source_size, uint64_t sample_hash,
                                       const ReplaceDialogRenderContext &ctx,
                                       const ReplaceGridToolbarState &toolbar,
-                                      std::string_view query);
+                                      std::string_view query,
+                                      bool &preserve_selection_out);
 
   void syncItemEntries(const ReplaceDialogRenderContext &ctx,
                        const ReplaceGridToolbarState &toolbar,
@@ -103,9 +122,16 @@ private:
                         std::span<const Brushes::IBrush *const> brushes);
 
   void finalizeSyncedEntries(const ReplaceGridToolbarState &toolbar,
-                             bool is_brush_mode);
+                             bool is_brush_mode,
+                             const std::vector<uint16_t> &prev_selected_ids,
+                             uint16_t prev_anchor_id);
 
-  void handleCellDragDropSource(int index, const FilteredEntry &entry);
+  void handleItemDragDropSource(int index, int row, const FilteredEntry &entry,
+                                const ReplaceDialogRenderContext &ctx);
+  void handleBrushDragDropSource(
+      int row, const FilteredEntry &entry,
+      const ReplaceDialogRenderContext &ctx,
+      std::span<const uint16_t> drag_scope_filter_sorted);
 
   void renderEntriesGrid(const char *child_id,
                          const ReplaceDialogRenderContext &ctx,
@@ -113,9 +139,12 @@ private:
                          bool is_brush_mode, bool show_score_chips,
                          bool allow_drag, std::string_view empty_message,
                          uint16_t *clicked_item_out,
-                         const Brushes::IBrush **selected_brush_in_out);
+                         const Brushes::IBrush **selected_brush_in_out,
+                         ReplaceActionList *actions_out,
+                         std::span<const uint16_t> drag_scope_filter_sorted,
+                         bool *reset_filter_clicked_out,
+                         const char *reset_filter_label);
 
-  void handleItemSelectionClick(int index);
   void renderHoverTooltip(const ReplaceDialogRenderContext &ctx,
                           const PaletteSlotColors &slot_colors,
                           const FilteredEntry *hovered_entry,
@@ -124,9 +153,10 @@ private:
   bool cache_valid_ = false;
   CacheFingerprint fingerprint_{};
   std::vector<FilteredEntry> entries_;
-  std::vector<uint8_t> selected_flags_;
+  std::vector<uint16_t> entry_item_ids_;
+  ReplaceGridSelectionState selection_;
   std::vector<uint16_t> drag_ids_scratch_;
-  int selection_anchor_ = -1;
+  int active_drag_row_ = -1;
   PaletteTooltipCard tooltip_card_;
 };
 

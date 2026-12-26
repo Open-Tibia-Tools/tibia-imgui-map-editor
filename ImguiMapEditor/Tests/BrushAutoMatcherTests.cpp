@@ -23,6 +23,7 @@
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/Replace/BrushAutoMatcher.h"
 #include "Services/Replace/RuleModel.h"
+#include "Tests/BrushAutoMatcherParityCases.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -710,6 +711,7 @@ int main() {
     testGroundBrush();
     testExtendedFamilies();
     testBatchAutoMatchAndExtractWeights();
+    MapEditor::Tests::BrushAutoMatcherParity::runAll();
     std::cout << "BrushAutoMatcherTests passed\n";
     return 0;
   } catch (const std::exception &ex) {

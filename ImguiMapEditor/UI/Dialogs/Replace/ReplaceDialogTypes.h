@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/BrushId.h"
 #include "Core/UiAnimationMode.h"
 #include "Domain/Replace/ReplaceTypes.h"
 #include "Services/AppSettings.h"
@@ -349,9 +350,10 @@ struct ReplaceDialogRenderContext {
   Domain::Replace::ReplaceScope scope = Domain::Replace::ReplaceScope::Viewport;
   bool has_selection = false;
 
-  std::span<const uint16_t> all_items{};
   std::span<const uint16_t> viewport_items{};
   std::span<const uint16_t> selection_items{};
+  std::span<const Core::BrushId> viewport_brushes{};
+  std::span<const Core::BrushId> selection_brushes{};
 
   // Unified OKLab Hybrid V2 (Auto 2-Pass) Smart Suggestions
   std::span<const Domain::Replace::SimilarItemMatch> oklab_hybrid_results{};

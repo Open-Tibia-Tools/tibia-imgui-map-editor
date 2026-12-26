@@ -36,6 +36,14 @@ void SmartSuggestionsPanel::reset() noexcept {
   grid_.reset();
 }
 
+bool SmartSuggestionsPanel::clearMultiSelection() noexcept {
+  if (grid_.hasMultiSelection()) {
+    grid_.clearSelection();
+    return true;
+  }
+  return false;
+}
+
 void SmartSuggestionsPanel::syncToolbarFromSettings(
     const ReplaceDialogViewSettings &settings) {
   toolbar_.tile_size = normalizeReplaceTileSize(settings.suggestions_tile_size);
@@ -189,7 +197,7 @@ void SmartSuggestionsPanel::render(const ReplaceDialogRenderContext &ctx,
 
   grid_.renderMatches("##SuggestionsOklabGrid", ctx, toolbar_,
                       ctx.oklab_hybrid_results, show_scores, true, empty_msg,
-                      nullptr);
+                      nullptr, &actions_out);
 }
 
 } // namespace MapEditor::UI::Dialogs

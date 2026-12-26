@@ -1,21 +1,14 @@
 #include "UI/Dialogs/Replace/ReplaceItemGridWidget.h"
-#include "UI/Dialogs/Replace/ReplaceSimilarityBadges.h"
 
-#include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/IBrush.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
-#include "Rendering/Animation/ItemAnimation.h"
-#include "Rendering/Core/Texture.h"
-#include "Rendering/Sprites/SpriteManager.h"
-#include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Dialogs/Replace/ReplaceGridSlotVisuals.h"
+#include "UI/Dialogs/Replace/ReplaceSimilarityBadges.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Helpers/RawItemFormatting.h"
-#include "UI/Utils/BrushIndicatorResolver.h"
-#include "UI/Utils/BrushPreviewResolver.h"
-#include "UI/Utils/PreviewUtils.h"
 #include "Utils/AsciiStringUtils.h"
 
 #include <algorithm>
@@ -23,7 +16,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <imgui.h>
 
@@ -40,10 +32,14 @@ template <typename T, typename ExtractFn>
 [[nodiscard]] uint64_t sampleSpanHash(std::span<const T> data,
                                       ExtractFn &&extract) noexcept {
   uint64_t h = fnvMix(14695981039346656037ULL, data.size());
-  if (data.empty()) return h;
+  if (data.empty()) {
+    return h;
+  }
   constexpr size_t kMaxSamples = 32u;
   const size_t stride =
-      data.size() <= kMaxSamples ? 1u : std::max<size_t>(1u, data.size() / kMaxSamples);
+      data.size() <= kMaxSamples
+          ? 1u
+          : std::max<size_t>(1u, data.size() / kMaxSamples);
   for (size_t i = 0u; i < data.size(); i += stride) {
     h = fnvMix(h, extract(data[i]));
   }
@@ -54,7 +50,8 @@ template <typename T, typename ExtractFn>
   std::array<char, 24> buf{};
   const auto res = std::format_to_n(buf.data(), buf.size() - 1u, "{}", value);
   return MapEditor::Utils::containsInsensitive(
-      std::string_view(buf.data(), static_cast<size_t>(res.out - buf.data())), q);
+      std::string_view(buf.data(), static_cast<size_t>(res.out - buf.data())),
+      q);
 }
 
 [[nodiscard]] bool matchesItemFilter(uint16_t item_id,
@@ -63,8 +60,11 @@ template <typename T, typename ExtractFn>
   if (q.empty()) return true;
   if (matchesNumericText(item_id, q)) return true;
   if (!type) return false;
-  if (type->client_id > 0u && matchesNumericText(type->client_id, q)) return true;
-  return !type->name.empty() && MapEditor::Utils::containsInsensitive(type->name, q);
+  if (type->client_id > 0u && matchesNumericText(type->client_id, q)) {
+    return true;
+  }
+  return !type->name.empty() &&
+         MapEditor::Utils::containsInsensitive(type->name, q);
 }
 
 [[nodiscard]] bool matchesBrushFilter(const Brushes::IBrush *brush,
@@ -78,178 +78,9 @@ template <typename T, typename ExtractFn>
     return true;
   }
   const uint16_t pid = brush->getPreviewItemId();
-  return pid != 0u && matchesItemFilter(
-                          pid, store ? store->getItemTypeByServerId(pid) : nullptr, q);
-}
-
-struct SlotVisuals {
-  Utils::ResolvedBrushPreview preview{};
-  Core::TileIndicatorType indicator = Core::TileIndicatorType::None;
-  PaletteDogEarCategory dog_ear = PaletteDogEarCategory::DefaultRaw;
-  bool show_decay = false;
-};
-
-[[nodiscard]] Rendering::Texture *
-resolveAnimatedItemTexture(Services::SpriteManager *sprites,
-                           const Domain::ItemType *type, bool animate,
-                           int64_t anim_ms) {
-  if (!sprites || !type) return nullptr;
-  const int frame =
-      (animate && type->frames > 1)
-          ? Rendering::ItemAnimation::getPhase(*type, anim_ms, 0, 0, 0)
-          : 0;
-  return Utils::GetItemPreview(*sprites, type, std::nullopt, frame);
-}
-
-[[nodiscard]] SlotVisuals resolveSlotVisuals(const ReplaceDialogRenderContext &ctx,
-                                             uint16_t item_id,
-                                             const Brushes::IBrush *brush,
-                                             bool hovered, int64_t anim_ms) {
-  SlotVisuals out;
-  out.preview.fallbackLabel = "?";
-  const bool animate =
-      ctx.ui_animation_mode == UiAnimationMode::Always ||
-      (ctx.ui_animation_mode == UiAnimationMode::OnHover && hovered);
-
-  if (brush) {
-    out.dog_ear = classifyBrushDogEarCategory(brush->getType());
-    if (ctx.client_data) {
-      out.indicator =
-          Utils::resolveBrushIndicator(brush, ctx.client_data, ctx.technical_items);
-      if (out.indicator == Core::TileIndicatorType::None) {
-        out.preview = Utils::ResolveBrushPreview(
-            brush, ctx.client_data, ctx.sprite_manager, animate, anim_ms);
-      }
-      return out;
-    }
-    const uint16_t pid = brush->getPreviewItemId();
-    out.preview.fallbackLabel =
-        brush->getName().empty() ? std::string("?") : brush->getName();
-    if (const Domain::ItemType *t =
-            (pid != 0u && ctx.item_store) ? ctx.item_store->getItemTypeByServerId(pid) : nullptr) {
-      out.preview.texture = resolveAnimatedItemTexture(ctx.sprite_manager, t, animate, anim_ms);
-      out.preview.isItem = true;
-      out.preview.previewId = pid;
-    }
-    return out;
-  }
-
-  out.preview.isItem = true;
-  out.preview.previewId = item_id;
-  const Domain::ItemType *type =
-      ctx.item_store ? ctx.item_store->getItemTypeByServerId(item_id) : nullptr;
-  if (!type && ctx.client_data) type = ctx.client_data->getItemTypeByServerId(item_id);
-  out.show_decay = ctx.show_decay_markers && type && type->decays();
-  if (const auto *b = (ctx.brush_registry && item_id != 0u)
-                          ? ctx.brush_registry->getBrushForItem(item_id)
-                          : nullptr) {
-    out.dog_ear = classifyBrushDogEarCategory(b->getType());
-  }
-  if (ctx.client_data) {
-    out.indicator = Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
-  }
-  if (out.indicator == Core::TileIndicatorType::None) {
-    out.preview.texture = resolveAnimatedItemTexture(ctx.sprite_manager, type, animate, anim_ms);
-  }
-  return out;
-}
-
-[[nodiscard]] float calcTextW(std::string_view sv) {
-  return sv.empty() ? 0.0f : ImGui::CalcTextSize(sv.data(), sv.data() + sv.size()).x;
-}
-
-[[nodiscard]] size_t nextUtf8Boundary(std::string_view s, size_t i) noexcept {
-  size_t next = i + 1u;
-  while (next < s.size() && (static_cast<unsigned char>(s[next]) & 0xC0u) == 0x80u) {
-    ++next;
-  }
-  return next;
-}
-
-[[nodiscard]] size_t fitUtf8Prefix(std::string_view s, float max_w) {
-  size_t best = 0u;
-  for (size_t i = 0u; i < s.size();) {
-    const size_t next = nextUtf8Boundary(s, i);
-    if (calcTextW(s.substr(0u, next)) > max_w) break;
-    best = next;
-    i = next;
-  }
-  return best;
-}
-
-[[nodiscard]] std::string_view ellipsizeLine(std::string_view s, float max_w,
-                                             char *buf, size_t cap) {
-  if (s.empty() || calcTextW(s) <= max_w) return s;
-  constexpr std::string_view kDots = "...";
-  const float dots_w = calcTextW(kDots);
-  if (max_w <= dots_w || cap <= kDots.size() + 1u) return kDots;
-  size_t keep = std::min(fitUtf8Prefix(s, max_w - dots_w), cap - kDots.size() - 1u);
-  while (keep > 0u && keep < s.size() &&
-         (static_cast<unsigned char>(s[keep]) & 0xC0u) == 0x80u) {
-    --keep;
-  }
-  if (keep > 0u) std::memcpy(buf, s.data(), keep);
-  std::memcpy(buf + keep, kDots.data(), kDots.size());
-  buf[keep + kDots.size()] = '\0';
-  return {buf, keep + kDots.size()};
-}
-
-void drawCaptionItemLabel(ImDrawList *dl, float x0, float x1, float y0,
-                          float y1, std::string_view label,
-                          const PaletteSlotColors &colors) {
-  if (!dl || label.empty() || y1 <= y0 + 4.0f) return;
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  const float max_w = std::max(8.0f, (x1 - x0) - 4.0f);
-  const float line_h = ImGui::GetTextLineHeight();
-  const float cx = (x0 + x1) * 0.5f;
-
-  std::string_view l1 = label, l2{};
-  if (calcTextW(label) > max_w) {
-    if (const size_t d = label.find(" - ");
-        d != std::string_view::npos && d > 0u && calcTextW(label.substr(0u, d)) <= max_w) {
-      l1 = label.substr(0u, d);
-      l2 = label.substr(d + 3u);
-    } else {
-      size_t split = std::string_view::npos;
-      for (size_t i = 1u; i < label.size(); ++i) {
-        if (label[i] != ' ' && label[i] != '-') continue;
-        if (calcTextW(label.substr(0u, label[i] == '-' ? i + 1u : i)) <= max_w) split = i;
-        else break;
-      }
-      if (split != std::string_view::npos) {
-        l1 = label.substr(0u, label[split] == '-' ? split + 1u : split);
-        l2 = label.substr(split + 1u);
-      } else {
-        const size_t cut = std::max(fitUtf8Prefix(label, max_w), nextUtf8Boundary(label, 0u));
-        l1 = label.substr(0u, cut);
-        l2 = label.substr(cut);
-      }
-    }
-    auto isSep = [](char c) { return c == ' ' || c == '-' || c == '\t'; };
-    while (!l1.empty() && isSep(l1.back())) l1.remove_suffix(1u);
-    while (!l2.empty() && isSep(l2.front())) l2.remove_prefix(1u);
-    while (!l2.empty() && isSep(l2.back())) l2.remove_suffix(1u);
-  }
-
-  std::array<char, 128> b1{}, b2{};
-  l1 = ellipsizeLine(l1, max_w, b1.data(), b1.size());
-  if (!l2.empty()) l2 = ellipsizeLine(l2, max_w, b2.data(), b2.size());
-
-  dl->PushClipRect(ImVec2(x0 + 2.0f, y0 + 1.0f), ImVec2(x1 - 2.0f, y1 - 1.0f), true);
-  auto drawLine = [&](std::string_view sv, float y) {
-    if (!sv.empty()) {
-      dl->AddText(ImVec2(std::floor(cx - calcTextW(sv) * 0.5f), std::floor(y)),
-                  colors.textPrimary, sv.data(), sv.data() + sv.size());
-    }
-  };
-  if (l2.empty()) {
-    drawLine(l1, y0 + ((y1 - y0) - line_h) * 0.5f);
-  } else {
-    const float sy = y0 + std::max(1.0f, ((y1 - y0) - (line_h * 2.0f + 1.0f)) * 0.5f);
-    drawLine(l1, sy);
-    drawLine(l2, sy + line_h + 1.0f);
-  }
-  dl->PopClipRect();
+  return pid != 0u &&
+         matchesItemFilter(
+             pid, store ? store->getItemTypeByServerId(pid) : nullptr, q);
 }
 
 } // namespace
@@ -268,82 +99,128 @@ bool ReplaceItemGridWidget::CacheFingerprint::matches(
 void ReplaceItemGridWidget::reset() noexcept {
   cache_valid_ = false;
   entries_.clear();
-  selected_flags_.clear();
-  selection_anchor_ = -1;
+  entry_item_ids_.clear();
+  selection_.reset();
+  active_drag_row_ = -1;
   tooltip_card_.reset();
 }
 
 void ReplaceItemGridWidget::finalizeSyncedEntries(
-    const ReplaceGridToolbarState &toolbar, bool is_brush_mode) {
+    const ReplaceGridToolbarState &toolbar, bool is_brush_mode,
+    const std::vector<uint16_t> &prev_selected_ids, uint16_t prev_anchor_id) {
   if (toolbar.sort_key != Services::PaletteSortKey::Default) {
-    const bool asc = (toolbar.sort_dir == Services::PaletteSortDirection::Ascending);
-    std::stable_sort(entries_.begin(), entries_.end(),
-                     [&](const FilteredEntry &a, const FilteredEntry &b) {
-                       int cmp = 0;
-                       if (toolbar.sort_key == Services::PaletteSortKey::ById) {
-                         const uint32_t ia =
-                             is_brush_mode && a.brush ? a.brush->getPreviewItemId() : a.item_id;
-                         const uint32_t ib =
-                             is_brush_mode && b.brush ? b.brush->getPreviewItemId() : b.item_id;
-                         cmp = (ia < ib) ? -1 : (ia > ib ? 1 : 0);
-                       } else {
-                         cmp = MapEditor::Utils::compareIgnoreCaseAscii(a.label, b.label);
-                         if (cmp == 0 && !is_brush_mode) {
-                           cmp = (a.item_id < b.item_id) ? -1 : (a.item_id > b.item_id ? 1 : 0);
-                         }
-                       }
-                       return asc ? (cmp < 0) : (cmp > 0);
-                     });
+    const bool asc =
+        (toolbar.sort_dir == Services::PaletteSortDirection::Ascending);
+    std::stable_sort(
+        entries_.begin(), entries_.end(),
+        [&](const FilteredEntry &a, const FilteredEntry &b) {
+          int cmp = 0;
+          if (toolbar.sort_key == Services::PaletteSortKey::ById) {
+            const uint32_t ia = is_brush_mode && a.brush
+                                    ? a.brush->getPreviewItemId()
+                                    : a.item_id;
+            const uint32_t ib = is_brush_mode && b.brush
+                                    ? b.brush->getPreviewItemId()
+                                    : b.item_id;
+            cmp = (ia < ib) ? -1 : (ia > ib ? 1 : 0);
+          } else {
+            cmp = MapEditor::Utils::compareIgnoreCaseAscii(a.label, b.label);
+            if (cmp == 0 && !is_brush_mode) {
+              cmp = (a.item_id < b.item_id) ? -1
+                                            : (a.item_id > b.item_id ? 1 : 0);
+            }
+          }
+          return asc ? (cmp < 0) : (cmp > 0);
+        });
   }
-  if (is_brush_mode) selected_flags_.clear();
-  else selected_flags_.assign(entries_.size(), 0u);
-  selection_anchor_ = -1;
+
+  entry_item_ids_.clear();
+  entry_item_ids_.reserve(entries_.size());
+  for (const auto &e : entries_) {
+    entry_item_ids_.push_back(e.item_id);
+  }
+
+  if (is_brush_mode) {
+    selection_.reset();
+  } else {
+    selection_.rebuildForItemCount(entries_.size(), entry_item_ids_,
+                                   prev_selected_ids, prev_anchor_id);
+  }
   tooltip_card_.onListRebuilt();
 }
 
 bool ReplaceItemGridWidget::prepareSyncCache(
     uint8_t mode, const void *data_ptr, size_t source_size,
     uint64_t sample_hash, const ReplaceDialogRenderContext &ctx,
-    const ReplaceGridToolbarState &toolbar, std::string_view query) {
+    const ReplaceGridToolbarState &toolbar, std::string_view query,
+    bool &preserve_selection_out) {
   if (cache_valid_ &&
       fingerprint_.matches(mode, data_ptr, source_size, sample_hash,
                            ctx.catalog_epoch, ctx.brush_epoch, toolbar.sort_key,
                            toolbar.sort_dir, query)) {
+    preserve_selection_out = false;
     return false;
   }
-  fingerprint_ = {mode, data_ptr, source_size, sample_hash, ctx.catalog_epoch,
-                  ctx.brush_epoch, toolbar.sort_key, toolbar.sort_dir,
-                  std::string(query)};
+  preserve_selection_out = cache_valid_ && fingerprint_.mode == mode &&
+                           fingerprint_.catalog_epoch == ctx.catalog_epoch &&
+                           mode != 3u;
+  fingerprint_ = {mode,             data_ptr,         source_size,
+                  sample_hash,      ctx.catalog_epoch, ctx.brush_epoch,
+                  toolbar.sort_key, toolbar.sort_dir, std::string(query)};
   cache_valid_ = true;
   entries_.clear();
   entries_.reserve(source_size);
   return true;
 }
 
-void ReplaceItemGridWidget::syncItemEntries(const ReplaceDialogRenderContext &ctx,
-                                            const ReplaceGridToolbarState &toolbar,
-                                            std::span<const uint16_t> item_ids) {
-  const std::string_view q = MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
-  const uint64_t hash = sampleSpanHash(item_ids, [](uint16_t id) noexcept { return uint64_t{id}; });
-  if (!prepareSyncCache(1u, item_ids.data(), item_ids.size(), hash, ctx, toolbar, q)) return;
+void ReplaceItemGridWidget::syncItemEntries(
+    const ReplaceDialogRenderContext &ctx,
+    const ReplaceGridToolbarState &toolbar,
+    std::span<const uint16_t> item_ids) {
+  const std::string_view q =
+      MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
+  const uint64_t hash =
+      sampleSpanHash(item_ids, [](uint16_t id) noexcept { return uint64_t{id}; });
+  std::vector<uint16_t> prev_selected;
+  uint16_t prev_anchor_id = 0u;
+  if (selection_.selectedCount() > 0u) {
+    selection_.collectSelectedIds(entry_item_ids_, prev_selected);
+    const int anch = selection_.anchor();
+    if (anch >= 0 && static_cast<size_t>(anch) < entry_item_ids_.size()) {
+      prev_anchor_id = entry_item_ids_[static_cast<size_t>(anch)];
+    }
+  }
+  bool preserve_selection = false;
+  if (!prepareSyncCache(1u, item_ids.data(), item_ids.size(), hash, ctx,
+                        toolbar, q, preserve_selection)) {
+    return;
+  }
+  if (!preserve_selection) {
+    prev_selected.clear();
+    prev_anchor_id = 0u;
+  }
   for (const uint16_t id : item_ids) {
     if (id < 100u) continue;
-    const Domain::ItemType *t = ctx.item_store ? ctx.item_store->getItemTypeByServerId(id) : nullptr;
+    const Domain::ItemType *t =
+        ctx.item_store ? ctx.item_store->getItemTypeByServerId(id) : nullptr;
     if (matchesItemFilter(id, t, q)) {
       entries_.push_back({id, nullptr, {}, false, formatRawDisplayName(id, t)});
     }
   }
-  finalizeSyncedEntries(toolbar, false);
+  finalizeSyncedEntries(toolbar, false, prev_selected, prev_anchor_id);
 }
 
 void ReplaceItemGridWidget::syncMatchEntries(
-    const ReplaceDialogRenderContext &ctx, const ReplaceGridToolbarState &toolbar,
+    const ReplaceDialogRenderContext &ctx,
+    const ReplaceGridToolbarState &toolbar,
     std::span<const Domain::Replace::SimilarItemMatch> matches) {
-  const std::string_view q = MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
+  const std::string_view q =
+      MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
   const uint64_t hash = sampleSpanHash(
       matches, [](const Domain::Replace::SimilarItemMatch &m) noexcept {
         const auto qf = [](float v) noexcept {
-          return static_cast<uint64_t>(std::clamp(std::lround(v * 1000.0f), 0L, 4095L));
+          return static_cast<uint64_t>(
+              std::clamp(std::lround(v * 1000.0f), 0L, 4095L));
         };
         const uint64_t hi = uint64_t{m.item_id} | (qf(m.score) << 16u) |
                             (qf(m.match_score) << 28u) |
@@ -351,107 +228,144 @@ void ReplaceItemGridWidget::syncMatchEntries(
                             (uint64_t{m.has_breakdown ? 1u : 0u} << 52u);
         return fnvMix(hi, (qf(m.shape_score) << 16u) | qf(m.color_score));
       });
-  if (!prepareSyncCache(2u, matches.data(), matches.size(), hash, ctx, toolbar, q)) return;
-  for (const auto &m : matches) {
-    if (m.item_id < 100u) continue;
-    const Domain::ItemType *t = ctx.item_store ? ctx.item_store->getItemTypeByServerId(m.item_id) : nullptr;
-    if (matchesItemFilter(m.item_id, t, q)) {
-      entries_.push_back({m.item_id, nullptr, m, true, formatRawDisplayName(m.item_id, t)});
+  std::vector<uint16_t> prev_selected;
+  uint16_t prev_anchor_id = 0u;
+  if (selection_.selectedCount() > 0u) {
+    selection_.collectSelectedIds(entry_item_ids_, prev_selected);
+    const int anch = selection_.anchor();
+    if (anch >= 0 && static_cast<size_t>(anch) < entry_item_ids_.size()) {
+      prev_anchor_id = entry_item_ids_[static_cast<size_t>(anch)];
     }
   }
-  finalizeSyncedEntries(toolbar, false);
+  bool preserve_selection = false;
+  if (!prepareSyncCache(2u, matches.data(), matches.size(), hash, ctx, toolbar,
+                        q, preserve_selection)) {
+    return;
+  }
+  if (!preserve_selection) {
+    prev_selected.clear();
+    prev_anchor_id = 0u;
+  }
+  for (const auto &m : matches) {
+    if (m.item_id < 100u) continue;
+    const Domain::ItemType *t =
+        ctx.item_store ? ctx.item_store->getItemTypeByServerId(m.item_id)
+                       : nullptr;
+    if (matchesItemFilter(m.item_id, t, q)) {
+      entries_.push_back(
+          {m.item_id, nullptr, m, true, formatRawDisplayName(m.item_id, t)});
+    }
+  }
+  finalizeSyncedEntries(toolbar, false, prev_selected, prev_anchor_id);
 }
 
-void ReplaceItemGridWidget::syncBrushEntries(const ReplaceDialogRenderContext &ctx,
-                                             const ReplaceGridToolbarState &toolbar,
-                                             std::span<const Brushes::IBrush *const> brushes) {
-  const std::string_view q = MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
-  const uint64_t hash = sampleSpanHash(brushes, [](const Brushes::IBrush *b) noexcept {
-    return reinterpret_cast<uintptr_t>(b);
-  });
-  if (!prepareSyncCache(3u, brushes.data(), brushes.size(), hash, ctx, toolbar, q)) return;
+void ReplaceItemGridWidget::syncBrushEntries(
+    const ReplaceDialogRenderContext &ctx,
+    const ReplaceGridToolbarState &toolbar,
+    std::span<const Brushes::IBrush *const> brushes) {
+  const std::string_view q =
+      MapEditor::Utils::trimAsciiWhitespace(toolbar.filterText());
+  const uint64_t hash =
+      sampleSpanHash(brushes, [](const Brushes::IBrush *b) noexcept {
+        return reinterpret_cast<uintptr_t>(b);
+      });
+  bool preserve_selection = false;
+  if (!prepareSyncCache(3u, brushes.data(), brushes.size(), hash, ctx, toolbar,
+                        q, preserve_selection)) {
+    return;
+  }
   for (const Brushes::IBrush *b : brushes) {
     if (matchesBrushFilter(b, ctx.item_store, q)) {
       entries_.push_back({b->getPreviewItemId(), b, {}, false, b->getName()});
     }
   }
-  finalizeSyncedEntries(toolbar, true);
+  finalizeSyncedEntries(toolbar, true, {}, 0u);
 }
 
-void ReplaceItemGridWidget::handleCellDragDropSource(int index, const FilteredEntry &entry) {
-  if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) return;
-  const size_t idx = static_cast<size_t>(index);
-  if (idx < selected_flags_.size() && selected_flags_[idx] == 0u) {
-    std::fill(selected_flags_.begin(), selected_flags_.end(), uint8_t{0u});
-    selected_flags_[idx] = 1u;
-    selection_anchor_ = index;
+void ReplaceItemGridWidget::handleItemDragDropSource(
+    int index, int row, const FilteredEntry &entry,
+    const ReplaceDialogRenderContext &ctx) {
+  if (!ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+    return;
   }
-  drag_ids_scratch_.clear();
-  for (size_t k = 0u; k < entries_.size() && k < selected_flags_.size(); ++k) {
-    if (selected_flags_[k] != 0u && entries_[k].item_id != 0u) {
-      drag_ids_scratch_.push_back(entries_[k].item_id);
-      if (drag_ids_scratch_.size() >= kMaxReplaceDragItems) break;
-    }
+  active_drag_row_ = row;
+  selection_.onDragStarted(index);
+  selection_.collectSelectedIds(entry_item_ids_, drag_ids_scratch_,
+                                kMaxReplaceDragItems);
+  if (drag_ids_scratch_.empty() && entry.item_id != 0u) {
+    drag_ids_scratch_.push_back(entry.item_id);
   }
-  if (drag_ids_scratch_.empty() && entry.item_id != 0u) drag_ids_scratch_.push_back(entry.item_id);
-  const ReplaceItemDragPayload payload = makeReplaceItemDragPayload(drag_ids_scratch_);
-  ImGui::SetDragDropPayload(kReplaceItemDragPayloadType, &payload, sizeof(payload));
-  if (drag_ids_scratch_.size() == 1u) {
-    ImGui::TextUnformatted(entry.label.data(), entry.label.data() + entry.label.size());
-  } else {
-    std::array<char, 64> drag_lbl{};
-    *std::format_to_n(drag_lbl.data(), drag_lbl.size() - 1u, "Dragging {} items",
-                      drag_ids_scratch_.size()).out = '\0';
-    ImGui::TextUnformatted(drag_lbl.data());
-  }
+  const ReplaceItemDragPayload payload =
+      makeReplaceItemDragPayload(drag_ids_scratch_);
+  ImGui::SetDragDropPayload(kReplaceItemDragPayloadType, &payload,
+                            sizeof(payload));
+  renderMultiItemDragPreview(ctx, drag_ids_scratch_, entry.label);
   ImGui::EndDragDropSource();
 }
 
-void ReplaceItemGridWidget::handleItemSelectionClick(int index) {
-  if (index < 0 || static_cast<size_t>(index) >= selected_flags_.size()) return;
-  const ImGuiIO &io = ImGui::GetIO();
-  if (io.KeyShift && selection_anchor_ >= 0 &&
-      static_cast<size_t>(selection_anchor_) < selected_flags_.size()) {
-    if (!io.KeyCtrl) std::fill(selected_flags_.begin(), selected_flags_.end(), uint8_t{0u});
-    for (int i = std::min(selection_anchor_, index); i <= std::max(selection_anchor_, index); ++i) {
-      selected_flags_[static_cast<size_t>(i)] = 1u;
-    }
-  } else if (io.KeyCtrl) {
-    selected_flags_[static_cast<size_t>(index)] ^= 1u;
-    selection_anchor_ = index;
-  } else {
-    std::fill(selected_flags_.begin(), selected_flags_.end(), uint8_t{0u});
-    selected_flags_[static_cast<size_t>(index)] = 1u;
-    selection_anchor_ = index;
+void ReplaceItemGridWidget::handleBrushDragDropSource(
+    int row, const FilteredEntry &entry, const ReplaceDialogRenderContext &ctx,
+    std::span<const uint16_t> drag_scope_filter_sorted) {
+  if (!entry.brush ||
+      !ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
+    return;
   }
+  active_drag_row_ = row;
+  collectBrushOwnedItemIds(entry.brush, drag_scope_filter_sorted,
+                           drag_ids_scratch_);
+  if (drag_ids_scratch_.size() > kMaxReplaceDragItems) {
+    drag_ids_scratch_.resize(kMaxReplaceDragItems);
+  }
+  if (!drag_ids_scratch_.empty()) {
+    const ReplaceItemDragPayload payload =
+        makeReplaceItemDragPayload(drag_ids_scratch_);
+    ImGui::SetDragDropPayload(kReplaceItemDragPayloadType, &payload,
+                              sizeof(payload));
+  }
+  renderBrushDragPreview(ctx, entry.brush, drag_ids_scratch_.size(),
+                         !drag_scope_filter_sorted.empty());
+  ImGui::EndDragDropSource();
 }
 
-void ReplaceItemGridWidget::renderHoverTooltip(const ReplaceDialogRenderContext &ctx,
-                                               const PaletteSlotColors &slot_colors,
-                                               const FilteredEntry *hovered_entry,
-                                               bool wheel_scrolled, int64_t anim_elapsed_ms) {
+void ReplaceItemGridWidget::renderHoverTooltip(
+    const ReplaceDialogRenderContext &ctx, const PaletteSlotColors &slot_colors,
+    const FilteredEntry *hovered_entry, bool wheel_scrolled,
+    int64_t anim_elapsed_ms) {
   const double now_sec = ImGui::GetTime();
   if (!ctx.tooltips_enabled || !hovered_entry || wheel_scrolled ||
       ImGui::GetDragDropPayload() != nullptr) {
-    static_cast<void>(tooltip_card_.updateHoverTarget(nullptr, 0u, now_sec, ctx.tooltip_delay_ms));
+    static_cast<void>(tooltip_card_.updateHoverTarget(nullptr, 0u, now_sec,
+                                                      ctx.tooltip_delay_ms));
     return;
   }
   const Brushes::IBrush *brush = hovered_entry->brush;
   const uint16_t raw_id = brush ? uint16_t{0u} : hovered_entry->item_id;
-  if (!tooltip_card_.updateHoverTarget(brush, raw_id, now_sec, ctx.tooltip_delay_ms)) return;
+  if (!tooltip_card_.updateHoverTarget(brush, raw_id, now_sec,
+                                       ctx.tooltip_delay_ms)) {
+    return;
+  }
 
   if (ctx.client_data) {
     tooltip_card_.renderTooltip({
-        .brush = brush, .rawItemId = raw_id, .brushRegistry = ctx.brush_registry,
-        .clientData = ctx.client_data, .technicalItems = ctx.technical_items,
-        .spriteManager = ctx.sprite_manager, .uiAnimationMode = ctx.ui_animation_mode,
-        .tileSize = ctx.tooltip_tile_size, .elapsedMs = anim_elapsed_ms,
-        .nowSeconds = now_sec, .isLightTheme = slot_colors.isLightTheme,
+        .brush = brush,
+        .rawItemId = raw_id,
+        .brushRegistry = ctx.brush_registry,
+        .clientData = ctx.client_data,
+        .technicalItems = ctx.technical_items,
+        .spriteManager = ctx.sprite_manager,
+        .uiAnimationMode = ctx.ui_animation_mode,
+        .tileSize = ctx.tooltip_tile_size,
+        .elapsedMs = anim_elapsed_ms,
+        .nowSeconds = now_sec,
+        .isLightTheme = slot_colors.isLightTheme,
     });
-    if (hovered_entry->has_score) renderSimilarityTooltipBand(ctx, hovered_entry->match);
+    if (hovered_entry->has_score) {
+      renderSimilarityTooltipBand(ctx, hovered_entry->match);
+    }
   } else {
     renderFallbackTooltip(ctx, hovered_entry->item_id, brush,
-                          hovered_entry->has_score ? &hovered_entry->match : nullptr);
+                          hovered_entry->has_score ? &hovered_entry->match
+                                                   : nullptr);
   }
 }
 
@@ -459,54 +373,103 @@ void ReplaceItemGridWidget::renderEntriesGrid(
     const char *child_id, const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar, bool is_brush_mode,
     bool show_score_chips, bool allow_drag, std::string_view empty_message,
-    uint16_t *clicked_item_out, const Brushes::IBrush **selected_brush_in_out) {
-  const int spacing = Services::normalizePaletteGridSpacing(toolbar.grid_spacing);
-  const float icon_sz = static_cast<float>(normalizeReplaceTileSize(toolbar.tile_size));
+    uint16_t *clicked_item_out, const Brushes::IBrush **selected_brush_in_out,
+    ReplaceActionList *actions_out,
+    std::span<const uint16_t> drag_scope_filter_sorted,
+    bool *reset_filter_clicked_out, const char *reset_filter_label) {
+  const int spacing =
+      Services::normalizePaletteGridSpacing(toolbar.grid_spacing);
+  const float icon_sz =
+      static_cast<float>(normalizeReplaceTileSize(toolbar.tile_size));
   const float cell_w = paletteGridCellWidth(icon_sz);
   const float slot_h = cell_w;
   const bool reserve_score_strip = !is_brush_mode && show_score_chips;
-  const float score_strip_h = reserve_score_strip ? similarityScoreStripHeight() : 0.0f;
+  const float score_strip_h =
+      reserve_score_strip ? similarityScoreStripHeight() : 0.0f;
   const float label_h = toolbar.show_labels ? paletteGridLabelHeight() : 0.0f;
   const float cell_h = slot_h + score_strip_h + label_h;
   const float stride = cell_h + static_cast<float>(spacing);
   const PaletteSlotColors slot_colors = resolvePaletteSlotColors();
-  const int64_t anim_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              std::chrono::steady_clock::now().time_since_epoch()).count();
+  const int64_t anim_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
   const FilteredEntry *hovered_entry = nullptr;
   bool wheel_scrolled = false;
 
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, static_cast<float>(spacing)));
-  if (ImGui::BeginChild(child_id, ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) {
+  const bool show_sel_bar = !is_brush_mode && selection_.hasMultiSelection();
+  const float sel_bar_reserve =
+      show_sel_bar
+          ? (ImGui::GetFrameHeight() + 6.0f + ImGui::GetStyle().ItemSpacing.y)
+          : 0.0f;
+
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                      ImVec2(0.0f, static_cast<float>(spacing)));
+  if (ImGui::BeginChild(child_id, ImVec2(0.0f, -sel_bar_reserve),
+                        ImGuiChildFlags_Borders)) {
     const ImGuiIO &io = ImGui::GetIO();
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
         (io.MouseWheel != 0.0f || io.MouseWheelH != 0.0f)) {
       tooltip_card_.onWheel();
       wheel_scrolled = true;
     }
+
+    if (!is_brush_mode && !entries_.empty() &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+        !io.WantTextInput &&
+        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && io.KeyCtrl &&
+        !io.KeyAlt && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_A, false)) {
+      selection_.selectAll();
+    }
+
     if (entries_.empty()) {
       ImGui::Spacing();
       ImGui::Indent(10.0f);
       {
         Typography::ScopedFont small_font(Typography::Role::Small);
-        ImGui::PushTextWrapPos(std::max(120.0f, ImGui::GetContentRegionAvail().x - 10.0f));
-        ImGui::TextColored(SC::MutedText(), "%.*s", static_cast<int>(empty_message.size()),
+        ImGui::PushTextWrapPos(
+            std::max(120.0f, ImGui::GetContentRegionAvail().x - 10.0f));
+        ImGui::TextColored(SC::MutedText(), "%.*s",
+                           static_cast<int>(empty_message.size()),
                            empty_message.data());
         ImGui::PopTextWrapPos();
+        if (reset_filter_clicked_out && reset_filter_label &&
+            reset_filter_label[0] != '\0') {
+          ImGui::Spacing();
+          ImGui::PushStyleColor(ImGuiCol_Button, SC::BadgeBg(SC::INFO));
+          ImGui::PushStyleColor(ImGuiCol_Text, SC::InfoText());
+          if (ImGui::Button(reset_filter_label)) {
+            *reset_filter_clicked_out = true;
+          }
+          ImGui::PopStyleColor(2);
+        }
       }
       ImGui::Unindent(10.0f);
     } else {
       const int total = static_cast<int>(entries_.size());
-      const int avail_w = std::max(1, static_cast<int>(std::floor(ImGui::GetContentRegionAvail().x)));
-      const JustifiedGridLayout layout =
-          computeJustifiedGridColumns(avail_w, static_cast<int>(std::lround(cell_w)), spacing);
+      const int avail_w = std::max(
+          1, static_cast<int>(std::floor(ImGui::GetContentRegionAvail().x)));
+      const JustifiedGridLayout layout = computeJustifiedGridColumns(
+          avail_w, static_cast<int>(std::lround(cell_w)), spacing);
       const int cols = layout.columns;
+      const int total_rows = (total + cols - 1) / cols;
       const float start_x = ImGui::GetCursorPosX();
       ImDrawList *dl = ImGui::GetWindowDrawList();
 
+      const ImGuiPayload *active_payload = ImGui::GetDragDropPayload();
+      if (!active_payload ||
+          !active_payload->IsDataType(kReplaceItemDragPayloadType)) {
+        active_drag_row_ = -1;
+      }
+
       ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
-                          ImVec2(static_cast<float>(spacing), static_cast<float>(spacing)));
+                          ImVec2(static_cast<float>(spacing),
+                                 static_cast<float>(spacing)));
       ImGuiListClipper clipper;
-      clipper.Begin((total + cols - 1) / cols, stride);
+      clipper.Begin(total_rows, stride);
+      if (active_drag_row_ >= 0 && active_drag_row_ < total_rows) {
+        clipper.IncludeItemByIndex(active_drag_row_);
+      }
       while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
           const float row_y = ImGui::GetCursorPosY();
@@ -515,7 +478,9 @@ void ReplaceItemGridWidget::renderEntriesGrid(
           for (int i = r_start; i < r_end; ++i) {
             const FilteredEntry &entry = entries_[static_cast<size_t>(i)];
             ImGui::SetCursorPos(ImVec2(
-                start_x + static_cast<float>(justifiedColumnX(layout, i - r_start)), row_y));
+                start_x +
+                    static_cast<float>(justifiedColumnX(layout, i - r_start)),
+                row_y));
             ImGui::PushID(i);
             const ImVec2 c_min = ImGui::GetCursorScreenPos();
             const ImVec2 c_max(c_min.x + cell_w, c_min.y + cell_h);
@@ -528,42 +493,60 @@ void ReplaceItemGridWidget::renderEntriesGrid(
               if (is_brush_mode) {
                 if (selected_brush_in_out) *selected_brush_in_out = entry.brush;
                 tooltip_card_.onClick(entry.brush);
-              } else {
-                handleItemSelectionClick(i);
+              } else if (selection_.handleMouseDown(i, io.KeyCtrl,
+                                                    io.KeyShift)) {
                 tooltip_card_.onClickItem(entry.item_id);
                 if (clicked_item_out) *clicked_item_out = entry.item_id;
               }
             }
 
-            if (!is_brush_mode && allow_drag) handleCellDragDropSource(i, entry);
+            if (is_brush_mode && allow_drag) {
+              handleBrushDragDropSource(row, entry, ctx,
+                                        drag_scope_filter_sorted);
+            } else if (!is_brush_mode && allow_drag) {
+              handleItemDragDropSource(i, row, entry, ctx);
+            }
 
             const bool selected =
-                is_brush_mode ? (selected_brush_in_out && *selected_brush_in_out == entry.brush)
-                              : (static_cast<size_t>(i) < selected_flags_.size() &&
-                                 selected_flags_[static_cast<size_t>(i)] != 0u);
-            const SlotVisuals vis =
-                resolveSlotVisuals(ctx, entry.item_id, is_brush_mode ? entry.brush : nullptr,
-                                   hovered, anim_ms);
+                is_brush_mode
+                    ? (selected_brush_in_out &&
+                       *selected_brush_in_out == entry.brush)
+                    : selection_.isSelected(static_cast<size_t>(i));
+            const ReplaceGridSlotVisuals vis = resolveReplaceGridSlotVisuals(
+                ctx, entry.item_id, is_brush_mode ? entry.brush : nullptr,
+                hovered, anim_ms);
             const ImVec2 slot_max =
                 reserve_score_strip ? ImVec2(c_max.x, c_min.y + slot_h) : c_max;
-            renderGridSlot(dl, {.cellMin = c_min, .cellMax = slot_max, .iconSize = icon_sz,
-                                .preview = &vis.preview, .label = entry.label,
-                                .dogEarCategory = vis.dog_ear, .indicator = vis.indicator,
-                                .showLabels = !reserve_score_strip && toolbar.show_labels,
-                                .showDogEar = toolbar.show_brush_indicator,
-                                .showDecayBadge = vis.show_decay, .selected = selected,
-                                .hovered = hovered},
-                           slot_colors);
+            renderGridSlot(
+                dl,
+                {.cellMin = c_min,
+                 .cellMax = slot_max,
+                 .iconSize = icon_sz,
+                 .preview = &vis.preview,
+                 .label = entry.label,
+                 .dogEarCategory = vis.dog_ear,
+                 .indicator = vis.indicator,
+                 .showLabels = !reserve_score_strip && toolbar.show_labels,
+                 .showDogEar = toolbar.show_brush_indicator,
+                 .showDecayBadge = vis.show_decay,
+                 .selected = selected,
+                 .hovered = hovered},
+                slot_colors);
+            if (!is_brush_mode && selected && selection_.hasMultiSelection()) {
+              drawMultiSelectSlotOverlay(dl, c_min,
+                                         ImVec2(c_max.x, c_min.y + slot_h));
+            }
             if (reserve_score_strip) {
               const float score_y0 = c_min.y + slot_h;
               const float score_y1 = score_y0 + score_strip_h;
               if (entry.has_score && entry.match.score >= 0.0f) {
                 drawSimilarityScoreCaption(dl, ImVec2(c_min.x, score_y0),
-                                           ImVec2(c_max.x, score_y1), entry.match.score);
+                                           ImVec2(c_max.x, score_y1),
+                                           entry.match.score);
               }
               if (toolbar.show_labels) {
-                drawCaptionItemLabel(dl, c_min.x, c_max.x, score_y1, c_max.y,
-                                     entry.label, slot_colors);
+                drawReplaceGridCaptionLabel(dl, c_min.x, c_max.x, score_y1,
+                                            c_max.y, entry.label, slot_colors);
               }
             }
             ImGui::PopID();
@@ -572,40 +555,69 @@ void ReplaceItemGridWidget::renderEntriesGrid(
       }
       ImGui::PopStyleVar();
     }
+
+    if (!is_brush_mode) {
+      if (const auto collapsed = selection_.commitPendingMouseUpIfReleased(
+              ImGui::IsMouseDown(ImGuiMouseButton_Left));
+          collapsed.has_value() &&
+          static_cast<size_t>(*collapsed) < entry_item_ids_.size()) {
+        const uint16_t item_id =
+            entry_item_ids_[static_cast<size_t>(*collapsed)];
+        tooltip_card_.onClickItem(item_id);
+        if (clicked_item_out) {
+          *clicked_item_out = item_id;
+        }
+      }
+    }
   }
   ImGui::EndChild();
   ImGui::PopStyleVar();
+
+  if (show_sel_bar) {
+    selection_.renderActionBar(entry_item_ids_, actions_out);
+  }
   renderHoverTooltip(ctx, slot_colors, hovered_entry, wheel_scrolled, anim_ms);
 }
 
-void ReplaceItemGridWidget::renderItems(const char *child_id, const ReplaceDialogRenderContext &ctx,
+void ReplaceItemGridWidget::renderItems(const char *child_id,
+                                        const ReplaceDialogRenderContext &ctx,
                                         const ReplaceGridToolbarState &toolbar,
-                                        std::span<const uint16_t> item_ids, bool allow_drag,
-                                        std::string_view empty_message, uint16_t *clicked_item_out) {
+                                        std::span<const uint16_t> item_ids,
+                                        bool allow_drag,
+                                        std::string_view empty_message,
+                                        uint16_t *clicked_item_out,
+                                        ReplaceActionList *actions_out) {
   syncItemEntries(ctx, toolbar, item_ids);
-  renderEntriesGrid(child_id, ctx, toolbar, false, false, allow_drag, empty_message,
-                    clicked_item_out, nullptr);
+  renderEntriesGrid(child_id, ctx, toolbar, false, false, allow_drag,
+                    empty_message, clicked_item_out, nullptr, actions_out, {},
+                    nullptr, nullptr);
 }
 
 void ReplaceItemGridWidget::renderMatches(
     const char *child_id, const ReplaceDialogRenderContext &ctx,
     const ReplaceGridToolbarState &toolbar,
-    std::span<const Domain::Replace::SimilarItemMatch> matches, bool show_score_chips,
-    bool allow_drag, std::string_view empty_message, uint16_t *clicked_item_out) {
+    std::span<const Domain::Replace::SimilarItemMatch> matches,
+    bool show_score_chips, bool allow_drag, std::string_view empty_message,
+    uint16_t *clicked_item_out, ReplaceActionList *actions_out) {
   syncMatchEntries(ctx, toolbar, matches);
-  renderEntriesGrid(child_id, ctx, toolbar, false, show_score_chips, allow_drag, empty_message,
-                    clicked_item_out, nullptr);
+  renderEntriesGrid(child_id, ctx, toolbar, false, show_score_chips, allow_drag,
+                    empty_message, clicked_item_out, nullptr, actions_out, {},
+                    nullptr, nullptr);
 }
 
-void ReplaceItemGridWidget::renderBrushes(const char *child_id,
-                                          const ReplaceDialogRenderContext &ctx,
-                                          const ReplaceGridToolbarState &toolbar,
-                                          std::span<const Brushes::IBrush *const> brushes,
-                                          std::string_view empty_message,
-                                          const Brushes::IBrush **selected_brush_in_out) {
+void ReplaceItemGridWidget::renderBrushes(
+    const char *child_id, const ReplaceDialogRenderContext &ctx,
+    const ReplaceGridToolbarState &toolbar,
+    std::span<const Brushes::IBrush *const> brushes,
+    std::string_view empty_message,
+    const Brushes::IBrush **selected_brush_in_out,
+    std::span<const uint16_t> drag_scope_filter_sorted,
+    bool *reset_filter_clicked_out, const char *reset_filter_label) {
   syncBrushEntries(ctx, toolbar, brushes);
-  renderEntriesGrid(child_id, ctx, toolbar, true, false, false, empty_message, nullptr,
-                    selected_brush_in_out);
+  renderEntriesGrid(child_id, ctx, toolbar, true, false, true, empty_message,
+                    nullptr, selected_brush_in_out, nullptr,
+                    drag_scope_filter_sorted, reset_filter_clicked_out,
+                    reset_filter_label);
 }
 
 } // namespace MapEditor::UI::Dialogs

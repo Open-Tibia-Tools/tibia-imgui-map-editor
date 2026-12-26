@@ -447,11 +447,15 @@ set(UI_SOURCES
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
+    UI/Dialogs/Replace/ReplaceBrushSplitPane.cpp
+    UI/Dialogs/Replace/ReplaceGridSelectionState.cpp
+    UI/Dialogs/Replace/ReplaceGridSlotVisuals.cpp
     UI/Dialogs/Replace/ReplaceItemGridWidget.cpp
     UI/Dialogs/Replace/ReplaceSimilarityBadges.cpp
     UI/Dialogs/Replace/ReplaceLibraryPanel.cpp
     UI/Dialogs/Replace/RuleTelemetryBadges.cpp
     UI/Dialogs/Replace/RuleChanceEditor.cpp
+    UI/Dialogs/Replace/RuleDropTargetHelper.cpp
     UI/Dialogs/Replace/RuleBuilderWidget.cpp
     UI/Dialogs/Replace/SmartSuggestionsPanel.cpp
     UI/Dialogs/Replace/OklabTuningDialog.cpp
@@ -488,6 +492,7 @@ set(UI_SOURCES
     UI/Helpers/BrushTooltipLayout.cpp
     UI/Helpers/AllBrushesModel.cpp
     UI/Helpers/AllItemsModel.cpp
+    UI/Helpers/AllItemsCatalogCache.cpp
     UI/Helpers/PaletteGridModel.cpp
     UI/Helpers/PaletteGridFilter.cpp
     UI/Core/ThemeDark.cpp
@@ -667,6 +672,7 @@ set(BRUSHES_SOURCES
     Brushes/WallHollowStroke.cpp
     Brushes/Behaviors/WeightedSelection.cpp
     Brushes/Helpers/AlignedBrushHelpers.cpp
+    Brushes/Helpers/BrushCatalogHelpers.cpp
     Brushes/Types/RawBrush.cpp
     Brushes/Types/BrushUtils.cpp
     Brushes/Types/GroundBrush.cpp

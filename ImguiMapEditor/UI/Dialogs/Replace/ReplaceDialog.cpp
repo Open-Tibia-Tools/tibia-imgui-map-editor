@@ -107,6 +107,10 @@ void ReplaceDialog::handleShortcuts(const ReplaceDialogRenderContext &ctx,
     if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
       rule_builder_.emitDeleteSelectedCell(ctx.rule_model, actions_out);
     } else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+      if (library_panel_.clearMultiSelection() ||
+          suggestions_panel_.clearMultiSelection()) {
+        return;
+      }
       actions_out.push_back(RequestCloseAction{});
     }
   }
