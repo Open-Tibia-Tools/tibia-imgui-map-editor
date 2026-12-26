@@ -23,6 +23,7 @@ namespace MapEditor {
 
 namespace Domain {
 class Chunk;
+class ITileOverrideProvider;
 } // namespace Domain
 
 namespace Services {
@@ -225,6 +226,41 @@ public:
     return selection_provider_;
   }
 
+  void setTileOverrideProvider(
+      const Domain::ITileOverrideProvider *provider) noexcept {
+    tile_override_provider_ = provider;
+  }
+
+  [[nodiscard]] const Domain::ITileOverrideProvider *
+  getTileOverrideProvider() const noexcept {
+    return tile_override_provider_;
+  }
+
+  /**
+   * RAII guard that temporarily disables tile overrides on this TileRenderer
+   * while baking static GPU chunk VBO caches so non-destructive preview
+   * overrides can never bake into ChunkSpriteCache.
+   */
+  class ScopedTileOverrideClear {
+  public:
+    explicit ScopedTileOverrideClear(TileRenderer &renderer) noexcept
+        : renderer_(renderer),
+          saved_provider_(renderer.tile_override_provider_) {
+      renderer_.tile_override_provider_ = nullptr;
+    }
+    ~ScopedTileOverrideClear() noexcept {
+      renderer_.tile_override_provider_ = saved_provider_;
+    }
+
+    ScopedTileOverrideClear(const ScopedTileOverrideClear &) = delete;
+    ScopedTileOverrideClear &
+    operator=(const ScopedTileOverrideClear &) = delete;
+
+  private:
+    TileRenderer &renderer_;
+    const Domain::ITileOverrideProvider *saved_provider_ = nullptr;
+  };
+
   /**
    * RAII guard that temporarily disables selection tinting on this
    * TileRenderer while baking static GPU chunk VBO caches so 50% selection
@@ -263,6 +299,7 @@ private:
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   Services::SecondaryClientHandle secondary_client_;
   const ISelectionDataProvider *selection_provider_ = nullptr;
+  const Domain::ITileOverrideProvider *tile_override_provider_ = nullptr;
 
   // Sub-renderers (facade pattern)
   ItemRenderer item_renderer_;

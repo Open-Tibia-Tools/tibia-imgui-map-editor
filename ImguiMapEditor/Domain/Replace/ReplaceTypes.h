@@ -1,10 +1,12 @@
 #pragma once
 
+#include "Domain/ITileOverrideProvider.h"
 #include "Domain/Position.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -273,7 +275,6 @@ struct ReplacePreviewTileOp {
 
 struct ReplacePreviewSnapshot {
     bool enabled = false;
-    bool highlight_only = false;
     uint64_t seed = 0;
     uint64_t rules_epoch = 0;
     uint64_t map_revision = 0;
@@ -282,8 +283,11 @@ struct ReplacePreviewSnapshot {
     ViewportRegion viewport{};
     uint64_t total_affected_tiles = 0;
     std::vector<ReplacePreviewTileOp> ops;
+    std::shared_ptr<const Domain::ITileOverrideProvider> tile_overrides;
 
-    [[nodiscard]] bool empty() const noexcept { return ops.empty(); }
+    [[nodiscard]] bool empty() const noexcept {
+        return ops.empty() && !tile_overrides;
+    }
 };
 
 // ============================================================================

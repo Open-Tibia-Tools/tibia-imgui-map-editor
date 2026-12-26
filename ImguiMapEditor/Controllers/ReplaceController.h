@@ -130,7 +130,6 @@ public:
     uint64_t preview_seed = 0;
     uint64_t selection_epoch = 0;
     Domain::Replace::ViewportRegion viewport{};
-    bool highlight_only = false;
     bool valid = false;
 
     [[nodiscard]] bool operator==(const PreviewCacheKey &) const = default;
@@ -164,7 +163,6 @@ public:
     // P04 Non-Destructive Live Preview (read-only snapshot; never mutates map)
     bool live_preview_enabled = false;
     bool preview_hold_before = false;
-    bool preview_highlight_only_hint = false;
     uint64_t preview_seed = 0ULL;
     Domain::Replace::ReplacePreviewSnapshot preview_snapshot;
 
@@ -263,7 +261,6 @@ public:
   void setPreviewHoldBefore(SessionID session_id, bool hold_before) {
     getOrCreateSession(session_id).preview_hold_before = hold_before;
   }
-  void setPreviewHighlightOnlyHint(SessionID session_id, bool highlight_only);
   uint64_t rerollPreviewSeed(SessionID session_id);
 
   // P10 Auto-Match & Post-Borderize Controls

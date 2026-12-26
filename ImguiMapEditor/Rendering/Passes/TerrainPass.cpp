@@ -1,6 +1,7 @@
 #include "Rendering/Passes/TerrainPass.h"
 #include "Core/Config.h"
 #include "Core/TileIndicatorTypes.h"
+#include "Domain/ITileOverrideProvider.h"
 #include "Rendering/Frame/FrameDataCollector.h"
 #include "Rendering/Map/TileRenderer.h"
 #include "Rendering/Passes/ShadeRenderer.h"
@@ -143,15 +144,24 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
         selection_provider && selection_provider->hasSelection();
     const uint64_t sel_rev =
         has_selection ? selection_provider->getSelectionRevision() : 0u;
+    const Domain::ITileOverrideProvider *tile_overrides =
+        tile_renderer_.getTileOverrideProvider();
+    const auto floor_i16 = static_cast<int16_t>(floor);
 
     for (const VisibleChunk &vc : visible_chunks) {
       Domain::Chunk *chunk = vc.chunk;
+      const int32_t chunk_x = chunk->world_x >> 5;
+      const int32_t chunk_y = chunk->world_y >> 5;
       const bool chunk_has_sel =
           has_selection &&
-          selection_provider->hasSelectionInChunk(chunk->world_x >> 5,
-                                                  chunk->world_y >> 5, floor);
-      // Only revision-0 providers (e.g. ForceDynamic parity mocks) bypass GPU MDI caching.
-      const bool needs_dynamic = chunk_has_sel && (sel_rev == 0u);
+          selection_provider->hasSelectionInChunk(chunk_x, chunk_y, floor);
+      const bool chunk_has_override =
+          tile_overrides &&
+          tile_overrides->hasOverridesInChunk(chunk_x, chunk_y, floor_i16);
+      // Only revision-0 selection providers (e.g. ForceDynamic parity mocks)
+      // or chunks with active virtual tile overrides bypass GPU MDI caching.
+      const bool needs_dynamic =
+          (chunk_has_sel && (sel_rev == 0u)) || chunk_has_override;
 
       ChunkRenderingStrategy::Context chunk_ctx(
           context.state, context.anim_ticks, context.missing_sprites_buffer,

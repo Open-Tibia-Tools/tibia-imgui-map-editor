@@ -25,41 +25,11 @@
 
 namespace {
 
-using MapEditor::Brushes::BorderBlock;
-using MapEditor::Brushes::BrushRegistry;
-using MapEditor::Brushes::EdgeType;
-using MapEditor::Brushes::GroundBrush;
-using MapEditor::Domain::ChunkedMap;
-using MapEditor::Domain::Item;
-using MapEditor::Domain::ItemDefinitionStore;
-using MapEditor::Domain::ItemFlag;
-using MapEditor::Domain::ItemGroup;
-using MapEditor::Domain::ItemType;
-using MapEditor::Domain::ItemTypeEnum;
-using MapEditor::Domain::Position;
-using MapEditor::Domain::Tile;
-using MapEditor::Domain::History::HistoryManager;
-using MapEditor::Domain::Replace::ItemLocationKind;
-using MapEditor::Domain::Replace::PlannedItemOp;
-using MapEditor::Domain::Replace::PlannedOpKind;
-using MapEditor::Domain::Replace::PlannedTileOps;
-using MapEditor::Domain::Replace::ReplaceApplyOptions;
-using MapEditor::Domain::Replace::ReplaceApplyStatus;
-using MapEditor::Domain::Replace::ReplacePlan;
-using MapEditor::Domain::Replace::ReplacePlanRequest;
-using MapEditor::Domain::Replace::ReplaceScope;
-using MapEditor::Domain::Replace::RuleAction;
-using MapEditor::Domain::Replace::RuleGroup;
-using MapEditor::Domain::Replace::SelectionTargetMode;
-using MapEditor::Domain::Replace::ViewportFloorSlice;
-using MapEditor::Domain::Replace::ViewportRegion;
-using MapEditor::Services::Replace::MapItemCollector;
-using MapEditor::Services::Replace::ReplaceApplyContext;
-using MapEditor::Services::Replace::ReplaceApplyService;
-using MapEditor::Services::Replace::ReplacePlanJobContext;
-using MapEditor::Services::Replace::ReplacePlanService;
-using MapEditor::Services::Replace::ReplacePlanState;
-using MapEditor::Services::Replace::ReplacePreviewRequest;
+using namespace MapEditor::Brushes;
+using namespace MapEditor::Domain;
+using namespace MapEditor::Domain::History;
+using namespace MapEditor::Domain::Replace;
+using namespace MapEditor::Services::Replace;
 using MapEditor::Services::Selection::SelectionService;
 
 void require(bool cond, const char *msg) {
@@ -670,6 +640,71 @@ void testP10PostBorderizeSingleUndoRedo() {
           "single redo must restore dirt and exact neighbor borders");
 }
 
+void testLivePreviewTileOverridesParityAndReadOnly() {
+  const ItemDefinitionStore store = makeTestStore();
+  ChunkedMap map;
+  map.createNew(128, 128, 1098);
+  const Position p_rep{10, 10, 7}, p_rem{11, 10, 7}, p_clean{12, 10, 7}, p_empty{13, 10, 7};
+  Tile *t_rep = map.getOrCreateTile(p_rep);
+  t_rep->setGround(makeItem(store, 100));
+  t_rep->addItem(makeItem(store, 201));
+  t_rep->addItem(makeItem(store, 200));
+  Tile *t_rem = map.getOrCreateTile(p_rem);
+  t_rem->setGround(makeItem(store, 102));
+  t_rem->addItem(makeItem(store, 202));
+  Tile *t_empty = map.getOrCreateTile(p_empty);
+  t_empty->addItem(makeItem(store, 202));
+  map.getOrCreateTile(p_clean)->setGround(makeItem(store, 103));
+  map.getOrCreateTile(Position{70, 70, 7})->setGround(makeItem(store, 103));
+  map.getOrCreateTile(Position{10, 10, 6})->setGround(makeItem(store, 103));
+
+  const uint32_t rev_before = map.getRevision();
+  const ViewportRegion vp{.floors = {{7, {0, 0, 96, 96}}, {6, {0, 0, 96, 96}}}};
+  const std::vector<RuleGroup> rules = {
+      {.sources = {100}, .targets = {{101, 100}}},
+      {.sources = {200}, .targets = {{210, 100}}},
+      {.sources = {201}, .targets = {{212, 100}}, .action = RuleAction::Add},
+      {.sources = {202}, .remove = true},
+  };
+  const auto snap = ReplacePlanService::buildPreviewSnapshot({
+      .map = &map, .item_store = &store, .seed = 0x55AA1234ULL,
+      .scope = ReplaceScope::Viewport, .active_viewport = vp, .groups = rules,
+  });
+  require(snap.enabled && snap.tile_overrides &&
+              snap.tile_overrides->hasOverridesInChunk(0, 0, 7) &&
+              !snap.tile_overrides->hasOverridesInChunk(2, 2, 7) &&
+              !snap.tile_overrides->hasOverridesInChunk(0, 0, 6) &&
+              snap.tile_overrides->findOverrideTile(12, 10, 7) == nullptr,
+          "tile_overrides chunk filtering / unaffected tile lookup mismatch");
+  const Tile *ov_rep = snap.tile_overrides->findOverrideTile(10, 10, 7);
+  const Tile *ov_rem = snap.tile_overrides->findOverrideTile(11, 10, 7);
+  const Tile *ov_empty = snap.tile_overrides->findOverrideTile(13, 10, 7);
+  require(ov_rep && ov_rep->getGround() && ov_rep->getGround()->getServerId() == 101u &&
+              ov_rep->getItemCount() == 3u && ov_rep->getItem(0)->getServerId() == 210u &&
+              ov_rep->getItem(1)->getServerId() == 201u &&
+              ov_rep->getItem(2)->getServerId() == 212u &&
+              ov_rem && ov_rem->getGround() && ov_rem->getGround()->getServerId() == 102u &&
+              ov_rem->getItemCount() == 0u && ov_empty && ov_empty->isEmpty(),
+          "virtual override tiles must reflect Replace, AddToTile, and Remove");
+  require(map.getRevision() == rev_before && t_rep->getGround()->getServerId() == 100u &&
+              t_rep->getItemCount() == 2u && t_rep->getItem(0)->getServerId() == 201u &&
+              t_rep->getItem(1)->getServerId() == 200u && t_rem->getItemCount() == 1u &&
+              t_rem->getItem(0)->getServerId() == 202u && t_empty->getItemCount() == 1u,
+          "buildPreviewSnapshot must NOT mutate ChunkedMap");
+
+  ReplacePlanService planner;
+  const ReplacePlan plan = planner.planAll({
+      .map = &map, .item_store = &store,
+      .request = {.groups = rules, .scope = ReplaceScope::Viewport,
+                  .viewport = vp, .seed = 0x55AA1234ULL, .use_position_hash_rng = true},
+  });
+  require(ReplaceApplyService::apply({.map = &map, .item_store = &store}, plan).status ==
+                  ReplaceApplyStatus::Ok &&
+              t_rep->hasSameState(ov_rep) && t_rem->hasSameState(ov_rem) &&
+              t_empty->hasSameState(ov_empty),
+          "Live Preview tile_overrides must be identical to ReplaceApplyService::apply");
+}
+
 } // namespace
 
 int main() {
@@ -681,6 +716,7 @@ int main() {
     testMultiStackToGroundPromotionAndUndoRedo();
     testScopesCollectorAndP04PositionHashParity();
     testP10PostBorderizeSingleUndoRedo();
+    testLivePreviewTileOverridesParityAndReadOnly();
     std::cout << "ReplaceEngineTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

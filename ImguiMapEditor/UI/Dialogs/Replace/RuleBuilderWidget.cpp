@@ -59,6 +59,18 @@ void drawRemoveCornerBadge(ImDrawList *dl, ImVec2 cell_min, ImVec2 cell_max, boo
          m.y >= cell_min.y && m.y <= (cell_min.y + kRemoveBadgeSize + 2.0f);
 }
 
+[[nodiscard]] bool wasLastItemLeftInteracted(bool include_disabled = false) noexcept {
+  if (ImGui::IsItemClicked(ImGuiMouseButton_Left) || ImGui::IsItemActive()) {
+    return true;
+  }
+  const ImGuiHoveredFlags flags =
+      ImGuiHoveredFlags_AllowWhenBlockedByActiveItem |
+      (include_disabled ? ImGuiHoveredFlags_AllowWhenDisabled
+                        : ImGuiHoveredFlags_None);
+  return ImGui::IsItemHovered(flags) &&
+         ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+}
+
 void drawItemSlotVisual(ImDrawList *dl, ImVec2 c_min, ImVec2 c_max, float icon_sz,
                         uint16_t item_id, bool show_labels, bool selected, bool hovered,
                         bool dimmed, const ReplaceDialogRenderContext &ctx,
@@ -438,6 +450,12 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
 
   if (ImGui::BeginChild("##row_card", ImVec2(0.0f, 0.0f),
                         ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+    bool interactive_child_clicked = false;
+    const auto markInteractive = [&](bool include_disabled = false) noexcept {
+      if (!interactive_child_clicked && wasLastItemLeftInteracted(include_disabled)) {
+        interactive_child_clicked = true;
+      }
+    };
     {
       Typography::ScopedFont small_bold(Typography::Role::Small, Typography::Weight::Bold);
       std::array<char, 24> idx_buf{};
@@ -468,15 +486,19 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
                                       can_edit_chances ? "Edit target chance budget"
                                                        : "Add targets to edit chances",
                                       false, !can_edit_chances, SC::INFO, frame_h)) {
+      interactive_child_clicked = true;
       chance_editor_.openPopover(row, ImVec2(sliders_pos.x, sliders_pos.y + frame_h + 2.0f));
     }
+    markInteractive(true);
     ImGui::SameLine(0.0f, 2.0f);
     if (Utils::RenderSquareIconButton("row_trash", ICON_FA_TRASH,
                                       group.remove ? "Stop deleting and keep targets"
                                                    : "Delete matched items (Remove mode)",
                                       group.remove, false, SC::DANGER, frame_h)) {
+      interactive_child_clicked = true;
       actions_out.push_back(ToggleRuleRemoveAction{row});
     }
+    markInteractive();
     // RMB Context Menu #4: TrashRule
     if (ImGui::BeginPopupContextItem("##row_trash_ctx")) {
       if (ImGui::MenuItem(group.remove ? "Stop deleting and keep targets"
@@ -488,8 +510,10 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
     ImGui::SameLine(0.0f, 2.0f);
     if (Utils::RenderSquareIconButton("row_delete", ICON_FA_XMARK, "Remove rule",
                                       false, false, SC::DANGER, frame_h)) {
+      interactive_child_clicked = true;
       actions_out.push_back(DeleteRuleRowAction{row});
     }
+    markInteractive();
 
     ImVec2 src_col_min{};
     float src_col_w = 0.0f;
@@ -517,14 +541,17 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
           if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
           renderSourceCell(row, s, group.sources[s], icon_sz, settings.rule_show_labels, ctx,
                            slot_colors, anim_ms, hovered_item_out, actions_out);
+          markInteractive();
           ++placed;
         }
         if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
         renderAddSlot(DropZone::Source, false, icon_sz, slot_colors);
+        markInteractive();
       }
 
       ImGui::TableSetColumnIndex(1);
       renderActionPill(row, group, actions_out);
+      markInteractive();
 
       ImGui::TableSetColumnIndex(2);
       tgt_col_min = ImGui::GetCursorScreenPos();
@@ -537,15 +564,18 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
           if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
           renderTargetCell(row, t, group, icon_sz, settings.rule_show_labels, ctx, slot_colors,
                            anim_ms, hovered_item_out, tgt_cell_swap_active, actions_out);
+          markInteractive();
           ++placed;
         }
         if (placed > 0 && (placed % per_line) != 0) ImGui::SameLine(0.0f, kCellGap);
         renderAddSlot(DropZone::Target, group.remove, icon_sz, slot_colors);
+        markInteractive();
 
         if (!group.remove && !group.targets.empty()) {
           ImGui::Dummy(ImVec2(0.0f, 2.0f));
           chance_editor_.renderInlineBudgetBar(
               row, group, std::max(40.0f, ImGui::GetContentRegionAvail().x - 6.0f));
+          markInteractive();
         }
       }
       ImGui::EndTable();
@@ -570,10 +600,24 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
       }
     }
 
+    if (!interactive_child_clicked &&
+        ImGui::IsWindowHovered(
+            ImGuiHoveredFlags_ChildWindows |
+            ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+        ImGui::GetDragDropPayload() == nullptr) {
+      selection_ = CellSelection{row, CellColumn::Source, 0u};
+      if (!group.sources.empty() && group.sources.front() != 0u) {
+        actions_out.push_back(SelectSuggestionSourceAction{group.sources.front()});
+      }
+    }
+
     // RMB Context Menu #5: Row background (native ImGui NoOpenOverItems avoids cell menu overlap)
     if (ImGui::BeginPopupContextWindow(
             "##row_bg_ctx",
             ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+      selection_ = CellSelection{row, CellColumn::Source, 0u};
       if (ImGui::MenuItem(ICON_FA_COPY " Duplicate rule")) {
         actions_out.push_back(DuplicateRuleRowAction{row});
       }

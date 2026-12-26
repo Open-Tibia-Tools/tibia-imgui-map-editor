@@ -5,6 +5,7 @@
 #include "Core/Config.h"
 #include "Core/ICanvasModeService.h"
 #include "Core/IEditorSessionView.h"
+#include "Domain/Replace/ReplaceTypes.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Visibility/FloorIterator.h"
@@ -24,6 +25,34 @@
 #include <utility>
 
 namespace MapEditor::UI {
+
+namespace {
+
+class ScopedRendererTileOverrides {
+public:
+  ScopedRendererTileOverrides(
+      Rendering::MapRenderer *renderer,
+      const Domain::ITileOverrideProvider *provider) noexcept
+      : renderer_(renderer) {
+    if (renderer_) {
+      renderer_->setTileOverrideProvider(provider);
+    }
+  }
+  ~ScopedRendererTileOverrides() noexcept {
+    if (renderer_) {
+      renderer_->setTileOverrideProvider(nullptr);
+    }
+  }
+
+  ScopedRendererTileOverrides(const ScopedRendererTileOverrides &) = delete;
+  ScopedRendererTileOverrides &
+  operator=(const ScopedRendererTileOverrides &) = delete;
+
+private:
+  Rendering::MapRenderer *renderer_ = nullptr;
+};
+
+} // namespace
 
 MapPanel::MapPanel() = default;
 
@@ -54,9 +83,8 @@ void MapPanel::setActiveZoneId(uint16_t zone_id) noexcept {
 void MapPanel::setReplacePreview(
     const Domain::Replace::ReplacePreviewSnapshot *snapshot,
     bool hold_before) noexcept {
-  if (overlay_host_) {
-    overlay_host_->setReplacePreview(snapshot, hold_before);
-  }
+  replace_preview_ = snapshot;
+  replace_preview_hold_before_ = hold_before;
 }
 
 void MapPanel::resetInputState() {
@@ -77,6 +105,11 @@ void MapPanel::setEditorSession(Core::IEditorSessionView *session) {
   const bool session_changed = (session_ != session);
   if (session_changed) {
     resetInputState();
+    retained_tile_overrides_.reset();
+    if (!session) {
+      replace_preview_ = nullptr;
+      replace_preview_hold_before_ = false;
+    }
   }
   session_ = session;
   selection_adapter_.setService(
@@ -293,6 +326,8 @@ void MapPanel::renderCanvas(
     const Rendering::ISelectionDataProvider *selection_provider,
     uint32_t active_house_id) {
   if (!map || !renderer) {
+    state.overlay_collector.clear();
+    retained_tile_overrides_.reset();
     renderBackground();
     return;
   }
@@ -306,9 +341,19 @@ void MapPanel::renderCanvas(
   if (overlay_host_) {
     overlay_host_->setLODMode(is_lod_active);
   }
-  renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
-                   static_cast<int>(camera_.getViewportSize().y),
-                   anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
+  const std::shared_ptr<const Domain::ITileOverrideProvider> active_overrides =
+      (replace_preview_ && replace_preview_->enabled &&
+       !replace_preview_hold_before_)
+          ? replace_preview_->tile_overrides
+          : nullptr;
+  retained_tile_overrides_ = active_overrides;
+  {
+    ScopedRendererTileOverrides override_guard(renderer,
+                                               active_overrides.get());
+    renderer->render(*map, state, static_cast<int>(camera_.getViewportSize().x),
+                     static_cast<int>(camera_.getViewportSize().y),
+                     anim_ticks ? *anim_ticks : Rendering::AnimationTicks{});
+  }
   if (uint32_t tex_id = renderer->getTextureId(); tex_id != 0) {
     ImGui::SetCursorScreenPos(
         ImVec2(camera_.getViewportPos().x, camera_.getViewportPos().y));

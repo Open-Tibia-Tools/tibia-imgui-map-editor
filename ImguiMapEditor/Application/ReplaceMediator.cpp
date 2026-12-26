@@ -14,7 +14,6 @@
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
-#include "Presentation/Overlays/ReplacePreviewOverlay.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Replace/BrushAutoMatcher.h"
@@ -263,11 +262,6 @@ void ReplaceMediator::syncPreviewOverlay(
     ctx_.map_panel->setReplacePreview(nullptr, false);
     return;
   }
-  const float tile_px =
-      Config::Rendering::TILE_SIZE * std::max(0.01f, ctx_.map_panel->getZoom());
-  ctx_.replace_controller->setPreviewHighlightOnlyHint(
-      session->getID(),
-      tile_px < Presentation::ReplacePreviewOverlay::kFarZoomHighlightThresholdPx);
   ctx_.map_panel->setReplacePreview(
       ctx_.replace_controller->getActivePreviewSnapshot(),
       ctx_.replace_controller->isActivePreviewHoldBefore());

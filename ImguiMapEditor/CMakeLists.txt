@@ -409,6 +409,7 @@ set(SERVICES_SOURCES
     Services/Replace/MapItemCollector.cpp
     Services/Replace/ReplacePlanService.cpp
     Services/Replace/ReplaceApplyService.cpp
+    Services/Replace/ReplacePreviewTileMap.cpp
     Services/Replace/BrushAutoMatcher.cpp
     Services/Replace/SemanticFlagTable.cpp
     Services/Replace/SmartMetaTable.cpp
@@ -637,7 +638,6 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
-    Presentation/Overlays/ReplacePreviewOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp

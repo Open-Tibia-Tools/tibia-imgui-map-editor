@@ -70,8 +70,8 @@ struct ReplacePreviewRequest {
   Domain::Replace::SelectionTargetMode selection_mode =
       Domain::Replace::SelectionTargetMode::SelectedEntities;
   std::vector<Domain::Replace::RuleGroup> groups;
-  bool highlight_only = false;
   size_t max_preview_ops = 8192;
+  size_t max_override_tiles = 16384;
 };
 
 /**

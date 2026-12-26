@@ -7,6 +7,7 @@
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
+#include "Services/Replace/ReplacePreviewTileMap.h"
 #include "Services/Replace/RuleModel.h"
 #include "Services/Selection/SelectionService.h"
 
@@ -688,8 +689,10 @@ ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
   snapshot.seed = plan.seed;
   snapshot.map_revision = plan.map_revision;
   snapshot.total_affected_tiles = plan.tile_ops.size();
-  snapshot.highlight_only =
-      req.highlight_only || (plan.tile_ops.size() > req.max_preview_ops);
+  if (req.item_store != nullptr && !plan.tile_ops.empty()) {
+    snapshot.tile_overrides = ReplacePreviewTileMap::build(
+        *req.map, *req.item_store, plan, req.max_override_tiles);
+  }
   snapshot.ops.reserve(std::min<size_t>(plan.total_planned_ops, req.max_preview_ops));
 
   for (const PlannedTileOps &te : plan.tile_ops) {
@@ -707,7 +710,6 @@ ReplacePlanService::buildPreviewSnapshot(const ReplacePreviewRequest &req) {
                               .source_id = op.source_id,
                               .target_id = op.target_id,
                               .is_ground = is_ground});
-      if (snapshot.highlight_only) break;
     }
   }
   return snapshot;

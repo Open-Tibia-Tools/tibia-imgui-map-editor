@@ -319,9 +319,11 @@ void ReplaceBrushSplitPane::render(const RenderParams &p,
     }
 
     if (!collapsed) {
+      ReplaceGridToolbarState related_toolbar = *p.toolbar;
+      related_toolbar.clearFilter();
       uint16_t clicked_related = 0u;
       p.related_grid->renderItems("##LibraryRelatedItemsGrid", *p.ctx,
-                                  *p.toolbar, p.related_item_ids, true,
+                                  related_toolbar, p.related_item_ids, true,
                                   p.empty_related_msg, &clicked_related,
                                   &actions_out);
       if (clicked_related != 0u) {

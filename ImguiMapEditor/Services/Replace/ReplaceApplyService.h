@@ -12,6 +12,7 @@ class BrushRegistry;
 namespace MapEditor::Domain {
 class ChunkedMap;
 class ItemDefinitionStore;
+class Tile;
 namespace History {
 class HistoryManager;
 } // namespace History
@@ -44,6 +45,27 @@ struct ReplaceApplyContext {
  */
 class ReplaceApplyService {
 public:
+  struct TileApplyOutcome {
+    uint64_t replaced_count = 0;
+    uint64_t added_count = 0;
+    uint64_t removed_count = 0;
+    bool mutated = false;
+  };
+
+  /**
+   * Pure per-tile 3-phase applier (`Replace` -> `AddToTile` -> `Remove`) with
+   * Ground <-> Stack migration and stable `getItemStackTier()` re-sorting.
+   *
+   * Shared by both `apply()` and `ReplacePreviewTileMap` so non-destructive
+   * Live Preview matches `Execute Replace` bit-for-bit. When `history` is
+   * non-null, records `tile` once immediately before its first mutation.
+   */
+  [[nodiscard]] static TileApplyOutcome applyPlannedOpsToTile(
+      Domain::Tile &tile,
+      const Domain::Replace::PlannedTileOps &tile_ops,
+      const Domain::ItemDefinitionStore &item_store,
+      Domain::History::HistoryManager *history = nullptr);
+
   [[nodiscard]] static Domain::Replace::ReplaceApplyResult
   apply(const ReplaceApplyContext &ctx,
         const Domain::Replace::ReplacePlan &plan);

@@ -17,9 +17,12 @@
 struct ImDrawList;
 
 namespace MapEditor {
-namespace Domain::Replace {
+namespace Domain {
+class ITileOverrideProvider;
+namespace Replace {
 struct ReplacePreviewSnapshot;
-} // namespace Domain::Replace
+} // namespace Replace
+} // namespace Domain
 namespace Rendering {
 class MapRenderer;
 class RenderState;
@@ -214,6 +217,9 @@ private:
   Domain::SelectionSettings *selection_settings_ = nullptr;
   Brushes::BrushController *brush_controller_ = nullptr;
   Core::ICanvasModeService *mode_coordinator_ = nullptr;
+  const Domain::Replace::ReplacePreviewSnapshot *replace_preview_ = nullptr;
+  bool replace_preview_hold_before_ = false;
+  std::shared_ptr<const Domain::ITileOverrideProvider> retained_tile_overrides_;
 
   bool is_hovered_ = false;
   bool is_focused_ = false;

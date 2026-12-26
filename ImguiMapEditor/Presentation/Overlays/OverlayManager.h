@@ -29,7 +29,6 @@ namespace MapEditor::Presentation {
 
 class CreatureHudOverlay;
 class PreviewOverlay;
-class ReplacePreviewOverlay;
 class SearchTargetPulseOverlay;
 
 /**
@@ -51,13 +50,6 @@ public:
   void setActiveZoneId(uint16_t zone_id) noexcept override;
   void setLODMode(bool enabled) override;
   void bindSession(const UI::OverlaySessionBinding &binding) override;
-  void setReplacePreview(
-      const Domain::Replace::ReplacePreviewSnapshot *snapshot,
-      bool hold_before = false) noexcept override;
-
-  [[nodiscard]] ReplacePreviewOverlay *getReplacePreviewOverlay() noexcept {
-    return replace_preview_overlay_.get();
-  }
 
   [[nodiscard]] bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept override;
@@ -90,7 +82,6 @@ private:
   std::unique_ptr<Rendering::MissingGroundOverlay> missing_ground_overlay_;
   std::unique_ptr<CreatureHudOverlay> creature_hud_overlay_;
   std::unique_ptr<SearchTargetPulseOverlay> search_target_pulse_overlay_;
-  std::unique_ptr<ReplacePreviewOverlay> replace_preview_overlay_;
   std::unique_ptr<Rendering::OverlayRenderer> overlay_renderer_;
 
   // Declared after selection_overlay_ so it detaches before selection_overlay_

@@ -518,13 +518,6 @@ void ReplaceController::setLivePreviewEnabled(SessionID session_id, bool enabled
   else { s.preview_hold_before = false; s.preview_snapshot = {}; }
 }
 
-void ReplaceController::setPreviewHighlightOnlyHint(SessionID session_id, bool highlight_only) {
-  SessionState &s = getOrCreateSession(session_id);
-  if (s.preview_highlight_only_hint == highlight_only) return;
-  s.preview_highlight_only_hint = highlight_only;
-  s.preview_cache_key.valid = false;
-}
-
 uint64_t ReplaceController::rerollPreviewSeed(SessionID session_id) {
   SessionState &s = getOrCreateSession(session_id);
   s.preview_seed = generateNonZeroSeed(s.preview_seed);
@@ -729,7 +722,7 @@ void ReplaceController::updatePreviewSnapshotInternal(SessionState &s,
       .map_revision = static_cast<uint64_t>(b.map->getRevision()),
       .map_mutation_epoch = b.map_mutation_epoch, .scope = s.scope,
       .preview_seed = s.preview_seed, .selection_epoch = s.selection_epoch,
-      .viewport = vp, .highlight_only = s.preview_highlight_only_hint, .valid = true};
+      .viewport = vp, .valid = true};
   if (key == s.preview_cache_key) return;
 
   // Strictly read-only: NEVER mutates ChunkedMap or HistoryManager.
@@ -738,7 +731,7 @@ void ReplaceController::updatePreviewSnapshotInternal(SessionState &s,
        .map_mutation_epoch = b.map_mutation_epoch, .rules_epoch = s.rule_model.getRevision(),
        .seed = s.preview_seed, .scope = s.scope, .active_viewport = vp,
        .selection_mode = SelectionTargetMode::SelectedEntities,
-       .groups = s.rule_model.getRules(), .highlight_only = s.preview_highlight_only_hint});
+       .groups = s.rule_model.getRules()});
   s.preview_cache_key = key;
 }
 

@@ -264,11 +264,35 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
     sel_snap = captureTileSelection(*ctx.selection, entry.pos, tile);
   }
 
-  bool recorded_before = false;
+  const ReplaceApplyService::TileApplyOutcome outcome =
+      ReplaceApplyService::applyPlannedOpsToTile(tile, entry, *ctx.item_store,
+                                                 ctx.history);
+  result.replaced_count += outcome.replaced_count;
+  result.added_count += outcome.added_count;
+  result.removed_count += outcome.removed_count;
+
+  if (outcome.mutated) {
+    tile.markDirty();
+    result.mutated_positions.push_back(entry.pos);
+    ++result.affected_tiles;
+    if (ctx.selection != nullptr && sel_snap.had_selection) {
+      reconcileTileSelection(*ctx.selection, entry.pos, &tile, sel_snap);
+    }
+  }
+}
+
+} // namespace
+
+ReplaceApplyService::TileApplyOutcome
+ReplaceApplyService::applyPlannedOpsToTile(
+    Tile &tile, const PlannedTileOps &entry,
+    const Domain::ItemDefinitionStore &item_store,
+    Domain::History::HistoryManager *history) {
+  TileApplyOutcome outcome;
   const auto ensureRecorded = [&]() {
-    if (!recorded_before) {
-      if (ctx.history != nullptr) ctx.history->recordTileBefore(entry.pos, &tile);
-      recorded_before = true;
+    if (!outcome.mutated) {
+      if (history != nullptr) history->recordTileBefore(entry.pos, &tile);
+      outcome.mutated = true;
     }
   };
 
@@ -289,8 +313,8 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
     ensureRecorded();
     const uint32_t old_id = item->getServerId();
     const ItemType *old_type =
-        item->getType() ? item->getType() : ctx.item_store->getItemTypeByServerId(old_id);
-    const ItemType *new_type = ctx.item_store->getItemTypeByServerId(op.target_id);
+        item->getType() ? item->getType() : item_store.getItemTypeByServerId(old_id);
+    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
 
     item->setServerId(op.target_id);
     item->setType(new_type);
@@ -322,7 +346,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
         needs_stack_resort = true;
       }
     }
-    ++result.replaced_count;
+    ++outcome.replaced_count;
   }
 
   std::unique_ptr<Item> migrated_ground;
@@ -384,9 +408,9 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
   for (const PlannedItemOp &op : entry.ops) {
     if (op.kind != PlannedOpKind::AddToTile || op.target_id == 0u) continue;
     ensureRecorded();
-    const ItemType *new_type = ctx.item_store->getItemTypeByServerId(op.target_id);
+    const ItemType *new_type = item_store.getItemTypeByServerId(op.target_id);
     tile.addItem(Services::ItemFactory::create(op.target_id, new_type, {}));
-    ++result.added_count;
+    ++outcome.added_count;
   }
 
   // === Phase 3: Remove ===
@@ -412,7 +436,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
     if ((gid != 0ULL && remove_ids.contains(gid)) || (gid == 0ULL && remove_zero_ground)) {
       ensureRecorded();
       tile.removeGround();
-      ++result.removed_count;
+      ++outcome.removed_count;
     }
   }
   if (!remove_ids.empty()) {
@@ -424,7 +448,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
         });
     if (any_stack) {
       ensureRecorded();
-      result.removed_count += tile.removeItemsIf([&remove_ids](const Item *it) {
+      outcome.removed_count += tile.removeItemsIf([&remove_ids](const Item *it) {
         return it && it->getInstanceId() != 0ULL &&
                remove_ids.contains(it->getInstanceId());
       });
@@ -435,7 +459,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
           [g](uint64_t rid) { return findItemByInstanceRecursive(*g, rid) != nullptr; });
       if (has_match) {
         ensureRecorded();
-        result.removed_count += removeFromContainerTree(*g, remove_ids);
+        outcome.removed_count += removeFromContainerTree(*g, remove_ids);
       }
     }
     for (size_t i = 0; i < tile.getItemCount(); ++i) {
@@ -446,7 +470,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
           [it](uint64_t rid) { return findItemByInstanceRecursive(*it, rid) != nullptr; });
       if (has_match) {
         ensureRecorded();
-        result.removed_count += removeFromContainerTree(*it, remove_ids);
+        outcome.removed_count += removeFromContainerTree(*it, remove_ids);
       }
     }
   }
@@ -459,7 +483,7 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
       if (idx < tile.getItemCount()) {
         ensureRecorded();
         tile.removeItem(idx);
-        ++result.removed_count;
+        ++outcome.removed_count;
       }
     }
   }
@@ -472,21 +496,12 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
               });
     for (const auto &loc : remove_zero_children) {
       ensureRecorded();
-      if (removeZeroIdContainerChild(tile, loc)) ++result.removed_count;
+      if (removeZeroIdContainerChild(tile, loc)) ++outcome.removed_count;
     }
   }
 
-  if (recorded_before) {
-    tile.markDirty();
-    result.mutated_positions.push_back(entry.pos);
-    ++result.affected_tiles;
-    if (ctx.selection != nullptr && sel_snap.had_selection) {
-      reconcileTileSelection(*ctx.selection, entry.pos, &tile, sel_snap);
-    }
-  }
+  return outcome;
 }
-
-} // namespace
 
 ReplaceApplyResult ReplaceApplyService::apply(const ReplaceApplyContext &ctx,
                                               const ReplacePlan &plan) {
