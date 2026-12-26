@@ -491,6 +491,13 @@ set(UI_SOURCES
     UI/Widgets/Properties/PropertyPanelRenderer.cpp
     UI/Widgets/Properties/PodiumPropertySection.cpp
     UI/Widgets/Properties/PropertyWidgets.cpp
+    # Properties System Rework
+    UI/Widgets/Properties/PropertyHeaderWidget.cpp
+    UI/Widgets/Properties/TeleportPreviewWidget.cpp
+    UI/Widgets/Properties/PropertyFormWidgets.cpp
+    UI/Widgets/Properties/ContainerGridWidget.cpp
+    UI/Widgets/Properties/ItemPropertySections.cpp
+    UI/Widgets/Properties/CreatureSpawnSections.cpp
     UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp
