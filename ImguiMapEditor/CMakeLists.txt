@@ -295,9 +295,11 @@ set(IO_SOURCES
 
 set(SERVICES_SOURCES
     Utils/ImageFileLoader.cpp
+    Utils/ItemSpriteRasterizer.cpp
     Utils/SpriteUtils.cpp
     Utils/TileFlagClusters.cpp
     Services/StoragePaths.cpp
+    Services/Visual/SpriteVisualSignature.cpp
     Services/ConfigService.cpp
     Services/BrushSettingsService.cpp
     Services/BrushSettingsPersistence.cpp

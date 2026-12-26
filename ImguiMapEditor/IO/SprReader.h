@@ -120,8 +120,13 @@ public:
 
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
     [[nodiscard]] std::optional<DecodedSprite>
+    loadDecodedSpriteUncached(uint32_t sprite_id) override;
+    [[nodiscard]] std::optional<DecodedSprite>
     loadDecodedSpriteWithTransparency(uint32_t sprite_id,
                                       bool use_transparency) override;
+    [[nodiscard]] uint64_t getContentFingerprint() const noexcept override;
+    [[nodiscard]] std::unique_ptr<ISpriteSource>
+    createThreadLocalReader() const override;
     [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
 
     bool isOpen() const {
@@ -131,6 +136,7 @@ public:
 
 private:
     mutable std::mutex mutex_;
+    std::filesystem::path file_path_;
     std::ifstream file_;
     size_t file_size_ = 0;
     size_t min_valid_offset_ = 0;
@@ -138,7 +144,8 @@ private:
     uint32_t sprite_count_ = 0;
     bool extended_ = false;
     bool transparency_ = true;
-    std::vector<uint32_t> offsets_;
+    uint64_t base_fingerprint_ = 0;
+    std::shared_ptr<const std::vector<uint32_t>> offsets_;
 
     std::unordered_map<uint32_t, std::shared_ptr<SpriteData>> cache_;
 };

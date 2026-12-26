@@ -467,6 +467,33 @@ void testSpriteVisualSignatureEdgeCases() {
           "overflow must clear before inserting new key");
   sig_cache.clear();
   require(sig_cache.size() == 0, "clear must reset visual signature cache");
+
+  // Sparse Top-24 OKLab quantization & similarity
+  std::vector<uint8_t> red_px(32u * 32u * 4u, 0u);
+  std::vector<uint8_t> blue_px(32u * 32u * 4u, 0u);
+  for (size_t i = 0; i < red_px.size(); i += 4u) {
+    red_px[i + 0] = 220u; red_px[i + 1] = 35u; red_px[i + 2] = 30u; red_px[i + 3] = 255u;
+    blue_px[i + 0] = 30u; blue_px[i + 1] = 65u; blue_px[i + 2] = 225u; blue_px[i + 3] = 255u;
+  }
+  const auto red_sig = SpriteVisualSignature::computeFromRgba(32, 32, red_px);
+  const auto blue_sig = SpriteVisualSignature::computeFromRgba(32, 32, blue_px);
+  const auto red_sparse = red_sig.toSparseTop24();
+  const auto blue_sparse = blue_sig.toSparseTop24();
+  require(red_sparse.valid() && blue_sparse.valid(), "sparse OKLab histograms must be valid");
+  uint32_t weight_sum = 0;
+  for (size_t i = 0; i < red_sparse.count; ++i) {
+    weight_sum += red_sparse.bins[i].second;
+    if (i > 0) {
+      require(red_sparse.bins[i - 1].first < red_sparse.bins[i].first,
+              "sparse OKLab bins must be sorted strictly ascending by bin index");
+    }
+  }
+  require(weight_sum == MapEditor::Services::Visual::SparseOklabHistogram::kWeightScale,
+          "sparse OKLab weights must sum to 65535");
+  require(SpriteVisualSignature::computeSparseSimilarity(red_sparse, red_sparse) > 0.999f,
+          "sparse OKLab self-similarity must be ~1.0");
+  require(SpriteVisualSignature::computeSparseSimilarity(red_sparse, blue_sparse) < 0.05f,
+          "sparse OKLab red vs blue similarity must be near 0");
 }
 
 } // namespace

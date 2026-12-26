@@ -243,6 +243,7 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.top_effect = f.topeffect;
     item.is_podium = f.showOffSocket;
     item.is_ammo = f.ammo;
+    item.is_corpse = f.corpse || f.playerCorpse;
     if (f.weaponType.has_value()) {
         item.weapon_type = convertWeaponType(*f.weaponType);
     }

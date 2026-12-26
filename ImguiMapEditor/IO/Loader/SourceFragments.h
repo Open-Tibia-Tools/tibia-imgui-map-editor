@@ -105,6 +105,7 @@ struct DatItemFragment {
     bool is_podium = false;
     bool is_ammo = false;
     std::optional<Domain::WeaponType> weapon_type;
+    std::optional<bool> is_corpse;
     bool decays = false;
 
     // Animation data
@@ -233,6 +234,7 @@ struct XmlItemFragment {
     
     std::optional<Domain::SlotPosition> slot_position;
     std::optional<Domain::WeaponType> weapon_type;
+    std::optional<bool> is_corpse;
 };
 
 // Aliases for compatibility/readability in readers

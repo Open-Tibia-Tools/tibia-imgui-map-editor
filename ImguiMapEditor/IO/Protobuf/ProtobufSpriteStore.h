@@ -60,6 +60,7 @@ public:
     [[nodiscard]] uint32_t getSpriteCount() const override { return max_sprite_id_; }
     [[nodiscard]] uint32_t getSignature() const override { return 0u; }
     [[nodiscard]] bool isTransparent() const override { return true; }
+    [[nodiscard]] uint64_t getContentFingerprint() const noexcept override { return content_fingerprint_; }
     [[nodiscard]] std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t sprite_id) const override;
     [[nodiscard]] std::optional<DecodedSprite> loadDecodedSprite(uint32_t sprite_id) override;
     [[nodiscard]] bool hasVisiblePixels(uint32_t sprite_id) override;
@@ -80,6 +81,7 @@ private:
     size_t cache_limit_ = kDecodedSheetCacheLimit;
     std::vector<SheetDescriptor> sheets_;
     uint32_t max_sprite_id_ = 0;
+    uint64_t content_fingerprint_ = 0;
 
     mutable std::mutex cache_mutex_;
     mutable std::vector<CachedSheetSlot> cache_slots_;

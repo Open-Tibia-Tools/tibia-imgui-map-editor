@@ -3,13 +3,55 @@
 #include "Utils/PathUtf8.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <exception>
 #include <iterator>
 #include <string_view>
+#include <system_error>
 
 namespace MapEditor::IO {
 namespace {
+
+constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
+constexpr uint64_t kFnvPrime = 1099511628211ULL;
+
+inline void fnvMixByte(uint64_t& h, uint8_t b) noexcept {
+    h ^= static_cast<uint64_t>(b);
+    h *= kFnvPrime;
+}
+
+inline void fnvMixU32(uint64_t& h, uint32_t v) noexcept {
+    for (int shift = 0; shift < 32; shift += 8) {
+        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
+    }
+}
+
+inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
+    for (int shift = 0; shift < 64; shift += 8) {
+        fnvMixByte(h, static_cast<uint8_t>((v >> shift) & 0xFFu));
+    }
+}
+
+inline void fnvMixString(uint64_t& h, std::string_view sv) noexcept {
+    fnvMixU64(h, static_cast<uint64_t>(sv.size()));
+    for (const char ch : sv) {
+        fnvMixByte(h, static_cast<uint8_t>(ch));
+    }
+}
+
+void fnvMixFileStat(uint64_t& h, const std::filesystem::path& path) noexcept {
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (!ec) {
+        fnvMixU64(h, static_cast<uint64_t>(sz));
+    }
+    ec.clear();
+    const auto mtime = std::filesystem::last_write_time(path, ec);
+    if (!ec) {
+        fnvMixU64(h, static_cast<uint64_t>(mtime.time_since_epoch().count()));
+    }
+}
 
 std::filesystem::path utf8ToPath(std::string_view utf8) {
     return Utils::toUtf8Path(utf8);
@@ -56,6 +98,40 @@ ProtobufSpriteStore::ProtobufSpriteStore(std::filesystem::path assets_dir,
         return a.lastSpriteId < b.lastSpriteId;
     });
     cache_slots_.resize(sheets_.size());
+
+    if (!sheets_.empty()) {
+        uint64_t fp = kFnvOffsetBasis;
+        constexpr std::array<uint8_t, 5> kTag{'P', 'B', 'S', 'S', 1u};
+        for (const uint8_t b : kTag) {
+            fnvMixByte(fp, b);
+        }
+        fnvMixU32(fp, max_sprite_id_);
+        fnvMixU64(fp, static_cast<uint64_t>(sheets_.size()));
+        if (const auto app_file = catalog_doc_.appearancesFile(); app_file.has_value()) {
+            fnvMixString(fp, *app_file);
+            if (!assets_dir_.empty()) {
+                fnvMixFileStat(fp, assets_dir_ / utf8ToPath(*app_file));
+            }
+        }
+        for (const auto& sheet : sheets_) {
+            fnvMixU32(fp, sheet.firstSpriteId);
+            fnvMixU32(fp, sheet.lastSpriteId);
+            fnvMixByte(fp, sheet.spriteType);
+            fnvMixU32(fp, (static_cast<uint32_t>(sheet.width) << 16u) | sheet.height);
+            fnvMixU32(fp, (static_cast<uint32_t>(sheet.columns) << 16u) | sheet.rows);
+            fnvMixString(fp, sheet.file);
+        }
+        if (!assets_dir_.empty()) {
+            constexpr size_t kStatSampleTarget = 16u;
+            const size_t step = std::max<size_t>(1u, sheets_.size() / kStatSampleTarget);
+            size_t sampled = 0;
+            for (size_t i = 0; i < sheets_.size() && sampled < kStatSampleTarget; i += step) {
+                fnvMixFileStat(fp, assets_dir_ / utf8ToPath(sheets_[i].file));
+                ++sampled;
+            }
+        }
+        content_fingerprint_ = (fp == 0u) ? 1u : fp;
+    }
 }
 
 std::shared_ptr<ProtobufSpriteStore> ProtobufSpriteStore::createFromCatalogFile(

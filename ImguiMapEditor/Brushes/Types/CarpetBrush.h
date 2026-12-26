@@ -4,6 +4,7 @@
 #include "Brushes/Enums/BrushEnums.h"
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <random>
 #include <span>
 #include <unordered_set>
@@ -117,6 +118,8 @@ public:
   getItemsByEdge() const noexcept {
     return itemsByEdge_;
   }
+  [[nodiscard]] std::optional<EdgeType>
+  findEdgeForItem(uint16_t itemId) const noexcept;
 
 private:
   [[nodiscard]] bool isAnyCarpetItem(const Domain::Item *item) const;

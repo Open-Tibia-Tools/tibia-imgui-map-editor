@@ -260,6 +260,18 @@ std::filesystem::path StoragePaths::getHotkeysTomlPath() {
     return getUserConfigDir() / "hotkeys.toml";
 }
 
+std::filesystem::path StoragePaths::getReplaceRulesTomlPath() {
+    return getUserConfigDir() / "replace_rules.toml";
+}
+
+std::filesystem::path StoragePaths::getVisualSimilarityCacheDir() {
+    const auto exe_dir = getExecutableDir();
+    if (exe_dir.empty()) {
+        return (std::filesystem::path("data") / "visual_similarity_cache").lexically_normal();
+    }
+    return (exe_dir / "data" / "visual_similarity_cache").lexically_normal();
+}
+
 std::filesystem::path StoragePaths::getImGuiIniPath() {
     return getUserConfigDir() / "imgui.ini";
 }

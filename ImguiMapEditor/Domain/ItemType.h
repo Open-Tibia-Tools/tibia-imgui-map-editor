@@ -76,7 +76,8 @@ enum class ItemFlag : uint64_t {
   LensHelp = 1ULL << 36,
   Decays = 1ULL << 37,
   FloorChange = 1ULL << 38,
-  LyingObject = 1ULL << 39
+  LyingObject = 1ULL << 39,
+  Corpse = 1ULL << 40
 };
 
 inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
@@ -414,6 +415,9 @@ public:
   bool hookSouth() const { return hasFlag(ItemFlag::HookSouth); }
   bool hookEast() const { return hasFlag(ItemFlag::HookEast); }
   bool isHangable() const { return hasFlag(ItemFlag::IsHangable); }
+  [[nodiscard]] bool isCorpse() const noexcept {
+    return hasFlag(ItemFlag::Corpse);
+  }
   bool decays() const { return hasFlag(ItemFlag::Decays); }
   int8_t alwaysOnTopOrder() const { return always_on_top_order; }
 

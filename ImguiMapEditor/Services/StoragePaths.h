@@ -13,6 +13,8 @@ public:
     static std::filesystem::path getConfigTomlPath();
     static std::filesystem::path getClientsSavedTomlPath();
     static std::filesystem::path getHotkeysTomlPath();
+    static std::filesystem::path getReplaceRulesTomlPath();
+    static std::filesystem::path getVisualSimilarityCacheDir();
     static std::filesystem::path getImGuiIniPath();
     static std::filesystem::path getBundledDataDir();
     static std::filesystem::path findBundledShadersDir();

@@ -375,6 +375,24 @@ int main() {
     // --- Section 10: core parity suite ----------------------------------
     requireCarpetCoreCases();
 
+    // --- Section 11: CarpetBrush::findEdgeForItem reverse lookup --------
+    {
+      const auto &byEdge = carpetBrush->getItemsByEdge();
+      size_t checked = 0;
+      for (size_t e = 1; e < CarpetBrush::kEdgeTypeCount; ++e) {
+        for (const auto &[id, _] : byEdge[e]) {
+          const auto found = carpetBrush->findEdgeForItem(id);
+          require(found.has_value() && *found == static_cast<EdgeType>(e),
+                  "CarpetBrush::findEdgeForItem returned wrong edge");
+          ++checked;
+        }
+      }
+      require(checked > 0, "red carpet must contain at least one edge item");
+      require(!carpetBrush->findEdgeForItem(0).has_value() &&
+                  !carpetBrush->findEdgeForItem(65535).has_value(),
+              "CarpetBrush::findEdgeForItem must return nullopt for unknown items");
+    }
+
     std::cout << "CarpetSmoke passed\n";
     return 0;
   } catch (const std::exception &ex) {
