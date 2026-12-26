@@ -4,6 +4,7 @@
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
+#include "UI/Widgets/Properties/SpawnCreaturesPanel.h"
 #include <cstdint>
 #include <optional>
 
@@ -51,39 +52,19 @@ struct SpawnSectionContext {
   const char *id_scope = "SpawnPropertySection";
 };
 
-struct SpawnCreaturesPanelContext {
-  const Domain::ChunkedMap *map = nullptr;
-  Services::ClientDataService *client_data = nullptr;
-  Services::SpriteManager *sprite_manager = nullptr;
-  const Services::AppSettings *app_settings = nullptr;
-  const char *id_scope = "SpawnCreaturesPanel";
-};
-
-struct SpawnCreaturesPanelResult {
-  bool changed = false;
-  bool committed = false;
-  std::optional<Domain::Position> jump_to_pos;
-};
-
 // Shared Creature properties section: header (sprite/outfit + Name + Monster/NPC
-// badge), Spawn Time (s) + "(m min s sec)", and Direction dropdown.
+// badge), Spawn Time (s) + "(m min s sec)", and 4-direction visual tiles.
 [[nodiscard]] EntitySectionResult renderCreaturePropertySection(
     const Domain::Creature &creature,
     Services::Properties::CreaturePropertyEdit &edit,
     PropertyCommitMode commit_mode, const CreatureSectionContext &ctx);
 
-// Shared Spawn properties section: header, Spawn Radius + ASCII "Area: NxN tiles",
-// split-spawn NPC Radius, and Contains summary.
+// Shared Spawn properties section: Spawn TileIndicator header, Spawn Radius +
+// ASCII "Area: NxN tiles", optional Split-mode Separate NPC radius controls,
+// and live Contains counts from non-deleted creatures.
 [[nodiscard]] EntitySectionResult renderSpawnPropertySection(
     const Domain::Spawn &spawn, Services::Properties::SpawnPropertyEdit &edit,
     PropertyCommitMode commit_mode, const SpawnSectionContext &ctx);
-
-// Right-column Spawn creatures panel: batch spawn time control + scrollable
-// creature rows with 24x24 sprite preview, click-to-jump, and per-creature
-// Spawn Time (s) numeric input.
-[[nodiscard]] SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
-    Services::Properties::SpawnPropertyEdit &edit, int32_t &batch_spawn_time,
-    PropertyCommitMode commit_mode, const SpawnCreaturesPanelContext &ctx);
 
 } // namespace UI::Properties
 } // namespace MapEditor

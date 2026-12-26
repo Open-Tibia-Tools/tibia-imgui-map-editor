@@ -109,7 +109,7 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
     }
   } else if (target.kind == PropertyTargetKind::Spawn) {
     if (const Domain::Spawn *spawn = ctx.tile->getSpawn()) {
-      spawn_edit_ = PropertyPlanner::readSpawnProperties(*spawn);
+      spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *spawn);
     }
   }
 }
@@ -136,6 +136,7 @@ void TileEntityInspector::render(const PropertyTarget &target,
         .technical_items = ctx.technical_items,
         .app_settings = ctx.app_settings,
         .outfit_picker_widget = &outfit_picker_,
+        .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .show_header = true,
         .show_inline_container = true,
@@ -300,7 +301,7 @@ void TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
     last_map_rev_ = currentMapRevision(ctx);
     if (const Domain::Tile *t = ctx.map->getTile(ctx.tile_pos);
         t && t->getSpawn()) {
-      spawn_edit_ = PropertyPlanner::readSpawnProperties(*t->getSpawn());
+      spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *t->getSpawn());
     }
   }
 }

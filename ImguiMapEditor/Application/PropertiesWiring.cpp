@@ -14,14 +14,19 @@
 #include "Core/ICanvasModeService.h"
 #include "Domain/Search/SearchTypes.h"
 #include "Presentation/NotificationHelper.h"
+#include "Rendering/Animation/AnimationTicks.h"
+#include "Rendering/Frame/RenderingManager.h"
+#include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyApplier.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/TileActionService.h"
+#include "Services/ViewSettings.h"
 #include "UI/Helpers/PaletteGridModel.h"
 #include "UI/Map/MapPanel.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
+#include "UI/Windows/MinimapWindow.h"
 #include "UI/Windows/PaletteWindowManager.h"
 #include <format>
 #include <optional>
@@ -274,6 +279,59 @@ void PropertiesWiring::wire(const Context &ctx) {
   }
 }
 
+Core::TeleportPreviewProvider PropertiesWiring::buildTeleportPreviewProvider(
+    const Context &ctx, AppLogic::EditorSession *active) {
+  Core::TeleportPreviewProvider provider{};
+  if (!active || !active->getMap() || !ctx.rendering_manager) {
+    return provider;
+  }
+
+  const Domain::ChunkedMap *map = active->getMap();
+  const uint64_t session_id = active->getID();
+  const Services::ClientDataService *client_data =
+      ctx.version_manager ? ctx.version_manager->getClientData()
+                          : active->getClientData();
+  const Services::ViewSettings *view_settings = ctx.view_settings;
+  const Rendering::AnimationTicks ticks =
+      ctx.anim_ticks ? *ctx.anim_ticks : Rendering::AnimationTicks{};
+  Rendering::RenderingManager *rm = ctx.rendering_manager;
+  UI::MinimapWindow *minimap = ctx.minimap;
+
+  provider.acquire_game_preview =
+      [rm, map, session_id, view_settings, ticks](
+          const Domain::Position &dest, int w,
+          int h) -> Core::TeleportPreviewTexture {
+    if (!rm || !map) return {};
+    auto *tp = rm->getOrCreateTeleportPreview();
+    if (!tp) return {};
+    const Services::ViewSettings fallback_vs{};
+    return tp->renderGamePreview(session_id, *map, dest,
+                                 view_settings ? *view_settings : fallback_vs,
+                                 ticks, w, h);
+  };
+
+  if (minimap) {
+    provider.acquire_minimap_preview =
+        [rm, minimap, map, client_data, session_id, view_settings](
+            const Domain::Position &dest, int zoom_step, int w,
+            int h) -> Core::TeleportPreviewTexture {
+      if (!rm || !minimap || !map) return {};
+      auto *tp = rm->getOrCreateTeleportPreview();
+      if (!tp) return {};
+      const bool show_all =
+          view_settings ? view_settings->show_all_floors : true;
+      const auto vis_mode = view_settings
+                                ? view_settings->floor_visibility_mode
+                                : Core::FloorVisibilityMode::ClientVisible;
+      return tp->renderMinimapPreview(session_id, *map, client_data,
+                                      minimap->getRenderer(), dest, zoom_step,
+                                      show_all, vis_mode, w, h);
+    };
+  }
+
+  return provider;
+}
+
 Presentation::EntityPropertiesController::ProcessContext
 PropertiesWiring::buildEntityProcessContext(const Context &ctx,
                                             AppLogic::EditorSession *active) {
@@ -289,6 +347,7 @@ PropertiesWiring::buildEntityProcessContext(const Context &ctx,
                             ? ctx.version_manager->getSpriteManager()
                             : nullptr,
       .brushes = resolveBrushRegistry(ctx),
+      .brush_controller = ctx.brush_controller,
       .technical_items = ctx.technical_items,
       .app_settings = ctx.app_settings,
       .uniqueness_index = active ? &active->getUniquenessIndex() : nullptr,
@@ -297,6 +356,13 @@ PropertiesWiring::buildEntityProcessContext(const Context &ctx,
           [mp = ctx.map_panel](const Domain::Position &pos) {
             if (mp) mp->centerOnTile(pos);
           },
+      .on_context_action =
+          [ctx, active](const UI::MapContextAction &action) -> bool {
+            if (!active) return false;
+            return Presentation::MapContextActionDispatcher::dispatch(
+                action, buildContextMenuDispatchContext(ctx, *active));
+          },
+      .teleport_preview_provider = buildTeleportPreviewProvider(ctx, active),
       .show_notifications = true,
   };
 }

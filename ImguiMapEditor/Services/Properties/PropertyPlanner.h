@@ -76,6 +76,11 @@ struct SpawnCreatureTimeChange {
   int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
 };
 
+struct SpawnCreatureDeleteEntry {
+  Domain::Position pos{};
+  uint64_t instance_id = 0;
+};
+
 struct SpawnPropertyPlan {
   PropertyTarget target{};
   bool target_missing = false;
@@ -84,6 +89,7 @@ struct SpawnPropertyPlan {
   int32_t radius = Config::Spawn::MIN_RADIUS;
   int32_t npc_radius = 0;
   std::vector<SpawnCreatureTimeChange> creature_changes;
+  std::vector<SpawnCreatureDeleteEntry> creature_deletes;
 };
 
 namespace PropertyPlanner {

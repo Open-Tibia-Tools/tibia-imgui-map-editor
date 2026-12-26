@@ -391,6 +391,7 @@ void Application::shutdown() {
   }
 
   if (ui_.minimap_window) ui_.minimap_window->releaseGpuResources();
+  rendering_manager_.release();
   platform_manager_.shutdown();
   spdlog::info("Application shutdown complete");
 }

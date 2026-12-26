@@ -130,6 +130,7 @@ struct SpawnCreatureTimeEntry {
   bool is_npc = false;
   int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
   int32_t original_spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+  bool marked_for_delete = false;
 
   [[nodiscard]] bool
   operator==(const SpawnCreatureTimeEntry &) const noexcept = default;
@@ -140,6 +141,7 @@ struct SpawnPropertyEdit {
   // Split-spawn maps only: nullopt preserves existing npc_radius.
   // Unified maps normalize npc_radius to 0 on applied edits.
   std::optional<int32_t> npc_radius;
+  bool separate_npc_radius = false;
   std::vector<SpawnCreatureTimeEntry> creature_edits;
 
   [[nodiscard]] bool

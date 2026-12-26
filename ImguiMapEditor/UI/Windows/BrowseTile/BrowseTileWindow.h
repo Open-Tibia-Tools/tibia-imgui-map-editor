@@ -22,6 +22,7 @@ namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
 class ISessionUiState;
+struct TeleportPreviewProvider;
 } // namespace Core
 
 namespace Domain {
@@ -93,6 +94,8 @@ public:
   void setViewSettings(const Services::ViewSettings *view_settings);
   void setUniquenessIndex(
       Services::Properties::PropertyUniquenessIndex *uniqueness_index);
+  void setTeleportPreviewProvider(
+      const Core::TeleportPreviewProvider *provider);
   void setCallbacks(Callbacks callbacks);
 
   void render(bool *p_visible = nullptr);
@@ -162,6 +165,7 @@ private:
   const Services::AppSettings *app_settings_ = nullptr;
   const Services::ViewSettings *view_settings_ = nullptr;
   Services::Properties::PropertyUniquenessIndex *uniqueness_index_ = nullptr;
+  const Core::TeleportPreviewProvider *teleport_preview_provider_ = nullptr;
   const Services::Selection::SelectionService *selection_ = nullptr;
   Core::IMapDocumentView *document_ = nullptr;
   Core::ISessionHistoryView *history_ = nullptr;

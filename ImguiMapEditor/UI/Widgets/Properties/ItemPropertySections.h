@@ -8,6 +8,10 @@
 
 namespace MapEditor {
 
+namespace Core {
+struct TeleportPreviewProvider;
+} // namespace Core
+
 namespace Domain {
 class ChunkedMap;
 class Item;
@@ -46,6 +50,7 @@ struct ItemSectionContext {
   const Services::AppSettings *app_settings = nullptr;
   OutfitPickerWidget *outfit_picker_widget = nullptr;
   TeleportPreviewState *teleport_preview_state = nullptr;
+  const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
   const Services::Properties::ValidationResult *validation = nullptr;
   bool show_header = true;
   // Inline ContainerGridWidget (ONLY true for dockable BrowseTileWindow).

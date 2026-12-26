@@ -20,6 +20,7 @@
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ViewSettings.h"
 #include "Tests/IngamePreviewFadeGlCases.h"
+#include "Tests/TeleportPreviewGlCases.h"
 
 #include <algorithm>
 #include <array>
@@ -650,6 +651,8 @@ int main() {
         require, readFbo, sampleTopDown, countDiffs);
     IngamePreviewFadeCases::runLitMultiFloorFadeParity<SyntheticSpriteSource>(
         require, readFbo, sampleTopDown);
+    TeleportPreviewGlCases::runTeleportGamePreviewGlTests<SyntheticSpriteSource>(
+        require, sampleTopDown);
     std::cout << "All IngamePreviewGlTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

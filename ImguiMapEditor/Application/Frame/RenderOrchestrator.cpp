@@ -59,8 +59,9 @@ namespace MapEditor {
 
 namespace {
 
-[[nodiscard]] PropertiesWiring::Context
-makePropertiesContext(const RenderOrchestrator::Context &ctx) noexcept {
+[[nodiscard]] PropertiesWiring::Context makePropertiesContext(
+    const RenderOrchestrator::Context &ctx,
+    const Rendering::AnimationTicks *anim_ticks = nullptr) noexcept {
   return PropertiesWiring::Context{
       .tab_manager = ctx.tab_manager,
       .version_manager = ctx.version_manager,
@@ -69,13 +70,16 @@ makePropertiesContext(const RenderOrchestrator::Context &ctx) noexcept {
       .brush_system = ctx.brush_system,
       .brush_controller = ctx.brush_controller,
       .mode_coordinator = ctx.mode_coordinator,
+      .rendering_manager = ctx.rendering_manager,
       .map_panel = ctx.map_panel,
+      .minimap = ctx.minimap,
       .browse_tile = ctx.browse_tile,
       .palette_window_manager = ctx.palette_window_manager,
       .search_controller = ctx.search_controller,
       .dialogs = ctx.dialogs,
       .clipboard = ctx.clipboard,
       .technical_items = ctx.technical_items,
+      .anim_ticks = anim_ticks,
   };
 }
 
@@ -102,9 +106,9 @@ void RenderOrchestrator::render(Context &ctx) {
 
   // Only render MainWindow in Editor state
   // (Startup state is handled by StartupDialog directly)
+  Rendering::AnimationTicks anim_ticks;
   if (ctx.state_manager->isInState(AppStateManager::State::Editor)) {
     // Calculate independent animation ticks for items and creatures
-    Rendering::AnimationTicks anim_ticks;
     int64_t ui_elapsed_ms = 0;
     if (session) {
       auto now = std::chrono::steady_clock::now();
@@ -156,16 +160,16 @@ void RenderOrchestrator::render(Context &ctx) {
     const UI::MapContextAction context_action = ctx.main_window->renderEditor(
         current_map, ctx.rendering_manager, &anim_ticks);
     if (!std::holds_alternative<std::monostate>(context_action) && session) {
-      const auto prop_ctx = makePropertiesContext(ctx);
+      const auto prop_ctx = makePropertiesContext(ctx, &anim_ticks);
       (void)Presentation::MapContextActionDispatcher::dispatch(
           context_action,
           PropertiesWiring::buildContextMenuDispatchContext(prop_ctx, *session));
     }
 
-    renderEditorState(ctx, session, ui_elapsed_ms);
+    renderEditorState(ctx, session, ui_elapsed_ms, &anim_ticks);
   }
 
-  renderDialogs(ctx);
+  renderDialogs(ctx, &anim_ticks);
 
   const bool want_crosshair =
       ctx.state_manager &&
@@ -185,9 +189,9 @@ void RenderOrchestrator::beginFrame(Context &ctx) {
   ctx.imgui_backend->newFrame();
 }
 
-void RenderOrchestrator::renderEditorState(Context &ctx,
-                                           AppLogic::EditorSession *session,
-                                           int64_t ui_elapsed_ms) {
+void RenderOrchestrator::renderEditorState(
+    Context &ctx, AppLogic::EditorSession *session, int64_t ui_elapsed_ms,
+    const Rendering::AnimationTicks *anim_ticks) {
   // Render ribbon
   if (ctx.ribbon) {
     ctx.ribbon->Render();
@@ -216,11 +220,16 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
     ctx.minimap->render(&ctx.view_settings->show_minimap_window);
 
     // Browse tile window
+    std::optional<Core::TeleportPreviewProvider> bt_tp_provider;
     if (ctx.view_settings->show_browse_tile) {
       ctx.browse_tile->setSelection(&session->getSelectionService());
       ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
+      bt_tp_provider = PropertiesWiring::buildTeleportPreviewProvider(
+          makePropertiesContext(ctx, anim_ticks), session);
+      ctx.browse_tile->setTeleportPreviewProvider(&*bt_tp_provider);
     }
     ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
+    ctx.browse_tile->setTeleportPreviewProvider(nullptr);
 
     // Tileset/Palettes widget (brush selection)
     // New PaletteWindowManager - render all category and detached windows
@@ -279,7 +288,7 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
       }
       if (!std::holds_alternative<std::monostate>(result)) {
         if (ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
-          const auto prop_ctx = makePropertiesContext(ctx);
+          const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
           (void)ctx.dialogs->entity_properties_controller.handleFindItemResult(
               result,
               PropertiesWiring::buildEntityProcessContext(prop_ctx, session));
@@ -297,7 +306,8 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
   }
 }
 
-void RenderOrchestrator::renderDialogs(Context &ctx) {
+void RenderOrchestrator::renderDialogs(
+    Context &ctx, const Rendering::AnimationTicks *anim_ticks) {
   auto &dialogs = *ctx.dialogs;
 
   // Unsaved changes modal
@@ -363,7 +373,8 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
   {
     auto *active =
         ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-    PropertiesWiring::processDialogsFrame(makePropertiesContext(ctx), active);
+    PropertiesWiring::processDialogsFrame(makePropertiesContext(ctx, anim_ticks),
+                                          active);
   }
   dialogs.set_outfit.render();
 
@@ -417,7 +428,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
         dialogs.spawn_validator_dialog.close();
       }
     } else if (dialogs.spawn_validator_dialog.isOpen()) {
-      const auto prop_ctx = makePropertiesContext(ctx);
+      const auto prop_ctx = makePropertiesContext(ctx, anim_ticks);
       UI::SpawnValidatorDialog::Context sv_ctx{
           .map = active->getMap(),
           .history = &active->getHistoryManager(),

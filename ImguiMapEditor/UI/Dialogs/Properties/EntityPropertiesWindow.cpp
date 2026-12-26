@@ -217,6 +217,7 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         .app_settings = ctx.app_settings,
         .outfit_picker_widget = &outfit_picker_,
         .teleport_preview_state = &teleport_preview_state_,
+        .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = ctx.validation,
         .show_header = true,
         .show_inline_container = false,
@@ -297,6 +298,8 @@ void EntityPropertiesWindow::renderSpawnSplitBody(const RenderContext &ctx,
         .map = ctx.map,
         .client_data = ctx.client_data,
         .sprite_manager = ctx.sprite_manager,
+        .brushes = ctx.brushes,
+        .brush_controller = ctx.brush_controller,
         .app_settings = ctx.app_settings,
         .id_scope = "ModalSpawnCreatures",
     };
@@ -306,6 +309,12 @@ void EntityPropertiesWindow::renderSpawnSplitBody(const RenderContext &ctx,
     action.edited |= res.changed;
     if (res.jump_to_pos.has_value()) {
       action.jump_to_pos = res.jump_to_pos;
+    }
+    if (res.open_creature_properties.has_value()) {
+      action.open_entity_properties = res.open_creature_properties;
+    }
+    if (!std::holds_alternative<std::monostate>(res.context_action)) {
+      action.context_action = res.context_action;
     }
   }
   ImGui::EndChild();
@@ -331,6 +340,7 @@ void EntityPropertiesWindow::renderContainerStackBody(
           .app_settings = ctx.app_settings,
           .outfit_picker_widget = &outfit_picker_,
           .teleport_preview_state = &teleport_preview_state_,
+          .teleport_preview_provider = ctx.teleport_preview_provider,
           .validation = ctx.validation,
           .show_header = true,
           .show_inline_container = false,

@@ -39,6 +39,7 @@ class MapOperationHandler;
 } // namespace AppLogic
 
 namespace Rendering {
+struct AnimationTicks;
 class MapRenderer;
 class RenderingManager;
 } // namespace Rendering
@@ -156,8 +157,10 @@ public:
 private:
   void beginFrame(Context &ctx);
   void renderEditorState(Context &ctx, AppLogic::EditorSession *session,
-                         int64_t ui_elapsed_ms);
-  void renderDialogs(Context &ctx);
+                         int64_t ui_elapsed_ms,
+                         const Rendering::AnimationTicks *anim_ticks);
+  void renderDialogs(Context &ctx,
+                     const Rendering::AnimationTicks *anim_ticks);
   void renderNotifications();
   void endFrame(Context &ctx);
 

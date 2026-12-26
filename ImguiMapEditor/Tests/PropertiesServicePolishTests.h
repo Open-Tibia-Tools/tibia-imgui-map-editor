@@ -4,6 +4,7 @@
 #include "Brushes/Data/BorderBlock.h"
 #include "Brushes/Types/CarpetBrush.h"
 #include "Brushes/Types/GroundBrush.h"
+#include "Brushes/Types/SpawnBrush.h"
 #include "Domain/Chunk.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
@@ -489,6 +490,110 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
     const auto stale_res = PropertyApplier::applySpawnEdit(sp_doc, sp_doc, stale_plan);
     require(!stale_res.applied && sp_doc.notifyCalls() == notifies_stale,
             "Round3A: applySpawnEdit must no-op when only edited creature vanished before apply");
+
+    // Wave A (#5 & #6): SpawnBrush npc_radius=0, NPC-only sync, deferred creature delete + 1-step Undo/Redo
+    {
+      ChunkedMap wa_map;
+      wa_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V5), 4, 4);
+      wa_map.setFormatProfile(MapFormatProfile{
+          .otbm_version = 5, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+      MockDocT wa_doc(wa_map, &client);
+
+      const Position sb_pos{15, 15, 7};
+      Tile *sb_tile = wa_map.getOrCreateTile(sb_pos);
+      sb_tile->setGround(makeItem(100));
+      Brushes::SpawnBrush spawn_brush;
+      Brushes::DrawContext draw_ctx{};
+      require(spawn_brush.drawWithRadius(wa_map, sb_tile, draw_ctx, 5) &&
+                  sb_tile->hasSpawn() && sb_tile->getSpawn()->radius == 5 &&
+                  sb_tile->getSpawn()->npc_radius == 0,
+              "WaveA #6: SpawnBrush on Split map must initialize npc_radius=0 (inherit)");
+      const auto sb_read = PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn());
+      require(!sb_read.separate_npc_radius,
+              "WaveA #6: inherited npc_radius=0 must default separate_npc_radius=false");
+
+      // Distinct radii (5, 2) auto-enables separate_npc_radius
+      sb_tile->getSpawn()->npc_radius = 2;
+      require(PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn()).separate_npc_radius,
+              "WaveA #6: distinct Monster/NPC radii must auto-enable separate_npc_radius");
+
+      // NPC-only spawn (3, 3) syncs npc_radius when radius edited
+      const Position npc_sp_pos{35, 35, 7};
+      Tile *npc_sp_tile = wa_map.getOrCreateTile(npc_sp_pos);
+      npc_sp_tile->setGround(makeItem(100));
+      npc_sp_tile->setSpawn(std::make_unique<Spawn>(npc_sp_pos, 3, SpawnKind::Npc, 3));
+      const PropertyTarget npc_sp_tgt{PropertyTargetKind::Spawn, npc_sp_pos,
+                                      npc_sp_tile->getSpawn()->getInstanceId(), {}};
+      const auto npc_read = PropertyPlanner::readSpawnProperties(wa_map, *npc_sp_tile->getSpawn());
+      require(!npc_read.separate_npc_radius &&
+                  !PropertyPlanner::planSpawnEdit(wa_map, npc_sp_tgt, npc_read).has_changes,
+              "WaveA #6: untouched NPC-only spawn must be a no-op with separate_npc_radius=false");
+      const auto npc_sync_plan = PropertyPlanner::planSpawnEdit(
+          wa_map, npc_sp_tgt, {.radius = 6, .npc_radius = std::nullopt});
+      require(npc_sync_plan.has_changes && npc_sync_plan.radius == 6 &&
+                  npc_sync_plan.npc_radius == 6,
+              "WaveA #6: NPC-only spawn edit must sync radius and npc_radius cleanly");
+
+      // Deferred creature deletion: skip validation, remove selection, 1 atomic Undo/Redo
+      const Position cr_del_pos{16, 15, 7};
+      const Position cr_keep_pos{15, 16, 7};
+      Tile *t_del = wa_map.getOrCreateTile(cr_del_pos);
+      t_del->setGround(makeItem(100));
+      t_del->setCreature(std::make_unique<Creature>("Amazon", 60, 2, false));
+      Tile *t_keep = wa_map.getOrCreateTile(cr_keep_pos);
+      t_keep->setGround(makeItem(100));
+      t_keep->setCreature(std::make_unique<Creature>("Cyclops", 75, 1, false));
+
+      wa_doc.getSelectionService().selectCreature(&wa_map, cr_del_pos);
+      require(wa_doc.getSelectionService().isCreatureSelected(cr_del_pos),
+              "WaveA #5: precondition creature selected");
+
+      const PropertyTarget sb_tgt{PropertyTargetKind::Spawn, sb_pos,
+                                  sb_tile->getSpawn()->getInstanceId(), {}};
+      SpawnPropertyEdit del_edit =
+          PropertyPlanner::readSpawnProperties(wa_map, *sb_tile->getSpawn());
+      require(del_edit.creature_edits.size() == 2u &&
+                  del_edit.creature_edits[0].name == "Amazon" &&
+                  del_edit.creature_edits[1].name == "Cyclops",
+              "WaveA #5: spawn read collected both creatures");
+      del_edit.radius = 6;
+      del_edit.npc_radius = 0;
+      del_edit.creature_edits[0].marked_for_delete = true;
+      del_edit.creature_edits[0].spawn_time = 0; // invalid timer must be ignored on deleted entry
+      del_edit.creature_edits[1].spawn_time = 150;
+
+      require(PropertyValidator::validateSpawnEdit(del_edit).isValid(),
+              "WaveA #5: validateSpawnEdit must skip spawn_time check on marked_for_delete entry");
+
+      const auto del_plan = PropertyPlanner::planSpawnEdit(wa_map, sb_tgt, del_edit);
+      require(del_plan.has_changes && del_plan.spawn_changed &&
+                  del_plan.creature_deletes.size() == 1u &&
+                  del_plan.creature_deletes[0].pos == cr_del_pos &&
+                  del_plan.creature_changes.size() == 1u &&
+                  del_plan.creature_changes[0].pos == cr_keep_pos,
+              "WaveA #5: planSpawnEdit must route marked_for_delete to creature_deletes only");
+
+      const size_t hist_before = wa_doc.getHistoryManager().entryCount();
+      const auto del_res = PropertyApplier::applySpawnEdit(wa_doc, wa_doc, del_plan);
+      require(del_res.applied &&
+                  wa_doc.getHistoryManager().entryCount() == hist_before + 1u &&
+                  sb_tile->getSpawn()->radius == 6 && sb_tile->getSpawn()->npc_radius == 0 &&
+                  !t_del->hasCreature() &&
+                  !wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&
+                  t_keep->getCreature()->spawn_time == 150,
+              "WaveA #5: applySpawnEdit must commit radius + timer + delete in 1 atomic entry");
+
+      require(!wa_doc.undo().empty() && sb_tile->getSpawn()->radius == 5 &&
+                  sb_tile->getSpawn()->npc_radius == 2 &&
+                  t_del->hasCreature() && t_del->getCreature()->name == "Amazon" &&
+                  wa_doc.getSelectionService().isCreatureSelected(cr_del_pos) &&
+                  t_keep->getCreature()->spawn_time == 75,
+              "WaveA #5: 1-step Undo must restore deleted creature, selection, timer, and radius");
+      require(!wa_doc.redo().empty() && !t_del->hasCreature() &&
+                  sb_tile->getSpawn()->radius == 6 &&
+                  t_keep->getCreature()->spawn_time == 150,
+              "WaveA #5: 1-step Redo must reapply deferred creature delete and edits");
+    }
   }
 
   // 8. UX Polish Round 3B: Pickupable-only container inserts/pastes while

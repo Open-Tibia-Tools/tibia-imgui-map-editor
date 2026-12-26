@@ -23,6 +23,7 @@ class BrushRegistry;
 namespace Core {
 class IMapDocumentView;
 class ISessionHistoryView;
+struct TeleportPreviewProvider;
 } // namespace Core
 
 namespace Domain {
@@ -62,6 +63,7 @@ public:
     const Brushes::BrushRegistry *brushes = nullptr;
     const Services::AppSettings *app_settings = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
+    const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
     int32_t max_spawn_radius = Config::Spawn::MAX_RADIUS;
 
     std::function<void(const Services::Properties::PropertyTarget &)>

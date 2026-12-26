@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/TeleportPreviewTypes.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/Properties/PropertyTypes.h"
@@ -34,6 +35,11 @@ namespace Presentation {
 class WorkspaceController;
 } // namespace Presentation
 
+namespace Rendering {
+struct AnimationTicks;
+class RenderingManager;
+} // namespace Rendering
+
 namespace Services {
 struct AppSettings;
 class ClipboardService;
@@ -44,6 +50,7 @@ struct ViewSettings;
 namespace UI {
 class BrowseTileWindow;
 class MapPanel;
+class MinimapWindow;
 class PaletteWindowManager;
 } // namespace UI
 
@@ -66,7 +73,9 @@ public:
     Brushes::BrushSystem *brush_system = nullptr;
     Brushes::BrushController *brush_controller = nullptr;
     Core::ICanvasModeService *mode_coordinator = nullptr;
+    Rendering::RenderingManager *rendering_manager = nullptr;
     UI::MapPanel *map_panel = nullptr;
+    UI::MinimapWindow *minimap = nullptr;
     UI::BrowseTileWindow *browse_tile = nullptr;
     UI::PaletteWindowManager *palette_window_manager = nullptr;
     Controllers::MapInputController *input_controller = nullptr;
@@ -76,6 +85,7 @@ public:
     DialogContainer *dialogs = nullptr;
     Services::ClipboardService *clipboard = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
+    const Rendering::AnimationTicks *anim_ticks = nullptr;
   };
 
   static void wire(const Context &ctx);
@@ -90,6 +100,10 @@ public:
                                uint64_t session_id) noexcept;
 
   static void selectRawBrush(const Context &ctx, uint16_t server_id);
+
+  [[nodiscard]] static Core::TeleportPreviewProvider
+  buildTeleportPreviewProvider(const Context &ctx,
+                               AppLogic::EditorSession *active);
 
   [[nodiscard]] static Presentation::EntityPropertiesController::ProcessContext
   buildEntityProcessContext(const Context &ctx,

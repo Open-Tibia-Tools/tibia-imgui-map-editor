@@ -73,6 +73,10 @@ public:
   void saveState(Domain::MinimapViewState &state) const;
   void restoreState(const Domain::MinimapViewState &state);
 
+  [[nodiscard]] Rendering::MinimapRenderer &getRenderer() noexcept {
+    return renderer_;
+  }
+
 private:
   void renderToolbar();
   void renderCanvasAndOverlays();

@@ -17,7 +17,6 @@
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <concepts>
 #include <format>
@@ -28,10 +27,6 @@
 namespace MapEditor::UI::Properties {
 
 namespace {
-
-// Exact Tibia stackable count sprite breakpoints (Domain/SubtypePattern.h) + max 100.
-constexpr std::array<int32_t, 9> kStackCountPresets = {1,  2,  3,  4,  5,
-                                                       10, 25, 50, 100};
 
 template <std::invocable ControlFn>
 void renderLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
@@ -67,64 +62,6 @@ void mergeFieldResult(ItemSectionResult &out, const FieldEditResult &field) {
         static_cast<int32_t>(Services::Properties::kMaxStackCount)));
   }
   return ov;
-}
-
-void renderStackCountPresets(Services::Properties::ItemPropertyEdit &edit,
-                             float label_w, bool compact,
-                             ItemSectionResult &res) {
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  const float indent_x = compact ? 0.0f : label_w;
-  const float base_x = ImGui::GetCursorPosX() + indent_x;
-  const float avail_w = std::max(80.0f, ImGui::GetContentRegionAvail().x - indent_x);
-  const float pad_x = ImGui::GetStyle().FramePadding.x;
-  constexpr float kGap = 3.0f;
-  const float btn_w = std::max(28.0f, ImGui::CalcTextSize("100").x + pad_x * 2.0f);
-  const float btn_h = ImGui::GetTextLineHeight() + 6.0f;
-  const int max_per_row = std::max(
-      1, static_cast<int>(std::floor((avail_w + kGap) / (btn_w + kGap))));
-
-  ImGui::PushID("CountPresets");
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, 2.0f));
-  int col = 0;
-  for (const int32_t preset : kStackCountPresets) {
-    if (col == 0) {
-      ImGui::SetCursorPosX(base_x);
-    } else {
-      ImGui::SameLine(0.0f, kGap);
-    }
-
-    const bool active = (edit.count == preset);
-    if (active) {
-      ImGui::PushStyleColor(ImGuiCol_Button, SemanticColors::INFO);
-      ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
-                            SemanticColors::Lighten(SemanticColors::INFO));
-      ImGui::PushStyleColor(ImGuiCol_ButtonActive,
-                            SemanticColors::Darken(SemanticColors::INFO));
-      ImGui::PushStyleColor(ImGuiCol_Text,
-                            SemanticColors::AccentButtonText(SemanticColors::INFO));
-    }
-
-    ImGui::PushID(preset);
-    const std::string lbl = std::format("{}", preset);
-    if (ImGui::Button(lbl.c_str(), ImVec2(btn_w, btn_h))) {
-      if (edit.count != preset) {
-        edit.count = preset;
-        res.changed = true;
-        res.committed = true;
-      }
-    }
-    ImGui::PopID();
-
-    if (active) {
-      ImGui::PopStyleColor(4);
-    }
-
-    if (++col >= max_per_row) {
-      col = 0;
-    }
-  }
-  ImGui::PopStyleVar(1);
-  ImGui::PopID();
 }
 
 void renderCountChargesOrFluidSection(
@@ -176,7 +113,6 @@ void renderCountChargesOrFluidSection(
                .request_focus =
                    (ctx.initial_focus == ItemInitialFocus::CountOrCharges)}));
     });
-    renderStackCountPresets(edit, label_w, ctx.compact_layout, res);
   }
 }
 
@@ -372,20 +308,12 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
   res.pick_teleport_on_map |= pos_res.pick_on_map_requested;
 
   ImGui::Spacing();
-  if (const auto clicked_pos = renderTeleportPreview(
-          edit.teleport_dest,
-          {.map = ctx.map,
-           .client_data = ctx.client_data,
-           .sprite_manager = ctx.sprite_manager,
-           .technical_items = ctx.technical_items,
-           .state = ctx.teleport_preview_state,
-           .picking_active = ctx.teleport_picking_active,
-           .compact = ctx.compact_layout});
-      clicked_pos.has_value()) {
-    edit.teleport_dest = *clicked_pos;
-    res.changed = true;
-    res.committed = true;
-  }
+  renderTeleportPreview(edit.teleport_dest,
+                        {.map = ctx.map,
+                         .provider = ctx.teleport_preview_provider,
+                         .state = ctx.teleport_preview_state,
+                         .picking_active = ctx.teleport_picking_active,
+                         .compact = ctx.compact_layout});
 
   if (!ctx.compact_layout) {
     ImGui::Spacing();

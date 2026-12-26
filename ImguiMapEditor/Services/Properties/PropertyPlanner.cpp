@@ -219,7 +219,13 @@ readCreatureProperties(const Domain::Creature &creature) noexcept {
 }
 
 SpawnPropertyEdit readSpawnProperties(const Domain::Spawn &spawn) noexcept {
-  return {.radius = spawn.radius, .npc_radius = spawn.npc_radius};
+  const bool distinct_npc = spawn.hasMonsters() && spawn.hasNpcs() &&
+                            spawn.npc_radius > 0 &&
+                            spawn.npc_radius != spawn.radius;
+  const bool npc_only = spawn.hasNpcs() && !spawn.hasMonsters();
+  return {.radius = npc_only ? spawn.effectiveRadius(true) : spawn.radius,
+          .npc_radius = spawn.npc_radius,
+          .separate_npc_radius = distinct_npc};
 }
 
 std::vector<SpawnCreatureTimeEntry>
@@ -297,11 +303,9 @@ collectSpawnCreatures(const Domain::ChunkedMap &map,
 
 SpawnPropertyEdit readSpawnProperties(const Domain::ChunkedMap &map,
                                       const Domain::Spawn &spawn) {
-  return {
-      .radius = spawn.radius,
-      .npc_radius = spawn.npc_radius,
-      .creature_edits = collectSpawnCreatures(map, spawn),
-  };
+  SpawnPropertyEdit edit = readSpawnProperties(spawn);
+  edit.creature_edits = collectSpawnCreatures(map, spawn);
+  return edit;
 }
 
 ItemPropertyPlan planItemEditForItem(
@@ -468,23 +472,52 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
   }
   const int32_t effective_max = std::max<int32_t>(Config::Spawn::MIN_RADIUS, max_radius);
   const bool uses_split = map.getFormatProfile().usesSplitSpawns();
+  const bool npc_only = spawn->hasNpcs() && !spawn->hasMonsters();
   plan.radius = std::clamp<int32_t>(edit.radius, Config::Spawn::MIN_RADIUS, effective_max);
-  plan.npc_radius = uses_split ? (edit.npc_radius.has_value()
-                                      ? std::clamp<int32_t>(*edit.npc_radius, 0, effective_max)
-                                      : spawn->npc_radius)
-                               : 0;
-  plan.spawn_changed = !(spawn->radius == plan.radius &&
-                         (uses_split ? spawn->npc_radius == plan.npc_radius
-                                     : spawn->npc_radius <= plan.radius));
+  if (uses_split) {
+    if (edit.npc_radius.has_value()) {
+      plan.npc_radius = std::clamp<int32_t>(*edit.npc_radius, 0, effective_max);
+    } else if (npc_only) {
+      plan.npc_radius = plan.radius;
+    } else {
+      plan.npc_radius = spawn->npc_radius;
+    }
+  } else {
+    plan.npc_radius = 0;
+  }
+
+  const bool same_split =
+      npc_only ? (spawn->effectiveRadius(true) == plan.npc_radius &&
+                  (spawn->radius == plan.radius || spawn->radius == 0))
+               : (spawn->radius == plan.radius &&
+                  spawn->npc_radius == plan.npc_radius);
+  plan.spawn_changed = !(uses_split ? same_split
+                                    : (spawn->radius == plan.radius &&
+                                       spawn->npc_radius <= plan.radius));
 
   for (const auto &entry : edit.creature_edits) {
-    if (entry.spawn_time == entry.original_spawn_time ||
-        !entry.pos.isValid() || entry.instance_id == 0u) {
+    if (!entry.pos.isValid() || entry.instance_id == 0u) {
       continue;
     }
     const Domain::Tile *ctile = map.getTile(entry.pos);
     const Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
     if (!creature || creature->getInstanceId() != entry.instance_id) {
+      continue;
+    }
+    if (entry.marked_for_delete) {
+      const bool already_deleted = std::ranges::any_of(
+          plan.creature_deletes, [&](const SpawnCreatureDeleteEntry &d) noexcept {
+            return d.pos == entry.pos && d.instance_id == entry.instance_id;
+          });
+      if (!already_deleted) {
+        plan.creature_deletes.push_back(SpawnCreatureDeleteEntry{
+            .pos = entry.pos,
+            .instance_id = entry.instance_id,
+        });
+      }
+      continue;
+    }
+    if (entry.spawn_time == entry.original_spawn_time) {
       continue;
     }
     const int32_t clamped_time = std::clamp(
@@ -506,7 +539,8 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
     }
   }
 
-  plan.has_changes = plan.spawn_changed || !plan.creature_changes.empty();
+  plan.has_changes = plan.spawn_changed || !plan.creature_changes.empty() ||
+                     !plan.creature_deletes.empty();
   return plan;
 }
 

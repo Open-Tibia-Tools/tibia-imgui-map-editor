@@ -122,6 +122,10 @@ public:
 
   void resetFloorFade() noexcept { floor_fade_.reset(); }
 
+  [[nodiscard]] bool hadMissingSprites() const noexcept {
+    return !missing_sprites_.empty();
+  }
+
   [[nodiscard]] static Services::ViewSettings
   makeCleanPreviewSettings() noexcept;
 

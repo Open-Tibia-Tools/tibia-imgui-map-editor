@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
 #include "Presentation/Dialogs/ContainerSessionActions.h"
 #include "Services/Properties/ContainerEditSession.h"
@@ -8,6 +9,7 @@
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
+#include "UI/Map/MapContextAction.h"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -17,6 +19,7 @@
 namespace MapEditor {
 
 namespace Brushes {
+class BrushController;
 class BrushRegistry;
 } // namespace Brushes
 
@@ -80,12 +83,15 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
     const Brushes::BrushRegistry *brushes = nullptr;
+    const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     const Services::AppSettings *app_settings = nullptr;
     Services::Properties::PropertyUniquenessIndex *uniqueness_index = nullptr;
     SessionID active_session_id = 0;
     int32_t max_spawn_radius = Config::Spawn::MAX_RADIUS;
     JumpToPositionCallback on_jump_to_pos;
+    std::function<bool(const UI::MapContextAction &)> on_context_action;
+    Core::TeleportPreviewProvider teleport_preview_provider{};
     bool show_notifications = true;
   };
 
@@ -210,6 +216,9 @@ public:
   [[nodiscard]] bool hasPendingWarning() const noexcept {
     return pending_warning_index_ < pending_warnings_.size();
   }
+  [[nodiscard]] bool hasPendingSwitchConfirmation() const noexcept {
+    return pending_switch_target_.has_value();
+  }
 
 private:
   void syncActiveContainerItemState(
@@ -218,6 +227,10 @@ private:
       const Brushes::BrushRegistry *brushes);
   bool syncWithMapEpoch(const ProcessContext &ctx);
   void submitCommit(const ProcessContext &ctx);
+  void requestSwitchTarget(const Services::Properties::PropertyTarget &next,
+                           const ProcessContext &ctx);
+  void openSwitchTarget(const Services::Properties::PropertyTarget &next,
+                        const ProcessContext &ctx);
   void showCurrentWarning(UI::ConfirmationDialog &dlg);
   void processConfirmationDialog(UI::ConfirmationDialog &dlg,
                                  const ProcessContext &ctx);
@@ -245,6 +258,7 @@ private:
   Services::Properties::ValidationResult validation_{};
   std::vector<Services::Properties::PropertyValidationIssue> pending_warnings_;
   size_t pending_warning_index_ = 0;
+  std::optional<Services::Properties::PropertyTarget> pending_switch_target_;
   std::optional<ContainerSessionActions::PendingItemPickRequest>
       pending_container_pick_;
   std::optional<DirectContainerPickRequest> pending_direct_pick_;

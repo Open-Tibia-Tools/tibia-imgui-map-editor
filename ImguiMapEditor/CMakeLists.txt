@@ -185,6 +185,7 @@ set(RENDERING_SOURCES
     Rendering/Passes/IngameFloorFade.cpp
     Rendering/Passes/IngamePreviewRenderer.cpp
     Rendering/Passes/IngamePreviewTilePass.cpp
+    Rendering/Passes/TeleportPreviewRenderer.cpp
     Rendering/Visibility/FloorVisibilityCalculator.cpp
     Rendering/Passes/WallOutlineRenderer.cpp
     Rendering/Passes/ShadeRenderer.cpp
@@ -497,6 +498,7 @@ set(UI_SOURCES
     UI/Widgets/Properties/ContainerGridWidget.cpp
     UI/Widgets/Properties/ItemPropertySections.cpp
     UI/Widgets/Properties/CreatureSpawnSections.cpp
+    UI/Widgets/Properties/SpawnCreaturesPanel.cpp
     UI/Widgets/Outfit/OutfitPaletteRenderer.cpp
     UI/Widgets/Outfit/OutfitCatalogBrowser.cpp
     UI/Widgets/Outfit/OutfitPickerWidget.cpp

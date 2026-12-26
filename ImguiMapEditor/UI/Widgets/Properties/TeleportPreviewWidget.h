@@ -1,22 +1,17 @@
 #pragma once
 
+#include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
-#include "Rendering/Core/Texture.h"
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
-#include <vector>
 
 namespace MapEditor {
 
 namespace Domain {
 class ChunkedMap;
 } // namespace Domain
-
-namespace Services {
-class ClientDataService;
-class SpriteManager;
-class TechnicalItemRegistry;
-} // namespace Services
 
 namespace UI::Properties {
 
@@ -34,31 +29,23 @@ enum class TeleportPreviewTab : uint8_t {
 };
 
 /**
- * Per-window cached state for TeleportPreviewWidget's Game/Minimap tabs.
- * Owns a single RAII OpenGL texture updated only when (map, dest, revision,
- * zoom) changes, with automatic headless-safe fallback when GL is unavailable.
+ * Per-window UI tab & zoom state for TeleportPreviewWidget's Game/Minimap tabs.
+ * All GPU FBO caching lives in Rendering::TeleportPreviewRenderer.
  */
 struct TeleportPreviewState {
+  static constexpr int kDefaultMinimapZoomIndex = 1; // zoom_step 12 (120x88)
+  static constexpr std::array<int, 3> kMinimapZoomSteps = {10, 12, 14};
+  static constexpr std::array<float, 3> kMinimapTilesPerPixel = {0.5f, 0.25f,
+                                                                 0.125f};
+
   TeleportPreviewTab active_tab = TeleportPreviewTab::Game;
   std::optional<TeleportPreviewTab> requested_tab;
-  int minimap_zoom_step = 1; // 0 = 240x176, 1 = 120x88 (default), 2 = 60x44
-
-  const Domain::ChunkedMap *cached_map = nullptr;
-  const Services::ClientDataService *cached_client_data = nullptr;
-  uint32_t cached_map_revision = 0;
-  std::optional<Domain::Position> cached_dest;
-  int cached_span_w = 0;
-  int cached_span_h = 0;
-  bool cache_valid = false;
-
-  std::vector<uint8_t> rgba_pixels;
-  Rendering::Texture minimap_texture;
+  int minimap_zoom_index = kDefaultMinimapZoomIndex;
 
   void reset() noexcept {
     active_tab = TeleportPreviewTab::Game;
     requested_tab = TeleportPreviewTab::Game;
-    minimap_zoom_step = 1;
-    cache_valid = false;
+    minimap_zoom_index = kDefaultMinimapZoomIndex;
   }
 
   void selectTab(TeleportPreviewTab tab) noexcept {
@@ -66,14 +53,24 @@ struct TeleportPreviewState {
     requested_tab = tab;
   }
 
-  void invalidateCache() noexcept { cache_valid = false; }
+  [[nodiscard]] int resolveMinimapZoomStep() const noexcept {
+    const int idx = std::clamp(
+        minimap_zoom_index, 0,
+        static_cast<int>(kMinimapZoomSteps.size()) - 1);
+    return kMinimapZoomSteps[static_cast<size_t>(idx)];
+  }
+
+  [[nodiscard]] float resolveMinimapTilesPerPixel() const noexcept {
+    const int idx = std::clamp(
+        minimap_zoom_index, 0,
+        static_cast<int>(kMinimapTilesPerPixel.size()) - 1);
+    return kMinimapTilesPerPixel[static_cast<size_t>(idx)];
+  }
 };
 
 struct TeleportPreviewContext {
   const Domain::ChunkedMap *map = nullptr;
-  Services::ClientDataService *client_data = nullptr;
-  Services::SpriteManager *sprite_manager = nullptr;
-  const Services::TechnicalItemRegistry *technical_items = nullptr;
+  const Core::TeleportPreviewProvider *provider = nullptr;
   TeleportPreviewState *state = nullptr;
   bool picking_active = false;
   bool compact = false; // false: 15x11 + Game/Minimap tabs; true: 5x5 Game only
@@ -88,12 +85,10 @@ struct TeleportActionButtonsResult {
     const Domain::ChunkedMap *map,
     const std::optional<Domain::Position> &dest) noexcept;
 
-// Renders the interactive 15x11 Game/Minimap tabbed preview (or compact 5x5
-// Game preview in BrowseTileWindow) centered on `dest`. Clicking any in-bounds
-// tile returns that tile's Position so callers can recenter `dest` immediately.
-[[nodiscard]] std::optional<Domain::Position>
-renderTeleportPreview(const std::optional<Domain::Position> &dest,
-                      const TeleportPreviewContext &ctx);
+// Renders the read-only 15x11 Game/Minimap tabbed preview (or compact 5x5
+// Game preview in BrowseTileWindow) centered on `dest`.
+void renderTeleportPreview(const std::optional<Domain::Position> &dest,
+                           const TeleportPreviewContext &ctx);
 
 // Renders the 2 dedicated full-width action buttons directly below the 15x11
 // Teleport preview: [Pick from map] and [Go to destination].

@@ -169,6 +169,32 @@ PropertyApplyResult applySpawnEdit(
   }
   if (!plan.has_changes) return {.applied = false, .target_missing = false};
 
+  struct VerifiedCreatureDelete {
+    Domain::Position pos{};
+    Domain::Tile *tile = nullptr;
+    uint64_t instance_id = 0;
+  };
+  std::vector<VerifiedCreatureDelete> verified_deletes;
+  verified_deletes.reserve(plan.creature_deletes.size());
+  for (const auto &del : plan.creature_deletes) {
+    Domain::Tile *ctile = map.getTile(del.pos);
+    Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
+    if (!ctile || !creature || creature->getInstanceId() != del.instance_id) {
+      continue;
+    }
+    const bool duplicate = std::ranges::any_of(
+        verified_deletes, [&](const VerifiedCreatureDelete &vd) noexcept {
+          return vd.pos == del.pos && vd.instance_id == del.instance_id;
+        });
+    if (!duplicate) {
+      verified_deletes.push_back(VerifiedCreatureDelete{
+          .pos = del.pos,
+          .tile = ctile,
+          .instance_id = del.instance_id,
+      });
+    }
+  }
+
   struct VerifiedCreatureEdit {
     Domain::Position pos{};
     Domain::Tile *tile = nullptr;
@@ -178,6 +204,13 @@ PropertyApplyResult applySpawnEdit(
   std::vector<VerifiedCreatureEdit> verified_creatures;
   verified_creatures.reserve(plan.creature_changes.size());
   for (const auto &change : plan.creature_changes) {
+    const bool deleted_in_same_plan = std::ranges::any_of(
+        verified_deletes, [&](const VerifiedCreatureDelete &vd) noexcept {
+          return vd.pos == change.pos && vd.instance_id == change.instance_id;
+        });
+    if (deleted_in_same_plan) {
+      continue;
+    }
     Domain::Tile *ctile = map.getTile(change.pos);
     Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
     if (!ctile || !creature ||
@@ -199,13 +232,14 @@ PropertyApplyResult applySpawnEdit(
   }
 
   const bool apply_spawn = plan.spawn_changed;
-  if (!apply_spawn && verified_creatures.empty()) {
+  if (!apply_spawn && verified_creatures.empty() && verified_deletes.empty()) {
     return {.applied = false, .target_missing = false};
   }
 
   std::vector<Domain::Position> mutated_positions;
-  mutated_positions.reserve(
-      verified_creatures.size() + (apply_spawn ? 1u : 0u));
+  mutated_positions.reserve(verified_creatures.size() +
+                            verified_deletes.size() +
+                            (apply_spawn ? 1u : 0u));
   auto addMutatedPos = [&](const Domain::Position &pos) {
     if (std::ranges::find(mutated_positions, pos) == mutated_positions.end()) {
       mutated_positions.push_back(pos);
@@ -221,6 +255,9 @@ PropertyApplyResult applySpawnEdit(
     for (const auto &vc : verified_creatures) {
       history->recordTileBefore(vc.pos, vc.tile);
     }
+    for (const auto &vd : verified_deletes) {
+      history->recordTileBefore(vd.pos, vd.tile);
+    }
   }
 
   if (apply_spawn) {
@@ -234,6 +271,14 @@ PropertyApplyResult applySpawnEdit(
     vc.creature->spawn_time = vc.spawn_time;
     vc.tile->markDirty();
     addMutatedPos(vc.pos);
+  }
+  for (const auto &vd : verified_deletes) {
+    vd.tile->setCreature(nullptr);
+    if (selection) {
+      selection->removeEntity(EntityId{vd.pos, EntityType::Creature, 0});
+    }
+    vd.tile->markDirty();
+    addMutatedPos(vd.pos);
   }
 
   map.markChanged();

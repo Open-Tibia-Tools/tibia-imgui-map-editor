@@ -114,6 +114,7 @@ void EntityPropertiesController::cancel(
   validation_.issues.clear();
   pending_warnings_.clear();
   pending_warning_index_ = 0u;
+  pending_switch_target_.reset();
   target_ = {};
   root_caps_ = active_item_caps_ = {};
   item_edit_ = {};
@@ -227,10 +228,20 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
           : nullptr;
 
   const bool suppress_esc = std::exchange(suppress_escape_this_frame_, false);
+  const bool has_tp_provider =
+      static_cast<bool>(ctx.teleport_preview_provider.acquire_game_preview) ||
+      static_cast<bool>(ctx.teleport_preview_provider.acquire_minimap_preview);
+  const bool modal_open = confirm_dlg.isOpen() || hasPendingWarning() ||
+                          pending_switch_target_.has_value();
   const UI::EntityPropertiesWindow::RenderContext win_ctx{
       .kind = target_.kind, .map = map, .client_data = ctx.client_data,
-      .sprite_manager = ctx.sprite_manager, .technical_items = ctx.technical_items,
-      .app_settings = ctx.app_settings, .item = display_item,
+      .sprite_manager = ctx.sprite_manager, .brushes = ctx.brushes,
+      .brush_controller = ctx.brush_controller,
+      .technical_items = ctx.technical_items,
+      .app_settings = ctx.app_settings,
+      .teleport_preview_provider =
+          has_tp_provider ? &ctx.teleport_preview_provider : nullptr,
+      .item = display_item,
       .item_edit = &item_edit_, .item_caps = &active_item_caps_,
       .creature = (target_.kind == PropertyTargetKind::Creature && tile) ? tile->getCreature() : nullptr,
       .creature_edit = &creature_edit_, .tile_pos = target_.pos,
@@ -242,14 +253,16 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
       .teleport_picking_active = picking_teleport_,
       .suppress_escape_close = suppress_esc,
       .use_large_container_icons = ctx.app_settings ? ctx.app_settings->useLargeContainerIcons : true,
-      .modal_popup_open = confirm_dlg.isOpen() || hasPendingWarning(),
+      .modal_popup_open = modal_open,
   };
 
   if (const auto action = ctx.window->render(win_ctx); action.hasAction()) {
     handleWindowAction(action, ctx);
   }
   if (isPickingTeleportDestination() &&
-      UI::Properties::renderTeleportPickBanner(confirm_dlg.isOpen() || hasPendingWarning())) {
+      UI::Properties::renderTeleportPickBanner(
+          confirm_dlg.isOpen() || hasPendingWarning() ||
+          pending_switch_target_.has_value())) {
     picking_teleport_ = false;
   }
   processConfirmationDialog(confirm_dlg, ctx);
@@ -270,6 +283,14 @@ void EntityPropertiesController::handleWindowAction(
   }
   if (action.jump_to_pos.has_value() && ctx.on_jump_to_pos) {
     ctx.on_jump_to_pos(*action.jump_to_pos);
+  }
+  if (!std::holds_alternative<std::monostate>(action.context_action) &&
+      ctx.on_context_action) {
+    (void)ctx.on_context_action(action.context_action);
+  }
+  if (action.open_entity_properties.has_value()) {
+    requestSwitchTarget(*action.open_entity_properties, ctx);
+    return;
   }
 
   if (action.container_action.hasAction() && container_session_.isOpen() &&
@@ -496,10 +517,99 @@ void EntityPropertiesController::showCurrentWarning(UI::ConfirmationDialog &dlg)
   dlg.show(issue.title, issue.message, issue.confirm_label, false, issue.cancel_label, extra);
 }
 
+void EntityPropertiesController::requestSwitchTarget(
+    const PropertyTarget &next, const ProcessContext &ctx) {
+  if (!open_ || !next.isValid() || !ctx.document || !ctx.document->getMap()) {
+    return;
+  }
+  const Domain::ChunkedMap &map = *ctx.document->getMap();
+  bool has_unsaved = false;
+  if (target_.kind == PropertyTargetKind::Spawn) {
+    const auto plan =
+        PropertyPlanner::planSpawnEdit(map, target_, spawn_edit_, ctx.max_spawn_radius);
+    const bool has_errors =
+        PropertyValidator::validateSpawnEdit(spawn_edit_, ctx.max_spawn_radius)
+            .hasErrors();
+    has_unsaved = plan.has_changes || has_errors;
+  }
+  if (!has_unsaved) {
+    openSwitchTarget(next, ctx);
+    return;
+  }
+  pending_switch_target_ = next;
+  UI::ConfirmationDialog &confirm_dlg =
+      ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
+  confirm_dlg.show(
+      "Unsaved Spawn Changes",
+      "Spawn Properties has unsaved changes. Save before opening Creature Properties?",
+      "Save & Open", false, "Cancel", "Discard & Open");
+}
+
+void EntityPropertiesController::openSwitchTarget(const PropertyTarget &next,
+                                                  const ProcessContext &ctx) {
+  if (!ctx.document || !ctx.document->getMap() || !ctx.window) {
+    cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
+    return;
+  }
+  const OpenContext open_ctx{
+      .window = ctx.window,
+      .confirm_dialog = ctx.confirm_dialog,
+      .find_item_dialog = ctx.find_item_dialog,
+      .map = ctx.document->getMap(),
+      .client_data = ctx.client_data,
+      .brushes = ctx.brushes,
+      .uniqueness_index = ctx.uniqueness_index,
+      .session_id = session_id_,
+      .map_mutation_epoch = ctx.document->getMapMutationEpoch(),
+      .show_notifications = ctx.show_notifications,
+  };
+  if (!openForTarget(next, open_ctx)) {
+    if (ctx.show_notifications) {
+      showWarning("Target entity no longer exists on the map.", 2500);
+    }
+    cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
+  }
+}
+
 void EntityPropertiesController::processConfirmationDialog(
     UI::ConfirmationDialog &dlg, const ProcessContext &ctx) {
   const auto res = dlg.render();
-  if (res == UI::ConfirmationDialog::Result::None || !hasPendingWarning()) return;
+  if (res == UI::ConfirmationDialog::Result::None) return;
+
+  if (pending_switch_target_.has_value()) {
+    const PropertyTarget switch_target =
+        *std::exchange(pending_switch_target_, std::nullopt);
+    if (res == UI::ConfirmationDialog::Result::Confirmed) {
+      if (!ctx.document || !ctx.history || !ctx.document->getMap()) {
+        cancel(ctx.window, ctx.confirm_dialog, ctx.find_item_dialog);
+        return;
+      }
+      validation_ =
+          PropertyValidator::validateSpawnEdit(spawn_edit_, ctx.max_spawn_radius);
+      if (validation_.hasErrors()) {
+        return;
+      }
+      Domain::ChunkedMap &map = *ctx.document->getMap();
+      const auto apply_res = PropertyApplier::applySpawnEdit(
+          *ctx.document, *ctx.history,
+          PropertyPlanner::planSpawnEdit(map, target_, spawn_edit_,
+                                         ctx.max_spawn_radius));
+      if (apply_res.applied && ctx.uniqueness_index &&
+          ctx.uniqueness_index->isBuilt() &&
+          !apply_res.mutated_positions.empty()) {
+        ctx.uniqueness_index->onTilesMutated(map, apply_res.mutated_positions);
+      }
+      if (ctx.show_notifications && apply_res.applied) {
+        showSuccess("Spawn properties updated.", 2000);
+      }
+      openSwitchTarget(switch_target, ctx);
+    } else if (res == UI::ConfirmationDialog::Result::ExtraAction) {
+      openSwitchTarget(switch_target, ctx);
+    }
+    return;
+  }
+
+  if (!hasPendingWarning()) return;
 
   const PropertyValidationIssue current = pending_warnings_[pending_warning_index_];
   if (res == UI::ConfirmationDialog::Result::Confirmed) {

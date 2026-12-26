@@ -117,6 +117,11 @@ void BrowseTileWindow::setUniquenessIndex(
   uniqueness_index_ = uniqueness_index;
 }
 
+void BrowseTileWindow::setTeleportPreviewProvider(
+    const Core::TeleportPreviewProvider *provider) {
+  teleport_preview_provider_ = provider;
+}
+
 void BrowseTileWindow::setCallbacks(Callbacks callbacks) {
   callbacks_ = std::move(callbacks);
 }
@@ -157,6 +162,7 @@ BrowseTileWindow::buildInspectorContext() const {
       .brushes = brushes_,
       .app_settings = app_settings_,
       .uniqueness_index = uniqueness_index_,
+      .teleport_preview_provider = teleport_preview_provider_,
       .max_spawn_radius = max_spawn_radius_,
       .on_open_properties = callbacks_.on_open_properties,
       .on_open_container_add = callbacks_.on_open_container_add,

@@ -298,6 +298,9 @@ ValidationResult validateSpawnEdit(const SpawnPropertyEdit &edit,
   }
   for (size_t i = 0; i < edit.creature_edits.size(); ++i) {
     const auto &entry = edit.creature_edits[i];
+    if (entry.marked_for_delete) {
+      continue;
+    }
     if (entry.spawn_time < Config::Spawn::MIN_SPAWN_TIME ||
         entry.spawn_time > Config::Spawn::MAX_SPAWN_TIME) {
       addError(

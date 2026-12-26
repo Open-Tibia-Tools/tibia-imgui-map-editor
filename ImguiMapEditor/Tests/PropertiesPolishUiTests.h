@@ -132,7 +132,7 @@ inline void runAll() {
   require(!doc.undo().empty() && tile->getItem(0)->getServerId() == 1650u,
           "Polish: Undo must restore original chair orientation");
 
-  // 3. Stackable Count presets + live header preview + commit
+  // 3. Stackable Count InputInt + live header preview + commit (1..100 presets removed per #4)
   require(openTgt({PropertyTargetKind::Item, pos, tile->getItem(1)->getInstanceId()}),
           "Polish: open stackable coin");
   runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
@@ -140,7 +140,7 @@ inline void runAll() {
   runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
   ctrl.handleWindowAction({.commit_requested = true}, procCtx());
   require(!ctrl.isOpen() && tile->getItem(1)->getCount() == 50u,
-          "Polish: stackable Count preset edit must commit cleanly");
+          "Polish: stackable Count edit must commit cleanly");
 
   // 4. 3-column Podium + Soulcutter Forge Tier + Word-wrap Text + 4-dir Creature
   require(openTgt({PropertyTargetKind::Item, pos, tile->getItem(2)->getInstanceId()}),

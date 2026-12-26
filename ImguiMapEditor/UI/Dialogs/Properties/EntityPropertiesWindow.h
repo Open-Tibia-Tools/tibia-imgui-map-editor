@@ -1,17 +1,25 @@
 #pragma once
 
 #include "Core/Config.h"
+#include "Core/TeleportPreviewTypes.h"
 #include "Domain/Position.h"
 #include "Services/Properties/ContainerEditSession.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "UI/Map/MapContextAction.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <variant>
 
 namespace MapEditor {
+
+namespace Brushes {
+class BrushController;
+class BrushRegistry;
+} // namespace Brushes
 
 namespace Domain {
 class ChunkedMap;
@@ -44,8 +52,11 @@ public:
     const Domain::ChunkedMap *map = nullptr;
     Services::ClientDataService *client_data = nullptr;
     Services::SpriteManager *sprite_manager = nullptr;
+    const Brushes::BrushRegistry *brushes = nullptr;
+    const Brushes::BrushController *brush_controller = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
     const Services::AppSettings *app_settings = nullptr;
+    const Core::TeleportPreviewProvider *teleport_preview_provider = nullptr;
 
     // Non-owning entity & edit buffers (valid for current frame only)
     const Domain::Item *item = nullptr;
@@ -80,12 +91,16 @@ public:
     bool go_to_teleport = false;
     bool pick_teleport_on_map = false;
     std::optional<Domain::Position> jump_to_pos;
+    std::optional<Services::Properties::PropertyTarget> open_entity_properties;
+    MapContextAction context_action{};
     Properties::ContainerGridAction container_action{};
 
     [[nodiscard]] bool hasAction() const noexcept {
       return edited || commit_requested || cancel_requested ||
              go_to_teleport || pick_teleport_on_map ||
-             jump_to_pos.has_value() || container_action.hasAction();
+             jump_to_pos.has_value() || open_entity_properties.has_value() ||
+             !std::holds_alternative<std::monostate>(context_action) ||
+             container_action.hasAction();
     }
   };
 

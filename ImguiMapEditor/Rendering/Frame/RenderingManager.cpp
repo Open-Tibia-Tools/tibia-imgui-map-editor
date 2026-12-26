@@ -1,11 +1,15 @@
 #include "Rendering/Frame/RenderingManager.h"
 #include "Rendering/Frame/RenderState.h"
 #include "Rendering/Map/MapRenderer.h"
+#include "Rendering/Passes/TeleportPreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include <spdlog/spdlog.h>
 #include <utility>
 
 namespace MapEditor::Rendering {
+
+RenderingManager::RenderingManager() = default;
+RenderingManager::~RenderingManager() = default;
 
 std::unique_ptr<MapRenderer>
 RenderingManager::createRenderer(Services::ClientDataService *client_data,
@@ -30,6 +34,7 @@ RenderingManager::createRenderer(Services::ClientDataService *client_data,
 
 void RenderingManager::setRenderer(std::unique_ptr<MapRenderer> renderer,
                                    Services::SpriteManager *sprite_manager) {
+  teleport_preview_.reset();
   renderer_ = std::move(renderer);
   if (renderer_) {
     renderer_->setTechnicalItemRegistry(technical_items_);
@@ -66,8 +71,25 @@ void RenderingManager::setShaderDirectory(
   }
 }
 
+TeleportPreviewRenderer *RenderingManager::getOrCreateTeleportPreview() {
+  if (teleport_preview_) {
+    return teleport_preview_.get();
+  }
+  if (!renderer_ || !renderer_->getSpriteBatch() ||
+      !renderer_->getSpriteManager()) {
+    return nullptr;
+  }
+  teleport_preview_ = std::make_unique<TeleportPreviewRenderer>(
+      *renderer_->getSpriteBatch(), *renderer_->getSpriteManager(),
+      renderer_->getClientData());
+  return teleport_preview_.get();
+}
+
 void RenderingManager::invalidateCache() {
   // Renderer is stateless, so we only need to invalidate session states.
+  if (teleport_preview_) {
+    teleport_preview_->invalidate();
+  }
 
   // Invalidate all session caches too
   for (auto &[id, state] : session_states_) {
@@ -79,6 +101,10 @@ void RenderingManager::invalidateCache() {
 }
 
 void RenderingManager::release() {
+  if (teleport_preview_) {
+    teleport_preview_->releaseGpuResources();
+    teleport_preview_.reset();
+  }
   if (renderer_) {
     spdlog::info("RenderingManager: Releasing renderer");
     renderer_.reset();
@@ -101,6 +127,9 @@ RenderingManager::createRenderState(SessionID session_id,
 void RenderingManager::destroyRenderState(SessionID session_id) {
   spdlog::info("RenderingManager: Destroying RenderState for session {}",
                session_id);
+  if (teleport_preview_) {
+    teleport_preview_->invalidateForSession(session_id);
+  }
   session_states_.erase(session_id);
 }
 
