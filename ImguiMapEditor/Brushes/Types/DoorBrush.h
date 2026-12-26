@@ -28,6 +28,15 @@ public:
   [[nodiscard]] uint16_t getPreviewItemId() const override {
     return getFallbackItemId();
   }
+  [[nodiscard]] BrushPreviewDescriptor getPreviewDescriptor() const override {
+    if (previewDescriptor_.isExplicit()) {
+      return previewDescriptor_;
+    }
+    if (const uint16_t fallback = getFallbackItemId(); fallback != 0) {
+      return BrushPreviewDescriptor::serverItem(fallback);
+    }
+    return IBrush::getPreviewDescriptor();
+  }
   bool canDraw(const Domain::ChunkedMap &map,
                const Domain::Position &pos) const override;
   [[nodiscard]] bool canUndraw(const Domain::ChunkedMap &map,

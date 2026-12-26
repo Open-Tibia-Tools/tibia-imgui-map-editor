@@ -141,20 +141,10 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
         Core::TileIndicatorType::HouseEntry, fallback_glyph);
   }
 
-  if (mode == BrushPickMode::Door && sel.previewItemId.has_value()) {
-    if (auto itemIcon = resolveItemVisualIcon(
-            *sel.previewItemId, clientData, ctx.sprite_manager,
-            ctx.technical_items, fallback_glyph);
-        itemIcon.hasCustomVisual()) {
-      return itemIcon;
+  auto resolveBrushFallback = [&]() -> std::optional<Utils::MenuVisualIcon> {
+    if (!sel.brush) {
+      return std::nullopt;
     }
-  }
-
-  // For multi-tile/aligned brushes (Doodad, Wall, Border, Carpet, Table,
-  // Ground, Creature) and fallback Door previews, prefer the brush's canonical
-  // tile/palette sprite or unified TileIndicator badge; fall back to
-  // `previewItemId` only when the brush has no texture.
-  if (sel.brush) {
     if (const auto ind = Utils::resolveBrushIndicator(sel.brush, clientData,
                                                       ctx.technical_items);
         ind != Core::TileIndicatorType::None) {
@@ -165,6 +155,30 @@ Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
     if (preview.texture && preview.texture->isValid()) {
       return makeTextureIcon(preview.texture, fallback_glyph);
     }
+    return std::nullopt;
+  };
+
+  if (mode == BrushPickMode::Door) {
+    if (sel.previewItemId.has_value()) {
+      if (auto itemIcon = resolveItemVisualIcon(
+              *sel.previewItemId, clientData, ctx.sprite_manager,
+              ctx.technical_items, fallback_glyph);
+          itemIcon.hasCustomVisual()) {
+        return itemIcon;
+      }
+    }
+    if (auto brushIcon = resolveBrushFallback(); brushIcon.has_value()) {
+      return *brushIcon;
+    }
+    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
+  }
+
+  // For multi-tile/aligned brushes (Doodad, Wall, Border, Carpet, Table,
+  // Ground, Creature), prefer the brush's canonical tile/palette sprite or
+  // unified TileIndicator badge; fall back to `previewItemId` only when the
+  // brush has no texture.
+  if (auto brushIcon = resolveBrushFallback(); brushIcon.has_value()) {
+    return *brushIcon;
   }
 
   if (sel.previewItemId.has_value()) {

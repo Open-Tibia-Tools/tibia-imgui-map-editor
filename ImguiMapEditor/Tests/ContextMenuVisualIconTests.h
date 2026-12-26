@@ -3,6 +3,11 @@
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
+#include "Brushes/Core/IBrush.h"
+#include "Brushes/Data/WallNode.h"
+#include "Brushes/Enums/BrushEnums.h"
+#include "Brushes/Types/DoorBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Core/TileIndicatorTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/History/HistoryManager.h"
@@ -14,6 +19,7 @@
 #include "Services/TechnicalItemRegistry.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Map/MapContextMenu.h"
+#include "UI/Utils/BrushPreviewResolver.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <iostream>
 #include <memory>
@@ -97,6 +103,140 @@ inline void verifySpawnHeadlessRender(
               "MapContextMenu Select Spawn must render purple TileIndicatorType::Spawn badge");
   requireIcon(!sawExternalTexture,
               "MapContextMenu Select Spawn must not bind an external PNG toolbar button texture");
+}
+
+inline void verifyDoorPreviewAndPrecedence(
+    MapEditor::Brushes::BrushController &controller,
+    MapEditor::Brushes::BrushRegistry &registry,
+    MapEditor::Services::ClientDataService &clientData,
+    const MapEditor::UI::MapContextMenu::BrushVisualIconContext &iconCtx) {
+  using MapEditor::Brushes::BrushPickMode;
+  using MapEditor::Brushes::BrushPreviewKind;
+  using MapEditor::Brushes::DoorNode;
+  using MapEditor::Brushes::DoorType;
+  using MapEditor::Brushes::WallAlign;
+  using MapEditor::Brushes::WallBrush;
+  using MapEditor::Core::TileIndicatorType;
+  using MapEditor::Domain::ItemType;
+  using MapEditor::UI::MapContextMenu;
+  using MapEditor::UI::Utils::ResolveBrushDisplayServerId;
+  using MapEditor::UI::Utils::ResolveBrushPreview;
+
+  auto *normalDoor = controller.getNormalDoorBrush();
+  requireIcon(normalDoor != nullptr && normalDoor->getLookId() == 0,
+              "Precondition: built-in Normal Door brush starts with lookId == 0");
+  requireIcon(normalDoor->getFallbackItemId() == 0 &&
+                  normalDoor->getPreviewDescriptor().kind ==
+                      BrushPreviewKind::Symbolic &&
+                  !ResolveBrushDisplayServerId(normalDoor, &clientData)
+                       .has_value(),
+              "Built-in DoorBrush without registered wall doors must report Symbolic");
+
+  const MapContextMenu::BrushCandidate doorCand{
+      .selection = {.brush = normalDoor, .mode = BrushPickMode::Door},
+      .name = "Normal Door"};
+  const auto doorIcon = MapContextMenu::resolveBrushCandidateIcon(
+      doorCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
+  requireIcon(doorIcon.indicator == TileIndicatorType::None &&
+                  doorIcon.textureId == ImTextureID{} &&
+                  !doorIcon.hasCustomVisual() && doorIcon.faGlyph != nullptr &&
+                  std::string_view(doorIcon.faGlyph) == ICON_FA_DOOR_CLOSED,
+              "Select Doorbrush without loaded sprites must fall back to ICON_FA_DOOR_CLOSED, never a toolbar PNG");
+
+  // Register a wall with a Normal door item and verify built-in DoorBrush
+  // resolves BrushPreviewKind::ServerItem matching getFallbackItemId().
+  constexpr uint16_t kDoorServerId = 1210u;
+  ItemType doorItem;
+  doorItem.server_id = kDoorServerId;
+  doorItem.client_id = 1632;
+  clientData.getItemTypes().push_back(doorItem);
+  clientData.rebuildItemIndexes();
+
+  auto wallBrush =
+      std::make_unique<WallBrush>("Test Door Wall", 1025, registry);
+  wallBrush->addWallItem(WallAlign::Horizontal, 1025, 10);
+  DoorNode normalDoorNode;
+  normalDoorNode.type = DoorType::Normal;
+  normalDoorNode.items.push_back(kDoorServerId);
+  wallBrush->addDoorItem(WallAlign::Horizontal, normalDoorNode);
+  registry.addBrush(std::move(wallBrush));
+
+  const uint16_t fallbackId = normalDoor->getFallbackItemId();
+  const auto doorDesc = normalDoor->getPreviewDescriptor();
+  const auto resolvedDisplayId =
+      ResolveBrushDisplayServerId(normalDoor, &clientData);
+  const auto resolvedPreview =
+      ResolveBrushPreview(normalDoor, &clientData, nullptr);
+  requireIcon(fallbackId == kDoorServerId &&
+                  doorDesc.kind == BrushPreviewKind::ServerItem &&
+                  doorDesc.numericId == fallbackId &&
+                  resolvedDisplayId.has_value() &&
+                  *resolvedDisplayId == fallbackId &&
+                  resolvedPreview.fallbackLabel == normalDoor->getName(),
+              "Built-in DoorBrush with registered wall door must report ServerItem matching getFallbackItemId()");
+
+  auto *lockedDoor = controller.getLockedDoorBrush();
+  requireIcon(lockedDoor != nullptr && lockedDoor->getFallbackItemId() == 0 &&
+                  lockedDoor->getPreviewDescriptor().kind ==
+                      BrushPreviewKind::Symbolic,
+              "Built-in DoorBrush for an unregistered DoorType must stay Symbolic");
+
+  const MapContextMenu::BrushCandidate doorWithUnloadedPreview{
+      .selection = {.brush = normalDoor,
+                    .mode = BrushPickMode::Door,
+                    .previewItemId = kDoorServerId},
+      .name = "Normal Door"};
+  const auto unloadedDoorIcon = MapContextMenu::resolveBrushCandidateIcon(
+      doorWithUnloadedPreview, BrushPickMode::Door, ICON_FA_DOOR_CLOSED,
+      iconCtx);
+  requireIcon(!unloadedDoorIcon.hasCustomVisual() &&
+                  unloadedDoorIcon.faGlyph != nullptr &&
+                  std::string_view(unloadedDoorIcon.faGlyph) ==
+                      ICON_FA_DOOR_CLOSED,
+              "Select Doorbrush with previewItemId and no sprites must fall back cleanly to ICON_FA_DOOR_CLOSED");
+
+  // Door candidate with previewItemId must take precedence over brush fallback,
+  // whereas non-Door modes prefer brush fallback over previewItemId.
+  const MapContextMenu::BrushCandidate doorTechPreviewCand{
+      .selection = {.brush = normalDoor,
+                    .mode = BrushPickMode::Door,
+                    .previewItemId = 459u},
+      .name = "Normal Door (preview item)"};
+  const auto doorTechPreviewIcon = MapContextMenu::resolveBrushCandidateIcon(
+      doorTechPreviewCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
+  requireIcon(doorTechPreviewIcon.indicator ==
+                  TileIndicatorType::TechInvisibleStair &&
+                  doorTechPreviewIcon.textureId == ImTextureID{} &&
+                  doorTechPreviewIcon.faGlyph != nullptr &&
+                  std::string_view(doorTechPreviewIcon.faGlyph) ==
+                      ICON_FA_DOOR_CLOSED,
+              "Door candidate with previewItemId must resolve previewItemId visual");
+
+  const MapContextMenu::BrushCandidate fallbackOnlyCand{
+      .selection = {.brush = controller.getOptionalBorderBrush(),
+                    .mode = BrushPickMode::Door},
+      .name = "Door fallback probe"};
+  const auto fallbackOnlyIcon = MapContextMenu::resolveBrushCandidateIcon(
+      fallbackOnlyCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
+  requireIcon(fallbackOnlyIcon.indicator == TileIndicatorType::OptionalBorder,
+              "Precondition: Door mode uses brush fallback when previewItemId is absent");
+
+  const MapContextMenu::BrushCandidate precedenceProbeCand{
+      .selection = {.brush = controller.getOptionalBorderBrush(),
+                    .mode = BrushPickMode::Door,
+                    .previewItemId = 459u},
+      .name = "Door precedence probe"};
+  const auto doorPrecedenceIcon = MapContextMenu::resolveBrushCandidateIcon(
+      precedenceProbeCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
+  requireIcon(doorPrecedenceIcon.indicator ==
+                  TileIndicatorType::TechInvisibleStair,
+              "Door candidate previewItemId must take precedence over brush fallback");
+
+  const auto groundPrecedenceIcon = MapContextMenu::resolveBrushCandidateIcon(
+      precedenceProbeCand, BrushPickMode::Ground, ICON_FA_LAYER_GROUP, iconCtx);
+  requireIcon(groundPrecedenceIcon.indicator ==
+                  TileIndicatorType::OptionalBorder,
+              "Non-Door candidate must still prefer brush fallback over previewItemId");
 }
 
 inline void runAll() {
@@ -225,17 +365,7 @@ inline void runAll() {
                   techRawIcon.textureId == ImTextureID{},
               "Select RAW on technical item 459 must resolve to TechInvisibleStair badge");
 
-  const MapContextMenu::BrushCandidate doorCand{
-      .selection = {.brush = controller.getNormalDoorBrush(),
-                    .mode = BrushPickMode::Door},
-      .name = "Normal Door"};
-  const auto doorIcon = MapContextMenu::resolveBrushCandidateIcon(
-      doorCand, BrushPickMode::Door, ICON_FA_DOOR_CLOSED, iconCtx);
-  requireIcon(doorIcon.indicator == TileIndicatorType::None &&
-                  doorIcon.textureId == ImTextureID{} &&
-                  !doorIcon.hasCustomVisual() && doorIcon.faGlyph != nullptr,
-              "Select Doorbrush without loaded sprites must fall back to glyph, never a toolbar PNG");
-
+  verifyDoorPreviewAndPrecedence(controller, registry, clientData, iconCtx);
   verifySpawnHeadlessRender(session, spawnPos, spawnCand, techItems, registry);
   std::cout << "[PASS] ContextMenuVisualIconTests\n";
 }
