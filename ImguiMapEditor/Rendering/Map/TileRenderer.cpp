@@ -406,6 +406,10 @@ bool TileRenderer::canParallelPrewarm() const {
   return !(sec && sec->isActive());
 }
 
+uint64_t TileRenderer::getCatalogEpoch() const noexcept {
+  return client_data_ ? client_data_->getCatalogEpoch() : 0u;
+}
+
 TileRenderer TileRenderer::createWorkerClone() const {
   TileRenderer worker(sprite_batch_, sprite_manager_, client_data_,
                       view_settings_);

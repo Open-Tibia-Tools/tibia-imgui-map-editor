@@ -133,6 +133,13 @@ bool AtlasManager::hasSprite(uint32_t sprite_id) const {
   return getRegion(sprite_id) != nullptr;
 }
 
+void AtlasManager::evictSprite(uint32_t sprite_id) {
+  if (sprite_id < direct_lookup_.size()) {
+    direct_lookup_[sprite_id] = nullptr;
+  }
+  sprite_regions_.erase(sprite_id);
+}
+
 void AtlasManager::bind(uint32_t slot) const { atlas_.bind(slot); }
 
 size_t AtlasManager::getLayerCount() const {

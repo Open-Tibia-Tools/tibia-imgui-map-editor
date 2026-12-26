@@ -199,6 +199,19 @@ void PaletteWindowManager::persistSettings() const {
   }
 }
 
+void PaletteWindowManager::refreshAfterCatalogMutation() {
+  if (sessionUnbound_) {
+    return;
+  }
+  rebuildCrossPaletteIndex();
+  const auto hc = buildHardcodedContext();
+  for (auto &window : windows_) {
+    window->setCrossPaletteBrushes(crossPaletteBrushes_, crossPaletteVersion_);
+    window->setHardcodedContext(hc);
+    window->refreshDynamicTilesetList();
+  }
+}
+
 void PaletteWindowManager::unbindSession() {
   map_ = nullptr;
   history_ = nullptr;

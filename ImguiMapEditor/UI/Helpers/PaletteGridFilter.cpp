@@ -4,6 +4,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/RawBrush.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
@@ -283,6 +284,11 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
     }
     meta.displayName = formatRawDisplayName(itemId, itemType);
   } else if (type == Brushes::BrushType::Creature) {
+    const auto *creatureBrush =
+        Brushes::asBrush<Brushes::CreatureBrush>(brush);
+    if (creatureBrush) {
+      meta.typeLabel = creatureBrush->isNpc() ? "NPC" : "Monster";
+    }
     const auto preview = brush->getPreviewDescriptor();
     meta.sortId = preview.outfit.lookType != 0
                       ? static_cast<uint32_t>(preview.outfit.lookType)
@@ -357,6 +363,9 @@ resolveBrushDisplayMeta(const Brushes::IBrush *brush,
   meta.searchBlobLower = MapEditor::Utils::toLowerAscii(meta.displayName);
   meta.searchBlobLower.push_back(' ');
   meta.searchBlobLower += MapEditor::Utils::toLowerAscii(meta.typeLabel);
+  if (type == Brushes::BrushType::Creature) {
+    meta.searchBlobLower += " creature";
+  }
 
   return meta;
 }

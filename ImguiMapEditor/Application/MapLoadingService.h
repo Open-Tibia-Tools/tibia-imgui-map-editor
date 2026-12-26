@@ -187,11 +187,14 @@ private:
                                  const std::filesystem::path &data_root);
 
   void syncBrushAndCreatureBindings();
+  void syncCreatureBrushesAndTilesets(
+      const Services::ClientDataService &client_data);
 
   MapLoadingResult loadSecMapCore(const std::filesystem::path &directory,
                                   Services::ClientDataService &client_data);
 
-  bool tryLoadCreatures(const std::filesystem::path &map_dir,
+  bool tryLoadCreatures(Services::ClientDataService &client_data,
+                        const std::filesystem::path &map_dir,
                         const std::filesystem::path &client_path,
                         const std::filesystem::path &version_data_path);
   bool tryLoadItems(const std::filesystem::path &map_dir,

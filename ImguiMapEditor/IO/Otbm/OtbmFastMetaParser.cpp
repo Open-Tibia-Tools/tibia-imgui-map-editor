@@ -127,7 +127,7 @@ bool parseWaypointsNode(const uint8_t *&cur, const uint8_t *end,
   return true;
 }
 
-bool parseMapDataAttributes(FastPayload &map_data, uint32_t /*version*/,
+bool parseMapDataAttributes(FastPayload &map_data, uint32_t version,
                             Domain::ChunkedMap &map, OtbmReadResult &result) {
   auto readSidecar = [&](const char *label, std::string &res_field,
                          std::string &ver_field, auto &&map_setter) -> bool {
@@ -160,6 +160,16 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t /*version*/,
       map.addDescription(desc);
       result.version.descriptions.push_back(desc);
       result.version.description = std::move(desc);
+      break;
+    }
+    case OtbmAttribute::ExtFile: {
+      std::string ext_file;
+      if (!map_data.readString(ext_file)) {
+        result.error = "Truncated OTBM_ATTR_EXT_FILE string";
+        return false;
+      }
+      appendOtbmWarning(result.warnings,
+                        "Ignoring legacy OTBM_ATTR_EXT_FILE '" + ext_file + "'");
       break;
     }
     case OtbmAttribute::ExtSpawnFile: {
@@ -203,8 +213,13 @@ bool parseMapDataAttributes(FastPayload &map_data, uint32_t /*version*/,
       break;
     }
   }
+  const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
+  const bool monster_named_spawn =
+      Utils::endsWithInsensitive(result.spawn_file, "-monster.xml") ||
+      Utils::endsWithInsensitive(result.spawn_file, "-monsters.xml");
   if (result.monster_file.empty() && !result.spawn_file.empty() &&
-      result.version.has_ext_spawn_npc_file) {
+      (result.version.has_ext_spawn_npc_file ||
+       (is_v5 && monster_named_spawn))) {
     map.setMonsterFile(result.spawn_file);
     result.monster_file = result.spawn_file;
     result.version.monster_file = result.spawn_file;

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Domain/Position.h"
+#include "Services/CreatureImportService.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -10,6 +12,10 @@ namespace MapEditor {
 
 namespace AppLogic {
 class MapTabManager;
+}
+
+namespace Brushes {
+class BrushRegistry;
 }
 
 namespace Domain {
@@ -25,6 +31,7 @@ class RenderingManager;
 
 namespace Services {
 class ClientDataService;
+class TilesetService;
 namespace Selection {
 class SelectionService;
 }
@@ -33,8 +40,9 @@ class SelectionService;
 namespace Presentation {
 
 /**
- * Handles ImportMonstersDialog result processing and spawns XML import execution.
- * Core import logic is exposed via importSpawns() for headless testing.
+ * Handles ImportMonstersDialog result processing for both OT/RME monster/NPC
+ * definition XML import and map spawns XML import.
+ * Core import logic is exposed via static headless entry points for testing.
  */
 class ImportMonstersController {
 public:
@@ -43,6 +51,9 @@ public:
     Services::ClientDataService *client_data = nullptr;
     Rendering::RenderingManager *rendering_manager = nullptr;
     UI::ImportMonstersDialog *dialog = nullptr;
+    Brushes::BrushRegistry *brush_registry = nullptr;
+    Services::TilesetService *tileset_service = nullptr;
+    std::function<void()> on_catalog_mutated{};
   };
 
   struct ImportResult {
@@ -61,6 +72,15 @@ public:
       return !affected_positions.empty();
     }
   };
+
+  /**
+   * Wire brush/tileset registries and palette-refresh callback for OT/RME
+   * creature definition import (optional; may also be supplied in Context).
+   */
+  void setDefinitionImportServices(
+      Brushes::BrushRegistry *brush_registry,
+      Services::TilesetService *tileset_service,
+      std::function<void()> on_catalog_mutated = {});
 
   /**
    * Execute spawns XML import into `map` inside a single HistoryManager
@@ -84,16 +104,34 @@ public:
       UI::ImportMonstersDialog::MergeMode mode);
 
   /**
-   * Format a structured, ASCII-safe toast summary message for `result`.
+   * Format a structured, ASCII-safe toast summary message for spawn import.
    */
   [[nodiscard]] static std::string
   formatSummaryMessage(const ImportResult &result,
                        UI::ImportMonstersDialog::MergeMode mode);
 
   /**
+   * Format a structured, ASCII-safe toast summary message for definition import.
+   */
+  [[nodiscard]] static std::string
+  formatDefinitionSummaryMessage(const Services::CreatureImportResult &result);
+
+  /**
    * Render ImportMonstersDialog and execute import when confirmed.
    */
   void processResult(const Context &ctx);
+
+private:
+  void processDefinitionImport(
+      const Context &ctx,
+      const UI::ImportMonstersDialog::ImportOptions &options);
+  void processSpawnImport(
+      const Context &ctx,
+      const UI::ImportMonstersDialog::ImportOptions &options);
+
+  Brushes::BrushRegistry *brush_registry_ = nullptr;
+  Services::TilesetService *tileset_service_ = nullptr;
+  std::function<void()> on_catalog_mutated_;
 };
 
 } // namespace Presentation

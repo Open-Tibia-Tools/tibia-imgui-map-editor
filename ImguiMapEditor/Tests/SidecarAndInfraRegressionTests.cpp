@@ -609,10 +609,10 @@ void testCreatureRendererAndGeometryKindStrictParity() {
           "SpriteGeometry must resolve NPC 'Armenius' to sprite 1280");
 
   Domain::Creature mismatchedNpc("OnlyMonster", 60, 2, true);
-  require(!Rendering::computeCreaturePartRects(mismatchedNpc, params,
-                                               &clientData, defaultDims, parts) &&
-              parts.empty(),
-          "SpriteGeometry must not resolve Monster-only creature when is_npc=true");
+  require(Rendering::computeCreaturePartRects(mismatchedNpc, params,
+                                              &clientData, defaultDims, parts) &&
+              parts.size() == 1u && parts[0].spriteId == 1280u,
+          "SpriteGeometry must fall back to default outfit 128 (not Monster-only 151) when is_npc=true");
 
   Domain::Creature mountedCreature("Mounted", 60, 2, false);
   mountedCreature.outfit.lookType = 128;

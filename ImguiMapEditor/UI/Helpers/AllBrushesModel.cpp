@@ -3,6 +3,7 @@
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
 #include "Brushes/Types/BorderBrush.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "Brushes/Types/DoodadBrush.h"
 #include "Brushes/Types/GroundBrush.h"
 #include "Utils/AsciiStringUtils.h"
@@ -18,17 +19,19 @@ namespace {
 struct BucketSpec {
   Brushes::BrushType type;
   const char *displayName;
+  bool creatureNpcOnly = false;
 };
 
-constexpr std::array<BucketSpec, 8> kXmlBucketSpecs{{
-    {Brushes::BrushType::Ground, "Ground"},
-    {Brushes::BrushType::Wall, "Wall"},
-    {Brushes::BrushType::WallDecoration, "Wall Decoration"},
-    {Brushes::BrushType::Doodad, "Doodad"},
-    {Brushes::BrushType::Table, "Table"},
-    {Brushes::BrushType::Carpet, "Carpet"},
-    {Brushes::BrushType::Border, "Borders"},
-    {Brushes::BrushType::Creature, "Creature"},
+constexpr std::array<BucketSpec, 9> kXmlBucketSpecs{{
+    {Brushes::BrushType::Ground, "Ground", false},
+    {Brushes::BrushType::Wall, "Wall", false},
+    {Brushes::BrushType::WallDecoration, "Wall Decoration", false},
+    {Brushes::BrushType::Doodad, "Doodad", false},
+    {Brushes::BrushType::Table, "Table", false},
+    {Brushes::BrushType::Carpet, "Carpet", false},
+    {Brushes::BrushType::Border, "Borders", false},
+    {Brushes::BrushType::Creature, "Monsters", false},
+    {Brushes::BrushType::Creature, "NPCs", true},
 }};
 
 int bucketIndexForType(Brushes::BrushType type) noexcept {
@@ -38,6 +41,25 @@ int bucketIndexForType(Brushes::BrushType type) noexcept {
     }
   }
   return -1;
+}
+
+int bucketIndexForBrush(const Brushes::IBrush *brush) noexcept {
+  if (!brush) {
+    return -1;
+  }
+  const Brushes::BrushType type = brush->getType();
+  if (type == Brushes::BrushType::Creature) {
+    const auto *cb = Brushes::asBrush<Brushes::CreatureBrush>(brush);
+    const bool isNpc = (cb != nullptr && cb->isNpc());
+    for (size_t i = 0; i < kXmlBucketSpecs.size(); ++i) {
+      if (kXmlBucketSpecs[i].type == Brushes::BrushType::Creature &&
+          kXmlBucketSpecs[i].creatureNpcOnly == isNpc) {
+        return static_cast<int>(i);
+      }
+    }
+    return -1;
+  }
+  return bucketIndexForType(type);
 }
 
 bool compareBrushNamesAsc(const Brushes::IBrush *a,
@@ -124,7 +146,7 @@ AllBrushesCatalog buildAllBrushesCatalog(
     if (!isUsableXmlBrush(brush)) {
       continue;
     }
-    const int idx = bucketIndexForType(brush->getType());
+    const int idx = bucketIndexForBrush(brush);
     if (idx >= 0) {
       grouped[static_cast<size_t>(idx)].push_back(brush);
     }

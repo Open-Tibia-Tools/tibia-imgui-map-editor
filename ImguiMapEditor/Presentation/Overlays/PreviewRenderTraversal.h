@@ -54,21 +54,13 @@ resolvePreviewCreatureOutfit(const Services::Preview::PreviewTileData &tile,
   if (!tile.creature_name.has_value()) {
     return nullptr;
   }
-  if (tile.creature_outfit.has_value() &&
-      (tile.creature_outfit->lookType > 0 ||
-       tile.creature_outfit->lookItem > 0)) {
-    return &*tile.creature_outfit;
+  const Domain::Outfit *inst =
+      tile.creature_outfit.has_value() ? &*tile.creature_outfit : nullptr;
+  if (clientData) {
+    return clientData->resolveCreatureDisplayOutfitPtr(
+        inst, *tile.creature_name, tile.creature_is_npc);
   }
-  if (!clientData) {
-    return nullptr;
-  }
-  const Domain::CreatureType *creatureType = clientData->getCreatureType(
-      *tile.creature_name, tile.creature_is_npc);
-  if (creatureType && (creatureType->outfit.lookType > 0 ||
-                       creatureType->outfit.lookItem > 0)) {
-    return &creatureType->outfit;
-  }
-  return nullptr;
+  return (inst && Domain::hasAppearance(*inst)) ? inst : nullptr;
 }
 
 /**

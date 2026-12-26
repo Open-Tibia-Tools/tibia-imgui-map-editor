@@ -71,6 +71,15 @@ struct ParsedSpawnHeader {
     return std::nullopt;
 }
 
+[[nodiscard]] bool hasElementChild(const pugi::xml_node& node) noexcept {
+    for (const pugi::xml_node child : node.children()) {
+        if (child.type() == pugi::node_element) {
+            return true;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] std::optional<ParsedSpawnHeader> parseSpawnHeader(const pugi::xml_node& spawnNode,
                                                                 std::string_view pathUtf8) {
     const auto parsedCx = parseXmlInt64(spawnNode.attribute("centerx"));
@@ -91,20 +100,41 @@ struct ParsedSpawnHeader {
     const int32_t centerY = static_cast<int32_t>(*parsedCy);
     const int16_t centerZ = static_cast<int16_t>(*parsedCz);
 
-    const auto parsedRadius = parseXmlInt64(spawnNode.attribute("radius"));
-    if (!parsedRadius || *parsedRadius < 1) {
-        spdlog::warn("SpawnXmlReader: Invalid spawn radius ('{}') at {},{},{} in '{}', skipping",
-                     spawnNode.attribute("radius").value(), centerX, centerY, centerZ, pathUtf8);
-        return std::nullopt;
-    }
-
+    const auto radiusAttr = spawnNode.attribute("radius");
+    const bool hasChildren = hasElementChild(spawnNode);
     int32_t radius = 1;
-    if (*parsedRadius > Config::Spawn::MAX_RADIUS) {
-        spdlog::warn("SpawnXmlReader: Clamping spawn radius ({}) to {} at {},{},{} in '{}'",
-                     *parsedRadius, Config::Spawn::MAX_RADIUS, centerX, centerY, centerZ, pathUtf8);
-        radius = Config::Spawn::MAX_RADIUS;
+    if (!radiusAttr) {
+        if (!hasChildren) {
+            spdlog::warn("SpawnXmlReader: Missing spawn radius on empty spawn at {},{},{} in '{}', skipping",
+                         centerX, centerY, centerZ, pathUtf8);
+            return std::nullopt;
+        }
+        spdlog::warn("SpawnXmlReader: Missing spawn radius at {},{},{} in '{}' - clamping to 1",
+                     centerX, centerY, centerZ, pathUtf8);
+        radius = 1;
     } else {
-        radius = static_cast<int32_t>(*parsedRadius);
+        const auto parsedRadius = parseXmlInt64(radiusAttr);
+        if (!parsedRadius || *parsedRadius < 0) {
+            spdlog::warn("SpawnXmlReader: Invalid spawn radius ('{}') at {},{},{} in '{}', skipping",
+                         radiusAttr.value(), centerX, centerY, centerZ, pathUtf8);
+            return std::nullopt;
+        }
+        if (*parsedRadius == 0) {
+            if (!hasChildren) {
+                spdlog::warn("SpawnXmlReader: Zero spawn radius on empty spawn at {},{},{} in '{}', skipping",
+                             centerX, centerY, centerZ, pathUtf8);
+                return std::nullopt;
+            }
+            spdlog::warn("SpawnXmlReader: Clamping spawn radius (0) to 1 at {},{},{} in '{}'",
+                         centerX, centerY, centerZ, pathUtf8);
+            radius = 1;
+        } else if (*parsedRadius > Config::Spawn::MAX_RADIUS) {
+            spdlog::warn("SpawnXmlReader: Clamping spawn radius ({}) to {} at {},{},{} in '{}'",
+                         *parsedRadius, Config::Spawn::MAX_RADIUS, centerX, centerY, centerZ, pathUtf8);
+            radius = Config::Spawn::MAX_RADIUS;
+        } else {
+            radius = static_cast<int32_t>(*parsedRadius);
+        }
     }
 
     return ParsedSpawnHeader{Domain::Position(centerX, centerY, centerZ), radius};
@@ -417,9 +447,21 @@ ParsedSpawnFile SpawnXmlReader::parseFile(const std::filesystem::path& path,
 
     const std::string pathUtf8 = Utils::fromUtf8Path(path);
     for (const pugi::xml_node spawnNode : matchedRoot->node.children()) {
-        if (spawnNode.type() != pugi::node_element ||
-            !Utils::equalsIgnoreCaseAscii(spawnNode.name(), matchedRoot->spawn_tag)) {
+        if (spawnNode.type() != pugi::node_element) {
             continue;
+        }
+        const std::string_view childTag = spawnNode.name();
+        const bool matchesExpected =
+            Utils::equalsIgnoreCaseAscii(childTag, matchedRoot->spawn_tag);
+        const bool isHybridSpawnTag =
+            !matchesExpected && matchedRoot->format != RootFormat::Spawns &&
+            Utils::equalsIgnoreCaseAscii(childTag, "spawn");
+        if (!matchesExpected && !isHybridSpawnTag) {
+            continue;
+        }
+        if (isHybridSpawnTag) {
+            spdlog::debug("SpawnXmlReader: Accepting hybrid <{}> spawn container inside <{}> in '{}'",
+                          childTag, matchedRoot->node.name(), pathUtf8);
         }
         const auto header = parseSpawnHeader(spawnNode, pathUtf8);
         if (!header) {

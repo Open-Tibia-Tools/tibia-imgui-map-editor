@@ -35,12 +35,8 @@ std::string readXmlRootName(const std::filesystem::path &path) {
 
 Domain::SpawnStorageMode
 MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
-  if (input.has_ext_spawn_npc_file || !input.header_npc_file.empty() ||
-      !input.header_monster_file.empty()) {
-    // Watch out for OTBM V5 headers that merely mirrored spawn_file into monster_file.
-    if (input.has_ext_spawn_npc_file || !input.header_npc_file.empty()) {
-      return Domain::SpawnStorageMode::SplitMonsterNpc;
-    }
+  if (input.has_ext_spawn_npc_file || !input.header_npc_file.empty()) {
+    return Domain::SpawnStorageMode::SplitMonsterNpc;
   }
 
   const std::string root_lower = Utils::toLowerAscii(input.detected_xml_root);
@@ -52,27 +48,41 @@ MapFormatDetector::detectSpawnMode(const SpawnProbeInput &input) {
   const std::string stem =
       input.stem.empty() ? fromUtf8Path(input.otbm_path.stem()) : input.stem;
 
+  std::string header_spawn_xml_root;
   if (!input.header_spawn_file.empty() &&
       isSafeSidecarPath(input.header_spawn_file)) {
     if (Utils::endsWithInsensitive(input.header_spawn_file, "-monster.xml") ||
-        Utils::endsWithInsensitive(input.header_spawn_file, "-npc.xml")) {
+        Utils::endsWithInsensitive(input.header_spawn_file, "-monsters.xml") ||
+        Utils::endsWithInsensitive(input.header_spawn_file, "-npc.xml") ||
+        Utils::endsWithInsensitive(input.header_spawn_file, "-npcs.xml") ||
+        Utils::endsWithInsensitive(input.header_spawn_file, "-spawn-npc.xml")) {
       return Domain::SpawnStorageMode::SplitMonsterNpc;
     }
-    const std::string xml_root =
+    header_spawn_xml_root =
         readXmlRootName(dir / toUtf8Path(input.header_spawn_file));
-    if (xml_root == "monsters" || xml_root == "npcs") {
+    if (header_spawn_xml_root == "monsters" ||
+        header_spawn_xml_root == "npcs") {
       return Domain::SpawnStorageMode::SplitMonsterNpc;
-    }
-    if (xml_root == "spawns") {
-      return Domain::SpawnStorageMode::Unified;
     }
   }
 
+  // Probe disk for split NPC/monster sidecars BEFORE returning Unified on
+  // <spawns>, so hybrid maps with -spawn.xml + -npc.xml (without header attr 23)
+  // never silently drop NPCs while preserving S3 V5+Unified (no -npc.xml on disk).
   if (!stem.empty() && !dir.empty()) {
-    if (isRegularFile(dir / toUtf8Path(stem + "-monster.xml")) ||
-        isRegularFile(dir / toUtf8Path(stem + "-npc.xml"))) {
-      return Domain::SpawnStorageMode::SplitMonsterNpc;
+    for (const auto &suffix : {"-npc.xml", "-npcs.xml", "-spawn-npc.xml",
+                               "-monster.xml", "-monsters.xml"}) {
+      if (isRegularFile(dir / toUtf8Path(stem + suffix))) {
+        return Domain::SpawnStorageMode::SplitMonsterNpc;
+      }
     }
+  }
+
+  if (header_spawn_xml_root == "spawns") {
+    return Domain::SpawnStorageMode::Unified;
+  }
+
+  if (!stem.empty() && !dir.empty()) {
     if (isRegularFile(dir / toUtf8Path(stem + "-spawn.xml")) ||
         isRegularFile(dir / toUtf8Path(stem + "-spawns.xml"))) {
       return Domain::SpawnStorageMode::Unified;

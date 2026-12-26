@@ -195,16 +195,28 @@ std::filesystem::path ClientVersion::resolveDataPath(
   const std::filesystem::path base =
       data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
 
-  if (std::filesystem::exists(base / data_directory_, ec)) {
-    return base / data_directory_;
+  const std::filesystem::path dir_path = Utils::toUtf8Path(data_directory_);
+  if (std::filesystem::exists(base / dir_path, ec) && !ec) {
+    return base / dir_path;
   }
-  const std::filesystem::path dir_path(data_directory_);
+  ec.clear();
   if (dir_path.has_parent_path() && dir_path.parent_path().filename() == "data") {
     const auto stripped = base / dir_path.filename();
-    if (std::filesystem::exists(stripped, ec)) return stripped;
+    if (std::filesystem::exists(stripped, ec) && !ec) return stripped;
+    ec.clear();
   }
-  if (dir_path.is_absolute() && std::filesystem::exists(dir_path, ec)) {
+  if (dir_path.is_absolute() && std::filesystem::exists(dir_path, ec) && !ec) {
     return dir_path;
+  }
+  ec.clear();
+  if (data_source_ == ItemDataSource::Protobuf) {
+    if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
+      return base / "1525-CrystalServer";
+    }
+    ec.clear();
+    if (std::filesystem::is_directory(base / "1330", ec) && !ec) {
+      return base / "1330";
+    }
   }
   return {};
 }
@@ -214,9 +226,44 @@ void ClientVersion::autoDetectDataDirectory(const std::filesystem::path &data_ro
   std::error_code ec;
   const std::filesystem::path base =
       data_root.empty() ? (std::filesystem::current_path(ec) / "data") : data_root;
+
+  if (data_source_ == ItemDataSource::Protobuf && version_ >= 1330u) {
+    if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
+      data_directory_ = "1525-CrystalServer";
+      return;
+    }
+    ec.clear();
+  }
+
   const std::string ver_str = std::to_string(version_);
-  if (std::filesystem::exists(base / ver_str, ec)) {
+  if (std::filesystem::is_directory(base / ver_str, ec) && !ec) {
     data_directory_ = ver_str;
+    return;
+  }
+  ec.clear();
+
+  if (data_source_ == ItemDataSource::Protobuf) {
+    const std::string prefix = ver_str + "-";
+    if (std::filesystem::is_directory(base, ec) && !ec) {
+      for (const auto &entry : std::filesystem::directory_iterator(base, ec)) {
+        if (entry.is_directory(ec)) {
+          const std::string name = Utils::fromUtf8Path(entry.path().filename());
+          if (Utils::startsWithInsensitive(name, prefix)) {
+            data_directory_ = name;
+            return;
+          }
+        }
+      }
+    }
+    ec.clear();
+    if (std::filesystem::is_directory(base / "1525-CrystalServer", ec) && !ec) {
+      data_directory_ = "1525-CrystalServer";
+      return;
+    }
+    ec.clear();
+    if (std::filesystem::is_directory(base / "1330", ec) && !ec) {
+      data_directory_ = "1330";
+    }
   }
 }
 

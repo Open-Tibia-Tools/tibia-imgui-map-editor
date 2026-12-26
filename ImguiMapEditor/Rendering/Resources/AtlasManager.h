@@ -44,6 +44,7 @@ public:
   }
 
   bool hasSprite(uint32_t sprite_id) const;
+  void evictSprite(uint32_t sprite_id);
 
   void bind(uint32_t slot = 0) const;
 

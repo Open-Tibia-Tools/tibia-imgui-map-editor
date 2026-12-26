@@ -244,6 +244,7 @@ set(IO_SOURCES
     IO/Otbm/OtbmWriterEntry.cpp
     IO/Otbm/OtbmIdConverter.cpp
     IO/CreatureXmlReader.cpp
+    IO/OtCreatureXmlReader.cpp
     IO/MountXmlReader.cpp
     IO/ItemXmlReader.cpp
     IO/TilesetXmlReader.cpp
@@ -310,6 +311,7 @@ set(SERVICES_SOURCES
     Services/AsyncClientDetector.cpp
     Services/ClientDataService.cpp
     Services/ClientDataServiceCreatures.cpp
+    Services/CreatureImportService.cpp
     Services/ClientDataServiceProtobuf.cpp
     Services/ItemDefinitionResolver.cpp
     Services/ItemFactory.cpp
@@ -893,6 +895,7 @@ add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core b
 add_tme_test(EntityPropertyAndDialogTests Tests/EntityPropertyAndDialogTests.cpp LABELS core services ui)
 add_tme_test(PropertyPanelRendererTests Tests/PropertyPanelRendererTests.cpp LABELS core services ui)
 add_tme_test(ImportMonstersTests Tests/ImportMonstersTests.cpp LABELS core io ui)
+add_tme_test(CanaryNpcParityTests Tests/CanaryNpcParityTests.cpp SOURCE_DIR_MACRO CANARY_NPC_PARITY_SOURCE_DIR LABELS core io services ui)
 add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
 add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests.cpp LABELS core brush io services rendering)
 add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)

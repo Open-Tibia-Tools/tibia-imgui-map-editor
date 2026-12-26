@@ -1,5 +1,7 @@
 #include "BrushPreviewResolver.h"
 
+#include "Brushes/Core/BrushCast.h"
+#include "Brushes/Types/CreatureBrush.h"
 #include "PreviewUtils.h"
 #include "Rendering/Animation/ItemAnimation.h"
 #include <optional>
@@ -194,13 +196,18 @@ ResolvedBrushPreview ResolveBrushPreview(const Brushes::IBrush *brush,
   }
   case Brushes::BrushPreviewKind::Creature: {
     if (clientData && spriteManager) {
+      const auto *cb = Brushes::asBrush<Brushes::CreatureBrush>(brush);
+      const bool isNpc = cb && cb->isNpc();
+      const Domain::Outfit resolvedOutfit =
+          clientData->resolveCreatureDisplayOutfit(preview.outfit,
+                                                   brush->getName(), isNpc);
       auto creaturePreview = GetCreaturePreview(
-          *clientData, *spriteManager, preview.outfit,
+          *clientData, *spriteManager, resolvedOutfit,
           {.animate = animate, .elapsed_ms = elapsed_ms});
       if (creaturePreview.texture) {
         return {.texture = creaturePreview.texture,
                 .isCreature = true,
-                .previewId = static_cast<uint32_t>(preview.outfit.lookType),
+                .previewId = static_cast<uint32_t>(resolvedOutfit.lookType),
                 .fallbackLabel = fallbackLabelForBrush(*brush)};
       }
     }

@@ -19,26 +19,38 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
     return result;
   }
 
-  const bool rootDefaultNpc = (std::string_view(rootNode.name()) == "npcs");
+  const bool rootDefaultNpc =
+      Utils::equalsIgnoreCaseAscii(rootNode.name(), "npcs");
 
-  for (pugi::xml_node child : rootNode) {
+  for (pugi::xml_node child : rootNode.children()) {
+    if (child.type() != pugi::node_element) {
+      continue;
+    }
     const std::string_view nodeName = child.name();
 
-    if (nodeName == "monsters") {
-      for (pugi::xml_node monsterNode : child.children("monster")) {
+    if (Utils::equalsIgnoreCaseAscii(nodeName, "monsters")) {
+      for (pugi::xml_node monsterNode : child.children()) {
+        if (monsterNode.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(monsterNode.name(), "monster")) {
+          continue;
+        }
         auto creature = parseCreatureNode(monsterNode, false, result.warnings);
         if (creature) {
           result.creatures.push_back(std::move(creature));
         }
       }
-    } else if (nodeName == "npcs") {
-      for (pugi::xml_node npcNode : child.children("npc")) {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "npcs")) {
+      for (pugi::xml_node npcNode : child.children()) {
+        if (npcNode.type() != pugi::node_element ||
+            !Utils::equalsIgnoreCaseAscii(npcNode.name(), "npc")) {
+          continue;
+        }
         auto creature = parseCreatureNode(npcNode, true, result.warnings);
         if (creature) {
           result.creatures.push_back(std::move(creature));
         }
       }
-    } else if (nodeName == "creature") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "creature")) {
       bool isNpc = rootDefaultNpc;
       if (auto typeAttr = Detail::findOutfitAttrIgnoreCase(child, "type")) {
         isNpc = Utils::equalsIgnoreCaseAscii(typeAttr.as_string(), "npc");
@@ -47,12 +59,12 @@ CreatureXmlResult CreatureXmlReader::read(const std::filesystem::path &path) {
       if (creature) {
         result.creatures.push_back(std::move(creature));
       }
-    } else if (nodeName == "npc") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "npc")) {
       auto creature = parseCreatureNode(child, true, result.warnings);
       if (creature) {
         result.creatures.push_back(std::move(creature));
       }
-    } else if (nodeName == "monster") {
+    } else if (Utils::equalsIgnoreCaseAscii(nodeName, "monster")) {
       auto creature = parseCreatureNode(child, false, result.warnings);
       if (creature) {
         result.creatures.push_back(std::move(creature));

@@ -159,7 +159,8 @@ ChunkRenderingStrategy::ChunkRenderingStrategy(TileRenderer &tile_renderer,
 ChunkRenderingStrategy::~ChunkRenderingStrategy() = default;
 
 uint64_t ChunkRenderingStrategy::computeViewKey(
-    const Services::ViewSettings &s, bool secondary_active) noexcept {
+    const Services::ViewSettings &s, bool secondary_active,
+    uint64_t catalog_epoch) noexcept {
   uint64_t key = 0;
   key |= (static_cast<uint64_t>(s.ghost_items) << 0);
   key |= (static_cast<uint64_t>(s.show_creatures) << 1);
@@ -173,6 +174,7 @@ uint64_t ChunkRenderingStrategy::computeViewKey(
   key |= (static_cast<uint64_t>(s.animate_items) << 10);
   key |= (static_cast<uint64_t>(s.animate_creatures) << 11);
   key |= (static_cast<uint64_t>(s.show_as_minimap) << 12);
+  key |= ((catalog_epoch & 0xFFFFFFFFFFFFULL) << 16);
   return key;
 }
 

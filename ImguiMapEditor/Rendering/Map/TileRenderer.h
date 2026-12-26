@@ -172,6 +172,7 @@ public:
   bool hasSelectionOverlap(int32_t chunk_wx, int32_t chunk_wy,
                            int floor_z) const;
   bool canParallelPrewarm() const;
+  [[nodiscard]] uint64_t getCatalogEpoch() const noexcept;
   TileRenderer createWorkerClone() const;
 
   /**

@@ -86,6 +86,7 @@ public:
   void setInvalidateMapRenderCallback(std::function<void()> cb);
   void setNotifyCallback(std::function<void(int, const std::string &)> cb);
   void persistSettings() const;
+  void refreshAfterCatalogMutation();
   void unbindSession();
 
   uint32_t createNewPaletteWindow(std::string_view initialPalette = "");

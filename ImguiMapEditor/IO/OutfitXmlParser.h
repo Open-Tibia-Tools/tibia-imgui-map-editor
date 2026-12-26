@@ -115,9 +115,23 @@ parseOutfitXml(const pugi::xml_node &node,
     Detail::parseOutfitU16Field(node, spec.primary, outfit.*(spec.member), ctx,
                                 warnings_out, spec.alias);
   }
+  if (outfit.lookItem == 0) {
+    if (Detail::findOutfitAttrIgnoreCase(node, "looktypeex", "lookex")) {
+      Detail::parseOutfitU16Field(node, "looktypeex", outfit.lookItem, ctx,
+                                  warnings_out, "lookex");
+    }
+  }
 
   if (options.parse_child_look_node) {
-    if (const pugi::xml_node lookNode = node.child("look")) {
+    pugi::xml_node lookNode;
+    for (const pugi::xml_node child : node.children()) {
+      if (child.type() == pugi::node_element &&
+          Utils::equalsIgnoreCaseAscii(child.name(), "look")) {
+        lookNode = child;
+        break;
+      }
+    }
+    if (lookNode) {
       for (const auto &spec : Detail::kChildLookOutfitAttrs) {
         Detail::parseOutfitU16Field(lookNode, spec.primary,
                                     outfit.*(spec.member), ctx, warnings_out,

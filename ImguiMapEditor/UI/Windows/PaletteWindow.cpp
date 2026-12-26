@@ -265,6 +265,49 @@ void PaletteWindow::ensureValidSelection() {
   selectHardcodedPalette("all_items");
 }
 
+void PaletteWindow::refreshDynamicTilesetList() {
+  if (!activeHardcodedId_.empty() || activeDynamicName_.empty() ||
+      !paletteRegistry_) {
+    return;
+  }
+  palette_ = paletteRegistry_->getPalette(activeDynamicName_);
+  if (!palette_) {
+    tilesetNames_.clear();
+    selectedTilesetIndex_ = 0;
+    gridWidget_.setTileset(nullptr);
+    gridWidget_.bumpTilesetRevision();
+    return;
+  }
+
+  std::string prevSelectedName;
+  if (selectedTilesetIndex_ >= 0 &&
+      static_cast<size_t>(selectedTilesetIndex_) < tilesetNames_.size()) {
+    prevSelectedName = tilesetNames_[static_cast<size_t>(selectedTilesetIndex_)];
+  }
+
+  tilesetNames_ = palette_->getTilesetNames();
+  if (tilesetNames_.empty()) {
+    selectedTilesetIndex_ = 0;
+    gridWidget_.setTileset(nullptr);
+    gridWidget_.bumpTilesetRevision();
+    return;
+  }
+
+  size_t nextIdx = std::min(
+      static_cast<size_t>(std::max(0, selectedTilesetIndex_)),
+      tilesetNames_.size() - 1);
+  if (!prevSelectedName.empty()) {
+    for (size_t i = 0; i < tilesetNames_.size(); ++i) {
+      if (tilesetNames_[i] == prevSelectedName) {
+        nextIdx = i;
+        break;
+      }
+    }
+  }
+  selectTileset(nextIdx);
+  gridWidget_.bumpTilesetRevision();
+}
+
 void PaletteWindow::refreshTilesetList() {
   tilesetNames_.clear();
   if (!palette_) {

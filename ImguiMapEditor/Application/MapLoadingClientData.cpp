@@ -221,7 +221,8 @@ void MapLoadingService::loadMaterialsAndOverrides(
   const std::filesystem::path fallback_creatures_version_path =
       materials_report.loaded_creatures ? std::filesystem::path()
                                         : version_data_path;
-  if (!tryLoadCreatures(map_dir, client_path, fallback_creatures_version_path) &&
+  if (!tryLoadCreatures(*client_data_service_, map_dir, client_path,
+                        fallback_creatures_version_path) &&
       client_data_service_->getCreatures().empty()) {
     spdlog::warn("No creature data loaded. Spawns may look incorrect.");
   }
@@ -279,7 +280,12 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
     }
   }
 
-  for (const auto &creature : client_data_service_->getCreatures()) {
+  syncCreatureBrushesAndTilesets(*client_data_service_);
+}
+
+void MapLoadingService::syncCreatureBrushesAndTilesets(
+    const Services::ClientDataService &client_data) {
+  for (const auto &creature : client_data.getCreatures()) {
     if (!creature) {
       continue;
     }
@@ -290,6 +296,12 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
 
   // Resolve any pending tileset placeholders now that custom creatures are registered.
   (void)tileset_service_.resolveAllPlaceholders();
+
+  // Guarantee "Creature" -> "Imported" exists and sync any unassigned standard,
+  // override, imported, or missing creatures into Creature palette tilesets.
+  (void)tileset_service_.ensureCreatureTileset("Imported");
+  (void)tileset_service_.syncUnassignedCreatureBrushes(
+      client_data.getCreatures());
 }
 
 bool MapLoadingService::loadClientData(
@@ -370,22 +382,43 @@ bool MapLoadingService::loadClientData(
 }
 
 Domain::Position MapLoadingService::findCameraCenter() const {
-  Domain::Position first_tile_pos(0, 0, 7);
-  bool found_tile = false;
+  if (!current_map_) {
+    return Domain::Position(0, 0, 7);
+  }
+
+  // REDUX-WX MapInitialPositionResolver Tier 2 parity: prefer the first town
+  // with a valid non-zero temple position before falling back to tile scans.
+  for (const auto &town : current_map_->getTowns()) {
+    if (town.temple_position.isValid() && town.temple_position.isPositive()) {
+      spdlog::info("Initial camera center from town '{}' (id {}): ({},{},{})",
+                   town.name, town.id, town.temple_position.x,
+                   town.temple_position.y, town.temple_position.z);
+      return town.temple_position;
+    }
+  }
+
+  Domain::Position first_ground_floor_pos(0, 0, 7);
+  bool found_ground_floor = false;
+  Domain::Position first_any_floor_pos(0, 0, 7);
+  bool found_any_floor = false;
   int min_x = INT_MAX, min_y = INT_MAX, max_x = 0, max_y = 0;
   int tiles_checked = 0;
 
   current_map_->forEachTileMutable([&](Domain::Tile *tile) {
     if (tile) {
-      auto pos = tile->getPosition();
+      const auto pos = tile->getPosition();
       tiles_checked++;
       if (pos.x < min_x) min_x = pos.x;
       if (pos.y < min_y) min_y = pos.y;
       if (pos.x > max_x) max_x = pos.x;
       if (pos.y > max_y) max_y = pos.y;
-      if (!found_tile && pos.z == 7) {
-        first_tile_pos = pos;
-        found_tile = true;
+      if (!found_any_floor) {
+        first_any_floor_pos = pos;
+        found_any_floor = true;
+      }
+      if (!found_ground_floor && pos.z == 7) {
+        first_ground_floor_pos = pos;
+        found_ground_floor = true;
       }
     }
   });
@@ -393,8 +426,11 @@ Domain::Position MapLoadingService::findCameraCenter() const {
   spdlog::info("Map bounds: X=[{},{}], Y=[{},{}], checked {} tiles", min_x,
                max_x, min_y, max_y, tiles_checked);
 
-  if (found_tile) {
-    return first_tile_pos;
+  if (found_ground_floor) {
+    return first_ground_floor_pos;
+  }
+  if (found_any_floor) {
+    return first_any_floor_pos;
   }
   if (tiles_checked == 0) {
     return Domain::Position(0, 0, 7);

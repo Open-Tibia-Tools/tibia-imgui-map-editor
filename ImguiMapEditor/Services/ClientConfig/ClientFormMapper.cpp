@@ -353,8 +353,13 @@ void ClientFormMapper::applyTemplateToDraft(ClientConfigDraft& draft,
     cv.setExtended(tpl.extended);
     cv.setFrameDurations(tpl.frame_durations);
     cv.setFrameGroups(tpl.frame_groups);
-    cv.setDataDirectory(
-        tpl.data_directory.empty() ? std::to_string(tpl.version) : tpl.data_directory);
+    std::string tpl_data_dir = tpl.data_directory;
+    if (tpl_data_dir.empty()) {
+        tpl_data_dir = (tpl.data_source == Domain::ItemDataSource::Protobuf)
+            ? "1525-CrystalServer"
+            : std::to_string(tpl.version);
+    }
+    cv.setDataDirectory(tpl_data_dir);
     draft.data_dir_origin = AssetSourceOrigin::BundledData;
 
     if (apply_default_files) {
@@ -468,6 +473,7 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
     mark("frameGroups", detailed.base.frame_groups.has_value());
 
     if (detailed.detected_source == Domain::ItemDataSource::Protobuf) {
+        const bool was_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
         cv.setDataSource(Domain::ItemDataSource::Protobuf);
         if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
             cv.setDatFormat(Domain::DatFormat::Format1057);
@@ -475,6 +481,45 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         cv.setCustomItemsDbPath({});
         draft.items_db_origin = AssetSourceOrigin::None;
         st["dataSource"] = Domain::PropertyVisualState::Pending;
+
+        // Re-pointing an existing profile to a Protobuf folder heals stale
+        // "", "1330", or "1525" dataDirectory (and OTB/OTBM fields if switching
+        // from legacy OTB/DAT) unless the user set an explicit external override.
+        const Domain::ClientTemplate* proto_tpl =
+            matched_tpl ? matched_tpl
+                        : ClientReadinessEvaluator::findBestTemplateForDetection(
+                              detailed, cv.getClientPath(), templates);
+        if (!was_proto && proto_tpl != nullptr) {
+            if (cv.getVersion() < 1330u) cv.setVersion(proto_tpl->version);
+            cv.setOtbVersion(proto_tpl->otb_id);
+            cv.setOtbMajor(proto_tpl->otb_major);
+            cv.setMapVersionsSupported(proto_tpl->otbm_versions);
+        }
+        const std::string cur_dir = cv.getDataDirectory();
+        const bool stale_proto_dir =
+            cur_dir.empty() ||
+            Utils::equalsIgnoreCaseAscii(cur_dir, "1330") ||
+            Utils::equalsIgnoreCaseAscii(cur_dir, "1525") ||
+            cv.resolveDataPath(StoragePaths::getBundledDataDir()).empty();
+        if (draft.data_dir_origin != AssetSourceOrigin::UserOverride && stale_proto_dir) {
+            std::string healed;
+            if (proto_tpl && !proto_tpl->data_directory.empty() &&
+                !StoragePaths::resolveVersionDataDir(proto_tpl->data_directory).empty()) {
+                healed = proto_tpl->data_directory;
+            } else if (detailed.matched_data_directory &&
+                       !detailed.matched_data_directory->empty()) {
+                healed = *detailed.matched_data_directory;
+            } else if (!StoragePaths::resolveVersionDataDir("1525-CrystalServer").empty()) {
+                healed = "1525-CrystalServer";
+            } else if (!StoragePaths::resolveVersionDataDir("1330").empty()) {
+                healed = "1330";
+            }
+            if (!healed.empty() && healed != cur_dir) {
+                cv.setDataDirectory(healed);
+                draft.data_dir_origin = AssetSourceOrigin::BundledData;
+                st["dataDir"] = Domain::PropertyVisualState::Pending;
+            }
+        }
     } else if (detailed.matched_source &&
                (fill_empty_template_fields ||
                 cv.getDataSource() == Domain::ItemDataSource::Protobuf)) {

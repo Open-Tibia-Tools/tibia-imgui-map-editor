@@ -106,7 +106,8 @@ private:
 
   void parseBrushEntry(const pugi::xml_node &child, EntryContext &ctx);
   void parseItemEntry(const pugi::xml_node &child, EntryContext &ctx);
-  void parseCreatureEntry(const pugi::xml_node &child, EntryContext &ctx);
+  void parseCreatureEntry(const pugi::xml_node &child, EntryContext &ctx,
+                          std::optional<bool> forcedIsNpc = std::nullopt);
 
   void resolvePlaceholders();
 

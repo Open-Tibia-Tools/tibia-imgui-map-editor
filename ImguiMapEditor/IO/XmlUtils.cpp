@@ -41,12 +41,14 @@ pugi::xml_node XmlUtils::loadXmlDocument(
         return pugi::xml_node();
     }
 
-    for (const char* rootName : rootNodeNames) {
-        if (!rootName) {
+    for (const pugi::xml_node child : doc.children()) {
+        if (child.type() != pugi::node_element) {
             continue;
         }
-        if (pugi::xml_node rootNode = doc.child(rootName)) {
-            return rootNode;
+        for (const char* rootName : rootNodeNames) {
+            if (rootName && Utils::equalsIgnoreCaseAscii(child.name(), rootName)) {
+                return child;
+            }
         }
     }
 

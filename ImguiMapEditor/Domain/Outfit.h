@@ -24,5 +24,21 @@ struct Outfit {
     operator==(const Outfit &) const noexcept = default;
 };
 
+// Single-source fallback outfit (Tibia Citizen lookType=128) matching REDUX-WX
+// DEFAULT_UNKNOWN_CREATURE_OUTFIT for missing or zero-appearance creatures/NPCs.
+inline constexpr Outfit kDefaultUnknownCreatureOutfit{
+    .lookType = 128,
+    .lookItem = 0,
+    .lookHead = 78,
+    .lookBody = 69,
+    .lookLegs = 58,
+    .lookFeet = 76,
+    .lookAddons = 0,
+};
+
+[[nodiscard]] constexpr bool hasAppearance(const Outfit &outfit) noexcept {
+    return outfit.lookType != 0 || outfit.lookItem != 0;
+}
+
 } // namespace Domain
 } // namespace MapEditor

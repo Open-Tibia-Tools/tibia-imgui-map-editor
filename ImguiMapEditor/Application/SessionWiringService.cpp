@@ -156,6 +156,7 @@ void SessionWiringService::handleTabSessionSwitch(
   if (palette_window_manager) {
     palette_window_manager->setMapSession(new_map, new_history);
     if (new_session) {
+      palette_window_manager->refreshAfterCatalogMutation();
       palette_window_manager->restoreMapSessionState(
           new_session->getMapBrushState());
     }

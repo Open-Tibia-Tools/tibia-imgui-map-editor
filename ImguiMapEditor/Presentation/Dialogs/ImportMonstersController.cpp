@@ -25,7 +25,9 @@
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/CreatureImportService.h"
 #include "Services/Selection/SelectionService.h"
+#include "Services/TilesetService.h"
 #include "Utils/PathUtf8.h"
 
 namespace MapEditor::Presentation {
@@ -418,16 +420,94 @@ std::string ImportMonstersController::formatSummaryMessage(
   return summary;
 }
 
-void ImportMonstersController::processResult(const Context &ctx) {
-  if (!ctx.dialog) {
+void ImportMonstersController::setDefinitionImportServices(
+    Brushes::BrushRegistry *brush_registry,
+    Services::TilesetService *tileset_service,
+    std::function<void()> on_catalog_mutated) {
+  brush_registry_ = brush_registry;
+  tileset_service_ = tileset_service;
+  on_catalog_mutated_ = std::move(on_catalog_mutated);
+}
+
+std::string ImportMonstersController::formatDefinitionSummaryMessage(
+    const Services::CreatureImportResult &result) {
+  if (!result.success) {
+    return std::format("Failed to import creature definitions: {}",
+                       result.error);
+  }
+  if (result.definitions_imported == 0) {
+    return "No monster or NPC definitions found in XML file";
+  }
+
+  std::string msg = std::format(
+      "Imported {} definition(s) ({} monster(s), {} NPC(s)) into 'Imported'",
+      result.definitions_imported, result.monsters_imported,
+      result.npcs_imported);
+  if (result.map_creatures_updated > 0) {
+    msg += std::format(" - updated {} creature(s) on open maps",
+                       result.map_creatures_updated);
+  }
+  return msg;
+}
+
+void ImportMonstersController::processDefinitionImport(
+    const Context &ctx,
+    const UI::ImportMonstersDialog::ImportOptions &options) {
+  if (!ctx.client_data) {
+    spdlog::warn("[ImportMonstersController] Definition import aborted: no client data");
+    showError("Cannot import creature definitions: no client data loaded.");
     return;
   }
 
-  const auto dialog_result = ctx.dialog->render();
-  if (dialog_result != UI::ImportMonstersDialog::Result::Confirmed) {
+  std::vector<Domain::ChunkedMap *> open_maps;
+  if (ctx.tab_manager) {
+    const int tab_count = ctx.tab_manager->getTabCount();
+    open_maps.reserve(static_cast<size_t>(tab_count));
+    for (int i = 0; i < tab_count; ++i) {
+      if (auto *session = ctx.tab_manager->getSession(i);
+          session && session->getMap()) {
+        open_maps.push_back(session->getMap());
+      }
+    }
+  }
+
+  auto *brush_reg = ctx.brush_registry ? ctx.brush_registry : brush_registry_;
+  auto *tileset_svc =
+      ctx.tileset_service ? ctx.tileset_service : tileset_service_;
+  const auto &on_mutated =
+      ctx.on_catalog_mutated ? ctx.on_catalog_mutated : on_catalog_mutated_;
+
+  const auto result = Services::CreatureImportService::importFromXml(
+      options.source_path,
+      {
+          .client_data = ctx.client_data,
+          .brush_registry = brush_reg,
+          .tileset_service = tileset_svc,
+          .open_maps = open_maps,
+      });
+
+  const std::string message = formatDefinitionSummaryMessage(result);
+  if (!result.success) {
+    showError(message);
     return;
   }
 
+  if (result.definitions_imported > 0) {
+    if (on_mutated) {
+      on_mutated();
+    }
+    if (ctx.rendering_manager) {
+      ctx.rendering_manager->invalidateCache();
+    }
+    showSuccess(message);
+  } else {
+    showInfo(message);
+  }
+}
+
+void ImportMonstersController::processSpawnImport(
+    const Context &ctx,
+    const UI::ImportMonstersDialog::ImportOptions &options) {
   auto *session =
       ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
   if (!session || !session->getMap()) {
@@ -436,7 +516,6 @@ void ImportMonstersController::processResult(const Context &ctx) {
     return;
   }
 
-  const auto &options = ctx.dialog->getOptions();
   const auto result = importSpawns(*session->getMap(),
                                    session->getHistoryManager(), options,
                                    ctx.client_data);
@@ -451,6 +530,16 @@ void ImportMonstersController::processResult(const Context &ctx) {
     pruneStaleSelection(session->getSelectionService(), *session->getMap(),
                         result.affected_positions, options.merge_mode);
     session->notifyTilesMutated(result.affected_positions);
+    auto *tileset_svc =
+        ctx.tileset_service ? ctx.tileset_service : tileset_service_;
+    const auto &on_mutated =
+        ctx.on_catalog_mutated ? ctx.on_catalog_mutated : on_catalog_mutated_;
+    if (ctx.client_data && tileset_svc &&
+        tileset_svc->syncUnassignedCreatureBrushes(
+            ctx.client_data->getCreatures()) > 0 &&
+        on_mutated) {
+      on_mutated();
+    }
     if (ctx.rendering_manager) {
       ctx.rendering_manager->invalidateTiles(session->getID(),
                                              result.affected_positions);
@@ -458,6 +547,24 @@ void ImportMonstersController::processResult(const Context &ctx) {
     showSuccess(message);
   } else {
     showInfo(message);
+  }
+}
+
+void ImportMonstersController::processResult(const Context &ctx) {
+  if (!ctx.dialog) {
+    return;
+  }
+
+  const auto dialog_result = ctx.dialog->render();
+  if (dialog_result != UI::ImportMonstersDialog::Result::Confirmed) {
+    return;
+  }
+
+  const auto &options = ctx.dialog->getOptions();
+  if (options.import_mode == UI::ImportMonstersDialog::ImportMode::Definitions) {
+    processDefinitionImport(ctx, options);
+  } else {
+    processSpawnImport(ctx, options);
   }
 }
 

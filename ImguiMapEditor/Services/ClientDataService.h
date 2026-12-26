@@ -84,7 +84,15 @@ public:
      */
     bool loadCreatureData(
         const std::filesystem::path& creatures_xml_path,
-        std::vector<const Domain::CreatureType*>* out_loaded = nullptr);
+        std::vector<const Domain::CreatureType*>* out_loaded = nullptr,
+        bool standard = true);
+
+    /**
+     * Insert or update a single creature/NPC definition (used by XML/OT
+     * importers). Validates outfit against loaded DAT and clears missing flag.
+     */
+    Domain::CreatureType* upsertCreatureType(const Domain::CreatureType& def,
+                                             bool standard = false);
 
     /**
      * Load mount catalog from mounts.xml.
@@ -126,6 +134,16 @@ public:
     const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
     [[nodiscard]] const Domain::CreatureType* findCreatureTypeAnyKind(std::string_view name) const;
     Domain::CreatureType* addMissingCreatureType(const std::string& name, bool isNpc);
+    [[nodiscard]] bool hasMissingCreatureTypes() const noexcept;
+    [[nodiscard]] std::vector<const Domain::CreatureType*> getMissingCreatureTypes() const;
+    [[nodiscard]] const Domain::Outfit* resolveCreatureDisplayOutfitPtr(
+        const Domain::Outfit* instanceOutfit,
+        std::string_view name,
+        bool isNpc) const;
+    [[nodiscard]] Domain::Outfit resolveCreatureDisplayOutfit(
+        const Domain::Outfit& instanceOutfit,
+        std::string_view name,
+        bool isNpc) const;
     const std::vector<Domain::MountDefinition>& getMounts() const { return mounts_; }
     const Domain::MountDefinition* getMountByClientId(uint16_t client_id) const;
     void registerOutfitData(IO::ClientItem outfit);

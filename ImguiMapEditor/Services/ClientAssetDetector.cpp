@@ -239,7 +239,32 @@ void matchBestHint(const std::vector<ClientVersionHint> &hints, uint32_t dat_sig
   if (best->otb_major != 0u) out.matched_otb_major = best->otb_major;
 }
 
+std::optional<std::string> resolveProtobufBundledDataDirName(
+    const std::filesystem::path &bundled_data_root,
+    const std::vector<ClientVersionHint> &hints) {
+  // Prefer the latest Protobuf template's dataDirectory, then "1525-CrystalServer",
+  // falling back to "1330" only when absent (e.g. minimal synthetic test fixtures).
+  std::string hint_dir;
+  uint32_t best_ver = 0;
+  for (const auto &h : hints) {
+    if (h.source == Domain::ItemDataSource::Protobuf &&
+        !h.data_directory.empty() && h.version >= best_ver) {
+      best_ver = h.version;
+      hint_dir = h.data_directory;
+    }
+  }
+  for (const std::string &cand :
+       {hint_dir, std::string("1525-CrystalServer"), std::string("1330")}) {
+    if (cand.empty()) continue;
+    if (!resolveBundledVersionDir(bundled_data_root, cand, std::nullopt).empty()) {
+      return cand;
+    }
+  }
+  return std::nullopt;
+}
+
 void detectProtobuf(const std::filesystem::path &client_path, const std::filesystem::path &catalog_path,
+                    const std::vector<ClientVersionHint> &hints,
                     const std::filesystem::path &bundled_data_root, DetailedAssetDetection &out) {
   out.detected_source = Domain::ItemDataSource::Protobuf;
   out.catalog_path = catalog_path;
@@ -271,7 +296,10 @@ void detectProtobuf(const std::filesystem::path &client_path, const std::filesys
   }
   out.object_count = app_doc.objects.size(); out.outfit_count = app_doc.outfits.size();
   out.effect_count = app_doc.effects.size(); out.missile_count = app_doc.missiles.size();
-  detectCompanionItemFiles(client_path, resolveBundledVersionDir(bundled_data_root, {}, {}), true, false, out);
+  out.matched_data_directory = resolveProtobufBundledDataDirName(bundled_data_root, hints);
+  const auto bundled_dir =
+      resolveBundledVersionDir(bundled_data_root, out.matched_data_directory, std::nullopt);
+  detectCompanionItemFiles(client_path, bundled_dir, true, false, out);
   spdlog::info("Protobuf asset detection: {} sheets, {} objects, {} outfits",
                out.sprite_sheet_count, out.object_count, out.outfit_count);
 }
@@ -393,7 +421,7 @@ DetailedAssetDetection ClientAssetDetector::detectDetailed(
       (!metadata_file.empty() && !isJsonFileName(metadata_file) && !resolveSinglePath(client_path, metadata_file).empty()) ||
       (!sprites_file.empty() && !isJsonFileName(sprites_file) && !resolveSinglePath(client_path, sprites_file).empty());
   if (!catalog_cand.empty() && (looksLikeProtobufHint(metadata_file, sprites_file) || !has_explicit_legacy)) {
-    detectProtobuf(client_path, catalog_cand, bundled_data_root, out);
+    detectProtobuf(client_path, catalog_cand, hints, bundled_data_root, out);
     return out;
   }
 

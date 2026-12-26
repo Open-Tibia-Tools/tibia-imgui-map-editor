@@ -14,6 +14,7 @@
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 
 namespace MapEditor::Services {
 
@@ -137,6 +138,9 @@ bool TilesetService::loadTilesets(const std::filesystem::path &dataPath) {
                tilesetRegistry_.getAllTilesets().size());
 
   loaded_ = loadedCount > 0;
+  if (loaded_) {
+    ++catalogRevision_;
+  }
   return loaded_;
 }
 
@@ -158,6 +162,7 @@ bool TilesetService::loadPalettes(const std::filesystem::path &dataPath) {
     return false;
   }
 
+  ++catalogRevision_;
   spdlog::info("[TilesetService] Loaded {} palettes",
                paletteRegistry_.getPaletteNames().size());
 
@@ -225,6 +230,7 @@ IO::MaterialsLoadReport TilesetService::loadMaterials(
         clientData_->getMutableItemDefinitionStore());
     logDoodadDataDiagnostics(brushRegistry_, *clientData_);
   }
+  ++catalogRevision_;
   return report;
 }
 
@@ -257,11 +263,118 @@ size_t TilesetService::resolveAllPlaceholders() {
       pendingPlaceholders_, tilesetRegistry_, brushRegistry_,
       isInCollectionPalette);
   if (resolved > 0) {
+    ++catalogRevision_;
     spdlog::info(
         "[TilesetService] Resolved {} deferred tileset placeholder(s)",
         resolved);
   }
   return resolved;
+}
+
+Domain::Tileset::Tileset *
+TilesetService::ensureCreatureTileset(std::string_view tilesetName) {
+  if (tilesetName.empty()) {
+    return nullptr;
+  }
+
+  Domain::Palette::Palette *creaturePalette = nullptr;
+  for (auto *palette : paletteRegistry_.getAllPalettes()) {
+    if (palette && Utils::equalsIgnoreCaseAscii(palette->getName(), "Creature")) {
+      creaturePalette = palette;
+      break;
+    }
+  }
+  if (!creaturePalette) {
+    auto createdPalette =
+        std::make_unique<Domain::Palette::Palette>("Creature");
+    creaturePalette = createdPalette.get();
+    paletteRegistry_.registerPalette(std::move(createdPalette));
+    ++catalogRevision_;
+  }
+
+  for (auto *existing : creaturePalette->getTilesets()) {
+    if (existing &&
+        Utils::equalsIgnoreCaseAscii(existing->getName(), tilesetName)) {
+      return existing;
+    }
+  }
+
+  // Create a runtime-only tileset (empty sourceFile_ so auto-save never
+  // overwrites bundled XML tileset files on disk).
+  auto createdTileset =
+      std::make_unique<Domain::Tileset::Tileset>(std::string(tilesetName));
+  Domain::Tileset::Tileset *ptr = createdTileset.get();
+  tilesetRegistry_.registerTileset(std::move(createdTileset));
+  creaturePalette->addTileset(ptr);
+  ++catalogRevision_;
+  return ptr;
+}
+
+size_t TilesetService::syncUnassignedCreatureBrushes(
+    const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures) {
+  if (creatures.empty()) {
+    return 0;
+  }
+
+  std::unordered_set<Core::BrushId> assignedInCreaturePalette;
+  for (const auto *palette : paletteRegistry_.getAllPalettes()) {
+    if (!palette ||
+        !Utils::equalsIgnoreCaseAscii(palette->getName(), "Creature")) {
+      continue;
+    }
+    for (const auto *tileset : palette->getTilesets()) {
+      if (!tileset) {
+        continue;
+      }
+      for (const auto &entry : tileset->getEntries()) {
+        if (Domain::Tileset::isBrush(entry)) {
+          assignedInCreaturePalette.insert(Domain::Tileset::getBrushId(entry));
+        }
+      }
+    }
+  }
+
+  size_t added = 0;
+  for (const auto &creature : creatures) {
+    if (!creature || creature->name.empty()) {
+      continue;
+    }
+    Brushes::IBrush *brush = brushRegistry_.upsertCreatureBrush(
+        creature->name, creature->outfit, creature->is_npc);
+    if (!brush) {
+      continue;
+    }
+    const Core::BrushId brushId = brushRegistry_.getBrushId(brush);
+    if (brushId == Core::InvalidBrushId) {
+      continue;
+    }
+    brush->flagAsVisible();
+    if (assignedInCreaturePalette.contains(brushId)) {
+      continue;
+    }
+
+    const std::string_view targetName =
+        (!creature->standard || creature->missing)
+            ? std::string_view("Imported")
+            : (creature->is_npc ? std::string_view("NPCs")
+                                : std::string_view("Monsters"));
+    if (auto *target = ensureCreatureTileset(targetName)) {
+      if (!target->containsBrushId(brushId)) {
+        target->addBrushId(brushId);
+        target->clearDirty();
+        assignedInCreaturePalette.insert(brushId);
+        ++added;
+      }
+    }
+  }
+
+  if (added > 0) {
+    ++catalogRevision_;
+    spdlog::info(
+        "[TilesetService] Synced {} unassigned creature/NPC brush(es) into Creature palette",
+        added);
+  }
+  return added;
 }
 
 } // namespace MapEditor::Services

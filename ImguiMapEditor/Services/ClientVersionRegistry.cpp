@@ -1,15 +1,147 @@
 #include "ClientVersionRegistry.h"
 #include "ClientVersionPersistence.h"
 #include "StoragePaths.h"
+#include "Utils/AsciiStringUtils.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <vector>
 
 namespace MapEditor {
 namespace Services {
+
+namespace {
+
+bool isRegularFile(const std::filesystem::path &p) {
+  std::error_code ec;
+  return !p.empty() && std::filesystem::is_regular_file(p, ec) && !ec;
+}
+
+bool isDirectory(const std::filesystem::path &p) {
+  std::error_code ec;
+  return !p.empty() && std::filesystem::is_directory(p, ec) && !ec;
+}
+
+std::filesystem::path resolveDirInRoot(const std::filesystem::path &data_root,
+                                       std::string_view dir_name) {
+  if (dir_name.empty()) {
+    return {};
+  }
+  if (!data_root.empty()) {
+    const std::filesystem::path rel = Utils::toUtf8Path(dir_name);
+    if (rel.is_absolute() && isDirectory(rel)) {
+      return rel;
+    }
+    const auto cand = data_root / rel;
+    if (isDirectory(cand)) {
+      return cand;
+    }
+    return {};
+  }
+  return StoragePaths::resolveVersionDataDir(dir_name);
+}
+
+bool hasPackMaterials(const std::filesystem::path &data_root,
+                      std::string_view dir_name) {
+  const auto dir = resolveDirInRoot(data_root, dir_name);
+  return !dir.empty() && isRegularFile(dir / "materials.xml");
+}
+
+} // namespace
+
+bool ClientVersionRegistry::migrateDataDirectories(
+    const std::filesystem::path &data_root) {
+  const auto findTemplateDataDir =
+      [this](uint32_t version, Domain::ItemDataSource src) -> std::string {
+    for (const auto &tpl : templates_) {
+      if (tpl.version == version && tpl.data_source == src &&
+          !tpl.data_directory.empty()) {
+        return tpl.data_directory;
+      }
+    }
+    if (src == Domain::ItemDataSource::Protobuf) {
+      const Domain::ClientTemplate *latest = nullptr;
+      for (const auto &tpl : templates_) {
+        if (tpl.data_source == Domain::ItemDataSource::Protobuf &&
+            !tpl.data_directory.empty() &&
+            (!latest || tpl.version >= latest->version)) {
+          latest = &tpl;
+        }
+      }
+      if (latest) {
+        return latest->data_directory;
+      }
+    }
+    return {};
+  };
+
+  const bool has_crystal_pack = hasPackMaterials(data_root, "1525-CrystalServer");
+  const bool has_1330_pack = !resolveDirInRoot(data_root, "1330").empty();
+  bool migrated_any = false;
+
+  for (auto &[index, cv] : versions_) {
+    (void)index;
+    const std::string current = cv.getDataDirectory();
+    const bool current_exists = !resolveDirInRoot(data_root, current).empty();
+
+    if (cv.getDataSource() == Domain::ItemDataSource::Protobuf &&
+        cv.getVersion() >= 1330u) {
+      const bool is_stale_proto_dir =
+          current.empty() ||
+          Utils::equalsIgnoreCaseAscii(current, "1330") ||
+          Utils::equalsIgnoreCaseAscii(current, "1525") || !current_exists;
+      if (!is_stale_proto_dir) {
+        continue;
+      }
+
+      std::string target;
+      if (has_crystal_pack) {
+        target = "1525-CrystalServer";
+      } else {
+        const std::string tpl_dir =
+            findTemplateDataDir(cv.getVersion(), cv.getDataSource());
+        if (!tpl_dir.empty() && !resolveDirInRoot(data_root, tpl_dir).empty()) {
+          target = tpl_dir;
+        } else if (has_1330_pack) {
+          target = "1330";
+        }
+      }
+
+      if (!target.empty() && target != current) {
+        cv.setDataDirectory(target);
+        migrated_any = true;
+        spdlog::info(
+            "Migrated Protobuf client '{}' (v{}) dataDirectory '{}' -> '{}'",
+            cv.getName(), cv.getVersion(), current, target);
+      }
+      continue;
+    }
+
+    if (current.empty() && cv.getVersion() != 0u) {
+      std::string target =
+          findTemplateDataDir(cv.getVersion(), cv.getDataSource());
+      if (target.empty() || resolveDirInRoot(data_root, target).empty()) {
+        const std::string ver_str = std::to_string(cv.getVersion());
+        if (!resolveDirInRoot(data_root, ver_str).empty()) {
+          target = ver_str;
+        } else {
+          target.clear();
+        }
+      }
+      if (!target.empty()) {
+        cv.setDataDirectory(target);
+        migrated_any = true;
+        spdlog::info("Auto-detected data directory for '{}': {}",
+                     cv.getName(), cv.getDataDirectory());
+      }
+    }
+  }
+
+  return migrated_any;
+}
 
 bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
   (void)config;
@@ -49,17 +181,12 @@ bool ClientVersionRegistry::loadDefaults(const ConfigService &config) {
     spdlog::info("Loaded {} saved clients from: {}",
                  versions_.size(), Utils::fromUtf8Path(clients_file_path_));
 
-    // Auto-detect missing data directories via StoragePaths
-    for (auto &[index, cv] : versions_) {
-      (void)index;
-      if (cv.getDataDirectory().empty() && cv.getVersion() != 0) {
-        const std::string ver_str = std::to_string(cv.getVersion());
-        const auto resolved = StoragePaths::resolveVersionDataDir(ver_str);
-        if (!resolved.empty()) {
-          cv.setDataDirectory(ver_str);
-          spdlog::info("Auto-detected data directory for '{}': {}",
-                       cv.getName(), cv.getDataDirectory());
-        }
+    // Heal missing or stale Protobuf/saved data directories and persist once
+    if (migrateDataDirectories()) {
+      if (!ClientVersionPersistence::saveToToml(clients_file_path_, versions_,
+                                                default_index_)) {
+        spdlog::warn("Failed to persist migrated client data directories to '{}'",
+                     Utils::fromUtf8Path(clients_file_path_));
       }
     }
 

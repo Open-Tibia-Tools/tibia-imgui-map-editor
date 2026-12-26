@@ -1,15 +1,22 @@
 #pragma once
 
+#include "IO/OtCreatureXmlReader.h"
 #include <filesystem>
 #include <string>
 
 namespace MapEditor::UI {
 
 /**
- * Dialog for importing spawns.xml (monsters/NPCs) into the current map.
+ * Dialog for importing either OT/RME monster/NPC XML definitions (into the
+ * Creature palette "Imported" tileset) or map spawns XML placements.
  */
 class ImportMonstersDialog {
 public:
+  enum class ImportMode {
+    Definitions, // Monster/NPC definitions (XML) -> ClientData + Imported tileset
+    Spawns       // Map spawns (XML) -> spawn areas & creature placements
+  };
+
   enum class MergeMode {
     ReplaceAll,    // Clear existing spawns and import
     Merge,         // Add to existing spawns
@@ -19,6 +26,7 @@ public:
   struct ImportOptions {
     std::filesystem::path source_path;
     MergeMode merge_mode = MergeMode::Merge;
+    ImportMode import_mode = ImportMode::Definitions;
   };
 
   enum class Result {
@@ -34,6 +42,7 @@ public:
   [[nodiscard]] bool isOpen() const { return is_open_; }
 
 private:
+  void renderImportModeSection();
   void renderFileSection(float frame_h);
   void renderMergeModeSection();
   Result renderFooter(float frame_h);
@@ -43,7 +52,9 @@ private:
   ImportOptions options_;
   std::string path_buffer_;
   std::string last_checked_path_;
+  std::string last_classified_path_;
   bool source_file_exists_ = false;
+  IO::CreatureXmlFileKind detected_kind_ = IO::CreatureXmlFileKind::Unknown;
 };
 
 } // namespace MapEditor::UI

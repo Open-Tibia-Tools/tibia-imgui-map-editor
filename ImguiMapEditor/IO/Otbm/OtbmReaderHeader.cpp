@@ -2,6 +2,7 @@
 #include "../Compression/GzipCodec.h"
 #include "../SidecarPathUtils.h"
 #include "OtbmFastOpaqueParser.h"
+#include "Utils/AsciiStringUtils.h"
 #include <spdlog/spdlog.h>
 #include <string>
 #include <vector>
@@ -133,6 +134,18 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
         result.version.description = std::move(desc);
         break;
       }
+      case static_cast<uint8_t>(OtbmAttribute::ExtFile): {
+        std::string ext_file;
+        if (!mapDataNode->getString(ext_file)) {
+          result.error = "Truncated OTBM_ATTR_EXT_FILE string";
+          out_truncated = true;
+          return false;
+        }
+        OtbmFastDetail::appendOtbmWarning(
+            result.warnings,
+            "Ignoring legacy OTBM_ATTR_EXT_FILE '" + ext_file + "'");
+        break;
+      }
       case static_cast<uint8_t>(OtbmAttribute::ExtSpawnFile): {
         if (!readSidecar("spawn file", result.spawn_file,
                          result.version.spawn_file)) {
@@ -173,8 +186,13 @@ bool parseHeaderFromHandle(NodeFileReadHandle &file, OtbmResult &result,
       }
     }
 
+    const bool is_v5 = (version == static_cast<uint32_t>(OtbmVersion::V5));
+    const bool monster_named_spawn =
+        Utils::endsWithInsensitive(result.spawn_file, "-monster.xml") ||
+        Utils::endsWithInsensitive(result.spawn_file, "-monsters.xml");
     if (result.monster_file.empty() && !result.spawn_file.empty() &&
-        result.version.has_ext_spawn_npc_file) {
+        (result.version.has_ext_spawn_npc_file ||
+         (is_v5 && monster_named_spawn))) {
       result.monster_file = result.spawn_file;
       result.version.monster_file = result.spawn_file;
     }

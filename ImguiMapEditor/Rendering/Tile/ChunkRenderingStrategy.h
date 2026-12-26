@@ -56,7 +56,8 @@ public:
   ~ChunkRenderingStrategy();
 
   static uint64_t computeViewKey(const Services::ViewSettings &settings,
-                                 bool secondary_active = false) noexcept;
+                                 bool secondary_active = false,
+                                 uint64_t catalog_epoch = 0) noexcept;
 
   /**
    * Build cold creature-free chunks in parallel (fork-join on immutable map

@@ -182,7 +182,7 @@ parseQueryTokens(std::string_view lower_text) {
 [[nodiscard]] size_t countSearchTerms(const CatalogEntry &entry) noexcept {
   size_t count = entry.token_count;
   if (entry.is_creature) {
-    return count + 1u; // Includes synthetic "creature" term
+    return count + 2u; // Includes synthetic "creature" and "npc"/"monster" terms
   }
   if (entry.server_id != 0) {
     ++count;
@@ -230,6 +230,7 @@ scoreSingleToken(const CatalogEntry &entry, const QueryToken &token,
   }
   if (!token.numeric && entry.is_creature) {
     accept(scoreTokenAgainstTerm(token, "creature"));
+    accept(scoreTokenAgainstTerm(token, entry.is_npc ? "npc" : "monster"));
   }
   return best == std::numeric_limits<int>::max() ? -1 : best;
 }

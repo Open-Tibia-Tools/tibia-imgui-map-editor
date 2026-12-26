@@ -107,7 +107,8 @@ void TerrainPass::renderMainFloor(const RenderContext &context, int floor) {
 
   const auto &visible_chunks = chunk_visibility_.getVisibleChunks();
   const uint64_t view_key = ChunkRenderingStrategy::computeViewKey(
-      *context.view_settings, !tile_renderer_.canParallelPrewarm());
+      *context.view_settings, !tile_renderer_.canParallelPrewarm(),
+      tile_renderer_.getCatalogEpoch());
   const bool animate_items =
       !is_lod_active_ && context.view_settings->animate_items &&
       zoom >= Config::Rendering::ANIMATION_ZOOM_THRESHOLD;

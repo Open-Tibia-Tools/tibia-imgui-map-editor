@@ -285,6 +285,11 @@ MapLoadingResult MapLoadingService::loadMapWithExistingClientData(
   last_saw_tfs_zones_ = otbm_result.saw_tfs_tile_zones;
   last_seen_custom_zones_ = otbm_result.seen_custom_zone_systems;
 
+  // Load any map-local creature/NPC XML overrides before sidecar stamping (Tab 2+ parity)
+  if (tryLoadCreatures(*existing_client_data, path.parent_path(), {}, {})) {
+    syncCreatureBrushesAndTilesets(*existing_client_data);
+  }
+
   // Load OTBM sidecars (spawns/monsters/npcs, houses, zones, waypoints)
   loadSidecars(path, *loaded_map, existing_client_data, result.warnings);
 

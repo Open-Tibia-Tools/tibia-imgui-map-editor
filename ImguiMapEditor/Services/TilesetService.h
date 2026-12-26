@@ -1,11 +1,15 @@
 #pragma once
 
+#include "Domain/CreatureType.h"
 #include "Domain/Palette/Palette.h"
 #include "Domain/Tileset/TilesetRegistry.h"
 #include "IO/MaterialsXmlReader.h"
 #include "IO/TilesetXmlReader.h"
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <string_view>
 #include <vector>
 
 namespace MapEditor::Brushes {
@@ -69,6 +73,25 @@ public:
    */
   size_t resolveAllPlaceholders();
 
+  /**
+   * Ensure the "Creature" palette and a named tileset within it (e.g.
+   * "Imported", "Monsters", "NPCs") exist for dynamic creature/NPC brushes.
+   */
+  Domain::Tileset::Tileset *ensureCreatureTileset(std::string_view tilesetName);
+
+  /**
+   * Upsert CreatureBrushes for all creatures and append any unassigned brushes
+   * into the "Creature" palette ("Monsters"/"NPCs" for standard definitions,
+   * "Imported" for overrides, OT XML imports, and missing map creatures).
+   * @return Number of new tileset entries added.
+   */
+  size_t syncUnassignedCreatureBrushes(
+      const std::vector<std::unique_ptr<Domain::CreatureType>> &creatures);
+
+  [[nodiscard]] uint64_t getCatalogRevision() const noexcept {
+    return catalogRevision_;
+  }
+
   void setClientDataService(ClientDataService *clientData) {
     clientData_ = clientData;
   }
@@ -104,6 +127,7 @@ private:
   Domain::Palette::PaletteRegistry paletteRegistry_;
   std::vector<IO::TilesetXmlReader::PendingPlaceholder> pendingPlaceholders_;
   ClientDataService *clientData_ = nullptr;
+  uint64_t catalogRevision_ = 0;
   bool loaded_ = false;
 };
 

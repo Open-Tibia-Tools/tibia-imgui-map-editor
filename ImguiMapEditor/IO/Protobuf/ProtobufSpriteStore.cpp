@@ -211,11 +211,7 @@ std::optional<DecodedSprite> ProtobufSpriteStore::loadDecodedSprite(uint32_t spr
 
     const auto sheet_idx = findSheetIndex(sprite_id);
     if (!sheet_idx.has_value()) {
-        DecodedSprite blank;
-        blank.width = 32u;
-        blank.height = 32u;
-        blank.rgba_data.assign(32u * 32u * 4u, 0u);
-        return blank;
+        return std::nullopt;
     }
 
     const SheetDescriptor& sheet = sheets_[*sheet_idx];

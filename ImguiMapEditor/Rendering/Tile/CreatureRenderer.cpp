@@ -315,14 +315,9 @@ void CreatureRenderer::queue(const Domain::Creature *creature, float screen_x,
     creature_color.b *= 0.5f;
   }
 
-  Domain::Outfit outfit{};
-  if (creature->outfit.lookType > 0 || creature->outfit.lookItem > 0) {
-    outfit = creature->outfit;
-  } else if (const Domain::CreatureType *ct =
-                 client_data_->getCreatureType(creature->name,
-                                               creature->is_npc)) {
-    outfit = ct->outfit;
-  } else {
+  const Domain::Outfit outfit = client_data_->resolveCreatureDisplayOutfit(
+      creature->outfit, creature->name, creature->is_npc);
+  if (!Domain::hasAppearance(outfit)) {
     emitPlaceholder(shifted_x, shifted_y, size, alpha);
     return;
   }
@@ -402,7 +397,7 @@ void CreatureRenderer::queueResolvedOutfit(
 
   const int pattern_x = std::max<int>(1, resolved.use_walking_group ? outfit_data->walk_pattern_x : outfit_data->pattern_x);
   const int pattern_y_count = std::max<int>(1, resolved.use_walking_group ? outfit_data->walk_pattern_y : outfit_data->pattern_y);
-  const int pattern_z_count = (is_ingame_player && resolved.use_walking_group) ? outfit_data->walk_pattern_z : outfit_data->pattern_z;
+  const int pattern_z_count = std::max<int>(1, resolved.use_walking_group ? outfit_data->walk_pattern_z : outfit_data->pattern_z);
   const int dir = ((static_cast<int>(direction) % pattern_x) + pattern_x) % pattern_x;
 
   float draw_x = shifted_x, draw_y = shifted_y;

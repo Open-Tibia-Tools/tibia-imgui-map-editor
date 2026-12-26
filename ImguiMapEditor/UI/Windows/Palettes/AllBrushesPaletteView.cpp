@@ -24,6 +24,7 @@ const char *AllBrushesPaletteView::icon() const noexcept {
 void AllBrushesPaletteView::onSessionUnbound() {
   catalog_ = {};
   selectedBucketIndex_ = 0;
+  selectedBucketName_.clear();
   cachedRegistry_ = nullptr;
   cachedNamedEpoch_ = 0;
   cachedAssignedPtr_ = nullptr;
@@ -91,10 +92,23 @@ void AllBrushesPaletteView::rebuildIfNeeded(
   }
 
   size_t nextIdx = 0;
-  for (size_t i = 0; i < catalog_.buckets.size(); ++i) {
-    if (catalog_.buckets[i].type == selectedType_) {
-      nextIdx = i;
-      break;
+  bool matched = false;
+  if (!selectedBucketName_.empty()) {
+    for (size_t i = 0; i < catalog_.buckets.size(); ++i) {
+      if (catalog_.buckets[i].type == selectedType_ &&
+          catalog_.buckets[i].displayName == selectedBucketName_) {
+        nextIdx = i;
+        matched = true;
+        break;
+      }
+    }
+  }
+  if (!matched) {
+    for (size_t i = 0; i < catalog_.buckets.size(); ++i) {
+      if (catalog_.buckets[i].type == selectedType_) {
+        nextIdx = i;
+        break;
+      }
     }
   }
   selectBucket(nextIdx);
@@ -104,11 +118,13 @@ void AllBrushesPaletteView::rebuildIfNeeded(
 void AllBrushesPaletteView::selectBucket(size_t index) {
   if (index >= catalog_.buckets.size()) {
     selectedBucketIndex_ = 0;
+    selectedBucketName_.clear();
     gridWidget_.setTileset(nullptr);
     return;
   }
   selectedBucketIndex_ = index;
   selectedType_ = catalog_.buckets[index].type;
+  selectedBucketName_ = catalog_.buckets[index].displayName;
   gridWidget_.setTileset(catalog_.buckets[index].tileset.get());
 }
 

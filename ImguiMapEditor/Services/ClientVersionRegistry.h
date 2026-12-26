@@ -17,6 +17,13 @@ public:
 
   bool loadDefaults(const ConfigService &config);
 
+  /**
+   * Heal missing or stale Protobuf/saved data directories against `data_root`
+   * (defaults to StoragePaths::getBundledDataDir() when empty).
+   * @return true if any profile's dataDirectory was updated.
+   */
+  bool migrateDataDirectories(const std::filesystem::path &data_root = {});
+
   Domain::ClientVersion *getVersion(uint32_t index);
   const Domain::ClientVersion *getVersion(uint32_t index) const;
 

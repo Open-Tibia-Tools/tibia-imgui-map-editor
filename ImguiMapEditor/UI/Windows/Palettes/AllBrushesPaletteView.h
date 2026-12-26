@@ -54,6 +54,7 @@ private:
   TilesetGridWidget gridWidget_{};
   size_t selectedBucketIndex_ = 0;
   Brushes::BrushType selectedType_ = Brushes::BrushType::Ground;
+  std::string selectedBucketName_;
   bool unassignedOnly_ = false;
   bool filterAll_ = false;
   uint64_t catalogVersion_ = 0;

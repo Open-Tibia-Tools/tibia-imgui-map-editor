@@ -76,6 +76,7 @@ public:
   bool selectDynamicPalette(const std::string &paletteName);
   bool selectHardcodedPalette(std::string_view hardcodedId);
   bool selectPaletteByIdOrName(std::string_view nameOrId);
+  void refreshDynamicTilesetList();
 
   [[nodiscard]] uint32_t getInstanceId() const noexcept { return instanceId_; }
   [[nodiscard]] std::string getActivePaletteId() const;

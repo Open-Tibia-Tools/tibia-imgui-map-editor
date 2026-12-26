@@ -1305,7 +1305,8 @@ frameGroups = true
 
 # =============================================================================
 # Protobuf / Tibia 12+ Clients (13.30 - 15.25)
-# Note: 13.40..15.10 share bundled data/1330 for brushes/palettes/materials; 15.25 uses data/1525-CrystalServer.
+# All Protobuf / Canary / Crystal templates share bundled data/1525-CrystalServer
+# (full monsters, NPCs, Monsters.xml and NPCs.xml tilesets, matching REDUX-WX).
 # Appearances filename (appearances-*.dat) is resolved freshly from catalog-content.json.
 # =============================================================================
 
@@ -1319,7 +1320,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
@@ -1337,7 +1338,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
@@ -1355,7 +1356,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
@@ -1373,7 +1374,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
@@ -1391,7 +1392,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true
@@ -1409,7 +1410,7 @@ otbMajor = 4
 otbmVersions = [5, 4, 3]
 datSignature = "00000000"
 sprSignature = "00000000"
-dataDirectory = "1330"
+dataDirectory = "1525-CrystalServer"
 metadataFile = "assets/catalog-content.json"
 spritesFile = "assets/catalog-content.json"
 transparency = true

@@ -86,6 +86,9 @@ void PaletteWindow::renderPaletteSwitcher() {
 
 void PaletteWindow::renderDynamicBody(bool useHorizontalLayout,
                                       float controlsPanelWidth) {
+  if (palette_ && palette_->getTilesetCount() != tilesetNames_.size()) {
+    refreshDynamicTilesetList();
+  }
   const bool globalFilterActive = gridWidget_.isGlobalFilterActive();
   if (tilesetNames_.empty() && !globalFilterActive) {
     renderPaletteSwitcher();

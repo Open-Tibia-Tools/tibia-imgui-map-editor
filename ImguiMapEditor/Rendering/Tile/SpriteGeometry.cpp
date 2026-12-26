@@ -454,13 +454,9 @@ bool computeCreaturePartRects(const Domain::Creature &creature,
   out_parts.clear();
   if (!client_data) return false;
 
-  Domain::Outfit outfit{};
-  if (creature.outfit.lookType > 0 || creature.outfit.lookItem > 0) {
-    outfit = creature.outfit;
-  } else if (const auto *ct =
-                 client_data->getCreatureType(creature.name, creature.is_npc)) {
-    outfit = ct->outfit;
-  } else {
+  const Domain::Outfit outfit = client_data->resolveCreatureDisplayOutfit(
+      creature.outfit, creature.name, creature.is_npc);
+  if (!Domain::hasAppearance(outfit)) {
     return false;
   }
 

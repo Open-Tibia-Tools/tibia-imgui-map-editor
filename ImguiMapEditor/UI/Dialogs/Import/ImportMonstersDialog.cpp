@@ -2,6 +2,8 @@
 
 #include <imgui.h>
 
+#include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Dialogs/Import/ImportDialogHelpers.h"
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -19,13 +21,45 @@ void ImportMonstersDialog::show() {
   options_ = ImportOptions{};
   path_buffer_.clear();
   last_checked_path_.clear();
+  last_classified_path_.clear();
   source_file_exists_ = false;
+  detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+}
+
+void ImportMonstersDialog::renderImportModeSection() {
+  ImGui::TextUnformatted(ICON_FA_LIST_CHECK " Import Type");
+
+  const bool isDefs = (options_.import_mode == ImportMode::Definitions);
+  if (ImGui::RadioButton("Monster/NPC Definitions (XML)", isDefs)) {
+    options_.import_mode = ImportMode::Definitions;
+  }
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  Utils::SetTooltipOnHover(
+      "Import OT/Canary/RME monster.xml, npc.xml, monsters.xml, or creatures.xml "
+      "definitions into the Creature palette ('Imported' tileset) and refresh open map outfits");
+
+  if (ImGui::RadioButton("Map Spawns (XML)", !isDefs)) {
+    options_.import_mode = ImportMode::Spawns;
+  }
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  Utils::SetTooltipOnHover(
+      "Import map spawn areas and creature placements from -spawn.xml, "
+      "-monster.xml, or -npc.xml into the active map");
 }
 
 void ImportMonstersDialog::renderFileSection(float frame_h) {
-  ImGui::TextUnformatted(ICON_FA_FILE " Spawns File");
-  ImGui::TextDisabled(
-      "Select a spawns.xml, monster.xml, or npc.xml file to import");
+  const bool isDefs = (options_.import_mode == ImportMode::Definitions);
+  ImGui::TextUnformatted(isDefs ? ICON_FA_FILE " Definition XML File"
+                                : ICON_FA_FILE " Spawns XML File");
+  {
+    Typography::ScopedFont smallFont(Typography::Role::Small);
+    ImGui::TextDisabled(
+        isDefs
+            ? "Select a monsters.xml index, standalone monster/npc XML, or creatures.xml"
+            : "Select a spawns.xml, -monster.xml, or -npc.xml placement file");
+  }
 
   ImportDialogHelpers::renderFilePathPickerRow(
       {
@@ -37,11 +71,50 @@ void ImportMonstersDialog::renderFileSection(float frame_h) {
       {
           .input_id = "##path",
           .browse_button_id = ICON_FA_FOLDER_OPEN "##BrowseSpawnsXml",
-          .browse_tooltip = "Browse for a spawns XML file...",
+          .browse_tooltip = "Browse for a monster, NPC, or spawns XML file...",
           .filter_name = "XML Files",
           .filter_spec = "xml",
           .frame_height = frame_h,
       });
+
+  if (path_buffer_ != last_classified_path_) {
+    last_classified_path_ = path_buffer_;
+    if (source_file_exists_ && !options_.source_path.empty()) {
+      detected_kind_ =
+          IO::OtCreatureXmlReader::classifyXmlFile(options_.source_path);
+      if (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements) {
+        options_.import_mode = ImportMode::Spawns;
+      } else if (detected_kind_ ==
+                 IO::CreatureXmlFileKind::CreatureDefinitions) {
+        options_.import_mode = ImportMode::Definitions;
+      }
+    } else {
+      detected_kind_ = IO::CreatureXmlFileKind::Unknown;
+    }
+  }
+
+  if (source_file_exists_ &&
+      detected_kind_ != IO::CreatureXmlFileKind::Unknown) {
+    Typography::ScopedFont smallFont(Typography::Role::Small);
+    const bool mismatch =
+        (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements &&
+         options_.import_mode == ImportMode::Definitions) ||
+        (detected_kind_ == IO::CreatureXmlFileKind::CreatureDefinitions &&
+         options_.import_mode == ImportMode::Spawns);
+    const char *hint =
+        (detected_kind_ == IO::CreatureXmlFileKind::SpawnPlacements)
+            ? (mismatch
+                   ? "Hint: Selected XML looks like map spawns - consider switching to 'Map Spawns (XML)'."
+                   : "Detected: Map spawn placement XML")
+            : (mismatch
+                   ? "Hint: Selected XML looks like monster/NPC definitions - consider switching to 'Monster/NPC Definitions (XML)'."
+                   : "Detected: Monster/NPC definition XML");
+    if (mismatch) {
+      ImGui::TextColored(SemanticColors::WarningText(), "%s", hint);
+    } else {
+      ImGui::TextDisabled("%s", hint);
+    }
+  }
 }
 
 void ImportMonstersDialog::renderMergeModeSection() {
@@ -73,10 +146,13 @@ void ImportMonstersDialog::renderMergeModeSection() {
 }
 
 ImportMonstersDialog::Result ImportMonstersDialog::renderFooter(float frame_h) {
+  const bool isDefs = (options_.import_mode == ImportMode::Definitions);
   const auto action = ImportDialogHelpers::renderImportDialogFooter({
       .primary_label = ICON_FA_FILE_IMPORT " Import",
       .cancel_label = ICON_FA_XMARK " Cancel",
-      .primary_tooltip = "Import spawns into the active map (Enter)",
+      .primary_tooltip =
+          isDefs ? "Import monster/NPC definitions into Creature palette (Enter)"
+                 : "Import spawns into the active map (Enter)",
       .disabled_tooltip = "Select an existing XML file to import first",
       .cancel_tooltip = "Cancel import (Esc)",
       .can_confirm = !options_.source_path.empty() && source_file_exists_,
@@ -109,7 +185,7 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
 
   const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
   ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize(ImVec2(500.0f, 0.0f), ImGuiCond_Appearing);
 
   if (ImGui::BeginPopupModal(kPopupTitle, nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -121,7 +197,14 @@ ImportMonstersDialog::Result ImportMonstersDialog::render() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    renderMergeModeSection();
+    renderImportModeSection();
+
+    if (options_.import_mode == ImportMode::Spawns) {
+      ImGui::Spacing();
+      ImGui::Separator();
+      ImGui::Spacing();
+      renderMergeModeSection();
+    }
 
     ImGui::Spacing();
     ImGui::Separator();

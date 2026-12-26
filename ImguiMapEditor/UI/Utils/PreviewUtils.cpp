@@ -43,22 +43,26 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   if (name.empty()) {
     return {};
   }
-  const Domain::CreatureType *ct = nullptr;
+  Domain::Outfit resolved{};
   switch (options.kind) {
   case CreaturePreviewKind::Monster:
-    ct = clientData.getCreatureType(std::string(name), false);
+    resolved = clientData.resolveCreatureDisplayOutfit(Domain::Outfit{}, name, false);
     break;
   case CreaturePreviewKind::Npc:
-    ct = clientData.getCreatureType(std::string(name), true);
+    resolved = clientData.resolveCreatureDisplayOutfit(Domain::Outfit{}, name, true);
     break;
-  case CreaturePreviewKind::Any:
-    ct = clientData.findCreatureTypeAnyKind(name);
+  case CreaturePreviewKind::Any: {
+    const Domain::CreatureType *ct = clientData.findCreatureTypeAnyKind(name);
+    const Domain::Outfit base = ct ? ct->outfit : Domain::Outfit{};
+    const bool is_npc = ct ? ct->is_npc : false;
+    resolved = clientData.resolveCreatureDisplayOutfit(base, name, is_npc);
     break;
   }
-  if (!ct) {
+  }
+  if (!Domain::hasAppearance(resolved)) {
     return {};
   }
-  return GetCreaturePreview(clientData, spriteManager, ct->outfit, options);
+  return GetCreaturePreview(clientData, spriteManager, resolved, options);
 }
 
 CreaturePreviewResult
@@ -69,11 +73,21 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   CreaturePreviewResult result;
   auto &factory = spriteManager.getUiSpriteFactory();
 
+  const Domain::Outfit effective =
+      clientData.resolveCreatureDisplayOutfit(outfit, {}, false);
+  if (!Domain::hasAppearance(effective)) {
+    return result;
+  }
+
   // Item disguise (lookType == 0 && lookItem > 0)
-  if (outfit.lookType == 0) {
-    if (outfit.lookItem > 0) {
+  if (effective.lookType == 0) {
+    if (effective.lookItem > 0) {
       const auto *item_type =
-          clientData.getItemTypeByServerId(static_cast<uint16_t>(outfit.lookItem));
+          clientData.getItemTypeByServerId(static_cast<uint16_t>(effective.lookItem));
+      if (!item_type) {
+        item_type = clientData.getItemTypeByClientId(
+            static_cast<uint16_t>(effective.lookItem));
+      }
       if (item_type) {
         const int frame =
             (options.animate && item_type->frames > 1)
@@ -92,7 +106,7 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   }
 
   const IO::DatItemFragment *outfit_data =
-      clientData.getOutfitData(static_cast<uint16_t>(outfit.lookType));
+      clientData.getOutfitData(static_cast<uint16_t>(effective.lookType));
   if (!outfit_data) {
     return result;
   }
@@ -100,8 +114,8 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   const auto body_res = Rendering::CreatureAnimation::resolveStandingFrame(
       *outfit_data, options.animate, options.elapsed_ms);
   const IO::DatItemFragment *mount_data =
-      (outfit.lookMount > 0)
-          ? clientData.getOutfitData(static_cast<uint16_t>(outfit.lookMount))
+      (effective.lookMount > 0)
+          ? clientData.getOutfitData(static_cast<uint16_t>(effective.lookMount))
           : nullptr;
   Rendering::ResolvedCreatureFrame mount_res;
   if (mount_data) {
@@ -110,7 +124,7 @@ GetCreaturePreview(Services::ClientDataService &clientData,
   }
 
   if (auto *tex = factory.getOutfitTexture(
-          outfit_data, outfit, 2, body_res.frame, body_res.use_walking_group,
+          outfit_data, effective, 2, body_res.frame, body_res.use_walking_group,
           mount_data, mount_res.frame, mount_res.use_walking_group)) {
     result.texture = tex;
     result.width = static_cast<float>(tex->getWidth());

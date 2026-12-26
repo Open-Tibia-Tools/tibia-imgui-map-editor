@@ -153,9 +153,11 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
       Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_LIMIT -
       Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE;
   uint32_t atlas_sprite_id = 0;
+  bool recycled = false;
   if (!recycled_lut_ids_.empty()) {
     atlas_sprite_id = recycled_lut_ids_.back();
     recycled_lut_ids_.pop_back();
+    recycled = true;
   } else if (next_colorized_id_ < kMaxSlots) {
     atlas_sprite_id =
         Rendering::SpriteAtlasLUT::COLORIZED_OUTFIT_LUT_BASE +
@@ -168,9 +170,17 @@ CreatureSpriteService::getColorizedOutfitRegionWithId(
         old_it != colorized_outfit_region_cache_.end()) {
       atlas_sprite_id = old_it->second.lut_sprite_id;
       colorized_outfit_region_cache_.erase(old_it);
+      recycled = true;
     }
   } else {
     return {nullptr, 0u};
+  }
+
+  if (atlas_sprite_id == 0) {
+    return {nullptr, 0u};
+  }
+  if (recycled) {
+    atlas_manager_.evictSprite(atlas_sprite_id);
   }
 
   const Rendering::AtlasRegion *region = atlas_manager_.addSprite(
@@ -334,6 +344,12 @@ Rendering::Texture *CreatureSpriteService::getCompositedCreatureTexture(
 }
 
 void CreatureSpriteService::clearCache() {
+  for (const auto &[key, cached] : colorized_outfit_region_cache_) {
+    atlas_manager_.evictSprite(cached.lut_sprite_id);
+  }
+  for (const uint32_t recycled_id : recycled_lut_ids_) {
+    atlas_manager_.evictSprite(recycled_id);
+  }
   colorized_outfit_cache_.clear();
   colorized_tex_lru_.clear();
   colorized_tex_lru_map_.clear();

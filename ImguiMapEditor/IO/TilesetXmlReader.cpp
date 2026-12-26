@@ -36,19 +36,42 @@ void markBrushMetadata(IBrush *brush, bool collectionTileset) {
   }
 }
 
+bool hasWordTokenIgnoreCase(std::string_view text,
+                            std::string_view target) noexcept {
+  auto isAlnum = [](char ch) noexcept {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+           (ch >= '0' && ch <= '9');
+  };
+  size_t i = 0;
+  while (i < text.size()) {
+    while (i < text.size() && !isAlnum(text[i])) {
+      ++i;
+    }
+    const size_t start = i;
+    while (i < text.size() && isAlnum(text[i])) {
+      ++i;
+    }
+    if (i > start &&
+        Utils::equalsIgnoreCaseAscii(text.substr(start, i - start), target)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::optional<bool> inferDefaultCreatureIsNpc(const std::string &tilesetName,
                                               const fs::path &sourceFile) {
   const auto stem = Utils::toGenericUtf8Path(sourceFile.stem());
-  if (Utils::equalsIgnoreCaseAscii(tilesetName, "npcs") ||
-      Utils::equalsIgnoreCaseAscii(tilesetName, "npc") ||
-      Utils::equalsIgnoreCaseAscii(stem, "npcs") ||
-      Utils::equalsIgnoreCaseAscii(stem, "npc")) {
+  if (hasWordTokenIgnoreCase(tilesetName, "npcs") ||
+      hasWordTokenIgnoreCase(tilesetName, "npc") ||
+      hasWordTokenIgnoreCase(stem, "npcs") ||
+      hasWordTokenIgnoreCase(stem, "npc")) {
     return true;
   }
-  if (Utils::equalsIgnoreCaseAscii(tilesetName, "monsters") ||
-      Utils::equalsIgnoreCaseAscii(tilesetName, "monster") ||
-      Utils::equalsIgnoreCaseAscii(stem, "monsters") ||
-      Utils::equalsIgnoreCaseAscii(stem, "monster")) {
+  if (hasWordTokenIgnoreCase(tilesetName, "monsters") ||
+      hasWordTokenIgnoreCase(tilesetName, "monster") ||
+      hasWordTokenIgnoreCase(stem, "monsters") ||
+      hasWordTokenIgnoreCase(stem, "monster")) {
     return false;
   }
   return std::nullopt;
@@ -321,13 +344,15 @@ void TilesetXmlReader::parseItemEntry(const pugi::xml_node &child,
 }
 
 void TilesetXmlReader::parseCreatureEntry(const pugi::xml_node &child,
-                                          EntryContext &ctx) {
+                                          EntryContext &ctx,
+                                          std::optional<bool> forcedIsNpc) {
   const std::string creatureName = child.attribute("name").as_string();
   if (creatureName.empty()) {
     return;
   }
 
-  const auto explicitIsNpc = parseExplicitCreatureType(child);
+  const auto explicitIsNpc =
+      forcedIsNpc.has_value() ? forcedIsNpc : parseExplicitCreatureType(child);
   const auto preferNpc =
       explicitIsNpc.has_value() ? explicitIsNpc : ctx.defaultCreatureIsNpc;
 
@@ -398,19 +423,26 @@ void TilesetXmlReader::parseEntries(const pugi::xml_node &node,
   }
 
   for (pugi::xml_node child : node.children()) {
+    if (child.type() != pugi::node_element) {
+      continue;
+    }
     const std::string_view childName = child.name();
-    if (childName == "brush") {
+    if (Utils::equalsIgnoreCaseAscii(childName, "brush")) {
       parseBrushEntry(child, ctx);
-    } else if (childName == "item") {
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "item")) {
       parseItemEntry(child, ctx);
-    } else if (childName == "creature") {
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "creature")) {
       parseCreatureEntry(child, ctx);
-    } else if (childName == "separator") {
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "npc")) {
+      parseCreatureEntry(child, ctx, true);
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "monster")) {
+      parseCreatureEntry(child, ctx, false);
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "separator")) {
       const std::string separatorName = child.attribute("name").as_string();
       tileset.addSeparator(separatorName);
       spdlog::debug("[TilesetXmlReader] Added separator: {}",
                     separatorName.empty() ? "(unnamed)" : separatorName);
-    } else if (childName == "ite") {
+    } else if (Utils::equalsIgnoreCaseAscii(childName, "ite")) {
       spdlog::debug(
           "[TilesetXmlReader] Ignoring upstream typo tag <ite> in tileset '{}'",
           tileset.getName());

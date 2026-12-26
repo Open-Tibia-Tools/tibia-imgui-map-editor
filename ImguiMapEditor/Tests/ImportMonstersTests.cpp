@@ -396,9 +396,11 @@ void testCaseInsensitiveTagsAndKindStrictAlternatives(
   const auto *unknown_mon = client_data.getCreatureType("UnknownAlt", false);
   require(shadow_mon && shadow_mon->outfit.lookType == 300 && shadow_npc &&
               shadow_npc->outfit.lookType == 400 && sam_mon &&
-              !sam_mon->is_npc && sam_mon->outfit.lookType == 0 && sam_npc &&
-              sam_npc->is_npc && sam_npc->outfit.lookType == 128 &&
-              unknown_mon && !unknown_mon->is_npc &&
+              !sam_mon->is_npc && sam_mon->missing && !sam_mon->standard &&
+              sam_mon->outfit == Domain::kDefaultUnknownCreatureOutfit &&
+              sam_npc && sam_npc->is_npc && !sam_npc->missing &&
+              sam_npc->outfit.lookType == 128 &&
+              unknown_mon && !unknown_mon->is_npc && unknown_mon->missing &&
               client_data.getCreatureType("UnknownAlt", true) == nullptr,
           "Kind-strict alternative outfit/type stamping mismatch");
 
