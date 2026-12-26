@@ -260,6 +260,10 @@ std::filesystem::path StoragePaths::getHotkeysTomlPath() {
     return getUserConfigDir() / "hotkeys.toml";
 }
 
+std::filesystem::path StoragePaths::getPreviewItemsTomlPath() {
+    return getUserConfigDir() / "preview_items.toml";
+}
+
 std::filesystem::path StoragePaths::getImGuiIniPath() {
     return getUserConfigDir() / "imgui.ini";
 }
@@ -326,6 +330,10 @@ std::filesystem::path StoragePaths::findBundledHotkeysToml() {
 
 std::filesystem::path StoragePaths::findBundledMenuBarToml() {
     return findBundledFile("menubar.toml");
+}
+
+std::filesystem::path StoragePaths::findBundledPreviewItemsToml() {
+    return findBundledFile("preview_items.toml");
 }
 
 std::filesystem::path StoragePaths::resolveVersionDataDir(

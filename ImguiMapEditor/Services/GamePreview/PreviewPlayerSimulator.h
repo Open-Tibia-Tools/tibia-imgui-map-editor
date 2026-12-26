@@ -65,7 +65,9 @@ public:
 
     static void teleportTo(
         Domain::GamePreviewState& state,
-        const Domain::Position& pos) noexcept;
+        const Domain::Position& pos,
+        const Domain::ChunkedMap* map = nullptr,
+        const ClientDataService* client_data = nullptr);
 
     static bool executeRmbActionNow(
         Domain::GamePreviewState& state,

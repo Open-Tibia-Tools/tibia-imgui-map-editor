@@ -1,5 +1,6 @@
 #include "ClientDataService.h"
 #include "IO/MountXmlReader.h"
+#include "IO/PreviewInteractionsTomlReader.h"
 #include "ItemDefinitionResolver.h"
 #include "Utils/PathUtf8.h"
 #include <algorithm>
@@ -315,6 +316,7 @@ bool ClientDataService::loadItemData(
 
   ItemDefinitionResolver::normalizeResolvedItemTypes(items);
   item_store_.rebuildIndexes();
+  rebuildPreviewInteractions();
   max_server_id_ = item_store_.getMaxServerId();
   max_client_id_ = item_store_.getMaxClientId();
   ++catalog_epoch_;
@@ -327,6 +329,8 @@ bool ClientDataService::loadItemData(
 void ClientDataService::clear() {
   item_store_.clear();
   door_toggle_map_.clear();
+  preview_interaction_config_ = Domain::PreviewInteractionConfig::makeAttributeDefaults();
+  preview_interactions_.clear();
   wall_hook_fallback_.clear();
   server_item_fragments_.clear();
   server_item_fragment_index_.clear();
@@ -386,7 +390,10 @@ ClientDataService::getOutfits() const {
 }
 
 void ClientDataService::registerDoorToggleMapping(uint16_t from_id, uint16_t to_id) {
-  if (from_id != 0 && to_id != 0 && from_id != to_id) door_toggle_map_.try_emplace(from_id, to_id);
+  if (from_id != 0 && to_id != 0 && from_id != to_id) {
+    door_toggle_map_.try_emplace(from_id, to_id);
+    preview_interactions_.registerDoorOrWindowToggle(from_id, to_id);
+  }
 }
 
 void ClientDataService::registerDoorTogglePair(uint16_t id_a, uint16_t id_b) {
@@ -402,36 +409,44 @@ uint16_t ClientDataService::resolveToggledDoorId(uint16_t server_id) const {
       it != door_toggle_map_.end()) {
     return it->second;
   }
+  return preview_interactions_.resolveDoorOrWindowToggle(server_id);
+}
 
-  const Domain::ItemType *cur = getItemTypeByServerId(server_id);
-  if (!cur || (!cur->isDoor() && cur->group != Domain::ItemGroup::Door)) {
-    return 0;
-  }
+uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) const noexcept {
+  return preview_interactions_.resolveOpenedHole(server_id);
+}
 
-  const bool is_closed = cur->isBlocking();
-  if (is_closed) {
-    for (uint16_t delta : {uint16_t{1}, uint16_t{2}}) {
-      const uint32_t cand_id = static_cast<uint32_t>(server_id) + delta;
-      const Domain::ItemType *cand = getItemTypeByServerId(cand_id);
-      if (cand && (cand->isDoor() || cand->group == Domain::ItemGroup::Door) &&
-          !cand->isBlocking()) {
-        return static_cast<uint16_t>(cand_id);
-      }
-    }
-  } else {
-    for (uint16_t delta : {uint16_t{1}, uint16_t{2}}) {
-      if (server_id <= delta) {
-        continue;
-      }
-      const uint32_t cand_id = static_cast<uint32_t>(server_id - delta);
-      const Domain::ItemType *cand = getItemTypeByServerId(cand_id);
-      if (cand && (cand->isDoor() || cand->group == Domain::ItemGroup::Door) &&
-          cand->isBlocking()) {
-        return static_cast<uint16_t>(cand_id);
-      }
-    }
+bool ClientDataService::loadPreviewItemsToml(
+    const std::filesystem::path &toml_path,
+    bool layer_on_existing) {
+  const Domain::PreviewInteractionConfig base =
+      layer_on_existing
+          ? preview_interaction_config_
+          : Domain::PreviewInteractionConfig::makeAttributeDefaults();
+  auto loaded = IO::PreviewInteractionsTomlReader::loadFromFile(toml_path, base);
+  if (!loaded.success) {
+    spdlog::warn("[ClientDataService] Failed to load preview_items.toml: {}",
+                 loaded.error);
+    rebuildPreviewInteractions();
+    return false;
   }
-  return 0;
+  for (const auto &w : loaded.warnings) {
+    spdlog::warn("[PreviewItemsToml] {}", w);
+  }
+  preview_interaction_config_ = std::move(loaded.config);
+  rebuildPreviewInteractions();
+  return true;
+}
+
+void ClientDataService::setPreviewInteractionConfig(
+    Domain::PreviewInteractionConfig config) {
+  preview_interaction_config_ = std::move(config);
+  rebuildPreviewInteractions();
+}
+
+void ClientDataService::rebuildPreviewInteractions() {
+  preview_interactions_.rebuild(item_store_, preview_interaction_config_,
+                                door_toggle_map_);
 }
 
 void ClientDataService::registerWallHookFallback(uint16_t server_id, uint8_t pattern) {
@@ -442,19 +457,6 @@ void ClientDataService::registerWallHookFallback(uint16_t server_id, uint8_t pat
 
 uint8_t ClientDataService::getWallHookFallback(uint16_t server_id) const noexcept {
   return (server_id < wall_hook_fallback_.size()) ? wall_hook_fallback_[server_id] : 0u;
-}
-
-uint16_t ClientDataService::resolveOpenedHoleId(uint16_t server_id) noexcept {
-  switch (server_id) {
-  case 293: return 294;
-  case 461: return 462;
-  case 468: return 469;
-  case 481: return 482;
-  case 483: return 484;
-  case 7932: return 7933;
-  case 23712: return 23713;
-  default: return 0;
-  }
 }
 
 bool ClientDataService::loadMountData(const std::filesystem::path &mounts_xml_path) {

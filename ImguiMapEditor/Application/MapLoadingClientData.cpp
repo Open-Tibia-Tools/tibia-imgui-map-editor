@@ -280,6 +280,22 @@ void MapLoadingService::syncBrushAndCreatureBindings() {
     }
   }
 
+  const auto user_preview_toml =
+      Services::StoragePaths::getPreviewItemsTomlPath();
+  const auto bundled_preview_toml =
+      Services::StoragePaths::findBundledPreviewItemsToml();
+  bool loaded_base_toml = false;
+  if (isFilePresent(bundled_preview_toml)) {
+    loaded_base_toml =
+        client_data_service_->loadPreviewItemsToml(bundled_preview_toml);
+  }
+  if (isFilePresent(user_preview_toml)) {
+    (void)client_data_service_->loadPreviewItemsToml(
+        user_preview_toml, /*layer_on_existing=*/loaded_base_toml);
+  } else if (!loaded_base_toml) {
+    client_data_service_->rebuildPreviewInteractions();
+  }
+
   syncCreatureBrushesAndTilesets(*client_data_service_);
 }
 

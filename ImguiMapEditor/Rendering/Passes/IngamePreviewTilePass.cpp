@@ -22,14 +22,21 @@ namespace {
 constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr float kMaxElevation = Config::Rendering::MAX_TILE_ELEVATION;
 
-bool tileAboveHasTranslucentLight(const Domain::ChunkedMap &map, int tx, int ty,
-                                  const Services::ClientDataService *client_data) {
+bool tileAboveHasTranslucentLight(
+    const Domain::ChunkedMap &map, int tx, int ty,
+    const Services::ClientDataService *client_data,
+    const Domain::PreviewTileOverrides *preview_overrides) {
   const Domain::Tile *above =
       map.getTile(tx, ty, static_cast<int16_t>(FloorConstants::SEA_FLOOR));
   if (!above) return false;
+  const Domain::TileOverrideList *above_overrides =
+      (preview_overrides && !preview_overrides->empty())
+          ? preview_overrides->findTile(
+                Domain::Position{tx, ty, static_cast<int16_t>(FloorConstants::SEA_FLOOR)}.pack())
+          : nullptr;
   auto isTrans = [&](const Domain::Item *item) -> bool {
-    const Domain::ItemType *t =
-        Services::GamePreview::resolveItemType(item, client_data);
+    const Domain::ItemType *t = Services::GamePreview::resolvePreviewItemType(
+        item, above_overrides, client_data);
     return t && t->hasFlag(Domain::ItemFlag::Translucent);
   };
   if (isTrans(above->getGround())) return true;
@@ -76,17 +83,19 @@ Domain::Position IngamePreviewTilePass::computeWalkingTile(
 
   // OTClient Creature::getDisplacement() uses lookType (or lookItem disguise),
   // never lookMount.
+  const Domain::Outfit eff_outfit =
+      Services::GamePreview::resolveEffectivePlayerOutfit(player, client_data_);
   float disp_x = 0.0f, disp_y = 0.0f;
   if (client_data_) {
-    if (player.outfit.lookType > 0) {
-      if (const IO::ClientItem *od = client_data_->getOutfitData(player.outfit.lookType);
+    if (eff_outfit.lookType > 0) {
+      if (const IO::ClientItem *od = client_data_->getOutfitData(eff_outfit.lookType);
           od && od->has_offset) {
         disp_x = static_cast<float>(od->offset_x);
         disp_y = static_cast<float>(od->offset_y);
       }
-    } else if (player.outfit.lookItem > 0) {
-      const Domain::ItemType *it = client_data_->getItemTypeByServerId(player.outfit.lookItem);
-      if (!it) it = client_data_->getItemTypeByClientId(player.outfit.lookItem);
+    } else if (eff_outfit.lookItem > 0) {
+      const Domain::ItemType *it = client_data_->getItemTypeByServerId(eff_outfit.lookItem);
+      if (!it) it = client_data_->getItemTypeByClientId(eff_outfit.lookItem);
       if (it) {
         disp_x = static_cast<float>(it->draw_offset_x);
         disp_y = static_cast<float>(it->draw_offset_y);
@@ -140,7 +149,7 @@ void IngamePreviewTilePass::renderGroundPass(
     const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const FloorPassParams &params, const AnimationTicks &anim_ticks) {
   const int z_shift = params.cam_z - params.z;
-  const bool check_opened = !state.player.opened_preview_tiles.empty();
+  const bool check_overrides = !state.player.preview_overrides.empty();
   const int min_diag = params.min_gx + params.min_gy;
   const int max_diag = params.max_gx + params.max_gy;
 
@@ -156,23 +165,26 @@ void IngamePreviewTilePass::renderGroundPass(
       const float py = static_cast<float>(gy) * kTileSizeF;
 
       if (params.collect_lighting && params.z == FloorConstants::UNDERGROUND_FLOOR &&
-          tileAboveHasTranslucentLight(map, tx, ty, client_data_)) {
+          tileAboveHasTranslucentLight(map, tx, ty, client_data_,
+                                       &state.player.preview_overrides)) {
         floor_lights_.push_back({px + 16.0f, py + 16.0f, 1u, 215u});
       }
 
       const Domain::Tile *tile = map.getTile(tx, ty, static_cast<int16_t>(params.z));
       if (!tile) continue;
 
+      const Domain::TileOverrideList *tile_overrides = check_overrides
+          ? state.player.preview_overrides.findTile(
+                Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack())
+          : nullptr;
+
       if (params.collect_lighting &&
-          floor_calculator_.tileCanShade(tile, client_data_)) {
+          floor_calculator_.tileCanShade(tile, client_data_, tile_overrides)) {
         floor_shade_resets_.push_back({gx, gy});
       }
 
-      const bool tile_opened = check_opened &&
-          state.player.opened_preview_tiles.contains(
-              Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack());
       drawTileGround(*tile, tx, ty, params.z, px, py, params.draw_alpha,
-                     tile_opened, anim_ticks, params.collect_lighting);
+                     tile_overrides, anim_ticks, params.collect_lighting);
     }
   }
 }
@@ -181,7 +193,7 @@ void IngamePreviewTilePass::collectDiagonalSlots(
     int diag, const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
     const FloorPassParams &params) {
   const int z_shift = params.cam_z - params.z;
-  const bool check_opened = !state.player.opened_preview_tiles.empty();
+  const bool check_overrides = !state.player.preview_overrides.empty();
 
   diag_slots_.clear();
   bottom_items_.clear();
@@ -207,9 +219,10 @@ void IngamePreviewTilePass::collectDiagonalSlots(
     slot.py = static_cast<float>(gy) * kTileSizeF;
     slot.tile_alpha = params.draw_alpha;
     slot.draw_player_here = draw_player_here;
-    slot.tile_opened = tile && check_opened &&
-        state.player.opened_preview_tiles.contains(
-            Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack());
+    slot.tile_overrides = (tile && check_overrides)
+        ? state.player.preview_overrides.findTile(
+              Domain::Position{tx, ty, static_cast<int16_t>(params.z)}.pack())
+        : nullptr;
     slot.bottom_begin = bottom_items_.size();
     slot.common_begin = common_items_.size();
     slot.on_top_begin = on_top_items_.size();
@@ -218,7 +231,7 @@ void IngamePreviewTilePass::collectDiagonalSlots(
       ResolvedTileHooks hooks;
       slot.ground = tile->getGround();
       slot.gtype = Services::GamePreview::resolvePreviewItemType(
-          slot.ground, slot.tile_opened, client_data_);
+          slot.ground, slot.tile_overrides, client_data_);
       slot.tile_ground_is_flat =
           (slot.ground == nullptr) ||
           (slot.gtype != nullptr && isSingleTileSurface(slot.gtype, sprite_manager_));
@@ -241,7 +254,7 @@ void IngamePreviewTilePass::collectDiagonalSlots(
         const Domain::Item *item = item_ptr.get();
         if (!item) continue;
         const Domain::ItemType *type =
-            Services::GamePreview::resolvePreviewItemType(item, slot.tile_opened, client_data_);
+            Services::GamePreview::resolvePreviewItemType(item, slot.tile_overrides, client_data_);
         if (!type || !type->isValidForRendering()) continue;
         hooks.accumulate(type, item->getServerId(), client_data_);
         if (type->isOnTop()) {
@@ -396,11 +409,11 @@ void IngamePreviewTilePass::renderFloor(
 
 void IngamePreviewTilePass::drawTileGround(
     const Domain::Tile &tile, int tx, int ty, int z, float px, float py,
-    float tile_alpha, bool tile_opened, const AnimationTicks &anim_ticks,
-    bool collect_lighting) {
+    float tile_alpha, const Domain::TileOverrideList *tile_overrides,
+    const AnimationTicks &anim_ticks, bool collect_lighting) {
   const Domain::Item *ground = tile.getGround();
   const Domain::ItemType *gtype =
-      Services::GamePreview::resolvePreviewItemType(ground, tile_opened, client_data_);
+      Services::GamePreview::resolvePreviewItemType(ground, tile_overrides, client_data_);
   const bool tile_ground_is_flat =
       (ground == nullptr) || (gtype != nullptr && isSingleTileSurface(gtype, sprite_manager_));
   if (!tile_ground_is_flat) return;
@@ -414,7 +427,7 @@ void IngamePreviewTilePass::drawTileGround(
     const Domain::Item *item = item_ptr.get();
     if (!item) continue;
     const Domain::ItemType *type =
-        Services::GamePreview::resolvePreviewItemType(item, tile_opened, client_data_);
+        Services::GamePreview::resolvePreviewItemType(item, tile_overrides, client_data_);
     if (!type || !type->isValidForRendering()) continue;
     hooks.accumulate(type, item->getServerId(), client_data_);
   }
@@ -431,7 +444,7 @@ void IngamePreviewTilePass::drawTileGround(
     const Domain::Item *item = item_ptr.get();
     if (!item) continue;
     const Domain::ItemType *type =
-        Services::GamePreview::resolvePreviewItemType(item, tile_opened, client_data_);
+        Services::GamePreview::resolvePreviewItemType(item, tile_overrides, client_data_);
     if (!type || !type->isValidForRendering()) continue;
     if (!type->isOnTop() && type->isOnBottom() && type->isBorder() &&
         isSingleTileSurface(type, sprite_manager_)) {
@@ -448,9 +461,11 @@ void IngamePreviewTilePass::drawPlayer(
     const Domain::PreviewPlayerState &player, float px, float py, float alpha,
     const AnimationTicks &anim_ticks, bool collect_lighting,
     const Domain::WorldLight &server_light) {
+  const Domain::Outfit eff_outfit =
+      Services::GamePreview::resolveEffectivePlayerOutfit(player, client_data_);
   const IO::ClientItem *outfit_data =
-      (client_data_ && player.outfit.lookType > 0)
-          ? client_data_->getOutfitData(player.outfit.lookType) : nullptr;
+      (client_data_ && eff_outfit.lookType > 0)
+          ? client_data_->getOutfitData(eff_outfit.lookType) : nullptr;
   const bool is_walking = player.walking || player.idle_grace_ms > 0;
   const bool is_diagonal_pause =
       player.diagonal_step &&
@@ -470,7 +485,7 @@ void IngamePreviewTilePass::drawPlayer(
   const float player_px = px + player.walk_offset_x;
   const float player_py = py + player.walk_offset_y;
   preview_creature_renderer_.queueOutfit(
-      player.outfit, player.direction, frame, player_px, player_py, kTileSizeF,
+      eff_outfit, player.direction, frame, player_px, player_py, kTileSizeF,
       TileColor(1.0f, 1.0f, 1.0f), alpha, player.current_elevation, anim_ticks,
       actively_walking, client_version, effective_cardinal_ms, player.walk_anim_ms,
       missing_sprites_, /*snap_coords=*/false);

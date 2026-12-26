@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Domain/GamePreviewState.h"
+#include "Domain/Outfit.h"
 #include <cstdint>
 
 namespace MapEditor::Domain {
@@ -15,8 +17,8 @@ class ClientDataService;
 namespace MapEditor::Services::GamePreview {
 
 /**
- * Pure item-definition and In-Game Preview substitution helpers shared by
- * gameplay traversal, floor visibility, and preview tile rendering.
+ * Pure item-definition, preview item-override substitution, and swimming outfit
+ * helpers shared by gameplay traversal, floor visibility, and preview rendering.
  */
 
 [[nodiscard]] const Domain::ItemType* resolveItemType(
@@ -29,23 +31,27 @@ namespace MapEditor::Services::GamePreview {
     const Domain::Item* item,
     const ClientDataService* client_data);
 
-[[nodiscard]] bool isToggleableHoleId(uint32_t server_id) noexcept;
+[[nodiscard]] bool isToggleableHoleId(
+    uint32_t server_id,
+    const ClientDataService* client_data) noexcept;
 
 [[nodiscard]] const Domain::ItemType* resolvePreviewItemType(
     const Domain::Item* item,
-    bool tile_opened,
+    const Domain::TileOverrideList* tile_overrides,
     const ClientDataService* client_data);
 
 [[nodiscard]] bool effectiveItemBlocksProjectile(
     const Domain::Item* item,
     const Domain::ItemType* resolved_type,
-    bool tile_opened,
-    const ClientDataService* client_data);
+    const Domain::TileOverrideList* tile_overrides);
 
 [[nodiscard]] bool effectiveItemIsUnpassable(
     const Domain::Item* item,
     const Domain::ItemType* resolved_type,
-    bool tile_opened,
-    const ClientDataService* client_data);
+    const Domain::TileOverrideList* tile_overrides);
+
+[[nodiscard]] Domain::Outfit resolveEffectivePlayerOutfit(
+    const Domain::PreviewPlayerState& player,
+    const ClientDataService* client_data) noexcept;
 
 } // namespace MapEditor::Services::GamePreview

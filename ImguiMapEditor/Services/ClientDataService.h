@@ -3,6 +3,8 @@
 #include "Domain/ClientVersionTypes.h"
 #include "Domain/ItemType.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/PreviewInteractionRules.h"
+#include "Services/GamePreview/PreviewInteractionCatalog.h"
 #include "Domain/CreatureType.h"
 #include "Domain/MountDefinition.h"
 #include "IO/ISpriteSource.h"
@@ -126,9 +128,17 @@ public:
     void registerDoorToggleMapping(uint16_t from_id, uint16_t to_id);
     void registerDoorTogglePair(uint16_t id_a, uint16_t id_b);
     [[nodiscard]] uint16_t resolveToggledDoorId(uint16_t server_id) const;
-    [[nodiscard]] static uint16_t resolveOpenedHoleId(uint16_t server_id) noexcept;
+    [[nodiscard]] uint16_t resolveOpenedHoleId(uint16_t server_id) const noexcept;
     void registerWallHookFallback(uint16_t server_id, uint8_t pattern);
     [[nodiscard]] uint8_t getWallHookFallback(uint16_t server_id) const noexcept;
+
+    bool loadPreviewItemsToml(const std::filesystem::path& toml_path,
+                              bool layer_on_existing = false);
+    void setPreviewInteractionConfig(Domain::PreviewInteractionConfig config);
+    void rebuildPreviewInteractions();
+    [[nodiscard]] const GamePreview::PreviewInteractionCatalog& getPreviewInteractions() const noexcept {
+        return preview_interactions_;
+    }
 
     const Domain::CreatureType* getCreatureType(const std::string& name) const;
     const Domain::CreatureType* getCreatureType(const std::string& name, bool isNpc) const;
@@ -169,6 +179,7 @@ public:
     std::vector<Domain::ItemType>& getItemTypes() { return item_store_.getItemTypes(); }
     void rebuildItemIndexes() {
         item_store_.rebuildIndexes();
+        rebuildPreviewInteractions();
         ++catalog_epoch_;
     }
 
@@ -199,6 +210,10 @@ private:
     // Item type storage
     Domain::ItemDefinitionStore item_store_;
     std::unordered_map<uint16_t, uint16_t> door_toggle_map_;
+    Domain::PreviewInteractionConfig preview_interaction_config_{
+        Domain::PreviewInteractionConfig::makeAttributeDefaults()
+    };
+    GamePreview::PreviewInteractionCatalog preview_interactions_;
     std::vector<uint8_t> wall_hook_fallback_;
     std::vector<IO::ServerItemFragment> server_item_fragments_;
     std::unordered_map<uint32_t, size_t> server_item_fragment_index_;

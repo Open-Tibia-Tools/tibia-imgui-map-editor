@@ -4,6 +4,7 @@
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/CreatureHudMetadata.h"
+#include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/LightingPolicy.h"
 #include <algorithm>
 #include <array>
@@ -337,11 +338,11 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
 
   const int cam_x = cam_pos.x, cam_y = cam_pos.y;
   const int cam_z = std::clamp(static_cast<int>(cam_pos.z), 0, FloorConstants::MAX_Z);
-  const auto *opened_tiles =
-      state.player.opened_preview_tiles.empty() ? nullptr : &state.player.opened_preview_tiles;
+  const auto *preview_overrides =
+      state.player.preview_overrides.empty() ? nullptr : &state.player.preview_overrides;
   const int first_vis = floor_calculator_.calcFirstVisibleFloor(
       map, cam_x, cam_y, cam_z,
-      FloorVisibilityOptions{.opened_preview_tiles = opened_tiles});
+      FloorVisibilityOptions{.preview_overrides = preview_overrides});
   const int last_vis = floor_calculator_.calcLastVisibleFloor(cam_z);
   // Match OTClient v8 (mapview.cpp:595): underground unclipped floor stays within range.
   const int unclipped_first =
@@ -460,9 +461,10 @@ bool IngamePreviewRenderer::computePlayerHudAnchor(
                          z_shift) *
           kTileSizeF +
       player.walk_offset_y;
+  const Domain::Outfit eff_outfit =
+      Services::GamePreview::resolveEffectivePlayerOutfit(player, client_data);
   const Services::CreatureHud::SpriteDisplacement disp =
-      Services::CreatureHud::resolveSpriteDisplacement(player.outfit,
-                                                       client_data);
+      Services::CreatureHud::resolveSpriteDisplacement(eff_outfit, client_data);
   const float elev = std::clamp(player.current_elevation, 0.0f,
                                 Config::Rendering::MAX_TILE_ELEVATION);
   out_x = ((base_px - elev - static_cast<float>(disp.x) + kTileSizeF * 0.5f -
@@ -476,10 +478,11 @@ bool IngamePreviewRenderer::computePlayerHudAnchor(
          out_y >= -kTileSizeF && out_y <= widget_h + kTileSizeF;
 }
 
-bool IngamePreviewRenderer::isTileCovered(const Domain::ChunkedMap &map, int x,
-                                          int y, int z) const {
+bool IngamePreviewRenderer::isTileCovered(
+    const Domain::ChunkedMap &map, int x, int y, int z,
+    const Domain::PreviewTileOverrides *preview_overrides) const {
   return floor_calculator_.isTileCovered(
-      map, x, y, z, floor_fade_.getCachedFirstVisibleFloor());
+      map, x, y, z, floor_fade_.getCachedFirstVisibleFloor(), preview_overrides);
 }
 
 } // namespace MapEditor::Rendering

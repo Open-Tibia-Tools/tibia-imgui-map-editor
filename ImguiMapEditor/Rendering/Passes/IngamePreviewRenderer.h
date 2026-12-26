@@ -109,8 +109,9 @@ public:
                          const Services::ClientDataService *client_data,
                          float &out_x, float &out_y) noexcept;
 
-  [[nodiscard]] bool isTileCovered(const Domain::ChunkedMap &map, int x, int y,
-                                   int z) const;
+  [[nodiscard]] bool isTileCovered(
+      const Domain::ChunkedMap &map, int x, int y, int z,
+      const Domain::PreviewTileOverrides *preview_overrides = nullptr) const;
 
   void resetFloorFade() noexcept { floor_fade_.reset(); }
 

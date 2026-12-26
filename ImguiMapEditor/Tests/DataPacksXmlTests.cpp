@@ -428,7 +428,7 @@ void testClientsTemplatesAndNativeAssets(const fs::path &sourceDir, const fs::pa
   }
 
   for (const auto *rel : {"background.jpg", "hotkeys.toml", "menubar.toml",
-                          "mounts.xml"}) {
+                          "mounts.xml", "preview_items.toml"}) {
     const auto p = dataRoot / rel;
     require(fs::exists(p) && fs::file_size(p) > 0,
             std::string("ImGui-native asset missing or empty: data/") + rel);

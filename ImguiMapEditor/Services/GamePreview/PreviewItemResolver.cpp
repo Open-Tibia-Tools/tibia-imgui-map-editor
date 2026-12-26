@@ -4,9 +4,27 @@
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
 
-#include <limits>
-
 namespace MapEditor::Services::GamePreview {
+namespace {
+
+[[nodiscard]] bool effectiveDoorAwareFlag(
+    const Domain::Item* item,
+    const Domain::ItemType* resolved_type,
+    Domain::ItemFlag flag,
+    const Domain::TileOverrideList* tile_overrides) noexcept {
+    if (!resolved_type) return false;
+    const bool has_flag = resolved_type->hasFlag(flag);
+    if (item && tile_overrides && isDoorType(resolved_type)) {
+        if (const auto* ov =
+                Domain::PreviewTileOverrides::findInTile(tile_overrides, item->getServerId());
+            ov && ov->kind == Domain::PreviewOverrideKind::InvertDoorFlags) {
+            return !has_flag;
+        }
+    }
+    return has_flag;
+}
+
+} // namespace
 
 const Domain::ItemType* resolveItemType(
     const Domain::Item* item,
@@ -27,81 +45,71 @@ bool isDoorItem(
     return isDoorType(resolveItemType(item, client_data));
 }
 
-bool isToggleableHoleId(uint32_t server_id) noexcept {
-    return server_id <= std::numeric_limits<uint16_t>::max() &&
-           ClientDataService::resolveOpenedHoleId(static_cast<uint16_t>(server_id)) != 0;
+bool isToggleableHoleId(
+    uint32_t server_id,
+    const ClientDataService* client_data) noexcept {
+    return client_data != nullptr &&
+           client_data->getPreviewInteractions().isOpenableHole(server_id);
 }
 
 const Domain::ItemType* resolvePreviewItemType(
     const Domain::Item* item,
-    bool tile_opened,
+    const Domain::TileOverrideList* tile_overrides,
     const ClientDataService* client_data) {
     const Domain::ItemType* raw_type = resolveItemType(item, client_data);
-    if (!item || !tile_opened || !client_data) {
+    if (!item || !tile_overrides || !client_data) {
         return raw_type;
     }
 
-    const uint32_t sid = item->getServerId();
-    if (sid <= std::numeric_limits<uint16_t>::max()) {
-        const auto sid16 = static_cast<uint16_t>(sid);
-        if (isDoorType(raw_type)) {
-            const uint16_t toggled_id = client_data->resolveToggledDoorId(sid16);
-            if (toggled_id != 0) {
-                if (const auto* toggled_type = client_data->getItemTypeByServerId(toggled_id)) {
-                    return toggled_type;
-                }
-            }
-        }
-        if (isToggleableHoleId(sid)) {
-            const uint16_t open_id = ClientDataService::resolveOpenedHoleId(sid16);
-            if (open_id != 0) {
-                if (const auto* open_type = client_data->getItemTypeByServerId(open_id)) {
-                    return open_type;
-                }
-            }
-        }
+    const auto* ov =
+        Domain::PreviewTileOverrides::findInTile(tile_overrides, item->getServerId());
+    if (!ov || ov->kind != Domain::PreviewOverrideKind::ReplaceItem || ov->target_server_id == 0) {
+        return raw_type;
+    }
+
+    if (const auto* override_type = client_data->getItemTypeByServerId(ov->target_server_id)) {
+        return override_type;
     }
     return raw_type;
 }
 
-namespace {
-
-bool effectiveDoorAwareFlag(
-    const Domain::Item* item,
-    const Domain::ItemType* resolved_type,
-    Domain::ItemFlag flag,
-    bool tile_opened,
-    const ClientDataService* client_data) {
-    if (!resolved_type) return false;
-    const bool has_flag = resolved_type->hasFlag(flag);
-    if (tile_opened && isDoorType(resolved_type)) {
-        const Domain::ItemType* raw_type = resolveItemType(item, client_data);
-        if (resolved_type == raw_type) {
-            // Fallback when no paired door ID exists in client_data: invert flag.
-            return !has_flag;
-        }
-    }
-    return has_flag;
-}
-
-} // namespace
-
 bool effectiveItemBlocksProjectile(
     const Domain::Item* item,
     const Domain::ItemType* resolved_type,
-    bool tile_opened,
-    const ClientDataService* client_data) {
+    const Domain::TileOverrideList* tile_overrides) {
     return effectiveDoorAwareFlag(
-        item, resolved_type, Domain::ItemFlag::BlockMissiles, tile_opened, client_data);
+        item, resolved_type, Domain::ItemFlag::BlockMissiles, tile_overrides);
 }
 
 bool effectiveItemIsUnpassable(
     const Domain::Item* item,
     const Domain::ItemType* resolved_type,
-    bool tile_opened,
-    const ClientDataService* client_data) {
+    const Domain::TileOverrideList* tile_overrides) {
     return effectiveDoorAwareFlag(
-        item, resolved_type, Domain::ItemFlag::Unpassable, tile_opened, client_data);
+        item, resolved_type, Domain::ItemFlag::Unpassable, tile_overrides);
+}
+
+Domain::Outfit resolveEffectivePlayerOutfit(
+    const Domain::PreviewPlayerState& player,
+    const ClientDataService* client_data) noexcept {
+    if (player.swimming && client_data) {
+        const auto& catalog = client_data->getPreviewInteractions();
+        const uint16_t swim_look = catalog.getSwimLookType();
+        if (catalog.isSwimmingEnabled() && swim_look > 0 &&
+            client_data->getOutfitData(swim_look) != nullptr) {
+            return Domain::Outfit{
+                .lookType = swim_look,
+                .lookItem = 0,
+                .lookHead = player.outfit.lookHead,
+                .lookBody = player.outfit.lookBody,
+                .lookLegs = player.outfit.lookLegs,
+                .lookFeet = player.outfit.lookFeet,
+                .lookAddons = 0,
+                .lookMount = 0,
+            };
+        }
+    }
+    return player.outfit;
 }
 
 } // namespace MapEditor::Services::GamePreview

@@ -1,0 +1,151 @@
+# In-Game Preview interaction rules (pure item attributes + explicit ID tables).
+#
+# Loaded automatically on client load. To customize for a custom OT server without recompiling,
+# edit this file or place an override copy in your user config directory:
+#   <user_config_dir>/preview_items.toml
+#
+# [attributes] uses real XML/OTB/DAT attributes only (floorchange, decayTo, duration, door flags).
+# [client_ids] uses canonical Tibia client IDs (resolved through ItemDefinitionStore::findAllByClientId),
+#              so one table works across ALL 4 data modes: OTB, DAT+SPR, SRV, and Protobuf (7.4..15.x).
+# [server_ids] accepts optional explicit server IDs for custom OT servers (takes priority over [client_ids]).
+
+[attributes]
+# Pair type="door" items across +-1/+-2 where closed is Unpassable and open is walkable
+auto_detect_doors = true
+# Pair floorchange="down" items whose decayTo points to a closed (non-floorchange="down") item
+auto_detect_decay_holes = true
+
+[snow_footprints]
+enabled = true
+# Fallback decay duration when the footprint item has no XML duration attribute
+default_duration_ms = 10000
+
+[swimming]
+enabled = true
+swim_look_type = 267
+
+[client_ids]
+# Up-ladders without floorchange attribute (RMB climbs to z - 1)
+up_ladders = [1948, 1968, 5542, 7771, 9116, 28656, 31262, 33770, 34243]
+
+# Sewer grates and draw wells without floorchange attribute (RMB descends to z + 1)
+down_uses = [435, 1930, 1931, 7750, 21298]
+
+# Rope spots (in addition to structural floorchange="down" directly above at z - 1)
+rope_spots = [
+    386, 421, 12935, 12936, 13381, 14238, 17238,
+    21501, 21965, 21966, 21967, 21968, 23363,
+]
+
+# Closed -> open holes (fallback for holes without XML decayTo and for DAT-only / SRV modes)
+hole_pairs = [
+    [475, 476],
+    [593, 594],
+    [606, 615],
+    [608, 609],
+    [867, 868],
+    [7749, 7755],
+    [8708, 8709],
+    [21341, 21342],
+]
+
+# Solid type="door" wall windows without an open variant (must never invert Unpassable on RMB)
+static_door_ids = [5302, 5303]
+
+# Hatch windows & toggleable windows (bidirectional [closed, open])
+window_pairs = [
+    [6435, 6437], [6436, 6438], # framework window
+    [6439, 6441], [6440, 6442], # brick window
+    [6443, 6445], [6444, 6446], # stone window
+    [6449, 6451], [6450, 6452], # tree window
+    [6453, 6455], [6454, 6456], # sandstone window
+    [6457, 6459], [6458, 6460], # bamboo window
+    [6461, 6463], [6462, 6464], # sandstone window (alt)
+    [6465, 6467], [6466, 6468], # stone window (alt)
+    [6469, 6471], [6470, 6472], # wooden window
+    [6788, 6790], [6789, 6791], # fur wall window
+    [7027, 7025], [7028, 7026], # nordic wall window
+    [7051, 7029], [7052, 7030], # ice wall window
+    [9347, 9349], [9348, 9350], # framework window (yalahar)
+    [9571, 9573], [9572, 9574], # limestone window
+    [20467, 20441], [20468, 20442], # closed/open window
+    [23855, 23853], [23856, 23854], # closed/open window (alt)
+    [33630, 33628], [33631, 33629], # wall window
+    [33640, 33638], [33641, 33639], # wall window (alt 1)
+    [33644, 33642], [33645, 33643], # wall window (alt 2)
+]
+
+# Light fixtures toggled on/off via RMB (bidirectional [unlit, lit])
+light_pairs = [
+    [2001, 2000], # campfire
+    [2108, 2109], # street lamp
+    [2114, 2113], [3514, 3513], [31316, 31315], # coal basins
+    [2535, 2536], [2537, 2538], [2539, 2540], [2541, 2542], # ovens
+    [6355, 6356], [6357, 6358], [6359, 6360], [6361, 6362], # rotatable ovens
+    [2907, 2908], [2909, 2910], [2936, 2937], [2938, 2939], [2944, 2945], [2946, 2947], # wall lamps
+    [2911, 2912], # candelabrum
+    [2914, 2915], # lamp
+    [2917, 2918], # candlestick
+    [2920, 2921], [2922, 2923], [2924, 2925], # torches
+    [2928, 2929], [2930, 2931], [2940, 2941], [2942, 2943], # torch bearers
+    [2934, 2935], # table lamp
+    [9059, 9060], # small lamp
+    [16094, 16095], # crystal lamp
+    [16097, 16098], # glowing mushroom
+    [17416, 17415], [17417, 17418], # candles
+    [22734, 22735], # rift lamp
+    [23435, 23436], # predator lamp
+    [23439, 23440], # protectress lamp
+    [24434, 24435], # skull lamp
+    [24929, 24930], # lightsphere
+    [30960, 30961], [30962, 30963], [31157, 31158], # modern wall/hanging lamps
+    [38529, 38530], [38531, 38532], [38533, 38534], [38535, 38536], # wall lamps
+    [38623, 38624], [38625, 38626], # wall lamps
+    [39697, 39698], [39699, 39700], [39701, 39702], # rainbow torches
+]
+
+# Levers toggled via RMB (bidirectional [state_a, state_b])
+lever_pairs = [
+    [2772, 2773],
+    [8911, 8912], [8913, 8914],
+    [9110, 9111], [9125, 9126],
+    [21125, 21129], [21126, 21130], [21127, 21131], [21128, 21132],
+    [27848, 27849],
+    [30408, 30409], [30410, 30411], [30412, 30413], [30414, 30415],
+    [36709, 36710], [39511, 39512],
+]
+
+# Pressure switches / depot tiles (bidirectional [raised, depressed]; Step-in depresses, Step-out restores)
+pressure_switch_pairs = [
+    [419, 420],
+    [431, 430],
+    [452, 453],
+    [563, 564],
+    [10145, 10146],
+]
+
+# Snow footprints (directional [clean_snow, footprint_snow]; uses target XML duration or default_duration_ms)
+snow_footprint_pairs = [
+    [799, 6594],
+    [6580, 6595], [6581, 6596], [6582, 6597], [6583, 6598],
+    [6584, 6599], [6585, 6600], [6586, 6601], [6587, 6602],
+    [6588, 6603], [6589, 6604], [6590, 6605], [6591, 6606],
+    [6592, 6607], [6593, 6608],
+]
+
+# Walkable shallow water grounds that switch the preview player into swim_look_type
+swim_grounds = [4809, 4810, 4811, 4812, 4813, 4814]
+
+# Optional explicit server IDs for custom OT servers (same schema as [client_ids], highest priority).
+[server_ids]
+up_ladders = []
+down_uses = []
+rope_spots = []
+static_door_ids = []
+swim_grounds = []
+hole_pairs = []
+window_pairs = []
+light_pairs = []
+lever_pairs = []
+pressure_switch_pairs = []
+snow_footprint_pairs = []

@@ -437,7 +437,8 @@ void testIsolationUndergroundLightingAndPresets() {
 
   wstate.player.walking = false; wstate.player.walk_offset_y = 0.0f; wstate.player.pos = {100, 100, 7};
   wstate.locked_pos = {100, 100, 7};
-  wstate.player.opened_preview_tiles.insert(Services::GamePreview::packTilePos({102, 100, 7}));
+  wstate.player.preview_overrides.toggleItem(
+      Services::GamePreview::packTilePos({102, 100, 7}), 1209, 1211);
   fbo.bind();
   const auto c_door = preview_cd.renderGamePreview(walk_map, wstate, clean_vs, 480, 352, ticks, false);
   fbo.unbind();
@@ -649,6 +650,8 @@ int main() {
     IngamePreviewFadeCases::runFadeAlphaAndOverlayIsolation<SyntheticSpriteSource>(
         require, readFbo, sampleTopDown, countDiffs);
     IngamePreviewFadeCases::runLitMultiFloorFadeParity<SyntheticSpriteSource>(
+        require, readFbo, sampleTopDown);
+    IngamePreviewFadeCases::runLightToggleAndSwimmingGl<SyntheticSpriteSource>(
         require, readFbo, sampleTopDown);
     std::cout << "All IngamePreviewGlTests passed.\n";
     return 0;

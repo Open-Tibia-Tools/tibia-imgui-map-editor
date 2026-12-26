@@ -13,6 +13,7 @@ public:
     static std::filesystem::path getConfigTomlPath();
     static std::filesystem::path getClientsSavedTomlPath();
     static std::filesystem::path getHotkeysTomlPath();
+    static std::filesystem::path getPreviewItemsTomlPath();
     static std::filesystem::path getImGuiIniPath();
     static std::filesystem::path getBundledDataDir();
     static std::filesystem::path findBundledShadersDir();
@@ -20,6 +21,7 @@ public:
     static std::filesystem::path findBundledTemplatesToml();
     static std::filesystem::path findBundledHotkeysToml();
     static std::filesystem::path findBundledMenuBarToml();
+    static std::filesystem::path findBundledPreviewItemsToml();
     static std::filesystem::path resolveVersionDataDir(const std::filesystem::path& data_dir);
 };
 

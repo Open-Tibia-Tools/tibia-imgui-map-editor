@@ -87,7 +87,6 @@ private:
 
     // Implemented in IngameBoxToolbar.cpp
     void renderToolbar(Services::ViewSettings& settings,
-                       const Domain::Position& cursor_pos,
                        Rendering::MapRenderer* renderer);
     void renderPlayerLightPopup();
     void renderPreviewLightPopup(Services::ViewSettings& settings);

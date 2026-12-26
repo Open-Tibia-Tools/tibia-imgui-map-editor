@@ -39,14 +39,10 @@ struct TileFloorFlags {
 void accumulateFloorFlags(
     const Domain::Item* item,
     const ClientDataService* client_data,
-    bool tile_opened,
+    const Domain::TileOverrideList* tile_overrides,
     TileFloorFlags& out) {
     if (!item) return;
-    if (tile_opened && isToggleableHoleId(item->getServerId())) {
-        out.any = true;
-        out.down = true;
-    }
-    const auto* type = resolveItemType(item, client_data);
+    const auto* type = resolvePreviewItemType(item, tile_overrides, client_data);
     if (!type) return;
 
     const bool down = type->floor_change_down || type->hasFlag(Domain::ItemFlag::FloorChangeDown);
@@ -73,13 +69,14 @@ void accumulateFloorFlags(
 TileFloorFlags gatherFloorFlags(
     const Domain::Tile* tile,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     TileFloorFlags flags;
     if (!tile) return flags;
-    const bool tile_opened = opened_preview_tiles.contains(packTilePos(tile->getPosition()));
-    accumulateFloorFlags(tile->getGround(), client_data, tile_opened, flags);
+    const auto* tile_overrides =
+        preview_overrides.findTile(packTilePos(tile->getPosition()));
+    accumulateFloorFlags(tile->getGround(), client_data, tile_overrides, flags);
     for (const auto& item : tile->getItems()) {
-        accumulateFloorFlags(item.get(), client_data, tile_opened, flags);
+        accumulateFloorFlags(item.get(), client_data, tile_overrides, flags);
     }
     return flags;
 }
@@ -113,23 +110,23 @@ bool isTileWalkable(
     const Domain::ChunkedMap& map,
     const Domain::Position& pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles,
+    const Domain::PreviewTileOverrides& preview_overrides,
     bool ignore_creatures) {
     const Domain::Tile* tile = map.getTile(pos);
     if (!tile || !tile->getGround()) return false;
     if (!ignore_creatures && tile->hasCreature()) return false;
 
-    const bool tile_opened = opened_preview_tiles.contains(packTilePos(pos));
-    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_opened, client_data);
-        effectiveItemIsUnpassable(tile->getGround(), gtype, tile_opened, client_data)) {
+    const auto* tile_overrides = preview_overrides.findTile(packTilePos(pos));
+    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data);
+        effectiveItemIsUnpassable(tile->getGround(), gtype, tile_overrides)) {
         return false;
     }
 
     for (const auto& item : tile->getItems()) {
         if (!item) continue;
         const auto* effective_type =
-            resolvePreviewItemType(item.get(), tile_opened, client_data);
-        if (effectiveItemIsUnpassable(item.get(), effective_type, tile_opened, client_data)) {
+            resolvePreviewItemType(item.get(), tile_overrides, client_data);
+        if (effectiveItemIsUnpassable(item.get(), effective_type, tile_overrides)) {
             return false;
         }
     }
@@ -140,32 +137,52 @@ bool isTilePathable(
     const Domain::ChunkedMap& map,
     const Domain::Position& pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     const Domain::Tile* tile = map.getTile(pos);
     if (!tile) return false;
 
-    if (const auto* gtype = resolveItemType(tile->getGround(), client_data);
+    const auto* tile_overrides = preview_overrides.findTile(packTilePos(pos));
+    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data);
         gtype && gtype->hasFlag(Domain::ItemFlag::BlockPathfinder)) {
         return false;
     }
     for (const auto& item : tile->getItems()) {
-        const auto* type = resolveItemType(item.get(), client_data);
+        const auto* type = resolvePreviewItemType(item.get(), tile_overrides, client_data);
         if (type && type->hasFlag(Domain::ItemFlag::BlockPathfinder)) {
             return false;
         }
     }
 
-    const TileFloorFlags floor_flags = gatherFloorFlags(tile, client_data, opened_preview_tiles);
+    const TileFloorFlags floor_flags = gatherFloorFlags(tile, client_data, preview_overrides);
     if (floor_flags.down || floor_flags.hasAnyUp()) return false;
     if (hasTeleportOnTile(tile)) return false;
     return true;
 }
 
+bool isTileSwimmable(
+    const Domain::Tile* tile,
+    const ClientDataService* client_data,
+    const Domain::PreviewTileOverrides* preview_overrides) noexcept {
+    if (!tile || !client_data) return false;
+    const Domain::Item* ground = tile->getGround();
+    if (!ground) return false;
+    const auto* tile_overrides = preview_overrides
+        ? preview_overrides->findTile(packTilePos(tile->getPosition()))
+        : nullptr;
+    const auto* type = resolvePreviewItemType(ground, tile_overrides, client_data);
+    const uint32_t effective_id = type ? type->server_id : ground->getServerId();
+    return client_data->getPreviewInteractions().isSwimGround(effective_id);
+}
+
 int getGroundSpeed(
     const Domain::Tile* tile,
-    const ClientDataService* client_data) {
+    const ClientDataService* client_data,
+    const Domain::PreviewTileOverrides* preview_overrides) {
     if (!tile || !tile->getGround()) return 150;
-    const auto* type = resolveItemType(tile->getGround(), client_data);
+    const auto* tile_overrides = preview_overrides
+        ? preview_overrides->findTile(packTilePos(tile->getPosition()))
+        : nullptr;
+    const auto* type = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data);
     if (!type) return 150;
     if (type->speed > 0) return static_cast<int>(type->speed);
     if (type->ground_speed > 0) return static_cast<int>(type->ground_speed);
@@ -174,14 +191,18 @@ int getGroundSpeed(
 
 int getTileDrawElevation(
     const Domain::Tile* tile,
-    const ClientDataService* client_data) {
+    const ClientDataService* client_data,
+    const Domain::PreviewTileOverrides* preview_overrides) {
     if (!tile) return 0;
+    const auto* tile_overrides = preview_overrides
+        ? preview_overrides->findTile(packTilePos(tile->getPosition()))
+        : nullptr;
     int total = 0;
-    if (const auto* gtype = resolveItemType(tile->getGround(), client_data)) {
+    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data)) {
         total += static_cast<int>(gtype->elevation);
     }
     for (const auto& item : tile->getItems()) {
-        if (const auto* type = resolveItemType(item.get(), client_data)) {
+        if (const auto* type = resolvePreviewItemType(item.get(), tile_overrides, client_data)) {
             total += static_cast<int>(type->elevation);
         }
     }
@@ -190,15 +211,19 @@ int getTileDrawElevation(
 
 int getTileElevationItemCount(
     const Domain::Tile* tile,
-    const ClientDataService* client_data) {
+    const ClientDataService* client_data,
+    const Domain::PreviewTileOverrides* preview_overrides) {
     if (!tile) return 0;
+    const auto* tile_overrides = preview_overrides
+        ? preview_overrides->findTile(packTilePos(tile->getPosition()))
+        : nullptr;
     int count = 0;
-    if (const auto* gtype = resolveItemType(tile->getGround(), client_data);
+    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_overrides, client_data);
         gtype && gtype->elevation > 0) {
         ++count;
     }
     for (const auto& item : tile->getItems()) {
-        if (const auto* type = resolveItemType(item.get(), client_data);
+        if (const auto* type = resolvePreviewItemType(item.get(), tile_overrides, client_data);
             type && type->elevation > 0) {
             ++count;
         }
@@ -209,8 +234,8 @@ int getTileElevationItemCount(
 bool hasFloorChangeDown(
     const Domain::Tile* tile,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
-    return gatherFloorFlags(tile, client_data, opened_preview_tiles).down;
+    const Domain::PreviewTileOverrides& preview_overrides) {
+    return gatherFloorFlags(tile, client_data, preview_overrides).down;
 }
 
 StepTriggerResult resolveTeleportDestination(
@@ -268,7 +293,7 @@ StepTriggerResult resolveFloorChangeDestination(
     const Domain::ChunkedMap& map,
     const Domain::Position& pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     std::array<uint64_t, kMaxFloorChainSteps> visited{};
     size_t visited_count = 0;
 
@@ -280,7 +305,7 @@ StepTriggerResult resolveFloorChangeDestination(
         const Domain::Tile* tile = map.getTile(cur);
         if (!tile) break;
 
-        const TileFloorFlags flags = gatherFloorFlags(tile, client_data, opened_preview_tiles);
+        const TileFloorFlags flags = gatherFloorFlags(tile, client_data, preview_overrides);
         Domain::Position next = cur;
         bool has_candidate = false;
 
@@ -291,14 +316,14 @@ StepTriggerResult resolveFloorChangeDestination(
 
             const Domain::Tile* south_down = map.getTile(dx, dy - 1, dz);
             const Domain::Tile* east_down = map.getTile(dx - 1, dy, dz);
-            if (south_down && gatherFloorFlags(south_down, client_data, opened_preview_tiles).south_ex) {
+            if (south_down && gatherFloorFlags(south_down, client_data, preview_overrides).south_ex) {
                 dy -= 2;
                 has_candidate = (map.getTile(dx, dy, dz) != nullptr);
-            } else if (east_down && gatherFloorFlags(east_down, client_data, opened_preview_tiles).east_ex) {
+            } else if (east_down && gatherFloorFlags(east_down, client_data, preview_overrides).east_ex) {
                 dx -= 2;
                 has_candidate = (map.getTile(dx, dy, dz) != nullptr);
             } else if (const Domain::Tile* down_tile = map.getTile(dx, dy, dz)) {
-                const TileFloorFlags df = gatherFloorFlags(down_tile, client_data, opened_preview_tiles);
+                const TileFloorFlags df = gatherFloorFlags(down_tile, client_data, preview_overrides);
                 if (df.north) ++dy;
                 if (df.south) --dy;
                 if (df.south_ex) dy -= 2;
@@ -362,7 +387,7 @@ StepTriggerResult resolveElevationClimb(
     const Domain::Position& from_pos,
     const Domain::Position& to_xy_pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     if (to_xy_pos.z != from_pos.z) return {};
     const int dx = to_xy_pos.x - from_pos.x;
     const int dy = to_xy_pos.y - from_pos.y;
@@ -373,14 +398,14 @@ StepTriggerResult resolveElevationClimb(
     // Climb UP: 3-parcel rule (forbidden on floor 8 -> 7 underground transition)
     if (from_pos.z != 8 && from_pos.z > Config::Map::MIN_FLOOR) {
         const Domain::Tile* from_tile = map.getTile(from_pos);
-        if (getTileElevationItemCount(from_tile, client_data) >= 3 &&
-            !isTileWalkable(map, to_xy_pos, client_data, opened_preview_tiles, true)) {
+        if (getTileElevationItemCount(from_tile, client_data, &preview_overrides) >= 3 &&
+            !isTileWalkable(map, to_xy_pos, client_data, preview_overrides, true)) {
             const Domain::Position up_pos{
                 to_xy_pos.x,
                 to_xy_pos.y,
                 static_cast<int16_t>(from_pos.z - 1)
             };
-            if (isTileWalkable(map, up_pos, client_data, opened_preview_tiles, true)) {
+            if (isTileWalkable(map, up_pos, client_data, preview_overrides, true)) {
                 return {true, up_pos, dir, false};
             }
         }
@@ -397,8 +422,8 @@ StepTriggerResult resolveElevationClimb(
             };
             const Domain::Tile* down_tile = map.getTile(down_pos);
             if (down_tile &&
-                getTileElevationItemCount(down_tile, client_data) >= 3 &&
-                isTileWalkable(map, down_pos, client_data, opened_preview_tiles, true)) {
+                getTileElevationItemCount(down_tile, client_data, &preview_overrides) >= 3 &&
+                isTileWalkable(map, down_pos, client_data, preview_overrides, true)) {
                 return {true, down_pos, dir, false};
             }
         }
@@ -411,7 +436,7 @@ Domain::Position moveUpstairs(
     const Domain::ChunkedMap& map,
     const Domain::Position& from_pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     if (from_pos.z <= Config::Map::MIN_FLOOR) return from_pos;
     const int16_t up_z = static_cast<int16_t>(from_pos.z - 1);
 
@@ -423,7 +448,7 @@ Domain::Position moveUpstairs(
 
     for (const auto& [ox, oy] : kOffsets) {
         const Domain::Position cand{from_pos.x + ox, from_pos.y + oy, up_z};
-        if (isTileWalkable(map, cand, client_data, opened_preview_tiles, true)) {
+        if (isTileWalkable(map, cand, client_data, preview_overrides, true)) {
             return cand;
         }
     }

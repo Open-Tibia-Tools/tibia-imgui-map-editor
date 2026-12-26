@@ -4,11 +4,15 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/Framebuffer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
+#include "Services/GamePreview/PreviewPathfinder.h"
+#include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
 
 #include <array>
@@ -324,6 +328,143 @@ void runLitMultiFloorFadeParity(RequireFn &&require, ReadFboFn &&readFbo,
 
   require(glGetError() == GL_NO_ERROR, "GL error in 3-floor lit fade tests");
   std::cout << "[PASS] 3-floor lit fade (240Hz alpha=0.992, mid-fade, fade-in) smooth without flash/snap\n";
+}
+
+// Verifies that toggling a wall lamp via PreviewPlayerSimulator immediately updates
+// GPU dynamic lighting in PreviewLightMap, and swimming renders the swim lookType sprite.
+template <typename SpriteSourceT, typename RequireFn, typename ReadFboFn,
+          typename SampleTopDownFn>
+void runLightToggleAndSwimmingGl(RequireFn &&require, ReadFboFn &&readFbo,
+                                 SampleTopDownFn &&sampleTopDown) {
+  using namespace MapEditor;
+
+  auto src = std::make_shared<SpriteSourceT>();
+  src->add(10, 220, 220, 220); // white stone ground
+  src->add(11, 70, 70, 70);    // unlit wall lamp
+  src->add(12, 255, 220, 120); // lit wall lamp
+  src->add(13, 30, 110, 220);  // shallow water
+  src->add(14, 220, 40, 220);  // normal player outfit (magenta)
+  src->add(15, 40, 230, 210);  // swimming outfit 267 (cyan)
+
+  Services::SpriteManager sm(src, true);
+  require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
+  for (uint32_t id : {10u, 11u, 12u, 13u, 14u, 15u}) {
+    require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
+  }
+  sm.syncLUTWithAtlas();
+
+  Services::ClientDataService cd;
+  Domain::ItemType ground_t, lamp_off_t, lamp_on_t, water_t;
+  ground_t.server_id = 100; ground_t.client_id = 100; ground_t.name = "stone";
+  ground_t.group = Domain::ItemGroup::Ground; ground_t.flags = Domain::ItemFlag::FullTile;
+  ground_t.sprite_ids = {10};
+
+  lamp_off_t.server_id = 2037; lamp_off_t.client_id = 2037; lamp_off_t.name = "wall lamp";
+  lamp_off_t.sprite_ids = {11};
+
+  lamp_on_t.server_id = 2038; lamp_on_t.client_id = 2038; lamp_on_t.name = "lit wall lamp";
+  lamp_on_t.light_level = 6; lamp_on_t.light_color = 215;
+  lamp_on_t.sprite_ids = {12};
+
+  water_t.server_id = 4820; water_t.client_id = 4820; water_t.name = "shallow water";
+  water_t.group = Domain::ItemGroup::Ground; water_t.flags = Domain::ItemFlag::FullTile;
+  water_t.sprite_ids = {13};
+
+  cd.getItemTypes() = {ground_t, lamp_off_t, lamp_on_t, water_t};
+  cd.rebuildItemIndexes();
+  Domain::PreviewInteractionConfig gl_cfg;
+  gl_cfg.server_ids.light_pairs = {{2037, 2038}};
+  gl_cfg.server_ids.swim_grounds = {4820};
+  cd.setPreviewInteractionConfig(std::move(gl_cfg));
+
+  IO::ClientItem normal_outfit, swim_outfit;
+  normal_outfit.id = 128; normal_outfit.category = IO::DatCategory::Outfit;
+  normal_outfit.sprite_ids = {14};
+  swim_outfit.id = 267; swim_outfit.category = IO::DatCategory::Outfit;
+  swim_outfit.sprite_ids = {15};
+  cd.registerOutfitData(normal_outfit);
+  cd.registerOutfitData(swim_outfit);
+
+  Domain::ChunkedMap map;
+  for (int y = 92; y <= 108; ++y) {
+    for (int x = 92; x <= 108; ++x) {
+      map.getOrCreateTile(x, y, 7)->emplaceGround(100, cd.getItemTypeByServerId(100));
+    }
+  }
+  {
+    auto lamp = std::make_unique<Domain::Item>(2037);
+    lamp->setType(cd.getItemTypeByServerId(2037));
+    map.getTile(101, 100, 7)->addItem(std::move(lamp));
+  }
+  map.getTile(100, 101, 7)->emplaceGround(4820, cd.getItemTypeByServerId(4820));
+
+  Rendering::SpriteBatch batch;
+  require(batch.initialize(), "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
+  Rendering::Framebuffer fbo;
+  Rendering::AnimationTicks ticks{};
+  const Services::ViewSettings clean_vs =
+      Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
+
+  Domain::GamePreviewState st;
+  st.viewport = {15, 11};
+  st.floor_fade = {0, 50};
+  st.lighting_enabled = true;
+  st.server_light = {0, 215}; // pitch black night
+  st.client_ambient_percent = 0;
+  st.locked_pos = {100, 100, 7};
+  st.player.pos = {100, 100, 7};
+  st.player.spawned = true;
+  st.player.outfit.lookType = 128;
+  st.player.light.preset = Domain::PlayerLightConfig::Preset::Off;
+
+  const auto geom = preview.computeGeometry(st.viewport, 480, 352);
+  require(fbo.resize(geom.fbo_width_px, geom.fbo_height_px), "FBO resize failed");
+
+  auto sampleAt = [&](int dx_tile, int dy_tile, bool show_player) {
+    fbo.bind();
+    const auto crop = preview.renderGamePreview(map, st, clean_vs, 480, 352, ticks, show_player);
+    fbo.unbind();
+    return sampleTopDown(readFbo(fbo), fbo.getWidth(), fbo.getHeight(),
+                         (crop.virtual_center_x + dx_tile) * 32 + 16,
+                         (crop.virtual_center_y + dy_tile) * 32 + 16);
+  };
+
+  // 1) Lamp OFF in pitch black -> adjacent ground (102,100) is dark.
+  const auto p_dark = sampleAt(2, 0, false);
+  require(p_dark[0] < 20, "Dark room with unlit lamp must stay dark, got r=" + std::to_string(p_dark[0]));
+
+  // 2) RMB toggles lamp ON -> dynamic PreviewLightMap illuminates (102,100)!
+  require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
+              st, {101, 100, 7}, map, &cd),
+          "RMB lamp toggle ON failed");
+  const auto p_lit = sampleAt(2, 0, false);
+  require(p_lit[0] > 120, "Lit wall lamp must brighten adjacent tile via PreviewLightMap, got r=" +
+                              std::to_string(p_lit[0]));
+
+  // 3) RMB toggles lamp OFF again -> back to pitch black!
+  require(Services::GamePreview::PreviewPlayerSimulator::executeRmbActionNow(
+              st, {101, 100, 7}, map, &cd),
+          "RMB lamp toggle OFF failed");
+  const auto p_dark_again = sampleAt(2, 0, false);
+  require(p_dark_again[0] < 20,
+          "Extinguished wall lamp must darken room again, got r=" + std::to_string(p_dark_again[0]));
+
+  // 4) Step South into shallow water (100,101) -> GPU renders cyan swimming sprite (267)!
+  st.lighting_enabled = false;
+  const auto p_dry = sampleAt(0, 0, true);
+  require(p_dry[0] > 180 && p_dry[1] < 60 && p_dry[2] > 180,
+          "Dry land player must render normal magenta outfit (128)");
+  require(Services::GamePreview::PreviewPlayerSimulator::requestStep(
+              st, Services::GamePreview::DIR_SOUTH, map, &cd, 1098),
+          "Step into shallow water failed");
+  Services::GamePreview::PreviewPlayerSimulator::update(st, map, &cd, 1098, 2000);
+  const auto p_swim = sampleAt(0, 0, true);
+  require(p_swim[0] < 60 && p_swim[1] > 190 && p_swim[2] > 180,
+          "Swimming player must render cyan swimming outfit (267)");
+
+  require(glGetError() == GL_NO_ERROR, "GL error in light toggle & swimming test");
+  std::cout << "[PASS] GPU light toggle (PreviewLightMap) & swimming outfit rendering\n";
 }
 
 } // namespace IngamePreviewFadeCases

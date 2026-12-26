@@ -7,27 +7,11 @@
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewItemResolver.h"
-#include "Utils/AsciiStringUtils.h"
 
-#include <algorithm>
-#include <array>
+#include <limits>
 
 namespace MapEditor::Services::GamePreview {
 namespace {
-
-constexpr std::array<uint32_t, 5> kUpLadderIds = {
-    1386, 3678, 5543, 22845, 22846
-};
-constexpr uint32_t kSewerGrateId = 430;
-constexpr std::array<uint32_t, 15> kRopeSpotIds = {
-    384, 418, 8278, 8592, 13189, 14435, 14436, 14857,
-    15635, 19518, 24621, 24622, 24623, 24624, 26019
-};
-
-template <size_t N>
-bool containsId(const std::array<uint32_t, N>& ids, uint32_t id) noexcept {
-    return std::find(ids.begin(), ids.end(), id) != ids.end();
-}
 
 bool isTopUseCandidate(const Domain::Item* item, const ClientDataService* client_data) {
     const auto* type = resolveItemType(item, client_data);
@@ -40,64 +24,64 @@ RmbActionResult checkItemRmbAction(
     const Domain::ChunkedMap& map,
     const Domain::Position& target_pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     if (!item) return {};
     const uint32_t id = item->getServerId();
-
-    if (containsId(kUpLadderIds, id)) {
-        if (target_pos.z > Config::Map::MIN_FLOOR) {
-            return {
-                RmbActionType::Teleport,
-                moveUpstairs(map, target_pos, client_data, opened_preview_tiles),
-                2
-            };
-        }
-        return {};
-    }
-
-    if (id == kSewerGrateId) {
-        if (target_pos.z < Config::Map::MAX_FLOOR) {
-            const Domain::Position down_pos{
-                target_pos.x, target_pos.y, static_cast<int16_t>(target_pos.z + 1)
-            };
-            if (map.getTile(down_pos)) {
-                return {RmbActionType::Teleport, down_pos, 2};
-            }
-        }
-        return {};
-    }
-
-    if (containsId(kRopeSpotIds, id)) {
-        if (target_pos.z > Config::Map::MIN_FLOOR) {
-            return {
-                RmbActionType::Teleport,
-                moveUpstairs(map, target_pos, client_data, opened_preview_tiles),
-                2
-            };
-        }
-        return {};
-    }
-
     const auto* type = resolveItemType(item, client_data);
-    if (type && !type->description.empty()) {
-        if (Utils::containsInsensitive(type->description, "hole in the ceiling")) {
+
+    if (client_data) {
+        const auto& catalog = client_data->getPreviewInteractions();
+
+        if (catalog.isUpLadder(id) || catalog.isRopeSpot(id)) {
             if (target_pos.z > Config::Map::MIN_FLOOR) {
                 return {
                     RmbActionType::Teleport,
-                    moveUpstairs(map, target_pos, client_data, opened_preview_tiles),
+                    moveUpstairs(map, target_pos, client_data, preview_overrides),
                     2
                 };
             }
             return {};
         }
+
+        if (catalog.isDownUse(id)) {
+            if (target_pos.z < Config::Map::MAX_FLOOR) {
+                const Domain::Position down_pos{
+                    target_pos.x, target_pos.y, static_cast<int16_t>(target_pos.z + 1)
+                };
+                const Domain::Tile* down_tile = map.getTile(down_pos);
+                const bool requires_ground = (type != nullptr && !type->isGround());
+                if (down_tile && (!requires_ground || down_tile->getGround() != nullptr)) {
+                    return {RmbActionType::Teleport, down_pos, 2};
+                }
+            }
+            return {};
+        }
+
+        if (id <= std::numeric_limits<uint16_t>::max()) {
+            if (const uint16_t toggled_door =
+                    client_data->resolveToggledDoorId(static_cast<uint16_t>(id));
+                toggled_door != 0) {
+                return {RmbActionType::ToggleItem, target_pos, 2, id, toggled_door,
+                        Domain::PreviewOverrideKind::ReplaceItem};
+            }
+        }
+
+        if (const uint16_t light_target = catalog.resolveLightToggle(id); light_target != 0) {
+            return {RmbActionType::ToggleItem, target_pos, 2, id, light_target};
+        }
+        if (const uint16_t lever_target = catalog.resolveLeverToggle(id); lever_target != 0) {
+            return {RmbActionType::ToggleItem, target_pos, 2, id, lever_target};
+        }
+        if (const uint16_t hole_target = catalog.resolveOpenedHole(id); hole_target != 0) {
+            return {RmbActionType::ToggleHole, target_pos, 2, id, hole_target};
+        }
     }
 
-    if (isDoorItem(item, client_data)) {
-        return {RmbActionType::ToggleDoor, target_pos, 2};
-    }
-
-    if (isToggleableHoleId(id)) {
-        return {RmbActionType::ToggleHole, target_pos, 2};
+    // Unpaired legacy type="door" fallback (excluded for explicit static_door_ids like 5302/5303).
+    if (isDoorType(type) &&
+        !(client_data && client_data->getPreviewInteractions().isStaticDoor(id))) {
+        return {RmbActionType::ToggleItem, target_pos, 2, id, 0,
+                Domain::PreviewOverrideKind::InvertDoorFlags};
     }
 
     return {};
@@ -109,7 +93,7 @@ RmbActionResult resolveRmbAction(
     const Domain::ChunkedMap& map,
     const Domain::Position& target_pos,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles) {
+    const Domain::PreviewTileOverrides& preview_overrides) {
     const Domain::Tile* tile = map.getTile(target_pos);
     if (!tile) return {};
 
@@ -119,7 +103,7 @@ RmbActionResult resolveRmbAction(
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
         const auto* type = resolveItemType(it->get(), client_data);
         if (type && type->hasFlag(Domain::ItemFlag::ForceUse)) {
-            if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, opened_preview_tiles);
+            if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, preview_overrides);
                 res.type != RmbActionType::None) {
                 return res;
             }
@@ -129,7 +113,7 @@ RmbActionResult resolveRmbAction(
     // 2. Non-ground/border/bottom/top stacked items (top-to-bottom)
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
         if (isTopUseCandidate(it->get(), client_data)) {
-            if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, opened_preview_tiles);
+            if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, preview_overrides);
                 res.type != RmbActionType::None) {
                 return res;
             }
@@ -138,27 +122,27 @@ RmbActionResult resolveRmbAction(
 
     // 3. Remaining stacked items (top-to-bottom)
     for (auto it = items.rbegin(); it != items.rend(); ++it) {
-        if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, opened_preview_tiles);
+        if (auto res = checkItemRmbAction(it->get(), map, target_pos, client_data, preview_overrides);
             res.type != RmbActionType::None) {
             return res;
         }
     }
 
     // 4. Ground item
-    if (auto res = checkItemRmbAction(tile->getGround(), map, target_pos, client_data, opened_preview_tiles);
+    if (auto res = checkItemRmbAction(tile->getGround(), map, target_pos, client_data, preview_overrides);
         res.type != RmbActionType::None) {
         return res;
     }
 
-    // 5. Structural rope-spot fallback: floor_change_down directly above at (x, y, z-1)
+    // 5. Structural rope-spot fallback: floorchange="down" directly above at (x, y, z-1)
     if (target_pos.z > Config::Map::MIN_FLOOR) {
         const Domain::Position above_pos{
             target_pos.x, target_pos.y, static_cast<int16_t>(target_pos.z - 1)
         };
-        if (hasFloorChangeDown(map.getTile(above_pos), client_data, opened_preview_tiles)) {
+        if (hasFloorChangeDown(map.getTile(above_pos), client_data, preview_overrides)) {
             return {
                 RmbActionType::Teleport,
-                moveUpstairs(map, target_pos, client_data, opened_preview_tiles),
+                moveUpstairs(map, target_pos, client_data, preview_overrides),
                 2
             };
         }

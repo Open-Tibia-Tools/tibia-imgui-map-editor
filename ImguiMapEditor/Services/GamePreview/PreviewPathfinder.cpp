@@ -68,14 +68,14 @@ std::vector<uint8_t> findPath(
     const Domain::Position& start,
     const Domain::Position& goal,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles,
+    const Domain::PreviewTileOverrides& preview_overrides,
     bool no_clip,
     int max_dist_from_goal,
     int max_nodes) {
     if (start.z != goal.z) return {};
     if (chebyshevDistance(start, goal) <= max_dist_from_goal) return {};
     if (!no_clip && max_dist_from_goal == 0 &&
-        !isTileWalkable(map, goal, client_data, opened_preview_tiles, true)) {
+        !isTileWalkable(map, goal, client_data, preview_overrides, true)) {
         return {};
     }
 
@@ -113,10 +113,10 @@ std::vector<uint8_t> findPath(
 
             const bool is_goal = (next == goal);
             if (!no_clip) {
-                if (!isTileWalkable(map, next, client_data, opened_preview_tiles, true)) {
+                if (!isTileWalkable(map, next, client_data, preview_overrides, true)) {
                     continue;
                 }
-                if (!is_goal && !isTilePathable(map, next, client_data, opened_preview_tiles)) {
+                if (!is_goal && !isTilePathable(map, next, client_data, preview_overrides)) {
                     continue;
                 }
             }

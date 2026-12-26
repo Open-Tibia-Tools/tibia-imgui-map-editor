@@ -1,8 +1,8 @@
 #pragma once
 
+#include "Domain/GamePreviewState.h"
 #include "Domain/Position.h"
 #include <cstdint>
-#include <unordered_set>
 #include <vector>
 
 namespace MapEditor::Domain {
@@ -74,7 +74,7 @@ constexpr void directionDelta(uint8_t dir, int& dx, int& dy) noexcept {
     const Domain::Position& start,
     const Domain::Position& goal,
     const ClientDataService* client_data,
-    const std::unordered_set<uint64_t>& opened_preview_tiles,
+    const Domain::PreviewTileOverrides& preview_overrides,
     bool no_clip,
     int max_dist_from_goal = 0,
     int max_nodes = 10000);

@@ -359,23 +359,60 @@ void testFloorVisibilityCalculator() {
   door_map.getOrCreateTile(10, 10, 6)->emplaceGround(100, door_cd.getItemTypeByServerId(100));
 
   Rendering::FloorVisibilityCalculator door_calc(&door_cd);
-  std::unordered_set<uint64_t> opened_tiles;
-  const Rendering::FloorVisibilityOptions opened_opts{.opened_preview_tiles = &opened_tiles};
+  Domain::PreviewTileOverrides door_overrides;
+  const Rendering::FloorVisibilityOptions opened_opts{.preview_overrides = &door_overrides};
   require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 0,
           "Standing south of closed door must keep roof visible");
-  opened_tiles.insert(Domain::Position{10, 10, 7}.pack());
-  require(door_calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
+  door_overrides.toggleItem(Domain::Position{10, 10, 7}.pack(), 1223, 1224);
+  require(door_calc.isLookPossible(door_map, 10, 10, 7, &door_overrides),
           "Opened preview door must make doorway look-possible");
   require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 7,
           "Standing south of opened preview door must reveal interior / hide roof");
 
-  // Unpaired-door fallback (client_data == nullptr) must still invert projectile blocking.
+  // Unpaired-door fallback (PreviewOverrideKind::InvertDoorFlags, client_data == nullptr)
+  // must invert projectile blocking.
+  Domain::PreviewTileOverrides unpaired_overrides;
+  unpaired_overrides.toggleItem(Domain::Position{10, 10, 7}.pack(), 1223, 0,
+                                Domain::PreviewOverrideKind::InvertDoorFlags);
+  const Rendering::FloorVisibilityOptions unpaired_opts{.preview_overrides = &unpaired_overrides};
   require(!calc.isLookPossible(door_map, 10, 10, 7, nullptr),
-          "Closed door without opened_preview_tiles must block look");
-  require(calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
+          "Closed door without preview_overrides must block look");
+  require(calc.isLookPossible(door_map, 10, 10, 7, &unpaired_overrides),
           "Unpaired opened door fallback must make doorway look-possible");
-  require(calc.calcFirstVisibleFloor(door_map, 10, 11, 7, opened_opts) == 7,
+  require(calc.calcFirstVisibleFloor(door_map, 10, 11, 7, unpaired_opts) == 7,
           "Unpaired opened door fallback must reveal interior / hide roof");
+
+  // Hatch window (type="door", Unpassable in both states, flips BlockMissiles) reveals interior on open.
+  Services::ClientDataService win_cd;
+  Domain::ItemType win_closed, win_open;
+  win_closed.server_id = 6436; win_closed.name = "framework window";
+  win_closed.group = Domain::ItemGroup::Door; win_closed.item_type = Domain::ItemTypeEnum::Door;
+  win_closed.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles | Domain::ItemFlag::AlwaysOnBottom;
+  win_closed.always_on_top_order = 2;
+  win_open.server_id = 6438; win_open.name = "framework window";
+  win_open.group = Domain::ItemGroup::Door; win_open.item_type = Domain::ItemTypeEnum::Door;
+  win_open.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::AlwaysOnBottom;
+  win_open.always_on_top_order = 2;
+  win_cd.getItemTypes() = {ground, win_closed, win_open};
+  win_cd.rebuildItemIndexes();
+  Domain::PreviewInteractionConfig win_cfg;
+  win_cfg.server_ids.window_pairs = {{6436, 6438}};
+  win_cd.setPreviewInteractionConfig(std::move(win_cfg));
+  require(win_cd.resolveToggledDoorId(6436) == 6438 && win_cd.resolveToggledDoorId(6438) == 6436,
+          "Hatch window pair (6436 <-> 6438) must resolve via TOML/config window_pairs");
+  Domain::ChunkedMap win_map;
+  win_map.getOrCreateTile(10, 11, 7)->emplaceGround(100, win_cd.getItemTypeByServerId(100));
+  win_map.getOrCreateTile(10, 10, 7)->emplaceGround(100, win_cd.getItemTypeByServerId(100));
+  win_map.getTile(10, 10, 7)->addItem(makeItem(*win_cd.getItemTypeByServerId(6436)));
+  win_map.getOrCreateTile(10, 10, 6)->emplaceGround(100, win_cd.getItemTypeByServerId(100));
+  Rendering::FloorVisibilityCalculator win_calc(&win_cd);
+  Domain::PreviewTileOverrides win_overrides;
+  const Rendering::FloorVisibilityOptions win_opts{.preview_overrides = &win_overrides};
+  require(win_calc.calcFirstVisibleFloor(win_map, 10, 11, 7, win_opts) == 0,
+          "Closed hatch window must keep upper floor visible");
+  win_overrides.toggleItem(Domain::Position{10, 10, 7}.pack(), 6436, 6438);
+  require(win_calc.calcFirstVisibleFloor(win_map, 10, 11, 7, win_opts) == 7,
+          "Opened hatch window must reveal interior / hide roof (OTClient parity)");
 
   // isLookPossible on open cardinal vs blocked diagonal
   Domain::ChunkedMap look_map;

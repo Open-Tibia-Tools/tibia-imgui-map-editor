@@ -44,6 +44,38 @@ void applyStepOffset(Domain::PreviewPlayerState& player) noexcept {
     player.current_elevation = player.to_elevation;
 }
 
+void applyStepTileEffects(
+    Domain::GamePreviewState& state,
+    const Domain::Position& left_pos,
+    const Domain::ChunkedMap& map,
+    const ClientDataService* client_data) {
+    auto& player = state.player;
+    if (left_pos != player.pos) {
+        player.preview_overrides.clearStepSwitchesAt(packTilePos(left_pos));
+    }
+
+    const Domain::Tile* cur_tile = map.getTile(player.pos);
+    player.swimming = !player.no_clip &&
+                      isTileSwimmable(cur_tile, client_data, &player.preview_overrides);
+    if (player.no_clip || !cur_tile || !client_data) {
+        return;
+    }
+
+    const Domain::Item* ground = cur_tile->getGround();
+    if (!ground) return;
+    const uint32_t gid = ground->getServerId();
+    const auto& catalog = client_data->getPreviewInteractions();
+
+    if (const uint16_t switch_target = catalog.resolvePressureSwitchToggle(gid);
+        switch_target != 0) {
+        player.preview_overrides.setStepSwitch(packTilePos(player.pos), gid, switch_target);
+    }
+    if (const auto snow = catalog.resolveSnowFootprint(gid); snow.has_value()) {
+        player.preview_overrides.setTimedItem(
+            packTilePos(player.pos), gid, snow->target_id, snow->duration_ms);
+    }
+}
+
 void moveWithTrigger(
     Domain::GamePreviewState& state,
     const StepTriggerResult& trig,
@@ -60,7 +92,8 @@ void moveWithTrigger(
     if (trig.dest.x != old_pos.x || trig.dest.y != old_pos.y) {
         player.direction = trig.new_direction;
     }
-    const float elev = static_cast<float>(getTileDrawElevation(map.getTile(trig.dest), client_data));
+    const float elev = static_cast<float>(
+        getTileDrawElevation(map.getTile(trig.dest), client_data, &player.preview_overrides));
     player.to_elevation = elev;
     player.current_elevation = elev;
     clearWalkState(player);
@@ -69,6 +102,7 @@ void moveWithTrigger(
     player.walk_anim_ms = 0;
     player.last_cardinal_duration_ms = 0;
     player.idle_grace_ms = 0;
+    applyStepTileEffects(state, old_pos, map, client_data);
 }
 
 bool tryStepInTriggers(
@@ -77,7 +111,7 @@ bool tryStepInTriggers(
     const ClientDataService* client_data) {
     if (state.player.no_clip) return false;
     if (const auto floor_res = resolveFloorChangeDestination(
-            map, state.player.pos, client_data, state.player.opened_preview_tiles);
+            map, state.player.pos, client_data, state.player.preview_overrides);
         floor_res.triggered) {
         moveWithTrigger(state, floor_res, map, client_data);
         return true;
@@ -125,6 +159,14 @@ void PreviewPlayerSimulator::update(
     int held_dir) {
     auto& player = state.player;
     int64_t remaining_ms = std::max<int64_t>(0, dt_ms);
+    player.preview_overrides.tickTimed(remaining_ms);
+    if (player.no_clip) {
+        player.swimming = false;
+        player.preview_overrides.clearAllStepSwitches();
+    } else if (!player.walking || player.walk_elapsed_ms >= player.cardinal_duration_ms) {
+        player.swimming = isTileSwimmable(
+            map.getTile(player.pos), client_data, &player.preview_overrides);
+    }
 
     auto startNextStepIfReady = [&]() -> bool {
         if (player.has_pending_rmb &&
@@ -186,12 +228,13 @@ void PreviewPlayerSimulator::update(
 
         applyStepOffset(player);
 
-        // Fire step-in triggers once the visual step reaches the destination tile.
+        // Fire step-out/step-in effects & triggers once the visual step reaches destination.
         if (prev_elapsed < player.cardinal_duration_ms &&
             player.walk_elapsed_ms >= player.cardinal_duration_ms) {
             player.walk_offset_x = 0.0f;
             player.walk_offset_y = 0.0f;
             player.current_elevation = player.to_elevation;
+            applyStepTileEffects(state, player.prev_pos, map, client_data);
             if (tryStepInTriggers(state, map, client_data)) {
                 return;
             }
@@ -240,9 +283,9 @@ bool PreviewPlayerSimulator::requestStep(
     if (!next_pos.isValid()) return false;
 
     if (!player.no_clip) {
-        if (!isTileWalkable(map, next_pos, client_data, player.opened_preview_tiles, true)) {
+        if (!isTileWalkable(map, next_pos, client_data, player.preview_overrides, true)) {
             if (const auto climb = resolveElevationClimb(
-                    map, player.pos, next_pos, client_data, player.opened_preview_tiles);
+                    map, player.pos, next_pos, client_data, player.preview_overrides);
                 climb.triggered) {
                 moveWithTrigger(state, climb, map, client_data);
                 return true;
@@ -253,9 +296,12 @@ bool PreviewPlayerSimulator::requestStep(
 
     const bool is_diag = isDiagonalDirection(dir_8way);
     const Domain::Tile* next_tile = map.getTile(next_pos);
-    const int ground_speed = player.no_clip ? 150 : getGroundSpeed(next_tile, client_data);
+    const int ground_speed = player.no_clip
+        ? 150
+        : getGroundSpeed(next_tile, client_data, &player.preview_overrides);
 
-    player.prev_pos = player.pos;
+    const Domain::Position old_pos = player.pos;
+    player.prev_pos = old_pos;
     player.pos = next_pos;
     player.spawned = true;
     player.direction = directionToFacing4(dir_8way);
@@ -269,12 +315,14 @@ bool PreviewPlayerSimulator::requestStep(
     player.idle_grace_ms = 0;
     player.walk_offset_x = -static_cast<float>(dx) * Config::Rendering::TILE_SIZE;
     player.walk_offset_y = -static_cast<float>(dy) * Config::Rendering::TILE_SIZE;
-    player.to_elevation = static_cast<float>(getTileDrawElevation(next_tile, client_data));
+    player.to_elevation = static_cast<float>(
+        getTileDrawElevation(next_tile, client_data, &player.preview_overrides));
     player.current_elevation = player.to_elevation;
 
     if (player.cardinal_duration_ms <= 0) {
         player.walk_offset_x = 0.0f;
         player.walk_offset_y = 0.0f;
+        applyStepTileEffects(state, old_pos, map, client_data);
         tryStepInTriggers(state, map, client_data);
     }
     return true;
@@ -297,7 +345,7 @@ bool PreviewPlayerSimulator::requestAutoWalk(
 
     const Domain::Position projected = projectClickToPlayerFloor(goal_pos, player.pos.z);
     auto path = findPath(map, player.pos, projected, client_data,
-                         player.opened_preview_tiles, player.no_clip, 0);
+                         player.preview_overrides, player.no_clip, 0);
     if (path.empty()) {
         player.auto_walk_path.clear();
         return false;
@@ -331,7 +379,7 @@ bool PreviewPlayerSimulator::requestRmbInteract(
     }
 
     auto path = findPath(map, player.pos, projected, client_data,
-                         player.opened_preview_tiles, player.no_clip, 1);
+                         player.preview_overrides, player.no_clip, 1);
     if (path.empty()) {
         return false;
     }
@@ -365,6 +413,8 @@ void PreviewPlayerSimulator::changeFloorNoClip(
     player.prev_pos = player.pos;
     player.pos.z = static_cast<int16_t>(new_z);
     player.spawned = true;
+    player.swimming = false;
+    player.preview_overrides.clearAllStepSwitches();
     clearWalkState(player);
     player.auto_walk_path.clear();
     player.has_pending_rmb = false;
@@ -375,17 +425,28 @@ void PreviewPlayerSimulator::changeFloorNoClip(
 
 void PreviewPlayerSimulator::teleportTo(
     Domain::GamePreviewState& state,
-    const Domain::Position& pos) noexcept {
+    const Domain::Position& pos,
+    const Domain::ChunkedMap* map,
+    const ClientDataService* client_data) {
     auto& player = state.player;
     player.pos = pos;
     player.prev_pos = pos;
     player.spawned = true;
+    player.swimming = false;
+    player.preview_overrides.clearAllStepSwitches();
     clearWalkState(player);
     player.auto_walk_path.clear();
     player.has_pending_rmb = false;
     player.walk_anim_ms = 0;
     player.last_cardinal_duration_ms = 0;
     player.idle_grace_ms = 0;
+    if (map) {
+        const float elev = static_cast<float>(
+            getTileDrawElevation(map->getTile(pos), client_data, &player.preview_overrides));
+        player.to_elevation = elev;
+        player.current_elevation = elev;
+        applyStepTileEffects(state, pos, *map, client_data);
+    }
 }
 
 bool PreviewPlayerSimulator::executeRmbActionNow(
@@ -395,7 +456,7 @@ bool PreviewPlayerSimulator::executeRmbActionNow(
     const ClientDataService* client_data) {
     auto& player = state.player;
     const RmbActionResult action =
-        resolveRmbAction(map, target_pos, client_data, player.opened_preview_tiles);
+        resolveRmbAction(map, target_pos, client_data, player.preview_overrides);
     if (action.type == RmbActionType::None) return false;
 
     switch (action.type) {
@@ -404,23 +465,21 @@ bool PreviewPlayerSimulator::executeRmbActionNow(
             moveWithTrigger(state, trig, map, client_data);
             return true;
         }
-        case RmbActionType::ToggleDoor: {
-            const uint64_t key = packTilePos(target_pos);
-            if (!player.opened_preview_tiles.erase(key)) {
-                player.opened_preview_tiles.insert(key);
-            }
+        case RmbActionType::ToggleItem: {
+            (void)player.preview_overrides.toggleItem(
+                packTilePos(target_pos), action.original_server_id,
+                action.target_server_id, action.override_kind);
             return true;
         }
         case RmbActionType::ToggleHole: {
-            const uint64_t key = packTilePos(target_pos);
-            const bool opened = player.opened_preview_tiles.insert(key).second;
+            const bool opened = player.preview_overrides.toggleItem(
+                packTilePos(target_pos), action.original_server_id, action.target_server_id);
             if (!opened) {
-                player.opened_preview_tiles.erase(key);
                 return true;
             }
             if (!player.no_clip && player.pos == target_pos) {
                 if (const auto floor_res = resolveFloorChangeDestination(
-                        map, player.pos, client_data, player.opened_preview_tiles);
+                        map, player.pos, client_data, player.preview_overrides);
                     floor_res.triggered) {
                     moveWithTrigger(state, floor_res, map, client_data);
                 }

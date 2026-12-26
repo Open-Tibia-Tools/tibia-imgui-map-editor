@@ -5,7 +5,6 @@
 #include "Rendering/Light/LightColorPalette.h"
 #include "Rendering/Map/MapRenderer.h"
 #include "Rendering/Passes/IngamePreviewRenderer.h"
-#include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
@@ -182,7 +181,6 @@ bool renderLightColorSwatchButton(const char* button_id, const char* popup_id,
 }
 
 void IngameBoxWindow::renderToolbar(Services::ViewSettings& settings,
-                                    const Domain::Position& cursor_pos,
                                     Rendering::MapRenderer* renderer) {
     if (renderSquareIconButton(
             ICON_FA_LOCATION_CROSSHAIRS "##sync_cam",
@@ -192,10 +190,8 @@ void IngameBoxWindow::renderToolbar(Services::ViewSettings& settings,
             state_.sync_with_editor_camera, SC::SAVED)) {
         state_.sync_with_editor_camera = !state_.sync_with_editor_camera;
         if (state_.sync_with_editor_camera) {
-            Services::GamePreview::PreviewPlayerSimulator::teleportTo(state_, cursor_pos);
             if (renderer_) renderer_->resetFloorFade();
-            last_synced_cursor_ = cursor_pos;
-            has_last_synced_cursor_ = true;
+            has_last_synced_cursor_ = false;
         }
     }
 

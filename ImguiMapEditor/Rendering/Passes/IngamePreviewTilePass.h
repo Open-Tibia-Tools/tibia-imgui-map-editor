@@ -107,7 +107,7 @@ private:
     float py = 0.0f;
     float tile_alpha = 1.0f;
     float elevation = 0.0f;
-    bool tile_opened = false;
+    const Domain::TileOverrideList *tile_overrides = nullptr;
     bool hook_south = false;
     bool hook_east = false;
     bool draw_player_here = false;
@@ -136,7 +136,8 @@ private:
                          bool player_ne_sw_before_tile, bool &player_drawn);
 
   void drawTileGround(const Domain::Tile &tile, int tx, int ty, int z, float px,
-                      float py, float tile_alpha, bool tile_opened,
+                      float py, float tile_alpha,
+                      const Domain::TileOverrideList *tile_overrides,
                       const AnimationTicks &anim_ticks, bool collect_lighting);
 
   void emitPreviewItem(const ItemRenderer::RenderItem &entry, int tx, int ty,

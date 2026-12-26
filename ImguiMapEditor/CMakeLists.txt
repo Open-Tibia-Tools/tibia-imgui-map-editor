@@ -268,6 +268,7 @@ set(IO_SOURCES
     IO/AtomicFile.cpp
     IO/HotkeyTomlReader.cpp
     IO/MenuBarTomlReader.cpp
+    IO/PreviewInteractionsTomlReader.cpp
     IO/OtfiReader.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
@@ -319,6 +320,7 @@ set(SERVICES_SOURCES
     Services/RecentLocationsService.cpp
     Services/ViewSettings.cpp
     Services/LightingPolicy.cpp
+    Services/GamePreview/PreviewInteractionCatalog.cpp
     Services/GamePreview/PreviewItemResolver.cpp
     Services/GamePreview/TileTraversalRules.cpp
     Services/GamePreview/TileRmbActions.cpp
@@ -880,6 +882,7 @@ add_tme_test(MinimapTests Tests/MinimapTests.cpp LABELS core io services renderi
 add_tme_test(MinimapGlTests Tests/MinimapGlTests.cpp SOURCE_DIR_MACRO MINIMAP_GL_SOURCE_DIR LABELS rendering gl)
 add_tme_test(LightingParityTests Tests/LightingParityTests.cpp LABELS core services rendering)
 add_tme_test(GamePreviewSimulationTests Tests/GamePreviewSimulationTests.cpp LABELS core io services rendering)
+add_tme_test(PreviewInteractionsTests Tests/PreviewInteractionsTests.cpp SOURCE_DIR_MACRO PREVIEW_INTERACTIONS_SOURCE_DIR LABELS core io services)
 add_tme_test(IngamePreviewGlTests Tests/IngamePreviewGlTests.cpp LABELS rendering gl)
 add_tme_test(WallOcclusionGlTests Tests/WallOcclusionGlTests.cpp LABELS rendering gl)
 add_tme_test(MenuBarTomlTests Tests/MenuBarTomlTests.cpp SOURCE_DIR_MACRO MENUBAR_TESTS_SOURCE_DIR LABELS core io ui)

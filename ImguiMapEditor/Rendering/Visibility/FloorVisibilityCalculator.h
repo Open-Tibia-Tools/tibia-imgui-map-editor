@@ -1,11 +1,11 @@
 #pragma once
 
 #include "Domain/ChunkedMap.h"
+#include "Domain/GamePreviewState.h"
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
 #include <optional>
-#include <unordered_set>
 
 namespace MapEditor {
 namespace Rendering {
@@ -35,7 +35,7 @@ enum class FloorViewMode : uint8_t {
 struct FloorVisibilityOptions {
     bool check_limits_floors_view = true;
     std::optional<int> locked_floor = std::nullopt;
-    const std::unordered_set<uint64_t>* opened_preview_tiles = nullptr;
+    const Domain::PreviewTileOverrides* preview_overrides = nullptr;
 };
 
 /**
@@ -82,21 +82,21 @@ public:
     [[nodiscard]] bool tileLimitsFloorsView(
         const Domain::Tile* tile,
         FloorViewMode view_mode,
-        bool tile_opened = false) const;
+        const Domain::TileOverrideList* tile_overrides = nullptr) const;
 
     /**
      * Check if a tile allows looking through (windows, opened doors).
      */
     [[nodiscard]] bool isLookPossible(
         const Domain::Tile* tile,
-        bool tile_opened = false) const;
+        const Domain::TileOverrideList* tile_overrides = nullptr) const;
 
     /**
      * Check if map position exists and allows looking through.
      */
     [[nodiscard]] bool isLookPossible(
         const Domain::ChunkedMap& map, int x, int y, int z,
-        const std::unordered_set<uint64_t>* opened_preview_tiles = nullptr) const;
+        const Domain::PreviewTileOverrides* preview_overrides = nullptr) const;
 
     /**
      * Check if a tile is covered by a full-ground tile along (+1, +1, -1)
@@ -104,14 +104,16 @@ public:
      */
     [[nodiscard]] bool isTileCovered(
         const Domain::ChunkedMap& map, int x, int y, int z,
-        int first_visible_floor) const;
+        int first_visible_floor,
+        const Domain::PreviewTileOverrides* preview_overrides = nullptr) const;
 
     /**
      * Check if a tile can reset shading for lighting (non-translucent full ground or FullTile item).
      */
     [[nodiscard]] bool tileCanShade(
         const Domain::Tile* tile,
-        const Services::ClientDataService* client_data) const;
+        const Services::ClientDataService* client_data,
+        const Domain::TileOverrideList* tile_overrides = nullptr) const;
 
 private:
     Services::ClientDataService* client_data_;
@@ -121,8 +123,12 @@ private:
         const Domain::ItemType* type = nullptr;
     };
 
-    [[nodiscard]] ResolvedThing findFirstThing(const Domain::Tile* tile, bool tile_opened) const;
-    [[nodiscard]] bool isTileFullGround(const Domain::Tile* tile) const;
+    [[nodiscard]] ResolvedThing findFirstThing(
+        const Domain::Tile* tile,
+        const Domain::TileOverrideList* tile_overrides) const;
+    [[nodiscard]] bool isTileFullGround(
+        const Domain::Tile* tile,
+        const Domain::TileOverrideList* tile_overrides = nullptr) const;
 };
 
 } // namespace Rendering

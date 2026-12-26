@@ -206,7 +206,7 @@ void testPathfinder() {
 
   Domain::ChunkedMap map;
   fillFlatGround(map, 0, 0, 150, 10, 7, ground);
-  std::unordered_set<uint64_t> opened;
+  Domain::PreviewTileOverrides opened;
 
   // Unwalkable wall forces detour
   map.getOrCreateTile(5, 5, 7)->addItem(makeItem(wall));
@@ -272,15 +272,30 @@ void testTraversalAndRmbAndSimulator() {
   stair_up.server_id = 123; stair_up.floor_change = true; stair_up.floor_change_north = true;
   door.server_id = 130; door.group = Domain::ItemGroup::Door;
   door.item_type = Domain::ItemTypeEnum::Door; door.flags = Domain::ItemFlag::Unpassable;
-  shovel_hole.server_id = 468; shovel_hole.group = Domain::ItemGroup::Ground;
-  ladder.server_id = 1386;
-  grate.server_id = 430; grate.group = Domain::ItemGroup::Ground;
-  rope_id.server_id = 384; rope_id.group = Domain::ItemGroup::Ground;
+  shovel_hole.server_id = 468; shovel_hole.name = "loose stone pile"; shovel_hole.group = Domain::ItemGroup::Ground;
+  ladder.server_id = 1386; ladder.name = "ladder";
+  grate.server_id = 430; grate.name = "sewer grate"; grate.group = Domain::ItemGroup::Ground;
+  rope_id.server_id = 384; rope_id.name = "dirt floor"; rope_id.description = "There is a hole in the ceiling."; rope_id.group = Domain::ItemGroup::Ground;
   rope_desc.server_id = 900; rope_desc.description = "There is a hole in the ceiling.";
   wall.server_id = 200; wall.flags = Domain::ItemFlag::Unpassable;
 
+  Domain::ItemType shovel_hole_open;
+  shovel_hole_open.server_id = 469; shovel_hole_open.name = "hole";
+  shovel_hole_open.group = Domain::ItemGroup::Ground;
+  shovel_hole_open.floor_change = true; shovel_hole_open.floor_change_down = true;
+  shovel_hole_open.decayTo = 468; shovel_hole_open.decay_target_known = true;
+
+  Services::ClientDataService nav_cd;
+  nav_cd.getItemTypes() = {ground, shovel_hole, shovel_hole_open, ladder, grate, rope_id};
+  nav_cd.rebuildItemIndexes();
+  Domain::PreviewInteractionConfig nav_cfg;
+  nav_cfg.server_ids.up_ladders = {1386};
+  nav_cfg.server_ids.down_uses = {430};
+  nav_cfg.server_ids.rope_spots = {384, 900};
+  nav_cd.setPreviewInteractionConfig(std::move(nav_cfg));
+
   Domain::ChunkedMap map;
-  std::unordered_set<uint64_t> opened;
+  Domain::PreviewTileOverrides opened;
   fillFlatGround(map, 0, 0, 40, 20, 6, ground);
   fillFlatGround(map, 0, 0, 40, 20, 7, ground);
   fillFlatGround(map, 0, 0, 40, 20, 8, ground);
@@ -363,24 +378,24 @@ void testTraversalAndRmbAndSimulator() {
               Domain::Position(10, 9, 7),
           "moveUpstairs must choose North when South is blocked");
 
-  // RMB: ladder (1386), sewer grate (430), rope (ID, description, structural floor_change_down)
+  // RMB: ladder (ID-driven), sewer grate (ID-driven), rope (ID + structural floor_change_down)
   map.getOrCreateTile(2, 10, 8)->addItem(makeItem(ladder));
-  require(resolveRmbAction(map, {2, 10, 8}, nullptr, opened).type ==
+  require(resolveRmbAction(map, {2, 10, 8}, &nav_cd, opened).type ==
               RmbActionType::Teleport,
-          "RMB ladder 1386 should teleport up");
+          "RMB ladder should teleport up");
   map.getOrCreateTile(3, 10, 7)->emplaceGround(430, &grate);
-  auto rmb_grate = resolveRmbAction(map, {3, 10, 7}, nullptr, opened);
+  auto rmb_grate = resolveRmbAction(map, {3, 10, 7}, &nav_cd, opened);
   require(rmb_grate.type == RmbActionType::Teleport &&
               rmb_grate.dest == Domain::Position(3, 10, 8),
-          "RMB sewer grate 430 should descend");
+          "RMB sewer grate should descend");
   map.getOrCreateTile(4, 10, 8)->emplaceGround(384, &rope_id);
-  require(resolveRmbAction(map, {4, 10, 8}, nullptr, opened).type ==
+  require(resolveRmbAction(map, {4, 10, 8}, &nav_cd, opened).type ==
               RmbActionType::Teleport,
-          "RMB rope ID 384 should ascend");
+          "RMB rope spot should ascend");
   map.getOrCreateTile(5, 10, 8)->addItem(makeItem(rope_desc));
-  require(resolveRmbAction(map, {5, 10, 8}, nullptr, opened).type ==
+  require(resolveRmbAction(map, {5, 10, 8}, &nav_cd, opened).type ==
               RmbActionType::Teleport,
-          "RMB rope description should ascend");
+          "RMB rope ID should ascend");
   map.getOrCreateTile(6, 10, 7)->addItem(makeItem(stair_down));
   require(resolveRmbAction(map, {6, 10, 8}, nullptr, opened).type ==
               RmbActionType::Teleport,
@@ -388,13 +403,13 @@ void testTraversalAndRmbAndSimulator() {
 
   // Preview-only RMB door & shovel hole — ChunkedMap stays 100% unmutated!
   auto *door_tile = map.getOrCreateTile(2, 14, 7); door_tile->addItem(makeItem(door));
-  auto *hole_tile = map.getOrCreateTile(3, 14, 7); hole_tile->emplaceGround(468, &shovel_hole);
+  auto *hole_tile = map.getOrCreateTile(3, 14, 7); hole_tile->emplaceGround(468, nav_cd.getItemTypeByServerId(468));
   const uint32_t ver_before = map.getChunk(0, 0, 7)->getContentVersion();
   Domain::GamePreviewState state; state.player.pos = {1, 14, 7}; state.player.spawned = true;
   require(PreviewPlayerSimulator::executeRmbActionNow(state, {2, 14, 7}, map, nullptr), "RMB toggle door failed");
-  require(isTileWalkable(map, {2, 14, 7}, nullptr, state.player.opened_preview_tiles), "Opened door walkable");
-  require(PreviewPlayerSimulator::executeRmbActionNow(state, {3, 14, 7}, map, nullptr), "RMB toggle hole failed");
-  require(hasFloorChangeDown(hole_tile, nullptr, state.player.opened_preview_tiles), "Opened hole floor_change_down");
+  require(isTileWalkable(map, {2, 14, 7}, nullptr, state.player.preview_overrides), "Opened door walkable");
+  require(PreviewPlayerSimulator::executeRmbActionNow(state, {3, 14, 7}, map, &nav_cd), "RMB toggle hole failed");
+  require(hasFloorChangeDown(hole_tile, &nav_cd, state.player.preview_overrides), "Opened hole floor_change_down");
   require(map.getChunk(0, 0, 7)->getContentVersion() == ver_before && door_tile->getItems().front()->getServerId() == 130 &&
               hole_tile->getGround()->getServerId() == 468, "RMB preview actions mutated ChunkedMap!");
 
@@ -415,11 +430,11 @@ void testTraversalAndRmbAndSimulator() {
       state, map, nullptr, 860, state.player.step_duration_ms);
 
   // Auto-walk RMB to closed door 4 tiles away -> opens on arrival within dist <= 1
-  state.player.opened_preview_tiles.clear(); state.player.pos = {6, 14, 7};
+  state.player.preview_overrides.clear(); state.player.pos = {6, 14, 7};
   require(PreviewPlayerSimulator::requestRmbInteract(state, {2, 14, 7}, map, nullptr, 860), "requestRmbInteract auto-walk failed");
-  for (int i = 0; i < 40 && !state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})); ++i)
+  for (int i = 0; i < 40 && !state.player.preview_overrides.hasAnyAt(packTilePos({2, 14, 7})); ++i)
     PreviewPlayerSimulator::update(state, map, nullptr, 860, 200);
-  require(state.player.opened_preview_tiles.contains(packTilePos({2, 14, 7})), "requestRmbInteract did not execute door toggle");
+  require(state.player.preview_overrides.hasAnyAt(packTilePos({2, 14, 7})), "requestRmbInteract did not execute door toggle");
 
   // no_clip bypasses collisions/triggers and clamps changeFloorNoClip to [0..15]
   state.player.no_clip = true; state.player.pos = {20, 10, 7};
@@ -464,10 +479,6 @@ void testTraversalAndRmbAndSimulator() {
   cd.registerDoorTogglePair(1209, 1220);
   require(cd.resolveToggledDoorId(1209) == 1220 && cd.resolveToggledDoorId(1220) == 1209, "Door map lookup");
   require(cd.resolveToggledDoorId(1300) == 1302 && cd.resolveToggledDoorId(1302) == 1300, "Door +-1/+-2 fallback");
-  require(Services::ClientDataService::resolveOpenedHoleId(468) == 469 &&
-              Services::ClientDataService::resolveOpenedHoleId(293) == 294 &&
-              Services::ClientDataService::resolveOpenedHoleId(23712) == 23713 &&
-              Services::ClientDataService::resolveOpenedHoleId(9999) == 0, "resolveOpenedHoleId mismatch");
 
   // Open door toggled via RMB becomes unwalkable again when closed, with zero map mutation
   auto *od_tile = map.getOrCreateTile(12, 14, 7);
@@ -477,17 +488,17 @@ void testTraversalAndRmbAndSimulator() {
   const uint32_t od_ver = map.getChunk(0, 0, 7)->getContentVersion();
   Domain::GamePreviewState door_state;
   door_state.player.pos = {11, 14, 7}; door_state.player.spawned = true;
-  require(isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.opened_preview_tiles), "Open door walkable");
+  require(isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.preview_overrides), "Open door walkable");
   require(PreviewPlayerSimulator::executeRmbActionNow(door_state, {12, 14, 7}, map, &cd), "RMB toggle door closed");
-  require(!isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.opened_preview_tiles), "Closed door blocks walk");
+  require(!isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.preview_overrides), "Closed door blocks walk");
   require(map.getChunk(0, 0, 7)->getContentVersion() == od_ver && od_tile->getItems().front()->getServerId() == 1220, "Map mutated!");
 
   // Symmetric opened-hole walkability (ground & stacked) + unpaired door fallback with client_data != nullptr
   Domain::ItemType hole_g_closed, hole_g_open, hole_s_closed, hole_s_open, unpaired_door;
-  hole_g_closed.server_id = 468; hole_g_closed.group = Domain::ItemGroup::Ground; hole_g_closed.flags = Domain::ItemFlag::Unpassable;
-  hole_g_open.server_id = 469; hole_g_open.group = Domain::ItemGroup::Ground;
-  hole_s_closed.server_id = 293; hole_s_closed.flags = Domain::ItemFlag::Unpassable;
-  hole_s_open.server_id = 294;
+  hole_g_closed.server_id = 468; hole_g_closed.name = "loose stone pile"; hole_g_closed.group = Domain::ItemGroup::Ground; hole_g_closed.flags = Domain::ItemFlag::Unpassable;
+  hole_g_open.server_id = 469; hole_g_open.name = "hole"; hole_g_open.group = Domain::ItemGroup::Ground; hole_g_open.floor_change_down = true; hole_g_open.decayTo = 468; hole_g_open.decay_target_known = true;
+  hole_s_closed.server_id = 293; hole_s_closed.name = "grass"; hole_s_closed.flags = Domain::ItemFlag::Unpassable;
+  hole_s_open.server_id = 294; hole_s_open.name = "pitfall"; hole_s_open.floor_change_down = true; hole_s_open.decayTo = 293; hole_s_open.decay_target_known = true;
   unpaired_door.server_id = 9100; unpaired_door.group = Domain::ItemGroup::Door; unpaired_door.item_type = Domain::ItemTypeEnum::Door;
   unpaired_door.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
   cd.getItemTypes().push_back(hole_g_closed);
@@ -496,11 +507,14 @@ void testTraversalAndRmbAndSimulator() {
   cd.getItemTypes().push_back(hole_s_open);
   cd.getItemTypes().push_back(unpaired_door);
   cd.rebuildItemIndexes();
+  require(cd.resolveOpenedHoleId(468) == 469 && cd.resolveOpenedHoleId(293) == 294 &&
+              cd.resolveOpenedHoleId(9999) == 0,
+          "Data-driven resolveOpenedHoleId mismatch");
 
-  std::unordered_set<uint64_t> preview_opened;
+  Domain::PreviewTileOverrides preview_opened;
   map.getOrCreateTile(13, 14, 7)->emplaceGround(468, cd.getItemTypeByServerId(468));
   require(!isTileWalkable(map, {13, 14, 7}, &cd, preview_opened), "Closed unpassable ground hole must block walk");
-  preview_opened.insert(packTilePos({13, 14, 7}));
+  preview_opened.toggleItem(packTilePos({13, 14, 7}), 468, 469);
   require(isTileWalkable(map, {13, 14, 7}, &cd, preview_opened), "Opened ground hole must resolve to walkable open type");
 
   auto *stacked_hole_tile = map.getOrCreateTile(14, 14, 7);
@@ -509,7 +523,7 @@ void testTraversalAndRmbAndSimulator() {
   sh_item->setType(cd.getItemTypeByServerId(293));
   stacked_hole_tile->addItem(std::move(sh_item));
   require(!isTileWalkable(map, {14, 14, 7}, &cd, preview_opened), "Closed unpassable stacked hole must block walk");
-  preview_opened.insert(packTilePos({14, 14, 7}));
+  preview_opened.toggleItem(packTilePos({14, 14, 7}), 293, 294);
   require(isTileWalkable(map, {14, 14, 7}, &cd, preview_opened), "Opened stacked hole must resolve to walkable open type");
 
   auto *unpaired_tile = map.getOrCreateTile(15, 14, 7);
@@ -519,14 +533,17 @@ void testTraversalAndRmbAndSimulator() {
   const Domain::Item *ud_ptr = ud_item.get();
   unpaired_tile->addItem(std::move(ud_item));
   require(!isTileWalkable(map, {15, 14, 7}, &cd, preview_opened), "Closed unpaired door must block walk");
-  preview_opened.insert(packTilePos({15, 14, 7}));
+  preview_opened.toggleItem(packTilePos({15, 14, 7}), 9100, 0,
+                            Domain::PreviewOverrideKind::InvertDoorFlags);
   require(isTileWalkable(map, {15, 14, 7}, &cd, preview_opened), "Opened unpaired door must invert unpassable fallback");
-  const auto *ud_eff = resolvePreviewItemType(ud_ptr, true, &cd);
-  require(!effectiveItemBlocksProjectile(ud_ptr, ud_eff, true, &cd) &&
-              !effectiveItemIsUnpassable(ud_ptr, ud_eff, true, &cd),
+  const auto *ud_list = preview_opened.findTile(packTilePos({15, 14, 7}));
+  const auto *ud_eff = resolvePreviewItemType(ud_ptr, ud_list, &cd);
+  require(!effectiveItemBlocksProjectile(ud_ptr, ud_eff, ud_list) &&
+              !effectiveItemIsUnpassable(ud_ptr, ud_eff, ud_list),
           "Unpaired opened door must invert both BlockMissiles and Unpassable");
-  require(isToggleableHoleId(468) && isToggleableHoleId(23712) && !isToggleableHoleId(999999),
-          "isToggleableHoleId must delegate to ClientDataService::resolveOpenedHoleId with uint16 bounds");
+  require(isToggleableHoleId(468, &cd) && isToggleableHoleId(293, &cd) &&
+              !isToggleableHoleId(999999, &cd),
+          "isToggleableHoleId must delegate to PreviewInteractionCatalog with uint16 bounds");
   std::cout << "[PASS] TileTraversalRules, RMB actions, zero mutation & PreviewPlayerSimulator\n";
 }
 

@@ -152,17 +152,19 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         static_cast<int16_t>(std::clamp<int>(cursor_pos.z, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR))
     };
 
-    renderToolbar(settings, clamped_cursor, renderer);
+    renderToolbar(settings, renderer);
     ImGui::Separator();
 
+    Services::ClientDataService* client_data = renderer ? renderer->getClientData() : nullptr;
+
     if (!state_.player.spawned) {
-        GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor);
+        GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor, map, client_data);
         if (renderer_) renderer_->resetFloorFade();
         last_synced_cursor_ = clamped_cursor;
         has_last_synced_cursor_ = true;
     } else if (state_.sync_with_editor_camera &&
                (!has_last_synced_cursor_ || clamped_cursor != last_synced_cursor_)) {
-        GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor);
+        GP::PreviewPlayerSimulator::teleportTo(state_, clamped_cursor, map, client_data);
         last_synced_cursor_ = clamped_cursor;
         has_last_synced_cursor_ = true;
     }
@@ -176,7 +178,6 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         return;
     }
 
-    Services::ClientDataService* client_data = renderer->getClientData();
     const int client_version = client_data ? client_data->getClientVersionNumber() : 0;
 
     // Poll keyboard before simulation & render for zero 1-frame input lag.
@@ -253,8 +254,9 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
             img_min.x, img_min.y, disp_w, disp_h};
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
         const IngamePreviewHud::TileCoveredFn is_tile_covered =
-            [r = renderer_.get(), map](const Domain::Position& pos) {
-                return r && r->isTileCovered(*map, pos.x, pos.y, pos.z);
+            [r = renderer_.get(), map,
+             overrides = &state_.player.preview_overrides](const Domain::Position& pos) {
+                return r && r->isTileCovered(*map, pos.x, pos.y, pos.z, overrides);
             };
         hud_.renderMapCreatures(draw_list, *map, client_data, settings,
                                 state_.player.pos, crop, preview_rect,
