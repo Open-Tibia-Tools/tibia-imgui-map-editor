@@ -46,6 +46,8 @@ void PreviewLightMap::beginFrame(int grid_w, int grid_h, int tile_size_px,
       static_cast<size_t>(grid_w_) * static_cast<size_t>(grid_h_);
   tile_light_start_.assign(area, 0u);
   pixels_.resize(area * 4u);
+  pixels_dirty_ = true;
+  texture_dirty_ = true;
 }
 
 void PreviewLightMap::resetShade(int grid_x, int grid_y) {
@@ -55,7 +57,10 @@ void PreviewLightMap::resetShade(int grid_x, int grid_y) {
   const size_t index =
       static_cast<size_t>(grid_y) * static_cast<size_t>(grid_w_) +
       static_cast<size_t>(grid_x);
-  tile_light_start_[index] = lights_.size();
+  if (tile_light_start_[index] != lights_.size()) {
+    tile_light_start_[index] = lights_.size();
+    pixels_dirty_ = true;
+  }
   last_reset_light_count_ = lights_.size();
 }
 
@@ -70,16 +75,21 @@ void PreviewLightMap::addLight(float pixel_x, float pixel_y, uint8_t intensity,
   if (lights_.size() > last_reset_light_count_) {
     Entry &prev = lights_.back();
     if (prev.px == pixel_x && prev.py == pixel_y && prev.color == color) {
-      prev.intensity = std::max(prev.intensity, intensity);
+      const uint8_t merged = std::max(prev.intensity, intensity);
+      if (merged != prev.intensity) {
+        prev.intensity = merged;
+        pixels_dirty_ = true;
+      }
       return;
     }
   }
 
   lights_.push_back(Entry{pixel_x, pixel_y, intensity, color});
+  pixels_dirty_ = true;
 }
 
 void PreviewLightMap::resolvePixels() {
-  if (grid_w_ <= 0 || grid_h_ <= 0) {
+  if (grid_w_ <= 0 || grid_h_ <= 0 || !pixels_dirty_) {
     return;
   }
 
@@ -139,6 +149,8 @@ void PreviewLightMap::resolvePixels() {
       pixels_[px_idx + 3] = 255u;
     }
   }
+  pixels_dirty_ = false;
+  texture_dirty_ = true;
 }
 
 void PreviewLightMap::uploadAndRender(LightOverlay &overlay,
@@ -154,7 +166,10 @@ void PreviewLightMap::uploadAndRender(LightOverlay &overlay,
   if (!texture_.initialize()) {
     return;
   }
-  texture_.upload(pixels_, grid_w_, grid_h_);
+  if (texture_dirty_) {
+    texture_.upload(pixels_, grid_w_, grid_h_);
+    texture_dirty_ = false;
+  }
 
   // Align texel centers with tile centers in the top-down ortho FBO used by
   // IngamePreviewRenderer, supporting arbitrary sub-rect cropping via dest_rect

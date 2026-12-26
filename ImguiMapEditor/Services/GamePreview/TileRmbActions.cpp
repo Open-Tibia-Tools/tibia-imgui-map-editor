@@ -28,14 +28,6 @@ bool containsId(const std::array<uint32_t, N>& ids, uint32_t id) noexcept {
     return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
-const Domain::ItemType* resolveItemType(
-    const Domain::Item* item,
-    const ClientDataService* client_data) {
-    if (!item) return nullptr;
-    if (const auto* type = item->getType()) return type;
-    return client_data ? client_data->getItemTypeByServerId(item->getServerId()) : nullptr;
-}
-
 bool isTopUseCandidate(const Domain::Item* item, const ClientDataService* client_data) {
     const auto* type = resolveItemType(item, client_data);
     if (!type) return true;

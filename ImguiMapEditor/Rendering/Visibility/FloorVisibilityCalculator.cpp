@@ -1,85 +1,135 @@
 #include "Rendering/Visibility/FloorVisibilityCalculator.h"
+#include "Services/GamePreview/TileTraversalRules.h"
 #include <algorithm>
 #include <cstdlib>
 
 namespace MapEditor {
 namespace Rendering {
+namespace {
+
+constexpr int kMaxMapCoord = 65535;
+
+// OTClient v8 Thing::getStackPriority() ordering for items (thing.cpp:54-69).
+// Creatures (priority 4 in OTClient) are intentionally omitted because they
+// never limit floor visibility.
+enum class ClientStackPriority : int {
+    Ground = 0,
+    GroundBorder = 1,
+    OnBottom = 2,
+    OnTop = 3,
+    Common = 5,
+    None = 6
+};
+
+// OTClient v8 distinguishes GroundBorder (always_on_top_order == 1) from
+// OnBottom (always_on_top_order == 2). Ground borders never clip upper floors.
+[[nodiscard]] bool isClientOnBottom(const Domain::ItemType* type) noexcept {
+    return type != nullptr && type->isOnBottom() && !type->isBorder();
+}
+
+[[nodiscard]] ClientStackPriority otclientStackPriority(
+    const Domain::ItemType* type) noexcept {
+    if (!type) return ClientStackPriority::Common;
+    if (type->isGround()) return ClientStackPriority::Ground;
+    if (type->isBorder()) return ClientStackPriority::GroundBorder;
+    if (type->isOnBottom()) return ClientStackPriority::OnBottom;
+    if (type->isOnTop()) return ClientStackPriority::OnTop;
+    return ClientStackPriority::Common;
+}
+
+[[nodiscard]] bool isTileOpenedAt(
+    const std::unordered_set<uint64_t>* opened_preview_tiles,
+    int x, int y, int z) noexcept {
+    if (!opened_preview_tiles || opened_preview_tiles->empty()) return false;
+    return opened_preview_tiles->contains(Services::GamePreview::packTilePos(
+        Domain::Position{x, y, static_cast<int16_t>(z)}));
+}
+
+} // namespace
 
 FloorVisibilityCalculator::FloorVisibilityCalculator(Services::ClientDataService* client_data)
     : client_data_(client_data)
 {
 }
 
-const Domain::ItemType* FloorVisibilityCalculator::getItemType(const Domain::Item* item) const {
-    return getItemType(item, client_data_);
-}
-
-const Domain::ItemType* FloorVisibilityCalculator::getItemType(
-    const Domain::Item* item,
-    const Services::ClientDataService* client_data) const
+FloorVisibilityCalculator::ResolvedThing FloorVisibilityCalculator::findFirstThing(
+    const Domain::Tile* tile, bool tile_opened) const
 {
-    if (!item) return nullptr;
-    if (const Domain::ItemType* cached = item->getType()) return cached;
-    if (!client_data) return nullptr;
-    return client_data->getItemTypeByServerId(item->getServerId());
-}
-
-bool FloorVisibilityCalculator::isTileFullyOpaque(const Domain::Tile* tile) const {
-    if (!tile) return false;
+    if (!tile) return {};
 
     if (const Domain::Item* ground = tile->getGround()) {
-        const Domain::ItemType* gt = getItemType(ground);
-        if (gt && gt->hasFlag(Domain::ItemFlag::FullTile) &&
-            !gt->hasFlag(Domain::ItemFlag::Translucent)) {
-            return true;
-        }
+        return ResolvedThing{
+            ground,
+            Services::GamePreview::resolvePreviewItemType(ground, tile_opened, client_data_)};
     }
 
-    for (const auto& item : tile->getItems()) {
-        const Domain::ItemType* it = getItemType(item.get());
-        if (it && it->hasFlag(Domain::ItemFlag::FullTile) &&
-            !it->hasFlag(Domain::ItemFlag::Translucent)) {
-            return true;
+    ResolvedThing best{};
+    ClientStackPriority best_prio = ClientStackPriority::None;
+    for (const auto& item_ptr : tile->getItems()) {
+        const Domain::Item* item = item_ptr.get();
+        if (!item) continue;
+        const Domain::ItemType* type =
+            Services::GamePreview::resolvePreviewItemType(item, tile_opened, client_data_);
+        const ClientStackPriority prio = otclientStackPriority(type);
+        if (prio < best_prio) {
+            best = ResolvedThing{item, type};
+            best_prio = prio;
+            if (best_prio == ClientStackPriority::Ground) break;
         }
     }
-
-    return false;
+    return best;
 }
 
-bool FloorVisibilityCalculator::tileLimitsFloorsView(const Domain::Tile* tile, bool is_free_view) const {
+bool FloorVisibilityCalculator::isTileFullGround(const Domain::Tile* tile) const {
     if (!tile) return false;
 
-    // Match OTClient v8 (tile.cpp:862-873) and RME Redux: check ONLY firstThing.
-    const Domain::Item* first_thing = tile->getGround();
-    if (!first_thing && !tile->getItems().empty()) {
-        first_thing = tile->getItems().front().get();
-    }
-    if (!first_thing) return false;
+    // Match OTClient v8 Map::isCovered / Tile::isFullGround (map.cpp:711, tile.cpp:740).
+    const Domain::Item* ground = tile->getGround();
+    const Domain::ItemType* gt = Services::GamePreview::resolveItemType(ground, client_data_);
+    return gt != nullptr && gt->hasFlag(Domain::ItemFlag::FullTile);
+}
 
-    const Domain::ItemType* type = getItemType(first_thing);
-    if (!type || type->isDontHide() || type->hasFlag(Domain::ItemFlag::Translucent)) {
+bool FloorVisibilityCalculator::tileLimitsFloorsView(
+    const Domain::Tile* tile, bool is_free_view, bool tile_opened) const
+{
+    if (!tile) return false;
+
+    // Match OTClient v8 Tile::limitsFloorsView (tile.cpp:862-873):
+    // inspect ONLY firstThing (lowest stackPriority); check DontHide only (never Translucent),
+    // and treat GroundBorder (order 1) as distinct from OnBottom (order 2).
+    const ResolvedThing first = findFirstThing(tile, tile_opened);
+    if (!first.item || !first.type || first.type->isDontHide()) {
         return false;
     }
 
     if (is_free_view) {
-        return type->isGround() || type->isOnBottom();
+        return first.type->isGround() || isClientOnBottom(first.type);
     }
-    return type->isGround() || (type->isOnBottom() && type->blocksProjectile());
+    return first.type->isGround() ||
+           (isClientOnBottom(first.type) &&
+            Services::GamePreview::effectiveItemBlocksProjectile(
+                first.item, first.type, tile_opened, client_data_));
 }
 
-bool FloorVisibilityCalculator::isLookPossible(const Domain::Tile* tile) const {
+bool FloorVisibilityCalculator::isLookPossible(
+    const Domain::Tile* tile, bool tile_opened) const
+{
     if (!tile) return false;
 
     if (const Domain::Item* ground = tile->getGround()) {
-        const Domain::ItemType* ground_type = getItemType(ground);
-        if (ground_type && ground_type->blocksProjectile()) {
+        const Domain::ItemType* ground_type =
+            Services::GamePreview::resolvePreviewItemType(ground, tile_opened, client_data_);
+        if (Services::GamePreview::effectiveItemBlocksProjectile(
+                ground, ground_type, tile_opened, client_data_)) {
             return false;
         }
     }
 
     for (const auto& item : tile->getItems()) {
-        const Domain::ItemType* item_type = getItemType(item.get());
-        if (item_type && item_type->blocksProjectile()) {
+        const Domain::ItemType* item_type =
+            Services::GamePreview::resolvePreviewItemType(item.get(), tile_opened, client_data_);
+        if (Services::GamePreview::effectiveItemBlocksProjectile(
+                item.get(), item_type, tile_opened, client_data_)) {
             return false;
         }
     }
@@ -88,10 +138,12 @@ bool FloorVisibilityCalculator::isLookPossible(const Domain::Tile* tile) const {
 }
 
 bool FloorVisibilityCalculator::isLookPossible(
-    const Domain::ChunkedMap& map, int x, int y, int z) const
+    const Domain::ChunkedMap& map, int x, int y, int z,
+    const std::unordered_set<uint64_t>* opened_preview_tiles) const
 {
     const Domain::Tile* tile = map.getTile(x, y, z);
-    return tile != nullptr && isLookPossible(tile);
+    if (!tile) return false;
+    return isLookPossible(tile, isTileOpenedAt(opened_preview_tiles, x, y, z));
 }
 
 bool FloorVisibilityCalculator::isTileCovered(
@@ -103,14 +155,14 @@ bool FloorVisibilityCalculator::isTileCovered(
     int cx = x;
     int cy = y;
     int cz = z;
-    while (cz > 0) {
+    while (cz > 0 && cx < kMaxMapCoord && cy < kMaxMapCoord) {
         ++cx;
         ++cy;
         --cz;
         if (cz < min_z) break;
 
         if (const Domain::Tile* tile = map.getTile(cx, cy, cz)) {
-            if (isTileFullyOpaque(tile)) {
+            if (isTileFullGround(tile)) {
                 return true;
             }
         }
@@ -128,7 +180,7 @@ bool FloorVisibilityCalculator::tileCanShade(
     const Services::ClientDataService* lookup = client_data ? client_data : client_data_;
 
     if (const Domain::Item* ground = tile->getGround()) {
-        const Domain::ItemType* gt = getItemType(ground, lookup);
+        const Domain::ItemType* gt = Services::GamePreview::resolveItemType(ground, lookup);
         if (gt && !gt->hasFlag(Domain::ItemFlag::Translucent) &&
             (gt->hasFlag(Domain::ItemFlag::FullTile) || gt->isGround())) {
             return true;
@@ -136,7 +188,7 @@ bool FloorVisibilityCalculator::tileCanShade(
     }
 
     for (const auto& item : tile->getItems()) {
-        const Domain::ItemType* it = getItemType(item.get(), lookup);
+        const Domain::ItemType* it = Services::GamePreview::resolveItemType(item.get(), lookup);
         if (it && it->hasFlag(Domain::ItemFlag::FullTile) &&
             !it->hasFlag(Domain::ItemFlag::Translucent)) {
             return true;
@@ -150,14 +202,15 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
     const Domain::ChunkedMap& map,
     int camera_x, int camera_y, int camera_z) const
 {
-    return calcFirstVisibleFloor(map, camera_x, camera_y, camera_z, true, -1);
+    return calcFirstVisibleFloor(map, camera_x, camera_y, camera_z, true, -1, nullptr);
 }
 
 int FloorVisibilityCalculator::calcFirstVisibleFloor(
     const Domain::ChunkedMap& map,
     int camera_x, int camera_y, int camera_z,
     bool check_limits_floors_view,
-    int locked_floor) const
+    int locked_floor,
+    const std::unordered_set<uint64_t>* opened_preview_tiles) const
 {
     using FC = FloorConstants;
 
@@ -178,7 +231,8 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
         for (int iy = -1; check_limits_floors_view && iy <= 1 && first_floor < cz; ++iy) {
             const int pos_x = camera_x + ix;
             const int pos_y = camera_y + iy;
-            const bool is_look_possible = isLookPossible(map, pos_x, pos_y, cz);
+            const bool is_look_possible =
+                isLookPossible(map, pos_x, pos_y, cz, opened_preview_tiles);
 
             // Process center tile OR cardinal neighbors where we can look through
             if ((ix == 0 && iy == 0) || ((std::abs(ix) != std::abs(iy)) && is_look_possible)) {
@@ -186,7 +240,7 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
                 int covered_x = pos_x;
                 int covered_y = pos_y;
 
-                while (upper_z > 0) {
+                while (upper_z > 0 && covered_x < kMaxMapCoord && covered_y < kMaxMapCoord) {
                     --upper_z;
                     ++covered_x;
                     ++covered_y;
@@ -195,14 +249,18 @@ int FloorVisibilityCalculator::calcFirstVisibleFloor(
                     }
 
                     if (const Domain::Tile* upper_tile = map.getTile(pos_x, pos_y, upper_z)) {
-                        if (tileLimitsFloorsView(upper_tile, !is_look_possible)) {
+                        const bool upper_opened =
+                            isTileOpenedAt(opened_preview_tiles, pos_x, pos_y, upper_z);
+                        if (tileLimitsFloorsView(upper_tile, !is_look_possible, upper_opened)) {
                             first_floor = upper_z + 1;
                             break;
                         }
                     }
 
                     if (const Domain::Tile* covered_tile = map.getTile(covered_x, covered_y, upper_z)) {
-                        if (tileLimitsFloorsView(covered_tile, is_look_possible)) {
+                        const bool covered_opened =
+                            isTileOpenedAt(opened_preview_tiles, covered_x, covered_y, upper_z);
+                        if (tileLimitsFloorsView(covered_tile, is_look_possible, covered_opened)) {
                             first_floor = upper_z + 1;
                             break;
                         }

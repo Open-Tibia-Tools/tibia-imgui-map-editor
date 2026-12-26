@@ -58,6 +58,8 @@ private:
   std::vector<size_t> tile_light_start_;
   std::vector<uint8_t> pixels_;
   size_t last_reset_light_count_ = 0;
+  bool pixels_dirty_ = true;
+  bool texture_dirty_ = true;
 
   LightTexture texture_;
 };

@@ -3,6 +3,7 @@
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
 #include <cstdint>
+#include <unordered_set>
 
 namespace MapEditor {
 namespace Rendering {
@@ -47,14 +48,16 @@ public:
         int camera_x, int camera_y, int camera_z) const;
 
     /**
-     * Calculate first (topmost) visible floor with optional view limiting and
-     * locked floor override matching OTClient MapView::calcFirstVisibleFloor.
+     * Calculate first (topmost) visible floor with optional view limiting,
+     * locked floor override, and preview opened-tile overrides matching
+     * OTClient MapView::calcFirstVisibleFloor.
      */
     int calcFirstVisibleFloor(
         const Domain::ChunkedMap& map,
         int camera_x, int camera_y, int camera_z,
         bool check_limits_floors_view,
-        int locked_floor = -1) const;
+        int locked_floor = -1,
+        const std::unordered_set<uint64_t>* opened_preview_tiles = nullptr) const;
     
     /**
      * Calculate last (deepest) visible floor from camera position.
@@ -73,23 +76,27 @@ public:
      * Check if a tile limits the view of floors above it.
      * 
      * @param tile Tile to check
-     * @param is_free_view True for free camera, false for player-attached view
+     * @param is_free_view True for free camera / geometrically covered view, false for physically above view
+     * @param tile_opened True if preview-only door/hole toggle is active on this tile
      * @return True if tile blocks view of upper floors
      */
-    bool tileLimitsFloorsView(const Domain::Tile* tile, bool is_free_view) const;
+    bool tileLimitsFloorsView(const Domain::Tile* tile, bool is_free_view,
+                              bool tile_opened = false) const;
     
     /**
      * Check if a tile allows looking through (windows, doors).
      * 
      * @param tile Tile to check
+     * @param tile_opened True if preview-only door/hole toggle is active on this tile
      * @return True if tile exists and does not block projectiles
      */
-    bool isLookPossible(const Domain::Tile* tile) const;
+    bool isLookPossible(const Domain::Tile* tile, bool tile_opened = false) const;
 
     /**
      * Check if map position exists and allows looking through.
      */
-    bool isLookPossible(const Domain::ChunkedMap& map, int x, int y, int z) const;
+    bool isLookPossible(const Domain::ChunkedMap& map, int x, int y, int z,
+                        const std::unordered_set<uint64_t>* opened_preview_tiles = nullptr) const;
 
     /**
      * Check if a tile is covered by an opaque/full-ground tile along (+1, +1, -1)
@@ -107,13 +114,13 @@ public:
 private:
     Services::ClientDataService* client_data_;
     
-    /**
-     * Get ItemType for an item's server ID.
-     */
-    const Domain::ItemType* getItemType(const Domain::Item* item) const;
-    const Domain::ItemType* getItemType(const Domain::Item* item,
-                                        const Services::ClientDataService* client_data) const;
-    bool isTileFullyOpaque(const Domain::Tile* tile) const;
+    struct ResolvedThing {
+        const Domain::Item* item = nullptr;
+        const Domain::ItemType* type = nullptr;
+    };
+
+    ResolvedThing findFirstThing(const Domain::Tile* tile, bool tile_opened) const;
+    bool isTileFullGround(const Domain::Tile* tile) const;
 };
 
 } // namespace Rendering

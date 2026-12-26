@@ -7,6 +7,8 @@
 namespace MapEditor::Domain {
 class ChunkedMap;
 class Item;
+class ItemDefinition;
+using ItemType = ItemDefinition;
 class Tile;
 } // namespace MapEditor::Domain
 
@@ -38,11 +40,28 @@ struct StepTriggerResult {
 
 [[nodiscard]] uint64_t packTilePos(const Domain::Position& pos) noexcept;
 
+[[nodiscard]] const Domain::ItemType* resolveItemType(
+    const Domain::Item* item,
+    const ClientDataService* client_data);
+
+[[nodiscard]] bool isDoorType(const Domain::ItemType* type) noexcept;
+
 [[nodiscard]] bool isDoorItem(
     const Domain::Item* item,
     const ClientDataService* client_data);
 
 [[nodiscard]] bool isToggleableHoleId(uint32_t server_id) noexcept;
+
+[[nodiscard]] const Domain::ItemType* resolvePreviewItemType(
+    const Domain::Item* item,
+    bool tile_opened,
+    const ClientDataService* client_data);
+
+[[nodiscard]] bool effectiveItemBlocksProjectile(
+    const Domain::Item* item,
+    const Domain::ItemType* resolved_type,
+    bool tile_opened,
+    const ClientDataService* client_data);
 
 [[nodiscard]] bool isTileWalkable(
     const Domain::ChunkedMap& map,

@@ -172,8 +172,34 @@ void LightOverlay::applyWithMvp(uint32_t light_texture_id, const glm::mat4 &mvp,
     return;
   }
 
+  struct BlendStateGuard {
+    GLboolean blend_enabled = GL_FALSE;
+    GLint src_rgb = GL_SRC_ALPHA;
+    GLint dst_rgb = GL_ONE_MINUS_SRC_ALPHA;
+    GLint src_alpha = GL_ONE;
+    GLint dst_alpha = GL_ZERO;
+    BlendStateGuard() {
+      blend_enabled = glIsEnabled(GL_BLEND);
+      glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb);
+      glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb);
+      glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha);
+      glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha);
+    }
+    ~BlendStateGuard() {
+      glBlendFuncSeparate(static_cast<GLenum>(src_rgb),
+                          static_cast<GLenum>(dst_rgb),
+                          static_cast<GLenum>(src_alpha),
+                          static_cast<GLenum>(dst_alpha));
+      if (blend_enabled == GL_TRUE) {
+        glEnable(GL_BLEND);
+      } else {
+        glDisable(GL_BLEND);
+      }
+    }
+  } blend_guard;
+
   glEnable(GL_BLEND);
-  glBlendFunc(GL_DST_COLOR, GL_ZERO);
+  glBlendFuncSeparate(GL_DST_COLOR, GL_ZERO, GL_ZERO, GL_ONE);
 
   shader_->use();
   shader_->setMat4("uMVP", mvp);
@@ -191,7 +217,6 @@ void LightOverlay::applyWithMvp(uint32_t light_texture_id, const glm::mat4 &mvp,
 
   glBindTexture(GL_TEXTURE_2D, 0);
   shader_->unbind();
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
 } // namespace Rendering

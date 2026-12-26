@@ -19,6 +19,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -268,13 +269,101 @@ void testFloorVisibilityCalculator() {
               sun_sources[0].color == 215,
           "Translucent floor 7 tile must project sunlight (1, 215) to floor 8");
 
-  // Translucent ground ignored for tileCanShade / roof covering
+  // Translucent ground does not shade lighting, but per OTClient v8
+  // Tile::limitsFloorsView (tile.cpp:862-873) it still clips upper floors
+  // unless DontHide is set.
   Domain::ChunkedMap trans_map;
   trans_map.getOrCreateTile(10, 10, 6)->emplaceGround(101, &translucent_g);
   require(!calc.tileCanShade(trans_map.getTile(10, 10, 6), nullptr),
           "Translucent ground must not shade");
-  require(calc.calcFirstVisibleFloor(trans_map, 10, 10, 7) == 0,
-          "Translucent ground alone must not clip surface floor 0");
+  require(calc.calcFirstVisibleFloor(trans_map, 10, 10, 7) == 7,
+          "Translucent ground without DontHide must still clip upper floors (OTClient v8 parity)");
+
+  // OTClient v8 parity: GroundBorder (always_on_top_order == 1) is disjoint
+  // from OnBottom (always_on_top_order == 2) and must NEVER hide upper floors.
+  Domain::ItemType ground_border, on_bottom_wall, common_lamp;
+  ground_border.server_id = 105;
+  ground_border.flags = Domain::ItemFlag::AlwaysOnBottom;
+  ground_border.always_on_top_order = 1;
+  on_bottom_wall.server_id = 106;
+  on_bottom_wall.flags = Domain::ItemFlag::AlwaysOnBottom | Domain::ItemFlag::BlockMissiles;
+  on_bottom_wall.always_on_top_order = 2;
+  common_lamp.server_id = 107;
+
+  Domain::ChunkedMap border_map;
+  border_map.getOrCreateTile(10, 10, 7)->emplaceGround(100, &ground);
+  border_map.getOrCreateTile(11, 11, 6)->addItem(makeItem(ground_border));
+  require(!calc.tileLimitsFloorsView(border_map.getTile(11, 11, 6), true),
+          "GroundBorder (order 1) must not limit floor view in free view");
+  require(calc.calcFirstVisibleFloor(border_map, 10, 10, 7) == 0,
+          "Roof overhang GroundBorder alone must not hide floor 6");
+
+  // OTClient v8 Tile::getThing(0) stack-priority parity on unsorted OTBM tiles:
+  // 1) Common item before OnBottom wall -> wall (prio 2) still wins as firstThing.
+  // 2) OnBottom wall before GroundBorder -> GroundBorder (prio 1) wins -> does not hide.
+  Domain::ChunkedMap otbm_order_map;
+  auto *common_then_wall = otbm_order_map.getOrCreateTile(10, 10, 6);
+  common_then_wall->addItemDirect(makeItem(common_lamp));
+  common_then_wall->addItemDirect(makeItem(on_bottom_wall));
+  require(calc.tileLimitsFloorsView(common_then_wall, false),
+          "Unsorted OTBM tile [Common, OnBottomWall] must resolve wall as firstThing");
+
+  auto *wall_then_border = otbm_order_map.getOrCreateTile(12, 12, 6);
+  wall_then_border->addItemDirect(makeItem(on_bottom_wall));
+  wall_then_border->addItemDirect(makeItem(ground_border));
+  require(!calc.tileLimitsFloorsView(wall_then_border, true),
+          "Unsorted OTBM tile [OnBottomWall, GroundBorder] must resolve GroundBorder (prio 1) as firstThing");
+
+  Domain::ItemType on_top_arch;
+  on_top_arch.server_id = 108;
+  on_top_arch.flags = Domain::ItemFlag::OnTop;
+  on_top_arch.always_on_top_order = 3;
+  auto *top_then_wall = otbm_order_map.getOrCreateTile(13, 13, 6);
+  top_then_wall->addItemDirect(makeItem(on_top_arch));
+  top_then_wall->addItemDirect(makeItem(on_bottom_wall));
+  require(calc.tileLimitsFloorsView(top_then_wall, false),
+          "Unsorted OTBM tile [OnTop (order 3), OnBottomWall (order 2)] must resolve wall as firstThing");
+
+  // Opened preview doors update isLookPossible & calcFirstVisibleFloor without mutating map.
+  Services::ClientDataService door_cd;
+  Domain::ItemType closed_door, open_door;
+  closed_door.server_id = 1223;
+  closed_door.group = Domain::ItemGroup::Door;
+  closed_door.item_type = Domain::ItemTypeEnum::Door;
+  closed_door.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles | Domain::ItemFlag::AlwaysOnBottom;
+  closed_door.always_on_top_order = 2;
+  open_door.server_id = 1224;
+  open_door.group = Domain::ItemGroup::Door;
+  open_door.item_type = Domain::ItemTypeEnum::Door;
+  open_door.flags = Domain::ItemFlag::AlwaysOnBottom;
+  open_door.always_on_top_order = 2;
+  door_cd.getItemTypes() = {ground, closed_door, open_door};
+  door_cd.rebuildItemIndexes();
+  door_cd.registerDoorTogglePair(1223, 1224);
+
+  Domain::ChunkedMap door_map;
+  door_map.getOrCreateTile(10, 11, 7)->emplaceGround(100, door_cd.getItemTypeByServerId(100));
+  door_map.getOrCreateTile(10, 10, 7)->emplaceGround(100, door_cd.getItemTypeByServerId(100));
+  door_map.getTile(10, 10, 7)->addItem(makeItem(*door_cd.getItemTypeByServerId(1223)));
+  door_map.getOrCreateTile(10, 10, 6)->emplaceGround(100, door_cd.getItemTypeByServerId(100));
+
+  Rendering::FloorVisibilityCalculator door_calc(&door_cd);
+  std::unordered_set<uint64_t> opened_tiles;
+  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 0,
+          "Standing south of closed door must keep roof visible");
+  opened_tiles.insert(Domain::Position{10, 10, 7}.pack());
+  require(door_calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
+          "Opened preview door must make doorway look-possible");
+  require(door_calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 7,
+          "Standing south of opened preview door must reveal interior / hide roof");
+
+  // Unpaired-door fallback (client_data == nullptr) must still invert projectile blocking.
+  require(!calc.isLookPossible(door_map, 10, 10, 7, nullptr),
+          "Closed door without opened_preview_tiles must block look");
+  require(calc.isLookPossible(door_map, 10, 10, 7, &opened_tiles),
+          "Unpaired opened door fallback must make doorway look-possible");
+  require(calc.calcFirstVisibleFloor(door_map, 10, 11, 7, true, -1, &opened_tiles) == 7,
+          "Unpaired opened door fallback must reveal interior / hide roof");
 
   // isLookPossible on open cardinal vs blocked diagonal
   Domain::ChunkedMap look_map;
@@ -306,7 +395,9 @@ void testFloorVisibilityCalculator() {
   full_tile->addItem(makeItem(full_item));
   require(calc.tileCanShade(full_tile, nullptr),
           "Non-translucent FullTile item must report tileCanShade=true");
-  std::cout << "[PASS] FloorVisibilityCalculator (groundless roof, translucent, look, underground, cover)\n";
+  require(!calc.isTileCovered(cov_map, 19, 19, 8, 7),
+          "Stacked FullTile item without FullTile ground must not mark tile covered (OTClient Map::isCovered parity)");
+  std::cout << "[PASS] FloorVisibilityCalculator (groundless roof, border, OTBM order, opened doors, translucent, cover)\n";
 }
 
 void testIngameFloorFade() {
@@ -332,10 +423,22 @@ void testIngameFloorFade() {
   require(std::fabs(fade.getFloorAlpha(5) - 1.0f) < 0.01f,
           "Reversed fade should reach 1.0 after remaining 200ms");
 
-  // Instant snap on teleport (dist >= 3)
+  // Diagonal move (2, 2) has Euclidean dist = sqrt(8) < 3 -> smooth fade (OTClient mapview.cpp:376)
+  (void)fade.update(500, 6, 7, 12, 12, 7, 500, 0);
+  (void)fade.update(500, 6, 7, 12, 12, 7, 600, 0);
+  require(fade.getFloorAlpha(5) > 0.7f && fade.getFloorAlpha(5) < 0.9f,
+          "Euclidean dist sqrt(8) < 3 must fade smoothly instead of snapping");
+
+  // Instant snap on teleport (Euclidean dist >= 3)
   (void)fade.update(500, 6, 7, 20, 10, 7, 600, 0);
   require(fade.getFloorAlpha(5) == 0.0f && !fade.isFloorFadingOut(5),
           "Teleport dist >= 3 must snap instantly");
+
+  // Large Tibia-world coordinate jump (dx = 50000 would overflow int32 dx*dx) must snap cleanly.
+  (void)fade.update(500, 0, 7, 0, 0, 7, 650, 0);
+  (void)fade.update(500, 6, 7, 50000, 0, 7, 660, 0);
+  require(fade.getFloorAlpha(5) == 0.0f && !fade.isFloorFadingOut(5),
+          "Cross-world teleport (dx=50000) must snap instantly without int32 overflow");
 
   // Instant snap on z change
   (void)fade.update(500, 8, 10, 20, 10, 8, 700, 8);

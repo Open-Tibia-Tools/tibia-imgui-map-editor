@@ -23,35 +23,6 @@ namespace {
 constexpr float kTileSizeF = Config::Rendering::TILE_SIZE;
 constexpr float kMaxElevation = Config::Rendering::MAX_TILE_ELEVATION;
 
-const Domain::ItemType *resolvePreviewItemType(
-    const Domain::Item *item, bool tile_opened,
-    const Services::ClientDataService *client_data) {
-  if (!item) return nullptr;
-  const uint32_t sid = item->getServerId();
-  if (tile_opened && client_data) {
-    if (Services::GamePreview::isDoorItem(item, client_data)) {
-      const uint16_t toggled_id =
-          client_data->resolveToggledDoorId(static_cast<uint16_t>(sid));
-      if (toggled_id != 0) {
-        if (const auto *toggled_type = client_data->getItemTypeByServerId(toggled_id)) {
-          return toggled_type;
-        }
-      }
-    }
-    if (Services::GamePreview::isToggleableHoleId(sid)) {
-      const uint16_t open_id =
-          Services::ClientDataService::resolveOpenedHoleId(static_cast<uint16_t>(sid));
-      if (open_id != 0) {
-        if (const auto *open_type = client_data->getItemTypeByServerId(open_id)) {
-          return open_type;
-        }
-      }
-    }
-  }
-  const Domain::ItemType *t = item->getType();
-  return (t || !client_data) ? t : client_data->getItemTypeByServerId(sid);
-}
-
 bool tileAboveHasTranslucentLight(const Domain::ChunkedMap &map, int tx, int ty,
                                   const Services::ClientDataService *client_data) {
   const Domain::Tile *above =
@@ -138,6 +109,7 @@ void IngamePreviewRenderer::renderFloorTiles(
   const TileColor white(1.0f, 1.0f, 1.0f);
 
   floor_lights_.clear();
+  floor_shade_resets_.clear();
 
   // Pass 1 (OTClient v8 GameMapDrawGroundFirst): flat 1x1 grounds & borders.
   for (int diag = fc.min_diag; diag <= fc.max_diag; ++diag) {
@@ -160,9 +132,9 @@ void IngamePreviewRenderer::renderFloorTiles(
 
       const float tile_alpha = fc.draw_alpha;
 
-      if (fc.collect_lighting && !fc.fading_out &&
+      if (fc.collect_lighting &&
           floor_calculator_->tileCanShade(tile, client_data_)) {
-        preview_light_map_.resetShade(gx, gy);
+        floor_shade_resets_.push_back({gx, gy});
       }
 
       const bool tile_opened = check_opened &&
@@ -229,7 +201,8 @@ void IngamePreviewRenderer::renderFloorTiles(
       if (tile) {
         ResolvedTileHooks hooks;
         slot.ground = tile->getGround();
-        slot.gtype = resolvePreviewItemType(slot.ground, slot.tile_opened, client_data_);
+        slot.gtype = Services::GamePreview::resolvePreviewItemType(
+            slot.ground, slot.tile_opened, client_data_);
         slot.tile_ground_is_flat =
             (slot.ground == nullptr) ||
             (slot.gtype != nullptr && isSingleTileSurface(slot.gtype, sprite_manager_));
@@ -251,7 +224,8 @@ void IngamePreviewRenderer::renderFloorTiles(
         for (const auto &item_ptr : tile->getItems()) {
           const Domain::Item *item = item_ptr.get();
           if (!item) continue;
-          const Domain::ItemType *type = resolvePreviewItemType(item, slot.tile_opened, client_data_);
+          const Domain::ItemType *type =
+              Services::GamePreview::resolvePreviewItemType(item, slot.tile_opened, client_data_);
           if (!type || !type->isValidForRendering()) continue;
           hooks.accumulate(type, item->getServerId(), client_data_);
           if (type->isOnTop()) {
@@ -374,7 +348,8 @@ void IngamePreviewRenderer::drawTileGround(
     float tile_alpha, bool tile_opened, const AnimationTicks &anim_ticks,
     bool collect_lighting) {
   const Domain::Item *ground = tile.getGround();
-  const Domain::ItemType *gtype = resolvePreviewItemType(ground, tile_opened, client_data_);
+  const Domain::ItemType *gtype =
+      Services::GamePreview::resolvePreviewItemType(ground, tile_opened, client_data_);
   const bool tile_ground_is_flat =
       (ground == nullptr) || (gtype != nullptr && isSingleTileSurface(gtype, sprite_manager_));
   if (!tile_ground_is_flat) return;
@@ -387,7 +362,8 @@ void IngamePreviewRenderer::drawTileGround(
   for (const auto &item_ptr : tile.getItems()) {
     const Domain::Item *item = item_ptr.get();
     if (!item) continue;
-    const Domain::ItemType *type = resolvePreviewItemType(item, tile_opened, client_data_);
+    const Domain::ItemType *type =
+        Services::GamePreview::resolvePreviewItemType(item, tile_opened, client_data_);
     if (!type || !type->isValidForRendering()) continue;
     hooks.accumulate(type, item->getServerId(), client_data_);
   }
@@ -403,7 +379,8 @@ void IngamePreviewRenderer::drawTileGround(
   for (const auto &item_ptr : tile.getItems()) {
     const Domain::Item *item = item_ptr.get();
     if (!item) continue;
-    const Domain::ItemType *type = resolvePreviewItemType(item, tile_opened, client_data_);
+    const Domain::ItemType *type =
+        Services::GamePreview::resolvePreviewItemType(item, tile_opened, client_data_);
     if (!type || !type->isValidForRendering()) continue;
     if (!type->isOnTop() && type->isOnBottom() && type->isBorder() &&
         isSingleTileSurface(type, sprite_manager_)) {

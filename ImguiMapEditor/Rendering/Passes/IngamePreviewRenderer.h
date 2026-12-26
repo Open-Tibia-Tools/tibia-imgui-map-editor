@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace MapEditor {
@@ -85,19 +86,19 @@ public:
                   float walk_offset_x = 0.0f,
                   float walk_offset_y = 0.0f) const noexcept;
 
-  FramebufferCrop renderGamePreview(const Domain::ChunkedMap &map,
-                                    const Domain::GamePreviewState &state,
-                                    const Services::ViewSettings &view_settings,
-                                    int widget_w, int widget_h,
-                                    const AnimationTicks &anim_ticks,
-                                    bool show_player);
+  FramebufferCrop renderGamePreview(
+      const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
+      const Services::ViewSettings &view_settings, int widget_w, int widget_h,
+      const AnimationTicks &anim_ticks, bool show_player,
+      std::optional<int64_t> now_ms_override = std::nullopt);
 
   // Renders directly into a display-resolution FBO (widget_w x widget_h) using
   // cropped ortho MVP so sprites stay crisp during smooth sub-tile walking.
   FramebufferCrop renderGamePreviewToViewport(
       const Domain::ChunkedMap &map, const Domain::GamePreviewState &state,
       const Services::ViewSettings &view_settings, int widget_w, int widget_h,
-      const AnimationTicks &anim_ticks, bool show_player);
+      const AnimationTicks &anim_ticks, bool show_player,
+      std::optional<int64_t> now_ms_override = std::nullopt);
 
   // Legacy overload kept for backwards compatibility.
   void render(const Domain::ChunkedMap &map, int viewport_width,
@@ -140,6 +141,34 @@ private:
     uint8_t color = 0;
   };
 
+  struct ShadeReset {
+    int gx = 0;
+    int gy = 0;
+  };
+
+  struct FrameRenderParams {
+    uint32_t caller_draw_fbo = 0;
+    int vp_w = 0;
+    int vp_h = 0;
+    float ortho_l = 0.0f;
+    float ortho_t = 0.0f;
+    float ortho_r = 0.0f;
+    float ortho_b = 0.0f;
+    glm::mat4 mvp{1.0f};
+    int cam_x = 0;
+    int cam_y = 0;
+    int cam_z = 7;
+    int min_gx = 0;
+    int min_gy = 0;
+    int max_gx = 0;
+    int max_gy = 0;
+    bool collect_lighting = false;
+    bool show_creatures = true;
+    bool show_player = false;
+    bool anim_creatures = true;
+    Domain::Position walking_tile{};
+  };
+
   struct FloorRenderContext {
     int z = 7;
     int cam_x = 0;
@@ -152,7 +181,6 @@ private:
     int min_diag = 0;
     int max_diag = 0;
     float draw_alpha = 1.0f;
-    bool fading_out = false;
     bool collect_lighting = false;
     bool show_creatures = true;
     bool show_player = false;
@@ -189,7 +217,20 @@ private:
                                  int widget_w, int widget_h,
                                  const AnimationTicks &anim_ticks,
                                  bool show_player, int target_vp_w,
-                                 int target_vp_h, bool crop_to_viewport);
+                                 int target_vp_h, bool crop_to_viewport,
+                                 std::optional<int64_t> now_ms_override);
+
+  void applyCurrentLightMap(const FrameRenderParams &fp);
+  void drawUndergroundShadow(const FrameRenderParams &fp,
+                             int shadow_intensity_percent);
+  void commitFloorLighting();
+  void renderFloorLayer(int z, float floor_alpha, bool fading_out,
+                        const Domain::ChunkedMap &map,
+                        const Domain::GamePreviewState &state,
+                        const FramebufferCrop &crop,
+                        const FrameRenderParams &fp,
+                        const AnimationTicks &anim_ticks,
+                        bool &base_lit_applied);
 
   // Implemented in IngamePreviewTilePass.cpp
   [[nodiscard]] Domain::Position
@@ -255,6 +296,7 @@ private:
   std::vector<ItemRenderer::RenderItem> on_top_items_;
   std::vector<DiagTileSlot> diag_slots_;
   std::vector<QueuedLight> floor_lights_;
+  std::vector<ShadeReset> floor_shade_resets_;
 
   std::chrono::steady_clock::time_point start_time_;
 };

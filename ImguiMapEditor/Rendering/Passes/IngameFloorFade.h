@@ -20,6 +20,8 @@ struct FloorFadeUpdate {
 class IngameFloorFade {
 public:
   static constexpr int MAX_Z = 15;
+  static constexpr float ALPHA_EPSILON = 0.001f;
+  static constexpr float OPAQUE_THRESHOLD = 1.0f - ALPHA_EPSILON;
 
   IngameFloorFade();
 
@@ -42,7 +44,6 @@ public:
 private:
   static constexpr int NUM_FLOORS = MAX_Z + 1;
   static constexpr int TELEPORT_SNAP_THRESHOLD = 3;
-  static constexpr float ALPHA_EPSILON = 0.001f;
 
   void snapTo(int first_visible, int last_visible, int64_t now_ms) noexcept;
 

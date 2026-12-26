@@ -17,6 +17,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ViewSettings.h"
+#include "Tests/IngamePreviewFadeGlCases.h"
 
 #include <algorithm>
 #include <array>
@@ -490,6 +491,11 @@ int main() {
   try {
     GlContextGuard gl;
     testIsolationUndergroundLightingAndPresets();
+    IngamePreviewFadeCases::runFramebufferResizeGuards(require);
+    IngamePreviewFadeCases::runFadeAlphaAndOverlayIsolation<SyntheticSpriteSource>(
+        require, readFbo, sampleTopDown, countDiffs);
+    IngamePreviewFadeCases::runLitMultiFloorFadeParity<SyntheticSpriteSource>(
+        require, readFbo, sampleTopDown);
     std::cout << "All IngamePreviewGlTests passed.\n";
     return 0;
   } catch (const std::exception &e) {

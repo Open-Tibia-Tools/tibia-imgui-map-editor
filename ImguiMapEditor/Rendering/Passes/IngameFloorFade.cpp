@@ -43,10 +43,14 @@ FloorFadeUpdate IngameFloorFade::update(int fade_duration_ms,
   const int unclipped_first = std::clamp(unclipped_first_floor, 0, first_vis);
   const int clamped_dur = std::max(0, fade_duration_ms);
 
-  const int dx = std::abs(cam_x - last_cam_x_);
-  const int dy = std::abs(cam_y - last_cam_y_);
+  const int64_t dx =
+      std::abs(static_cast<int64_t>(cam_x) - static_cast<int64_t>(last_cam_x_));
+  const int64_t dy =
+      std::abs(static_cast<int64_t>(cam_y) - static_cast<int64_t>(last_cam_y_));
+  constexpr int64_t kSnapDist = TELEPORT_SNAP_THRESHOLD;
   const bool teleported = !initialized_ || cam_z != last_cam_z_ ||
-                          std::max(dx, dy) >= TELEPORT_SNAP_THRESHOLD;
+                          dx >= kSnapDist || dy >= kSnapDist ||
+                          (dx * dx + dy * dy) >= (kSnapDist * kSnapDist);
 
   if (clamped_dur == 0 || teleported) {
     snapTo(first_vis, last_vis, now_ms);
@@ -131,7 +135,8 @@ bool IngameFloorFade::isFloorFadingOut(int z) const noexcept {
     return false;
   }
   const float alpha = floor_alphas_[z];
-  return z < cached_first_visible_ && alpha > 0.0f && alpha < 1.0f;
+  return z < cached_first_visible_ && alpha > ALPHA_EPSILON &&
+         alpha < OPAQUE_THRESHOLD;
 }
 
 } // namespace Rendering

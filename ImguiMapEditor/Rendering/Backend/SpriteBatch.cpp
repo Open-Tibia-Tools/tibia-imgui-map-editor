@@ -213,7 +213,7 @@ bool SpriteBatch::initialize() {
   return true;
 }
 
-void SpriteBatch::begin(const glm::mat4 &projection) {
+void SpriteBatch::begin(const glm::mat4 &projection, AlphaBlendMode alpha_mode) {
   projection_ = projection;
   pending_sprites_.clear();
   in_batch_ = true;
@@ -226,7 +226,12 @@ void SpriteBatch::begin(const glm::mat4 &projection) {
 
   // Set shader state once at beginning
   glEnable(GL_BLEND);
-  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+  if (alpha_mode == AlphaBlendMode::Accumulate) {
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                        GL_ONE_MINUS_SRC_ALPHA);
+  } else {
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+  }
 
   shader_->use();
   shader_->setMat4("uMVP", projection_);

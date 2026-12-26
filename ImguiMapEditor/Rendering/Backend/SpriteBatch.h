@@ -61,11 +61,30 @@ struct RenderOverlayUniforms {
   bool ext_pathing_shader = true;
   bool show_towns = false;
   uint32_t current_house_id = 0;
+
+  [[nodiscard]] static constexpr RenderOverlayUniforms clean() noexcept {
+    return RenderOverlayUniforms{
+        .show_technical_items = false,
+        .show_invalid_tiles = false,
+        .show_invalid_zones = false,
+        .show_houses = false,
+        .ext_house_shader = false,
+        .show_blocking = false,
+        .ext_pathing_shader = false,
+        .show_towns = false,
+        .current_house_id = 0,
+    };
+  }
 };
 
 enum class BatchMode {
   Sprites, // Default mode: Dynamic sprites (UV-based)
   Tiles    // Cached mode: Static tiles (ID-based, VBOs)
+};
+
+enum class AlphaBlendMode {
+  PreserveDest, // Keep destination FBO alpha untouched (opaque viewports)
+  Accumulate    // Porter-Duff over alpha accumulation (transparent layer FBOs)
 };
 
 /**
@@ -121,8 +140,10 @@ public:
   /**
    * Begin a new sprite batch (Dynamic/UV mode). Clears any pending sprites.
    * @param projection The orthographic projection matrix
+   * @param alpha_mode Controls how destination FBO alpha is updated
    */
-  void begin(const glm::mat4 &projection);
+  void begin(const glm::mat4 &projection,
+             AlphaBlendMode alpha_mode = AlphaBlendMode::PreserveDest);
 
   /**
    * Begin a new tile batch (Cached/ID mode).
@@ -162,6 +183,22 @@ public:
   void draw(float x, float y, float w, float h, const AtlasRegion &region,
             float r, float g, float b, float a, uint32_t flags = 0,
             uint32_t house_id = 0);
+
+  class ScopedOverlayUniforms {
+  public:
+    ScopedOverlayUniforms(SpriteBatch &batch,
+                          const RenderOverlayUniforms &override_uniforms) noexcept
+        : batch_(batch), saved_(batch.getOverlayUniforms()) {
+      batch_.setOverlayUniforms(override_uniforms);
+    }
+    ~ScopedOverlayUniforms() { batch_.setOverlayUniforms(saved_); }
+    ScopedOverlayUniforms(const ScopedOverlayUniforms &) = delete;
+    ScopedOverlayUniforms &operator=(const ScopedOverlayUniforms &) = delete;
+
+  private:
+    SpriteBatch &batch_;
+    RenderOverlayUniforms saved_;
+  };
 
   void setOverlayUniforms(const RenderOverlayUniforms &uniforms) noexcept {
     overlay_uniforms_ = uniforms;
