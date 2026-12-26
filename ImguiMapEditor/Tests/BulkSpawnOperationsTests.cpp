@@ -378,6 +378,76 @@ void testApplyBulkSpawnSizeOtbm5SplitSpawns() {
               map.getTile(p_shared)->getSpawn()->radius == 2 &&
               map.getTile(p_shared)->getSpawn()->npc_radius == 5,
           "undo must restore exact split-spawn radii");
+
+  // Regression: mixed OTBM5 split spawns with implicit zero radius preserve the
+  // untouched kind's effective radius and skip no-op updates.
+  {
+    ChunkedMap mixed_map;
+    mixed_map.createNew(64, 64, 1525);
+    mixed_map.setFormatProfile(MapFormatProfile{
+        .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+    History::HistoryManager mixed_hist;
+    SelectionService mixed_sel;
+    const Position p_mix{12, 12, 7}, p_npc_at_4{16, 12, 7}, p_sym{24, 12, 7};
+    setGround(mixed_map, p_mix);
+    setGround(mixed_map, p_npc_at_4);
+    setGround(mixed_map, p_sym);
+    mixed_map.getTile(p_mix)->setSpawn(std::make_unique<Spawn>(
+        p_mix, 5, SpawnKind::Monster | SpawnKind::Npc, 0));
+    mixed_map.getTile(p_mix)->setCreature(
+        std::make_unique<Creature>("Demon", 60, 2, false));
+    mixed_map.getTile(p_npc_at_4)->setCreature(
+        std::make_unique<Creature>("Sam", 60, 2, true));
+    mixed_map.getTile(p_sym)->setSpawn(std::make_unique<Spawn>(
+        p_sym, 0, SpawnKind::Monster | SpawnKind::Npc, 5));
+    mixed_sel.selectSpawn(&mixed_map, p_mix);
+    auto applySize = [&](int32_t sz, BulkSpawnSizeTarget tgt) {
+      return BulkOps::applyBulkSpawnSize(mixed_map, mixed_sel, &mixed_hist, sz,
+                                         30, tgt, &mixed_sel);
+    };
+    require(applySize(5, BulkSpawnSizeTarget::NpcOnly).updated_count == 0u &&
+                applySize(5, BulkSpawnSizeTarget::MonsterOnly).updated_count == 0u &&
+                applySize(5, BulkSpawnSizeTarget::Both).updated_count == 0u &&
+                mixed_hist.entryCount() == 0u,
+            "mixed npc_radius==0 spawn at existing effective radius must be no-op");
+
+    const auto shrink_mon = applySize(2, BulkSpawnSizeTarget::MonsterOnly);
+    const Spawn *after_mon = mixed_map.getTile(p_mix)->getSpawn();
+    require(shrink_mon.updated_count == 1u && after_mon->radius == 2 &&
+                after_mon->npc_radius == 5 &&
+                after_mon->effectiveRadius(false) == 2 &&
+                after_mon->effectiveRadius(true) == 5,
+            "MonsterOnly shrink on npc_radius==0 mixed spawn must preserve NPC radius 5");
+    TestHarness::ScopedTempDir tmp("ws4_mixed_split_xml");
+    std::string err;
+    const auto mon_xml = tmp.path / "world-monster.xml";
+    const auto npc_xml = tmp.path / "world-npc.xml";
+    require(IO::SpawnXmlWriter::write(mon_xml, mixed_map, IO::SpawnKindFilter::MonstersOnly, &err) &&
+                IO::SpawnXmlWriter::write(npc_xml, mixed_map, IO::SpawnKindFilter::NpcsOnly, &err),
+            "mixed split SpawnXmlWriter must succeed");
+    auto readAll = [](const std::filesystem::path &p) {
+      std::ifstream ifs(p);
+      return std::string((std::istreambuf_iterator<char>(ifs)), {});
+    };
+    const std::string mon_text = readAll(mon_xml), npc_text = readAll(npc_xml);
+    require(mon_text.find("centerx=\"12\" centery=\"12\" centerz=\"7\" radius=\"2\"") != std::string::npos &&
+                npc_text.find("centerx=\"12\" centery=\"12\" centerz=\"7\" radius=\"5\"") != std::string::npos &&
+                npc_text.find("name=\"Sam\"") != std::string::npos,
+            "SpawnXmlWriter must emit preserved NPC radius=\"5\" and Sam alongside Monster radius=\"2\"");
+    require(!mixed_hist.undo(&mixed_map, nullptr, &mixed_sel).empty() &&
+                mixed_map.getTile(p_mix)->getSpawn()->radius == 5 &&
+                mixed_map.getTile(p_mix)->getSpawn()->npc_radius == 0,
+            "undo must restore original (5, 0) mixed split spawn");
+    mixed_sel.clear();
+    mixed_sel.selectSpawn(&mixed_map, p_sym);
+    const auto shrink_npc = applySize(2, BulkSpawnSizeTarget::NpcOnly);
+    const Spawn *after_sym = mixed_map.getTile(p_sym)->getSpawn();
+    require(shrink_npc.updated_count == 1u && after_sym->radius == 5 &&
+                after_sym->npc_radius == 2 &&
+                after_sym->effectiveRadius(false) == 5 &&
+                after_sym->effectiveRadius(true) == 2,
+            "NpcOnly shrink on radius==0 mixed spawn must preserve Monster radius 5");
+  }
 }
 
 void testEntityPropertyServiceUnifiedShrinkA3() {

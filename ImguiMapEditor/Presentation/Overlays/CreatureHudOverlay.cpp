@@ -239,7 +239,8 @@ void CreatureHudOverlay::collectVisibleEntries(
 
       const float max_disp = static_cast<float>(
           std::max(std::abs(disp.x), std::abs(disp.y)));
-      const float margin = kBaseFrustumCullMarginPx + max_disp * cull_scale;
+      const float margin =
+          (kBaseFrustumCullMarginPx + max_disp) * cull_scale;
       if (tile_screen.x < bounds.vp_left - margin ||
           tile_screen.x > bounds.vp_right + margin ||
           tile_screen.y < bounds.vp_top - margin ||

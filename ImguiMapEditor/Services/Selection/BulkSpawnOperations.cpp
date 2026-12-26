@@ -69,19 +69,33 @@ computeSpawnRadiusUpdate(const Domain::Position &pos,
 
   switch (target) {
   case BulkSpawnSizeTarget::Both:
+    if ((!spawn.hasMonsters() || spawn.effectiveRadius(false) == clamped_size) &&
+        (!spawn.hasNpcs() || spawn.effectiveRadius(true) == clamped_size) &&
+        spawn.radius == clamped_size &&
+        (spawn.hasNpcs() || spawn.npc_radius == 0)) {
+      return std::nullopt;
+    }
     next_radius = clamped_size;
     next_npc_radius =
         (spawn.npc_radius > 0 || spawn.hasNpcs()) ? clamped_size : 0;
     break;
   case BulkSpawnSizeTarget::MonsterOnly:
-    if (!spawn.hasMonsters()) {
+    if (!spawn.hasMonsters() || spawn.effectiveRadius(false) == clamped_size) {
       return std::nullopt;
+    }
+    if (spawn.hasNpcs() && next_npc_radius == 0) {
+      next_npc_radius = spawn.effectiveRadius(true);
     }
     next_radius = clamped_size;
     break;
   case BulkSpawnSizeTarget::NpcOnly:
-    if (!spawn.hasNpcs()) {
+    if (!spawn.hasNpcs() ||
+        (spawn.effectiveRadius(true) == clamped_size &&
+         (spawn.hasMonsters() || spawn.radius == clamped_size))) {
       return std::nullopt;
+    }
+    if (spawn.hasMonsters() && next_radius == 0) {
+      next_radius = spawn.effectiveRadius(false);
     }
     next_npc_radius = clamped_size;
     if (!spawn.hasMonsters()) {

@@ -250,11 +250,13 @@ void MapOperationHandler::loadMapFromPath(const std::filesystem::path &path,
     }
     const Services::ClientDataService *loaded_client_data =
         result.client_data ? result.client_data.get() : existing_client_data_;
+    const size_t baseline_missing =
+        result.client_data ? 0u : missing_creatures_before;
     if (loaded_client_data && loaded_client_data->hasMissingCreatureTypes()) {
       const size_t missing_after =
           loaded_client_data->getMissingCreatureTypes().size();
-      if (missing_after > missing_creatures_before) {
-        const size_t added_missing = missing_after - missing_creatures_before;
+      if (missing_after > baseline_missing) {
+        const size_t added_missing = missing_after - baseline_missing;
         spdlog::warn("Map referenced {} unknown creature/NPC definition(s); "
                      "using default citizen outfit (128)",
                      added_missing);

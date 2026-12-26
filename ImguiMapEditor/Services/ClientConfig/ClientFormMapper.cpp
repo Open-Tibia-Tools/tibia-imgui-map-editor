@@ -474,6 +474,10 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
 
     if (detailed.detected_source == Domain::ItemDataSource::Protobuf) {
         const bool was_proto = (cv.getDataSource() == Domain::ItemDataSource::Protobuf);
+        const std::string cur_dir = cv.getDataDirectory();
+        const bool cur_dir_exists =
+            !cur_dir.empty() &&
+            !StoragePaths::resolveVersionDataDir(cur_dir).empty();
         cv.setDataSource(Domain::ItemDataSource::Protobuf);
         if (cv.getDatFormat() == Domain::DatFormat::Unknown) {
             cv.setDatFormat(Domain::DatFormat::Format1057);
@@ -483,8 +487,9 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
         st["dataSource"] = Domain::PropertyVisualState::Pending;
 
         // Re-pointing an existing profile to a Protobuf folder heals stale
-        // "", "1330", or "1525" dataDirectory (and OTB/OTBM fields if switching
-        // from legacy OTB/DAT) unless the user set an explicit external override.
+        // "", "1330", "1525", missing, or legacy-client dataDirectory (and
+        // OTB/OTBM fields if switching from legacy OTB/DAT) unless the user
+        // set an explicit external override.
         const Domain::ClientTemplate* proto_tpl =
             matched_tpl ? matched_tpl
                         : ClientReadinessEvaluator::findBestTemplateForDetection(
@@ -495,12 +500,12 @@ void ClientFormMapper::applyDetailedDetectionToDraft(
             cv.setOtbMajor(proto_tpl->otb_major);
             cv.setMapVersionsSupported(proto_tpl->otbm_versions);
         }
-        const std::string cur_dir = cv.getDataDirectory();
         const bool stale_proto_dir =
+            !was_proto ||
             cur_dir.empty() ||
             Utils::equalsIgnoreCaseAscii(cur_dir, "1330") ||
             Utils::equalsIgnoreCaseAscii(cur_dir, "1525") ||
-            cv.resolveDataPath(StoragePaths::getBundledDataDir()).empty();
+            !cur_dir_exists;
         if (draft.data_dir_origin != AssetSourceOrigin::UserOverride && stale_proto_dir) {
             std::string healed;
             if (proto_tpl && !proto_tpl->data_directory.empty() &&

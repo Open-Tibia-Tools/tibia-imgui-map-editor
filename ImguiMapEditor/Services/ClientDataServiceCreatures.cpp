@@ -20,7 +20,7 @@ namespace {
   if (!Domain::hasAppearance(outfit)) {
     return false;
   }
-  if (outfit.lookItem != 0) {
+  if (outfit.lookType == 0 && outfit.lookItem != 0) {
     return true;
   }
   return !hasDatOutfits || cds.getOutfitData(outfit.lookType) != nullptr;

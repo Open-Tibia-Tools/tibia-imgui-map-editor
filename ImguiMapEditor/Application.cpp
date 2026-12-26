@@ -100,7 +100,6 @@ bool Application::initialize() {
           if (ui_.palette_window_manager) {
             ui_.palette_window_manager->refreshAfterCatalogMutation();
           }
-          rendering_manager_.invalidateCache();
         });
   }
 
