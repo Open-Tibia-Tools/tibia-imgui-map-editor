@@ -1,8 +1,6 @@
 #include "MapContextMenu.h"
 
 #include "Brushes/BrushRegistry.h"
-#include "Brushes/Core/BrushCast.h"
-#include "Brushes/Types/DoorBrush.h"
 #include "Core/IMapDocumentView.h"
 #include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
@@ -16,7 +14,6 @@
 #include "Services/ClientDataService.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
-#include "UI/Utils/IconTextureCache.h"
 #include "UI/Utils/MenuIconWidgets.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
@@ -71,30 +68,6 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
                       std::format("Selected brush: {}", selected_brush), 2000);
 }
 
-[[nodiscard]] const char *doorIconAssetName(Brushes::DoorType type) noexcept {
-  switch (type) {
-  case Brushes::DoorType::Normal:
-    return "door_normal";
-  case Brushes::DoorType::NormalAlt:
-    return "door_normal_alt";
-  case Brushes::DoorType::Locked:
-    return "door_locked";
-  case Brushes::DoorType::Quest:
-    return "door_quest";
-  case Brushes::DoorType::Magic:
-    return "door_magic";
-  case Brushes::DoorType::Archway:
-    return "door_archway";
-  case Brushes::DoorType::Window:
-    return "window_normal";
-  case Brushes::DoorType::HatchWindow:
-    return "window_hatch";
-  case Brushes::DoorType::Undefined:
-    return nullptr;
-  }
-  return nullptr;
-}
-
 [[nodiscard]] Utils::MenuVisualIcon makeTextureIcon(
     const Rendering::Texture *texture, const char *fallbackGlyph) noexcept {
   if (!texture || !texture->isValid()) {
@@ -105,21 +78,6 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
       static_cast<float>(std::max<uint32_t>(1u, texture->getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, texture->getHeight())),
       fallbackGlyph);
-}
-
-[[nodiscard]] Utils::MenuVisualIcon makeCachedPngIcon(
-    const IconTextureCache *iconCache, const char *assetName,
-    const char *fallbackGlyph) {
-  if (!iconCache || !assetName) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
-  }
-  const auto info = iconCache->getIcon(assetName);
-  if (info.textureId == ImTextureID{}) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
-  }
-  return Utils::MenuVisualIcon::fromTexture(
-      info.textureId, static_cast<float>(std::max<uint32_t>(1u, info.width)),
-      static_cast<float>(std::max<uint32_t>(1u, info.height)), fallbackGlyph);
 }
 
 [[nodiscard]] Utils::MenuVisualIcon resolveItemVisualIcon(
@@ -146,96 +104,80 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
   return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
 }
 
-[[nodiscard]] Utils::MenuVisualIcon resolveCandidateVisualIcon(
-    const MapContextMenu::BrushCandidate &candidate, BrushPickMode mode,
-    const char *fallbackGlyph, const Core::IMapDocumentView *document,
-    Services::SpriteManager *spriteManager, const IconTextureCache *iconCache,
-    const Services::TechnicalItemRegistry *techItems) {
+} // namespace
+
+Utils::MenuVisualIcon MapContextMenu::resolveBrushCandidateIcon(
+    const BrushCandidate &candidate, BrushPickMode mode,
+    const char *fallback_glyph, const BrushVisualIconContext &ctx) {
   const auto &sel = candidate.selection;
-  auto *clientData = document ? document->getClientData() : nullptr;
+  auto *clientData = ctx.document ? ctx.document->getClientData() : nullptr;
 
   if (mode == BrushPickMode::Raw || sel.rawItemId.has_value()) {
     const uint16_t sid = sel.rawItemId.value_or(sel.previewItemId.value_or(0u));
-    return resolveItemVisualIcon(sid, clientData, spriteManager, techItems,
-                                 fallbackGlyph);
+    return resolveItemVisualIcon(sid, clientData, ctx.sprite_manager,
+                                 ctx.technical_items, fallback_glyph);
   }
 
   if (mode == BrushPickMode::Spawn) {
-    if (auto png = makeCachedPngIcon(iconCache, "place_spawn", fallbackGlyph);
-        png.hasCustomVisual()) {
-      return png;
-    }
     return Utils::MenuVisualIcon::fromIndicator(Core::TileIndicatorType::Spawn,
-                                                fallbackGlyph);
+                                                fallback_glyph);
   }
 
   if (mode == BrushPickMode::House) {
     bool isGuildhall = false;
-    if (document && document->getMap() && sel.houseId.has_value()) {
-      if (const auto *house = document->getMap()->getHouse(*sel.houseId)) {
+    if (ctx.document && ctx.document->getMap() && sel.houseId.has_value()) {
+      if (const auto *house = ctx.document->getMap()->getHouse(*sel.houseId)) {
         isGuildhall = house->is_guildhall;
       }
     }
     return Utils::MenuVisualIcon::fromIndicator(
         isGuildhall ? Core::TileIndicatorType::GuildHall
                     : Core::TileIndicatorType::House,
-        fallbackGlyph);
+        fallback_glyph);
   }
 
   if (mode == BrushPickMode::HouseExit) {
     return Utils::MenuVisualIcon::fromIndicator(
-        Core::TileIndicatorType::HouseEntry, fallbackGlyph);
+        Core::TileIndicatorType::HouseEntry, fallback_glyph);
   }
 
-  if (mode == BrushPickMode::Door) {
-    if (sel.previewItemId.has_value()) {
-      if (auto itemIcon = resolveItemVisualIcon(*sel.previewItemId, clientData,
-                                                spriteManager, techItems,
-                                                fallbackGlyph);
-          itemIcon.hasCustomVisual()) {
-        return itemIcon;
-      }
-    }
-    if (const auto *doorBrush = Brushes::asBrush<Brushes::DoorBrush>(sel.brush)) {
-      if (auto png = makeCachedPngIcon(
-              iconCache, doorIconAssetName(doorBrush->getDoorType()),
-              fallbackGlyph);
-          png.hasCustomVisual()) {
-        return png;
-      }
-    }
-  }
-
-  // For multi-tile/aligned brushes (Doodad, Wall, Border, Carpet, Table,
-  // Ground, Creature), intentionally prefer the brush's canonical palette
-  // preview over a single tile sub-piece (e.g. tiny border corner or composite
-  // fragment); fall back to `previewItemId` only when the brush has no texture.
-  if (sel.brush) {
-    if (const auto ind =
-            Utils::resolveBrushIndicator(sel.brush, clientData, techItems);
-        ind != Core::TileIndicatorType::None) {
-      return Utils::MenuVisualIcon::fromIndicator(ind, fallbackGlyph);
-    }
-    const auto preview =
-        Utils::ResolveBrushPreview(sel.brush, clientData, spriteManager, false, 0);
-    if (preview.texture && preview.texture->isValid()) {
-      return makeTextureIcon(preview.texture, fallbackGlyph);
-    }
-  }
-
-  if (sel.previewItemId.has_value()) {
-    if (auto itemIcon = resolveItemVisualIcon(*sel.previewItemId, clientData,
-                                              spriteManager, techItems,
-                                              fallbackGlyph);
+  if (mode == BrushPickMode::Door && sel.previewItemId.has_value()) {
+    if (auto itemIcon = resolveItemVisualIcon(
+            *sel.previewItemId, clientData, ctx.sprite_manager,
+            ctx.technical_items, fallback_glyph);
         itemIcon.hasCustomVisual()) {
       return itemIcon;
     }
   }
 
-  return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
-}
+  // For multi-tile/aligned brushes (Doodad, Wall, Border, Carpet, Table,
+  // Ground, Creature) and fallback Door previews, prefer the brush's canonical
+  // tile/palette sprite or unified TileIndicator badge; fall back to
+  // `previewItemId` only when the brush has no texture.
+  if (sel.brush) {
+    if (const auto ind = Utils::resolveBrushIndicator(sel.brush, clientData,
+                                                      ctx.technical_items);
+        ind != Core::TileIndicatorType::None) {
+      return Utils::MenuVisualIcon::fromIndicator(ind, fallback_glyph);
+    }
+    const auto preview = Utils::ResolveBrushPreview(
+        sel.brush, clientData, ctx.sprite_manager, false, 0);
+    if (preview.texture && preview.texture->isValid()) {
+      return makeTextureIcon(preview.texture, fallback_glyph);
+    }
+  }
 
-} // namespace
+  if (sel.previewItemId.has_value()) {
+    if (auto itemIcon = resolveItemVisualIcon(
+            *sel.previewItemId, clientData, ctx.sprite_manager,
+            ctx.technical_items, fallback_glyph);
+        itemIcon.hasCustomVisual()) {
+      return itemIcon;
+    }
+  }
+
+  return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
+}
 
 void MapContextMenu::renderItemActions(
     Core::IMapDocumentView *document,
@@ -384,9 +326,11 @@ void MapContextMenu::renderBrushCandidateSubmenu(
   }
   const size_t primaryIdx = group.resolvedPrimaryIndex();
   const auto &primaryCand = group.candidates[primaryIdx];
-  const auto headerIcon = resolveCandidateVisualIcon(
-      primaryCand, mode, category_icon, document, sprite_manager_,
-      icon_texture_cache_, technical_items_);
+  const BrushVisualIconContext iconCtx{.document = document,
+                                       .sprite_manager = sprite_manager_,
+                                       .technical_items = technical_items_};
+  const auto headerIcon = resolveBrushCandidateIcon(
+      primaryCand, mode, category_icon, iconCtx);
   const auto res = Utils::beginClickableMenuWithIcon(
       label, headerIcon, pressed_submenu_header_id_);
 
@@ -408,9 +352,8 @@ void MapContextMenu::renderBrushCandidateSubmenu(
   for (size_t idx = 0; idx < group.candidates.size(); ++idx) {
     const auto &cand = group.candidates[idx];
     ImGui::PushID(static_cast<int>(idx));
-    const auto icon = resolveCandidateVisualIcon(
-        cand, mode, category_icon, document, sprite_manager_,
-        icon_texture_cache_, technical_items_);
+    const auto icon =
+        resolveBrushCandidateIcon(cand, mode, category_icon, iconCtx);
     const char *rowLabel = cand.name.empty() ? "(unnamed)" : cand.name.c_str();
     const bool isPrimary = (idx == primaryIdx);
     if (Utils::menuItemWithIcon(rowLabel, icon, nullptr, isPrimary) &&
@@ -481,9 +424,11 @@ void MapContextMenu::renderBrushSelectionActions(
 
     if (group.size() == 1) {
       const auto &onlyCand = group.candidates.front();
-      const auto icon = resolveCandidateVisualIcon(
-          onlyCand, option.mode, option.icon, document, sprite_manager_,
-          icon_texture_cache_, technical_items_);
+      const auto icon = resolveBrushCandidateIcon(
+          onlyCand, option.mode, option.icon,
+          {.document = document,
+           .sprite_manager = sprite_manager_,
+           .technical_items = technical_items_});
       if (Utils::menuItemWithIcon(option.label, icon)) {
         showSelectedBrushToast(
             notification_sink_,

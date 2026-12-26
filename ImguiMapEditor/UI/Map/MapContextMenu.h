@@ -2,6 +2,7 @@
 
 #include "Brushes/BrushPickTypes.h"
 #include "Domain/Position.h"
+#include "UI/Utils/MenuIconWidgets.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -37,8 +38,6 @@ class TechnicalItemRegistry;
 
 namespace MapEditor::UI {
 
-class IconTextureCache;
-
 using BrushPickMode = Brushes::BrushPickMode;
 
 /**
@@ -55,6 +54,16 @@ public:
     Brushes::ResolvedBrushSelection selection;
     std::string name;
   };
+
+  struct BrushVisualIconContext {
+    const Core::IMapDocumentView *document = nullptr;
+    Services::SpriteManager *sprite_manager = nullptr;
+    const Services::TechnicalItemRegistry *technical_items = nullptr;
+  };
+
+  [[nodiscard]] static Utils::MenuVisualIcon resolveBrushCandidateIcon(
+      const BrushCandidate &candidate, BrushPickMode mode,
+      const char *fallback_glyph, const BrushVisualIconContext &ctx);
 
   struct BrushCandidateGroup {
     std::vector<BrushCandidate> candidates;
@@ -134,9 +143,6 @@ public:
   }
   void setSpriteManager(Services::SpriteManager *sprite_manager) {
     sprite_manager_ = sprite_manager;
-  }
-  void setIconTextureCache(const IconTextureCache *icon_cache) {
-    icon_texture_cache_ = icon_cache;
   }
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *technical_items) {
@@ -242,7 +248,6 @@ private:
   GetBrushCandidatesCallback get_brush_candidates_callback_;
   SelectBrushCandidateCallback select_brush_candidate_callback_;
   Services::SpriteManager *sprite_manager_ = nullptr;
-  const IconTextureCache *icon_texture_cache_ = nullptr;
   const Services::TechnicalItemRegistry *technical_items_ = nullptr;
   const Brushes::BrushRegistry *brush_registry_ = nullptr;
   Core::INotificationSink *notification_sink_ = nullptr;

@@ -102,10 +102,6 @@ public:
     context_menu_.setSelectBrushCandidateCallback(std::move(callback));
   }
 
-  void setIconTextureCache(const UI::IconTextureCache *cache) {
-    context_menu_.setIconTextureCache(cache);
-  }
-
   void setTechnicalItemRegistry(
       const Services::TechnicalItemRegistry *tech_items) {
     context_menu_.setTechnicalItemRegistry(tech_items);

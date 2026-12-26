@@ -4,6 +4,7 @@
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushController.h"
 #include "Tests/ContextMenuBrushCandidatesTests.h"
+#include "Tests/ContextMenuVisualIconTests.h"
 #include "Tests/TestBrushModeHelper.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Types/DoodadBrush.h"
@@ -344,6 +345,7 @@ int main() {
     }
 
     ContextMenuCandidatesTest::runAll();
+    ContextMenuVisualIconTests::runAll();
 
     std::cout << "DoodadContextSmoke passed\n";
     return 0;
