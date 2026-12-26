@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Application/ClientVersionManager.h"
+#include "Application/DialogContainer.h"
 #include "Application/EditorSession.h"
 #include "Application/MapTabManager.h"
 #include "Brushes/BrushRegistry.h"
@@ -28,11 +29,11 @@
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
-#include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/SettingsRegistry.h"
 #include "UI/Map/MapPanel.h"
@@ -124,45 +125,48 @@ findLiveItemOnTile(Domain::Tile *tile, uint64_t entity_instance_id) {
 void openPropertiesForSearchResult(
     const SearchMediator::Context &ctx,
     const UI::Panels::OpenPropertiesAction &action) {
-  if (!ctx.tab_manager || !ctx.main_window) {
+  if (!ctx.tab_manager || !ctx.dialogs) {
     return;
   }
 
   auto *session = ctx.tab_manager->getActiveSession();
   Domain::ChunkedMap *map = session ? session->getMap() : nullptr;
-  Domain::Tile *tile =
-      (map && action.entity_instance_id != 0) ? map->getTile(action.position)
-                                              : nullptr;
-  if (!tile) {
+  if (!session || !map || action.entity_instance_id == 0u) {
     Presentation::showWarning(
         "Target no longer exists on tile - refresh search results");
     return;
   }
 
-  if (Domain::Creature *creature = tile->getCreature();
-      creature && creature->getInstanceId() == action.entity_instance_id) {
-    const std::string display_name =
-        creature->name.empty() ? std::string("Unknown Creature")
-                               : creature->name;
-    ctx.main_window->openCreaturePropertiesDialog(creature, display_name,
-                                                  action.position);
+  const auto target =
+      Services::Properties::PropertyTargetResolver::resolveByInstanceId(
+          *map, action.position, action.entity_instance_id);
+  if (!target.isValid()) {
+    Presentation::showWarning(
+        "Target no longer exists on tile - refresh search results");
     return;
   }
 
-  if (Domain::Spawn *spawn = tile->getSpawn();
-      spawn && spawn->getInstanceId() == action.entity_instance_id) {
-    ctx.main_window->openSpawnPropertiesDialog(spawn, action.position);
-    return;
+  auto *cd = ctx.version_manager ? ctx.version_manager->getClientData()
+                                 : session->getClientData();
+  const Brushes::BrushRegistry *brushes =
+      ctx.brush_system ? &ctx.brush_system->getRegistry() : nullptr;
+  if (!ctx.dialogs->entity_properties_controller.openForTarget(
+          target,
+          Presentation::EntityPropertiesController::OpenContext{
+              .window = &ctx.dialogs->entity_properties,
+              .confirm_dialog = &ctx.dialogs->properties_confirm,
+              .find_item_dialog = &ctx.dialogs->find_item,
+              .map = map,
+              .client_data = cd,
+              .brushes = brushes,
+              .uniqueness_index = &session->getUniquenessIndex(),
+              .session_id = session->getID(),
+              .map_mutation_epoch = session->getMapMutationEpoch(),
+              .show_notifications = true,
+          })) {
+    Presentation::showWarning(
+        "Target no longer exists on tile - refresh search results");
   }
-
-  if (Domain::Item *matched_item =
-          findLiveItemOnTile(tile, action.entity_instance_id)) {
-    ctx.main_window->openPropertiesDialog(matched_item, action.position);
-    return;
-  }
-
-  Presentation::showWarning(
-      "Target no longer exists on tile - refresh search results");
 }
 
 void selectMultipleTilesFromSearch(
@@ -360,34 +364,6 @@ void SearchMediator::wire(const Context &ctx) {
     ctx.workspace_controller->setSearchSessionUnboundCallback(
         [ctx]() { onClientUnloaded(ctx); });
   }
-
-  if (ctx.main_window) {
-    ctx.main_window->setSearchItemOnMapCallback([ctx](uint32_t server_id) {
-      if (server_id == 0u || !ctx.search_controller || !ctx.tab_manager) {
-        return;
-      }
-      auto *session = ctx.tab_manager->getActiveSession();
-      if (!session || !session->getMap()) {
-        return;
-      }
-      ctx.search_controller->startItemSearch(session->getID(), server_id,
-                                             SearchScope::Map);
-    });
-
-    ctx.main_window->setSearchCreatureOnMapCallback(
-        [ctx](const std::string &creature_name) {
-          if (creature_name.empty() || !ctx.search_controller ||
-              !ctx.tab_manager) {
-            return;
-          }
-          auto *session = ctx.tab_manager->getActiveSession();
-          if (!session || !session->getMap()) {
-            return;
-          }
-          ctx.search_controller->startCreatureSearch(
-              session->getID(), creature_name, SearchScope::Map);
-        });
-  }
 }
 
 void SearchMediator::onTabChanged(const Context &ctx,
@@ -456,6 +432,10 @@ void SearchMediator::openFindItemDialog(const Context &ctx, SearchScope scope,
                                         FindItemDefaultAction default_action) {
   if (!ctx.find_item_dialog || !ctx.tab_manager || !ctx.version_manager ||
       !ctx.version_manager->hasClientData()) {
+    return;
+  }
+  if (ctx.dialogs &&
+      ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
     return;
   }
 

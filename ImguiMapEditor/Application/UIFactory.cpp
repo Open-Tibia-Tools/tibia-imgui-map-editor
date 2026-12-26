@@ -205,14 +205,14 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
       *components.menu_bar, &ctx.tab_manager);
   components.main_window->setClipboardService(
       components.clipboard_service.get());
-  components.main_window->setNotificationSink(&ctx.notification_sink);
+  components.main_window->setBrushController(&ctx.brush_controller);
+  components.main_window->setSelectionSettings(&ctx.selection_settings);
   components.main_window->setIconTextureCache(
       components.icon_texture_cache.get());
   components.main_window->setTechnicalItemRegistry(ctx.technical_items);
   components.main_window->setBrushRegistry(&ctx.brush_registry);
 
   auto *input_ctrl = components.input_controller.get();
-  auto *main_window = components.main_window.get();
   Presentation::WorkspaceController::SessionHooks workspace_hooks{
       .on_client_data_changed =
           [input_ctrl](Services::ClientDataService *data) {
@@ -221,12 +221,6 @@ void createMainWindowAndWorkspaceController(const UIFactoryContext &ctx,
       .on_sprite_manager_changed =
           [input_ctrl](Services::SpriteManager *sprites) {
             input_ctrl->setSpriteManager(sprites);
-          },
-      .on_close_properties_dialogs =
-          [main_window]() {
-            if (main_window) {
-              main_window->closeAllPropertiesDialogs();
-            }
           },
   };
   components.workspace_controller =

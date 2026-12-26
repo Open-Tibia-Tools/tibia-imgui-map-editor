@@ -98,12 +98,13 @@ void EntityPropertiesController::cancel(
   if (auto *dlg = confirm_dialog ? confirm_dialog : active_confirm_) dlg->reset();
   fallback_confirm_.reset();
 
-  if (pending_container_pick_.has_value()) {
+  if (pending_container_pick_.has_value() || pending_direct_pick_.has_value()) {
     if (auto *find = find_item_dialog ? find_item_dialog : active_find_item_;
         find && find->isOpen()) {
       find->close();
     }
     pending_container_pick_.reset();
+    pending_direct_pick_.reset();
   }
 
   container_session_.close();
@@ -128,7 +129,11 @@ void EntityPropertiesController::cancelIfSession(
     SessionID session_id, UI::EntityPropertiesWindow *window,
     UI::ConfirmationDialog *confirm_dialog,
     UI::Dialogs::FindItemDialog *find_item_dialog) noexcept {
-  if (open_ && session_id_ == session_id) cancel(window, confirm_dialog, find_item_dialog);
+  if ((open_ && session_id_ == session_id) ||
+      (pending_direct_pick_.has_value() &&
+       pending_direct_pick_->session_id == session_id)) {
+    cancel(window, confirm_dialog, find_item_dialog);
+  }
 }
 
 void EntityPropertiesController::syncActiveContainerItemState(
@@ -180,6 +185,12 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
 void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
   UI::ConfirmationDialog &confirm_dlg =
       ctx.confirm_dialog ? *ctx.confirm_dialog : fallback_confirm_;
+  if (pending_direct_pick_.has_value()) {
+    if (ctx.active_session_id != pending_direct_pick_->session_id ||
+        (ctx.find_item_dialog && !ctx.find_item_dialog->isOpen())) {
+      pending_direct_pick_.reset();
+    }
+  }
   if (!open_) {
     (void)confirm_dlg.render();
     return;
@@ -285,7 +296,10 @@ bool EntityPropertiesController::handleFindItemResult(
     const UI::Dialogs::FindItemDialogResult &result,
     const Services::ClientDataService *cd, const Domain::ChunkedMap *map,
     const Brushes::BrushRegistry *brushes, bool show_notifications) {
-  if (!ownsFindItemPicker() || std::holds_alternative<std::monostate>(result)) return false;
+  if (!open_ || !pending_container_pick_.has_value() ||
+      std::holds_alternative<std::monostate>(result)) {
+    return false;
+  }
   const auto pick = std::exchange(pending_container_pick_, std::nullopt);
   if (const auto *confirmed = std::get_if<UI::Dialogs::ConfirmItemAction>(&result)) {
     if (!confirmed->is_creature && confirmed->server_id > 0u &&
@@ -302,6 +316,61 @@ bool EntityPropertiesController::handleFindItemResult(
     return true;
   }
   return std::holds_alternative<UI::Dialogs::CancelledAction>(result);
+}
+
+bool EntityPropertiesController::handleFindItemResult(
+    const UI::Dialogs::FindItemDialogResult &result,
+    const ProcessContext &ctx) {
+  if (std::holds_alternative<std::monostate>(result)) {
+    return false;
+  }
+  if (pending_direct_pick_.has_value()) {
+    const auto pick = std::exchange(pending_direct_pick_, std::nullopt);
+    if (const auto *confirmed =
+            std::get_if<UI::Dialogs::ConfirmItemAction>(&result)) {
+      if (!confirmed->is_creature && confirmed->server_id > 0u &&
+          confirmed->server_id <= 0xFFFFu && ctx.document && ctx.history &&
+          ctx.document->getMap() && ctx.active_session_id == pick->session_id) {
+        const auto res = PropertyApplier::addContainerItem(
+            *ctx.document, *ctx.history, pick->pos,
+            pick->container_instance_id,
+            static_cast<uint16_t>(confirmed->server_id), pick->insert_index);
+        if (res.applied && ctx.uniqueness_index &&
+            ctx.uniqueness_index->isBuilt() && !res.mutated_positions.empty()) {
+          ctx.uniqueness_index->onTilesMutated(*ctx.document->getMap(),
+                                               res.mutated_positions);
+        } else if (!res.applied && ctx.show_notifications) {
+          showWarning(res.target_missing ? "Target container no longer exists."
+                                         : "Container is full.",
+                      2000);
+        }
+      }
+      return true;
+    }
+    return std::holds_alternative<UI::Dialogs::CancelledAction>(result);
+  }
+  return handleFindItemResult(
+      result, ctx.client_data,
+      ctx.document ? ctx.document->getMap() : nullptr, ctx.brushes,
+      ctx.show_notifications);
+}
+
+void EntityPropertiesController::requestDirectContainerItemPick(
+    const DirectContainerPickRequest &req,
+    UI::Dialogs::FindItemDialog *find_item_dialog,
+    const Services::AppSettings *app_settings) {
+  if (!find_item_dialog || !req.pos.isValid() ||
+      req.container_instance_id == 0u) {
+    return;
+  }
+  pending_container_pick_.reset();
+  pending_direct_pick_ = req;
+  active_find_item_ = find_item_dialog;
+  Domain::Search::FindItemOpenOptions opts{};
+  opts.window_title = "Add Item to Container";
+  opts.action_set = Domain::Search::FindItemActionSet::ConfirmOnly;
+  opts.include_creatures = false;
+  find_item_dialog->open(opts, app_settings);
 }
 
 bool EntityPropertiesController::handleTeleportPickClick(

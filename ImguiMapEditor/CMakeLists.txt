@@ -519,6 +519,7 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/BrowseTileWindow.cpp
     UI/Windows/BrowseTile/ItemsListRenderer.cpp
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
+    UI/Windows/BrowseTile/TileEntityInspector.cpp
     UI/Windows/IngameBoxToolbar.cpp
     UI/Windows/IngameBoxWindow.cpp
     UI/Windows/IngamePreviewHud.cpp
@@ -564,6 +565,7 @@ set(APPLICATION_SOURCES
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
+    Application/PropertiesWiring.cpp
     Application/SearchMediator.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
@@ -604,6 +606,7 @@ set(PRESENTATION_SOURCES
     Presentation/MenuBarActions.cpp
     Presentation/MenuBarIcons.cpp
     Presentation/MainWindow.cpp
+    Presentation/MapContextActionDispatcher.cpp
     Presentation/BackgroundRenderer.cpp
     Presentation/Overlays/OverlayRenderer.cpp
     Presentation/Overlays/SpawnLabelOverlay.cpp

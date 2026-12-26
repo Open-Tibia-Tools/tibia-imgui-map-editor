@@ -9,6 +9,7 @@
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Tests/PropertiesUiTestFixture.h"
+#include "Tests/PropertiesWave4Tests.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/BrowseFieldDialog.h"
@@ -639,6 +640,7 @@ int main() {
     std::cout << "[PASS] BrowseFieldDialog popup + BrowseFieldController\n";
     testMapPropertiesDialogAndController();
     std::cout << "[PASS] MapPropertiesDialog + MapPropertiesController (OTBM/SEC/Undo)\n";
+    PropertiesWave4Tests::runAll();
     return 0;
   } catch (const std::exception &ex) {
     std::cerr << "[FAIL] PropertiesUiControllerTests: " << ex.what() << "\n";

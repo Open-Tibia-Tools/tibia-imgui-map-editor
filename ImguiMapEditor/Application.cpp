@@ -6,6 +6,7 @@
 
 // Application Components
 #include "Application/MapOperationHandler.h"
+#include "Application/PropertiesWiring.h"
 #include "Application/SessionLifecycleManager.h"
 #include "Application/SessionWiringService.h"
 #include "Application/UIFactory.h"
@@ -232,11 +233,13 @@ void Application::wireCallbacks() {
       .tab_manager = &tab_manager_,
       // Services
       .app_settings = &settings_registry_->getAppSettings(),
+      .clipboard = ui_.clipboard_service.get(),
       .config = &settings_registry_->getConfig(),
       .settings_registry = settings_registry_.get(),
       .versions = &settings_registry_->getVersionRegistry(),
       .recent = &settings_registry_->getRecentLocations(),
       .view_settings = &settings_registry_->getViewSettings(),
+      .technical_items = &settings_registry_->getTechnicalItems(),
       .selection_settings = &settings_registry_->getSelectionSettings(),
       .brush_system = brush_system_.get(),
       // Rendering
@@ -264,6 +267,7 @@ void Application::wireCallbacks() {
       .search_clear_confirm = &dialogs_.search_clear_confirm,
       .search_clear_controller = &dialogs_.search_clear_controller,
       // Dialogs (via container)
+      .dialogs = &dialogs_,
       .unsaved_modal = &dialogs_.unsaved_changes,
       .export_minimap = &dialogs_.export_minimap,
       .import_map = &dialogs_.import_map,
@@ -302,28 +306,15 @@ void Application::wireCallbacks() {
             Presentation::showNotification(type, message);
           }};
 
-  // Wire session-destroy callback to cancel active search, pending clear
-  // confirmation, and evict minimap cache
+  // Wire session-destroy callback to cancel active search, pending
+  // properties/bulk/clear controllers, and evict minimap cache
   if (session_lifecycle_) {
     session_lifecycle_->setSessionDestroyCallback(
         [mm = ui_.minimap_window.get(),
          sc = ui_.search_controller.get(),
-         scc = &dialogs_.search_clear_controller,
-         scd = &dialogs_.search_clear_confirm,
-         bsc = &dialogs_.bulk_spawn_controller,
-         bsd = &dialogs_.bulk_spawn_value,
-         mpc = &dialogs_.map_properties_controller,
-         mpd = &dialogs_.map_properties](
+         dialogs = &dialogs_](
             const AppLogic::EditorSession &session) {
-          if (scc) {
-            scc->cancelIfSession(session.getID(), scd);
-          }
-          if (bsc) {
-            bsc->cancelIfSession(session.getID(), bsd);
-          }
-          if (mpc) {
-            mpc->cancelIfSession(session.getID(), mpd);
-          }
+          PropertiesWiring::cancelForSession(dialogs, session.getID());
           if (sc) {
             sc->onSessionDestroyed(session.getID());
           }
@@ -470,10 +461,9 @@ void Application::processDeferredActions() {
   session_lifecycle_->processDeferredActions(
       tab_manager_, rendering_manager_, ui_.workspace_controller.get(),
       state_manager_, [this]() {
-        // Cancel any active searches and clear catalog before releasing client
+        // Cancel any active searches and properties controllers before releasing client
         SearchMediator::onClientUnloaded(buildSearchMediatorContext());
-        dialogs_.bulk_spawn_controller.cancel(&dialogs_.bulk_spawn_value);
-        dialogs_.map_properties_controller.cancel(&dialogs_.map_properties);
+        PropertiesWiring::cancelAll(&dialogs_);
         // Release rendering resources
         rendering_manager_.release();
         // Clear client data ownership
@@ -510,7 +500,7 @@ SearchMediator::Context Application::buildSearchMediatorContext() noexcept {
       .mode_coordinator = mode_coordinator_.get(),
       .map_panel = ui_.map_panel.get(),
       .palette_window_manager = ui_.palette_window_manager.get(),
-      .main_window = ui_.main_window.get(),
+      .dialogs = &dialogs_,
       .menu_bar = ui_.menu_bar.get(),
       .hotkey = ui_.hotkey_controller.get(),
       .workspace_controller = ui_.workspace_controller.get(),
@@ -545,10 +535,12 @@ void Application::render() {
       .version_manager = &version_manager_,
       // Services
       .app_settings = &settings_registry_->getAppSettings(),
+      .clipboard = ui_.clipboard_service.get(),
       .config = &settings_registry_->getConfig(),
       .settings_registry = settings_registry_.get(),
       .view_settings = &settings_registry_->getViewSettings(),
       .technical_items = &settings_registry_->getTechnicalItems(),
+      .mode_coordinator = mode_coordinator_.get(),
       // Rendering
       .rendering_manager = &rendering_manager_,
       // UI Components

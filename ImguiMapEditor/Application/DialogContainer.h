@@ -4,6 +4,8 @@
 #include "UI/Dialogs/Import/ImportMapDialog.h"
 #include "UI/Dialogs/Import/ImportMonstersDialog.h"
 #include "UI/PreferencesDialog.h"
+#include "UI/Dialogs/Properties/BrowseFieldDialog.h"
+#include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
@@ -11,7 +13,9 @@
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
+#include "Presentation/Dialogs/BrowseFieldController.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
+#include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
@@ -19,11 +23,13 @@
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
+
 namespace MapEditor {
 
 /**
  * Container for all dialog components and controllers.
- * Groups file menu dialogs, map menu dialogs, confirmation dialogs, and controllers.
+ * Groups file menu dialogs, map/properties dialogs, confirmation dialogs, and
+ * value-owned Presentation controllers.
  */
 struct DialogContainer {
     // File menu dialogs
@@ -33,9 +39,12 @@ struct DialogContainer {
     UI::ImportMonstersDialog import_monsters;
     UI::PreferencesDialog preferences;
     UI::ClientConfigurationDialog client_config;
-    
-    // Map menu dialogs
+
+    // Map & Properties dialogs
     UI::MapPropertiesDialog map_properties;
+    UI::EntityPropertiesWindow entity_properties;
+    UI::BrowseFieldDialog browse_field;
+    UI::ConfirmationDialog properties_confirm;
     UI::SetOutfitDialog set_outfit;
     UI::ConfirmationDialog cleanup_confirm;
     UI::SpawnValidatorDialog spawn_validator_dialog;
@@ -46,7 +55,7 @@ struct DialogContainer {
 
     // Selection dialogs
     UI::BulkSpawnValueDialog bulk_spawn_value;
-    
+
     // Dialog controllers
     Presentation::ClientConfigurationController client_config_controller;
     Presentation::ExportMinimapController export_minimap_controller;
@@ -56,6 +65,8 @@ struct DialogContainer {
     Presentation::SearchClearConfirmController search_clear_controller;
     Presentation::BulkSpawnDialogController bulk_spawn_controller;
     Presentation::MapPropertiesController map_properties_controller;
+    Presentation::EntityPropertiesController entity_properties_controller;
+    Presentation::BrowseFieldController browse_field_controller;
 };
 
 } // namespace MapEditor

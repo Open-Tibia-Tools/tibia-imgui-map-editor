@@ -14,10 +14,13 @@
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Selection/SelectionEntry.h"
+#include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Selection/FloorScopeHelper.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
@@ -148,10 +151,27 @@ SelectionPickContext MapInputController::buildPickContext(
   return ctx;
 }
 
+bool MapInputController::handleTeleportPickClick(const Domain::Position &pos) {
+  if (!isTeleportPicking() || !teleport_pick_hooks_.on_pick) {
+    return false;
+  }
+  return teleport_pick_hooks_.on_pick(pos);
+}
+
+void MapInputController::cancelTeleportPicking() {
+  if (teleport_pick_hooks_.on_cancel) {
+    teleport_pick_hooks_.on_cancel();
+  }
+}
+
 void MapInputController::onLeftClick(const Domain::Position &pos, int mods,
                                      const glm::vec2 &pixel_offset,
                                      Core::IEditorSessionView *session,
                                      float zoom, int64_t anim_time_ms) {
+  if (isTeleportPicking()) {
+    (void)handleTeleportPickClick(pos);
+    return;
+  }
   if (!session) return;
 
   auto *map = session->getMap();
@@ -239,6 +259,11 @@ void MapInputController::onRightClick(const Domain::Position &pos, int mods,
                                       const glm::vec2 &pixel_offset,
                                       Core::IEditorSessionView *session,
                                       float zoom, int64_t anim_time_ms) {
+  if (isTeleportPicking()) {
+    cancelTeleportPicking();
+    show_context_menu_ = false;
+    return;
+  }
   if (!session) return;
   auto *map = session->getMap();
   auto &selection = session->getSelectionService();
@@ -296,38 +321,94 @@ void MapInputController::onDoubleClick(const Domain::Position &pos,
                                        const glm::vec2 &pixel_offset,
                                        Core::IEditorSessionView *session,
                                        float zoom, int64_t anim_time_ms) {
-  if (!session || (brush_controller_ && brush_controller_->hasBrush())) return;
+  if (isTeleportPicking() || !session ||
+      (brush_controller_ && brush_controller_->hasBrush())) {
+    return;
+  }
+  if (app_settings_ && !app_settings_->doubleClickOpensProperties) {
+    return;
+  }
   auto *map = session->getMap();
-  if (!map) return;
+  if (!map) {
+    return;
+  }
+
+  auto &selection = session->getSelectionService();
+  const auto *client = client_data_ ? client_data_ : session->getClientData();
+  const auto *item_store =
+      client ? &client->getItemDefinitionStore() : nullptr;
+  const auto *view =
+      view_settings_ ? view_settings_ : session->getViewSettings();
+  const bool preserve_multi_selection = (selection.getUniqueTileCount() > 1u);
+
+  const auto resolve_opts =
+      Services::Properties::TargetResolveOptions::fromViewSettings(
+          view, settings_.use_pixel_perfect, item_store);
 
   ensureCorrectStrategy(session);
   const auto entry = current_strategy_->selectAt(
-      map, pos, pixel_offset, buildPickContext(pos, zoom, anim_time_ms, true, session));
-  if (!entry.isValid()) return;
+      map, pos, pixel_offset,
+      buildPickContext(pos, zoom, anim_time_ms, true, session));
 
-  const Domain::Position target_pos = entry.getPosition();
-  Domain::Tile *tile = map->getTile(target_pos);
-  if (!tile) return;
+  auto targetFromEntry =
+      [&](const SelectionEntry &sel_entry)
+      -> Services::Properties::PropertyTarget {
+    if (!sel_entry.isValid()) return {};
+    const Domain::Position tpos = sel_entry.getPosition();
+    const Domain::Tile *tile = map->getTile(tpos);
+    if (!tile) return {};
+    using Services::Properties::PropertyTarget;
+    using Services::Properties::PropertyTargetKind;
+    switch (sel_entry.getType()) {
+    case EntityType::Spawn:
+      return tile->getSpawn()
+                 ? PropertyTarget{PropertyTargetKind::Spawn, tpos,
+                                  tile->getSpawn()->getInstanceId(), {}}
+                 : PropertyTarget{};
+    case EntityType::Creature:
+      return tile->getCreature()
+                 ? PropertyTarget{PropertyTargetKind::Creature, tpos,
+                                  tile->getCreature()->getInstanceId(), {}}
+                 : PropertyTarget{};
+    case EntityType::Ground:
+      return tile->getGround()
+                 ? PropertyTarget{PropertyTargetKind::Item, tpos,
+                                  tile->getGround()->getInstanceId(), {}}
+                 : PropertyTarget{};
+    case EntityType::Item: {
+      const Domain::Item *it = tile->getItem(sel_entry.getStackIndex());
+      return it ? PropertyTarget{PropertyTargetKind::Item, tpos,
+                                 it->getInstanceId(), {}}
+                : PropertyTarget{};
+    }
+    }
+    return {};
+  };
 
-  const auto *client = client_data_ ? client_data_ : session->getClientData();
-  const bool effective_border_is_ground =
-      settings_.border_is_ground && !settings_.use_pixel_perfect;
-  applySingleEntrySelection(session->getSelectionService(), map, entry, false,
-                            effective_border_is_ground, client);
+  Services::Properties::PropertyTarget target{};
+  if (preserve_multi_selection) {
+    // Preserve multi-tile selection untouched; inspect cursor tile only.
+    if (settings_.use_pixel_perfect && entry.isValid()) {
+      target = targetFromEntry(entry);
+    }
+    if (!target.isValid()) {
+      target = Services::Properties::PropertyTargetResolver::
+          resolveForDoubleClick(*map, &selection, pos, resolve_opts);
+    }
+  } else if (entry.isValid()) {
+    const bool effective_border_is_ground =
+        settings_.border_is_ground && !settings_.use_pixel_perfect;
+    applySingleEntrySelection(selection, map, entry, false,
+                              effective_border_is_ground, client);
+    target = Services::Properties::PropertyTargetResolver::resolveForTileOpen(
+        *map, &selection, entry.getPosition(), resolve_opts);
+  } else {
+    target = Services::Properties::PropertyTargetResolver::
+        resolveForDoubleClick(*map, &selection, pos, resolve_opts);
+  }
 
-  switch (entry.getType()) {
-  case EntityType::Spawn:
-    if (auto *s = tile->getSpawn(); s && open_spawn_properties_callback_) open_spawn_properties_callback_(s, target_pos);
-    break;
-  case EntityType::Creature:
-    if (auto *c = tile->getCreature(); c && open_creature_properties_callback_) open_creature_properties_callback_(c, c->name, target_pos);
-    break;
-  case EntityType::Ground:
-    if (auto *g = tile->getGround(); g && open_item_properties_callback_) open_item_properties_callback_(g, target_pos);
-    break;
-  case EntityType::Item:
-    if (auto *it = tile->getItem(entry.getStackIndex()); it && open_item_properties_callback_) open_item_properties_callback_(it, target_pos);
-    break;
+  if (target.isValid() && open_property_target_callback_) {
+    open_property_target_callback_(target);
   }
 }
 

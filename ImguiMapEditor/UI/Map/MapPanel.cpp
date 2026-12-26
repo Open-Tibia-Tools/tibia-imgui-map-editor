@@ -199,6 +199,14 @@ void MapPanel::handleFrameInput(const FrameCapture &frame,
     return;
   }
 
+  if (input_controller_->isTeleportPicking()) {
+    out_tab_preview_active = false;
+    input_controller_->clearMagicWandPreview();
+    input_controller_->clearBucketPreview();
+    input_controller_->clearHoverTarget();
+    return;
+  }
+
   const bool has_brush = brush_controller_ && brush_controller_->hasBrush();
   const Domain::Position tile_pos = camera_.screenToTile(frame.mouse_pos);
   const glm::vec2 pixel_offset =
@@ -407,16 +415,25 @@ void MapPanel::renderWorldOverlays(
     drag_preview_active_ = false;
   }
 
+  const bool teleport_picking =
+      input_controller_ && input_controller_->isTeleportPicking();
   const bool brush_stroke_active =
       input_.isDragSelecting() && input_.dragStartedWithBrush() &&
       !frame.any_popup_open;
   const bool show_preview =
-      session_ && session_->getPreviewService().hasPreview() &&
-      !frame.any_popup_open &&
+      !teleport_picking && session_ &&
+      session_->getPreviewService().hasPreview() && !frame.any_popup_open &&
       (is_hovered_ || drag_preview_active_ || brush_stroke_active) &&
       !tab_preview_active;
   if (show_preview) {
     renderPreviewOverlay(draw_list, map, renderer, anim_ticks, frame.mouse_pos);
+  }
+
+  if (teleport_picking) {
+    if (is_hovered_) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    return;
   }
 
   const auto cursor_spec = Tools::resolveCursorSpec(

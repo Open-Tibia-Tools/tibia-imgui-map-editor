@@ -245,6 +245,7 @@ void PreferencesDialog::renderEditorTab() {
   renderTypographySection();
   renderBrushesSection();
   renderSelectionSection();
+  renderPropertiesSection();
   renderPaletteTooltipSection();
 
   if (view_settings_ && ImGui::CollapsingHeader(ICON_FA_MAP " Minimap",

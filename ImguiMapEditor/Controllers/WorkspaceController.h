@@ -90,6 +90,9 @@ public:
   void setSearchSessionUnboundCallback(std::function<void()> cb) {
     on_search_session_unbound_ = std::move(cb);
   }
+  void setClosePropertiesDialogsCallback(std::function<void()> cb) {
+    hooks_.on_close_properties_dialogs = std::move(cb);
+  }
 
 private:
   UI::MapPanel &map_panel_;

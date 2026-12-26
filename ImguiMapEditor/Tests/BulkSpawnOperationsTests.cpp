@@ -711,16 +711,15 @@ void testBulkSpawnDialogAndControllerLifecycle() {
               session.lastMutated().size() == 2u,
           "session overload must mutate and call notifyTilesMutated");
 
-  // 6. MapContextMenu smoke render with multi-tile selection & callbacks wired.
+  // 6. MapContextMenu smoke render with multi-tile selection.
   MapContextMenu ctx_menu;
-  ctx_menu.setChangeSpawnSizeCallback([]() {});
-  ctx_menu.setChangeSpawnTimerCallback([]() {});
   TestHarness::runImGuiFrame([&] {
     if (ImGui::Begin("TestCanvas")) {
       ctx_menu.show(p1);
-      ctx_menu.render(MapContextMenu::SessionContext{
-                          .document = &session, .history = &session},
-                      nullptr);
+      const auto act = ctx_menu.render(MapContextMenu::RenderContext{
+          .document = &session, .history = &session});
+      require(std::holds_alternative<std::monostate>(act),
+              "Unclicked MapContextMenu must return monostate");
     }
     ImGui::End();
   });

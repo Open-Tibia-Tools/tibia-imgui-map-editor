@@ -63,6 +63,16 @@ public:
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
     void setFindItemCallback(ActionCallback cb) { on_find_item_ = std::move(cb); }
     void setJumpToItemCallback(ActionCallback cb) { on_jump_to_item_ = std::move(cb); }
+    void setFocusBrowseTileCallback(ActionCallback cb) {
+        on_focus_browse_tile_ = std::move(cb);
+    }
+    struct TeleportPickCancelHooks {
+        std::function<bool()> is_picking;
+        std::function<void()> cancel;
+    };
+    void setTeleportPickCancelHooks(TeleportPickCancelHooks hooks) {
+        teleport_pick_hooks_ = std::move(hooks);
+    }
     void setOpenHardcodedPaletteCallback(std::function<void(std::string_view)> cb) {
         on_open_hardcoded_palette_ = std::move(cb);
     }
@@ -99,6 +109,8 @@ private:
     ActionCallback on_map_properties_;
     ActionCallback on_find_item_;
     ActionCallback on_jump_to_item_;
+    ActionCallback on_focus_browse_tile_;
+    TeleportPickCancelHooks teleport_pick_hooks_;
     std::function<void(std::string_view)> on_open_hardcoded_palette_;
 };
 

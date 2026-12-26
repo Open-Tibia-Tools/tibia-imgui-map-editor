@@ -4,6 +4,7 @@
 #include "Application/DialogContainer.h"
 #include "Application/MapOperationHandler.h"
 #include "Application/MapTabManager.h"
+#include "Application/PropertiesWiring.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushSystem.h"
 #include "Controllers/SearchController.h"
@@ -12,6 +13,8 @@
 #include "Platform/ImGuiBackend.h"
 #include "Core/Config.h"
 #include "Core/UiAnimationMode.h"
+#include "Domain/Creature.h"
+#include "Domain/Spawn.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Presentation/Dialogs/CleanupController.h"
@@ -20,6 +23,7 @@
 #include "Presentation/Dialogs/ImportMonstersController.h"
 #include "Presentation/Dialogs/SearchClearConfirmController.h"
 #include "Presentation/MainWindow.h"
+#include "Presentation/MapContextActionDispatcher.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -52,6 +56,30 @@
 // ImGuiToast integration
 #include "ImGuiNotify.hpp"
 namespace MapEditor {
+
+namespace {
+
+[[nodiscard]] PropertiesWiring::Context
+makePropertiesContext(const RenderOrchestrator::Context &ctx) noexcept {
+  return PropertiesWiring::Context{
+      .tab_manager = ctx.tab_manager,
+      .version_manager = ctx.version_manager,
+      .app_settings = ctx.app_settings,
+      .view_settings = ctx.view_settings,
+      .brush_system = ctx.brush_system,
+      .brush_controller = ctx.brush_controller,
+      .mode_coordinator = ctx.mode_coordinator,
+      .map_panel = ctx.map_panel,
+      .browse_tile = ctx.browse_tile,
+      .palette_window_manager = ctx.palette_window_manager,
+      .search_controller = ctx.search_controller,
+      .dialogs = ctx.dialogs,
+      .clipboard = ctx.clipboard,
+      .technical_items = ctx.technical_items,
+  };
+}
+
+} // namespace
 
 void RenderOrchestrator::render(Context &ctx) {
   beginFrame(ctx);
@@ -124,9 +152,15 @@ void RenderOrchestrator::render(Context &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
-    // Render main window (Editor only now)
-    ctx.main_window->renderEditor(current_map, ctx.rendering_manager,
-                                  &anim_ticks);
+    // Render main window (Editor only now) & dispatch any BE-7 context action
+    const UI::MapContextAction context_action = ctx.main_window->renderEditor(
+        current_map, ctx.rendering_manager, &anim_ticks);
+    if (!std::holds_alternative<std::monostate>(context_action) && session) {
+      const auto prop_ctx = makePropertiesContext(ctx);
+      (void)Presentation::MapContextActionDispatcher::dispatch(
+          context_action,
+          PropertiesWiring::buildContextMenuDispatchContext(prop_ctx, *session));
+    }
 
     renderEditorState(ctx, session, ui_elapsed_ms);
   }
@@ -174,6 +208,7 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
     // Browse tile window
     if (ctx.view_settings->show_browse_tile) {
       ctx.browse_tile->setSelection(&session->getSelectionService());
+      ctx.browse_tile->setUniquenessIndex(&session->getUniquenessIndex());
     }
     ctx.browse_tile->render(&ctx.view_settings->show_browse_tile);
 
@@ -232,9 +267,15 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
           ctx.settings_registry) {
         ctx.settings_registry->save();
       }
-      if (!std::holds_alternative<std::monostate>(result) &&
-          ctx.on_find_item_result) {
-        ctx.on_find_item_result(std::move(result));
+      if (!std::holds_alternative<std::monostate>(result)) {
+        if (ctx.dialogs->entity_properties_controller.ownsFindItemPicker()) {
+          const auto prop_ctx = makePropertiesContext(ctx);
+          (void)ctx.dialogs->entity_properties_controller.handleFindItemResult(
+              result,
+              PropertiesWiring::buildEntityProcessContext(prop_ctx, session));
+        } else if (ctx.on_find_item_result) {
+          ctx.on_find_item_result(std::move(result));
+        }
       }
     }
   } else if (ctx.dialogs && ctx.dialogs->find_item.isOpen()) {
@@ -312,14 +353,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
   {
     auto *active =
         ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
-    dialogs.map_properties_controller.processFrame(
-        Presentation::MapPropertiesController::ProcessContext{
-            .dialog = &dialogs.map_properties,
-            .document = active,
-            .history = active,
-            .active_session_id = active ? active->getID() : 0u,
-            .show_notifications = true,
-        });
+    PropertiesWiring::processDialogsFrame(makePropertiesContext(ctx), active);
   }
   dialogs.set_outfit.render();
 
@@ -373,6 +407,7 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
         dialogs.spawn_validator_dialog.close();
       }
     } else if (dialogs.spawn_validator_dialog.isOpen()) {
+      const auto prop_ctx = makePropertiesContext(ctx);
       UI::SpawnValidatorDialog::Context sv_ctx{
           .map = active->getMap(),
           .history = &active->getHistoryManager(),
@@ -381,14 +416,28 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
           .on_jump_to_pos = [mp = ctx.map_panel](const Domain::Position &pos) {
             if (mp) mp->setCameraCenter(pos.x, pos.y, pos.z);
           },
-          .on_edit_spawn = [mw = ctx.main_window](Domain::Spawn *spawn,
-                                                  const Domain::Position &pos) {
-            if (mw && spawn) mw->openSpawnPropertiesDialog(spawn, pos);
+          .on_edit_spawn = [prop_ctx](Domain::Spawn *spawn,
+                                      const Domain::Position &pos) {
+            if (!spawn) return;
+            (void)PropertiesWiring::openEntityProperties(
+                prop_ctx,
+                Services::Properties::PropertyTarget{
+                    .kind = Services::Properties::PropertyTargetKind::Spawn,
+                    .pos = pos,
+                    .instance_id = spawn->getInstanceId(),
+                });
           },
-          .on_edit_creature = [mw = ctx.main_window](Domain::Creature *creature,
-                                                     const std::string &name,
-                                                     const Domain::Position &pos) {
-            if (mw && creature) mw->openCreaturePropertiesDialog(creature, name, pos);
+          .on_edit_creature = [prop_ctx](Domain::Creature *creature,
+                                         const std::string & /*name*/,
+                                         const Domain::Position &pos) {
+            if (!creature) return;
+            (void)PropertiesWiring::openEntityProperties(
+                prop_ctx,
+                Services::Properties::PropertyTarget{
+                    .kind = Services::Properties::PropertyTargetKind::Creature,
+                    .pos = pos,
+                    .instance_id = creature->getInstanceId(),
+                });
           },
           .on_tiles_mutated = [active](std::span<const Domain::Position> positions) {
             if (active && !positions.empty()) {

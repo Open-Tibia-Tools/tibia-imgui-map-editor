@@ -1,377 +1,421 @@
-#include "ItemsListRenderer.h"
-#include "Core/IMapDocumentView.h"
-#include "Core/ISessionHistoryView.h"
+#include "UI/Windows/BrowseTile/ItemsListRenderer.h"
+
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
-#include "Services/Map/EntityPropertyService.h"
+#include "Services/ClientDataService.h"
+#include "Services/Properties/PropertyPlanner.h"
+#include "UI/Core/Theme.h"
+#include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
+#include "UI/Utils/ToolbarButtons.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
-#include <array>
+#include <algorithm>
+#include <cmath>
 #include <format>
+#include <imgui.h>
+#include <optional>
+#include <string>
 
 namespace MapEditor::UI::BrowseTile {
 
-ItemsListRenderer::ItemsListRenderer(Domain::ChunkedMap *map,
-                                     Services::SpriteManager *spriteManager,
-                                     Core::IMapDocumentView *document,
-                                     Core::ISessionHistoryView *history)
-    : map_(map), sprite_manager_(spriteManager), document_(document),
-      history_(history) {}
+namespace {
 
-void ItemsListRenderer::setContext(Domain::ChunkedMap *map,
-                                   Services::SpriteManager *spriteManager,
-                                   Core::IMapDocumentView *document,
-                                   Core::ISessionHistoryView *history) {
-  map_ = map;
-  sprite_manager_ = spriteManager;
-  document_ = document;
-  history_ = history;
-}
+namespace SC = SemanticColors;
+constexpr float kRowHeight = 32.0f;
+constexpr float kIconBoxSize = 28.0f;
+constexpr const char *kDragPayloadType = "BROWSE_TILE_ITEM_V2";
 
-void ItemsListRenderer::setTechnicalItemContext(
-    const Services::ClientDataService *clientData,
-    const Services::TechnicalItemRegistry *techItems) {
-  client_data_ = clientData;
-  technical_items_ = techItems;
-}
+struct DragItemPayload {
+  uint64_t instance_id = 0;
+  size_t stack_index = 0;
+  bool is_ground = false;
+};
 
-void ItemsListRenderer::render(const Domain::Tile *current_tile,
-                               const Domain::Position &current_pos,
-                               int &selected_index, bool &spawn_selected,
-                               bool &creature_selected) {
-  if (!current_tile)
-    return;
-
-  // Calculate total items to display
-  int ground_count = current_tile->hasGround() ? 1 : 0;
-  size_t item_count = current_tile->getItemCount();
-  int total_items = ground_count + static_cast<int>(item_count);
-
-  // Use ImGuiListClipper for performance with large item stacks (e.g. trash
-  // tiles)
-  ImGuiListClipper clipper;
-  // Hoist items vector access outside the loop for performance
-  const auto &items = current_tile->getItems();
-  clipper.Begin(total_items);
-
-  while (clipper.Step()) {
-    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-      if (ground_count > 0 && i == 0) {
-        // Render Ground (always index 0 if present)
-        const Domain::Item *ground = current_tile->getGround();
-        renderItemRow(ground, ground->getType(), i, true, current_pos,
-                      selected_index, spawn_selected, creature_selected);
-      } else {
-        // Render Stacked Items
-        // Map display index 'i' to item vector index
-        int item_idx = i - ground_count;
-
-        if (item_idx >= 0 && static_cast<size_t>(item_idx) < items.size()) {
-          const Domain::Item *item = items[item_idx].get();
-          renderItemRow(item, item->getType(), i, false, current_pos,
-                        selected_index, spawn_selected, creature_selected);
-        }
-      }
-    }
+[[nodiscard]] const Domain::ItemType *
+resolveItemType(const Domain::Item &item,
+                const ItemsListContext &ctx) noexcept {
+  if (const auto *type = item.getType()) {
+    return type;
   }
+  return ctx.client_data
+             ? ctx.client_data->getItemTypeByServerId(item.getServerId())
+             : nullptr;
 }
 
-void ItemsListRenderer::renderItemRow(const Domain::Item *item,
-                                      const Domain::ItemType *type,
-                                      int display_index, bool is_ground,
-                                      const Domain::Position &current_pos,
-                                      int &selected_index, bool &spawn_selected,
-                                      bool &creature_selected) {
-  ImGui::PushID(item);
+[[nodiscard]] uint16_t safeServerId(const Domain::Item &item) noexcept {
+  const uint32_t sid = item.getServerId();
+  return (sid > 0u && sid <= 0xFFFFu) ? static_cast<uint16_t>(sid) : uint16_t{0};
+}
 
-  bool image_rendered = false;
+[[nodiscard]] ItemListAction makeRowAction(ItemListActionKind kind,
+                                           const Domain::Item &item,
+                                           size_t stack_index,
+                                           bool is_ground) noexcept {
+  return {.kind = kind,
+          .instance_id = item.getInstanceId(),
+          .stack_index = stack_index,
+          .is_ground = is_ground,
+          .server_id = safeServerId(item)};
+}
+
+void drawRowIcon(ImDrawList *dl, const Domain::Item &item,
+                 const Domain::ItemType *type, ImVec2 icon_min,
+                 const ItemsListContext &ctx) {
+  const ImVec2 icon_max(icon_min.x + kIconBoxSize, icon_min.y + kIconBoxSize);
+  dl->AddRectFilled(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_FrameBg),
+                    2.0f);
+  dl->AddRect(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+
+  const ImVec2 inner_min(icon_min.x + 1.0f, icon_min.y + 1.0f);
+  const ImVec2 inner_max(icon_max.x - 1.0f, icon_max.y - 1.0f);
   const auto indicator =
-      Utils::resolveItemIndicator(type, client_data_, technical_items_);
+      Utils::resolveItemIndicator(type, ctx.client_data, ctx.technical_items);
   if (indicator != Core::TileIndicatorType::None) {
-    const ImVec2 slotMin = ImGui::GetCursorScreenPos();
-    const ImVec2 slotMax(slotMin.x + 32.0f, slotMin.y + 32.0f);
-    ImGui::Dummy(ImVec2(32, 32));
-    drawTileIndicator(ImGui::GetWindowDrawList(), indicator, slotMin, slotMax);
-    image_rendered = true;
-  } else if (sprite_manager_ && type) {
-    if (auto *texture = Utils::GetItemPreview(*sprite_manager_, type)) {
-      bool is_sel = (selected_index == display_index);
-      Utils::RenderPreviewCard(texture, 32.0f, is_sel);
-      image_rendered = true;
+    drawTileIndicator(dl, indicator, inner_min, inner_max);
+    return;
+  }
+
+  if (ctx.sprite_manager && type) {
+    const bool uses_sub =
+        type->isFluidContainer() || type->isSplash() || type->isStackable();
+    const std::optional<uint16_t> sub =
+        uses_sub ? std::optional<uint16_t>(item.getSubtype()) : std::nullopt;
+    if (const auto *tex =
+            Utils::GetItemPreview(*ctx.sprite_manager, type, sub, 0);
+        tex && tex->isValid()) {
+      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+          inner_min, inner_max,
+          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
+          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+      dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+                   ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+      return;
     }
   }
 
-  // Ensure consistent row height for clipper by adding placeholder if no image
-  if (!image_rendered) {
-    ImGui::Dummy(ImVec2(32, 32));
-  }
+  const ImVec2 gsz = ImGui::CalcTextSize(ICON_FA_CUBE);
+  dl->AddText(ImVec2(std::floor(icon_min.x + (kIconBoxSize - gsz.x) * 0.5f),
+                     std::floor(icon_min.y + (kIconBoxSize - gsz.y) * 0.5f)),
+              ImGui::ColorConvertFloat4ToU32(SC::MutedText()), ICON_FA_CUBE);
+}
 
-  ImGui::SameLine();
-
+[[nodiscard]] std::string formatRowLabel(const Domain::Item &item,
+                                         const Domain::ItemType *type,
+                                         bool is_ground) {
   std::string label =
-      type && !type->name.empty()
-          ? std::format("{} ({})", type->name, item->getServerId())
-          : std::format("Item {}", item->getServerId());
-
+      (type && !type->name.empty())
+          ? std::format("{} ({})", type->name, item.getServerId())
+          : std::format("Item {}", item.getServerId());
   if (is_ground) {
     label += " [GND]";
-  } else if (item->getCount() > 1) {
-    label += std::format(" x{}", item->getCount());
+  } else if (type && type->isStackable() && item.getCount() > 1u) {
+    label += std::format(" x{}", item.getCount());
+  }
+  return label;
+}
+
+} // namespace
+
+ItemListActionKind
+ItemsListRenderer::renderToolbar(const ToolbarFlags &flags) const {
+  ItemListActionKind action = ItemListActionKind::None;
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+
+  ImGui::Spacing();
+  if (Utils::RenderSquareIconButton(
+          "BTProps", ICON_FA_SLIDERS,
+          flags.can_open_properties
+              ? "Open floating Properties window (Double-click)"
+              : "Select an entity to open Properties",
+          false, !flags.can_open_properties, SC::INFO)) {
+    action = ItemListActionKind::OpenProperties;
   }
 
-  bool is_selected = (selected_index == display_index);
-  if (ImGui::Selectable(label.c_str(), is_selected)) {
-    selected_index = display_index;
-    spawn_selected = false;
-    creature_selected = false;
+  ImGui::SameLine(0.0f, sp);
+  if (Utils::RenderSquareIconButton(
+          "BTMoveUp", ICON_FA_ARROW_UP,
+          flags.can_move_up ? "Move item up in stack"
+                            : "Cannot move item higher in stack",
+          false, !flags.can_move_up, SC::INFO)) {
+    action = ItemListActionKind::MoveUp;
   }
 
-  // Drag source
-  if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-    ImGui::SetDragDropPayload("BROWSE_TILE_ITEM", &display_index, sizeof(int));
-    ImGui::Text("%s", label.c_str());
+  ImGui::SameLine(0.0f, sp);
+  if (Utils::RenderSquareIconButton(
+          "BTMoveDown", ICON_FA_ARROW_DOWN,
+          flags.can_move_down ? "Move item down in stack"
+                              : "Cannot move item lower in stack",
+          false, !flags.can_move_down, SC::INFO)) {
+    action = ItemListActionKind::MoveDown;
+  }
+
+  ImGui::SameLine(0.0f, sp);
+  if (Utils::RenderSquareIconButton(
+          "BTRotate", ICON_FA_ROTATE_RIGHT,
+          flags.can_rotate ? "Rotate selected item"
+                           : "Selected item cannot be rotated",
+          false, !flags.can_rotate, SC::INFO)) {
+    action = ItemListActionKind::RotateItem;
+  }
+
+  ImGui::SameLine(0.0f, sp);
+  const char *door_icon =
+      flags.door_is_open ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN;
+  const char *door_tip =
+      flags.can_switch_door
+          ? (flags.door_is_open ? "Close door" : "Open door")
+          : "Switch door (select a switchable door)";
+  if (Utils::RenderSquareIconButton("BTSwitchDoor", door_icon, door_tip, false,
+                                    !flags.can_switch_door, SC::INFO)) {
+    action = ItemListActionKind::SwitchDoor;
+  }
+
+  ImGui::SameLine(0.0f, sp);
+  if (Utils::RenderSquareIconButton(
+          "BTSelectRaw", ICON_FA_EYE_DROPPER,
+          flags.can_select_raw ? "Select RAW brush for selected item"
+                               : "Select a valid item to pick RAW brush",
+          false, !flags.can_select_raw, SC::INFO)) {
+    action = ItemListActionKind::SelectRaw;
+  }
+
+  ImGui::SameLine(0.0f, sp);
+  const char *del_tip =
+      !flags.can_delete          ? "Select an entity to delete"
+      : flags.spawn_selected     ? "Delete spawn from tile (Del)"
+      : flags.creature_selected  ? "Delete creature from tile (Del)"
+                                 : "Delete item from tile (Del)";
+  if (Utils::RenderSquareIconButton("BTDelete", ICON_FA_TRASH, del_tip, false,
+                                    !flags.can_delete, SC::DANGER)) {
+    action = ItemListActionKind::DeleteSelected;
+  }
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  return action;
+}
+
+void ItemsListRenderer::rebuildRows(const Domain::Tile *tile) {
+  rows_.clear();
+  if (!tile) {
+    return;
+  }
+  if (const Domain::Item *ground = tile->getGround()) {
+    rows_.push_back({ground, ground->getInstanceId(), 0u, true});
+  }
+  const auto &items = tile->getItems();
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i]) {
+      rows_.push_back({items[i].get(), items[i]->getInstanceId(), i, false});
+    }
+  }
+}
+
+ItemListAction ItemsListRenderer::renderList(const ItemsListContext &ctx) {
+  ItemListAction action{};
+  rebuildRows(ctx.tile);
+  if (rows_.empty()) {
+    ImGui::Spacing();
+    ImGui::TextColored(SC::MutedText(), "No items on this tile.");
+    return action;
+  }
+
+  const size_t stacked_count = ctx.tile ? ctx.tile->getItemCount() : 0u;
+  ImGuiListClipper clipper;
+  clipper.Begin(static_cast<int>(rows_.size()), kRowHeight);
+  while (clipper.Step()) {
+    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+      renderItemRow(rows_[static_cast<size_t>(i)], stacked_count, ctx, action);
+    }
+  }
+  return action;
+}
+
+void ItemsListRenderer::renderItemRow(const RowEntry &row, size_t stacked_count,
+                                      const ItemsListContext &ctx,
+                                      ItemListAction &out_action) {
+  if (!row.item) {
+    return;
+  }
+  const Domain::Item &item = *row.item;
+  const Domain::ItemType *type = resolveItemType(item, ctx);
+  const bool is_selected =
+      (row.instance_id != 0u &&
+       row.instance_id == ctx.selected_item_instance_id);
+
+  // Key ImGui IDs strictly by ABA instance_id (never raw pointers).
+  ImGui::PushID(static_cast<int>(row.instance_id & 0x7FFFFFFFu));
+  ImGui::PushID(static_cast<int>((row.instance_id >> 31u) & 0x7FFFFFFFu));
+
+  const ImVec2 row_min = ImGui::GetCursorScreenPos();
+  const float avail_w = std::max(80.0f, ImGui::GetContentRegionAvail().x);
+  const std::string label = formatRowLabel(item, type, row.is_ground);
+
+  if (ImGui::Selectable("##ItemRowSel", is_selected,
+                        ImGuiSelectableFlags_AllowDoubleClick,
+                        ImVec2(avail_w, kRowHeight))) {
+    out_action = makeRowAction(ItemListActionKind::SelectItem, item,
+                               row.stack_index, row.is_ground);
+    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+        ctx.can_open_properties) {
+      out_action = makeRowAction(ItemListActionKind::OpenProperties, item,
+                                 row.stack_index, row.is_ground);
+    }
+  }
+
+  if (ImGui::IsItemHovered() &&
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    out_action = makeRowAction(ItemListActionKind::SelectItem, item,
+                               row.stack_index, row.is_ground);
+  }
+
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+  const ImVec2 row_max(row_min.x + avail_w, row_min.y + kRowHeight);
+  dl->PushClipRect(row_min, row_max, true);
+
+  const float icon_y =
+      std::floor(row_min.y + (kRowHeight - kIconBoxSize) * 0.5f);
+  drawRowIcon(dl, item, type, ImVec2(row_min.x + 2.0f, icon_y), ctx);
+
+  const float text_x = row_min.x + 2.0f + kIconBoxSize + 6.0f;
+  const float text_y =
+      std::floor(row_min.y + (kRowHeight - ImGui::GetTextLineHeight()) * 0.5f);
+  dl->AddText(ImVec2(text_x, text_y),
+              ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()), label.c_str());
+  dl->PopClipRect();
+
+  // Drag source for stack reorder / drag-out deletion
+  if (ctx.has_session && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
+    const DragItemPayload payload{
+        .instance_id = row.instance_id,
+        .stack_index = row.stack_index,
+        .is_ground = row.is_ground,
+    };
+    ImGui::SetDragDropPayload(kDragPayloadType, &payload, sizeof(payload));
+    ImGui::TextUnformatted(label.c_str());
     ImGui::EndDragDropSource();
   }
 
-  // Drop target
-  if (ImGui::BeginDragDropTarget()) {
+  // Drop target for reordering stacked (non-ground) items
+  if (ctx.has_session && !row.is_ground && ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload *payload =
-            ImGui::AcceptDragDropPayload("BROWSE_TILE_ITEM")) {
-      const int source_index = *static_cast<const int *>(payload->Data);
-      if (source_index != display_index) {
-        handleItemDragDrop(source_index, display_index, current_pos,
-                           selected_index);
+            ImGui::AcceptDragDropPayload(kDragPayloadType)) {
+      if (payload->DataSize == sizeof(DragItemPayload)) {
+        const auto *src = static_cast<const DragItemPayload *>(payload->Data);
+        if (!src->is_ground && src->stack_index != row.stack_index) {
+          out_action = ItemListAction{
+              .kind = ItemListActionKind::SwapItems,
+              .instance_id = src->instance_id,
+              .stack_index = src->stack_index,
+              .target_stack_index = row.stack_index,
+              .is_ground = false,
+          };
+        }
       }
     }
     ImGui::EndDragDropTarget();
   }
 
+  // Right-click item context menu
+  if (ImGui::BeginPopupContextItem("##ItemRowCtx")) {
+    const bool can_up = ctx.has_session && !row.is_ground && row.stack_index > 0u;
+    const bool can_down = ctx.has_session && !row.is_ground &&
+                          (row.stack_index + 1u < stacked_count);
+    const bool can_raw = ctx.can_select_raw && !item.isInvalidOtbmItem() &&
+                         safeServerId(item) > 0u;
+    const Services::Properties::PropertyTarget row_target{
+        .kind = Services::Properties::PropertyTargetKind::Item,
+        .pos = ctx.tile_pos,
+        .instance_id = row.instance_id,
+    };
+    const auto *store =
+        ctx.client_data ? &ctx.client_data->getItemDefinitionStore() : nullptr;
+    const bool can_rot =
+        ctx.has_session && ctx.map &&
+        Services::Properties::PropertyPlanner::planItemRotate(*ctx.map,
+                                                              row_target, store)
+            .has_changes;
+    const bool can_door =
+        ctx.has_session && ctx.map &&
+        Services::Properties::PropertyPlanner::planDoorSwitch(
+            *ctx.map, row_target, ctx.brushes, ctx.client_data)
+            .has_changes;
+
+    auto emit = [&](ItemListActionKind kind) {
+      out_action = makeRowAction(kind, item, row.stack_index, row.is_ground);
+    };
+
+    if (ImGui::MenuItem(ICON_FA_SLIDERS " Properties...", nullptr, false,
+                        ctx.can_open_properties)) {
+      emit(ItemListActionKind::OpenProperties);
+    }
+    if (ImGui::MenuItem(ICON_FA_EYE_DROPPER " Select RAW", nullptr, false,
+                        can_raw)) {
+      emit(ItemListActionKind::SelectRaw);
+    }
+    if (ImGui::MenuItem(ICON_FA_DOOR_OPEN " Switch Door", nullptr, false,
+                        can_door)) {
+      emit(ItemListActionKind::SwitchDoor);
+    }
+    if (ImGui::MenuItem(ICON_FA_ROTATE_RIGHT " Rotate Item", nullptr, false,
+                        can_rot)) {
+      emit(ItemListActionKind::RotateItem);
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem(ICON_FA_ARROW_UP " Move Up", nullptr, false, can_up)) {
+      emit(ItemListActionKind::MoveUp);
+    }
+    if (ImGui::MenuItem(ICON_FA_ARROW_DOWN " Move Down", nullptr, false,
+                        can_down)) {
+      emit(ItemListActionKind::MoveDown);
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem(ICON_FA_TRASH " Delete", "Del", false,
+                        ctx.has_session)) {
+      emit(ItemListActionKind::DeleteItem);
+    }
+    ImGui::EndPopup();
+  }
+
+  ImGui::PopID();
   ImGui::PopID();
 }
 
-ToolbarAction ItemsListRenderer::renderToolbar(
-    const Domain::Tile *current_tile, const Domain::Position &current_pos,
-    int &selected_index, bool spawn_selected, bool creature_selected,
-    ToolbarFlags flags) {
-  ToolbarAction action = ToolbarAction::None;
-
-  if (!current_tile)
+ItemListAction ItemsListRenderer::checkDragOutDeletion(
+    const Domain::Tile *current_tile) const {
+  ItemListAction action{};
+  if (!current_tile || !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
     return action;
-
-  bool has_selection = selected_index >= 0;
-  const bool has_session = document_ != nullptr && history_ != nullptr;
-  bool can_execute = has_selection && has_session && map_;
-  const float btn_h = ImGui::GetFrameHeight();
-  const ImVec2 sq_btn(btn_h, btn_h);
-
-  // Add spacing before buttons
-  ImGui::Spacing();
-
-  // Move up button
-  ImGui::BeginDisabled(!can_execute ||
-                       selected_index <= (current_tile->hasGround() ? 1 : 0));
-  if (ImGui::Button(ICON_FA_ARROW_UP, sq_btn)) {
-    bool has_ground = current_tile->hasGround();
-    int src_idx = has_ground ? selected_index - 1 : selected_index;
-    int dst_idx = has_ground ? selected_index - 2 : selected_index - 1;
-
-    if (src_idx >= 0 && dst_idx >= 0) {
-      moveItem(current_pos, src_idx, dst_idx, selected_index);
-    }
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Move item up in stack");
+  const ImGuiPayload *payload = ImGui::GetDragDropPayload();
+  if (!payload || !payload->IsDataType(kDragPayloadType) ||
+      payload->DataSize != sizeof(DragItemPayload)) {
+    return action;
   }
-  ImGui::EndDisabled();
 
-  ImGui::SameLine();
-
-  // Move down button
-  size_t max_index = current_tile->getItemCount();
-  if (current_tile->hasGround())
-    max_index++;
-
-  ImGui::BeginDisabled(!can_execute ||
-                       selected_index >= static_cast<int>(max_index) - 1);
-  if (ImGui::Button(ICON_FA_ARROW_DOWN, sq_btn)) {
-    bool has_ground = current_tile->hasGround();
-    int src_idx = has_ground ? selected_index - 1 : selected_index;
-    int dst_idx = has_ground ? selected_index : selected_index + 1;
-
-    if (src_idx >= 0 && dst_idx >= 0) {
-      moveItem(current_pos, src_idx, dst_idx, selected_index);
-    }
+  const ImVec2 mouse_pos = ImGui::GetMousePos();
+  const ImVec2 win_pos = ImGui::GetWindowPos();
+  const ImVec2 win_size = ImGui::GetWindowSize();
+  const bool outside =
+      (mouse_pos.x < win_pos.x || mouse_pos.x > win_pos.x + win_size.x ||
+       mouse_pos.y < win_pos.y || mouse_pos.y > win_pos.y + win_size.y);
+  if (!outside) {
+    return action;
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Move item down in stack");
-  }
-  ImGui::EndDisabled();
 
-  ImGui::SameLine();
-
-  // Delete button
-  bool can_delete_item = has_selection && has_session && map_;
-  bool can_delete_spawn =
-      spawn_selected && has_session && map_ && current_tile->hasSpawn();
-  bool can_delete_creature =
-      creature_selected && has_session && map_ && current_tile->hasCreature();
-  bool can_delete = can_delete_item || can_delete_spawn || can_delete_creature;
-
-  ImGui::BeginDisabled(!can_delete);
-  if (ImGui::Button(ICON_FA_TRASH, sq_btn)) {
-    if (can_delete_spawn) {
-      // Delegate spawn deletion to parent
-      action = ToolbarAction::DeleteSpawn;
-    } else if (can_delete_creature) {
-      // Delegate creature deletion to parent
-      action = ToolbarAction::DeleteCreature;
-    } else if (can_delete_item) {
-      // Handle item deletion internally
-      handleDelete(selected_index, current_tile, current_pos, selected_index);
-    }
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    if (spawn_selected) {
-      ImGui::SetTooltip("Delete spawn from tile");
-    } else if (creature_selected) {
-      ImGui::SetTooltip("Delete creature from tile");
-    } else {
-      ImGui::SetTooltip("Delete item from tile");
-    }
-  }
-  ImGui::EndDisabled();
-
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!flags.can_select_raw || !has_selection);
-  if (ImGui::Button(ICON_FA_EYE_DROPPER, sq_btn)) {
-    action = ToolbarAction::SelectRaw;
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip("Select RAW brush for selected item");
-  }
-  ImGui::EndDisabled();
-
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!flags.can_switch_door || !has_selection);
-  if (ImGui::Button(flags.door_is_open ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN,
-                    sq_btn)) {
-    action = ToolbarAction::SwitchDoor;
-  }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-    ImGui::SetTooltip(flags.can_switch_door
-                          ? (flags.door_is_open ? "Close door" : "Open door")
-                          : "Switch door (select a brush door)");
-  }
-  ImGui::EndDisabled();
-
-  ImGui::Spacing();
-  ImGui::Separator();
-
+  const auto *src = static_cast<const DragItemPayload *>(payload->Data);
+  action.kind = ItemListActionKind::DeleteItem;
+  action.instance_id = src->instance_id;
+  action.stack_index = src->stack_index;
+  action.is_ground = src->is_ground;
   return action;
-}
-
-void ItemsListRenderer::handleItemDragDrop(int source_index, int display_index,
-                                           const Domain::Position &current_pos,
-                                           int &selected_index) {
-  if (document_ && history_ && map_) {
-    // Need to re-fetch context to map indices (requires hasGround check)
-    const Domain::Tile *tile = map_->getTile(current_pos);
-    if (tile) {
-      bool has_ground = tile->hasGround();
-      int src_item_idx = has_ground ? source_index - 1 : source_index;
-      int dst_item_idx = has_ground ? display_index - 1 : display_index;
-
-      if (src_item_idx >= 0 && dst_item_idx >= 0) {
-        swapItems(current_pos, src_item_idx, dst_item_idx);
-      }
-      selected_index = display_index;
-    }
-  }
-}
-
-void ItemsListRenderer::checkDragOutDeletion(
-    const Domain::Tile *current_tile, const Domain::Position &current_pos,
-    int &selected_index) {
-  // This is called from the parent context (Browse Tile window), so
-  // GetWindowPos returns parent bounds.
-  if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-      ImGui::GetDragDropPayload() != nullptr) {
-    const ImGuiPayload *payload = ImGui::GetDragDropPayload();
-    if (payload->IsDataType("BROWSE_TILE_ITEM")) {
-      ImVec2 mouse_pos = ImGui::GetMousePos();
-      ImVec2 window_pos = ImGui::GetWindowPos();
-      ImVec2 window_size = ImGui::GetWindowSize();
-
-      bool outside = (mouse_pos.x < window_pos.x ||
-                      mouse_pos.x > window_pos.x + window_size.x ||
-                      mouse_pos.y < window_pos.y ||
-                      mouse_pos.y > window_pos.y + window_size.y);
-
-      if (outside) {
-        const int source_index = *static_cast<const int *>(payload->Data);
-        handleDelete(source_index, current_tile, current_pos, selected_index);
-      }
-    }
-  }
-}
-
-void ItemsListRenderer::handleDelete(int source_index,
-                                     const Domain::Tile *current_tile,
-                                     const Domain::Position &current_pos,
-                                     int &selected_index) {
-  if (!document_ || !history_ || !map_ || !current_tile || source_index < 0)
-    return;
-
-  const bool has_ground = current_tile->hasGround();
-  const bool is_ground = has_ground && source_index == 0;
-  const int item_idx_signed = has_ground ? source_index - 1 : source_index;
-
-  bool deleted = false;
-  if (is_ground) {
-    deleted = Services::Map::EntityPropertyService::deleteTileGround(
-        *map_, &history_->getHistoryManager(),
-        &history_->getSelectionService(), current_pos);
-  } else if (item_idx_signed >= 0) {
-    deleted = Services::Map::EntityPropertyService::deleteTileItemAt(
-        *map_, &history_->getHistoryManager(),
-        &history_->getSelectionService(), current_pos,
-        static_cast<size_t>(item_idx_signed));
-  }
-
-  if (deleted) {
-    const std::array<Domain::Position, 1> pos_list = {current_pos};
-    document_->notifyTilesMutated(pos_list);
-    selected_index = -1;
-  }
-}
-
-void ItemsListRenderer::swapItems(const Domain::Position &pos, int src_idx,
-                                  int dst_idx) {
-  if (!document_ || !history_ || !map_ || src_idx < 0 || dst_idx < 0)
-    return;
-  if (Services::Map::EntityPropertyService::swapTileItems(
-          *map_, &history_->getHistoryManager(),
-          &history_->getSelectionService(), pos, static_cast<size_t>(src_idx),
-          static_cast<size_t>(dst_idx))) {
-    const std::array<Domain::Position, 1> pos_list = {pos};
-    document_->notifyTilesMutated(pos_list);
-  }
-}
-
-void ItemsListRenderer::moveItem(const Domain::Position &pos, int src_idx,
-                                 int dst_idx, int &selected_index) {
-  swapItems(pos, src_idx, dst_idx);
-  // Follow the moved item
-  if (src_idx < dst_idx)
-    selected_index++;
-  else
-    selected_index--;
 }
 
 } // namespace MapEditor::UI::BrowseTile

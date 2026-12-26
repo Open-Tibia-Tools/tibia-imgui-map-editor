@@ -206,5 +206,44 @@ void PreferencesDialog::renderIngamePreviewSection() {
   ImGui::Spacing();
 }
 
+void PreferencesDialog::renderPropertiesSection() {
+  if (!app_settings_) {
+    return;
+  }
+  if (!ImGui::CollapsingHeader(ICON_FA_SLIDERS " Properties",
+                               ImGuiTreeNodeFlags_DefaultOpen)) {
+    return;
+  }
+
+  ImGui::Spacing();
+  if (ImGui::Checkbox("Double-click opens Properties",
+                      &app_settings_->doubleClickOpensProperties)) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  Utils::SetTooltipOnHover(
+      "Double-clicking a tile in Selection mode opens its floating Properties window.");
+
+  if (ImGui::Checkbox("Warn on duplicate house Door ID",
+                      &app_settings_->warnDuplicateDoorId)) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  Utils::SetTooltipOnHover(
+      "Show a confirmation warning when assigning a Door ID already used by another door in the same house.");
+
+  if (ImGui::Checkbox("Large container icons (32px)",
+                      &app_settings_->useLargeContainerIcons)) {
+    if (on_apply_settings_) {
+      on_apply_settings_();
+    }
+  }
+  Utils::SetTooltipOnHover(
+      "Use 32x32 pixel item slots inside container grids instead of compact 16x16 icons.");
+  ImGui::Spacing();
+}
+
 } // namespace UI
 } // namespace MapEditor

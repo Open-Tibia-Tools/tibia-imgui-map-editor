@@ -117,9 +117,33 @@ public:
       const Brushes::BrushRegistry *brushes = nullptr,
       bool show_notifications = true);
 
+  [[nodiscard]] bool
+  handleFindItemResult(const UI::Dialogs::FindItemDialogResult &result,
+                       const ProcessContext &ctx);
+
+  struct DirectContainerPickRequest {
+    SessionID session_id = 0;
+    Domain::Position pos{};
+    uint64_t container_instance_id = 0;
+    std::optional<size_t> insert_index;
+  };
+
+  // Opens FindItemDialog in ConfirmOnly mode to add an item directly to a
+  // container (used by dockable BrowseTileWindow inline ContainerGridWidget).
+  void requestDirectContainerItemPick(
+      const DirectContainerPickRequest &req,
+      UI::Dialogs::FindItemDialog *find_item_dialog,
+      const Services::AppSettings *app_settings = nullptr);
+
   // FE-3 Teleport Eyedropper API
   [[nodiscard]] bool isPickingTeleportDestination() const noexcept {
     return open_ && picking_teleport_;
+  }
+  void startTeleportPicking() noexcept {
+    if (open_ && target_.kind == Services::Properties::PropertyTargetKind::Item &&
+        active_item_caps_.is_teleport) {
+      picking_teleport_ = true;
+    }
   }
   [[nodiscard]] bool handleTeleportPickClick(const Domain::Position &pos,
                                              const Domain::ChunkedMap *map = nullptr);
@@ -127,7 +151,8 @@ public:
 
   // Exclusive FindItemDialog picker ownership query
   [[nodiscard]] bool ownsFindItemPicker() const noexcept {
-    return open_ && pending_container_pick_.has_value();
+    return (open_ && pending_container_pick_.has_value()) ||
+           pending_direct_pick_.has_value();
   }
 
   // State & inspection accessors
@@ -216,6 +241,7 @@ private:
   size_t pending_warning_index_ = 0;
   std::optional<ContainerSessionActions::PendingItemPickRequest>
       pending_container_pick_;
+  std::optional<DirectContainerPickRequest> pending_direct_pick_;
 
   UI::EntityPropertiesWindow *active_window_ = nullptr;
   UI::ConfirmationDialog *active_confirm_ = nullptr;

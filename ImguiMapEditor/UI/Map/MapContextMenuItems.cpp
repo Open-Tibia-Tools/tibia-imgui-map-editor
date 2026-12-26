@@ -1,10 +1,12 @@
-#include "MapContextMenu.h"
+#include "UI/Map/MapContextMenu.h"
 
+#include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
 #include "Brushes/Core/BrushCast.h"
+#include "Brushes/Helpers/DoorResolveUtils.h"
 #include "Brushes/Types/DoorBrush.h"
+#include "Brushes/Types/WallBrush.h"
 #include "Core/IMapDocumentView.h"
-#include "Core/INotificationSink.h"
 #include "Core/ISessionHistoryView.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/House.h"
@@ -14,6 +16,10 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "Services/Properties/TileActionService.h"
+#include "UI/Helpers/PaletteGridModel.h"
+#include "UI/Helpers/RawItemFormatting.h"
+#include "UI/Map/MapContextMenuHelpers.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/BrushPreviewResolver.h"
 #include "UI/Utils/IconTextureCache.h"
@@ -22,13 +28,9 @@
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
-#include <format>
 #include <imgui.h>
 #include <optional>
 #include <string>
-#include <string_view>
-
-#include "MapContextMenuHelpers.h"
 
 namespace MapEditor::UI {
 
@@ -60,17 +62,6 @@ constexpr std::array<BrushOptionSpec, MapContextMenu::kBrushOptionCount>
          BrushPickMode::HouseExit},
     }};
 
-void showSelectedBrushToast(Core::INotificationSink *notification_sink,
-                            std::string_view selected_brush) {
-  if (selected_brush.empty()) {
-    Core::notifyWarning(notification_sink,
-                        "No matching brush found for this tile", 2500);
-    return;
-  }
-  Core::notifySuccess(notification_sink,
-                      std::format("Selected brush: {}", selected_brush), 2000);
-}
-
 [[nodiscard]] const char *doorIconAssetName(Brushes::DoorType type) noexcept {
   switch (type) {
   case Brushes::DoorType::Normal:
@@ -95,161 +86,227 @@ void showSelectedBrushToast(Core::INotificationSink *notification_sink,
   return nullptr;
 }
 
-[[nodiscard]] Utils::MenuVisualIcon makeTextureIcon(
-    const Rendering::Texture *texture, const char *fallbackGlyph) noexcept {
+[[nodiscard]] Utils::MenuVisualIcon
+makeTextureIcon(const Rendering::Texture *texture,
+                const char *fallback_glyph) noexcept {
   if (!texture || !texture->isValid()) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
   }
   return Utils::MenuVisualIcon::fromTexture(
       static_cast<ImTextureID>(static_cast<uintptr_t>(texture->id())),
       static_cast<float>(std::max<uint32_t>(1u, texture->getWidth())),
       static_cast<float>(std::max<uint32_t>(1u, texture->getHeight())),
-      fallbackGlyph);
+      fallback_glyph);
 }
 
-[[nodiscard]] Utils::MenuVisualIcon makeCachedPngIcon(
-    const IconTextureCache *iconCache, const char *assetName,
-    const char *fallbackGlyph) {
-  if (!iconCache || !assetName) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+[[nodiscard]] Utils::MenuVisualIcon
+makeCachedPngIcon(const IconTextureCache *icon_cache, const char *asset_name,
+                  const char *fallback_glyph) {
+  if (!icon_cache || !asset_name) {
+    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
   }
-  const auto info = iconCache->getIcon(assetName);
+  const auto info = icon_cache->getIcon(asset_name);
   if (info.textureId == ImTextureID{}) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
   }
   return Utils::MenuVisualIcon::fromTexture(
       info.textureId, static_cast<float>(std::max<uint32_t>(1u, info.width)),
-      static_cast<float>(std::max<uint32_t>(1u, info.height)), fallbackGlyph);
+      static_cast<float>(std::max<uint32_t>(1u, info.height)), fallback_glyph);
 }
 
 [[nodiscard]] Utils::MenuVisualIcon resolveItemVisualIcon(
-    uint16_t serverId, Services::ClientDataService *clientData,
-    Services::SpriteManager *spriteManager,
-    const Services::TechnicalItemRegistry *techItems,
-    const char *fallbackGlyph) {
-  if (serverId == 0 || !clientData) {
-    return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+    uint16_t server_id, Services::ClientDataService *client_data,
+    Services::SpriteManager *sprite_manager,
+    const Services::TechnicalItemRegistry *tech_items,
+    const char *fallback_glyph) {
+  if (server_id == 0u || !client_data) {
+    return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
   }
-  const Domain::ItemType *itemType =
-      clientData->getItemTypeByServerId(serverId);
+  const Domain::ItemType *item_type =
+      client_data->getItemTypeByServerId(server_id);
   if (const auto ind =
-          Utils::resolveItemIndicator(itemType, clientData, techItems);
+          Utils::resolveItemIndicator(item_type, client_data, tech_items);
       ind != Core::TileIndicatorType::None) {
-    return Utils::MenuVisualIcon::fromIndicator(ind, fallbackGlyph);
+    return Utils::MenuVisualIcon::fromIndicator(ind, fallback_glyph);
   }
-  if (spriteManager && itemType) {
-    if (auto *tex = Utils::GetItemPreview(*spriteManager, itemType);
+  if (sprite_manager && item_type) {
+    if (auto *tex = Utils::GetItemPreview(*sprite_manager, item_type);
         tex && tex->isValid()) {
-      return makeTextureIcon(tex, fallbackGlyph);
+      return makeTextureIcon(tex, fallback_glyph);
     }
   }
-  return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+  return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
 }
 
 [[nodiscard]] Utils::MenuVisualIcon resolveCandidateVisualIcon(
     const MapContextMenu::BrushCandidate &candidate, BrushPickMode mode,
-    const char *fallbackGlyph, const Core::IMapDocumentView *document,
-    Services::SpriteManager *spriteManager, const IconTextureCache *iconCache,
-    const Services::TechnicalItemRegistry *techItems) {
+    const char *fallback_glyph, const Core::IMapDocumentView *document,
+    Services::SpriteManager *sprite_manager, const IconTextureCache *icon_cache,
+    const Services::TechnicalItemRegistry *tech_items) {
   const auto &sel = candidate.selection;
-  auto *clientData = document ? document->getClientData() : nullptr;
+  auto *client_data = document ? document->getClientData() : nullptr;
 
   if (mode == BrushPickMode::Raw || sel.rawItemId.has_value()) {
     const uint16_t sid = sel.rawItemId.value_or(sel.previewItemId.value_or(0u));
-    return resolveItemVisualIcon(sid, clientData, spriteManager, techItems,
-                                 fallbackGlyph);
+    return resolveItemVisualIcon(sid, client_data, sprite_manager, tech_items,
+                                 fallback_glyph);
   }
 
   if (mode == BrushPickMode::Spawn) {
-    if (auto png = makeCachedPngIcon(iconCache, "place_spawn", fallbackGlyph);
+    if (auto png = makeCachedPngIcon(icon_cache, "place_spawn", fallback_glyph);
         png.hasCustomVisual()) {
       return png;
     }
     return Utils::MenuVisualIcon::fromIndicator(Core::TileIndicatorType::Spawn,
-                                                fallbackGlyph);
+                                                fallback_glyph);
   }
 
   if (mode == BrushPickMode::House) {
-    bool isGuildhall = false;
+    bool is_guildhall = false;
     if (document && document->getMap() && sel.houseId.has_value()) {
       if (const auto *house = document->getMap()->getHouse(*sel.houseId)) {
-        isGuildhall = house->is_guildhall;
+        is_guildhall = house->is_guildhall;
       }
     }
     return Utils::MenuVisualIcon::fromIndicator(
-        isGuildhall ? Core::TileIndicatorType::GuildHall
-                    : Core::TileIndicatorType::House,
-        fallbackGlyph);
+        is_guildhall ? Core::TileIndicatorType::GuildHall
+                     : Core::TileIndicatorType::House,
+        fallback_glyph);
   }
 
   if (mode == BrushPickMode::HouseExit) {
     return Utils::MenuVisualIcon::fromIndicator(
-        Core::TileIndicatorType::HouseEntry, fallbackGlyph);
+        Core::TileIndicatorType::HouseEntry, fallback_glyph);
   }
 
   if (mode == BrushPickMode::Door) {
     if (sel.previewItemId.has_value()) {
-      if (auto itemIcon = resolveItemVisualIcon(*sel.previewItemId, clientData,
-                                                spriteManager, techItems,
-                                                fallbackGlyph);
-          itemIcon.hasCustomVisual()) {
-        return itemIcon;
+      if (auto item_icon = resolveItemVisualIcon(
+              *sel.previewItemId, client_data, sprite_manager, tech_items,
+              fallback_glyph);
+          item_icon.hasCustomVisual()) {
+        return item_icon;
       }
     }
-    if (const auto *doorBrush = Brushes::asBrush<Brushes::DoorBrush>(sel.brush)) {
+    if (const auto *door_brush =
+            Brushes::asBrush<Brushes::DoorBrush>(sel.brush)) {
       if (auto png = makeCachedPngIcon(
-              iconCache, doorIconAssetName(doorBrush->getDoorType()),
-              fallbackGlyph);
+              icon_cache, doorIconAssetName(door_brush->getDoorType()),
+              fallback_glyph);
           png.hasCustomVisual()) {
         return png;
       }
     }
   }
 
-  // For multi-tile/aligned brushes (Doodad, Wall, Border, Carpet, Table,
-  // Ground, Creature), intentionally prefer the brush's canonical palette
-  // preview over a single tile sub-piece (e.g. tiny border corner or composite
-  // fragment); fall back to `previewItemId` only when the brush has no texture.
   if (sel.brush) {
     if (const auto ind =
-            Utils::resolveBrushIndicator(sel.brush, clientData, techItems);
+            Utils::resolveBrushIndicator(sel.brush, client_data, tech_items);
         ind != Core::TileIndicatorType::None) {
-      return Utils::MenuVisualIcon::fromIndicator(ind, fallbackGlyph);
+      return Utils::MenuVisualIcon::fromIndicator(ind, fallback_glyph);
     }
-    const auto preview =
-        Utils::ResolveBrushPreview(sel.brush, clientData, spriteManager, false, 0);
+    const auto preview = Utils::ResolveBrushPreview(
+        sel.brush, client_data, sprite_manager, false, 0);
     if (preview.texture && preview.texture->isValid()) {
-      return makeTextureIcon(preview.texture, fallbackGlyph);
+      return makeTextureIcon(preview.texture, fallback_glyph);
     }
   }
 
   if (sel.previewItemId.has_value()) {
-    if (auto itemIcon = resolveItemVisualIcon(*sel.previewItemId, clientData,
-                                              spriteManager, techItems,
-                                              fallbackGlyph);
-        itemIcon.hasCustomVisual()) {
-      return itemIcon;
+    if (auto item_icon = resolveItemVisualIcon(*sel.previewItemId, client_data,
+                                               sprite_manager, tech_items,
+                                               fallback_glyph);
+        item_icon.hasCustomVisual()) {
+      return item_icon;
     }
   }
 
-  return Utils::MenuVisualIcon::fromGlyph(fallbackGlyph);
+  return Utils::MenuVisualIcon::fromGlyph(fallback_glyph);
+}
+
+[[nodiscard]] MapContextMenu::BrushCandidateGroup
+resolveCandidateGroup(const Brushes::BrushController &brush_controller,
+                      const Domain::Tile &tile,
+                      const Services::ClientDataService *client_data,
+                      const Domain::Item *preferred_item, BrushPickMode mode) {
+  const auto *registry = brush_controller.getBrushRegistry();
+  auto resolved =
+      brush_controller.resolveBrushesFromTile(tile, mode, preferred_item);
+  MapContextMenu::BrushCandidateGroup out;
+  out.primaryIndex = resolved.primaryIndex;
+  out.candidates.reserve(resolved.candidates.size());
+  for (auto &sel : resolved.candidates) {
+    std::string display_name;
+    if (sel.rawItemId.has_value()) {
+      const Domain::ItemType *item_type =
+          client_data ? client_data->getItemTypeByServerId(*sel.rawItemId)
+                      : nullptr;
+      display_name = UI::formatRawDisplayName(*sel.rawItemId, item_type);
+    } else if (sel.mode == Brushes::BrushPickMode::House ||
+               sel.mode == Brushes::BrushPickMode::HouseExit) {
+      display_name = sel.displayName;
+    } else if (sel.brush) {
+      const auto meta =
+          UI::resolveBrushDisplayMeta(sel.brush, registry, client_data);
+      display_name =
+          meta.displayName.empty() ? sel.brush->getName() : meta.displayName;
+    } else {
+      display_name = sel.displayName;
+    }
+    out.candidates.push_back(MapContextMenu::BrushCandidate{
+        .selection = std::move(sel), .name = std::move(display_name)});
+  }
+  return out;
+}
+
+[[nodiscard]] std::optional<bool>
+queryDoorOpenState(const Domain::Tile *tile, const Domain::Item *item,
+                   const Brushes::BrushController *brush_controller,
+                   const Brushes::BrushRegistry *registry,
+                   const Domain::Position &pos) {
+  if (!tile || !item) {
+    return std::nullopt;
+  }
+  if (brush_controller) {
+    return brush_controller->getDoorOpenStateAt(pos, item);
+  }
+  if (!registry || item->getServerId() == 0u || item->getServerId() > 0xFFFFu) {
+    return std::nullopt;
+  }
+  const auto resolved = Brushes::resolveDoorTarget(tile, registry, item);
+  if (!resolved.wallBrush || resolved.item != item) {
+    return std::nullopt;
+  }
+  if (const auto door = resolved.wallBrush->findDoorForItem(
+          static_cast<uint16_t>(item->getServerId()))) {
+    return door->isOpen;
+  }
+  return std::nullopt;
 }
 
 } // namespace
 
 void MapContextMenu::renderItemActions(
-    Core::IMapDocumentView *document,
-    const Core::ISessionHistoryView *history) {
-  if (!has_single_selection_context_ || !current_tile_) {
+    const RenderContext &ctx,
+    const Services::Properties::ContextMenuTargetInfo &target_info,
+    MapContextAction &out_action) {
+  if (!has_single_selection_context_ || !current_tile_ || !ctx.document ||
+      !ctx.document->getMap()) {
     return;
   }
 
-  const auto *active_item = getActiveItem(
-      current_tile_, getTopSelectedItem(history, current_tile_, position_));
+  const Domain::ChunkedMap &map = *ctx.document->getMap();
+  const auto *client_data = ctx.document->getClientData();
+  const auto *item_store =
+      client_data ? &client_data->getItemDefinitionStore() : nullptr;
+
+  const auto *active_item =
+      target_info.active_item
+          ? target_info.active_item
+          : getActiveItem(current_tile_,
+                          getTopSelectedItem(ctx.history, current_tile_,
+                                             position_));
   const auto *selected_item = selected_item_ ? selected_item_ : active_item;
-  Domain::Item *mutable_selected_item =
-      getMutableActiveItem(document, position_, selected_item);
-  const auto *client_data = document ? document->getClientData() : nullptr;
   const auto *selected_type =
       selected_item
           ? (selected_item->getType()
@@ -258,18 +315,35 @@ void MapContextMenu::renderItemActions(
                                       selected_item->getServerId())
                                 : nullptr))
           : nullptr;
+
+  const Services::Properties::PropertyTarget item_target{
+      .kind = Services::Properties::PropertyTargetKind::Item,
+      .pos = position_,
+      .instance_id = selected_item ? selected_item->getInstanceId() : 0u,
+  };
+
   const bool can_rotate =
-      selected_item &&
-      ((can_rotate_item_callback_ &&
-        can_rotate_item_callback_(position_, selected_item)) ||
-       (selected_type && selected_type->rotateTo != 0));
-  const auto door_state =
-      door_state_callback_ ? door_state_callback_(position_, selected_item)
-                           : std::nullopt;
+      selected_item != nullptr &&
+      (Services::Properties::TileActionService::planItemRotate(map, item_target,
+                                                               item_store)
+           .has_changes ||
+       (ctx.brush_controller &&
+        ctx.brush_controller->canRotateItemAt(position_, selected_item)));
+
+  const auto *effective_registry =
+      brush_registry_
+          ? brush_registry_
+          : (ctx.brush_controller ? ctx.brush_controller->getBrushRegistry()
+                                  : nullptr);
+  const auto door_state = queryDoorOpenState(
+      current_tile_, selected_item, ctx.brush_controller, effective_registry,
+      position_);
   const bool can_switch_door =
-      selected_item &&
-      (can_switch_door_callback_ &&
-       can_switch_door_callback_(position_, selected_item));
+      selected_item != nullptr &&
+      Services::Properties::TileActionService::planDoorSwitch(
+          map, item_target, effective_registry, client_data)
+          .has_changes;
+
   const bool has_name = selected_type && !selected_type->name.empty();
   const auto *destination =
       selected_item ? selected_item->getTeleportDestination() : nullptr;
@@ -283,117 +357,107 @@ void MapContextMenu::renderItemActions(
   if (selected_item &&
       Utils::menuItemWithIcon("Copy Server ID",
                               Utils::MenuVisualIcon::fromGlyph(ICON_FA_TAG))) {
-    copyTextToClipboard(std::to_string(selected_item->getServerId()),
-                        "Item ID copied to clipboard!", notification_sink_);
+    out_action = ContextActions::CopyTextAction{
+        .text = std::to_string(selected_item->getServerId()),
+        .toast_message = "Item ID copied to clipboard!"};
   }
 
   if (selected_item &&
       Utils::menuItemWithIcon(
           "Copy Item Client ID",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_ID_CARD))) {
-    copyTextToClipboard(std::to_string(selected_item->getClientId()),
-                        "Item client ID copied to clipboard!",
-                        notification_sink_);
+    out_action = ContextActions::CopyTextAction{
+        .text = std::to_string(selected_item->getClientId()),
+        .toast_message = "Item client ID copied to clipboard!"};
   }
 
   if (selected_item && has_name &&
       Utils::menuItemWithIcon(
           "Copy Item Name",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILE_LINES))) {
-    copyTextToClipboard(selected_type->name, "Item name copied to clipboard!",
-                        notification_sink_);
+    out_action = ContextActions::CopyTextAction{
+        .text = selected_type->name,
+        .toast_message = "Item name copied to clipboard!"};
   }
 
   const auto search_target = resolveContextSearchTarget(
       current_tile_, selected_item,
-      getSelectionContextType(history, position_));
+      getSelectionContextType(ctx.history, position_));
 
-  if (search_target.hasItem() && search_item_on_map_callback_ &&
+  if (ctx.allow_search && search_target.hasItem() &&
       Utils::menuItemWithIcon(
           "Find Item on Map",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
-    search_item_on_map_callback_(search_target.item_server_id);
+    out_action = ContextActions::SearchItemOnMapAction{
+        .server_id = search_target.item_server_id};
   }
 
-  if (search_target.hasCreature() && search_creature_on_map_callback_ &&
+  if (ctx.allow_search && search_target.hasCreature() &&
       Utils::menuItemWithIcon(
           "Find Creature on Map",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_MAGNIFYING_GLASS_LOCATION))) {
-    search_creature_on_map_callback_(std::string(search_target.creature_name));
+    out_action = ContextActions::SearchCreatureOnMapAction{
+        .creature_name = std::string(search_target.creature_name)};
   }
 
   if (can_rotate &&
       Utils::menuItemWithIcon(
           "Rotate Item",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_ROTATE_RIGHT))) {
-    const bool rotated =
-        rotate_item_callback_ && rotate_item_callback_(position_, selected_item);
-    if (!rotated && mutable_selected_item && selected_type &&
-        selected_type->rotateTo != 0) {
-      mutable_selected_item->setServerId(selected_type->rotateTo);
-      if (document && document->getMap()) {
-        if (auto *tile = document->getMap()->getTile(position_)) {
-          tile->markDirty();
-        }
-      }
-      if (document) {
-        const std::array<Domain::Position, 1> mutated{position_};
-        document->notifyTilesMutated(mutated);
-      }
-    }
+    out_action = ContextActions::RotateItemAction{
+        .pos = position_, .instance_id = selected_item->getInstanceId()};
   }
 
-  if (has_creature && rotate_creature_callback_ &&
+  if (has_creature &&
       Utils::menuItemWithIcon(
           "Rotate Creature",
           Utils::MenuVisualIcon::fromGlyph(ICON_FA_ROTATE_RIGHT))) {
-    rotate_creature_callback_(position_);
+    out_action = ContextActions::RotateCreatureAction{.pos = position_};
   }
 
-  const char *doorActionLabel = "Switch Door";
-  const char *doorActionIcon = ICON_FA_DOOR_OPEN;
+  const char *door_action_label = "Switch Door";
+  const char *door_action_icon = ICON_FA_DOOR_OPEN;
   if (door_state.has_value()) {
-    doorActionLabel = *door_state ? "Close Door" : "Open Door";
-    doorActionIcon = *door_state ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN;
+    door_action_label = *door_state ? "Close Door" : "Open Door";
+    door_action_icon = *door_state ? ICON_FA_DOOR_CLOSED : ICON_FA_DOOR_OPEN;
   }
 
   if (Utils::menuItemWithIcon(
-          doorActionLabel, Utils::MenuVisualIcon::fromGlyph(doorActionIcon),
-          nullptr, false, can_switch_door)) {
-    if (!switch_door_callback_ ||
-        !switch_door_callback_(position_, selected_item)) {
-      Core::notifyWarning(notification_sink_, "Item is not a door", 2500);
-    }
+          door_action_label,
+          Utils::MenuVisualIcon::fromGlyph(door_action_icon), nullptr, false,
+          can_switch_door) &&
+      selected_item) {
+    out_action = ContextActions::SwitchDoorAction{
+        .pos = position_, .instance_id = selected_item->getInstanceId()};
   }
 
   if (destination &&
       Utils::menuItemWithIcon(
           "Go To Destination",
-          Utils::MenuVisualIcon::fromGlyph(ICON_FA_ARROW_UP_RIGHT_FROM_SQUARE))) {
-    if (goto_callback_) {
-      goto_callback_(*destination);
-    }
+          Utils::MenuVisualIcon::fromGlyph(
+              ICON_FA_ARROW_UP_RIGHT_FROM_SQUARE))) {
+    out_action = ContextActions::GoToPositionAction{.destination = *destination};
   }
 }
 
 void MapContextMenu::renderBrushCandidateSubmenu(
     const char *label, const char *category_icon, BrushPickMode mode,
-    const BrushCandidateGroup &group, const Core::IMapDocumentView *document) {
+    const BrushCandidateGroup &group, const Core::IMapDocumentView *document,
+    MapContextAction &out_action) {
   if (group.empty()) {
     return;
   }
-  const size_t primaryIdx = group.resolvedPrimaryIndex();
-  const auto &primaryCand = group.candidates[primaryIdx];
-  const auto headerIcon = resolveCandidateVisualIcon(
-      primaryCand, mode, category_icon, document, sprite_manager_,
+  const size_t primary_idx = group.resolvedPrimaryIndex();
+  const auto &primary_cand = group.candidates[primary_idx];
+  const auto header_icon = resolveCandidateVisualIcon(
+      primary_cand, mode, category_icon, document, sprite_manager_,
       icon_texture_cache_, technical_items_);
   const auto res = Utils::beginClickableMenuWithIcon(
-      label, headerIcon, pressed_submenu_header_id_);
+      label, header_icon, pressed_submenu_header_id_);
 
-  if (res.headerClicked && select_brush_candidate_callback_) {
-    showSelectedBrushToast(
-        notification_sink_,
-        select_brush_candidate_callback_(primaryCand.selection));
+  if (res.headerClicked) {
+    out_action = ContextActions::SelectBrushCandidateAction{
+        .selection = primary_cand.selection};
     ImGui::CloseCurrentPopup();
     if (res.menuOpen) {
       ImGui::EndMenu();
@@ -411,35 +475,37 @@ void MapContextMenu::renderBrushCandidateSubmenu(
     const auto icon = resolveCandidateVisualIcon(
         cand, mode, category_icon, document, sprite_manager_,
         icon_texture_cache_, technical_items_);
-    const char *rowLabel = cand.name.empty() ? "(unnamed)" : cand.name.c_str();
-    const bool isPrimary = (idx == primaryIdx);
-    if (Utils::menuItemWithIcon(rowLabel, icon, nullptr, isPrimary) &&
-        select_brush_candidate_callback_) {
-      showSelectedBrushToast(notification_sink_,
-                             select_brush_candidate_callback_(cand.selection));
+    const char *row_label =
+        cand.name.empty() ? "(unnamed)" : cand.name.c_str();
+    const bool is_primary = (idx == primary_idx);
+    if (Utils::menuItemWithIcon(row_label, icon, nullptr, is_primary)) {
+      out_action = ContextActions::SelectBrushCandidateAction{
+          .selection = cand.selection};
     }
     ImGui::PopID();
   }
   ImGui::EndMenu();
 }
 
-void MapContextMenu::renderBrushSelectionActions(
-    const Core::IMapDocumentView *document,
-    const Core::ISessionHistoryView *history) {
-  const bool callbacks_ready =
-      static_cast<bool>(get_brush_candidates_callback_) &&
-      static_cast<bool>(select_brush_candidate_callback_);
-  if (!callbacks_ready || !current_tile_ || !has_single_selection_context_) {
+void MapContextMenu::renderBrushSelectionActions(const RenderContext &ctx,
+                                                 MapContextAction &out_action) {
+  if (!ctx.brush_controller || !current_tile_ ||
+      !has_single_selection_context_) {
     return;
   }
 
   const auto brush_context =
-      buildBrushMenuContext(document, history, current_tile_, position_);
-  const Domain::ChunkedMap *map = document ? document->getMap() : nullptr;
+      buildBrushMenuContext(ctx.document, ctx.history, current_tile_, position_);
+  const Domain::ChunkedMap *map = ctx.document ? ctx.document->getMap() : nullptr;
+  const auto *client_data = ctx.document ? ctx.document->getClientData() : nullptr;
   const uint32_t map_rev = map ? map->getRevision() : 0u;
-  const uint64_t map_epoch = document ? document->getMapMutationEpoch() : 0u;
+  const uint64_t map_epoch =
+      ctx.document ? ctx.document->getMapMutationEpoch() : 0u;
+  const auto *effective_registry =
+      brush_registry_ ? brush_registry_
+                      : ctx.brush_controller->getBrushRegistry();
   const uint64_t brush_epoch =
-      brush_registry_ ? brush_registry_->getMutationEpoch() : 0u;
+      effective_registry ? effective_registry->getMutationEpoch() : 0u;
   const auto sel_type_key = static_cast<uint8_t>(brush_context.selection_type);
 
   if (!candidates_cache_valid_ || candidates_cache_map_ != map ||
@@ -456,10 +522,11 @@ void MapContextMenu::renderBrushSelectionActions(
         cached_candidates_[i].clear();
         continue;
       }
-      const auto *preferredItem =
+      const auto *preferred_item =
           getPreferredBrushItem(option.mode, brush_context);
-      cached_candidates_[i] =
-          get_brush_candidates_callback_(position_, preferredItem, option.mode);
+      cached_candidates_[i] = resolveCandidateGroup(
+          *ctx.brush_controller, *current_tile_, client_data, preferred_item,
+          option.mode);
     }
     candidates_cache_map_ = map;
     candidates_cache_pos_ = position_;
@@ -479,19 +546,18 @@ void MapContextMenu::renderBrushSelectionActions(
       continue;
     }
 
-    if (group.size() == 1) {
-      const auto &onlyCand = group.candidates.front();
+    if (group.size() == 1u) {
+      const auto &only_cand = group.candidates.front();
       const auto icon = resolveCandidateVisualIcon(
-          onlyCand, option.mode, option.icon, document, sprite_manager_,
+          only_cand, option.mode, option.icon, ctx.document, sprite_manager_,
           icon_texture_cache_, technical_items_);
       if (Utils::menuItemWithIcon(option.label, icon)) {
-        showSelectedBrushToast(
-            notification_sink_,
-            select_brush_candidate_callback_(onlyCand.selection));
+        out_action = ContextActions::SelectBrushCandidateAction{
+            .selection = only_cand.selection};
       }
     } else {
       renderBrushCandidateSubmenu(option.label, option.icon, option.mode, group,
-                                  document);
+                                  ctx.document, out_action);
     }
   }
 }

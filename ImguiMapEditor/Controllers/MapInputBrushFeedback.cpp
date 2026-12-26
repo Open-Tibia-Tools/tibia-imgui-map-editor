@@ -99,7 +99,7 @@ bool MapInputController::applySingleBrushClick(
 
 void MapInputController::onLeftDragStart(const Domain::Position &pos, int mods,
                                          Core::IMapDocumentView *document) {
-  if (!document) {
+  if (isTeleportPicking() || !document) {
     return;
   }
 

@@ -40,6 +40,7 @@ void ImportMapController::processResult(const Context &ctx) {
 
   if (merge_result.success) {
     if (merge_result.tiles_merged > 0) {
+      import_session->invalidateUniquenessIndex();
       showSuccess(
           std::format("Imported {} tiles", merge_result.tiles_merged));
       if (ctx.rendering_manager && import_session) {

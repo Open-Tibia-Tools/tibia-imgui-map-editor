@@ -16,11 +16,16 @@ class GlfwWindow;
 
 namespace Services {
 struct AppSettings;
+class ClipboardService;
 class ConfigService;
 class SettingsRegistry;
 class TechnicalItemRegistry;
 struct ViewSettings;
 } // namespace Services
+
+namespace Core {
+class ICanvasModeService;
+} // namespace Core
 
 namespace Controllers {
 class SearchController;
@@ -93,10 +98,12 @@ public:
 
     // Services
     Services::AppSettings *app_settings = nullptr;
+    Services::ClipboardService *clipboard = nullptr;
     Services::ConfigService *config = nullptr;
     Services::SettingsRegistry *settings_registry = nullptr;
     Services::ViewSettings *view_settings = nullptr;
     const Services::TechnicalItemRegistry *technical_items = nullptr;
+    Core::ICanvasModeService *mode_coordinator = nullptr;
 
     // Rendering
     Rendering::RenderingManager *rendering_manager = nullptr;

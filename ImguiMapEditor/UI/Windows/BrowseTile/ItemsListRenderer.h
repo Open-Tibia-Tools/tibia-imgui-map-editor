@@ -1,105 +1,113 @@
 #pragma once
+
 #include "Domain/Position.h"
-#include <imgui.h>
-#include <string>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace MapEditor {
 
+namespace Brushes {
+class BrushRegistry;
+} // namespace Brushes
+
 namespace Domain {
-class Tile;
 class ChunkedMap;
 class Item;
 class ItemDefinition;
 using ItemType = ItemDefinition;
+class Tile;
 } // namespace Domain
 
 namespace Services {
 class ClientDataService;
 class SpriteManager;
 class TechnicalItemRegistry;
-}
+} // namespace Services
 
-namespace Core {
-class IMapDocumentView;
-class ISessionHistoryView;
-}
+namespace UI::BrowseTile {
 
-namespace UI {
-namespace BrowseTile {
+enum class ItemListActionKind : uint8_t {
+  None = 0,
+  SelectItem,
+  OpenProperties,
+  MoveUp,
+  MoveDown,
+  SwapItems,
+  RotateItem,
+  SwitchDoor,
+  SelectRaw,
+  DeleteSelected,
+  DeleteItem,
+};
 
-/**
- * Actions that can be requested from the toolbar.
- * ItemsListRenderer only handles item-related actions internally.
- * Spawn/Creature deletion is delegated to the parent window.
- */
-enum class ToolbarAction { None, DeleteSpawn, DeleteCreature, SelectRaw, SwitchDoor };
+struct ItemListAction {
+  ItemListActionKind kind = ItemListActionKind::None;
+  uint64_t instance_id = 0;
+  size_t stack_index = 0;
+  size_t target_stack_index = 0;
+  bool is_ground = false;
+  uint16_t server_id = 0;
+
+  [[nodiscard]] bool hasAction() const noexcept {
+    return kind != ItemListActionKind::None;
+  }
+};
 
 struct ToolbarFlags {
-  bool can_select_raw = false;
+  bool can_open_properties = false;
+  bool can_move_up = false;
+  bool can_move_down = false;
+  bool can_rotate = false;
   bool can_switch_door = false;
   bool door_is_open = false;
+  bool can_select_raw = false;
+  bool can_delete = false;
+  bool spawn_selected = false;
+  bool creature_selected = false;
+};
+
+struct ItemsListContext {
+  const Domain::ChunkedMap *map = nullptr;
+  const Domain::Tile *tile = nullptr;
+  Domain::Position tile_pos{};
+  uint64_t selected_item_instance_id = 0;
+  Services::ClientDataService *client_data = nullptr;
+  Services::SpriteManager *sprite_manager = nullptr;
+  const Services::TechnicalItemRegistry *technical_items = nullptr;
+  const Brushes::BrushRegistry *brushes = nullptr;
+  bool has_session = false;
+  bool can_open_properties = false;
+  bool can_select_raw = false;
 };
 
 class ItemsListRenderer {
 public:
-  ItemsListRenderer(Domain::ChunkedMap *map,
-                    Services::SpriteManager *spriteManager,
-                    Core::IMapDocumentView *document,
-                    Core::ISessionHistoryView *history);
+  ItemsListRenderer() = default;
 
-  void setContext(Domain::ChunkedMap *map,
-                  Services::SpriteManager *spriteManager,
-                  Core::IMapDocumentView *document,
-                  Core::ISessionHistoryView *history);
-  void setTechnicalItemContext(
-      const Services::ClientDataService *clientData,
-      const Services::TechnicalItemRegistry *techItems);
+  [[nodiscard]] ItemListActionKind renderToolbar(const ToolbarFlags &flags) const;
 
-  void render(const Domain::Tile *current_tile,
-              const Domain::Position &current_pos, int &selected_index,
-              bool &spawn_selected, bool &creature_selected);
+  [[nodiscard]] ItemListAction renderList(const ItemsListContext &ctx);
 
-  /**
-   * Renders the toolbar and returns any action that needs parent handling.
-   * Item deletion is handled internally; spawn/creature deletion is delegated.
-   */
-  ToolbarAction renderToolbar(const Domain::Tile *current_tile,
-                              const Domain::Position &current_pos,
-                              int &selected_index, bool spawn_selected,
-                              bool creature_selected,
-                              ToolbarFlags flags = {});
-
-  // Call this from the parent window context (after EndChild of list) to check
-  // if item was dragged out of the window
-  void checkDragOutDeletion(const Domain::Tile *current_tile,
-                            const Domain::Position &current_pos,
-                            int &selected_index);
+  // Must be called in the parent BrowseTileWindow context (after EndChild) to
+  // detect dragging an item outside the panel bounds.
+  [[nodiscard]] ItemListAction
+  checkDragOutDeletion(const Domain::Tile *current_tile) const;
 
 private:
-  Domain::ChunkedMap *map_ = nullptr;
-  Services::SpriteManager *sprite_manager_ = nullptr;
-  Core::IMapDocumentView *document_ = nullptr;
-  Core::ISessionHistoryView *history_ = nullptr;
-  const Services::ClientDataService *client_data_ = nullptr;
-  const Services::TechnicalItemRegistry *technical_items_ = nullptr;
+  struct RowEntry {
+    const Domain::Item *item = nullptr;
+    uint64_t instance_id = 0;
+    size_t stack_index = 0;
+    bool is_ground = false;
+  };
 
-  // Helper to deduplicate rendering logic for ground and stacked items
-  void renderItemRow(const Domain::Item *item, const Domain::ItemType *type,
-                     int display_index, bool is_ground,
-                     const Domain::Position &current_pos, int &selected_index,
-                     bool &spawn_selected, bool &creature_selected);
+  void rebuildRows(const Domain::Tile *tile);
+  void renderItemRow(const RowEntry &row, size_t stacked_count,
+                     const ItemsListContext &ctx, ItemListAction &out_action);
 
-  void handleItemDragDrop(int source_index, int display_index,
-                          const Domain::Position &current_pos,
-                          int &selected_index);
-  void handleDelete(int source_index, const Domain::Tile *current_tile,
-                    const Domain::Position &current_pos, int &selected_index);
-  void swapItems(const Domain::Position &pos, int src_idx, int dst_idx);
-  void moveItem(const Domain::Position &pos, int src_idx, int dst_idx,
-                int &selected_index);
+  std::vector<RowEntry> rows_;
 };
 
-} // namespace BrowseTile
-} // namespace UI
+} // namespace UI::BrowseTile
 } // namespace MapEditor

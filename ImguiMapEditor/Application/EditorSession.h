@@ -9,6 +9,7 @@
 #include "Rendering/Frame/RenderingManager.h" // For SessionID
 #include "Rendering/Selection/SelectionDataProviderAdapter.h"
 #include "Services/Preview/PreviewService.h"
+#include "Services/Properties/PropertyUniquenessIndex.h"
 #include "Services/Search/SearchResultLiveTracker.h"
 #include "Services/Selection/SelectionService.h"
 #include <cstddef>
@@ -238,6 +239,19 @@ public:
     return preview_service_;
   }
 
+  // BE-1: Per-session incremental map-wide Unique ID collision index
+  [[nodiscard]] Services::Properties::PropertyUniquenessIndex &
+  getUniquenessIndex() noexcept {
+    return uniqueness_index_;
+  }
+  [[nodiscard]] const Services::Properties::PropertyUniquenessIndex &
+  getUniquenessIndex() const noexcept {
+    return uniqueness_index_;
+  }
+  void updateUniquenessIndexForTiles(
+      std::span<const Domain::Position> positions);
+  void invalidateUniquenessIndex() noexcept { uniqueness_index_.invalidate(); }
+
 private:
   std::unique_ptr<Domain::MapInstance> document_;
   std::unique_ptr<Services::Selection::SelectionService> selection_service_;
@@ -265,6 +279,9 @@ private:
 
   // Preview service
   Services::Preview::PreviewService preview_service_;
+
+  // BE-1: Incremental Unique ID index (lazy-built, updated per mutated tile)
+  Services::Properties::PropertyUniquenessIndex uniqueness_index_;
 
   // Selection adapter for rendering (wraps SelectionService to ISelectionDataProvider)
   mutable Rendering::SelectionDataProviderAdapter selection_adapter_;

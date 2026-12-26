@@ -104,9 +104,9 @@
       inputController.setModeCoordinator(&contextMode);
 
       bool itemPropertiesOpenedWithBrush = false;
-      inputController.setOpenItemPropertiesCallback(
-          [&itemPropertiesOpenedWithBrush](MapEditor::Domain::Item *,
-                                           const MapEditor::Domain::Position &) {
+      inputController.setOpenPropertyTargetCallback(
+          [&itemPropertiesOpenedWithBrush](
+              const MapEditor::Services::Properties::PropertyTarget &) {
             itemPropertiesOpenedWithBrush = true;
           });
       inputController.onDoubleClick(contextPos, {0.0f, 0.0f},

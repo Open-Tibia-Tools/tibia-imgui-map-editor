@@ -157,12 +157,21 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
     constexpr int kPrimaryMods = GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER;
     const int primary_mods = mods & kPrimaryMods;
 
+    const bool picking_teleport =
+        teleport_pick_hooks_.is_picking && teleport_pick_hooks_.is_picking();
+
     if (ImGui::GetCurrentContext() != nullptr) {
         const ImGuiIO& io = ImGui::GetIO();
 
+        const bool teleport_nav_key =
+            picking_teleport &&
+            (key == GLFW_KEY_ESCAPE || key == GLFW_KEY_PAGE_UP ||
+             key == GLFW_KEY_PAGE_DOWN);
+
         // Block all editor hotkeys while typing in text inputs, interacting with
         // an active widget, or when any modal dialog / popup / menu is open.
-        if (io.WantTextInput || io.WantCaptureKeyboard ||
+        if (io.WantTextInput ||
+            (io.WantCaptureKeyboard && !teleport_nav_key) ||
             ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
             return;
         }
@@ -175,6 +184,7 @@ void HotkeyController::processKey(int key, int mods, bool editor_active, bool is
         const bool has_search_pulse =
             active_session && active_session->getSearchPulseTarget().active;
         const bool cancel_special_mode =
+            teleport_nav_key ||
             ((key == GLFW_KEY_ESCAPE) &&
              ((mode_coordinator_ && mode_coordinator_->hasCancelableOverride()) ||
               has_search_pulse)) ||
@@ -300,6 +310,10 @@ void HotkeyController::handleAction(const std::string& action) {
     }
     if (handleViewAndOverlayAction(action, view_settings_, selection_settings_,
                                    map_panel_, ingame_box_)) {
+        if (action == Domain::Actions::SHOW_BROWSE_TILE &&
+            view_settings_.show_browse_tile && on_focus_browse_tile_) {
+            on_focus_browse_tile_();
+        }
         return;
     }
 
@@ -342,9 +356,15 @@ void HotkeyController::handleAction(const std::string& action) {
         if (on_save_) on_save_();
     }
     // Selection: Escape clears 1 layer per press:
-    // ActiveGesture -> Paste -> TownTemplePick -> MagicWandToggle -> Selection
-    // -> Bucket -> SearchPulse.
+    // TeleportPick -> ActiveGesture -> Paste -> TownTemplePick -> MagicWandToggle
+    // -> Selection -> Bucket -> SearchPulse.
     else if (action == DESELECT) {
+        if (teleport_pick_hooks_.is_picking && teleport_pick_hooks_.is_picking()) {
+            if (teleport_pick_hooks_.cancel) {
+                teleport_pick_hooks_.cancel();
+            }
+            return;
+        }
         const bool has_active_gesture =
             map_panel_ && map_panel_->hasActiveInteraction();
         bool handled = false;

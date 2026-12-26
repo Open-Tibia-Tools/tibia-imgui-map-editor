@@ -204,6 +204,7 @@ void CleanupController::processResult(const Context &ctx) {
       session->getSelectionService().clear();
     }
     session->reconcileTrackedSearchResults();
+    session->invalidateUniquenessIndex();
     if (ctx.rendering_manager) {
       if (auto *state =
               ctx.rendering_manager->getRenderState(session->getID())) {
