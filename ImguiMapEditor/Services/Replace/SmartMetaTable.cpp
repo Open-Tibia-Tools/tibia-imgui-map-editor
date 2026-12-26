@@ -41,6 +41,7 @@ enum class SmartStructuralBit : uint32_t {
     HasLight        = 1u << 20u,
     IsAnimated      = 1u << 21u,
     Decays          = 1u << 22u,
+    FullTile        = 1u << 23u,
 };
 
 [[nodiscard]] constexpr bool hasStructuralBit(uint32_t bits,
@@ -175,6 +176,7 @@ void tokenizeAsciiName(std::string_view name,
            def.frames > 1u && def.has_animation_data);
     setBit(SmartStructuralBit::Decays,
            def.decays() || def.decayDuration > 0u || def.decayTo > 0u);
+    setBit(SmartStructuralBit::FullTile, def.hasFlag(ItemFlag::FullTile));
     return bits;
 }
 
@@ -320,11 +322,11 @@ double computeSmartAttributeSimilarity(const SmartMetaEntry& src,
 
     // 1. Multi-tile footprint & core physical interaction flags (always active)
     if (src.tile_width == tgt.tile_width && src.tile_height == tgt.tile_height) {
-        addSignal(2.0, 1.0);
+        addSignal(1.0, 1.0);
     } else {
         const bool src_multi = src.tile_width > 1u || src.tile_height > 1u;
         const bool tgt_multi = tgt.tile_width > 1u || tgt.tile_height > 1u;
-        addSignal(2.0, (src_multi && tgt_multi) ? 0.4 : 0.0);
+        addSignal(1.0, (src_multi && tgt_multi) ? 0.6 : 0.3);
     }
     addCoreFlag(SmartStructuralBit::IsBlocking, 1.0);
     addCoreFlag(SmartStructuralBit::BlockProjectile, 0.75);
@@ -350,6 +352,7 @@ double computeSmartAttributeSimilarity(const SmartMetaEntry& src,
     addCondFlag(SmartStructuralBit::IsFloorChange, 2.5);
     addCondFlag(SmartStructuralBit::IsHangable, 2.0);
     addCondFlag(SmartStructuralBit::IsStackable, 1.5);
+    addCondFlag(SmartStructuralBit::FullTile, 1.5);
 
     if (src.group != 0u || tgt.group != 0u) {
         addSignal(2.0, src.group == tgt.group ? 1.0 : 0.0);

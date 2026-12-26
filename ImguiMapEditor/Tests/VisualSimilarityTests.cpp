@@ -10,6 +10,7 @@
 #include "IO/ISpriteSource.h"
 #include "IO/VisualIndexCacheCodec.h"
 #include "Services/Replace/SemanticFlagTable.h"
+#include "Services/Replace/SmartMetaTable.h"
 #include "Services/Replace/VisualFeatureExtractor.h"
 #include "Services/Replace/VisualSimilarityService.h"
 #include "Tests/TestTempDir.h"
@@ -63,7 +64,6 @@ public:
         state_->sprites[id] = std::move(sprite);
         state_->max_id = std::max(state_->max_id, id);
     }
-
     uint32_t getSpriteCount() const override { return state_->max_id; }
     uint32_t getSignature() const override { return 0x12345678u; }
     bool isTransparent() const override { return true; }
@@ -98,13 +98,12 @@ private:
 IO::DecodedSprite makeSprite(uint16_t w, uint16_t h,
                              const std::function<std::array<uint8_t, 4>(int, int)>& fn) {
     IO::DecodedSprite s{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0u)};
-    for (int y = 0; y < h; ++y) {
+    for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const auto px = fn(x, y);
             const size_t off = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
             for (size_t c = 0u; c < 4u; ++c) s.rgba_data[off + c] = px[c];
         }
-    }
     return s;
 }
 
@@ -121,9 +120,7 @@ IO::DecodedSprite makeMaskedSprite(uint16_t w, uint16_t h, std::array<uint8_t, 4
 
 Domain::ItemType makeItem(uint16_t id, uint32_t sprite_id, uint8_t w = 1u, uint8_t h = 1u) {
     Domain::ItemType item;
-    item.server_id = item.client_id = id;
-    item.width = w;
-    item.height = h;
+    item.server_id = item.client_id = id; item.width = w; item.height = h;
     item.sprite_ids.assign(static_cast<size_t>(w) * h, sprite_id);
     return item;
 }
@@ -134,9 +131,7 @@ bool containsId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
 }
 
 float scoreForId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
-    for (const auto& m : matches) {
-        if (m.item_id == id) return m.score;
-    }
+    for (const auto& m : matches) if (m.item_id == id) return m.score;
     return -1.0f;
 }
 
@@ -366,7 +361,8 @@ void testP08OklabHybridProfilesAndClassicParity() {
 
     const auto bal_grass = svc.findSimilar(ctx, {.item_id = 301u, .profile = SimilarityProfile::Balanced, .min_score = 0.0});
     require(!bal_grass.empty() && bal_grass.front().item_id == 302u &&
-                scoreForId(bal_grass, 302u) > 0.85f && scoreForId(bal_grass, 303u) < 0.50f,
+                scoreForId(bal_grass, 302u) > 0.85f && scoreForId(bal_grass, 303u) < 0.55f &&
+                scoreForId(bal_grass, 302u) > scoreForId(bal_grass, 303u) + 0.35f,
             "Balanced: green grass must outscore red lava decisively");
 
     const auto col_grass = svc.findSimilar(ctx, {.item_id = 301u, .profile = SimilarityProfile::ColorPalette, .min_score = 0.0});
@@ -427,6 +423,14 @@ void testOklabHybridSmartRankingRegressions() {
     sprites->setSprite(17u, makeSolidSprite(230u, 35u, 25u, 255u));
     sprites->setSprite(18u, makeMaskedSprite(32u, 32u, {130u, 130u, 134u, 255u},
         [](int x, int y) { return !(x == 0 && y == 0); }));
+    auto treePx = [](int x, int y) -> std::array<uint8_t, 4> {
+        if (x >= 2 && x < 22 && y >= 2 && y < 20) return {40u, 145u, 45u, 255u};
+        if (x >= 9 && x < 14 && y >= 20 && y < 31) return {120u, 75u, 35u, 255u};
+        return {0u, 0u, 0u, 0u};
+    };
+    sprites->setSprite(19u, makeSprite(32u, 32u, treePx));
+    sprites->setSprite(20u, makeSprite(32u, 32u, [&](int x, int y) { return treePx((x + 32) / 2, y); }));
+    sprites->setSprite(21u, makeSprite(32u, 32u, [&](int x, int y) { return treePx(x / 2, y); }));
 
     const auto kPickMove = Domain::ItemFlag::Pickupable | Domain::ItemFlag::Moveable;
     auto makePillar = [](uint16_t id, uint32_t bot, uint32_t top, std::string name) {
@@ -455,18 +459,20 @@ void testOklabHybridSmartRankingRegressions() {
     armor.name = "chest armor"; armor.group = Domain::ItemGroup::Armor; armor.armor = 12;
     armor.slot_position = Domain::SlotPosition::Armor; armor.flags = kPickMove;
 
-    auto grass = makeItem(630u, 15u); grass.name = "grass"; grass.group = Domain::ItemGroup::Ground; grass.speed = 150u;
-    auto thick = makeItem(631u, 16u); thick.name = "thick grass"; thick.group = Domain::ItemGroup::Ground; thick.speed = 160u;
+    auto grass = makeItem(630u, 15u); grass.name = "grass"; grass.group = Domain::ItemGroup::Ground; grass.speed = 150u; grass.flags = Domain::ItemFlag::FullTile;
+    auto thick = makeItem(631u, 16u); thick.name = "thick grass"; thick.group = Domain::ItemGroup::Ground; thick.speed = 160u; thick.flags = Domain::ItemFlag::FullTile;
     auto lava = makeItem(632u, 17u); lava.name = "lava"; lava.group = Domain::ItemGroup::Ground; lava.light_level = 6u; lava.flags = Domain::ItemFlag::Unpassable;
     auto wall_full = makeItem(633u, 12u); wall_full.name = "stone wall";
     auto wall_corner = makeItem(634u, 18u); wall_corner.name = "stone wall";
+    auto tree1x1 = makeItem(640u, 19u, 1u, 1u); tree1x1.name = "pine tree"; tree1x1.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
+    auto tree2x1 = makeItem(641u, 20u, 2u, 1u); tree2x1.sprite_ids = {20u, 21u}; tree2x1.name = "old pine tree"; tree2x1.flags = tree1x1.flags;
 
     Domain::ItemDefinitionStore store;
     store.setItems({makePillar(601u, 1u, 2u, "stone pillar"), makePillar(602u, 3u, 4u, "cracked stone pillar"),
                     makePillar(603u, 5u, 6u, "marble pillar"), makePillar(604u, 7u, 8u, "wooden pillar"),
                     torch, rock, floor, makeSword(610u, "magic sword", 48, true), makeSword(611u, "fire sword", 35, true),
                     makeSword(612u, "bright blade", 36, true), makeSword(613u, "decorative emblem", 0, false),
-                    box, crate, armor, grass, thick, lava, wall_full, wall_corner});
+                    box, crate, armor, grass, thick, lava, wall_full, wall_corner, tree1x1, tree2x1});
 
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
@@ -474,23 +480,46 @@ void testOklabHybridSmartRankingRegressions() {
     svc.indexAll(ctx);
 
     const auto pil = svc.findSimilar(ctx, {.item_id = 601u, .profile = SimilarityProfile::Balanced});
-    require(pil.size() == 3u && pil[0].item_id == 602u && pil[1].item_id == 603u && pil[2].item_id == 604u &&
+    require(pil.size() == 4u && pil[0].item_id == 602u && pil[1].item_id == 603u &&
+                pil[2].item_id == 604u && pil[3].item_id == 605u &&
                 pil[0].score > pil[1].score && pil[1].score > pil[2].score &&
-                !containsId(pil, 605u) && !containsId(pil, 606u) && !containsId(pil, 607u),
-            "Pillar: cracked stone > marble > wooden pillar; crystal torch, rock & opaque floor dropped");
+                pil[2].score > pil[3].score && !containsId(pil, 606u) && !containsId(pil, 607u),
+            "Pillar: cracked stone > marble > wooden > crystal torch; rock (<0.55) & opaque floor (0.0) dropped");
+    const auto pil_all = svc.findSimilar(ctx, {.item_id = 601u, .profile = SimilarityProfile::Balanced, .min_score = 0.0});
+    require(scoreForId(pil_all, 606u) < 0.55f && !containsId(pil_all, 607u),
+            "Pillar: rock blob must score < 0.55 and opaque floor must score 0.0");
+    const auto tr = svc.findSimilar(ctx, {.item_id = 640u, .filter_mode = SuggestionFilterMode::None,
+                                          .profile = SimilarityProfile::Balanced});
+    require(containsId(tr, 641u) && scoreForId(tr, 641u) > 0.90f,
+            "1x1 tree vs 2x1 tree must pass cleanly and score high under Smart (75% Shape)");
     const auto sw = svc.findSimilar(ctx, {.item_id = 610u, .profile = SimilarityProfile::Balanced});
     require(scoreForId(sw, 611u) > scoreForId(sw, 612u) && scoreForId(sw, 612u) > scoreForId(sw, 613u),
             "Sword: fire sword & bright blade must outrank same-shape non-weapon decoration");
     const auto cnt = svc.findSimilar(ctx, {.item_id = 620u, .profile = SimilarityProfile::Balanced});
-    require(scoreForId(cnt, 621u) > scoreForId(cnt, 622u) + 0.08f,
-            "Container: crate must decisively outrank visually similar chest armor");
+    require(scoreForId(cnt, 621u) > scoreForId(cnt, 622u) + 0.03f,
+            "Container: crate must outrank visually identical chest armor");
     const auto gr = svc.findSimilar(ctx, {.item_id = 630u, .profile = SimilarityProfile::Balanced});
     require(!gr.empty() && gr.front().item_id == 631u && !containsId(gr, 632u),
             "Opaque ground: green thick grass must rank #1 and exclude red lava");
     const auto wl = svc.findSimilar(ctx, {.item_id = 633u, .profile = SimilarityProfile::Balanced});
     require(containsId(wl, 634u) && scoreForId(wl, 634u) > 0.90f && !containsId(wl, 601u),
             "Quasi-opaque: 1-px alpha corner wall must match opaque wall and exclude transparent pillars");
-    std::cout << "[PASS] OKLab Hybrid smart-ranking (pillar, sword, container, opaque ground/wall)\n";
+    Domain::ItemDefinitionStore meta_store;
+    auto ft_a = makeItem(700u, 1u); ft_a.flags = Domain::ItemFlag::FullTile;
+    auto ft_b = makeItem(701u, 1u); ft_b.flags = Domain::ItemFlag::FullTile;
+    auto ft_no = makeItem(702u, 1u);
+    meta_store.setItems({ft_a, ft_b, ft_no, makeItem(703u, 1u, 2u, 1u), makeItem(704u, 1u, 2u, 2u)});
+    SemanticFlagTable flags_tbl; flags_tbl.ensureBuilt(&meta_store, nullptr, 1u, 1u);
+    SmartMetaTable meta_tbl; meta_tbl.ensureBuilt(&meta_store, flags_tbl, nullptr, 1u, 1u);
+    const auto* m_ft_a = meta_tbl.find(700u); const auto* m_ft_b = meta_tbl.find(701u);
+    const auto* m_ft_no = meta_tbl.find(702u); const auto* m_2x1 = meta_tbl.find(703u); const auto* m_2x2 = meta_tbl.find(704u);
+    require(m_ft_a && m_ft_b && m_ft_no && m_2x1 && m_2x2 &&
+                std::abs(computeSmartAttributeSimilarity(*m_ft_a, *m_ft_b) - 1.0) < 1e-9 &&
+                computeSmartAttributeSimilarity(*m_ft_a, *m_ft_no) < 0.90 &&
+                computeSmartAttributeSimilarity(*m_2x1, *m_2x2) > computeSmartAttributeSimilarity(*m_ft_no, *m_2x1) &&
+                computeSmartAttributeSimilarity(*m_ft_no, *m_2x1) > 0.85,
+            "SmartMetaTable must softly score FullTile in isolation and gently score 1x1 vs multi-tile");
+    std::cout << "[PASS] OKLab Hybrid smart-ranking (pillar, 1x1/2x1 tree, sword, container, opaque ground/wall)\n";
 }
 
 void testCacheQ8EpochQ3AndIncrementalStepping() {
@@ -501,26 +530,17 @@ void testCacheQ8EpochQ3AndIncrementalStepping() {
     std::vector<Domain::ItemType> items;
     for (uint16_t id = 400u; id < 425u; ++id) items.push_back(makeItem(id, 1u));
     store.setItems(std::move(items));
-
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
-    VisualSimilarityService sync_svc;
-    sync_svc.indexAll(ctx);
-
+    VisualSimilarityService sync_svc; sync_svc.indexAll(ctx);
     VisualSimilarityService step_svc;
     size_t steps = 0u;
-    while (step_svc.stepIndexingCount(ctx, 4u)) {
-        ++steps;
-        require(!step_svc.isIndexed(ctx), "Not indexed while stepping");
-    }
-    require(steps >= 5u && step_svc.isIndexed(ctx) &&
-                step_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
+    while (step_svc.stepIndexingCount(ctx, 4u)) { ++steps; require(!step_svc.isIndexed(ctx), "Not indexed while stepping"); }
+    require(steps >= 5u && step_svc.isIndexed(ctx) && step_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
             "stepIndexingCount must produce exact same index as indexAll");
-
     VisualSimilarityService budget_svc;
     while (budget_svc.stepIndexing(ctx, std::chrono::microseconds{0})) {}
-    require(budget_svc.getIndexedEntries() == sync_svc.getIndexedEntries(),
-            "stepIndexing(0us) must match indexAll");
+    require(budget_svc.getIndexedEntries() == sync_svc.getIndexedEntries(), "stepIndexing(0us) must match indexAll");
 
     const auto top3 = sync_svc.findSimilar(ctx, {.item_id = 400u, .max_results = 3u});
     require(top3.size() == 3u && top3[0].item_id == 401u && top3[1].item_id == 402u && top3[2].item_id == 403u,

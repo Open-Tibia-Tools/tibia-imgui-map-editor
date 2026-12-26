@@ -2,6 +2,7 @@
 
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/UIUtils.h"
 
 #include <algorithm>
 #include <array>
@@ -17,12 +18,20 @@ namespace SC = SemanticColors;
 using Domain::Replace::SimilarityProfile;
 using Domain::Replace::SuggestionFilterMode;
 
-constexpr std::array<std::pair<SimilarityProfile, const char *>, 3>
-    kOklabProfiles{{
-        {SimilarityProfile::Balanced, "Balanced"},
-        {SimilarityProfile::ColorPalette, "Color Palette"},
-        {SimilarityProfile::ShapeOnly, "Shape Only"},
-    }};
+struct OklabProfileOption {
+  SimilarityProfile profile;
+  const char *label;
+  const char *tooltip;
+};
+
+constexpr std::array<OklabProfileOption, 3> kOklabProfiles{{
+    {SimilarityProfile::Balanced, "Smart (75% Shape)",
+     "75% silhouette + 10% color + 5% structure + 6% attributes + 4% name"},
+    {SimilarityProfile::ColorPalette, "Color Palette",
+     "55% color + 25% silhouette + 6% structure + 9% attributes + 5% name"},
+    {SimilarityProfile::ShapeOnly, "Shape Only",
+     "80% silhouette + 14% structure + 6% attributes"},
+}};
 
 constexpr std::array<std::pair<SuggestionFilterMode, const char *>, 3>
     kOklabFilters{{
@@ -32,12 +41,21 @@ constexpr std::array<std::pair<SuggestionFilterMode, const char *>, 3>
     }};
 
 [[nodiscard]] const char *profileLabel(SimilarityProfile p) noexcept {
-  for (const auto &[key, lbl] : kOklabProfiles) {
-    if (key == p) {
-      return lbl;
+  for (const auto &opt : kOklabProfiles) {
+    if (opt.profile == p) {
+      return opt.label;
     }
   }
-  return "Balanced";
+  return kOklabProfiles[0].label;
+}
+
+[[nodiscard]] const char *profileTooltip(SimilarityProfile p) noexcept {
+  for (const auto &opt : kOklabProfiles) {
+    if (opt.profile == p) {
+      return opt.tooltip;
+    }
+  }
+  return kOklabProfiles[0].tooltip;
 }
 
 [[nodiscard]] const char *filterLabel(SuggestionFilterMode m) noexcept {
@@ -135,13 +153,14 @@ void SmartSuggestionsPanel::renderOklabControls(
   if (ImGui::BeginCombo("##OklabProfileCombo", profileLabel(effective_profile))) {
     for (size_t i = 0u; i < kOklabProfiles.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
-      const auto [prof, lbl] = kOklabProfiles[i];
-      const bool selected = (effective_profile == prof);
-      if (ImGui::Selectable(lbl, selected)) {
+      const auto &opt = kOklabProfiles[i];
+      const bool selected = (effective_profile == opt.profile);
+      if (ImGui::Selectable(opt.label, selected)) {
         if (!selected) {
-          actions_out.push_back(ChangeOklabProfileAction{prof});
+          actions_out.push_back(ChangeOklabProfileAction{opt.profile});
         }
       }
+      Utils::SetTooltipOnHover(opt.tooltip);
       if (selected) {
         ImGui::SetItemDefaultFocus();
       }
@@ -149,6 +168,7 @@ void SmartSuggestionsPanel::renderOklabControls(
     }
     ImGui::EndCombo();
   }
+  Utils::SetTooltipOnHover(profileTooltip(effective_profile));
 
   ImGui::SameLine(0.0f, 8.0f);
   ImGui::TextColored(SC::MutedText(), "Filter:");

@@ -21,9 +21,7 @@ namespace {
 
 constexpr uint8_t kAlphaOpaqueThreshold = 10u;
 constexpr float kQuasiOpaqueFillRatio = 0.96f;
-constexpr double kBalancedTransparentDiceGate = 0.50;
-constexpr double kShapeOnlyTransparentDiceGate = 0.55;
-constexpr double kColorPaletteTransparentDiceGate = 0.35;
+constexpr double kColorPaletteTransparentDiceFloor = 0.25;
 constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
 
@@ -407,17 +405,17 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
             case Domain::Replace::SimilarityProfile::Balanced:
                 return std::clamp(
                     src_has_name
-                        ? (0.50 * s_color + 0.22 * s_struct + 0.16 * s_attr + 0.12 * s_name)
-                        : (0.56 * s_color + 0.26 * s_struct + 0.18 * s_attr),
+                        ? (0.45 * s_color + 0.35 * s_struct + 0.12 * s_attr + 0.08 * s_name)
+                        : (0.50 * s_color + 0.38 * s_struct + 0.12 * s_attr),
                     0.0, 1.0);
             case Domain::Replace::SimilarityProfile::ColorPalette:
                 return std::clamp(
                     src_has_name
-                        ? (0.74 * s_color + 0.10 * s_struct + 0.10 * s_attr + 0.06 * s_name)
-                        : (0.78 * s_color + 0.12 * s_struct + 0.10 * s_attr),
+                        ? (0.70 * s_color + 0.14 * s_struct + 0.10 * s_attr + 0.06 * s_name)
+                        : (0.74 * s_color + 0.16 * s_struct + 0.10 * s_attr),
                     0.0, 1.0);
             case Domain::Replace::SimilarityProfile::ShapeOnly:
-                return std::clamp(0.75 * s_struct + 0.15 * s_color + 0.10 * s_attr,
+                return std::clamp(0.78 * s_struct + 0.14 * s_color + 0.08 * s_attr,
                                   0.0, 1.0);
             case Domain::Replace::SimilarityProfile::ReduxClassic:
                 return 0.0;
@@ -427,62 +425,67 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
 
     switch (profile) {
         case Domain::Replace::SimilarityProfile::Balanced: {
-            const double dice_w = src_has_name ? 0.50 : 0.58;
-            const double non_dice_max = 1.0 - dice_w;
-            const double prune_dice = std::max(
-                kBalancedTransparentDiceGate,
-                (min_score - non_dice_max) / dice_w - 1e-9);
+            const double prune_dice =
+                std::max(0.0, (min_score - 0.25) / 0.75 - 1e-9);
             const double s_dice = computeFullResDice(src, tgt, prune_dice);
-            if (s_dice < kBalancedTransparentDiceGate) {
+            if (s_dice <= 0.0 || s_dice < prune_dice) {
                 return 0.0;
             }
             const double s_color = computeColorSimilarity(src, tgt);
+            const double s_struct = computeStructuralSimilarity(src, tgt);
             const double s_attr =
                 has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
             if (src_has_name) {
                 const double s_name = computeSmartNameSimilarity(*src_meta, *tgt_meta);
                 return std::clamp(
-                    0.50 * s_dice + 0.18 * s_color + 0.16 * s_attr + 0.16 * s_name,
+                    0.75 * s_dice + 0.10 * s_color + 0.05 * s_struct +
+                        0.06 * s_attr + 0.04 * s_name,
                     0.0, 1.0);
             }
-            return std::clamp(0.58 * s_dice + 0.22 * s_color + 0.20 * s_attr,
-                              0.0, 1.0);
+            return std::clamp(
+                0.75 * s_dice + 0.12 * s_color + 0.06 * s_struct + 0.07 * s_attr,
+                0.0, 1.0);
         }
         case Domain::Replace::SimilarityProfile::ShapeOnly: {
-            const double prune_dice = std::max(
-                kShapeOnlyTransparentDiceGate,
-                (min_score - 0.25) / 0.75 - 1e-9);
+            const double prune_dice =
+                std::max(0.0, (min_score - 0.20) / 0.80 - 1e-9);
             const double s_dice = computeFullResDice(src, tgt, prune_dice);
-            if (s_dice < kShapeOnlyTransparentDiceGate) {
+            if (s_dice <= 0.0 || s_dice < prune_dice) {
                 return 0.0;
             }
             const double s_struct = computeStructuralSimilarity(src, tgt);
             const double s_attr =
                 has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
-            return std::clamp(0.75 * s_dice + 0.15 * s_struct + 0.10 * s_attr,
+            return std::clamp(0.80 * s_dice + 0.14 * s_struct + 0.06 * s_attr,
                               0.0, 1.0);
         }
         case Domain::Replace::SimilarityProfile::ColorPalette: {
-            const double dice_w = src_has_name ? 0.20 : 0.22;
+            const double dice_w = src_has_name ? 0.25 : 0.26;
             const double non_dice_max = 1.0 - dice_w;
-            const double prune_dice = std::max(
-                kColorPaletteTransparentDiceGate,
-                (min_score - non_dice_max) / dice_w - 1e-9);
+            const double lossless_prune =
+                (min_score > non_dice_max)
+                    ? ((min_score - non_dice_max) / dice_w - 1e-9)
+                    : 0.0;
+            const double prune_dice =
+                std::max(kColorPaletteTransparentDiceFloor, lossless_prune);
             const double s_dice = computeFullResDice(src, tgt, prune_dice);
-            if (s_dice < kColorPaletteTransparentDiceGate) {
+            if (s_dice < prune_dice) {
                 return 0.0;
             }
             const double s_color = computeColorSimilarity(src, tgt);
+            const double s_struct = computeStructuralSimilarity(src, tgt);
             const double s_attr =
                 has_meta ? computeSmartAttributeSimilarity(*src_meta, *tgt_meta) : 1.0;
             if (src_has_name) {
                 const double s_name = computeSmartNameSimilarity(*src_meta, *tgt_meta);
                 return std::clamp(
-                    0.60 * s_color + 0.20 * s_dice + 0.12 * s_attr + 0.08 * s_name,
+                    0.55 * s_color + 0.25 * s_dice + 0.06 * s_struct +
+                        0.09 * s_attr + 0.05 * s_name,
                     0.0, 1.0);
             }
-            return std::clamp(0.66 * s_color + 0.22 * s_dice + 0.12 * s_attr,
-                              0.0, 1.0);
+            return std::clamp(
+                0.58 * s_color + 0.26 * s_dice + 0.07 * s_struct + 0.09 * s_attr,
+                0.0, 1.0);
         }
         case Domain::Replace::SimilarityProfile::ReduxClassic:
             return 0.0;
