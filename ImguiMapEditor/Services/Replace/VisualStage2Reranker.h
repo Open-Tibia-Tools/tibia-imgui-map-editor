@@ -27,13 +27,24 @@ struct Stage1RichCandidate {
     uint8_t class_tier = 3u;
 };
 
+struct Stage2RerankResult {
+    std::vector<Domain::Replace::SimilarItemMatch> matches;
+    size_t primary_gate_count = 0u;
+};
+
 /**
  * Pure Stage-2 re-ranker over a Stage-1 pool (already sorted descending by
- * `s_stage1`). Partitions into Primary Gate (`s_stage1 >= max(0.35, gate * s_best)`,
- * cap `<= 96`, no forced minimum on rare items) and Tail, sorts each block
- * independently by `tuning.sort_mode`, and populates `SimilarItemMatch` with
- * monotonic badge scores and full breakdown fields.
+ * `s_stage1`). Partitions into Primary Gate
+ * (`s_stage1 >= max(min_score, gate * s_best)`, cap `<= 96`, at least 1 when
+ * non-empty) and Tail. Sorts ONLY Primary Gate by `tuning.sort_mode`; Tail
+ * stays strictly in `Best Match` (`s_stage1`) order so dragging `Re-Rank Gate`
+ * is strictly monotonic.
  */
+[[nodiscard]] Stage2RerankResult
+rerankStage1CandidatesWithStats(std::span<const Stage1RichCandidate> pool,
+                                const Domain::Replace::OklabTuningParams& tuning,
+                                size_t max_results);
+
 [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
 rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
                        const Domain::Replace::OklabTuningParams& tuning,

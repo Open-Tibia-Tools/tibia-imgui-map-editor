@@ -2,10 +2,14 @@
 
 #include "Domain/Replace/ReplaceTypes.h"
 
+#include <cstddef>
+
 namespace MapEditor::UI::Dialogs {
 
 struct OklabTuningDialogRenderContext {
   Domain::Replace::OklabTuningParams params{};
+  size_t last_rerank_gate_count = 0u;
+  size_t oklab_result_count = 0u;
 };
 
 struct OklabTuningDialogResult {
@@ -41,6 +45,8 @@ private:
   bool renderStage1Section(Domain::Replace::OklabTuningParams &params,
                            float label_col_w, float tag_col_w) const;
   bool renderStage2Section(Domain::Replace::OklabTuningParams &params,
+                           size_t last_rerank_gate_count,
+                           size_t oklab_result_count,
                            float label_col_w, float tag_col_w) const;
   bool renderLiveTestSection(Domain::Replace::OklabTuningParams &params,
                              float label_col_w) const;

@@ -669,6 +669,8 @@ void ReplaceController::refreshSuggestionsInternal(SessionState &s, const Replac
              .profile = SimilarityProfile::Balanced,
              .min_score = static_cast<double>(s.oklab_tuning.min_score),
              .oklab_tuning = s.oklab_tuning});
+  s.suggestions.last_rerank_gate_count =
+      visual_similarity_.getLastRerankGateCount();
   s.suggestions.source_item_id = id;
   s.suggestions.populated = true;
 }

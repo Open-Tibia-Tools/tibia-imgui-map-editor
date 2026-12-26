@@ -402,6 +402,7 @@ struct ReplaceDialogRenderContext {
   std::span<const Domain::Replace::SimilarItemMatch> suggestions_similar{};
   std::span<const Domain::Replace::SimilarItemMatch> suggestions_exact{};
   std::span<const Domain::Replace::SimilarItemMatch> oklab_hybrid_results{};
+  size_t last_rerank_gate_count = 0u;
   Domain::Replace::OklabTuningParams oklab_tuning{};
   bool oklab_tuning_open = false;
   Domain::Replace::VisualIndexingProgress indexing_progress{};

@@ -114,6 +114,11 @@ public:
         return stage1_compute_count_;
     }
 
+    // Count of top candidates inside the Primary Gate for the latest OKLab V2 query.
+    [[nodiscard]] size_t getLastRerankGateCount() const noexcept {
+        return last_rerank_gate_count_;
+    }
+
 private:
     struct BackgroundJobState;
 
@@ -202,6 +207,7 @@ private:
         stage1_pool_cache_;
 
     uint64_t stage1_compute_count_ = 0u;
+    size_t last_rerank_gate_count_ = 0u;
 
     // Synchronous incremental state
     std::vector<uint16_t> sync_work_ids_;

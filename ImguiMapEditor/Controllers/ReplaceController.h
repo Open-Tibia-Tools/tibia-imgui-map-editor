@@ -80,6 +80,7 @@ struct SmartSuggestionsCache {
   std::vector<Domain::Replace::SimilarItemMatch> classic_similar;
   std::vector<Domain::Replace::SimilarItemMatch> classic_exact;
   std::vector<Domain::Replace::SimilarItemMatch> oklab_hybrid;
+  size_t last_rerank_gate_count = 0u;
   bool populated = false;
 
   void clear() noexcept {
@@ -88,6 +89,7 @@ struct SmartSuggestionsCache {
     classic_similar.clear();
     classic_exact.clear();
     oklab_hybrid.clear();
+    last_rerank_gate_count = 0u;
     populated = false;
   }
 };

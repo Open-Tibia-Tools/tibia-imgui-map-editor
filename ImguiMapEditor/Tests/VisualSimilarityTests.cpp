@@ -14,25 +14,26 @@
 #include "Services/Replace/VisualFeatureExtractor.h"
 #include "Services/Replace/VisualShapeDescriptors.h"
 #include "Services/Replace/VisualSimilarityService.h"
+#include "Services/Replace/VisualStage2Reranker.h"
 #include "Services/Visual/SpriteVisualSignature.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/VisualSimilarityTestHelpers.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -41,121 +42,7 @@ namespace {
 using namespace MapEditor;
 using namespace MapEditor::Domain::Replace;
 using namespace MapEditor::Services::Replace;
-
-void require(bool cond, const std::string& msg) {
-    if (!cond) throw std::runtime_error(msg);
-}
-
-class MockSpriteSource final : public IO::ISpriteSource {
-public:
-    struct SharedState {
-        std::unordered_map<uint32_t, IO::DecodedSprite> sprites;
-        std::atomic<size_t> cached_calls{0u};
-        std::atomic<size_t> uncached_calls{0u};
-        std::atomic<size_t> thread_local_readers{0u};
-        uint64_t fingerprint = 0xA1B2C3D4E5F60708ULL;
-        uint32_t max_id = 0u;
-        std::chrono::microseconds decode_delay{0};
-    };
-
-    explicit MockSpriteSource(std::shared_ptr<SharedState> state = nullptr)
-        : state_(state ? std::move(state) : std::make_shared<SharedState>()) {}
-
-    SharedState& state() noexcept { return *state_; }
-    void setSprite(uint32_t id, IO::DecodedSprite sprite) {
-        state_->sprites[id] = std::move(sprite);
-        state_->max_id = std::max(state_->max_id, id);
-    }
-    uint32_t getSpriteCount() const override { return state_->max_id; }
-    uint32_t getSignature() const override { return 0x12345678u; }
-    bool isTransparent() const override { return true; }
-    uint64_t getContentFingerprint() const noexcept override { return state_->fingerprint; }
-    std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
-        const auto it = state_->sprites.find(id);
-        return it == state_->sprites.end() ? std::pair<uint16_t, uint16_t>{32u, 32u}
-                                           : std::pair<uint16_t, uint16_t>{it->second.width, it->second.height};
-    }
-    std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override {
-        state_->cached_calls.fetch_add(1u, std::memory_order_relaxed);
-        return fetch(id);
-    }
-    std::optional<IO::DecodedSprite> loadDecodedSpriteUncached(uint32_t id) override {
-        state_->uncached_calls.fetch_add(1u, std::memory_order_relaxed);
-        return fetch(id);
-    }
-    std::unique_ptr<IO::ISpriteSource> createThreadLocalReader() const override {
-        state_->thread_local_readers.fetch_add(1u, std::memory_order_relaxed);
-        return std::make_unique<MockSpriteSource>(state_);
-    }
-
-private:
-    std::optional<IO::DecodedSprite> fetch(uint32_t id) const {
-        if (state_->decode_delay.count() > 0) std::this_thread::sleep_for(state_->decode_delay);
-        const auto it = state_->sprites.find(id);
-        return it == state_->sprites.end() ? std::nullopt : std::optional<IO::DecodedSprite>(it->second);
-    }
-    std::shared_ptr<SharedState> state_;
-};
-
-IO::DecodedSprite makeSprite(uint16_t w, uint16_t h, const std::function<std::array<uint8_t, 4>(int, int)>& fn) {
-    IO::DecodedSprite s{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0u)};
-    for (int y = 0; y < h; ++y)
-        for (int x = 0; x < w; ++x) {
-            const auto px = fn(x, y);
-            const size_t off = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
-            for (size_t c = 0u; c < 4u; ++c) s.rgba_data[off + c] = px[c];
-        }
-    return s;
-}
-IO::DecodedSprite makeSolidSprite(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) {
-    return makeSprite(32u, 32u, [=](int, int) { return std::array<uint8_t, 4>{r, g, b, a}; });
-}
-IO::DecodedSprite makeMaskedSprite(uint16_t w, uint16_t h, std::array<uint8_t, 4> fg, const std::function<bool(int, int)>& pred) {
-    return makeSprite(w, h, [=](int x, int y) { return pred(x, y) ? fg : std::array<uint8_t, 4>{0u, 0u, 0u, 0u}; });
-}
-// Outlined symmetric armor silhouette (neck cutout, wide shoulders, tapered waist)
-IO::DecodedSprite makeArmorSprite(std::array<uint8_t, 3> fill_rgb, int x_margin = 4) {
-    auto inBody = [x_margin](int x, int y) {
-        if (y < 3 || y > 28 || x < x_margin || x > 31 - x_margin) return false;
-        if (y < 7 && x >= 13 && x <= 18) return false;           // neck cutout
-        if (y >= 16 && (x < x_margin + 3 || x > 28 - x_margin)) return false; // waist taper
-        return true;
-    };
-    return makeSprite(32u, 32u, [=](int x, int y) -> std::array<uint8_t, 4> {
-        if (!inBody(x, y)) return {0u, 0u, 0u, 0u};
-        const bool edge = !inBody(x - 1, y) || !inBody(x + 1, y) || !inBody(x, y - 1) || !inBody(x, y + 1);
-        if (edge) return {10u, 10u, 12u, 255u}; // dark pixel-art ink outline
-        return {fill_rgb[0], fill_rgb[1], fill_rgb[2], 255u};
-    });
-}
-// Asymmetric 2.5D isometric mossy boulder / rock (slanted corners, no dark ink outline)
-IO::DecodedSprite makeBoulderSprite(std::array<uint8_t, 3> rgb) {
-    return makeSprite(32u, 32u, [=](int x, int y) -> std::array<uint8_t, 4> {
-        const bool upper_right = (x >= 14 && x <= 29 && y >= 5 && y <= 24);
-        const bool lower_left  = (x >= 3 && x <= 21 && y >= 16 && y <= 30);
-        if (!(upper_right || lower_left)) return {0u, 0u, 0u, 0u};
-        const int n = ((x * 13 + y * 7) % 19) - 9;
-        return {static_cast<uint8_t>(std::clamp<int>(rgb[0] + n, 0, 255)),
-                static_cast<uint8_t>(std::clamp<int>(rgb[1] + n, 0, 255)),
-                static_cast<uint8_t>(std::clamp<int>(rgb[2] + n, 0, 255)), 255u};
-    });
-}
-Domain::ItemType makeItem(uint16_t id, uint32_t sprite_id, uint8_t w = 1u, uint8_t h = 1u) {
-    Domain::ItemType item; item.server_id = item.client_id = id; item.width = w; item.height = h;
-    item.sprite_ids.assign(static_cast<size_t>(w) * h, sprite_id);
-    return item;
-}
-bool containsId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
-    return std::any_of(matches.begin(), matches.end(), [id](const SimilarItemMatch& m) { return m.item_id == id; });
-}
-float scoreForId(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
-    for (const auto& m : matches) if (m.item_id == id) return m.score;
-    return -1.0f;
-}
-const SimilarItemMatch* findMatch(const std::vector<SimilarItemMatch>& matches, uint16_t id) {
-    for (const auto& m : matches) if (m.item_id == id) return &m;
-    return nullptr;
-}
+using namespace MapEditor::VisualSimilarityTestSupport;
 
 void testUncachedReadsAndClassicAHashAndDice() {
     auto sprites = std::make_shared<MockSpriteSource>();
@@ -628,6 +515,157 @@ void testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing() {
     std::cout << "[PASS] Cache V2 32x32 dedup, v1 auto-rebuild & background jthread indexing\n";
 }
 
+void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
+    auto sprites = std::make_shared<MockSpriteSource>();
+    const auto box_spr = makeMaskedSprite(32u, 32u, {145u, 102u, 58u, 255u},
+        [](int x, int y) { return x >= 4 && x < 28 && y >= 5 && y < 29; });
+    sprites->setSprite(1u, box_spr);                                   // Identical shape/color for container/fluid/corpse
+    sprites->setSprite(2u, makeArmorSprite({80u, 145u, 70u}, 3));      // Source armor & pixel-identical shield
+    sprites->setSprite(3u, makeArmorSprite({190u, 155u, 55u}, 4));     // Different-color/width real BodyArmor
+
+    const auto kPickMove = Domain::ItemFlag::Pickupable | Domain::ItemFlag::Moveable;
+    auto mkCont = [&](uint16_t id, std::string name, Domain::ItemFlag fl) {
+        auto it = makeItem(id, 1u); it.name = std::move(name);
+        it.group = Domain::ItemGroup::Container; it.item_type = Domain::ItemTypeEnum::Container;
+        it.flags = fl; return it;
+    };
+    // Bug 1: Storage containers vs Fluid containers (pickupable vial + static trough + Fluid+Container edge case)
+    auto w_chest = mkCont(901u, "wooden chest", Domain::ItemFlag::Unpassable);
+    auto w_crate = mkCont(902u, "wooden crate", Domain::ItemFlag::Unpassable);
+    auto c_bp = mkCont(903u, "backpack", kPickMove); c_bp.slot_position = Domain::SlotPosition::Backpack;
+    auto c_bag = mkCont(904u, "green bag", kPickMove); c_bag.slot_position = Domain::SlotPosition::Backpack;
+    auto vial = makeItem(905u, 1u); vial.name = "vial"; vial.group = Domain::ItemGroup::Fluid; vial.flags = kPickMove;
+    auto trough = makeItem(906u, 1u); trough.name = "trough"; trough.group = Domain::ItemGroup::Fluid;
+    trough.item_type = Domain::ItemTypeEnum::Container; trough.flags = Domain::ItemFlag::Moveable;
+    auto coin = makeItem(907u, 1u); coin.name = "gold coin"; coin.flags = kPickMove;
+    auto chair = makeItem(908u, 1u); chair.name = "wooden chair"; chair.flags = Domain::ItemFlag::Moveable;
+
+    // Bug 2: Corpses & decaying containers (corpse flag, decaying container without corpse flag, static "dead human", non-corpse "dead tree")
+    auto dead_orc = mkCont(910u, "dead orc", Domain::ItemFlag::Corpse | Domain::ItemFlag::Decays);
+    auto decay_cont = mkCont(911u, "elemental ashes", Domain::ItemFlag::None); decay_cont.decayTo = 912u; decay_cont.decayDuration = 600u;
+    auto dead_human = mkCont(912u, "dead human", Domain::ItemFlag::None);
+    auto dead_dog = mkCont(913u, "dead dog", kPickMove);
+    auto dead_tree = makeItem(914u, 1u); dead_tree.name = "dead tree"; dead_tree.flags = Domain::ItemFlag::Unpassable;
+
+    // Bug 3: BodyArmor vs Shields (WeaponType::Shield, kMarketShields, defense-only) & Helmet/Sword/Unknown Equip
+    auto src_armor = makeItem(920u, 2u); src_armor.name = "knight armor"; src_armor.flags = kPickMove | Domain::ItemFlag::Cloth;
+    src_armor.slot_position = Domain::SlotPosition::Armor; src_armor.armor = 12;
+    auto other_armor = makeItem(921u, 3u); other_armor.name = "golden plate"; other_armor.flags = kPickMove | Domain::ItemFlag::Cloth;
+    other_armor.slot_position = Domain::SlotPosition::Armor; other_armor.armor = 14;
+    auto wt_shield = makeItem(922u, 2u); wt_shield.name = "knight shield"; wt_shield.flags = kPickMove;
+    wt_shield.weapon_type = Domain::WeaponType::Shield; wt_shield.defense = 31;
+    auto mcat_shield = makeItem(923u, 2u); mcat_shield.name = "tower buckler"; mcat_shield.flags = kPickMove; mcat_shield.market_category = 13u;
+    auto def_shield = makeItem(924u, 2u); def_shield.name = "wooden buckler"; def_shield.flags = kPickMove; def_shield.defense = 18;
+    auto helmet = makeItem(925u, 2u); helmet.name = "steel helmet"; helmet.flags = kPickMove; helmet.slot_position = Domain::SlotPosition::Head;
+    auto sword = makeItem(926u, 2u); sword.name = "broad sword"; sword.flags = kPickMove; sword.weapon_type = Domain::WeaponType::Sword;
+    auto unk_eq = makeItem(927u, 2u); unk_eq.name = "mystic relic"; unk_eq.flags = kPickMove | Domain::ItemFlag::Cloth;
+
+    Domain::ItemDefinitionStore store;
+    store.setItems({w_chest, w_crate, c_bp, c_bag, vial, trough, coin, chair,
+                    dead_orc, decay_cont, dead_human, dead_dog, dead_tree,
+                    src_armor, other_armor, wt_shield, mcat_shield, def_shield, helmet, sword, unk_eq});
+    VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
+                                .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
+    VisualSimilarityService svc; svc.indexAll(ctx);
+
+    // 1) Fluid container classification & penalties
+    const auto *m_wc = svc.findSmartMeta(901u), *m_bp = svc.findSmartMeta(903u);
+    const auto *m_vial = svc.findSmartMeta(905u), *m_trough = svc.findSmartMeta(906u);
+    const auto *m_coin = svc.findSmartMeta(907u), *m_chair = svc.findSmartMeta(908u);
+    require(m_vial && m_trough && m_vial->archetype == ItemArchetype::CarryItem && m_vial->sub_class == ItemSubClass::FluidVessel &&
+                m_trough->archetype == ItemArchetype::WorldProp && m_trough->sub_class == ItemSubClass::FluidVessel &&
+                std::string(svc.getItemClassLabel(905u)) == "Fluid Vessel" &&
+                std::string(svc.getItemClassLabel(906u)) == "Fluid Vessel" &&
+                std::abs(computeSoftDomainAffinity(*m_vial, *m_coin, 1, 1, 1, 1, 1.0) - 0.50) < 0.02 &&
+                std::abs(computeSoftDomainAffinity(*m_trough, *m_chair, 1, 1, 1, 1, 1.0) - 0.50) < 0.02 &&
+                computeSoftDomainAffinity(*m_bp, *m_vial, 1, 1, 1, 1, 1.0) < 0.35 &&
+                computeSoftDomainAffinity(*m_wc, *m_trough, 1, 1, 1, 1, 1.0) < 0.40,
+            "Bug 1: Fluid vessels must not be containers and must receive 0.50x/0.45x penalties");
+    const auto bp_res = svc.findSimilar(ctx, {.item_id = 903u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    require(scoreForId(bp_res, 904u) > scoreForId(bp_res, 905u) + 0.40f,
+            "Bug 1: Real backpack/bag must decisively outrank fluid vial");
+
+    // 2) Corpse & decaying container classification & penalties
+    const auto *m_orc = svc.findSmartMeta(910u), *m_dec = svc.findSmartMeta(911u);
+    const auto *m_hum = svc.findSmartMeta(912u), *m_dog = svc.findSmartMeta(913u), *m_tree = svc.findSmartMeta(914u);
+    require(m_orc && m_dec && m_hum && m_dog && m_tree &&
+                m_orc->archetype == ItemArchetype::WorldProp && m_orc->sub_class == ItemSubClass::Corpse &&
+                m_dec->archetype == ItemArchetype::WorldProp && m_dec->sub_class == ItemSubClass::Corpse &&
+                m_hum->archetype == ItemArchetype::WorldProp && m_hum->sub_class == ItemSubClass::Corpse &&
+                m_dog->archetype == ItemArchetype::CarryItem && m_dog->sub_class == ItemSubClass::Corpse &&
+                m_tree->sub_class == ItemSubClass::StaticProp &&
+                std::string(svc.getItemClassLabel(910u)) == "Corpse" &&
+                computeSoftDomainAffinity(*m_wc, *m_orc, 1, 1, 1, 1, 1.0) < 0.48 &&
+                computeSoftDomainAffinity(*m_wc, *m_dec, 1, 1, 1, 1, 1.0) < 0.48,
+            "Bug 2: Corpses & decaying containers must classify as Corpse (not storage container)");
+    const auto chest_res = svc.findSimilar(ctx, {.item_id = 901u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    require(scoreForId(chest_res, 902u) > scoreForId(chest_res, 910u) + 0.35f &&
+                scoreForId(chest_res, 902u) > scoreForId(chest_res, 911u) + 0.35f &&
+                scoreForId(chest_res, 902u) > scoreForId(chest_res, 912u) + 0.35f,
+            "Bug 2: Permanent wooden crate must decisively outrank corpse/decaying containers");
+
+    // 3) Shields vs Armors sub-class separation
+    const auto *m_arm = svc.findSmartMeta(920u), *m_sh1 = svc.findSmartMeta(922u), *m_sh2 = svc.findSmartMeta(923u),
+               *m_sh3 = svc.findSmartMeta(924u), *m_hlm = svc.findSmartMeta(925u), *m_swd = svc.findSmartMeta(926u), *m_unk = svc.findSmartMeta(927u);
+    require(m_sh1->sub_class == ItemSubClass::Shield && m_sh2->sub_class == ItemSubClass::Shield &&
+                m_sh3->sub_class == ItemSubClass::Shield &&
+                std::abs(computeSoftDomainAffinity(*m_arm, *m_sh1, 1, 1, 1, 1, 1.0) - 0.58) < 0.02 &&
+                std::abs(computeSoftDomainAffinity(*m_arm, *m_hlm, 1, 1, 1, 1, 1.0) - 0.70) < 0.02 &&
+                std::abs(computeSoftDomainAffinity(*m_arm, *m_swd, 1, 1, 1, 1, 1.0) - 0.55) < 0.02 &&
+                std::abs(computeSoftDomainAffinity(*m_arm, *m_unk, 1, 1, 1, 1, 1.0) - 0.80) < 0.02,
+            "Bug 3: Equipment intra-class refinement multipliers mismatch");
+    const auto arm_res = svc.findSimilar(ctx, {.item_id = 920u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    const auto *m921 = findMatch(arm_res, 921u), *m922 = findMatch(arm_res, 922u), *m923 = findMatch(arm_res, 923u);
+    require(m921 && m922 && m923 &&
+                m921->shape_score < m922->shape_score && m921->color_score < m922->color_score &&
+                m921->match_score > m922->match_score && m921->match_score > m923->match_score,
+            "Bug 3: Real BodyArmor must outrank Shields even when Shields have higher raw visual overlap");
+
+    // 4) Re-Rank Gate monotonicity & Tail stays in strict Best Match order (zero U-shape bug!)
+    std::vector<Stage1RichCandidate> pool;
+    for (uint16_t i = 0u; i < 25u; ++i) {
+        const float s1 = 0.96f - static_cast<float>(i) * 0.03f;
+        const float inv = 0.15f + static_cast<float>(i) * 0.034f; // Strictly opposite of s_stage1
+        pool.push_back({.item_id = static_cast<uint16_t>(1000u + i), .s_stage1 = s1,
+                        .s_visual = s1, .s_shape = inv, .s_color = inv, .m_domain = 1.0f});
+    }
+    auto runGate = [&](float ratio, OklabSortMode mode) {
+        OklabTuningParams p{}; p.sort_mode = mode; p.rerank_gate_ratio = ratio;
+        p.min_score = 0.15f; p.badge_metric = OklabBadgeMetric::ActiveSort;
+        return rerankStage1CandidatesWithStats(pool, p, 300u);
+    };
+    const auto g90 = runGate(0.90f, OklabSortMode::Shape);
+    const auto g70 = runGate(0.70f, OklabSortMode::Shape);
+    const auto g40 = runGate(0.40f, OklabSortMode::Shape);
+    require(g90.primary_gate_count >= 1u && g90.primary_gate_count < g70.primary_gate_count &&
+                g70.primary_gate_count < g40.primary_gate_count &&
+                g90.matches.size() == 25u && g40.matches.size() == 25u &&
+                g90.matches[g90.primary_gate_count].item_id != g40.matches[g90.primary_gate_count].item_id,
+            "Bug 4: Re-Rank Gate counts must be strictly monotonic and 90% must differ from 40%");
+    for (size_t i = g90.primary_gate_count; i < g90.matches.size(); ++i) {
+        require(g90.matches[i].item_id == pool[i].item_id &&
+                    std::abs(g90.matches[i].score - pool[i].s_stage1) < 1e-6f,
+                "Bug 4: Tail [gate_end..end) at gate=90% must stay in exact Best Match order");
+    }
+    for (size_t i = 1u; i < g40.primary_gate_count; ++i) {
+        require(g40.matches[i - 1u].score >= g40.matches[i].score - 1e-6f,
+                "Bug 4: Primary Gate ActiveSort badges must be monotonically non-increasing");
+    }
+    // Low-score pool (s_best = 0.42): gate=40% must gate more items than gate=90% (no opaque 0.35 floor!)
+    std::vector<Stage1RichCandidate> low_pool;
+    for (uint16_t i = 0u; i < 12u; ++i) {
+        const float s1 = 0.42f - static_cast<float>(i) * 0.02f;
+        low_pool.push_back({.item_id = static_cast<uint16_t>(2000u + i), .s_stage1 = s1,
+                            .s_visual = s1, .s_shape = 0.1f + 0.07f * i, .s_color = 0.5f});
+    }
+    OklabTuningParams lp{}; lp.sort_mode = OklabSortMode::Shape; lp.min_score = 0.15f;
+    lp.rerank_gate_ratio = 0.90f; const auto low90 = rerankStage1CandidatesWithStats(low_pool, lp, 300u);
+    lp.rerank_gate_ratio = 0.40f; const auto low40 = rerankStage1CandidatesWithStats(low_pool, lp, 300u);
+    require(low90.primary_gate_count >= 1u && low90.primary_gate_count < low40.primary_gate_count,
+            "Bug 4: Low-score items (s_best=0.42) must still scale monotonically across 40%..90%");
+    std::cout << "[PASS] Fluid/Corpse/Shield classification & Re-Rank Gate monotonicity\n";
+}
+
 } // namespace
 
 int main() {
@@ -638,6 +676,7 @@ int main() {
         testTwoStageRerankerArmorVsBoulderAndTrees();
         testCacheQ8EpochQ3AndIncrementalStepping();
         testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing();
+        testFluidCorpseShieldClassificationAndRerankGateMonotonicity();
         std::cout << "ALL VisualSimilarityTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

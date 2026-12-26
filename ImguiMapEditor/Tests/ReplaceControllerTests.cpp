@@ -19,6 +19,7 @@
 #include "Services/Replace/ReplacePlanService.h"
 #include "Services/Selection/SelectionService.h"
 #include "Tests/TestTempDir.h"
+#include "Tests/VisualSimilarityTestHelpers.h"
 
 #include <algorithm>
 #include <array>
@@ -48,10 +49,10 @@ using namespace MapEditor::Domain::Replace;
 using namespace MapEditor::Services;
 using namespace MapEditor::Services::Replace;
 using namespace MapEditor::Services::Selection;
-
-void require(bool cond, const std::string &msg) {
-  if (!cond) throw std::runtime_error(msg);
-}
+using VisualSimilarityTestSupport::MockSpriteSource;
+using VisualSimilarityTestSupport::makeSolidSprite;
+using VisualSimilarityTestSupport::makeSprite;
+using VisualSimilarityTestSupport::require;
 
 class RecordingNotificationSink final : public INotificationSink {
 public:
@@ -68,51 +69,6 @@ public:
   std::vector<Toast> toasts;
 };
 
-class MockSpriteSource final : public IO::ISpriteSource {
-public:
-  struct State {
-    std::unordered_map<uint32_t, IO::DecodedSprite> sprites;
-    std::atomic<size_t> uncached_calls{0u};
-    uint64_t fingerprint = 0x55AA12349876CAFEULL;
-    uint32_t max_id = 0u;
-    std::chrono::microseconds decode_delay{0};
-  };
-  explicit MockSpriteSource(std::shared_ptr<State> s = nullptr)
-      : state_(s ? std::move(s) : std::make_shared<State>()) {}
-  State &state() noexcept { return *state_; }
-  void setSprite(uint32_t id, IO::DecodedSprite spr) { state_->sprites[id] = std::move(spr); state_->max_id = std::max(state_->max_id, id); }
-  uint32_t getSpriteCount() const override { return state_->max_id; }
-  uint32_t getSignature() const override { return 0x42424242u; }
-  bool isTransparent() const override { return true; }
-  uint64_t getContentFingerprint() const noexcept override { return state_->fingerprint; }
-  std::pair<uint16_t, uint16_t> getSpriteDimensions(uint32_t id) const override {
-    const auto it = state_->sprites.find(id);
-    return it == state_->sprites.end() ? std::pair<uint16_t, uint16_t>{32u, 32u} : std::pair<uint16_t, uint16_t>{it->second.width, it->second.height};
-  }
-  std::optional<IO::DecodedSprite> loadDecodedSprite(uint32_t id) override { return fetch(id); }
-  std::optional<IO::DecodedSprite> loadDecodedSpriteUncached(uint32_t id) override { state_->uncached_calls.fetch_add(1u, std::memory_order_relaxed); return fetch(id); }
-  std::unique_ptr<IO::ISpriteSource> createThreadLocalReader() const override { return std::make_unique<MockSpriteSource>(state_); }
-private:
-  std::optional<IO::DecodedSprite> fetch(uint32_t id) const {
-    if (state_->decode_delay.count() > 0) std::this_thread::sleep_for(state_->decode_delay);
-    const auto it = state_->sprites.find(id);
-    return it == state_->sprites.end() ? std::nullopt : std::optional<IO::DecodedSprite>(it->second);
-  }
-  std::shared_ptr<State> state_;
-};
-
-IO::DecodedSprite makeSprite(uint16_t w, uint16_t h, const std::function<std::array<uint8_t, 4>(int, int)> &fn) {
-  IO::DecodedSprite s{w, h, std::vector<uint8_t>(static_cast<size_t>(w) * h * 4u, 0u)};
-  for (int y = 0; y < h; ++y)
-    for (int x = 0; x < w; ++x) {
-      const auto px = fn(x, y); const size_t off = (static_cast<size_t>(y) * w + static_cast<size_t>(x)) * 4u;
-      for (size_t c = 0; c < 4u; ++c) s.rgba_data[off + c] = px[c];
-    }
-  return s;
-}
-IO::DecodedSprite makeSolidSprite(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255u) {
-  return makeSprite(32u, 32u, [=](int, int) { return std::array<uint8_t, 4>{r, g, b, a}; });
-}
 ItemType makeType(uint16_t id, ItemGroup group = ItemGroup::None, uint32_t spr = 0u,
                   ItemFlag flags = ItemFlag::None, int8_t top_order = 0) {
   ItemType t; t.server_id = id; t.client_id = id + 1000u; t.group = group; t.flags = flags; t.always_on_top_order = top_order;
@@ -537,11 +493,14 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
   OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::Color;
   ctrl.setOklabTuningParams(1u, s2);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              sug.classic_none == classic_304 && !sug.oklab_hybrid.empty(),
+              sug.classic_none == classic_304 && !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
           "Stage-2 sort_mode=Color must NOT recompute Stage-1 or classic tabs");
+  s2.rerank_gate_ratio = 0.90f; ctrl.setOklabTuningParams(1u, s2);
+  const size_t gate90 = sug.last_rerank_gate_count;
   s2.rerank_gate_ratio = 0.45f; ctrl.setOklabTuningParams(1u, s2);
-  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base,
-          "Stage-2 rerank_gate_ratio must NOT recompute Stage-1");
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
+              gate90 >= 1u && gate90 <= sug.last_rerank_gate_count,
+          "Stage-2 rerank_gate_ratio must NOT recompute Stage-1 and must update last_rerank_gate_count");
   s2.badge_metric = OklabBadgeMetric::OverallMatch; ctrl.setOklabTuningParams(1u, s2);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
               std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),

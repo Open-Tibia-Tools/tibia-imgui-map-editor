@@ -45,6 +45,8 @@ enum class ItemSubClass : uint8_t {
     Potion = 16,
     Rune = 17,
     Tool = 18,
+    FluidVessel = 19,
+    Corpse = 20,
 };
 
 /**

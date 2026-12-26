@@ -14,7 +14,6 @@ using Domain::Replace::OklabTuningParams;
 using Domain::Replace::SimilarItemMatch;
 
 constexpr size_t kMaxPrimaryRerankGate = 96u;
-constexpr float kMinPrimaryRerankFloor = 0.35f;
 constexpr float kSameClassVisualFloor = 0.38f;
 
 [[nodiscard]] float computeActiveSortMetric(const Stage1RichCandidate& c,
@@ -35,10 +34,10 @@ constexpr float kSameClassVisualFloor = 0.38f;
 
 } // namespace
 
-std::vector<SimilarItemMatch>
-rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
-                       const OklabTuningParams& tuning,
-                       size_t max_results) {
+Stage2RerankResult
+rerankStage1CandidatesWithStats(std::span<const Stage1RichCandidate> pool,
+                                const OklabTuningParams& tuning,
+                                size_t max_results) {
     if (pool.empty() || max_results == 0u) {
         return {};
     }
@@ -48,15 +47,21 @@ rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
         std::isfinite(tuning.rerank_gate_ratio)
             ? std::clamp(tuning.rerank_gate_ratio, 0.40f, 0.90f)
             : 0.72f;
-    const float gate_threshold =
-        std::max(kMinPrimaryRerankFloor, gate_ratio * s_best);
+    const float min_floor =
+        std::isfinite(tuning.min_score)
+            ? std::clamp(tuning.min_score, 0.0f, 0.85f)
+            : static_cast<float>(Domain::Replace::kDefaultOklabMinScore);
+    const float gate_threshold = std::max(min_floor, gate_ratio * s_best);
 
-    // Primary Gate: strictly s_stage1 >= max(0.35, rerank_gate_ratio * s_best),
-    // capped at <= 96 with NO forced minimum on rare items.
+    // Primary Gate: s_stage1 >= max(min_score, rerank_gate_ratio * s_best),
+    // capped at <= 96, and at least 1 when pool is non-empty.
     size_t gate_end = 0u;
     const size_t gate_cap = std::min(pool.size(), kMaxPrimaryRerankGate);
     while (gate_end < gate_cap && pool[gate_end].s_stage1 >= gate_threshold) {
         ++gate_end;
+    }
+    if (gate_end == 0u) {
+        gate_end = 1u;
     }
 
     std::vector<Stage1RichCandidate> ordered(pool.begin(), pool.end());
@@ -87,16 +92,13 @@ rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
         return a.item_id < b.item_id;
     };
 
-    if (tuning.sort_mode != OklabSortMode::BestMatch) {
-        if (gate_end > 1u) {
-            std::sort(ordered.begin(),
-                      ordered.begin() + static_cast<std::ptrdiff_t>(gate_end),
-                      cmp);
-        }
-        if (ordered.size() - gate_end > 1u) {
-            std::sort(ordered.begin() + static_cast<std::ptrdiff_t>(gate_end),
-                      ordered.end(), cmp);
-        }
+    // Sort ONLY the Primary Gate [0 .. gate_end). Tail [gate_end .. end)
+    // remains strictly in Stage-1 Best Match order so dragging Re-Rank Gate
+    // is strictly monotonic without any U-shaped tail re-sorting artifact.
+    if (tuning.sort_mode != OklabSortMode::BestMatch && gate_end > 1u) {
+        std::sort(ordered.begin(),
+                  ordered.begin() + static_cast<std::ptrdiff_t>(gate_end),
+                  cmp);
     }
 
     const size_t out_count = std::min(max_results, ordered.size());
@@ -104,10 +106,12 @@ rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
     out.reserve(out_count);
     for (size_t i = 0u; i < out_count; ++i) {
         const Stage1RichCandidate& c = ordered[i];
+        const bool show_active_metric =
+            (tuning.badge_metric == OklabBadgeMetric::ActiveSort) &&
+            (i < gate_end);
         const float badge_score =
-            (tuning.badge_metric == OklabBadgeMetric::ActiveSort)
-                ? computeActiveSortMetric(c, tuning.sort_mode)
-                : c.s_stage1;
+            show_active_metric ? computeActiveSortMetric(c, tuning.sort_mode)
+                               : c.s_stage1;
         out.push_back(SimilarItemMatch{
             .item_id = c.item_id,
             .score = badge_score,
@@ -119,7 +123,17 @@ rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
             .has_breakdown = true,
         });
     }
-    return out;
+    return Stage2RerankResult{
+        .matches = std::move(out),
+        .primary_gate_count = std::min(gate_end, out_count),
+    };
+}
+
+std::vector<SimilarItemMatch>
+rerankStage1Candidates(std::span<const Stage1RichCandidate> pool,
+                       const OklabTuningParams& tuning,
+                       size_t max_results) {
+    return rerankStage1CandidatesWithStats(pool, tuning, max_results).matches;
 }
 
 } // namespace MapEditor::Services::Replace

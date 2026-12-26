@@ -117,6 +117,7 @@ void VisualSimilarityService::reset() {
     classic_result_cache_.clear();
     stage1_pool_cache_.clear();
     stage1_compute_count_ = 0u;
+    last_rerank_gate_count_ = 0u;
     sync_work_ids_.clear();
     sync_cursor_ = 0u;
     sync_initialized_ = false;
@@ -534,6 +535,7 @@ VisualSimilarityService::findSimilarOklabV2(
             ? effective_tuning.hard_filter
             : query.filter_mode;
     const double min_score = resolveOklabMinScore(query, effective_tuning);
+    effective_tuning.min_score = static_cast<float>(min_score);
 
     const float clamped_aff =
         (effective_tuning.match_mode == OklabMatchMode::PureVisual)
@@ -561,7 +563,10 @@ VisualSimilarityService::findSimilarOklabV2(
     if (query.max_results <= Domain::Replace::kDefaultSimilarLimit) {
         if (const auto it = stage1_pool_cache_.find(stage1_key);
             it != stage1_pool_cache_.end()) {
-            return rerankStage1Candidates(it->second, effective_tuning, query.max_results);
+            auto reranked = rerankStage1CandidatesWithStats(
+                it->second, effective_tuning, query.max_results);
+            last_rerank_gate_count_ = reranked.primary_gate_count;
+            return std::move(reranked.matches);
         }
     }
 
@@ -621,18 +626,29 @@ VisualSimilarityService::findSimilarOklabV2(
             candidates.begin(),
             candidates.begin() + static_cast<std::ptrdiff_t>(cache_len)));
 
-    return rerankStage1Candidates(candidates, effective_tuning, query.max_results);
+    auto reranked = rerankStage1CandidatesWithStats(
+        candidates, effective_tuning, query.max_results);
+    last_rerank_gate_count_ = reranked.primary_gate_count;
+    return std::move(reranked.matches);
 }
 
 std::vector<SimilarItemMatch>
 VisualSimilarityService::findSimilar(const VisualSimilarityContext& ctx,
                                      const SimilarItemsQuery& query) {
-    if (!ctx.item_store || query.max_results == 0u) return {};
-    if (!epochsMatch(ctx)) {
-        if (has_epoch_) reset();
+    const bool is_oklab_v2 = (query.profile != SimilarityProfile::ReduxClassic);
+    if (!ctx.item_store || query.max_results == 0u) {
+        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
         return {};
     }
-    if (!indexed_) return {};
+    if (!epochsMatch(ctx)) {
+        if (has_epoch_) reset();
+        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        return {};
+    }
+    if (!indexed_) {
+        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        return {};
+    }
 
     semantic_flags_.ensureBuilt(ctx.item_store, ctx.brush_registry,
                                 ctx.catalog_epoch, ctx.brush_epoch);
@@ -647,7 +663,10 @@ VisualSimilarityService::findSimilar(const VisualSimilarityContext& ctx,
             if (fallback_source) source_entry = &(*fallback_source);
         }
     }
-    if (!source_entry || !isValidVisualEntry(*source_entry)) return {};
+    if (!source_entry || !isValidVisualEntry(*source_entry)) {
+        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        return {};
+    }
 
     if (query.profile == SimilarityProfile::ReduxClassic) {
         return findSimilarClassic(ctx, query, *source_entry);

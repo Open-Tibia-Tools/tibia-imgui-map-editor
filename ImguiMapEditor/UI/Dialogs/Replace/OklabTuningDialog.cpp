@@ -339,6 +339,8 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
 }
 
 bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
+                                            size_t last_rerank_gate_count,
+                                            size_t oklab_result_count,
                                             float label_col_w,
                                             float tag_col_w) const {
   bool changed = false;
@@ -385,12 +387,33 @@ bool OklabTuningDialog::renderStage2Section(OklabTuningParams &params,
       params.rerank_gate_ratio = std::clamp(gate_pct * 0.01f, 0.40f, 0.90f);
       changed = true;
     }
-    Utils::SetTooltipOnHover(
-        "Primary Gate threshold: max(35%, gate * best_match), capped at 96 items "
-        "(no forced minimum on rare items). Primary Gate and Tail sort "
-        "independently in < 0.05 ms without rescanning the catalog.");
+    if (last_rerank_gate_count > 0u) {
+      std::array<char, 240> tip{};
+      *std::format_to_n(
+           tip.data(), tip.size() - 1u,
+           "Primary Gate threshold: max(min_score, gate * best_match), capped at 96 items. "
+           "Only Primary Gate items re-rank by Sort Mode; Tail items stay in Best Match order. "
+           "Currently gating Top {} of {} matches.",
+           last_rerank_gate_count,
+           std::max(last_rerank_gate_count, oklab_result_count))
+           .out = '\0';
+      Utils::SetTooltipOnHover(tip.data());
+    } else {
+      Utils::SetTooltipOnHover(
+          "Primary Gate threshold: max(min_score, gate * best_match), capped at 96 items. "
+          "Only Primary Gate items re-rank by Sort Mode; Tail items stay in Best Match order "
+          "(< 0.05 ms, zero rescan).");
+    }
     ImGui::TableSetColumnIndex(2);
-    renderRowTag(gateTag(gate_pct * 0.01f), SC::InfoText());
+    if (last_rerank_gate_count > 0u) {
+      std::array<char, 24> count_buf{};
+      *std::format_to_n(count_buf.data(), count_buf.size() - 1u, "Top {}",
+                        last_rerank_gate_count)
+           .out = '\0';
+      renderRowTag(count_buf.data(), SC::InfoText());
+    } else {
+      renderRowTag(gateTag(gate_pct * 0.01f), SC::InfoText());
+    }
 
     ImGui::EndTable();
   }
@@ -559,7 +582,9 @@ OklabTuningDialog::render(const OklabTuningDialogRenderContext &ctx) {
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
-    changed |= renderStage2Section(edited, kLabelColW, kTagColW);
+    changed |= renderStage2Section(edited, ctx.last_rerank_gate_count,
+                                   ctx.oklab_result_count, kLabelColW,
+                                   kTagColW);
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();

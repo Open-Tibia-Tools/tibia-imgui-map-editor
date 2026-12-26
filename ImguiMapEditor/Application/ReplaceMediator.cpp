@@ -336,6 +336,7 @@ void ReplaceMediator::renderEditorWindow(
       .suggestions_similar = state->suggestions.classic_similar,
       .suggestions_exact = state->suggestions.classic_exact,
       .oklab_hybrid_results = state->suggestions.oklab_hybrid,
+      .last_rerank_gate_count = state->suggestions.last_rerank_gate_count,
       .oklab_tuning = state->oklab_tuning,
       .oklab_tuning_open =
           ctx_.oklab_tuning_dialog && ctx_.oklab_tuning_dialog->isOpen(),
@@ -383,8 +384,11 @@ void ReplaceMediator::renderEditorWindow(
     if (!ctx_.replace_controller->isWindowOpen(sid)) {
       ctx_.oklab_tuning_dialog->close();
     } else if (const auto *cur = ctx_.replace_controller->findSessionState(sid)) {
-      const auto res =
-          ctx_.oklab_tuning_dialog->render({.params = cur->oklab_tuning});
+      const auto res = ctx_.oklab_tuning_dialog->render({
+          .params = cur->oklab_tuning,
+          .last_rerank_gate_count = cur->suggestions.last_rerank_gate_count,
+          .oklab_result_count = cur->suggestions.oklab_hybrid.size(),
+      });
       if (res.params_changed) {
         ctx_.replace_controller->setOklabTuningParams(sid, res.updated_params);
         syncOklabPrefsToAppSettings(res.updated_params);
