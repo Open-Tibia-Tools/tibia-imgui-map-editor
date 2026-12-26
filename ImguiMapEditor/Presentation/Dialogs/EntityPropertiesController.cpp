@@ -40,6 +40,23 @@ resolveCaps(const Domain::Item &item, const Domain::Tile *tile,
       item, tile, resolveStore(cd), map.getVersion(), brushes);
 }
 
+[[nodiscard]] bool
+findSlotPathByInstanceId(const Domain::Item *node, uint64_t target_id,
+                         ContainerPath &out) {
+  if (!node || target_id == 0u) return false;
+  if (node->getInstanceId() == target_id) return true;
+  if (!node->isContainer()) return false;
+  const auto &children = node->getContainerItems();
+  for (size_t i = 0u; i < children.size(); ++i) {
+    out.push_back(i);
+    if (findSlotPathByInstanceId(children[i].get(), target_id, out)) {
+      return true;
+    }
+    out.pop_back();
+  }
+  return false;
+}
+
 } // namespace
 
 bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
@@ -50,23 +67,63 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
   const Domain::Tile *tile = ctx.map->getTile(target.pos);
   if (!tile) return false;
 
+  PropertyTarget effective_target = target;
   if (target.kind == PropertyTargetKind::Item) {
-    const Domain::Item *item = PropertyPlanner::findItemByInstanceId(*tile, target.instance_id);
-    if (!item) return false;
-    root_caps_ = resolveCaps(*item, tile, *ctx.map, ctx.client_data, ctx.brushes);
-    window_title_ =
-        std::string(PropertyCapabilityResolver::resolveModalDisplayTitle(root_caps_));
-    if (root_caps_.is_container) {
-      if (!container_session_.open(*ctx.map, target,
-                                   resolveStore(ctx.client_data))) {
+    const Domain::ItemDefinitionStore *store = resolveStore(ctx.client_data);
+    if (target.isNestedContainerItem()) {
+      const uint64_t root_id = target.container_path.front();
+      const Domain::Item *root_item =
+          PropertyPlanner::findItemByInstanceId(*tile, root_id);
+      ContainerPath child_slot_path;
+      if (!root_item ||
+          !findSlotPathByInstanceId(root_item, target.instance_id,
+                                    child_slot_path) ||
+          child_slot_path.empty()) {
         return false;
       }
+      root_caps_ =
+          resolveCaps(*root_item, tile, *ctx.map, ctx.client_data, ctx.brushes);
+      window_title_ = std::string(
+          PropertyCapabilityResolver::resolveModalDisplayTitle(root_caps_));
+      effective_target = PropertyTarget{
+          .kind = PropertyTargetKind::Item,
+          .pos = target.pos,
+          .instance_id = root_id,
+      };
+      if (!container_session_.open(*ctx.map, effective_target, store)) {
+        return false;
+      }
+      ContainerPath ancestor;
+      for (size_t d = 0u; d + 1u < child_slot_path.size(); ++d) {
+        ancestor.push_back(child_slot_path[d]);
+        (void)container_session_.openNestedContainer(ancestor, store);
+      }
+      if (const Domain::Item *child =
+              container_session_.getItemAt(child_slot_path);
+          child && ContainerEditSession::isItemContainer(*child, store)) {
+        (void)container_session_.openNestedContainer(child_slot_path, store);
+      }
+      (void)container_session_.selectActiveItem(child_slot_path);
       syncActiveContainerItemState(*ctx.map, ctx.client_data, ctx.brushes);
     } else {
-      active_item_caps_ = root_caps_;
-      item_edit_ = PropertyPlanner::readItemProperties(*item);
-      active_item_subtitle_ =
-          std::format("Pos: {}, {}, {}", target.pos.x, target.pos.y, target.pos.z);
+      const Domain::Item *item =
+          PropertyPlanner::findItemByInstanceId(*tile, target.instance_id);
+      if (!item) return false;
+      root_caps_ =
+          resolveCaps(*item, tile, *ctx.map, ctx.client_data, ctx.brushes);
+      window_title_ = std::string(
+          PropertyCapabilityResolver::resolveModalDisplayTitle(root_caps_));
+      if (root_caps_.is_container) {
+        if (!container_session_.open(*ctx.map, target, store)) {
+          return false;
+        }
+        syncActiveContainerItemState(*ctx.map, ctx.client_data, ctx.brushes);
+      } else {
+        active_item_caps_ = root_caps_;
+        item_edit_ = PropertyPlanner::readItemProperties(*item);
+        active_item_subtitle_ = std::format(
+            "Pos: {}, {}, {}", target.pos.x, target.pos.y, target.pos.z);
+      }
     }
   } else if (target.kind == PropertyTargetKind::Creature) {
     const Domain::Creature *creature = tile->getCreature();
@@ -82,7 +139,7 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
     return false;
   }
 
-  target_ = target;
+  target_ = effective_target;
   session_id_ = ctx.session_id;
   last_mutation_epoch_ = ctx.map_mutation_epoch;
   open_ = true;

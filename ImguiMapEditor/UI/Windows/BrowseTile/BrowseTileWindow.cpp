@@ -75,7 +75,12 @@ void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
   sprite_manager_ = sprite_manager;
   if (!map || map_changed) {
     resetInspectorState();
-    if (!map) selection_ = nullptr;
+    if (!map) {
+      selection_ = nullptr;
+      document_ = nullptr;
+      history_ = nullptr;
+      uniqueness_index_ = nullptr;
+    }
   }
 }
 
@@ -592,7 +597,9 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
     if (ImGui::BeginChild("##BrowseTilePropsScroll", ImVec2(width, mid_h),
                           ImGuiChildFlags_AlwaysUseWindowPadding)) {
-      inspector_.render(selected_target_, buildInspectorContext());
+      if (inspector_.render(selected_target_, buildInspectorContext())) {
+        absorbSelectionRevision();
+      }
     }
     ImGui::EndChild();
 

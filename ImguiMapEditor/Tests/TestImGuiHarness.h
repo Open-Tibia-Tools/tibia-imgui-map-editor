@@ -21,11 +21,13 @@
 #include "UI/Windows/IngameBoxWindow.h"
 #include <imgui.h>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace TestHarness {
 
 struct ScopedHeadlessImGui {
+  std::string clipboard;
   ImGuiContext *prev = nullptr;
   ImGuiContext *ctx = nullptr;
 
@@ -37,6 +39,19 @@ struct ScopedHeadlessImGui {
     io.IniFilename = nullptr;
     io.DisplaySize = displaySize;
     io.DeltaTime = 1.0f / 60.0f;
+    ImGuiPlatformIO &pio = ImGui::GetPlatformIO();
+    pio.Platform_ClipboardUserData = &clipboard;
+    pio.Platform_GetClipboardTextFn = [](ImGuiContext *) -> const char * {
+      const auto *buf = static_cast<const std::string *>(
+          ImGui::GetPlatformIO().Platform_ClipboardUserData);
+      return buf ? buf->c_str() : "";
+    };
+    pio.Platform_SetClipboardTextFn = [](ImGuiContext *, const char *text) {
+      if (auto *buf = static_cast<std::string *>(
+              ImGui::GetPlatformIO().Platform_ClipboardUserData)) {
+        buf->assign(text ? text : "");
+      }
+    };
     unsigned char *pixels = nullptr;
     int w = 0;
     int h = 0;
@@ -46,6 +61,8 @@ struct ScopedHeadlessImGui {
 
   ~ScopedHeadlessImGui() {
     if (ctx) {
+      ImGui::SetCurrentContext(ctx);
+      ImGui::GetPlatformIO().Platform_ClipboardUserData = nullptr;
       ImGui::DestroyContext(ctx);
     }
     ImGui::SetCurrentContext(prev);

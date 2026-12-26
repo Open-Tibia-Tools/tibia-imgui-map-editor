@@ -98,19 +98,20 @@ void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
   }
 }
 
-void TileEntityInspector::render(const PropertyTarget &target,
+bool TileEntityInspector::render(const PropertyTarget &target,
                                  const Context &ctx) {
   if (!ctx.tile || !target.isValid()) {
     ImGui::Spacing();
     ImGui::TextColored(SC::MutedText(), "Select an item, creature, or spawn.");
-    return;
+    return false;
   }
 
+  bool committed_to_map = false;
   if (target.kind == PropertyTargetKind::Item) {
     const Domain::Item *item = PropertyPlanner::findItemByInstanceId(
         *ctx.tile, target.instance_id);
     if (!item) {
-      return;
+      return false;
     }
 
     const Properties::ItemSectionContext item_ctx{
@@ -133,7 +134,7 @@ void TileEntityInspector::render(const PropertyTarget &target,
         Properties::PropertyCommitMode::CommitOnDeactivate, item_ctx);
 
     if (res.committed) {
-      commitItemEdit(target, ctx);
+      committed_to_map = commitItemEdit(target, ctx);
     }
     if (res.open_properties_instance_id.has_value() && ctx.map &&
         ctx.on_open_properties) {
@@ -147,7 +148,7 @@ void TileEntityInspector::render(const PropertyTarget &target,
   } else if (target.kind == PropertyTargetKind::Creature) {
     const Domain::Creature *creature = ctx.tile->getCreature();
     if (!creature) {
-      return;
+      return false;
     }
     const Properties::CreatureSectionContext cr_ctx{
         .client_data = ctx.client_data,
@@ -163,12 +164,12 @@ void TileEntityInspector::render(const PropertyTarget &target,
         *creature, creature_edit_,
         Properties::PropertyCommitMode::CommitOnDeactivate, cr_ctx);
     if (res.committed) {
-      commitCreatureEdit(target, ctx);
+      committed_to_map = commitCreatureEdit(target, ctx);
     }
   } else if (target.kind == PropertyTargetKind::Spawn) {
     const Domain::Spawn *spawn = ctx.tile->getSpawn();
     if (!spawn) {
-      return;
+      return false;
     }
     const Properties::SpawnSectionContext sp_ctx{
         .map = ctx.map,
@@ -182,21 +183,22 @@ void TileEntityInspector::render(const PropertyTarget &target,
         *spawn, spawn_edit_, Properties::PropertyCommitMode::CommitOnDeactivate,
         sp_ctx);
     if (res.committed) {
-      commitSpawnEdit(target, ctx);
+      committed_to_map = commitSpawnEdit(target, ctx);
     }
   }
+  return committed_to_map;
 }
 
-void TileEntityInspector::commitItemEdit(const PropertyTarget &target,
+bool TileEntityInspector::commitItemEdit(const PropertyTarget &target,
                                          const Context &ctx) {
   if (!ctx.map || !ctx.tile || !ctx.document || !ctx.history ||
       target.kind != PropertyTargetKind::Item) {
-    return;
+    return false;
   }
   const Domain::Item *live =
       PropertyPlanner::findItemByInstanceId(*ctx.tile, target.instance_id);
   if (!live) {
-    return;
+    return false;
   }
 
   if (ctx.uniqueness_index) {
@@ -210,7 +212,7 @@ void TileEntityInspector::commitItemEdit(const PropertyTarget &target,
   validation_ = PropertyValidator::validateItemEdit(
       *ctx.map, ctx.tile, *live, item_caps_, item_edit_, val_opts);
   if (validation_.hasErrors()) {
-    return;
+    return false;
   }
 
   const auto plan = PropertyPlanner::planItemEdit(
@@ -232,17 +234,18 @@ void TileEntityInspector::commitItemEdit(const PropertyTarget &target,
       item_edit_ = PropertyPlanner::readItemProperties(*updated);
     }
   }
+  return res.applied;
 }
 
-void TileEntityInspector::commitCreatureEdit(const PropertyTarget &target,
+bool TileEntityInspector::commitCreatureEdit(const PropertyTarget &target,
                                              const Context &ctx) {
   if (!ctx.map || !ctx.document || !ctx.history ||
       target.kind != PropertyTargetKind::Creature) {
-    return;
+    return false;
   }
   validation_ = PropertyValidator::validateCreatureEdit(creature_edit_);
   if (validation_.hasErrors()) {
-    return;
+    return false;
   }
   const auto plan =
       PropertyPlanner::planCreatureEdit(*ctx.map, target, creature_edit_);
@@ -256,18 +259,19 @@ void TileEntityInspector::commitCreatureEdit(const PropertyTarget &target,
       creature_edit_ = PropertyPlanner::readCreatureProperties(*t->getCreature());
     }
   }
+  return res.applied;
 }
 
-void TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
+bool TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
                                           const Context &ctx) {
   if (!ctx.map || !ctx.document || !ctx.history ||
       target.kind != PropertyTargetKind::Spawn) {
-    return;
+    return false;
   }
   validation_ =
       PropertyValidator::validateSpawnEdit(spawn_edit_, ctx.max_spawn_radius);
   if (validation_.hasErrors()) {
-    return;
+    return false;
   }
   const auto plan = PropertyPlanner::planSpawnEdit(*ctx.map, target, spawn_edit_,
                                                    ctx.max_spawn_radius);
@@ -281,6 +285,7 @@ void TileEntityInspector::commitSpawnEdit(const PropertyTarget &target,
       spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *t->getSpawn());
     }
   }
+  return res.applied;
 }
 
 } // namespace MapEditor::UI::BrowseTile

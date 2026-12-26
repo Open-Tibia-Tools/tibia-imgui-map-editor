@@ -67,8 +67,9 @@ public:
   void sync(const Services::Properties::PropertyTarget &target,
             const Context &ctx, bool force_reload);
 
-  void render(const Services::Properties::PropertyTarget &target,
-              const Context &ctx);
+  // Returns true when an inline property edit committed to the map this frame.
+  [[nodiscard]] bool render(const Services::Properties::PropertyTarget &target,
+                            const Context &ctx);
 
   [[nodiscard]] const Services::Properties::ItemPropertyCapabilities &
   getItemCapabilities() const noexcept {
@@ -92,12 +93,12 @@ public:
   }
 
 private:
-  void commitItemEdit(const Services::Properties::PropertyTarget &target,
-                      const Context &ctx);
-  void commitCreatureEdit(const Services::Properties::PropertyTarget &target,
-                          const Context &ctx);
-  void commitSpawnEdit(const Services::Properties::PropertyTarget &target,
-                       const Context &ctx);
+  [[nodiscard]] bool commitItemEdit(
+      const Services::Properties::PropertyTarget &target, const Context &ctx);
+  [[nodiscard]] bool commitCreatureEdit(
+      const Services::Properties::PropertyTarget &target, const Context &ctx);
+  [[nodiscard]] bool commitSpawnEdit(
+      const Services::Properties::PropertyTarget &target, const Context &ctx);
   [[nodiscard]] static uint64_t currentMapEpoch(const Context &ctx) noexcept;
   [[nodiscard]] static uint32_t currentMapRevision(const Context &ctx) noexcept;
 

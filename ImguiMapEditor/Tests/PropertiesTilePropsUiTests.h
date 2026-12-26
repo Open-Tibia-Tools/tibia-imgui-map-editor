@@ -15,6 +15,7 @@
 #include "Domain/SelectionSettings.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
+#include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/AppSettings.h"
 #include "Services/Properties/PropertyTypes.h"
@@ -22,10 +23,13 @@
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
+#include "UI/Dialogs/ConfirmationDialog.h"
+#include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
 #include "UI/Widgets/Properties/TileEntitiesSection.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
+#include <algorithm>
 #include <cstdint>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -107,14 +111,18 @@ inline void runAll() {
   auto bp_item = fx.makeItem(1988);
   Item *bp_ptr = bp_item.get();
   bp_tile->addItem(std::move(bp_item));
-  bp_tile->addContainerItem(*bp_ptr, fx.makeItem(2148, 50)); // gold coin
-  bp_tile->addContainerItem(*bp_ptr, fx.makeItem(2376));     // sword
+  bp_tile->addContainerItem(*bp_ptr, fx.makeItem(2148, 50)); // slot 0: gold coin
+  auto nested_bag = fx.makeItem(1987);                       // slot 1: nested bag
+  Item *nested_bag_ptr = nested_bag.get();
+  bp_tile->addContainerItem(*bp_ptr, std::move(nested_bag));
+  bp_tile->addContainerItem(*nested_bag_ptr, fx.makeItem(2376));
   bp_tile->addItem(fx.makeItem(2376));                       // stacked sword above bp
   map.addWaypoint("Showcase Center", bp_pos);
   map.addTown(1u, "Thais", bp_pos);
   const uint64_t bp_gnd_id = bp_tile->getGround()->getInstanceId();
   const uint64_t bp_id = bp_tile->getItem(0)->getInstanceId();
   const uint64_t bp_child0_id = bp_ptr->getContainerItems()[0]->getInstanceId();
+  const uint64_t bp_bag_id = bp_ptr->getContainerItems()[1]->getInstanceId();
   const uint64_t bp_sword_id = bp_tile->getItem(1)->getInstanceId();
 
   const Position pod_pos{14, 10, 7};
@@ -195,8 +203,12 @@ inline void runAll() {
     ImGuiContext *g = ImGui::GetCurrentContext();
     if (!g) return nullptr;
     for (ImGuiWindow *w : g->Windows) {
-      if (w && w->Name &&
-          std::string_view(w->Name).find(needle) != std::string_view::npos) {
+      if (!w || !w->Name) continue;
+      const std::string_view name(w->Name);
+      const size_t slash = name.rfind('/');
+      const std::string_view leaf =
+          (slash != std::string_view::npos) ? name.substr(slash + 1u) : name;
+      if (leaf.find(needle) != std::string_view::npos) {
         return w;
       }
     }
@@ -304,6 +316,88 @@ inline void runAll() {
               opened_props->instance_id == bp_child0_id &&
               opened_props->isNestedContainerItem(),
           "WaveB A1+A3: clicking compact Container child thumbnail must escalate to floating Properties for that child");
+
+  // Regression #1: Opening the emitted nested child target in EntityPropertiesController
+  // must open ContainerEditSession on the root Backpack and focus the clicked child!
+  {
+    EntityPropertiesWindow ep_win;
+    ConfirmationDialog ep_confirm;
+    EntityPropertiesController ep_ctrl;
+    auto epProc = [&]() {
+      return EntityPropertiesController::ProcessContext{
+          .window = &ep_win,
+          .confirm_dialog = &ep_confirm,
+          .document = &doc,
+          .history = &doc,
+          .client_data = &fx.cd,
+          .brushes = &reg,
+          .active_session_id = 42,
+          .show_notifications = false,
+      };
+    };
+    require(ep_ctrl.openForTarget(
+                *opened_props,
+                {.window = &ep_win,
+                 .confirm_dialog = &ep_confirm,
+                 .map = &map,
+                 .client_data = &fx.cd,
+                 .brushes = &reg,
+                 .session_id = 42,
+                 .map_mutation_epoch = doc.getMapMutationEpoch(),
+                 .show_notifications = false}),
+            "WaveB Fix1: openForTarget on non-container child thumbnail must succeed");
+    require(ep_ctrl.getContainerSession().isOpen() &&
+                ep_ctrl.getTarget().instance_id == bp_id &&
+                ep_ctrl.getContainerSession().getRootInstanceId() == bp_id &&
+                ep_ctrl.getContainerSession().getActiveItem() != nullptr &&
+                ep_ctrl.getContainerSession().getActiveItem()->getInstanceId() ==
+                    bp_child0_id &&
+                ep_ctrl.getActiveItemSubtitle() == "Inside: Backpack (Slot 1)",
+            "WaveB Fix1: non-container child click must open root ContainerEditSession and focus clicked child");
+    ep_ctrl.getItemEditMutable().action_id = 2222;
+    ep_ctrl.getItemEditMutable().count = 33;
+    ep_ctrl.handleWindowAction({.commit_requested = true}, epProc());
+    require(!ep_ctrl.isOpen() &&
+                bp_tile->getItem(0)->getInstanceId() == bp_id &&
+                bp_tile->getItem(0)->getContainerItems()[0]->getActionId() == 2222u &&
+                bp_tile->getItem(0)->getContainerItems()[0]->getCount() == 33u,
+            "WaveB Fix1: committing focused child edit must preserve root container and apply atomically");
+    require(!doc.undo().empty() &&
+                bp_tile->getItem(0)->getContainerItems()[0]->getActionId() == 0u &&
+                bp_tile->getItem(0)->getContainerItems()[0]->getCount() == 50u,
+            "WaveB Fix1: Undo must revert focused container child edit");
+
+    // Click thumbnail 1 (nested Bag) -> must root at outer Backpack, open Bag panel, focus Bag
+    renderAtSize(kWide);
+    opened_props.reset();
+    clickAt(kWide, thumb0_x + 32.0f, thumb0_y);
+    require(opened_props.has_value() && opened_props->instance_id == bp_bag_id &&
+                opened_props->isNestedContainerItem(),
+            "WaveB Fix1: clicking nested Bag thumbnail must emit nested PropertyTarget");
+    require(ep_ctrl.openForTarget(
+                *opened_props,
+                {.window = &ep_win,
+                 .confirm_dialog = &ep_confirm,
+                 .map = &map,
+                 .client_data = &fx.cd,
+                 .brushes = &reg,
+                 .session_id = 42,
+                 .map_mutation_epoch = doc.getMapMutationEpoch(),
+                 .show_notifications = false}),
+            "WaveB Fix1: openForTarget on nested container child must succeed");
+    const auto &open_conts = ep_ctrl.getContainerSession().getOpenContainers();
+    const bool bag_panel_open =
+        std::find(open_conts.begin(), open_conts.end(), ContainerPath{1u}) !=
+        open_conts.end();
+    require(ep_ctrl.getContainerSession().isOpen() &&
+                ep_ctrl.getContainerSession().getRootInstanceId() == bp_id &&
+                bag_panel_open &&
+                ep_ctrl.getContainerSession().getActiveItemPath() ==
+                    ContainerPath{1u} &&
+                ep_ctrl.getActiveItemSubtitle() == "Inside: Backpack (Slot 2)",
+            "WaveB Fix1: nested container child click must root at outer Backpack, open Bag panel, and focus Bag");
+    ep_ctrl.cancel(&ep_win, &ep_confirm);
+  }
 
   // Render across all 3 geometries + Dark theme for Podium, Spawn, Creature, Writable
   auto verifyEntityCta = [&](const Position &p, uint64_t expected_id,
@@ -465,6 +559,48 @@ inline void runAll() {
           "WaveB Delete: Stack Footer trash button must delete selected Spawn and advance focus");
   require(!doc.undo().empty() && sp_tile->hasSpawn(),
           "WaveB Delete: Undo must restore deleted Spawn");
+
+  // Regression #2: Inline Rotate-to edit in TileEntityInspector must absorb
+  // SelectionService revision bump so local focus stays pinned on chair (no snap-back to sword)
+  {
+    const Position rot_pos{22, 10, 7};
+    Tile *rot_tile = map.getOrCreateTile(rot_pos);
+    rot_tile->setGround(fx.makeItem(100));
+    rot_tile->addItem(fx.makeItem(1650)); // idx 0: rotatable chair (1650 <-> 1651)
+    rot_tile->addItem(fx.makeItem(2376)); // idx 1: sword (topmost)
+    const uint64_t chair_id = rot_tile->getItem(0)->getInstanceId();
+    const uint64_t sword_id = rot_tile->getItem(1)->getInstanceId();
+
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectTile(&map, rot_pos);
+    renderAtSize(kWide);
+    require(bt.getSelectedTarget().instance_id == sword_id,
+            "WaveB Fix2: whole-tile selection starts focused on topmost sword");
+
+    // Focus chair locally (row 1 inside ##BrowseTileStackList)
+    stack_list = findWin("##BrowseTileStackList");
+    require(stack_list != nullptr, "WaveB Fix2: stack list exists");
+    clickAt(kWide, stack_list->InnerRect.Min.x + 60.0f,
+            stack_list->DC.CursorStartPos.y + row_stride * 1.0f + 19.0f);
+    renderAtSize(kWide);
+    require(bt.getSelectedTarget().instance_id == chair_id,
+            "WaveB Fix2: local click must focus chair");
+
+    // Click 2nd Rotate-to variant tile (1651) in TileEntityInspector
+    props_scroll = findWin("##BrowseTilePropsScroll");
+    require(props_scroll != nullptr, "WaveB Fix2: props scroll exists");
+    const float rot_x = props_scroll->DC.CursorStartPos.x + 82.0f + 32.0f + 4.0f + 16.0f;
+    const float rot_y = props_scroll->DC.CursorStartPos.y + fh * 2.0f + 20.0f;
+    clickAt(kWide, rot_x, rot_y);
+    renderAtSize(kWide);
+    renderAtSize(kWide);
+    require(rot_tile->getItem(0)->getServerId() == 1651u,
+            "WaveB Fix2: clicking 2nd Rotate-to tile must update chair server ID to 1651");
+    require(bt.getSelectedTarget().instance_id == chair_id,
+            "WaveB Fix2: inline Rotate-to commit must stay focused on chair without snapping back to sword");
+    require(!doc.undo().empty() && rot_tile->getItem(0)->getServerId() == 1650u,
+            "WaveB Fix2: Undo must restore original chair server ID");
+  }
 
   std::cout
       << "[PASS] Wave B Hybrid A1+A3 Tile Properties (Narrow/Wide/Bottom-Dock, Light/Dark, Selection Sync, PPM, Markers)\n";
