@@ -149,8 +149,8 @@ template <typename EnumT> struct OklabOptionDescriptor {
 inline constexpr std::array<
     OklabOptionDescriptor<Domain::Replace::OklabMatchMode>, 4>
     kOklabMatchModeOptions{{
-        {Domain::Replace::OklabMatchMode::Auto, "Auto (Smart)",
-         "Archetype-aware visual retrieval with soft class affinity"},
+        {Domain::Replace::OklabMatchMode::Auto, "Auto (2-Pass)",
+         "Pass 1: Shape x Class (100% shape for transparent, texture+color for solid tiles); Pass 2: re-rank gate by Sort mode (default Color)"},
         {Domain::Replace::OklabMatchMode::Shape, "Shape",
          "Prioritize silhouette, contour, and structural geometry"},
         {Domain::Replace::OklabMatchMode::ColorPalette, "Color Palette",

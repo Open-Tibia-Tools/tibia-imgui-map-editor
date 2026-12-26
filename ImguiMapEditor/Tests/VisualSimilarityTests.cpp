@@ -19,9 +19,7 @@
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
-#include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -30,7 +28,6 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -235,35 +232,27 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
         auto it = makeItem(id, sp); it.name = std::move(name); it.flags = kPickMove | Domain::ItemFlag::Cloth;
         it.slot_position = Domain::SlotPosition::Armor; it.armor = 15; it.market_category = mcat; return it;
     };
-    auto boulder = makeItem(805u, 5u); boulder.name = "mossy boulder";
-    boulder.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::AlwaysOnBottom; boulder.always_on_top_order = 2;
-    auto wall = makeItem(806u, 6u); wall.name = "mossy mountain wall";
-    wall.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles | Domain::ItemFlag::AlwaysOnBottom; wall.always_on_top_order = 2;
-    auto world_crate = makeItem(807u, 7u); world_crate.name = "wooden crate";
-    world_crate.group = Domain::ItemGroup::Container; world_crate.item_type = Domain::ItemTypeEnum::Container;
-    world_crate.flags = Domain::ItemFlag::Unpassable; // !Pickupable -> WorldContainer (0.48x vs Equipment)
-    auto carry_bp = makeItem(808u, 7u); carry_bp.name = "backpack";
-    carry_bp.group = Domain::ItemGroup::Container; carry_bp.item_type = Domain::ItemTypeEnum::Container;
-    carry_bp.flags = kPickMove; carry_bp.slot_position = Domain::SlotPosition::Backpack; // CarryContainer (0.62x vs Equipment)
-    auto dat_only_armor = makeItem(809u, 3u); dat_only_armor.name = "Item 809"; dat_only_armor.market_name = "master golden armor";
-    dat_only_armor.flags = kPickMove; dat_only_armor.market_category = 1u; // Armors via market_category without XML!
-    dat_only_armor.frames = 2u; dat_only_armor.has_animation_data = false; dat_only_armor.sprite_ids = {3u, 3u}; // pre-10.50 anim
+    auto boulder = makePropItem(805u, 5u, "mossy boulder", Domain::ItemFlag::Unpassable | Domain::ItemFlag::AlwaysOnBottom, 2);
+    auto wall = makePropItem(806u, 6u, "mossy mountain wall",
+        Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles | Domain::ItemFlag::AlwaysOnBottom, 2);
+    auto world_crate = makeContainerItem(807u, 7u, "wooden crate", Domain::ItemFlag::Unpassable);
+    auto carry_bp = makeContainerItem(808u, 7u, "backpack", kPickMove);
+    carry_bp.slot_position = Domain::SlotPosition::Backpack;
+    auto dat_only_armor = makePropItem(809u, 3u, "Item 809", kPickMove);
+    dat_only_armor.market_name = "master golden armor"; dat_only_armor.market_category = 1u;
+    dat_only_armor.frames = 2u; dat_only_armor.has_animation_data = false; dat_only_armor.sprite_ids = {3u, 3u};
 
-    auto tree1x1 = makeItem(820u, 8u, 1u, 1u); tree1x1.name = "pine tree";
-    tree1x1.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
-    auto tree2x1 = makeItem(821u, 9u, 2u, 1u); tree2x1.sprite_ids = {9u, 10u}; tree2x1.name = "old pine tree";
-    tree2x1.flags = tree1x1.flags;
-
-    auto grass = makeItem(830u, 11u); grass.name = "grass"; grass.group = Domain::ItemGroup::Ground; grass.flags = Domain::ItemFlag::FullTile;
-    auto thick = makeItem(831u, 12u); thick.name = "thick grass"; thick.group = Domain::ItemGroup::Ground; thick.flags = Domain::ItemFlag::FullTile;
-    auto lava = makeItem(832u, 13u); lava.name = "lava"; lava.group = Domain::ItemGroup::Ground; lava.flags = Domain::ItemFlag::Unpassable; lava.light_level = 6u;
-    auto grass_corner = makeItem(833u, 14u); grass_corner.name = "grass edge"; grass_corner.group = Domain::ItemGroup::Ground;
+    auto tree1x1 = makePropItem(820u, 8u, "pine tree", Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles);
+    auto tree2x1 = makeItem(821u, 9u, 2u, 1u); tree2x1.sprite_ids = {9u, 10u}; tree2x1.name = "old pine tree"; tree2x1.flags = tree1x1.flags;
+    auto lava = makeGroundItem(832u, 13u, "lava", Domain::ItemFlag::Unpassable); lava.light_level = 6u;
 
     Domain::ItemDefinitionStore store;
     store.setItems({mkArmor(801u, 1u, "master archer armor"), mkArmor(802u, 2u, "swamplair armor"),
                     mkArmor(803u, 3u, "golden armor"), mkArmor(804u, 4u, "blue robe"),
                     boulder, wall, world_crate, carry_bp, dat_only_armor, tree1x1, tree2x1,
-                    grass, thick, lava, grass_corner});
+                    makeGroundItem(830u, 11u, "grass", Domain::ItemFlag::FullTile),
+                    makeGroundItem(831u, 12u, "thick grass", Domain::ItemFlag::FullTile),
+                    lava, makeGroundItem(833u, 14u, "grass edge")});
 
     VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
                                 .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
@@ -305,8 +294,11 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
 
     // Stage 2 Instant Re-Rank: switching SortMode, Re-Rank Gate, BadgeMetric MUST NOT rescan Stage 1!
     const auto t0 = std::chrono::steady_clock::now();
-    tuning.sort_mode = OklabSortMode::Color;
+    tuning.sort_mode = OklabSortMode::BestMatch;
     tuning.badge_metric = OklabBadgeMetric::ActiveSort;
+    const auto by_best = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
+                                               .min_score = 0.05, .oklab_tuning = tuning});
+    tuning.sort_mode = OklabSortMode::Color;
     const auto by_color = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
                                                 .min_score = 0.05, .oklab_tuning = tuning});
     tuning.sort_mode = OklabSortMode::Shape;
@@ -328,12 +320,14 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
 
     require(svc.getStage1ComputeCount() == 1u && rerank_us < 5000,
             "All 5 Stage-2 re-ranks must hit Stage-1 cache (0 rescans) and finish well under 1 ms");
-    require(!by_color.empty() && by_color.front().item_id == 802u &&
+    require(!by_best.empty() &&
+                std::abs(by_best.front().score - by_best.front().match_score) < 1e-6f &&
+                !by_color.empty() && by_color.front().item_id == 802u &&
                 by_color[0].score >= by_color[1].score &&
                 !by_shape.empty() && !by_class.empty() && !by_name.empty() &&
                 by_name.front().item_id == 809u &&
                 std::abs(by_color_overall.front().score - by_color_overall.front().match_score) < 1e-6f,
-            "Stage-2 Color/Shape/SameClass/SimilarName/BadgeMetric ordering failed");
+            "Stage-2 BestMatch/Color/Shape/SameClass/SimilarName/BadgeMetric ordering failed");
 
     // Primary Gate vs Tail isolation (no forced min=24 on rare items!):
     // Boulder #805 has matching olive color but low Stage-1 (<0.35), so even under Sort: Color
@@ -524,28 +518,19 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
     sprites->setSprite(3u, makeArmorSprite({190u, 155u, 55u}, 4));     // Different-color/width real BodyArmor
 
     const auto kPickMove = Domain::ItemFlag::Pickupable | Domain::ItemFlag::Moveable;
-    auto mkCont = [&](uint16_t id, std::string name, Domain::ItemFlag fl) {
-        auto it = makeItem(id, 1u); it.name = std::move(name);
-        it.group = Domain::ItemGroup::Container; it.item_type = Domain::ItemTypeEnum::Container;
-        it.flags = fl; return it;
-    };
-    // Bug 1: Storage containers vs Fluid containers (pickupable vial + static trough + Fluid+Container edge case)
-    auto w_chest = mkCont(901u, "wooden chest", Domain::ItemFlag::Unpassable);
-    auto w_crate = mkCont(902u, "wooden crate", Domain::ItemFlag::Unpassable);
-    auto c_bp = mkCont(903u, "backpack", kPickMove); c_bp.slot_position = Domain::SlotPosition::Backpack;
-    auto c_bag = mkCont(904u, "green bag", kPickMove); c_bag.slot_position = Domain::SlotPosition::Backpack;
-    auto vial = makeItem(905u, 1u); vial.name = "vial"; vial.group = Domain::ItemGroup::Fluid; vial.flags = kPickMove;
-    auto trough = makeItem(906u, 1u); trough.name = "trough"; trough.group = Domain::ItemGroup::Fluid;
-    trough.item_type = Domain::ItemTypeEnum::Container; trough.flags = Domain::ItemFlag::Moveable;
-    auto coin = makeItem(907u, 1u); coin.name = "gold coin"; coin.flags = kPickMove;
-    auto chair = makeItem(908u, 1u); chair.name = "wooden chair"; chair.flags = Domain::ItemFlag::Moveable;
-
-    // Bug 2: Corpses & decaying containers (corpse flag, decaying container without corpse flag, static "dead human", non-corpse "dead tree")
-    auto dead_orc = mkCont(910u, "dead orc", Domain::ItemFlag::Corpse | Domain::ItemFlag::Decays);
-    auto decay_cont = mkCont(911u, "elemental ashes", Domain::ItemFlag::None); decay_cont.decayTo = 912u; decay_cont.decayDuration = 600u;
-    auto dead_human = mkCont(912u, "dead human", Domain::ItemFlag::None);
-    auto dead_dog = mkCont(913u, "dead dog", kPickMove);
-    auto dead_tree = makeItem(914u, 1u); dead_tree.name = "dead tree"; dead_tree.flags = Domain::ItemFlag::Unpassable;
+    auto w_chest = makeContainerItem(901u, 1u, "wooden chest", Domain::ItemFlag::Unpassable);
+    auto w_crate = makeContainerItem(902u, 1u, "wooden crate", Domain::ItemFlag::Unpassable);
+    auto c_bp = makeContainerItem(903u, 1u, "backpack", kPickMove); c_bp.slot_position = Domain::SlotPosition::Backpack;
+    auto c_bag = makeContainerItem(904u, 1u, "green bag", kPickMove); c_bag.slot_position = Domain::SlotPosition::Backpack;
+    auto vial = makePropItem(905u, 1u, "vial", kPickMove); vial.group = Domain::ItemGroup::Fluid;
+    auto trough = makeContainerItem(906u, 1u, "trough", Domain::ItemFlag::Moveable); trough.group = Domain::ItemGroup::Fluid;
+    auto coin = makePropItem(907u, 1u, "gold coin", kPickMove);
+    auto chair = makePropItem(908u, 1u, "wooden chair", Domain::ItemFlag::Moveable);
+    auto dead_orc = makeContainerItem(910u, 1u, "dead orc", Domain::ItemFlag::Corpse | Domain::ItemFlag::Decays);
+    auto decay_cont = makeContainerItem(911u, 1u, "elemental ashes", Domain::ItemFlag::None); decay_cont.decayTo = 912u; decay_cont.decayDuration = 600u;
+    auto dead_human = makeContainerItem(912u, 1u, "dead human", Domain::ItemFlag::None);
+    auto dead_dog = makeContainerItem(913u, 1u, "dead dog", kPickMove);
+    auto dead_tree = makePropItem(914u, 1u, "dead tree", Domain::ItemFlag::Unpassable);
 
     // Bug 3: BodyArmor vs Shields (WeaponType::Shield, kMarketShields, defense-only) & Helmet/Sword/Unknown Equip
     auto src_armor = makeItem(920u, 2u); src_armor.name = "knight armor"; src_armor.flags = kPickMove | Domain::ItemFlag::Cloth;
@@ -666,6 +651,83 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
     std::cout << "[PASS] Fluid/Corpse/Shield classification & Re-Rank Gate monotonicity\n";
 }
 
+void testTwoPassHollowGroundRimAndGrayRock() {
+    require(OklabTuningParams{}.sort_mode == OklabSortMode::Color &&
+                makeDefaultOklabTuningParams(OklabMatchMode::Auto).sort_mode == OklabSortMode::Color &&
+                makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette).sort_mode == OklabSortMode::Color &&
+                makeDefaultOklabTuningParams(OklabMatchMode::Shape).sort_mode == OklabSortMode::Shape &&
+                makeDefaultOklabTuningParams(OklabMatchMode::PureVisual).sort_mode == OklabSortMode::Color,
+            "2-Pass OklabTuningParams sort_mode defaults mismatch");
+
+    auto sprites = std::make_shared<MockSpriteSource>();
+    sprites->setSprite(1u, makeHollowRimSprite({128u, 128u, 130u}, true));  // #475 src gray ']' rim (~46% fill)
+    sprites->setSprite(2u, makeHollowRimSprite({142u, 138u, 132u}, true));  // #476 warm gray ']' rim (closest tone)
+    sprites->setSprite(3u, makeHollowRimSprite({150u, 95u, 45u}, true));    // #477 brown wood ']' rim
+    sprites->setSprite(4u, makeHollowRimSprite({225u, 195u, 75u}, true));   // #478 yellow sand ']' rim
+    sprites->setSprite(5u, makeHollowRimSprite({128u, 128u, 130u}, false)); // #479 mirrored gray '[' rim
+    sprites->setSprite(6u, makeSolidSprite(128u, 128u, 130u, 255u));        // #480 solid 100% gray floor
+    sprites->setSprite(10u, makeBoulderSprite({130u, 130u, 134u}));         // #700 src gray rock
+    sprites->setSprite(11u, makeBoulderSprite({140u, 138u, 136u}));         // #701 close gray rock
+    sprites->setSprite(12u, makeBoulderSprite({145u, 95u, 50u}));           // #702 brown rock
+    sprites->setSprite(13u, makeBoulderSprite({205u, 55u, 45u}));           // #703 red rock
+    sprites->setSprite(14u, makeBoulderSprite({90u, 195u, 235u}));          // #704 ice rock
+    sprites->setSprite(15u, makeMaskedSprite(32u, 32u, {130u, 130u, 134u, 255u},
+        [](int x, int y) { return x >= 10 && x < 22 && y >= 1 && y < 31; })); // #705 gray stone pillar
+
+    const auto kWallFlags =
+        Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles | Domain::ItemFlag::AlwaysOnBottom;
+    Domain::ItemDefinitionStore store;
+    store.setItems({makeGroundItem(475u, 1u, "stone stair rim"), makeGroundItem(476u, 2u, "marble stair rim"),
+                    makeGroundItem(477u, 3u, "wooden stair rim"), makeGroundItem(478u, 4u, "sandstone stair rim"),
+                    makeGroundItem(479u, 5u, "stone stair rim"), makeGroundItem(480u, 6u, "stone floor", Domain::ItemFlag::FullTile),
+                    makePropItem(700u, 10u, "stone rock"), makePropItem(701u, 11u, "granite rock"),
+                    makePropItem(702u, 12u, "mud rock"), makePropItem(703u, 13u, "lava rock"),
+                    makePropItem(704u, 14u, "ice rock"), makePropItem(705u, 15u, "stone pillar", kWallFlags, 2)});
+    VisualSimilarityContext ctx{.item_store = &store, .sprite_source = sprites,
+                                .catalog_epoch = 1u, .brush_epoch = 1u, .enable_disk_cache = false};
+    VisualSimilarityService svc; svc.indexAll(ctx);
+
+    const auto q475 = prepareOklabQuery(*svc.findEntry(475u), svc.findSmartMeta(475u), OklabTuningParams{});
+    const auto q480 = prepareOklabQuery(*svc.findEntry(480u), svc.findSmartMeta(480u), OklabTuningParams{});
+    require(q475.w_color == 0.0 && q475.w_shape == 1.0 &&
+                std::abs(q480.w_color - 0.55) < 1e-6 && std::abs(q480.w_shape - 0.45) < 1e-6,
+            "2-Pass Stage-1 weights must be 0% color for transparent FullGround (#475) and 55% for solid floor");
+    auto query = [&](uint16_t id, OklabTuningParams t = {}) {
+        return svc.findSimilar(ctx, {.item_id = id, .profile = SimilarityProfile::Balanced,
+                                     .min_score = 0.05, .oklab_tuning = t});
+    };
+    // #475: under default Auto + Sort::Color, all ']' rims beat solid gray floor #480 & mirrored '[' #479, closest-color #476 is #1.
+    const auto rim_res = query(475u);
+    const auto *r476 = findMatch(rim_res, 476u), *r477 = findMatch(rim_res, 477u),
+               *r478 = findMatch(rim_res, 478u), *r479 = findMatch(rim_res, 479u), *r480 = findMatch(rim_res, 480u);
+    require(r476 && r477 && r478 && rim_res.front().item_id == 476u &&
+                rankOf(rim_res, 476u) < rankOf(rim_res, 477u) && rankOf(rim_res, 476u) < rankOf(rim_res, 478u) &&
+                rankOf(rim_res, 477u) < rankOf(rim_res, 480u) && rankOf(rim_res, 478u) < rankOf(rim_res, 480u) &&
+                (!r480 || (r478->match_score > r480->match_score + 0.35f && r480->affinity_multiplier < 0.60f)) &&
+                (!r479 || r478->match_score > r479->match_score + 0.25f),
+            "#475 2-Pass hollow FullGround rim must beat solid gray floor & mirrored '[' rim, with closest-color ']' #1");
+    auto pal_tuning = makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette); pal_tuning.min_score = 0.05f;
+    const auto rim_pal = query(475u, pal_tuning);
+    const auto* r480_pal = findMatch(rim_pal, 480u);
+    require(!r480_pal || r480_pal->affinity_multiplier < 0.60f,
+            "FullGround opaque-vs-transparent soft penalty must remain active in ColorPalette mode");
+
+    // Gray rock: Pass 1 isolates 4 rocks into Primary Gate (0% Stage-1 color); Pass 2 floats gray #701 to #1 above colored rocks & gray pillar.
+    const auto rock_res = query(700u);
+    const auto *k701 = findMatch(rock_res, 701u), *k704 = findMatch(rock_res, 704u), *k705 = findMatch(rock_res, 705u);
+    require(svc.getLastRerankGateCount() == 4u && rock_res.size() >= 4u && rock_res.front().item_id == 701u &&
+                k701 && k704 && k704->match_score > 0.85f && std::abs(k701->match_score - k704->match_score) < 0.12f &&
+                rankOf(rock_res, 701u) == 0u && rankOf(rock_res, 702u) < 4u && rankOf(rock_res, 703u) < 4u &&
+                rankOf(rock_res, 704u) < 4u && rankOf(rock_res, 705u) >= 4u && (!k705 || k704->match_score > k705->match_score + 0.40f),
+            "2-Pass gray rock must gate all 4 rocks cleanly (0% Stage-1 color) and float gray rock #1 above gray pillar");
+    OklabTuningParams biased{}; biased.min_score = 0.05f; biased.color_shape_bias = 0.50f;
+    const auto rock_bias = query(700u, biased);
+    const auto *b701 = findMatch(rock_bias, 701u), *b704 = findMatch(rock_bias, 704u);
+    require(b701 && b704 && b701->match_score > b704->match_score + 0.15f,
+            "color_shape_bias > 0 must blend Stage-1 color into transparent Auto mode");
+    std::cout << "[PASS] 2-Pass #475 hollow FullGround rim & gray rock regressions\n";
+}
+
 } // namespace
 
 int main() {
@@ -677,6 +739,7 @@ int main() {
         testCacheQ8EpochQ3AndIncrementalStepping();
         testBinaryCacheV2DedupV1AutoRebuildAndBackgroundIndexing();
         testFluidCorpseShieldClassificationAndRerankGateMonotonicity();
+        testTwoPassHollowGroundRimAndGrayRock();
         std::cout << "ALL VisualSimilarityTests PASSED\n";
         return 0;
     } catch (const std::exception& e) {

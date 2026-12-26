@@ -156,6 +156,21 @@ private:
     });
 }
 
+// Hollow ground stair rim (e.g. #475): open-left ']' or open-right '[' (~46% fill).
+[[nodiscard]] inline IO::DecodedSprite makeHollowRimSprite(
+    std::array<uint8_t, 3> rgb, bool open_left = true) {
+    return makeSprite(32u, 32u, [=](int x, int y) -> std::array<uint8_t, 4> {
+        const bool top = (y < 5);
+        const bool bottom = (y >= 27);
+        const bool side = open_left ? (x >= 25) : (x < 7);
+        if (!(top || bottom || side)) return {0u, 0u, 0u, 0u};
+        const int n = ((x * 7 + y * 11) % 13) - 6;
+        return {static_cast<uint8_t>(std::clamp<int>(rgb[0] + n, 0, 255)),
+                static_cast<uint8_t>(std::clamp<int>(rgb[1] + n, 0, 255)),
+                static_cast<uint8_t>(std::clamp<int>(rgb[2] + n, 0, 255)), 255u};
+    });
+}
+
 [[nodiscard]] inline Domain::ItemType makeItem(
     uint16_t id, uint32_t sprite_id, uint8_t w = 1u, uint8_t h = 1u) {
     Domain::ItemType item;
@@ -164,6 +179,44 @@ private:
     item.height = h;
     item.sprite_ids.assign(static_cast<size_t>(w) * h, sprite_id);
     return item;
+}
+
+[[nodiscard]] inline Domain::ItemType makeGroundItem(
+    uint16_t id, uint32_t sprite_id, std::string name,
+    Domain::ItemFlag flags = Domain::ItemFlag::None) {
+    auto it = makeItem(id, sprite_id);
+    it.group = Domain::ItemGroup::Ground;
+    it.name = std::move(name);
+    it.flags = flags;
+    return it;
+}
+
+[[nodiscard]] inline Domain::ItemType makePropItem(
+    uint16_t id, uint32_t sprite_id, std::string name,
+    Domain::ItemFlag flags = Domain::ItemFlag::Unpassable, int8_t top_order = 0) {
+    auto it = makeItem(id, sprite_id);
+    it.name = std::move(name);
+    it.flags = flags;
+    it.always_on_top_order = top_order;
+    return it;
+}
+
+[[nodiscard]] inline Domain::ItemType makeContainerItem(
+    uint16_t id, uint32_t sprite_id, std::string name, Domain::ItemFlag flags) {
+    auto it = makeItem(id, sprite_id);
+    it.name = std::move(name);
+    it.group = Domain::ItemGroup::Container;
+    it.item_type = Domain::ItemTypeEnum::Container;
+    it.flags = flags;
+    return it;
+}
+
+[[nodiscard]] inline size_t rankOf(
+    const std::vector<Domain::Replace::SimilarItemMatch>& matches, uint16_t id) {
+    for (size_t i = 0u; i < matches.size(); ++i) {
+        if (matches[i].item_id == id) return i;
+    }
+    return matches.size();
 }
 
 [[nodiscard]] inline bool containsId(

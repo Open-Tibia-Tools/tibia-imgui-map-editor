@@ -170,9 +170,17 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
     replaceTool.oklab_match_mode =
         ReplaceToolSettings::DEFAULT_OKLAB_MATCH_MODE;
   }
-  replaceTool.oklab_sort_mode = normalizeReplaceToolOklabSortMode(
+  const int oklab_schema = config.get<int>("replace_tool.oklab_tuning_schema", 1);
+  const int loaded_sort_mode = normalizeReplaceToolOklabSortMode(
       config.get<int>("replace_tool.oklab_sort_mode",
                       ReplaceToolSettings::DEFAULT_OKLAB_SORT_MODE));
+  // Upgrade legacy v1 configs that persisted the old BestMatch(0) default to
+  // the v2 2-Pass Color(1) default; explicit v2 BestMatch(0) persists verbatim.
+  replaceTool.oklab_sort_mode =
+      (oklab_schema < ReplaceToolSettings::CURRENT_OKLAB_TUNING_SCHEMA &&
+       loaded_sort_mode == 0)
+          ? ReplaceToolSettings::DEFAULT_OKLAB_SORT_MODE
+          : loaded_sort_mode;
   if (config.contains("replace_tool.oklab_hard_filter")) {
     replaceTool.oklab_hard_filter = normalizeReplaceToolOklabHardFilter(
         config.get<int>("replace_tool.oklab_hard_filter",
@@ -327,6 +335,8 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              replaceTool.suggestions_show_brush_indicator);
   config.set("replace_tool.show_similarity_scores",
              replaceTool.show_similarity_scores);
+  config.set("replace_tool.oklab_tuning_schema",
+             ReplaceToolSettings::CURRENT_OKLAB_TUNING_SCHEMA);
   config.set("replace_tool.oklab_match_mode",
              normalizeReplaceToolOklabMatchMode(replaceTool.oklab_match_mode));
   config.set("replace_tool.oklab_sort_mode",

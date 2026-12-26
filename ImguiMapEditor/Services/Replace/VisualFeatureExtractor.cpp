@@ -352,29 +352,19 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return computeFullResDice(src, tgt, min_score);
 }
 
-[[nodiscard]] double defaultArchetypeColorWeight(ItemArchetype arch,
-                                                 bool is_full_opaque) noexcept {
-    if (is_full_opaque || arch == ItemArchetype::FullGround) {
-        return 0.58;
-    }
-    switch (arch) {
-        case ItemArchetype::BorderCarpet:     return 0.15;
-        case ItemArchetype::WallArchitecture: return 0.22;
-        case ItemArchetype::WorldProp:        return 0.25;
-        case ItemArchetype::WorldContainer:
-        case ItemArchetype::WallHangable:     return 0.20;
-        case ItemArchetype::CarryContainer:
-        case ItemArchetype::CarryItem:
-        case ItemArchetype::Equipment:        return 0.12;
-        case ItemArchetype::FullGround:       return 0.58;
-    }
-    return 0.25;
+[[nodiscard]] double defaultArchetypeColorWeight(bool is_full_opaque) noexcept {
+    // True 2-pass default: solid opaque tiles (>= 98% fill) share a 32x32 square
+    // silhouette so Stage 1 blends texture structure (45%) + OKLab color (55%).
+    // All transparent sprites (including hollow FullGround cutouts like #475) use
+    // 0% Stage-1 color so Pass 1 isolates pure Shape x Class matches cleanly.
+    return is_full_opaque ? 0.55 : 0.0;
 }
 
 [[nodiscard]] double adaptiveCanvasWeight(ItemArchetype src_arch,
                                           float src_seam_max,
                                           float tgt_seam_max) noexcept {
-    if (src_arch == ItemArchetype::BorderCarpet ||
+    if (src_arch == ItemArchetype::FullGround ||
+        src_arch == ItemArchetype::BorderCarpet ||
         src_arch == ItemArchetype::WallArchitecture ||
         src_seam_max >= 0.50f || tgt_seam_max >= 0.50f) {
         return 1.00;
@@ -541,8 +531,7 @@ PreparedVisualQuery prepareOklabQuery(
             ? kNameBonusWeight
             : 0.0;
 
-    double base_color_w =
-        defaultArchetypeColorWeight(q.src_archetype, q.src_is_full_opaque);
+    double base_color_w = defaultArchetypeColorWeight(q.src_is_full_opaque);
     if (tuning.match_mode == OklabMatchMode::Shape) {
         base_color_w = 0.0;
     } else if (tuning.match_mode == OklabMatchMode::ColorPalette) {
@@ -596,12 +585,17 @@ VisualCandidateScore scoreOklabCandidate(
     }
 
     // Soft full-opaque vs sparse-transparent compatibility (never a hard 0 cliff).
+    // Always applies when either side is FullGround so solid floors never crush
+    // hollow ground cutouts (e.g. #475 stair rims), even in ColorPalette mode.
+    const bool involves_ground =
+        prepared.src_archetype == ItemArchetype::FullGround ||
+        out.tgt_archetype == ItemArchetype::FullGround;
     if (!prepared.pure_visual && prepared.effective_affinity_strength > 1e-6 &&
         (prepared.src_is_full_opaque != tgt_is_full_opaque) &&
-        prepared.w_color < 0.70) {
+        (prepared.w_color < 0.70 || involves_ground)) {
         const double fill_gap = std::abs(static_cast<double>(src.fill_ratio) -
                                          static_cast<double>(tgt.fill_ratio));
-        const double op_m = std::clamp(1.0 - 0.55 * fill_gap, 0.45, 1.0);
+        const double op_m = std::clamp(1.0 - 0.85 * fill_gap, 0.35, 1.0);
         m_domain = std::clamp(
             m_domain * std::pow(op_m, prepared.effective_affinity_strength),
             0.15, 1.0);

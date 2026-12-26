@@ -470,10 +470,11 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
     return it != v.end() ? &(*it) : nullptr;
   };
   require(std::abs(st->oklab_tuning.min_score - static_cast<float>(kDefaultOklabMinScore)) < 1e-6f &&
+              st->oklab_tuning.sort_mode == OklabSortMode::Color &&
               sug.populated && findMatch(sug.classic_none, 303u) != nullptr && !sug.classic_none.front().has_breakdown &&
               sug.oklab_hybrid.size() >= 2u && sug.oklab_hybrid.front().item_id == 302u &&
               sug.oklab_hybrid.front().has_breakdown && sug.oklab_hybrid[0].score > sug.oklab_hybrid[1].score + 0.30f,
-          "P08 default min_score=15% + has_breakdown=true on 4th tab vs Classic failed");
+          "P08 default min_score=15% + Sort::Color + has_breakdown=true on 4th tab vs Classic failed");
 
   const auto classic_snap = sug.classic_none;
   OklabTuningParams strict_min = st->oklab_tuning; strict_min.min_score = 0.65f;
@@ -490,11 +491,15 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
           "All 4th-tab Visual V2 results must expose has_breakdown=true");
 
   // Stage-2 sort_mode / rerank_gate_ratio / badge_metric edits MUST hit Stage-1 cache!
-  OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::Color;
+  OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::BestMatch;
   ctrl.setOklabTuningParams(1u, s2);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
               sug.classic_none == classic_304 && !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
-          "Stage-2 sort_mode=Color must NOT recompute Stage-1 or classic tabs");
+          "Stage-2 sort_mode=BestMatch must NOT recompute Stage-1 or classic tabs");
+  s2.sort_mode = OklabSortMode::Color; ctrl.setOklabTuningParams(1u, s2);
+  require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
+              !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
+          "Stage-2 sort_mode=Color must NOT recompute Stage-1");
   s2.rerank_gate_ratio = 0.90f; ctrl.setOklabTuningParams(1u, s2);
   const size_t gate90 = sug.last_rerank_gate_count;
   s2.rerank_gate_ratio = 0.45f; ctrl.setOklabTuningParams(1u, s2);
@@ -657,7 +662,7 @@ void testAppSettingsReplaceToolRoundTrip() {
   AppSettings saved;
   require(saved.replaceTool.window_width == 1400.0f && saved.replaceTool.window_height == 850.0f &&
               saved.replaceTool.show_similarity_scores && saved.replaceTool.oklab_match_mode == 0 &&
-              saved.replaceTool.oklab_sort_mode == 0 && saved.replaceTool.oklab_hard_filter == 0 &&
+              saved.replaceTool.oklab_sort_mode == 1 && saved.replaceTool.oklab_hard_filter == 0 &&
               saved.replaceTool.oklab_badge_metric == 0 && !saved.replaceTool.strict_door_matching,
           "ReplaceToolSettings defaults mismatch");
   saved.replaceTool = {.window_width = 1280.0f, .window_height = 720.0f, .library_tile_size = 48,
@@ -684,14 +689,21 @@ void testAppSettingsReplaceToolRoundTrip() {
   AppSettings c; c.loadFromConfig(cfg);
   require(c.replaceTool.window_width == ReplaceToolSettings::MIN_WINDOW_WIDTH &&
               c.replaceTool.window_height == ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT &&
-              c.replaceTool.oklab_match_mode == 0 && c.replaceTool.oklab_sort_mode == 0 &&
+              c.replaceTool.oklab_match_mode == 0 && c.replaceTool.oklab_sort_mode == 1 &&
               c.replaceTool.oklab_hard_filter == 0 && c.replaceTool.oklab_badge_metric == 0 && c.replaceTool.library_tile_size == 32,
           "ReplaceToolSettings clamping failed");
   ConfigService legacy; legacy.setConfigPath(tmp.path / "legacy.toml");
   legacy.set("replace_tool.oklab_profile", 3); legacy.set("replace_tool.oklab_filter_mode", 2);
+  legacy.set("replace_tool.oklab_sort_mode", 0);
   AppSettings mig; mig.loadFromConfig(legacy);
-  require(mig.replaceTool.oklab_match_mode == 1 && mig.replaceTool.oklab_hard_filter == 2,
-          "Legacy oklab_profile/oklab_filter_mode migration failed");
+  require(mig.replaceTool.oklab_match_mode == 1 && mig.replaceTool.oklab_hard_filter == 2 &&
+              mig.replaceTool.oklab_sort_mode == 1,
+          "Legacy v1 oklab_profile/oklab_filter_mode/oklab_sort_mode migration failed");
+  ConfigService v2_best; v2_best.setConfigPath(tmp.path / "v2_best.toml");
+  AppSettings explicit_best; explicit_best.replaceTool.oklab_sort_mode = 0; explicit_best.saveToConfig(v2_best);
+  AppSettings v2_loaded; v2_loaded.loadFromConfig(v2_best);
+  require(v2_loaded.replaceTool.oklab_sort_mode == 0,
+          "Schema v2 explicit BestMatch(0) choice must persist verbatim");
   std::cout << "[PASS] AppSettings [replace_tool] round-trip, clamping & migration\n";
 }
 } // namespace

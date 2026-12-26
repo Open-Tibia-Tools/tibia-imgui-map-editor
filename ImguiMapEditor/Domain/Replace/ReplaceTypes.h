@@ -364,7 +364,7 @@ struct SimilarItemMatch {
 
 struct OklabTuningParams {
     OklabMatchMode match_mode = OklabMatchMode::Auto;
-    OklabSortMode sort_mode = OklabSortMode::BestMatch;
+    OklabSortMode sort_mode = OklabSortMode::Color;
     float min_score = static_cast<float>(kDefaultOklabMinScore); // 0.00 .. 0.85
     float class_affinity_strength = 1.0f;                        // 0.00 .. 1.50
     float rerank_gate_ratio = 0.72f;                             // 0.40 .. 0.90
@@ -376,32 +376,38 @@ struct OklabTuningParams {
 };
 
 [[nodiscard]] constexpr OklabTuningParams
-makeDefaultOklabTuningParams(SimilarityProfile profile) noexcept {
+makeDefaultOklabTuningParams(OklabMatchMode mode) noexcept {
     OklabTuningParams p{};
-    switch (profile) {
-        case SimilarityProfile::ColorPalette:
-            p.match_mode = OklabMatchMode::ColorPalette;
+    p.match_mode = mode;
+    switch (mode) {
+        case OklabMatchMode::Shape:
+            p.sort_mode = OklabSortMode::Shape;
             break;
-        case SimilarityProfile::ShapeOnly:
-            p.match_mode = OklabMatchMode::Shape;
+        case OklabMatchMode::PureVisual:
+            p.class_affinity_strength = 0.0f;
+            p.sort_mode = OklabSortMode::Color;
             break;
-        case SimilarityProfile::Balanced:
-        case SimilarityProfile::ReduxClassic:
+        case OklabMatchMode::Auto:
+        case OklabMatchMode::ColorPalette:
         default:
-            p.match_mode = OklabMatchMode::Auto;
+            p.sort_mode = OklabSortMode::Color;
             break;
     }
     return p;
 }
 
 [[nodiscard]] constexpr OklabTuningParams
-makeDefaultOklabTuningParams(OklabMatchMode mode) noexcept {
-    OklabTuningParams p{};
-    p.match_mode = mode;
-    if (mode == OklabMatchMode::PureVisual) {
-        p.class_affinity_strength = 0.0f;
+makeDefaultOklabTuningParams(SimilarityProfile profile) noexcept {
+    switch (profile) {
+        case SimilarityProfile::ColorPalette:
+            return makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette);
+        case SimilarityProfile::ShapeOnly:
+            return makeDefaultOklabTuningParams(OklabMatchMode::Shape);
+        case SimilarityProfile::Balanced:
+        case SimilarityProfile::ReduxClassic:
+        default:
+            return makeDefaultOklabTuningParams(OklabMatchMode::Auto);
     }
-    return p;
 }
 
 struct SimilarItemsQuery {

@@ -97,7 +97,7 @@ normalizeReplaceToolOklabSortMode(int mode) noexcept {
   if (mode >= 0 && mode <= 4) {
     return mode;
   }
-  return 0;
+  return 1;
 }
 
 [[nodiscard]] constexpr int
@@ -129,10 +129,11 @@ struct ReplaceToolSettings {
   static constexpr float MIN_WINDOW_HEIGHT = 520.0f;
   static constexpr int DEFAULT_TILE_SIZE = 32;
   static constexpr int DEFAULT_GRID_SPACING = 4;
-  static constexpr int DEFAULT_OKLAB_MATCH_MODE = 0;   // Auto
-  static constexpr int DEFAULT_OKLAB_SORT_MODE = 0;    // BestMatch
+  static constexpr int DEFAULT_OKLAB_MATCH_MODE = 0;   // Auto (2-Pass)
+  static constexpr int DEFAULT_OKLAB_SORT_MODE = 1;    // Color (2-Pass default)
   static constexpr int DEFAULT_OKLAB_HARD_FILTER = 0;  // None
   static constexpr int DEFAULT_OKLAB_BADGE_METRIC = 0; // ActiveSort
+  static constexpr int CURRENT_OKLAB_TUNING_SCHEMA = 2;
 
   float window_width = DEFAULT_WINDOW_WIDTH;
   float window_height = DEFAULT_WINDOW_HEIGHT;

@@ -328,8 +328,8 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       changed = true;
     }
     Utils::SetTooltipOnHover(
-        "Shift Stage-1 visual weights relative to archetype defaults: "
-        "-1.00 favors Shape-first, 0.00 keeps Auto balance, +1.00 favors Color-first.");
+        "0.00 = clean 2-pass (0% color in Pass 1 for transparent); "
+        ">0 blends color into Pass 1; <0 shifts solid tiles/Color Palette toward shape.");
     ImGui::TableSetColumnIndex(2);
     renderRowTag(biasTag(bias), SC::InfoText());
 

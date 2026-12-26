@@ -35,8 +35,8 @@ struct PreparedVisualQuery {
     CanonicalContour32 src_contour{};
     Domain::Replace::ItemArchetype src_archetype =
         Domain::Replace::ItemArchetype::WorldProp;
-    double w_shape = 0.85;
-    double w_color = 0.15;
+    double w_shape = 1.0;
+    double w_color = 0.0;
     double effective_affinity_strength = 1.0;
     double name_weight = 0.04;
     bool src_is_full_opaque = false;
