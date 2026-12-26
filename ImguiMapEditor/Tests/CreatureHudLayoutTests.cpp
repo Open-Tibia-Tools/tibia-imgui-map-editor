@@ -286,21 +286,21 @@ void testDisplacementAndAmendmentA4Fallback() {
               CreatureHudOverlay::SpriteDisplacement{6, 10},
           "missing mount falls back to lookType");
 
-  // 5. Standard lookType returns its own offset
+  // 6. Standard lookType returns its own offset
   Domain::Outfit cat{};
   cat.lookType = 276;
   require(CreatureHudOverlay::resolveSpriteDisplacement(cat, &client_data) ==
               CreatureHudOverlay::SpriteDisplacement{6, 10},
           "standard lookType returns its offset");
 
-  // 6. Amendment A4: lookItem == 0 && lookType == 0 falls back to outfit 128
+  // 7. Amendment A4: lookItem == 0 && lookType == 0 falls back to outfit 128
   Domain::Outfit empty_outfit{};
   require(CreatureHudOverlay::resolveSpriteDisplacement(empty_outfit,
                                                         &client_data) ==
               CreatureHudOverlay::SpriteDisplacement{8, 8},
           "A4: zero lookType falls back to outfit 128 displacement");
 
-  // 7. Amendment A4: unknown/unregistered lookType falls back to outfit 128
+  // 8. Amendment A4: unknown/unregistered lookType falls back to outfit 128
   Domain::Outfit missing_looktype{};
   missing_looktype.lookType = 4040;
   require(CreatureHudOverlay::resolveSpriteDisplacement(missing_looktype,
@@ -308,7 +308,7 @@ void testDisplacementAndAmendmentA4Fallback() {
               CreatureHudOverlay::SpriteDisplacement{8, 8},
           "A4: missing lookType falls back to outfit 128 displacement");
 
-  // 8. Null client_data returns {0, 0} safely
+  // 9. Null client_data returns {0, 0} safely
   require(CreatureHudOverlay::resolveSpriteDisplacement(cat, nullptr) ==
               CreatureHudOverlay::SpriteDisplacement{0, 0},
           "null client_data returns {0, 0}");
