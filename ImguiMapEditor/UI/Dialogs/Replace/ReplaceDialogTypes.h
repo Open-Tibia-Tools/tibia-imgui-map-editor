@@ -106,38 +106,23 @@ using ReplaceDialogViewSettings = Services::ReplaceToolSettings;
 }
 
 // ============================================================================
-// OKLab Hybrid V2 (Wariant B) Shared Helpers & Labels
+// OKLab Hybrid V2 (Auto 2-Pass) Shared Helpers & Labels
 // ============================================================================
-
-[[nodiscard]] constexpr Domain::Replace::OklabTuningParams
-applyOklabMatchModeChange(Domain::Replace::OklabTuningParams params,
-                          Domain::Replace::OklabMatchMode next_mode) noexcept {
-  const auto prev_mode = params.match_mode;
-  params.match_mode = next_mode;
-  params.color_shape_bias = 0.0f;
-  if (next_mode == Domain::Replace::OklabMatchMode::PureVisual) {
-    params.class_affinity_strength = 0.0f;
-  } else if (prev_mode == Domain::Replace::OklabMatchMode::PureVisual &&
-             params.class_affinity_strength <= 1e-6f) {
-    params.class_affinity_strength = 1.0f;
-  }
-  return params;
-}
 
 [[nodiscard]] constexpr bool hasNonDefaultOklabTuning(
     const Domain::Replace::OklabTuningParams &params) noexcept {
-  const auto def =
-      Domain::Replace::makeDefaultOklabTuningParams(params.match_mode);
+  constexpr Domain::Replace::OklabTuningParams kDefault{};
   const auto differs = [](float a, float b) noexcept {
     const float d = a - b;
     return d > 1e-4f || d < -1e-4f;
   };
-  return differs(params.min_score, def.min_score) ||
-         differs(params.class_affinity_strength, def.class_affinity_strength) ||
-         differs(params.rerank_gate_ratio, def.rerank_gate_ratio) ||
-         differs(params.color_shape_bias, def.color_shape_bias) ||
-         params.badge_metric != def.badge_metric ||
-         params.hard_filter != def.hard_filter;
+  return differs(params.min_score, kDefault.min_score) ||
+         differs(params.class_affinity_strength,
+                 kDefault.class_affinity_strength) ||
+         differs(params.rerank_gate_ratio, kDefault.rerank_gate_ratio) ||
+         differs(params.color_shape_bias, kDefault.color_shape_bias) ||
+         params.badge_metric != kDefault.badge_metric ||
+         params.hard_filter != kDefault.hard_filter;
 }
 
 template <typename EnumT> struct OklabOptionDescriptor {
@@ -145,19 +130,6 @@ template <typename EnumT> struct OklabOptionDescriptor {
   const char *label = "";
   const char *tooltip = "";
 };
-
-inline constexpr std::array<
-    OklabOptionDescriptor<Domain::Replace::OklabMatchMode>, 4>
-    kOklabMatchModeOptions{{
-        {Domain::Replace::OklabMatchMode::Auto, "Auto (2-Pass)",
-         "Pass 1: Shape x Class (100% shape for transparent, texture+color for solid tiles); Pass 2: re-rank gate by Sort mode (default Color)"},
-        {Domain::Replace::OklabMatchMode::Shape, "Shape",
-         "Prioritize silhouette, contour, and structural geometry"},
-        {Domain::Replace::OklabMatchMode::ColorPalette, "Color Palette",
-         "Prioritize OKLab color palette similarity"},
-        {Domain::Replace::OklabMatchMode::PureVisual, "Pure Visual",
-         "Pure visual matching with 0% class affinity"},
-    }};
 
 inline constexpr std::array<
     OklabOptionDescriptor<Domain::Replace::OklabSortMode>, 5>
@@ -173,22 +145,6 @@ inline constexpr std::array<
         {Domain::Replace::OklabSortMode::SimilarName, "Similar Name",
          "Instant Stage-2 re-rank boosting shared item name tokens"},
     }};
-
-[[nodiscard]] constexpr const char *
-oklabMatchModeLabel(Domain::Replace::OklabMatchMode mode) noexcept {
-  for (const auto &opt : kOklabMatchModeOptions) {
-    if (opt.value == mode) return opt.label;
-  }
-  return kOklabMatchModeOptions[0].label;
-}
-
-[[nodiscard]] constexpr const char *
-oklabMatchModeTooltip(Domain::Replace::OklabMatchMode mode) noexcept {
-  for (const auto &opt : kOklabMatchModeOptions) {
-    if (opt.value == mode) return opt.tooltip;
-  }
-  return kOklabMatchModeOptions[0].tooltip;
-}
 
 [[nodiscard]] constexpr const char *
 oklabSortModeLabel(Domain::Replace::OklabSortMode mode) noexcept {
@@ -397,10 +353,7 @@ struct ReplaceDialogRenderContext {
   std::span<const uint16_t> viewport_items{};
   std::span<const uint16_t> selection_items{};
 
-  // Classic 3 Redux tabs (ReduxClassic profile) + P08 4th tab (OKLab Hybrid)
-  std::span<const Domain::Replace::SimilarItemMatch> suggestions_none{};
-  std::span<const Domain::Replace::SimilarItemMatch> suggestions_similar{};
-  std::span<const Domain::Replace::SimilarItemMatch> suggestions_exact{};
+  // Unified OKLab Hybrid V2 (Auto 2-Pass) Smart Suggestions
   std::span<const Domain::Replace::SimilarItemMatch> oklab_hybrid_results{};
   size_t last_rerank_gate_count = 0u;
   Domain::Replace::OklabTuningParams oklab_tuning{};

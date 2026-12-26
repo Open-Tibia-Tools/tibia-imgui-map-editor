@@ -222,7 +222,7 @@ bool serializeEntry(const Domain::Replace::VisualIndexEntrySnapshot& entry,
     }
 
     // Schema v2 32x32 mask deduplication: omit packed_mask when bit-identical
-    // to canonical_mask_32x32 (reconstructed seamlessly on load for ReduxClassic).
+    // to canonical_mask_32x32 (reconstructed seamlessly on load).
     const bool dedup_32x32 =
         entry.width == 32u && entry.height == 32u &&
         entry.packed_mask.size() == Domain::Replace::kCanonicalMaskWords &&

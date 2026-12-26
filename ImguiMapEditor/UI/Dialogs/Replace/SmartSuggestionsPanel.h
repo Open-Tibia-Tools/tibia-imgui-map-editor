@@ -8,10 +8,9 @@ namespace MapEditor::UI::Dialogs {
 /**
  * Column 3 (SMART SUGGESTIONS) of the Replace Tool.
  * Hosts a shared toolbar (with P01 % score chip toggle), P01 indexing progress
- * bar, the 3 classic Redux tabs (No filter, Similar properties, Exact
- * properties), and the P08 4th tab ("OKLab Hybrid") with Wariant B Match & Sort
- * selectors plus tuning dialog toggle. Clicking results NEVER re-triggers
- * suggestions (Redux parity).
+ * bar, the unified OKLab Hybrid (Auto 2-Pass) Sort selector + tuning dialog
+ * toggle button, and a single virtualized results grid. Clicking results NEVER
+ * re-triggers suggestions (Redux parity).
  */
 class SmartSuggestionsPanel {
 public:
@@ -33,10 +32,7 @@ private:
                            ReplaceActionList &actions_out) const;
 
   ReplaceGridToolbarState toolbar_{};
-  ReplaceItemGridWidget grid_none_;
-  ReplaceItemGridWidget grid_similar_;
-  ReplaceItemGridWidget grid_exact_;
-  ReplaceItemGridWidget grid_oklab_;
+  ReplaceItemGridWidget grid_;
 };
 
 } // namespace MapEditor::UI::Dialogs

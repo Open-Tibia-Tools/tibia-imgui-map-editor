@@ -34,12 +34,6 @@
 namespace MapEditor {
 namespace {
 
-[[nodiscard]] Domain::Replace::OklabMatchMode
-clampOklabMatchMode(int raw) noexcept {
-  return static_cast<Domain::Replace::OklabMatchMode>(
-      Services::normalizeReplaceToolOklabMatchMode(raw));
-}
-
 [[nodiscard]] Domain::Replace::OklabSortMode
 clampOklabSortMode(int raw) noexcept {
   return static_cast<Domain::Replace::OklabSortMode>(
@@ -81,7 +75,6 @@ void ReplaceMediator::wire(const Context &ctx) {
     const auto &rt = ctx_.app_settings->replaceTool;
     if (ctx_.replace_controller) {
       ctx_.replace_controller->setDefaultPreferences(
-          clampOklabMatchMode(rt.oklab_match_mode),
           clampOklabSortMode(rt.oklab_sort_mode),
           clampHardFilter(rt.oklab_hard_filter),
           clampBadgeMetric(rt.oklab_badge_metric), rt.strict_door_matching);
@@ -332,9 +325,6 @@ void ReplaceMediator::renderEditorWindow(
       .all_items = cached_all_items_,
       .viewport_items = state->viewport_items,
       .selection_items = state->selection_items,
-      .suggestions_none = state->suggestions.classic_none,
-      .suggestions_similar = state->suggestions.classic_similar,
-      .suggestions_exact = state->suggestions.classic_exact,
       .oklab_hybrid_results = state->suggestions.oklab_hybrid,
       .last_rerank_gate_count = state->suggestions.last_rerank_gate_count,
       .oklab_tuning = state->oklab_tuning,
@@ -710,14 +700,11 @@ void ReplaceMediator::syncOklabPrefsToAppSettings(
     return;
   }
   auto &rt = ctx_.app_settings->replaceTool;
-  const int next_match = static_cast<int>(params.match_mode);
   const int next_sort = static_cast<int>(params.sort_mode);
   const int next_filter = static_cast<int>(params.hard_filter);
   const int next_badge = static_cast<int>(params.badge_metric);
-  if (rt.oklab_match_mode != next_match || rt.oklab_sort_mode != next_sort ||
-      rt.oklab_hard_filter != next_filter ||
+  if (rt.oklab_sort_mode != next_sort || rt.oklab_hard_filter != next_filter ||
       rt.oklab_badge_metric != next_badge) {
-    rt.oklab_match_mode = next_match;
     rt.oklab_sort_mode = next_sort;
     rt.oklab_hard_filter = next_filter;
     rt.oklab_badge_metric = next_badge;

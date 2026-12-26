@@ -291,7 +291,7 @@ void ReplaceController::processActiveSessionFrame(SessionID session_id, SessionS
     if (visual_similarity_.isIndexed(vctx) && s.selected_suggestion_item_id != 0u &&
         (!s.suggestions.populated ||
          s.suggestions.source_item_id != s.selected_suggestion_item_id)) {
-      refreshSuggestionsInternal(s, b, /*oklab_only=*/false);
+      refreshSuggestionsInternal(s, b);
     }
   }
 
@@ -455,7 +455,7 @@ void ReplaceController::selectSuggestionSourceItem(SessionID session_id, uint16_
   SessionState &s = getOrCreateSession(session_id);
   s.selected_suggestion_item_id = item_id;
   if (item_id == 0u) { s.suggestions.clear(); return; }
-  refreshSuggestionsInternal(s, resolveBinding(session_id), false);
+  refreshSuggestionsInternal(s, resolveBinding(session_id));
 }
 
 void ReplaceController::setOklabTuningParams(SessionID session_id, const OklabTuningParams &params) {
@@ -463,9 +463,7 @@ void ReplaceController::setOklabTuningParams(SessionID session_id, const OklabTu
   if (s.oklab_tuning == params) return;
   s.oklab_tuning = params;
   if (s.selected_suggestion_item_id != 0u) {
-    refreshSuggestionsInternal(s, resolveBinding(session_id),
-                               s.suggestions.populated &&
-                                   s.suggestions.source_item_id == s.selected_suggestion_item_id);
+    refreshSuggestionsInternal(s, resolveBinding(session_id));
   }
 }
 
@@ -645,29 +643,17 @@ void ReplaceController::markRulesChangedInternal(SessionID session_id, SessionSt
   invalidateSessionCaches(s, false, false, false);
 }
 
-void ReplaceController::refreshSuggestionsInternal(SessionState &s, const ReplaceSessionBinding &b,
-                                                   bool oklab_only) {
+void ReplaceController::refreshSuggestionsInternal(SessionState &s,
+                                                   const ReplaceSessionBinding &b) {
   const uint16_t id = s.selected_suggestion_item_id;
   if (id == 0u || !b.isValid()) { s.suggestions.clear(); return; }
   const VisualSimilarityContext vctx = buildVisualContext(b);
   if (!visual_similarity_.isIndexed(vctx)) { s.suggestions.clear(); return; }
 
-  if (!oklab_only) {
-    auto classicQuery = [&](SuggestionFilterMode mode) {
-      return visual_similarity_.findSimilar(
-          vctx, {.item_id = id, .max_results = kDefaultSimilarLimit, .filter_mode = mode,
-                 .profile = SimilarityProfile::ReduxClassic, .min_score = kMinimumSimilarityScore});
-    };
-    s.suggestions.classic_none = classicQuery(SuggestionFilterMode::None);
-    s.suggestions.classic_similar = classicQuery(SuggestionFilterMode::Similar);
-    s.suggestions.classic_exact = classicQuery(SuggestionFilterMode::Exact);
-  }
   s.suggestions.oklab_hybrid = visual_similarity_.findSimilar(
       vctx, {.item_id = id,
              .max_results = kDefaultSimilarLimit,
              .filter_mode = s.oklab_tuning.hard_filter,
-             .profile = SimilarityProfile::Balanced,
-             .min_score = static_cast<double>(s.oklab_tuning.min_score),
              .oklab_tuning = s.oklab_tuning});
   s.suggestions.last_rerank_gate_count =
       visual_similarity_.getLastRerankGateCount();

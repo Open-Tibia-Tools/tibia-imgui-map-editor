@@ -81,16 +81,6 @@ normalizeReplaceToolTileSize(int tileSize) noexcept {
 }
 
 [[nodiscard]] constexpr int
-normalizeReplaceToolOklabMatchMode(int mode) noexcept {
-  // Matches Domain::Replace::OklabMatchMode: Auto=0, Shape=1, ColorPalette=2,
-  // PureVisual=3.
-  if (mode >= 0 && mode <= 3) {
-    return mode;
-  }
-  return 0;
-}
-
-[[nodiscard]] constexpr int
 normalizeReplaceToolOklabSortMode(int mode) noexcept {
   // Matches Domain::Replace::OklabSortMode: BestMatch=0, Color=1, Shape=2,
   // SameClassFirst=3, SimilarName=4.
@@ -129,7 +119,6 @@ struct ReplaceToolSettings {
   static constexpr float MIN_WINDOW_HEIGHT = 520.0f;
   static constexpr int DEFAULT_TILE_SIZE = 32;
   static constexpr int DEFAULT_GRID_SPACING = 4;
-  static constexpr int DEFAULT_OKLAB_MATCH_MODE = 0;   // Auto (2-Pass)
   static constexpr int DEFAULT_OKLAB_SORT_MODE = 1;    // Color (2-Pass default)
   static constexpr int DEFAULT_OKLAB_HARD_FILTER = 0;  // None
   static constexpr int DEFAULT_OKLAB_BADGE_METRIC = 0; // ActiveSort
@@ -148,7 +137,6 @@ struct ReplaceToolSettings {
   bool suggestions_show_labels = false;
   bool suggestions_show_brush_indicator = true;
   bool show_similarity_scores = true;
-  int oklab_match_mode = DEFAULT_OKLAB_MATCH_MODE;
   int oklab_sort_mode = DEFAULT_OKLAB_SORT_MODE;
   int oklab_hard_filter = DEFAULT_OKLAB_HARD_FILTER;
   int oklab_badge_metric = DEFAULT_OKLAB_BADGE_METRIC;

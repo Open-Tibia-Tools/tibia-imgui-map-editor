@@ -156,20 +156,6 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
       config.get<bool>("replace_tool.suggestions_show_brush_indicator", true);
   replaceTool.show_similarity_scores =
       config.get<bool>("replace_tool.show_similarity_scores", true);
-  if (config.contains("replace_tool.oklab_match_mode")) {
-    replaceTool.oklab_match_mode = normalizeReplaceToolOklabMatchMode(
-        config.get<int>("replace_tool.oklab_match_mode",
-                        ReplaceToolSettings::DEFAULT_OKLAB_MATCH_MODE));
-  } else if (config.contains("replace_tool.oklab_profile")) {
-    // Backward compatibility with legacy v1 [replace_tool].oklab_profile:
-    // Balanced(1)->Auto(0), ColorPalette(2)->ColorPalette(2), ShapeOnly(3)->Shape(1).
-    const int legacy_profile = config.get<int>("replace_tool.oklab_profile", 1);
-    replaceTool.oklab_match_mode =
-        (legacy_profile == 2) ? 2 : ((legacy_profile == 3) ? 1 : 0);
-  } else {
-    replaceTool.oklab_match_mode =
-        ReplaceToolSettings::DEFAULT_OKLAB_MATCH_MODE;
-  }
   const int oklab_schema = config.get<int>("replace_tool.oklab_tuning_schema", 1);
   const int loaded_sort_mode = normalizeReplaceToolOklabSortMode(
       config.get<int>("replace_tool.oklab_sort_mode",
@@ -337,8 +323,6 @@ void AppSettings::saveToConfig(ConfigService &config) const {
              replaceTool.show_similarity_scores);
   config.set("replace_tool.oklab_tuning_schema",
              ReplaceToolSettings::CURRENT_OKLAB_TUNING_SCHEMA);
-  config.set("replace_tool.oklab_match_mode",
-             normalizeReplaceToolOklabMatchMode(replaceTool.oklab_match_mode));
   config.set("replace_tool.oklab_sort_mode",
              normalizeReplaceToolOklabSortMode(replaceTool.oklab_sort_mode));
   config.set("replace_tool.oklab_hard_filter",

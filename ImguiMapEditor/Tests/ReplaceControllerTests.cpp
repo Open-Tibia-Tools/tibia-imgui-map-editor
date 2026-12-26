@@ -436,7 +436,7 @@ void testP01TelemetryAndPostExecuteToasts() {
           "P01 missed-roll Info toast missing");
   std::cout << "[PASS] P01 Live diagnostics, debounced dry-run & toasts\n";
 }
-void testP08OklabHybridFourthTabIndependentFromClassic() {
+void testP08OklabHybridUnifiedSmartSuggestions() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p08");
   auto sprites = std::make_shared<MockSpriteSource>();
   sprites->setSprite(1u, makeSolidSprite(45u, 165u, 45u));
@@ -471,31 +471,29 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
   };
   require(std::abs(st->oklab_tuning.min_score - static_cast<float>(kDefaultOklabMinScore)) < 1e-6f &&
               st->oklab_tuning.sort_mode == OklabSortMode::Color &&
-              sug.populated && findMatch(sug.classic_none, 303u) != nullptr && !sug.classic_none.front().has_breakdown &&
+              sug.populated &&
               sug.oklab_hybrid.size() >= 2u && sug.oklab_hybrid.front().item_id == 302u &&
               sug.oklab_hybrid.front().has_breakdown && sug.oklab_hybrid[0].score > sug.oklab_hybrid[1].score + 0.30f,
-          "P08 default min_score=15% + Sort::Color + has_breakdown=true on 4th tab vs Classic failed");
+          "P08 default min_score=15% + Sort::Color + has_breakdown=true failed");
 
-  const auto classic_snap = sug.classic_none;
   OklabTuningParams strict_min = st->oklab_tuning; strict_min.min_score = 0.65f;
   ctrl.setOklabTuningParams(1u, strict_min);
-  require(sug.classic_none == classic_snap && !sug.oklab_hybrid.empty() &&
+  require(!sug.oklab_hybrid.empty() &&
               sug.oklab_hybrid.front().item_id == 302u && !findMatch(sug.oklab_hybrid, 303u),
-          "setOklabTuningParams must live-update 4th tab without recomputing classic tabs");
+          "setOklabTuningParams must live-update OKLab suggestions");
 
   ctrl.setOklabTuningParams(1u, OklabTuningParams{}); ctrl.selectSuggestionSourceItem(1u, 304u);
-  const auto classic_304 = sug.classic_none;
   const uint64_t s1_base = ctrl.getVisualSimilarityService().getStage1ComputeCount();
   require(!sug.oklab_hybrid.empty() && std::all_of(sug.oklab_hybrid.begin(), sug.oklab_hybrid.end(),
                                                    [](const auto &m) { return m.has_breakdown; }),
-          "All 4th-tab Visual V2 results must expose has_breakdown=true");
+          "All Visual V2 results must expose has_breakdown=true");
 
   // Stage-2 sort_mode / rerank_gate_ratio / badge_metric edits MUST hit Stage-1 cache!
   OklabTuningParams s2 = st->oklab_tuning; s2.sort_mode = OklabSortMode::BestMatch;
   ctrl.setOklabTuningParams(1u, s2);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
-              sug.classic_none == classic_304 && !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
-          "Stage-2 sort_mode=BestMatch must NOT recompute Stage-1 or classic tabs");
+              !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
+          "Stage-2 sort_mode=BestMatch must NOT recompute Stage-1");
   s2.sort_mode = OklabSortMode::Color; ctrl.setOklabTuningParams(1u, s2);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base &&
               !sug.oklab_hybrid.empty() && sug.last_rerank_gate_count >= 1u,
@@ -517,19 +515,20 @@ void testP08OklabHybridFourthTabIndependentFromClassic() {
               findMatch(sug.oklab_hybrid, 305u) != nullptr,
           "Stage-2 sort_mode=Shape must hit cache and retain identical L-shape 305");
 
-  // Stage-1 match_mode / class_affinity_strength / hard_filter trigger fresh retrieval.
-  ctrl.setOklabTuningParams(1u, makeDefaultOklabTuningParams(OklabMatchMode::PureVisual));
+  // Stage-1 class_affinity_strength=0.0 (Pure Visual) and hard_filter trigger fresh retrieval.
+  OklabTuningParams pure_visual{}; pure_visual.class_affinity_strength = 0.0f;
+  ctrl.setOklabTuningParams(1u, pure_visual);
   const auto *m307_pure = findMatch(sug.oklab_hybrid, 307u);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 1u &&
               m307_pure != nullptr && m307_pure->affinity_multiplier >= 0.99f,
-          "PureVisual (affinity=0) must recompute Stage-1 with 1.0x cross-class affinity");
+          "class_affinity_strength=0.0 (Pure Visual) must recompute Stage-1 with 1.0x cross-class affinity");
   OklabTuningParams filtered{}; filtered.hard_filter = SuggestionFilterMode::Exact;
   ctrl.setOklabTuningParams(1u, filtered);
   require(ctrl.getVisualSimilarityService().getStage1ComputeCount() == s1_base + 2u &&
-              sug.classic_none == classic_304 && findMatch(sug.oklab_hybrid, 305u) != nullptr &&
+              findMatch(sug.oklab_hybrid, 305u) != nullptr &&
               findMatch(sug.oklab_hybrid, 307u) == nullptr,
           "hard_filter=Exact must filter cross-flag item 307 while keeping Pickupable 305");
-  std::cout << "[PASS] P08 Visual V2 Stage-1/Stage-2 caching, breakdown & live tuning\n";
+  std::cout << "[PASS] P08 Unified OKLab V2 Stage-1/Stage-2 caching, breakdown & live tuning\n";
 }
 
 void testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup() {
@@ -661,7 +660,7 @@ void testAppSettingsReplaceToolRoundTrip() {
   const auto cfg_path = tmp.path / "config.toml";
   AppSettings saved;
   require(saved.replaceTool.window_width == 1400.0f && saved.replaceTool.window_height == 850.0f &&
-              saved.replaceTool.show_similarity_scores && saved.replaceTool.oklab_match_mode == 0 &&
+              saved.replaceTool.show_similarity_scores &&
               saved.replaceTool.oklab_sort_mode == 1 && saved.replaceTool.oklab_hard_filter == 0 &&
               saved.replaceTool.oklab_badge_metric == 0 && !saved.replaceTool.strict_door_matching,
           "ReplaceToolSettings defaults mismatch");
@@ -669,7 +668,7 @@ void testAppSettingsReplaceToolRoundTrip() {
                        .library_grid_spacing = 6, .library_show_labels = true, .library_show_brush_indicator = false,
                        .rule_icon_size = 64, .rule_show_labels = true, .suggestions_tile_size = 48,
                        .suggestions_grid_spacing = 2, .suggestions_show_labels = true, .suggestions_show_brush_indicator = false,
-                       .show_similarity_scores = false, .oklab_match_mode = 2, .oklab_sort_mode = 3,
+                       .show_similarity_scores = false, .oklab_sort_mode = 3,
                        .oklab_hard_filter = 1, .oklab_badge_metric = 1, .strict_door_matching = true};
   { ConfigService cfg; cfg.setConfigPath(cfg_path); saved.saveToConfig(cfg); require(cfg.save(), "ConfigService::save failed"); }
   {
@@ -678,27 +677,27 @@ void testAppSettingsReplaceToolRoundTrip() {
     require(r.window_width == 1280.0f && r.window_height == 720.0f && r.library_tile_size == 48 && r.library_grid_spacing == 6 &&
                 r.library_show_labels && !r.library_show_brush_indicator && r.rule_icon_size == 64 && r.rule_show_labels &&
                 r.suggestions_tile_size == 48 && r.suggestions_grid_spacing == 2 && r.suggestions_show_labels &&
-                !r.suggestions_show_brush_indicator && !r.show_similarity_scores && r.oklab_match_mode == 2 &&
+                !r.suggestions_show_brush_indicator && !r.show_similarity_scores &&
                 r.oklab_sort_mode == 3 && r.oklab_hard_filter == 1 && r.oklab_badge_metric == 1 && r.strict_door_matching,
             "ReplaceToolSettings round-trip mismatch");
   }
   ConfigService cfg; cfg.setConfigPath(tmp.path / "clamped.toml");
   cfg.set("replace_tool.window_width", 100.0); cfg.set("replace_tool.window_height", std::numeric_limits<double>::quiet_NaN());
-  cfg.set("replace_tool.oklab_match_mode", 99); cfg.set("replace_tool.oklab_sort_mode", -5);
+  cfg.set("replace_tool.oklab_sort_mode", -5);
   cfg.set("replace_tool.oklab_hard_filter", 9); cfg.set("replace_tool.oklab_badge_metric", 4); cfg.set("replace_tool.library_tile_size", 777);
   AppSettings c; c.loadFromConfig(cfg);
   require(c.replaceTool.window_width == ReplaceToolSettings::MIN_WINDOW_WIDTH &&
               c.replaceTool.window_height == ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT &&
-              c.replaceTool.oklab_match_mode == 0 && c.replaceTool.oklab_sort_mode == 1 &&
+              c.replaceTool.oklab_sort_mode == 1 &&
               c.replaceTool.oklab_hard_filter == 0 && c.replaceTool.oklab_badge_metric == 0 && c.replaceTool.library_tile_size == 32,
           "ReplaceToolSettings clamping failed");
   ConfigService legacy; legacy.setConfigPath(tmp.path / "legacy.toml");
-  legacy.set("replace_tool.oklab_profile", 3); legacy.set("replace_tool.oklab_filter_mode", 2);
+  legacy.set("replace_tool.oklab_filter_mode", 2);
   legacy.set("replace_tool.oklab_sort_mode", 0);
   AppSettings mig; mig.loadFromConfig(legacy);
-  require(mig.replaceTool.oklab_match_mode == 1 && mig.replaceTool.oklab_hard_filter == 2 &&
+  require(mig.replaceTool.oklab_hard_filter == 2 &&
               mig.replaceTool.oklab_sort_mode == 1,
-          "Legacy v1 oklab_profile/oklab_filter_mode/oklab_sort_mode migration failed");
+          "Legacy v1 oklab_filter_mode/oklab_sort_mode migration failed");
   ConfigService v2_best; v2_best.setConfigPath(tmp.path / "v2_best.toml");
   AppSettings explicit_best; explicit_best.replaceTool.oklab_sort_mode = 0; explicit_best.saveToConfig(v2_best);
   AppSettings v2_loaded; v2_loaded.loadFromConfig(v2_best);
@@ -711,7 +710,7 @@ int main() {
   try {
     testSessionIsolationAndRuleCrudAndEntryPoints(); testSessionDestroyedDuringMultiStepPlan();
     testStalePlanDetectionOnMapMutation(); testP04NonDestructiveLivePreviewAndBitExactCommit();
-    testP01TelemetryAndPostExecuteToasts(); testP08OklabHybridFourthTabIndependentFromClassic();
+    testP01TelemetryAndPostExecuteToasts(); testP08OklabHybridUnifiedSmartSuggestions();
     testP09CancelActivePlanWarmCacheAndClientUnloadedCleanup(); testP10RunAutoMatchAndPostBorderizeSingleUndo();
     testAppSettingsReplaceToolRoundTrip();
     std::cout << "ALL ReplaceControllerTests PASSED\n";

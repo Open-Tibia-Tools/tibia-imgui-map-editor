@@ -14,8 +14,7 @@ namespace MapEditor::UI::Dialogs {
 
 /**
  * Stateless similarity score pill and hover tooltip breakdown renderer shared
- * by ReplaceItemGridWidget across the 3 classic Redux tabs and the OKLab
- * Hybrid V2 tab.
+ * by ReplaceItemGridWidget for OKLab Hybrid V2 Smart Suggestions.
  */
 [[nodiscard]] float similarityScoreStripHeight();
 

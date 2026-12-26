@@ -20,7 +20,7 @@ namespace MapEditor::Services::Replace {
 
 struct SmartMetaEntry;
 
-// Bit 0: ReduxClassic aHash + packed alpha mask.
+// Bit 0: aHash + packed alpha mask (retained for cache v2 binary compatibility).
 // Bit 1: P08 Hybrid OKLab Top-24 + canonical 32x32 mask + dHash + fill_ratio.
 // Bit 2: Visual V2 tight_mask_16x16 + VisualShapeDescriptors + outline-stripped OKLab + tight dHash.
 inline constexpr uint32_t kVisualIndexScorerFlags = 0x0000'0007u;
@@ -102,19 +102,5 @@ extractItemFeatures(const Domain::ItemType& type,
     const Domain::Replace::VisualIndexEntrySnapshot& tgt,
     const SmartMetaEntry* tgt_meta,
     double min_score) noexcept;
-
-/**
- * Compute similarity score in [0.0, 1.0] between two indexed items under the
- * requested profile (`ReduxClassic` or OKLab Hybrid V2 with optional
- * precomputed `SmartMetaEntry` archetype/domain/name signals).
- */
-[[nodiscard]] double scoreVisualCandidate(
-    const Domain::Replace::VisualIndexEntrySnapshot& src,
-    const Domain::Replace::VisualIndexEntrySnapshot& tgt,
-    Domain::Replace::SimilarityProfile profile,
-    double min_score,
-    const SmartMetaEntry* src_meta = nullptr,
-    const SmartMetaEntry* tgt_meta = nullptr,
-    const Domain::Replace::OklabTuningParams& tuning = {}) noexcept;
 
 } // namespace MapEditor::Services::Replace

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,7 +22,6 @@ inline constexpr int32_t kChanceScale = 1;
 inline constexpr size_t kMaxRuleSetNameLength = 64;
 inline constexpr size_t kRuleUndoMaxDepth = 64;
 inline constexpr size_t kDefaultSimilarLimit = 300;
-inline constexpr double kMinimumSimilarityScore = 0.55;
 inline constexpr double kDefaultOklabMinScore = 0.15;
 inline constexpr size_t kVisualIndexSparseOklabBins = 24;
 inline constexpr size_t kCanonicalMaskWords = 16;
@@ -287,22 +287,8 @@ struct ReplacePreviewSnapshot {
 };
 
 // ============================================================================
-// P08 — Visual Similarity Query & Profiles
+// P08 — Visual Similarity Query & Tuning (OKLab Hybrid Auto 2-Pass)
 // ============================================================================
-
-enum class SimilarityProfile : uint8_t {
-    ReduxClassic = 0,
-    Balanced = 1,
-    ColorPalette = 2,
-    ShapeOnly = 3,
-};
-
-enum class OklabMatchMode : uint8_t {
-    Auto = 0,
-    Shape = 1,
-    ColorPalette = 2,
-    PureVisual = 3,
-};
 
 enum class OklabSortMode : uint8_t {
     BestMatch = 0,
@@ -363,7 +349,6 @@ struct SimilarItemMatch {
 };
 
 struct OklabTuningParams {
-    OklabMatchMode match_mode = OklabMatchMode::Auto;
     OklabSortMode sort_mode = OklabSortMode::Color;
     float min_score = static_cast<float>(kDefaultOklabMinScore); // 0.00 .. 0.85
     float class_affinity_strength = 1.0f;                        // 0.00 .. 1.50
@@ -375,47 +360,11 @@ struct OklabTuningParams {
     [[nodiscard]] bool operator==(const OklabTuningParams&) const noexcept = default;
 };
 
-[[nodiscard]] constexpr OklabTuningParams
-makeDefaultOklabTuningParams(OklabMatchMode mode) noexcept {
-    OklabTuningParams p{};
-    p.match_mode = mode;
-    switch (mode) {
-        case OklabMatchMode::Shape:
-            p.sort_mode = OklabSortMode::Shape;
-            break;
-        case OklabMatchMode::PureVisual:
-            p.class_affinity_strength = 0.0f;
-            p.sort_mode = OklabSortMode::Color;
-            break;
-        case OklabMatchMode::Auto:
-        case OklabMatchMode::ColorPalette:
-        default:
-            p.sort_mode = OklabSortMode::Color;
-            break;
-    }
-    return p;
-}
-
-[[nodiscard]] constexpr OklabTuningParams
-makeDefaultOklabTuningParams(SimilarityProfile profile) noexcept {
-    switch (profile) {
-        case SimilarityProfile::ColorPalette:
-            return makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette);
-        case SimilarityProfile::ShapeOnly:
-            return makeDefaultOklabTuningParams(OklabMatchMode::Shape);
-        case SimilarityProfile::Balanced:
-        case SimilarityProfile::ReduxClassic:
-        default:
-            return makeDefaultOklabTuningParams(OklabMatchMode::Auto);
-    }
-}
-
 struct SimilarItemsQuery {
     uint16_t item_id = 0;
     size_t max_results = kDefaultSimilarLimit;
     SuggestionFilterMode filter_mode = SuggestionFilterMode::None;
-    SimilarityProfile profile = SimilarityProfile::ReduxClassic;
-    double min_score = kMinimumSimilarityScore;
+    std::optional<double> min_score{};
     OklabTuningParams oklab_tuning{};
 
     [[nodiscard]] bool operator==(const SimilarItemsQuery&) const noexcept = default;

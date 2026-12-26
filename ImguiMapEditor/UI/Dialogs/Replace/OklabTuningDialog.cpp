@@ -19,15 +19,14 @@ namespace {
 
 namespace SC = SemanticColors;
 using Domain::Replace::OklabBadgeMetric;
-using Domain::Replace::OklabMatchMode;
 using Domain::Replace::OklabSortMode;
 using Domain::Replace::OklabTuningParams;
 using Domain::Replace::SuggestionFilterMode;
 
 constexpr float kDefaultWidth = 384.0f;
-constexpr float kDefaultHeight = 420.0f;
+constexpr float kDefaultHeight = 400.0f;
 constexpr float kMinWidth = 340.0f;
-constexpr float kMinHeight = 320.0f;
+constexpr float kMinHeight = 310.0f;
 constexpr float kMaxWidth = 560.0f;
 constexpr float kMaxHeight = 760.0f;
 constexpr float kCopiedBannerDurationSec = 2.0f;
@@ -48,20 +47,6 @@ constexpr std::array<OklabOptionDescriptor<SuggestionFilterMode>, 3>
         {SuggestionFilterMode::Exact, "Exact properties",
          "Optional strict hard pre-filter requiring exact property match"},
     }};
-
-[[nodiscard]] const char *matchModeToken(OklabMatchMode m) noexcept {
-  switch (m) {
-  case OklabMatchMode::Shape:
-    return "Shape";
-  case OklabMatchMode::ColorPalette:
-    return "ColorPalette";
-  case OklabMatchMode::PureVisual:
-    return "PureVisual";
-  case OklabMatchMode::Auto:
-  default:
-    return "Auto";
-  }
-}
 
 [[nodiscard]] const char *sortModeToken(OklabSortMode m) noexcept {
   switch (m) {
@@ -124,7 +109,7 @@ constexpr std::array<OklabOptionDescriptor<SuggestionFilterMode>, 3>
 }
 
 [[nodiscard]] const char *affinityTag(float strength) noexcept {
-  if (strength <= 0.05f) return "Pure Visual";
+  if (strength <= 0.005f) return "Pure Visual";
   if (strength > 1.15f) return "Strong";
   return "Balanced";
 }
@@ -142,14 +127,12 @@ constexpr std::array<OklabOptionDescriptor<SuggestionFilterMode>, 3>
 }
 
 [[nodiscard]] std::string formatParamsForClipboard(const OklabTuningParams &p) {
-  const float eff_aff = (p.match_mode == OklabMatchMode::PureVisual)
-                            ? 0.0f
-                            : std::clamp(p.class_affinity_strength, 0.0f, 1.5f);
+  const float eff_aff = std::clamp(p.class_affinity_strength, 0.0f, 1.5f);
   const float bias =
       std::abs(p.color_shape_bias) < 0.005f ? 0.0f : p.color_shape_bias;
   return std::format(
-      "OklabV2(match={}, sort={}, min={}%, affinity={}%, gate={}%, bias={:.2f}, badge={}, filter={})",
-      matchModeToken(p.match_mode), sortModeToken(p.sort_mode),
+      "OklabV2(sort={}, min={}%, affinity={}%, gate={}%, bias={:.2f}, badge={}, filter={})",
+      sortModeToken(p.sort_mode),
       static_cast<int>(std::lround(std::clamp(p.min_score, 0.0f, 0.85f) * 100.0f)),
       static_cast<int>(std::lround(eff_aff * 100.0f)),
       static_cast<int>(std::lround(std::clamp(p.rerank_gate_ratio, 0.40f, 0.90f) * 100.0f)),
@@ -232,34 +215,6 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
   bool changed = false;
   renderSectionHeader("Stage 1: Candidate Retrieval");
 
-  if (beginTwoColTable("##OklabStage1ComboTbl", label_col_w)) {
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    renderRowLabel("Match Mode");
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##TuningMatchMode",
-                          oklabMatchModeLabel(params.match_mode))) {
-      for (size_t i = 0u; i < kOklabMatchModeOptions.size(); ++i) {
-        ImGui::PushID(static_cast<int>(i));
-        const auto &opt = kOklabMatchModeOptions[i];
-        const bool selected = (params.match_mode == opt.value);
-        if (ImGui::Selectable(opt.label, selected)) {
-          if (!selected) {
-            params = applyOklabMatchModeChange(params, opt.value);
-            changed = true;
-          }
-        }
-        Utils::SetTooltipOnHover(opt.tooltip);
-        if (selected) ImGui::SetItemDefaultFocus();
-        ImGui::PopID();
-      }
-      ImGui::EndCombo();
-    }
-    Utils::SetTooltipOnHover(oklabMatchModeTooltip(params.match_mode));
-    ImGui::EndTable();
-  }
-
   if (beginThreeColTable("##OklabStage1SlidersTbl", label_col_w, tag_col_w)) {
     // Min Score: 0% .. 85% (default 15%)
     ImGui::TableNextRow();
@@ -284,35 +239,28 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       renderRowTag(pct_buf.data(), SC::InfoText());
     }
 
-    // Class Affinity: 0% .. 150% (default 100%)
-    const bool pure_visual = (params.match_mode == OklabMatchMode::PureVisual);
+    // Class Affinity: 0% .. 150% (default 100%; 0% acts as Pure Visual)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     renderRowLabel("Class Affinity");
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
     float aff_pct =
-        pure_visual
-            ? 0.0f
-            : std::clamp(params.class_affinity_strength * 100.0f, 0.0f, 150.0f);
-    ImGui::BeginDisabled(pure_visual);
+        std::clamp(params.class_affinity_strength * 100.0f, 0.0f, 150.0f);
     if (ImGui::SliderFloat("##AffinityPct", &aff_pct, 0.0f, 150.0f, "%.0f%%",
                            ImGuiSliderFlags_AlwaysClamp)) {
-      params.class_affinity_strength = std::clamp(aff_pct * 0.01f, 0.0f, 1.50f);
+      params.class_affinity_strength =
+          (aff_pct < 0.5f)
+              ? 0.0f
+              : std::clamp(std::round(aff_pct) * 0.01f, 0.0f, 1.50f);
       changed = true;
     }
-    ImGui::EndDisabled();
     Utils::SetTooltipOnHover(
-        pure_visual
-            ? "Soft multiplicative class affinity (never hard-deletes items). "
-              "Locked to 0% in Pure Visual mode; switch Match Mode to adjust."
-            : "Soft multiplicative class affinity (Visual * Affinity). "
-              "Favors compatible item classes without ever hard-deleting rare "
-              "or custom fallback items (0% Pure Visual, 100% Balanced, 150% Strong).",
-        ImGuiHoveredFlags_AllowWhenDisabled);
+        "Soft multiplicative class affinity (Visual * Affinity). "
+        "Favors compatible item classes without hard-deleting fallback items "
+        "(0% = Pure Visual, 100% = Balanced, 150% = Strong).");
     ImGui::TableSetColumnIndex(2);
-    renderRowTag(affinityTag(aff_pct * 0.01f),
-                 pure_visual ? SC::MutedText() : SC::InfoText());
+    renderRowTag(affinityTag(params.class_affinity_strength), SC::InfoText());
 
     // Color vs Shape Bias: -1.00 .. +1.00 (default 0.00)
     ImGui::TableNextRow();
@@ -328,8 +276,9 @@ bool OklabTuningDialog::renderStage1Section(OklabTuningParams &params,
       changed = true;
     }
     Utils::SetTooltipOnHover(
-        "0.00 = clean 2-pass (0% color in Pass 1 for transparent); "
-        ">0 blends color into Pass 1; <0 shifts solid tiles/Color Palette toward shape.");
+        "0.00 = clean 2-pass (0% color in Pass 1 for transparent sprites, "
+        "55% for solid opaque tiles); >0 blends more color into Pass 1; "
+        "<0 shifts solid tiles toward shape.");
     ImGui::TableSetColumnIndex(2);
     renderRowTag(biasTag(bias), SC::InfoText());
 

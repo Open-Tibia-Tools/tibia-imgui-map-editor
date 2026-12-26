@@ -19,6 +19,7 @@
 #include "Tests/TestTempDir.h"
 #include "Tests/VisualSimilarityTestHelpers.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -41,7 +42,7 @@ using namespace MapEditor::Domain::Replace;
 using namespace MapEditor::Services::Replace;
 using namespace MapEditor::VisualSimilarityTestSupport;
 
-void testUncachedReadsAndClassicAHashAndDice() {
+void testUncachedReadsAndBasicVisualMatching() {
     auto sprites = std::make_shared<MockSpriteSource>();
     sprites->setSprite(1u, makeSprite(32u, 32u, [](int x, int) { const uint8_t v = x < 16 ? 220u : 40u; return std::array<uint8_t, 4>{v, v, v, 255u}; }));
     sprites->setSprite(2u, makeSprite(32u, 32u, [](int x, int) { const uint8_t v = x < 15 ? 215u : 45u; return std::array<uint8_t, 4>{v, v, v, 255u}; }));
@@ -69,18 +70,23 @@ void testUncachedReadsAndClassicAHashAndDice() {
     require(svc.isIndexed(ctx) && sprites->state().cached_calls.load() == 0u && sprites->state().uncached_calls.load() >= 10u,
             "Indexing must use ONLY loadDecodedSpriteUncached");
 
-    const auto opaque_res = svc.findSimilar(ctx, {.item_id = 101u, .profile = SimilarityProfile::ReduxClassic});
-    require(containsId(opaque_res, 102u) && !containsId(opaque_res, 103u) &&
-                !containsId(opaque_res, 104u) && !containsId(opaque_res, 105u) &&
-                !opaque_res.front().has_breakdown,
-            "ReduxClassic opaque aHash parity failed");
-
-    const auto trans_res = svc.findSimilar(ctx, {.item_id = 104u, .profile = SimilarityProfile::ReduxClassic});
-    require(containsId(trans_res, 105u) && std::abs(scoreForId(trans_res, 105u) - 1.0f) < 1e-4f &&
-                !containsId(trans_res, 106u) && !containsId(trans_res, 101u) &&
-                containsId(trans_res, 107u) && scoreForId(trans_res, 107u) > 0.99f,
-            "ReduxClassic transparent Dice & Q7 resize parity failed");
-    std::cout << "[PASS] Uncached reads & ReduxClassic parity (Q7)\n";
+    const auto opaque_res = svc.findSimilar(ctx, {.item_id = 101u});
+    const auto *m102 = findMatch(opaque_res, 102u), *m103 = findMatch(opaque_res, 103u);
+    require(m102 && m102->has_breakdown && opaque_res.front().item_id == 102u &&
+                (!m103 || m102->match_score > m103->match_score + 0.25f),
+            "OKLab V2 opaque matching must rank near-identical pattern decisively above inverted tile");
+    // std::optional<double> min_score override (including 0.55 without magic sentinel heuristics)
+    const auto strict_opaque = svc.findSimilar(ctx, {.item_id = 101u, .min_score = 0.55});
+    require(containsId(strict_opaque, 102u) &&
+                std::all_of(strict_opaque.begin(), strict_opaque.end(),
+                            [](const auto& m) { return m.match_score >= 0.55f - 1e-5f; }),
+            "SimilarItemsQuery::min_score optional override must enforce exact threshold");
+    const auto trans_res = svc.findSimilar(ctx, {.item_id = 104u});
+    const auto *m105 = findMatch(trans_res, 105u), *m106 = findMatch(trans_res, 106u), *m107 = findMatch(trans_res, 107u);
+    require(m105 && m107 && m105->has_breakdown && m105->match_score > 0.90f && m107->match_score > 0.75f &&
+                (!m106 || m105->match_score > m106->match_score + 0.15f),
+            "OKLab V2 transparent 2-Pass shape matching & 2x2 canonical scaling failed");
+    std::cout << "[PASS] Uncached reads & OKLab V2 basic/multi-tile matching\n";
 }
 
 void testTenStageSuggestionFilterAndSemanticFlags() {
@@ -275,100 +281,71 @@ void testTwoStageRerankerArmorVsBoulderAndTrees() {
             "SmartMetaTable archetypes, market_name fallback, World/CarryContainer split & pre-10.50 anim failed");
 
     // Stage 1: Armor #801 must rank all 4 armors decisively above mossy boulder & wall!
-    OklabTuningParams tuning{};
-    tuning.min_score = 0.05f;
-    const auto best = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                            .min_score = 0.05, .oklab_tuning = tuning});
+    OklabTuningParams tuning{.min_score = 0.05f};
+    const auto best = svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = tuning});
     require(svc.getStage1ComputeCount() == 1u && best.size() >= 4u && best[0].has_breakdown,
             "Initial Stage-1 scan must run once and populate breakdown fields");
-    const auto* m_gold = findMatch(best, 803u);
-    const auto* m_blue = findMatch(best, 804u);
-    const auto* m_boulder = findMatch(best, 805u);
-    const auto* m_wall = findMatch(best, 806u);
+    const auto *m_gold = findMatch(best, 803u), *m_blue = findMatch(best, 804u),
+               *m_boulder = findMatch(best, 805u), *m_wall = findMatch(best, 806u);
     require(m_gold && m_blue && m_gold->match_score > 0.65f && m_blue->match_score > 0.60f &&
-                (!m_boulder || m_boulder->match_score < 0.35f) &&
-                (!m_wall || m_wall->match_score < 0.30f) &&
-                m_gold->affinity_multiplier > 0.99f &&
-                (!m_boulder || m_boulder->affinity_multiplier < 0.52f),
+                (!m_boulder || m_boulder->match_score < 0.35f) && (!m_wall || m_wall->match_score < 0.30f) &&
+                m_gold->affinity_multiplier > 0.99f && (!m_boulder || m_boulder->affinity_multiplier < 0.52f),
             "Golden Armor & Blue Robe must decisively beat color-matched mossy boulder & mountain wall");
 
     // Stage 2 Instant Re-Rank: switching SortMode, Re-Rank Gate, BadgeMetric MUST NOT rescan Stage 1!
     const auto t0 = std::chrono::steady_clock::now();
-    tuning.sort_mode = OklabSortMode::BestMatch;
-    tuning.badge_metric = OklabBadgeMetric::ActiveSort;
-    const auto by_best = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                               .min_score = 0.05, .oklab_tuning = tuning});
-    tuning.sort_mode = OklabSortMode::Color;
-    const auto by_color = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                                .min_score = 0.05, .oklab_tuning = tuning});
-    tuning.sort_mode = OklabSortMode::Shape;
-    const auto by_shape = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                                .min_score = 0.05, .oklab_tuning = tuning});
-    tuning.sort_mode = OklabSortMode::SameClassFirst;
-    const auto by_class = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                                .min_score = 0.05, .oklab_tuning = tuning});
-    tuning.sort_mode = OklabSortMode::SimilarName;
-    const auto by_name = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                               .min_score = 0.05, .oklab_tuning = tuning});
-    tuning.sort_mode = OklabSortMode::Color;
-    tuning.rerank_gate_ratio = 0.55f;
+    auto q801 = [&]() { return svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = tuning}); };
+    tuning.sort_mode = OklabSortMode::BestMatch; tuning.badge_metric = OklabBadgeMetric::ActiveSort;
+    const auto by_best = q801();
+    tuning.sort_mode = OklabSortMode::Color; const auto by_color = q801();
+    tuning.sort_mode = OklabSortMode::Shape; const auto by_shape = q801();
+    tuning.sort_mode = OklabSortMode::SameClassFirst; const auto by_class = q801();
+    tuning.sort_mode = OklabSortMode::SimilarName; const auto by_name = q801();
+    tuning.sort_mode = OklabSortMode::Color; tuning.rerank_gate_ratio = 0.55f;
     tuning.badge_metric = OklabBadgeMetric::OverallMatch;
-    const auto by_color_overall = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                                        .min_score = 0.05, .oklab_tuning = tuning});
+    const auto by_color_overall = q801();
     const auto rerank_us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - t0).count();
 
     require(svc.getStage1ComputeCount() == 1u && rerank_us < 5000,
             "All 5 Stage-2 re-ranks must hit Stage-1 cache (0 rescans) and finish well under 1 ms");
-    require(!by_best.empty() &&
-                std::abs(by_best.front().score - by_best.front().match_score) < 1e-6f &&
-                !by_color.empty() && by_color.front().item_id == 802u &&
-                by_color[0].score >= by_color[1].score &&
-                !by_shape.empty() && !by_class.empty() && !by_name.empty() &&
-                by_name.front().item_id == 809u &&
+    require(!by_best.empty() && std::abs(by_best.front().score - by_best.front().match_score) < 1e-6f &&
+                !by_color.empty() && by_color.front().item_id == 802u && by_color[0].score >= by_color[1].score &&
+                !by_shape.empty() && !by_class.empty() && !by_name.empty() && by_name.front().item_id == 809u &&
                 std::abs(by_color_overall.front().score - by_color_overall.front().match_score) < 1e-6f,
             "Stage-2 BestMatch/Color/Shape/SameClass/SimilarName/BadgeMetric ordering failed");
 
-    // Primary Gate vs Tail isolation (no forced min=24 on rare items!):
-    // Boulder #805 has matching olive color but low Stage-1 (<0.35), so even under Sort: Color
-    // it MUST stay in Tail below all Primary Gate armors (802, 803, 804, 809)!
+    // Primary Gate vs Tail isolation: low-Stage1 olive boulder #805 stays in Tail below Primary Gate armors!
     require(by_color.size() >= 4u && by_color[0].item_id == 802u,
             "Sort: Color must put olive Swamplair Armor #802 first");
     if (const auto* b_col = findMatch(by_color, 805u)) {
-        const size_t b_idx = static_cast<size_t>(b_col - by_color.data());
-        require(b_idx >= 4u, "Low-Stage1 olive boulder must stay in Tail below Primary Gate armors");
+        require(static_cast<size_t>(b_col - by_color.data()) >= 4u,
+                "Low-Stage1 olive boulder must stay in Tail below Primary Gate armors");
     }
 
-    // Changing color_shape_bias (+1.0 Color vs -1.0 Shape) MUST recompute Stage 1 and shift ranking
+    // class_affinity_strength=0.0 (Pure Visual) + color_shape_bias=+1.0 recomputes Stage 1
     const uint64_t sc_before_bias = svc.getStage1ComputeCount();
-    OklabTuningParams bias_color{};
-    bias_color.match_mode = OklabMatchMode::PureVisual;
-    bias_color.color_shape_bias = 1.0f;
-    bias_color.min_score = 0.05f;
-    const auto pure_col = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                                .min_score = 0.05, .oklab_tuning = bias_color});
-    require(svc.getStage1ComputeCount() == sc_before_bias + 1u &&
-                scoreForId(pure_col, 805u) > scoreForId(pure_col, 803u),
-            "PureVisual with color_shape_bias=+1.0 must recompute Stage 1 and rank olive boulder above gold armor");
+    const OklabTuningParams bias_color{.min_score = 0.05f, .class_affinity_strength = 0.0f, .color_shape_bias = 1.0f};
+    const auto pure_col = svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = bias_color});
+    require(svc.getStage1ComputeCount() == sc_before_bias + 1u && scoreForId(pure_col, 805u) > scoreForId(pure_col, 803u),
+            "class_affinity=0 with color_shape_bias=+1.0 must recompute Stage 1 and rank olive boulder above gold armor");
 
-    // 1x1 vs 2x1 & 2x2 trees: must match strongly with ZERO hard exclusion!
-    const auto tr = svc.findSimilar(ctx, {.item_id = 820u, .profile = SimilarityProfile::Balanced});
+    const auto tr = svc.findSimilar(ctx, {.item_id = 820u});
     require(containsId(tr, 821u) && scoreForId(tr, 821u) > 0.70f,
             "1x1 tree vs 2x1 tree must appear cleanly and score high (>0.70)");
-
-    // Opaque grass: thick grass & 1px-alpha corner grass beat red lava; PureVisual disables affinity
-    const auto gr = svc.findSimilar(ctx, {.item_id = 830u, .profile = SimilarityProfile::Balanced});
-    require(!gr.empty() && containsId(gr, 831u) && containsId(gr, 833u) &&
-                scoreForId(gr, 831u) > scoreForId(gr, 832u) + 0.35f,
+    const auto gr = svc.findSimilar(ctx, {.item_id = 830u});
+    require(!gr.empty() && containsId(gr, 831u) && containsId(gr, 833u) && scoreForId(gr, 831u) > scoreForId(gr, 832u) + 0.35f,
             "Opaque grass must rank thick grass & 1px corner grass decisively above red lava");
 
-    OklabTuningParams pure_vis{};
-    pure_vis.match_mode = OklabMatchMode::PureVisual;
-    pure_vis.min_score = 0.05f;
-    const auto pv = svc.findSimilar(ctx, {.item_id = 801u, .profile = SimilarityProfile::Balanced,
-                                          .min_score = 0.05, .oklab_tuning = pure_vis});
-    require(!pv.empty() && std::abs(pv.front().affinity_multiplier - 1.0f) < 1e-5f,
-            "PureVisual mode must disable domain affinity (multiplier == 1.0)");
+    // class_affinity_strength = 0.0f acts as Pure Visual (disables domain affinity, opaque/transparent & name bonus)
+    const OklabTuningParams pure_vis{.min_score = 0.05f, .class_affinity_strength = 0.0f};
+    const auto q_pv = prepareOklabQuery(*svc.findEntry(801u), svc.findSmartMeta(801u), pure_vis);
+    const auto pv = svc.findSimilar(ctx, {.item_id = 801u, .min_score = 0.05, .oklab_tuning = pure_vis});
+    const auto* pv_wall = findMatch(pv, 806u);
+    require(q_pv.pure_visual && q_pv.effective_affinity_strength == 0.0 && q_pv.name_weight == 0.0 &&
+                !pv.empty() && std::abs(pv.front().affinity_multiplier - 1.0f) < 1e-5f &&
+                (!pv_wall || std::abs(pv_wall->affinity_multiplier - 1.0f) < 1e-5f),
+            "class_affinity_strength = 0.0f must act as Pure Visual (1.0x affinity, no opaque/name penalty)");
     std::cout << "[PASS] Two-Stage Retrieve->Re-Rank (<1ms, 0 rescans), Armor vs Boulder & 1x1/2x1 Trees\n";
 }
 
@@ -566,7 +543,7 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
                 computeSoftDomainAffinity(*m_bp, *m_vial, 1, 1, 1, 1, 1.0) < 0.35 &&
                 computeSoftDomainAffinity(*m_wc, *m_trough, 1, 1, 1, 1, 1.0) < 0.40,
             "Bug 1: Fluid vessels must not be containers and must receive 0.50x/0.45x penalties");
-    const auto bp_res = svc.findSimilar(ctx, {.item_id = 903u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    const auto bp_res = svc.findSimilar(ctx, {.item_id = 903u, .min_score = 0.05});
     require(scoreForId(bp_res, 904u) > scoreForId(bp_res, 905u) + 0.40f,
             "Bug 1: Real backpack/bag must decisively outrank fluid vial");
 
@@ -583,7 +560,7 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
                 computeSoftDomainAffinity(*m_wc, *m_orc, 1, 1, 1, 1, 1.0) < 0.48 &&
                 computeSoftDomainAffinity(*m_wc, *m_dec, 1, 1, 1, 1, 1.0) < 0.48,
             "Bug 2: Corpses & decaying containers must classify as Corpse (not storage container)");
-    const auto chest_res = svc.findSimilar(ctx, {.item_id = 901u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    const auto chest_res = svc.findSimilar(ctx, {.item_id = 901u, .min_score = 0.05});
     require(scoreForId(chest_res, 902u) > scoreForId(chest_res, 910u) + 0.35f &&
                 scoreForId(chest_res, 902u) > scoreForId(chest_res, 911u) + 0.35f &&
                 scoreForId(chest_res, 902u) > scoreForId(chest_res, 912u) + 0.35f,
@@ -599,7 +576,7 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
                 std::abs(computeSoftDomainAffinity(*m_arm, *m_swd, 1, 1, 1, 1, 1.0) - 0.55) < 0.02 &&
                 std::abs(computeSoftDomainAffinity(*m_arm, *m_unk, 1, 1, 1, 1, 1.0) - 0.80) < 0.02,
             "Bug 3: Equipment intra-class refinement multipliers mismatch");
-    const auto arm_res = svc.findSimilar(ctx, {.item_id = 920u, .profile = SimilarityProfile::Balanced, .min_score = 0.05});
+    const auto arm_res = svc.findSimilar(ctx, {.item_id = 920u, .min_score = 0.05});
     const auto *m921 = findMatch(arm_res, 921u), *m922 = findMatch(arm_res, 922u), *m923 = findMatch(arm_res, 923u);
     require(m921 && m922 && m923 &&
                 m921->shape_score < m922->shape_score && m921->color_score < m922->color_score &&
@@ -652,12 +629,15 @@ void testFluidCorpseShieldClassificationAndRerankGateMonotonicity() {
 }
 
 void testTwoPassHollowGroundRimAndGrayRock() {
-    require(OklabTuningParams{}.sort_mode == OklabSortMode::Color &&
-                makeDefaultOklabTuningParams(OklabMatchMode::Auto).sort_mode == OklabSortMode::Color &&
-                makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette).sort_mode == OklabSortMode::Color &&
-                makeDefaultOklabTuningParams(OklabMatchMode::Shape).sort_mode == OklabSortMode::Shape &&
-                makeDefaultOklabTuningParams(OklabMatchMode::PureVisual).sort_mode == OklabSortMode::Color,
-            "2-Pass OklabTuningParams sort_mode defaults mismatch");
+    constexpr OklabTuningParams kDef{};
+    require(kDef.sort_mode == OklabSortMode::Color &&
+                std::abs(kDef.min_score - static_cast<float>(kDefaultOklabMinScore)) < 1e-6f &&
+                std::abs(kDef.class_affinity_strength - 1.0f) < 1e-6f &&
+                std::abs(kDef.rerank_gate_ratio - 0.72f) < 1e-6f &&
+                std::abs(kDef.color_shape_bias) < 1e-6f &&
+                kDef.badge_metric == OklabBadgeMetric::ActiveSort &&
+                kDef.hard_filter == SuggestionFilterMode::None,
+            "2-Pass OklabTuningParams defaults mismatch");
 
     auto sprites = std::make_shared<MockSpriteSource>();
     sprites->setSprite(1u, makeHollowRimSprite({128u, 128u, 130u}, true));  // #475 src gray ']' rim (~46% fill)
@@ -693,10 +673,9 @@ void testTwoPassHollowGroundRimAndGrayRock() {
                 std::abs(q480.w_color - 0.55) < 1e-6 && std::abs(q480.w_shape - 0.45) < 1e-6,
             "2-Pass Stage-1 weights must be 0% color for transparent FullGround (#475) and 55% for solid floor");
     auto query = [&](uint16_t id, OklabTuningParams t = {}) {
-        return svc.findSimilar(ctx, {.item_id = id, .profile = SimilarityProfile::Balanced,
-                                     .min_score = 0.05, .oklab_tuning = t});
+        return svc.findSimilar(ctx, {.item_id = id, .min_score = 0.05, .oklab_tuning = t});
     };
-    // #475: under default Auto + Sort::Color, all ']' rims beat solid gray floor #480 & mirrored '[' #479, closest-color #476 is #1.
+    // #475: under default Auto 2-Pass + Sort::Color, all ']' rims beat solid gray floor #480 & mirrored '[' #479, closest-color #476 is #1.
     const auto rim_res = query(475u);
     const auto *r476 = findMatch(rim_res, 476u), *r477 = findMatch(rim_res, 477u),
                *r478 = findMatch(rim_res, 478u), *r479 = findMatch(rim_res, 479u), *r480 = findMatch(rim_res, 480u);
@@ -706,11 +685,10 @@ void testTwoPassHollowGroundRimAndGrayRock() {
                 (!r480 || (r478->match_score > r480->match_score + 0.35f && r480->affinity_multiplier < 0.60f)) &&
                 (!r479 || r478->match_score > r479->match_score + 0.25f),
             "#475 2-Pass hollow FullGround rim must beat solid gray floor & mirrored '[' rim, with closest-color ']' #1");
-    auto pal_tuning = makeDefaultOklabTuningParams(OklabMatchMode::ColorPalette); pal_tuning.min_score = 0.05f;
-    const auto rim_pal = query(475u, pal_tuning);
+    const auto rim_pal = query(475u, {.min_score = 0.05f, .color_shape_bias = 0.80f});
     const auto* r480_pal = findMatch(rim_pal, 480u);
     require(!r480_pal || r480_pal->affinity_multiplier < 0.60f,
-            "FullGround opaque-vs-transparent soft penalty must remain active in ColorPalette mode");
+            "FullGround opaque-vs-transparent soft penalty must remain active at high color_shape_bias");
 
     // Gray rock: Pass 1 isolates 4 rocks into Primary Gate (0% Stage-1 color); Pass 2 floats gray #701 to #1 above colored rocks & gray pillar.
     const auto rock_res = query(700u);
@@ -732,7 +710,7 @@ void testTwoPassHollowGroundRimAndGrayRock() {
 
 int main() {
     try {
-        testUncachedReadsAndClassicAHashAndDice();
+        testUncachedReadsAndBasicVisualMatching();
         testTenStageSuggestionFilterAndSemanticFlags();
         testVisualV2DescriptorsAndOutlineStrippedOklab();
         testTwoStageRerankerArmorVsBoulderAndTrees();

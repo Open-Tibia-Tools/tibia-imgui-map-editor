@@ -27,16 +27,13 @@ emptyMessageForContext(const ReplaceDialogRenderContext &ctx) noexcept {
   if (ctx.selected_suggestion_item_id == 0u) {
     return "Select an item from Library or Rule Builder to view suggestions.";
   }
-  return "No similar items found for this filter.";
+  return "No similar items found.";
 }
 
 } // namespace
 
 void SmartSuggestionsPanel::reset() noexcept {
-  grid_none_.reset();
-  grid_similar_.reset();
-  grid_exact_.reset();
-  grid_oklab_.reset();
+  grid_.reset();
 }
 
 void SmartSuggestionsPanel::syncToolbarFromSettings(
@@ -91,43 +88,11 @@ void SmartSuggestionsPanel::renderOklabControls(
   const float btn_sz = ImGui::GetFrameHeight();
   constexpr float kGap = 4.0f;
   constexpr float kGroupGap = 6.0f;
-  const float avail = std::max(150.0f, ImGui::GetContentRegionAvail().x);
-  const float combos_avail = std::max(100.0f, avail - btn_sz - kGroupGap);
-  const float half_w = std::max(60.0f, (combos_avail - kGroupGap) * 0.5f);
 
   const OklabTuningParams &tuning = ctx.oklab_tuning;
 
-  // Stage-1 Retrieval Match Mode selector
+  // Stage-2 Instant Re-Rank Sort Mode selector spanning available width
   ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(SC::MutedText(), "Match:");
-  ImGui::SameLine(0.0f, kGap);
-  const float match_combo_w =
-      std::max(54.0f, half_w - ImGui::CalcTextSize("Match:").x - kGap);
-  ImGui::SetNextItemWidth(match_combo_w);
-  if (ImGui::BeginCombo("##OklabMatchCombo",
-                        oklabMatchModeLabel(tuning.match_mode))) {
-    for (size_t i = 0u; i < kOklabMatchModeOptions.size(); ++i) {
-      ImGui::PushID(static_cast<int>(i));
-      const auto &opt = kOklabMatchModeOptions[i];
-      const bool selected = (tuning.match_mode == opt.value);
-      if (ImGui::Selectable(opt.label, selected)) {
-        if (!selected) {
-          actions_out.push_back(UpdateOklabTuningAction{
-              applyOklabMatchModeChange(tuning, opt.value)});
-        }
-      }
-      Utils::SetTooltipOnHover(opt.tooltip);
-      if (selected) {
-        ImGui::SetItemDefaultFocus();
-      }
-      ImGui::PopID();
-    }
-    ImGui::EndCombo();
-  }
-  Utils::SetTooltipOnHover(oklabMatchModeTooltip(tuning.match_mode));
-
-  // Stage-2 Instant Re-Rank Sort Mode selector
-  ImGui::SameLine(0.0f, kGroupGap);
   ImGui::TextColored(SC::MutedText(), "Sort:");
   ImGui::SameLine(0.0f, kGap);
   const float sort_combo_w =
@@ -206,55 +171,25 @@ void SmartSuggestionsPanel::render(const ReplaceDialogRenderContext &ctx,
   const std::string_view empty_msg = emptyMessageForContext(ctx);
   const bool show_scores = toolbar_.show_similarity_scores;
 
-  // Clicking items in ANY of the 4 suggestion tabs NEVER re-triggers suggestions
-  // (clicked_item_out == nullptr -> strict Redux parity D18).
-  if (ImGui::BeginTabBar("##SmartSuggestionsTabs")) {
-    if (ImGui::BeginTabItem("No filter")) {
-      grid_none_.renderMatches("##SuggestionsNoneGrid", ctx, toolbar_,
-                               ctx.suggestions_none, show_scores, true,
-                               empty_msg, nullptr);
-      ImGui::EndTabItem();
-    }
-
-    if (ImGui::BeginTabItem("Similar properties")) {
-      grid_similar_.renderMatches("##SuggestionsSimilarGrid", ctx, toolbar_,
-                                  ctx.suggestions_similar, show_scores, true,
-                                  empty_msg, nullptr);
-      ImGui::EndTabItem();
-    }
-
-    if (ImGui::BeginTabItem("Exact properties")) {
-      grid_exact_.renderMatches("##SuggestionsExactGrid", ctx, toolbar_,
-                                ctx.suggestions_exact, show_scores, true,
-                                empty_msg, nullptr);
-      ImGui::EndTabItem();
-    }
-
-    // P08 4th tab: OKLab Hybrid (Visual V2 Two-Stage Retrieve -> Re-Rank)
-    if (ImGui::BeginTabItem("OKLab Hybrid")) {
-      const size_t before_actions = actions_out.size();
-      renderOklabControls(ctx, actions_out);
-      for (size_t i = before_actions; i < actions_out.size(); ++i) {
-        if (const auto *u =
-                std::get_if<UpdateOklabTuningAction>(&actions_out[i])) {
-          settings.oklab_match_mode = static_cast<int>(u->params.match_mode);
-          settings.oklab_sort_mode = static_cast<int>(u->params.sort_mode);
-          settings.oklab_hard_filter = static_cast<int>(u->params.hard_filter);
-          settings.oklab_badge_metric =
-              static_cast<int>(u->params.badge_metric);
-          if (settings_dirty_out) {
-            *settings_dirty_out = true;
-          }
-        }
+  // Unified OKLab Hybrid (Auto 2-Pass) controls + results grid.
+  // Clicking suggestion items NEVER re-triggers suggestions (clicked_item_out == nullptr).
+  const size_t before_actions = actions_out.size();
+  renderOklabControls(ctx, actions_out);
+  for (size_t i = before_actions; i < actions_out.size(); ++i) {
+    if (const auto *u =
+            std::get_if<UpdateOklabTuningAction>(&actions_out[i])) {
+      settings.oklab_sort_mode = static_cast<int>(u->params.sort_mode);
+      settings.oklab_hard_filter = static_cast<int>(u->params.hard_filter);
+      settings.oklab_badge_metric = static_cast<int>(u->params.badge_metric);
+      if (settings_dirty_out) {
+        *settings_dirty_out = true;
       }
-      grid_oklab_.renderMatches("##SuggestionsOklabGrid", ctx, toolbar_,
-                                ctx.oklab_hybrid_results, show_scores, true,
-                                empty_msg, nullptr);
-      ImGui::EndTabItem();
     }
-
-    ImGui::EndTabBar();
   }
+
+  grid_.renderMatches("##SuggestionsOklabGrid", ctx, toolbar_,
+                      ctx.oklab_hybrid_results, show_scores, true, empty_msg,
+                      nullptr);
 }
 
 } // namespace MapEditor::UI::Dialogs

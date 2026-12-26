@@ -19,9 +19,9 @@ struct OklabTuningDialogResult {
 };
 
 /**
- * Non-modal floating Wariant B tuning window for OKLab Hybrid V2:
- *   - Stage 1: Candidate Retrieval (Match Mode, Min Score, Class Affinity,
- *     Color vs Shape Bias)
+ * Non-modal floating tuning window for OKLab Hybrid V2 (Auto 2-Pass):
+ *   - Stage 1: Candidate Retrieval (Min Score, Class Affinity, Color vs Shape
+ *     Bias)
  *   - Stage 2: Instant Re-Rank (< 0.05 ms) (Sort Mode, Re-Rank Gate)
  *   - Live Test Options (Badge % Shows, Hard Filter)
  * Every edit emits immediately so the Smart Suggestions grid updates live.

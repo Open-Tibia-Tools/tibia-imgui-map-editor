@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -40,10 +39,9 @@ struct VisualSimilarityContext {
 };
 
 /**
- * Pure-CPU Find Similar Items engine supporting:
- *   - Classic RME Redux `aHash + Dice` (`SimilarityProfile::ReduxClassic`)
- *   - Visual V2 Two-Stage Retrieve -> Instant Re-Rank (`OKLab Hybrid`)
- *   - 10-stage Redux property filter + 16-bit `kSemanticFlags`
+ * Pure-CPU Find Similar Items engine (unified OKLab Hybrid V2 Auto 2-Pass):
+ *   - Visual V2 Two-Stage Retrieve -> Instant Re-Rank (< 0.05 ms)
+ *   - Optional 10-stage property hard filter + 16-bit `kSemanticFlags`
  *   - Synchronous/incremental indexing (`indexAll`, `stepIndexingCount`, `stepIndexing`)
  *   - Background `std::jthread` worker pool + asset-hash-keyed binary disk cache (v2)
  */
@@ -80,7 +78,7 @@ public:
     bool pollBackgroundIndexing();
     void stopBackgroundIndexing();
 
-    // Similarity query (ReduxClassic + Two-Stage OKLab Hybrid V2)
+    // Similarity query (Two-Stage OKLab Hybrid V2 Auto 2-Pass)
     [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
     findSimilar(const VisualSimilarityContext& ctx,
                 const Domain::Replace::SimilarItemsQuery& query);
@@ -122,31 +120,10 @@ public:
 private:
     struct BackgroundJobState;
 
-    struct ClassicCacheKey {
-        uint16_t item_id = 0u;
-        Domain::Replace::SuggestionFilterMode filter_mode =
-            Domain::Replace::SuggestionFilterMode::None;
-        uint32_t min_score_quantized = 55000u;
-
-        [[nodiscard]] bool operator==(const ClassicCacheKey&) const noexcept = default;
-    };
-
-    struct ClassicCacheKeyHash {
-        [[nodiscard]] size_t operator()(const ClassicCacheKey& key) const noexcept {
-            const uint64_t packed =
-                static_cast<uint64_t>(key.item_id) |
-                (static_cast<uint64_t>(key.filter_mode) << 16u) |
-                (static_cast<uint64_t>(key.min_score_quantized) << 20u);
-            return std::hash<uint64_t>{}(packed);
-        }
-    };
-
     // Stage-1 cache key: depends ONLY on retrieval params (NEVER sort_mode,
     // rerank_gate_ratio, or badge_metric!).
     struct Stage1CacheKey {
         uint16_t item_id = 0u;
-        Domain::Replace::OklabMatchMode match_mode =
-            Domain::Replace::OklabMatchMode::Auto;
         Domain::Replace::SuggestionFilterMode hard_filter =
             Domain::Replace::SuggestionFilterMode::None;
         uint32_t min_score_quantized = 15000u;
@@ -163,8 +140,7 @@ private:
                 h ^= v + 0x9E3779B97F4A7C15ULL + (h << 6u) + (h >> 2u);
             };
             mix(k.item_id);
-            mix(static_cast<uint64_t>(k.match_mode) |
-                (static_cast<uint64_t>(k.hard_filter) << 8u));
+            mix(static_cast<uint64_t>(k.hard_filter));
             mix(k.min_score_quantized);
             mix(k.affinity_strength_quantized);
             mix(static_cast<uint64_t>(static_cast<uint32_t>(k.color_shape_bias_quantized)));
@@ -182,11 +158,6 @@ private:
                          bool from_cache);
 
     [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
-    findSimilarClassic(const VisualSimilarityContext& ctx,
-                       const Domain::Replace::SimilarItemsQuery& query,
-                       const Domain::Replace::VisualIndexEntrySnapshot& source_entry);
-
-    [[nodiscard]] std::vector<Domain::Replace::SimilarItemMatch>
     findSimilarOklabV2(const VisualSimilarityContext& ctx,
                        const Domain::Replace::SimilarItemsQuery& query,
                        const Domain::Replace::VisualIndexEntrySnapshot& source_entry);
@@ -195,11 +166,6 @@ private:
     std::vector<uint32_t> id_to_entry_index_;
     SemanticFlagTable semantic_flags_;
     SmartMetaTable smart_meta_;
-
-    std::unordered_map<ClassicCacheKey,
-                       std::vector<Domain::Replace::SimilarItemMatch>,
-                       ClassicCacheKeyHash>
-        classic_result_cache_;
 
     std::unordered_map<Stage1CacheKey,
                        std::vector<Stage1RichCandidate>,

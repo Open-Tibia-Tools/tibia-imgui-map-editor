@@ -21,11 +21,9 @@
 namespace MapEditor::Services::Replace {
 namespace {
 
-using Domain::Replace::OklabMatchMode;
 using Domain::Replace::OklabTuningParams;
 using Domain::Replace::SimilarItemMatch;
 using Domain::Replace::SimilarItemsQuery;
-using Domain::Replace::SimilarityProfile;
 using Domain::Replace::SuggestionFilterMode;
 using Domain::Replace::VisualIndexEntrySnapshot;
 
@@ -67,11 +65,10 @@ constexpr size_t kMaxBackgroundWorkers = 8u;
 
 [[nodiscard]] double resolveOklabMinScore(const SimilarItemsQuery& query,
                                           const OklabTuningParams& tuning) noexcept {
-    const bool query_override =
-        std::isfinite(query.min_score) &&
-        std::abs(query.min_score - Domain::Replace::kMinimumSimilarityScore) > 1e-6;
     const double raw =
-        query_override ? query.min_score : static_cast<double>(tuning.min_score);
+        (query.min_score.has_value() && std::isfinite(*query.min_score))
+            ? *query.min_score
+            : static_cast<double>(tuning.min_score);
     return std::isfinite(raw) ? std::clamp(raw, 0.0, 1.0)
                               : Domain::Replace::kDefaultOklabMinScore;
 }
@@ -114,7 +111,6 @@ void VisualSimilarityService::reset() {
     id_to_entry_index_.clear();
     semantic_flags_.clear();
     smart_meta_.clear();
-    classic_result_cache_.clear();
     stage1_pool_cache_.clear();
     stage1_compute_count_ = 0u;
     last_rerank_gate_count_ = 0u;
@@ -176,7 +172,6 @@ void VisualSimilarityService::finalizeEntries(
     }
     entries_ = std::move(clean);
     rebuildEntryLookup();
-    classic_result_cache_.clear();
     stage1_pool_cache_.clear();
     indexed_ = true;
     loaded_from_cache_ = from_cache;
@@ -202,7 +197,6 @@ void VisualSimilarityService::ensureEpochAndSyncPlan(const VisualSimilarityConte
         entries_.clear();
         entries_.reserve(sync_work_ids_.size());
         id_to_entry_index_.clear();
-        classic_result_cache_.clear();
         stage1_pool_cache_.clear();
         sync_initialized_ = true;
     }
@@ -445,91 +439,11 @@ VisualSimilarityService::calculateItemData(const VisualSimilarityContext& ctx,
 }
 
 std::vector<SimilarItemMatch>
-VisualSimilarityService::findSimilarClassic(
-    const VisualSimilarityContext& ctx,
-    const SimilarItemsQuery& query,
-    const VisualIndexEntrySnapshot& source_entry) {
-    const double min_score =
-        std::isfinite(query.min_score)
-            ? std::clamp(query.min_score, 0.0, 1.0)
-            : Domain::Replace::kMinimumSimilarityScore;
-    const ClassicCacheKey cache_key{
-        .item_id = query.item_id,
-        .filter_mode = query.filter_mode,
-        .min_score_quantized = static_cast<uint32_t>(std::llround(min_score * 100000.0)),
-    };
-
-    if (query.max_results <= Domain::Replace::kDefaultSimilarLimit) {
-        if (const auto it = classic_result_cache_.find(cache_key);
-            it != classic_result_cache_.end()) {
-            const auto& cached = it->second;
-            const size_t take = std::min(query.max_results, cached.size());
-            return {cached.begin(), cached.begin() + static_cast<std::ptrdiff_t>(take)};
-        }
-    }
-
-    struct ScoredClassic {
-        uint16_t item_id = 0u;
-        double score = 0.0;
-        [[nodiscard]] bool operator<(const ScoredClassic& o) const noexcept {
-            const int64_t s1 = static_cast<int64_t>(score * 100000.0 + 0.5);
-            const int64_t s2 = static_cast<int64_t>(o.score * 100000.0 + 0.5);
-            return s1 != s2 ? s1 > s2 : item_id < o.item_id;
-        }
-    };
-
-    std::vector<ScoredClassic> candidates;
-    candidates.reserve(256u);
-    for (const auto& target : entries_) {
-        if (target.item_id == query.item_id || !isValidVisualEntry(target)) continue;
-        if (!matchesSuggestionFilter(query.item_id, target.item_id, query.filter_mode,
-                                     *ctx.item_store, semantic_flags_, source_entry, target)) {
-            continue;
-        }
-        const double score = scoreVisualCandidate(
-            source_entry, target, SimilarityProfile::ReduxClassic, min_score);
-        if (score > 0.0 && score >= min_score) {
-            candidates.push_back(ScoredClassic{target.item_id, score});
-        }
-    }
-
-    const size_t keep = std::min(
-        std::max(query.max_results, Domain::Replace::kDefaultSimilarLimit),
-        candidates.size());
-    std::partial_sort(candidates.begin(),
-                      candidates.begin() + static_cast<std::ptrdiff_t>(keep),
-                      candidates.end());
-
-    std::vector<SimilarItemMatch> ranked;
-    ranked.reserve(keep);
-    for (size_t i = 0u; i < keep; ++i) {
-        const float sc = static_cast<float>(candidates[i].score);
-        ranked.push_back({.item_id = candidates[i].item_id, .score = sc,
-                          .match_score = sc, .has_breakdown = false});
-    }
-
-    if (classic_result_cache_.size() >= kMaxResultCacheEntries) classic_result_cache_.clear();
-    const size_t cache_len = std::min(ranked.size(), Domain::Replace::kDefaultSimilarLimit);
-    classic_result_cache_.insert_or_assign(
-        cache_key,
-        std::vector<SimilarItemMatch>(ranked.begin(),
-                                      ranked.begin() + static_cast<std::ptrdiff_t>(cache_len)));
-    ranked.resize(std::min(query.max_results, ranked.size()));
-    return ranked;
-}
-
-std::vector<SimilarItemMatch>
 VisualSimilarityService::findSimilarOklabV2(
     const VisualSimilarityContext& ctx,
     const SimilarItemsQuery& query,
     const VisualIndexEntrySnapshot& source_entry) {
     OklabTuningParams effective_tuning = query.oklab_tuning;
-    if (query.profile != SimilarityProfile::Balanced &&
-        effective_tuning.match_mode == OklabMatchMode::Auto) {
-        effective_tuning.match_mode =
-            Domain::Replace::makeDefaultOklabTuningParams(query.profile).match_mode;
-    }
-
     const SuggestionFilterMode effective_filter =
         (effective_tuning.hard_filter != SuggestionFilterMode::None)
             ? effective_tuning.hard_filter
@@ -538,11 +452,9 @@ VisualSimilarityService::findSimilarOklabV2(
     effective_tuning.min_score = static_cast<float>(min_score);
 
     const float clamped_aff =
-        (effective_tuning.match_mode == OklabMatchMode::PureVisual)
-            ? 0.0f
-            : (std::isfinite(effective_tuning.class_affinity_strength)
-                   ? std::clamp(effective_tuning.class_affinity_strength, 0.0f, 1.5f)
-                   : 1.0f);
+        std::isfinite(effective_tuning.class_affinity_strength)
+            ? std::clamp(effective_tuning.class_affinity_strength, 0.0f, 1.5f)
+            : 1.0f;
     const float clamped_bias =
         std::isfinite(effective_tuning.color_shape_bias)
             ? std::clamp(effective_tuning.color_shape_bias, -1.0f, 1.0f)
@@ -550,7 +462,6 @@ VisualSimilarityService::findSimilarOklabV2(
 
     const Stage1CacheKey stage1_key{
         .item_id = query.item_id,
-        .match_mode = effective_tuning.match_mode,
         .hard_filter = effective_filter,
         .min_score_quantized = static_cast<uint32_t>(std::llround(min_score * 100000.0)),
         .affinity_strength_quantized =
@@ -635,18 +546,17 @@ VisualSimilarityService::findSimilarOklabV2(
 std::vector<SimilarItemMatch>
 VisualSimilarityService::findSimilar(const VisualSimilarityContext& ctx,
                                      const SimilarItemsQuery& query) {
-    const bool is_oklab_v2 = (query.profile != SimilarityProfile::ReduxClassic);
     if (!ctx.item_store || query.max_results == 0u) {
-        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        last_rerank_gate_count_ = 0u;
         return {};
     }
     if (!epochsMatch(ctx)) {
         if (has_epoch_) reset();
-        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        last_rerank_gate_count_ = 0u;
         return {};
     }
     if (!indexed_) {
-        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        last_rerank_gate_count_ = 0u;
         return {};
     }
 
@@ -664,13 +574,10 @@ VisualSimilarityService::findSimilar(const VisualSimilarityContext& ctx,
         }
     }
     if (!source_entry || !isValidVisualEntry(*source_entry)) {
-        if (is_oklab_v2) last_rerank_gate_count_ = 0u;
+        last_rerank_gate_count_ = 0u;
         return {};
     }
 
-    if (query.profile == SimilarityProfile::ReduxClassic) {
-        return findSimilarClassic(ctx, query, *source_entry);
-    }
     return findSimilarOklabV2(ctx, query, *source_entry);
 }
 

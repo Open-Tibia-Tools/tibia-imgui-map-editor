@@ -20,39 +20,14 @@ namespace MapEditor::Services::Replace {
 namespace {
 
 using Domain::Replace::ItemArchetype;
-using Domain::Replace::OklabMatchMode;
 using Domain::Replace::OklabTuningParams;
-using Domain::Replace::SimilarityProfile;
 using Domain::Replace::VisualIndexEntrySnapshot;
 
 constexpr uint8_t kAlphaOpaqueThreshold = 10u;
-constexpr size_t kStackMaskWords = 256u; // Up to 128x128 sprites with zero heap allocation
 constexpr uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
 constexpr uint64_t kFnvPrime = 1099511628211ULL;
 constexpr float kFullOpaqueFillThreshold = 0.98f;
 constexpr double kNameBonusWeight = 0.04;
-
-struct ResizedMaskBuffer {
-    std::array<uint64_t, kStackMaskWords> stack{};
-    std::vector<uint64_t> heap;
-    size_t word_count = 0u;
-
-    [[nodiscard]] std::span<uint64_t> allocate(size_t words) {
-        word_count = words;
-        if (words <= kStackMaskWords) {
-            std::fill_n(stack.data(), words, uint64_t{0});
-            return {stack.data(), words};
-        }
-        heap.assign(words, uint64_t{0});
-        return {heap.data(), words};
-    }
-
-    [[nodiscard]] std::span<const uint64_t> view() const noexcept {
-        return word_count <= kStackMaskWords
-                   ? std::span<const uint64_t>(stack.data(), word_count)
-                   : std::span<const uint64_t>(heap.data(), word_count);
-    }
-};
 
 inline void fnvMixByte(uint64_t& h, uint8_t b) noexcept {
     h ^= static_cast<uint64_t>(b);
@@ -92,7 +67,8 @@ inline void fnvMixU64(uint64_t& h, uint64_t v) noexcept {
     return true;
 }
 
-// Preserved 100% verbatim for RME ReduxClassic opaque matching parity.
+// 8x8 perceptual average hash used for solid opaque tile texture matching
+// and Visual Index cache schema v2 compatibility.
 [[nodiscard]] uint64_t calculateAHashRgba(std::span<const uint8_t> rgba,
                                           int w,
                                           int h) noexcept {
@@ -197,125 +173,6 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
     return dst;
 }
 
-[[nodiscard]] uint64_t intersectionCount(
-    std::span<const uint64_t> a,
-    std::span<const uint64_t> b) noexcept {
-    const size_t words = std::min(a.size(), b.size());
-    uint64_t count = 0u;
-    for (size_t i = 0u; i < words; ++i) {
-        count += static_cast<uint64_t>(std::popcount(a[i] & b[i]));
-    }
-    return count;
-}
-
-[[nodiscard]] bool resizePackedMaskInto(std::span<const uint64_t> src,
-                                        int src_w,
-                                        int src_h,
-                                        int dst_w,
-                                        int dst_h,
-                                        ResizedMaskBuffer& out,
-                                        uint64_t& out_ones) {
-    out_ones = 0u;
-    if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) {
-        return false;
-    }
-    const size_t src_pixels = static_cast<size_t>(src_w) * static_cast<size_t>(src_h);
-    if (src.size() * 64u < src_pixels) {
-        return false;
-    }
-    const size_t dst_pixels = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h);
-    const std::span<uint64_t> dst = out.allocate((dst_pixels + 63u) / 64u);
-
-    uint64_t ones = 0u;
-    for (int y = 0; y < dst_h; ++y) {
-        const int sy = std::clamp((y * src_h) / dst_h, 0, src_h - 1);
-        const size_t src_row = static_cast<size_t>(sy) * static_cast<size_t>(src_w);
-        const size_t dst_row = static_cast<size_t>(y) * static_cast<size_t>(dst_w);
-        for (int x = 0; x < dst_w; ++x) {
-            const int sx = std::clamp((x * src_w) / dst_w, 0, src_w - 1);
-            const size_t src_idx = src_row + static_cast<size_t>(sx);
-            if (((src[src_idx >> 6u] >> (src_idx & 63u)) & uint64_t{1}) != 0u) {
-                const size_t dst_idx = dst_row + static_cast<size_t>(x);
-                dst[dst_idx >> 6u] |= (uint64_t{1} << (dst_idx & 63u));
-                ++ones;
-            }
-        }
-    }
-    out_ones = ones;
-    return true;
-}
-
-// Preserved verbatim for RME ReduxClassic transparent matching parity (including Q7 resize).
-[[nodiscard]] double computeFullResDice(const VisualIndexEntrySnapshot& src,
-                                        const VisualIndexEntrySnapshot& tgt,
-                                        double min_dice) noexcept {
-    if (src.width == tgt.width && src.height == tgt.height) {
-        const uint64_t src_ones = src.true_pixels;
-        const uint64_t tgt_ones = tgt.true_pixels;
-        const uint64_t total_ones = src_ones + tgt_ones;
-        if (total_ones == 0u) {
-            return 0.0;
-        }
-        if ((2.0 * static_cast<double>(std::min(src_ones, tgt_ones))) /
-                static_cast<double>(total_ones) <
-            min_dice) {
-            return 0.0;
-        }
-        const uint64_t tp = intersectionCount(src.packed_mask, tgt.packed_mask);
-        return tp > 0u
-                   ? (2.0 * static_cast<double>(tp)) / static_cast<double>(total_ones)
-                   : 0.0;
-    }
-
-    if (src.true_pixels == 0u || tgt.true_pixels == 0u) {
-        return 0.0;
-    }
-
-    const int dst_w = static_cast<int>(std::max(src.width, tgt.width));
-    const int dst_h = static_cast<int>(std::max(src.height, tgt.height));
-    const bool resize_src = (src.width != dst_w || src.height != dst_h);
-    const bool resize_tgt = (tgt.width != dst_w || tgt.height != dst_h);
-
-    ResizedMaskBuffer resized_src;
-    ResizedMaskBuffer resized_tgt;
-    uint64_t src_ones = src.true_pixels;
-    uint64_t tgt_ones = tgt.true_pixels;
-    if (resize_src) {
-        if (!resizePackedMaskInto(src.packed_mask, src.width, src.height, dst_w, dst_h,
-                                  resized_src, src_ones)) {
-            return 0.0;
-        }
-    }
-    if (resize_tgt) {
-        if (!resizePackedMaskInto(tgt.packed_mask, tgt.width, tgt.height, dst_w, dst_h,
-                                  resized_tgt, tgt_ones)) {
-            return 0.0;
-        }
-    }
-
-    const std::span<const uint64_t> m1 =
-        resize_src ? resized_src.view() : std::span<const uint64_t>(src.packed_mask);
-    const std::span<const uint64_t> m2 =
-        resize_tgt ? resized_tgt.view() : std::span<const uint64_t>(tgt.packed_mask);
-    if (m1.empty() || m2.empty() || m1.size() != m2.size()) {
-        return 0.0;
-    }
-    const uint64_t total_ones = src_ones + tgt_ones;
-    if (total_ones == 0u) {
-        return 0.0;
-    }
-    if (min_dice > 0.0 &&
-        (2.0 * static_cast<double>(std::min(src_ones, tgt_ones))) /
-                static_cast<double>(total_ones) <
-            min_dice) {
-        return 0.0;
-    }
-    const uint64_t tp = intersectionCount(m1, m2);
-    return tp > 0u
-               ? (2.0 * static_cast<double>(tp)) / static_cast<double>(total_ones)
-               : 0.0;
-}
-
 [[nodiscard]] double computeColorSimilarity(
     const VisualIndexEntrySnapshot& src,
     const VisualIndexEntrySnapshot& tgt) noexcept {
@@ -335,21 +192,6 @@ buildCanonicalMask32x32(const std::vector<uint64_t>& src_mask,
 [[nodiscard]] inline double calibratedHamming64(uint64_t a, uint64_t b) noexcept {
     const double raw = 1.0 - (static_cast<double>(std::popcount(a ^ b)) / 64.0);
     return std::max(0.0, 2.0 * raw - 1.0);
-}
-
-[[nodiscard]] double scoreReduxClassic(const VisualIndexEntrySnapshot& src,
-                                       const VisualIndexEntrySnapshot& tgt,
-                                       double min_score) noexcept {
-    if (src.is_opaque != tgt.is_opaque) {
-        return 0.0;
-    }
-
-    if (src.is_opaque) {
-        const int dist = std::popcount(src.a_hash ^ tgt.a_hash);
-        return 1.0 - (static_cast<double>(dist) / 64.0);
-    }
-
-    return computeFullResDice(src, tgt, min_score);
 }
 
 [[nodiscard]] double defaultArchetypeColorWeight(bool is_full_opaque) noexcept {
@@ -519,25 +361,17 @@ PreparedVisualQuery prepareOklabQuery(
         q.src_meta ? q.src_meta->archetype
                    : (q.src_is_full_opaque ? ItemArchetype::FullGround
                                            : ItemArchetype::WorldProp);
-    q.pure_visual = (tuning.match_mode == OklabMatchMode::PureVisual);
     q.effective_affinity_strength =
-        q.pure_visual
-            ? 0.0
-            : (std::isfinite(tuning.class_affinity_strength)
-                   ? std::clamp<double>(tuning.class_affinity_strength, 0.0, 1.5)
-                   : 1.0);
+        std::isfinite(tuning.class_affinity_strength)
+            ? std::clamp<double>(tuning.class_affinity_strength, 0.0, 1.5)
+            : 1.0;
+    q.pure_visual = (q.effective_affinity_strength <= 1e-6);
     q.name_weight =
         (!q.pure_visual && q.src_meta && q.src_meta->name_token_count > 0u)
             ? kNameBonusWeight
             : 0.0;
 
-    double base_color_w = defaultArchetypeColorWeight(q.src_is_full_opaque);
-    if (tuning.match_mode == OklabMatchMode::Shape) {
-        base_color_w = 0.0;
-    } else if (tuning.match_mode == OklabMatchMode::ColorPalette) {
-        base_color_w = q.src_is_full_opaque ? 0.82 : 0.78;
-    }
-
+    const double base_color_w = defaultArchetypeColorWeight(q.src_is_full_opaque);
     const double bias =
         std::isfinite(tuning.color_shape_bias)
             ? std::clamp<double>(tuning.color_shape_bias, -1.0, 1.0)
@@ -586,7 +420,7 @@ VisualCandidateScore scoreOklabCandidate(
 
     // Soft full-opaque vs sparse-transparent compatibility (never a hard 0 cliff).
     // Always applies when either side is FullGround so solid floors never crush
-    // hollow ground cutouts (e.g. #475 stair rims), even in ColorPalette mode.
+    // hollow ground cutouts (e.g. #475 stair rims), even at high color bias.
     const bool involves_ground =
         prepared.src_archetype == ItemArchetype::FullGround ||
         out.tgt_archetype == ItemArchetype::FullGround;
@@ -676,26 +510,6 @@ VisualCandidateScore scoreOklabCandidate(
     out.s_name = s_name;
     out.s_stage1 = s_stage1;
     return out;
-}
-
-double scoreVisualCandidate(const VisualIndexEntrySnapshot& src,
-                            const VisualIndexEntrySnapshot& tgt,
-                            SimilarityProfile profile,
-                            double min_score,
-                            const SmartMetaEntry* src_meta,
-                            const SmartMetaEntry* tgt_meta,
-                            const OklabTuningParams& tuning) noexcept {
-    if (profile == SimilarityProfile::ReduxClassic) {
-        return scoreReduxClassic(src, tgt, min_score);
-    }
-    OklabTuningParams effective = tuning;
-    if (profile != SimilarityProfile::Balanced &&
-        effective.match_mode == OklabMatchMode::Auto) {
-        effective.match_mode =
-            Domain::Replace::makeDefaultOklabTuningParams(profile).match_mode;
-    }
-    const PreparedVisualQuery prepared = prepareOklabQuery(src, src_meta, effective);
-    return scoreOklabCandidate(prepared, tgt, tgt_meta, min_score).s_stage1;
 }
 
 } // namespace MapEditor::Services::Replace

@@ -76,18 +76,12 @@ using ReplaceSessionResolver = std::function<ReplaceSessionBinding(SessionID)>;
 
 struct SmartSuggestionsCache {
   uint16_t source_item_id = 0u;
-  std::vector<Domain::Replace::SimilarItemMatch> classic_none;
-  std::vector<Domain::Replace::SimilarItemMatch> classic_similar;
-  std::vector<Domain::Replace::SimilarItemMatch> classic_exact;
   std::vector<Domain::Replace::SimilarItemMatch> oklab_hybrid;
   size_t last_rerank_gate_count = 0u;
   bool populated = false;
 
   void clear() noexcept {
     source_item_id = 0u;
-    classic_none.clear();
-    classic_similar.clear();
-    classic_exact.clear();
     oklab_hybrid.clear();
     last_rerank_gate_count = 0u;
     populated = false;
@@ -95,10 +89,9 @@ struct SmartSuggestionsCache {
 };
 
 /**
- * Headless session coordinator for Advanced Replace Tool, Smart Suggestions
- * (Classic Redux + P08 OKLab Hybrid), P01 Live Telemetry, P04 Non-Destructive
- * Live Preview, P09 Background Indexing/Cancellation, and P10 Auto-Match /
- * Post-Borderize.
+ * Headless session coordinator for Advanced Replace Tool, unified OKLab Hybrid
+ * V2 Smart Suggestions, P01 Live Telemetry, P04 Non-Destructive Live Preview,
+ * P09 Background Indexing/Cancellation, and P10 Auto-Match / Post-Borderize.
  */
 class ReplaceController {
 public:
@@ -216,13 +209,11 @@ public:
     dry_run_debounce_ = debounce;
   }
   void setDefaultPreferences(
-      Domain::Replace::OklabMatchMode oklab_match_mode,
       Domain::Replace::OklabSortMode oklab_sort_mode,
       Domain::Replace::SuggestionFilterMode oklab_hard_filter,
       Domain::Replace::OklabBadgeMetric oklab_badge_metric,
       bool strict_door_matching) noexcept {
-    default_oklab_tuning_ =
-        Domain::Replace::makeDefaultOklabTuningParams(oklab_match_mode);
+    default_oklab_tuning_ = {};
     default_oklab_tuning_.sort_mode = oklab_sort_mode;
     default_oklab_tuning_.hard_filter = oklab_hard_filter;
     default_oklab_tuning_.badge_metric = oklab_badge_metric;
@@ -415,8 +406,7 @@ private:
                                 const ReplaceSessionBinding &binding,
                                 bool mark_dirty);
   void refreshSuggestionsInternal(SessionState &state,
-                                  const ReplaceSessionBinding &binding,
-                                  bool oklab_only);
+                                  const ReplaceSessionBinding &binding);
   void refreshDryRunTelemetryInternal(
       SessionState &state, const ReplaceSessionBinding &binding,
       const Domain::Replace::ViewportRegion &viewport);
