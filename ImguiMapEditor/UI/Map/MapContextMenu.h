@@ -97,6 +97,7 @@ public:
       Domain::Creature *, const std::string &, const Domain::Position &)>;
   using FillSelectionLabelCallback = std::function<std::string()>;
   using FillSelectionCallback = std::function<bool()>;
+  using BulkSpawnActionCallback = std::function<void()>;
   using SearchItemOnMapCallback = std::function<void(uint32_t server_id)>;
   using SearchCreatureOnMapCallback =
       std::function<void(const std::string &creature_name)>;
@@ -178,6 +179,12 @@ public:
   void setFillSelectionCallback(FillSelectionCallback cb) {
     fill_selection_callback_ = std::move(cb);
   }
+  void setChangeSpawnSizeCallback(BulkSpawnActionCallback cb) {
+    change_spawn_size_callback_ = std::move(cb);
+  }
+  void setChangeSpawnTimerCallback(BulkSpawnActionCallback cb) {
+    change_spawn_timer_callback_ = std::move(cb);
+  }
   void setSearchItemOnMapCallback(SearchItemOnMapCallback cb) {
     search_item_on_map_callback_ = std::move(cb);
   }
@@ -201,6 +208,9 @@ private:
                                    const BrushCandidateGroup &group,
                                    const Core::IMapDocumentView *document);
   void invalidateCandidatesCache() noexcept;
+  void invalidateBulkSpawnCache() noexcept;
+  void refreshBulkSpawnCache(const Core::IMapDocumentView *document,
+                             const Core::ISessionHistoryView *history) noexcept;
 
   bool is_open_ = false;
   Domain::Position position_;
@@ -217,6 +227,13 @@ private:
   uint32_t candidates_cache_map_rev_ = 0;
   uint64_t candidates_cache_map_epoch_ = 0;
   uint64_t candidates_cache_brush_epoch_ = 0;
+  bool bulk_spawn_cache_valid_ = false;
+  const Domain::ChunkedMap *bulk_spawn_cache_map_ = nullptr;
+  uint64_t bulk_spawn_cache_sel_rev_ = 0;
+  uint64_t bulk_spawn_cache_map_epoch_ = 0;
+  uint32_t bulk_spawn_cache_map_rev_ = 0;
+  bool cached_has_selected_spawn_ = false;
+  bool cached_has_selected_monster_ = false;
   ImGuiID pressed_submenu_header_id_ = 0;
 
   PropertiesCallback properties_callback_;
@@ -239,6 +256,8 @@ private:
   CreaturePropertiesCallback creature_properties_callback_;
   FillSelectionLabelCallback fill_selection_label_callback_;
   FillSelectionCallback fill_selection_callback_;
+  BulkSpawnActionCallback change_spawn_size_callback_;
+  BulkSpawnActionCallback change_spawn_timer_callback_;
   SearchItemOnMapCallback search_item_on_map_callback_;
   SearchCreatureOnMapCallback search_creature_on_map_callback_;
 };

@@ -9,6 +9,7 @@
 #include "Core/ICanvasModeService.h"
 #include "MapOperationHandler.h"
 #include "MapTabManager.h"
+#include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/MenuBar.h"
 #include "Presentation/NotificationHelper.h"
@@ -197,6 +198,9 @@ void CallbackMediator::wireMapOperationCallbacks(Context &ctx) {
                                                  const auto &center) {
     if (ctx.main_window) {
       ctx.main_window->closeAllPropertiesDialogs();
+    }
+    if (ctx.bulk_spawn_controller) {
+      ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
     }
     if (ctx.on_map_loaded) {
       ctx.on_map_loaded(std::move(map), std::move(client_data),

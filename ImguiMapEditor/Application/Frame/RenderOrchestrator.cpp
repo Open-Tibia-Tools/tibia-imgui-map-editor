@@ -12,6 +12,7 @@
 #include "Platform/ImGuiBackend.h"
 #include "Core/Config.h"
 #include "Core/UiAnimationMode.h"
+#include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/CleanupController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
@@ -333,6 +334,20 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
                     active->notifyTilesMutated(mutated);
                   }
                 },
+            .show_notifications = true,
+        });
+  }
+
+  // Selection bulk spawn size / spawn timer modal
+  {
+    auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    dialogs.bulk_spawn_controller.processFrame(
+        Presentation::BulkSpawnDialogController::ProcessContext{
+            .dialog = &dialogs.bulk_spawn_value,
+            .document = active,
+            .history = active,
+            .active_session_id = active ? active->getID() : 0u,
             .show_notifications = true,
         });
   }

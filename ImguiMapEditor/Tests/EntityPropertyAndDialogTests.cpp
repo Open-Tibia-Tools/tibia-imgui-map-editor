@@ -5,6 +5,7 @@
 #include "Domain/Item.h"
 #include "Domain/ItemDefinitionStore.h"
 #include "Domain/ItemType.h"
+#include "Domain/MapFormatProfile.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/Map/EntityPropertyService.h"
@@ -106,6 +107,8 @@ void testEntityPropertyServiceCreatureAndAba() {
 void testEntityPropertyServiceSpawnAndAba() {
   ChunkedMap map;
   map.createNew(16, 16, 1098);
+  map.setFormatProfile(MapFormatProfile{
+      .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
   History::HistoryManager history;
 
   const Position pos{7, 7, 7};
@@ -150,14 +153,37 @@ void testEntityPropertyServiceSpawnAndAba() {
               tile->getSpawn()->npc_radius == 4,
           "Redo applySpawnProperties must re-apply updated radii");
 
-  // Nullopt npc_radius preserves existing npc_radius.
+  // Nullopt npc_radius preserves existing npc_radius on split-spawn maps.
   const uint64_t liveId = tile->getSpawn()->getInstanceId();
   const auto preserveNpc = EntityPropertyService::applySpawnProperties(
       map, &history, pos, liveId, {.radius = 5, .npc_radius = std::nullopt});
   require(preserveNpc.applied && !preserveNpc.target_missing &&
               tile->getSpawn()->radius == 5 &&
               tile->getSpawn()->npc_radius == 4,
-          "applySpawnProperties with nullopt npc_radius must preserve npc_radius");
+          "applySpawnProperties with nullopt npc_radius must preserve npc_radius on split maps");
+
+  // Unified map clears stale npc_radius when npc_radius is nullopt so shrink takes effect.
+  {
+    ChunkedMap unifiedMap;
+    unifiedMap.createNew(16, 16, 1098);
+    History::HistoryManager unifiedHistory;
+    const Position uPos{4, 4, 7};
+    auto *uTile = unifiedMap.getOrCreateTile(uPos);
+    uTile->setSpawn(std::make_unique<Spawn>(
+        uPos, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
+    const uint64_t uId = uTile->getSpawn()->getInstanceId();
+    const auto shrunk = EntityPropertyService::applySpawnProperties(
+        unifiedMap, &unifiedHistory, uPos, uId,
+        {.radius = 2, .npc_radius = std::nullopt});
+    require(shrunk.applied && !shrunk.target_missing &&
+                uTile->getSpawn()->radius == 2 &&
+                uTile->getSpawn()->npc_radius == 0,
+            "Unified map spawn shrink must clear stale npc_radius to 0");
+    require(!unifiedHistory.undo(&unifiedMap, nullptr).empty() &&
+                uTile->getSpawn()->radius == 5 &&
+                uTile->getSpawn()->npc_radius == 5,
+            "Undo unified spawn shrink must restore prior radius and npc_radius");
+  }
 
   // ABA safety: deleting and recreating a spawn invalidates stale instance_id.
   tile->removeSpawn();

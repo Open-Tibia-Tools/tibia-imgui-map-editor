@@ -356,7 +356,7 @@ EntityPropertyUpdateResult applySpawnProperties(
   const int32_t next_npc_radius =
       edit.npc_radius.has_value()
           ? std::clamp(*edit.npc_radius, 0, Config::Spawn::MAX_RADIUS)
-          : spawn->npc_radius;
+          : (map.getFormatProfile().usesSplitSpawns() ? spawn->npc_radius : 0);
 
   if (spawn->radius == next_radius && spawn->npc_radius == next_npc_radius) {
     return {.applied = false, .target_missing = false};
@@ -369,8 +369,9 @@ EntityPropertyUpdateResult applySpawnProperties(
   }
 
   spawn->radius = next_radius;
-  if (edit.npc_radius.has_value()) {
-    spawn->npc_radius = next_npc_radius;
+  spawn->npc_radius = next_npc_radius;
+  if (auto *chunk = tile->getParentChunk()) {
+    chunk->invalidateSpawns();
   }
   tile->markDirty();
   map.markChanged();

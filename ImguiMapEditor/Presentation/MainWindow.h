@@ -162,6 +162,16 @@ public:
     context_menu_.setFillSelectionCallback(std::move(callback));
   }
 
+  void setChangeSpawnSizeCallback(
+      UI::MapContextMenu::BulkSpawnActionCallback callback) {
+    context_menu_.setChangeSpawnSizeCallback(std::move(callback));
+  }
+
+  void setChangeSpawnTimerCallback(
+      UI::MapContextMenu::BulkSpawnActionCallback callback) {
+    context_menu_.setChangeSpawnTimerCallback(std::move(callback));
+  }
+
   void setSearchItemOnMapCallback(
       UI::MapContextMenu::SearchItemOnMapCallback callback) {
     context_menu_.setSearchItemOnMapCallback(std::move(callback));

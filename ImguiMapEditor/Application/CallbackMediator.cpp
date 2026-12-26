@@ -11,6 +11,7 @@
 #include "MapTabManager.h"
 #include "Platform/GlfwWindow.h"
 #include "Platform/PlatformCallbackRouter.h"
+#include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/MainWindow.h"
 #include "Presentation/NotificationHelper.h"
 #include "Rendering/Frame/RenderingManager.h"
@@ -67,6 +68,9 @@ void createInstantUnnamedMap(const CallbackMediator::Context &ctx) {
 void CallbackMediator::closePropertiesDialogs(const Context &ctx) {
   if (ctx.main_window) {
     ctx.main_window->closeAllPropertiesDialogs();
+  }
+  if (ctx.bulk_spawn_controller) {
+    ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
   }
 }
 
@@ -295,6 +299,36 @@ void wireMapContextMenuCallbacks(const CallbackMediator::Context &ctx) {
     }
     return fillResult.applied;
   });
+
+  ctx.main_window->setChangeSpawnSizeCallback([ctx]() {
+    auto *session =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (!ctx.bulk_spawn_controller || !ctx.bulk_spawn_dialog || !session ||
+        !session->getMap()) {
+      return;
+    }
+    (void)ctx.bulk_spawn_controller->requestChangeSpawnSize({
+        .dialog = ctx.bulk_spawn_dialog,
+        .map = session->getMap(),
+        .selection = &session->getSelectionService(),
+        .session_id = session->getID(),
+    });
+  });
+
+  ctx.main_window->setChangeSpawnTimerCallback([ctx]() {
+    auto *session =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    if (!ctx.bulk_spawn_controller || !ctx.bulk_spawn_dialog || !session ||
+        !session->getMap()) {
+      return;
+    }
+    (void)ctx.bulk_spawn_controller->requestChangeSpawnTimer({
+        .dialog = ctx.bulk_spawn_dialog,
+        .map = session->getMap(),
+        .selection = &session->getSelectionService(),
+        .session_id = session->getID(),
+    });
+  });
 }
 
 void wireMainWindowCallbacks(const CallbackMediator::Context &ctx) {
@@ -382,6 +416,9 @@ void wireTabSessionCallbacks(
   ctx.tab_manager->setTabChangedCallback([ctx](int old_index, int new_index) {
     if (ctx.main_window) {
       ctx.main_window->closeAllPropertiesDialogs();
+    }
+    if (ctx.bulk_spawn_controller) {
+      ctx.bulk_spawn_controller->cancel(ctx.bulk_spawn_dialog);
     }
     auto *old_session =
         (old_index >= 0) ? ctx.tab_manager->getSession(old_index) : nullptr;

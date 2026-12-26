@@ -365,6 +365,7 @@ set(SERVICES_SOURCES
     Services/Selection/SelectionServiceEntities.cpp
     Services/Selection/SelectionActions.cpp
     Services/Selection/SelectionRotateAction.cpp
+    Services/Selection/BulkSpawnOperations.cpp
     Services/Selection/PostBorderizeSelectionTracker.cpp
     Services/Selection/FloorScopeHelper.cpp
     Services/Selection/LassoSelectionProcessor.cpp
@@ -404,6 +405,7 @@ set(UI_SOURCES
     UI/Dialogs/ClientConfiguration/ClientListPanel.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditor.cpp
     UI/Dialogs/ClientConfiguration/ClientPropertyEditorFiles.cpp
+    UI/Dialogs/BulkSpawnValueDialog.cpp
     UI/Dialogs/ConfirmationDialog.cpp
     UI/Dialogs/EditHouseDialog.cpp
     UI/Dialogs/EditTownDialog.cpp
@@ -603,6 +605,7 @@ set(PRESENTATION_SOURCES
     Presentation/Dialogs/ExportMinimapController.cpp
     Presentation/Dialogs/CleanupController.cpp
     Presentation/Dialogs/SearchClearConfirmController.cpp
+    Presentation/Dialogs/BulkSpawnDialogController.cpp
     Presentation/Dialogs/ClientConfigurationController.cpp
 )
 
@@ -847,6 +850,7 @@ add_tme_test(SelectionServiceTests Tests/SelectionServiceTests.cpp LABELS core)
 add_tme_test(SpriteAlphaMaskCacheTests Tests/SpriteAlphaMaskCacheTests.cpp LABELS core rendering)
 add_tme_test(PixelPerfectSelectionTests Tests/PixelPerfectSelectionTests.cpp LABELS core rendering selection)
 add_tme_test(SelectionEditRoundTripTests Tests/SelectionEditRoundTripTests.cpp LABELS core services selection)
+add_tme_test(BulkSpawnOperationsTests Tests/BulkSpawnOperationsTests.cpp LABELS core services selection ui)
 add_tme_test(MagicWandTests Tests/MagicWandTests.cpp LABELS core services selection)
 add_tme_test(MagicWandSilhouetteTests Tests/MagicWandSilhouetteTests.cpp LABELS core services selection)
 add_tme_test(FillSilhouetteTests Tests/FillSilhouetteTests.cpp LABELS core brush selection)

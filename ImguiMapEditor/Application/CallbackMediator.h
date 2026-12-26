@@ -76,6 +76,7 @@ class MapPropertiesDialog;
 class SetOutfitDialog;
 class ConfirmationDialog;
 class SpawnValidatorDialog;
+class BulkSpawnValueDialog;
 
 namespace Dialogs {
 class FindItemDialog;
@@ -93,6 +94,7 @@ class FilePanel;
 namespace Presentation {
 class MainWindow;
 class MenuBar;
+class BulkSpawnDialogController;
 class SearchClearConfirmController;
 class WorkspaceController;
 } // namespace Presentation
@@ -169,6 +171,8 @@ public:
     UI::SetOutfitDialog *set_outfit = nullptr;
     UI::ConfirmationDialog *cleanup_confirm = nullptr;
     UI::SpawnValidatorDialog *spawn_validator = nullptr;
+    UI::BulkSpawnValueDialog *bulk_spawn_dialog = nullptr;
+    Presentation::BulkSpawnDialogController *bulk_spawn_controller = nullptr;
 
     // Callbacks back to Application (simple types only)
     std::function<void()> quit_callback;

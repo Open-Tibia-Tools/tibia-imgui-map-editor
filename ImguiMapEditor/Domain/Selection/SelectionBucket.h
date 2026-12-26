@@ -105,6 +105,9 @@ public:
 
   [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
   [[nodiscard]] bool hasSpawns() const noexcept { return spawn_count_ > 0u; }
+  [[nodiscard]] bool hasCreatures() const noexcept {
+    return creature_count_ > 0u;
+  }
   [[nodiscard]] size_t uniqueTileCount() const noexcept {
     return position_index_.size();
   }
@@ -134,6 +137,14 @@ public:
           if (pos.z == floor) {
             fn(pos);
           }
+        });
+  }
+
+  template <typename Func>
+  void forEachPositionState(Func &&fn) const {
+    position_index_.forEach(
+        [&fn](const Position &pos, const TileSelectionState &state) {
+          fn(pos, state);
         });
   }
 
@@ -216,6 +227,7 @@ private:
 
   // Lazy dirty-tracked selection AABB
   size_t spawn_count_ = 0;
+  size_t creature_count_ = 0;
   mutable bool bounds_dirty_ = false;
   mutable Position cached_min_{0, 0, 0};
   mutable Position cached_max_{0, 0, 0};

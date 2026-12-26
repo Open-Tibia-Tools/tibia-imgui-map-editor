@@ -167,6 +167,9 @@ public:
   [[nodiscard]] bool hasSelectedSpawns() const noexcept {
     return bucket_.hasSpawns();
   }
+  [[nodiscard]] bool hasSelectedCreatures() const noexcept {
+    return bucket_.hasCreatures();
+  }
   [[nodiscard]] size_t size() const noexcept { return bucket_.size(); }
   [[nodiscard]] uint64_t getRevision() const noexcept { return revision_; }
   [[nodiscard]] size_t getUniqueTileCount() const noexcept {
@@ -217,6 +220,11 @@ public:
   template <typename Func>
   void forEachPositionOnFloor(int16_t floor, Func &&fn) const {
     bucket_.forEachPositionOnFloor(floor, std::forward<Func>(fn));
+  }
+
+  template <typename Func>
+  void forEachSelectedTileState(Func &&fn) const {
+    bucket_.forEachPositionState(std::forward<Func>(fn));
   }
 
   // === Vector Queries ===

@@ -7,9 +7,11 @@
 #include "UI/Dialogs/Properties/MapPropertiesDialog.h"
 #include "UI/Dialogs/SetOutfitDialog.h"
 #include "UI/Dialogs/ClientConfiguration/ClientConfigurationDialog.h"
+#include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
+#include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
 #include "Presentation/Dialogs/ExportMinimapController.h"
 #include "Presentation/Dialogs/ImportMapController.h"
@@ -40,6 +42,9 @@ struct DialogContainer {
     // Search dialogs
     UI::Dialogs::FindItemDialog find_item;
     UI::ConfirmationDialog search_clear_confirm;
+
+    // Selection dialogs
+    UI::BulkSpawnValueDialog bulk_spawn_value;
     
     // Dialog controllers
     Presentation::ClientConfigurationController client_config_controller;
@@ -48,6 +53,7 @@ struct DialogContainer {
     Presentation::ImportMonstersController import_monsters_controller;
     Presentation::CleanupController cleanup_controller;
     Presentation::SearchClearConfirmController search_clear_controller;
+    Presentation::BulkSpawnDialogController bulk_spawn_controller;
 };
 
 } // namespace MapEditor

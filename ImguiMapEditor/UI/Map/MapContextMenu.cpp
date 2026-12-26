@@ -9,8 +9,10 @@
 #include "Domain/Item.h"
 #include "Domain/Tile.h"
 #include "Services/ClipboardService.h"
+#include "Services/Selection/BulkSpawnOperations.h"
 #include "Services/Selection/SelectionService.h"
 #include "UI/Utils/MenuIconWidgets.h"
+#include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <format>
 #include <imgui.h>
@@ -36,11 +38,53 @@ void MapContextMenu::invalidateCandidatesCache() noexcept {
   candidates_cache_brush_epoch_ = 0;
 }
 
+void MapContextMenu::invalidateBulkSpawnCache() noexcept {
+  bulk_spawn_cache_valid_ = false;
+  bulk_spawn_cache_map_ = nullptr;
+  bulk_spawn_cache_sel_rev_ = 0;
+  bulk_spawn_cache_map_epoch_ = 0;
+  bulk_spawn_cache_map_rev_ = 0;
+  cached_has_selected_spawn_ = false;
+  cached_has_selected_monster_ = false;
+}
+
+void MapContextMenu::refreshBulkSpawnCache(
+    const Core::IMapDocumentView *document,
+    const Core::ISessionHistoryView *history) noexcept {
+  const Domain::ChunkedMap *map = document ? document->getMap() : nullptr;
+  if (!map || !history) {
+    invalidateBulkSpawnCache();
+    return;
+  }
+
+  const auto &sel = history->getSelectionService();
+  const uint64_t sel_rev = sel.getRevision();
+  const uint64_t map_epoch = document->getMapMutationEpoch();
+  const uint32_t map_rev = map->getRevision();
+  if (bulk_spawn_cache_valid_ && bulk_spawn_cache_map_ == map &&
+      bulk_spawn_cache_sel_rev_ == sel_rev &&
+      bulk_spawn_cache_map_epoch_ == map_epoch &&
+      bulk_spawn_cache_map_rev_ == map_rev) {
+    return;
+  }
+
+  cached_has_selected_spawn_ =
+      Services::Selection::BulkSpawnOperations::hasSelectedSpawn(*map, sel);
+  cached_has_selected_monster_ =
+      Services::Selection::BulkSpawnOperations::hasSelectedMonster(*map, sel);
+  bulk_spawn_cache_map_ = map;
+  bulk_spawn_cache_sel_rev_ = sel_rev;
+  bulk_spawn_cache_map_epoch_ = map_epoch;
+  bulk_spawn_cache_map_rev_ = map_rev;
+  bulk_spawn_cache_valid_ = true;
+}
+
 void MapContextMenu::show(const Domain::Position &pos) {
   position_ = pos;
   is_open_ = true;
   pressed_submenu_header_id_ = 0;
   invalidateCandidatesCache();
+  invalidateBulkSpawnCache();
   ImGui::OpenPopup("MapContextMenu");
 }
 
@@ -85,6 +129,7 @@ void MapContextMenu::render(SessionContext session,
     is_open_ = false;
     pressed_submenu_header_id_ = 0;
     invalidateCandidatesCache();
+    invalidateBulkSpawnCache();
   }
 }
 
@@ -153,6 +198,26 @@ void MapContextMenu::renderClipboardActions(
             fillLabel.c_str(),
             Utils::MenuVisualIcon::fromGlyph(ICON_FA_FILL_DRIP))) {
       fill_selection_callback_();
+    }
+  }
+
+  if (has_selection) {
+    refreshBulkSpawnCache(session.document, session.history);
+    if (cached_has_selected_spawn_ && change_spawn_size_callback_) {
+      if (Utils::menuItemWithIcon(
+              "Change spawn size...",
+              Utils::MenuVisualIcon::fromGlyph(ICON_FA_FIRE))) {
+        change_spawn_size_callback_();
+      }
+      Utils::SetTooltipOnHover("Change radius of all selected spawns");
+    }
+    if (cached_has_selected_monster_ && change_spawn_timer_callback_) {
+      if (Utils::menuItemWithIcon(
+              "Change spawn timer...",
+              Utils::MenuVisualIcon::fromGlyph(ICON_FA_CLOCK))) {
+        change_spawn_timer_callback_();
+      }
+      Utils::SetTooltipOnHover("Change respawn timer of all selected monsters");
     }
   }
 

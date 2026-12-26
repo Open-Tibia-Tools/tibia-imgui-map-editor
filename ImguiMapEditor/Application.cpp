@@ -265,6 +265,8 @@ void Application::wireCallbacks() {
       .set_outfit = &dialogs_.set_outfit,
       .cleanup_confirm = &dialogs_.cleanup_confirm,
       .spawn_validator = &dialogs_.spawn_validator_dialog,
+      .bulk_spawn_dialog = &dialogs_.bulk_spawn_value,
+      .bulk_spawn_controller = &dialogs_.bulk_spawn_controller,
       // Callbacks back to Application
       .quit_callback = [this]() { quit(); },
       .change_version_callback =
@@ -298,10 +300,15 @@ void Application::wireCallbacks() {
         [mm = ui_.minimap_window.get(),
          sc = ui_.search_controller.get(),
          scc = &dialogs_.search_clear_controller,
-         scd = &dialogs_.search_clear_confirm](
+         scd = &dialogs_.search_clear_confirm,
+         bsc = &dialogs_.bulk_spawn_controller,
+         bsd = &dialogs_.bulk_spawn_value](
             const AppLogic::EditorSession &session) {
           if (scc) {
             scc->cancelIfSession(session.getID(), scd);
+          }
+          if (bsc) {
+            bsc->cancelIfSession(session.getID(), bsd);
           }
           if (sc) {
             sc->onSessionDestroyed(session.getID());
@@ -448,6 +455,7 @@ void Application::processDeferredActions() {
       state_manager_, [this]() {
         // Cancel any active searches and clear catalog before releasing client
         SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+        dialogs_.bulk_spawn_controller.cancel(&dialogs_.bulk_spawn_value);
         // Release rendering resources
         rendering_manager_.release();
         // Clear client data ownership

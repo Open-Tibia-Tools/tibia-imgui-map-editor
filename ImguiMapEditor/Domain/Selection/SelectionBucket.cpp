@@ -58,6 +58,7 @@ bool SelectionBucket::add(const SelectionEntry &entry) {
     break;
   case EntityType::Creature:
     state->creature = true;
+    ++creature_count_;
     break;
   case EntityType::Spawn:
     state->spawn = true;
@@ -92,6 +93,7 @@ bool SelectionBucket::remove(const EntityId &id) {
     break;
   case EntityType::Creature:
     state->creature = false;
+    if (creature_count_ > 0u) --creature_count_;
     break;
   case EntityType::Spawn:
     state->spawn = false;
@@ -123,7 +125,10 @@ void SelectionBucket::removeAllAt(const Position &pos) {
     entries_.erase(EntityId{pos, EntityType::Ground, 0});
   }
   if (state->creature) {
-    entries_.erase(EntityId{pos, EntityType::Creature, 0});
+    if (entries_.erase(EntityId{pos, EntityType::Creature, 0}) &&
+        creature_count_ > 0u) {
+      --creature_count_;
+    }
   }
   if (state->spawn) {
     if (entries_.erase(EntityId{pos, EntityType::Spawn, 0}) && spawn_count_ > 0u) {
@@ -158,6 +163,7 @@ void SelectionBucket::clear() {
   position_index_.clear();
   chunk_counts_.clear();
   spawn_count_ = 0;
+  creature_count_ = 0;
   bounds_dirty_ = false;
   cached_min_ = Position{0, 0, 0};
   cached_max_ = Position{0, 0, 0};
