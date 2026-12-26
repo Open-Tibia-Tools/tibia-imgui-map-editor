@@ -66,21 +66,26 @@ resolveInitialItemFocus(const ItemPropertyCapabilities &caps) noexcept {
 resolveInitialWindowSize(const EntityPropertiesWindow::RenderContext &ctx,
                          bool has_container_stack) noexcept {
   if (has_container_stack) {
-    return ImVec2(840.0f, 540.0f);
+    return ImVec2(860.0f, 560.0f);
   }
-  if (ctx.kind == PropertyTargetKind::Creature ||
-      ctx.kind == PropertyTargetKind::Spawn) {
+  if (ctx.kind == PropertyTargetKind::Creature) {
+    return ImVec2(410.0f, 320.0f);
+  }
+  if (ctx.kind == PropertyTargetKind::Spawn) {
     return ImVec2(390.0f, 300.0f);
   }
   if (ctx.item_caps != nullptr) {
     if (ctx.item_caps->is_podium) {
-      return ImVec2(590.0f, 580.0f);
+      return ImVec2(820.0f, 600.0f);
     }
-    if (ctx.item_caps->is_teleport || ctx.item_caps->shows_text_section) {
-      return ImVec2(460.0f, 470.0f);
+    if (ctx.item_caps->is_teleport) {
+      return ImVec2(500.0f, 520.0f);
+    }
+    if (ctx.item_caps->shows_text_section) {
+      return ImVec2(460.0f, 440.0f);
     }
   }
-  return ImVec2(420.0f, 350.0f);
+  return ImVec2(430.0f, 360.0f);
 }
 
 [[nodiscard]] bool isImmediateChildOf(const ContainerPath &parent,
@@ -114,8 +119,13 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
     focus_requested_ = false;
   }
 
+  const bool is_podium_single =
+      !has_container_stack && ctx.kind == PropertyTargetKind::Item &&
+      ctx.item_caps != nullptr && ctx.item_caps->is_podium;
   const ImVec2 min_size =
-      has_container_stack ? ImVec2(640.0f, 380.0f) : ImVec2(340.0f, 220.0f);
+      has_container_stack ? ImVec2(640.0f, 380.0f)
+                          : (is_podium_single ? ImVec2(720.0f, 480.0f)
+                                              : ImVec2(340.0f, 220.0f));
   ImGui::SetNextWindowSizeConstraints(min_size, ImVec2(FLT_MAX, FLT_MAX));
 
   std::array<char, 128> title_buf{};
@@ -196,7 +206,6 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         .outfit_picker_widget = &outfit_picker_,
         .validation = ctx.validation,
         .show_header = true,
-        .show_disabled_count_fallback = true,
         .show_inline_container = false,
         .compact_layout = false,
         .use_large_container_icons = ctx.use_large_container_icons,
@@ -277,7 +286,6 @@ void EntityPropertiesWindow::renderContainerStackBody(
           .outfit_picker_widget = &outfit_picker_,
           .validation = ctx.validation,
           .show_header = true,
-          .show_disabled_count_fallback = true,
           .show_inline_container = false,
           .compact_layout = false,
           .use_large_container_icons = ctx.use_large_container_icons,

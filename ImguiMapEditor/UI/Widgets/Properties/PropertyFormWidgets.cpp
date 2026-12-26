@@ -6,7 +6,6 @@
 #include "UI/Core/Typography.h"
 #include "UI/Utils/ToolbarButtons.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "Utils/PositionParser.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -82,9 +81,41 @@ tryParseClipboardPosition(uint32_t map_width, uint32_t map_height) {
 
 } // namespace
 
+bool isLastItemHoveredByMouse(ImGuiHoveredFlags extra_flags) noexcept {
+  if (ImGui::GetCurrentContext() == nullptr) {
+    return false;
+  }
+  const ImGuiHoveredFlags flags =
+      (extra_flags & ~ImGuiHoveredFlags_ForTooltip) |
+      ImGuiHoveredFlags_NoNavOverride | ImGuiHoveredFlags_DelayNormal;
+  if (!ImGui::IsItemHovered(flags)) {
+    return false;
+  }
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  if (!ImGui::IsMousePosValid(&mouse)) {
+    return false;
+  }
+  const ImVec2 rmin = ImGui::GetItemRectMin();
+  const ImVec2 rmax = ImGui::GetItemRectMax();
+  return mouse.x >= rmin.x && mouse.x <= rmax.x && mouse.y >= rmin.y &&
+         mouse.y <= rmax.y;
+}
+
+void setPropertyTooltipOnHover(std::string_view text,
+                               ImGuiHoveredFlags extra_flags) {
+  if (text.empty() || !isLastItemHoveredByMouse(extra_flags)) {
+    return;
+  }
+  ImGui::BeginTooltip();
+  ImGui::TextUnformatted(text.data(), text.data() + text.size());
+  ImGui::EndTooltip();
+}
+
 bool isMouseWheelGuardedOnLastItem() noexcept {
   if (ImGui::GetCurrentContext() == nullptr) return false;
-  return ImGui::GetIO().MouseWheel != 0.0f && ImGui::IsItemHovered() && !ImGui::IsItemActive();
+  return ImGui::GetIO().MouseWheel != 0.0f &&
+         ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride) &&
+         !ImGui::IsItemActive();
 }
 
 FieldEditResult inputIntRange(const char *label, int32_t &value, int32_t min_val, int32_t max_val,
@@ -108,7 +139,7 @@ FieldEditResult inputIntRange(const char *label, int32_t &value, int32_t min_val
 
   if (opts.disabled) ImGui::EndDisabled();
   if (opts.tooltip && opts.tooltip[0] != '\0') {
-    Utils::SetTooltipOnHover(opts.tooltip, ImGuiHoveredFlags_AllowWhenDisabled);
+    setPropertyTooltipOnHover(opts.tooltip, ImGuiHoveredFlags_AllowWhenDisabled);
   }
   if (opts.disabled || wheel_guarded) return res;
 
@@ -258,13 +289,10 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
   ImGui::PushID(label);
   const float fh = ImGui::GetFrameHeight();
   const float isp = ImGui::GetStyle().ItemInnerSpacing.x;
-  const ImVec2 sw_min = ImGui::GetCursorScreenPos();
-  ImGui::Dummy(ImVec2(fh, fh));
-  drawFluidSwatch(ImGui::GetWindowDrawList(), ImVec2(sw_min.x + 3.0f, sw_min.y + 3.0f),
-                  std::max(8.0f, fh - 6.0f), preview_group);
-  ImGui::SameLine(0.0f, isp);
+  const float avail_w = width > 0.0f ? width : ImGui::GetContentRegionAvail().x;
+  const float combo_w = std::max(60.0f, avail_w - fh - isp);
 
-  ImGui::SetNextItemWidth(width > 0.0f ? std::max(60.0f, width - fh - isp) : -FLT_MIN);
+  ImGui::SetNextItemWidth(combo_w);
   bool changed = false;
   const bool open = ImGui::BeginCombo("##FluidCombo", preview_name.c_str());
   const bool wheel_guarded = isMouseWheelGuardedOnLastItem();
@@ -290,6 +318,14 @@ bool inputFluidType(const char *label, uint16_t &fluid_type, bool is_fluid_conta
     }
     ImGui::EndCombo();
   }
+
+  // Fluid color swatch on the right side of the dropdown so combo left-aligns with Action/Unique ID
+  ImGui::SameLine(0.0f, isp);
+  const ImVec2 sw_min = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(fh, fh));
+  drawFluidSwatch(ImGui::GetWindowDrawList(), ImVec2(sw_min.x + 3.0f, sw_min.y + 3.0f),
+                  std::max(8.0f, fh - 6.0f), preview_group);
+  setPropertyTooltipOnHover(preview_name);
   ImGui::PopID();
   return changed;
 }
@@ -347,28 +383,65 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
   WritableTextResult res{};
   ImGui::PushID(opts.id_scope ? opts.id_scope : "WritableText");
 
+  const char *status_icon = ICON_FA_CIRCLE_INFO;
+  const char *status_label = "Not readable in-game";
+  const char *status_tooltip =
+      "This item is not marked readable or writable in client/items data, but contains saved text.";
+  if (opts.can_write_text) {
+    status_icon = ICON_FA_PEN;
+    status_label = "Editable in-game";
+    status_tooltip = "Players can read and edit this item's text in-game (writeable=1).";
+  } else if (opts.writable_once) {
+    status_icon = ICON_FA_PEN_TO_SQUARE;
+    status_label = "Write-once in-game";
+    status_tooltip =
+        "Players can write once in-game, then it becomes read-only (writeOnce).";
+  } else if (opts.can_read_text || opts.allow_dist_read) {
+    status_icon = ICON_FA_EYE;
+    status_label = "Read-only in-game";
+    status_tooltip =
+        "Players can read this text in-game but cannot edit it (readable / allowDistRead). You can still edit the initial text here.";
+  }
+
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(SemanticColors::HeaderText(), "Text");
-  if (opts.can_read_text && !opts.can_write_text) {
-    ImGui::SameLine();
-    renderStatusPill("Read-only in game", SemanticColors::INFO, SemanticColors::InfoText(), ICON_FA_LOCK);
-    Utils::SetTooltipOnHover("Players can read this text in-game, but cannot overwrite it");
-  }
   {
     Typography::ScopedFont small_f(Typography::Role::Small);
+    const std::string status_txt = std::format("{} {}", status_icon, status_label);
     const std::string cnt = (opts.max_text_len > 0u)
                                 ? std::format("{} / {}", text.size(), opts.max_text_len)
                                 : std::format("{} chars", text.size());
+    const float status_w = ImGui::CalcTextSize(status_txt.c_str()).x;
+    const float cnt_w = ImGui::CalcTextSize(cnt.c_str()).x;
+    const float sp = ImGui::GetStyle().ItemSpacing.x;
+    const float avail_after_title = ImGui::GetContentRegionAvail().x;
+    const bool status_fits_same_line =
+        (avail_after_title >= status_w + cnt_w + sp * 3.0f);
+
+    if (status_fits_same_line) {
+      ImGui::SameLine(0.0f, sp);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextColored(SemanticColors::MutedText(), "%s", status_txt.c_str());
+      setPropertyTooltipOnHover(status_tooltip);
+    }
+
     ImGui::SameLine();
     const float avail_x = ImGui::GetContentRegionAvail().x;
-    const float cnt_w = ImGui::CalcTextSize(cnt.c_str()).x;
-    if (avail_x > cnt_w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - cnt_w);
+    if (avail_x > cnt_w) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail_x - cnt_w);
+    }
+    ImGui::AlignTextToFramePadding();
     const ImVec4 col = (text.size() >= Services::Properties::kMaxOtbmTextLength)
                            ? SemanticColors::DangerText()
                            : ((opts.max_text_len > 0u && text.size() > opts.max_text_len)
                                   ? SemanticColors::WarningText()
                                   : SemanticColors::MutedText());
     ImGui::TextColored(col, "%s", cnt.c_str());
+
+    if (!status_fits_same_line) {
+      ImGui::TextColored(SemanticColors::MutedText(), "%s", status_txt.c_str());
+      setPropertyTooltipOnHover(status_tooltip);
+    }
   }
 
   ImGuiStorage *storage = ImGui::GetStateStorage();
@@ -376,15 +449,19 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
   float height = std::clamp(storage->GetFloat(h_key, opts.default_height), kMinTextHeight, kMaxTextHeight);
 
   if (opts.request_focus) ImGui::SetKeyboardFocusHere();
+  const ImGuiInputTextFlags text_flags =
+      ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_WordWrap;
   const bool edited = ImGui::InputTextMultiline("##TextBody", &text, ImVec2(-FLT_MIN, height),
-                                                ImGuiInputTextFlags_AllowTabInput);
+                                                text_flags);
   res.is_active = ImGui::IsItemActive();
   const bool deactivated = ImGui::IsItemDeactivatedAfterEdit();
   res.changed = (opts.commit_mode == PropertyCommitMode::Buffered) ? (edited || deactivated) : deactivated;
   res.committed = deactivated;
 
   ImGui::InvisibleButton("##ResizeText", ImVec2(-FLT_MIN, 5.0f));
-  if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride) || ImGui::IsItemActive()) {
+    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  }
   if (ImGui::IsItemActive()) {
     storage->SetFloat(h_key, std::clamp(height + ImGui::GetIO().MouseDelta.y, kMinTextHeight, kMaxTextHeight));
   }

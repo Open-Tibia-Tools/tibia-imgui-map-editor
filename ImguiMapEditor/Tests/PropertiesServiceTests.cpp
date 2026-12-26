@@ -29,6 +29,7 @@
 #include "Services/Properties/PropertyValidator.h"
 #include "Services/Selection/SelectionService.h"
 #include "Services/ViewSettings.h"
+#include "Tests/PropertiesServicePolishTests.h"
 #include "Utils/PositionParser.h"
 #include <cstdint>
 #include <iostream>
@@ -732,6 +733,8 @@ int main() {
     testPlannerApplierAndTileActions(catalog);
     testContainerEditSessionFe5(catalog);
     testMapPropertyService();
+    PropertiesServicePolishTests::runAll<decltype(require), MockDocumentSession>(
+        catalog.store, require);
     std::cout << "PropertiesServiceTests: ALL PASSED\n";
     return 0;
   } catch (const std::exception &ex) {

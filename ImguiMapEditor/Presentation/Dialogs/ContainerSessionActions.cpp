@@ -159,7 +159,8 @@ bool flushActiveItemEdit(ContainerEditSession &session,
   out_validation.issues.clear();
   (void)session.applyEditToItem(session.getActiveItemPath(), active_caps,
                                 active_edit, ctx.map->getWidth(),
-                                ctx.map->getHeight());
+                                ctx.map->getHeight(),
+                                resolveStore(ctx.client_data));
   return true;
 }
 

@@ -83,9 +83,15 @@ private:
                                  const OutfitPickerContext &ctx,
                                  const StandardOutfitPickerOptions &opts,
                                  float col_h);
+  bool renderPodiumFullThreeColumn(Domain::PodiumData &podium,
+                                   const OutfitPickerContext &ctx,
+                                   const PodiumOutfitPickerOptions &opts);
+  bool renderPodiumCompactLayout(Domain::PodiumData &podium,
+                                 const OutfitPickerContext &ctx,
+                                 const PodiumOutfitPickerOptions &opts);
   bool renderPodiumIdRow(const char *label, uint16_t &id_value, bool is_mount,
                          const OutfitPickerContext &ctx, bool compact,
-                         bool &open_popup);
+                         bool show_browse_btn, bool &open_popup);
   bool renderPodiumControls(Domain::PodiumData &podium,
                             const OutfitPickerContext &ctx,
                             const PodiumOutfitPickerOptions &opts,

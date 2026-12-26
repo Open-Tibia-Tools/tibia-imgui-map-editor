@@ -45,9 +45,6 @@ struct ItemSectionContext {
   OutfitPickerWidget *outfit_picker_widget = nullptr;
   const Services::Properties::ValidationResult *validation = nullptr;
   bool show_header = true;
-  // Modal: true (renders disabled Count when neither count/charges/fluid applies).
-  // Dockable inspector: false (hides).
-  bool show_disabled_count_fallback = true;
   // Inline ContainerGridWidget (ONLY true for dockable BrowseTileWindow).
   bool show_inline_container = false;
   bool compact_layout = false;

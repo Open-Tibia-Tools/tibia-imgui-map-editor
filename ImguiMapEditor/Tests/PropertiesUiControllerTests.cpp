@@ -8,6 +8,7 @@
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/Dialogs/MapPropertiesController.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
+#include "Tests/PropertiesPolishUiTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/PropertiesWave4Tests.h"
 #include "Tests/TestImGuiHarness.h"
@@ -243,11 +244,17 @@ void testFe5TibiaContainerStackRollbackAndAtomicCommit() {
 
   auto runWorkflow = [&]() {
     require(ctrl.getContainerSession().isOpen() &&
-                ctrl.getContainerSession().getOpenContainers().size() == 1u,
-            "Root backpack must open in FE-5 container session");
+                ctrl.getContainerSession().getOpenContainers() ==
+                    std::vector<ContainerPath>({{}, {0u}}),
+            "Root backpack must auto-expand nested Bag on open");
     runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
 
-    // Open nested Bag -> stacks below root & selects in left column
+    // Close auto-expanded Bag, then re-open -> stacks below root & selects in left column
+    ctrl.handleWindowAction(
+        {.container_action = {ContainerGridActionKind::CloseContainerPanel, 1, 0}},
+        procCtx());
+    require(ctrl.getContainerSession().getOpenContainers().size() == 1u,
+            "Closing auto-expanded nested Bag must remove its panel");
     ctrl.handleWindowAction(
         {.container_action = {ContainerGridActionKind::OpenContainerSlot, 0, 0}},
         procCtx());
@@ -255,7 +262,7 @@ void testFe5TibiaContainerStackRollbackAndAtomicCommit() {
                 ctrl.getContainerSession().getOpenContainers()[1] == ContainerPath{0u} &&
                 ctrl.getContainerSession().getActiveItemPath() == ContainerPath{0u} &&
                 ctrl.getActiveItemSubtitle() == "Inside: Backpack (Slot 1)",
-            "Opening nested Bag must stack panel below root and show nested subtitle");
+            "Re-opening nested Bag must stack panel below root and show nested subtitle");
     runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
 
     // Select & edit Gold Coin inside nested Bag
@@ -640,6 +647,8 @@ int main() {
     std::cout << "[PASS] BrowseFieldDialog popup + BrowseFieldController\n";
     testMapPropertiesDialogAndController();
     std::cout << "[PASS] MapPropertiesDialog + MapPropertiesController (OTBM/SEC/Undo)\n";
+    PropertiesPolishUiTests::runAll();
+    std::cout << "[PASS] UX Polish Round 1 UI (hover-only tooltips, Rotate-to, Count presets, 3-col Podium, Creature 4-dir)\n";
     PropertiesWave4Tests::runAll();
     return 0;
   } catch (const std::exception &ex) {

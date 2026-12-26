@@ -169,13 +169,14 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
   if (ImGui::InvisibleButton("##FocusHeader", ImVec2(focus_w, hdr_h))) {
     action = {.kind = ContainerGridActionKind::FocusContainer, .panel_index = opts.panel_index};
   }
-  if (ImGui::IsItemHovered() && !opts.is_container_active) {
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride) && !opts.is_container_active) {
     ImVec4 hov = ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered);
     hov.w = 0.25f;
     dl->AddRectFilled(hdr_min, ImVec2(hdr_min.x + focus_w, hdr_max.y),
                       ImGui::ColorConvertFloat4ToU32(hov), 3.0f, ImDrawFlags_RoundCornersTopLeft);
   }
-  Utils::SetTooltipOnHover("Click to inspect this container's properties");
+  Utils::SetTooltipOnHover("Click to inspect this container's properties",
+                           ImGuiHoveredFlags_DelayNormal);
 
   if (opts.allow_drag_drop && ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
@@ -245,7 +246,7 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
   ImGui::PushID(static_cast<int>(slot_idx));
   ImGui::SetCursorScreenPos(s_min);
   const bool clicked = ImGui::InvisibleButton("##Slot", ImVec2(slot_sz, slot_sz));
-  const bool hovered = ImGui::IsItemHovered();
+  const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
   any_slot_hovered |= hovered;
 
   const ImVec4 base_bg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);

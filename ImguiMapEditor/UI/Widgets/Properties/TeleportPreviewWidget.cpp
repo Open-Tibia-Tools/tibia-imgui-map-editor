@@ -14,16 +14,18 @@
 #include "UI/Utils/BrushIndicatorResolver.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Utils/UIUtils.h"
-#include "UI/Widgets/Properties/PropertyHeaderWidget.h"
+#include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "Utils/PositionUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <imgui.h>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace MapEditor::UI::Properties {
@@ -31,7 +33,8 @@ namespace MapEditor::UI::Properties {
 namespace {
 
 constexpr float kTilePx = 32.0f;
-constexpr float kPreviewPx = kTilePx * 3.0f; // 96x96 px (3x3 tiles)
+constexpr int kFullGridTiles = 7;    // 7x7 = 224x224 px
+constexpr int kCompactGridTiles = 5; // 5x5 = 160x160 px
 
 void drawMiniTileItem(ImDrawList *dl, const Domain::Item &item,
                       ImVec2 cell_min, ImVec2 cell_max, int elevation_px,
@@ -148,6 +151,19 @@ void drawMiniTile(ImDrawList *dl, const Domain::Tile &tile, ImVec2 cell_min,
   }
 }
 
+[[nodiscard]] std::string formatTileZoneFlags(const Domain::Tile &tile) {
+  std::string out;
+  auto append = [&](std::string_view tag) {
+    if (!out.empty()) out += ", ";
+    out.append(tag);
+  };
+  if (tile.hasFlag(Domain::TileFlag::ProtectionZone)) append("PZ");
+  if (tile.hasFlag(Domain::TileFlag::NoPvp)) append("No-PvP");
+  if (tile.hasFlag(Domain::TileFlag::NoLogout)) append("No-Logout");
+  if (tile.hasFlag(Domain::TileFlag::PvpZone)) append("PvP");
+  return out;
+}
+
 } // namespace
 
 TeleportDestStatus evaluateTeleportDestination(
@@ -168,8 +184,10 @@ TeleportDestStatus evaluateTeleportDestination(
                             : TeleportDestStatus::Walkable;
 }
 
-void renderTeleportPreview(const std::optional<Domain::Position> &dest,
-                           const TeleportPreviewContext &ctx) {
+std::optional<Domain::Position>
+renderTeleportPreview(const std::optional<Domain::Position> &dest,
+                      const TeleportPreviewContext &ctx) {
+  std::optional<Domain::Position> clicked_dest;
   const TeleportDestStatus status = evaluateTeleportDestination(ctx.map, dest);
 
   if (ctx.sprite_manager) {
@@ -177,10 +195,19 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
         ctx.sprite_manager->getGeneration());
   }
 
+  const int grid_n = ctx.compact ? kCompactGridTiles : kFullGridTiles;
+  const int half = grid_n / 2;
+  const float preview_px = kTilePx * static_cast<float>(grid_n);
+
+  const float avail_w = ImGui::GetContentRegionAvail().x;
+  const bool side_by_side = !ctx.compact || (avail_w >= preview_px + 132.0f);
+
   const ImVec2 origin = ImGui::GetCursorScreenPos();
-  const ImVec2 preview_max(origin.x + kPreviewPx, origin.y + kPreviewPx);
-  ImGui::Dummy(ImVec2(kPreviewPx, kPreviewPx));
-  const bool preview_hovered = ImGui::IsItemHovered();
+  const ImVec2 preview_max(origin.x + preview_px, origin.y + preview_px);
+  const bool clicked_canvas =
+      ImGui::InvisibleButton("##TelePreviewCanvas", ImVec2(preview_px, preview_px));
+  const bool preview_hovered =
+      ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   const ImVec4 frame_bg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
@@ -190,30 +217,22 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
   const ImU32 bg_col = ImGui::ColorConvertFloat4ToU32(bg_vec);
   const ImVec4 border_vec = ImGui::GetStyleColorVec4(ImGuiCol_Border);
   const ImU32 grid_col = ImGui::ColorConvertFloat4ToU32(
-      ImVec4(border_vec.x, border_vec.y, border_vec.z, 0.45f));
+      ImVec4(border_vec.x, border_vec.y, border_vec.z, 0.35f));
   const ImU32 oob_fill = ImGui::ColorConvertFloat4ToU32(
       SemanticColors::FieldTint(SemanticColors::DANGER, 0.12f));
 
   dl->AddRectFilled(origin, preview_max, bg_col, 3.0f);
 
-  // Draw 3x3 grid background lines
-  for (int i = 1; i <= 2; ++i) {
-    const float offset = kTilePx * static_cast<float>(i);
-    dl->AddLine(ImVec2(origin.x + offset, origin.y),
-                ImVec2(origin.x + offset, preview_max.y), grid_col);
-    dl->AddLine(ImVec2(origin.x, origin.y + offset),
-                ImVec2(preview_max.x, origin.y + offset), grid_col);
-  }
-
-  // Render tiles in painter's order (NW -> SE) clipped strictly to 96x96
+  // Render tiles in painter's order (NW -> SE) clipped strictly to preview rect
   if (dest.has_value() && ctx.map != nullptr) {
     dl->PushClipRect(origin, preview_max, true);
-    for (int32_t dy = -1; dy <= 1; ++dy) {
+    for (int32_t dy = -half; dy <= half; ++dy) {
       const int64_t ty = static_cast<int64_t>(dest->y) + dy;
-      for (int32_t dx = -1; dx <= 1; ++dx) {
+      for (int32_t dx = -half; dx <= half; ++dx) {
         const int64_t tx = static_cast<int64_t>(dest->x) + dx;
-        const ImVec2 cell_min(origin.x + static_cast<float>(dx + 1) * kTilePx,
-                              origin.y + static_cast<float>(dy + 1) * kTilePx);
+        const ImVec2 cell_min(
+            origin.x + static_cast<float>(dx + half) * kTilePx,
+            origin.y + static_cast<float>(dy + half) * kTilePx);
         const ImVec2 cell_max(cell_min.x + kTilePx, cell_min.y + kTilePx);
 
         if (!MapEditor::Utils::isWithinMapBounds(*ctx.map, tx, ty, dest->z)) {
@@ -230,91 +249,171 @@ void renderTeleportPreview(const std::optional<Domain::Position> &dest,
     dl->PopClipRect();
   }
 
-  // Highlight center destination cell
-  const ImVec2 center_min(origin.x + kTilePx, origin.y + kTilePx);
+  // Draw subtle tile grid overlay
+  for (int i = 1; i < grid_n; ++i) {
+    const float offset = kTilePx * static_cast<float>(i);
+    dl->AddLine(ImVec2(origin.x + offset, origin.y),
+                ImVec2(origin.x + offset, preview_max.y), grid_col);
+    dl->AddLine(ImVec2(origin.x, origin.y + offset),
+                ImVec2(preview_max.x, origin.y + offset), grid_col);
+  }
+
+  // Interactive hover cell & click-to-recenter
+  std::optional<Domain::Position> hovered_pos;
+  bool hovered_in_bounds = false;
+  if (preview_hovered && dest.has_value() && ctx.map != nullptr) {
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (ImGui::IsMousePosValid(&mouse)) {
+      const int cx = std::clamp(
+          static_cast<int>(std::floor((mouse.x - origin.x) / kTilePx)), 0,
+          grid_n - 1);
+      const int cy = std::clamp(
+          static_cast<int>(std::floor((mouse.y - origin.y) / kTilePx)), 0,
+          grid_n - 1);
+      const int64_t tx = static_cast<int64_t>(dest->x) + (cx - half);
+      const int64_t ty = static_cast<int64_t>(dest->y) + (cy - half);
+      hovered_in_bounds =
+          MapEditor::Utils::isWithinMapBounds(*ctx.map, tx, ty, dest->z);
+      hovered_pos = Domain::Position{static_cast<int32_t>(tx),
+                                     static_cast<int32_t>(ty), dest->z};
+      const ImVec2 hmin(origin.x + static_cast<float>(cx) * kTilePx,
+                        origin.y + static_cast<float>(cy) * kTilePx);
+      const ImVec2 hmax(hmin.x + kTilePx, hmin.y + kTilePx);
+      if (hovered_in_bounds) {
+        const ImVec4 hover_fill =
+            SemanticColors::FieldTint(SemanticColors::INFO, 0.16f);
+        dl->AddRectFilled(hmin, hmax, ImGui::ColorConvertFloat4ToU32(hover_fill));
+        dl->AddRect(hmin, hmax, ImGui::ColorConvertFloat4ToU32(SemanticColors::INFO),
+                    0.0f, 0, 1.5f);
+        if (clicked_canvas) {
+          clicked_dest = hovered_pos;
+        }
+      }
+    }
+  }
+
+  // Highlight center destination cell + outer border
+  const ImVec2 center_min(origin.x + static_cast<float>(half) * kTilePx,
+                          origin.y + static_cast<float>(half) * kTilePx);
   const ImVec2 center_max(center_min.x + kTilePx, center_min.y + kTilePx);
   const ImU32 center_col =
       ImGui::ColorConvertFloat4ToU32(centerAccentForStatus(status));
-  dl->AddRect(center_min, center_max, center_col, 0.0f, 2.0f);
+  dl->AddRect(center_min, center_max, center_col, 0.0f, 0, 2.0f);
   dl->AddRect(origin, preview_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f);
 
   if (preview_hovered) {
-    std::array<char, 96> tip{};
-    size_t len = 0;
-    if (dest.has_value()) {
-      const auto res = std::format_to_n(
-          tip.data(), tip.size() - 1, "3x3 Preview centered on ({}, {}, {})",
-          dest->x, dest->y, dest->z);
-      len = static_cast<size_t>(res.out - tip.data());
+    std::string tip;
+    if (hovered_pos.has_value()) {
+      tip = hovered_in_bounds
+                ? std::format("Click to set destination: ({}, {}, {})",
+                              hovered_pos->x, hovered_pos->y, hovered_pos->z)
+                : std::format("Out of bounds ({}, {}, {})", hovered_pos->x,
+                              hovered_pos->y, hovered_pos->z);
+    } else if (dest.has_value()) {
+      tip = std::format("{}x{} Preview centered on ({}, {}, {})", grid_n,
+                        grid_n, dest->x, dest->y, dest->z);
     } else {
-      constexpr std::string_view kNoDest = "No teleport destination set";
-      len = std::min(kNoDest.size(), tip.size() - 1);
-      std::copy_n(kNoDest.data(), len, tip.data());
+      tip = "No teleport destination set";
     }
-    tip[len] = '\0';
     ImGui::BeginTooltip();
-    ImGui::TextUnformatted(tip.data(), tip.data() + len);
+    ImGui::TextUnformatted(tip.c_str());
     ImGui::EndTooltip();
   }
 
-  // Right side: live walkability status pill + target coordinate readout
-  ImGui::SameLine();
+  // Metadata column: clean native icon + semantic text (no SaaS pills)
+  if (side_by_side) {
+    ImGui::SameLine();
+  } else {
+    ImGui::Spacing();
+  }
+
   ImGui::BeginGroup();
-  const char *pill_tooltip = "";
+  const char *status_icon = ICON_FA_LOCATION_CROSSHAIRS;
+  const char *status_label = "Unset";
+  ImVec4 status_col = SemanticColors::MutedText();
+  const char *status_tooltip = "Teleport destination is not configured";
   switch (status) {
   case TeleportDestStatus::Walkable:
-    renderStatusPill("Walkable", SemanticColors::SAVED,
-                     SemanticColors::SuccessText(), ICON_FA_CHECK);
-    pill_tooltip = "Destination tile has ground and is walkable";
+    status_icon = ICON_FA_CHECK;
+    status_label = "Walkable";
+    status_col = SemanticColors::SuccessText();
+    status_tooltip = "Destination tile has ground and is walkable";
     break;
   case TeleportDestStatus::Blocking:
-    renderStatusPill("Blocking", SemanticColors::WARNING,
-                     SemanticColors::WarningText(), ICON_FA_BAN);
-    pill_tooltip = "Destination tile contains a blocking item or ground";
+    status_icon = ICON_FA_BAN;
+    status_label = "Blocking";
+    status_col = SemanticColors::WarningText();
+    status_tooltip = "Destination tile contains a blocking item or ground";
     break;
   case TeleportDestStatus::VoidTile:
-    renderStatusPill("Void / Out of bounds", SemanticColors::DANGER,
-                     SemanticColors::DangerText(), ICON_FA_TRIANGLE_EXCLAMATION);
-    pill_tooltip = "Destination tile is empty or has no ground";
+    status_icon = ICON_FA_TRIANGLE_EXCLAMATION;
+    status_label = "Void / Out of bounds";
+    status_col = SemanticColors::DangerText();
+    status_tooltip = "Destination tile is empty or has no ground";
     break;
   case TeleportDestStatus::OutOfBounds:
-    renderStatusPill("Void / Out of bounds", SemanticColors::DANGER,
-                     SemanticColors::DangerText(), ICON_FA_CIRCLE_EXCLAMATION);
-    pill_tooltip = "Destination coordinates are outside map bounds";
+    status_icon = ICON_FA_CIRCLE_EXCLAMATION;
+    status_label = "Void / Out of bounds";
+    status_col = SemanticColors::DangerText();
+    status_tooltip = "Destination coordinates are outside map bounds";
     break;
   case TeleportDestStatus::Unset:
   default:
-    renderStatusPill("Unset", SemanticColors::MUTED,
-                     SemanticColors::MutedText(), ICON_FA_LOCATION_CROSSHAIRS);
-    pill_tooltip = "Teleport destination is not configured";
     break;
   }
-  Utils::SetTooltipOnHover(pill_tooltip);
+
+  {
+    Typography::ScopedFont bold_font(Typography::Role::Body,
+                                     Typography::Weight::Bold);
+    const std::string status_line = std::format("{} {}", status_icon, status_label);
+    ImGui::TextColored(status_col, "%s", status_line.c_str());
+  }
+  setPropertyTooltipOnHover(status_tooltip);
 
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    std::array<char, 64> coord_buf{};
-    size_t len = 0;
-    if (dest.has_value()) {
-      const auto res = std::format_to_n(
-          coord_buf.data(), coord_buf.size() - 1, "Target: {}, {}, {}",
-          dest->x, dest->y, dest->z);
-      len = static_cast<size_t>(res.out - coord_buf.data());
-    } else {
-      constexpr std::string_view kNone = "Target: (none)";
-      len = std::min(kNone.size(), coord_buf.size() - 1);
-      std::copy_n(kNone.data(), len, coord_buf.data());
-    }
-    coord_buf[len] = '\0';
-    ImGui::TextColored(SemanticColors::MutedText(), "%.*s",
-                       static_cast<int>(len), coord_buf.data());
+    const std::string coord_txt =
+        dest.has_value()
+            ? std::format("Target: {}, {}, {}", dest->x, dest->y, dest->z)
+            : std::string("Target: (none)");
+    ImGui::TextColored(SemanticColors::MutedText(), "%s", coord_txt.c_str());
 
+    if (dest.has_value() && ctx.map != nullptr &&
+        status != TeleportDestStatus::OutOfBounds) {
+      if (const Domain::Tile *tile = ctx.map->getTile(*dest)) {
+        const size_t total_items =
+            (tile->hasGround() ? 1u : 0u) + tile->getItemCount();
+        const std::string items_txt =
+            tile->hasGround()
+                ? std::format("Items: {}", total_items)
+                : std::format("No ground ({} stacked)", tile->getItemCount());
+        ImGui::TextColored(SemanticColors::MutedText(), "%s", items_txt.c_str());
+
+        if (tile->isHouseTile()) {
+          const std::string house_txt =
+              std::format("House ID: {}", tile->getHouseId());
+          ImGui::TextColored(SemanticColors::MutedText(), "%s",
+                             house_txt.c_str());
+        }
+        if (const std::string zones = formatTileZoneFlags(*tile); !zones.empty()) {
+          const std::string zone_txt = std::format("Zone: {}", zones);
+          ImGui::TextColored(SemanticColors::MutedText(), "%s", zone_txt.c_str());
+        }
+      }
+    }
+
+    ImGui::Spacing();
     if (ctx.picking_active) {
       ImGui::TextColored(SemanticColors::InfoText(),
                          "Click any map tile to pick...");
+    } else if (dest.has_value() && ctx.map != nullptr) {
+      ImGui::TextColored(SemanticColors::MutedText(),
+                         "Click preview tile to recenter");
     }
   }
   ImGui::EndGroup();
+
+  return clicked_dest;
 }
 
 bool renderTeleportPickBanner(bool modal_popup_open) {

@@ -16,7 +16,11 @@ namespace MapEditor::UI::Utils {
 inline void
 SetTooltipOnHover(std::string_view text,
                   ImGuiHoveredFlags flags = ImGuiHoveredFlags_None) {
-  if (ImGui::IsItemHovered(flags)) {
+  const ImGuiHoveredFlags mouse_flags =
+      (flags & ImGuiHoveredFlags_ForTooltip)
+          ? flags
+          : (flags | ImGuiHoveredFlags_NoNavOverride);
+  if (ImGui::IsItemHovered(mouse_flags)) {
     ImGui::BeginTooltip();
     ImGui::TextUnformatted(text.data(), text.data() + text.size());
     ImGui::EndTooltip();

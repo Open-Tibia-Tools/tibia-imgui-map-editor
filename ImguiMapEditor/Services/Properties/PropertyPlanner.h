@@ -13,6 +13,7 @@
 namespace MapEditor::Domain {
 class ChunkedMap;
 struct Creature;
+class ItemDefinitionStore;
 struct Spawn;
 class Tile;
 } // namespace MapEditor::Domain
@@ -23,6 +24,10 @@ struct ItemPropertyPlan {
   PropertyTarget target{};
   bool target_missing = false;
   bool has_changes = false;
+
+  bool update_server_id = false;
+  uint16_t server_id = 0;
+  const Domain::ItemType *next_type = nullptr;
 
   uint16_t action_id = 0;
   uint16_t unique_id = 0;
@@ -103,12 +108,14 @@ readSpawnProperties(const Domain::Spawn &spawn) noexcept;
 [[nodiscard]] ItemPropertyPlan planItemEditForItem(
     const Domain::Item &item, const ItemPropertyCapabilities &caps,
     const ItemPropertyEdit &edit, uint16_t map_width = 0,
-    uint16_t map_height = 0);
+    uint16_t map_height = 0,
+    const Domain::ItemDefinitionStore *item_store = nullptr);
 
 [[nodiscard]] ItemPropertyPlan
 planItemEdit(const Domain::ChunkedMap &map, const PropertyTarget &target,
              const ItemPropertyCapabilities &caps,
-             const ItemPropertyEdit &edit);
+             const ItemPropertyEdit &edit,
+             const Domain::ItemDefinitionStore *item_store = nullptr);
 
 [[nodiscard]] CreaturePropertyPlan
 planCreatureEdit(const Domain::ChunkedMap &map, const PropertyTarget &target,
@@ -128,7 +135,9 @@ using TileActionService::planTileStackSwap;
 
 // Applies an ItemPropertyPlan directly to a single Domain::Item instance
 // (shared by PropertyApplier and ContainerEditSession).
-bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan);
+bool applyItemPlanToItem(
+    Domain::Item &item, const ItemPropertyPlan &plan,
+    const Domain::ItemDefinitionStore *item_store = nullptr);
 
 } // namespace PropertyPlanner
 } // namespace MapEditor::Services::Properties

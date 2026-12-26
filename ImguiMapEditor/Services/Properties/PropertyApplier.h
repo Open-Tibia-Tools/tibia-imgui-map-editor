@@ -30,7 +30,8 @@ namespace MapEditor::Services::Properties::PropertyApplier {
 [[nodiscard]] PropertyApplyResult
 applyItemEdit(Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
               Services::Selection::SelectionService *selection,
-              const ItemPropertyPlan &plan);
+              const ItemPropertyPlan &plan,
+              const Domain::ItemDefinitionStore *item_store = nullptr);
 
 [[nodiscard]] PropertyApplyResult applyCreatureEdit(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,

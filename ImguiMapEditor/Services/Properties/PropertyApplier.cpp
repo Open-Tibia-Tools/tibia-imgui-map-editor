@@ -5,6 +5,7 @@
 #include "Domain/Creature.h"
 #include "Domain/History/HistoryManager.h"
 #include "Domain/ItemDefinitionStore.h"
+#include "Domain/Selection/SelectionEntry.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include "Services/ClientDataService.h"
@@ -18,6 +19,36 @@ namespace MapEditor::Services::Properties::PropertyApplier {
 namespace {
 
 using Domain::History::ActionType;
+using Domain::Selection::EntityId;
+using Domain::Selection::EntityType;
+using Domain::Selection::SelectionEntry;
+
+void refreshSelectionServerId(Services::Selection::SelectionService *sel,
+                              const Domain::Tile &tile,
+                              const Domain::Item *item, uint16_t new_sid) {
+  if (!sel || !item) return;
+  const Domain::Position &pos = tile.getPosition();
+  if (tile.getGround() == item) {
+    const EntityId id{pos, EntityType::Ground, 0};
+    if (sel->isSelected(id)) {
+      sel->removeEntity(id);
+      sel->addEntity(SelectionEntry::forGround(pos, new_sid));
+    }
+    return;
+  }
+  const auto &items = tile.getItems();
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i].get() == item) {
+      const auto idx = static_cast<uint32_t>(i);
+      const EntityId id{pos, EntityType::Item, idx};
+      if (sel->isSelected(id)) {
+        sel->removeEntity(id);
+        sel->addEntity(SelectionEntry::forItem(pos, idx, new_sid));
+      }
+      return;
+    }
+  }
+}
 
 [[nodiscard]] bool itemContainsPointer(const Domain::Item *root,
                                        const Domain::Item *target) noexcept {
@@ -73,7 +104,8 @@ getItemStore(const Core::IMapDocumentView &document) noexcept {
 PropertyApplyResult applyItemEdit(
     Domain::ChunkedMap &map, Domain::History::HistoryManager *history,
     Services::Selection::SelectionService *selection,
-    const ItemPropertyPlan &plan) {
+    const ItemPropertyPlan &plan,
+    const Domain::ItemDefinitionStore *item_store) {
   if (plan.target_missing || !plan.target.isValid() ||
       plan.target.kind != PropertyTargetKind::Item) {
     return {.applied = false, .target_missing = true};
@@ -87,8 +119,15 @@ PropertyApplyResult applyItemEdit(
 
   return commitSingleTile(
       map, history, selection, *tile, plan.target.pos, "Edit item properties",
-      ActionType::Properties,
-      [&] { return PropertyPlanner::applyItemPlanToItem(*item, plan); });
+      ActionType::Properties, [&] {
+        if (!PropertyPlanner::applyItemPlanToItem(*item, plan, item_store)) {
+          return false;
+        }
+        if (plan.update_server_id && plan.server_id != 0u) {
+          refreshSelectionServerId(selection, *tile, item, plan.server_id);
+        }
+        return true;
+      });
 }
 
 PropertyApplyResult applyCreatureEdit(
@@ -280,7 +319,8 @@ PropertyApplyResult applyContainerSessionCommit(
 PropertyApplyResult applyItemEdit(Core::IMapDocumentView &doc, Core::ISessionHistoryView &hist,
                                   const ItemPropertyPlan &plan) {
   return applyWithDocument(doc, [&](Domain::ChunkedMap &m) {
-    return applyItemEdit(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan);
+    return applyItemEdit(m, &hist.getHistoryManager(), &hist.getSelectionService(), plan,
+                         getItemStore(doc));
   });
 }
 

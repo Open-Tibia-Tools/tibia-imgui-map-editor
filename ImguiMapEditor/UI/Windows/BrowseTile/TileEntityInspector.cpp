@@ -138,7 +138,6 @@ void TileEntityInspector::render(const PropertyTarget &target,
         .outfit_picker_widget = &outfit_picker_,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .show_header = true,
-        .show_disabled_count_fallback = false,
         .show_inline_container = true,
         .compact_layout = true,
         .use_large_container_icons =
@@ -236,8 +235,8 @@ void TileEntityInspector::commitItemEdit(const PropertyTarget &target,
     return;
   }
 
-  const auto plan =
-      PropertyPlanner::planItemEdit(*ctx.map, target, item_caps_, item_edit_);
+  const auto plan = PropertyPlanner::planItemEdit(
+      *ctx.map, target, item_caps_, item_edit_, resolveStore(ctx.client_data));
   const auto res =
       PropertyApplier::applyItemEdit(*ctx.document, *ctx.history, plan);
   if (res.applied) {
@@ -249,6 +248,9 @@ void TileEntityInspector::commitItemEdit(const PropertyTarget &target,
     last_map_rev_ = currentMapRevision(ctx);
     if (const Domain::Item *updated = PropertyPlanner::findItemByInstanceId(
             *ctx.map, ctx.tile_pos, target.instance_id)) {
+      item_caps_ = PropertyCapabilityResolver::resolveItemCapabilities(
+          *updated, ctx.tile, resolveStore(ctx.client_data),
+          ctx.map->getVersion(), ctx.brushes);
       item_edit_ = PropertyPlanner::readItemProperties(*updated);
     }
   }

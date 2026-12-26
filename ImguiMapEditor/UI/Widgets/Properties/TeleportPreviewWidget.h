@@ -32,16 +32,20 @@ struct TeleportPreviewContext {
   Services::SpriteManager *sprite_manager = nullptr;
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   bool picking_active = false;
+  bool compact = false; // false: 7x7 (224px); true: 5x5 (160px)
 };
 
 [[nodiscard]] TeleportDestStatus evaluateTeleportDestination(
     const Domain::ChunkedMap *map,
     const std::optional<Domain::Position> &dest) noexcept;
 
-// FE-3: Renders a crisp 96x96 px (3x3 tiles @ 32px) mini-preview centered on
-// `dest` using cached UI sprites plus a live walkability status pill.
-void renderTeleportPreview(const std::optional<Domain::Position> &dest,
-                           const TeleportPreviewContext &ctx);
+// FE-3: Renders an interactive 7x7 (224x224 px) or compact 5x5 (160x160 px)
+// mini-preview centered on `dest` using cached UI sprites plus native status
+// metadata. Clicking any in-bounds preview tile returns that tile's Position
+// so callers can recenter `dest` immediately.
+[[nodiscard]] std::optional<Domain::Position>
+renderTeleportPreview(const std::optional<Domain::Position> &dest,
+                      const TeleportPreviewContext &ctx);
 
 // FE-3: Renders the compact floating viewport status banner while teleport
 // eyedropper picking is active. Returns true when Cancel or Esc is triggered.

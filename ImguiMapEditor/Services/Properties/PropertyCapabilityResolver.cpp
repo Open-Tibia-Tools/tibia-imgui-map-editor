@@ -12,10 +12,43 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace MapEditor::Services::Properties::PropertyCapabilityResolver {
 
 namespace {
+
+inline constexpr size_t kMaxRotateCycleSteps = 8u;
+
+[[nodiscard]] std::vector<uint16_t>
+resolveRotateVariants(const Domain::Item &item, const Domain::ItemType *type,
+                      const Domain::ItemDefinitionStore *store) {
+  if (!type || !store || item.getServerId() == 0u ||
+      item.getServerId() > 0xFFFFu || type->rotateTo == 0u) {
+    return {};
+  }
+
+  std::vector<uint16_t> variants;
+  variants.reserve(kMaxRotateCycleSteps);
+  uint16_t cur = static_cast<uint16_t>(item.getServerId());
+
+  for (size_t step = 0u; step < kMaxRotateCycleSteps && cur != 0u; ++step) {
+    if (std::ranges::find(variants, cur) != variants.end()) {
+      break;
+    }
+    const Domain::ItemType *cur_type = store->getItemTypeByServerId(cur);
+    if (!cur_type) {
+      break;
+    }
+    variants.push_back(cur);
+    cur = cur_type->rotateTo;
+  }
+
+  if (variants.size() < 2u) {
+    variants.clear();
+  }
+  return variants;
+}
 
 [[nodiscard]] bool isNonHouseDoorType(Brushes::DoorType type) noexcept {
   return type == Brushes::DoorType::Archway ||
@@ -119,9 +152,11 @@ ItemPropertyCapabilities resolveItemCapabilities(
 
   caps.can_read_text = type != nullptr && type->isReadable();
   caps.can_write_text = type != nullptr && type->isWriteable();
+  caps.writable_once = type != nullptr && type->isWriteOnce();
   caps.allow_dist_read = type != nullptr && type->allowDistRead();
   caps.shows_text_section = caps.can_read_text || caps.can_write_text ||
-                            caps.allow_dist_read || !item.getText().empty();
+                            caps.writable_once || caps.allow_dist_read ||
+                            !item.getText().empty();
   caps.max_text_len = type != nullptr ? type->maxTextLen : 0u;
 
   caps.classification = type != nullptr ? type->classification : 0u;
@@ -129,16 +164,22 @@ ItemPropertyCapabilities resolveItemCapabilities(
       (type != nullptr &&
        (type->classification > 0u || type->isWeapon() || type->isArmor())) ||
       item.getTier() > 0u;
-  caps.supports_tier =
-      Domain::otbmSupportsNativeTier(version.otbm_version) &&
+  const bool version_supports_tiers =
       Domain::otbmSupportsClassificationTiers(version.items_major_version,
-                                              version.items_minor_version) &&
-      item_tier_eligible;
+                                              version.items_minor_version);
+  const bool otbm_supports_tier =
+      Domain::otbmSupportsNativeTier(version.otbm_version);
+  caps.supports_tier =
+      otbm_supports_tier && version_supports_tiers && item_tier_eligible;
+  caps.tier_omitted_by_format =
+      !otbm_supports_tier && version_supports_tiers && item_tier_eligible;
 
   caps.is_podium =
       (type != nullptr && type->isPodium()) || item.hasPodiumOutfit();
   caps.podium_omitted_by_format =
       caps.is_podium && Domain::otbmOmitsPodiumOutfit(version.otbm_version);
+
+  caps.rotate_variants = resolveRotateVariants(item, type, store);
 
   return caps;
 }

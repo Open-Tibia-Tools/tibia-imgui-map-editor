@@ -2,6 +2,8 @@
 
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "Domain/ItemDefinitionStore.h"
+#include "Domain/ItemType.h"
 #include "Domain/Spawn.h"
 #include "Domain/Tile.h"
 #include <algorithm>
@@ -168,7 +170,11 @@ bool isTargetAlive(const Domain::ChunkedMap &map,
 ItemPropertyEdit readItemProperties(const Domain::Item &item) {
   const Domain::Position *tele = item.getTeleportDestination();
   const Domain::PodiumData *pod = item.getPodiumData();
+  const uint16_t sid = (item.getServerId() <= 0xFFFFu)
+                           ? static_cast<uint16_t>(item.getServerId())
+                           : uint16_t{0u};
   return ItemPropertyEdit{
+      .server_id = sid,
       .action_id = static_cast<int32_t>(item.getActionId()),
       .unique_id = static_cast<int32_t>(item.getUniqueId()),
       .count = static_cast<int32_t>(item.getCount()),
@@ -193,13 +199,22 @@ SpawnPropertyEdit readSpawnProperties(const Domain::Spawn &spawn) noexcept {
   return {.radius = spawn.radius, .npc_radius = spawn.npc_radius};
 }
 
-ItemPropertyPlan planItemEditForItem(const Domain::Item &item,
-                                     const ItemPropertyCapabilities &caps,
-                                     const ItemPropertyEdit &edit,
-                                     uint16_t map_width, uint16_t map_height) {
+ItemPropertyPlan planItemEditForItem(
+    const Domain::Item &item, const ItemPropertyCapabilities &caps,
+    const ItemPropertyEdit &edit, uint16_t map_width, uint16_t map_height,
+    const Domain::ItemDefinitionStore *item_store) {
   ItemPropertyPlan plan{};
   plan.action_id = static_cast<uint16_t>(std::clamp<int32_t>(edit.action_id, 0, kMaxActionId));
   plan.unique_id = static_cast<uint16_t>(std::clamp<int32_t>(edit.unique_id, 0, kMaxUniqueId));
+
+  if (edit.server_id != 0u && edit.server_id != item.getServerId() &&
+      std::ranges::find(caps.rotate_variants, edit.server_id) !=
+          caps.rotate_variants.end()) {
+    plan.update_server_id = true;
+    plan.server_id = edit.server_id;
+    plan.next_type =
+        item_store ? item_store->getItemTypeByServerId(edit.server_id) : nullptr;
+  }
 
   const bool aid_changed =
       item.getActionId() != plan.action_id || hasStaleMirroredInt(item, "aid", plan.action_id);
@@ -286,8 +301,9 @@ ItemPropertyPlan planItemEditForItem(const Domain::Item &item,
     }
   }
 
-  plan.has_changes = aid_changed || uid_changed || plan.update_charges ||
-                     plan.update_count || plan.update_fluid || plan.update_tier ||
+  plan.has_changes = plan.update_server_id || aid_changed || uid_changed ||
+                     plan.update_charges || plan.update_count ||
+                     plan.update_fluid || plan.update_tier ||
                      plan.update_depot_id || plan.update_door_id ||
                      plan.update_text || plan.update_teleport || plan.update_podium;
   return plan;
@@ -296,7 +312,8 @@ ItemPropertyPlan planItemEditForItem(const Domain::Item &item,
 ItemPropertyPlan planItemEdit(const Domain::ChunkedMap &map,
                               const PropertyTarget &target,
                               const ItemPropertyCapabilities &caps,
-                              const ItemPropertyEdit &edit) {
+                              const ItemPropertyEdit &edit,
+                              const Domain::ItemDefinitionStore *item_store) {
   ItemPropertyPlan plan{.target = target};
   if (target.kind != PropertyTargetKind::Item || !target.isValid()) {
     plan.target_missing = true;
@@ -307,7 +324,8 @@ ItemPropertyPlan planItemEdit(const Domain::ChunkedMap &map,
     plan.target_missing = true;
     return plan;
   }
-  plan = planItemEditForItem(*item, caps, edit, map.getWidth(), map.getHeight());
+  plan = planItemEditForItem(*item, caps, edit, map.getWidth(), map.getHeight(),
+                             item_store);
   plan.target = target;
   return plan;
 }
@@ -356,8 +374,20 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
   return plan;
 }
 
-bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan) {
+bool applyItemPlanToItem(Domain::Item &item, const ItemPropertyPlan &plan,
+                         const Domain::ItemDefinitionStore *item_store) {
   if (!plan.has_changes) return false;
+  if (plan.update_server_id && plan.server_id != 0u) {
+    item.setServerId(plan.server_id);
+    const Domain::ItemType *next_type =
+        plan.next_type ? plan.next_type
+                       : (item_store ? item_store->getItemTypeByServerId(plan.server_id)
+                                     : nullptr);
+    if (next_type) {
+      item.setType(next_type);
+      item.setClientId(next_type->client_id);
+    }
+  }
   item.setActionId(plan.action_id);
   item.setUniqueId(plan.unique_id);
   if (plan.update_fluid) {

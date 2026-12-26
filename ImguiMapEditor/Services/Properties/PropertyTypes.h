@@ -76,15 +76,18 @@ struct ItemPropertyCapabilities {
   bool is_teleport = false;
   bool can_read_text = false;
   bool can_write_text = false;
+  bool writable_once = false;
   bool allow_dist_read = false;
-  bool shows_text_section = false; // readable || writable || allowDistRead || !text.empty()
+  bool shows_text_section = false; // readable || writable || writeOnce || allowDistRead || !text.empty()
   uint16_t max_text_len = 0;
   bool supports_tier = false;
+  bool tier_omitted_by_format = false; // OTBM v5 omission note
   uint8_t classification = 0;
   bool is_podium = false;
   bool podium_omitted_by_format = false; // OTBM v5 omission warning
   bool is_container = false;
   uint16_t container_volume = 0;
+  std::vector<uint16_t> rotate_variants; // >= 2 distinct IDs in rotateTo cycle
 
   [[nodiscard]] bool isFluidOrSplash() const noexcept {
     return is_fluid_container || is_splash;
@@ -95,7 +98,8 @@ struct ItemPropertyCapabilities {
 };
 
 struct ItemPropertyEdit {
-  int32_t action_id = 0; // Validated: 0 or 100..65535
+  uint16_t server_id = 0; // 0 = unchanged; otherwise target variant in rotate_variants
+  int32_t action_id = 0;  // Validated: 0 or 100..65535
   int32_t unique_id = 0; // Validated: 0 or 1000..65535
   int32_t count = 1;     // Stackable count [1..100]
   int32_t charges = 0;   // 0 clears charges (+ normalizes subtype=1)

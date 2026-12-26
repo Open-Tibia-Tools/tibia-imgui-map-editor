@@ -4,9 +4,11 @@
 #include "Domain/Position.h"
 #include "Services/Properties/PropertyTypes.h"
 #include <cstdint>
+#include <imgui.h>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace MapEditor {
 
@@ -66,6 +68,8 @@ struct WritableTextOptions {
   uint16_t max_text_len = 0;
   bool can_read_text = false;
   bool can_write_text = false;
+  bool writable_once = false;
+  bool allow_dist_read = false;
   PropertyCommitMode commit_mode = PropertyCommitMode::Buffered;
   float default_height = 110.0f;
   bool request_focus = false;
@@ -77,6 +81,16 @@ struct WritableTextResult {
   bool committed = false;
   bool is_active = false;
 };
+
+// Strict mouse-hover-only check (never triggers on keyboard focus/nav alone,
+// requires ImGuiHoveredFlags_DelayNormal and mouse cursor inside item rect).
+[[nodiscard]] bool isLastItemHoveredByMouse(
+    ImGuiHoveredFlags extra_flags = ImGuiHoveredFlags_None) noexcept;
+
+// Shows a tooltip strictly on real mouse hover (never auto-pops on focus).
+void setPropertyTooltipOnHover(
+    std::string_view text,
+    ImGuiHoveredFlags extra_flags = ImGuiHoveredFlags_None);
 
 // Mouse-wheel guard helper: returns true if vertical scroll-wheel input is
 // occurring while hovering the last item without active focus (so wheel events

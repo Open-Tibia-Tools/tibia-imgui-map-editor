@@ -24,6 +24,9 @@ namespace MapEditor::Services::Properties {
  */
 using ContainerPath = std::vector<size_t>;
 
+inline constexpr size_t kMaxAutoOpenContainers = 32u;
+inline constexpr size_t kMaxAutoOpenDepth = 16u;
+
 /**
  * FE-5: Tibia Backpack-Stack transaction model for modal container editing.
  *
@@ -40,11 +43,13 @@ class ContainerEditSession {
 public:
   ContainerEditSession() = default;
 
-  [[nodiscard]] bool open(const Domain::ChunkedMap &map,
-                          const Domain::Position &pos,
-                          uint64_t root_instance_id);
-  [[nodiscard]] bool open(const Domain::ChunkedMap &map,
-                          const PropertyTarget &root_target);
+  [[nodiscard]] bool open(
+      const Domain::ChunkedMap &map, const Domain::Position &pos,
+      uint64_t root_instance_id,
+      const Domain::ItemDefinitionStore *store = nullptr);
+  [[nodiscard]] bool open(
+      const Domain::ChunkedMap &map, const PropertyTarget &root_target,
+      const Domain::ItemDefinitionStore *store = nullptr);
   void close() noexcept;
 
   [[nodiscard]] bool isOpen() const noexcept { return working_root_ != nullptr; }
@@ -107,10 +112,11 @@ public:
     return clipboard_.size();
   }
 
-  bool applyEditToItem(const ContainerPath &item_path,
-                       const ItemPropertyCapabilities &caps,
-                       const ItemPropertyEdit &edit, uint16_t map_width = 0,
-                       uint16_t map_height = 0);
+  bool applyEditToItem(
+      const ContainerPath &item_path, const ItemPropertyCapabilities &caps,
+      const ItemPropertyEdit &edit, uint16_t map_width = 0,
+      uint16_t map_height = 0,
+      const Domain::ItemDefinitionStore *store = nullptr);
 
   [[nodiscard]] bool hasChanges(const Domain::ChunkedMap &map) const;
 
@@ -132,6 +138,9 @@ public:
 private:
   [[nodiscard]] Domain::Item *
   getMutableItemAt(const ContainerPath &path) noexcept;
+  void autoExpandNestedContainers(const Domain::Item &node,
+                                  const ContainerPath &node_path, size_t depth,
+                                  const Domain::ItemDefinitionStore *store);
   void insertOpenContainerUnderParent(const ContainerPath &path);
   void rehomeMovedOpenSubtree(const ContainerPath &moved_new_path,
                               const ContainerPath &dst_container);

@@ -57,7 +57,10 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
     window_title_ =
         std::string(PropertyCapabilityResolver::resolveModalDisplayTitle(root_caps_));
     if (root_caps_.is_container) {
-      if (!container_session_.open(*ctx.map, target)) return false;
+      if (!container_session_.open(*ctx.map, target,
+                                   resolveStore(ctx.client_data))) {
+        return false;
+      }
       syncActiveContainerItemState(*ctx.map, ctx.client_data, ctx.brushes);
     } else {
       active_item_caps_ = root_caps_;
@@ -515,7 +518,9 @@ void EntityPropertiesController::commitToMap(const ProcessContext &ctx) {
     } else {
       apply_res = PropertyApplier::applyItemEdit(
           *ctx.document, *ctx.history,
-          PropertyPlanner::planItemEdit(map, target_, active_item_caps_, item_edit_));
+          PropertyPlanner::planItemEdit(map, target_, active_item_caps_,
+                                        item_edit_,
+                                        resolveStore(ctx.client_data)));
       success_msg = "Item properties updated.";
     }
   } else if (target_.kind == PropertyTargetKind::Creature) {

@@ -98,59 +98,28 @@ resolveCreatureHeaderTexture(const Domain::Creature &creature,
 
 } // namespace
 
-void renderStatusPill(std::string_view label, const ImVec4 &accent_color,
-                      const ImVec4 &text_color, std::string_view icon) {
-  Typography::ScopedFont small_font(Typography::Role::Small);
-
-  std::array<char, 128> buf{};
-  size_t len = 0;
-  if (!icon.empty() && !label.empty()) {
-    const auto res =
-        std::format_to_n(buf.data(), buf.size() - 1, "{} {}", icon, label);
-    len = static_cast<size_t>(res.out - buf.data());
-  } else if (!label.empty()) {
-    const auto res = std::format_to_n(buf.data(), buf.size() - 1, "{}", label);
-    len = static_cast<size_t>(res.out - buf.data());
-  } else if (!icon.empty()) {
-    const auto res = std::format_to_n(buf.data(), buf.size() - 1, "{}", icon);
-    len = static_cast<size_t>(res.out - buf.data());
-  }
-  buf[len] = '\0';
-
-  const ImVec2 text_sz = ImGui::CalcTextSize(buf.data(), buf.data() + len);
-  constexpr float kPadX = 6.0f;
-  constexpr float kPadY = 2.0f;
-  const ImVec2 pill_sz(text_sz.x + kPadX * 2.0f, text_sz.y + kPadY * 2.0f);
-
-  const ImVec2 min_p = ImGui::GetCursorScreenPos();
-  const ImVec2 max_p(min_p.x + pill_sz.x, min_p.y + pill_sz.y);
-  ImGui::Dummy(pill_sz);
-
-  ImDrawList *dl = ImGui::GetWindowDrawList();
-  const ImU32 bg_col =
-      ImGui::ColorConvertFloat4ToU32(SemanticColors::BadgeBg(accent_color));
-  const ImU32 border_col = ImGui::ColorConvertFloat4ToU32(
-      ImVec4(accent_color.x, accent_color.y, accent_color.z, 0.45f));
-  const ImU32 fg_col = ImGui::ColorConvertFloat4ToU32(text_color);
-
-  dl->AddRectFilled(min_p, max_p, bg_col, 3.0f);
-  dl->AddRect(min_p, max_p, border_col, 3.0f);
-  dl->AddText(ImVec2(std::floor(min_p.x + kPadX), std::floor(min_p.y + kPadY)),
-              fg_col, buf.data(), buf.data() + len);
+Rendering::Texture *
+resolveCreatureDirectionTexture(const Domain::Creature &creature,
+                                const PropertyHeaderContext &ctx,
+                                int direction) {
+  return resolveCreatureHeaderTexture(creature, ctx, direction);
 }
 
-void renderItemPropertyHeader(const Domain::Item &item,
-                              const PropertyHeaderContext &ctx,
-                              std::string_view subtitle) {
-  const Domain::ItemType *type = item.getType();
+void renderItemPropertyHeader(
+    const Domain::Item &item, const PropertyHeaderContext &ctx,
+    std::string_view subtitle,
+    const ItemHeaderPreviewOverride &preview_override) {
+  const uint32_t sid = preview_override.server_id.value_or(item.getServerId());
+  const bool overridden_sid = (sid != item.getServerId());
+  const Domain::ItemType *type = overridden_sid ? nullptr : item.getType();
   if (!type && ctx.client_data) {
-    type = ctx.client_data->getItemTypeByServerId(item.getServerId());
+    type = ctx.client_data->getItemTypeByServerId(sid);
   }
 
-  const uint32_t sid = item.getServerId();
   const uint32_t cid =
-      (item.getClientId() != 0u) ? item.getClientId()
-                                 : (type ? type->client_id : 0u);
+      (!overridden_sid && item.getClientId() != 0u)
+          ? item.getClientId()
+          : (type ? type->client_id : 0u);
 
   const ImVec2 box_min = ImGui::GetCursorScreenPos();
   const ImVec2 box_max(box_min.x + kHeaderIconSize, box_min.y + kHeaderIconSize);
@@ -172,8 +141,10 @@ void renderItemPropertyHeader(const Domain::Item &item,
         ctx.sprite_manager->getGeneration());
     const bool uses_subtype =
         type->isFluidContainer() || type->isSplash() || type->isStackable();
+    const uint16_t effective_sub =
+        preview_override.subtype.value_or(item.getSubtype());
     const std::optional<uint16_t> subtype =
-        uses_subtype ? std::optional<uint16_t>(item.getSubtype()) : std::nullopt;
+        uses_subtype ? std::optional<uint16_t>(effective_sub) : std::nullopt;
     if (const auto *tex =
             Utils::GetItemPreview(*ctx.sprite_manager, type, subtype, 0);
         tex && tex->isValid()) {
@@ -233,26 +204,24 @@ void renderCreaturePropertyHeader(const Domain::Creature &creature,
   ImGui::SameLine();
   ImGui::BeginGroup();
   {
-    {
-      Typography::ScopedFont title_font(Typography::Role::Body,
-                                        Typography::Weight::Bold);
-      const char *name =
-          creature.name.empty() ? "Unnamed Creature" : creature.name.c_str();
-      ImGui::TextColored(SemanticColors::HeaderText(), "%s", name);
-    }
-    ImGui::SameLine();
-    if (creature.is_npc) {
-      renderStatusPill("NPC", SemanticColors::INFO, SemanticColors::InfoText(),
-                       ICON_FA_USER);
-    } else {
-      renderStatusPill("Monster", SemanticColors::DANGER,
-                       SemanticColors::DangerText(), ICON_FA_DRAGON);
-    }
+    Typography::ScopedFont title_font(Typography::Role::Body,
+                                      Typography::Weight::Bold);
+    const char *name =
+        creature.name.empty() ? "Unnamed Creature" : creature.name.c_str();
+    ImGui::TextColored(SemanticColors::HeaderText(), "%s", name);
   }
-  if (!subtitle.empty()) {
+  {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    ImGui::TextColored(SemanticColors::MutedText(), "%.*s",
-                       static_cast<int>(subtitle.size()), subtitle.data());
+    const ImVec4 kind_col =
+        creature.is_npc ? SemanticColors::InfoText() : SemanticColors::DangerText();
+    const char *kind_label =
+        creature.is_npc ? ICON_FA_USER " NPC" : ICON_FA_DRAGON " Monster";
+    ImGui::TextColored(kind_col, "%s", kind_label);
+    if (!subtitle.empty()) {
+      ImGui::SameLine(0.0f, 0.0f);
+      const std::string sep = std::format(" - {}", subtitle);
+      ImGui::TextColored(SemanticColors::MutedText(), "%s", sep.c_str());
+    }
   }
   ImGui::EndGroup();
 }

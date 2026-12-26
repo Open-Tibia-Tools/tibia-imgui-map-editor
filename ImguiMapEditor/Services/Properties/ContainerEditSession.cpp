@@ -124,7 +124,8 @@ uint16_t ContainerEditSession::resolveContainerCapacity(
 
 bool ContainerEditSession::open(const Domain::ChunkedMap &map,
                                 const Domain::Position &pos,
-                                uint64_t root_instance_id) {
+                                uint64_t root_instance_id,
+                                const Domain::ItemDefinitionStore *store) {
   close();
   if (root_instance_id == 0u) return false;
   const Domain::Item *live_root =
@@ -135,17 +136,41 @@ bool ContainerEditSession::open(const Domain::ChunkedMap &map,
   root_instance_id_ = root_instance_id;
   working_root_ = cloneSubtreePreservingIds(*live_root);
   open_containers_.push_back(ContainerPath{});
+  autoExpandNestedContainers(*working_root_, ContainerPath{}, 0u, store);
   active_item_path_.clear();
   return true;
 }
 
 bool ContainerEditSession::open(const Domain::ChunkedMap &map,
-                                const PropertyTarget &root_target) {
+                                const PropertyTarget &root_target,
+                                const Domain::ItemDefinitionStore *store) {
   if (root_target.kind != PropertyTargetKind::Item || !root_target.isValid()) {
     close();
     return false;
   }
-  return open(map, root_target.pos, root_target.instance_id);
+  return open(map, root_target.pos, root_target.instance_id, store);
+}
+
+void ContainerEditSession::autoExpandNestedContainers(
+    const Domain::Item &node, const ContainerPath &node_path, size_t depth,
+    const Domain::ItemDefinitionStore *store) {
+  if (depth >= kMaxAutoOpenDepth ||
+      open_containers_.size() >= kMaxAutoOpenContainers) {
+    return;
+  }
+  const auto &children = node.getContainerItems();
+  for (size_t i = 0u; i < children.size(); ++i) {
+    if (open_containers_.size() >= kMaxAutoOpenContainers) {
+      return;
+    }
+    const Domain::Item *child = children[i].get();
+    if (!child || !isItemContainer(*child, store)) {
+      continue;
+    }
+    ContainerPath child_path = makeChildPath(node_path, i);
+    open_containers_.push_back(child_path);
+    autoExpandNestedContainers(*child, child_path, depth + 1u, store);
+  }
 }
 
 void ContainerEditSession::close() noexcept {
@@ -423,12 +448,13 @@ ContainerEditSession::pasteContents(const ContainerPath &dst_container_path,
 
 bool ContainerEditSession::applyEditToItem(
     const ContainerPath &item_path, const ItemPropertyCapabilities &caps,
-    const ItemPropertyEdit &edit, uint16_t map_width, uint16_t map_height) {
+    const ItemPropertyEdit &edit, uint16_t map_width, uint16_t map_height,
+    const Domain::ItemDefinitionStore *store) {
   Domain::Item *item = getMutableItemAt(item_path);
   if (!item) return false;
   const ItemPropertyPlan plan = PropertyPlanner::planItemEditForItem(
-      *item, caps, edit, map_width, map_height);
-  return PropertyPlanner::applyItemPlanToItem(*item, plan);
+      *item, caps, edit, map_width, map_height, store);
+  return PropertyPlanner::applyItemPlanToItem(*item, plan, store);
 }
 
 bool ContainerEditSession::hasChanges(const Domain::ChunkedMap &map) const {

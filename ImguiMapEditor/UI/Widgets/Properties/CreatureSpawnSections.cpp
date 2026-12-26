@@ -3,11 +3,15 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
+#include "Rendering/Core/Texture.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
+#include "UI/Utils/PreviewUtils.h"
+#include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <format>
@@ -17,6 +21,12 @@
 namespace MapEditor::UI::Properties {
 
 namespace {
+
+constexpr std::array<const char *, 4> kDirectionLabels = {"North", "East",
+                                                          "South", "West"};
+constexpr std::array<const char *, 4> kDirectionArrows = {
+    ICON_FA_ARROW_UP, ICON_FA_ARROW_RIGHT, ICON_FA_ARROW_DOWN,
+    ICON_FA_ARROW_LEFT};
 
 template <std::invocable ControlFn>
 void renderLabeledRow(const char *label, float label_w, ControlFn &&draw_fn) {
@@ -63,6 +73,107 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   ImGui::EndGroup();
 }
 
+[[nodiscard]] bool renderCreatureDirectionTiles(
+    const Domain::Creature &creature, int32_t &direction,
+    const PropertyHeaderContext &hdr_ctx, bool compact) {
+  bool changed = false;
+  direction = std::clamp<int32_t>(direction, 0, 3);
+
+  constexpr float kGap = 6.0f;
+  const float avail_w = std::max(140.0f, ImGui::GetContentRegionAvail().x);
+  const bool two_by_two = compact && (avail_w < 210.0f);
+  const int cols = two_by_two ? 2 : 4;
+  const float tile_w = std::clamp(
+      std::floor((avail_w - kGap * static_cast<float>(cols - 1)) /
+                 static_cast<float>(cols)),
+      48.0f, compact ? 64.0f : 78.0f);
+  const float sprite_h = compact ? 32.0f : 38.0f;
+  constexpr float kPad = 4.0f;
+
+  float label_h = 0.0f;
+  {
+    Typography::ScopedFont small_font(Typography::Role::Small);
+    label_h = ImGui::GetTextLineHeight();
+  }
+  const float tile_h = kPad + sprite_h + 3.0f + label_h + kPad;
+  ImDrawList *dl = ImGui::GetWindowDrawList();
+
+  ImGui::PushID("CreatureDirTiles");
+  for (int d = 0; d < 4; ++d) {
+    ImGui::PushID(d);
+    if (two_by_two ? ((d % 2) != 0) : (d > 0)) {
+      ImGui::SameLine(0.0f, kGap);
+    }
+
+    const bool selected = (direction == d);
+    const ImVec2 t_min = ImGui::GetCursorScreenPos();
+    const ImVec2 t_max(t_min.x + tile_w, t_min.y + tile_h);
+    if (ImGui::InvisibleButton("##DirTile", ImVec2(tile_w, tile_h))) {
+      if (direction != d) {
+        direction = d;
+        changed = true;
+      }
+    }
+    const bool hovered =
+        ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+
+    const ImU32 bg_col = selected
+        ? ImGui::ColorConvertFloat4ToU32(
+              SemanticColors::FieldTint(SemanticColors::INFO, 0.24f))
+        : ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered
+                                     : ImGuiCol_FrameBg);
+    const ImU32 border_col = selected
+        ? ImGui::ColorConvertFloat4ToU32(SemanticColors::INFO)
+        : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled : ImGuiCol_Border);
+    dl->AddRectFilled(t_min, t_max, bg_col, 4.0f);
+    dl->AddRect(t_min, t_max, border_col, 4.0f, 0, selected ? 2.0f : 1.0f);
+
+    const ImVec2 spr_min(t_min.x + kPad, t_min.y + kPad);
+    const ImVec2 spr_max(t_max.x - kPad, t_min.y + kPad + sprite_h);
+    if (const auto *tex = resolveCreatureDirectionTexture(creature, hdr_ctx, d);
+        tex && tex->isValid()) {
+      const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+          spr_min, spr_max,
+          static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
+          static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+      dl->AddImage(
+          static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+          ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+    } else {
+      const char *arrow = kDirectionArrows[static_cast<size_t>(d)];
+      const ImVec2 asz = ImGui::CalcTextSize(arrow);
+      dl->AddText(
+          ImVec2(std::floor(spr_min.x + (spr_max.x - spr_min.x - asz.x) * 0.5f),
+                 std::floor(spr_min.y + (spr_max.y - spr_min.y - asz.y) * 0.5f)),
+          ImGui::ColorConvertFloat4ToU32(selected ? SemanticColors::InfoText()
+                                                  : SemanticColors::MutedText()),
+          arrow);
+    }
+
+    {
+      Typography::ScopedFont lbl_font(Typography::Role::Small,
+                                      selected ? Typography::Weight::Bold
+                                               : Typography::Weight::Regular);
+      const char *lbl = kDirectionLabels[static_cast<size_t>(d)];
+      const ImVec2 lsz = ImGui::CalcTextSize(lbl);
+      const ImU32 lbl_col = selected
+          ? ImGui::ColorConvertFloat4ToU32(SemanticColors::HeaderText())
+          : ImGui::ColorConvertFloat4ToU32(SemanticColors::MutedText());
+      dl->AddText(ImVec2(std::floor(t_min.x + (tile_w - lsz.x) * 0.5f),
+                         std::floor(spr_max.y + 3.0f)),
+                  lbl_col, lbl);
+    }
+
+    const std::string tip =
+        std::format("Face {}", kDirectionLabels[static_cast<size_t>(d)]);
+    setPropertyTooltipOnHover(tip);
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  return changed;
+}
+
 } // namespace
 
 EntitySectionResult renderCreaturePropertySection(
@@ -73,18 +184,20 @@ EntitySectionResult renderCreaturePropertySection(
   EntitySectionResult res{};
   ImGui::PushID(ctx.id_scope ? ctx.id_scope : "CreaturePropertySection");
 
+  const PropertyHeaderContext hdr_ctx{
+      .client_data = ctx.client_data,
+      .sprite_manager = ctx.sprite_manager,
+      .technical_items = nullptr,
+      .app_settings = ctx.app_settings,
+  };
+
   if (ctx.show_header) {
     const std::string subtitle =
         ctx.tile_pos.has_value()
             ? std::format("Pos: {}, {}, {}", ctx.tile_pos->x, ctx.tile_pos->y,
                           ctx.tile_pos->z)
             : std::string{};
-    renderCreaturePropertyHeader(creature,
-                                 {.client_data = ctx.client_data,
-                                  .sprite_manager = ctx.sprite_manager,
-                                  .technical_items = nullptr,
-                                  .app_settings = ctx.app_settings},
-                                 subtitle, edit.direction);
+    renderCreaturePropertyHeader(creature, hdr_ctx, subtitle, edit.direction);
     ImGui::Separator();
   }
 
@@ -119,12 +232,12 @@ EntitySectionResult renderCreaturePropertySection(
   }
 
   ImGui::Spacing();
-  renderLabeledRow("Direction", label_w, [&]() {
-    if (inputDirectionCombo("##CreatureDir", edit.direction)) {
-      res.changed = true;
-      res.committed = true;
-    }
-  });
+  ImGui::TextColored(SemanticColors::HeaderText(), "Direction");
+  if (renderCreatureDirectionTiles(creature, edit.direction, hdr_ctx,
+                                   ctx.compact_layout)) {
+    res.changed = true;
+    res.committed = true;
+  }
 
   ImGui::PopID();
   return res;
@@ -211,22 +324,22 @@ EntitySectionResult renderSpawnPropertySection(
     }
 
     ImGui::Spacing();
-    renderLabeledRow("Kinds", label_w, [&]() {
+    renderLabeledRow("Contains", label_w, [&]() {
+      ImGui::AlignTextToFramePadding();
       if (spawn.hasMonsters() && spawn.hasNpcs()) {
-        renderStatusPill("Monster", SemanticColors::DANGER,
-                         SemanticColors::DangerText(), ICON_FA_DRAGON);
-        ImGui::SameLine();
-        renderStatusPill("NPC", SemanticColors::INFO,
-                         SemanticColors::InfoText(), ICON_FA_USER);
+        ImGui::TextColored(SemanticColors::DangerText(),
+                           ICON_FA_DRAGON " Monsters");
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::TextColored(SemanticColors::MutedText(), ", ");
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
       } else if (spawn.hasMonsters()) {
-        renderStatusPill("Monster", SemanticColors::DANGER,
-                         SemanticColors::DangerText(), ICON_FA_DRAGON);
+        ImGui::TextColored(SemanticColors::DangerText(),
+                           ICON_FA_DRAGON " Monsters");
       } else if (spawn.hasNpcs()) {
-        renderStatusPill("NPC", SemanticColors::INFO,
-                         SemanticColors::InfoText(), ICON_FA_USER);
+        ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
       } else {
-        renderStatusPill("None", SemanticColors::MUTED,
-                         SemanticColors::MutedText());
+        ImGui::TextColored(SemanticColors::MutedText(), "None");
       }
     });
   }
