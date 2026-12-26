@@ -30,7 +30,8 @@ struct CreaturePropertyEdit {
 
 struct SpawnPropertyEdit {
   int32_t radius = Config::Spawn::MIN_RADIUS;
-  std::optional<int32_t> npc_radius; // std::nullopt preserves existing npc_radius
+  // Split-spawn maps only: std::nullopt preserves existing npc_radius; unified maps always normalize npc_radius to 0.
+  std::optional<int32_t> npc_radius;
 };
 
 struct PodiumPropertyEdit {

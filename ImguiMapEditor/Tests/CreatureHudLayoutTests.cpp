@@ -204,14 +204,25 @@ void testDisplacementAndAmendmentA4Fallback() {
   IO::ClientItem citizen128{};
   citizen128.id = Domain::kDefaultUnknownCreatureOutfit.lookType;
   citizen128.category = IO::DatCategory::Outfit;
+  citizen128.pattern_z = 2;
   citizen128.has_offset = true;
   citizen128.offset_x = 8;
   citizen128.offset_y = 8;
   client_data.registerOutfitData(citizen128);
 
+  IO::ClientItem rider_outfit{};
+  rider_outfit.id = 129;
+  rider_outfit.category = IO::DatCategory::Outfit;
+  rider_outfit.pattern_z = 2;
+  rider_outfit.has_offset = true;
+  rider_outfit.offset_x = 6;
+  rider_outfit.offset_y = 10;
+  client_data.registerOutfitData(rider_outfit);
+
   IO::ClientItem cat_outfit{};
   cat_outfit.id = 276;
   cat_outfit.category = IO::DatCategory::Outfit;
+  cat_outfit.pattern_z = 1;
   cat_outfit.has_offset = true;
   cat_outfit.offset_x = 6;
   cat_outfit.offset_y = 10;
@@ -239,27 +250,36 @@ void testDisplacementAndAmendmentA4Fallback() {
               CreatureHudOverlay::SpriteDisplacement{0, 0},
           "lookItem creature returns {0, 0}");
 
-  // 2. lookMount takes precedence over lookType
+  // 2. Mountable outfit (pattern_z > 1): lookMount takes precedence over lookType
   Domain::Outfit mounted{};
-  mounted.lookType = 276;
+  mounted.lookType = 129;
   mounted.lookMount = 368;
   require(CreatureHudOverlay::resolveSpriteDisplacement(mounted,
                                                         &client_data) ==
               CreatureHudOverlay::SpriteDisplacement{12, 14},
-          "lookMount offset overrides lookType offset");
+          "lookMount offset overrides mountable lookType offset");
 
-  // 3. Existing mount with has_offset=false returns {0, 0} without fallback
+  // 3. Non-mountable outfit (pattern_z <= 1) ignores lookMount
+  Domain::Outfit non_mountable{};
+  non_mountable.lookType = 276;
+  non_mountable.lookMount = 368;
+  require(CreatureHudOverlay::resolveSpriteDisplacement(non_mountable,
+                                                        &client_data) ==
+              CreatureHudOverlay::SpriteDisplacement{6, 10},
+          "non-mountable outfit (pattern_z <= 1) ignores lookMount");
+
+  // 4. Existing mount with has_offset=false returns {0, 0} without fallback
   Domain::Outfit mounted_zero{};
-  mounted_zero.lookType = 276;
+  mounted_zero.lookType = 129;
   mounted_zero.lookMount = 369;
   require(CreatureHudOverlay::resolveSpriteDisplacement(mounted_zero,
                                                         &client_data) ==
               CreatureHudOverlay::SpriteDisplacement{0, 0},
           "registered mount without offset returns {0, 0}");
 
-  // 4. Missing mount falls through to lookType
+  // 5. Missing mount falls through to lookType
   Domain::Outfit missing_mount{};
-  missing_mount.lookType = 276;
+  missing_mount.lookType = 129;
   missing_mount.lookMount = 9999;
   require(CreatureHudOverlay::resolveSpriteDisplacement(missing_mount,
                                                         &client_data) ==
@@ -530,6 +550,7 @@ int main() {
     CreatureHudRenderTests::testEndToEndMonsterTimerAndNameHudRender();
     IngamePreviewHudTests::testMountedPlayerHudDisplacementAndAnchor();
     IngamePreviewHudTests::testIngamePreviewMapCreatureAndPlayerHudRender();
+    IngamePreviewHudTests::testRoofCoveredHudDimming();
     std::cout << "CreatureHudLayoutTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

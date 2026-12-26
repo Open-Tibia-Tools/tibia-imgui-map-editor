@@ -498,8 +498,8 @@ bool IngamePreviewRenderer::computePlayerHudAnchor(
           kTileSizeF +
       player.walk_offset_y;
   const Services::CreatureHud::SpriteDisplacement disp =
-      Services::CreatureHud::resolvePlayerHudDisplacement(player.outfit,
-                                                          client_data);
+      Services::CreatureHud::resolveSpriteDisplacement(player.outfit,
+                                                       client_data);
   const float elev = std::clamp(player.current_elevation, 0.0f,
                                 Config::Rendering::MAX_TILE_ELEVATION);
   out_x = ((base_px - elev - static_cast<float>(disp.x) + kTileSizeF * 0.5f -
@@ -511,19 +511,6 @@ bool IngamePreviewRenderer::computePlayerHudAnchor(
           widget_h;
   return out_x >= -kTileSizeF && out_x <= widget_w + kTileSizeF &&
          out_y >= -kTileSizeF && out_y <= widget_h + kTileSizeF;
-}
-
-bool IngamePreviewRenderer::getPlayerHudAnchor(
-    const Domain::PreviewPlayerState &player, const Domain::Position &cam_pos,
-    const FramebufferCrop &crop, float widget_w, float widget_h, float &out_x,
-    float &out_y, bool &out_covered, const Domain::ChunkedMap &map) const {
-  out_covered = false;
-  if (!computePlayerHudAnchor(player, cam_pos, crop, widget_w, widget_h,
-                              client_data_, out_x, out_y)) {
-    return false;
-  }
-  out_covered = isTileCovered(map, player.pos.x, player.pos.y, player.pos.z);
-  return true;
 }
 
 bool IngamePreviewRenderer::isTileCovered(const Domain::ChunkedMap &map, int x,

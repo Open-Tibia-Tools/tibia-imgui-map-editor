@@ -4,6 +4,7 @@
 #include "Domain/GamePreviewState.h"
 #include "Domain/Position.h"
 #include <cstdint>
+#include <functional>
 #include <imgui.h>
 #include <vector>
 
@@ -16,7 +17,6 @@ class ChunkedMap;
 
 namespace Rendering {
 struct FramebufferCrop;
-class IngamePreviewRenderer;
 } // namespace Rendering
 
 namespace Services {
@@ -36,6 +36,8 @@ namespace UI {
  */
 class IngamePreviewHud {
 public:
+  using TileCoveredFn = std::function<bool(const Domain::Position &)>;
+
   struct ViewportRect {
     float min_x = 0.0f;
     float min_y = 0.0f;
@@ -51,14 +53,13 @@ public:
       const Services::ViewSettings &view_settings,
       const Domain::Position &cam_pos, const Rendering::FramebufferCrop &crop,
       const ViewportRect &viewport,
-      const Rendering::IngamePreviewRenderer *preview_renderer = nullptr);
+      const TileCoveredFn &is_tile_covered = {});
 
   void renderLocalPlayer(
       ImDrawList *draw_list, const Domain::PreviewPlayerState &player,
-      const Domain::ChunkedMap &map,
       const Services::ClientDataService *client_data,
       const Rendering::FramebufferCrop &crop, const ViewportRect &viewport,
-      const Rendering::IngamePreviewRenderer *preview_renderer = nullptr) const;
+      const TileCoveredFn &is_tile_covered = {}) const;
 
 private:
   struct NameEntry {
@@ -86,12 +87,11 @@ private:
     ViewportRect viewport{};
   };
 
-  void collectVisibleCreatures(
-      const Domain::ChunkedMap &map,
-      const Services::ClientDataService *client_data,
-      const Rendering::IngamePreviewRenderer *preview_renderer,
-      const CollectParams &params, ImFont *font, float font_size,
-      float font_ascent, float ui_scale);
+  void collectVisibleCreatures(const Services::ClientDataService *client_data,
+                               const TileCoveredFn &is_tile_covered,
+                               const CollectParams &params, ImFont *font,
+                               float font_size, float font_ascent,
+                               float ui_scale);
 
   void submitBatchedCreatures(ImDrawList *draw_list, ImFont *font,
                               float font_size, float outline_px,

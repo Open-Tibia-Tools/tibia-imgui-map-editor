@@ -63,8 +63,7 @@ void IngamePreviewHud::renderMapCreatures(
     const Services::ClientDataService *client_data,
     const Services::ViewSettings &view_settings,
     const Domain::Position &cam_pos, const Rendering::FramebufferCrop &crop,
-    const ViewportRect &viewport,
-    const Rendering::IngamePreviewRenderer *preview_renderer) {
+    const ViewportRect &viewport, const TileCoveredFn &is_tile_covered) {
   if (!draw_list || viewport.width <= 0.0f || viewport.height <= 0.0f ||
       crop.src_w_px <= 0.0f || crop.src_h_px <= 0.0f) {
     return;
@@ -140,8 +139,8 @@ void IngamePreviewHud::renderMapCreatures(
       Core::CreatureHud::sanitizeUiScale(ImGui::GetStyle().FontScaleDpi);
   const float outline_px = std::max(1.0f, std::round(ui_scale));
 
-  collectVisibleCreatures(map, client_data, preview_renderer, params, font,
-                          font_size, font_ascent, ui_scale);
+  collectVisibleCreatures(client_data, is_tile_covered, params, font, font_size,
+                          font_ascent, ui_scale);
   if (!visible_creatures_.empty()) {
     submitBatchedCreatures(draw_list, font, font_size, outline_px, viewport);
   }
@@ -152,11 +151,9 @@ void IngamePreviewHud::renderMapCreatures(
 }
 
 void IngamePreviewHud::collectVisibleCreatures(
-    const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data,
-    const Rendering::IngamePreviewRenderer *preview_renderer,
-    const CollectParams &params, ImFont *font, float font_size,
-    float font_ascent, float ui_scale) {
+    const TileCoveredFn &is_tile_covered, const CollectParams &params,
+    ImFont *font, float font_size, float font_ascent, float ui_scale) {
   visible_creatures_.clear();
 
   const float vp_right = params.viewport.min_x + params.viewport.width;
@@ -227,9 +224,7 @@ void IngamePreviewHud::collectVisibleCreatures(
       const char *end = begin + creature->name.size();
       const ImVec2 text_sz =
           font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, begin, end);
-      const bool covered =
-          preview_renderer &&
-          preview_renderer->isTileCovered(map, pos.x, pos.y, pos.z);
+      const bool covered = is_tile_covered && is_tile_covered(pos);
 
       visible_creatures_.push_back(NameEntry{
           .text_begin = begin,
@@ -292,10 +287,9 @@ void IngamePreviewHud::submitBatchedCreatures(
 
 void IngamePreviewHud::renderLocalPlayer(
     ImDrawList *draw_list, const Domain::PreviewPlayerState &player,
-    const Domain::ChunkedMap &map,
     const Services::ClientDataService *client_data,
     const Rendering::FramebufferCrop &crop, const ViewportRect &viewport,
-    const Rendering::IngamePreviewRenderer *preview_renderer) const {
+    const TileCoveredFn &is_tile_covered) const {
   if (!draw_list || (!player.show_nameplate && !player.show_bars) ||
       viewport.width <= 0.0f || viewport.height <= 0.0f) {
     return;
@@ -303,18 +297,12 @@ void IngamePreviewHud::renderLocalPlayer(
 
   float anchor_x = 0.0f;
   float anchor_y = 0.0f;
-  bool covered = false;
-  const bool visible =
-      preview_renderer
-          ? preview_renderer->getPlayerHudAnchor(
-                player, player.pos, crop, viewport.width, viewport.height,
-                anchor_x, anchor_y, covered, map)
-          : Rendering::IngamePreviewRenderer::computePlayerHudAnchor(
-                player, player.pos, crop, viewport.width, viewport.height,
-                client_data, anchor_x, anchor_y);
-  if (!visible) {
+  if (!Rendering::IngamePreviewRenderer::computePlayerHudAnchor(
+          player, player.pos, crop, viewport.width, viewport.height,
+          client_data, anchor_x, anchor_y)) {
     return;
   }
+  const bool covered = is_tile_covered && is_tile_covered(player.pos);
 
   const ImVec2 img_min(viewport.min_x, viewport.min_y);
   const ImVec2 img_max(viewport.min_x + viewport.width,

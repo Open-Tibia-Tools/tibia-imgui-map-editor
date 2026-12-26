@@ -117,14 +117,6 @@ public:
                          const Services::ClientDataService *client_data,
                          float &out_x, float &out_y) noexcept;
 
-  [[nodiscard]] bool getPlayerHudAnchor(const Domain::PreviewPlayerState &player,
-                                        const Domain::Position &cam_pos,
-                                        const FramebufferCrop &crop,
-                                        float widget_w, float widget_h,
-                                        float &out_x, float &out_y,
-                                        bool &out_covered,
-                                        const Domain::ChunkedMap &map) const;
-
   [[nodiscard]] bool isTileCovered(const Domain::ChunkedMap &map, int x, int y,
                                    int z) const;
 

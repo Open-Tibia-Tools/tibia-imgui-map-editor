@@ -252,11 +252,15 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         const IngamePreviewHud::ViewportRect preview_rect{
             img_min.x, img_min.y, disp_w, disp_h};
         ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        const IngamePreviewHud::TileCoveredFn is_tile_covered =
+            [r = renderer_.get(), map](const Domain::Position& pos) {
+                return r && r->isTileCovered(*map, pos.x, pos.y, pos.z);
+            };
         hud_.renderMapCreatures(draw_list, *map, client_data, settings,
                                 state_.player.pos, crop, preview_rect,
-                                renderer_.get());
-        hud_.renderLocalPlayer(draw_list, state_.player, *map, client_data,
-                               crop, preview_rect, renderer_.get());
+                                is_tile_covered);
+        hud_.renderLocalPlayer(draw_list, state_.player, client_data,
+                               crop, preview_rect, is_tile_covered);
         handleMouseInput(*map, client_data, client_version, crop,
                          img_min.x, img_min.y, disp_w, disp_h, image_hovered);
         ImGui::SetCursorScreenPos(ImVec2(canvas_origin.x, canvas_origin.y + canvas_h));

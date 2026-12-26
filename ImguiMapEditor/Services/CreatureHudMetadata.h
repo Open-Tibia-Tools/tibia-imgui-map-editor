@@ -46,76 +46,51 @@ resolveDisplayOutfit(const Domain::Creature &creature,
       creature.outfit, creature.name, effective_is_npc);
 }
 
-// REDUX-WX / OTClient creature HUD sprite displacement:
+// Resolves HUD sprite displacement matching CreatureRenderer::queueResolvedOutfit
+// and REDUX-WX creature_drawer:
 // - lookItem != 0 -> {0, 0}
-// - lookMount != 0 (when registered) -> mount's offset (or {0, 0})
-// - otherwise lookType offset (falling back to outfit 128 when unregistered)
+// - unregistered / zero lookType -> Amendment A4 fallback to outfit 128 offset
+//   (never applying lookMount)
+// - mounted (lookMount != 0 && pattern_z > 1 && mount_data exists) -> mount's
+//   offset (or {0, 0} when !mount_data->has_offset); outfit_offset cancels out
+//   in CreatureRenderer (mount at shifted - 2*mount, rider at shifted - mount)
+// - otherwise -> outfit's offset (or {0, 0})
 [[nodiscard]] inline SpriteDisplacement
 resolveSpriteDisplacement(const Domain::Outfit &outfit,
                           const ClientDataService *client_data) {
   if (!client_data || outfit.lookItem != 0) {
     return {0, 0};
   }
-  if (outfit.lookMount != 0) {
-    if (const IO::ClientItem *mount_data =
-            client_data->getOutfitData(outfit.lookMount)) {
-      return mount_data->has_offset
-                 ? SpriteDisplacement{static_cast<int>(mount_data->offset_x),
-                                      static_cast<int>(mount_data->offset_y)}
-                 : SpriteDisplacement{0, 0};
-    }
-  }
   const IO::ClientItem *outfit_data =
       (outfit.lookType != 0) ? client_data->getOutfitData(outfit.lookType)
                              : nullptr;
   if (!outfit_data) {
-    outfit_data = client_data->getOutfitData(
+    const IO::ClientItem *fallback = client_data->getOutfitData(
         Domain::kDefaultUnknownCreatureOutfit.lookType);
-  }
-  if (outfit_data && outfit_data->has_offset) {
-    return {static_cast<int>(outfit_data->offset_x),
-            static_cast<int>(outfit_data->offset_y)};
-  }
-  return {0, 0};
-}
-
-// Local-player HUD displacement matching CreatureRenderer::queueResolvedOutfit:
-// - Item disguise (lookType == 0 && lookItem > 0) or missing outfit -> {0, 0}
-// - Unmounted or non-mountable outfit (pattern_z <= 1) -> outfit's offset
-// - Mounted (lookMount > 0 && pattern_z > 1 && mount_data):
-//   mount_offset + outfit_offset. Matches the mount's -2*mount_offset draw
-//   shift when mount and outfit share offsets, and preserves the rider's own
-//   offset when mount_data has no explicit shift flag.
-[[nodiscard]] inline SpriteDisplacement
-resolvePlayerHudDisplacement(const Domain::Outfit &outfit,
-                             const ClientDataService *client_data) {
-  if (!client_data || (outfit.lookType == 0 && outfit.lookItem > 0)) {
+    if (fallback && fallback->has_offset) {
+      return {static_cast<int>(fallback->offset_x),
+              static_cast<int>(fallback->offset_y)};
+    }
     return {0, 0};
   }
-  const IO::ClientItem *outfit_data =
-      (outfit.lookType > 0) ? client_data->getOutfitData(outfit.lookType)
-                            : nullptr;
-  if (!outfit_data) {
-    return {0, 0};
-  }
-  SpriteDisplacement disp{};
-  if (outfit_data->has_offset) {
-    disp.x += static_cast<int>(outfit_data->offset_x);
-    disp.y += static_cast<int>(outfit_data->offset_y);
-  }
-  if (outfit.lookMount > 0) {
+  if (outfit.lookMount != 0) {
     const int pat_z = std::max<int>(
         1, std::max(outfit_data->pattern_z, outfit_data->walk_pattern_z));
     if (pat_z > 1) {
       if (const IO::ClientItem *mount_data =
-              client_data->getOutfitData(outfit.lookMount);
-          mount_data && mount_data->has_offset) {
-        disp.x += static_cast<int>(mount_data->offset_x);
-        disp.y += static_cast<int>(mount_data->offset_y);
+              client_data->getOutfitData(outfit.lookMount)) {
+        return mount_data->has_offset
+                   ? SpriteDisplacement{static_cast<int>(mount_data->offset_x),
+                                        static_cast<int>(mount_data->offset_y)}
+                   : SpriteDisplacement{0, 0};
       }
     }
   }
-  return disp;
+  if (outfit_data->has_offset) {
+    return {static_cast<int>(outfit_data->offset_x),
+            static_cast<int>(outfit_data->offset_y)};
+  }
+  return {0, 0};
 }
 
 [[nodiscard]] inline float

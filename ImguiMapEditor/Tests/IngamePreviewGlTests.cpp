@@ -3,10 +3,12 @@
 #include <GLFW/glfw3.h>
 
 #include "Domain/ChunkedMap.h"
+#include "Domain/Creature.h"
 #include "Domain/GamePreviewState.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
 #include "IO/ISpriteSource.h"
+#include "IO/Loader/SourceFragments.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Backend/SpriteBatch.h"
 #include "Rendering/Core/Framebuffer.h"
@@ -485,12 +487,164 @@ void testIsolationUndergroundLightingAndPresets() {
   std::cout << "[PASS] Underground z=8 shadow & 64x64 mountain-over-wall draw order\n";
 }
 
+void testShowCreaturesSuppression() {
+  auto src = std::make_shared<SyntheticSpriteSource>();
+  src->add(10, 220, 220, 220); // white ground
+  src->add(14, 255, 0, 255);   // magenta local player disguise
+  src->add(16, 230, 200, 40);  // yellow blocking 2x2 common item
+  src->add(17, 20, 210, 230);  // cyan map creature outfit
+
+  Services::SpriteManager sm(src, true);
+  require(sm.initializeAsync(2), "SpriteManager::initializeAsync failed");
+  for (uint32_t id : {10u, 14u, 16u, 17u}) {
+    require(sm.preloadSprite(id) != nullptr, "preloadSprite failed");
+  }
+  sm.syncLUTWithAtlas();
+
+  Services::ClientDataService cd;
+  Domain::ItemType white_g{};
+  white_g.server_id = 100;
+  white_g.client_id = 100;
+  white_g.group = Domain::ItemGroup::Ground;
+  white_g.flags = Domain::ItemFlag::FullTile;
+  white_g.sprite_ids = {10};
+
+  Domain::ItemType disguise_t{};
+  disguise_t.server_id = 105;
+  disguise_t.client_id = 105;
+  disguise_t.sprite_ids = {14};
+
+  Domain::ItemType railing_t{};
+  railing_t.server_id = 1571;
+  railing_t.client_id = 1571;
+  railing_t.flags = Domain::ItemFlag::Unpassable;
+  railing_t.width = 2;
+  railing_t.height = 2;
+  railing_t.sprite_ids = {16, 16, 16, 16};
+
+  cd.getItemTypes() = {white_g, disguise_t, railing_t};
+  cd.rebuildItemIndexes();
+
+  IO::ClientItem orc_outfit{};
+  orc_outfit.id = 50;
+  orc_outfit.category = IO::DatCategory::Outfit;
+  orc_outfit.sprite_ids = {17};
+  cd.registerOutfitData(orc_outfit);
+
+  Domain::ChunkedMap map;
+  for (int y = 90; y <= 112; ++y) {
+    for (int x = 90; x <= 112; ++x) {
+      map.getOrCreateTile(x, y, 7)->emplaceGround(
+          100, cd.getItemTypeByServerId(100));
+    }
+  }
+  {
+    auto orc = std::make_unique<Domain::Creature>("TestOrc", 60, 2, false);
+    orc->outfit.lookType = 50;
+    map.getTile(101, 100, 7)->setCreature(std::move(orc));
+  }
+
+  Rendering::SpriteBatch batch;
+  require(batch.initialize(), "SpriteBatch::initialize failed");
+  Rendering::IngamePreviewRenderer preview(batch, sm, &cd);
+  Rendering::Framebuffer fbo;
+  Rendering::AnimationTicks ticks{};
+
+  Domain::GamePreviewState state;
+  state.viewport = {15, 11};
+  state.floor_fade = {0, 50};
+  state.lighting_enabled = false;
+  state.player.pos = {100, 100, 7};
+  state.player.spawned = true;
+  state.player.outfit.lookType = 0;
+  state.player.outfit.lookItem = 105;
+
+  const auto c_init = preview.computeGeometry(state.viewport, 480, 352);
+  require(fbo.resize(c_init.fbo_width_px, c_init.fbo_height_px),
+          "FBO resize failed");
+
+  // 1. show_creatures=true draws map creature + player; show_creatures=false
+  //    suppresses map creature sprite while keeping local player visible.
+  Services::ViewSettings vs = Rendering::IngamePreviewRenderer::makeCleanPreviewSettings();
+  vs.show_creatures = true;
+  fbo.bind();
+  const auto c_on = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_on = readFbo(fbo);
+  const auto orc_on = sampleTopDown(
+      px_on, fbo.getWidth(), fbo.getHeight(),
+      (c_on.virtual_center_x + 1) * 32 + 16, c_on.virtual_center_y * 32 + 16);
+  const auto player_on = sampleTopDown(
+      px_on, fbo.getWidth(), fbo.getHeight(),
+      c_on.virtual_center_x * 32 + 16, c_on.virtual_center_y * 32 + 16);
+  require(orc_on[0] == 20 && orc_on[1] == 210 && orc_on[2] == 230,
+          "show_creatures=true must render map creature sprite");
+  require(player_on[0] == 255 && player_on[1] == 0 && player_on[2] == 255,
+          "show_creatures=true must render local player sprite");
+
+  vs.show_creatures = false;
+  fbo.bind();
+  const auto c_off = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_off = readFbo(fbo);
+  const auto orc_off = sampleTopDown(
+      px_off, fbo.getWidth(), fbo.getHeight(),
+      (c_off.virtual_center_x + 1) * 32 + 16, c_off.virtual_center_y * 32 + 16);
+  const auto player_off = sampleTopDown(
+      px_off, fbo.getWidth(), fbo.getHeight(),
+      c_off.virtual_center_x * 32 + 16, c_off.virtual_center_y * 32 + 16);
+  require(orc_off[0] == 220 && orc_off[1] == 220 && orc_off[2] == 220,
+          "show_creatures=false must suppress map creature sprite to ground");
+  require(player_off[0] == 255 && player_off[1] == 0 && player_off[2] == 255,
+          "show_creatures=false must NOT suppress local player sprite");
+
+  // 2. Blocking 2x2 common item sharing a tile with a map creature defers after
+  //    same-diagonal creatures only when show_creatures=false (IngamePreviewTilePass:279).
+  auto railing = std::make_unique<Domain::Item>(1571);
+  railing->setType(cd.getItemTypeByServerId(1571));
+  map.getTile(101, 100, 7)->addItem(std::move(railing));
+  state.player.pos = {100, 101, 7};
+  state.player.walking = true;
+  state.player.walk_offset_y = -16.0f;
+
+  vs.show_creatures = true;
+  fbo.bind();
+  const auto c_blk_on = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_blk_on = readFbo(fbo);
+  const auto overlap_on = sampleTopDown(
+      px_blk_on, fbo.getWidth(), fbo.getHeight(),
+      c_blk_on.virtual_center_x * 32 + 16, c_blk_on.virtual_center_y * 32 - 8);
+  require(overlap_on[0] == 255 && overlap_on[1] == 0 && overlap_on[2] == 255,
+          "With visible map creature on blocking tile, common item draws before Stage 2c");
+
+  vs.show_creatures = false;
+  fbo.bind();
+  const auto c_blk_off = preview.renderGamePreview(map, state, vs, 480, 352, ticks, true);
+  fbo.unbind();
+  const auto px_blk_off = readFbo(fbo);
+  const auto tile_blk_off = sampleTopDown(
+      px_blk_off, fbo.getWidth(), fbo.getHeight(),
+      (c_blk_off.virtual_center_x + 1) * 32 + 16,
+      (c_blk_off.virtual_center_y - 1) * 32 + 16);
+  const auto overlap_off = sampleTopDown(
+      px_blk_off, fbo.getWidth(), fbo.getHeight(),
+      c_blk_off.virtual_center_x * 32 + 16, c_blk_off.virtual_center_y * 32 - 8);
+  require(tile_blk_off[0] == 230 && tile_blk_off[1] == 200 && tile_blk_off[2] == 40,
+          "show_creatures=false must leave blocking item visible without map creature");
+  require(overlap_off[0] == 230 && overlap_off[1] == 200 && overlap_off[2] == 40,
+          "With show_creatures=false, blocking 2x2 common item defers to Stage 2d over player");
+  require(glGetError() == GL_NO_ERROR, "GL error during testShowCreaturesSuppression");
+  std::cout << "[PASS] show_creatures=false suppresses map creature sprites & updates occlusion deferral\n";
+}
+
 } // namespace
 
 int main() {
   try {
     GlContextGuard gl;
     testIsolationUndergroundLightingAndPresets();
+    testShowCreaturesSuppression();
     IngamePreviewFadeCases::runFramebufferResizeGuards(require);
     IngamePreviewFadeCases::runFadeAlphaAndOverlayIsolation<SyntheticSpriteSource>(
         require, readFbo, sampleTopDown, countDiffs);
