@@ -654,6 +654,66 @@ inline void runAll() {
     checkCta("Spawn");
   }
 
+  // 5. Polish review regressions: empty nested container accent border & narrow Writable header wrap
+  {
+    ApplyDocumentLightTheme();
+    auto bp_empty_bag = fx.makeItem(1988);
+    auto empty_bag = fx.makeItem(1987); // Empty nested container!
+    bp_empty_bag->addContainerItem(std::move(empty_bag));
+    const auto bp_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+        *bp_empty_bag, tile, &fx.cd.getItemDefinitionStore(), map.getVersion(), &reg);
+    const ImU32 info_u32 = ImGui::ColorConvertFloat4ToU32(SemanticColors::INFO);
+    bool saw_info_accent = false;
+    runImGuiFrame([&]() {
+      ScopedSlotStyle guard(SlotStyle::Rounded);
+      ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+      ImGui::SetNextWindowSize(ImVec2(360.0f, 200.0f), ImGuiCond_Always);
+      ImGui::Begin("##W2EmptyNestedCont");
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      const int v0 = dl->VtxBuffer.Size;
+      ItemSectionResult tmp{};
+      renderCompactContainerSummary(
+          *bp_empty_bag, bp_caps,
+          {.map = &map, .client_data = &fx.cd, .compact_layout = true}, 82.0f,
+          tmp);
+      for (int i = v0; i < dl->VtxBuffer.Size; ++i) {
+        if (dl->VtxBuffer[i].col == info_u32) {
+          saw_info_accent = true;
+          break;
+        }
+      }
+      ImGui::End();
+    });
+    require(saw_info_accent,
+            "Wave2 polish: empty nested container thumbnail must receive SC::INFO accent border");
+
+    // Narrow Writable header must wrap status onto line 2 instead of clipping char counter
+    std::string txt_body = "Hello";
+    auto measureWritableH = [&](float width, const char *scope) {
+      float h = 0.0f;
+      runImGuiFrame([&]() {
+        ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(width, 320.0f), ImGuiCond_Always);
+        ImGui::Begin(scope);
+        const float y0 = ImGui::GetCursorPosY();
+        (void)inputWritableText(
+            txt_body, {.max_text_len = 512,
+                       .can_read_text = true,
+                       .can_write_text = true,
+                       .default_height = 160.0f,
+                       .fill_available_height = false,
+                       .id_scope = scope});
+        h = ImGui::GetCursorPosY() - y0;
+        ImGui::End();
+      });
+      return h;
+    };
+    const float wide_w_h = measureWritableH(420.0f, "##W2WritWide");
+    const float narrow_w_h = measureWritableH(220.0f, "##W2WritNarrow");
+    require(narrow_w_h >= wide_w_h + ImGui::GetTextLineHeight() * 0.75f,
+            "Wave2 polish: narrow Writable header must wrap status indicator to line 2 to avoid clipping char counter");
+  }
+
   std::cout
       << "[PASS] SlotStyle Wave 2 (Properties/Items Rounded vs Sunken, Inline Direction + Wrap, Universal AID/UID Separator, Standardized Properties CTA)\n";
 }

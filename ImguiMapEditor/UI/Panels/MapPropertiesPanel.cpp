@@ -5,7 +5,9 @@
 #include "UI/Utils/UIUtils.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
+#include <array>
 #include <cfloat>
+#include <cmath>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <string>
@@ -54,28 +56,34 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     // Version details (read-only)
     ImGui::BeginDisabled();
     {
-      Typography::ScopedFont small_font(Typography::Role::Small);
-      ImGui::TextColored(label_col, "OTBM");
-      ImGui::SameLine(72.0f);
-      ImGui::TextColored(label_col, "Major");
-      ImGui::SameLine(144.0f);
-      ImGui::TextColored(label_col, "Minor");
-    }
+      constexpr float kVersionFieldW = 60.0f;
+      constexpr float kVersionGap = 7.0f;
+      const float ver_start_x = ImGui::GetCursorPosX();
+      {
+        Typography::ScopedFont small_font(Typography::Role::Small);
+        ImGui::TextColored(label_col, "OTBM");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ver_start_x + kVersionFieldW + kVersionGap);
+        ImGui::TextColored(label_col, "Major");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ver_start_x + (kVersionFieldW + kVersionGap) * 2.0f);
+        ImGui::TextColored(label_col, "Minor");
+      }
 
-    constexpr float kVersionFieldW = 60.0f;
-    int otbm_ver = static_cast<int>(metadata.otbm_version);
-    int items_major = static_cast<int>(metadata.items_major);
-    int items_minor = static_cast<int>(metadata.items_minor);
-    ImGui::SetNextItemWidth(kVersionFieldW);
-    ImGui::InputInt("##otbm", &otbm_ver, 0, 0, ImGuiInputTextFlags_ReadOnly);
-    ImGui::SameLine(0.0f, 7.0f);
-    ImGui::SetNextItemWidth(kVersionFieldW);
-    ImGui::InputInt("##major", &items_major, 0, 0,
-                    ImGuiInputTextFlags_ReadOnly);
-    ImGui::SameLine(0.0f, 7.0f);
-    ImGui::SetNextItemWidth(kVersionFieldW);
-    ImGui::InputInt("##minor", &items_minor, 0, 0,
-                    ImGuiInputTextFlags_ReadOnly);
+      int otbm_ver = static_cast<int>(metadata.otbm_version);
+      int items_major = static_cast<int>(metadata.items_major);
+      int items_minor = static_cast<int>(metadata.items_minor);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##otbm", &otbm_ver, 0, 0, ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kVersionGap);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##major", &items_major, 0, 0,
+                      ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kVersionGap);
+      ImGui::SetNextItemWidth(kVersionFieldW);
+      ImGui::InputInt("##minor", &items_minor, 0, 0,
+                      ImGuiInputTextFlags_ReadOnly);
+    }
     ImGui::EndDisabled();
 
     ImGui::Spacing();
@@ -83,42 +91,62 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
     ImGui::Spacing();
 
     // Size (read-only)
+    ImGui::TextColored(label_col, ICON_FA_EXPAND " Map Size");
     ImGui::BeginDisabled();
     {
-      Typography::ScopedFont small_font(Typography::Role::Small);
-      ImGui::TextColored(label_col, "Size");
-      ImGui::SameLine(90.0f);
-      ImGui::TextColored(label_col, "X");
-      ImGui::SameLine(175.0f);
-      ImGui::TextColored(label_col, "Y");
-    }
+      constexpr float kSizeFieldW = 80.0f;
+      constexpr float kSizeGap = 8.0f;
+      const float size_start_x = ImGui::GetCursorPosX();
+      {
+        Typography::ScopedFont small_font(Typography::Role::Small);
+        ImGui::TextColored(label_col, "Width (X)");
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(size_start_x + kSizeFieldW + kSizeGap);
+        ImGui::TextColored(label_col, "Height (Y)");
+      }
 
-    int map_w = static_cast<int>(metadata.map_width);
-    int map_h = static_cast<int>(metadata.map_height);
-    ImGui::SetNextItemWidth(80.0f);
-    ImGui::InputInt("##w", &map_w, 0, 0, ImGuiInputTextFlags_ReadOnly);
-    ImGui::SameLine(0.0f, 8.0f);
-    ImGui::SetNextItemWidth(80.0f);
-    ImGui::InputInt("##h", &map_h, 0, 0, ImGuiInputTextFlags_ReadOnly);
+      int map_w = static_cast<int>(metadata.map_width);
+      int map_h = static_cast<int>(metadata.map_height);
+      ImGui::SetNextItemWidth(kSizeFieldW);
+      ImGui::InputInt("##w", &map_w, 0, 0, ImGuiInputTextFlags_ReadOnly);
+      ImGui::SameLine(0.0f, kSizeGap);
+      ImGui::SetNextItemWidth(kSizeFieldW);
+      ImGui::InputInt("##h", &map_h, 0, 0, ImGuiInputTextFlags_ReadOnly);
+    }
     ImGui::EndDisabled();
 
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
+    constexpr std::array<const char *, 8> kLeftFormLabels = {
+        "Spawn Format:", "Zone System:", "House File:", "Spawn File:",
+        "Monster File:", "NPC File:",    "Zone File:",  "Waypoint File:",
+    };
+    float max_form_label_w = 0.0f;
+    for (const char *lbl : kLeftFormLabels) {
+      max_form_label_w = std::max(max_form_label_w, ImGui::CalcTextSize(lbl).x);
+    }
+    const float form_label_w =
+        std::max(104.0f, std::ceil(max_form_label_w + spacing));
+
+    auto alignFormRow = [&](const char *field_label) {
+      const float row_start_x = ImGui::GetCursorPosX();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(field_label);
+      ImGui::SameLine();
+      ImGui::SetCursorPosX(
+          std::max(ImGui::GetCursorPosX(), row_start_x + form_label_w));
+      ImGui::SetNextItemWidth(-FLT_MIN);
+    };
+
     // Format profile (read-only)
     ImGui::TextColored(label_col, ICON_FA_SLIDERS " Format Profile");
     ImGui::BeginDisabled();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Spawn Format:");
-    ImGui::SameLine(112.0f);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    alignFormRow("Spawn Format:");
     ImGui::InputText("##spawnfmt", &spawn_fmt, ImGuiInputTextFlags_ReadOnly);
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Zone System:");
-    ImGui::SameLine(112.0f);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    alignFormRow("Zone System:");
     ImGui::InputText("##zonesys", &zone_sys, ImGuiInputTextFlags_ReadOnly);
     ImGui::EndDisabled();
 
@@ -131,10 +159,7 @@ MapPropertiesPanel::RenderResult MapPropertiesPanel::render(
 
     auto renderSidecarField = [&](const char *field_label, const char *id,
                                   std::string &value, const char *tooltip) {
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextUnformatted(field_label);
-      ImGui::SameLine(112.0f);
-      ImGui::SetNextItemWidth(-FLT_MIN);
+      alignFormRow(field_label);
       if (ImGui::InputText(id, &value)) {
         res.changed = true;
       }

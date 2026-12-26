@@ -403,6 +403,7 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
         "Players can read this text in-game but cannot edit it (readable / allowDistRead). You can still edit the initial text here.";
   }
 
+  const float title_w = ImGui::CalcTextSize("Text").x;
   ImGui::AlignTextToFramePadding();
   ImGui::TextColored(SemanticColors::HeaderText(), "Text");
   {
@@ -414,9 +415,10 @@ WritableTextResult inputWritableText(std::string &text, const WritableTextOption
     const float status_w = ImGui::CalcTextSize(status_txt.c_str()).x;
     const float cnt_w = ImGui::CalcTextSize(cnt.c_str()).x;
     const float sp = ImGui::GetStyle().ItemSpacing.x;
-    const float avail_after_title = ImGui::GetContentRegionAvail().x;
+    const float avail_after_title =
+        std::max(0.0f, ImGui::GetContentRegionAvail().x - title_w - sp);
     const bool status_fits_same_line =
-        (avail_after_title >= status_w + cnt_w + sp * 3.0f);
+        (avail_after_title >= status_w + cnt_w + sp * 2.0f);
 
     if (status_fits_same_line) {
       ImGui::SameLine(0.0f, sp);

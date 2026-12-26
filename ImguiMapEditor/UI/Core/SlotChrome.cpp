@@ -48,14 +48,16 @@ void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
 void drawSunkenChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
                           float y1, const SlotChromeOptions &opts,
                           const SlotChromeColors &c, float alpha) {
-  const bool dimmed = opts.disabled || opts.empty;
+  const bool active_state =
+      !opts.disabled && (opts.selected || opts.pressed || opts.hovered);
+  const bool dim_at_rest = opts.disabled || (opts.empty && !active_state);
   const ImU32 wellBg =
-      dimmed         ? c.wellNormal
+      opts.disabled   ? c.wellNormal
       : opts.selected ? c.wellSelected
       : opts.pressed  ? c.wellSelected
       : opts.hovered  ? c.wellHover
                       : c.wellNormal;
-  const float fillAlpha = dimmed ? alpha * 0.70f : alpha;
+  const float fillAlpha = dim_at_rest ? alpha * 0.70f : alpha;
   dl->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 1.0f), ImVec2(x1 - 1.0f, y1 - 1.0f),
                     scaleColorAlpha(wellBg, fillAlpha), 0.0f);
 
@@ -99,13 +101,13 @@ void drawRoundedChromeImpl(ImDrawList *dl, float x0, float y0, float x1,
                            const SlotChromeColors &c, float alpha) {
   const float maxR = std::floor(std::min(x1 - x0, y1 - y0) * 0.5f);
   const float r = std::clamp(std::round(opts.rounding), 0.0f, maxR);
-  const bool dimmed = opts.disabled || opts.empty;
 
   const ImU32 fillBg =
-      dimmed         ? c.roundedEmptyBg
+      opts.disabled   ? c.roundedEmptyBg
       : opts.selected ? c.roundedSelectedBg
       : opts.pressed  ? c.roundedPressedBg
       : opts.hovered  ? c.roundedHoverBg
+      : opts.empty    ? c.roundedEmptyBg
                       : c.roundedNormalBg;
   dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
                     scaleColorAlpha(fillBg, alpha), r);

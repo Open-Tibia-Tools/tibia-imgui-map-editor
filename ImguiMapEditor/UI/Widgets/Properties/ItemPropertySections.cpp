@@ -403,7 +403,35 @@ ItemSectionResult renderItemPropertySections(
     ImGui::Spacing();
   }
 
-  const float label_w = ctx.compact_layout ? 82.0f : 98.0f;
+  const bool has_count_charges_fluid =
+      caps.isFluidOrSplash() || caps.has_charges || caps.is_stackable;
+  const bool has_rotate = caps.rotate_variants.size() > 1u;
+  const bool has_real_door = caps.is_door && caps.is_real_door;
+  const bool has_compact_container = caps.is_container && ctx.compact_layout;
+
+  const float base_label_w = ctx.compact_layout ? 82.0f : 98.0f;
+  float max_label_w = std::max(ImGui::CalcTextSize("Action ID").x,
+                               ImGui::CalcTextSize("Unique ID").x);
+  auto considerLabel = [&](const char *lbl) {
+    max_label_w = std::max(max_label_w, ImGui::CalcTextSize(lbl).x);
+  };
+  if (caps.isFluidOrSplash()) {
+    considerLabel("Fluid Type");
+  } else if (caps.has_charges) {
+    considerLabel("Charges");
+  } else if (caps.is_stackable) {
+    considerLabel("Count");
+  }
+  if (has_rotate && ctx.compact_layout) considerLabel("Rotate");
+  if (caps.supports_tier) considerLabel("Tier");
+  if (has_real_door) considerLabel("Door ID");
+  if (caps.is_teleport && ctx.compact_layout) considerLabel("Destination");
+  if (caps.is_depot) considerLabel("Depot Town");
+  if (caps.is_podium && ctx.compact_layout) considerLabel("Outfit");
+  if (has_compact_container) considerLabel("Contents");
+  const float label_w =
+      std::max(base_label_w,
+               std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
 
   // 1. Action ID & Unique ID (always shown)
   renderLabeledRow("Action ID", label_w, [&]() {
@@ -431,12 +459,6 @@ ItemSectionResult renderItemPropertySections(
                   .request_focus =
                       (ctx.initial_focus == ItemInitialFocus::UniqueId)}));
   });
-
-  const bool has_count_charges_fluid =
-      caps.isFluidOrSplash() || caps.has_charges || caps.is_stackable;
-  const bool has_rotate = caps.rotate_variants.size() > 1u;
-  const bool has_real_door = caps.is_door && caps.is_real_door;
-  const bool has_compact_container = caps.is_container && ctx.compact_layout;
 
   auto beginSection = []() { ImGui::Separator(); };
 

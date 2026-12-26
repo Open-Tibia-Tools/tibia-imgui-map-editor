@@ -74,7 +74,8 @@ bool renderSlotStylePreviewOption(const SlotStyleOption &opt, bool is_active) {
   float label_h = 0.0f;
   {
     Typography::ScopedFont small_font(Typography::Role::Small);
-    const ImVec2 lsz = ImGui::CalcTextSize(header);
+    // Size from active_label so toggling styles never shifts sibling preview blocks horizontally.
+    const ImVec2 lsz = ImGui::CalcTextSize(opt.active_label);
     label_w = lsz.x;
     label_h = lsz.y;
   }
@@ -323,13 +324,25 @@ void PreferencesDialog::renderEditorTab() {
       ImGui::EndCombo();
     }
 
-    if (theme_ptr_) {
+    auto renderComboDescription = [](const char *desc) {
+      if (!desc || desc[0] == '\0') {
+        return;
+      }
       ImGui::SameLine();
+      ImGui::BeginGroup();
+      ImGui::AlignTextToFramePadding();
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextColored(SC::MutedText(), "%s", desc);
+      ImGui::PopTextWrapPos();
+      ImGui::EndGroup();
+    };
+
+    if (theme_ptr_) {
       auto it = std::ranges::find_if(AVAILABLE_THEMES, [this](const ThemeInfo &ti) {
         return ti.type == *theme_ptr_;
       });
       if (it != std::end(AVAILABLE_THEMES)) {
-        ImGui::TextUnformatted(it->description);
+        renderComboDescription(it->description);
       }
     }
 
@@ -358,8 +371,7 @@ void PreferencesDialog::renderEditorTab() {
         ImGui::EndCombo();
       }
 
-      ImGui::SameLine();
-      ImGui::TextUnformatted(findSlotStyleOption(app_settings_->slotStyle).description);
+      renderComboDescription(findSlotStyleOption(app_settings_->slotStyle).description);
 
       ImGui::Spacing();
       if (ImGui::BeginChild("##SlotStylePreview", ImVec2(0.0f, 0.0f),

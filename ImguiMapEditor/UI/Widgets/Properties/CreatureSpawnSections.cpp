@@ -287,13 +287,22 @@ EntitySectionResult renderSpawnPropertySection(
       ctx.map != nullptr && ctx.map->getFormatProfile().usesSplitSpawns());
   const bool npc_only = split_spawns && spawn.hasNpcs() && !spawn.hasMonsters();
   const bool separate_mode = split_spawns && edit.separate_npc_radius;
-  const float label_w = ctx.compact_layout ? 82.0f : 118.0f;
-
   const char *primary_label =
       separate_mode
           ? (ctx.compact_layout ? "Monster" : "Monster Radius")
           : (npc_only ? "NPC Radius"
                       : (ctx.compact_layout ? "Radius" : "Spawn Radius"));
+  const float base_label_w = ctx.compact_layout ? 82.0f : 118.0f;
+  float max_label_w = ImGui::CalcTextSize(primary_label).x;
+  if (split_spawns && edit.separate_npc_radius) {
+    max_label_w = std::max(max_label_w, ImGui::CalcTextSize("NPC Radius").x);
+  }
+  if (!ctx.compact_layout) {
+    max_label_w = std::max(max_label_w, ImGui::CalcTextSize("Contains").x);
+  }
+  const float label_w =
+      std::max(base_label_w,
+               std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
   const std::string primary_tip =
       separate_mode
           ? std::format("Canary *-monster.xml spawn radius ({}-{} tiles)",

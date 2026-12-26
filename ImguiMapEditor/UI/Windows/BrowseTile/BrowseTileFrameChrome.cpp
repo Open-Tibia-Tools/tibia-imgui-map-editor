@@ -100,7 +100,7 @@ StackHeaderResult renderStackHeader(const ChromeRenderContext &ctx,
   const float flags_start_x =
       std::max(hdr_min.x + kBarPadX, hdr_max.x - kBarPadX - right_w);
   const float left_max_x =
-      std::max(hdr_min.x + kBarPadX + 24.0f, flags_start_x - 6.0f);
+      std::max(hdr_min.x + kBarPadX, flags_start_x - 6.0f);
 
   dl->PushClipRect(ImVec2(hdr_min.x + kBarPadX, hdr_min.y),
                    ImVec2(left_max_x, hdr_max.y), true);
@@ -300,7 +300,7 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
     cursor_x += kIconSz + 6.0f;
   }
 
-  const float title_max_x = std::max(cursor_x + 24.0f, btn_x - 8.0f);
+  const float title_max_x = std::max(cursor_x, btn_x - 8.0f);
   dl->PushClipRect(ImVec2(cursor_x, hdr_min.y), ImVec2(title_max_x, hdr_max.y),
                    true);
   {

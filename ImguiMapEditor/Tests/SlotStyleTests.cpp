@@ -315,6 +315,18 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
         return m.vtx_count;
       };
 
+      auto captureColorSignature = [&](const SlotChromeOptions &opts,
+                                       const SlotChromeColors &colors) {
+        const int before = dl->VtxBuffer.Size;
+        drawSpriteSlotChrome(dl, slot_min, slot_max, opts, &colors);
+        std::vector<ImU32> cols;
+        cols.reserve(static_cast<size_t>(dl->VtxBuffer.Size - before));
+        for (int i = before; i < dl->VtxBuffer.Size; ++i) {
+          cols.push_back(dl->VtxBuffer[i].col);
+        }
+        return cols;
+      };
+
       // Rounded mode checks
       {
         ScopedSlotStyle guard(SlotStyle::Rounded);
@@ -337,6 +349,14 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
         (void)checkContained("Rounded/Divider", {.divider_y = 128.0f}, &colors);
         (void)checkContained("Rounded/AlphaScale",
                              {.selected = true, .alpha_scale = 0.35f}, &colors);
+
+        // Interactive empty slot must highlight on hover; disabled slot must stay dimmed
+        require(captureColorSignature({.hovered = true, .empty = true}, colors) !=
+                    captureColorSignature({.hovered = false, .empty = true}, colors),
+                "Rounded empty slot must provide hover feedback");
+        require(captureColorSignature({.hovered = true, .disabled = true}, colors) ==
+                    captureColorSignature({.hovered = false, .disabled = true}, colors),
+                "Rounded disabled slot must stay dimmed on hover");
 
         // Zero alpha must be a clean no-op
         const int beforeZero = dl->VtxBuffer.Size;
@@ -368,6 +388,14 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
                              &colors);
         (void)checkContained("Sunken/Pulse", {.pulse_alpha = 0.5f}, &colors);
         (void)checkContained("Sunken/Divider", {.divider_y = 128.0f}, &colors);
+
+        // Interactive empty slot must highlight on hover; disabled slot must stay dimmed
+        require(captureColorSignature({.hovered = true, .empty = true}, colors) !=
+                    captureColorSignature({.hovered = false, .empty = true}, colors),
+                "Sunken empty slot must provide hover feedback");
+        require(captureColorSignature({.hovered = true, .disabled = true}, colors) ==
+                    captureColorSignature({.hovered = false, .disabled = true}, colors),
+                "Sunken disabled slot must stay dimmed on hover");
 
         const int beforeDiv = dl->VtxBuffer.Size;
         drawSlotDividerVertical(dl, 136.0f, 102.0f, 138.0f, colors);
@@ -591,6 +619,7 @@ void testPreferencesDialogSlotStyleToggle() {
   ImGuiWindow *preview_win = findChildWindowContaining("##SlotStylePreview");
   require(preview_win != nullptr,
           "PreferencesDialog must render ##SlotStylePreview child window");
+  const float initial_content_w = preview_win->ContentSize.x;
 
   // Click the right-side 'Classic Sunken' preview block inside ##SlotStylePreview
   // (left 'Rounded (Active)' block is ~125px wide + 24px gap)
@@ -614,6 +643,8 @@ void testPreferencesDialogSlotStyleToggle() {
           "PreferencesDialog toggle must immediately update getActiveSlotStyle()");
   require(apply_calls == 1,
           "PreferencesDialog SlotStyle change must invoke on_apply_settings callback");
+  require(std::abs(preview_win->ContentSize.x - initial_content_w) < 0.5f,
+          "Toggling SlotStyle preview must not shift preview block widths horizontally");
 
   // Click back to Rounded preview block on the left
   const float rounded_x = preview_win->Pos.x + 30.0f;

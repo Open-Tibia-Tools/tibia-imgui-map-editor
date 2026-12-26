@@ -322,10 +322,13 @@ void renderCompactContainerSummary(
         const Domain::ItemType *ctype =
             TileStackVisuals::resolveItemType(*child, icon_ctx);
 
+        const bool is_child_container =
+            Services::Properties::ContainerEditSession::isItemContainer(*child,
+                                                                        store);
         drawSpriteSlotChrome(
             dl, t_min, t_max,
             {.hovered = hovered,
-             .accent_border = child->isContainer() ? info_u32 : 0u,
+             .accent_border = is_child_container ? info_u32 : 0u,
              .accent_thickness = 1.5f},
             &slot_colors);
         TileStackVisuals::drawItemRowIcon(
