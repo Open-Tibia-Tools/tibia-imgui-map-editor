@@ -393,6 +393,87 @@ void testGroundStackMigrationSortingSelectionAndUndoRedo() {
           "redo must restore migrated tiles and selection");
 }
 
+void testMultiStackToGroundPromotionAndUndoRedo() {
+  const ItemDefinitionStore store = makeTestStore();
+  ChunkedMap map;
+  map.createNew(64, 64, 1098);
+  SelectionService selection;
+  HistoryManager history;
+
+  // Tile 1: two stack items (200 -> ground 101, 201 -> ground 102) + keeper (202).
+  const Position pos1{20, 20, 7};
+  Tile *t1 = map.getOrCreateTile(pos1);
+  t1->addItem(makeItem(store, 200));
+  t1->addItem(makeItem(store, 202));
+  t1->addItem(makeItem(store, 201));
+  selection.selectItem(&map, pos1, 0);
+  selection.selectItem(&map, pos1, 2);
+
+  // Tile 2: ground (100 -> bottom stack 210) AND two stack items (200 -> 101, 201 -> 102).
+  const Position pos2{21, 20, 7};
+  Tile *t2 = map.getOrCreateTile(pos2);
+  t2->setGround(makeItem(store, 100));
+  t2->addItem(makeItem(store, 200));
+  t2->addItem(makeItem(store, 202));
+  t2->addItem(makeItem(store, 201));
+
+  ReplacePlanService planner;
+  const ReplacePlan plan = planner.planAll({
+      .map = &map,
+      .item_store = &store,
+      .request = {.groups = {RuleGroup{.sources = {100}, .targets = {{210, 100}}},
+                             RuleGroup{.sources = {200}, .targets = {{101, 100}}},
+                             RuleGroup{.sources = {201}, .targets = {{102, 100}}}},
+                  .scope = ReplaceScope::AllMap,
+                  .seed = 42},
+  });
+
+  const auto applied = ReplaceApplyService::apply(
+      {.map = &map, .item_store = &store, .history = &history, .selection = &selection},
+      plan);
+  require(applied.status == ReplaceApplyStatus::Ok, "multi-promotion apply failed");
+
+  // Tile 1: last promoted (102) becomes ground; zero ground-typed items remain in stack.
+  require(t1->hasGround() && t1->getGround()->getServerId() == 102u &&
+              t1->getItemCount() == 1u && t1->getItem(0)->getServerId() == 202u &&
+              selection.isGroundSelected(pos1) && !selection.isItemSelected(pos1, 0),
+          "tile 1 multi-stack promotion must remove all promoted items from stack");
+
+  // Tile 2: ground migrated to stack (210 sorted before 202), last promoted (102) is ground.
+  require(t2->hasGround() && t2->getGround()->getServerId() == 102u &&
+              t2->getItemCount() == 2u && t2->getItem(0)->getServerId() == 210u &&
+              t2->getItem(1)->getServerId() == 202u,
+          "tile 2 simultaneous ground->stack + multi-stack->ground invariant failed");
+  for (size_t i = 0; i < t2->getItemCount(); ++i) {
+    const auto *it = t2->getItem(i);
+    require(it && (!it->getType() || !it->getType()->isGround()),
+            "no ground-typed item may remain inside Tile::items_");
+  }
+
+  require(!history.undo(&map, &store, &selection).empty(), "multi-promotion undo failed");
+  require(!t1->hasGround() && t1->getItemCount() == 3u &&
+              t1->getItem(0)->getServerId() == 200u &&
+              t1->getItem(1)->getServerId() == 202u &&
+              t1->getItem(2)->getServerId() == 201u &&
+              !selection.isGroundSelected(pos1) &&
+              selection.isItemSelected(pos1, 0) && selection.isItemSelected(pos1, 2),
+          "multi-promotion undo must restore tile 1 stack & selection");
+  require(t2->hasGround() && t2->getGround()->getServerId() == 100u &&
+              t2->getItemCount() == 3u && t2->getItem(0)->getServerId() == 200u &&
+              t2->getItem(1)->getServerId() == 202u &&
+              t2->getItem(2)->getServerId() == 201u,
+          "multi-promotion undo must restore tile 2 ground & stack");
+
+  require(!history.redo(&map, &store, &selection).empty(), "multi-promotion redo failed");
+  require(t1->hasGround() && t1->getGround()->getServerId() == 102u &&
+              t1->getItemCount() == 1u && t1->getItem(0)->getServerId() == 202u &&
+              selection.isGroundSelected(pos1) &&
+              t2->hasGround() && t2->getGround()->getServerId() == 102u &&
+              t2->getItemCount() == 2u && t2->getItem(0)->getServerId() == 210u &&
+              t2->getItem(1)->getServerId() == 202u,
+          "multi-promotion redo must restore promoted ground & stack invariants");
+}
+
 void testScopesCollectorAndP04PositionHashParity() {
   const ItemDefinitionStore store = makeTestStore();
   ChunkedMap map;
@@ -597,6 +678,7 @@ int main() {
     testPrecedenceShadowingSinglePassAndThreePhase();
     testNestedContainersAttributesAndSubtypeNormalization();
     testGroundStackMigrationSortingSelectionAndUndoRedo();
+    testMultiStackToGroundPromotionAndUndoRedo();
     testScopesCollectorAndP04PositionHashParity();
     testP10PostBorderizeSingleUndoRedo();
     std::cout << "ReplaceEngineTests PASSED\n";

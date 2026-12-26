@@ -52,6 +52,7 @@ private:
   bool focus_requested_ = false;
   bool size_initialized_ = false;
   bool last_hold_before_ = false;
+  bool footer_wrapped_ = false;
 
   ReplaceDialogViewSettings fallback_settings_{};
   ReplaceLibraryPanel library_panel_;

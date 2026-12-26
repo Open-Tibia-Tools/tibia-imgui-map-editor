@@ -278,6 +278,16 @@ void testSessionIsolationAndRuleCrudAndEntryPoints() {
               ctrl.listRuleSetNames().empty() &&
               ctrl.findSessionState(2u)->active_rule_set_name.empty(),
           "openForSelectedItems D12 / deleteRuleSet failed");
+
+  // Live Selection tab refresh while dialog remains open.
+  s1.map.getOrCreateTile(Position{11, 10, 7})->setGround(makeItem(store, 102));
+  s1.selection.clear(); s1.selection.selectGround(&s1.map, Position{11, 10, 7});
+  ctrl.onSelectionChanged(1u); ctrl.processFrame();
+  require(st1->selection_items == std::vector<uint16_t>{102u} && !st1->selection_items_dirty,
+          "processFrame must refresh selection_items after onSelectionChanged while open");
+  s1.selection.clear(); ctrl.onSelectionChanged(1u); ctrl.processFrame();
+  require(st1->selection_items.empty() && !st1->selection_items_dirty,
+          "clearing selection while open must clear selection_items");
   std::cout << "[PASS] SessionID isolation, entry points & rule CRUD\n";
 }
 
@@ -307,7 +317,6 @@ void testSessionDestroyedDuringMultiStepPlan() {
           "onSessionDestroyed must cancel active plan cleanly with zero UB");
   std::cout << "[PASS] Safe onSessionDestroyed during active multi-step plan\n";
 }
-
 void testStalePlanDetectionOnMapMutation() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_stale");
   const ItemDefinitionStore store = makeBaseStore();
@@ -341,7 +350,6 @@ void testStalePlanDetectionOnMapMutation() {
           "ChunkedMap revision change must trigger StalePlan");
   std::cout << "[PASS] StalePlan detection on map mutation\n";
 }
-
 void testP04NonDestructiveLivePreviewAndBitExactCommit() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p04");
   const ItemDefinitionStore store = makeBaseStore();
@@ -404,7 +412,6 @@ void testP04NonDestructiveLivePreviewAndBitExactCommit() {
     }
   std::cout << "[PASS] P04 Non-Destructive Live Preview & bit-exact commit\n";
 }
-
 void testP01TelemetryAndPostExecuteToasts() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p01");
   const ItemDefinitionStore store = makeBaseStore();
@@ -483,7 +490,6 @@ void testP01TelemetryAndPostExecuteToasts() {
           "P01 missed-roll Info toast missing");
   std::cout << "[PASS] P01 Live diagnostics, debounced dry-run & toasts\n";
 }
-
 void testP08OklabHybridFourthTabIndependentFromClassic() {
   TestHarness::ScopedTempDir tmp("tme_replace_ctrl_p08");
   auto sprites = std::make_shared<MockSpriteSource>();

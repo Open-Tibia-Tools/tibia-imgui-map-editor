@@ -221,13 +221,23 @@ void ReplaceLibraryPanel::renderBrushesTab(
 
     // Right-aligned P10 Strict doors checkbox + square Auto-Match button
     const char *strict_lbl = "Strict doors";
-    const float strict_w =
-        ImGui::CalcTextSize(strict_lbl).x + frame_h + ImGui::GetStyle().ItemInnerSpacing.x;
+    float strict_w = 0.0f;
+    {
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      strict_w = ImGui::CalcTextSize(strict_lbl).x + ImGui::GetFrameHeight() +
+                 ImGui::GetStyle().ItemInnerSpacing.x;
+    }
     const float right_w = strict_w + 6.0f + frame_h;
-    const float avail_x = ImGui::GetContentRegionAvail().x;
-    if (avail_x > right_w + 8.0f) {
+    const float line_start_x = ImGui::GetCursorPosX();
+    const float target_x =
+        line_start_x + ImGui::GetContentRegionAvail().x - right_w;
+    const float prev_right_x =
+        ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+    if (target_x >= prev_right_x + 6.0f) {
       ImGui::SameLine();
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - right_w));
+      ImGui::SetCursorPosX(target_x);
+    } else {
+      ImGui::SetCursorPosX(std::max(line_start_x, target_x));
     }
 
     {

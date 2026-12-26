@@ -281,6 +281,7 @@ void ReplaceController::stepActivePlan(std::chrono::microseconds budget) {
 void ReplaceController::processActiveSessionFrame(SessionID session_id, SessionState &s) {
   const ReplaceSessionBinding b = resolveBinding(session_id);
   if (!b.isValid()) return;
+  if (s.selection_items_dirty && b.selection) collectSelectionInto(s, b);
 
   // 1. P09 background indexing (or warm binary cache hit) & Smart Suggestions.
   if (b.sprite_source) {

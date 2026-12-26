@@ -253,16 +253,18 @@ void ReplaceDialog::renderFooter(const ReplaceDialogRenderContext &ctx,
                        ImGui::CalcTextSize(kCloseLabel).x) +
                   pad_x);
   const float cluster_w = btn_w * 2.0f + gap;
-  const float avail_x = ImGui::GetContentRegionAvail().x;
-  if (avail_x > cluster_w + 8.0f) {
+  const float line_start_x = ImGui::GetCursorPosX();
+  const float target_x =
+      line_start_x + ImGui::GetContentRegionAvail().x - cluster_w;
+  const float prev_right_x =
+      ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+  if (target_x >= prev_right_x + gap) {
     ImGui::SameLine();
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail_x - cluster_w));
+    ImGui::SetCursorPosX(target_x);
+    footer_wrapped_ = false;
   } else {
-    // Wrap gracefully on very narrow widths while keeping right alignment
-    const float line_avail = ImGui::GetContentRegionAvail().x;
-    if (line_avail > cluster_w) {
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (line_avail - cluster_w));
-    }
+    ImGui::SetCursorPosX(std::max(line_start_x, target_x));
+    footer_wrapped_ = true;
   }
 
   // Primary CTA: Execute Replace
@@ -349,8 +351,11 @@ ReplaceActionList ReplaceDialog::render(const ReplaceDialogRenderContext &ctx) {
 
     const float frame_h = ImGui::GetFrameHeightWithSpacing();
     const float extra_plan_h = ctx.is_planning ? (frame_h + 4.0f) : 0.0f;
-    const float footer_h =
-        frame_h + ImGui::GetStyle().ItemSpacing.y * 3.0f + extra_plan_h + 6.0f;
+    const bool reserve_wrapped_footer =
+        footer_wrapped_ || (ImGui::GetContentRegionAvail().x < 960.0f);
+    const float extra_wrap_h = reserve_wrapped_footer ? frame_h : 0.0f;
+    const float footer_h = frame_h + ImGui::GetStyle().ItemSpacing.y * 3.0f +
+                           extra_plan_h + extra_wrap_h + 6.0f;
     const float body_h =
         std::max(180.0f, ImGui::GetContentRegionAvail().y - footer_h);
 

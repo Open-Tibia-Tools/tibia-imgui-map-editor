@@ -273,10 +273,13 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
   };
 
   // === Phase 1: Replace ===
+  struct PromotedStackRef {
+    uint64_t instance_id = 0ULL;
+    size_t fallback_index = 0u;
+  };
   bool migrate_ground_to_stack = false;
   bool needs_stack_resort = false;
-  std::optional<uint64_t> promote_to_ground_id;
-  std::optional<size_t> promote_to_ground_fallback_idx;
+  std::vector<PromotedStackRef> promoted_to_ground;
 
   for (const PlannedItemOp &op : entry.ops) {
     if (op.kind != PlannedOpKind::Replace || op.target_id == 0u) continue;
@@ -311,8 +314,10 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
       if (new_type && !new_type->isGround()) migrate_ground_to_stack = true;
     } else if (op.location.kind == ItemLocationKind::Stack) {
       if (new_type && new_type->isGround()) {
-        if (item->getInstanceId() != 0ULL) promote_to_ground_id = item->getInstanceId();
-        else promote_to_ground_fallback_idx = op.location.stack_index;
+        promoted_to_ground.push_back(PromotedStackRef{
+            .instance_id = item->getInstanceId(),
+            .fallback_index = op.location.stack_index,
+        });
       } else if (Domain::getItemStackTier(old_type) != Domain::getItemStackTier(new_type)) {
         needs_stack_resort = true;
       }
@@ -320,37 +325,58 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
     ++result.replaced_count;
   }
 
+  std::unique_ptr<Item> migrated_ground;
   if (migrate_ground_to_stack) {
-    if (auto moved = tile.removeGround()) {
-      const uint64_t saved_id = moved->getInstanceId();
-      Item *raw = moved.get();
-      tile.addStackedItem(std::move(moved));
-      if (saved_id != 0ULL) raw->setInstanceId(saved_id);
-      needs_stack_resort = true;
+    migrated_ground = tile.removeGround();
+  }
+  if (!promoted_to_ground.empty()) {
+    std::vector<size_t> resolved_indices;
+    resolved_indices.reserve(promoted_to_ground.size());
+    std::optional<size_t> winner_idx;
+    for (const PromotedStackRef &ref : promoted_to_ground) {
+      std::optional<size_t> found_idx;
+      if (ref.instance_id != 0ULL) {
+        for (size_t i = 0; i < tile.getItemCount(); ++i) {
+          if (const Item *it = tile.getItem(i);
+              it && it->getInstanceId() == ref.instance_id) {
+            found_idx = i;
+            break;
+          }
+        }
+      } else if (ref.fallback_index < tile.getItemCount()) {
+        found_idx = ref.fallback_index;
+      }
+      if (found_idx) {
+        resolved_indices.push_back(*found_idx);
+        winner_idx = *found_idx;
+      }
+    }
+    std::sort(resolved_indices.begin(), resolved_indices.end(), std::greater<size_t>{});
+    resolved_indices.erase(
+        std::unique(resolved_indices.begin(), resolved_indices.end()),
+        resolved_indices.end());
+
+    std::unique_ptr<Item> winner_ground;
+    for (const size_t idx : resolved_indices) {
+      auto removed = tile.removeItem(idx);
+      if (winner_idx && idx == *winner_idx && removed) {
+        winner_ground = std::move(removed);
+      }
+    }
+    if (winner_ground) {
+      const uint64_t saved_id = winner_ground->getInstanceId();
+      tile.setGround(std::move(winner_ground));
+      if (saved_id != 0ULL && tile.getGround()) {
+        tile.getGround()->setInstanceId(saved_id);
+      }
     }
   }
-  if (promote_to_ground_id || promote_to_ground_fallback_idx) {
-    std::optional<size_t> found_idx;
-    if (promote_to_ground_id) {
-      for (size_t i = 0; i < tile.getItemCount(); ++i) {
-        if (const Item *it = tile.getItem(i);
-            it && it->getInstanceId() == *promote_to_ground_id) {
-          found_idx = i;
-          break;
-        }
-      }
-    } else if (*promote_to_ground_fallback_idx < tile.getItemCount()) {
-      found_idx = *promote_to_ground_fallback_idx;
-    }
-    if (found_idx) {
-      if (auto promoted = tile.removeItem(*found_idx)) {
-        const uint64_t saved_id = promoted->getInstanceId();
-        tile.setGround(std::move(promoted));
-        if (saved_id != 0ULL && tile.getGround()) {
-          tile.getGround()->setInstanceId(saved_id);
-        }
-      }
-    }
+  if (migrated_ground) {
+    const uint64_t saved_id = migrated_ground->getInstanceId();
+    Item *raw = migrated_ground.get();
+    tile.addStackedItem(std::move(migrated_ground));
+    if (saved_id != 0ULL) raw->setInstanceId(saved_id);
+    needs_stack_resort = true;
   }
   if (needs_stack_resort) stableResortTileItems(tile);
 
@@ -404,8 +430,13 @@ void applyTileOps(const ReplaceApplyContext &ctx, const PlannedTileOps &entry,
       });
     }
     if (Item *g = tile.getGround(); g && g->isContainer()) {
-      ensureRecorded();
-      result.removed_count += removeFromContainerTree(*g, remove_ids);
+      const bool has_match = std::any_of(
+          remove_ids.begin(), remove_ids.end(),
+          [g](uint64_t rid) { return findItemByInstanceRecursive(*g, rid) != nullptr; });
+      if (has_match) {
+        ensureRecorded();
+        result.removed_count += removeFromContainerTree(*g, remove_ids);
+      }
     }
     for (size_t i = 0; i < tile.getItemCount(); ++i) {
       Item *it = tile.getItem(i);

@@ -11,17 +11,14 @@ namespace MapEditor::UI::Dialogs {
 class RuleTelemetryBadges {
 public:
   /**
-   * Computes total horizontal width required to render active badges on one line.
-   */
-  [[nodiscard]] static float
-  measureWidth(const Domain::Replace::RuleRowTelemetry &telemetry,
-               Domain::Replace::ReplaceScope scope);
-
-  /**
    * Renders active telemetry badges inline from the current ImGui cursor position.
+   * When `same_line_before` is true, issues SameLine only if at least one badge
+   * is rendered so callers keep deterministic cursor positioning.
    */
   static void render(const Domain::Replace::RuleRowTelemetry &telemetry,
-                     Domain::Replace::ReplaceScope scope);
+                     Domain::Replace::ReplaceScope scope,
+                     bool same_line_before = false,
+                     float same_line_spacing = 8.0f);
 };
 
 } // namespace MapEditor::UI::Dialogs

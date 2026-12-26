@@ -511,14 +511,20 @@ void RuleBuilderWidget::renderRuleRow(size_t row, const RuleGroup &group,
       ImGui::TextColored(SC::MutedText(), "%s", idx_buf.data());
     }
     if (row < ctx.row_telemetry.size()) {
-      ImGui::SameLine(0.0f, 8.0f);
-      RuleTelemetryBadges::render(ctx.row_telemetry[row], ctx.scope);
+      RuleTelemetryBadges::render(ctx.row_telemetry[row], ctx.scope, true, 8.0f);
     }
 
     const float right_btns_w = frame_h * 3.0f + 4.0f;
-    if (const float avail = ImGui::GetContentRegionAvail().x; avail > right_btns_w) {
+    const float line_start_x = ImGui::GetCursorPosX();
+    const float target_x =
+        line_start_x + ImGui::GetContentRegionAvail().x - right_btns_w;
+    const float prev_right_x =
+        ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX();
+    if (target_x >= prev_right_x + 6.0f) {
       ImGui::SameLine();
-      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - right_btns_w));
+      ImGui::SetCursorPosX(target_x);
+    } else {
+      ImGui::SetCursorPosX(std::max(line_start_x, target_x));
     }
 
     const bool can_edit_chances = !group.remove && !group.targets.empty();

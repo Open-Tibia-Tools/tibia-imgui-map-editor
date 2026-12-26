@@ -139,12 +139,6 @@ struct BadgeSpec {
   return count;
 }
 
-[[nodiscard]] float measureBadgeWidth(const BadgeSpec &badge) {
-  const ImVec2 text_sz = ImGui::CalcTextSize(
-      badge.label.data(), badge.label.data() + badge.label_len);
-  return std::ceil(text_sz.x + kBadgePadX * 2.0f);
-}
-
 void drawBadge(const BadgeSpec &badge, int id) {
   const ImVec2 text_sz = ImGui::CalcTextSize(
       badge.label.data(), badge.label.data() + badge.label_len);
@@ -184,33 +178,18 @@ void drawBadge(const BadgeSpec &badge, int id) {
 
 } // namespace
 
-float RuleTelemetryBadges::measureWidth(const RuleRowTelemetry &telemetry,
-                                        ReplaceScope scope) {
-  std::array<BadgeSpec, 3> badges{};
-  const size_t count = collectBadges(telemetry, scope, badges);
-  if (count == 0u) {
-    return 0.0f;
-  }
-
-  Typography::ScopedFont small_font(Typography::Role::Small);
-  float total = 0.0f;
-  for (size_t i = 0; i < count; ++i) {
-    total += measureBadgeWidth(badges[i]);
-    if (i + 1u < count) {
-      total += kBadgeGap;
-    }
-  }
-  return total;
-}
-
 void RuleTelemetryBadges::render(const RuleRowTelemetry &telemetry,
-                                 ReplaceScope scope) {
+                                 ReplaceScope scope, bool same_line_before,
+                                 float same_line_spacing) {
   std::array<BadgeSpec, 3> badges{};
   const size_t count = collectBadges(telemetry, scope, badges);
   if (count == 0u) {
     return;
   }
 
+  if (same_line_before) {
+    ImGui::SameLine(0.0f, same_line_spacing);
+  }
   Typography::ScopedFont small_font(Typography::Role::Small);
   for (size_t i = 0; i < count; ++i) {
     if (i > 0u) {

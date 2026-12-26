@@ -35,16 +35,14 @@ namespace {
 
 [[nodiscard]] Domain::Replace::SimilarityProfile
 clampOklabProfile(int raw) noexcept {
-  return (raw >= 0 && raw <= 3)
-             ? static_cast<Domain::Replace::SimilarityProfile>(raw)
-             : Domain::Replace::SimilarityProfile::Balanced;
+  return static_cast<Domain::Replace::SimilarityProfile>(
+      Services::normalizeReplaceToolOklabProfile(raw));
 }
 
 [[nodiscard]] Domain::Replace::SuggestionFilterMode
 clampFilterMode(int raw) noexcept {
-  return (raw >= 0 && raw <= 2)
-             ? static_cast<Domain::Replace::SuggestionFilterMode>(raw)
-             : Domain::Replace::SuggestionFilterMode::None;
+  return static_cast<Domain::Replace::SuggestionFilterMode>(
+      Services::normalizeReplaceToolOklabFilterMode(raw));
 }
 
 } // namespace

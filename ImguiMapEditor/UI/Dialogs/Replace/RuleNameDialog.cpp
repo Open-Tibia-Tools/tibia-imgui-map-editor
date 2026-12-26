@@ -97,7 +97,8 @@ void RuleNameDialog::reset() noexcept {
 
 Services::Replace::RuleSetNameValidation
 RuleNameDialog::validateCurrent(const NameValidator &validator) const {
-  const std::string_view candidate(input_buf_.data());
+  const std::string_view candidate =
+      MapEditor::Utils::trimAsciiWhitespace(input_buf_.data());
   const std::optional<std::string_view> ignore =
       (mode_ == Mode::Rename && !old_name_.empty())
           ? std::optional<std::string_view>{old_name_}
