@@ -108,19 +108,6 @@ void BrowseTileWindow::restoreState(const Core::ISessionUiState &ui_state) {
 }
 
 const char *BrowseTileWindow::resolveInspectorCtaLabel() const noexcept {
-  if (!selected_target_.isValid()) {
-    return "Properties";
-  }
-  if (selected_target_.kind == PropertyTargetKind::Spawn) {
-    return "Creatures";
-  }
-  if (selected_target_.kind == PropertyTargetKind::Item) {
-    const auto &caps = inspector_.getItemCapabilities();
-    if (caps.is_teleport) return "Preview";
-    if (caps.is_container) return "Open Stack";
-    if (caps.is_podium) return "Customize";
-    if (caps.shows_text_section) return "Full Editor";
-  }
   return "Properties";
 }
 

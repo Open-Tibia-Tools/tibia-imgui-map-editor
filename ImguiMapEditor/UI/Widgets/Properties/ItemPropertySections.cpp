@@ -7,6 +7,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -126,7 +127,10 @@ void drawRotateVariantTiles(
   const uint32_t active_sid =
       (edit.server_id != 0u) ? static_cast<uint32_t>(edit.server_id)
                              : item.getServerId();
-  const float tile_pad = tile_sz >= 36.0f ? 4.0f : 3.0f;
+  const SlotChromeColors slot_colors = resolveSlotChromeColors();
+  const float tile_pad = (slot_colors.style == Core::SlotStyle::Sunken)
+                             ? 2.0f
+                             : (tile_sz >= 36.0f ? 4.0f : 3.0f);
   constexpr float kGap = 4.0f;
   const float start_x = ImGui::GetCursorPosX();
   const float avail_w = std::max(tile_sz, ImGui::GetContentRegionAvail().x);
@@ -157,21 +161,17 @@ void drawRotateVariantTiles(
     const bool selected = (active_sid == variant_id);
     const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
-    const ImU32 bg_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(SC::FieldTint(SC::INFO, 0.24f))
-        : ImGui::GetColorU32(hovered ? ImGuiCol_FrameBgHovered
-                                     : ImGuiCol_FrameBg);
-    const ImU32 border_col = selected
-        ? ImGui::ColorConvertFloat4ToU32(SC::INFO)
-        : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled : ImGuiCol_Border);
-    dl->AddRectFilled(t_min, t_max, bg_col, 3.0f);
-    dl->AddRect(t_min, t_max, border_col, 3.0f, 0, selected ? 2.0f : 1.0f);
+    drawSpriteSlotChrome(dl, t_min, t_max,
+                         {.selected = selected, .hovered = hovered},
+                         &slot_colors);
 
     const Domain::ItemType *var_type =
         ctx.client_data ? ctx.client_data->getItemTypeByServerId(variant_id)
                         : nullptr;
-    const ImVec2 icon_min(t_min.x + tile_pad, t_min.y + tile_pad);
-    const ImVec2 icon_max(t_max.x - tile_pad, t_max.y - tile_pad);
+    const ImVec2 icon_min(std::floor(t_min.x + tile_pad),
+                          std::floor(t_min.y + tile_pad));
+    const ImVec2 icon_max(std::floor(t_max.x - tile_pad),
+                          std::floor(t_max.y - tile_pad));
     bool drew_sprite = false;
     const auto indicator = Utils::resolveItemIndicator(
         var_type, ctx.client_data, ctx.technical_items);
@@ -225,14 +225,12 @@ void renderRotateVariantsSection(
   }
 
   if (ctx.compact_layout) {
-    ImGui::Spacing();
     renderLabeledRow("Rotate", label_w, [&]() {
       drawRotateVariantTiles(item, edit, caps, ctx, 32.0f, res);
     });
     return;
   }
 
-  ImGui::Separator();
   ImGui::TextColored(SC::HeaderText(), "Rotate to");
   drawRotateVariantTiles(item, edit, caps, ctx, 40.0f, res);
 }
@@ -241,7 +239,6 @@ void renderTierSection(
     Services::Properties::ItemPropertyEdit &edit,
     const Services::Properties::ItemPropertyCapabilities &caps,
     PropertyCommitMode commit_mode, float label_w, ItemSectionResult &res) {
-  ImGui::Separator();
   if (caps.classification > 0u) {
     Typography::ScopedFont small_font(Typography::Role::Small);
     const std::string cls =
@@ -265,7 +262,6 @@ void renderDoorSection(
   if (!caps.is_real_door) {
     return;
   }
-  ImGui::Separator();
   int32_t door_val = static_cast<int32_t>(edit.door_id);
   const char *tip = caps.door_id_editable
                         ? "House door identifier (0 = unset, 1-255)"
@@ -296,7 +292,6 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
     return;
   }
 
-  ImGui::Separator();
   ImGui::TextColored(SC::HeaderText(), "Teleport Destination");
 
   const TeleportDestStatus dest_status =
@@ -351,7 +346,6 @@ void renderPodiumSection(
     return;
   }
 
-  ImGui::Separator();
   ImGui::TextColored(SC::HeaderText(), "Podium Outfit");
   ImGui::Spacing();
 
@@ -438,32 +432,48 @@ ItemSectionResult renderItemPropertySections(
                       (ctx.initial_focus == ItemInitialFocus::UniqueId)}));
   });
 
+  const bool has_count_charges_fluid =
+      caps.isFluidOrSplash() || caps.has_charges || caps.is_stackable;
+  const bool has_rotate = caps.rotate_variants.size() > 1u;
+  const bool has_real_door = caps.is_door && caps.is_real_door;
+  const bool has_compact_container = caps.is_container && ctx.compact_layout;
+
+  auto beginSection = []() { ImGui::Separator(); };
+
   // 2. Count / Charges / Fluid (omitted when none apply)
-  renderCountChargesOrFluidSection(edit, caps, commit_mode, ctx, label_w, res);
+  if (has_count_charges_fluid) {
+    beginSection();
+    renderCountChargesOrFluidSection(edit, caps, commit_mode, ctx, label_w,
+                                     res);
+  }
 
   // 2b. Rotate-to orientation visual picker
-  if (caps.rotate_variants.size() > 1u) {
+  if (has_rotate) {
+    beginSection();
     renderRotateVariantsSection(item, edit, caps, ctx, label_w, res);
   }
 
   // 3. Forge Classification + Tier (omitted cleanly when unsupported by OTBM/OTB)
   if (caps.supports_tier) {
+    beginSection();
     renderTierSection(edit, caps, commit_mode, label_w, res);
   }
 
-  // 4. Door ID
-  if (caps.is_door) {
+  // 4. Door ID (only real doors; Archways/Windows have is_real_door == false)
+  if (has_real_door) {
+    beginSection();
     renderDoorSection(edit, caps, commit_mode, ctx, label_w, res);
   }
 
   // 5. Teleport (compact X/Y/Z + Pick/Go To in docked inspector; full 15x11 preview in modal)
   if (caps.is_teleport) {
+    beginSection();
     renderTeleportSection(edit, commit_mode, ctx, label_w, res);
   }
 
   // 6. Depot Town
   if (caps.is_depot) {
-    ImGui::Separator();
+    beginSection();
     renderLabeledRow("Depot Town", label_w, [&]() {
       if (inputDepotTown("##DepotTown", edit.depot_id, ctx.map)) {
         res.changed = true;
@@ -474,9 +484,8 @@ ItemSectionResult renderItemPropertySections(
 
   // 7. Writable / Readable Text
   if (caps.shows_text_section) {
-    ImGui::Separator();
-    const bool is_last_section =
-        !caps.is_podium && !(caps.is_container && ctx.compact_layout);
+    beginSection();
+    const bool is_last_section = !caps.is_podium && !has_compact_container;
     const WritableTextResult txt_res = inputWritableText(
         edit.text,
         {.max_text_len = caps.max_text_len,
@@ -496,11 +505,13 @@ ItemSectionResult renderItemPropertySections(
 
   // 8. Podium (compact preview summary in docked inspector; 3-col picker in modal)
   if (caps.is_podium) {
+    beginSection();
     renderPodiumSection(edit, ctx, label_w, res);
   }
 
   // 9. Compact Container Thumbnail Strip + quick-add [+] (docked inspector only)
-  if (caps.is_container && ctx.compact_layout) {
+  if (has_compact_container) {
+    beginSection();
     renderCompactContainerSummary(item, caps, ctx, label_w, res);
   }
 

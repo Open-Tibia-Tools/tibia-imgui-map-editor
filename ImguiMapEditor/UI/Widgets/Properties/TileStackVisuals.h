@@ -1,5 +1,6 @@
 #pragma once
 
+#include "UI/Core/SlotChrome.h"
 #include "UI/Widgets/Properties/TileStackTypes.h"
 #include <imgui.h>
 #include <string>
@@ -28,6 +29,21 @@ resolveItemType(const Domain::Item &item,
                                            bool is_ground);
 
 [[nodiscard]] ImU32 scaleAlphaU32(ImVec4 color, float alpha_scale) noexcept;
+
+struct RowChromeParams {
+  bool is_selected = false;
+  bool is_hovered = false;
+  bool is_border = false;
+  bool is_dragging = false;
+};
+
+void drawRowChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
+                   const RowChromeParams &params,
+                   const SlotChromeColors *pre_resolved = nullptr);
+
+void drawRowWellChrome(ImDrawList *dl, ImVec2 icon_min, ImVec2 icon_max,
+                       float alpha_scale = 1.0f,
+                       const SlotChromeColors *pre_resolved = nullptr);
 
 void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
                      const Domain::ItemType *type, ImVec2 icon_min,

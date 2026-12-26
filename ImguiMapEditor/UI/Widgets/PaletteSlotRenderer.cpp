@@ -255,18 +255,6 @@ float paletteListRowHeight() {
   return std::max(kPaletteListRowMinHeight, std::ceil(ImGui::GetFrameHeight() + 8.0f));
 }
 
-void drawSunkenSlotChrome(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
-                          bool selected, bool hovered,
-                          const PaletteSlotColors &colors, float dividerY,
-                          float pulseAlpha) {
-  drawSpriteSlotChrome(dl, minPos, maxPos,
-                       {.selected = selected,
-                        .hovered = hovered,
-                        .divider_y = dividerY,
-                        .pulse_alpha = pulseAlpha},
-                       &colors);
-}
-
 void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                     const Utils::ResolvedBrushPreview &preview,
                     const PaletteSlotColors &colors) {

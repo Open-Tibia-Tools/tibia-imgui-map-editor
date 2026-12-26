@@ -6,6 +6,7 @@
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/ContainerEditSession.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -232,8 +233,8 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
 void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz,
                     const Domain::Item *slot_item, size_t used, uint16_t capacity,
                     const Domain::ItemDefinitionStore *store, const ContainerGridContext &ctx,
-                    const ContainerGridOptions &opts, bool &any_slot_hovered,
-                    ContainerGridAction &action) {
+                    const ContainerGridOptions &opts, const SlotChromeColors &slot_colors,
+                    bool &any_slot_hovered, ContainerGridAction &action) {
   const ImVec2 s_max(s_min.x + slot_sz, s_min.y + slot_sz);
   const Domain::ItemType *slot_type = slot_item ? resolveType(*slot_item, ctx) : nullptr;
   const bool is_child_cont =
@@ -249,15 +250,12 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
   const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
   any_slot_hovered |= hovered;
 
-  const ImVec4 base_bg = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
-  const ImVec4 slot_bg = is_active ? SemanticColors::FieldTint(SemanticColors::INFO, 0.28f)
-                                   : (hovered ? ImGui::GetStyleColorVec4(ImGuiCol_HeaderHovered)
-                                              : (slot_item ? base_bg
-                                                           : ImVec4(base_bg.x, base_bg.y, base_bg.z, base_bg.w * 0.55f)));
-  const ImU32 border = is_active ? ImGui::ColorConvertFloat4ToU32(SemanticColors::InfoText())
-                                 : ImGui::GetColorU32(ImGuiCol_Border);
-  dl->AddRectFilled(s_min, s_max, ImGui::ColorConvertFloat4ToU32(slot_bg), 2.0f);
-  dl->AddRect(s_min, s_max, border, 2.0f, is_active ? 2.0f : 1.0f);
+  drawSpriteSlotChrome(dl, s_min, s_max,
+                       {.selected = is_active,
+                        .hovered = hovered,
+                        .rounding = opts.use_large_icons ? 3.0f : 2.0f,
+                        .empty = (slot_item == nullptr)},
+                       &slot_colors);
 
   if (slot_item) {
     drawItemIconInRect(dl, *slot_item, slot_type, ImVec2(s_min.x + kSlotPad, s_min.y + kSlotPad),
@@ -383,6 +381,7 @@ ContainerGridAction renderContainerGrid(const Domain::Item &container,
   dl->AddRectFilled(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_ChildBg), 3.0f, round_flags);
   dl->AddRect(grid_min, grid_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f, 1.0f, round_flags);
 
+  const SlotChromeColors slot_colors = resolveSlotChromeColors();
   bool any_slot_hovered = false;
   ImGui::BeginGroup();
   if (total_slots == 0u) {
@@ -395,7 +394,7 @@ ContainerGridAction renderContainerGrid(const Domain::Item &container,
           grid_min.x + kGridPad + static_cast<float>(i % static_cast<size_t>(cols)) * (slot_sz + kSlotSpacing),
           grid_min.y + kGridPad + static_cast<float>(i / static_cast<size_t>(cols)) * (slot_sz + kSlotSpacing));
       const Domain::Item *slot_item = (i < used) ? children[i].get() : nullptr;
-      renderSlotCell(dl, i, s_min, slot_sz, slot_item, used, capacity, store, ctx, opts, any_slot_hovered, action);
+      renderSlotCell(dl, i, s_min, slot_sz, slot_item, used, capacity, store, ctx, opts, slot_colors, any_slot_hovered, action);
     }
   }
   ImGui::SetCursorScreenPos(ImVec2(grid_min.x, grid_max.y));

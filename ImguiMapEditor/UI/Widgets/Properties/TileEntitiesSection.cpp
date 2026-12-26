@@ -8,11 +8,13 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/PreviewUtils.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/Properties/TileStackContextMenu.h"
+#include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
 #include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
@@ -30,6 +32,25 @@ namespace {
 namespace SC = SemanticColors;
 
 constexpr float kEmptyChildH = 34.0f;
+constexpr float kWellInset = 2.0f;
+
+[[nodiscard]] float resolveIconLeftOffset(
+    const TileStackViewOptions &opts) noexcept {
+  return opts.always_show_entities_section
+             ? 4.0f
+             : (TileStackVisuals::kGripColWidth + 2.0f);
+}
+
+[[nodiscard]] bool transparentSelectable(const char *id, bool selected,
+                                         ImGuiSelectableFlags flags,
+                                         ImVec2 size) {
+  ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(0, 0, 0, 0));
+  const bool clicked = ImGui::Selectable(id, selected, flags, size);
+  ImGui::PopStyleColor(3);
+  return clicked;
+}
 
 struct CollectedMarkers {
   const Domain::Creature *creature = nullptr;
@@ -64,12 +85,6 @@ struct CollectedMarkers {
   return out;
 }
 
-void drawIconFrame(ImDrawList *dl, ImVec2 icon_min, ImVec2 icon_max,
-                   ImU32 fill_col) {
-  dl->AddRectFilled(icon_min, icon_max, fill_col, 2.0f);
-  dl->AddRect(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
-}
-
 void drawCenteredGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,
                        const char *glyph, ImU32 color) {
   const ImVec2 sz = ImGui::CalcTextSize(glyph);
@@ -79,17 +94,10 @@ void drawCenteredGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,
       color, glyph);
 }
 
-void drawSelectedOutline(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max) {
-  ImVec4 border = SC::INFO;
-  border.w = SC::IsLightTheme() ? 0.72f : 0.85f;
-  dl->AddRect(ImVec2(row_min.x + 0.5f, row_min.y + 0.5f),
-              ImVec2(row_max.x - 0.5f, row_max.y - 0.5f),
-              ImGui::ColorConvertFloat4ToU32(border), 3.0f, 0, 1.0f);
-}
-
 void renderCreatureRow(const Domain::Creature &creature,
                        const TileStackRenderContext &ctx,
                        const TileStackViewOptions &opts,
+                       const SlotChromeColors &slot_colors,
                        TileStackAction &action) {
   ImGui::PushID("BFEntityCreature");
   const ImVec2 row_min = ImGui::GetCursorScreenPos();
@@ -102,9 +110,9 @@ void renderCreatureRow(const Domain::Creature &creature,
           Services::Properties::PropertyTargetKind::Creature &&
       ctx.selected_target.instance_id == creature.getInstanceId();
 
-  if (ImGui::Selectable("##CreatureRowSel", is_selected,
-                        ImGuiSelectableFlags_AllowDoubleClick,
-                        ImVec2(avail_w, kEntityRowH))) {
+  if (transparentSelectable("##CreatureRowSel", is_selected,
+                            ImGuiSelectableFlags_AllowDoubleClick,
+                            ImVec2(avail_w, kEntityRowH))) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       action = TileStackAction{
           .kind = TileStackActionKind::OpenCreatureProperties,
@@ -138,16 +146,17 @@ void renderCreatureRow(const Domain::Creature &creature,
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
-  if (is_selected) {
-    drawSelectedOutline(dl, row_min, row_max);
-  }
+  TileStackVisuals::drawRowChrome(
+      dl, row_min, row_max,
+      {.is_selected = is_selected, .is_hovered = is_hovered}, &slot_colors);
 
-  const float left_x = opts.always_show_entities_section ? 4.0f : 20.0f;
+  const float left_x = resolveIconLeftOffset(opts);
   const float icon_y =
       std::floor(row_min.y + (kEntityRowH - kEntityIconSz) * 0.5f);
   const ImVec2 icon_min(row_min.x + left_x, icon_y);
   const ImVec2 icon_max(icon_min.x + kEntityIconSz, icon_min.y + kEntityIconSz);
-  drawIconFrame(dl, icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_FrameBg));
+  TileStackVisuals::drawRowWellChrome(dl, icon_min, icon_max, 1.0f,
+                                      &slot_colors);
 
   bool drew_sprite = false;
   if (ctx.client_data && ctx.sprite_manager) {
@@ -160,8 +169,8 @@ void renderCreatureRow(const Domain::Creature &creature,
                                                           creature.direction);
         tex && tex->isValid()) {
       const Utils::FittedRect fit = Utils::FitSpriteInSlot(
-          ImVec2(icon_min.x + 2.0f, icon_min.y + 2.0f),
-          ImVec2(icon_max.x - 2.0f, icon_max.y - 2.0f),
+          ImVec2(icon_min.x + kWellInset, icon_min.y + kWellInset),
+          ImVec2(icon_max.x - kWellInset, icon_max.y - kWellInset),
           static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
           static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
       dl->AddImage(static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
@@ -203,6 +212,7 @@ void renderCreatureRow(const Domain::Creature &creature,
 void renderSpawnRow(const Domain::Spawn &spawn,
                     const TileStackRenderContext &ctx,
                     const TileStackViewOptions &opts,
+                    const SlotChromeColors &slot_colors,
                     TileStackAction &action) {
   ImGui::PushID("BFEntitySpawn");
   const ImVec2 row_min = ImGui::GetCursorScreenPos();
@@ -215,9 +225,9 @@ void renderSpawnRow(const Domain::Spawn &spawn,
           Services::Properties::PropertyTargetKind::Spawn &&
       ctx.selected_target.instance_id == spawn.getInstanceId();
 
-  if (ImGui::Selectable("##SpawnRowSel", is_selected,
-                        ImGuiSelectableFlags_AllowDoubleClick,
-                        ImVec2(avail_w, kEntityRowH))) {
+  if (transparentSelectable("##SpawnRowSel", is_selected,
+                            ImGuiSelectableFlags_AllowDoubleClick,
+                            ImVec2(avail_w, kEntityRowH))) {
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       action = TileStackAction{
           .kind = TileStackActionKind::OpenSpawnProperties,
@@ -251,16 +261,21 @@ void renderSpawnRow(const Domain::Spawn &spawn,
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
-  if (is_selected) {
-    drawSelectedOutline(dl, row_min, row_max);
-  }
+  TileStackVisuals::drawRowChrome(
+      dl, row_min, row_max,
+      {.is_selected = is_selected, .is_hovered = is_hovered}, &slot_colors);
 
-  const float left_x = opts.always_show_entities_section ? 4.0f : 20.0f;
+  const float left_x = resolveIconLeftOffset(opts);
   const float icon_y =
       std::floor(row_min.y + (kEntityRowH - kEntityIconSz) * 0.5f);
   const ImVec2 icon_min(row_min.x + left_x, icon_y);
   const ImVec2 icon_max(icon_min.x + kEntityIconSz, icon_min.y + kEntityIconSz);
-  UI::drawTileIndicator(dl, Core::TileIndicatorType::Spawn, icon_min, icon_max);
+  TileStackVisuals::drawRowWellChrome(dl, icon_min, icon_max, 1.0f,
+                                      &slot_colors);
+  UI::drawTileIndicator(
+      dl, Core::TileIndicatorType::Spawn,
+      ImVec2(icon_min.x + kWellInset, icon_min.y + kWellInset),
+      ImVec2(icon_max.x - kWellInset, icon_max.y - kWellInset));
 
   const float text_x = icon_max.x + 8.0f;
   {
@@ -292,19 +307,20 @@ void renderSpawnRow(const Domain::Spawn &spawn,
 }
 
 void renderMarkerRow(Core::TileIndicatorType indicator,
-                     const std::string &label, const std::string &inline_title,
-                     const std::string &sublabel, const std::string &tooltip,
+                     const std::string &title, const std::string &sublabel,
+                     const std::string &tooltip,
                      const char *name_toast_subject,
                      const std::string &copy_name,
                      const Domain::Position &tile_pos,
                      const TileStackViewOptions &opts,
+                     const SlotChromeColors &slot_colors,
                      TileStackAction &action) {
   const ImVec2 row_min = ImGui::GetCursorScreenPos();
   const float avail_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const ImVec2 row_max(row_min.x + avail_w, row_min.y + kMarkerRowH);
 
-  (void)ImGui::Selectable("##MarkerRowSel", false, ImGuiSelectableFlags_None,
-                          ImVec2(avail_w, kMarkerRowH));
+  (void)transparentSelectable("##MarkerRowSel", false, ImGuiSelectableFlags_None,
+                              ImVec2(avail_w, kMarkerRowH));
   const bool is_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
   TileStackContextMenu::renderMarkerContextMenu(name_toast_subject, copy_name,
                                                 tile_pos, action);
@@ -316,28 +332,33 @@ void renderMarkerRow(Core::TileIndicatorType indicator,
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
   dl->PushClipRect(row_min, row_max, true);
+  TileStackVisuals::drawRowChrome(
+      dl, row_min, row_max, {.is_selected = false, .is_hovered = is_hovered},
+      &slot_colors);
 
-  const float left_x = opts.always_show_entities_section ? 5.0f : 21.0f;
+  const float left_x = resolveIconLeftOffset(opts);
   const float icon_y =
       std::floor(row_min.y + (kMarkerRowH - kMarkerIconSz) * 0.5f);
   const ImVec2 icon_min(row_min.x + left_x, icon_y);
   const ImVec2 icon_max(icon_min.x + kMarkerIconSz, icon_min.y + kMarkerIconSz);
-  UI::drawTileIndicator(dl, indicator, icon_min, icon_max);
+  TileStackVisuals::drawRowWellChrome(dl, icon_min, icon_max, 1.0f,
+                                      &slot_colors);
+  UI::drawTileIndicator(
+      dl, indicator, ImVec2(icon_min.x + kWellInset, icon_min.y + kWellInset),
+      ImVec2(icon_max.x - kWellInset, icon_max.y - kWellInset));
 
   const float text_x = icon_max.x + 8.0f;
-  if (opts.always_show_entities_section) {
-    const float text_y = std::floor(
-        row_min.y + (kMarkerRowH - ImGui::GetTextLineHeight()) * 0.5f);
-    dl->AddText(ImVec2(text_x, text_y),
-                ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
-                label.c_str());
-  } else {
-    dl->AddText(ImVec2(text_x, std::floor(row_min.y + 2.0f)),
-                ImGui::ColorConvertFloat4ToU32(SC::TextPrimary()),
-                inline_title.empty() ? label.c_str() : inline_title.c_str());
+  {
+    Typography::ScopedFont bold_f(Typography::Role::Body,
+                                  Typography::Weight::Bold);
+    dl->AddText(ImVec2(text_x, std::floor(row_min.y + 3.0f)),
+                ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
+                title.c_str());
+  }
+  {
     Typography::ScopedFont small_f(Typography::Role::Small);
     const float sub_y =
-        std::floor(row_max.y - ImGui::GetTextLineHeight() - 2.0f);
+        std::floor(row_max.y - ImGui::GetTextLineHeight() - 3.0f);
     dl->AddText(ImVec2(text_x, sub_y),
                 ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
                 sublabel.c_str());
@@ -349,37 +370,34 @@ void renderMarkerRowsList(const CollectedMarkers &markers,
                           const TileStackRenderContext &ctx,
                           const TileStackViewOptions &opts,
                           TileStackAction &action) {
+  const SlotChromeColors slot_colors = resolveSlotChromeColors();
   if (markers.creature) {
-    renderCreatureRow(*markers.creature, ctx, opts, action);
+    renderCreatureRow(*markers.creature, ctx, opts, slot_colors, action);
   }
   if (markers.spawn) {
-    renderSpawnRow(*markers.spawn, ctx, opts, action);
+    renderSpawnRow(*markers.spawn, ctx, opts, slot_colors, action);
   }
   for (size_t i = 0; i < markers.waypoints.size(); ++i) {
     const auto *wp = markers.waypoints[i];
     ImGui::PushID(static_cast<int>(i));
-    const std::string label = std::format("Waypoint: {}", wp->name);
     const std::string tip = std::format(
         "Waypoint '{}' at ({}, {}, {}) (Right-click to copy)", wp->name,
         wp->position.x, wp->position.y, wp->position.z);
-    renderMarkerRow(Core::TileIndicatorType::Waypoint, label, wp->name,
-                    "Waypoint", tip, "Waypoint", wp->name, ctx.tile_pos, opts,
+    renderMarkerRow(Core::TileIndicatorType::Waypoint, wp->name, "Waypoint",
+                    tip, "Waypoint", wp->name, ctx.tile_pos, opts, slot_colors,
                     action);
     ImGui::PopID();
   }
   for (size_t i = 0; i < markers.towns.size(); ++i) {
     const auto *town = markers.towns[i];
     ImGui::PushID(static_cast<int>(10000u + i));
-    const std::string label =
-        std::format("Town Temple: {} (#{})", town->name, town->id);
-    const std::string inline_title =
-        std::format("{} (#{})", town->name, town->id);
+    const std::string title = std::format("{} (#{})", town->name, town->id);
     const std::string tip = std::format(
         "Town '{}' (#{}) temple at ({}, {}, {}) (Right-click to copy)",
         town->name, town->id, town->temple_position.x, town->temple_position.y,
         town->temple_position.z);
-    renderMarkerRow(Core::TileIndicatorType::TownTemple, label, inline_title,
-                    "Town Temple", tip, "Town", town->name, ctx.tile_pos, opts,
+    renderMarkerRow(Core::TileIndicatorType::TownTemple, title, "Town Temple",
+                    tip, "Town", town->name, ctx.tile_pos, opts, slot_colors,
                     action);
     ImGui::PopID();
   }

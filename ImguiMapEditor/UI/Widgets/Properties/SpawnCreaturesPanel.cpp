@@ -9,6 +9,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/Properties/TileStackBrushResolver.h"
@@ -160,15 +161,15 @@ void renderCreatureRowContextMenu(
 void drawCreatureRowThumbnail(
     ImDrawList *dl, const Services::Properties::SpawnCreatureTimeEntry &entry,
     ImVec2 icon_min, ImVec2 icon_max, const PropertyHeaderContext &hdr_ctx,
-    const SpawnCreaturesPanelContext &ctx) {
+    const SpawnCreaturesPanelContext &ctx,
+    const SlotChromeColors &slot_colors) {
   namespace SC = SemanticColors;
   const float alpha = entry.marked_for_delete ? 0.40f : 1.0f;
   const ImU32 tint =
       IM_COL32(255, 255, 255, static_cast<int>(std::lround(alpha * 255.0f)));
 
-  dl->AddRectFilled(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                    2.0f);
-  dl->AddRect(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+  drawSpriteSlotChrome(dl, icon_min, icon_max,
+                       {.rounding = 2.0f, .alpha_scale = alpha}, &slot_colors);
 
   bool drew_sprite = false;
   if (ctx.client_data && ctx.sprite_manager) {
@@ -339,6 +340,7 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
       };
       constexpr float kRowH = 36.0f;
       constexpr float kIconSz = 24.0f;
+      const SlotChromeColors slot_colors = resolveSlotChromeColors();
       const float frame_h = ImGui::GetFrameHeight();
       const float suffix_w = ImGui::CalcTextSize("s").x + 4.0f;
 
@@ -395,7 +397,8 @@ SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
         const float icon_y = std::floor(row_min.y + (kRowH - kIconSz) * 0.5f);
         const ImVec2 icon_min(row_min.x + 6.0f, icon_y);
         const ImVec2 icon_max(icon_min.x + kIconSz, icon_min.y + kIconSz);
-        drawCreatureRowThumbnail(dl, entry, icon_min, icon_max, hdr_ctx, ctx);
+        drawCreatureRowThumbnail(dl, entry, icon_min, icon_max, hdr_ctx, ctx,
+                                 slot_colors);
 
         const float text_x = icon_max.x + 7.0f;
         const char *display_name =

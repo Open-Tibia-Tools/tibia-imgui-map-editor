@@ -374,16 +374,6 @@ void testDrawSpriteSlotChromeThemesAndContainment() {
         sunken_div_vtx = dl->VtxBuffer.Size - beforeDiv;
       }
 
-      // Legacy drawSunkenSlotChrome forwards to active SlotStyle
-      {
-        ScopedSlotStyle guard(SlotStyle::Rounded);
-        const PaletteSlotColors palColors = resolvePaletteSlotColors();
-        const int before = dl->VtxBuffer.Size;
-        drawSunkenSlotChrome(dl, slot_min, slot_max, false, false, palColors);
-        require(dl->VtxBuffer.Size - before == rounded_normal_vtx,
-                "drawSunkenSlotChrome must forward to active Rounded chrome");
-      }
-
       ImGui::End();
     });
 

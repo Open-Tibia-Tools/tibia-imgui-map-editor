@@ -340,16 +340,15 @@ void TileStackView::renderRow(
   const ImVec2 row_max(row_min.x + avail_w, row_min.y + Visuals::kRowHeight);
   ImDrawList *dl = ImGui::GetWindowDrawList();
 
-  if (row.is_border) {
-    const ImVec4 tint =
-        SC::FieldTint(SC::WARNING, SC::IsLightTheme() ? 0.13f : 0.11f);
-    dl->AddRectFilled(row_min, row_max, ImGui::ColorConvertFloat4ToU32(tint),
-                      2.0f);
-  }
-
-  if (ImGui::Selectable("##RowSel", is_selected && !is_dragging_this,
-                        ImGuiSelectableFlags_AllowDoubleClick,
-                        ImVec2(avail_w, Visuals::kRowHeight))) {
+  ImGui::PushStyleColor(ImGuiCol_Header, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, IM_COL32(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, IM_COL32(0, 0, 0, 0));
+  const bool row_clicked = ImGui::Selectable(
+      "##RowSel", is_selected && !is_dragging_this,
+      ImGuiSelectableFlags_AllowDoubleClick,
+      ImVec2(avail_w, Visuals::kRowHeight));
+  ImGui::PopStyleColor(3);
+  if (row_clicked) {
     selected_instance_id_ = row.instance_id;
     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
       action = makeRowAction(TileStackActionKind::OpenProperties, item,
@@ -367,6 +366,15 @@ void TileStackView::renderRow(
                              row.stack_index, row.is_ground);
     }
   }
+
+  Visuals::drawRowChrome(
+      dl, row_min, row_max,
+      Visuals::RowChromeParams{
+          .is_selected = is_selected && !is_dragging_this,
+          .is_hovered = is_hovered,
+          .is_border = row.is_border,
+          .is_dragging = is_dragging_this,
+      });
 
   float lift_y = 0.0f;
   if (is_movable && !is_dragging_this && ImGui::IsItemActive() &&

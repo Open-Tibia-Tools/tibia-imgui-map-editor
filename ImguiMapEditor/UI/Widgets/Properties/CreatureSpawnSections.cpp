@@ -5,10 +5,10 @@
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
 #include "Rendering/Core/Texture.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/PreviewUtils.h"
-#include "UI/Widgets/PaletteSlotRenderer.h"
 #include "UI/Widgets/Properties/PropertyFormWidgets.h"
 #include "UI/Widgets/Properties/PropertyHeaderWidget.h"
 #include "UI/Widgets/TileIndicatorPainter.h"
@@ -49,9 +49,7 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   ImGui::Dummy(ImVec2(kBoxSz, kBoxSz));
 
   ImDrawList *dl = ImGui::GetWindowDrawList();
-  dl->AddRectFilled(box_min, box_max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                    3.0f);
-  dl->AddRect(box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f);
+  drawSpriteSlotChrome(dl, box_min, box_max);
   drawTileIndicator(dl, Core::TileIndicatorType::Spawn,
                     ImVec2(box_min.x + kInset, box_min.y + kInset),
                     ImVec2(box_max.x - kInset, box_max.y - kInset));
@@ -80,24 +78,30 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
   direction = std::clamp<int32_t>(direction, 0, 3);
 
   constexpr float kGap = 4.0f;
-  constexpr float kMinTileSz = 32.0f;
-  const float preferred_sz = compact ? 40.0f : 44.0f;
-  const float avail_w = std::max(72.0f, ImGui::GetContentRegionAvail().x);
-  const bool two_by_two = (avail_w < kMinTileSz * 4.0f + kGap * 3.0f);
-  const float tile_sz = two_by_two
-      ? std::clamp(std::floor((avail_w - kGap) * 0.5f), kMinTileSz, preferred_sz)
-      : std::min(preferred_sz, std::floor((avail_w - kGap * 3.0f) * 0.25f));
-  const float inset = UI::kPaletteSlotIconInset;
-  const UI::PaletteSlotColors slot_colors = UI::resolvePaletteSlotColors();
+  const float tile_sz = compact ? 32.0f : 40.0f;
+  const SlotChromeColors slot_colors = resolveSlotChromeColors();
+  const float inset = (slot_colors.style == Core::SlotStyle::Sunken)
+                          ? 2.0f
+                          : (tile_sz >= 36.0f ? 4.0f : 3.0f);
+  const float start_x = ImGui::GetCursorPosX();
+  const float avail_w = std::max(tile_sz, ImGui::GetContentRegionAvail().x);
+  const int max_per_row = std::max(
+      1, static_cast<int>(std::floor((avail_w + kGap) / (tile_sz + kGap))));
+  const int per_row = (max_per_row < 4 && max_per_row >= 2)
+                          ? 2
+                          : std::min(4, max_per_row);
   ImDrawList *dl = ImGui::GetWindowDrawList();
 
   ImGui::PushID("CreatureDirTiles");
+  int col = 0;
   for (int d = 0; d < 4; ++d) {
-    ImGui::PushID(d);
-    if (two_by_two ? ((d % 2) != 0) : (d > 0)) {
+    if (col > 0) {
       ImGui::SameLine(0.0f, kGap);
+    } else if (d > 0) {
+      ImGui::SetCursorPosX(start_x);
     }
 
+    ImGui::PushID(d);
     const bool selected = (direction == d);
     const ImVec2 t_min = ImGui::GetCursorScreenPos();
     const ImVec2 t_max(t_min.x + tile_sz, t_min.y + tile_sz);
@@ -110,7 +114,9 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
     const bool hovered =
         ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
 
-    UI::drawSunkenSlotChrome(dl, t_min, t_max, selected, hovered, slot_colors);
+    drawSpriteSlotChrome(dl, t_min, t_max,
+                         {.selected = selected, .hovered = hovered},
+                         &slot_colors);
 
     const ImVec2 spr_min(std::floor(t_min.x + inset),
                          std::floor(t_min.y + inset));
@@ -139,6 +145,10 @@ void renderSpawnHeader(const Domain::Spawn &spawn) {
 
     setPropertyTooltipOnHover(kDirectionLabels[static_cast<size_t>(d)]);
     ImGui::PopID();
+
+    if (++col >= per_row) {
+      col = 0;
+    }
   }
   ImGui::PopID();
   return changed;
@@ -217,12 +227,19 @@ EntitySectionResult renderCreaturePropertySection(
     ImGui::Spacing();
   }
 
-  const float label_w = ctx.compact_layout ? 86.0f : 118.0f;
+  const char *time_label =
+      ctx.compact_layout ? "Respawn (s)" : "Spawn Time (s)";
+  const float base_label_w = ctx.compact_layout ? 82.0f : 98.0f;
+  const float max_label_w =
+      std::max(ImGui::CalcTextSize(time_label).x,
+               ImGui::CalcTextSize("Direction").x);
+  const float label_w =
+      std::max(base_label_w,
+               std::ceil(max_label_w + ImGui::GetStyle().ItemSpacing.x));
   const std::string time_tip = std::format("Respawn time in seconds ({}-{})",
                                            Config::Spawn::MIN_SPAWN_TIME,
                                            Config::Spawn::MAX_SPAWN_TIME);
-  renderLabeledRow(ctx.compact_layout ? "Respawn (s)" : "Spawn Time (s)",
-                   label_w, [&]() {
+  renderLabeledRow(time_label, label_w, [&]() {
     const auto field = inputIntRange(
         "##SpawnTime", edit.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
         Config::Spawn::MAX_SPAWN_TIME, commit_mode,
@@ -234,13 +251,14 @@ EntitySectionResult renderCreaturePropertySection(
     res.committed |= field.committed;
   });
 
-  ImGui::Spacing();
-  ImGui::TextColored(SemanticColors::HeaderText(), "Direction");
-  if (renderCreatureDirectionTiles(creature, edit.direction, hdr_ctx,
-                                   ctx.compact_layout)) {
-    res.changed = true;
-    res.committed = true;
-  }
+  ImGui::Separator();
+  renderLabeledRow("Direction", label_w, [&]() {
+    if (renderCreatureDirectionTiles(creature, edit.direction, hdr_ctx,
+                                     ctx.compact_layout)) {
+      res.changed = true;
+      res.committed = true;
+    }
+  });
 
   ImGui::PopID();
   return res;

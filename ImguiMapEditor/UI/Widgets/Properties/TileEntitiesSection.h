@@ -5,9 +5,9 @@
 namespace MapEditor::UI::Properties::TileEntitiesSection {
 
 inline constexpr float kEntityRowH = 38.0f;
-inline constexpr float kEntityIconSz = 30.0f;
-inline constexpr float kMarkerRowH = 34.0f;
-inline constexpr float kMarkerIconSz = 28.0f;
+inline constexpr float kEntityIconSz = 32.0f;
+inline constexpr float kMarkerRowH = 38.0f;
+inline constexpr float kMarkerIconSz = 32.0f;
 
 [[nodiscard]] bool hasAny(const TileStackRenderContext &ctx) noexcept;
 

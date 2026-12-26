@@ -10,6 +10,7 @@
 #include "Services/AppSettings.h"
 #include "Services/ClientDataService.h"
 #include "Services/Properties/ContainerEditSession.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Widgets/Outfit/OutfitPaletteRenderer.h"
@@ -175,7 +176,6 @@ void renderCompactTeleportDestination(
 void renderCompactPodiumSummary(
     const Services::Properties::ItemPropertyEdit &edit,
     const ItemSectionContext &ctx, float label_w) {
-  ImGui::Separator();
   const Domain::PodiumData data = edit.podium.value_or(Domain::PodiumData{});
   const bool has_outfit =
       edit.podium.has_value() &&
@@ -213,7 +213,6 @@ void renderCompactPodiumSummary(
     }
     OutfitWidgets::drawFittedTexture(dl, tex, box_min, box_max, 3.0f,
                                      has_outfit ? "No Preview" : "Empty");
-    dl->AddRect(box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
 
     ImGui::SameLine(0.0f, 8.0f);
     ImGui::BeginGroup();
@@ -240,7 +239,6 @@ void renderCompactContainerSummary(
     const Domain::Item &item,
     const Services::Properties::ItemPropertyCapabilities &caps,
     const ItemSectionContext &ctx, float label_w, ItemSectionResult &res) {
-  ImGui::Separator();
   const auto &children = item.getContainerItems();
   const Domain::ItemDefinitionStore *store =
       ctx.client_data ? &ctx.client_data->getItemDefinitionStore() : nullptr;
@@ -302,6 +300,8 @@ void renderCompactContainerSummary(
     }
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
+    const SlotChromeColors slot_colors = resolveSlotChromeColors();
+    const ImU32 info_u32 = ImGui::ColorConvertFloat4ToU32(SC::INFO);
     size_t rendered_thumbs = 0u;
     if (show_count > 0u) {
       ImGui::PushID("CompactContainerThumbs");
@@ -322,18 +322,15 @@ void renderCompactContainerSummary(
         const Domain::ItemType *ctype =
             TileStackVisuals::resolveItemType(*child, icon_ctx);
 
-        const ImU32 bg_col = ImGui::GetColorU32(
-            hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
-        const ImU32 border_col = child->isContainer()
-            ? ImGui::ColorConvertFloat4ToU32(SC::INFO)
-            : ImGui::GetColorU32(hovered ? ImGuiCol_TextDisabled
-                                         : ImGuiCol_Border);
-        dl->AddRectFilled(t_min, t_max, bg_col, 3.0f);
+        drawSpriteSlotChrome(
+            dl, t_min, t_max,
+            {.hovered = hovered,
+             .accent_border = child->isContainer() ? info_u32 : 0u,
+             .accent_thickness = 1.5f},
+            &slot_colors);
         TileStackVisuals::drawItemRowIcon(
             dl, *child, ctype, ImVec2(t_min.x + 2.0f, t_min.y + 2.0f), icon_ctx,
             1.0f, kThumbSz - 4.0f, false);
-        dl->AddRect(t_min, t_max, border_col, 3.0f, 0,
-                    (hovered || child->isContainer()) ? 1.5f : 1.0f);
 
         const std::string cname =
             TileStackVisuals::formatItemName(*child, ctype);
@@ -348,7 +345,7 @@ void renderCompactContainerSummary(
       ImGui::PopID();
     }
 
-    // Crisp 28x28 tileset-style square [+] quick-add slot button
+    // Crisp 28x28 SlotStyle-aware [+] quick-add slot button
     const bool is_full =
         (cap == 0u || children.size() >= static_cast<size_t>(cap));
     const bool can_add = !is_full && ctx.can_add_container_item;
@@ -364,20 +361,15 @@ void renderCompactContainerSummary(
     const bool add_active = ImGui::IsItemActive();
     if (!can_add) ImGui::EndDisabled();
 
-    const ImVec4 base_bg = ImGui::GetStyleColorVec4(
-        !can_add ? ImGuiCol_FrameBg
-                 : (add_active ? ImGuiCol_FrameBgActive
-                               : (add_hovered ? ImGuiCol_FrameBgHovered
-                                              : ImGuiCol_FrameBg)));
-    const ImU32 add_bg = ImGui::ColorConvertFloat4ToU32(
-        can_add ? base_bg
-                : ImVec4(base_bg.x, base_bg.y, base_bg.z, base_bg.w * 0.55f));
-    const ImU32 add_border = can_add && (add_hovered || add_active)
-        ? ImGui::ColorConvertFloat4ToU32(SC::INFO)
-        : ImGui::GetColorU32(ImGuiCol_Border);
-    dl->AddRectFilled(a_min, a_max, add_bg, 3.0f);
-    dl->AddRect(a_min, a_max, add_border, 3.0f, 0,
-                (can_add && (add_hovered || add_active)) ? 1.5f : 1.0f);
+    const ImU32 add_accent =
+        (can_add && (add_hovered || add_active)) ? info_u32 : 0u;
+    drawSpriteSlotChrome(dl, a_min, a_max,
+                         {.hovered = can_add && add_hovered,
+                          .disabled = !can_add,
+                          .pressed = can_add && add_active,
+                          .accent_border = add_accent,
+                          .accent_thickness = 1.5f},
+                         &slot_colors);
 
     const ImVec2 plus_sz = ImGui::CalcTextSize(ICON_FA_PLUS);
     const ImVec4 plus_col = !can_add

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <string_view>
 
 namespace MapEditor::UI::BrowseTile::FrameChrome {
 
@@ -233,10 +234,19 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
 
   const float btn_h = std::max(22.0f, height - 8.0f);
   const float btn_y = std::floor(hdr_min.y + (height - btn_h) * 0.5f);
-  const std::string cta_label = std::format(
-      ICON_FA_UP_RIGHT_FROM_SQUARE " {}",
-      state.cta_label ? state.cta_label : "Properties");
-  const float full_btn_w = ImGui::CalcTextSize(cta_label.c_str()).x + 16.0f;
+  constexpr const char *kDefaultCta =
+      ICON_FA_UP_RIGHT_FROM_SQUARE " Properties";
+  const bool use_default_cta =
+      (state.cta_label == nullptr ||
+       std::string_view(state.cta_label) == "Properties");
+  std::string custom_cta;
+  const char *cta_cstr = kDefaultCta;
+  if (!use_default_cta) {
+    custom_cta =
+        std::format(ICON_FA_UP_RIGHT_FROM_SQUARE " {}", state.cta_label);
+    cta_cstr = custom_cta.c_str();
+  }
+  const float full_btn_w = ImGui::CalcTextSize(cta_cstr).x + 16.0f;
   const bool compact_icon_only = (width - full_btn_w - kBarPadX * 2.0f < 84.0f);
   const float btn_w = compact_icon_only ? btn_h : full_btn_w;
   const float btn_x =
@@ -303,15 +313,16 @@ bool renderInspectorHeader(const ChromeRenderContext &ctx,
   }
   dl->PopClipRect();
 
+  const char *cta_tip = state.can_open_properties
+                            ? "Open full Properties window"
+                            : "Select an entity to open Properties";
   ImGui::SetCursorScreenPos(ImVec2(btn_x, btn_y));
   if (compact_icon_only) {
     return Utils::RenderSquareIconButton(
-        "BTInspectorCta", ICON_FA_UP_RIGHT_FROM_SQUARE,
-        "Open full floating Properties window", false,
+        "BTInspectorCta", ICON_FA_UP_RIGHT_FROM_SQUARE, cta_tip, false,
         !state.can_open_properties, SC::INFO, btn_h);
   }
-  return drawCompactActionButton("BTInspectorCta", cta_label.c_str(),
-                                 "Open full floating Properties window", btn_h,
+  return drawCompactActionButton("BTInspectorCta", cta_cstr, cta_tip, btn_h,
                                  !state.can_open_properties);
 }
 

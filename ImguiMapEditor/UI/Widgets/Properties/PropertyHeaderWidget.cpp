@@ -6,6 +6,7 @@
 #include "Rendering/Core/Texture.h"
 #include "Rendering/Sprites/SpriteManager.h"
 #include "Services/ClientDataService.h"
+#include "UI/Core/SlotChrome.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/BrushIndicatorResolver.h"
@@ -29,9 +30,7 @@ constexpr float kHeaderIconSize = 36.0f;
 constexpr float kHeaderIconPad = 2.0f;
 
 void drawHeaderBoxChrome(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max) {
-  dl->AddRectFilled(box_min, box_max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                    3.0f);
-  dl->AddRect(box_min, box_max, ImGui::GetColorU32(ImGuiCol_Border), 3.0f);
+  drawSpriteSlotChrome(dl, box_min, box_max);
 }
 
 void drawCenteredFallbackGlyph(ImDrawList *dl, ImVec2 box_min, ImVec2 box_max,

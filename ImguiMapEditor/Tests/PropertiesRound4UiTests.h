@@ -117,22 +117,27 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     });
 
     const float fh_sp = ImGui::GetFrameHeightWithSpacing();
-    const float line_sp = ImGui::GetTextLineHeightWithSpacing();
     const float sp_y = ImGui::GetStyle().ItemSpacing.y;
-    // Without "(1 min 0 sec)" and without text labels inside square tiles:
-    // compact = 1 InputInt row + Spacing + "Direction" line + 40px tile row
-    const float max_expected_compact = fh_sp + sp_y + line_sp + 40.0f + sp_y * 2.0f;
-    const float max_expected_full = fh_sp + sp_y + line_sp + 44.0f + sp_y * 2.0f;
+    const float sep_h = 1.0f + sp_y;
+    // Without "(1 min 0 sec)" and with inline "Direction" row (32px compact / 40px full):
+    // 1 InputInt row + Separator + inline Direction tile row
+    const float max_expected_compact = fh_sp + sep_h + 32.0f + sp_y * 2.0f;
+    const float max_expected_full = fh_sp + sep_h + 40.0f + sp_y * 2.0f;
     require(compact_h <= max_expected_compact,
-            "Round4 #3: compact Creature section must omit '(1 min 0 sec)' and tile text labels");
+            "Round4 #3: compact Creature section must omit '(1 min 0 sec)' and render inline 32px Direction tiles");
     require(full_h <= max_expected_full,
-            "Round4 #3: full Creature section must omit '(1 min 0 sec)' and tile text labels");
+            "Round4 #3: full Creature section must omit '(1 min 0 sec)' and render inline 40px Direction tiles");
 
-    // Clicking each of the 4 icon-only square direction tiles updates edit.direction (0..3)
-    const float dir_row_y = tile_origin.y + fh_sp + sp_y + line_sp + 22.0f;
+    // Clicking each of the 4 inline square direction tiles updates edit.direction (0..3)
+    const float full_label_w = std::max(
+        98.0f, std::ceil(std::max(ImGui::CalcTextSize("Spawn Time (s)").x,
+                                  ImGui::CalcTextSize("Direction").x) +
+                         ImGui::GetStyle().ItemSpacing.x));
+    const float dir_row_y = tile_origin.y + fh_sp + sep_h + 20.0f;
     ImGuiIO &io = ImGui::GetIO();
     for (int d = 0; d < 4; ++d) {
-      const float cx = tile_origin.x + static_cast<float>(d) * (44.0f + 4.0f) + 22.0f;
+      const float cx =
+          tile_origin.x + full_label_w + static_cast<float>(d) * (40.0f + 4.0f) + 20.0f;
       io.AddMousePosEvent(cx, dir_row_y);
       auto drawOnce = [&]() {
         runImGuiFrame([&]() {
@@ -473,10 +478,11 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     renderAt(kWide);
     if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
       const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float sep_h = 1.0f + ImGui::GetStyle().ItemSpacing.y;
       const float col_x = props_sc->DC.CursorStartPos.x + 82.0f;
       const float col_w = std::max(108.0f, props_sc->WorkRect.Max.x - col_x);
       const float btns_y =
-          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f +
+          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f + sep_h +
           ImGui::GetFrameHeight() * 0.5f;
       picked_tp.reset();
       clickAt(kWide, col_x + col_w * 0.25f, btns_y);
@@ -494,10 +500,11 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     renderAt(kWide);
     if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
       const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float sep_h = 1.0f + ImGui::GetStyle().ItemSpacing.y;
       const float col_x = props_sc->DC.CursorStartPos.x + 82.0f;
       const float col_w = std::max(108.0f, props_sc->WorkRect.Max.x - col_x);
       const float btns_y =
-          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f +
+          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f + sep_h +
           ImGui::GetFrameHeight() * 0.5f;
       jumped_to.reset();
       clickAt(kWide, col_x + col_w * 0.75f, btns_y);
@@ -572,17 +579,20 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
               "Round5 #2: Container [+] tile must be disabled when container is at capacity");
     }
 
-    // #3 in live BrowseTileWindow: clicking square icon-only Direction tile commits with 1-step Undo
+    // #3 in live BrowseTileWindow: clicking inline 32px Direction tile commits with 1-step Undo
     doc.getSelectionService().clear();
     doc.getSelectionService().selectCreature(&map, c1_pos);
     renderAt(kWide);
     if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
       const float fh_sp = ImGui::GetFrameHeightWithSpacing();
-      const float line_sp = ImGui::GetTextLineHeightWithSpacing();
       const float sp_y = ImGui::GetStyle().ItemSpacing.y;
-      // Row 0 = Respawn (s), Spacing, "Direction", 4 square 40x40 tiles (gap 4)
-      const float dir0_x = props_sc->DC.CursorStartPos.x + 20.0f;
-      const float dir_y = props_sc->DC.CursorStartPos.y + fh_sp + sp_y + line_sp + 20.0f;
+      const float cmp_label_w = std::max(
+          82.0f, std::ceil(std::max(ImGui::CalcTextSize("Respawn (s)").x,
+                                    ImGui::CalcTextSize("Direction").x) +
+                           ImGui::GetStyle().ItemSpacing.x));
+      // Row 0 = Respawn (s), Separator, inline "Direction" + 4 square 32x32 tiles (gap 4)
+      const float dir0_x = props_sc->DC.CursorStartPos.x + cmp_label_w + 16.0f;
+      const float dir_y = props_sc->DC.CursorStartPos.y + fh_sp + (1.0f + sp_y) + 16.0f;
       clickAt(kWide, dir0_x, dir_y); // North (0)
       require(c1_tile->getCreature()->direction == 0 && doc.canUndo(),
               "Round4 #3: clicking North icon-only tile in Tile Properties must commit direction=0");

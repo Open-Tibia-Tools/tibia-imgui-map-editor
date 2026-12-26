@@ -13,14 +13,15 @@ namespace MapEditor::UI::Properties {
 // Renders compact aligned "Destination [X][Y][Z]" inputs plus side-by-side
 // [Pick] and [Go To] native theme buttons aligned directly below for docked
 // Tile Properties (Ctrl+V coordinate paste on focus; full preview opens via
-// header Preview CTA).
+// header Properties CTA).
 void renderCompactTeleportDestination(
     Services::Properties::ItemPropertyEdit &edit,
     PropertyCommitMode commit_mode, const ItemSectionContext &ctx,
     float label_w, ItemSectionResult &res);
 
 // Renders compact "Outfit" row with live 48x48 preview + Look/Mount/Direction
-// summary for docked Tile Properties (full 3-col picker opens via Customize).
+// summary for docked Tile Properties (full 3-col picker opens via header
+// Properties CTA).
 void renderCompactPodiumSummary(
     const Services::Properties::ItemPropertyEdit &edit,
     const ItemSectionContext &ctx, float label_w);

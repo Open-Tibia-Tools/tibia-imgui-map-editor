@@ -21,6 +21,28 @@ namespace MapEditor::UI::Properties::TileStackVisuals {
 
 namespace {
 namespace SC = SemanticColors;
+
+void drawPixelSnappedFrame(ImDrawList *dl, float x0, float y0, float x1,
+                           float y1, float thickness, ImU32 color) {
+  const float t = std::max(1.0f, std::round(thickness));
+  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + t), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x0, y1 - t), ImVec2(x1, y1), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x0, y0 + t), ImVec2(x0 + t, y1 - t), color, 0.0f);
+  dl->AddRectFilled(ImVec2(x1 - t, y0 + t), ImVec2(x1, y1 - t), color, 0.0f);
+}
+
+void drawContainedStroke(ImDrawList *dl, float x0, float y0, float x1, float y1,
+                         ImU32 color, float rounding, float thickness) {
+  if ((dl->Flags & ImDrawFlags_StrokeLegacy) != 0) {
+    const float inset = std::max(0.0f, (thickness - 1.0f) * 0.5f);
+    dl->AddRect(ImVec2(x0 + inset, y0 + inset), ImVec2(x1 - inset, y1 - inset),
+                color, std::max(0.0f, rounding - inset), thickness);
+  } else {
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), color, rounding, thickness,
+                ImDrawFlags_StrokeInside);
+  }
+}
+
 } // namespace
 
 const Domain::ItemType *
@@ -70,20 +92,92 @@ ImU32 scaleAlphaU32(ImVec4 color, float alpha_scale) noexcept {
   return ImGui::ColorConvertFloat4ToU32(color);
 }
 
+void drawRowChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
+                   const RowChromeParams &params,
+                   const SlotChromeColors *pre_resolved) {
+  if (!dl || params.is_dragging) {
+    return;
+  }
+  const float x0 = std::floor(row_min.x);
+  const float y0 = std::floor(row_min.y);
+  const float x1 = std::floor(row_max.x);
+  const float y1 = std::floor(row_max.y);
+  if (x1 <= x0 + 2.0f || y1 <= y0 + 2.0f) {
+    return;
+  }
+
+  SlotChromeColors local_colors;
+  const SlotChromeColors &colors =
+      pre_resolved ? *pre_resolved : (local_colors = resolveSlotChromeColors());
+  const float r = activeSlotRounding(3.0f, colors.style);
+
+  if (colors.style == Core::SlotStyle::Sunken) {
+    if (params.is_selected) {
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), colors.wellSelected,
+                        0.0f);
+      drawPixelSnappedFrame(dl, x0, y0, x1, y1, 2.0f, colors.selectionBorder);
+    } else if (params.is_hovered) {
+      dl->AddRectFilled(ImVec2(x0 + 1.0f, y0 + 1.0f),
+                        ImVec2(x1 - 1.0f, y1 - 1.0f), colors.wellHover, 0.0f);
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + 1.0f),
+                        colors.outerShadow, 0.0f);
+      dl->AddRectFilled(ImVec2(x0, y0 + 1.0f), ImVec2(x0 + 1.0f, y1),
+                        colors.outerShadow, 0.0f);
+      dl->AddRectFilled(ImVec2(x0 + 1.0f, y1 - 1.0f), ImVec2(x1, y1),
+                        colors.outerLip, 0.0f);
+      dl->AddRectFilled(ImVec2(x1 - 1.0f, y0 + 1.0f), ImVec2(x1, y1 - 1.0f),
+                        colors.outerLip, 0.0f);
+    } else if (params.is_border) {
+      const ImVec4 tint =
+          SC::FieldTint(SC::WARNING, colors.isLightTheme ? 0.13f : 0.11f);
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                        ImGui::ColorConvertFloat4ToU32(tint), 0.0f);
+    }
+  } else {
+    if (params.is_selected) {
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                        ImGui::ColorConvertFloat4ToU32(
+                            SC::FieldTint(SC::INFO, 0.20f)),
+                        r);
+      ImVec4 sel_border = SC::INFO;
+      sel_border.w = colors.isLightTheme ? 0.80f : 0.85f;
+      drawContainedStroke(dl, x0, y0, x1, y1,
+                          ImGui::ColorConvertFloat4ToU32(sel_border), r, 1.5f);
+    } else if (params.is_hovered) {
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                        ImGui::GetColorU32(ImGuiCol_FrameBgHovered), r);
+    } else if (params.is_border) {
+      const ImVec4 tint =
+          SC::FieldTint(SC::WARNING, colors.isLightTheme ? 0.13f : 0.11f);
+      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1),
+                        ImGui::ColorConvertFloat4ToU32(tint), r);
+    }
+  }
+
+  if (params.is_border) {
+    ImVec4 bar_col = SC::WARNING;
+    bar_col.w = colors.isLightTheme ? 0.85f : 0.78f;
+    const float bar_x = params.is_selected ? (x0 + 2.0f) : (x0 + 1.0f);
+    dl->AddRectFilled(ImVec2(bar_x, y0 + 3.0f), ImVec2(bar_x + 2.5f, y1 - 3.0f),
+                      ImGui::ColorConvertFloat4ToU32(bar_col),
+                      activeSlotRounding(1.0f, colors.style));
+  }
+}
+
+void drawRowWellChrome(ImDrawList *dl, ImVec2 icon_min, ImVec2 icon_max,
+                       float alpha_scale,
+                       const SlotChromeColors *pre_resolved) {
+  drawSpriteSlotChrome(dl, icon_min, icon_max, {.alpha_scale = alpha_scale},
+                       pre_resolved);
+}
+
 void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
                      const Domain::ItemType *type, ImVec2 icon_min,
                      const TileStackRenderContext &ctx, float alpha_scale,
                      float box_size, bool draw_frame) {
   const ImVec2 icon_max(icon_min.x + box_size, icon_min.y + box_size);
   if (draw_frame) {
-    dl->AddRectFilled(
-        icon_min, icon_max,
-        scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), alpha_scale),
-        2.0f);
-    dl->AddRect(
-        icon_min, icon_max,
-        scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_Border), alpha_scale),
-        2.0f);
+    drawRowWellChrome(dl, icon_min, icon_max, alpha_scale);
   }
 
   const float pad = draw_frame ? (box_size >= 24.0f ? 2.0f : 1.0f) : 0.0f;
@@ -123,27 +217,33 @@ void drawItemRowIcon(ImDrawList *dl, const Domain::Item &item,
 
 void drawPressHoldLiftChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                              float hold_t, float pulse) {
+  const float r = activeSlotRounding(3.0f);
   const ImVec4 lift_bg =
       SC::FieldTint(SC::INFO, 0.16f + 0.06f * hold_t + 0.03f * pulse);
   ImVec4 lift_border = SC::INFO;
   lift_border.w = 0.45f + 0.30f * hold_t;
-  const ImVec2 card_min(row_min.x + 1.0f, row_min.y + 1.0f);
-  const ImVec2 card_max(row_max.x - 1.0f, row_max.y - 1.0f);
+  const ImVec2 card_min(std::floor(row_min.x + 1.0f),
+                        std::floor(row_min.y + 1.0f));
+  const ImVec2 card_max(std::floor(row_max.x - 1.0f),
+                        std::floor(row_max.y - 1.0f));
   dl->AddRectFilled(card_min, card_max, ImGui::ColorConvertFloat4ToU32(lift_bg),
-                    4.0f);
-  dl->AddRect(card_min, card_max, ImGui::ColorConvertFloat4ToU32(lift_border),
-              4.0f, 0, 1.25f);
+                    r);
+  drawContainedStroke(dl, card_min.x, card_min.y, card_max.x, card_max.y,
+                      ImGui::ColorConvertFloat4ToU32(lift_border), r, 1.25f);
 }
 
 void drawDragGhostChrome(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max) {
-  const ImVec2 card_min(row_min.x + 1.0f, row_min.y + 1.0f);
-  const ImVec2 card_max(row_max.x - 1.0f, row_max.y - 1.0f);
+  const float r = activeSlotRounding(3.0f);
+  const ImVec2 card_min(std::floor(row_min.x + 1.0f),
+                        std::floor(row_min.y + 1.0f));
+  const ImVec2 card_max(std::floor(row_max.x - 1.0f),
+                        std::floor(row_max.y - 1.0f));
   dl->AddRectFilled(
       card_min, card_max,
-      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), 0.35f), 3.0f);
-  dl->AddRect(
-      card_min, card_max,
-      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_Border), 0.55f), 3.0f);
+      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), 0.35f), r);
+  drawContainedStroke(
+      dl, card_min.x, card_min.y, card_max.x, card_max.y,
+      scaleAlphaU32(ImGui::GetStyleColorVec4(ImGuiCol_Border), 0.55f), r, 1.0f);
 }
 
 void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
@@ -152,14 +252,6 @@ void drawItemRowContent(ImDrawList *dl, ImVec2 row_min, ImVec2 row_max,
                         const TileStackRenderContext &ctx) {
   const bool is_movable = !params.is_ground;
   dl->PushClipRect(row_min, row_max, true);
-
-  if (params.is_selected && params.content_alpha >= 0.99f) {
-    ImVec4 sel_border = SC::INFO;
-    sel_border.w = SC::IsLightTheme() ? 0.72f : 0.85f;
-    dl->AddRect(ImVec2(row_min.x + 0.5f, row_min.y + 0.5f),
-                ImVec2(row_max.x - 0.5f, row_max.y - 0.5f),
-                ImGui::ColorConvertFloat4ToU32(sel_border), 3.0f, 0, 1.0f);
-  }
 
   if (is_movable) {
     Typography::ScopedFont small_f(Typography::Role::Small);

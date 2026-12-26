@@ -279,12 +279,12 @@ inline void runAll() {
   renderAtSize(kBottomDock);
   require(bt.isWideLayout(), "WaveB A1+A3: 680x300 bottom dock must use Wide");
 
-  // Teleport: CTA == "Preview" in Right Header; Pick/Go To inline below Destination X/Y/Z (zero footers!)
+  // Teleport: standardized "Properties" CTA in Right Header; Pick/Go To inline below Destination X/Y/Z
   ApplyDocumentDarkTheme();
   renderAtSize(kWide);
   require(bt.getSelectedTarget().instance_id == tp_id &&
-              std::string_view(bt.resolveInspectorCtaLabel()) == "Preview",
-          "WaveB A1+A3: Teleport CTA must be 'Preview'");
+              std::string_view(bt.resolveInspectorCtaLabel()) == "Properties",
+          "Wave2: Teleport right-header CTA must be standardized to 'Properties'");
   ImGuiWindow *insp_pane = findWin("##BrowseTileInspectorPane");
   ImGuiWindow *props_scroll = findWin("##BrowseTilePropsScroll");
   require(insp_pane != nullptr && props_scroll != nullptr,
@@ -294,11 +294,12 @@ inline void runAll() {
           "Round5 #4: Right pane must have zero bottom footer (props scroll fills 100% below header)");
   const float hdr_y = insp_pane->InnerRect.Min.y + hdr_h_tp * 0.5f;
   const float fh = ImGui::GetFrameHeightWithSpacing();
+  const float sep_h = 1.0f + ImGui::GetStyle().ItemSpacing.y;
   const float tp_input_x = props_scroll->DC.CursorStartPos.x + 82.0f;
   const float tp_input_w =
       std::max(108.0f, props_scroll->WorkRect.Max.x - tp_input_x);
   const float tp_btns_y =
-      props_scroll->DC.CursorStartPos.y + fh * 3.0f +
+      props_scroll->DC.CursorStartPos.y + fh * 3.0f + sep_h +
       ImGui::GetFrameHeight() * 0.5f;
   picked_tp.reset();
   clickAt(kWide, tp_input_x + tp_input_w * 0.25f, tp_btns_y);
@@ -311,17 +312,17 @@ inline void runAll() {
   opened_props.reset();
   clickAt(kWide, insp_pane->InnerRect.Max.x - 36.0f, hdr_y);
   require(opened_props.has_value() && opened_props->instance_id == tp_id,
-          "Round4 #9: clicking right-header Preview CTA must emit on_open_properties");
+          "Round4 #9: clicking right-header Properties CTA must emit on_open_properties");
 
-  // 2. Backpack (Container): CTA == "Open Stack", clicking compact child thumbnail escalates to child,
+  // 2. Backpack (Container): standardized "Properties" CTA, clicking compact child thumbnail escalates to child,
   //    and clicking the 28x28 [+] quick-add slot emits on_open_container_add!
   doc.getSelectionService().clear();
   doc.getSelectionService().selectItem(&map, bp_pos, 0u);
   ApplyDocumentLightTheme();
   renderAtSize(kWide);
   require(bt.getSelectedTarget().instance_id == bp_id &&
-              std::string_view(bt.resolveInspectorCtaLabel()) == "Open Stack",
-          "WaveB A1+A3: Backpack CTA must be 'Open Stack'");
+              std::string_view(bt.resolveInspectorCtaLabel()) == "Properties",
+          "Wave2: Backpack right-header CTA must be standardized to 'Properties'");
   props_scroll = findWin("##BrowseTilePropsScroll");
   require(props_scroll != nullptr, "WaveB: ##BrowseTilePropsScroll exists");
   opened_props.reset();
@@ -442,7 +443,7 @@ inline void runAll() {
                 std::string(expected_cta));
   };
 
-  verifyEntityCta(pod_pos, pod_id, "Customize",
+  verifyEntityCta(pod_pos, pod_id, "Properties",
                   [&]() { doc.getSelectionService().selectItem(&map, pod_pos, 0u); });
 
   // Round4 #1/#2 + Round5 #3: Top context bar & bottom footers removed; Items header hosts 4 Zone flags + sep + Delete
@@ -481,11 +482,11 @@ inline void runAll() {
             "Round4 #2: Undo must revert tile flag toggle");
   }
 
-  verifyEntityCta(sp_pos, sp_id, "Creatures",
+  verifyEntityCta(sp_pos, sp_id, "Properties",
                   [&]() { doc.getSelectionService().selectSpawn(&map, sp_pos); });
   verifyEntityCta(sp_pos, cr_id, "Properties",
                   [&]() { doc.getSelectionService().selectCreature(&map, sp_pos); });
-  verifyEntityCta(bk_pos, bk_id, "Full Editor",
+  verifyEntityCta(bk_pos, bk_id, "Properties",
                   [&]() { doc.getSelectionService().selectItem(&map, bk_pos, 0u); });
 
   // 3. Selection -> Tile Properties Item Focus Sync Fix (same-tile focus switching + local click + Move Up)

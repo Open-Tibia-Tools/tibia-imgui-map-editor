@@ -85,12 +85,6 @@ struct PaletteListRowRenderSpec {
 [[nodiscard]] float paletteGridCellHeight(float iconSize, bool showLabels);
 [[nodiscard]] float paletteListRowHeight();
 
-// Legacy forwarding wrapper for callers not yet migrated to drawSpriteSlotChrome.
-void drawSunkenSlotChrome(ImDrawList *dl, ImVec2 minPos, ImVec2 maxPos,
-                          bool selected, bool hovered,
-                          const PaletteSlotColors &colors,
-                          float dividerY = -1.0f, float pulseAlpha = 0.0f);
-
 void drawSlotSprite(ImDrawList *dl, ImVec2 iconMin, ImVec2 iconMax,
                     const Utils::ResolvedBrushPreview &preview,
                     const PaletteSlotColors &colors);
