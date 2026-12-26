@@ -371,7 +371,6 @@ set(SERVICES_SOURCES
     Services/Selection/FloorScopeHelper.cpp
     Services/Selection/LassoSelectionProcessor.cpp
     Services/Map/MapEditingService.cpp
-    Services/Map/EntityPropertyService.cpp
     Services/Map/ItemPropertyClearService.cpp
     Services/Map/GroundFloodFill.cpp
     Services/Map/GroundFloodFillPlanner.cpp
@@ -424,10 +423,7 @@ set(UI_SOURCES
     UI/Dialogs/ExportMinimapDialog.cpp
     UI/Dialogs/Import/ImportMapDialog.cpp
     UI/Dialogs/Import/ImportMonstersDialog.cpp
-    UI/Dialogs/Properties/CreaturePropertiesDialog.cpp
-    UI/Dialogs/Properties/ItemPropertiesDialog.cpp
     UI/Dialogs/Properties/MapPropertiesDialog.cpp
-    UI/Dialogs/Properties/SpawnPropertiesDialog.cpp
     UI/Dialogs/Startup/AvailableClientsPanel.cpp
     UI/Dialogs/Startup/ClientInfoPanel.cpp
     UI/Dialogs/Startup/RecentMapsPanel.cpp
@@ -488,9 +484,6 @@ set(UI_SOURCES
     UI/Ribbon/Panels/ThemePanel.cpp
     UI/Ribbon/Panels/ViewPanel.cpp
     UI/Ribbon/RibbonController.cpp
-    UI/Widgets/Properties/PropertyPanelRenderer.cpp
-    UI/Widgets/Properties/PodiumPropertySection.cpp
-    UI/Widgets/Properties/PropertyWidgets.cpp
     # Properties System Rework
     UI/Dialogs/Properties/EntityPropertiesWindow.cpp
     UI/Dialogs/Properties/BrowseFieldDialog.cpp
@@ -930,8 +923,6 @@ add_tme_test(GroundAutoborderFixesTests Tests/GroundAutoborderFixesTests.cpp LAB
 add_tme_test(AutoborderExperimentalTests Tests/AutoborderExperimentalTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridBorderArtTests Tests/DualGridBorderArtTests.cpp LABELS core brush autoborder services)
 add_tme_test(DualGridExtendedTests Tests/DualGridExtendedTests.cpp LABELS core brush autoborder services)
-add_tme_test(EntityPropertyAndDialogTests Tests/EntityPropertyAndDialogTests.cpp LABELS core services ui)
-add_tme_test(PropertyPanelRendererTests Tests/PropertyPanelRendererTests.cpp LABELS core services ui)
 add_tme_test(ImportMonstersTests Tests/ImportMonstersTests.cpp LABELS core io ui)
 add_tme_test(CanaryNpcParityTests Tests/CanaryNpcParityTests.cpp SOURCE_DIR_MACRO CANARY_NPC_PARITY_SOURCE_DIR LABELS core io services ui)
 add_tme_test(BrushTraitsAndTileActionsTests Tests/BrushTraitsAndTileActionsTests.cpp LABELS core brush services)
@@ -945,6 +936,7 @@ add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core
 add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
 add_tme_test(PropertiesServiceTests Tests/PropertiesServiceTests.cpp LABELS core services)
 add_tme_test(PropertiesUiControllerTests Tests/PropertiesUiControllerTests.cpp LABELS core services ui)
+add_tme_test(PropertyFuzzTests Tests/PropertyFuzzTests.cpp LABELS core services io)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

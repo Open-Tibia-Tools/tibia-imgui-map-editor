@@ -13,8 +13,12 @@
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Presentation/MapContextActionDispatcher.h"
 #include "Services/AppSettings.h"
+#include "Services/Properties/PropertyApplier.h"
+#include "Services/Properties/PropertyCapabilityResolver.h"
+#include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTargetResolver.h"
 #include "Services/Properties/PropertyUniquenessIndex.h"
+#include "Services/Properties/TileActionService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
@@ -390,6 +394,159 @@ inline void testBe1SessionUidIndexAndFe3InputHooks() {
           "FE-3 RMB during picking must cancel picking without opening context menu");
 }
 
+inline void testMigratedLegacyPropertyRegressions() {
+  PropertiesTestFixture fx;
+  {
+    ItemType sign{};
+    sign.server_id = 1431;
+    sign.client_id = 1431;
+    sign.name = "Sign";
+    sign.flags = ItemFlag::CanReadText;
+    fx.cd.getItemTypes().push_back(sign);
+    ItemType pod{};
+    pod.server_id = 35973;
+    pod.client_id = 35973;
+    pod.name = "Podium";
+    pod.item_type = ItemTypeEnum::Podium;
+    fx.cd.getItemTypes().push_back(pod);
+    fx.cd.rebuildItemIndexes();
+  }
+  const auto &store = fx.cd.getItemDefinitionStore();
+  ChunkedMap map;
+  map.createNew(32, 32, 1340, toRawOtbmVersion(OtbmVersion::V4), 3, 60);
+  Domain::History::HistoryManager hist;
+  Services::Selection::SelectionService sel;
+  const Position p{4, 4, 7};
+  Tile *tile = map.getOrCreateTile(p);
+
+  require(TileActionService::planTileFlagToggle(map, p, TileFlag::ProtectionZone, "PZ")
+              .blocked_missing_ground,
+          "PZ toggle without ground must set blocked_missing_ground");
+  tile->setGround(fx.makeItem(100));
+  tile->setCreature(std::make_unique<Creature>("Orc", 60, 2, false));
+  tile->setSpawn(std::make_unique<Spawn>(p, 5, SpawnKind::Monster | SpawnKind::Npc, 5));
+
+  // Creature/Spawn self-assign preserves instance_id; copy resets to 0.
+  Creature *cr = tile->getCreature();
+  Spawn *sp = tile->getSpawn();
+  const uint64_t cr_id = cr->getInstanceId(), sp_id = sp->getInstanceId();
+  *cr = static_cast<const Creature &>(*cr);
+  *sp = static_cast<const Spawn &>(*sp);
+  require(cr->getInstanceId() == cr_id && Creature(*cr).getInstanceId() == 0u &&
+              sp->getInstanceId() == sp_id && Spawn(*sp).getInstanceId() == 0u,
+          "Creature/Spawn self-assignment must preserve instance_id; copy resets to 0");
+
+  // Unified spawn unchanged edit with stale npc_radius is a no-op.
+  const uint32_t rev0 = map.getRevision();
+  const auto sp_noop = PropertyPlanner::planSpawnEdit(
+      map, {PropertyTargetKind::Spawn, p, sp_id}, {.radius = 5, .npc_radius = 5});
+  require(!sp_noop.has_changes &&
+              !PropertyApplier::applySpawnEdit(map, &hist, &sel, sp_noop).applied &&
+              !hist.canUndo() && map.getRevision() == rev0,
+          "Unchanged unified spawn edit with stale npc_radius must be a no-op");
+
+  // Delete ground clears SelectionService + undo restores ground.
+  sel.selectGround(&map, p);
+  const PropertyTarget g_tgt{PropertyTargetKind::Item, p, tile->getGround()->getInstanceId()};
+  require(TileActionService::applyTileEntityDelete(
+              map, &hist, &sel, TileActionService::planTileEntityDelete(map, g_tgt))
+                  .applied &&
+              !tile->hasGround() && !sel.isGroundSelected(p) &&
+              !hist.undo(&map, &store, &sel).empty() && tile->hasGround(),
+          "Ground delete must clear selection and undo cleanly");
+
+  // Zero-alloc traversal/rejection + unset teleport/podium AID-only no-materialize.
+  tile->addItem(fx.makeItem(2376));  // plain sword
+  tile->addItem(fx.makeItem(1387));  // unset teleport
+  tile->addItem(fx.makeItem(35973)); // fresh podium
+  tile->addItem(fx.makeItem(2597));  // writable letter
+  tile->addItem(fx.makeItem(1431));  // readable-only sign
+  auto pre = fx.makeItem(2376);
+  pre->setText("Preexisting OTBM text");
+  tile->addItem(std::move(pre));
+
+  const Item *plain = tile->getItem(0);
+  const auto plain_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *plain, tile, &store, map.getVersion());
+  require(!plain->hasExtendedAttributes() &&
+              PropertyPlanner::findItemByInstanceId(map, p, 999999ULL) == nullptr &&
+              !plain->hasExtendedAttributes(),
+          "Lookup miss must not allocate ExtendedAttributes on plain item");
+  require(!PropertyPlanner::planItemEdit(
+               map, {PropertyTargetKind::Item, p, plain->getInstanceId()},
+               plain_caps, {.text = "ignored", .teleport_dest = p, .door_id = 9})
+               .has_changes &&
+              !plain->hasExtendedAttributes(),
+          "Rejected non-applicable edits must not allocate ExtendedAttributes");
+
+  const Item *tp = tile->getItem(1);
+  require(PropertyApplier::applyItemEdit(
+              map, &hist, nullptr,
+              PropertyPlanner::planItemEdit(
+                  map, {PropertyTargetKind::Item, p, tp->getInstanceId()},
+                  PropertyCapabilityResolver::resolveItemCapabilities(
+                      *tp, tile, &store, map.getVersion()),
+                  {.action_id = 4001}))
+                  .applied &&
+              tp->getTeleportDestination() == nullptr,
+          "Editing AID on unset teleport must not materialize (0,0,0)");
+
+  const Item *pod = tile->getItem(2);
+  require(PropertyApplier::applyItemEdit(
+              map, &hist, nullptr,
+              PropertyPlanner::planItemEdit(
+                  map, {PropertyTargetKind::Item, p, pod->getInstanceId()},
+                  PropertyCapabilityResolver::resolveItemCapabilities(
+                      *pod, tile, &store, map.getVersion()),
+                  {.action_id = 3001}))
+                  .applied &&
+              !pod->hasPodiumOutfit(),
+          "Editing AID on fresh podium must not materialize PodiumData");
+
+  // Lossless >4096B text, readable-only sign, and clearing preexisting text.
+  const std::string huge_text = std::string(4300, 'T') + "\nEnd";
+  const Item *letter = tile->getItem(3);
+  require(PropertyApplier::applyItemEdit(
+              map, &hist, nullptr,
+              PropertyPlanner::planItemEdit(
+                  map, {PropertyTargetKind::Item, p, letter->getInstanceId()},
+                  PropertyCapabilityResolver::resolveItemCapabilities(
+                      *letter, tile, &store, map.getVersion()),
+                  {.text = huge_text}))
+                  .applied &&
+              letter->getText() == huge_text &&
+              !hist.undo(&map, &store).empty() && tile->getItem(3)->getText().empty() &&
+              !hist.redo(&map, &store).empty() && tile->getItem(3)->getText() == huge_text,
+          ">4096B text must round-trip losslessly through PropertyApplier & undo/redo");
+
+  const Item *sign = tile->getItem(4);
+  const auto sign_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *sign, tile, &store, map.getVersion());
+  require(sign_caps.shows_text_section &&
+              PropertyApplier::applyItemEdit(
+                  map, &hist, nullptr,
+                  PropertyPlanner::planItemEdit(
+                      map, {PropertyTargetKind::Item, p, sign->getInstanceId()},
+                      sign_caps, {.text = "Readable sign"}))
+                  .applied,
+          "Readable-only sign must support text edit");
+
+  const Item *pre_item = tile->getItem(5);
+  const auto pre_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+      *pre_item, tile, &store, map.getVersion());
+  require(pre_caps.shows_text_section &&
+              PropertyApplier::applyItemEdit(
+                  map, &hist, nullptr,
+                  PropertyPlanner::planItemEdit(
+                      map, {PropertyTargetKind::Item, p, pre_item->getInstanceId()},
+                      pre_caps, {.text = ""}))
+                  .applied &&
+              !PropertyCapabilityResolver::resolveItemCapabilities(
+                   *tile->getItem(5), tile, &store, map.getVersion())
+                   .shows_text_section,
+          "Clearing preexisting text must downgrade shows_text_section");
+}
+
 inline void runAll() {
   testBrowseTileWindowLifecycleAndCommitOnDeactivate();
   std::cout
@@ -400,6 +557,9 @@ inline void runAll() {
   testBe1SessionUidIndexAndFe3InputHooks();
   std::cout
       << "[PASS] BE-1 EditorSession UID index & FE-3 MapInputController eyedropper / double-click\n";
+  testMigratedLegacyPropertyRegressions();
+  std::cout
+      << "[PASS] Migrated legacy property regressions (EntityInstanceToken, zero-alloc, >4096B text, podium/teleport AID-only)\n";
 }
 
 } // namespace PropertiesWave4Tests

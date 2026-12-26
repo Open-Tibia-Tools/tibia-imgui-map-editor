@@ -38,6 +38,14 @@ ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
     }
   }
 
+  // Keep subtype synchronized with non-zero charges on non-stackable items
+  // (matches PropertyPlanner and OTBM Charges attribute round-trip).
+  if (resolved_charges.has_value() && *resolved_charges > 0u &&
+      (!type || (!type->isStackable() && !type->isFluidContainer() &&
+                 !type->isSplash()))) {
+    resolved_subtype = *resolved_charges;
+  }
+
   auto item = std::make_unique<Domain::Item>(server_id, resolved_subtype);
   if (type) {
     item->setType(type);

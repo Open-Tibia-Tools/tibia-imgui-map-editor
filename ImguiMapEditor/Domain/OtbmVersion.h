@@ -33,15 +33,6 @@ toRawOtbmVersion(OtbmVersion version) noexcept {
 }
 
 /**
- * Legacy helper retained through Wave 4 for existing PropertyPanelRendererTests.
- * Prefer otbmSupportsNativeTier / otbmSupportsAttributeMap /
- * otbmSupportsClassificationTiers in new code.
- */
-[[nodiscard]] constexpr bool otbmSupportsTier(uint32_t raw_version) noexcept {
-  return isOtbmVersion(raw_version, OtbmVersion::V4);
-}
-
-/**
  * Native OTBM_ATTR_TIER (41) is serialized on OTBM v1..v4 and omitted on v5.
  */
 [[nodiscard]] constexpr bool
