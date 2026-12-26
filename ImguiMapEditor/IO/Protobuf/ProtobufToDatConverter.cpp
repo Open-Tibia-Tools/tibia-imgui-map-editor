@@ -158,7 +158,6 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
         item.max_text_length = clampU16(f.write->maxTextLength.value_or(0u));
     }
     if (f.writeOnce.has_value()) {
-        item.is_writable = true;
         item.writable_once = true;
         const uint16_t len_once = clampU16(f.writeOnce->maxTextLengthOnce.value_or(0u));
         item.max_text_length = std::max(item.max_text_length, len_once);
@@ -245,6 +244,11 @@ void applyFlags(const ProtobufAppearanceFlags& f, ClientItem& item) {
     item.is_ammo = f.ammo;
     if (f.weaponType.has_value()) {
         item.weapon_type = convertWeaponType(*f.weaponType);
+    }
+    if (f.upgradeClassification.has_value() &&
+        f.upgradeClassification->upgradeClassification.has_value()) {
+        item.classification = static_cast<uint8_t>(std::min<uint32_t>(
+            *f.upgradeClassification->upgradeClassification, 255u));
     }
     item.decays = f.expire || f.expirestop || f.wearout || f.clockexpire;
     item.reverse_addons_north = f.reverseAddonsNorth;

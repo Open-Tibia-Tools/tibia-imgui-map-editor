@@ -380,6 +380,7 @@ OtbmWriteResult OtbmWriter::write(
 
     result.items_converted = ctx.items_converted;
     result.items_skipped = ctx.items_skipped;
+    result.invalid_generic_attrs = ctx.invalid_generic_attrs;
 
     if (result.error == "Cancelled") {
         result.success = false;

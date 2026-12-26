@@ -12,6 +12,7 @@
 #include "EntityInstanceToken.h"
 #include "OpaqueTileData.h"
 #include "Position.h"
+#include "Utils/TransparentStringHash.h"
 
 namespace MapEditor {
 namespace Domain {
@@ -24,23 +25,50 @@ class Item;
 // Position struct is now included directly
 
 /**
+ * Typed outfit & mount display state for OTBM Podium items (OTBM attr 40).
+ */
+struct PodiumData {
+    uint8_t direction = 0;       // 0=N, 1=E, 2=S, 3=W
+    bool show_platform = true;
+    bool show_outfit = true;
+    bool show_mount = true;
+    uint16_t look_type = 0;
+    uint8_t look_head = 0;
+    uint8_t look_body = 0;
+    uint8_t look_legs = 0;
+    uint8_t look_feet = 0;
+    uint8_t look_addon = 0;
+    uint16_t look_mount = 0;
+    uint8_t mount_head = 0;
+    uint8_t mount_body = 0;
+    uint8_t mount_legs = 0;
+    uint8_t mount_feet = 0;
+
+    [[nodiscard]] bool operator==(const PodiumData&) const noexcept = default;
+};
+
+/**
  * Extended attributes for rare item properties.
- * Only allocated when needed (text, teleport, doors, depots).
+ * Only allocated when needed (text, teleport, doors, depots, duration, podium).
  * Keeps common Item struct small.
  */
 struct ExtendedAttributes {
     std::string text;              // Writable text (books, signs)
     std::string description;       // Custom description
 
-// ...
-
     std::optional<Position> teleport_dest;  // Teleport destination (nullopt if not teleport)
     uint32_t depot_id = 0;         // Depot ID (0 if not depot)
     uint32_t door_id = 0;          // Door ID (0 if not door)
-    
+    uint32_t duration = 0;         // OTBM Duration in ms (0 if unset)
+    std::optional<PodiumData> podium_data;  // Typed Podium display data
+
     // Generic attributes from OTBM_ATTR_ATTRIBUTE_MAP
-    using AttributeValue = std::variant<std::string, int64_t, double, bool>;
-    std::unordered_map<std::string, AttributeValue> generic_attributes;
+    using AttributeValue = std::variant<std::string, int64_t, float, double, bool>;
+    using GenericAttributeMap =
+        std::unordered_map<std::string, AttributeValue,
+                           Utils::TransparentStringHash,
+                           Utils::TransparentStringEqual>;
+    GenericAttributeMap generic_attributes;
 
     // Preserved invalid OTBM item payload (missing/malformed item recovery)
     std::optional<InvalidOtbmItemData> invalid_otbm_data;
@@ -59,17 +87,13 @@ struct ExtendedAttributes {
  * Flat item data structure for common properties.
  * Replaces std::unordered_map<ItemAttribute, std::any> with direct members.
  * 
- * Memory layout: 16 bytes (packed)
- * - Old system: ~120 bytes (HashMap overhead + any allocations)
- * - New system: ~32 bytes (ItemData + optional ExtendedAttributes pointer)
- * - Savings: ~75% memory reduction
+ * Memory layout: 10 bytes (<= 12 bytes, keeping sizeof(Item) <= 48 on x64).
  */
 struct ItemData {
     uint16_t action_id = 0;     // Action ID for scripting
     uint16_t unique_id = 0;     // Unique ID for scripting
     uint16_t count = 1;         // Stack count (for stackables)
     uint16_t charges = 0;       // Item charges (runes, etc.)
-    uint16_t duration = 0;      // Duration (lights, decaying items)
     uint8_t tier = 0;           // Item tier/upgrade level
     
     // Flags for extended attributes (avoids nullptr checks)
@@ -78,7 +102,9 @@ struct ItemData {
     uint8_t has_teleport : 1 = 0;
     uint8_t has_depot : 1 = 0;
     uint8_t has_door : 1 = 0;
-    uint8_t _padding : 3 = 0;       // Reserved for future flags
+    uint8_t has_duration : 1 = 0;
+    uint8_t has_podium : 1 = 0;
+    uint8_t _padding : 1 = 0;       // Reserved for future flags
 };
 
 /**
@@ -133,15 +159,15 @@ public:
     uint8_t getTier() const { return data_.tier; }
     void setTier(uint8_t tier) { data_.tier = tier; }
     
-    uint16_t getDuration() const { return data_.duration; }
-    void setDuration(uint16_t duration) { data_.duration = duration; }
-    
     // Subtype (legacy compatibility - maps to count for stackables)
     uint16_t getSubtype() const { return data_.count; }
     void setSubtype(uint16_t subtype) { data_.count = subtype; }
     
     // ========== Extended Attributes (Rare, Heap-Allocated) ==========
     
+    [[nodiscard]] uint32_t getDuration() const noexcept;
+    void setDuration(uint32_t duration);
+
     const std::string& getText() const;
     void setText(const std::string& text);
     
@@ -158,15 +184,18 @@ public:
     uint32_t getDoorId() const;
     void setDoorId(uint32_t id);
     
-    // Generic Attributes
-    void setGenericAttribute(const std::string& key, const ExtendedAttributes::AttributeValue& value);
-    const ExtendedAttributes::AttributeValue* getGenericAttribute(const std::string& key) const;
+    // Generic Attributes (transparent O(1) lookup via string_view)
+    void setGenericAttribute(std::string_view key, const ExtendedAttributes::AttributeValue& value);
+    [[nodiscard]] const ExtendedAttributes::AttributeValue* getGenericAttribute(std::string_view key) const noexcept;
     [[nodiscard]] bool hasGenericAttribute(std::string_view key) const noexcept;
     void eraseGenericAttribute(std::string_view key);
-    const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>& getGenericAttributes() const;
+    const ExtendedAttributes::GenericAttributeMap& getGenericAttributes() const;
     
     // Podium outfit helpers
-    bool hasPodiumOutfit() const;
+    [[nodiscard]] const PodiumData* getPodiumData() const noexcept;
+    void setPodiumData(const PodiumData& podium);
+    void clearPodiumData() noexcept;
+    [[nodiscard]] bool hasPodiumOutfit() const noexcept;
 
     // Invalid OTBM item preservation
     [[nodiscard]] bool isInvalidOtbmItem() const noexcept {
@@ -215,10 +244,10 @@ public:
         // Inline attributes that require full OTBM node serialization
         if (server_id_ > 0xFFFF) return true;
         if (data_.action_id > 0 || data_.unique_id > 0) return true;
-        if (data_.count != 1 || data_.charges > 0 || data_.duration > 0 || data_.tier > 0) return true;
+        if (data_.count != 1 || data_.charges > 0 || data_.tier > 0) return true;
 
         // Non-empty extended attributes (text, description, teleport, depot,
-        // door, container items, generic/opaque attrs, invalid OTBM data)
+        // door, duration, podium, container items, generic/opaque attrs, invalid OTBM data)
         return hasNonEmptyExtendedAttributes();
     }
 
@@ -229,8 +258,7 @@ public:
      * charges do not mark an item as unique.
      */
     [[nodiscard]] bool hasSpecialAttributes() const noexcept {
-        if (data_.action_id > 0 || data_.unique_id > 0 ||
-            data_.duration > 0 || data_.tier > 0) {
+        if (data_.action_id > 0 || data_.unique_id > 0 || data_.tier > 0) {
             return true;
         }
         return hasNonEmptyExtendedAttributes();
@@ -248,7 +276,9 @@ private:
             (data_.has_description && !extended_->description.empty()) ||
             (data_.has_teleport && extended_->teleport_dest.has_value()) ||
             (data_.has_depot && extended_->depot_id > 0) ||
-            (data_.has_door && extended_->door_id > 0)) {
+            (data_.has_door && extended_->door_id > 0) ||
+            (data_.has_duration && extended_->duration > 0) ||
+            (data_.has_podium && extended_->podium_data.has_value())) {
             return true;
         }
         return !extended_->container_items.empty() ||

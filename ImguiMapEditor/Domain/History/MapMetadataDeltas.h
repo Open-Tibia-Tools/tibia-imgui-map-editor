@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace MapEditor::Domain::History {
 
@@ -68,6 +69,39 @@ struct HouseLifecycleDelta {
   [[nodiscard]] size_t memsize() const noexcept {
     return sizeof(*this) + (before ? before->name.capacity() : 0) +
            (after ? after->name.capacity() : 0);
+  }
+};
+
+struct MapPropertiesSnapshot {
+  std::vector<std::string> descriptions;
+  std::string house_file;
+  std::string spawn_file;
+  std::string monster_file;
+  std::string npc_file;
+  std::string zone_file;
+  std::string waypoint_file;
+
+  [[nodiscard]] bool operator==(const MapPropertiesSnapshot &) const = default;
+  [[nodiscard]] size_t memsize() const noexcept {
+    size_t bytes = sizeof(*this) +
+                   descriptions.capacity() * sizeof(std::string) +
+                   house_file.capacity() + spawn_file.capacity() +
+                   monster_file.capacity() + npc_file.capacity() +
+                   zone_file.capacity() + waypoint_file.capacity();
+    for (const auto &desc : descriptions) {
+      bytes += desc.capacity();
+    }
+    return bytes;
+  }
+};
+
+struct MapPropertiesDelta {
+  MapPropertiesSnapshot before;
+  MapPropertiesSnapshot after;
+
+  [[nodiscard]] bool changed() const noexcept { return before != after; }
+  [[nodiscard]] size_t memsize() const noexcept {
+    return sizeof(*this) + before.memsize() + after.memsize();
   }
 };
 

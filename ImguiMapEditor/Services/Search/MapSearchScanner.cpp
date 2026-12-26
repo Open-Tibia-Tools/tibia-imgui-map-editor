@@ -703,9 +703,7 @@ MapSearchScanner::collectContainedItemSummaries(const Item &container) const {
     const ItemType *t = resolveItemType(*inner);
     const bool is_stackable = t != nullptr && t->isStackable();
     const bool is_chargeable =
-        (t != nullptr && (t->hasFlag(ItemFlag::ClientCharges) ||
-                          t->extra_chargeable || t->charges > 0)) ||
-        inner->getCharges() > 0;
+        (t != nullptr && t->hasCharges()) || inner->getCharges() > 0;
     const uint16_t count =
         is_stackable
             ? inner->getCount()

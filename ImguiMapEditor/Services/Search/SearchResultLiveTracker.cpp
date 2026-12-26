@@ -119,9 +119,7 @@ collectContainedSummaries(const Item &container,
     const ItemType *t = resolveItemType(*inner, item_store);
     const bool is_stackable = t != nullptr && t->isStackable();
     const bool is_chargeable =
-        (t != nullptr && (t->hasFlag(ItemFlag::ClientCharges) ||
-                          t->extra_chargeable || t->charges > 0)) ||
-        inner->getCharges() > 0;
+        (t != nullptr && t->hasCharges()) || inner->getCharges() > 0;
     const uint16_t count =
         is_stackable
             ? inner->getCount()

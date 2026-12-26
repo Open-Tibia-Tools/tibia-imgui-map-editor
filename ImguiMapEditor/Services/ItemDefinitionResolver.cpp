@@ -147,11 +147,15 @@ std::vector<Domain::ItemType> ItemDefinitionResolver::resolve(
     item.defense = server_item.defense;
     item.armor = server_item.armor;
     item.charges = server_item.charges;
+    item.classification = server_item.classification;
     item.rotateTo = server_item.rotateTo;
     item.minimap_color = server_item.minimap_color;
     
-    // Copy flags
+    // Copy flags (derive CanWriteText from OTB Writeable group before XML overrides)
     item.flags = server_item.flags;
+    if (server_item.group == ItemGroup::Writeable) {
+      enableFlag(item, ItemFlag::CanWriteText, true);
+    }
     
     // Translate some SRV/OTB types if they have explicit groups/types
     if (server_item.item_type != ItemTypeEnum::None) {
@@ -282,8 +286,9 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::Pickupable, dat.is_pickupable);
   enableFlag(item, ItemFlag::Stackable, dat.is_stackable);
   enableFlag(item, ItemFlag::Useable, dat.is_useable || dat.usable);
-  enableFlag(item, ItemFlag::CanReadText, dat.is_writable);
+  enableFlag(item, ItemFlag::CanReadText, dat.is_writable || dat.writable_once);
   enableFlag(item, ItemFlag::CanWriteText, dat.is_writable);
+  enableFlag(item, ItemFlag::WriteOnce, dat.writable_once);
   enableFlag(item, ItemFlag::IsHangable, dat.is_hangable);
   enableFlag(item, ItemFlag::HookEast, dat.is_horizontal);
   enableFlag(item, ItemFlag::HookSouth, dat.is_vertical);
@@ -310,8 +315,12 @@ void ItemDefinitionResolver::applyDatFragment(Domain::ItemType &item,
   enableFlag(item, ItemFlag::MarketItem, dat.has_market_data);
   enableFlag(item, ItemFlag::LensHelp, dat.lens_help > 0);
 
-  if (dat.is_writable && item.maxTextLen == 0) {
+  if ((dat.is_writable || dat.writable_once) && item.maxTextLen == 0) {
     item.maxTextLen = dat.max_text_length;
+  }
+  if (dat.classification > 0 &&
+      (datOwnsClassification || item.classification == 0)) {
+    item.classification = dat.classification;
   }
   if (dat.floor_change) {
     enableFlag(item, ItemFlag::FloorChange, true);
@@ -397,7 +406,11 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     }
     if (xml.maxTextLen.has_value()) {
         item.maxTextLen = xml.maxTextLen.value();
-        setFlag(item, ItemFlag::CanReadText, item.maxTextLen != 0);
+        if (item.maxTextLen != 0) {
+            setFlag(item, ItemFlag::CanReadText, true);
+        } else if (!xml.can_read_text.has_value()) {
+            setFlag(item, ItemFlag::CanReadText, false);
+        }
     }
     if (xml.allow_dist_read.has_value()) {
         setFlag(item, ItemFlag::AllowDistRead, xml.allow_dist_read.value());
@@ -416,6 +429,9 @@ void ItemDefinitionResolver::mergeXmlOverride(Domain::ItemType &item, const IO::
     }
     if (xml.extra_chargeable.has_value()) {
         item.extra_chargeable = xml.extra_chargeable.value();
+    }
+    if (xml.classification.has_value()) {
+        item.classification = xml.classification.value();
     }
     if (xml.decayTo.has_value()) {
         if (xml.decayTo.value() < 0) {

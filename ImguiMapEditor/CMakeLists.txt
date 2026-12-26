@@ -908,6 +908,9 @@ add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core service
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
+
+# Properties System Rework
+add_tme_test(PropertiesDomainIoTests Tests/PropertiesDomainIoTests.cpp LABELS core io items)
 endif()
 
 if(TME_BUILD_BENCHMARKS)

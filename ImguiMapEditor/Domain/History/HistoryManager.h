@@ -58,6 +58,7 @@ public:
     void recordTownBefore(ChunkedMap* map, uint32_t townId);
     void recordHouseExitBefore(ChunkedMap* map, uint32_t houseId);
     void recordHouseBefore(ChunkedMap* map, uint32_t houseId);
+    void recordMapPropertiesBefore(const ChunkedMap* map);
     void recordZonePositionBefore(ChunkedMap* map, const Position& pos);
     void recordZonePositionsBefore(ChunkedMap* map, std::span<const Position> positions);
     void recordZoneMetadataBefore(ChunkedMap* map);
@@ -155,6 +156,7 @@ private:
     std::unordered_map<uint32_t, std::optional<TownState>> before_towns_;
     std::unordered_map<uint32_t, Position> before_house_exits_;
     std::unordered_map<uint32_t, std::optional<HouseSnapshot>> before_houses_;
+    std::optional<MapPropertiesSnapshot> before_map_properties_;
     IZoneStore* recording_zone_store_ = nullptr;
     std::vector<std::unique_ptr<IZoneDelta>> pending_zone_deltas_;
     

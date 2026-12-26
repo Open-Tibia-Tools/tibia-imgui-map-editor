@@ -10,10 +10,7 @@ ItemFactory::create(uint16_t server_id, const Domain::ItemType *type,
   uint16_t resolved_subtype = 1;
   std::optional<uint16_t> resolved_charges;
 
-  const bool is_chargeable =
-      type && (type->charges > 0 ||
-               type->hasFlag(Domain::ItemFlag::ClientCharges) ||
-               type->extra_chargeable);
+  const bool is_chargeable = type && type->hasCharges();
 
   if (params.charges.has_value()) {
     if (!type || is_chargeable) {

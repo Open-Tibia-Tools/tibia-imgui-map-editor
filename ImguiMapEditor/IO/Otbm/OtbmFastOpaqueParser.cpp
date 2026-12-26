@@ -197,7 +197,6 @@ bool readKnownOpaqueItemAttr(FastPayload &p, uint8_t attr, Domain::Item &item) {
   oa.attributeId = attr;
 
   switch (static_cast<OtbmAttribute>(attr)) {
-  case OtbmAttribute::Duration:
   case OtbmAttribute::WrittenDate:
   case OtbmAttribute::SleeperGuid:
   case OtbmAttribute::SleepStart:

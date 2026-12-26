@@ -63,7 +63,6 @@ std::vector<AttrMapEntry> buildAttributeMapEntries(
             }
             continue;
         }
-        if (key.rfind("podium_", 0) == 0) continue;
         // Strip stale serverId when effective_server_id <= 0xFFFF; typed keys already emitted above.
         if (key == "serverId" || key == "aid" || key == "uid" ||
             key == "text" || key == "desc" || key == "tier" || key == "charges") {
@@ -80,6 +79,10 @@ std::vector<AttrMapEntry> buildAttributeMapEntries(
                 continue;
             }
             entries.push_back({key, {}, static_cast<uint32_t>(static_cast<int32_t>(*iv)), 0.0, WireAttrType::Integer});
+        } else if (const auto* fv = std::get_if<float>(&val)) {
+            uint32_t raw = 0;
+            std::memcpy(&raw, fv, sizeof(raw));
+            entries.push_back({key, {}, raw, 0.0, WireAttrType::Float});
         } else if (const auto* bv = std::get_if<bool>(&val)) {
             entries.push_back({key, {}, *bv ? 1U : 0U, 0.0, WireAttrType::Boolean});
         } else if (const auto* dv = std::get_if<double>(&val)) {
@@ -131,26 +134,28 @@ void writeAttributeMapIfNonEmpty(
 }
 
 void writePodiumOutfit(NodeFileWriteHandle& writer, const Domain::Item& item) {
-    static constexpr const char* kKeys[13] = {
-        "podium_flags", "podium_direction", "podium_lookType",
-        "podium_lookHead", "podium_lookBody", "podium_lookLegs", "podium_lookFeet", "podium_lookAddon",
-        "podium_lookMount", "podium_lookMountHead", "podium_lookMountBody", "podium_lookMountLegs", "podium_lookMountFeet"
-    };
-    int64_t vals[13]{};
-    for (size_t i = 0; i < 13; ++i) {
-        const auto* v = std::get_if<int64_t>(item.getGenericAttribute(kKeys[i]));
-        if (!v) return;
-        vals[i] = *v;
-    }
+    const Domain::PodiumData* podium = item.getPodiumData();
+    if (!podium) return;
+
+    const uint8_t flags = static_cast<uint8_t>(
+        (podium->show_platform ? (1u << 0) : 0u) |
+        (podium->show_outfit ? (1u << 1) : 0u) |
+        (podium->show_mount ? (1u << 2) : 0u));
 
     writer.writeU8(static_cast<uint8_t>(OtbmAttribute::PodiumOutfit));
-    for (size_t i = 0; i < 13; ++i) {
-        if (i == 2 || i == 8) {
-            writer.writeU16(static_cast<uint16_t>(vals[i]));
-        } else {
-            writer.writeU8(static_cast<uint8_t>(vals[i]));
-        }
-    }
+    writer.writeU8(flags);
+    writer.writeU8(podium->direction);
+    writer.writeU16(podium->look_type);
+    writer.writeU8(podium->look_head);
+    writer.writeU8(podium->look_body);
+    writer.writeU8(podium->look_legs);
+    writer.writeU8(podium->look_feet);
+    writer.writeU8(podium->look_addon);
+    writer.writeU16(podium->look_mount);
+    writer.writeU8(podium->mount_head);
+    writer.writeU8(podium->mount_body);
+    writer.writeU8(podium->mount_legs);
+    writer.writeU8(podium->mount_feet);
 }
 
 void writeNativeStringAttr(
@@ -257,6 +262,11 @@ void writeSpecificItemAttrs(
             writer.writeU8(static_cast<uint8_t>(OtbmAttribute::DepotId));
             writer.writeU16(static_cast<uint16_t>(depot_id));
         }
+    }
+
+    if (const uint32_t duration = item.getDuration(); duration > 0) {
+        writer.writeU8(static_cast<uint8_t>(OtbmAttribute::Duration));
+        writer.writeU32(duration);
     }
 
     if (version != OtbmVersion::V5 && item.hasPodiumOutfit()) {

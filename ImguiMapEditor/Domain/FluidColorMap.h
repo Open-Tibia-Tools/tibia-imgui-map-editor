@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace MapEditor::Domain {
 
@@ -68,6 +70,70 @@ serverFluidToSpritePattern(uint16_t server_fluid) noexcept {
   default:
     return static_cast<uint8_t>(server_fluid & 7u);
   }
+}
+
+enum class FluidColorGroup : uint8_t {
+  Other = 0,
+  Blue = 1,
+  Red = 2,
+  Brown = 3,
+  Green = 4,
+  Yellow = 5,
+  White = 6,
+  Purple = 7,
+};
+
+struct FluidTypeInfo {
+  uint16_t id = LIQUID_NONE;
+  std::string_view name;
+  FluidColorGroup color_group = FluidColorGroup::Other;
+};
+
+// All 22 canonical RME Redux fluid types grouped by color.
+inline constexpr std::array<FluidTypeInfo, 22> kValidFluidTypes = {{
+    // Blue
+    {LIQUID_WATER, "Water", FluidColorGroup::Blue},
+    {LIQUID_WATER2, "Water (Alternative)", FluidColorGroup::Blue},
+    // Red
+    {LIQUID_BLOOD, "Blood", FluidColorGroup::Red},
+    {LIQUID_LIFEFLUID, "Lifefluid", FluidColorGroup::Red},
+    {LIQUID_LAVA, "Lava", FluidColorGroup::Red},
+    // Brown
+    {LIQUID_BEER, "Beer", FluidColorGroup::Brown},
+    {LIQUID_MEAD, "Mead", FluidColorGroup::Brown},
+    {LIQUID_MUD, "Mud", FluidColorGroup::Brown},
+    {LIQUID_OIL, "Oil", FluidColorGroup::Brown},
+    {LIQUID_RUM, "Rum", FluidColorGroup::Brown},
+    {LIQUID_TEA, "Tea", FluidColorGroup::Brown},
+    // Green
+    {LIQUID_SLIME, "Slime", FluidColorGroup::Green},
+    {LIQUID_SLIME2, "Slime (Alternative)", FluidColorGroup::Green},
+    {LIQUID_SWAMP, "Swamp", FluidColorGroup::Green},
+    // Yellow
+    {LIQUID_FRUIT_JUICE, "Fruit Juice", FluidColorGroup::Yellow},
+    {LIQUID_LEMONADE, "Lemonade", FluidColorGroup::Yellow},
+    {LIQUID_URINE, "Urine", FluidColorGroup::Yellow},
+    // White
+    {LIQUID_COCONUT_MILK, "Coconut Milk", FluidColorGroup::White},
+    {LIQUID_MILK, "Milk", FluidColorGroup::White},
+    // Purple
+    {LIQUID_MANAFLUID, "Manafluid", FluidColorGroup::Purple},
+    {LIQUID_WINE, "Wine", FluidColorGroup::Purple},
+    // Other
+    {LIQUID_INK, "Ink", FluidColorGroup::Other},
+}};
+
+[[nodiscard]] constexpr std::string_view
+fluidIdToName(uint16_t fluid_id) noexcept {
+  if (fluid_id == LIQUID_NONE) {
+    return "None";
+  }
+  for (const auto &entry : kValidFluidTypes) {
+    if (entry.id == fluid_id) {
+      return entry.name;
+    }
+  }
+  return "Unknown";
 }
 
 } // namespace MapEditor::Domain

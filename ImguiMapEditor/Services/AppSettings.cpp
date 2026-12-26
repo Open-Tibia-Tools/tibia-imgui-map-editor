@@ -116,6 +116,13 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
           ? std::clamp(loadedFinderH, SearchFinderSettings::MIN_WINDOW_HEIGHT,
                        2160.0f)
           : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
+
+  doubleClickOpensProperties =
+      config.get<bool>("properties.doubleClickOpensProperties", true);
+  warnDuplicateDoorId =
+      config.get<bool>("properties.warnDuplicateDoorId", true);
+  useLargeContainerIcons =
+      config.get<bool>("properties.useLargeContainerIcons", true);
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
       static_cast<int>(theme), paletteIconSize,
@@ -218,6 +225,11 @@ void AppSettings::saveToConfig(ConfigService &config) const {
           : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
   config.set("search_finder.window_width", sanitizedFinderW);
   config.set("search_finder.window_height", sanitizedFinderH);
+
+  config.set("properties.doubleClickOpensProperties",
+             doubleClickOpensProperties);
+  config.set("properties.warnDuplicateDoorId", warnDuplicateDoorId);
+  config.set("properties.useLargeContainerIcons", useLargeContainerIcons);
 }
 
 // apply() removed - theme and typography application belong in the UI/Application layer.

@@ -76,7 +76,8 @@ enum class ItemFlag : uint64_t {
   LensHelp = 1ULL << 36,
   Decays = 1ULL << 37,
   FloorChange = 1ULL << 38,
-  LyingObject = 1ULL << 39
+  LyingObject = 1ULL << 39,
+  WriteOnce = 1ULL << 40
 };
 
 inline ItemFlag operator|(ItemFlag a, ItemFlag b) {
@@ -283,6 +284,7 @@ public:
   uint16_t volume = 0;
   uint32_t charges = 0;
   bool extra_chargeable = false;
+  uint8_t classification = 0; // Forge upgrade classification (OTB 0x2E / Protobuf 48 / XML)
   uint8_t shootRange = 0;
   uint16_t decayTo = 0;
   bool decay_target_known = false;
@@ -324,8 +326,15 @@ public:
     return item_type == ItemTypeEnum::MagicField;
   }
   bool isWriteable() const {
-    return group == ItemGroup::Writeable || hasFlag(ItemFlag::CanWriteText);
+    return hasFlag(ItemFlag::CanWriteText);
   }
+  [[nodiscard]] bool isWriteOnce() const noexcept {
+    return hasFlag(ItemFlag::WriteOnce);
+  }
+  [[nodiscard]] bool hasCharges() const noexcept {
+    return hasFlag(ItemFlag::ClientCharges) || charges > 0 || extra_chargeable;
+  }
+  [[nodiscard]] uint16_t containerSize() const noexcept { return volume; }
   bool isKey() const {
     return item_type == ItemTypeEnum::Key;
   }

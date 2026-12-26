@@ -35,6 +35,7 @@ struct MapSaveResult {
 
     size_t tiles_saved = 0;
     size_t items_saved = 0;
+    size_t invalid_generic_attrs = 0;
 };
 
 /**

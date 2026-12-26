@@ -97,19 +97,23 @@ void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
 
   auto pod = std::make_unique<Item>(203);
   pod->setType(store.getItemTypeByServerId(203));
-  pod->setGenericAttribute("podium_flags", static_cast<int64_t>(7));
-  pod->setGenericAttribute("podium_direction", static_cast<int64_t>(2));
-  pod->setGenericAttribute("podium_lookType", static_cast<int64_t>(128));
-  pod->setGenericAttribute("podium_lookHead", static_cast<int64_t>(10));
-  pod->setGenericAttribute("podium_lookBody", static_cast<int64_t>(20));
-  pod->setGenericAttribute("podium_lookLegs", static_cast<int64_t>(30));
-  pod->setGenericAttribute("podium_lookFeet", static_cast<int64_t>(40));
-  pod->setGenericAttribute("podium_lookAddon", static_cast<int64_t>(3));
-  pod->setGenericAttribute("podium_lookMount", static_cast<int64_t>(901));
-  pod->setGenericAttribute("podium_lookMountHead", static_cast<int64_t>(1));
-  pod->setGenericAttribute("podium_lookMountBody", static_cast<int64_t>(2));
-  pod->setGenericAttribute("podium_lookMountLegs", static_cast<int64_t>(3));
-  pod->setGenericAttribute("podium_lookMountFeet", static_cast<int64_t>(4));
+  pod->setPodiumData(PodiumData{
+      .direction = 2,
+      .show_platform = true,
+      .show_outfit = true,
+      .show_mount = true,
+      .look_type = 128,
+      .look_head = 10,
+      .look_body = 20,
+      .look_legs = 30,
+      .look_feet = 40,
+      .look_addon = 3,
+      .look_mount = 901,
+      .mount_head = 1,
+      .mount_body = 2,
+      .mount_legs = 3,
+      .mount_feet = 4,
+  });
   t->addItem(std::move(pod));
 
   const fs::path dualP = dir / "v4_dual.otbm";
@@ -129,11 +133,15 @@ void testAttributeMapWireTypesAndV4DualWrite(const fs::path &dir,
   const auto *tierBig = std::get_if<int64_t>(dIt->getGenericAttribute("tier"));
   require(aidBig && *aidBig == 70000 && tierBig && *tierBig == 300,
           "Overflowing aid=70000 / tier=300 must be preserved in AttributeMap");
+  const Item *dPod = dr.map->getTile(Position{5, 5, 7})->getItem(1);
+  require(dPod && dPod->getPodiumData() && dPod->getPodiumData()->look_type == 128 &&
+              dPod->getPodiumData()->look_mount == 901,
+          "V4 typed PodiumData round-trip mismatch");
 }
 
 void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
                                                 const ItemDefinitionStore &store) {
-  // TileSnapshot undo/redo preserving all 4 generic_attributes types + podium_* + opaque_attributes + invalid_otbm_data + Tile::opaque_data
+  // TileSnapshot undo/redo preserving all generic_attributes types + PodiumData + opaque_attributes + invalid_otbm_data + Tile::opaque_data
   ChunkedMap map;
   map.createNew(64, 64, 1340, static_cast<uint32_t>(OtbmVersion::V4), 3, 60);
   const Position pos{15, 15, 7};
@@ -150,7 +158,7 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
   item->setGenericAttribute("i", static_cast<int64_t>(123456));
   item->setGenericAttribute("b", true);
   item->setGenericAttribute("d", 2.75);
-  item->setGenericAttribute("podium_lookType", static_cast<int64_t>(130));
+  item->setPodiumData(PodiumData{.look_type = 130});
   item->addOpaqueAttribute(OpaqueTileAttribute{77, {0xAA, 0xBB}});
   t->addItem(std::move(item));
   auto oq = std::make_unique<InvalidZoneState>();
@@ -173,7 +181,7 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
               *std::get_if<int64_t>(ri->getGenericAttribute("i")) == 123456 &&
               *std::get_if<bool>(ri->getGenericAttribute("b")) == true &&
               std::abs(*std::get_if<double>(ri->getGenericAttribute("d")) - 2.75) < 1e-12 &&
-              *std::get_if<int64_t>(ri->getGenericAttribute("podium_lookType")) == 130 &&
+              ri->getPodiumData() != nullptr && ri->getPodiumData()->look_type == 130 &&
               ri->getOpaqueAttributes().size() == 1 &&
               ri->getOpaqueAttributes()[0].attributeId == 77,
           "Undo/redo lost generic/podium/opaque item attrs");
@@ -226,7 +234,9 @@ void testSnapshotOpaqueRuneDurationAndRecursive(const fs::path &dir,
   require(rr2.success && rr2.map, "attrs_and_opaque re-read failed");
   const Tile *t2 = rr2.map->getTile(Position{30, 30, 7});
   require(t2 && t2->getItem(0)->getCharges() == 17, "RuneCharges on non-stackable item lost");
-  require(t2->getItem(1)->getActionId() == 4321 && t2->getItem(1)->getOpaqueAttributes().size() == 6,
+  require(t2->getItem(1)->getActionId() == 4321 &&
+              t2->getItem(1)->getDuration() == 500u &&
+              t2->getItem(1)->getOpaqueAttributes().size() == 5,
           "Duration..SleepStart before ActionId lost attributes on round-trip");
   const auto *o2 = t2->getOpaqueData();
   require(o2 && o2->opaqueChildNodes.size() == 2 &&

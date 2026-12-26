@@ -15,7 +15,7 @@ namespace MapEditor::Domain::History::Detail {
 
 static_assert(
     std::is_same_v<ExtendedAttributes::AttributeValue,
-                   std::variant<std::string, int64_t, double, bool>>,
+                   std::variant<std::string, int64_t, float, double, bool>>,
     "TileSnapshot attribute variant tags must match ExtendedAttributes::AttributeValue");
 
 template <typename T>
@@ -123,8 +123,7 @@ inline OpaqueChildNode readOpaqueNode(const uint8_t *&ptr) {
 
 inline void writeGenericAttributes(
     std::vector<uint8_t> &buf,
-    const std::unordered_map<std::string, ExtendedAttributes::AttributeValue>
-        &attrs) {
+    const ExtendedAttributes::GenericAttributeMap &attrs) {
   writeValue(buf, static_cast<uint32_t>(attrs.size()));
   for (const auto &[key, value] : attrs) {
     writeString32(buf, key);
@@ -133,6 +132,8 @@ inline void writeGenericAttributes(
       writeString32(buf, *s);
     } else if (const auto *i = std::get_if<int64_t>(&value)) {
       writeValue(buf, *i);
+    } else if (const auto *f = std::get_if<float>(&value)) {
+      writeValue(buf, *f);
     } else if (const auto *d = std::get_if<double>(&value)) {
       writeValue(buf, *d);
     } else if (const auto *b = std::get_if<bool>(&value)) {
@@ -154,9 +155,12 @@ inline void readGenericAttributes(const uint8_t *&ptr, Item &item) {
       item.setGenericAttribute(key, readValue<int64_t>(ptr));
       break;
     case 2:
-      item.setGenericAttribute(key, readValue<double>(ptr));
+      item.setGenericAttribute(key, readValue<float>(ptr));
       break;
     case 3:
+      item.setGenericAttribute(key, readValue<double>(ptr));
+      break;
+    case 4:
       item.setGenericAttribute(key, readValue<uint8_t>(ptr) != 0);
       break;
     default:

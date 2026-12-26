@@ -91,6 +91,10 @@ SecResult SecReader::read(
     int height = (result.sector_y_max - result.sector_y_min + 1) * 32;
     map.setSize(static_cast<uint16_t>(std::min(width, 65535)), 
                 static_cast<uint16_t>(std::min(height, 65535)));
+
+    auto profile = map.getFormatProfile();
+    profile.container_format = Domain::MapContainerFormat::Sec;
+    map.setFormatProfile(profile);
     
     if (progress) progress(5, "Loading sectors...");
     

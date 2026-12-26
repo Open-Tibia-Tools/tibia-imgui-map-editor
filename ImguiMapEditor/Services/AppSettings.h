@@ -215,6 +215,11 @@ struct AppSettings {
   // Persisted FindItemDialog state ([search_finder])
   SearchFinderSettings searchFinder;
 
+  // Persisted Properties dialog & inspector behavior ([properties])
+  bool doubleClickOpensProperties = true;
+  bool warnDuplicateDoorId = true;
+  bool useLargeContainerIcons = true;
+
   // Persisted Ingame Preview player profile
   Domain::Outfit previewOutfit{
       .lookType = 128, .lookItem = 0, .lookHead = 78, .lookBody = 116,

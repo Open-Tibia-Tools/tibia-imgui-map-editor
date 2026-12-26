@@ -100,6 +100,7 @@ public:
     void addHouseExitDelta(HouseExitDelta delta);
     void addHouseLifecycleDelta(HouseLifecycleDelta delta);
     void addZoneDelta(std::unique_ptr<IZoneDelta> delta);
+    void setMapPropertiesDelta(MapPropertiesDelta delta);
 
     /**
      * Check if entry has any changes.
@@ -107,7 +108,8 @@ public:
     bool hasChanges() const {
         return !beforeSnapshots_.empty() || !waypoint_deltas_.empty() ||
                !town_deltas_.empty() || !house_exit_deltas_.empty() ||
-               !house_lifecycle_deltas_.empty() || !zone_deltas_.empty();
+               !house_lifecycle_deltas_.empty() || !zone_deltas_.empty() ||
+               map_properties_delta_.has_value();
     }
     
     /**
@@ -164,6 +166,7 @@ private:
     std::vector<HouseExitDelta> house_exit_deltas_;
     std::vector<HouseLifecycleDelta> house_lifecycle_deltas_;
     std::vector<std::unique_ptr<IZoneDelta>> zone_deltas_;
+    std::optional<MapPropertiesDelta> map_properties_delta_;
 };
 
 } // namespace MapEditor::Domain::History

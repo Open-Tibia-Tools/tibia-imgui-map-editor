@@ -12,7 +12,6 @@
 #include "Domain/Tile.h"
 #include "Services/Selection/SelectionService.h"
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -21,7 +20,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace MapEditor::Services::Map::EntityPropertyService {
 
@@ -34,21 +32,6 @@ constexpr uint32_t kMaxDoorId = std::numeric_limits<uint8_t>::max();
 constexpr int32_t kMaxOutfitLook = std::numeric_limits<uint16_t>::max();
 constexpr int32_t kMaxOutfitColor = 132;
 constexpr int32_t kMaxOutfitAddon = 3;
-constexpr int64_t kPodiumShowPlatform = 1 << 0;
-constexpr int64_t kPodiumShowOutfit = 1 << 1;
-constexpr int64_t kPodiumShowMount = 1 << 2;
-
-[[nodiscard]] int32_t readPodiumInt(const Domain::Item &item, const char *key,
-                                    int32_t fallback) noexcept {
-  const auto *attr = item.getGenericAttribute(key);
-  if (!attr) {
-    return fallback;
-  }
-  if (const auto *v = std::get_if<int64_t>(attr)) {
-    return static_cast<int32_t>(*v);
-  }
-  return fallback;
-}
 
 [[nodiscard]] PodiumPropertyEdit
 clampPodiumEdit(const PodiumPropertyEdit &edit) noexcept {
@@ -73,28 +56,23 @@ clampPodiumEdit(const PodiumPropertyEdit &edit) noexcept {
 
 void writePodiumAttributes(Domain::Item &item,
                            const PodiumPropertyEdit &clamped) {
-  const int64_t flags = (clamped.show_platform ? kPodiumShowPlatform : 0) |
-                        (clamped.show_outfit ? kPodiumShowOutfit : 0) |
-                        (clamped.show_mount ? kPodiumShowMount : 0);
-
-  const std::array<std::pair<const char *, int64_t>, 13> attrs = {{
-      {"podium_flags", flags},
-      {"podium_direction", static_cast<int64_t>(clamped.direction)},
-      {"podium_lookType", static_cast<int64_t>(clamped.look_type)},
-      {"podium_lookHead", static_cast<int64_t>(clamped.look_head)},
-      {"podium_lookBody", static_cast<int64_t>(clamped.look_body)},
-      {"podium_lookLegs", static_cast<int64_t>(clamped.look_legs)},
-      {"podium_lookFeet", static_cast<int64_t>(clamped.look_feet)},
-      {"podium_lookAddon", static_cast<int64_t>(clamped.look_addon)},
-      {"podium_lookMount", static_cast<int64_t>(clamped.look_mount)},
-      {"podium_lookMountHead", static_cast<int64_t>(clamped.mount_head)},
-      {"podium_lookMountBody", static_cast<int64_t>(clamped.mount_body)},
-      {"podium_lookMountLegs", static_cast<int64_t>(clamped.mount_legs)},
-      {"podium_lookMountFeet", static_cast<int64_t>(clamped.mount_feet)},
-  }};
-  for (const auto &[key, value] : attrs) {
-    item.setGenericAttribute(key, value);
-  }
+  item.setPodiumData(Domain::PodiumData{
+      .direction = static_cast<uint8_t>(clamped.direction),
+      .show_platform = clamped.show_platform,
+      .show_outfit = clamped.show_outfit,
+      .show_mount = clamped.show_mount,
+      .look_type = static_cast<uint16_t>(clamped.look_type),
+      .look_head = static_cast<uint8_t>(clamped.look_head),
+      .look_body = static_cast<uint8_t>(clamped.look_body),
+      .look_legs = static_cast<uint8_t>(clamped.look_legs),
+      .look_feet = static_cast<uint8_t>(clamped.look_feet),
+      .look_addon = static_cast<uint8_t>(clamped.look_addon),
+      .look_mount = static_cast<uint16_t>(clamped.look_mount),
+      .mount_head = static_cast<uint8_t>(clamped.mount_head),
+      .mount_body = static_cast<uint8_t>(clamped.mount_body),
+      .mount_legs = static_cast<uint8_t>(clamped.mount_legs),
+      .mount_feet = static_cast<uint8_t>(clamped.mount_feet),
+  });
 }
 
 [[nodiscard]] Domain::Item *findItemRecursive(Domain::Item *item,
@@ -239,9 +217,7 @@ resolveItemCapabilities(const Domain::Item &item,
       .is_writable =
           (type != nullptr && (type->isWriteable() || type->isReadable())) ||
           !item.getText().empty(),
-      .has_charges = (type != nullptr &&
-                      (type->hasFlag(Domain::ItemFlag::ClientCharges) ||
-                       type->charges > 0 || type->extra_chargeable)) ||
+      .has_charges = (type != nullptr && type->hasCharges()) ||
                      item.getCharges() > 0,
       .supports_tier = Domain::otbmSupportsTier(otbm_version),
       .is_podium =
@@ -253,29 +229,26 @@ resolveItemCapabilities(const Domain::Item &item,
 
 PodiumPropertyEdit readPodiumProperties(const Domain::Item &item) noexcept {
   PodiumPropertyEdit podium{};
-  if (!item.hasPodiumOutfit()) {
+  const Domain::PodiumData *data = item.getPodiumData();
+  if (!data) {
     return podium;
   }
 
-  constexpr int32_t kDefaultFlags = static_cast<int32_t>(
-      kPodiumShowPlatform | kPodiumShowOutfit | kPodiumShowMount);
-  const int32_t flags = readPodiumInt(item, "podium_flags", kDefaultFlags);
-  podium.show_platform = (flags & static_cast<int32_t>(kPodiumShowPlatform)) != 0;
-  podium.show_outfit = (flags & static_cast<int32_t>(kPodiumShowOutfit)) != 0;
-  podium.show_mount = (flags & static_cast<int32_t>(kPodiumShowMount)) != 0;
-
-  podium.direction = readPodiumInt(item, "podium_direction", 0);
-  podium.look_type = readPodiumInt(item, "podium_lookType", 0);
-  podium.look_head = readPodiumInt(item, "podium_lookHead", 0);
-  podium.look_body = readPodiumInt(item, "podium_lookBody", 0);
-  podium.look_legs = readPodiumInt(item, "podium_lookLegs", 0);
-  podium.look_feet = readPodiumInt(item, "podium_lookFeet", 0);
-  podium.look_addon = readPodiumInt(item, "podium_lookAddon", 0);
-  podium.look_mount = readPodiumInt(item, "podium_lookMount", 0);
-  podium.mount_head = readPodiumInt(item, "podium_lookMountHead", 0);
-  podium.mount_body = readPodiumInt(item, "podium_lookMountBody", 0);
-  podium.mount_legs = readPodiumInt(item, "podium_lookMountLegs", 0);
-  podium.mount_feet = readPodiumInt(item, "podium_lookMountFeet", 0);
+  podium.show_platform = data->show_platform;
+  podium.show_outfit = data->show_outfit;
+  podium.show_mount = data->show_mount;
+  podium.direction = data->direction;
+  podium.look_type = data->look_type;
+  podium.look_head = data->look_head;
+  podium.look_body = data->look_body;
+  podium.look_legs = data->look_legs;
+  podium.look_feet = data->look_feet;
+  podium.look_addon = data->look_addon;
+  podium.look_mount = data->look_mount;
+  podium.mount_head = data->mount_head;
+  podium.mount_body = data->mount_body;
+  podium.mount_legs = data->mount_legs;
+  podium.mount_feet = data->mount_feet;
   return clampPodiumEdit(podium);
 }
 

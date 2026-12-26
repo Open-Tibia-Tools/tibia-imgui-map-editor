@@ -237,6 +237,7 @@ MapSaveResult MapSavingService::saveImpl(
     result.warnings.insert(result.warnings.end(),
                            otbm_result.warnings.begin(),
                            otbm_result.warnings.end());
+    result.invalid_generic_attrs = otbm_result.invalid_generic_attrs;
 
     if (!otbm_result.success) {
         result.error = otbm_result.error;
