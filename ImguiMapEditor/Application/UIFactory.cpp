@@ -7,6 +7,7 @@
 #include "Brushes/BrushSystem.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
+#include "Controllers/ReplaceController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
@@ -117,6 +118,9 @@ void createWorkspaceViewsAndControllers(const UIFactoryContext &ctx,
 
   components.search_controller =
       std::make_unique<Controllers::SearchController>();
+  components.replace_controller =
+      std::make_unique<Controllers::ReplaceController>(
+          Controllers::ReplaceSessionResolver{}, &ctx.notification_sink);
   components.search_results_panel =
       std::make_unique<UI::Panels::SearchResultsPanel>();
 

@@ -21,6 +21,9 @@ namespace Domain {
 class ChunkedMap;
 class ICoordinateTransformer;
 struct SelectionSettings;
+namespace Replace {
+struct ReplacePreviewSnapshot;
+} // namespace Replace
 namespace Search {
 struct SearchCanvasPulseTarget;
 } // namespace Search
@@ -157,6 +160,9 @@ public:
   virtual void setActiveZoneId(uint16_t zone_id) noexcept = 0;
   virtual void setLODMode(bool enabled) = 0;
   virtual void bindSession(const OverlaySessionBinding &binding) = 0;
+  virtual void setReplacePreview(
+      const Domain::Replace::ReplacePreviewSnapshot * /*snapshot*/,
+      bool /*hold_before*/ = false) noexcept {}
 
   [[nodiscard]] virtual bool
   isPointOverStatusOverlay(const glm::vec2 &screen_pos) const noexcept = 0;

@@ -12,6 +12,7 @@
 #include "Brushes/BrushController.h"
 #include "Controllers/HotkeyController.h"
 #include "Controllers/MapInputController.h"
+#include "Controllers/ReplaceController.h"
 #include "Controllers/SearchController.h"
 #include "Controllers/StartupController.h"
 #include "Controllers/WorkspaceController.h"
@@ -264,6 +265,8 @@ void Application::wireCallbacks() {
       .find_item_dialog = &dialogs_.find_item,
       .search_clear_confirm = &dialogs_.search_clear_confirm,
       .search_clear_controller = &dialogs_.search_clear_controller,
+      // Replace Tool mediator
+      .replace_mediator = &replace_mediator_,
       // Dialogs (via container)
       .unsaved_modal = &dialogs_.unsaved_changes,
       .export_minimap = &dialogs_.export_minimap,
@@ -311,7 +314,8 @@ void Application::wireCallbacks() {
          scc = &dialogs_.search_clear_controller,
          scd = &dialogs_.search_clear_confirm,
          bsc = &dialogs_.bulk_spawn_controller,
-         bsd = &dialogs_.bulk_spawn_value](
+         bsd = &dialogs_.bulk_spawn_value,
+         rm = &replace_mediator_](
             const AppLogic::EditorSession &session) {
           if (scc) {
             scc->cancelIfSession(session.getID(), scd);
@@ -322,6 +326,9 @@ void Application::wireCallbacks() {
           if (sc) {
             sc->onSessionDestroyed(session.getID());
           }
+          if (rm) {
+            rm->onSessionDestroyed(session.getID());
+          }
           if (auto *map = session.getMap()) {
             if (mm) mm->forgetMap(map);
           }
@@ -329,6 +336,7 @@ void Application::wireCallbacks() {
   }
 
   callback_mediator_.wireAll(ctx);
+  replace_mediator_.wire(buildReplaceMediatorContext());
 }
 
 void Application::onMapLoaded(
@@ -339,6 +347,7 @@ void Application::onMapLoaded(
   const bool loaded_new_client = (client_data != nullptr);
   if (loaded_new_client) {
     SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+    replace_mediator_.onClientUnloaded();
   }
 
   // Delegate resource wiring to SessionWiringService
@@ -374,12 +383,16 @@ void Application::onMapLoaded(
   if (ui_.palette_window_manager) {
     ui_.palette_window_manager->refreshAfterCatalogMutation();
   }
+  if (loaded_new_client) {
+    replace_mediator_.onClientLoaded();
+  }
 
   state_manager_.transition(AppStateManager::State::Editor);
 }
 
 void Application::shutdown() {
   SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+  replace_mediator_.onClientUnloaded();
 
   // Save palette window state before persisting settings
   if (ui_.palette_window_manager) {
@@ -467,6 +480,7 @@ void Application::processDeferredActions() {
       state_manager_, [this]() {
         // Cancel any active searches and clear catalog before releasing client
         SearchMediator::onClientUnloaded(buildSearchMediatorContext());
+        replace_mediator_.onClientUnloaded();
         dialogs_.bulk_spawn_controller.cancel(&dialogs_.bulk_spawn_value);
         // Release rendering resources
         rendering_manager_.release();
@@ -516,10 +530,40 @@ SearchMediator::Context Application::buildSearchMediatorContext() noexcept {
   };
 }
 
+ReplaceMediator::Context Application::buildReplaceMediatorContext() noexcept {
+  return ReplaceMediator::Context{
+      .tab_manager = &tab_manager_,
+      .version_manager = &version_manager_,
+      .app_settings =
+          settings_registry_ ? &settings_registry_->getAppSettings() : nullptr,
+      .settings_registry = settings_registry_.get(),
+      .view_settings =
+          settings_registry_ ? &settings_registry_->getViewSettings() : nullptr,
+      .technical_items = settings_registry_
+                             ? &settings_registry_->getTechnicalItems()
+                             : nullptr,
+      .brush_system = brush_system_.get(),
+      .map_panel = ui_.map_panel.get(),
+      .main_window = ui_.main_window.get(),
+      .menu_bar = ui_.menu_bar.get(),
+      .hotkey = ui_.hotkey_controller.get(),
+      .workspace_controller = ui_.workspace_controller.get(),
+      .replace_controller = ui_.replace_controller.get(),
+      .replace_dialog = &dialogs_.replace_dialog,
+      .rule_chance_dialog = &dialogs_.rule_chance_dialog,
+      .rule_name_dialog = &dialogs_.rule_name_dialog,
+      .replace_confirm = &dialogs_.replace_confirm,
+      .replace_unsaved_rules = &dialogs_.replace_unsaved_rules,
+  };
+}
+
 void Application::update() {
   version_manager_.update();
   if (ui_.search_controller) {
     ui_.search_controller->processFrame();
+  }
+  if (ui_.replace_controller) {
+    ui_.replace_controller->processFrame();
   }
   dialogs_.client_config_controller.processAsync();
   state_manager_.update();
@@ -571,6 +615,21 @@ void Application::render() {
       .on_search_results_action =
           [search_ctx](const UI::Panels::SearchResultsPanelAction &action) {
             SearchMediator::handleSearchResultsAction(search_ctx, action);
+          },
+      // Replace Tool hooks (Editor-only render gate + modal pass)
+      .on_sync_replace_preview =
+          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd) {
+            replace_mediator_.syncPreviewOverlay(s, cd);
+          },
+      .on_render_replace_window =
+          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
+                 Services::SpriteManager *sm) {
+            replace_mediator_.renderEditorWindow(s, cd, sm);
+          },
+      .on_render_replace_modals =
+          [this](AppLogic::EditorSession *s, Services::ClientDataService *cd,
+                 Services::SpriteManager *sm) {
+            replace_mediator_.renderModals(s, cd, sm);
           },
       // Map operations (for compatibility popup)
       .map_operations = ui_.map_operations.get(),

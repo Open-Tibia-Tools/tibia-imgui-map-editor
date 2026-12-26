@@ -90,6 +90,13 @@ public:
   void setSearchSessionUnboundCallback(std::function<void()> cb) {
     on_search_session_unbound_ = std::move(cb);
   }
+  void setReplaceSessionBoundCallback(
+      std::function<void(AppLogic::EditorSession *)> cb) {
+    on_replace_session_bound_ = std::move(cb);
+  }
+  void setReplaceSessionUnboundCallback(std::function<void()> cb) {
+    on_replace_session_unbound_ = std::move(cb);
+  }
 
 private:
   UI::MapPanel &map_panel_;
@@ -101,6 +108,8 @@ private:
   SessionHooks hooks_;
   SearchSessionBoundCallback on_search_session_bound_;
   std::function<void()> on_search_session_unbound_;
+  std::function<void(AppLogic::EditorSession *)> on_replace_session_bound_;
+  std::function<void()> on_replace_session_unbound_;
 };
 
 } // namespace MapEditor::Presentation

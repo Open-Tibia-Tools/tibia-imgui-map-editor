@@ -116,6 +116,54 @@ void AppSettings::loadFromConfig(const ConfigService &config) {
           ? std::clamp(loadedFinderH, SearchFinderSettings::MIN_WINDOW_HEIGHT,
                        2160.0f)
           : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
+
+  const float loadedReplaceW = config.get<float>(
+      "replace_tool.window_width", ReplaceToolSettings::DEFAULT_WINDOW_WIDTH);
+  const float loadedReplaceH = config.get<float>(
+      "replace_tool.window_height", ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT);
+  replaceTool.window_width =
+      std::isfinite(loadedReplaceW)
+          ? std::clamp(loadedReplaceW, ReplaceToolSettings::MIN_WINDOW_WIDTH,
+                       3840.0f)
+          : ReplaceToolSettings::DEFAULT_WINDOW_WIDTH;
+  replaceTool.window_height =
+      std::isfinite(loadedReplaceH)
+          ? std::clamp(loadedReplaceH, ReplaceToolSettings::MIN_WINDOW_HEIGHT,
+                       2160.0f)
+          : ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT;
+  replaceTool.library_tile_size = normalizeReplaceToolTileSize(config.get<int>(
+      "replace_tool.library_tile_size", ReplaceToolSettings::DEFAULT_TILE_SIZE));
+  replaceTool.library_grid_spacing = normalizePaletteGridSpacing(config.get<int>(
+      "replace_tool.library_grid_spacing",
+      ReplaceToolSettings::DEFAULT_GRID_SPACING));
+  replaceTool.library_show_labels =
+      config.get<bool>("replace_tool.library_show_labels", false);
+  replaceTool.library_show_brush_indicator =
+      config.get<bool>("replace_tool.library_show_brush_indicator", true);
+  replaceTool.rule_icon_size = normalizeReplaceToolTileSize(config.get<int>(
+      "replace_tool.rule_icon_size", ReplaceToolSettings::DEFAULT_TILE_SIZE));
+  replaceTool.rule_show_labels =
+      config.get<bool>("replace_tool.rule_show_labels", false);
+  replaceTool.suggestions_tile_size = normalizeReplaceToolTileSize(
+      config.get<int>("replace_tool.suggestions_tile_size",
+                      ReplaceToolSettings::DEFAULT_TILE_SIZE));
+  replaceTool.suggestions_grid_spacing = normalizePaletteGridSpacing(
+      config.get<int>("replace_tool.suggestions_grid_spacing",
+                      ReplaceToolSettings::DEFAULT_GRID_SPACING));
+  replaceTool.suggestions_show_labels =
+      config.get<bool>("replace_tool.suggestions_show_labels", false);
+  replaceTool.suggestions_show_brush_indicator =
+      config.get<bool>("replace_tool.suggestions_show_brush_indicator", true);
+  replaceTool.show_similarity_scores =
+      config.get<bool>("replace_tool.show_similarity_scores", true);
+  replaceTool.oklab_profile = normalizeReplaceToolOklabProfile(config.get<int>(
+      "replace_tool.oklab_profile", ReplaceToolSettings::DEFAULT_OKLAB_PROFILE));
+  replaceTool.oklab_filter_mode =
+      normalizeReplaceToolOklabFilterMode(config.get<int>(
+          "replace_tool.oklab_filter_mode",
+          ReplaceToolSettings::DEFAULT_OKLAB_FILTER_MODE));
+  replaceTool.strict_door_matching =
+      config.get<bool>("replace_tool.strict_door_matching", false);
   spdlog::info(
       "AppSettings: Loaded theme={}, paletteIconSize={}, paletteViewMode={}, paletteGridSpacing={}, uiFontSize={}, openPalettes={}",
       static_cast<int>(theme), paletteIconSize,
@@ -218,6 +266,46 @@ void AppSettings::saveToConfig(ConfigService &config) const {
           : SearchFinderSettings::DEFAULT_WINDOW_HEIGHT;
   config.set("search_finder.window_width", sanitizedFinderW);
   config.set("search_finder.window_height", sanitizedFinderH);
+
+  const float sanitizedReplaceW =
+      std::isfinite(replaceTool.window_width)
+          ? std::clamp(replaceTool.window_width,
+                       ReplaceToolSettings::MIN_WINDOW_WIDTH, 3840.0f)
+          : ReplaceToolSettings::DEFAULT_WINDOW_WIDTH;
+  const float sanitizedReplaceH =
+      std::isfinite(replaceTool.window_height)
+          ? std::clamp(replaceTool.window_height,
+                       ReplaceToolSettings::MIN_WINDOW_HEIGHT, 2160.0f)
+          : ReplaceToolSettings::DEFAULT_WINDOW_HEIGHT;
+  config.set("replace_tool.window_width", sanitizedReplaceW);
+  config.set("replace_tool.window_height", sanitizedReplaceH);
+  config.set("replace_tool.library_tile_size",
+             normalizeReplaceToolTileSize(replaceTool.library_tile_size));
+  config.set("replace_tool.library_grid_spacing",
+             normalizePaletteGridSpacing(replaceTool.library_grid_spacing));
+  config.set("replace_tool.library_show_labels",
+             replaceTool.library_show_labels);
+  config.set("replace_tool.library_show_brush_indicator",
+             replaceTool.library_show_brush_indicator);
+  config.set("replace_tool.rule_icon_size",
+             normalizeReplaceToolTileSize(replaceTool.rule_icon_size));
+  config.set("replace_tool.rule_show_labels", replaceTool.rule_show_labels);
+  config.set("replace_tool.suggestions_tile_size",
+             normalizeReplaceToolTileSize(replaceTool.suggestions_tile_size));
+  config.set("replace_tool.suggestions_grid_spacing",
+             normalizePaletteGridSpacing(replaceTool.suggestions_grid_spacing));
+  config.set("replace_tool.suggestions_show_labels",
+             replaceTool.suggestions_show_labels);
+  config.set("replace_tool.suggestions_show_brush_indicator",
+             replaceTool.suggestions_show_brush_indicator);
+  config.set("replace_tool.show_similarity_scores",
+             replaceTool.show_similarity_scores);
+  config.set("replace_tool.oklab_profile",
+             normalizeReplaceToolOklabProfile(replaceTool.oklab_profile));
+  config.set("replace_tool.oklab_filter_mode",
+             normalizeReplaceToolOklabFilterMode(replaceTool.oklab_filter_mode));
+  config.set("replace_tool.strict_door_matching",
+             replaceTool.strict_door_matching);
 }
 
 // apply() removed - theme and typography application belong in the UI/Application layer.

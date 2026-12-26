@@ -98,6 +98,7 @@ public:
   using FillSelectionLabelCallback = std::function<std::string()>;
   using FillSelectionCallback = std::function<bool()>;
   using BulkSpawnActionCallback = std::function<void()>;
+  using ReplaceSelectedTilesCallback = std::function<void()>;
   using SearchItemOnMapCallback = std::function<void(uint32_t server_id)>;
   using SearchCreatureOnMapCallback =
       std::function<void(const std::string &creature_name)>;
@@ -185,6 +186,9 @@ public:
   void setChangeSpawnTimerCallback(BulkSpawnActionCallback cb) {
     change_spawn_timer_callback_ = std::move(cb);
   }
+  void setReplaceSelectedTilesCallback(ReplaceSelectedTilesCallback cb) {
+    replace_selected_tiles_callback_ = std::move(cb);
+  }
   void setSearchItemOnMapCallback(SearchItemOnMapCallback cb) {
     search_item_on_map_callback_ = std::move(cb);
   }
@@ -258,6 +262,7 @@ private:
   FillSelectionCallback fill_selection_callback_;
   BulkSpawnActionCallback change_spawn_size_callback_;
   BulkSpawnActionCallback change_spawn_timer_callback_;
+  ReplaceSelectedTilesCallback replace_selected_tiles_callback_;
   SearchItemOnMapCallback search_item_on_map_callback_;
   SearchCreatureOnMapCallback search_creature_on_map_callback_;
 };

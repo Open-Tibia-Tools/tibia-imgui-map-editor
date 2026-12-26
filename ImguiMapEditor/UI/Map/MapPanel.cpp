@@ -51,6 +51,14 @@ void MapPanel::setActiveZoneId(uint16_t zone_id) noexcept {
   }
 }
 
+void MapPanel::setReplacePreview(
+    const Domain::Replace::ReplacePreviewSnapshot *snapshot,
+    bool hold_before) noexcept {
+  if (overlay_host_) {
+    overlay_host_->setReplacePreview(snapshot, hold_before);
+  }
+}
+
 void MapPanel::resetInputState() {
   if (drag_preview_active_ && session_) {
     session_->getPreviewService().clearPreview();

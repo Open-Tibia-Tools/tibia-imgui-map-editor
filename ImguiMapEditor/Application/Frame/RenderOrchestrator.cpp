@@ -123,11 +123,20 @@ void RenderOrchestrator::render(Context &ctx) {
       ctx.rendering_manager->setCurrentHouseId(active_house_id);
     }
 
+    // Sync non-destructive P04 Replace preview overlay before map canvas renders
+    if (ctx.on_sync_replace_preview) {
+      auto *cd =
+          ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+      ctx.on_sync_replace_preview(session, cd);
+    }
+
     // Render main window (Editor only now)
     ctx.main_window->renderEditor(current_map, ctx.rendering_manager,
                                   &anim_ticks);
 
     renderEditorState(ctx, session, ui_elapsed_ms);
+  } else if (ctx.on_sync_replace_preview) {
+    ctx.on_sync_replace_preview(nullptr, nullptr);
   }
 
   renderDialogs(ctx);
@@ -242,6 +251,11 @@ void RenderOrchestrator::renderEditorState(Context &ctx,
         ctx.settings_registry) {
       ctx.settings_registry->save();
     }
+  }
+
+  // Strict Editor-only render gate for Advanced Replace Tool window
+  if (ctx.on_render_replace_window) {
+    ctx.on_render_replace_window(session, client_data, sprite_manager);
   }
 }
 
@@ -424,6 +438,17 @@ void RenderOrchestrator::renderDialogs(Context &ctx) {
         break;
       }
     }
+  }
+
+  // Replace Tool modals (chance editor, rule name, confirm execute/delete/clear, unsaved rules)
+  if (ctx.on_render_replace_modals) {
+    auto *active =
+        ctx.tab_manager ? ctx.tab_manager->getActiveSession() : nullptr;
+    auto *cd =
+        ctx.version_manager ? ctx.version_manager->getClientData() : nullptr;
+    auto *sm =
+        ctx.version_manager ? ctx.version_manager->getSpriteManager() : nullptr;
+    ctx.on_render_replace_modals(active, cd, sm);
   }
 
   // Global Client Configuration dialog (available in both Startup and Editor states)

@@ -10,6 +10,9 @@
 #include "UI/Dialogs/BulkSpawnValueDialog.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Search/FindItemDialog.h"
+#include "UI/Dialogs/Replace/ReplaceDialog.h"
+#include "UI/Dialogs/Replace/RuleChanceDialog.h"
+#include "UI/Dialogs/Replace/RuleNameDialog.h"
 #include "UI/Dialogs/SpawnValidatorDialog.h"
 #include "Presentation/Dialogs/BulkSpawnDialogController.h"
 #include "Presentation/Dialogs/ClientConfigurationController.h"
@@ -42,6 +45,13 @@ struct DialogContainer {
     // Search dialogs
     UI::Dialogs::FindItemDialog find_item;
     UI::ConfirmationDialog search_clear_confirm;
+
+    // Replace Tool dialogs (value members, unique popup IDs)
+    UI::Dialogs::ReplaceDialog replace_dialog;
+    UI::Dialogs::RuleChanceDialog rule_chance_dialog;
+    UI::Dialogs::RuleNameDialog rule_name_dialog;
+    UI::ConfirmationDialog replace_confirm;
+    UI::UnsavedChangesModal replace_unsaved_rules{"###ReplaceUnsavedRulesModal"};
 
     // Selection dialogs
     UI::BulkSpawnValueDialog bulk_spawn_value;

@@ -172,6 +172,11 @@ public:
     context_menu_.setChangeSpawnTimerCallback(std::move(callback));
   }
 
+  void setReplaceSelectedTilesCallback(
+      UI::MapContextMenu::ReplaceSelectedTilesCallback callback) {
+    context_menu_.setReplaceSelectedTilesCallback(std::move(callback));
+  }
+
   void setSearchItemOnMapCallback(
       UI::MapContextMenu::SearchItemOnMapCallback callback) {
     context_menu_.setSearchItemOnMapCallback(std::move(callback));

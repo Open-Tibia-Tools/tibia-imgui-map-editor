@@ -203,6 +203,7 @@ HotkeyRegistry HotkeyRegistry::createDefaults() {
     registry.registerBinding({PASTE, GLFW_KEY_V, GLFW_MOD_CONTROL, "edit"});
     registry.registerBinding({PASTE_REPLACE, GLFW_KEY_V, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "edit"});
     registry.registerBinding({DELETE_SEL, GLFW_KEY_DELETE, 0, "edit"});
+    registry.registerBinding({REPLACE_ITEMS, GLFW_KEY_F, GLFW_MOD_CONTROL | GLFW_MOD_SHIFT, "edit"});
     registry.registerBinding({SAVE, GLFW_KEY_S, GLFW_MOD_CONTROL, "edit"});
 
     // View/zoom

@@ -10,6 +10,7 @@
 #include "Presentation/Overlays/MissingGroundOverlay.h"
 #include "Presentation/Overlays/OverlayRenderer.h"
 #include "Presentation/Overlays/PreviewOverlay.h"
+#include "Presentation/Overlays/ReplacePreviewOverlay.h"
 #include "Presentation/Overlays/SearchTargetPulseOverlay.h"
 #include "Presentation/Overlays/SelectionOverlay.h"
 #include "Presentation/Overlays/StatusOverlay.h"
@@ -86,6 +87,7 @@ OverlayManager::OverlayManager()
       missing_ground_overlay_(std::make_unique<Rendering::MissingGroundOverlay>()),
       creature_hud_overlay_(std::make_unique<CreatureHudOverlay>()),
       search_target_pulse_overlay_(std::make_unique<SearchTargetPulseOverlay>()),
+      replace_preview_overlay_(std::make_unique<ReplacePreviewOverlay>()),
       overlay_renderer_(std::make_unique<Rendering::OverlayRenderer>()),
       selection_observer_(selection_overlay_.get()) {}
 
@@ -135,11 +137,24 @@ void OverlayManager::bindSession(const UI::OverlaySessionBinding &binding) {
       search_target_pulse_overlay_->clearCache();
     }
   }
-  if (!binding.selectionService && status_overlay_) {
-    status_overlay_->clearBounds();
+  if (!binding.selectionService) {
+    if (status_overlay_) {
+      status_overlay_->clearBounds();
+    }
+    if (replace_preview_overlay_) {
+      replace_preview_overlay_->clear();
+    }
   }
   bindSelectionService(binding.selectionService);
   setSelectionProvider(binding.selectionProvider);
+}
+
+void OverlayManager::setReplacePreview(
+    const Domain::Replace::ReplacePreviewSnapshot *snapshot,
+    bool hold_before) noexcept {
+  if (replace_preview_overlay_) {
+    replace_preview_overlay_->setPreviewSnapshot(snapshot, hold_before);
+  }
 }
 
 bool OverlayManager::isPointOverStatusOverlay(
@@ -289,6 +304,13 @@ void OverlayManager::renderWorldOverlays(const UI::WorldOverlayRequest &req) {
         req.drawList, *req.camera, req.map, req.clientData, req.spriteManager,
         floor_i16, req.mapMutationEpoch, req.searchPulseTarget,
         req.viewSettings, req.brushRegistry, req.animTicks);
+  }
+
+  if (replace_preview_overlay_ && replace_preview_overlay_->hasActivePreview()) {
+    replace_preview_overlay_->render(
+        req.drawList, *req.camera, req.clientData, req.spriteManager,
+        req.viewSettings, req.viewSettings->show_all_floors,
+        req.viewSettings->floor_visibility_mode);
   }
 }
 

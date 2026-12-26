@@ -17,6 +17,9 @@
 struct ImDrawList;
 
 namespace MapEditor {
+namespace Domain::Replace {
+struct ReplacePreviewSnapshot;
+} // namespace Domain::Replace
 namespace Rendering {
 class MapRenderer;
 class RenderState;
@@ -120,6 +123,9 @@ public:
       const Services::TechnicalItemRegistry *tech_items);
   void setShaderDirectory(std::filesystem::path shader_directory);
   void setActiveZoneId(uint16_t zone_id) noexcept;
+  void setReplacePreview(
+      const Domain::Replace::ReplacePreviewSnapshot *snapshot,
+      bool hold_before = false) noexcept;
   void setSelectionSettings(Domain::SelectionSettings *settings) {
     selection_settings_ = settings;
   }

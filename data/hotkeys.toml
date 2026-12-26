@@ -18,6 +18,7 @@ DELETE = { key = "Delete" }
 PASTE = { key = "V", mods = ["Ctrl"] }
 PASTE_REPLACE = { key = "V", mods = ["Ctrl", "Shift"] }
 REDO = { key = "Y", mods = ["Ctrl"] }
+REPLACE_ITEMS = { key = "F", mods = ["Ctrl", "Shift"] }
 SAVE = { key = "S", mods = ["Ctrl"] }
 UNDO = { key = "Z", mods = ["Ctrl"] }
 

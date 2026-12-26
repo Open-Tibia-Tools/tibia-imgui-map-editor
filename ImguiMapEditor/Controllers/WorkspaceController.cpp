@@ -86,6 +86,9 @@ void WorkspaceController::bindSession(
   if (on_search_session_bound_) {
     on_search_session_bound_(session, client_data);
   }
+  if (on_replace_session_bound_) {
+    on_replace_session_bound_(session);
+  }
 }
 
 void WorkspaceController::unbindSession() {
@@ -94,6 +97,9 @@ void WorkspaceController::unbindSession() {
   }
   if (on_search_session_unbound_) {
     on_search_session_unbound_();
+  }
+  if (on_replace_session_unbound_) {
+    on_replace_session_unbound_();
   }
 
   map_panel_.setEditorSession(nullptr);

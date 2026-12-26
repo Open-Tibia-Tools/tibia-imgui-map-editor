@@ -444,6 +444,16 @@ set(UI_SOURCES
     UI/Dialogs/UnsavedChangesModal.cpp
     UI/Dialogs/MapCompatibilityPopup.cpp
     UI/Dialogs/Search/FindItemDialog.cpp
+    UI/Dialogs/Replace/ReplaceItemGridWidget.cpp
+    UI/Dialogs/Replace/ReplaceLibraryPanel.cpp
+    UI/Dialogs/Replace/RuleTelemetryBadges.cpp
+    UI/Dialogs/Replace/RuleChanceEditor.cpp
+    UI/Dialogs/Replace/RuleBuilderWidget.cpp
+    UI/Dialogs/Replace/SmartSuggestionsPanel.cpp
+    UI/Dialogs/Replace/SavedRulesPanel.cpp
+    UI/Dialogs/Replace/ReplaceDialog.cpp
+    UI/Dialogs/Replace/RuleChanceDialog.cpp
+    UI/Dialogs/Replace/RuleNameDialog.cpp
     UI/Map/MapContextMenu.cpp
     UI/Map/MapContextMenuItems.cpp
     UI/Map/MapPanel.cpp
@@ -555,6 +565,8 @@ set(APPLICATION_SOURCES
     Application/MapConversionHandler.cpp
     Application/PersistenceManager.cpp
     Application/PlatformManager.cpp
+    Application/ReplaceMediator.cpp
+    Application/ReplaceModalCoordinator.cpp
     Application/SearchMediator.cpp
     Application/Selection/SmartSelectionStrategy.cpp
     Application/Selection/PixelPerfectSelectionStrategy.cpp
@@ -583,6 +595,7 @@ set(CONTROLLER_SOURCES
     Controllers/HotkeyController.cpp
     Controllers/MapInputController.cpp
     Controllers/MapInputBrushFeedback.cpp
+    Controllers/ReplaceController.cpp
     Controllers/SearchController.cpp
     Controllers/StartupController.cpp
     Controllers/StartupControllerActions.cpp
@@ -614,6 +627,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/TileFlagOverlay.cpp
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
+    Presentation/Overlays/ReplacePreviewOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
@@ -927,6 +941,7 @@ add_tme_test(ReplaceRuleModelTests Tests/ReplaceRuleModelTests.cpp LABELS core s
 add_tme_test(ReplaceEngineTests Tests/ReplaceEngineTests.cpp LABELS core services replace)
 add_tme_test(BrushAutoMatcherTests Tests/BrushAutoMatcherTests.cpp LABELS brush services replace)
 add_tme_test(VisualSimilarityTests Tests/VisualSimilarityTests.cpp LABELS services replace)
+add_tme_test(ReplaceControllerTests Tests/ReplaceControllerTests.cpp LABELS services replace)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
 endif()
 

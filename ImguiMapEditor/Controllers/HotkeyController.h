@@ -63,6 +63,7 @@ public:
     void setMapPropertiesCallback(ActionCallback cb) { on_map_properties_ = std::move(cb); }
     void setFindItemCallback(ActionCallback cb) { on_find_item_ = std::move(cb); }
     void setJumpToItemCallback(ActionCallback cb) { on_jump_to_item_ = std::move(cb); }
+    void setReplaceItemsCallback(ActionCallback cb) { on_replace_items_ = std::move(cb); }
     void setOpenHardcodedPaletteCallback(std::function<void(std::string_view)> cb) {
         on_open_hardcoded_palette_ = std::move(cb);
     }
@@ -99,6 +100,7 @@ private:
     ActionCallback on_map_properties_;
     ActionCallback on_find_item_;
     ActionCallback on_jump_to_item_;
+    ActionCallback on_replace_items_;
     std::function<void(std::string_view)> on_open_hardcoded_palette_;
 };
 

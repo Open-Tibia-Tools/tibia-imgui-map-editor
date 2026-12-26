@@ -190,6 +190,14 @@ void MapContextMenu::renderClipboardActions(
     }
   }
 
+  if (has_selection && replace_selected_tiles_callback_) {
+    if (Utils::menuItemWithIcon(
+            "Replace tiles...",
+            Utils::MenuVisualIcon::fromGlyph(ICON_FA_WAND_MAGIC_SPARKLES))) {
+      replace_selected_tiles_callback_();
+    }
+  }
+
   if (has_selection && fill_selection_label_callback_ &&
       fill_selection_callback_) {
     const std::string fillLabel = fill_selection_label_callback_();

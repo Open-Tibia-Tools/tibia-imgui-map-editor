@@ -14,6 +14,7 @@ class StartupController;
 } // namespace AppLogic
 namespace Controllers {
 class MapInputController;
+class ReplaceController;
 class SearchController;
 }
 namespace Services {
@@ -57,6 +58,7 @@ struct UIComponentContainer {
   std::unique_ptr<Presentation::MenuBar> menu_bar;
   std::unique_ptr<Controllers::MapInputController> input_controller;
   std::unique_ptr<Controllers::SearchController> search_controller;
+  std::unique_ptr<Controllers::ReplaceController> replace_controller;
   std::unique_ptr<Services::ClipboardService> clipboard_service;
   std::unique_ptr<AppLogic::MapOperationHandler> map_operations;
   std::unique_ptr<AppLogic::StartupController> startup_controller;

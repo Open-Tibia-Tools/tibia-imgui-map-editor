@@ -18,6 +18,7 @@
 #include "Rendering/Visibility/FloorIterator.h"
 #include "Services/AppSettings.h"
 #include "Services/ViewSettings.h"
+#include "Application/ReplaceMediator.h"
 #include "Application/SearchMediator.h"
 #include "SessionWiringService.h"
 #include "UI/Dialogs/ExportMinimapDialog.h"
@@ -513,6 +514,9 @@ void wireTabSessionCallbacks(
     }
 
     SearchMediator::onTabChanged(makeSearchMediatorContext(ctx), session);
+    if (ctx.replace_mediator) {
+      ctx.replace_mediator->onTabChanged(session);
+    }
   });
 
   ctx.tab_manager->setSessionTilesMutatedCallback(
