@@ -276,8 +276,9 @@ void IngamePreviewRenderer::renderFloorTiles(
         hooks.finalize();
         slot.hook_south = hooks.hook_south;
         slot.hook_east = hooks.hook_east;
+        const bool has_visible_creature = fc.show_creatures && tile->hasCreature();
         slot.defer_common_after_creatures =
-            has_blocking_multi && !draw_player_here && !tile->hasCreature();
+            has_blocking_multi && !draw_player_here && !has_visible_creature;
       }
       slot.bottom_count = bottom_items_.size() - slot.bottom_begin;
       slot.common_count = common_items_.size() - slot.common_begin;
@@ -331,7 +332,7 @@ void IngamePreviewRenderer::renderFloorTiles(
 
     // Stage 2c: map creatures and local player.
     for (auto &slot : diag_slots_) {
-      if (slot.tile && slot.tile->hasCreature()) {
+      if (fc.show_creatures && slot.tile && slot.tile->hasCreature()) {
         if (const Domain::Creature *creature = slot.tile->getCreature()) {
           preview_creature_renderer_.queue(
               creature, slot.px, slot.py, kTileSizeF, slot.tx, slot.ty, fc.z,

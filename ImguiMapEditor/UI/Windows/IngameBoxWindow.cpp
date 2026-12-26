@@ -1,7 +1,6 @@
 #include "UI/Windows/IngameBoxWindow.h"
 
 #include "Core/Config.h"
-#include "Core/CreatureHudLayout.h"
 #include "Domain/ChunkedMap.h"
 #include "Rendering/Animation/AnimationTicks.h"
 #include "Rendering/Map/MapRenderer.h"
@@ -12,11 +11,9 @@
 #include "Services/GamePreview/PreviewPlayerSimulator.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Theme.h"
-#include "UI/Core/Typography.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <format>
 #include <glad/glad.h>
 #include <imgui.h>
 #include <spdlog/spdlog.h>
@@ -26,10 +23,6 @@ namespace {
 
 namespace SC = SemanticColors;
 namespace GP = Services::GamePreview;
-
-constexpr float kBarWidth = Core::CreatureHud::kBarWidth;
-constexpr float kBarHeight = Core::CreatureHud::kBarHeight;
-constexpr float kBarGap = 1.0f;
 
 struct DirKeyTriple { ImGuiKey wasd; ImGuiKey arrow; ImGuiKey numpad; };
 constexpr std::array<DirKeyTriple, 4> kDirKeys = {{
@@ -66,26 +59,6 @@ bool findDirectDiagonal(uint8_t& out_dir) noexcept {
         }
     }
     return false;
-}
-
-void drawOutlinedText(ImDrawList* dl, ImFont* font, float font_size,
-                      const ImVec2& pos, ImU32 color, const char* text,
-                      float outline_px = 1.0f) {
-    constexpr ImU32 kOutline = IM_COL32(0, 0, 0, 255);
-    for (const auto& [ox, oy] : Core::CreatureHud::kOutlineOffsets) {
-        dl->AddText(font, font_size,
-                    ImVec2(pos.x + ox * outline_px, pos.y + oy * outline_px),
-                    kOutline, text);
-    }
-    dl->AddText(font, font_size, pos, color, text);
-}
-
-void drawStatusMeter(ImDrawList* dl, const ImVec2& pos, ImU32 fill_color,
-                     float bar_w, float bar_h, float inset) {
-    const ImVec2 end(pos.x + bar_w, pos.y + bar_h);
-    dl->AddRectFilled(pos, end, IM_COL32(0, 0, 0, 255));
-    dl->AddRectFilled(ImVec2(pos.x + inset, pos.y + inset),
-                      ImVec2(end.x - inset, end.y - inset), fill_color);
 }
 
 } // namespace
@@ -276,7 +249,14 @@ void IngameBoxWindow::render(Domain::ChunkedMap* map,
         const bool window_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         last_image_hovered_ = image_hovered;
         last_window_focused_ = window_focused;
-        renderPlayerHud(*map, crop, img_min.x, img_min.y, disp_w, disp_h);
+        const IngamePreviewHud::ViewportRect preview_rect{
+            img_min.x, img_min.y, disp_w, disp_h};
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        hud_.renderMapCreatures(draw_list, *map, client_data, settings,
+                                state_.player.pos, crop, preview_rect,
+                                renderer_.get());
+        hud_.renderLocalPlayer(draw_list, state_.player, *map, client_data,
+                               crop, preview_rect, renderer_.get());
         handleMouseInput(*map, client_data, client_version, crop,
                          img_min.x, img_min.y, disp_w, disp_h, image_hovered);
         ImGui::SetCursorScreenPos(ImVec2(canvas_origin.x, canvas_origin.y + canvas_h));
@@ -374,72 +354,6 @@ void IngameBoxWindow::handleMouseInput(Domain::ChunkedMap& map,
         const Domain::Position clicked = renderer_->screenToTile(norm_u, norm_v, state_.player.pos, crop);
         GP::PreviewPlayerSimulator::requestRmbInteract(state_, clicked, map, client_data, client_version);
     }
-}
-
-void IngameBoxWindow::renderPlayerHud(const Domain::ChunkedMap& map,
-                                      const Rendering::FramebufferCrop& crop,
-                                      float img_min_x, float img_min_y,
-                                      float disp_w, float disp_h) {
-    const auto& player = state_.player;
-    if (!player.show_nameplate && !player.show_bars) return;
-
-    float anchor_x = 0.0f, anchor_y = 0.0f;
-    bool covered = false;
-    if (!renderer_->getPlayerHudAnchor(player, player.pos, crop, disp_w, disp_h,
-                                       anchor_x, anchor_y, covered, map)) {
-        return;
-    }
-
-    const ImVec2 img_min(img_min_x, img_min_y);
-    const ImVec2 img_max(img_min_x + disp_w, img_min_y + disp_h);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->PushClipRect(img_min, img_max, true);
-
-    const ImU32 primary_col = covered ? IM_COL32(96, 96, 96, 255) : IM_COL32(0, 188, 0, 255);
-    const ImU32 mana_col = covered ? IM_COL32(96, 96, 96, 255) : IM_COL32(0, 96, 255, 255);
-    const float ui_scale = Core::CreatureHud::sanitizeUiScale(ImGui::GetStyle().FontScaleDpi);
-    const float bar_w = std::round(kBarWidth * ui_scale);
-    const float bar_h = std::round(kBarHeight * ui_scale);
-    const float bar_inset = std::max(1.0f, std::round(Core::CreatureHud::kHealthInset * ui_scale));
-    const float bar_gap = std::max(1.0f, std::round(kBarGap * ui_scale));
-    const float outline_px = std::max(1.0f, std::round(ui_scale));
-    const float cx = img_min_x + anchor_x;
-    const float head_anchor_y = img_min_y + anchor_y;
-    float name_ref_y = head_anchor_y;
-
-    if (player.show_bars) {
-        const float bars_h = bar_h * 2.0f + bar_gap;
-        const float bar_x = std::clamp(std::round(cx - bar_w * 0.5f), img_min_x + 1.0f,
-                                       std::max(img_min_x + 1.0f, img_max.x - bar_w - 1.0f));
-        const float hp_y = std::clamp(std::round(head_anchor_y - 2.0f * ui_scale - bars_h),
-                                      img_min_y + 1.0f,
-                                      std::max(img_min_y + 1.0f, img_max.y - bars_h - 1.0f));
-        drawStatusMeter(dl, ImVec2(bar_x, hp_y), primary_col, bar_w, bar_h, bar_inset);
-        drawStatusMeter(dl, ImVec2(bar_x, hp_y + bar_h + bar_gap), mana_col, bar_w, bar_h, bar_inset);
-        name_ref_y = hp_y;
-    }
-    if (player.show_nameplate && !player.nickname.empty()) {
-        Typography::ScopedFont scoped_font(Typography::Role::Small, Typography::Weight::Bold);
-        ImFont* font = ImGui::GetFont();
-        if (font) {
-            const float font_size = ImGui::GetFontSize();
-            const ImFontBaked* baked = font->GetFontBaked(font_size);
-            const float ascent =
-                baked ? Core::CreatureHud::scaleFontAscent(baked->Ascent, baked->Size, font_size)
-                      : 0.0f;
-            const ImVec2 text_sz = ImGui::CalcTextSize(player.nickname.c_str());
-            const float pad_x = std::max(2.0f, outline_px);
-            const float name_x = std::clamp(std::round(cx - text_sz.x * 0.5f), img_min_x + pad_x,
-                                            std::max(img_min_x + pad_x, img_max.x - text_sz.x - pad_x));
-            const float desired_y = Core::CreatureHud::computeNameTextTopY(
-                name_ref_y, text_sz.y, ascent, ui_scale);
-            const float name_y = std::clamp(desired_y, img_min_y + outline_px,
-                                            std::max(img_min_y + outline_px, img_max.y - text_sz.y - outline_px));
-            drawOutlinedText(dl, font, font_size, ImVec2(name_x, name_y), primary_col,
-                             player.nickname.c_str(), outline_px);
-        }
-    }
-    dl->PopClipRect();
 }
 
 void IngameBoxWindow::setAppSettings(Services::AppSettings* app_settings, std::function<void()> on_persist) {

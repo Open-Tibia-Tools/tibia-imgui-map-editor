@@ -5,13 +5,11 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/ICoordinateTransformer.h"
-#include "Domain/Item.h"
-#include "Domain/ItemType.h"
 #include "Domain/Outfit.h"
 #include "Domain/Position.h"
 #include "Domain/Tile.h"
-#include "IO/Loader/SourceFragments.h"
 #include "Services/ClientDataService.h"
+#include "Services/CreatureHudMetadata.h"
 #include "Services/ViewSettings.h"
 #include "UI/Core/Typography.h"
 #include <algorithm>
@@ -39,88 +37,27 @@ CreatureHudOverlay::CreatureHudOverlay() {
 Domain::Outfit CreatureHudOverlay::resolveDisplayOutfit(
     const Domain::Creature &creature,
     const Services::ClientDataService *client_data) {
-  if (!client_data) {
-    return Domain::hasAppearance(creature.outfit)
-               ? creature.outfit
-               : Domain::kDefaultUnknownCreatureOutfit;
-  }
-  const bool effective_is_npc = resolveEffectiveIsNpc(creature, client_data);
-  return client_data->resolveCreatureDisplayOutfit(
-      creature.outfit, creature.name, effective_is_npc);
+  return Services::CreatureHud::resolveDisplayOutfit(creature, client_data);
 }
 
 CreatureHudOverlay::SpriteDisplacement
 CreatureHudOverlay::resolveSpriteDisplacement(
     const Domain::Outfit &outfit,
     const Services::ClientDataService *client_data) {
-  if (!client_data || outfit.lookItem != 0) {
-    return {0, 0};
-  }
-  if (outfit.lookMount != 0) {
-    if (const IO::ClientItem *mount_data =
-            client_data->getOutfitData(outfit.lookMount)) {
-      return mount_data->has_offset
-                 ? SpriteDisplacement{static_cast<int>(mount_data->offset_x),
-                                      static_cast<int>(mount_data->offset_y)}
-                 : SpriteDisplacement{0, 0};
-    }
-  }
-  const IO::ClientItem *outfit_data =
-      (outfit.lookType != 0) ? client_data->getOutfitData(outfit.lookType)
-                             : nullptr;
-  if (!outfit_data) {
-    outfit_data = client_data->getOutfitData(
-        Domain::kDefaultUnknownCreatureOutfit.lookType);
-  }
-  if (outfit_data && outfit_data->has_offset) {
-    return {static_cast<int>(outfit_data->offset_x),
-            static_cast<int>(outfit_data->offset_y)};
-  }
-  return {0, 0};
+  const auto disp =
+      Services::CreatureHud::resolveSpriteDisplacement(outfit, client_data);
+  return {disp.x, disp.y};
 }
 
 float CreatureHudOverlay::computeTileElevationPx(
     const Domain::Tile &tile, const Services::ClientDataService *client_data) {
-  float elev = 0.0f;
-  auto resolveType = [client_data](const Domain::Item *item) {
-    const Domain::ItemType *type = item->getType();
-    if (!type && client_data) {
-      type = client_data->getItemTypeByServerId(item->getServerId());
-    }
-    return type;
-  };
-
-  if (const Domain::Item *ground = tile.getGround()) {
-    if (const Domain::ItemType *type = resolveType(ground);
-        type && type->hasElevation()) {
-      elev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                      elev + static_cast<float>(type->elevation));
-    }
-  }
-  for (const auto &item : tile.getItems()) {
-    if (!item) {
-      continue;
-    }
-    if (const Domain::ItemType *type = resolveType(item.get());
-        type && !type->isOnTop() && type->hasElevation()) {
-      elev = std::min(Config::Rendering::MAX_TILE_ELEVATION,
-                      elev + static_cast<float>(type->elevation));
-    }
-  }
-  return elev;
+  return Services::CreatureHud::computeTileElevationPx(tile, client_data);
 }
 
 bool CreatureHudOverlay::resolveEffectiveIsNpc(
     const Domain::Creature &creature,
     const Services::ClientDataService *client_data) {
-  if (creature.is_npc) {
-    return true;
-  }
-  if (client_data && !client_data->getCreatureType(creature.name, false) &&
-      client_data->getCreatureType(creature.name, true) != nullptr) {
-    return true;
-  }
-  return false;
+  return Services::CreatureHud::resolveEffectiveIsNpc(creature, client_data);
 }
 
 void CreatureHudOverlay::render(

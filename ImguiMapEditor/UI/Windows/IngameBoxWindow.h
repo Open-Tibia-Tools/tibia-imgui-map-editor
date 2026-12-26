@@ -4,6 +4,7 @@
 #include "Domain/LightingSettings.h"
 #include "Domain/Position.h"
 #include "Rendering/Core/Framebuffer.h"
+#include "UI/Windows/IngamePreviewHud.h"
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -104,10 +105,6 @@ private:
                           float img_min_x, float img_min_y,
                           float disp_w, float disp_h,
                           bool image_hovered);
-    void renderPlayerHud(const Domain::ChunkedMap& map,
-                         const Rendering::FramebufferCrop& crop,
-                         float img_min_x, float img_min_y,
-                         float disp_w, float disp_h);
     void renderStatusBar(const Domain::Position& active_pos,
                          float avail_width) const;
 
@@ -124,6 +121,7 @@ private:
     std::unique_ptr<Rendering::Framebuffer> fbo_;
     std::unique_ptr<Rendering::IngamePreviewRenderer> renderer_;
     Rendering::MapRenderer* current_map_renderer_ = nullptr;
+    IngamePreviewHud hud_;
 
     std::chrono::steady_clock::time_point start_time_;
     std::chrono::steady_clock::time_point last_tick_;

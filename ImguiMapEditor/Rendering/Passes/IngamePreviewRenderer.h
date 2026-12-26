@@ -75,6 +75,11 @@ public:
                         Services::SpriteManager &sprite_manager,
                         Services::ClientDataService *client_data);
 
+  [[nodiscard]] static FramebufferCrop
+  computeFramebufferCrop(const Domain::ViewportConfig &vp,
+                         float walk_offset_x = 0.0f,
+                         float walk_offset_y = 0.0f) noexcept;
+
   [[nodiscard]] FramebufferCrop
   computeGeometry(const Domain::ViewportConfig &vp, int widget_w, int widget_h,
                   float walk_offset_x = 0.0f,
@@ -103,6 +108,14 @@ public:
   screenToTile(float norm_u, float norm_v, const Domain::Position &cam_pos,
                const FramebufferCrop &crop) const noexcept;
 
+  [[nodiscard]] static bool
+  computePlayerHudAnchor(const Domain::PreviewPlayerState &player,
+                         const Domain::Position &cam_pos,
+                         const FramebufferCrop &crop, float widget_w,
+                         float widget_h,
+                         const Services::ClientDataService *client_data,
+                         float &out_x, float &out_y) noexcept;
+
   [[nodiscard]] bool getPlayerHudAnchor(const Domain::PreviewPlayerState &player,
                                         const Domain::Position &cam_pos,
                                         const FramebufferCrop &crop,
@@ -110,6 +123,9 @@ public:
                                         float &out_x, float &out_y,
                                         bool &out_covered,
                                         const Domain::ChunkedMap &map) const;
+
+  [[nodiscard]] bool isTileCovered(const Domain::ChunkedMap &map, int x, int y,
+                                   int z) const;
 
   void resetFloorFade() noexcept { floor_fade_.reset(); }
 
@@ -138,6 +154,7 @@ private:
     float draw_alpha = 1.0f;
     bool fading_out = false;
     bool collect_lighting = false;
+    bool show_creatures = true;
     bool show_player = false;
     Domain::Position walking_tile{};
   };

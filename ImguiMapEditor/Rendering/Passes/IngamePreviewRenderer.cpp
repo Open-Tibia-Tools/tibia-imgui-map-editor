@@ -4,6 +4,7 @@
 #include "Rendering/Core/GLOffset.h"
 #include "Rendering/Resources/AtlasManager.h"
 #include "Rendering/Sprites/SpriteManager.h"
+#include "Services/CreatureHudMetadata.h"
 #include "Services/LightingPolicy.h"
 #include <algorithm>
 #include <cmath>
@@ -87,9 +88,9 @@ IngamePreviewRenderer::IngamePreviewRenderer(
     Services::ClientDataService *client_data)
     : IngamePreviewRenderer(sprite_batch, sprite_manager, client_data) {}
 
-FramebufferCrop IngamePreviewRenderer::computeGeometry(
-    const Domain::ViewportConfig &vp, int /*widget_w*/, int /*widget_h*/,
-    float walk_offset_x, float walk_offset_y) const noexcept {
+FramebufferCrop IngamePreviewRenderer::computeFramebufferCrop(
+    const Domain::ViewportConfig &vp, float walk_offset_x,
+    float walk_offset_y) noexcept {
   FramebufferCrop crop;
   const Domain::ViewportConfig clean = Domain::sanitizeViewportConfig(vp);
   const int visible_w = clean.visible_width;
@@ -131,6 +132,12 @@ FramebufferCrop IngamePreviewRenderer::computeGeometry(
   crop.uv0_y = 1.0f - (src_y * inv_h);
   crop.uv1_y = 1.0f - ((src_y + src_h) * inv_h);
   return crop;
+}
+
+FramebufferCrop IngamePreviewRenderer::computeGeometry(
+    const Domain::ViewportConfig &vp, int /*widget_w*/, int /*widget_h*/,
+    float walk_offset_x, float walk_offset_y) const noexcept {
+  return computeFramebufferCrop(vp, walk_offset_x, walk_offset_y);
 }
 
 FramebufferCrop IngamePreviewRenderer::renderGamePreview(
@@ -294,7 +301,8 @@ FramebufferCrop IngamePreviewRenderer::renderInternal(
         z, cam_x, cam_y, cam_z, min_gx, min_gy, max_gx, max_gy,
         min_gx + min_gy, max_gx + max_gy,
         use_fade_fbo ? 1.0f : floor_alpha,
-        fading_out, collect_lighting, show_player, walking_tile};
+        fading_out, collect_lighting, view_settings.show_creatures, show_player,
+        walking_tile};
     renderFloorTiles(map, state, crop, fc, anim_ticks, view_settings.animate_creatures);
     sprite_batch_.end(sprite_manager_.getAtlasManager());
 
@@ -349,33 +357,60 @@ Domain::Position IngamePreviewRenderer::screenToTile(
       cam_pos.z};
 }
 
+bool IngamePreviewRenderer::computePlayerHudAnchor(
+    const Domain::PreviewPlayerState &player, const Domain::Position &cam_pos,
+    const FramebufferCrop &crop, float widget_w, float widget_h,
+    const Services::ClientDataService *client_data, float &out_x,
+    float &out_y) noexcept {
+  out_x = out_y = 0.0f;
+  if (crop.src_w_px <= 0.0f || crop.src_h_px <= 0.0f || widget_w <= 0.0f ||
+      widget_h <= 0.0f) {
+    return false;
+  }
+  const int z_shift = cam_pos.z - player.pos.z;
+  const float base_px =
+      static_cast<float>(crop.virtual_center_x + (player.pos.x - cam_pos.x) -
+                         z_shift) *
+          kTileSizeF +
+      player.walk_offset_x;
+  const float base_py =
+      static_cast<float>(crop.virtual_center_y + (player.pos.y - cam_pos.y) -
+                         z_shift) *
+          kTileSizeF +
+      player.walk_offset_y;
+  const Services::CreatureHud::SpriteDisplacement disp =
+      Services::CreatureHud::resolvePlayerHudDisplacement(player.outfit,
+                                                          client_data);
+  const float elev = std::clamp(player.current_elevation, 0.0f,
+                                Config::Rendering::MAX_TILE_ELEVATION);
+  out_x = ((base_px - elev - static_cast<float>(disp.x) + kTileSizeF * 0.5f -
+            crop.src_x_px) /
+           crop.src_w_px) *
+          widget_w;
+  out_y = ((base_py - elev - static_cast<float>(disp.y) - crop.src_y_px) /
+           crop.src_h_px) *
+          widget_h;
+  return out_x >= -kTileSizeF && out_x <= widget_w + kTileSizeF &&
+         out_y >= -kTileSizeF && out_y <= widget_h + kTileSizeF;
+}
+
 bool IngamePreviewRenderer::getPlayerHudAnchor(
     const Domain::PreviewPlayerState &player, const Domain::Position &cam_pos,
     const FramebufferCrop &crop, float widget_w, float widget_h, float &out_x,
     float &out_y, bool &out_covered, const Domain::ChunkedMap &map) const {
-  out_x = out_y = 0.0f;
   out_covered = false;
-  if (crop.src_w_px <= 0.0f || crop.src_h_px <= 0.0f || widget_w <= 0.0f || widget_h <= 0.0f) {
+  if (!computePlayerHudAnchor(player, cam_pos, crop, widget_w, widget_h,
+                              client_data_, out_x, out_y)) {
     return false;
   }
-  const int z_shift = cam_pos.z - player.pos.z;
-  const float base_px = static_cast<float>(crop.virtual_center_x + (player.pos.x - cam_pos.x) - z_shift) * kTileSizeF + player.walk_offset_x;
-  const float base_py = static_cast<float>(crop.virtual_center_y + (player.pos.y - cam_pos.y) - z_shift) * kTileSizeF + player.walk_offset_y;
-  float disp_x = 0.0f, disp_y = 0.0f;
-  if (client_data_) {
-    const IO::ClientItem *od = (player.outfit.lookMount > 0)
-        ? client_data_->getOutfitData(player.outfit.lookMount) : nullptr;
-    if (!od && player.outfit.lookType > 0) od = client_data_->getOutfitData(player.outfit.lookType);
-    if (od && od->has_offset) {
-      disp_x = static_cast<float>(od->offset_x);
-      disp_y = static_cast<float>(od->offset_y);
-    }
-  }
-  const float elev = std::clamp(player.current_elevation, 0.0f, Config::Rendering::MAX_TILE_ELEVATION);
-  out_x = ((base_px - elev - disp_x + kTileSizeF * 0.5f - crop.src_x_px) / crop.src_w_px) * widget_w;
-  out_y = ((base_py - elev - disp_y - crop.src_y_px) / crop.src_h_px) * widget_h;
-  out_covered = floor_calculator_->isTileCovered(map, player.pos.x, player.pos.y, player.pos.z, floor_fade_.getCachedFirstVisibleFloor());
-  return out_x >= -kTileSizeF && out_x <= widget_w + kTileSizeF && out_y >= -kTileSizeF && out_y <= widget_h + kTileSizeF;
+  out_covered = isTileCovered(map, player.pos.x, player.pos.y, player.pos.z);
+  return true;
+}
+
+bool IngamePreviewRenderer::isTileCovered(const Domain::ChunkedMap &map, int x,
+                                          int y, int z) const {
+  return floor_calculator_->isTileCovered(
+      map, x, y, z, floor_fade_.getCachedFirstVisibleFloor());
 }
 
 bool IngamePreviewRenderer::ensureFadeCompositorInitialized() {

@@ -14,6 +14,7 @@
 #include "Services/ConfigService.h"
 #include "Services/ViewSettings.h"
 #include "Tests/CreatureHudRenderTests.h"
+#include "Tests/IngamePreviewHudTests.h"
 
 #include <array>
 #include <chrono>
@@ -527,6 +528,8 @@ int main() {
     testViewSettingsPersistenceAndPreviewDefaults();
     testBaselineTypographyAndHiDpiLayout();
     CreatureHudRenderTests::testEndToEndMonsterTimerAndNameHudRender();
+    IngamePreviewHudTests::testMountedPlayerHudDisplacementAndAnchor();
+    IngamePreviewHudTests::testIngamePreviewMapCreatureAndPlayerHudRender();
     std::cout << "CreatureHudLayoutTests PASSED\n";
     return 0;
   } catch (const std::exception &e) {

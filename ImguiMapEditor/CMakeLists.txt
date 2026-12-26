@@ -497,6 +497,7 @@ set(UI_SOURCES
     UI/Windows/BrowseTile/SpawnCreatureRenderer.cpp
     UI/Windows/IngameBoxToolbar.cpp
     UI/Windows/IngameBoxWindow.cpp
+    UI/Windows/IngamePreviewHud.cpp
     UI/Windows/MinimapWindow.cpp
     UI/Windows/MinimapWindowToolbar.cpp
     UI/Windows/PaletteWindow.cpp
