@@ -156,6 +156,18 @@ void PropertiesWiring::wire(const Context &ctx) {
                     .startTeleportPicking();
               }
             },
+        .on_open_container_add =
+            [ctx](const Domain::Position &pos, uint64_t container_instance_id) {
+              if (!ctx.dialogs || !ctx.tab_manager) return;
+              auto *session = ctx.tab_manager->getActiveSession();
+              if (!session || !session->getMap()) return;
+              ctx.dialogs->entity_properties_controller
+                  .requestDirectContainerItemPick(
+                      {.session_id = session->getID(),
+                       .pos = pos,
+                       .container_instance_id = container_instance_id},
+                      &ctx.dialogs->find_item, ctx.app_settings);
+            },
         .on_rotate_item =
             [ctx](const Domain::Position &pos, uint64_t instance_id) -> bool {
               auto *session = ctx.tab_manager

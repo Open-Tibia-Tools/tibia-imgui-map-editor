@@ -135,7 +135,7 @@ public:
   };
 
   // Opens FindItemDialog in ConfirmOnly mode to add an item directly to a
-  // container (used by dockable BrowseTileWindow inline ContainerGridWidget).
+  // container (used by dockable BrowseTileWindow container quick-add [+]).
   void requestDirectContainerItemPick(
       const DirectContainerPickRequest &req,
       UI::Dialogs::FindItemDialog *find_item_dialog,

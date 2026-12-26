@@ -55,7 +55,6 @@ void TileEntityInspector::reset() noexcept {
   spawn_edit_ = {};
   validation_.issues.clear();
   batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
-  teleport_preview_state_.reset();
 }
 
 void TileEntityInspector::sync(const PropertyTarget &target, const Context &ctx,
@@ -125,12 +124,12 @@ bool TileEntityInspector::render(const PropertyTarget &target,
         .sprite_manager = ctx.sprite_manager,
         .technical_items = ctx.technical_items,
         .app_settings = ctx.app_settings,
-        .teleport_preview_state = &teleport_preview_state_,
-        .teleport_preview_provider = ctx.teleport_preview_provider,
         .validation = validation_.issues.empty() ? nullptr : &validation_,
         .show_header = false,
         .compact_layout = true,
         .teleport_picking_active = false,
+        .can_pick_teleport = static_cast<bool>(ctx.on_pick_teleport_on_map),
+        .can_add_container_item = static_cast<bool>(ctx.on_open_container_add),
         .initial_focus = Properties::ItemInitialFocus::None,
         .header_subtitle = {},
         .id_scope = "BrowseTileItemProps",
@@ -142,6 +141,16 @@ bool TileEntityInspector::render(const PropertyTarget &target,
 
     if (res.committed) {
       committed_to_map = commitItemEdit(target, ctx);
+    }
+    if (res.pick_teleport_on_map && ctx.on_pick_teleport_on_map) {
+      ctx.on_pick_teleport_on_map(target);
+    }
+    if (res.go_to_teleport && item_edit_.teleport_dest.has_value() &&
+        ctx.on_jump_to_pos) {
+      ctx.on_jump_to_pos(*item_edit_.teleport_dest);
+    }
+    if (res.add_container_item_requested && ctx.on_open_container_add) {
+      ctx.on_open_container_add(ctx.tile_pos, target.instance_id);
     }
     if (res.open_properties_instance_id.has_value() && ctx.map &&
         ctx.on_open_properties) {

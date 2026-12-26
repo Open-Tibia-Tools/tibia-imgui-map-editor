@@ -16,6 +16,7 @@
 #include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Widgets/Properties/TileStackVisuals.h"
 #include "Utils/PositionParser.h"
+#include "ext/fontawesome6/IconsFontAwesome6.h"
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -82,12 +83,17 @@ void renderCompactTeleportDestination(
   bool coord_changed = false;
   bool coord_committed = false;
 
+  float input_col_x = ImGui::GetCursorPosX() + label_w;
+  float input_total_w = 108.0f;
+
   renderCompactLabeledRow("Destination", label_w, [&]() {
+    input_col_x = ImGui::GetCursorPosX();
     constexpr float kGap = 4.0f;
     const float avail = std::max(108.0f, ImGui::GetContentRegionAvail().x);
     const float cell_w =
         std::max(34.0f, std::floor((avail - kGap * 2.0f) / 3.0f));
     const float last_w = std::max(34.0f, avail - cell_w * 2.0f - kGap * 2.0f);
+    input_total_w = cell_w * 2.0f + last_w + kGap * 2.0f;
 
     ImGui::PushID(paste_gen);
     auto drawCell = [&](const char *id, const char *tip, int32_t &v, int32_t lo,
@@ -120,14 +126,48 @@ void renderCompactTeleportDestination(
     res.committed |= coord_committed;
   }
 
-  ImGui::Spacing();
-  renderTeleportPreview(edit.teleport_dest,
-                        {.map = ctx.map,
-                         .provider = ctx.teleport_preview_provider,
-                         .state = ctx.teleport_preview_state,
-                         .picking_active = ctx.teleport_picking_active,
-                         .compact = false,
-                         .responsive_fit = true});
+  constexpr float kBtnGap = 4.0f;
+  const float btn1_w = std::floor((input_total_w - kBtnGap) * 0.5f);
+  const float btn2_w = std::max(btn1_w, input_total_w - btn1_w - kBtnGap);
+  const float btn_h = ImGui::GetFrameHeight();
+
+  const TeleportDestStatus dest_status =
+      evaluateTeleportDestination(ctx.map, edit.teleport_dest);
+  const bool can_go_to =
+      edit.teleport_dest.has_value() &&
+      dest_status != TeleportDestStatus::Unset &&
+      dest_status != TeleportDestStatus::OutOfBounds;
+  const char *goto_tip =
+      can_go_to ? "Center map camera on teleport destination"
+                : (dest_status == TeleportDestStatus::OutOfBounds
+                       ? "Destination is outside map bounds"
+                       : "Set a destination to jump");
+  const char *pick_tip = ctx.can_pick_teleport
+                             ? "Pick destination on map"
+                             : "Map destination picking unavailable";
+
+  ImGui::SetCursorPosX(input_col_x);
+  ImGui::PushStyleVar(
+      ImGuiStyleVar_FramePadding,
+      ImVec2(4.0f, ImGui::GetStyle().FramePadding.y));
+  if (!ctx.can_pick_teleport) ImGui::BeginDisabled(true);
+  if (ImGui::Button(ICON_FA_CROSSHAIRS " Pick##CompactTpPick",
+                    ImVec2(btn1_w, btn_h))) {
+    res.pick_teleport_on_map = true;
+  }
+  if (!ctx.can_pick_teleport) ImGui::EndDisabled();
+  setPropertyTooltipOnHover(pick_tip, ImGuiHoveredFlags_AllowWhenDisabled);
+
+  ImGui::SameLine(0.0f, kBtnGap);
+
+  if (!can_go_to) ImGui::BeginDisabled(true);
+  if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS " Go To##CompactTpGoTo",
+                    ImVec2(btn2_w, btn_h))) {
+    res.go_to_teleport = true;
+  }
+  if (!can_go_to) ImGui::EndDisabled();
+  setPropertyTooltipOnHover(goto_tip, ImGuiHoveredFlags_AllowWhenDisabled);
+  ImGui::PopStyleVar(1);
 
   ImGui::PopID();
 }
@@ -238,22 +278,38 @@ void renderCompactContainerSummary(
     const float row_start_x = ImGui::GetCursorPosX();
     const float row_y = ImGui::GetCursorPosY();
     const float strip_budget = std::max(kThumbSz, avail_w - count_w - 8.0f);
-    const size_t max_fit = std::clamp<size_t>(
-        static_cast<size_t>(
-            std::floor((strip_budget + kGap) / (kThumbSz + kGap))),
-        1u, kMaxThumbs);
-    const size_t show_count = std::min(children.size(), max_fit);
+    const float add_slot_reserve = kThumbSz + kGap;
+    const float thumbs_budget =
+        std::max(0.0f, strip_budget - add_slot_reserve);
+    const size_t max_fit = children.empty()
+        ? 0u
+        : std::clamp<size_t>(
+              static_cast<size_t>(
+                  std::floor((thumbs_budget + kGap) / (kThumbSz + kGap))),
+              1u, kMaxThumbs);
+    size_t show_count = std::min(children.size(), max_fit);
+    if (children.size() > show_count && show_count > 1u) {
+      Typography::ScopedFont small_f(Typography::Role::Small);
+      const std::string more_probe =
+          std::format("+{}", children.size() - show_count);
+      const float more_w = ImGui::CalcTextSize(more_probe.c_str()).x;
+      const float used_w =
+          static_cast<float>(show_count) * (kThumbSz + kGap) + kThumbSz +
+          kGap + more_w;
+      if (used_w > strip_budget) {
+        --show_count;
+      }
+    }
 
-    if (children.empty()) {
-      ImGui::AlignTextToFramePadding();
-      ImGui::TextColored(SC::MutedText(), "Empty");
-    } else {
-      ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    size_t rendered_thumbs = 0u;
+    if (show_count > 0u) {
       ImGui::PushID("CompactContainerThumbs");
       for (size_t i = 0; i < show_count; ++i) {
         const Domain::Item *child = children[i].get();
         if (!child) continue;
-        if (i > 0u) ImGui::SameLine(0.0f, kGap);
+        if (rendered_thumbs > 0u) ImGui::SameLine(0.0f, kGap);
+        ++rendered_thumbs;
         ImGui::PushID(static_cast<int>(i));
 
         const ImVec2 t_min = ImGui::GetCursorScreenPos();
@@ -290,20 +346,65 @@ void renderCompactContainerSummary(
         ImGui::PopID();
       }
       ImGui::PopID();
+    }
 
-      if (children.size() > show_count) {
-        const size_t extra = children.size() - show_count;
-        ImGui::SameLine(0.0f, kGap);
-        Typography::ScopedFont small_f(Typography::Role::Small);
-        const std::string more = std::format("+{}", extra);
-        const float more_w = ImGui::CalcTextSize(more.c_str()).x;
-        const float cur_x = ImGui::GetCursorPosX();
-        if (cur_x + more_w + 6.0f < row_start_x + avail_w - count_w) {
-          ImGui::SetCursorPosY(
-              row_y +
-              std::floor((kThumbSz - ImGui::GetTextLineHeight()) * 0.5f));
-          ImGui::TextColored(SC::MutedText(), "%s", more.c_str());
-        }
+    // Crisp 28x28 tileset-style square [+] quick-add slot button
+    const bool is_full =
+        (cap == 0u || children.size() >= static_cast<size_t>(cap));
+    const bool can_add = !is_full && ctx.can_add_container_item;
+    if (rendered_thumbs > 0u) ImGui::SameLine(0.0f, kGap);
+    if (!can_add) ImGui::BeginDisabled(true);
+    const ImVec2 a_min = ImGui::GetCursorScreenPos();
+    const ImVec2 a_max(a_min.x + kThumbSz, a_min.y + kThumbSz);
+    if (ImGui::InvisibleButton("##ContAddSlot", ImVec2(kThumbSz, kThumbSz))) {
+      res.add_container_item_requested = true;
+    }
+    const bool add_hovered =
+        ImGui::IsItemHovered(ImGuiHoveredFlags_NoNavOverride);
+    const bool add_active = ImGui::IsItemActive();
+    if (!can_add) ImGui::EndDisabled();
+
+    const ImVec4 base_bg = ImGui::GetStyleColorVec4(
+        !can_add ? ImGuiCol_FrameBg
+                 : (add_active ? ImGuiCol_FrameBgActive
+                               : (add_hovered ? ImGuiCol_FrameBgHovered
+                                              : ImGuiCol_FrameBg)));
+    const ImU32 add_bg = ImGui::ColorConvertFloat4ToU32(
+        can_add ? base_bg
+                : ImVec4(base_bg.x, base_bg.y, base_bg.z, base_bg.w * 0.55f));
+    const ImU32 add_border = can_add && (add_hovered || add_active)
+        ? ImGui::ColorConvertFloat4ToU32(SC::INFO)
+        : ImGui::GetColorU32(ImGuiCol_Border);
+    dl->AddRectFilled(a_min, a_max, add_bg, 3.0f);
+    dl->AddRect(a_min, a_max, add_border, 3.0f, 0,
+                (can_add && (add_hovered || add_active)) ? 1.5f : 1.0f);
+
+    const ImVec2 plus_sz = ImGui::CalcTextSize(ICON_FA_PLUS);
+    const ImVec4 plus_col = !can_add
+        ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)
+        : (add_hovered ? SC::InfoText() : SC::TextPrimary());
+    dl->AddText(ImVec2(std::floor(a_min.x + (kThumbSz - plus_sz.x) * 0.5f),
+                       std::floor(a_min.y + (kThumbSz - plus_sz.y) * 0.5f)),
+                ImGui::ColorConvertFloat4ToU32(plus_col), ICON_FA_PLUS);
+
+    const char *add_tip = is_full
+        ? "Container is full"
+        : (ctx.can_add_container_item ? "Add item to container"
+                                      : "Container quick-add unavailable");
+    setPropertyTooltipOnHover(add_tip, ImGuiHoveredFlags_AllowWhenDisabled);
+
+    if (children.size() > show_count) {
+      const size_t extra = children.size() - show_count;
+      ImGui::SameLine(0.0f, kGap);
+      Typography::ScopedFont small_f(Typography::Role::Small);
+      const std::string more = std::format("+{}", extra);
+      const float more_w = ImGui::CalcTextSize(more.c_str()).x;
+      const float cur_x = ImGui::GetCursorPosX();
+      if (cur_x + more_w + 6.0f < row_start_x + avail_w - count_w) {
+        ImGui::SetCursorPosY(
+            row_y +
+            std::floor((kThumbSz - ImGui::GetTextLineHeight()) * 0.5f));
+        ImGui::TextColored(SC::MutedText(), "%s", more.c_str());
       }
     }
 
@@ -314,10 +415,10 @@ void renderCompactContainerSummary(
       if (right_x > ImGui::GetCursorPosX()) {
         ImGui::SetCursorPosX(right_x);
       }
-      const float row_h = children.empty() ? ImGui::GetFrameHeight() : kThumbSz;
       ImGui::SetCursorPosY(
           row_y +
-          std::max(0.0f, std::floor((row_h - ImGui::GetTextLineHeight()) * 0.5f)));
+          std::max(0.0f,
+                   std::floor((kThumbSz - ImGui::GetTextLineHeight()) * 0.5f)));
       ImGui::TextColored(SC::MutedText(), "%s", count_txt.c_str());
     }
   });

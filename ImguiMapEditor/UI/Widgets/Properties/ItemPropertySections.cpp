@@ -456,7 +456,7 @@ ItemSectionResult renderItemPropertySections(
     renderDoorSection(edit, caps, commit_mode, ctx, label_w, res);
   }
 
-  // 5. Teleport (X/Y/Z + scaling 15x11 Game/Minimap preview)
+  // 5. Teleport (compact X/Y/Z + Pick/Go To in docked inspector; full 15x11 preview in modal)
   if (caps.is_teleport) {
     renderTeleportSection(edit, commit_mode, ctx, label_w, res);
   }
@@ -499,7 +499,7 @@ ItemSectionResult renderItemPropertySections(
     renderPodiumSection(edit, ctx, label_w, res);
   }
 
-  // 9. Compact Container Thumbnail Strip (docked inspector only)
+  // 9. Compact Container Thumbnail Strip + quick-add [+] (docked inspector only)
   if (caps.is_container && ctx.compact_layout) {
     renderCompactContainerSummary(item, caps, ctx, label_w, res);
   }

@@ -168,6 +168,7 @@ inline void runAll() {
   std::optional<PropertyTarget> opened_props;
   std::optional<Position> jumped_to;
   std::optional<PropertyTarget> picked_tp;
+  std::optional<std::pair<Position, uint64_t>> container_add_req;
   const MapContextActionDispatcher::Context dispatch_ctx{
       .document = &doc,
       .history = &doc,
@@ -195,6 +196,10 @@ inline void runAll() {
       .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
       .on_pick_teleport_on_map =
           [&](const PropertyTarget &t) { picked_tp = t; },
+      .on_open_container_add =
+          [&](const Position &p, uint64_t cid) {
+            container_add_req = std::pair{p, cid};
+          },
       .on_context_action =
           [&](const MapContextAction &act) {
             return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
@@ -274,31 +279,42 @@ inline void runAll() {
   renderAtSize(kBottomDock);
   require(bt.isWideLayout(), "WaveB A1+A3: 680x300 bottom dock must use Wide");
 
-  // Teleport: CTA == "Preview" in Right Header; Pick/Go To in Right Footer
+  // Teleport: CTA == "Preview" in Right Header; Pick/Go To inline below Destination X/Y/Z (zero footers!)
   ApplyDocumentDarkTheme();
   renderAtSize(kWide);
   require(bt.getSelectedTarget().instance_id == tp_id &&
               std::string_view(bt.resolveInspectorCtaLabel()) == "Preview",
           "WaveB A1+A3: Teleport CTA must be 'Preview'");
   ImGuiWindow *insp_pane = findWin("##BrowseTileInspectorPane");
-  require(insp_pane != nullptr, "WaveB: ##BrowseTileInspectorPane exists");
-  const float ftr_y = insp_pane->InnerRect.Max.y - 16.0f;
-  const float hdr_y = insp_pane->InnerRect.Min.y + 15.0f;
+  ImGuiWindow *props_scroll = findWin("##BrowseTilePropsScroll");
+  require(insp_pane != nullptr && props_scroll != nullptr,
+          "WaveB: ##BrowseTileInspectorPane & ##BrowseTilePropsScroll exist");
+  const float hdr_h_tp = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
+  require(std::abs((insp_pane->Size.y - hdr_h_tp) - props_scroll->Size.y) <= 1.0f,
+          "Round5 #4: Right pane must have zero bottom footer (props scroll fills 100% below header)");
+  const float hdr_y = insp_pane->InnerRect.Min.y + hdr_h_tp * 0.5f;
+  const float fh = ImGui::GetFrameHeightWithSpacing();
+  const float tp_input_x = props_scroll->DC.CursorStartPos.x + 82.0f;
+  const float tp_input_w =
+      std::max(108.0f, props_scroll->WorkRect.Max.x - tp_input_x);
+  const float tp_btns_y =
+      props_scroll->DC.CursorStartPos.y + fh * 3.0f +
+      ImGui::GetFrameHeight() * 0.5f;
   picked_tp.reset();
-  clickAt(kWide, insp_pane->InnerRect.Min.x + 28.0f, ftr_y);
+  clickAt(kWide, tp_input_x + tp_input_w * 0.25f, tp_btns_y);
   require(picked_tp.has_value() && picked_tp->instance_id == tp_id,
-          "WaveB A1+A3: clicking Teleport footer Pick button must emit on_pick_teleport_on_map");
+          "Round5 #4: clicking inline Teleport Pick button must emit on_pick_teleport_on_map");
   jumped_to.reset();
-  const float pick_w = ImGui::CalcTextSize(ICON_FA_CROSSHAIRS " Pick").x + 16.0f;
-  clickAt(kWide, insp_pane->InnerRect.Min.x + 8.0f + pick_w + 28.0f, ftr_y);
+  clickAt(kWide, tp_input_x + tp_input_w * 0.75f, tp_btns_y);
   require(jumped_to == tp_dest,
-          "WaveB A1+A3: clicking Teleport footer Go To button must invoke on_jump_to_pos");
+          "Round5 #4: clicking inline Teleport Go To button must invoke on_jump_to_pos");
   opened_props.reset();
   clickAt(kWide, insp_pane->InnerRect.Max.x - 36.0f, hdr_y);
   require(opened_props.has_value() && opened_props->instance_id == tp_id,
           "Round4 #9: clicking right-header Preview CTA must emit on_open_properties");
 
-  // 2. Backpack (Container): CTA == "Open Stack", clicking compact child thumbnail escalates to child!
+  // 2. Backpack (Container): CTA == "Open Stack", clicking compact child thumbnail escalates to child,
+  //    and clicking the 28x28 [+] quick-add slot emits on_open_container_add!
   doc.getSelectionService().clear();
   doc.getSelectionService().selectItem(&map, bp_pos, 0u);
   ApplyDocumentLightTheme();
@@ -306,11 +322,10 @@ inline void runAll() {
   require(bt.getSelectedTarget().instance_id == bp_id &&
               std::string_view(bt.resolveInspectorCtaLabel()) == "Open Stack",
           "WaveB A1+A3: Backpack CTA must be 'Open Stack'");
-  ImGuiWindow *props_scroll = findWin("##BrowseTilePropsScroll");
+  props_scroll = findWin("##BrowseTilePropsScroll");
   require(props_scroll != nullptr, "WaveB: ##BrowseTilePropsScroll exists");
   opened_props.reset();
   // Action ID row + Unique ID row + Separator -> Contents row thumbnail 0
-  const float fh = ImGui::GetFrameHeightWithSpacing();
   const float thumb0_x = props_scroll->DC.CursorStartPos.x + 82.0f + 14.0f;
   const float thumb0_y = props_scroll->DC.CursorStartPos.y + fh * 2.0f + 18.0f;
   clickAt(kWide, thumb0_x, thumb0_y);
@@ -319,6 +334,14 @@ inline void runAll() {
               opened_props->instance_id == bp_child0_id &&
               opened_props->isNestedContainerItem(),
           "WaveB A1+A3: clicking compact Container child thumbnail must escalate to floating Properties for that child");
+
+  // Click 28x28 [+] slot immediately after the 2 child thumbnails (index 2)
+  container_add_req.reset();
+  clickAt(kWide, thumb0_x + 32.0f * 2.0f, thumb0_y);
+  require(container_add_req.has_value() &&
+              container_add_req->first == bp_pos &&
+              container_add_req->second == bp_id,
+          "Round5 #2: clicking Container [+] tile in Tile Properties must emit on_open_container_add");
 
   // Regression #1: Opening the emitted nested child target in EntityPropertiesController
   // must open ContainerEditSession on the root Backpack and focus the clicked child!
@@ -422,29 +445,36 @@ inline void runAll() {
   verifyEntityCta(pod_pos, pod_id, "Customize",
                   [&]() { doc.getSelectionService().selectItem(&map, pod_pos, 0u); });
 
-  // Round4 #1/#2: Top context bar removed; Zone flags live in Items header bar (House-PZ lock + NoPvP toggle)
+  // Round4 #1/#2 + Round5 #3: Top context bar & bottom footers removed; Items header hosts 4 Zone flags + sep + Delete
   {
     renderAtSize(kWide);
     ImGuiWindow *bt_win = findWin("Tile Properties###BrowseTile");
     ImGuiWindow *st_pane = findWin("##BrowseTileStackPane");
     ImGuiWindow *in_pane = findWin("##BrowseTileInspectorPane");
-    require(bt_win != nullptr && st_pane != nullptr && in_pane != nullptr,
+    ImGuiWindow *st_list = findWin("##BrowseTileStackList");
+    require(bt_win != nullptr && st_pane != nullptr && in_pane != nullptr &&
+                st_list != nullptr,
             "Round4 #1: Tile Properties window & panes exist");
     require(std::abs(st_pane->Pos.y - bt_win->InnerRect.Min.y) <= 1.0f &&
                 std::abs(in_pane->Pos.y - st_pane->Pos.y) <= 1.0f,
             "Round4 #1: top 30px context bar must be deleted so left & right panes align at window top");
 
     const float hdr_h = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
-    const float flag_sz = std::max(22.0f, hdr_h - 8.0f);
+    require(std::abs((st_pane->Size.y - hdr_h) - st_list->Size.y) <= 1.0f,
+            "Round5 #3: Left pane must have zero bottom footer (TileStackView fills 100% below header)");
+
+    const float btn_sz = std::max(22.0f, hdr_h - 8.0f);
     constexpr float flag_gap = 3.0f;
-    const float flags_total = flag_sz * 4.0f + flag_gap * 3.0f;
-    const float flags_x0 = st_pane->InnerRect.Max.x - 8.0f - flags_total;
+    constexpr float sep_total = 9.0f; // 4px pad + 1px line + 4px pad
+    const float right_total =
+        btn_sz * 4.0f + flag_gap * 3.0f + sep_total + btn_sz;
+    const float flags_x0 = st_pane->InnerRect.Max.x - 8.0f - right_total;
     const float flag_y = st_pane->InnerRect.Min.y + hdr_h * 0.5f;
 
-    clickAt(kWide, flags_x0 + flag_sz * 0.5f, flag_y); // PZ (locked by House #1)
+    clickAt(kWide, flags_x0 + btn_sz * 0.5f, flag_y); // PZ (locked by House #1)
     require(pod_tile->hasFlag(TileFlag::ProtectionZone),
             "Round4 #2: PZ flag on house tile must stay locked enabled in Items header");
-    clickAt(kWide, flags_x0 + (flag_sz + flag_gap) + flag_sz * 0.5f, flag_y); // NoPvP
+    clickAt(kWide, flags_x0 + (btn_sz + flag_gap) + btn_sz * 0.5f, flag_y); // NoPvP
     require(pod_tile->hasFlag(TileFlag::NoPvp) && doc.canUndo(),
             "Round4 #2: clicking NoPvP flag toggle in Items header must apply with undo history");
     require(!doc.undo().empty() && !pod_tile->hasFlag(TileFlag::NoPvp),
@@ -497,12 +527,14 @@ inline void runAll() {
               !doc.getSelectionService().isItemSelected(bp_pos, 1u),
           "WaveB Sync: in-panel row click must focus sword locally without mutating SelectionService");
 
-  // Click Stack Footer [Move Up] on sword -> moves sword to index 0 AND keeps focus pinned on sword!
-  ImGuiWindow *stack_pane = findWin("##BrowseTileStackPane");
-  require(stack_pane != nullptr, "WaveB: ##BrowseTileStackPane exists");
-  const float move_up_x = stack_pane->InnerRect.Min.x + 19.0f;
-  const float stack_ftr_y = stack_pane->InnerRect.Max.y - 16.0f;
-  clickAt(kWide, move_up_x, stack_ftr_y);
+  // Right-click sword -> Move Up via PPM context menu moves sword to index 0 AND keeps focus pinned on sword!
+  const float menu_h =
+      ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
+  ImGuiWindow *sword_popup = openPopupAt(kWide, stack_x, sword_row_y);
+  require(sword_popup != nullptr, "WaveB Sync: PPM on stacked sword opens menu");
+  // Last 3 menu items are Move Up, Move Down, Delete
+  clickAt(kWide, (sword_popup->InnerRect.Min.x + sword_popup->InnerRect.Max.x) * 0.5f,
+          sword_popup->DC.CursorMaxPos.y - menu_h * 2.5f);
   renderAtSize(kWide);
   require(bp_tile->getItem(0)->getInstanceId() == bp_sword_id &&
               bt.getSelectedTarget().instance_id == bp_sword_id,
@@ -519,8 +551,6 @@ inline void runAll() {
   ImGuiWindow *row_popup = openPopupAt(kWide, stack_x, gnd_row_y);
   require(row_popup != nullptr,
           "WaveB PPM: right-clicking row in Tile Properties must open context menu");
-  const float menu_h =
-      ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y;
   // Ground menu: [0] Properties..., sep, [1] Select RAW, [2] Select Ground Brush
   clickAt(kWide, (row_popup->InnerRect.Min.x + row_popup->InnerRect.Max.x) * 0.5f,
           row_popup->DC.CursorStartPos.y + menu_h * 2.5f + 8.0f);
@@ -559,17 +589,19 @@ inline void runAll() {
               bt.getSelectedTarget().instance_id == sp_id,
           "WaveB Entities: single-clicking Spawn row in Tile Properties must focus Spawn");
 
-  // Internal Delete via Stack Footer trash button deletes Spawn & advances focus cleanly
-  stack_pane = findWin("##BrowseTileStackPane");
-  require(stack_pane != nullptr, "WaveB Delete: stack pane exists");
-  clickAt(kWide, stack_pane->InnerRect.Max.x - 19.0f,
-          stack_pane->InnerRect.Max.y - 16.0f);
+  // Internal Delete via Items Header trash button deletes Spawn & advances focus cleanly
+  ImGuiWindow *stack_pane = findWin("##BrowseTileStackPane");
+  require(stack_pane != nullptr, "Round5 #3 Delete: stack pane exists");
+  const float hdr_h_del = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
+  const float del_btn_sz = std::max(22.0f, hdr_h_del - 8.0f);
+  clickAt(kWide, stack_pane->InnerRect.Max.x - 8.0f - del_btn_sz * 0.5f,
+          stack_pane->InnerRect.Min.y + hdr_h_del * 0.5f);
   renderAtSize(kWide);
   require(!sp_tile->hasSpawn() && bt.getSelectedTarget().isValid() &&
               bt.getSelectedTarget().kind != PropertyTargetKind::Spawn,
-          "WaveB Delete: Stack Footer trash button must delete selected Spawn and advance focus");
+          "Round5 #3 Delete: Items Header trash button must delete selected Spawn and advance focus");
   require(!doc.undo().empty() && sp_tile->hasSpawn(),
-          "WaveB Delete: Undo must restore deleted Spawn");
+          "Round5 #3 Delete: Undo must restore deleted Spawn");
 
   // Regression #2: Inline Rotate-to edit in TileEntityInspector must absorb
   // SelectionService revision bump so local focus stays pinned on chair (no snap-back to sword)

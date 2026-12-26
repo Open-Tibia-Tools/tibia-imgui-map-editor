@@ -10,9 +10,10 @@ class Item;
 
 namespace MapEditor::UI::Properties {
 
-// Renders compact aligned "Destination [X][Y][Z]" inputs plus responsive
-// 15:11 Game/Minimap preview for docked Tile Properties (Ctrl+V coordinate
-// paste on focus; Pick/GoTo live in pane footer).
+// Renders compact aligned "Destination [X][Y][Z]" inputs plus side-by-side
+// [Pick] and [Go To] native theme buttons aligned directly below for docked
+// Tile Properties (Ctrl+V coordinate paste on focus; full preview opens via
+// header Preview CTA).
 void renderCompactTeleportDestination(
     Services::Properties::ItemPropertyEdit &edit,
     PropertyCommitMode commit_mode, const ItemSectionContext &ctx,
@@ -24,9 +25,9 @@ void renderCompactPodiumSummary(
     const Services::Properties::ItemPropertyEdit &edit,
     const ItemSectionContext &ctx, float label_w);
 
-// Renders compact "Contents" row with up to 6 clickable 28x28 child thumbnails
-// and used/cap counter for docked Tile Properties (clicking a thumbnail emits
-// open_properties_instance_id to open floating EntityPropertiesWindow).
+// Renders compact "Contents" row with up to 6 clickable 28x28 child thumbnails,
+// a 28x28 quick-add [+] slot button, optional +N overflow badge, and used/cap
+// counter for docked Tile Properties.
 void renderCompactContainerSummary(
     const Domain::Item &item,
     const Services::Properties::ItemPropertyCapabilities &caps,

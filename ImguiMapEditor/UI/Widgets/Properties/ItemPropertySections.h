@@ -55,6 +55,8 @@ struct ItemSectionContext {
   bool show_header = true;
   bool compact_layout = false;
   bool teleport_picking_active = false;
+  bool can_pick_teleport = true;
+  bool can_add_container_item = true;
   ItemInitialFocus initial_focus = ItemInitialFocus::None;
   std::string_view header_subtitle;
   const char *id_scope = "ItemPropertySections";
@@ -65,6 +67,7 @@ struct ItemSectionResult {
   bool committed = false;
   bool go_to_teleport = false;
   bool pick_teleport_on_map = false;
+  bool add_container_item_requested = false;
   bool multiline_text_active = false;
   std::optional<uint64_t> open_properties_instance_id;
 };

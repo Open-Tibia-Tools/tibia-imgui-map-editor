@@ -3,7 +3,6 @@
 #include "Application/Coordination/CanvasModeCoordinator.h"
 #include "Brushes/BrushController.h"
 #include "Brushes/BrushRegistry.h"
-#include "Core/TeleportPreviewTypes.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Item.h"
@@ -25,9 +24,9 @@
 #include "UI/Core/Theme.h"
 #include "UI/Dialogs/ConfirmationDialog.h"
 #include "UI/Dialogs/Properties/EntityPropertiesWindow.h"
+#include "UI/Dialogs/Search/FindItemDialog.h"
 #include "UI/Widgets/Properties/CreatureSpawnSections.h"
 #include "UI/Widgets/Properties/ItemPropertySections.h"
-#include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include "UI/Windows/BrowseTile/BrowseTileWindow.h"
 #include <algorithm>
 #include <cmath>
@@ -82,27 +81,7 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     fx.cd.rebuildItemIndexes();
   }
 
-  // 1. Round 4 #7: Pure responsive 15:11 Teleport preview scaling math
-  {
-    const auto d_short = computeResponsiveTeleportPreviewSize(320.0f, 80.0f);
-    require(d_short.width == 180.0f && d_short.height == 132.0f,
-            "Round4 #7: short height must clamp cleanly to 180x132 floor");
-
-    const auto d_narrow = computeResponsiveTeleportPreviewSize(240.0f, 400.0f);
-    require(d_narrow.width == 240.0f && d_narrow.height == 176.0f,
-            "Round4 #7: narrow tall panel must fill width at exact 15:11 (240x176)");
-
-    const auto d_wide_med = computeResponsiveTeleportPreviewSize(380.0f, 220.0f);
-    require(d_wide_med.height <= 218.0f && d_wide_med.height >= 216.0f &&
-                std::abs((d_wide_med.width / d_wide_med.height) - (15.0f / 11.0f)) < 0.02f,
-            "Round4 #7: height-constrained panel must preserve 15:11 aspect without overflow");
-
-    const auto d_big = computeResponsiveTeleportPreviewSize(600.0f, 500.0f);
-    require(d_big.width == 600.0f && d_big.height == 440.0f,
-            "Round4 #7: large panel must expand smoothly past 480x352 at exact 15:11");
-  }
-
-  // 2. Round 4 #3 & #4: Creature (no '(1 min 0 sec)', icon-only square 40/44px Direction tiles)
+  // 1. Round 4 #3 & #4: Creature (no '(1 min 0 sec)', icon-only square 40/44px Direction tiles)
   //    & Spawn (no 'Area:' caption, concise labels fitting label_w)
   {
     ChunkedMap unit_map;
@@ -254,7 +233,7 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     const uint64_t sp_id = sp_tile->getSpawn()->getInstanceId();
     const uint64_t c1_id = c1_tile->getCreature()->getInstanceId();
 
-    // Teleport tile
+    // Teleport tile (valid destination) + unset Teleport tile
     const Position tp_pos{30, 30, 7};
     const Position tp_dest{20, 20, 7};
     Tile *tp_tile = map.getOrCreateTile(tp_pos);
@@ -262,37 +241,34 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     auto tp = fx.makeItem(1387);
     tp->setTeleportDestination(tp_dest);
     tp_tile->addItem(std::move(tp));
+    const uint64_t tp_id = tp_tile->getItem(0)->getInstanceId();
 
-    // Stub TeleportPreviewProvider verifying real 15x11 (480x352) Game & Minimap FBO callbacks
-    int game_calls = 0;
-    int minimap_calls = 0;
-    int last_mm_zoom = -1;
-    int last_game_w = 0;
-    int last_game_h = 0;
-    Position last_game_dest{};
-    Core::TeleportPreviewProvider stub_tp{
-        .acquire_game_preview =
-            [&](const Position &d, int w, int h) -> Core::TeleportPreviewTexture {
-          ++game_calls;
-          last_game_dest = d;
-          last_game_w = w;
-          last_game_h = h;
-          return {.texture_id = 301u, .width_px = w, .height_px = h,
-                  .uv0_x = 0.0f, .uv0_y = 1.0f, .uv1_x = 1.0f, .uv1_y = 0.0f};
-        },
-        .acquire_minimap_preview =
-            [&](const Position &d, int zoom_step, int w,
-                int h) -> Core::TeleportPreviewTexture {
-          (void)d;
-          ++minimap_calls;
-          last_mm_zoom = zoom_step;
-          return {.texture_id = 302u, .width_px = w, .height_px = h,
-                  .uv0_x = 0.0f, .uv0_y = 0.0f, .uv1_x = 1.0f, .uv1_y = 1.0f};
-        },
-    };
+    const Position tp_unset_pos{31, 30, 7};
+    Tile *tp_unset_tile = map.getOrCreateTile(tp_unset_pos);
+    tp_unset_tile->setGround(fx.makeItem(100));
+    tp_unset_tile->addItem(fx.makeItem(1387)); // unset destination
+
+    // Container tiles: empty Bag (0/8) and full Bag (8/8) for Round 5 #2 tests
+    const Position bag_pos{32, 30, 7};
+    Tile *bag_tile = map.getOrCreateTile(bag_pos);
+    bag_tile->setGround(fx.makeItem(100));
+    bag_tile->addItem(fx.makeItem(1987)); // empty bag (cap 8)
+    const uint64_t empty_bag_id = bag_tile->getItem(0)->getInstanceId();
+
+    const Position full_bag_pos{33, 30, 7};
+    Tile *full_bag_tile = map.getOrCreateTile(full_bag_pos);
+    full_bag_tile->setGround(fx.makeItem(100));
+    auto full_bag = fx.makeItem(1987);
+    Item *full_bag_ptr = full_bag.get();
+    full_bag_tile->addItem(std::move(full_bag));
+    for (int k = 0; k < 8; ++k) {
+      full_bag_tile->addContainerItem(*full_bag_ptr, fx.makeItem(2376));
+    }
 
     std::optional<PropertyTarget> opened_props;
     std::optional<Position> jumped_to;
+    std::optional<PropertyTarget> picked_tp;
+    std::optional<std::pair<Position, uint64_t>> container_add_req;
     const MapContextActionDispatcher::Context dispatch_ctx{
         .document = &doc,
         .history = &doc,
@@ -315,10 +291,14 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
     bt.setBrushController(&brush_ctrl);
     bt.setAppSettings(&app_settings);
     bt.setViewSettings(&view_settings);
-    bt.setTeleportPreviewProvider(stub_tp);
     bt.setCallbacks({
         .on_open_properties = [&](const PropertyTarget &t) { opened_props = t; },
         .on_jump_to_pos = [&](const Position &p) { jumped_to = p; },
+        .on_pick_teleport_on_map = [&](const PropertyTarget &t) { picked_tp = t; },
+        .on_open_container_add =
+            [&](const Position &p, uint64_t cid) {
+              container_add_req = std::pair{p, cid};
+            },
         .on_context_action =
             [&](const MapContextAction &act) {
               return MapContextActionDispatcher::dispatch(act, dispatch_ctx);
@@ -444,46 +424,153 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
       ep_ctrl.cancel(&ep_win, &ep_confirm);
     }
 
-    // #7: Real 15x11 Game / Minimap Teleport preview directly inside Tile Properties
+    // Round 5 #1 & #4: Zero Teleport preview inside Tile Properties; [Pick] & [Go To] below Destination X/Y/Z
+    // and zero bottom footer bars on either pane at both 320px Narrow and 600px (264px left) 2K Wide!
     doc.getSelectionService().clear();
     doc.getSelectionService().selectItem(&map, tp_pos, 0u);
-    ApplyDocumentDarkTheme();
-    renderAt(kWide);
-    renderAt(kWide);
-    require(game_calls >= 1 && last_game_dest == tp_dest &&
-                last_game_w == 480 && last_game_h == 352 && minimap_calls == 0 &&
-                bt.getTeleportPreviewTab() == TeleportPreviewTab::Game,
-            "Round4 #7: Tile Properties Teleport must render full 15x11 (480x352) Game FBO preview");
-
-    // Clicking inside preview must remain strictly read-only (zero teleport_dest mutation)
-    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
-      clickAt(kWide, props_sc->InnerRect.Min.x + 120.0f,
-              props_sc->InnerRect.Max.y - 60.0f);
+    for (const ImVec2 &sz : {ImVec2(320.0f, 620.0f), ImVec2(600.0f, 520.0f)}) {
+      ApplyDocumentDarkTheme();
+      renderAt(sz);
+      ApplyDocumentLightTheme();
+      renderAt(sz);
+      ImGuiWindow *st_pane = findWin("##BrowseTileStackPane");
+      ImGuiWindow *st_list = findWin("##BrowseTileStackList");
+      ImGuiWindow *in_pane = findWin("##BrowseTileInspectorPane");
+      ImGuiWindow *pr_sc = findWin("##BrowseTilePropsScroll");
+      const float hdr_h = std::max(30.0f, ImGui::GetFrameHeight() + 7.0f);
+      require(st_pane != nullptr && st_list != nullptr && in_pane != nullptr &&
+                  pr_sc != nullptr,
+              "Round5 #3/#4: panes & inner views exist");
+      require(std::abs((st_pane->Size.y - hdr_h) - st_list->Size.y) <= 1.0f &&
+                  std::abs((in_pane->Size.y - hdr_h) - pr_sc->Size.y) <= 1.0f,
+              "Round5 #3/#4: zero bottom footers in Tile Properties at Narrow & Wide sizes");
     }
-    require(tp_tile->getItem(0)->getTeleportDestination() &&
-                *tp_tile->getItem(0)->getTeleportDestination() == tp_dest,
-            "Round4 #7: clicking Game preview in Tile Properties must remain strictly read-only");
 
-    // Switch to Minimap tab -> invokes acquire_minimap_preview, persists, and wheel zooms 12 -> 14
-    bt.setTeleportPreviewTab(TeleportPreviewTab::Minimap);
-    ApplyDocumentLightTheme();
-    renderAt(kWide);
-    renderAt(kWide);
-    require(minimap_calls >= 1 && last_mm_zoom == 12 &&
-                bt.getTeleportPreviewTab() == TeleportPreviewTab::Minimap,
-            "Round4 #7: Tile Properties Teleport Minimap tab must invoke acquire_minimap_preview(zoom=12) and persist");
-    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
-      ImGuiIO &io = ImGui::GetIO();
-      const float mm_cx = (props_sc->InnerRect.Min.x + props_sc->InnerRect.Max.x) * 0.5f;
-      const float mm_cy = props_sc->DC.CursorStartPos.y + 180.0f;
-      io.AddMousePosEvent(mm_cx, mm_cy);
-      renderAt(kWide);
-      io.AddMouseWheelEvent(0.0f, 1.0f);
-      renderAt(kWide);
-      renderAt(kWide);
+    // Verify compact Teleport section renders strictly AID + UID + Dest + [Pick][Go To] (no Game/Minimap preview)
+    {
+      const Item &tp_ref = *tp_tile->getItem(0);
+      const auto tp_caps = PropertyCapabilityResolver::resolveItemCapabilities(
+          tp_ref, tp_tile, &fx.cd.getItemDefinitionStore(), map.getVersion(), &reg);
+      ItemPropertyEdit tp_ed = PropertyPlanner::readItemProperties(tp_ref);
+      float tp_cmp_h = 0.0f;
+      runImGuiFrame([&]() {
+        ImGui::SetNextWindowSize(ImVec2(320.0f, 500.0f), ImGuiCond_Always);
+        ImGui::Begin("##R5TpCompactHeight");
+        const float y0 = ImGui::GetCursorPosY();
+        (void)renderItemPropertySections(
+            tp_ref, tp_ed, tp_caps, PropertyCommitMode::CommitOnDeactivate,
+            {.map = &map, .client_data = &fx.cd, .show_header = false,
+             .compact_layout = true, .id_scope = "R5TpCmp"});
+        tp_cmp_h = ImGui::GetCursorPosY() - y0;
+        ImGui::End();
+      });
+      const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      require(tp_cmp_h <= fh_sp * 4.5f + 8.0f,
+              "Round5 #1: Tile Properties Teleport must omit Game/Minimap preview (strictly 4 compact rows)");
     }
-    require(last_mm_zoom == 14,
-            "Round4 #7: mouse wheel on Tile Properties Minimap preview must step zoom 12 -> 14");
+
+    // Click inline [Pick] & [Go To] below Destination X/Y/Z inside Tile Properties
+    renderAt(kWide);
+    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
+      const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float col_x = props_sc->DC.CursorStartPos.x + 82.0f;
+      const float col_w = std::max(108.0f, props_sc->WorkRect.Max.x - col_x);
+      const float btns_y =
+          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f +
+          ImGui::GetFrameHeight() * 0.5f;
+      picked_tp.reset();
+      clickAt(kWide, col_x + col_w * 0.25f, btns_y);
+      require(picked_tp.has_value() && picked_tp->instance_id == tp_id,
+              "Round5 #4: inline [Pick] below Destination X/Y/Z must fire on_pick_teleport_on_map");
+      jumped_to.reset();
+      clickAt(kWide, col_x + col_w * 0.75f, btns_y);
+      require(jumped_to == tp_dest,
+              "Round5 #4: inline [Go To] below Destination X/Y/Z must fire on_jump_to_pos");
+    }
+
+    // Unset Teleport destination -> [Go To] must be disabled and NOT fire on_jump_to_pos
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectItem(&map, tp_unset_pos, 0u);
+    renderAt(kWide);
+    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
+      const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float col_x = props_sc->DC.CursorStartPos.x + 82.0f;
+      const float col_w = std::max(108.0f, props_sc->WorkRect.Max.x - col_x);
+      const float btns_y =
+          props_sc->DC.CursorStartPos.y + fh_sp * 3.0f +
+          ImGui::GetFrameHeight() * 0.5f;
+      jumped_to.reset();
+      clickAt(kWide, col_x + col_w * 0.75f, btns_y);
+      require(!jumped_to.has_value(),
+              "Round5 #4: inline [Go To] must be disabled when Teleport destination is unset");
+    }
+
+    // Round 5 #2: Container [+] quick-add tile in Tile Properties + EntityPropertiesController live add & Undo
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectItem(&map, bag_pos, 0u);
+    renderAt(kWide);
+    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
+      const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float plus_x = props_sc->DC.CursorStartPos.x + 82.0f + 14.0f;
+      const float plus_y = props_sc->DC.CursorStartPos.y + fh_sp * 2.0f + 18.0f;
+      container_add_req.reset();
+      clickAt(kWide, plus_x, plus_y);
+      require(container_add_req.has_value() &&
+                  container_add_req->first == bag_pos &&
+                  container_add_req->second == empty_bag_id,
+              "Round5 #2: clicking [+] on empty Container in Tile Properties must emit on_open_container_add");
+
+      // Drive EntityPropertiesController::requestDirectContainerItemPick -> FindItemDialog -> atomic insert + Undo
+      UI::Dialogs::FindItemDialog find_dlg;
+      EntityPropertiesController ep_ctrl;
+      ep_ctrl.requestDirectContainerItemPick(
+          {.session_id = 55,
+           .pos = container_add_req->first,
+           .container_instance_id = container_add_req->second},
+          &find_dlg, &app_settings);
+      require(find_dlg.isOpen() && find_dlg.openOptions().only_pickupables &&
+                  ep_ctrl.ownsFindItemPicker(),
+              "Round5 #2: direct container quick-add must open FindItemDialog with only_pickupables=true");
+      find_dlg.close();
+      require(ep_ctrl.handleFindItemResult(
+                  UI::Dialogs::ConfirmItemAction{.is_creature = false,
+                                                 .server_id = 2376,
+                                                 .display_name = "Sword"},
+                  {.find_item_dialog = &find_dlg,
+                   .document = &doc,
+                   .history = &doc,
+                   .client_data = &fx.cd,
+                   .brushes = &reg,
+                   .active_session_id = 55,
+                   .show_notifications = false}),
+              "Round5 #2: handleFindItemResult must consume confirmed pickupable item");
+      require(bag_tile->getItem(0)->getContainerItems().size() == 1u &&
+                  bag_tile->getItem(0)->getContainerItems()[0]->getServerId() == 2376u &&
+                  doc.canUndo(),
+              "Round5 #2: direct container quick-add must insert item with 1 atomic Undo step");
+      renderAt(kWide); // Refresh Tile Properties thumbnail strip
+      require(!doc.undo().empty() &&
+                  bag_tile->getItem(0)->getContainerItems().empty(),
+              "Round5 #2: Undo must remove item inserted via Container [+] quick-add");
+    }
+
+    // Full Container (8/8) -> [+] tile must be disabled and NOT fire on_open_container_add
+    doc.getSelectionService().clear();
+    doc.getSelectionService().selectItem(&map, full_bag_pos, 0u);
+    renderAt(kWide);
+    if (ImGuiWindow *props_sc = findWin("##BrowseTilePropsScroll")) {
+      const float fh_sp = ImGui::GetFrameHeightWithSpacing();
+      const float row_y = props_sc->DC.CursorStartPos.y + fh_sp * 2.0f + 18.0f;
+      // Sweep every possible [+] slot index across the strip to verify no click fires when full
+      container_add_req.reset();
+      for (int slot = 0; slot < 7; ++slot) {
+        const float sx = props_sc->DC.CursorStartPos.x + 82.0f +
+                         static_cast<float>(slot) * 32.0f + 14.0f;
+        clickAt(kWide, sx, row_y);
+      }
+      require(!container_add_req.has_value(),
+              "Round5 #2: Container [+] tile must be disabled when container is at capacity");
+    }
 
     // #3 in live BrowseTileWindow: clicking square icon-only Direction tile commits with 1-step Undo
     doc.getSelectionService().clear();
@@ -613,7 +700,7 @@ inline void runAll(PropertiesUiTestSupport::PropertiesTestFixture &fx) {
   }
 
   std::cout
-      << "[PASS] UX Polish Round 4 UI (No TopBar, Header Zone Flags + Footer Coords, Theme Header CTA, Tileset Direction, Inline Spawn Roster, Scaling 15:11 Teleport Preview, >=160/220px Text, Clean OTBM v5 Hiding)\n";
+      << "[PASS] UX Polish Round 4 & 5 UI (Zero Footers, Items Header Zone Flags + Delete, Theme Header CTA, Tileset Direction, Inline Spawn Roster, Inline Teleport Pick/Go To w/o Preview, Container [+] Quick-Add, >=160/220px Text, Clean OTBM v5 Hiding)\n";
 }
 
 } // namespace PropertiesRound4UiTests

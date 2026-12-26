@@ -27,17 +27,14 @@ struct TileFlagToggleRequest {
   const char *label = nullptr;
 };
 
-enum class StackFooterAction : uint8_t {
-  None = 0,
-  MoveUp,
-  MoveDown,
-  Delete,
+struct StackHeaderState {
+  size_t item_count = 0;
+  bool can_delete = false;
 };
 
-enum class InspectorFooterAction : uint8_t {
-  None = 0,
-  PickTeleport,
-  GoToTeleport,
+struct StackHeaderResult {
+  std::optional<TileFlagToggleRequest> toggle_flag;
+  bool delete_requested = false;
 };
 
 struct ChromeRenderContext {
@@ -50,40 +47,21 @@ struct ChromeRenderContext {
   bool has_session = false;
 };
 
-struct StackFooterState {
-  bool can_move_up = false;
-  bool can_move_down = false;
-  bool can_delete = false;
-  bool is_item = false;
-  bool is_ground = false;
-};
-
 struct InspectorHeaderState {
   bool can_open_properties = false;
   const char *cta_label = "Properties";
 };
 
-struct InspectorFooterState {
-  bool is_teleport = false;
-  bool can_pick_teleport = false;
-  std::optional<Domain::Position> teleport_dest;
-};
-
 // Stateless Hybrid A1+A3 ("Symetryczna Rama") chrome & splitter renderer for
-// BrowseTileWindow: symmetric 30px identity/action headers, symmetric 32px
-// footers (coords + House in left footer, Teleport actions/metadata in right
-// footer), and EW/NS drag splitters.
+// BrowseTileWindow: symmetric 30px identity/action headers (zone flags + Delete
+// on left, entity icon/name + Properties CTA on right) and EW/NS drag splitters.
 namespace FrameChrome {
 
 inline constexpr float kSplitterW = 5.0f;
 inline constexpr float kSplitterH = 6.0f;
 
-[[nodiscard]] std::optional<TileFlagToggleRequest>
-renderStackHeader(const ChromeRenderContext &ctx, size_t item_count,
-                  float width, float height);
-
-[[nodiscard]] StackFooterAction
-renderStackFooter(const ChromeRenderContext &ctx, const StackFooterState &state,
+[[nodiscard]] StackHeaderResult
+renderStackHeader(const ChromeRenderContext &ctx, const StackHeaderState &state,
                   float width, float height);
 
 // Returns true when the header Properties/escalation button is clicked.
@@ -91,12 +69,6 @@ renderStackFooter(const ChromeRenderContext &ctx, const StackFooterState &state,
 renderInspectorHeader(const ChromeRenderContext &ctx,
                       const Services::Properties::PropertyTarget &target,
                       const InspectorHeaderState &state, float width,
-                      float height);
-
-[[nodiscard]] InspectorFooterAction
-renderInspectorFooter(const ChromeRenderContext &ctx,
-                      const Services::Properties::PropertyTarget &target,
-                      const InspectorFooterState &state, float width,
                       float height);
 
 void renderVerticalSplitter(ImVec2 pos, float height, float total_width,

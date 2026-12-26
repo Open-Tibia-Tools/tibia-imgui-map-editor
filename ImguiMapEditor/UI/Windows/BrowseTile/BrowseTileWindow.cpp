@@ -80,7 +80,6 @@ void BrowseTileWindow::setMap(Domain::ChunkedMap *map,
       document_ = nullptr;
       history_ = nullptr;
       uniqueness_index_ = nullptr;
-      teleport_preview_provider_ = {};
     }
   }
 }
@@ -141,9 +140,6 @@ BrowseTileWindow::findSelectedItemStackIndex() const noexcept {
 
 BrowseTile::TileEntityInspector::Context
 BrowseTileWindow::buildInspectorContext() const {
-  const bool has_tp_provider =
-      static_cast<bool>(teleport_preview_provider_.acquire_game_preview) ||
-      static_cast<bool>(teleport_preview_provider_.acquire_minimap_preview);
   return BrowseTile::TileEntityInspector::Context{
       .map = map_,
       .tile = current_tile_,
@@ -157,11 +153,11 @@ BrowseTileWindow::buildInspectorContext() const {
       .brush_controller = brush_controller_,
       .app_settings = app_settings_,
       .uniqueness_index = uniqueness_index_,
-      .teleport_preview_provider =
-          has_tp_provider ? &teleport_preview_provider_ : nullptr,
       .max_spawn_radius = max_spawn_radius_,
       .on_open_properties = callbacks_.on_open_properties,
       .on_jump_to_pos = callbacks_.on_jump_to_pos,
+      .on_pick_teleport_on_map = callbacks_.on_pick_teleport_on_map,
+      .on_open_container_add = callbacks_.on_open_container_add,
       .on_context_action = callbacks_.on_context_action,
       .on_notify = callbacks_.on_notify,
   };
@@ -477,8 +473,7 @@ void BrowseTileWindow::updateLayoutMode(float avail_w,
   }
 }
 
-void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h,
-                                       float ftr_h) {
+void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   const bool open = ImGui::BeginChild(
       "##BrowseTileStackPane", ImVec2(width, height), ImGuiChildFlags_None,
@@ -487,18 +482,25 @@ void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h,
 
   if (open) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const float mid_h = std::max(40.0f, height - hdr_h - ftr_h);
+    const float body_h = std::max(40.0f, height - hdr_h);
     const size_t item_count =
         current_tile_ ? ((current_tile_->hasGround() ? 1u : 0u) +
                          current_tile_->getItemCount())
                       : 0u;
     const auto chrome_ctx = buildChromeContext();
-    if (const auto toggle =
-            Chrome::renderStackHeader(chrome_ctx, item_count, width, hdr_h);
-        toggle.has_value() && map_ && document_ && history_) {
+    const auto hdr_res = Chrome::renderStackHeader(
+        chrome_ctx,
+        {.item_count = item_count,
+         .can_delete = chrome_ctx.has_session && selected_target_.isValid()},
+        width, hdr_h);
+    if (hdr_res.toggle_flag.has_value() && map_ && document_ && history_) {
       const auto plan = TileActionService::planTileFlagToggle(
-          *map_, current_pos_, toggle->flag, toggle->label);
+          *map_, current_pos_, hdr_res.toggle_flag->flag,
+          hdr_res.toggle_flag->label);
       (void)TileActionService::applyTileFlagToggle(*document_, *history_, plan);
+    }
+    if (hdr_res.delete_requested) {
+      deleteTarget(selected_target_);
     }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
@@ -524,45 +526,16 @@ void BrowseTileWindow::renderStackPane(float width, float height, float hdr_h,
         .entities_child_id = "##BrowseTileEntities",
     };
 
-    if (const auto act = stack_view_.render(stack_ctx, stack_opts, mid_h);
+    if (const auto act = stack_view_.render(stack_ctx, stack_opts, body_h);
         act.hasAction()) {
       handleStackAction(act);
-    }
-
-    const bool has_session =
-        (document_ != nullptr && history_ != nullptr && map_ != nullptr);
-    const auto stack_idx = findSelectedItemStackIndex();
-    const size_t stack_count =
-        current_tile_ ? current_tile_->getItemCount() : 0u;
-    const bool is_item = (selected_target_.kind == PropertyTargetKind::Item);
-    const bool is_ground =
-        is_item && current_tile_ && current_tile_->getGround() &&
-        current_tile_->getGround()->getInstanceId() ==
-            selected_target_.instance_id;
-
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h + mid_h));
-    const auto ftr_act = Chrome::renderStackFooter(
-        chrome_ctx,
-        {.can_move_up = has_session && stack_idx.has_value() && (*stack_idx > 0u),
-         .can_move_down = has_session && stack_idx.has_value() &&
-                          (*stack_idx + 1u < stack_count),
-         .can_delete = has_session && selected_target_.isValid(),
-         .is_item = is_item,
-         .is_ground = is_ground},
-        width, ftr_h);
-    if (ftr_act == BrowseTile::StackFooterAction::MoveUp) {
-      handleStackAction({.kind = Properties::TileStackActionKind::MoveUp});
-    } else if (ftr_act == BrowseTile::StackFooterAction::MoveDown) {
-      handleStackAction({.kind = Properties::TileStackActionKind::MoveDown});
-    } else if (ftr_act == BrowseTile::StackFooterAction::Delete) {
-      deleteTarget(selected_target_);
     }
   }
   ImGui::EndChild();
 }
 
 void BrowseTileWindow::renderInspectorPane(float width, float height,
-                                           float hdr_h, float ftr_h) {
+                                           float hdr_h) {
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
   const bool open = ImGui::BeginChild(
       "##BrowseTileInspectorPane", ImVec2(width, height), ImGuiChildFlags_None,
@@ -571,7 +544,7 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
 
   if (open) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const float mid_h = std::max(40.0f, height - hdr_h - ftr_h);
+    const float body_h = std::max(40.0f, height - hdr_h);
     const auto chrome_ctx = buildChromeContext();
 
     if (Chrome::renderInspectorHeader(
@@ -586,34 +559,13 @@ void BrowseTileWindow::renderInspectorPane(float width, float height,
     }
 
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h));
-    if (ImGui::BeginChild("##BrowseTilePropsScroll", ImVec2(width, mid_h),
+    if (ImGui::BeginChild("##BrowseTilePropsScroll", ImVec2(width, body_h),
                           ImGuiChildFlags_AlwaysUseWindowPadding)) {
       if (inspector_.render(selected_target_, buildInspectorContext())) {
         absorbSelectionRevision();
       }
     }
     ImGui::EndChild();
-
-    const bool is_tp = selected_target_.kind == PropertyTargetKind::Item &&
-                       inspector_.getItemCapabilities().is_teleport;
-    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + hdr_h + mid_h));
-    const auto ftr_act = Chrome::renderInspectorFooter(
-        chrome_ctx, selected_target_,
-        {.is_teleport = is_tp,
-         .can_pick_teleport =
-             static_cast<bool>(callbacks_.on_pick_teleport_on_map),
-         .teleport_dest =
-             is_tp ? inspector_.getItemEdit().teleport_dest : std::nullopt},
-        width, ftr_h);
-
-    if (ftr_act == BrowseTile::InspectorFooterAction::PickTeleport &&
-        callbacks_.on_pick_teleport_on_map) {
-      callbacks_.on_pick_teleport_on_map(selected_target_);
-    } else if (ftr_act == BrowseTile::InspectorFooterAction::GoToTeleport &&
-               inspector_.getItemEdit().teleport_dest.has_value() &&
-               callbacks_.on_jump_to_pos) {
-      callbacks_.on_jump_to_pos(*inspector_.getItemEdit().teleport_dest);
-    }
   }
   ImGui::EndChild();
 }
@@ -653,7 +605,6 @@ void BrowseTileWindow::render(bool *p_visible) {
     } else {
       const float frame_h = ImGui::GetFrameHeight();
       const float hdr_h = std::max(30.0f, frame_h + 7.0f);
-      const float ftr_h = std::max(32.0f, frame_h + 9.0f);
       const float avail_w = std::max(180.0f, avail.x);
       const float body_h = std::max(160.0f, avail.y);
       updateLayoutMode(avail_w, body_h);
@@ -670,7 +621,7 @@ void BrowseTileWindow::render(bool *p_visible) {
             std::max(80.0f, avail_w - left_w - Chrome::kSplitterW);
 
         ImGui::SetCursorScreenPos(body_origin);
-        renderStackPane(left_w, body_h, hdr_h, ftr_h);
+        renderStackPane(left_w, body_h, hdr_h);
 
         Chrome::renderVerticalSplitter(
             ImVec2(body_origin.x + left_w, body_origin.y), body_h, avail_w,
@@ -678,7 +629,7 @@ void BrowseTileWindow::render(bool *p_visible) {
 
         ImGui::SetCursorScreenPos(
             ImVec2(body_origin.x + left_w + Chrome::kSplitterW, body_origin.y));
-        renderInspectorPane(right_w, body_h, hdr_h, ftr_h);
+        renderInspectorPane(right_w, body_h, hdr_h);
       } else {
         const float min_top = std::min(120.0f, body_h * 0.40f);
         const float min_bot = std::min(140.0f, body_h * 0.45f);
@@ -690,7 +641,7 @@ void BrowseTileWindow::render(bool *p_visible) {
             std::max(80.0f, body_h - top_h - Chrome::kSplitterH);
 
         ImGui::SetCursorScreenPos(body_origin);
-        renderStackPane(avail_w, top_h, hdr_h, ftr_h);
+        renderStackPane(avail_w, top_h, hdr_h);
 
         Chrome::renderHorizontalSplitter(
             ImVec2(body_origin.x, body_origin.y + top_h), avail_w, body_h,
@@ -698,7 +649,7 @@ void BrowseTileWindow::render(bool *p_visible) {
 
         ImGui::SetCursorScreenPos(
             ImVec2(body_origin.x, body_origin.y + top_h + Chrome::kSplitterH));
-        renderInspectorPane(avail_w, bot_h, hdr_h, ftr_h);
+        renderInspectorPane(avail_w, bot_h, hdr_h);
       }
 
       if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
