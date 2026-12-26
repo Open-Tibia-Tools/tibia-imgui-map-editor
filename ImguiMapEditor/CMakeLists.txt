@@ -268,6 +268,8 @@ set(IO_SOURCES
     IO/AtomicFile.cpp
     IO/HotkeyTomlReader.cpp
     IO/MenuBarTomlReader.cpp
+    IO/ReplaceRulesTomlCodec.cpp
+    IO/VisualIndexCacheCodec.cpp
     IO/OtfiReader.cpp
     IO/Readers/DatReaderBase.cpp
     IO/Readers/DatReaderBaseOps.cpp
@@ -402,6 +404,15 @@ set(SERVICES_SOURCES
     Services/Search/ItemCatalogService.cpp
     Services/Search/SearchResultLiveTracker.cpp
     Services/Search/SearchResultProjector.cpp
+    Services/Replace/RuleModel.cpp
+    Services/Replace/ReplaceRulesStore.cpp
+    Services/Replace/MapItemCollector.cpp
+    Services/Replace/ReplacePlanService.cpp
+    Services/Replace/ReplaceApplyService.cpp
+    Services/Replace/BrushAutoMatcher.cpp
+    Services/Replace/SemanticFlagTable.cpp
+    Services/Replace/VisualFeatureExtractor.cpp
+    Services/Replace/VisualSimilarityService.cpp
 )
 
 set(UI_SOURCES
@@ -911,6 +922,11 @@ add_tme_test(SidecarAndInfraRegressionTests Tests/SidecarAndInfraRegressionTests
 add_tme_test(SearchServiceTests Tests/SearchServiceTests.cpp LABELS core services search)
 add_tme_test(SearchEnhancementsTests Tests/SearchEnhancementsTests.cpp LABELS core services search)
 add_tme_test(SearchInteractionTests Tests/SearchInteractionTests.cpp LABELS core services search)
+add_tme_test(ReplaceRulesTomlTests Tests/ReplaceRulesTomlTests.cpp LABELS core io replace)
+add_tme_test(ReplaceRuleModelTests Tests/ReplaceRuleModelTests.cpp LABELS core services replace)
+add_tme_test(ReplaceEngineTests Tests/ReplaceEngineTests.cpp LABELS core services replace)
+add_tme_test(BrushAutoMatcherTests Tests/BrushAutoMatcherTests.cpp LABELS brush services replace)
+add_tme_test(VisualSimilarityTests Tests/VisualSimilarityTests.cpp LABELS services replace)
 add_tme_test(CreatureHudLayoutTests Tests/CreatureHudLayoutTests.cpp LABELS core ui)
 endif()
 
