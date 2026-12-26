@@ -296,6 +296,21 @@ ValidationResult validateSpawnEdit(const SpawnPropertyEdit &edit,
              std::format("NPC spawn radius must be between 0 and {}.",
                          effective_max));
   }
+  for (size_t i = 0; i < edit.creature_edits.size(); ++i) {
+    const auto &entry = edit.creature_edits[i];
+    if (entry.spawn_time < Config::Spawn::MIN_SPAWN_TIME ||
+        entry.spawn_time > Config::Spawn::MAX_SPAWN_TIME) {
+      addError(
+          result, std::format("creature_edits[{}]", i),
+          "Invalid Creature Spawn Time",
+          std::format(
+              "Spawn time for '{}' at ({}, {}, {}) must be between {} and {} "
+              "seconds.",
+              entry.name.empty() ? "Creature" : entry.name, entry.pos.x,
+              entry.pos.y, entry.pos.z, Config::Spawn::MIN_SPAWN_TIME,
+              Config::Spawn::MAX_SPAWN_TIME));
+    }
+  }
   return result;
 }
 

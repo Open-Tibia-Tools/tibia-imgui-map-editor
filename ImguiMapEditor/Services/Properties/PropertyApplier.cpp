@@ -169,14 +169,80 @@ PropertyApplyResult applySpawnEdit(
   }
   if (!plan.has_changes) return {.applied = false, .target_missing = false};
 
-  return commitSingleTile(
-      map, history, selection, *tile, plan.target.pos, "Edit spawn properties",
-      ActionType::Properties, [&] {
-        spawn->radius = plan.radius;
-        spawn->npc_radius = plan.npc_radius;
-        if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
-        return true;
-      });
+  struct VerifiedCreatureEdit {
+    Domain::Position pos{};
+    Domain::Tile *tile = nullptr;
+    Domain::Creature *creature = nullptr;
+    int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+  };
+  std::vector<VerifiedCreatureEdit> verified_creatures;
+  verified_creatures.reserve(plan.creature_changes.size());
+  for (const auto &change : plan.creature_changes) {
+    Domain::Tile *ctile = map.getTile(change.pos);
+    Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
+    if (!ctile || !creature ||
+        creature->getInstanceId() != change.instance_id) {
+      continue;
+    }
+    const int32_t clamped_time = std::clamp(
+        change.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+        Config::Spawn::MAX_SPAWN_TIME);
+    if (creature->spawn_time == clamped_time) {
+      continue;
+    }
+    verified_creatures.push_back(VerifiedCreatureEdit{
+        .pos = change.pos,
+        .tile = ctile,
+        .creature = creature,
+        .spawn_time = clamped_time,
+    });
+  }
+
+  const bool apply_spawn = plan.spawn_changed;
+  if (!apply_spawn && verified_creatures.empty()) {
+    return {.applied = false, .target_missing = false};
+  }
+
+  std::vector<Domain::Position> mutated_positions;
+  mutated_positions.reserve(
+      verified_creatures.size() + (apply_spawn ? 1u : 0u));
+  auto addMutatedPos = [&](const Domain::Position &pos) {
+    if (std::ranges::find(mutated_positions, pos) == mutated_positions.end()) {
+      mutated_positions.push_back(pos);
+    }
+  };
+
+  if (history) {
+    history->beginOperation("Edit spawn properties", ActionType::Properties,
+                            selection);
+    if (apply_spawn) {
+      history->recordTileBefore(plan.target.pos, tile);
+    }
+    for (const auto &vc : verified_creatures) {
+      history->recordTileBefore(vc.pos, vc.tile);
+    }
+  }
+
+  if (apply_spawn) {
+    spawn->radius = plan.radius;
+    spawn->npc_radius = plan.npc_radius;
+    if (auto *chunk = tile->getParentChunk()) chunk->invalidateSpawns();
+    tile->markDirty();
+    addMutatedPos(plan.target.pos);
+  }
+  for (const auto &vc : verified_creatures) {
+    vc.creature->spawn_time = vc.spawn_time;
+    vc.tile->markDirty();
+    addMutatedPos(vc.pos);
+  }
+
+  map.markChanged();
+  if (history) {
+    history->endOperation(&map, selection);
+  }
+  return {.applied = true,
+          .target_missing = false,
+          .mutated_positions = std::move(mutated_positions)};
 }
 
 PropertyApplyResult addContainerItem(

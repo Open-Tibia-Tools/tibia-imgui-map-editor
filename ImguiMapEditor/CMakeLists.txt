@@ -622,6 +622,7 @@ set(PRESENTATION_SOURCES
     Presentation/Overlays/ZoneOverlay.cpp
     Presentation/Overlays/MissingGroundOverlay.cpp
     Presentation/Overlays/SearchTargetPulseOverlay.cpp
+    Presentation/Overlays/TeleportPickOverlay.cpp
     Presentation/Overlays/OverlayManager.cpp
     Presentation/Dialogs/ImportMapController.cpp
     Presentation/Dialogs/ImportMonstersController.cpp

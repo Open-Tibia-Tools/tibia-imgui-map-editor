@@ -430,11 +430,22 @@ void MapPanel::renderWorldOverlays(
   }
 
   if (teleport_picking) {
-    if (is_hovered_) {
-      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const bool hovering_canvas = is_hovered_ && !frame.any_popup_open;
+    wants_crosshair_cursor_ = hovering_canvas && !input_.isPanning();
+    if (input_.isPanning()) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+    if (hovering_canvas && overlay_host_) {
+      overlay_host_->renderTeleportPickOverlay(TeleportPickOverlayRequest{
+          .drawList = draw_list,
+          .camera = &camera_,
+          .map = map,
+          .mousePos = frame.mouse_pos,
+      });
     }
     return;
   }
+  wants_crosshair_cursor_ = false;
 
   const auto cursor_spec = Tools::resolveCursorSpec(
       tool_state, brush_controller_, is_hovered_, brush_stroke_active);
@@ -468,6 +479,7 @@ void MapPanel::renderInternal(Domain::ChunkedMap *map,
   const float h = std::max(1.0f, std::floor(avail_size.y));
 
   const FrameCapture frame = captureCanvasFrame(x, y, w, h);
+  wants_crosshair_cursor_ = false;
 
   Core::ActiveCanvasToolState tool_state{};
   bool tab_preview_active = false;

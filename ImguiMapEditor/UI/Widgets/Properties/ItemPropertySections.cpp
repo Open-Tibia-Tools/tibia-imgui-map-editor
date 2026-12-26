@@ -355,10 +355,10 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
       edit.teleport_dest,
       {.map_width = ctx.map ? static_cast<uint32_t>(ctx.map->getWidth()) : 0u,
        .map_height = ctx.map ? static_cast<uint32_t>(ctx.map->getHeight()) : 0u,
-       .allow_eyedropper = true,
+       .allow_eyedropper = ctx.compact_layout,
        .eyedropper_active = ctx.teleport_picking_active,
        .allow_clear = true,
-       .allow_go_to = true,
+       .allow_go_to = ctx.compact_layout,
        .can_go_to = can_go_to,
        .go_to_disabled_tooltip = disabled_tip,
        .commit_mode = commit_mode,
@@ -378,12 +378,21 @@ void renderTeleportSection(Services::Properties::ItemPropertyEdit &edit,
            .client_data = ctx.client_data,
            .sprite_manager = ctx.sprite_manager,
            .technical_items = ctx.technical_items,
+           .state = ctx.teleport_preview_state,
            .picking_active = ctx.teleport_picking_active,
            .compact = ctx.compact_layout});
       clicked_pos.has_value()) {
     edit.teleport_dest = *clicked_pos;
     res.changed = true;
     res.committed = true;
+  }
+
+  if (!ctx.compact_layout) {
+    ImGui::Spacing();
+    const auto btns = renderTeleportActionButtons(ctx.teleport_picking_active,
+                                                  can_go_to, disabled_tip);
+    res.pick_teleport_on_map |= btns.pick_on_map;
+    res.go_to_teleport |= btns.go_to_destination;
   }
 }
 

@@ -3,7 +3,10 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
 #include "Domain/Spawn.h"
+#include "Domain/Tile.h"
 #include "Rendering/Core/Texture.h"
+#include "Rendering/Sprites/SpriteManager.h"
+#include "Services/ClientDataService.h"
 #include "UI/Core/Theme.h"
 #include "UI/Core/Typography.h"
 #include "UI/Utils/PreviewUtils.h"
@@ -322,27 +325,244 @@ EntitySectionResult renderSpawnPropertySection(
                            "NPC Area: Inherits Spawn Radius");
       }
     }
-
-    ImGui::Spacing();
-    renderLabeledRow("Contains", label_w, [&]() {
-      ImGui::AlignTextToFramePadding();
-      if (spawn.hasMonsters() && spawn.hasNpcs()) {
-        ImGui::TextColored(SemanticColors::DangerText(),
-                           ICON_FA_DRAGON " Monsters");
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::TextColored(SemanticColors::MutedText(), ", ");
-        ImGui::SameLine(0.0f, 0.0f);
-        ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
-      } else if (spawn.hasMonsters()) {
-        ImGui::TextColored(SemanticColors::DangerText(),
-                           ICON_FA_DRAGON " Monsters");
-      } else if (spawn.hasNpcs()) {
-        ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
-      } else {
-        ImGui::TextColored(SemanticColors::MutedText(), "None");
-      }
-    });
   }
+
+  ImGui::Spacing();
+  renderLabeledRow("Contains", label_w, [&]() {
+    ImGui::AlignTextToFramePadding();
+    if (spawn.hasMonsters() && spawn.hasNpcs()) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_DRAGON " Monsters");
+      ImGui::SameLine(0.0f, 0.0f);
+      ImGui::TextColored(SemanticColors::MutedText(), ", ");
+      ImGui::SameLine(0.0f, 0.0f);
+      ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
+    } else if (spawn.hasMonsters()) {
+      ImGui::TextColored(SemanticColors::DangerText(),
+                         ICON_FA_DRAGON " Monsters");
+    } else if (spawn.hasNpcs()) {
+      ImGui::TextColored(SemanticColors::InfoText(), ICON_FA_USER " NPCs");
+    } else {
+      ImGui::TextColored(SemanticColors::MutedText(), "None");
+    }
+  });
+
+  ImGui::PopID();
+  return res;
+}
+
+SpawnCreaturesPanelResult renderSpawnCreaturesPanel(
+    Services::Properties::SpawnPropertyEdit &edit, int32_t &batch_spawn_time,
+    PropertyCommitMode commit_mode, const SpawnCreaturesPanelContext &ctx) {
+  namespace SC = SemanticColors;
+  Typography::ScopedFont body_font(Typography::Role::Body);
+  SpawnCreaturesPanelResult res{};
+  ImGui::PushID(ctx.id_scope ? ctx.id_scope : "SpawnCreaturesPanel");
+
+  {
+    Typography::ScopedFont title_font(Typography::Role::Body,
+                                      Typography::Weight::Bold);
+    const std::string header =
+        std::format("Creatures in Spawn ({})", edit.creature_edits.size());
+    ImGui::TextColored(SC::HeaderText(), "%s", header.c_str());
+  }
+  ImGui::Separator();
+
+  // Compact batch control bar: numeric Spawn Time + [Change all spawn time]
+  const bool has_creatures = !edit.creature_edits.empty();
+  const float sp = ImGui::GetStyle().ItemSpacing.x;
+  constexpr float kBatchInputW = 104.0f;
+  (void)inputIntRange(
+      "##BatchSpawnTime", batch_spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+      Config::Spawn::MAX_SPAWN_TIME, PropertyCommitMode::Buffered,
+      {.step = 5,
+       .step_fast = 60,
+       .width = kBatchInputW,
+       .tooltip = "Batch respawn time in seconds (1-86400)"});
+
+  ImGui::SameLine(0.0f, sp);
+  if (!has_creatures) {
+    ImGui::BeginDisabled(true);
+  }
+  if (ImGui::Button("Change all spawn time", ImVec2(-FLT_MIN, 0.0f))) {
+    const int32_t clamped = std::clamp<int32_t>(
+        batch_spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+        Config::Spawn::MAX_SPAWN_TIME);
+    batch_spawn_time = clamped;
+    for (auto &entry : edit.creature_edits) {
+      if (entry.spawn_time != clamped) {
+        entry.spawn_time = clamped;
+        res.changed = true;
+      }
+    }
+  }
+  if (!has_creatures) {
+    ImGui::EndDisabled();
+  }
+  setPropertyTooltipOnHover(
+      has_creatures
+          ? "Set this spawn time on all creatures listed in this spawn"
+          : "No creatures inside this spawn radius",
+      ImGuiHoveredFlags_AllowWhenDisabled);
+
+  ImGui::Separator();
+
+  if (ImGui::BeginChild("##SpawnCreaturesScroll", ImVec2(0.0f, 0.0f),
+                        ImGuiChildFlags_None)) {
+    if (!has_creatures) {
+      Typography::ScopedFont small_font(Typography::Role::Small);
+      ImGui::Spacing();
+      ImGui::TextColored(SC::MutedText(),
+                         "No creatures inside this spawn radius");
+    } else {
+      if (ctx.sprite_manager) {
+        ctx.sprite_manager->getUiSpriteFactory().ensureGeneration(
+            ctx.sprite_manager->getGeneration());
+      }
+      const PropertyHeaderContext hdr_ctx{
+          .client_data = ctx.client_data,
+          .sprite_manager = ctx.sprite_manager,
+          .technical_items = nullptr,
+          .app_settings = ctx.app_settings,
+      };
+      constexpr float kRowH = 34.0f;
+      constexpr float kIconSz = 24.0f;
+      constexpr float kEntryTimeW = 104.0f;
+      const float frame_h = ImGui::GetFrameHeight();
+      const float suffix_w = ImGui::CalcTextSize("s").x + 4.0f;
+      const float input_col_w = kEntryTimeW + suffix_w;
+
+      for (size_t i = 0; i < edit.creature_edits.size(); ++i) {
+        auto &entry = edit.creature_edits[i];
+        ImGui::PushID(static_cast<int>(i));
+
+        const float avail_w = ImGui::GetContentRegionAvail().x;
+        const float click_w = std::max(100.0f, avail_w - input_col_w - sp);
+        const ImVec2 row_min = ImGui::GetCursorScreenPos();
+        const ImVec2 row_max(row_min.x + click_w, row_min.y + kRowH);
+
+        if (ImGui::Selectable("##CreatureJumpRow", false,
+                              ImGuiSelectableFlags_None,
+                              ImVec2(click_w, kRowH))) {
+          res.jump_to_pos = entry.pos;
+        }
+        const std::string jump_tip = std::format(
+            "Click to center map on ({}, {}, {})", entry.pos.x, entry.pos.y,
+            entry.pos.z);
+        setPropertyTooltipOnHover(jump_tip);
+
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(row_min, row_max, true);
+
+        if (entry.spawn_time != entry.original_spawn_time) {
+          dl->AddRectFilled(
+              ImVec2(row_min.x, row_min.y + 3.0f),
+              ImVec2(row_min.x + 2.5f, row_max.y - 3.0f),
+              ImGui::ColorConvertFloat4ToU32(SC::INFO), 1.0f);
+        }
+
+        const float icon_y = std::floor(row_min.y + (kRowH - kIconSz) * 0.5f);
+        const ImVec2 icon_min(row_min.x + 5.0f, icon_y);
+        const ImVec2 icon_max(icon_min.x + kIconSz, icon_min.y + kIconSz);
+        dl->AddRectFilled(icon_min, icon_max,
+                          ImGui::GetColorU32(ImGuiCol_FrameBg), 2.0f);
+        dl->AddRect(icon_min, icon_max, ImGui::GetColorU32(ImGuiCol_Border),
+                    2.0f);
+
+        bool drew_sprite = false;
+        if (ctx.client_data && ctx.sprite_manager) {
+          const Rendering::Texture *tex = nullptr;
+          if (ctx.map) {
+            if (const Domain::Tile *tile = ctx.map->getTile(entry.pos);
+                tile && tile->getCreature()) {
+              tex = resolveCreatureDirectionTexture(
+                  *tile->getCreature(), hdr_ctx, tile->getCreature()->direction);
+            }
+          }
+          if (!tex) {
+            tex = Utils::GetCreaturePreview(
+                      *ctx.client_data, *ctx.sprite_manager, entry.name,
+                      {.kind = entry.is_npc ? Utils::CreaturePreviewKind::Npc
+                                            : Utils::CreaturePreviewKind::Monster,
+                       .animate = false,
+                       .elapsed_ms = 0})
+                      .texture;
+          }
+          if (tex && tex->isValid()) {
+            const Utils::FittedRect fit = Utils::FitSpriteInSlot(
+                ImVec2(icon_min.x + 1.0f, icon_min.y + 1.0f),
+                ImVec2(icon_max.x - 1.0f, icon_max.y - 1.0f),
+                static_cast<float>(std::max<uint32_t>(1u, tex->getWidth())),
+                static_cast<float>(std::max<uint32_t>(1u, tex->getHeight())));
+            dl->AddImage(
+                static_cast<ImTextureID>(static_cast<uintptr_t>(tex->id())),
+                ImVec2(fit.min_x, fit.min_y), ImVec2(fit.max_x, fit.max_y),
+                ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), IM_COL32_WHITE);
+            drew_sprite = true;
+          }
+        }
+        if (!drew_sprite) {
+          const char *glyph = entry.is_npc ? ICON_FA_USER : ICON_FA_DRAGON;
+          const ImVec2 gsz = ImGui::CalcTextSize(glyph);
+          dl->AddText(
+              ImVec2(std::floor(icon_min.x + (kIconSz - gsz.x) * 0.5f),
+                     std::floor(icon_min.y + (kIconSz - gsz.y) * 0.5f)),
+              ImGui::ColorConvertFloat4ToU32(entry.is_npc ? SC::InfoText()
+                                                          : SC::DangerText()),
+              glyph);
+        }
+
+        const float text_x = icon_max.x + 7.0f;
+        const char *display_name =
+            entry.name.empty() ? "Unnamed Creature" : entry.name.c_str();
+        {
+          Typography::ScopedFont bold_f(Typography::Role::Body,
+                                        Typography::Weight::Bold);
+          dl->AddText(ImVec2(text_x, std::floor(row_min.y + 2.0f)),
+                      ImGui::ColorConvertFloat4ToU32(SC::HeaderText()),
+                      display_name);
+        }
+        {
+          Typography::ScopedFont small_f(Typography::Role::Small);
+          const std::string meta =
+              entry.is_npc
+                  ? std::format("({}, {}) - NPC", entry.pos.x, entry.pos.y)
+                  : std::format("({}, {})", entry.pos.x, entry.pos.y);
+          const float meta_y =
+              std::floor(row_max.y - ImGui::GetTextLineHeight() - 2.0f);
+          dl->AddText(ImVec2(text_x, meta_y),
+                      ImGui::ColorConvertFloat4ToU32(SC::MutedText()),
+                      meta.c_str());
+        }
+        dl->PopClipRect();
+
+        ImGui::SameLine(0.0f, sp);
+        const float y_off = std::max(0.0f, std::floor((kRowH - frame_h) * 0.5f));
+        ImGui::BeginGroup();
+        if (y_off > 0.0f) {
+          ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(sp, 0.0f));
+          ImGui::Dummy(ImVec2(0.0f, y_off));
+          ImGui::PopStyleVar(1);
+        }
+        const auto field = inputIntRange(
+            "##EntrySpawnTime", entry.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+            Config::Spawn::MAX_SPAWN_TIME, commit_mode,
+            {.step = 5,
+             .step_fast = 60,
+             .width = kEntryTimeW,
+             .tooltip = "Spawn time in seconds (1-86400)"});
+        res.changed |= field.changed;
+        res.committed |= field.committed;
+
+        ImGui::SameLine(0.0f, 3.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(SC::MutedText(), "s");
+        ImGui::EndGroup();
+        ImGui::PopID();
+      }
+    }
+  }
+  ImGui::EndChild();
 
   ImGui::PopID();
   return res;

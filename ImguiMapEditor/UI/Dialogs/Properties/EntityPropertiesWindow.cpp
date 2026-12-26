@@ -72,14 +72,14 @@ resolveInitialWindowSize(const EntityPropertiesWindow::RenderContext &ctx,
     return ImVec2(410.0f, 320.0f);
   }
   if (ctx.kind == PropertyTargetKind::Spawn) {
-    return ImVec2(390.0f, 300.0f);
+    return ImVec2(680.0f, 440.0f);
   }
   if (ctx.item_caps != nullptr) {
     if (ctx.item_caps->is_podium) {
       return ImVec2(820.0f, 600.0f);
     }
     if (ctx.item_caps->is_teleport) {
-      return ImVec2(500.0f, 520.0f);
+      return ImVec2(530.0f, 650.0f);
     }
     if (ctx.item_caps->shows_text_section) {
       return ImVec2(460.0f, 440.0f);
@@ -122,10 +122,20 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
   const bool is_podium_single =
       !has_container_stack && ctx.kind == PropertyTargetKind::Item &&
       ctx.item_caps != nullptr && ctx.item_caps->is_podium;
+  const bool is_teleport_single =
+      !has_container_stack && ctx.kind == PropertyTargetKind::Item &&
+      ctx.item_caps != nullptr && ctx.item_caps->is_teleport;
+  const bool is_spawn_split =
+      ctx.kind == PropertyTargetKind::Spawn && ctx.spawn && ctx.spawn_edit;
   const ImVec2 min_size =
-      has_container_stack ? ImVec2(640.0f, 380.0f)
-                          : (is_podium_single ? ImVec2(720.0f, 480.0f)
-                                              : ImVec2(340.0f, 220.0f));
+      has_container_stack
+          ? ImVec2(640.0f, 380.0f)
+          : (is_podium_single
+                 ? ImVec2(720.0f, 480.0f)
+                 : (is_spawn_split
+                        ? ImVec2(560.0f, 340.0f)
+                        : (is_teleport_single ? ImVec2(420.0f, 460.0f)
+                                              : ImVec2(340.0f, 220.0f))));
   ImGui::SetNextWindowSizeConstraints(min_size, ImVec2(FLT_MAX, FLT_MAX));
 
   std::array<char, 128> title_buf{};
@@ -149,6 +159,8 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
 
     if (has_container_stack) {
       renderContainerStackBody(ctx, body_h, action, multiline_text_active);
+    } else if (is_spawn_split) {
+      renderSpawnSplitBody(ctx, body_h, action);
     } else {
       renderSingleColumnBody(ctx, body_h, action, multiline_text_active);
     }
@@ -204,6 +216,7 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         .technical_items = ctx.technical_items,
         .app_settings = ctx.app_settings,
         .outfit_picker_widget = &outfit_picker_,
+        .teleport_preview_state = &teleport_preview_state_,
         .validation = ctx.validation,
         .show_header = true,
         .show_inline_container = false,
@@ -242,8 +255,23 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         *ctx.creature, *ctx.creature_edit,
         Properties::PropertyCommitMode::Buffered, creature_ctx);
     action.edited |= res.changed;
-  } else if (ctx.kind == PropertyTargetKind::Spawn && ctx.spawn &&
-             ctx.spawn_edit) {
+  } else {
+    ImGui::TextColored(SC::MutedText(), "No entity selected.");
+  }
+
+  ImGui::EndChild();
+}
+
+void EntityPropertiesWindow::renderSpawnSplitBody(const RenderContext &ctx,
+                                                  float body_h,
+                                                  WindowAction &action) {
+  const float avail_w = ImGui::GetContentRegionAvail().x;
+  const float spacing = ImGui::GetStyle().ItemSpacing.x;
+  const float left_w = std::clamp(avail_w * 0.42f, 240.0f,
+                                  std::max(240.0f, avail_w - 300.0f - spacing));
+
+  if (ImGui::BeginChild("##EntityPropsSpawnLeft", ImVec2(left_w, body_h),
+                        ImGuiChildFlags_Borders)) {
     const Properties::SpawnSectionContext spawn_ctx{
         .map = ctx.map,
         .validation = ctx.validation,
@@ -258,10 +286,28 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         *ctx.spawn, *ctx.spawn_edit, Properties::PropertyCommitMode::Buffered,
         spawn_ctx);
     action.edited |= res.changed;
-  } else {
-    ImGui::TextColored(SC::MutedText(), "No entity selected.");
   }
+  ImGui::EndChild();
 
+  ImGui::SameLine();
+
+  if (ImGui::BeginChild("##EntityPropsSpawnCreatures", ImVec2(0.0f, body_h),
+                        ImGuiChildFlags_Borders)) {
+    const Properties::SpawnCreaturesPanelContext list_ctx{
+        .map = ctx.map,
+        .client_data = ctx.client_data,
+        .sprite_manager = ctx.sprite_manager,
+        .app_settings = ctx.app_settings,
+        .id_scope = "ModalSpawnCreatures",
+    };
+    const auto res = Properties::renderSpawnCreaturesPanel(
+        *ctx.spawn_edit, batch_spawn_time_,
+        Properties::PropertyCommitMode::Buffered, list_ctx);
+    action.edited |= res.changed;
+    if (res.jump_to_pos.has_value()) {
+      action.jump_to_pos = res.jump_to_pos;
+    }
+  }
   ImGui::EndChild();
 }
 
@@ -284,6 +330,7 @@ void EntityPropertiesWindow::renderContainerStackBody(
           .technical_items = ctx.technical_items,
           .app_settings = ctx.app_settings,
           .outfit_picker_widget = &outfit_picker_,
+          .teleport_preview_state = &teleport_preview_state_,
           .validation = ctx.validation,
           .show_header = true,
           .show_inline_container = false,

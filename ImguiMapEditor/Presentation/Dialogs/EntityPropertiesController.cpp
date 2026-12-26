@@ -76,7 +76,7 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
   } else if (target.kind == PropertyTargetKind::Spawn) {
     const Domain::Spawn *spawn = tile->getSpawn();
     if (!spawn || spawn->getInstanceId() != target.instance_id) return false;
-    spawn_edit_ = PropertyPlanner::readSpawnProperties(*spawn);
+    spawn_edit_ = PropertyPlanner::readSpawnProperties(*ctx.map, *spawn);
     window_title_ = "Spawn Properties";
   } else {
     return false;
@@ -179,7 +179,7 @@ bool EntityPropertiesController::syncWithMapEpoch(const ProcessContext &ctx) {
     if (target_.kind == PropertyTargetKind::Creature && tile->getCreature()) {
       creature_edit_ = PropertyPlanner::readCreatureProperties(*tile->getCreature());
     } else if (target_.kind == PropertyTargetKind::Spawn && tile->getSpawn()) {
-      spawn_edit_ = PropertyPlanner::readSpawnProperties(*tile->getSpawn());
+      spawn_edit_ = PropertyPlanner::readSpawnProperties(*map, *tile->getSpawn());
     }
   }
   return true;
@@ -267,6 +267,9 @@ void EntityPropertiesController::handleWindowAction(
   if (action.pick_teleport_on_map) picking_teleport_ = !picking_teleport_;
   if (action.go_to_teleport && item_edit_.teleport_dest.has_value() && ctx.on_jump_to_pos) {
     ctx.on_jump_to_pos(*item_edit_.teleport_dest);
+  }
+  if (action.jump_to_pos.has_value() && ctx.on_jump_to_pos) {
+    ctx.on_jump_to_pos(*action.jump_to_pos);
   }
 
   if (action.container_action.hasAction() && container_session_.isOpen() &&

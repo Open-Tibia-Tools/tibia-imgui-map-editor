@@ -12,6 +12,7 @@
 #include "Presentation/Dialogs/BrowseFieldController.h"
 #include "Presentation/Dialogs/EntityPropertiesController.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "Tests/PropertiesRound3UiTests.h"
 #include "Tests/PropertiesUiTestFixture.h"
 #include "Tests/TestImGuiHarness.h"
 #include "UI/Core/Theme.h"
@@ -488,6 +489,10 @@ inline void runAll() {
 
     bf_ctrl.cancel(&bf_dlg);
   }
+
+  // 6. UX Polish Round 3A: Spawn 2-col creature jump, batch spawn time & Cancel,
+  //    plus Teleport 15x11 Game/Minimap tabs, Pick/Go-To buttons & Pick Overlay
+  PropertiesRound3UiTests::runAll(fx);
 }
 
 } // namespace PropertiesPolishUiTests

@@ -6,6 +6,7 @@
 #include "Services/Properties/PropertyTypes.h"
 #include "UI/Widgets/Outfit/OutfitPickerWidget.h"
 #include "UI/Widgets/Properties/ContainerGridWidget.h"
+#include "UI/Widgets/Properties/TeleportPreviewWidget.h"
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -78,12 +79,13 @@ public:
     bool cancel_requested = false;
     bool go_to_teleport = false;
     bool pick_teleport_on_map = false;
+    std::optional<Domain::Position> jump_to_pos;
     Properties::ContainerGridAction container_action{};
 
     [[nodiscard]] bool hasAction() const noexcept {
       return edited || commit_requested || cancel_requested ||
              go_to_teleport || pick_teleport_on_map ||
-             container_action.hasAction();
+             jump_to_pos.has_value() || container_action.hasAction();
     }
   };
 
@@ -92,7 +94,9 @@ public:
     just_opened_ = true;
     focus_requested_ = true;
     initial_field_focus_pending_ = true;
+    batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
     outfit_picker_.reset();
+    teleport_preview_state_.reset();
   }
 
   void close() noexcept {
@@ -108,6 +112,19 @@ public:
   }
 
   [[nodiscard]] bool isOpen() const noexcept { return is_open_; }
+  void setTeleportPreviewTab(Properties::TeleportPreviewTab tab) noexcept {
+    teleport_preview_state_.selectTab(tab);
+  }
+  [[nodiscard]] Properties::TeleportPreviewTab
+  getTeleportPreviewTab() const noexcept {
+    return teleport_preview_state_.active_tab;
+  }
+  void setBatchSpawnTime(int32_t seconds) noexcept {
+    batch_spawn_time_ = seconds;
+  }
+  [[nodiscard]] int32_t getBatchSpawnTime() const noexcept {
+    return batch_spawn_time_;
+  }
 
   [[nodiscard]] WindowAction render(const RenderContext &ctx);
 
@@ -115,6 +132,8 @@ private:
   void renderSingleColumnBody(const RenderContext &ctx, float body_h,
                               WindowAction &action,
                               bool &multiline_text_active);
+  void renderSpawnSplitBody(const RenderContext &ctx, float body_h,
+                            WindowAction &action);
   void renderContainerStackBody(const RenderContext &ctx, float body_h,
                                 WindowAction &action,
                                 bool &multiline_text_active);
@@ -126,7 +145,9 @@ private:
   bool just_opened_ = false;
   bool focus_requested_ = false;
   bool initial_field_focus_pending_ = false;
+  int32_t batch_spawn_time_ = Config::Spawn::DEFAULT_SPAWN_TIME;
   OutfitPickerWidget outfit_picker_{};
+  Properties::TeleportPreviewState teleport_preview_state_{};
 };
 
 } // namespace UI

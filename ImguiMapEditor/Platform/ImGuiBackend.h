@@ -3,6 +3,8 @@
 #include "IWindow.h"
 #include <memory>
 
+struct GLFWcursor;
+
 namespace MapEditor {
 namespace Platform {
 
@@ -43,6 +45,13 @@ public:
      */
     void renderDrawData();
 
+    /**
+     * Temporarily override the OS mouse cursor with a native crosshair
+     * (e.g. during map-canvas Teleport "Pick from map" mode) without fighting
+     * ImGui's own cursor management.
+     */
+    void setCrosshairCursorOverride(bool active);
+
     [[nodiscard]] bool isInitialized() const { return initialized_; }
     [[nodiscard]] float getDpiScale() const { return dpi_scale_; }
 
@@ -54,9 +63,11 @@ private:
     void applyDpiScale(float scale);
 
     void* native_window_ = nullptr;
+    GLFWcursor* crosshair_cursor_ = nullptr;
     float dpi_scale_ = 1.0f;
     std::unique_ptr<DpiScaleState> dpi_state_;
     bool initialized_ = false;
+    bool crosshair_override_active_ = false;
 };
 
 } // namespace Platform

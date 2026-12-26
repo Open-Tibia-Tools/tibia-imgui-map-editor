@@ -30,6 +30,7 @@ namespace MapEditor::Presentation {
 class CreatureHudOverlay;
 class PreviewOverlay;
 class SearchTargetPulseOverlay;
+class TeleportPickOverlay;
 
 /**
  * Owns all map canvas overlay instances and orchestrates their rendering
@@ -60,6 +61,8 @@ public:
   void renderWorldOverlays(const UI::WorldOverlayRequest &req) override;
   void renderPreviewOverlay(const UI::PreviewOverlayRequest &req) override;
   void renderCursorBadge(const UI::CursorBadgeRequest &req) override;
+  void renderTeleportPickOverlay(
+      const UI::TeleportPickOverlayRequest &req) override;
   void renderStatusOverlay(const UI::StatusOverlayRequest &req) override;
 
   [[nodiscard]] const Services::Selection::SelectionService *
@@ -82,6 +85,7 @@ private:
   std::unique_ptr<Rendering::MissingGroundOverlay> missing_ground_overlay_;
   std::unique_ptr<CreatureHudOverlay> creature_hud_overlay_;
   std::unique_ptr<SearchTargetPulseOverlay> search_target_pulse_overlay_;
+  std::unique_ptr<TeleportPickOverlay> teleport_pick_overlay_;
   std::unique_ptr<Rendering::OverlayRenderer> overlay_renderer_;
 
   // Declared after selection_overlay_ so it detaches before selection_overlay_

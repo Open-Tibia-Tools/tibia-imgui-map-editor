@@ -26,6 +26,8 @@ class OutfitPickerWidget;
 
 namespace UI::Properties {
 
+struct TeleportPreviewState;
+
 enum class ItemInitialFocus : uint8_t {
   None = 0,
   ActionId,
@@ -43,6 +45,7 @@ struct ItemSectionContext {
   const Services::TechnicalItemRegistry *technical_items = nullptr;
   const Services::AppSettings *app_settings = nullptr;
   OutfitPickerWidget *outfit_picker_widget = nullptr;
+  TeleportPreviewState *teleport_preview_state = nullptr;
   const Services::Properties::ValidationResult *validation = nullptr;
   bool show_header = true;
   // Inline ContainerGridWidget (ONLY true for dockable BrowseTileWindow).

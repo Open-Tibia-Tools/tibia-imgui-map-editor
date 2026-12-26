@@ -167,6 +167,16 @@ void RenderOrchestrator::render(Context &ctx) {
 
   renderDialogs(ctx);
 
+  const bool want_crosshair =
+      ctx.state_manager &&
+      ctx.state_manager->isInState(AppStateManager::State::Editor) &&
+      ctx.dialogs &&
+      ctx.dialogs->entity_properties_controller.isPickingTeleportDestination() &&
+      ctx.map_panel && ctx.map_panel->wantsCrosshairCursor();
+  if (ctx.imgui_backend) {
+    ctx.imgui_backend->setCrosshairCursorOverride(want_crosshair);
+  }
+
   renderNotifications();
   endFrame(ctx);
 }

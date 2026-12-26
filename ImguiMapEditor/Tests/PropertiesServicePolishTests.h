@@ -21,6 +21,7 @@
 #include "Services/Properties/PropertyCapabilityResolver.h"
 #include "Services/Properties/PropertyPlanner.h"
 #include "Services/Properties/PropertyTypes.h"
+#include "Services/Properties/PropertyValidator.h"
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -329,6 +330,155 @@ void runAll(const MapEditor::Domain::ItemDefinitionStore &base_store,
                 mtile->getSpawn()->radius == 3 &&
                 chunk->getSpawnTiles().size() == 1u,
             "Round2: 1-step Undo must restore deleted spawn and chunk spawn cache");
+  }
+
+  // 7. UX Polish Round 3A: Spawn creature list collection, validation, atomic
+  //    multi-tile spawn + creature_time commit/undo/redo, ABA safety & no-op skip
+  {
+    ChunkedMap sp_map;
+    sp_map.createNew(64, 64, 1525, toRawOtbmVersion(OtbmVersion::V4), 4, 4);
+    sp_map.setFormatProfile(MapFormatProfile{
+        .otbm_version = 4, .spawn_mode = SpawnStorageMode::SplitMonsterNpc});
+    MockDocT sp_doc(sp_map, &client);
+
+    const Position center{25, 25, 7};
+    const Position p_monster_in{28, 25, 7};  // dist 3 <= monster radius 3
+    const Position p_npc_in{26, 26, 7};      // dist 1 <= npc_radius 1
+    const Position p_npc_out{27, 25, 7};     // dist 2 > npc_radius 1 (excluded)
+    const Position p_monster_out{29, 25, 7}; // dist 4 > radius 3 (excluded)
+
+    auto placeTile = [&](Position p) {
+      Tile *t = sp_map.getOrCreateTile(p);
+      t->setGround(makeItem(100));
+      return t;
+    };
+    Tile *t_center = placeTile(center);
+    Tile *t_mon_in = placeTile(p_monster_in);
+    Tile *t_npc_in = placeTile(p_npc_in);
+    Tile *t_npc_out = placeTile(p_npc_out);
+    Tile *t_mon_out = placeTile(p_monster_out);
+
+    t_center->setSpawn(std::make_unique<Spawn>(
+        center, 3, SpawnKind::Monster | SpawnKind::Npc, 1));
+    t_center->setCreature(std::make_unique<Creature>("Orc", 50, 2, false));
+    t_mon_in->setCreature(std::make_unique<Creature>("alpha wolf", 45, 0, false));
+    t_npc_in->setCreature(std::make_unique<Creature>("Guard", 60, 1, true));
+    t_npc_out->setCreature(std::make_unique<Creature>("Far NPC", 60, 2, true));
+    t_mon_out->setCreature(std::make_unique<Creature>("Far Dragon", 80, 2, false));
+
+    const PropertyTarget sp_tgt{PropertyTargetKind::Spawn, center,
+                                t_center->getSpawn()->getInstanceId(), {}};
+
+    // Collect respects split monster radius (3) vs npc_radius (1) and sorts by name
+    SpawnPropertyEdit edit =
+        PropertyPlanner::readSpawnProperties(sp_map, *t_center->getSpawn());
+    require(edit.creature_edits.size() == 3u &&
+                edit.creature_edits[0].name == "alpha wolf" &&
+                edit.creature_edits[1].name == "Guard" &&
+                edit.creature_edits[1].is_npc &&
+                edit.creature_edits[2].name == "Orc",
+            "Round3A: readSpawnProperties must collect within split radii and sort by name");
+
+    // No-op plan skips history cleanly
+    const auto noop_plan = PropertyPlanner::planSpawnEdit(sp_map, sp_tgt, edit);
+    require(!noop_plan.has_changes &&
+                !PropertyApplier::applySpawnEdit(sp_doc, sp_doc, noop_plan).applied &&
+                !sp_doc.canUndo(),
+            "Round3A: unchanged SpawnPropertyEdit must skip history cleanly");
+
+    // Validation catches out-of-range creature spawn_time
+    SpawnPropertyEdit bad_edit = edit;
+    bad_edit.creature_edits[0].spawn_time = 0;
+    require(PropertyValidator::validateSpawnEdit(bad_edit).hasErrors(),
+            "Round3A: spawn_time=0 must fail validateSpawnEdit");
+    bad_edit.creature_edits[0].spawn_time = 86401;
+    require(PropertyValidator::validateSpawnEdit(bad_edit).hasErrors(),
+            "Round3A: spawn_time=86401 must fail validateSpawnEdit");
+
+    // Update spawn radius + all 3 creatures' spawn_time in ONE atomic Undo/Redo step
+    edit.radius = 4;
+    edit.npc_radius = 2;
+    edit.creature_edits[0].spawn_time = 120; // alpha wolf
+    edit.creature_edits[1].spawn_time = 90;  // Guard (NPC)
+    edit.creature_edits[2].spawn_time = 180; // Orc (on spawn center tile)
+    require(PropertyValidator::validateSpawnEdit(edit).isValid(),
+            "Round3A: valid spawn + creature_edits must pass validation");
+
+    const size_t notifies_before = sp_doc.notifyCalls();
+    const auto plan = PropertyPlanner::planSpawnEdit(sp_map, sp_tgt, edit);
+    require(plan.has_changes && plan.spawn_changed &&
+                plan.creature_changes.size() == 3u,
+            "Round3A: planSpawnEdit must include spawn + 3 creature diffs");
+
+    const auto apply_res = PropertyApplier::applySpawnEdit(sp_doc, sp_doc, plan);
+    require(apply_res.applied && apply_res.mutated_positions.size() == 3u &&
+                sp_doc.notifyCalls() == notifies_before + 1u &&
+                t_center->getSpawn()->radius == 4 &&
+                t_center->getSpawn()->npc_radius == 2 &&
+                t_mon_in->getCreature()->spawn_time == 120 &&
+                t_npc_in->getCreature()->spawn_time == 90 &&
+                t_center->getCreature()->spawn_time == 180 &&
+                t_npc_out->getCreature()->spawn_time == 60,
+            "Round3A: applySpawnEdit must update spawn + all edited creatures atomically");
+
+    // Single Undo reverts BOTH spawn radii and all 3 creatures
+    require(!sp_doc.undo().empty() &&
+                t_center->getSpawn()->radius == 3 &&
+                t_center->getSpawn()->npc_radius == 1 &&
+                t_mon_in->getCreature()->spawn_time == 45 &&
+                t_npc_in->getCreature()->spawn_time == 60 &&
+                t_center->getCreature()->spawn_time == 50 &&
+                !sp_doc.canUndo(),
+            "Round3A: 1-step Undo must revert spawn radii and all creature spawn_times");
+
+    // Single Redo restores ALL of them
+    require(!sp_doc.redo().empty() &&
+                t_center->getSpawn()->radius == 4 &&
+                t_center->getSpawn()->npc_radius == 2 &&
+                t_mon_in->getCreature()->spawn_time == 120 &&
+                t_npc_in->getCreature()->spawn_time == 90 &&
+                t_center->getCreature()->spawn_time == 180,
+            "Round3A: 1-step Redo must re-apply spawn radii and all creature spawn_times");
+
+    // ABA safety: after expanding to (radius=4, npc_radius=2), all 5 creatures
+    // are inside the spawn; deleting alpha wolf before OK skips it safely.
+    SpawnPropertyEdit aba_edit =
+        PropertyPlanner::readSpawnProperties(sp_map, *t_center->getSpawn());
+    require(aba_edit.creature_edits.size() == 5u,
+            "Round3A: expanded (4, 2) radii must now collect all 5 creatures");
+    for (auto &c : aba_edit.creature_edits) {
+      c.spawn_time = 240;
+    }
+    (void)t_mon_in->removeCreature();
+    const auto aba_plan = PropertyPlanner::planSpawnEdit(sp_map, sp_tgt, aba_edit);
+    require(aba_plan.has_changes && !aba_plan.spawn_changed &&
+                aba_plan.creature_changes.size() == 4u,
+            "Round3A: ABA plan must safely skip deleted creature");
+    const auto aba_res = PropertyApplier::applySpawnEdit(sp_doc, sp_doc, aba_plan);
+    require(aba_res.applied && !t_mon_in->hasCreature() &&
+                t_npc_in->getCreature()->spawn_time == 240 &&
+                t_center->getCreature()->spawn_time == 240 &&
+                t_npc_out->getCreature()->spawn_time == 240 &&
+                t_mon_out->getCreature()->spawn_time == 240,
+            "Round3A: ABA apply must commit surviving creatures safely");
+
+    // If ONLY a deleted creature had edits between plan & apply, apply skips history
+    SpawnPropertyEdit stale_edit =
+        PropertyPlanner::readSpawnProperties(sp_map, *t_center->getSpawn());
+    // Find Guard specifically by position
+    for (auto &c : stale_edit.creature_edits) {
+      if (c.pos == p_npc_in) {
+        c.spawn_time = 300;
+      }
+    }
+    const auto stale_plan = PropertyPlanner::planSpawnEdit(sp_map, sp_tgt, stale_edit);
+    require(stale_plan.has_changes && stale_plan.creature_changes.size() == 1u,
+            "Round3A: stale plan captured Guard edit");
+    (void)t_npc_in->removeCreature();
+    const size_t notifies_stale = sp_doc.notifyCalls();
+    const auto stale_res = PropertyApplier::applySpawnEdit(sp_doc, sp_doc, stale_plan);
+    require(!stale_res.applied && sp_doc.notifyCalls() == notifies_stale,
+            "Round3A: applySpawnEdit must no-op when only edited creature vanished before apply");
   }
 }
 

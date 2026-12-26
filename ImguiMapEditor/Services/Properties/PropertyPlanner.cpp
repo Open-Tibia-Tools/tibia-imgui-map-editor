@@ -8,6 +8,7 @@
 #include "Domain/Tile.h"
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <string_view>
 #include <utility>
 
@@ -55,6 +56,28 @@ clampPodiumData(const Domain::PodiumData &p) noexcept {
       static_cast<int16_t>(std::clamp<int32_t>(
           pos.z, Config::Map::MIN_FLOOR, Config::Map::MAX_FLOOR)),
   };
+}
+
+[[nodiscard]] constexpr unsigned char asciiLowerByte(char c) noexcept {
+  const auto uc = static_cast<unsigned char>(c);
+  return (uc >= 'A' && uc <= 'Z') ? static_cast<unsigned char>(uc + ('a' - 'A'))
+                                  : uc;
+}
+
+[[nodiscard]] int compareAsciiCaseInsensitive(std::string_view a,
+                                              std::string_view b) noexcept {
+  const size_t n = std::min(a.size(), b.size());
+  for (size_t i = 0; i < n; ++i) {
+    const unsigned char ca = asciiLowerByte(a[i]);
+    const unsigned char cb = asciiLowerByte(b[i]);
+    if (ca != cb) {
+      return (ca < cb) ? -1 : 1;
+    }
+  }
+  if (a.size() != b.size()) {
+    return (a.size() < b.size()) ? -1 : 1;
+  }
+  return 0;
 }
 
 [[nodiscard]] bool hasStaleMirroredInt(const Domain::Item &item,
@@ -197,6 +220,88 @@ readCreatureProperties(const Domain::Creature &creature) noexcept {
 
 SpawnPropertyEdit readSpawnProperties(const Domain::Spawn &spawn) noexcept {
   return {.radius = spawn.radius, .npc_radius = spawn.npc_radius};
+}
+
+std::vector<SpawnCreatureTimeEntry>
+collectSpawnCreatures(const Domain::ChunkedMap &map,
+                      const Domain::Spawn &spawn) {
+  std::vector<SpawnCreatureTimeEntry> entries;
+  const bool uses_split = map.getFormatProfile().usesSplitSpawns();
+  const int32_t monster_r =
+      uses_split ? (spawn.hasMonsters() ? spawn.effectiveRadius(false) : -1)
+                 : std::max(spawn.radius, spawn.npc_radius);
+  const int32_t npc_r =
+      uses_split ? (spawn.hasNpcs() ? spawn.effectiveRadius(true) : -1)
+                 : std::max(spawn.radius, spawn.npc_radius);
+  const int32_t scan_r = std::max(monster_r, npc_r);
+  if (scan_r < 0) {
+    return entries;
+  }
+
+  const int32_t min_x = std::max<int32_t>(0, spawn.position.x - scan_r);
+  const int32_t min_y = std::max<int32_t>(0, spawn.position.y - scan_r);
+  const int32_t max_x =
+      (map.getWidth() > 0u)
+          ? std::min<int32_t>(static_cast<int32_t>(map.getWidth()) - 1,
+                              spawn.position.x + scan_r)
+          : (spawn.position.x + scan_r);
+  const int32_t max_y =
+      (map.getHeight() > 0u)
+          ? std::min<int32_t>(static_cast<int32_t>(map.getHeight()) - 1,
+                              spawn.position.y + scan_r)
+          : (spawn.position.y + scan_r);
+
+  for (int32_t ty = min_y; ty <= max_y; ++ty) {
+    for (int32_t tx = min_x; tx <= max_x; ++tx) {
+      const Domain::Tile *tile = map.getTile(tx, ty, spawn.position.z);
+      const Domain::Creature *creature =
+          (tile && tile->hasCreature()) ? tile->getCreature() : nullptr;
+      if (!creature) {
+        continue;
+      }
+      const int32_t dist =
+          std::max(std::abs(tx - spawn.position.x), std::abs(ty - spawn.position.y));
+      const int32_t allowed_r = creature->is_npc ? npc_r : monster_r;
+      if (allowed_r < 0 || dist > allowed_r) {
+        continue;
+      }
+      entries.push_back(SpawnCreatureTimeEntry{
+          .pos = Domain::Position{tx, ty, spawn.position.z},
+          .instance_id = creature->getInstanceId(),
+          .name = creature->name,
+          .is_npc = creature->is_npc,
+          .spawn_time = creature->spawn_time,
+          .original_spawn_time = creature->spawn_time,
+      });
+    }
+  }
+
+  std::ranges::sort(entries, [](const SpawnCreatureTimeEntry &a,
+                                const SpawnCreatureTimeEntry &b) noexcept {
+    if (const int cmp = compareAsciiCaseInsensitive(a.name, b.name); cmp != 0) {
+      return cmp < 0;
+    }
+    if (a.is_npc != b.is_npc) {
+      return !a.is_npc;
+    }
+    if (a.pos.y != b.pos.y) {
+      return a.pos.y < b.pos.y;
+    }
+    if (a.pos.x != b.pos.x) {
+      return a.pos.x < b.pos.x;
+    }
+    return a.instance_id < b.instance_id;
+  });
+  return entries;
+}
+
+SpawnPropertyEdit readSpawnProperties(const Domain::ChunkedMap &map,
+                                      const Domain::Spawn &spawn) {
+  return {
+      .radius = spawn.radius,
+      .npc_radius = spawn.npc_radius,
+      .creature_edits = collectSpawnCreatures(map, spawn),
+  };
 }
 
 ItemPropertyPlan planItemEditForItem(
@@ -368,9 +473,40 @@ SpawnPropertyPlan planSpawnEdit(const Domain::ChunkedMap &map,
                                       ? std::clamp<int32_t>(*edit.npc_radius, 0, effective_max)
                                       : spawn->npc_radius)
                                : 0;
-  plan.has_changes = !(spawn->radius == plan.radius &&
-                       (uses_split ? spawn->npc_radius == plan.npc_radius
-                                   : spawn->npc_radius <= plan.radius));
+  plan.spawn_changed = !(spawn->radius == plan.radius &&
+                         (uses_split ? spawn->npc_radius == plan.npc_radius
+                                     : spawn->npc_radius <= plan.radius));
+
+  for (const auto &entry : edit.creature_edits) {
+    if (entry.spawn_time == entry.original_spawn_time ||
+        !entry.pos.isValid() || entry.instance_id == 0u) {
+      continue;
+    }
+    const Domain::Tile *ctile = map.getTile(entry.pos);
+    const Domain::Creature *creature = ctile ? ctile->getCreature() : nullptr;
+    if (!creature || creature->getInstanceId() != entry.instance_id) {
+      continue;
+    }
+    const int32_t clamped_time = std::clamp(
+        entry.spawn_time, Config::Spawn::MIN_SPAWN_TIME,
+        Config::Spawn::MAX_SPAWN_TIME);
+    if (creature->spawn_time == clamped_time) {
+      continue;
+    }
+    const bool already_planned = std::ranges::any_of(
+        plan.creature_changes, [&](const SpawnCreatureTimeChange &c) noexcept {
+          return c.pos == entry.pos && c.instance_id == entry.instance_id;
+        });
+    if (!already_planned) {
+      plan.creature_changes.push_back(SpawnCreatureTimeChange{
+          .pos = entry.pos,
+          .instance_id = entry.instance_id,
+          .spawn_time = clamped_time,
+      });
+    }
+  }
+
+  plan.has_changes = plan.spawn_changed || !plan.creature_changes.empty();
   return plan;
 }
 

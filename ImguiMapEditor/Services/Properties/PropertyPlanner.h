@@ -70,12 +70,20 @@ struct CreaturePropertyPlan {
   int32_t direction = 2;
 };
 
+struct SpawnCreatureTimeChange {
+  Domain::Position pos{};
+  uint64_t instance_id = 0;
+  int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+};
+
 struct SpawnPropertyPlan {
   PropertyTarget target{};
   bool target_missing = false;
   bool has_changes = false;
+  bool spawn_changed = false;
   int32_t radius = Config::Spawn::MIN_RADIUS;
   int32_t npc_radius = 0;
+  std::vector<SpawnCreatureTimeChange> creature_changes;
 };
 
 namespace PropertyPlanner {
@@ -102,6 +110,11 @@ findItemByInstanceId(const Domain::ChunkedMap &map, const Domain::Position &pos,
 readCreatureProperties(const Domain::Creature &creature) noexcept;
 [[nodiscard]] SpawnPropertyEdit
 readSpawnProperties(const Domain::Spawn &spawn) noexcept;
+[[nodiscard]] std::vector<SpawnCreatureTimeEntry>
+collectSpawnCreatures(const Domain::ChunkedMap &map,
+                      const Domain::Spawn &spawn);
+[[nodiscard]] SpawnPropertyEdit
+readSpawnProperties(const Domain::ChunkedMap &map, const Domain::Spawn &spawn);
 
 // === Pure Decide Functions (Entity Properties) ===
 

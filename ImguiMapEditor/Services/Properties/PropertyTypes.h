@@ -123,11 +123,24 @@ struct CreaturePropertyEdit {
   operator==(const CreaturePropertyEdit &) const noexcept = default;
 };
 
+struct SpawnCreatureTimeEntry {
+  Domain::Position pos{};
+  uint64_t instance_id = 0;
+  std::string name;
+  bool is_npc = false;
+  int32_t spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+  int32_t original_spawn_time = Config::Spawn::DEFAULT_SPAWN_TIME;
+
+  [[nodiscard]] bool
+  operator==(const SpawnCreatureTimeEntry &) const noexcept = default;
+};
+
 struct SpawnPropertyEdit {
   int32_t radius = Config::Spawn::MIN_RADIUS;
   // Split-spawn maps only: nullopt preserves existing npc_radius.
   // Unified maps normalize npc_radius to 0 on applied edits.
   std::optional<int32_t> npc_radius;
+  std::vector<SpawnCreatureTimeEntry> creature_edits;
 
   [[nodiscard]] bool
   operator==(const SpawnPropertyEdit &) const noexcept = default;
