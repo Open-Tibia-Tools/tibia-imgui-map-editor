@@ -9,7 +9,9 @@
 #include "Services/GamePreview/PreviewItemResolver.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <utility>
 
 namespace MapEditor::Services::GamePreview {
 namespace {
@@ -117,12 +119,12 @@ bool isTileWalkable(
     if (!tile || !tile->getGround()) return false;
     if (!ignore_creatures && tile->hasCreature()) return false;
 
-    if (const auto* gtype = resolveItemType(tile->getGround(), client_data);
-        gtype && gtype->hasFlag(Domain::ItemFlag::Unpassable)) {
+    const bool tile_opened = opened_preview_tiles.contains(packTilePos(pos));
+    if (const auto* gtype = resolvePreviewItemType(tile->getGround(), tile_opened, client_data);
+        effectiveItemIsUnpassable(tile->getGround(), gtype, tile_opened, client_data)) {
         return false;
     }
 
-    const bool tile_opened = opened_preview_tiles.contains(packTilePos(pos));
     for (const auto& item : tile->getItems()) {
         if (!item) continue;
         const auto* effective_type =

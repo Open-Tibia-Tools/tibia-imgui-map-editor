@@ -599,7 +599,7 @@ void testShowCreaturesSuppression() {
           "show_creatures=false must NOT suppress local player sprite");
 
   // 2. Blocking 2x2 common item sharing a tile with a map creature defers after
-  //    same-diagonal creatures only when show_creatures=false (IngamePreviewTilePass.cpp:253-255).
+  //    same-diagonal creatures only when show_creatures=false (IngamePreviewTilePass::collectDiagonalSlots).
   auto railing = std::make_unique<Domain::Item>(1571);
   railing->setType(cd.getItemTypeByServerId(1571));
   map.getTile(101, 100, 7)->addItem(std::move(railing));

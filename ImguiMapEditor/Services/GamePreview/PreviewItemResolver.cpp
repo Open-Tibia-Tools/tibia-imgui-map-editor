@@ -4,18 +4,9 @@
 #include "Domain/ItemType.h"
 #include "Services/ClientDataService.h"
 
-#include <algorithm>
-#include <array>
 #include <limits>
 
 namespace MapEditor::Services::GamePreview {
-namespace {
-
-constexpr std::array<uint32_t, 7> kToggleableHoleIds = {
-    468, 481, 483, 7932, 23712, 293, 461
-};
-
-} // namespace
 
 const Domain::ItemType* resolveItemType(
     const Domain::Item* item,
@@ -37,8 +28,8 @@ bool isDoorItem(
 }
 
 bool isToggleableHoleId(uint32_t server_id) noexcept {
-    return std::find(kToggleableHoleIds.begin(), kToggleableHoleIds.end(), server_id) !=
-           kToggleableHoleIds.end();
+    return server_id <= std::numeric_limits<uint16_t>::max() &&
+           ClientDataService::resolveOpenedHoleId(static_cast<uint16_t>(server_id)) != 0;
 }
 
 const Domain::ItemType* resolvePreviewItemType(

@@ -9,6 +9,7 @@
 #include "Services/ClientDataService.h"
 #include "Services/GamePreview/PreviewPathfinder.h"
 #include "Services/GamePreview/PreviewPlayerSimulator.h"
+#include "Services/GamePreview/PreviewItemResolver.h"
 #include "Services/GamePreview/TileTraversalRules.h"
 #include "Services/ItemDefinitionResolver.h"
 
@@ -480,6 +481,52 @@ void testTraversalAndRmbAndSimulator() {
   require(PreviewPlayerSimulator::executeRmbActionNow(door_state, {12, 14, 7}, map, &cd), "RMB toggle door closed");
   require(!isTileWalkable(map, {12, 14, 7}, &cd, door_state.player.opened_preview_tiles), "Closed door blocks walk");
   require(map.getChunk(0, 0, 7)->getContentVersion() == od_ver && od_tile->getItems().front()->getServerId() == 1220, "Map mutated!");
+
+  // Symmetric opened-hole walkability (ground & stacked) + unpaired door fallback with client_data != nullptr
+  Domain::ItemType hole_g_closed, hole_g_open, hole_s_closed, hole_s_open, unpaired_door;
+  hole_g_closed.server_id = 468; hole_g_closed.group = Domain::ItemGroup::Ground; hole_g_closed.flags = Domain::ItemFlag::Unpassable;
+  hole_g_open.server_id = 469; hole_g_open.group = Domain::ItemGroup::Ground;
+  hole_s_closed.server_id = 293; hole_s_closed.flags = Domain::ItemFlag::Unpassable;
+  hole_s_open.server_id = 294;
+  unpaired_door.server_id = 9100; unpaired_door.group = Domain::ItemGroup::Door; unpaired_door.item_type = Domain::ItemTypeEnum::Door;
+  unpaired_door.flags = Domain::ItemFlag::Unpassable | Domain::ItemFlag::BlockMissiles;
+  cd.getItemTypes().push_back(hole_g_closed);
+  cd.getItemTypes().push_back(hole_g_open);
+  cd.getItemTypes().push_back(hole_s_closed);
+  cd.getItemTypes().push_back(hole_s_open);
+  cd.getItemTypes().push_back(unpaired_door);
+  cd.rebuildItemIndexes();
+
+  std::unordered_set<uint64_t> preview_opened;
+  map.getOrCreateTile(13, 14, 7)->emplaceGround(468, cd.getItemTypeByServerId(468));
+  require(!isTileWalkable(map, {13, 14, 7}, &cd, preview_opened), "Closed unpassable ground hole must block walk");
+  preview_opened.insert(packTilePos({13, 14, 7}));
+  require(isTileWalkable(map, {13, 14, 7}, &cd, preview_opened), "Opened ground hole must resolve to walkable open type");
+
+  auto *stacked_hole_tile = map.getOrCreateTile(14, 14, 7);
+  stacked_hole_tile->emplaceGround(100, &ground);
+  auto sh_item = std::make_unique<Domain::Item>(293);
+  sh_item->setType(cd.getItemTypeByServerId(293));
+  stacked_hole_tile->addItem(std::move(sh_item));
+  require(!isTileWalkable(map, {14, 14, 7}, &cd, preview_opened), "Closed unpassable stacked hole must block walk");
+  preview_opened.insert(packTilePos({14, 14, 7}));
+  require(isTileWalkable(map, {14, 14, 7}, &cd, preview_opened), "Opened stacked hole must resolve to walkable open type");
+
+  auto *unpaired_tile = map.getOrCreateTile(15, 14, 7);
+  unpaired_tile->emplaceGround(100, &ground);
+  auto ud_item = std::make_unique<Domain::Item>(9100);
+  ud_item->setType(cd.getItemTypeByServerId(9100));
+  const Domain::Item *ud_ptr = ud_item.get();
+  unpaired_tile->addItem(std::move(ud_item));
+  require(!isTileWalkable(map, {15, 14, 7}, &cd, preview_opened), "Closed unpaired door must block walk");
+  preview_opened.insert(packTilePos({15, 14, 7}));
+  require(isTileWalkable(map, {15, 14, 7}, &cd, preview_opened), "Opened unpaired door must invert unpassable fallback");
+  const auto *ud_eff = resolvePreviewItemType(ud_ptr, true, &cd);
+  require(!effectiveItemBlocksProjectile(ud_ptr, ud_eff, true, &cd) &&
+              !effectiveItemIsUnpassable(ud_ptr, ud_eff, true, &cd),
+          "Unpaired opened door must invert both BlockMissiles and Unpassable");
+  require(isToggleableHoleId(468) && isToggleableHoleId(23712) && !isToggleableHoleId(999999),
+          "isToggleableHoleId must delegate to ClientDataService::resolveOpenedHoleId with uint16 bounds");
   std::cout << "[PASS] TileTraversalRules, RMB actions, zero mutation & PreviewPlayerSimulator\n";
 }
 
