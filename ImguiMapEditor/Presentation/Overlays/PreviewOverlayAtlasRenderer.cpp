@@ -232,9 +232,15 @@ void PreviewOverlayAtlasRenderer::emitPreviewTileEntry(
         }
       },
       [&]() {
+        const float creatureElev =
+            (tile.items.empty() && !tile.replace_map_hooks && ctx.map)
+                ? Services::Preview::computeMapTileElevationPx(
+                      ctx.map, entry.worldPos, ctx.clientData,
+                      ctx.technicalItems)
+                : std::min(accumElev, Config::Rendering::MAX_TILE_ELEVATION);
         deferred_creatures_.push_back(
             {entry.worldPos, entry.index, atlas_instances_.size(),
-             std::min(accumElev, Config::Rendering::MAX_TILE_ELEVATION)});
+             creatureElev});
       });
 }
 
@@ -351,11 +357,24 @@ void PreviewOverlayAtlasRenderer::renderDeferredOverlays(
       sp.x -= elev;
       sp.y -= elev;
       const ImU32 tint = resolvePreviewTileTintU32(tile, baseTint);
-      outfit_renderer_.render(
-          ctx.drawList, *outfit, ctx.clientData, ctx.spriteManager,
-          ctx.spriteCache, sp, ctx.zoom, tile.creature_direction, 0, tint,
-          ctx.animateCreatures && ctx.animTicks != nullptr,
-          ctx.animTicks ? ctx.animTicks->creature_ms : 0);
+      outfit_renderer_.render(Rendering::OutfitRenderParams{
+          .draw_list = ctx.drawList,
+          .outfit = outfit,
+          .client_data = ctx.clientData,
+          .sprite_manager = ctx.spriteManager,
+          .overlay_cache = ctx.spriteCache,
+          .screen_pos = sp,
+          .zoom = ctx.zoom,
+          .direction = tile.creature_direction,
+          .animation_frame = 0,
+          .tint = tint,
+          .animate_creatures =
+              ctx.animateCreatures && ctx.animTicks != nullptr,
+          .creature_elapsed_ms = ctx.animTicks ? ctx.animTicks->creature_ms : 0,
+          .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
+          .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
+          .world_pos = cr.worldPos,
+      });
     }
     if (cursor < totalInstances) {
       emitSlice(cursor, totalInstances - cursor);

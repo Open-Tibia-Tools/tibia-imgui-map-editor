@@ -604,14 +604,26 @@ void testWave4CreatureSpawnRegressions(const Domain::ItemType *groundType) {
 
     preview.updateModifiers(Brushes::Modifiers::Ctrl);
     const auto &eraseTiles = preview.getTiles();
-    require(eraseTiles.size() == 1 && eraseTiles[0].is_erase_preview,
-            "CreaturePreviewProvider Ctrl-erase over creature tile must set is_erase_preview");
+    require(eraseTiles.size() == 1 && !eraseTiles[0].is_erase_preview &&
+                eraseTiles[0].is_invalid &&
+                eraseTiles[0].zone_color ==
+                    Services::Preview::kCtrlEraseFootprintColor &&
+                eraseTiles[0].creature_name == "Armenius" &&
+                eraseTiles[0].creature_is_npc &&
+                eraseTiles[0].creature_direction ==
+                    static_cast<uint8_t>(tile->getCreature()->direction),
+            "CreaturePreviewProvider Ctrl-erase over creature tile must highlight doomed creature without opaque erase mask");
 
     tile->removeCreature();
     map.markChanged();
     const auto &eraseEmptyTiles = preview.getTiles();
-    require(eraseEmptyTiles.size() == 1 && !eraseEmptyTiles[0].is_erase_preview,
-            "CreaturePreviewProvider must invalidate on ChunkedMap revision change");
+    require(eraseEmptyTiles.size() == 1 &&
+                !eraseEmptyTiles[0].is_erase_preview &&
+                !eraseEmptyTiles[0].is_invalid &&
+                !eraseEmptyTiles[0].creature_name.has_value() &&
+                eraseEmptyTiles[0].zone_color ==
+                    Services::Preview::kCtrlEraseFootprintColor,
+            "CreaturePreviewProvider Ctrl-erase over empty tile must clear doomed creature and keep non-masking footprint");
   }
 }
 
@@ -638,6 +650,8 @@ int main() {
     CreatureSpawnFlagTestParts::testSpawnTintNpcRadiusAndAllFlags(&groundType);
     CreatureSpawnFlagTestParts::testFlagBrushClustersAndCleanup(&groundType);
     CreatureSpawnFlagTestParts::testHouseExitParity(&groundType, &blockingType);
+    CreatureSpawnFlagTestParts::testCreaturePreviewParityAndOcclusion(
+        &groundType);
 
     std::cout << "CreatureSpawnFlagTests PASSED\n";
     return 0;

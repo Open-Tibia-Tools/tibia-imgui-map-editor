@@ -92,7 +92,8 @@ void CreaturePreviewProvider::buildPreview() const {
     if (map_ && hasCursor_) {
       if (const auto *existing = map_->getTile(anchor_);
           existing && existing->hasCreature()) {
-        tile.is_erase_preview = true;
+        tile.is_invalid = true;
+        copyCreatureToPreview(tile, existing->getCreature());
       }
     }
     tiles_.push_back(std::move(tile));

@@ -94,6 +94,16 @@ struct PreviewOcclusionScratch {
 computeItemTileReach(const Domain::ItemDefinition &type,
                      int32_t accumulatedElevPx) noexcept;
 
+[[nodiscard]] float computeMapTileElevationPx(
+    const Domain::ChunkedMap *map, const Domain::Position &worldPos,
+    const ClientDataService *clientData,
+    const TechnicalItemRegistry *technicalItems = nullptr);
+
+[[nodiscard]] ItemTileReach
+computeCreatureTileReach(const PreviewTileData &tile,
+                         int32_t accumulatedElevPx,
+                         const ClientDataService *clientData);
+
 [[nodiscard]] bool
 itemOverlapsCoveredCells(const Domain::ItemDefinition &type,
                          const Domain::Position &tilePos,

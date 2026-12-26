@@ -65,14 +65,33 @@ void PreviewOverlayTileRenderer::renderTileSprites(
           glm::vec2 screenPos =
               previewTileToScreen(worldPos, ctx.viewFloor, ctx.cameraPos,
                                   ctx.viewportPos, ctx.viewportSize, ctx.zoom);
-          const float clampedElev = std::min(accumulatedElevation, maxElev);
+          const float clampedElev =
+              (tile.items.empty() && !tile.replace_map_hooks && ctx.map)
+                  ? Services::Preview::computeMapTileElevationPx(
+                        ctx.map, worldPos, ctx.clientData, ctx.technicalItems) *
+                        ctx.zoom
+                  : std::min(accumulatedElevation, maxElev);
           screenPos.x -= clampedElev;
           screenPos.y -= clampedElev;
-          outfit_renderer_.render(
-              ctx.drawList, *outfit, ctx.clientData, ctx.spriteManager,
-              ctx.spriteCache, screenPos, ctx.zoom, tile.creature_direction, 0,
-              tintColor, ctx.animateCreatures && ctx.animTicks != nullptr,
-              ctx.animTicks ? ctx.animTicks->creature_ms : 0);
+          outfit_renderer_.render(Rendering::OutfitRenderParams{
+              .draw_list = ctx.drawList,
+              .outfit = outfit,
+              .client_data = ctx.clientData,
+              .sprite_manager = ctx.spriteManager,
+              .overlay_cache = ctx.spriteCache,
+              .screen_pos = screenPos,
+              .zoom = ctx.zoom,
+              .direction = tile.creature_direction,
+              .animation_frame = 0,
+              .tint = tintColor,
+              .animate_creatures =
+                  ctx.animateCreatures && ctx.animTicks != nullptr,
+              .creature_elapsed_ms =
+                  ctx.animTicks ? ctx.animTicks->creature_ms : 0,
+              .animate_items = ctx.animateItems && ctx.animTicks != nullptr,
+              .item_elapsed_ms = ctx.animTicks ? ctx.animTicks->global_ms : 0,
+              .world_pos = worldPos,
+          });
         }
       });
 }

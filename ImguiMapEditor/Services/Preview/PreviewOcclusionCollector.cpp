@@ -4,7 +4,9 @@
 #include "Domain/ChunkedMap.h"
 #include "Domain/Item.h"
 #include "Domain/ItemType.h"
+#include "Domain/Outfit.h"
 #include "Domain/Tile.h"
+#include "IO/Loader/SourceFragments.h"
 #include "PreviewInternalHelpers.h"
 #include "Services/ClientDataService.h"
 #include "Services/TechnicalItemRegistry.h"
@@ -322,6 +324,153 @@ ItemTileReach computeItemTileReach(const Domain::ItemDefinition &type,
   };
 }
 
+float computeMapTileElevationPx(const Domain::ChunkedMap *map,
+                                const Domain::Position &worldPos,
+                                const ClientDataService *clientData,
+                                const TechnicalItemRegistry *technicalItems) {
+  if (!map) {
+    return 0.0f;
+  }
+  const Domain::Tile *tile = map->getTile(worldPos);
+  if (!tile) {
+    return 0.0f;
+  }
+
+  constexpr float kMaxElev = Config::Rendering::MAX_TILE_ELEVATION;
+  float elevPx = 0.0f;
+
+  if (const auto *ground = tile->getGround()) {
+    const auto *type = resolveItemType(ground, clientData);
+    if (isDrawableOccluderType(type, clientData, technicalItems) &&
+        type->hasElevation()) {
+      elevPx = std::min(kMaxElev, elevPx + static_cast<float>(type->elevation));
+    }
+  }
+
+  for (const auto &item : tile->getItems()) {
+    if (!item) {
+      continue;
+    }
+    const auto *type = resolveItemType(item.get(), clientData);
+    if (!type || classifyItemRenderLayer(type) > 2) {
+      continue;
+    }
+    if (isDrawableOccluderType(type, clientData, technicalItems) &&
+        type->hasElevation()) {
+      elevPx = std::min(kMaxElev, elevPx + static_cast<float>(type->elevation));
+    }
+  }
+  return elevPx;
+}
+
+ItemTileReach computeCreatureTileReach(const PreviewTileData &tile,
+                                       int32_t accumulatedElevPx,
+                                       const ClientDataService *clientData) {
+  if (!tile.creature_name.has_value()) {
+    return ItemTileReach{0, 0};
+  }
+
+  // Safe lower bound for standard creatures and unloaded fallback outfits.
+  ItemTileReach reach{1, 1};
+  const Domain::Outfit *outfit = nullptr;
+  if (tile.creature_outfit.has_value() &&
+      (tile.creature_outfit->lookType > 0 ||
+       tile.creature_outfit->lookItem > 0)) {
+    outfit = &*tile.creature_outfit;
+  } else if (clientData) {
+    if (const auto *creatureType = clientData->getCreatureType(
+            *tile.creature_name, tile.creature_is_npc);
+        creatureType && (creatureType->outfit.lookType > 0 ||
+                         creatureType->outfit.lookItem > 0)) {
+      outfit = &creatureType->outfit;
+    }
+  }
+
+  if (!outfit || !clientData) {
+    return reach;
+  }
+
+  if (outfit->lookType == 0 && outfit->lookItem > 0) {
+    const Domain::ItemType *itemType =
+        clientData->getItemTypeByServerId(outfit->lookItem);
+    if (!itemType) {
+      itemType = clientData->getItemTypeByClientId(outfit->lookItem);
+    }
+    if (itemType) {
+      const ItemTileReach itemReach =
+          computeItemTileReach(*itemType, accumulatedElevPx);
+      reach.reachX = std::max(reach.reachX, itemReach.reachX);
+      reach.reachY = std::max(reach.reachY, itemReach.reachY);
+    }
+    return reach;
+  }
+
+  if (outfit->lookType > 0) {
+    const IO::ClientItem *outfitData =
+        clientData->getOutfitData(outfit->lookType);
+    if (!outfitData) {
+      return reach;
+    }
+    constexpr int32_t kMaxElev =
+        static_cast<int32_t>(Config::Rendering::MAX_TILE_ELEVATION);
+    const int32_t elev = std::clamp(accumulatedElevPx, 0, kMaxElev);
+
+    auto expandBoxReach = [&](int32_t w, int32_t h, int32_t effOffX,
+                              int32_t effOffY) {
+      const int32_t ox = std::max<int32_t>(0, effOffX) + elev;
+      const int32_t oy = std::max<int32_t>(0, effOffY) + elev;
+      const int32_t extraX = (ox > 0) ? ((ox + 31) / 32) : 0;
+      const int32_t extraY = (oy > 0) ? ((oy + 31) / 32) : 0;
+      reach.reachX =
+          std::max(reach.reachX, std::min(kMaxOccluderReach, (w - 1) + extraX));
+      reach.reachY =
+          std::max(reach.reachY, std::min(kMaxOccluderReach, (h - 1) + extraY));
+    };
+
+    const int32_t w = std::max<int32_t>(
+        1, static_cast<int32_t>(std::max<uint8_t>(
+               outfitData->width,
+               outfitData->has_frame_groups ? outfitData->walk_width
+                                            : uint8_t{1})));
+    const int32_t h = std::max<int32_t>(
+        1, static_cast<int32_t>(std::max<uint8_t>(
+               outfitData->height,
+               outfitData->has_frame_groups ? outfitData->walk_height
+                                            : uint8_t{1})));
+    const int32_t maxPatZ = static_cast<int32_t>(std::max<uint8_t>(
+        outfitData->pattern_z,
+        outfitData->has_frame_groups ? outfitData->walk_pattern_z
+                                     : uint8_t{1}));
+
+    if (outfit->lookMount > 0 && maxPatZ > 1) {
+      if (const IO::ClientItem *mountData =
+              clientData->getOutfitData(outfit->lookMount)) {
+        const int32_t mw = std::max<int32_t>(
+            1, static_cast<int32_t>(std::max<uint8_t>(
+                   mountData->width,
+                   mountData->has_frame_groups ? mountData->walk_width
+                                               : uint8_t{1})));
+        const int32_t mh = std::max<int32_t>(
+            1, static_cast<int32_t>(std::max<uint8_t>(
+                   mountData->height,
+                   mountData->has_frame_groups ? mountData->walk_height
+                                               : uint8_t{1})));
+        const int32_t mountOx = mountData->has_offset ? mountData->offset_x : 0;
+        const int32_t mountOy = mountData->has_offset ? mountData->offset_y : 0;
+        // Mount draws at -2*mount_offset, rider draws at -mount_offset.
+        expandBoxReach(mw, mh, 2 * mountOx, 2 * mountOy);
+        expandBoxReach(w, h, mountOx, mountOy);
+        return reach;
+      }
+    }
+
+    const int32_t outfitOx = outfitData->has_offset ? outfitData->offset_x : 0;
+    const int32_t outfitOy = outfitData->has_offset ? outfitData->offset_y : 0;
+    expandBoxReach(w, h, outfitOx, outfitOy);
+  }
+  return reach;
+}
+
 bool itemOverlapsCoveredCells(const Domain::ItemDefinition &type,
                               const Domain::Position &tilePos,
                               int32_t accumulatedElevPx,
@@ -388,8 +537,8 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
       continue;
     }
 
-    int32_t maxRx = tile.creature_name.has_value() ? 1 : 0;
-    int32_t maxRy = tile.creature_name.has_value() ? 1 : 0;
+    int32_t maxRx = 0;
+    int32_t maxRy = 0;
     int32_t elevPx = 0;
 
     // Single-pass ItemType resolution per tile (stack-buffered, zero globals).
@@ -419,6 +568,17 @@ void collectPreviewSeOccluders(const std::vector<PreviewTileData> &tiles,
         maxRx = std::max(maxRx, reach.reachX); maxRy = std::max(maxRy, reach.reachY);
         if (resolved[i].type->hasElevation()) elevPx = std::min(kMaxElev, elevPx + static_cast<int32_t>(resolved[i].type->elevation));
       }
+    }
+    if (tile.creature_name.has_value()) {
+      const int32_t creatureElevPx =
+          (tile.items.empty() && !tile.replace_map_hooks)
+              ? static_cast<int32_t>(std::lround(computeMapTileElevationPx(
+                    map, {px, py, pz}, clientData, technicalItems)))
+              : elevPx;
+      const ItemTileReach creatureReach =
+          computeCreatureTileReach(tile, creatureElevPx, clientData);
+      maxRx = std::max(maxRx, creatureReach.reachX);
+      maxRy = std::max(maxRy, creatureReach.reachY);
     }
     for (size_t i = 0; i < rCount; ++i) {
       if (resolved[i].layer != 3) continue;

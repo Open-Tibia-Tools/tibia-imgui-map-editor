@@ -1,5 +1,13 @@
 #pragma once
 
+#include "Presentation/Overlays/OutfitOverlay.h"
+#include "Presentation/Overlays/PreviewMultiCellLayout.h"
+#include "Services/Preview/PreviewInternalHelpers.h"
+#include "Services/Preview/PreviewOcclusionCollector.h"
+#include "Services/TechnicalItemRegistry.h"
+#include "Utils/PatternCalculator.h"
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace CreatureSpawnFlagTestParts {
@@ -339,6 +347,380 @@ void testHouseExitParity(const MapEditor::Domain::ItemType *groundType,
   require(map.getTile(exitPos)->hasHouseExit(2) &&
               !map.getTile(movedPos)->hasHouseExit(2),
           "Non-draggable HouseExitBrush painted second tile during drag");
+}
+
+void testCreaturePreviewParityAndOcclusion(
+    const MapEditor::Domain::ItemType *groundType) {
+  using namespace MapEditor;
+
+  // 1) Multi-tile / multi-layer lookItem layout, sparse (0,0)==0, repeated
+  //    single-sprite, and edge-snapped fractional zoom seam continuity.
+  {
+    struct FakeTex {
+      uint32_t sid = 0;
+      int w = 32;
+      int h = 32;
+    };
+    struct EmittedCell {
+      uint32_t sid = 0;
+      float seX = 0.0f;
+      float seY = 0.0f;
+    };
+
+    // 2x2 x 2-layer lookItem (Shredderthrower-style pillar)
+    Domain::ItemDefinition pillar{};
+    pillar.server_id = 1551;
+    pillar.client_id = 1551;
+    pillar.width = 2;
+    pillar.height = 2;
+    pillar.layers = 2;
+    pillar.draw_offset_x = 8;
+    pillar.draw_offset_y = 8;
+    pillar.sprite_ids = {100, 101, 102, 103, 200, 201, 202, 203};
+
+    std::vector<FakeTex> pool;
+    pool.reserve(16);
+    Presentation::PreviewMultiCellScratch<const FakeTex *> scratch;
+    Presentation::PreviewItemPatternLayout layout{2, 2, 2, 0};
+    std::vector<EmittedCell> emitted;
+    constexpr float kSeX = 124.0f; // screen(100) + 32 - offset(8)
+    constexpr float kSeY = 124.0f;
+    Presentation::layoutPreviewMultiCellItem(
+        pillar, layout, kSeX, kSeY, 1.0f, scratch,
+        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+          pool.push_back(FakeTex{sid, 32, 32});
+          outW = 32;
+          outH = 32;
+          return &pool.back();
+        },
+        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+          emitted.push_back({tex->sid, cellSeX, cellSeY});
+        });
+    require(emitted.size() == 8u,
+            "2x2x2 lookItem must emit all 8 sub-tile layer cells");
+    // Emission order: cy=0..1, cx=0..1, layer=0..1.
+    require(emitted[0].sid == 100 && emitted[0].seX == 124.0f &&
+                emitted[0].seY == 124.0f,
+            "Cell (0,0,layer0) SE anchor mismatch");
+    require(emitted[1].sid == 200 && emitted[1].seX == 124.0f &&
+                emitted[1].seY == 124.0f,
+            "Cell (0,0,layer1) SE anchor mismatch");
+    require(emitted[2].sid == 101 && emitted[2].seX == 92.0f &&
+                emitted[2].seY == 124.0f,
+            "Cell (1,0,layer0) SE anchor mismatch");
+    require(emitted[4].sid == 102 && emitted[4].seX == 124.0f &&
+                emitted[4].seY == 92.0f,
+            "Cell (0,1,layer0) SE anchor mismatch");
+    require(emitted[6].sid == 103 && emitted[6].seX == 92.0f &&
+                emitted[6].seY == 92.0f && emitted[7].sid == 203,
+            "Cell (1,1) SE anchor or layer1 mismatch");
+
+    // Sparse (0,0) == 0 must skip empty SE cell while preserving 32px stride.
+    Domain::ItemDefinition sparse{};
+    sparse.server_id = 1552;
+    sparse.client_id = 1552;
+    sparse.width = 2;
+    sparse.height = 2;
+    sparse.layers = 1;
+    sparse.sprite_ids = {0, 301, 302, 303};
+    pool.clear();
+    emitted.clear();
+    Presentation::PreviewItemPatternLayout sparseLayout{2, 2, 1, 0};
+    Presentation::layoutPreviewMultiCellItem(
+        sparse, sparseLayout, 100.0f, 100.0f, 1.0f, scratch,
+        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+          pool.push_back(FakeTex{sid, 32, 32});
+          outW = 32;
+          outH = 32;
+          return &pool.back();
+        },
+        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+          emitted.push_back({tex->sid, cellSeX, cellSeY});
+        });
+    require(emitted.size() == 3u && emitted[0].sid == 301 &&
+                emitted[0].seX == 68.0f && emitted[0].seY == 100.0f &&
+                emitted[1].sid == 302 && emitted[1].seX == 100.0f &&
+                emitted[1].seY == 68.0f && emitted[2].sid == 303 &&
+                emitted[2].seX == 68.0f && emitted[2].seY == 68.0f,
+            "Sparse (0,0)==0 lookItem must emit remaining 3 cells with 32px stride");
+
+    // Repeated single-sprite 2x2 item must fill all 4 sub-tiles.
+    Domain::ItemDefinition repeated{};
+    repeated.server_id = 1553;
+    repeated.client_id = 1553;
+    repeated.width = 2;
+    repeated.height = 2;
+    repeated.layers = 1;
+    repeated.sprite_ids = {555};
+    pool.clear();
+    emitted.clear();
+    Presentation::layoutPreviewMultiCellItem(
+        repeated, sparseLayout, 100.0f, 100.0f, 1.0f, scratch,
+        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+          pool.push_back(FakeTex{sid, 32, 32});
+          outW = 32;
+          outH = 32;
+          return &pool.back();
+        },
+        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+          emitted.push_back({tex->sid, cellSeX, cellSeY});
+        });
+    require(emitted.size() == 4u && emitted[0].sid == 555 &&
+                emitted[3].sid == 555 && emitted[3].seX == 68.0f &&
+                emitted[3].seY == 68.0f,
+            "Repeated single-sprite 2x2 lookItem must emit all 4 cells");
+
+    // Edge-snapped fractional zoom (1.3333x): verify adjacent cells from
+    // layoutPreviewMultiCellItem share exact integer boundaries with zero gap.
+    struct SnappedRect {
+      float x0 = 0.0f;
+      float y0 = 0.0f;
+      float x1 = 0.0f;
+      float y1 = 0.0f;
+    };
+    std::vector<SnappedRect> snapped;
+    constexpr float kFracZoom = 1.3333f;
+    pool.clear();
+    Presentation::layoutPreviewMultiCellItem(
+        repeated, sparseLayout, 100.0f, 100.0f, kFracZoom, scratch,
+        [&](uint32_t sid, int &outW, int &outH) -> const FakeTex * {
+          pool.push_back(FakeTex{sid, 32, 32});
+          outW = 32;
+          outH = 32;
+          return &pool.back();
+        },
+        [&](const FakeTex *tex, float cellSeX, float cellSeY) {
+          const float w = static_cast<float>(tex->w) * kFracZoom;
+          const float h = static_cast<float>(tex->h) * kFracZoom;
+          const float drawX = std::floor(cellSeX - w);
+          const float drawY = std::floor(cellSeY - h);
+          const float snappedW = std::max(1.0f, std::floor(cellSeX) - drawX);
+          const float snappedH = std::max(1.0f, std::floor(cellSeY) - drawY);
+          snapped.push_back({drawX, drawY, drawX + snappedW, drawY + snappedH});
+        });
+    require(snapped.size() == 4u && snapped[1].x1 == snapped[0].x0 &&
+                snapped[2].y1 == snapped[0].y0 &&
+                snapped[3].x1 == snapped[2].x0 &&
+                snapped[3].y1 == snapped[1].y0,
+            "Edge-snapped fractional zoom cells must share exact integer edges");
+
+    // Positional lookItem map pattern parity (has_subtype = false).
+    Domain::ItemDefinition patItem{};
+    patItem.pattern_x = 2;
+    patItem.pattern_y = 2;
+    Utils::MapPatternContext pctx{};
+    pctx.tile_x = 5;
+    pctx.tile_y = 4;
+    pctx.tile_z = 7;
+    pctx.has_subtype = false;
+    const auto mapPat = Utils::calculateMapPattern(patItem, pctx);
+    require(mapPat.x == 1u && mapPat.y == 0u && mapPat.z == 0u,
+            "lookItem map pattern must use world (x%px, y%py, z%pz)");
+  }
+
+  // 2) Mounted outfit draw origin parity: mount at -2*mount_offset, rider at -mount_offset.
+  {
+    const glm::vec2 screenPos(200.0f, 160.0f);
+    const glm::vec2 mountOffset(8.0f, 8.0f);
+    const glm::vec2 outfitOffset(12.0f, 6.0f);
+    const auto origins = Rendering::computeMountedDrawOrigins(
+        screenPos, mountOffset, outfitOffset);
+    const glm::vec2 effectiveMountPos = origins.mount_origin - mountOffset;
+    const glm::vec2 effectiveRiderPos = origins.rider_origin - outfitOffset;
+    require(effectiveMountPos.x == 184.0f && effectiveMountPos.y == 144.0f,
+            "Mounted mount effective draw origin must equal screen_pos - 2*mount_offset");
+    require(effectiveRiderPos.x == 192.0f && effectiveRiderPos.y == 152.0f,
+            "Mounted rider effective draw origin must equal screen_pos - mount_offset");
+  }
+
+  // 3) Underlying map tile elevation & multi-tile creature occlusion reach.
+  {
+    Services::ClientDataService cd;
+    Domain::ItemDefinition gDef = *groundType;
+    gDef.client_id = 100;
+    gDef.sprite_ids = {1};
+
+    Domain::ItemDefinition parcel{};
+    parcel.server_id = 300;
+    parcel.client_id = 300;
+    parcel.flags = Domain::ItemFlag::HasElevation;
+    parcel.elevation = 8;
+    parcel.sprite_ids = {2};
+
+    Domain::ItemDefinition onTopElev{};
+    onTopElev.server_id = 301;
+    onTopElev.client_id = 301;
+    onTopElev.flags = Domain::ItemFlag::HasElevation | Domain::ItemFlag::OnTop;
+    onTopElev.elevation = 10;
+    onTopElev.sprite_ids = {3};
+
+    Domain::ItemDefinition techElev{};
+    techElev.server_id = 302;
+    techElev.client_id = 302;
+    techElev.flags = Domain::ItemFlag::HasElevation;
+    techElev.elevation = 10;
+    techElev.sprite_ids = {4};
+
+    Domain::ItemDefinition pillarLookItem{};
+    pillarLookItem.server_id = 1551;
+    pillarLookItem.client_id = 2551;
+    pillarLookItem.width = 2;
+    pillarLookItem.height = 2;
+    pillarLookItem.draw_offset_x = 8;
+    pillarLookItem.draw_offset_y = 8;
+    pillarLookItem.sprite_ids = {10, 11, 12, 13};
+
+    Domain::ItemDefinition zeroOffset2x2{};
+    zeroOffset2x2.server_id = 1552;
+    zeroOffset2x2.client_id = 2552;
+    zeroOffset2x2.width = 2;
+    zeroOffset2x2.height = 2;
+    zeroOffset2x2.sprite_ids = {14, 15, 16, 17};
+
+    Domain::ItemDefinition occ3x1{};
+    occ3x1.server_id = 900;
+    occ3x1.client_id = 900;
+    occ3x1.width = 3;
+    occ3x1.height = 1;
+    occ3x1.sprite_ids = {20, 21, 22};
+
+    cd.getMutableItemDefinitionStore().setItems(
+        {gDef, parcel, onTopElev, techElev, pillarLookItem, zeroOffset2x2,
+         occ3x1});
+
+    IO::ClientItem demonOutcast{};
+    demonOutcast.id = 590;
+    demonOutcast.width = 2;
+    demonOutcast.height = 2;
+    demonOutcast.has_offset = true;
+    demonOutcast.offset_x = 8;
+    demonOutcast.offset_y = 8;
+    demonOutcast.sprite_ids = {30, 31, 32, 33};
+    cd.registerOutfitData(demonOutcast);
+
+    IO::ClientItem rider{};
+    rider.id = 128;
+    rider.width = 1;
+    rider.height = 1;
+    rider.pattern_z = 2;
+    rider.sprite_ids = {40, 41};
+    cd.registerOutfitData(rider);
+
+    IO::ClientItem bigMount{};
+    bigMount.id = 368;
+    bigMount.width = 2;
+    bigMount.height = 2;
+    bigMount.has_offset = true;
+    bigMount.offset_x = 8;
+    bigMount.offset_y = 8;
+    bigMount.sprite_ids = {50, 51, 52, 53};
+    cd.registerOutfitData(bigMount);
+
+    Domain::ChunkedMap map;
+    map.createNew(32, 32, 1098);
+    const Domain::Position pos{5, 5, 7};
+    auto *tile = map.getOrCreateTile(pos);
+    tile->emplaceGround(100, cd.getItemTypeByServerId(100));
+    auto addMapItem = [&](uint32_t sid) {
+      auto it = std::make_unique<Domain::Item>(sid);
+      it->setType(cd.getItemTypeByServerId(sid));
+      tile->addItemDirect(std::move(it));
+    };
+    addMapItem(300); // +8
+    addMapItem(301); // OnTop -> ignored
+    addMapItem(302); // Technical -> ignored when techReg supplied
+
+    Services::TechnicalItemRegistry techReg;
+    techReg.setCategoryIds(Core::TileIndicatorType::TechInvisibleWall, {302},
+                           {});
+    require(Services::Preview::computeMapTileElevationPx(&map, pos, &cd,
+                                                         &techReg) == 8.0f,
+            "computeMapTileElevationPx must ignore OnTop and technical items");
+    addMapItem(300); // +8 -> 16
+    addMapItem(300); // +8 -> 24
+    addMapItem(300); // +8 -> clamped to 24
+    require(Services::Preview::computeMapTileElevationPx(&map, pos, &cd,
+                                                         &techReg) ==
+                Config::Rendering::MAX_TILE_ELEVATION,
+            "computeMapTileElevationPx must clamp stacked elevation to 24px");
+
+    // Multi-tile lookItem creature reach (server ID & client ID fallback)
+    Services::Preview::PreviewTileData lookTile(0, 0, 0);
+    lookTile.creature_name = "Shredderthrower";
+    lookTile.creature_outfit = Domain::Outfit{.lookItem = 1551};
+    const auto rLookServer =
+        Services::Preview::computeCreatureTileReach(lookTile, 0, &cd);
+    require(rLookServer.reachX == 2 && rLookServer.reachY == 2,
+            "2x2 + offset(8,8) lookItem creature must have reach (2,2)");
+
+    lookTile.creature_outfit = Domain::Outfit{.lookItem = 2551};
+    const auto rLookClient =
+        Services::Preview::computeCreatureTileReach(lookTile, 0, &cd);
+    require(rLookClient.reachX == 2 && rLookClient.reachY == 2,
+            "lookItem client-ID fallback must resolve reach (2,2)");
+
+    // 2x2 lookType (Demon Outcast) & mounted lookType reach
+    Services::Preview::PreviewTileData demonTile(0, 0, 0);
+    demonTile.creature_name = "Demon Outcast";
+    demonTile.creature_outfit = Domain::Outfit{.lookType = 590};
+    const auto rDemon =
+        Services::Preview::computeCreatureTileReach(demonTile, 0, &cd);
+    require(rDemon.reachX == 2 && rDemon.reachY == 2,
+            "2x2 + offset(8,8) lookType creature must have reach (2,2)");
+
+    Services::Preview::PreviewTileData mountedTile(0, 0, 0);
+    mountedTile.creature_name = "Rider";
+    mountedTile.creature_outfit = Domain::Outfit{.lookType = 128, .lookMount = 368};
+    const auto rMounted =
+        Services::Preview::computeCreatureTileReach(mountedTile, 0, &cd);
+    require(rMounted.reachX == 2 && rMounted.reachY == 2,
+            "Mounted 2x2 creature must have reach (2,2)");
+
+    // Underlying map tile elevation expands zero-offset 2x2 lookItem to reach 2.
+    auto *occTile = map.getOrCreateTile({7, 3, 7});
+    auto occItem = std::make_unique<Domain::Item>(900);
+    occItem->setType(cd.getItemTypeByServerId(900));
+    occTile->addItemDirect(std::move(occItem));
+
+    Services::Preview::PreviewTileData elevLookTile(0, 0, 0);
+    elevLookTile.creature_name = "ElevatedPillar";
+    elevLookTile.creature_outfit = Domain::Outfit{.lookItem = 1552};
+    Services::Preview::PreviewOcclusionScratch scratch;
+    std::vector<Services::Preview::PreviewTileData> pTiles{elevLookTile};
+    Services::Preview::collectPreviewSeOccluders(pTiles, pos, &map, &cd,
+                                                 scratch, &techReg);
+    require(scratch.hasCoveredCell(3, 3, 7),
+            "Elevated 2x2 lookItem creature preview must cover (px-2, py-2)");
+    const bool foundDiagOcc = std::ranges::any_of(
+        scratch.occluders, [](const auto &o) {
+          return o.worldPos == Domain::Position{7, 3, 7};
+        });
+    require(foundDiagOcc,
+            "SE 3x1 occluder at (7,3,7) must be collected for reach-2 creature");
+
+    // Ctrl-erase on a tile holding a lookItem creature copies its outfit & dir.
+    auto shredder =
+        std::make_unique<Domain::Creature>("Shredderthrower", 60, 1, false);
+    shredder->outfit.lookType = 0;
+    shredder->outfit.lookItem = 1551;
+    tile->setCreature(std::move(shredder));
+    map.markChanged();
+
+    Services::Preview::CreaturePreviewProvider ctrlProv("Rat", nullptr, 2,
+                                                        nullptr, &map);
+    ctrlProv.updateCursorPosition(pos);
+    ctrlProv.updateModifiers(Brushes::Modifiers::Ctrl);
+    const auto &ctrlTiles = ctrlProv.getTiles();
+    require(ctrlTiles.size() == 1u && !ctrlTiles[0].is_erase_preview &&
+                ctrlTiles[0].is_invalid &&
+                ctrlTiles[0].zone_color ==
+                    Services::Preview::kCtrlEraseFootprintColor &&
+                ctrlTiles[0].creature_name == "Shredderthrower" &&
+                ctrlTiles[0].creature_outfit.has_value() &&
+                ctrlTiles[0].creature_outfit->lookItem == 1551 &&
+                ctrlTiles[0].creature_direction == 1,
+            "Ctrl-erase must copy live lookItem creature without opaque mask");
+  }
 }
 
 } // namespace CreatureSpawnFlagTestParts

@@ -359,12 +359,70 @@ inline void testCollectorBoundsAndEdgeCases() {
           "Preview exceeding kMaxOccluderPreviewTiles must bail out");
 }
 
+inline void testMultiTileCreatureOcclusionReach() {
+  using namespace MapEditor::Domain;
+  using namespace MapEditor::Services;
+  using namespace MapEditor::Services::Preview;
+
+  ClientDataService cd;
+  std::vector<ItemDefinition> defs;
+  defs.push_back(makeItemDef(1551, 1551, ItemGroup::None, ItemFlag::None, 2, 2,
+                             {101, 102, 103, 104}, 8, 8));
+  defs.push_back(makeItemDef(950, 950, ItemGroup::None, ItemFlag::None, 3, 1,
+                             {201, 202, 203}));
+  cd.getMutableItemDefinitionStore().setItems(std::move(defs));
+
+  MapEditor::IO::ClientItem demonOutfit{};
+  demonOutfit.id = 590;
+  demonOutfit.width = 2;
+  demonOutfit.height = 2;
+  demonOutfit.has_offset = true;
+  demonOutfit.offset_x = 8;
+  demonOutfit.offset_y = 8;
+  demonOutfit.sprite_ids = {301, 302, 303, 304};
+  cd.registerOutfitData(demonOutfit);
+
+  // Tile (7,3,7) has diag = 10 == (5+5) with x = 7 > 5 (strictly after (5,5,7)).
+  // Its 3x1 item reaches (5,3,7) only, which requires creature reachY >= 2.
+  ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  placeTypedItem(map, cd, {7, 3, 7}, 950, false);
+
+  PreviewOcclusionScratch scratch;
+  {
+    std::vector<PreviewTileData> tiles;
+    PreviewTileData lookItemCr(0, 0, 0);
+    lookItemCr.creature_name = "Shredderthrower";
+    lookItemCr.creature_outfit = Outfit{.lookItem = 1551};
+    tiles.push_back(std::move(lookItemCr));
+    collectPreviewSeOccluders(tiles, {5, 5, 7}, &map, &cd, scratch);
+    require(scratch.hasCoveredCell(3, 3, 7),
+            "2x2+offset lookItem creature at (5,5,7) must cover (3,3,7)");
+    require(hasOccluderAt(scratch, {7, 3, 7}),
+            "3x1 SE occluder at (7,3,7) must occlude reach-2 lookItem creature at (5,3,7)");
+  }
+
+  {
+    std::vector<PreviewTileData> tiles;
+    PreviewTileData lookTypeCr(0, 0, 0);
+    lookTypeCr.creature_name = "Demon Outcast";
+    lookTypeCr.creature_outfit = Outfit{.lookType = 590};
+    tiles.push_back(std::move(lookTypeCr));
+    collectPreviewSeOccluders(tiles, {5, 5, 7}, &map, &cd, scratch);
+    require(scratch.hasCoveredCell(3, 3, 7),
+            "2x2+offset lookType creature at (5,5,7) must cover (3,3,7)");
+    require(hasOccluderAt(scratch, {7, 3, 7}),
+            "3x1 SE occluder at (7,3,7) must occlude reach-2 lookType creature at (5,3,7)");
+  }
+}
+
 inline void runPreviewOcclusionTests() {
   testMountain919SeOcclusionOnLavaCutout();
   testSameDiagonalOrdering();
   testDrawOffsetAndElevationOcclusion();
   testOverlayOnlyFloorsAndScratchReuse();
   testCollectorBoundsAndEdgeCases();
+  testMultiTileCreatureOcclusionReach();
 }
 
 } // namespace

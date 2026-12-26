@@ -1,3 +1,4 @@
+#include "Tests/CreaturePreviewGlCases.h"
 #include "Tests/OverlayGlTestHelpers.h"
 #include "Tests/PreviewOverlayGlCases.h"
 
@@ -335,6 +336,7 @@ int main() {
     testSilhouetteOverlayRendererWithSampler(shadersDir);
     testOverlayAtlasBatchAndTerrainSelectionParity(shadersDir);
     PreviewOverlayGlCases::runAll(shadersDir);
+    CreaturePreviewGlCases::runAll(shadersDir);
     std::cout << "SilhouetteOverlayGlTests PASSED\n";
     return 0;
   } catch (const std::exception &ex) {
