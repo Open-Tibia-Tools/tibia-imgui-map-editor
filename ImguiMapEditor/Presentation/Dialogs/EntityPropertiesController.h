@@ -147,7 +147,12 @@ public:
   }
   [[nodiscard]] bool handleTeleportPickClick(const Domain::Position &pos,
                                              const Domain::ChunkedMap *map = nullptr);
-  void cancelTeleportPicking() noexcept { picking_teleport_ = false; }
+  void cancelTeleportPicking() noexcept {
+    if (picking_teleport_) {
+      picking_teleport_ = false;
+      suppress_escape_this_frame_ = true;
+    }
+  }
 
   // Exclusive FindItemDialog picker ownership query
   [[nodiscard]] bool ownsFindItemPicker() const noexcept {
@@ -223,6 +228,7 @@ private:
   bool open_ = false;
   bool has_user_edits_ = false;
   bool picking_teleport_ = false;
+  bool suppress_escape_this_frame_ = false;
   SessionID session_id_ = 0;
   uint64_t last_mutation_epoch_ = 0;
 

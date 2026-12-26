@@ -4,6 +4,7 @@
 #include "Controllers/MapInputController.h"
 #include "Domain/ChunkedMap.h"
 #include "Domain/Creature.h"
+#include "Domain/House.h"
 #include "Domain/Item.h"
 #include "Domain/MapInstance.h"
 #include "Domain/SelectionSettings.h"
@@ -547,6 +548,162 @@ inline void testMigratedLegacyPropertyRegressions() {
           "Clearing preexisting text must downgrade shows_text_section");
 }
 
+inline void testAuditFixRegressions() {
+  using UI::Properties::ContainerGridActionKind;
+  ScopedHeadlessImGui imgui(ImVec2(1280.0f, 800.0f));
+  PropertiesTestFixture fx;
+  ChunkedMap map;
+  map.createNew(32, 32, 1098);
+  MockDocumentSession doc(map, &fx.cd);
+
+  const Position pos{5, 5, 7}, dest{8, 8, 7}, door2_pos{6, 5, 7};
+  map.getOrCreateTile(dest)->setGround(fx.makeItem(100));
+  Tile *tile = map.getOrCreateTile(pos);
+  tile->setGround(fx.makeItem(100));
+
+  // (a) FE-5: CloseContainerPanel, OpenContainerSlot on active container, AddAtSlot/RemoveSlot/CopyContents preserve edits
+  auto bp = fx.makeItem(1988);
+  Item *bp_ptr = bp.get();
+  tile->addItem(std::move(bp));
+  auto bag = fx.makeItem(1987);
+  Item *bag_ptr = bag.get();
+  tile->addContainerItem(*bp_ptr, std::move(bag));
+  tile->addContainerItem(*bag_ptr, fx.makeItem(2148, 5)); // coin inside bag
+  tile->addContainerItem(*bp_ptr, fx.makeItem(1387));     // teleport in root slot 1
+  tile->addContainerItem(*bp_ptr, fx.makeItem(2376));     // sword in root slot 2
+
+  EntityPropertiesWindow win;
+  ConfirmationDialog confirm;
+  UI::Dialogs::FindItemDialog find_dlg;
+  EntityPropertiesController ctrl;
+  auto procCtx = [&]() {
+    return EntityPropertiesController::ProcessContext{
+        .window = &win, .confirm_dialog = &confirm, .find_item_dialog = &find_dlg,
+        .document = &doc, .history = &doc, .client_data = &fx.cd,
+        .brushes = &fx.brushes, .active_session_id = 88, .show_notifications = false};
+  };
+  require(ctrl.openForTarget({PropertyTargetKind::Item, pos, bp_ptr->getInstanceId()},
+                             {.window = &win, .confirm_dialog = &confirm,
+                              .find_item_dialog = &find_dlg, .map = &map,
+                              .client_data = &fx.cd, .brushes = &fx.brushes,
+                              .session_id = 88, .map_mutation_epoch = doc.getMapMutationEpoch(),
+                              .show_notifications = false}),
+          "Audit(a): open container failed");
+
+  // Open nested bag -> select coin -> edit AID=4444 -> CloseContainerPanel must flush coin edit!
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::OpenContainerSlot, 0, 0}}, procCtx());
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::SelectSlot, 1, 0}}, procCtx());
+  ctrl.getItemEditMutable().action_id = 4444;
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::CloseContainerPanel, 1, 0}}, procCtx());
+  const Item *w_bag = ctrl.getContainerSession().getItemAt(ContainerPath{0u});
+  require(ctrl.getContainerSession().getActiveItemPath() == ContainerPath{0u} &&
+              w_bag && w_bag->getContainerItems()[0]->getActionId() == 4444u,
+          "Audit(a): CloseContainerPanel must flush unsaved nested child edit");
+
+  // Edit already-active Bag AID=5555 -> re-open via OpenContainerSlot must preserve unsaved item_edit_!
+  ctrl.getItemEditMutable().action_id = 5555;
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::OpenContainerSlot, 0, 0}}, procCtx());
+  require(ctrl.getContainerSession().getOpenContainers().size() == 2u &&
+              ctrl.getItemEdit().action_id == 5555,
+          "Audit(a): OpenContainerSlot on already-active container must not overwrite item_edit_");
+
+  // Invalid AID=50 blocks CopyContents, AddAtSlot, and unrelated RemoveSlot
+  ctrl.getItemEditMutable().action_id = 50;
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::CopyContents, 0, 0}}, procCtx());
+  require(ctrl.getValidation().hasErrors() && !ctrl.getContainerSession().hasClipboardContents(),
+          "Audit(a): invalid edit must block CopyContents");
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::AddAtSlot, 0, 3}}, procCtx());
+  require(!ctrl.ownsFindItemPicker(), "Audit(a): invalid edit must block AddAtSlot");
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::RemoveSlot, 0, 2}}, procCtx());
+  require(ctrl.getContainerSession().getWorkingRoot()->getContainerItems().size() == 3u,
+          "Audit(a): invalid edit must block unrelated RemoveSlot");
+
+  // Valid AID=6666 survives AddAtSlot + handleFindItemResult without overwriting unsaved edits
+  ctrl.getItemEditMutable().action_id = 6666;
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::AddAtSlot, 0, 3}}, procCtx());
+  require(ctrl.ownsFindItemPicker(), "Audit(a): AddAtSlot must open picker");
+  ctrl.getItemEditMutable().action_id = 6667;
+  find_dlg.close();
+  require(ctrl.handleFindItemResult(
+              UI::Dialogs::ConfirmItemAction{.is_creature = false, .server_id = 2376, .display_name = "Sword"},
+              &fx.cd, &map, &fx.brushes, false) &&
+              ctrl.getItemEdit().action_id == 6667,
+          "Audit(a): handleFindItemResult must not clobber unsaved item_edit_");
+
+  // (b) FE-3 picking for Teleport inside FE-5 container -> switch slot -> commit OK
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::SelectSlot, 0, 1}}, procCtx());
+  ctrl.handleWindowAction({.pick_teleport_on_map = true}, procCtx());
+  require(ctrl.isPickingTeleportDestination() && ctrl.handleTeleportPickClick(dest, &map) &&
+              !ctrl.isPickingTeleportDestination() && ctrl.getItemEdit().teleport_dest == dest,
+          "Audit(b): FE-3 pick inside container must set teleport_dest");
+  ctrl.handleWindowAction({.container_action = {ContainerGridActionKind::SelectSlot, 0, 2}}, procCtx());
+  ctrl.getItemEditMutable().action_id = 7777;
+  ctrl.handleWindowAction({.commit_requested = true}, procCtx());
+  const Item *live_bp = tile->getItem(0);
+  require(!ctrl.isOpen() && live_bp->getContainerItems()[0]->getActionId() == 6667u &&
+              live_bp->getContainerItems()[0]->getContainerItems()[0]->getActionId() == 4444u &&
+              live_bp->getContainerItems()[1]->getTeleportDestination() &&
+              *live_bp->getContainerItems()[1]->getTeleportDestination() == dest &&
+              live_bp->getContainerItems()[2]->getActionId() == 7777u,
+          "Audit(a+b): container commit must preserve all nested edits and FE-3 teleport");
+
+  // (c)+(d) Opening Teleport with teleport_picking_active=true does not steal focus to ##PosX,
+  //         and same-frame cancelTeleportPicking() + Esc keeps EntityPropertiesWindow open!
+  tile->addItem(fx.makeItem(1387));
+  const uint64_t tp_id = tile->getItem(1)->getInstanceId();
+  require(ctrl.openForTarget({PropertyTargetKind::Item, pos, tp_id},
+                             {.window = &win, .confirm_dialog = &confirm, .map = &map,
+                              .client_data = &fx.cd, .brushes = &fx.brushes,
+                              .session_id = 88, .map_mutation_epoch = doc.getMapMutationEpoch(),
+                              .show_notifications = false}),
+          "Audit(d): open teleport failed");
+  ctrl.startTeleportPicking();
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  require(ctrl.isPickingTeleportDestination() && !ImGui::GetIO().WantTextInput,
+          "Audit(d): opening with teleport_picking_active must not focus ##PosX");
+
+  ctrl.getItemEditMutable().action_id = 2345;
+  ctrl.cancelTeleportPicking(); // Simulates HotkeyController pre-render Esc cancel
+  sendKey(ImGuiKey_Escape, true);
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  sendKey(ImGuiKey_Escape, false);
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  require(ctrl.isOpen() && win.isOpen() && ctrl.getItemEdit().action_id == 2345,
+          "Audit(c): same-frame cancelTeleportPicking + Esc must keep window and edits open");
+  sendKey(ImGuiKey_Escape, true);
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  sendKey(ImGuiKey_Escape, false);
+  require(!ctrl.isOpen() && !win.isOpen(),
+          "Audit(c): next-frame Esc after picking ended must close EntityPropertiesWindow");
+
+  // (5) DuplicateDoorId offers "Go To Conflict"
+  auto h = std::make_unique<House>(1);
+  h->addTile(pos);
+  h->addTile(door2_pos);
+  map.addHouse(std::move(h));
+  tile->setHouseId(1);
+  Tile *t2 = map.getOrCreateTile(door2_pos);
+  t2->setHouseId(1);
+  t2->setGround(fx.makeItem(100));
+  auto d1 = fx.makeItem(1209);
+  d1->setDoorId(7);
+  tile->addItem(std::move(d1));
+  t2->addItem(fx.makeItem(1209));
+  require(ctrl.openForTarget({PropertyTargetKind::Item, door2_pos, t2->getItem(0)->getInstanceId()},
+                             {.window = &win, .confirm_dialog = &confirm, .map = &map,
+                              .client_data = &fx.cd, .brushes = &fx.brushes,
+                              .session_id = 88, .map_mutation_epoch = doc.getMapMutationEpoch(),
+                              .show_notifications = false}),
+          "Audit(5): open door2 failed");
+  ctrl.getItemEditMutable().door_id = 7;
+  ctrl.handleWindowAction({.commit_requested = true}, procCtx());
+  runImGuiFrame([&]() { ctrl.processFrame(procCtx()); });
+  require(confirm.isOpen() && confirm.getExtraActionLabel() == "Go To Conflict",
+          "Audit(5): DuplicateDoorId warning must offer Go To Conflict");
+  ctrl.cancel(&win, &confirm, &find_dlg);
+}
+
 inline void runAll() {
   testBrowseTileWindowLifecycleAndCommitOnDeactivate();
   std::cout
@@ -560,6 +717,9 @@ inline void runAll() {
   testMigratedLegacyPropertyRegressions();
   std::cout
       << "[PASS] Migrated legacy property regressions (EntityInstanceToken, zero-alloc, >4096B text, podium/teleport AID-only)\n";
+  testAuditFixRegressions();
+  std::cout
+      << "[PASS] Audit fix regressions (FE-5 flush/reopen, FE-3 in-container & Esc/focus, DoorId Go To Conflict)\n";
 }
 
 } // namespace PropertiesWave4Tests

@@ -83,7 +83,7 @@ bool EntityPropertiesController::openForTarget(const PropertyTarget &target,
   session_id_ = ctx.session_id;
   last_mutation_epoch_ = ctx.map_mutation_epoch;
   open_ = true;
-  has_user_edits_ = picking_teleport_ = false;
+  has_user_edits_ = picking_teleport_ = suppress_escape_this_frame_ = false;
   active_window_ = ctx.window;
   active_confirm_ = ctx.confirm_dialog;
   active_find_item_ = ctx.find_item_dialog;
@@ -118,7 +118,7 @@ void EntityPropertiesController::cancel(
   spawn_edit_ = {};
   window_title_.clear();
   active_item_subtitle_.clear();
-  open_ = has_user_edits_ = picking_teleport_ = false;
+  open_ = has_user_edits_ = picking_teleport_ = suppress_escape_this_frame_ = false;
   session_id_ = last_mutation_epoch_ = 0u;
   active_window_ = nullptr;
   active_confirm_ = nullptr;
@@ -223,6 +223,7 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
                  : PropertyPlanner::findItemByInstanceId(*map, target_.pos, target_.instance_id))
           : nullptr;
 
+  const bool suppress_esc = std::exchange(suppress_escape_this_frame_, false);
   const UI::EntityPropertiesWindow::RenderContext win_ctx{
       .kind = target_.kind, .map = map, .client_data = ctx.client_data,
       .sprite_manager = ctx.sprite_manager, .technical_items = ctx.technical_items,
@@ -236,6 +237,7 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
       .window_title_override = window_title_, .item_header_subtitle = active_item_subtitle_,
       .validation = validation_.issues.empty() ? nullptr : &validation_,
       .teleport_picking_active = picking_teleport_,
+      .suppress_escape_close = suppress_esc,
       .use_large_container_icons = ctx.app_settings ? ctx.app_settings->useLargeContainerIcons : true,
       .modal_popup_open = confirm_dlg.isOpen() || hasPendingWarning(),
   };
@@ -245,7 +247,7 @@ void EntityPropertiesController::processFrame(const ProcessContext &ctx) {
   }
   if (isPickingTeleportDestination() &&
       UI::Properties::renderTeleportPickBanner(confirm_dlg.isOpen() || hasPendingWarning())) {
-    cancelTeleportPicking();
+    picking_teleport_ = false;
   }
   processConfirmationDialog(confirm_dlg, ctx);
 }
@@ -308,7 +310,14 @@ bool EntityPropertiesController::handleFindItemResult(
                                      static_cast<uint16_t>(confirmed->server_id),
                                      resolveStore(cd), pick->insert_index)) {
         has_user_edits_ = true;
-        if (map) syncActiveContainerItemState(*map, cd, brushes);
+        if (map) {
+          if (const Domain::Item *active = container_session_.getActiveItem()) {
+            const Domain::Tile *tile = map->getTile(container_session_.getTilePosition());
+            active_item_caps_ = resolveCaps(*active, tile, *map, cd, brushes);
+            active_item_subtitle_ = ContainerSessionActions::formatItemSubtitle(
+                container_session_, container_session_.getActiveItemPath(), cd);
+          }
+        }
       } else if (show_notifications) {
         showWarning("Container is full.", 2000);
       }
@@ -460,11 +469,12 @@ void EntityPropertiesController::submitCommit(const ProcessContext &ctx) {
 void EntityPropertiesController::showCurrentWarning(UI::ConfirmationDialog &dlg) {
   if (pending_warning_index_ >= pending_warnings_.size()) return;
   const auto &issue = pending_warnings_[pending_warning_index_];
+  const bool supports_jump =
+      issue.conflict_pos.has_value() &&
+      (issue.warning_kind == PropertyValidationIssue::WarningKind::DuplicateUniqueId ||
+       issue.warning_kind == PropertyValidationIssue::WarningKind::DuplicateDoorId);
   const std::string extra =
-      (issue.warning_kind == PropertyValidationIssue::WarningKind::DuplicateUniqueId &&
-       issue.conflict_pos.has_value())
-          ? std::string("Go To Conflict")
-          : std::string{};
+      supports_jump ? std::string("Go To Conflict") : std::string{};
   dlg.show(issue.title, issue.message, issue.confirm_label, false, issue.cancel_label, extra);
 }
 

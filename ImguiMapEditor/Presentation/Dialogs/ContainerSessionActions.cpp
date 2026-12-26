@@ -209,9 +209,8 @@ ContainerActionOutcome applyGridAction(
     break;
 
   case ContainerGridActionKind::CloseContainerPanel:
-    if (!isAncestorOrEqual(panel_path, active_before)) {
-      (void)flushActiveItemEdit(session, active_caps, active_edit, ctx,
-                                out_validation);
+    if (!tryFlushActive()) {
+      return outcome;
     }
     if (session.closeNestedContainer(panel_path)) {
       outcome.selection_changed = (session.getActiveItemPath() != active_before);
@@ -219,8 +218,9 @@ ContainerActionOutcome applyGridAction(
     break;
 
   case ContainerGridActionKind::CopyContents: {
-    (void)flushActiveItemEdit(session, active_caps, active_edit, ctx,
-                              out_validation);
+    if (!tryFlushActive()) {
+      return outcome;
+    }
     const size_t copied = session.copyContents(panel_path);
     if (ctx.show_notifications && copied > 0u) {
       showInfo(std::format("Copied {} item(s) from container.", copied), 2000);
@@ -229,8 +229,9 @@ ContainerActionOutcome applyGridAction(
   }
 
   case ContainerGridActionKind::PasteContents: {
-    (void)flushActiveItemEdit(session, active_caps, active_edit, ctx,
-                              out_validation);
+    if (!tryFlushActive()) {
+      return outcome;
+    }
     const size_t pasted = session.pasteContents(panel_path, store);
     if (pasted > 0u) {
       outcome.mutated_working_tree = true;
@@ -265,14 +266,15 @@ ContainerActionOutcome applyGridAction(
     }
     (void)session.openNestedContainer(child_path, store);
     if (session.selectActiveItem(child_path)) {
-      outcome.selection_changed = true;
+      outcome.selection_changed = (session.getActiveItemPath() != active_before);
     }
     break;
   }
 
   case ContainerGridActionKind::AddAtSlot: {
-    (void)flushActiveItemEdit(session, active_caps, active_edit, ctx,
-                              out_validation);
+    if (!tryFlushActive()) {
+      return outcome;
+    }
     outcome.open_item_picker = PendingItemPickRequest{
         .container_path = panel_path,
         .insert_index = static_cast<size_t>(action.slot_index),
@@ -282,9 +284,8 @@ ContainerActionOutcome applyGridAction(
 
   case ContainerGridActionKind::RemoveSlot: {
     const ContainerPath removed_path = appendSlot(panel_path, action.slot_index);
-    if (!isAncestorOrEqual(removed_path, active_before)) {
-      (void)flushActiveItemEdit(session, active_caps, active_edit, ctx,
-                                out_validation);
+    if (!isAncestorOrEqual(removed_path, active_before) && !tryFlushActive()) {
+      return outcome;
     }
     if (session.removeItem(panel_path, static_cast<size_t>(action.slot_index))) {
       outcome.mutated_working_tree = true;

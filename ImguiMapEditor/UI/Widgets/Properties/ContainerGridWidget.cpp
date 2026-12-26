@@ -30,6 +30,12 @@ constexpr float kSlotPad = 3.0f;
 constexpr float kSlotSpacing = 3.0f;
 constexpr float kGridPad = 5.0f;
 
+[[nodiscard]] constexpr const char *
+resolveDragPayloadType(bool dockable_mode) noexcept {
+  return dockable_mode ? kContainerSlotDragPayloadInline
+                       : kContainerSlotDragPayloadStack;
+}
+
 [[nodiscard]] const Domain::ItemType *
 resolveType(const Domain::Item &item, const ContainerGridContext &ctx) noexcept {
   if (const Domain::ItemType *t = item.getType()) return t;
@@ -172,7 +178,7 @@ void drawHeaderTitleAndStats(ImDrawList *dl, ImVec2 hdr_min, ImVec2 hdr_max, flo
   Utils::SetTooltipOnHover("Click to inspect this container's properties");
 
   if (opts.allow_drag_drop && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(kContainerSlotDragPayload)) {
+    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
       const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
       if (drag && drag->open_panel_index != opts.panel_index) {
         action = {.kind = ContainerGridActionKind::MoveSlot,
@@ -306,13 +312,13 @@ void renderSlotCell(ImDrawList *dl, size_t slot_idx, ImVec2 s_min, float slot_sz
   if (opts.allow_drag_drop && slot_item &&
       ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
     const ContainerDragPayload payload{opts.panel_index, static_cast<uint32_t>(slot_idx)};
-    ImGui::SetDragDropPayload(kContainerSlotDragPayload, &payload, sizeof(payload));
+    ImGui::SetDragDropPayload(resolveDragPayloadType(opts.dockable_mode), &payload, sizeof(payload));
     const std::string lbl = formatItemName(*slot_item, slot_type);
     ImGui::Text("%s (#%u)", lbl.c_str(), static_cast<unsigned>(slot_item->getServerId()));
     ImGui::EndDragDropSource();
   }
   if (opts.allow_drag_drop && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(kContainerSlotDragPayload)) {
+    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
       const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
       if (drag && !(drag->open_panel_index == opts.panel_index && drag->slot_index == static_cast<uint32_t>(slot_idx))) {
         const bool drop_into = (slot_item && is_child_cont);
@@ -396,7 +402,7 @@ ContainerGridAction renderContainerGrid(const Domain::Item &container,
   ImGui::EndGroup();
 
   if (opts.allow_drag_drop && !any_slot_hovered && !action.hasAction() && ImGui::BeginDragDropTarget()) {
-    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(kContainerSlotDragPayload)) {
+    if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload(resolveDragPayloadType(opts.dockable_mode))) {
       const auto *drag = static_cast<const ContainerDragPayload *>(p->Data);
       if (drag) {
         action = {.kind = ContainerGridActionKind::MoveSlot,

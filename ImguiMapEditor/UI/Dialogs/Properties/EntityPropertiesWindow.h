@@ -67,6 +67,7 @@ public:
 
     const Services::Properties::ValidationResult *validation = nullptr;
     bool teleport_picking_active = false;
+    bool suppress_escape_close = false;
     bool use_large_container_icons = true;
     bool modal_popup_open = false;
   };

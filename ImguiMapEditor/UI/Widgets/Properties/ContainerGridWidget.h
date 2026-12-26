@@ -18,7 +18,10 @@ class TechnicalItemRegistry;
 
 namespace UI::Properties {
 
-inline constexpr const char *kContainerSlotDragPayload = "TME_CONTAINER_SLOT";
+inline constexpr const char *kContainerSlotDragPayloadStack =
+    "TME_CONTAINER_SLOT_STACK";
+inline constexpr const char *kContainerSlotDragPayloadInline =
+    "TME_CONTAINER_SLOT_INLINE";
 
 // FE-5: Drag-and-drop payload supporting intra-container slot reorder and
 // cross-container transfer across stacked open container panels.

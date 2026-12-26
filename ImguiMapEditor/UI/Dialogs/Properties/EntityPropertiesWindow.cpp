@@ -158,8 +158,8 @@ EntityPropertiesWindow::render(const RenderContext &ctx) {
         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
       const bool enter_pressed = ImGui::IsKeyPressed(ImGuiKey_Enter) ||
                                  ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
-      if (!ctx.teleport_picking_active && !ImGui::IsAnyItemActive() &&
-          ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      if (!ctx.teleport_picking_active && !ctx.suppress_escape_close &&
+          !ImGui::IsAnyItemActive() && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         action.cancel_requested = true;
       } else if (enter_pressed &&
                  (!multiline_text_active || ImGui::GetIO().KeyCtrl)) {
@@ -202,7 +202,8 @@ void EntityPropertiesWindow::renderSingleColumnBody(
         .use_large_container_icons = ctx.use_large_container_icons,
         .teleport_picking_active = ctx.teleport_picking_active,
         .container_has_clipboard = false,
-        .initial_focus = initial_field_focus_pending_
+        .initial_focus = (initial_field_focus_pending_ &&
+                          !ctx.teleport_picking_active)
                              ? resolveInitialItemFocus(*ctx.item_caps)
                              : Properties::ItemInitialFocus::None,
         .header_subtitle = ctx.item_header_subtitle,
@@ -283,7 +284,8 @@ void EntityPropertiesWindow::renderContainerStackBody(
           .teleport_picking_active = ctx.teleport_picking_active,
           .container_has_clipboard =
               ctx.container_session->hasClipboardContents(),
-          .initial_focus = initial_field_focus_pending_
+          .initial_focus = (initial_field_focus_pending_ &&
+                            !ctx.teleport_picking_active)
                                ? resolveInitialItemFocus(*ctx.item_caps)
                                : Properties::ItemInitialFocus::None,
           .header_subtitle = ctx.item_header_subtitle,
